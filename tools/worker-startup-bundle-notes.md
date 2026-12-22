@@ -55,12 +55,19 @@ leaves about 152 KB of room. The startup entry budget stays the same.
 
 `originTotalServerBytes` raised from 38_150_000 to 38_450_000 for Kody Chat
 ([#6597](https://github.com/kody-hq/kody/pull/6597)). The combined server build
-with main at `5d7e82d9c` measured 38_343_256 bytes across 2,064 modules. Source
+with main at `5d7e82d9c` measured 38_344_332 bytes across 2,065 modules. Source
 maps on the initial Chat build attributed about 86 KB to the Chat pages, 55 KB
 to the capabilities and generated API schema, and 24 KB to the room client and
 services. The transcript renders on the server, while camera capture stays in
 the browser. The SQLite room implementation runs on platform. The aggregate
-ceiling leaves about 107 KB of room. Startup entry and CPU limits stay the same.
+ceiling leaves about 106 KB of room. Startup entry and CPU limits stay the same.
+
+On the combined branch the homepage initially preloaded 602,531 gzip bytes. The
+route and platform now load only the shared Chat protocol on startup. Chat
+constructs its full capability schemas on demand and initializes the emoji
+segmenter on the first reaction. File icons, attachment previews and the Files
+route use media type constants without importing the page editor schemas. These
+changes reduced the homepage total to 594,970 gzip bytes.
 
 ## platform
 

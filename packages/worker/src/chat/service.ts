@@ -6,13 +6,13 @@ import type { z } from 'zod'
 import { defaultExecutionResponseLimitBytes } from '@kody-internal/shared/execution-result-limit.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import {
-	chatChunkBytes,
-	type ChatAction,
-	type ChatActionResult,
-	type ChatSnapshot,
-	type chatDownloadInput,
-	type chatStreamReadInput,
+import { chatChunkBytes } from '#universal/chat-protocol.ts'
+import type {
+	ChatAction,
+	ChatActionResult,
+	ChatSnapshot,
+	chatDownloadInput,
+	chatStreamReadInput,
 } from '#universal/kody-chat.ts'
 import type { RoomRead } from './history.ts'
 import { getApiTokenIssuedAtMs } from '#worker/api-tokens/service.ts'

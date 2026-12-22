@@ -2,11 +2,8 @@
 import { useCallback, useRef, useState } from 'react'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
-import {
-	chatChunkBytes,
-	chatUploadInput,
-	type ChatAttachment,
-} from '#universal/kody-chat.ts'
+import { chatChunkBytes, chatUploadInput } from '#universal/chat-protocol.ts'
+import type { ChatAttachment } from '#universal/kody-chat.ts'
 import {
 	colors,
 	radius,

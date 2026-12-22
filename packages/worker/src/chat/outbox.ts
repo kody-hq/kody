@@ -1,8 +1,8 @@
 import {
 	chatTranscriptType,
-	type ChatEvent,
 	type ChatNoticeType,
-} from '#universal/kody-chat.ts'
+} from '#universal/chat-protocol.ts'
+import type { ChatEvent } from '#universal/kody-chat.ts'
 import type { ChatViewer } from './access.ts'
 import type { dispatchChatNotice } from './notifications.ts'
 import type { deliverChatAlerts } from './mentions.ts'

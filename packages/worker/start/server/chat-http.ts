@@ -1,6 +1,6 @@
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import { chatTranscriptType } from '#universal/kody-chat.ts'
+import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import { chatAssetBody } from './chat-asset-body.ts'
 import { parseFileRange } from '#universal/file-assets.ts'
 import { chatBrowserSession } from '../../src/chat/browser-session.ts'

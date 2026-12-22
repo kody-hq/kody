@@ -1,10 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState } from 'react'
-import {
-	chatTranscriptType,
-	type ChatEvent,
-	type ChatSnapshot,
-} from '#universal/kody-chat.ts'
+import { chatTranscriptType } from '#universal/chat-protocol.ts'
+import type { ChatEvent, ChatSnapshot } from '#universal/kody-chat.ts'
 import {
 	colors,
 	radius,

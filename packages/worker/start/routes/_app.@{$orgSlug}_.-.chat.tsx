@@ -1,5 +1,5 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
-import { chatFocus, chatRoomInput } from '#universal/kody-chat.ts'
+import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'

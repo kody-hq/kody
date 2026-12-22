@@ -1,5 +1,6 @@
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
-import { chatChunkBytes, type ChatAttachment } from '#universal/kody-chat.ts'
+import { chatChunkBytes } from '#universal/chat-protocol.ts'
+import type { ChatAttachment } from '#universal/kody-chat.ts'
 import type { chatRoomRpc } from '../../src/chat/room-client.ts'
 import type { ChatViewer } from '../../src/chat/access.ts'
 

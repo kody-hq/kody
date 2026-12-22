@@ -13,11 +13,11 @@ import { createMcpCallerContext, toMcpCallerContextWire } from '#mcp/context.ts'
 import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import { accessRevokeCapability } from '#mcp/capabilities/access/access-grants.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import {
 	type ChatAction,
 	type ChatEvent,
 	type ChatReadInput,
-	chatTranscriptType,
 	chatMediaSchema,
 	chatStreamInput,
 } from '#universal/kody-chat.ts'

@@ -7,9 +7,9 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import {
 	chatChunkBytes,
-	type ChatAttachment,
 	type ChatUploadInput,
-} from '#universal/kody-chat.ts'
+} from '#universal/chat-protocol.ts'
+import type { ChatAttachment } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	chunkKey,

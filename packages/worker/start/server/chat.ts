@@ -1,12 +1,11 @@
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
+import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import {
 	chatActionSchema,
-	chatFocus,
 	chatReadInput,
 	chatStreamReadInput,
-	chatRoomInput,
 	type ChatAction,
 	type ChatActionResult,
 } from '#universal/kody-chat.ts'

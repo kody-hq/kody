@@ -5,7 +5,7 @@ import {
 	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { chatRoomInput } from '#universal/kody-chat.ts'
+import { chatRoomInput } from '#universal/chat-protocol.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,

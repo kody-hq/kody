@@ -10,7 +10,10 @@ import {
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { listMcpEventSources } from '#mcp/events/list-events.ts'
 import { subscribeMcpEvent } from '#mcp/events/subscribe.ts'
-import { chatNoticeTypes, type ChatNoticeType } from '#universal/kody-chat.ts'
+import {
+	chatNoticeTypes,
+	type ChatNoticeType,
+} from '#universal/chat-protocol.ts'
 import {
 	insertEnablement,
 	type NewEnablement,

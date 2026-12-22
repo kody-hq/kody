@@ -1,8 +1,8 @@
-import {
-	type ChatAction,
-	type ChatEvent,
-	type ChatMessage,
-	chatTranscriptType,
+import { chatTranscriptType } from '#universal/chat-protocol.ts'
+import type {
+	ChatAction,
+	ChatEvent,
+	ChatMessage,
 } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatViewer } from './access.ts'
@@ -21,7 +21,13 @@ export type Recipients = {
 	invitee?: string
 }
 
-const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' })
+let segmenter: Intl.Segmenter | undefined
+function isSingleEmoji(emoji: string) {
+	if (!/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20E3]/u.test(emoji))
+		return false
+	segmenter ??= new Intl.Segmenter('en', { granularity: 'grapheme' })
+	return [...segmenter.segment(emoji)].length === 1
+}
 
 /** Synchronous by design. The caller wraps a command in a single SQLite transaction. */
 export class ChatCommands {
@@ -266,10 +272,7 @@ export class ChatCommands {
 
 	private react(viewer: ChatViewer, command: Action<'react'>) {
 		const { emoji, active, sequence: target } = command
-		if (
-			!/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20E3]/u.test(emoji) ||
-			[...segmenter.segment(emoji)].length !== 1
-		)
+		if (!isSingleEmoji(emoji))
 			throw new McpCallerError('Choose a single emoji.')
 		const { threadId } = this.history.message(target)
 		const { sql } = this.history

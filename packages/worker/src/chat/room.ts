@@ -5,11 +5,8 @@ import {
 	McpCallerError,
 } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import type {
-	ChatSnapshot,
-	ChatUploadInput,
-	ChatEvent,
-} from '#universal/kody-chat.ts'
+import type { ChatUploadInput } from '#universal/chat-protocol.ts'
+import type { ChatSnapshot, ChatEvent } from '#universal/kody-chat.ts'
 import { canReceiveChat, type ChatViewer, type ChatSession } from './access.ts'
 import { archiveChat } from './archive.ts'
 import { ChatHistory, type RoomRead } from './history.ts'

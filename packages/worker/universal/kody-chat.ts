@@ -1,34 +1,14 @@
 import { z } from 'zod'
+import {
+	chatChunkBytes,
+	chatRoomInput,
+	chatUploadInput,
+} from './chat-protocol.ts'
 
-/** Chat transports all read the same append-only, room-local sequence. */
-export const chatChunkBytes = 192 * 1024
-export const chatNoticeTypes = [
-	'created',
-	'invited',
-	'joined',
-	'left',
-	'message',
-	'mention',
-	'reply',
-	'thread',
-	'reaction',
-	'question',
-	'approval',
-	'answer',
-	'attachment',
-	'media',
-	'stream',
-	'transcript',
-	'paused',
-	'resumed',
-	'stopped',
-	'allowed',
-	'deleted',
-	'presence',
-] as const
-export type ChatNoticeType = (typeof chatNoticeTypes)[number]
+const id = chatRoomInput.shape.room_id
+const offset = chatUploadInput.shape.offset
+const mediaType = chatUploadInput.shape.media_type
 
-const id = z.string().uuid()
 const username = z
 	.string()
 	.trim()
@@ -36,16 +16,7 @@ const username = z
 	.max(64)
 	.regex(/^@?[a-zA-Z0-9_-]+$/)
 const sequence = z.number().int().positive().safe()
-const offset = z.number().int().min(0).safe()
 const choice = z.string().trim().min(1).max(120)
-const mediaType = z
-	.string()
-	.min(1)
-	.max(128)
-	.regex(/^[a-zA-Z0-9.+_-]+\/[a-zA-Z0-9.+_-]+$/)
-export const chatRoomInput = z.object({ room_id: id })
-/** Public link targets must survive sign-in, which only sees the path and query. */
-export const chatFocus = z.string().regex(/^(thread|message)-[1-9]\d{0,15}$/)
 export const chatCreateInput = z.object({
 	name: z.string().trim().min(1).max(80),
 	kind: z.enum(['room', 'direct']).optional(),
@@ -134,18 +105,6 @@ export const chatControlInput = chatRoomInput.extend({
 	]),
 	participant_id: z.string().min(1).max(128).optional(),
 })
-export const chatUploadInput = chatRoomInput.extend({
-	upload_id: id,
-	name: z.string().trim().min(1).max(255),
-	media_type: mediaType,
-	offset,
-	content: z
-		.string()
-		.max(4 * Math.ceil(chatChunkBytes / 3))
-		.describe('Base64 for at most 192 KiB of bytes.'),
-	final: z.boolean(),
-})
-export type ChatUploadInput = z.infer<typeof chatUploadInput>
 export const chatDownloadInput = chatRoomInput.extend({
 	attachment_id: id,
 	offset: offset.optional(),
@@ -153,7 +112,6 @@ export const chatDownloadInput = chatRoomInput.extend({
 })
 // A speaker is a claim made by the transcript producer. It is never a Chat
 // actor, account mention, credential, approval or source of permissions.
-export const chatTranscriptType = 'application/vnd.kody.transcript+json'
 const speakerKey = z.string().trim().min(1).max(180)
 const chatCueSchema = z.object({
 	start_ms: offset,

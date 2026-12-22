@@ -1,7 +1,11 @@
 import { workbookRangeLinkSchema } from './workbook-range-link.ts'
 import { z } from 'zod'
+import {
+	workspaceDirectoryMediaType,
+	workspacePageMediaType,
+} from './workspace-media-types.ts'
 
-export const workspaceDirectoryMediaType = 'application/vnd.kody.directory'
+export { workspaceDirectoryMediaType, workspacePageMediaType }
 
 export function isWorkspaceContainer(mediaType: string) {
 	return (
@@ -10,7 +14,6 @@ export function isWorkspaceContainer(mediaType: string) {
 	)
 }
 
-export const workspacePageMediaType = 'application/vnd.kody.page+json'
 export const maxPageListDepth = 8
 
 export function isPageListKind(

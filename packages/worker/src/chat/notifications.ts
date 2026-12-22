@@ -12,7 +12,7 @@ import {
 	chatRoomInput,
 	chatUploadInput,
 	type ChatNoticeType,
-} from '#universal/kody-chat.ts'
+} from '#universal/chat-protocol.ts'
 import { maxResourceEventDepth } from '#worker/resource-events/projection.ts'
 
 export const chatNoticeTopics = chatNoticeTypes.map(

@@ -7,7 +7,7 @@ import {
 	chatChunkBytes,
 	chatUploadInput,
 	type ChatUploadInput,
-} from '#universal/kody-chat.ts'
+} from '#universal/chat-protocol.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatMediaMeter } from './media-meter.ts'
 

@@ -9,8 +9,8 @@ import {
 	downloadChat,
 	readChatStream,
 } from '#worker/chat/service.ts'
+import { chatRoomInput, chatUploadInput } from '#universal/chat-protocol.ts'
 import {
-	chatRoomInput,
 	chatRoomSummarySchema,
 	chatSnapshotSchema,
 	chatCreateInput,
@@ -23,7 +23,6 @@ import {
 	chatNotificationMode,
 	chatSubscribeInput,
 	chatSeenInput,
-	chatUploadInput,
 	chatDownloadInput,
 	chatStreamInput,
 	chatStreamReadInput,
