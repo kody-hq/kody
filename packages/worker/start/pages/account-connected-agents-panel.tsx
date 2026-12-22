@@ -131,11 +131,7 @@ export function useAccountConnectedAgents(
 			return (
 				<AccountManagementPanel
 					title="Connected agents"
-					description={
-						groups.length > 0 || agentTokens.length > 0
-							? 'AI hosts and agent API tokens you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall.'
-							: 'AI hosts and agent API tokens you approved for this organization.'
-					}
+					description="AI hosts and agent API tokens you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall."
 					ariaLabel="Connected agents"
 				>
 					{groups.length > 0 ? (
