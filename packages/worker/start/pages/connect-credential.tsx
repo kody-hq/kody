@@ -537,6 +537,20 @@ export function ConnectCredentialRoute({
 				>
 					{collapseKeyConfiguration ? (
 						<>
+							<p css={mutedCss} data-testid="connect-credential-summary">
+								Saving{' '}
+								<strong css={{ color: colors.text }}>{state.name}</strong>
+								{' for '}
+								<strong css={{ color: colors.text }}>
+									{(keyHostResult?.ok
+										? keyHostResult.hosts
+										: hosts.split(/[\s,]+/)
+									)
+										.filter(Boolean)
+										.join(', ')}
+								</strong>
+								. Change either under Advanced configuration.
+							</p>
 							{valueFields}
 							{existingCredentialNotice}
 							<details
