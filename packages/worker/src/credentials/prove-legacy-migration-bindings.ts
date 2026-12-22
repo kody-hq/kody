@@ -205,7 +205,7 @@ export async function proveLegacyMigrationBindings(input: {
 			if (!credentialId) continue
 			const version = await db
 				.prepare(
-					'SELECT created_at AS createdAt, updated_at AS updatedAt FROM user_integrations WHERE id = ?',
+					'SELECT created_at AS createdAt, updated_at AS updatedAt FROM user_integrations WHERE id = ? AND deleted_at IS NULL',
 				)
 				.bind(credentialId)
 				.first<typeof identity>()
