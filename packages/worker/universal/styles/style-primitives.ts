@@ -828,6 +828,10 @@ export const packageDetailPageCss = {
 		...workspaceTextureCss,
 		insetInline: '-30%',
 	},
+	// The workspace panel already pads its content, so a package tab opened
+	// there keeps only its own top and bottom space. A second inline gutter
+	// would indent it past the account pages beside it.
+	'[data-workspace-panel] &': { paddingInline: 0 },
 	'[data-workspace-panel] &::before': { display: 'none' },
 }
 
