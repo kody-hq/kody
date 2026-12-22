@@ -46,6 +46,7 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import {
 	FollowRecentUpdatesList,
 	FollowUnhandledNotice,
@@ -161,7 +162,7 @@ export function OrgFollowsPage({
 			<AccountPageHeader
 				entity="follows"
 				title="Follows"
-				description="Packages and repositories this workspace follows. Their new versions and pushes go to this workspace's package subscriptions, or to Recent updates when nothing handles them."
+				description="Packages and repositories this workspace follows. Updates no package handles land in Recent updates."
 				currentHref={currentHref}
 			/>
 			{message ? (
@@ -175,7 +176,7 @@ export function OrgFollowsPage({
 					<p css={mutedCopyCss} data-testid="org-follows-empty">
 						Not following anything yet. Open a package or repository and choose
 						Follow. Browse{' '}
-						<SiteLink href={routes.community.href()}>Community</SiteLink> to
+						<TextLink href={routes.community.href()}>Community</TextLink> to
 						find one.
 					</p>
 				) : (
@@ -191,9 +192,12 @@ export function OrgFollowsPage({
 						))}
 					</ul>
 				)}
-				<p css={noteCss}>
-					{followDeliveryNote} {followPausedRetentionNote}
-				</p>
+				{/* Limits only matter once something is followed. */}
+				{data.follows.length > 0 ? (
+					<p css={noteCss}>
+						{followDeliveryNote} {followPausedRetentionNote}
+					</p>
+				) : null}
 			</AccountManagementPanel>
 			<AccountManagementPanel
 				title="Recent updates"
