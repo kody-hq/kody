@@ -44,7 +44,7 @@ export function ForMenu(props: Props) {
 	return (
 		<NavMenu
 			id="for"
-			label="For"
+			label="Solutions"
 			pathPrefix="/for"
 			content={{ groups }}
 			currentPathname={props.currentPathname}

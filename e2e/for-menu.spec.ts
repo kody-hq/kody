@@ -1,7 +1,7 @@
 import { forAudiences } from '../packages/worker/universal/for-audiences.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
-test('For menu switches categories on desktop', async ({ page }) => {
+test('Solutions menu switches categories on desktop', async ({ page }) => {
 	// The narrowest width that shows the desktop nav.
 	await page.setViewportSize({ width: 821, height: 800 })
 	await page.goto('/')
@@ -12,7 +12,7 @@ test('For menu switches categories on desktop', async ({ page }) => {
 		await nav.evaluate((node) => node.scrollWidth <= node.clientWidth),
 	).toBe(true)
 
-	const trigger = nav.getByRole('button', { name: 'For', exact: true })
+	const trigger = nav.getByRole('button', { name: 'Solutions', exact: true })
 	await trigger.focus()
 	await page.keyboard.press('Enter')
 	const business = nav.getByRole('link', { name: 'Business', exact: true })
@@ -35,14 +35,14 @@ test('For menu switches categories on desktop', async ({ page }) => {
 	await expect(internalTools).toBeHidden()
 })
 
-test('For menu nests categories on mobile', async ({ page }) => {
+test('Solutions menu nests categories on mobile', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 })
 	await page.goto('/')
 	await waitForClientHydration(page)
 
 	await page.getByRole('button', { name: 'Menu', exact: true }).click()
 	const menu = page.locator('#site-menu')
-	await menu.locator('summary', { hasText: /^For/ }).click()
+	await menu.locator('summary', { hasText: /^Solutions/ }).click()
 	const internalTools = menu.getByRole('link', { name: 'Internal tools' })
 	await expect(internalTools).toBeHidden()
 	await menu.locator('summary', { hasText: 'Teams' }).click()
