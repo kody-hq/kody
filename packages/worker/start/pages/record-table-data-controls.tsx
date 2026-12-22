@@ -218,15 +218,19 @@ const recordTablePageSizes = [10, 25, 50, 100]
 export function RecordTablePagination({
 	model,
 	hideWhenShort,
+	hideWhenEmpty,
 }: {
 	model: Model
 	/** For a table that owns its paging: a list this short never pages. */
 	hideWhenShort: boolean
+	/** No page toolbar above the grid: an empty list shows no pager. */
+	hideWhenEmpty: boolean
 }) {
 	const { pageIndex, pageSize } = model.state.pagination
 	const total = model.getRowCount()
-	// An empty first page has nothing to page through.
-	if (pageIndex === 0 && total === 0) return null
+	// An empty first page has nothing to page through, unless a page's own
+	// search sits above it: then the pager stays put like the other controls.
+	if (hideWhenEmpty && pageIndex === 0 && total === 0) return null
 	if (
 		hideWhenShort &&
 		pageIndex === 0 &&

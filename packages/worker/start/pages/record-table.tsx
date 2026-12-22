@@ -1213,6 +1213,7 @@ export function RecordTable(props: RecordTableProps) {
 								!props.dataControls.manual &&
 								!props.dataControls.state?.pagination
 							}
+							hideWhenEmpty={!props.toolbar}
 						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}
