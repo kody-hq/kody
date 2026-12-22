@@ -46,7 +46,7 @@ export function AboutRoute() {
 				Kent C. Dodds operates the hosted service at kody.codes and is the data
 				controller for that deployment. The project is open on{' '}
 				<TextLink
-					tone="muted"
+					tone="prose"
 					href="https://github.com/kody-hq/kody"
 
 					target="_blank"
@@ -56,11 +56,11 @@ export function AboutRoute() {
 				</TextLink>
 				. A free plan is available with no card required to start; plan caps and
 				paid options are on{' '}
-				<TextLink tone="muted" href="/pricing">
+				<TextLink tone="prose" href="/pricing">
 					Pricing
 				</TextLink>
 				. Privacy, retention, and subprocessors are described on{' '}
-				<TextLink tone="muted" href="/privacy">
+				<TextLink tone="prose" href="/privacy">
 					Privacy
 				</TextLink>
 				.
@@ -68,15 +68,15 @@ export function AboutRoute() {
 
 			<p css={descriptionCss}>
 				Want the capability tour before connecting? Read{' '}
-				<TextLink tone="muted" href="/docs/what-is-kody">
+				<TextLink tone="prose" href="/docs/what-is-kody">
 					What is Kody?
 				</TextLink>{' '}
 				or the compact index at{' '}
-				<TextLink tone="muted" href="/llms.txt">
+				<TextLink tone="prose" href="/llms.txt">
 					/llms.txt
 				</TextLink>
 				. Questions and support channels are listed on{' '}
-				<TextLink tone="muted" href="/contact">
+				<TextLink tone="prose" href="/contact">
 					Contact
 				</TextLink>
 				.
