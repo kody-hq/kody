@@ -257,7 +257,11 @@ function SignupForm(props: {
 			</div>
 			<p css={descriptionCss}>
 				We email a confirmation link first. Nothing is sent until you confirm.
-				See the <TextLink href="/privacy">privacy policy</TextLink>.
+				See the{' '}
+				<TextLink tone="prose" href="/privacy">
+					privacy policy
+				</TextLink>
+				.
 			</p>
 		</form>
 	)
@@ -303,7 +307,10 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 			) : (
 				<Alert tone="error" role="alert">
 					This confirmation link is incomplete.{' '}
-					<TextLink href="/newsletter">Get a new link</TextLink>.
+					<TextLink tone="prose" href="/newsletter">
+						Get a new link
+					</TextLink>
+					.
 				</Alert>
 			)}
 		</section>
