@@ -29,9 +29,16 @@ vi.mock('#app/account-workflows-data.ts', () => ({
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: () => null }))
 vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: async () =>
+	requireAuthenticatedPageUser: async (
+		_request: Request,
+		_env: Env,
+		{ redirectTo }: { redirectTo: string },
+	) =>
 		(await mocks.readAuthenticatedAppUser()) ??
-		Response.redirect('https://kody.test/login', 302),
+		Response.redirect(
+			'https://kody.test/login?' + new URLSearchParams({ redirectTo }),
+			302,
+		),
 }))
 vi.mock('@tanstack/react-start', () => ({
 	createServerOnlyFn: <T>(fn: T) => fn,
@@ -138,6 +145,32 @@ beforeEach(() => {
 	mocks.loadAccountWorkflowsData.mockResolvedValue({ ok: true, workflows: [] })
 	mocks.loadAccountWorkflowDetail.mockResolvedValue({ id: 'dynwf-1' })
 })
+
+test.each([
+	[undefined, undefined, '/@acme/-/jobs'],
+	['1e3', undefined, '/@acme/-/jobs?work=1e3'],
+	[
+		'receipts',
+		otherJob,
+		'/@acme/-/jobs/' + encodeURIComponent(otherJob) + '?work=receipts',
+	],
+	['a&view=all', undefined, '/@acme/-/jobs?work=a%26view%3Dall'],
+] as const)(
+	'signing in returns to the requested Jobs view for %s',
+	async (work, jobId, expected) => {
+		mocks.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+		await expect(
+			loadJobsPage({ data: { orgSlug: 'acme', work, jobId } }),
+		).rejects.toMatchObject({
+			options: {
+				href:
+					'https://kody.test/login?' +
+					new URLSearchParams({ redirectTo: expected }),
+			},
+		})
+		expect(mocks.loadAccountJobList).not.toHaveBeenCalled()
+	},
+)
 
 test('an Owner reads every job and workflow', async () => {
 	await createEnv('owner')

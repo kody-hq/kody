@@ -1,5 +1,8 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import type { JobRowsForUserOptions } from '@kody-internal/shared/jobs/repo.ts'
+import type {
+	JobRow,
+	JobRowsForUserOptions,
+} from '@kody-internal/shared/jobs/repo.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	hydrateJobViewFromRunLog,
@@ -21,24 +24,8 @@ import type { JobSourceInspection, JobView } from './types.ts'
  * job execution graph (`run-kody-registry`, bundler, entitlements, …) on the
  * first cold-isolate capability dispatch.
  */
-export async function listJobs(
-	input: {
-		env: Env
-		userId: OwnerId
-		/** Only these jobs count toward `limit`/`offset` and get hydrated. */
-		visibleJobIds?: ReadonlySet<string>
-	} & JobRowsForUserOptions,
-) {
-	const { env: _env, userId, visibleJobIds, ...options } = input
-	const rows =
-		visibleJobIds || options.packageId !== undefined
-			? await listVisibleJobRows({
-					env: input.env,
-					userId,
-					visibleJobIds,
-					options,
-				})
-			: await jobsData(input.env).listJobsForUser({ userId, ...options })
+export async function listJobs(input: JobListInput) {
+	const rows = await listJobRows(input)
 	return hydrateJobViewsFromRunLog({
 		env: input.env,
 		userId: input.userId,
@@ -46,26 +33,62 @@ export async function listJobs(
 	})
 }
 
-async function listVisibleJobRows(input: {
+type JobListInput = JobRowsForUserOptions & {
 	env: Env
 	userId: OwnerId
+	packageId?: string
+	/** Only these jobs count toward limit/offset and get hydrated. */
 	visibleJobIds?: ReadonlySet<string>
-	options: JobRowsForUserOptions
-}) {
-	const { limit, offset = 0, ...options } = input.options
-	const rows = await jobsData(input.env).listJobsForUser({
-		userId: input.userId,
-		...options,
-	})
-	// A Jobs worker from before the package filter will ignore packageId.
-	// Apply both restrictions here before slicing or reading any run logs.
-	const visible = rows.filter(
-		({ record }) =>
-			(options.packageId === undefined ||
-				packageIdFromJobId(record.id) === options.packageId) &&
-			(!input.visibleJobIds || input.visibleJobIds.has(record.id)),
-	)
-	return visible.slice(offset, limit === undefined ? undefined : offset + limit)
+}
+
+async function listJobRows(input: JobListInput) {
+	const { env, userId, packageId, visibleJobIds, ...options } = input
+	const store = jobsData(env)
+	if (!visibleJobIds && packageId === undefined)
+		return store.listJobsForUser({ userId, ...options })
+	const { limit, offset = 0, ...filters } = options
+	if (limit === 0 || (visibleJobIds && offset >= visibleJobIds.size)) return []
+	const visible = ({ record }: JobRow) =>
+		(packageId === undefined || packageIdFromJobId(record.id) === packageId) &&
+		(!visibleJobIds || visibleJobIds.has(record.id))
+	try {
+		const rows = await store.listScopedJobsForUser({
+			userId,
+			...options,
+			packageId,
+			visibleJobIds: visibleJobIds && [...visibleJobIds],
+		})
+		return rows.filter(visible)
+	} catch (error) {
+		if (
+			!(error instanceof Error) ||
+			!error.message.includes('RPC receiver does not implement') ||
+			!error.message.includes('"listScopedJobsForUser"')
+		)
+			throw error
+	}
+
+	// During a Jobs-only rollback, page through the older API and count
+	// only matching rows. Stop as soon as the requested page is full.
+	const batchSize = 101
+	const result: Array<JobRow> = []
+	let matched = 0
+	for (let start = 0; ; start += batchSize) {
+		const rows = await store.listJobsForUser({
+			userId,
+			...filters,
+			limit: batchSize,
+			offset: start,
+		})
+		for (const row of rows) {
+			if (!visible(row)) continue
+			if (matched >= offset) result.push(row)
+			matched++
+			if (result.length === limit || matched === visibleJobIds?.size)
+				return result
+		}
+		if (rows.length < batchSize) return result
+	}
 }
 
 export async function getJob(input: {

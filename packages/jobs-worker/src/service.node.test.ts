@@ -43,7 +43,7 @@ function createService(db: D1Database) {
 	return new JobsService({ props: {} } as never, env)
 }
 
-test('job pages filter by the exact package before applying the limit and offset', async () => {
+test('job pages filter by exact package and grants before applying the limit and offset', async () => {
 	const { sqlite, db } = createJobsDb()
 	try {
 		const userId = 'owner'
@@ -51,15 +51,21 @@ test('job pages filter by the exact package before applying the limit and offset
 			'package-job:pkg-10:a',
 			'package-job:pkg-1:b',
 			'package-job:pkg-1:c',
+			'package-job:pkg-1:d',
 		])
 			insertJob(sqlite, { id, userId })
-		const rows = await createService(db).listJobsForUser({
+		const rows = await createService(db).listScopedJobsForUser({
 			userId,
 			packageId: 'pkg-1',
+			visibleJobIds: [
+				'package-job:pkg-10:a',
+				'package-job:pkg-1:c',
+				'package-job:pkg-1:d',
+			],
 			offset: 1,
 			limit: 1,
 		})
-		expect(rows.map((row) => row.id)).toEqual(['package-job:pkg-1:c'])
+		expect(rows.map((row) => row.id)).toEqual(['package-job:pkg-1:d'])
 	} finally {
 		sqlite.close()
 	}

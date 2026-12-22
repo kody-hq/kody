@@ -474,23 +474,31 @@ export async function listJobSearchPage(
 }
 
 export type JobRowsForUserOptions = {
-	packageId?: string
 	/** Only jobs that will run: enabled, kill switch off, not expired at this ISO time. */
 	runnableAt?: string
 	limit?: number
 	offset?: number
 }
 
+export type ScopedJobRowsForUserOptions = JobRowsForUserOptions & {
+	packageId?: string
+	visibleJobIds?: Array<string>
+}
+
 export async function listJobRowsByUserId(
 	db: D1Database,
 	userId: string,
-	options: JobRowsForUserOptions = {},
+	options: ScopedJobRowsForUserOptions = {},
 ): Promise<Array<JobRow>> {
 	const conditions = ['user_id = ?', 'deleted_at IS NULL']
 	const bindings: Array<unknown> = [userId]
 	if (options.packageId !== undefined) {
 		conditions.push('instr(id, ?) = 1')
 		bindings.push(buildPackageJobId(options.packageId, ''))
+	}
+	if (options.visibleJobIds !== undefined) {
+		conditions.push('id IN (SELECT value FROM json_each(?))')
+		bindings.push(JSON.stringify(options.visibleJobIds))
 	}
 	if (options.runnableAt !== undefined) {
 		conditions.push(
@@ -507,7 +515,7 @@ export async function listJobRowsByUserId(
 	}
 	const { results } = await db
 		.prepare(
-			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY enabled DESC, next_run_at ASC, name ASC${page}`,
+			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY enabled DESC, next_run_at ASC, name ASC, id ASC${page}`,
 		)
 		.bind(...bindings)
 		.all<Record<string, unknown>>()

@@ -197,16 +197,19 @@ export const loadJobsPage = createServerFn({ method: 'GET' })
 	)
 	.handler(async ({ data }) => {
 		const pathname = routes.orgJobs.href({ orgSlug: data.orgSlug })
+		const target = data.jobId
+			? pathname + `/${encodeURIComponent(data.jobId)}`
+			: pathname
+		const returnTo = data.work
+			? target + '?' + new URLSearchParams({ work: data.work })
+			: target
 		const [
 			scope,
 			{ loadAccountJobList },
 			{ loadDocumentHead },
 			{ loadResourceListScope },
 		] = await Promise.all([
-			jobsScope(
-				data.orgSlug,
-				data.jobId ? pathname + `/${encodeURIComponent(data.jobId)}` : pathname,
-			),
+			jobsScope(data.orgSlug, returnTo),
 			import('../../src/app/account-jobs-data.ts'),
 			import('./document-head.ts'),
 			import('#worker/authorization/authorize.ts'),

@@ -328,28 +328,29 @@ function createHarness(options?: {
 		],
 	}
 
+	const readPage = async (input: {
+		userId: string
+		packageId?: string
+		visibleJobIds?: Array<string>
+		limit?: number
+		offset?: number
+	}) => {
+		const matching = jobRows.filter(
+			(row) =>
+				row.user_id === input.userId &&
+				(!input.visibleJobIds || input.visibleJobIds.includes(row.id)) &&
+				(!input.packageId || packageIdFromJobId(row.id) === input.packageId),
+		)
+		const offset = input.offset ?? 0
+		const limit = input.limit
+		return matching.slice(
+			offset,
+			limit === undefined ? undefined : offset + limit,
+		)
+	}
 	const jobsDouble = {
-		listJobsForUser: vi.fn(
-			async (input: {
-				userId: string
-				packageId?: string
-				limit?: number
-				offset?: number
-			}) => {
-				const matching = jobRows.filter(
-					(row) =>
-						row.user_id === input.userId &&
-						(!input.packageId ||
-							packageIdFromJobId(row.id) === input.packageId),
-				)
-				const offset = input.offset ?? 0
-				const limit = input.limit
-				return matching.slice(
-					offset,
-					limit === undefined ? undefined : offset + limit,
-				)
-			},
-		),
+		listJobsForUser: vi.fn(readPage),
+		listScopedJobsForUser: vi.fn(readPage),
 		getJobById: vi.fn(async (input: { userId: string; jobId: string }) => {
 			return (
 				jobRows.find(

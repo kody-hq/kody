@@ -3,11 +3,15 @@ import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	listJobsForUser: vi.fn(),
+	listScopedJobsForUser: vi.fn(),
 	hydrateJobViewsFromRunLog: vi.fn(),
 }))
 
 vi.mock('./jobs-data.ts', () => ({
-	jobsData: () => ({ listJobsForUser: mocks.listJobsForUser }),
+	jobsData: () => ({
+		listJobsForUser: mocks.listJobsForUser,
+		listScopedJobsForUser: mocks.listScopedJobsForUser,
+	}),
 }))
 vi.mock('./schedule.ts', () => ({
 	toJobView: (record: { id: string }) => ({ id: record.id }),
@@ -20,7 +24,62 @@ vi.mock('./manager-client.ts', () => ({ getJobManagerDebugState: vi.fn() }))
 
 const { listJobs } = await import('./inspect.ts')
 
-test('a Jobs worker that ignores packageId still yields a package-scoped page', async () => {
+function jobPages(ids: Array<string>) {
+	mocks.listScopedJobsForUser
+		.mockReset()
+		.mockRejectedValue(
+			new TypeError(
+				'The RPC receiver does not implement the method "listScopedJobsForUser".',
+			),
+		)
+	mocks.listJobsForUser
+		.mockReset()
+		.mockImplementation(
+			async ({ limit, offset }: { limit: number; offset: number }) =>
+				ids.slice(offset, offset + limit).map((id) => ({ record: { id } })),
+		)
+	mocks.hydrateJobViewsFromRunLog.mockImplementation(
+		async (input: { jobs: Array<unknown> }) => input.jobs,
+	)
+}
+
+test('a later work page delegates the offset and limit to Jobs in one call', async () => {
+	const userId = ownerIdFromStored('org-1')
+	const id = 'package-job:pkg-1:400'
+	jobPages([])
+	mocks.listScopedJobsForUser.mockResolvedValueOnce([{ record: { id } }])
+	const jobs = await listJobs({
+		env: {} as Env,
+		userId,
+		packageId: 'pkg-1',
+		limit: 101,
+		offset: 400,
+	})
+	expect(jobs).toEqual([{ id }])
+	expect(mocks.listScopedJobsForUser).toHaveBeenCalledExactlyOnceWith({
+		userId,
+		packageId: 'pkg-1',
+		limit: 101,
+		offset: 400,
+	})
+	expect(mocks.listJobsForUser).not.toHaveBeenCalled()
+})
+
+test('a scoped query failure does not trigger an unfiltered read', async () => {
+	jobPages([])
+	mocks.listScopedJobsForUser.mockRejectedValueOnce(new Error('read failed'))
+	await expect(
+		listJobs({
+			env: {} as Env,
+			userId: ownerIdFromStored('org-1'),
+			packageId: 'pkg-1',
+			limit: 101,
+		}),
+	).rejects.toThrow('read failed')
+	expect(mocks.listJobsForUser).not.toHaveBeenCalled()
+})
+
+test('a previous Jobs worker still yields a package-scoped page', async () => {
 	const userId = ownerIdFromStored('org-1')
 	const env = {} as Env
 	const ids = [
@@ -28,15 +87,16 @@ test('a Jobs worker that ignores packageId still yields a package-scoped page', 
 		'package-job:pkg-1:b',
 		'package-job:pkg-1:c',
 	]
-	mocks.listJobsForUser.mockResolvedValue(ids.map((id) => ({ record: { id } })))
-	mocks.hydrateJobViewsFromRunLog.mockImplementation(
-		async (input: { jobs: Array<unknown> }) => input.jobs,
-	)
+	jobPages([
+		...Array.from({ length: 101 }, (_, i) => 'package-job:other:' + i),
+		...ids,
+	])
 	const input = { userId, env, packageId: 'pkg-1', limit: 1 }
 	expect(await listJobs({ ...input, offset: 1 })).toEqual([{ id: ids[2] }])
-	expect(mocks.listJobsForUser).toHaveBeenCalledWith({
+	expect(mocks.listJobsForUser).toHaveBeenLastCalledWith({
 		userId,
-		packageId: 'pkg-1',
+		limit: 101,
+		offset: 101,
 	})
 	expect(
 		await listJobs({
@@ -52,13 +112,7 @@ test('a Jobs worker that ignores packageId still yields a package-scoped page', 
 })
 
 test('visible jobs are paged and hydrated before the rest are read', async () => {
-	const rows = Array.from({ length: 150 }, (_, index) => ({
-		record: { id: `job-${index}` },
-	}))
-	mocks.listJobsForUser.mockResolvedValue(rows)
-	mocks.hydrateJobViewsFromRunLog.mockImplementation(
-		async (input: { jobs: Array<unknown> }) => input.jobs,
-	)
+	jobPages(Array.from({ length: 150 }, (_, i) => 'job-' + i))
 	const env = {} as Env
 	const userId = ownerIdFromStored('org-1')
 	const visibleJobIds = new Set(['job-120', 'job-130', 'job-140'])
@@ -72,7 +126,11 @@ test('visible jobs are paged and hydrated before the rest are read', async () =>
 	})
 
 	expect(jobs).toEqual([{ id: 'job-130' }, { id: 'job-140' }])
-	expect(mocks.listJobsForUser).toHaveBeenCalledWith({ userId })
+	expect(mocks.listJobsForUser).toHaveBeenLastCalledWith({
+		userId,
+		limit: 101,
+		offset: 101,
+	})
 	expect(mocks.hydrateJobViewsFromRunLog).toHaveBeenCalledWith({
 		env,
 		userId,
