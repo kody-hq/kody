@@ -162,6 +162,7 @@ export async function proveLegacyMigrationBindings(input: {
 			sessionId: null,
 		}
 		let credentialId: string | null
+		let identity: { createdAt: string; updatedAt: string }
 		let legacyHosts: Array<string>
 		let inject: unknown
 		let storedPlacement: Awaited<ReturnType<typeof getIntegrationFillPlacement>>
@@ -189,6 +190,7 @@ export async function proveLegacyMigrationBindings(input: {
 			)
 				continue
 			credentialId = found.credentialId
+			identity = found
 			legacyHosts = found.allowedHosts
 			inject = readCredentialInject(found.injectJson)
 			storedPlacement = found.placement
@@ -201,6 +203,14 @@ export async function proveLegacyMigrationBindings(input: {
 			})
 			credentialId = lookup.credentialId
 			if (!credentialId) continue
+			const version = await db
+				.prepare(
+					'SELECT created_at AS createdAt, updated_at AS updatedAt FROM user_integrations WHERE id = ?',
+				)
+				.bind(credentialId)
+				.first<typeof identity>()
+			if (!version) continue
+			identity = version
 			try {
 				await assertCanUseIntegration({
 					env,
@@ -230,7 +240,11 @@ export async function proveLegacyMigrationBindings(input: {
 				name: key,
 			})
 		}
-		if (!credentialId) continue
+		if (
+			!credentialId ||
+			!(Date.parse(identity.createdAt) <= Date.parse(baseline.createdAt))
+		)
+			continue
 		const candidate = await findCredentialById({
 			db,
 			ownerId: owner,
@@ -274,16 +288,6 @@ export async function proveLegacyMigrationBindings(input: {
 			.bind(owner, candidate.name, kind === 'oauth' ? 'integration' : 'secret')
 			.first<{ count: number }>()
 		if (matches?.count !== 1) continue
-		const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
-		const identity = await db
-			.prepare(`SELECT created_at, updated_at FROM ${table} WHERE id = ?`)
-			.bind(credentialId)
-			.first<{ created_at: string; updated_at: string }>()
-		if (
-			!identity ||
-			!(Date.parse(identity.created_at) <= Date.parse(baseline.createdAt))
-		)
-			continue
 		candidates.push({
 			provider: candidate.provider,
 			kind,
@@ -291,7 +295,7 @@ export async function proveLegacyMigrationBindings(input: {
 			legacyMapped,
 			credentialName: candidate.name,
 			credentialId,
-			credentialWriteFence: identity.updated_at,
+			credentialWriteFence: identity.updatedAt,
 			restriction,
 		})
 	}

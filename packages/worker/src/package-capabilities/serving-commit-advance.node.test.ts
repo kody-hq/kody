@@ -523,6 +523,7 @@ test.each([
 	'pending owner approval',
 	'ambiguous',
 	'new credential',
+	'policy changed during proof',
 	'blank baseline',
 	'incomplete',
 	'wider host',
@@ -781,6 +782,18 @@ test.each([
 	compute.entriesByCommit.set('commit-b', [storage])
 	await site.publish('commit-b')
 	if (scenario === 'superseded') await site.publish('commit-c')
+	if (scenario === 'policy changed during proof') {
+		const prepare = db.prepare.bind(db)
+		const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+			if (sql.startsWith('SELECT COUNT(*) AS count FROM credentials')) {
+				spy.mockRestore()
+				site.sqlite.exec(
+					"UPDATE secret_entries SET inject_json = NULL, updated_at = '2999-01-01T00:00:00Z' WHERE id = 'legacy-mail'",
+				)
+			}
+			return prepare(sql)
+		})
+	}
 	const advance = () =>
 		advanceServingCommit({
 			env: site.env,
@@ -794,46 +807,34 @@ test.each([
 		if (!(await advance())) await site.approveLive()
 		await site.expectEveryoneOn('commit-b')
 	}
+	const query = (sql: string) => db.prepare(sql).all()
 	const mappings = () =>
-		db
-			.prepare(
-				'SELECT id, credential_ids_json, grandfathered_json FROM credential_mappings',
-			)
-			.all()
-	const needsMailApproval = [
-		'pending owner approval',
-		'removed mapping',
-		'previously removed mapping',
-		'declined mapping',
-		'revoked mapping',
-		'different credential',
-		'providerless Key with explicit provider',
-	].includes(scenario)
-	const otherApprovals: Partial<Record<typeof scenario, Array<string>>> = {
+		query(
+			'SELECT id, credential_ids_json, grandfathered_json FROM credential_mappings',
+		)
+	const approvals: Partial<Record<typeof scenario, Array<string>>> = {
+		'pending owner approval': ['mail'],
+		'removed mapping': ['mail'],
+		'previously removed mapping': ['mail'],
+		'declined mapping': ['mail'],
+		'revoked mapping': ['mail'],
+		'different credential': ['mail'],
+		'providerless Key with explicit provider': ['mail'],
+		'policy changed during proof': ['mail'],
 		'blank baseline': [],
 		incomplete: [],
 		'unchanged need': [],
 		'ambiguous need mode': ['mailApi'],
 	}
-	const expectedApprovals = needsMailApproval
-		? ['mail']
-		: otherApprovals[scenario]
-	if (expectedApprovals) {
-		await expect(
-			loadLegacyMigrationApprovalKeys({
-				db,
-				orgId: ownerId,
-				packageId,
-				commit: 'commit-b',
-			}),
-		).resolves.toEqual(new Set(expectedApprovals))
+	if (approvals[scenario]) {
+		const input = { db, orgId: ownerId, packageId, commit: 'commit-b' }
+		const keys = await loadLegacyMigrationApprovalKeys(input)
+		expect(keys).toEqual(new Set(approvals[scenario]))
 	}
 	const audit = () =>
-		db
-			.prepare(
-				"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
-			)
-			.all()
+		query(
+			"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
+		)
 	if (
 		[
 			'positive',
@@ -855,18 +856,16 @@ test.each([
 				grandfathered_json: JSON.stringify({ hosts: [host], inject }),
 			},
 		])
-		expect((await audit()).results).toEqual([
+		const audited = (await audit()).results
+		expect(audited).toEqual([
 			{
 				payload_json: expect.stringContaining('legacy_migration_grandfathered'),
 			},
 		])
-		expect((await audit()).results[0]?.payload_json).not.toContain(
-			'legacy-mail',
-		)
+		expect(audited[0]?.payload_json).not.toContain('legacy-mail')
 		await advance()
-		expect((await mappings()).results).toHaveLength(
-			scenario === 'unique need mode' ? 2 : 1,
-		)
+		const count = scenario === 'unique need mode' ? 2 : 1
+		expect((await mappings()).results).toHaveLength(count)
 		expect((await audit()).results).toHaveLength(1)
 	} else {
 		expect((await audit()).results).toHaveLength(0)
