@@ -421,6 +421,8 @@ export function Page() {
 				title="Start with the deals in your inbox"
 				growth="As the team grows, ask your agent to turn those same deals into a forecast, a customer onboarding plan and the first draft of your investor update."
 				prompt="Build a sales tracker from my recent emails and calendar. Show the next step for each deal and remind me on Friday if I owe anyone a reply."
+				requirements="Confirm the inbox, calendar, date range, sales stages and Friday reminder time. Link each deal to the conversations behind it. Track company, contact, owner, stage, last touch, next action and due date. Separate commitments I made from replies I’m waiting for."
+				testCase="Try two threads for one deal, two separate deals at one company and a meeting that was rescheduled. Show a deduplicated Friday list of only the follow-ups I owe, with missing dates clearly marked."
 			/>
 		</ForPage>
 	)

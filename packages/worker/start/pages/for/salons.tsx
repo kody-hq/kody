@@ -628,6 +628,8 @@ export function Page() {
 				title="Try the next opening in your book"
 				growth="Ask your agent to remember formulas, time the next booking and calculate each stylist’s share. You can run the chair from the calendar you already check."
 				prompt="Compare my waitlist with gaps in Google Calendar. Match the stylist, service length and travel time. Show me who fits and draft the first text."
+				requirements="Ask which calendars, service durations, cleanup buffers, stylist skills and waitlist priorities to use. Check availability, client preferences, contact consent and stated travel time. List eligible clients in order with reasons. Recheck the opening before any offer."
+				testCase="Try a cancellation where one person needs a longer service, one can’t arrive in time and one fits. Show a single draft offer. If someone fills the gap, withdraw the draft without contacting anyone or moving a booking."
 			/>
 		</ForPage>
 	)

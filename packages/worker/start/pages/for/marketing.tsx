@@ -786,6 +786,8 @@ export function Page() {
 				title="Try one brief"
 				growth="Tell your agent which results matter. It can follow a campaign from the first draft to a sale and put the lesson back into your next brief."
 				prompt="Turn this brief into a landing page, two ads and an email. Keep the offer in one place so I can change it everywhere. Give me a private preview before publishing."
+				requirements="Ask for the audience, approved claims, channels, offer, deadline, timezone, destination URL and brand examples. Use one editable offer for the page, ads and email. Include subject line, calls to action and tracking links. Show which claims still need evidence."
+				testCase="Change the discount and end date once. Show all four previews with matching terms and working links. Flag any length or approval problem. Do not publish, contact subscribers or spend ad budget."
 			/>
 		</ForPage>
 	)

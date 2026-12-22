@@ -735,6 +735,8 @@ export function Page() {
 				title="Start with the deck you dread"
 				growth="Ask your agent to follow the work behind each chart too. A client’s email can approve a creative, change next month’s plan or flag work outside the retainer."
 				prompt="Fill our Google Slides template from this client’s ad spend and HubSpot bookings each month. Flag any change over 20% and ask me for context before drafting the summary."
+				requirements="Confirm the client, accounts, reporting month, currency, attribution window, booking definition and comparison period. Use HubSpot for confirmed bookings. Deduplicate bookings, reconcile ad spend by channel and link each chart to its source. Work on a private copy of the template."
+				testCase="Compare two complete months. Show how a 38% increase gets flagged, how an exact 20% change is handled and how a zero baseline is labeled. Leave unverified causes out of the narrative and keep other clients’ data out."
 			/>
 		</ForPage>
 	)

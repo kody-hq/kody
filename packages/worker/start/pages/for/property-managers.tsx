@@ -824,6 +824,8 @@ export function Page() {
 				title="Test it on the last leak"
 				growth="Ask your agent to follow a repair through to the owner’s statement. A vendor’s “done” text could start the inspection, collect the invoice and update the tenant."
 				prompt="Make a repair request form for tenants. Look up the unit’s spending limit and approved vendors in AppFolio. Show me who needs to approve the work before dispatch."
+				requirements="Ask which properties to include and confirm the owner rules, spending thresholds, emergency procedures and vendor list for each. Match the tenant to the unit, collect the issue and optional photo, then show the approval path. Keep entry codes and unrelated tenant data private."
+				testCase="Try a quote at the limit, one above it and a leak without a price. Use the owner’s actual boundary rule. Escalate missing information and urgent cases for human review without dispatching or committing funds."
 			/>
 		</ForPage>
 	)

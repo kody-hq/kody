@@ -450,6 +450,8 @@ export function Page() {
 				title="Start with the ticket everyone’s avoiding"
 				growth="Ask your agent to spot the next 40 tickets about the same bug. It can gather evidence for engineering and queue a personal reply for each customer when the fix ships."
 				prompt="Pull this customer’s Shopify order, Stripe charges and past replies into one view beside the Zendesk ticket. Draft a response with links to the records for me to check."
+				requirements="Ask for one Zendesk ticket and confirm how to match the customer across systems. Verify the order and payment IDs before linking. Show the timeline, source links, applicable policy and unanswered questions privately. Separate the customer reply from internal notes."
+				testCase="Try two people with the same name and a paused subscription with a later charge. Stop on an uncertain match. Show a draft with no internal links or promised refund. Don’t post a reply, issue credit or change the account."
 			/>
 		</ForPage>
 	)

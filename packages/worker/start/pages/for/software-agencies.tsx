@@ -412,6 +412,8 @@ export function Page() {
 				title="Start with the job you’ve built twice"
 				growth="Ask your agent to add onboarding, support and monthly reports to the same software. Each client can get a different experience while your team maintains one shared version."
 				prompt="Turn this order sync into a tool I can set up for each client. Keep credentials and run history separate. Show me how to change one client’s return rules without affecting the others."
+				requirements="Ask for a sample sync, source and destination schemas, client access rules, order identifiers and return policies. Separate shared logic from per-client settings. Scope credentials, records, logs and retries to one client. Show field mappings and a preview of proposed writes."
+				testCase="Use two test clients with the same order ID and different return rules. Replay a failed import and change just one policy. Verify no duplicate orders, cross-client access or changes to the other client."
 			/>
 		</ForPage>
 	)

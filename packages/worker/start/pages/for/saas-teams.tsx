@@ -350,6 +350,8 @@ export function Page() {
 				title="Start with one support request"
 				growth="Give your agent the next request support sends engineering. Build the controls into the screens you already use, with the same permissions and history for every change."
 				prompt="Give support a tool to extend a trial by up to 14 days. Show the old and new dates, require a reason and log who approved it. Start with a test account."
+				requirements="Ask which test environment and roles to use, how the 14-day cap applies across repeat requests and how to handle expired or paid accounts. Check permissions on each action. Record account, actor, reason, old and new expiry, approval and time."
+				testCase="Show a permitted extension, a 15-day request, a repeated click and a user without access. Reject or route exceptions for review and prevent double extensions. Do not touch live accounts or billing."
 			/>
 		</ForPage>
 	)

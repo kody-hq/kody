@@ -594,6 +594,8 @@ export function Page() {
 				title="Try it on the next “small change”"
 				growth="Decide what a client’s yes should set in motion. It could book studio time, update the project price and put the extra work on the next Stripe invoice."
 				prompt="Compare each client request with my signed proposal. Price anything extra using my rates and draft a short note asking for approval before I start."
+				requirements="Ask for the signed scope, approved changes, included revision count, currency, rates and client request. Cite the clause behind each decision. Separate included work from new work, show the price calculation and call out any effect on the delivery date."
+				testCase="Try six approved designs and a request for a seventh. Price only the extra design. Show what changes if it was already covered by an amendment. Never treat a request as acceptance of a fee."
 			/>
 		</ForPage>
 	)

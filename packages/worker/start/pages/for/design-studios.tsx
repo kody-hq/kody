@@ -816,6 +816,8 @@ export function Page() {
 				title="Start with the proof in your inbox"
 				growth="Tell your agent what counts as approval. That same reply can unlock the print files, archive the proof and put any extra rounds on the invoice."
 				prompt="Put the comments on this proof next to the artwork they refer to. Combine repeats, flag contradictions and give me one question to send the client."
+				requirements="Ask for the exact proof version, approved feedback channels and final decision maker. Record the page or artboard, location, author, date and source link for each note. Keep earlier versions separate. Distinguish a request, a question and explicit approval."
+				testCase="Try two people requesting the same edit, a conflicting direction and a note on an old proof. Show one combined edit with both sources, one decision for the client and a separate stale note."
 			/>
 		</ForPage>
 	)

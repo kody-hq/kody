@@ -810,6 +810,8 @@ export function Page() {
 				title="Start with a photo of the whiteboard"
 				growth="Ask your agent to follow a request all the way to payment. A yes in Slack could start a vendor check, reserve budget and give finance the paperwork."
 				prompt="Turn this sketch into a purchase request form. Show who approves each amount, ask about missing rules and let me test a few requests without notifying anyone."
+				requirements="Ask me to confirm the steps you read from the sketch, currencies, amount boundaries, substitute approvers, effective dates and exceptions. Show the selected route and rule behind every step. Keep a record of decisions. Prevent self-approval and stop on conflicting rules."
+				testCase="Test amounts just below, exactly at and just above each limit. Repeat with the approver away and above the substitute’s authority. Missing coverage should go to review, never automatic approval or payment."
 			/>
 		</ForPage>
 	)

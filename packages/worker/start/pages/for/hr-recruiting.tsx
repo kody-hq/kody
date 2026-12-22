@@ -406,6 +406,8 @@ export function Page() {
 				title="Start with your next hire"
 				growth="Ask your agent to follow the employee from the offer through their first review. A change to the start date can move every task and reminder with it."
 				prompt="Make a first-week checklist from our handbook. Assign a person and a due date to each step. For remote hires, work backward from the laptop delivery date."
+				requirements="Ask for the role, location, start date, work calendar, handbook version, responsible teams and equipment lead times. Track owner, dependency, due date and completion for each task. Keep payroll and personal details out of shared checklists."
+				testCase="Compare an office hire with a remote hire starting after a holiday. Move the start date and show which open tasks shift. Preserve completed work and flag impossible delivery dates. Don’t order hardware or provision access."
 			/>
 		</ForPage>
 	)

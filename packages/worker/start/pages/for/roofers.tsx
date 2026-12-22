@@ -872,6 +872,8 @@ export function Page() {
 				title="Replay last month’s storm"
 				growth="Ask your agent to follow each roof from first knock to final payment. A rep’s photos can become the inspection report, the crew’s material list and the owner’s update."
 				prompt="Map last month’s hail against our customer addresses. Group inspections by street and give each rep a route to review. Keep booked inspections off the list."
+				requirements="Ask for the storm dates, hail data source, service area, customer list, bookings and rep capacity. Map only confirmed addresses and label the observation time and hail estimate. Separate reported weather from verified roof damage. Exclude opt-outs and existing appointments."
+				testCase="Try a duplicate address, a booked customer and a location outside the storm area. Show a route per rep with no repeats, a reason for each exclusion and a review list for uncertain matches. Don’t contact homeowners."
 			/>
 		</ForPage>
 	)

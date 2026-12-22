@@ -66,3 +66,24 @@ test('every audience page is readable without JavaScript', async ({
 	}
 	expect((await request.get('/for/nobody')).status()).toBe(404)
 })
+
+test('copy includes the request and all the instructions shown in the preview', async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+	await page.goto('/for/landscapers')
+	await waitForClientHydration(page)
+	const preview = page.getByText('Review the full prompt', { exact: true })
+	await preview.click()
+	const request = page.locator('article blockquote').last()
+	const details = page.locator('article details').filter({ has: preview })
+	const paragraphs = await details.locator('p').allInnerTexts()
+	expect(paragraphs.join(' ')).toContain('narrow gate')
+	const expected = [await request.innerText(), ...paragraphs].join('\n\n')
+	await preview.click()
+	await page.getByRole('button', { name: 'Copy this for your agent' }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toBe(expected)
+})

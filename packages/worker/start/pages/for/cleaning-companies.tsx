@@ -737,6 +737,8 @@ export function Page() {
 				title="Plan for the next sick call"
 				growth="The same schedule can handle keys, proof of service and payroll. Tell your agent which details belong in a cleaner’s text and which go on the client’s invoice."
 				prompt="Use our schedule and key log to suggest a backup for each building. Check alarm training and overtime before you put anyone on the list. Let me pick who to call."
+				requirements="Ask which shift needs cover, which buildings it includes and where to check availability, travel time, key custody, training and approved hour limits. Rank eligible cleaners by extra travel, then hours. Show exclusions privately with reasons. Keep access codes out of messages."
+				testCase="Try a cleaner with the right key but expired training, another already booked and one qualified backup. Show only the eligible person. If nobody qualifies, flag the shift for me instead of assigning it."
 			/>
 		</ForPage>
 	)

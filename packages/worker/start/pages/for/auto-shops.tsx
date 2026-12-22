@@ -461,6 +461,8 @@ export function Page() {
 				title="Try it on the car in bay two"
 				growth="Once the customer says yes, ask Kody to check parts, reserve a bay and text a pickup time. Your tech can do the whole job from the shop phone."
 				prompt="Turn my tech’s notes and photos into a repair estimate using our labor rates. Separate what needs fixing now from what can wait. Show me the text before it goes out."
+				requirements="Ask for the vehicle, technician’s findings, approved labor guide, parts prices, markup and tax rules. Show hours × rate, parts, fees and total by repair. Use only urgency labels the technician supplied. Include a pickup estimate only when parts availability and bay time are confirmed."
+				testCase="Try a brake job with an optional repair and a missing parts price. Show the confirmed subtotal, flag the missing price and leave the pickup time open. Never treat a draft as repair authorization."
 			/>
 		</ForPage>
 	)

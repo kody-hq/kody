@@ -875,6 +875,8 @@ export function Page() {
 				title="Start with one buyer"
 				growth="Use those same notes all the way to closing. Ask your agent to draft the offer checklist, track dates and remind you about Biscuit when you write the anniversary card."
 				prompt="Turn my showing notes into a checklist for this buyer. Compare it with new listings and flag anything we need to confirm with the listing agent before a visit."
+				requirements="Confirm the buyer’s must-haves, preferences, budget, listing source and search area. Use property features only. For each criterion show a match, a conflict or an unknown, with the source and date. Keep private buyer notes out of any draft questions."
+				testCase="Compare a confirmed four-foot fence, an unspecified fence and a listing without a yard. Show what passes, what fails and what needs confirmation. Don’t infer missing facts from photos or book showings."
 			/>
 		</ForPage>
 	)

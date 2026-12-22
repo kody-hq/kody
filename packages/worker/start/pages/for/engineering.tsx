@@ -710,6 +710,8 @@ export function Page() {
 				title="Start with the test everyone reruns"
 				growth="Keep handing off the chores between a commit and a release. Your agent can build the checks, update the docs and bring the decisions back to the pull request."
 				prompt="Find tests that passed on a rerun with no code change in the last month of GitHub Actions. Group failures by cause and show me how to reproduce the most common one."
+				requirements="Ask which repository, workflows, branches and date range to analyze. Pair runs only when commit, test, environment and relevant inputs match. Count unique failures, link logs and record runtime versions. Separate likely infrastructure problems from test failures and mark guesses."
+				testCase="Show one confirmed rerun pair and one passing run after a code change that must be excluded. Give me a local reproduction command and say whether you actually reproduced it. Don’t rerun CI or change the repo."
 			/>
 		</ForPage>
 	)

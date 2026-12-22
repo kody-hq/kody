@@ -884,6 +884,8 @@ export function Page() {
 				title="Try the idea you bought a domain for"
 				growth="A neighbor wants to reserve a saw for Saturday. Ask your agent for reservations, then a repair fund or a pickup map. The site can grow with the neighborhood."
 				prompt="Build a site where neighbors list tools and request a pickup date. Start with one street. Let me try both sides of a loan before we invite anyone."
+				requirements="Ask how neighbors join, how long loans last and what details can be shared. Include sign-in, item availability, pickup and return dates, owner approval and a way to cancel or mark an item returned. Hide home addresses and contact details from public listings."
+				testCase="Using two test accounts, list a ladder, request it, approve the loan and return it. Block overlapping approvals and make the ladder available again after return. Keep the site private and invitations off."
 			/>
 		</ForPage>
 	)

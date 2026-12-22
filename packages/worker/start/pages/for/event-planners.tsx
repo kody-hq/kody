@@ -888,6 +888,8 @@ export function Page() {
 				title="Try a delay on your next timeline"
 				growth="Ask your agent to connect the seating plan, loading dock and budget. Adding one table could update the caterer’s count and flag an extra rental before you say yes."
 				prompt="Make a timeline from my vendor list and schedule. Show me what moves if the shuttle runs late, keep sunset photos fixed and draft a separate update for each vendor."
+				requirements="Ask for the event date, timezone, venue travel times, vendor contacts, hard deadlines and which events can move or shorten. Keep the original plan. Show each affected start, finish, dependency and reason for moving it. Give each vendor only their own changes."
+				testCase="Model a 20-minute shuttle delay. Keep the agreed photo window fixed. If the remaining events cannot fit, show the conflict and let me choose what to shorten. Do not edit calendars or send messages."
 			/>
 		</ForPage>
 	)

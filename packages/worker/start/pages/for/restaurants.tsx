@@ -682,6 +682,8 @@ export function Page() {
 				title="Start with tonight’s specials"
 				growth="Ask your agent to use tonight’s sales for tomorrow’s prep, margins and produce order. Your cook can get a prep list while you review a text to the supplier."
 				prompt="Make a board that shows how many specials are left as orders come into Toast. Warn the host at three portions and let the kitchen confirm when a dish sells out."
+				requirements="Ask for the service date, starting portions, Toast item IDs, modifiers, shared ingredients and how the kitchen handles voids and refires. Count each order event once. Show remaining portions, last update and who confirmed a sellout. Flag stale data."
+				testCase="Start at five portions. Simulate an order for two, a duplicate event, a void and a sellout. Show when the host would be warned and what requires kitchen confirmation. Do not edit Toast or the public menu."
 			/>
 		</ForPage>
 	)

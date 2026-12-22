@@ -1119,6 +1119,8 @@ export function Page() {
 				title="Try Monday’s math lesson"
 				growth="Tell your agent how you run the week. Monday’s work can shape Tuesday’s groups, a substitute’s plan and a draft note home, all in the folders you already use."
 				prompt="Turn my fractions lesson into three versions with the same learning goal. Use shorter sentences in one and add a challenge to another. Show them side by side before I print."
+				requirements="Ask for the grade, learning goal, original worksheet, reading needs and lesson length. Use anonymous examples. Keep the same core math and context across all versions. Include a separate answer key, show the calculations and explain which wording or difficulty changed."
+				testCase="Check each answer against the original goal. Preview the standard, shorter and challenge versions as a student, with no answer key or student identifiers visible. Leave classroom folders and grades untouched."
 			/>
 		</ForPage>
 	)

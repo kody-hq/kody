@@ -392,6 +392,8 @@ export function Page() {
 				title="Start with the slide clients keep asking about"
 				growth="Ask your agent to carry the priorities into staffing and budgets. The client can keep working in their spreadsheet while your method keeps working after you leave."
 				prompt="Turn my priority matrix into a tool my client can use every Monday. Let them enter current fuel costs and see which projects move up the list and why."
+				requirements="Ask for my scoring matrix, units, weights, tie rules, fuel price source and an example ranking I trust. Keep the original model intact. Let the client compare two scenarios with the inputs, score breakdown and reason for each change visible."
+				testCase="Reproduce my original ranking first. Change only fuel cost and show which scores moved and why. If a weight or unit is missing, identify it and stop the calculation."
 			/>
 		</ForPage>
 	)

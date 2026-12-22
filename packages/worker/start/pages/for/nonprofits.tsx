@@ -520,6 +520,8 @@ export function Page() {
 					title="Start with last week’s gifts"
 					growth="A packing list can do more than thank a donor. Ask your agent to use it to plan Saturday’s shifts, track supplies and prepare the numbers for your grant report."
 					prompt="Match last week’s donations to our packing records. Draft a note for each donor using only details we can verify. Flag anything we can’t trace."
+					requirements="Ask for the reporting week, donation records, gift restrictions, refund log, packing records and donor contact preferences. Only connect a gift to specific boxes when the records support it. Distinguish pooled impact from individual attribution. Keep beneficiary details private."
+					testCase="Try a restricted gift, an anonymous gift and a refunded donation. Show the evidence behind any impact claim and suppress ineligible messages. Don’t issue tax receipts or send donor mail."
 				/>
 			</div>
 		</ForPage>

@@ -683,6 +683,8 @@ export function Page() {
 				title="Start with the number you had to explain last week"
 				growth="Once the check knows which tables depend on each other, ask it to warn the people using bad numbers and prepare a fix for review in GitHub."
 				prompt="After each dbt run, compare signups with the last four matching weekdays. Break out iPhone events and show me the query behind any unusual drop."
+				requirements="Confirm the dbt job, warehouse, signup definition, unique key, timezone, event mapping and alert threshold. Compare equivalent completed intervals, including a separate iPhone breakdown. Show counts, baseline, percentage change, freshness, source tables and read-only SQL."
+				testCase="Replay a normal day, a late data load and a renamed iPhone event. Distinguish missing data from a real drop. Flag a zero baseline without dividing by it. Produce one draft alert per affected run."
 			/>
 		</ForPage>
 	)

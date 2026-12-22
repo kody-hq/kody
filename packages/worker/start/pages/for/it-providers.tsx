@@ -1126,6 +1126,8 @@ export function Page() {
 				title="Start with your noisiest client"
 				growth="Put each fix to work across the other offices you manage. Ask your agent to update the inventory, check for the same risk elsewhere and draft each client’s report."
 				prompt="Group yesterday’s alerts by site and likely cause. Show me one ticket per outage with the affected devices, the last known configuration and the spare we should bring."
+				requirements="Ask for the client, site, local date, monitoring feed, inventory and ticket system. Correlate alerts by device dependencies and time. Link evidence, separate facts from likely causes and check spare compatibility and stock. Exclude secrets from ticket text."
+				testCase="Replay a switch failure with downstream alerts and a separate incident at another site. Draft two tickets, preserve the original alerts and flag stale inventory. Never change devices or dispatch a technician."
 			/>
 		</ForPage>
 	)

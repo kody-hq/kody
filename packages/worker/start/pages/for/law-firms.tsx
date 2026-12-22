@@ -501,6 +501,8 @@ export function Page() {
 				title="Start with a matter you’ve closed"
 				growth="Ask your agent to carry the details you approve into intake, forms and time entries. Your team can keep working in the matter file it already uses."
 				prompt="Use our firm’s rules to draft a timeline for this closed matter. Show the source and calculation for each date so I can compare it with the file. Leave the live calendar alone."
+				requirements="Ask for a redacted file, jurisdiction, triggering event, service method, governing rules, court orders and holiday calendar. Use only the materials the firm approves. Show the source page, counting method and every adjustment. Keep disputed dates separate for attorney review."
+				testCase="Compare the draft against a known closed timeline with a weekend or holiday. Highlight differences and missing authorities. Never infer a controlling rule, calendar a deadline or contact a client."
 			/>
 		</ForPage>
 	)

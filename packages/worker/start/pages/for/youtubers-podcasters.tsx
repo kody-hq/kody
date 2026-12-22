@@ -659,6 +659,8 @@ export function Page() {
 				title="Start with your last episode"
 				growth="Teach your agent the rest of your show. From the guest’s first email to a listener’s question a year later, it can keep the releases, clips and sources together."
 				prompt="Turn this transcript into chapters and five clip ideas with exact timecodes. Check the sponsor read against the brief. Put everything in one document for my editor."
+				requirements="Ask for the final cut, timecoded transcript, sponsor brief and preferred clip lengths. Use the final cut’s timebase. Include chapter start times, clip in and out points, exact quotes and why each clip works. Match each sponsor requirement to a timestamp or mark it missing."
+				testCase="Check that every time falls inside the cut and the clips do not repeat. If fewer than five qualify or the transcript lacks timing, explain the gap instead of inventing clips. Leave publishing and sponsor contact to me."
 			/>
 		</ForPage>
 	)

@@ -722,6 +722,8 @@ export function Page() {
 				title="Start with one figure"
 				growth="Ask your agent to carry the same source links into new analyses, figures and grant reports. A reviewer’s question can take you straight back to the original record."
 				prompt="Link each point in this figure to the source file, sample ID and analysis script. Let me click through to the originals. Mark missing links instead of guessing."
+				requirements="Ask for the figure version, sample key, source files, processing steps and analysis revision. Trace each point through transformations to the original data. Capture file paths, parameters, units and version IDs. Mark aggregates as linked to all contributing samples."
+				testCase="Check one known point, one duplicate sample ID and one missing source. Show the full path for the known point and explicit gaps for the others. Preserve originals and do not infer a cause from a correlation."
 			/>
 		</ForPage>
 	)

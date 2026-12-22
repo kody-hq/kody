@@ -503,6 +503,8 @@ export function Page() {
 				title="Start with last night’s calls"
 				growth="Tell your agent what the crew needs next. A photo from the customer can help prepare a parts list, a quote and a reminder for next year’s service."
 				prompt="Make an after-hours form that collects the address, issue and a photo. Use my on-call rules to suggest who gets each job. Let me test it on last week’s calls."
+				requirements="Ask for service areas, on-call rotation, timezone, escalation policy and the fields dispatch requires. Make the photo optional. Separate urgent calls from next-day bookings using only our written rules. Show the proposed technician, reason and fallback when nobody is available."
+				testCase="Replay a routine call, an urgent call during a shift change and an incomplete address. Escalate uncertainty to the dispatcher. Don’t give repair instructions, promise an arrival time or contact a technician."
 			/>
 		</ForPage>
 	)

@@ -415,6 +415,8 @@ export function Page() {
 				title="Start with one client’s shoebox"
 				growth="Ask your AI agent to build on that same client history. It could spot a missing statement in February and have the year’s review notes waiting in March."
 				prompt="Match this client’s receipts to QuickBooks each Friday. Show me unmatched charges over $25 in one draft email. Leave anything you’re unsure about for me to review."
+				requirements="Ask which QuickBooks company, bank or card accounts, receipt folder and Friday cutoff to use. Match by amount, currency, merchant and date using a date window I confirm. Keep clients separate. Link each charge to its evidence. Put uncertain matches in my review list, never in the client email."
+				testCase="Try a duplicate photo, two equal charges and a receipt that arrives late. Only a confirmed missing receipt above $25 should make the draft. Show that rerunning removes resolved items without repeating requests."
 			/>
 		</ForPage>
 	)

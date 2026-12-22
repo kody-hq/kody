@@ -472,7 +472,9 @@ export function Page() {
 				slug="open-source"
 				title="Try it on 50 open issues"
 				growth="Teach your agent how you ship. An issue can lead to a failing test, a patch for review and a thank-you in the release notes, all in GitHub."
-				prompt="Group 50 open GitHub issues by likely cause. Link duplicates to the original report and draft replies using our docs. Leave closing and posting to me."
+				prompt="Group 50 open GitHub issues by likely cause. Suggest links to original reports for duplicates and draft replies using our docs. Leave closing and posting to me."
+				requirements="Ask which repository, labels and contribution guide apply. Start with the 50 oldest open issues, excluding pull requests. Link each proposed duplicate to the strongest matching report and cite the evidence. Keep regressions and uncertain cases separate for a maintainer."
+				testCase="Try two reports with the same cause, a similar title with a different cause and a possible regression. Show your grouping and draft replies. Don’t post, label, close or run code from issue reports."
 			/>
 		</ForPage>
 	)

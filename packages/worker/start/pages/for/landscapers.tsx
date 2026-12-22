@@ -461,6 +461,8 @@ export function Page() {
 				title="Try it on the next yard you walk"
 				growth="Once a quote gets a yes, ask your agent to plan the route, text crews when rain changes it and draft the QuickBooks invoice when they text “done.”"
 				prompt="Use my prices to turn a voice note into a QuickBooks estimate. Ask about gate width and haul-away, then show me labor and materials before I send it."
+				requirements="Ask for my price list, crew rates, minimum charge, tax rules and QuickBooks company. Extract quantities and units from the walkthrough. Confirm access, equipment, disposal and any uncertain measurements. Show labor hours × rate, materials, haul-away and total in a draft estimate."
+				testCase="Price the same yard twice, once with loader access and once with a narrow gate. Use my hand-work rate and show the difference. Leave missing prices open. A corrected voice note should revise the same draft."
 			/>
 		</ForPage>
 	)

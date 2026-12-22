@@ -853,6 +853,8 @@ export function Page() {
 				title="Try the last change an owner asked for"
 				growth="Tell your agent who needs to know when the owner signs. That one signature could update the budget, move the drywall crew and change Friday’s draw."
 				prompt="Turn my job site notes into a change order with labor, materials and days added. Show me the draft before it goes to the owner for a signature."
+				requirements="Ask for the current signed scope, plan revision, rates, markup, taxes and schedule constraints. Identify the change from the original plan. Show additions and credits, revised total, dependencies and proposed finish date. Keep the old contract intact."
+				testCase="Try moving a pantry door after framing. Include rework, credit unused materials and flag any unconfirmed subcontractor cost. A repeated note must update the draft without creating another charge or authorizing work."
 			/>
 		</ForPage>
 	)

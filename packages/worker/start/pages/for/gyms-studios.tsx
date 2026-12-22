@@ -600,6 +600,8 @@ export function Page() {
 				title="Find the regulars you haven’t seen"
 				growth="Use the same class history to plan the next schedule, find a sub or fill a canceled spot. Coaches can get just the names they need before class."
 				prompt="Use our class history to find regulars who missed two usual sessions. Skip vacation holds and draft a personal check-in for each coach to review."
+				requirements="Confirm the attendance window, usual class pattern, membership status, holds, canceled sessions and contact preferences. Compare each member with their own history. Give each coach only their assigned members, missed dates and last check-in. Avoid guessing why someone was absent."
+				testCase="Try a twice-weekly regular, a monthly visitor, a member on hold and a canceled class. Only flag a real break in routine. Suppress duplicate outreach and drafts for anyone who opted out."
 			/>
 		</ForPage>
 	)

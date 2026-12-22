@@ -417,6 +417,8 @@ export function Page() {
 				title="Start with the rule you explain to every new hire"
 				growth="Tell your agent how the rest of the shop works. Tomorrow’s orders can decide how much flour to buy, when to start the ovens and who gets a pickup text."
 				prompt="Make an order form for my bakery. Hold one loaf of rye for Mr. Okafor until noon, then put it back on sale if he hasn’t picked it up. Let me change the cutoff by day."
+				requirements="Ask for the shop timezone, opening days, inventory source, pickup policy and daily cutoff. Make the product, customer and quantity editable. Keep reserved stock out of public availability. Show the baker what is held, sold and available without exposing customer names to shoppers."
+				testCase="Start with three loaves and one hold. Test pickup before noon, a missed pickup and a later Friday cutoff. Release the hold only once and never sell the same loaf twice. Leave live inventory and payments alone."
 			/>
 		</ForPage>
 	)

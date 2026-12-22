@@ -525,6 +525,8 @@ export function Page() {
 				title="Start with the call you just finished"
 				growth="Tell your agent how you follow a deal from first call to signature. Your notes can drive proposals, reminders and the weekly forecast without another round of data entry."
 				prompt="Turn this transcript into a Salesforce update and a follow-up email. Include the buyer’s signing limit and who approves a bigger deal. Let me review both drafts."
+				requirements="Confirm the Salesforce account, opportunity, required fields, currency and quote rules. Cite transcript timestamps for budget, signing authority, next steps and dates. Show proposed field changes beside current values. Leave unsupported fields unchanged and keep internal notes out of the email."
+				testCase="Try a quote above the buyer’s stated limit. Show what needs a second approver and draft an option within the limit only if our price rules allow it. Don’t guess the approver, update Salesforce or send the email."
 			/>
 		</ForPage>
 	)

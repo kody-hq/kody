@@ -369,6 +369,8 @@ export function Page() {
 				title="Start with the job that interrupts you most"
 				growth="Teach your agent how you handle the rest of the business. A support thread could become a bug report, a billing adjustment for review or a lead worth calling."
 				prompt="Build an inbox that groups repeat questions and drafts replies from my help docs. Show me which source each answer uses. Flag payment failures for me right away."
+				requirements="Ask which support inbox, help articles and payment signals to use. Group similar questions while keeping each customer’s conversation separate. Link drafts to current sources and route unsupported answers to me. Redact payment details and keep account actions manual."
+				testCase="Try two customers asking the same question, an outdated article and a failed payment. Show separate replies, flag the outdated source and preview one urgent alert without sending it or changing billing."
 			/>
 		</ForPage>
 	)

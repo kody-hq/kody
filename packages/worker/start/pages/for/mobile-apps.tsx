@@ -484,6 +484,8 @@ export function Page() {
 				title="Start with your next release"
 				growth="Ask your agent to carry a fix through both stores, from new screenshots to a reply for each reviewer when their version is live."
 				prompt="Track each rollout against our last stable build in Crashlytics. If crashes spike, show me the trace and which store is affected. Ask me before pausing a rollout."
+				requirements="Confirm app IDs, build numbers, release tracks, stable comparisons, crash metric, minimum sample size, observation window and threshold. Compare each store separately with its own baseline. Show affected versions, sample counts and a link to a redacted trace."
+				testCase="Simulate a spike on one store and low traffic on the other. Recommend a pause only where the agreed threshold and sample size are met. Keep rollout controls read-only and suppress duplicate warnings."
 			/>
 		</ForPage>
 	)

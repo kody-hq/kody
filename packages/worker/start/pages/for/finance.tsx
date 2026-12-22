@@ -556,6 +556,8 @@ export function Page() {
 				title="Start with one messy payout"
 				growth="Extend the same rules to accruals, approvals and board reports. When one entry changes, ask your agent to update every number it touches and show you the difference."
 				prompt="Match deposits in our operating account to QuickBooks invoices each morning. Show the fees separately and leave any difference for me to approve before posting."
+				requirements="Confirm the company, bank account, currency, settlement reports, cutoff and allowed matching tolerance. Reconcile gross payments minus fees, refunds and other adjustments to the net deposit. Show invoice IDs, source links and remaining difference. Don’t force uncertain matches."
+				testCase="Try one payout covering two invoices with a fee, a duplicate import and an unexplained $45 difference. Balance the first, ignore the duplicate and put the difference in my review queue. Do not post journal entries."
 			/>
 		</ForPage>
 	)

@@ -892,7 +892,9 @@ export function Page() {
 				slug="online-stores"
 				title="Start with one sold-out item"
 				growth="Tell your agent what should happen after checkout. The same order history can guide reorders and stop a review request when a customer reports a chipped kettle."
-				prompt="Make a restock form for this product that matches my theme. Save the color each shopper picked. Test the alert with my email before adding it to the live store."
+				prompt="Make a restock form for this product that matches my theme. Save the color each shopper picked. Preview the alert with a test address before we go live."
+				requirements="Confirm the Shopify store, theme copy, variant IDs, stock source, opt-in wording and notification policy. Save consent per email and variant. Watch for sellable stock changing from zero to positive. Include removal from the list and keep checkout untouched."
+				testCase="Use a test address and restock the wrong color, then the right one twice. Show one preview for the requested color and none after unsubscribe. Keep all sends and live theme changes disabled."
 			/>
 		</ForPage>
 	)

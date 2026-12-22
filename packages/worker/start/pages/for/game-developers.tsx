@@ -866,6 +866,8 @@ export function Page() {
 				title="Start with one playtest channel"
 				growth="Ask your agent to follow each fix through the next build. It can draft patch notes and put the right clip back in front of the tester on Discord."
 				prompt="Make a bug map from the last two weeks of #playtest. Group duplicate reports by room and build. Link the clips and keep “I got lost” separate from bugs."
+				requirements="Ask for the Discord server, channel, reporting window, build list and room map. Capture build, room, platform, observed behavior, steps and a link to the original clip with timestamp. Keep reports with missing context visible. Group only matching symptoms, preserving every source."
+				testCase="Try two clips of one bug, a different bug in the same room and a navigation complaint. Show two bugs and one design note. A newer build alone is not evidence that a bug is fixed."
 			/>
 		</ForPage>
 	)

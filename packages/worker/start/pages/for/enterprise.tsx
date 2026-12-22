@@ -494,6 +494,8 @@ export function Page() {
 				title="Pick one request in the IT queue"
 				growth="A new department can describe its own process and reuse the access rules IT already set. Staff can approve work right where they receive the request."
 				prompt="Build a returns desk for our service team. Show order history from SAP, let staff draft a return and require a manager’s approval before anything changes in SAP."
+				requirements="Confirm the SAP environment, order fields, return policy, permitted sites and role assignments. Check access on each request. Require an independent manager to review order, quantity, reason and amount. Keep an audit trail of decisions. In the prototype, simulate all SAP writes."
+				testCase="Use test orders to show a valid return, a user trying to approve their own request and a cross-site lookup. Block the latter two. A repeated approval must never issue a second return or refund."
 			/>
 		</ForPage>
 	)

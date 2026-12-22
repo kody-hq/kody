@@ -485,6 +485,8 @@ export function Page() {
 				title="Start with one charger quote"
 				growth="Tell your agent what happens after a quote is accepted. It can prepare a parts list, pull together permit paperwork and turn your final notes into a bill."
 				prompt="Make a draft EV charger quote from my site notes, photos and rates. Ask for missing measurements and leave load calculations and the final signoff to me."
+				requirements="Ask for the job address, charger model, measured run, site conditions, labor rates, price book and local permit fees. List confirmed quantities, rates and exclusions separately. Leave electrical capacity, equipment sizing and compliance decisions to the licensed electrician."
+				testCase="Use a job with a missing measurement and an unreadable panel label. Show what still needs verification and keep the quote incomplete. Never file a permit or treat a photo as approval to proceed."
 			/>
 		</ForPage>
 	)

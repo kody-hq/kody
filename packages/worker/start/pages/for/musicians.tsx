@@ -459,7 +459,9 @@ export function Page() {
 				slug="musicians"
 				title="Check the last show you played"
 				growth="Tell your agent how the band splits costs and royalties. The same show records can help settle tour expenses, credit a co-writer and price the next run of dates."
-				prompt="Compare our door count with the venue’s sheet using the deal we signed. Show me what each missing ticket is worth and split the payout after expenses."
+				prompt="Compare our door count with the venue’s sheet using the deal we signed. Show me what each missing ticket is worth and calculate each share after expenses."
+				requirements="Ask for the signed terms, ticket tiers, presales, door counts, guest list, refunds, guarantees, approved expenses and band shares. Show each deduction in contract order. Keep venue totals and our count side by side, with links to the original records."
+				testCase="Try 141 entries against 129 reported. Check comps and ticket types before pricing the gap. Show the effect on each share and flag any unresolved difference. Do not send a demand or transfer money."
 			/>
 		</ForPage>
 	)

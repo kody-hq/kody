@@ -632,6 +632,8 @@ export function Page() {
 				title="Start with one tricky lesson"
 				growth="Build out the rest as you teach. A student’s first sketch could decide which exercise comes next, who gets invited to office hours and what you cover on Friday."
 				prompt="Show me where students stopped in my last class. Build a shorter path through that lesson with a place to upload a first attempt. Let me try it as a student."
+				requirements="Ask which cohort and lesson to use, what counts as completion and which skill the assignment tests. Compare starts, submissions and completions by step. Keep individual records private. Preserve the learning goal and existing progress when you split the lesson."
+				testCase="Preview a student who stopped before the first submission and one who already finished. Show where each resumes, how a draft upload works and who can see it. Don’t change enrollment or grades."
 			/>
 		</ForPage>
 	)
