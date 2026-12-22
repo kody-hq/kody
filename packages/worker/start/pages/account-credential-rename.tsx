@@ -6,6 +6,7 @@ import { Input } from '../components/input.tsx'
 import { useCredentialMutation } from '../credential-mutation.ts'
 import { renameCredential } from '#start/server/credential-rename'
 import { spacing } from '#universal/styles/tokens.ts'
+import { accountDisclosureCss } from './account-management-components.tsx'
 
 /**
  * Renames an OAuth connection or MCP server in place. The id stays, so
@@ -31,7 +32,7 @@ export function CredentialRenameEditor(props: {
 			}),
 	)
 	return (
-		<details>
+		<details css={accountDisclosureCss}>
 			<summary>Rename</summary>
 			<form
 				css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}

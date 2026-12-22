@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Disclosure } from '../components/disclosure.tsx'
 import { Button } from '../components/button.tsx'
 import { useState } from 'react'
 import type { ReferredByState } from '#universal/referral-program.ts'
@@ -70,7 +71,7 @@ export function ReferredByPanel(props: {
 	return (
 		<AccountManagementPanel
 			title="Referred by"
-			description="Did someone send you to Kody? Add their username, organization handle, or referral link within 72 hours of signing up, before your first paid invoice. Once you both verify your email and that invoice is paid, you get one month of Pro on your personal account, and so does the referrer: a username credits that person's personal account, an organization handle credits that organization. It is not a promo code and takes nothing off your price. It can be set once."
+			description="Did someone send you to Kody? Add them within 72 hours of signing up and you both get a month of Pro after your first paid invoice."
 		>
 			<form
 				css={{ display: 'grid', gap: spacing.sm }}
@@ -118,6 +119,16 @@ export function ReferredByPanel(props: {
 					</AccountManagementMessage>
 				) : null}
 			</form>
+			<Disclosure summary="Rules" tone="muted">
+				<p css={descriptionCss}>
+					Add a username, organization handle, or referral link before your
+					first paid invoice. Once you both verify your email and that invoice
+					is paid, you get one month of Pro on your personal account, and so
+					does the referrer: a username credits that person&apos;s personal
+					account, an organization handle credits that organization. It is not a
+					promo code and takes nothing off your price. It can be set once.
+				</p>
+			</Disclosure>
 		</AccountManagementPanel>
 	)
 }

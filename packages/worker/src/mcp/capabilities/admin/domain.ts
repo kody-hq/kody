@@ -169,6 +169,7 @@ import { adminPackageScopedSecretReportCapability } from './admin-package-scoped
 import { adminPackageAppUnknownPublisherReportCapability } from './admin-package-app-unknown-publisher-report.ts'
 import { adminUnmappableCredentialLockReportCapability } from './admin-unmappable-credential-lock-report.ts'
 import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
+import { adminCredentialMappingHistoryBackfillCapability } from './admin-credential-mapping-history-backfill.ts'
 import { adminJobOwnerEnablementBackfillCapability } from './admin-job-owner-enablement-backfill.ts'
 import { adminJobCallerContextPackageIdBackfillCapability } from './admin-job-caller-context-package-id-backfill.ts'
 import { adminJobRunObservabilityResetCapability } from './admin-job-run-observability-reset.ts'
@@ -321,6 +322,7 @@ export const adminDomain = defineDomain({
 		adminPackageAppUnknownPublisherReportCapability,
 		adminUnmappableCredentialLockReportCapability,
 		adminCredentialBackfillCapability,
+		adminCredentialMappingHistoryBackfillCapability,
 		adminJobOwnerEnablementBackfillCapability,
 		adminJobCallerContextPackageIdBackfillCapability,
 		adminJobRunObservabilityResetCapability,

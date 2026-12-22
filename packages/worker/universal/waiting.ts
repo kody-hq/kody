@@ -8,6 +8,7 @@ import {
 import {
 	onboardingChecklistItemHref,
 	onboardingChecklistItemLabels,
+	onboardingChecklistItems,
 	type OnboardingChecklistItemId,
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
@@ -564,11 +565,13 @@ export function buildWaitingStatusItems(
 	const items: Array<WaitingItem> = []
 
 	for (const cap of signals.entitlementCaps) {
+		// Plan labels are written for mid-sentence use ("saved packages").
+		const label = cap.label.charAt(0).toUpperCase() + cap.label.slice(1)
 		if (cap.appsPaused) {
 			items.push({
 				id: `entitlement:${cap.resource}`,
 				kind: 'entitlement',
-				title: `${cap.label} monthly include used up`,
+				title: `${label} monthly include used up`,
 				why: 'Package apps are paused because there are no credits left. Add credits to resume, or wait for the include to reset next UTC month.',
 				who: 'you',
 				doLabel: 'Add credits',
@@ -580,7 +583,7 @@ export function buildWaitingStatusItems(
 		items.push({
 			id: `entitlement:${cap.resource}`,
 			kind: 'entitlement',
-			title: `${cap.label} is at your plan cap`,
+			title: `${label} at your plan cap`,
 			why: 'New work that needs this resource will fail until you free some up or upgrade.',
 			who: 'you',
 			doLabel: 'Review usage',
@@ -622,6 +625,10 @@ export function sortWaitingItems(items: ReadonlyArray<WaitingItem>) {
 		if (left.kind === 'first-use' && right.kind === 'first-use') {
 			return firstUseItemRank(left.id) - firstUseItemRank(right.id)
 		}
+		// Setup steps follow the checklist, so step 1 never trails step 3.
+		if (left.kind === 'onboarding' && right.kind === 'onboarding') {
+			return onboardingItemRank(left.id) - onboardingItemRank(right.id)
+		}
 		if (left.id.endsWith('-more')) return 1
 		if (right.id.endsWith('-more')) return -1
 		return left.title.localeCompare(right.title)
@@ -635,6 +642,12 @@ function relocateWaitingHref(item: WaitingItem, orgSlug: string): WaitingItem {
 	const orgPath = orgResourcePathForAccountPath(url.pathname, orgSlug)
 	if (!orgPath) return item
 	return { ...item, href: `${orgPath}${url.search}${url.hash}` }
+}
+
+function onboardingItemRank(itemId: string) {
+	const id = itemId.slice('onboarding:'.length)
+	const index = onboardingChecklistItems.findIndex((item) => item.id === id)
+	return index === -1 ? onboardingChecklistItems.length : index
 }
 
 function firstUseItemRank(itemId: string) {

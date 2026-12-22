@@ -371,16 +371,24 @@ export async function loadAllCredentialMappingsForPackage(input: {
 	orgId: string
 	packageId: string
 	includeInvalid?: boolean
+	maxRows?: number
 }): Promise<Array<CredentialMappingRow>> {
 	const result = await input.db
 		.prepare(
 			`SELECT *
 			FROM credential_mappings
 			WHERE org_id = ? AND package_id = ?
-			ORDER BY need_key, target, person_user_id, enablement_id`,
+			${input.maxRows === undefined ? 'ORDER BY need_key, target, person_user_id, enablement_id' : ''}
+			LIMIT ?`,
 		)
-		.bind(input.orgId, input.packageId)
+		.bind(
+			input.orgId,
+			input.packageId,
+			input.maxRows === undefined ? -1 : input.maxRows + 1,
+		)
 		.all<Row>()
+	if (input.maxRows !== undefined && result.results.length > input.maxRows)
+		throw new Error('Credential mapping read exceeds the proof budget')
 	return (result.results ?? []).flatMap((row): Array<CredentialMappingRow> => {
 		const target = toTarget(row)
 		const credentialIds = parseCredentialMappingIds(row.credential_ids_json)

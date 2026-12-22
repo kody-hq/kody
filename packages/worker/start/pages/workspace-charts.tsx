@@ -107,7 +107,9 @@ export function WorkspaceCharts({
 									}))}
 								/>
 							) : (
-								<p css={emptyCss}>No top-level executions in this period.</p>
+								<p css={[emptyCss, centeredEmptyCss]}>
+									No top-level executions in this period.
+								</p>
 							)}
 							{partialNote ? <p css={noteCss}>{partialNote}</p> : null}
 						</div>
@@ -333,5 +335,13 @@ const emptyCss: CSSObject = {
 	margin: `${spacing.sm} 0`,
 	fontSize: '0.875rem',
 	color: colors.textMuted,
+}
+/* Fills the space beside the history chart rather than sitting at its top. */
+const centeredEmptyCss: CSSObject = {
+	flex: 1,
+	display: 'grid',
+	placeContent: 'center',
+	minBlockSize: '12rem',
+	textAlign: 'center',
 }
 const moreCss = dashboardLinkCss

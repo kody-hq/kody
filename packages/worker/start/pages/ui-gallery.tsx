@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Alert } from '../components/alert.tsx'
+import { Disclosure } from '../components/disclosure.tsx'
 import {
 	AccountPickerPreview,
 	AccountsPicker,
@@ -856,6 +857,33 @@ const uiGallerySections: ReadonlyArray<{
 					<Alert tone="error" role="alert">
 						That code expired. Request a new one.
 					</Alert>
+				</GalleryRow>
+			</>
+		),
+	},
+	{
+		id: 'disclosure',
+		title: 'Disclosure',
+		render: () => (
+			<>
+				<GalleryRow label="primary, closed">
+					<Disclosure summary="Release an older address">
+						<p>Hidden until opened.</p>
+					</Disclosure>
+				</GalleryRow>
+				<GalleryRow label="primary, open">
+					<Disclosure summary="Change password" open>
+						<Field label="New password">
+							<Input type="password" />
+						</Field>
+					</Disclosure>
+				</GalleryRow>
+				<GalleryRow label="muted">
+					<Disclosure summary="How referrals work" tone="muted" open>
+						<p css={{ margin: 0 }}>
+							You both get a month of Pro after the first paid invoice.
+						</p>
+					</Disclosure>
 				</GalleryRow>
 			</>
 		),

@@ -293,7 +293,9 @@ function renderWaitingBody(
 								},
 							}).catch(() => {})
 						}}
-						variant="primary"
+						// Setup reminders can wait; only blockers and degraded work get
+						// the solid button, so they stand out in a long list.
+						variant={item.severity === 'setup' ? 'secondary' : 'primary'}
 						css={{ width: 'fit-content', textDecoration: 'none' }}
 					>
 						{item.doLabel}

@@ -290,7 +290,7 @@ export function AccountJobsPage({
 					action="Running as"
 					slug={orgSlug}
 					personal={!teamOrg}
-					detail="Jobs belong to this workspace and run as it. Where they compute (cloud or a local machine) is separate from which workspace they act for."
+					detail="Jobs here run as this workspace, whether they compute in the cloud or on your machine."
 				/>
 			) : null}
 

@@ -544,7 +544,7 @@ function memoriesRailItem(orgSlug: string | null | undefined): AccountRailItem {
 		href: orgSectionHref(orgSlug, 'memories'),
 		id: 'memories',
 		label: 'Memory',
-		icon: 'book',
+		icon: 'clipboard',
 		description: 'Personal long-term memories for this account.',
 	}
 }
@@ -597,7 +597,7 @@ function grantsRailItem(orgSlug: string | null | undefined): AccountRailItem {
 		href: orgSlug ? orgGrantsPath(orgSlug) : routes.account.href(),
 		id: 'grants',
 		label: 'Grants',
-		icon: 'key',
+		icon: 'shield',
 		description: 'Who can use packages and other resources in this workspace.',
 	}
 }
