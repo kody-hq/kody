@@ -1,0 +1,114 @@
+CREATE INDEX idx_org_audit_outbox_org_time
+	ON org_audit_outbox (org_id, created_at DESC);
+
+CREATE INDEX idx_credential_mappings_package_need
+	ON credential_mappings (org_id, package_id, need_key);
+
+CREATE TABLE credential_mapping_history_coverage (
+	org_id TEXT PRIMARY KEY NOT NULL,
+	cutoff_at TEXT NOT NULL,
+	cursor_at TEXT NOT NULL DEFAULT '',
+	next_batch_at TEXT NOT NULL DEFAULT '',
+	lease_id TEXT,
+	complete_at TEXT
+);
+
+CREATE TABLE credential_mapping_decisions (
+	org_id TEXT NOT NULL,
+	package_id TEXT NOT NULL,
+	need_key TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('changed', 'removed', 'declined')),
+	credential_refs_json TEXT,
+	decided_at TEXT NOT NULL,
+	PRIMARY KEY (org_id, package_id, need_key, kind)
+);
+
+CREATE VIEW credential_mapping_outbox_decisions AS
+SELECT id, org_id, created_at,
+	CASE WHEN action = 'approval.bundle.deny'
+		THEN json_extract(details, '$.packageId') ELSE resource_id END AS package_id,
+	CASE WHEN action = 'approval.bundle.deny' THEN ''
+		ELSE coalesce(json_extract(details, '$.needKey'), '') END AS need_key,
+	CASE WHEN action = 'approval.bundle.deny' THEN 'declined'
+		WHEN json_type(details, '$.afterCredentialIds') IN ('null', 'array')
+			AND coalesce(json_array_length(details, '$.afterCredentialIds'), 0) = 0
+		THEN 'removed' ELSE 'changed' END AS kind,
+	CASE WHEN json_type(details, '$.afterCredentialIds') = 'array'
+			AND json_array_length(details, '$.afterCredentialIds') > 0
+		THEN json_extract(details, '$.afterCredentialIds')
+		WHEN json_type(details, '$.beforeCredentialIds') = 'array'
+		THEN json_extract(details, '$.beforeCredentialIds')
+		WHEN json_extract(details, '$.reason') = 'legacy_migration_grandfathered'
+		THEN (SELECT m.credential_ids_json FROM credential_mappings m
+			WHERE m.org_id = event.org_id AND m.package_id = event.resource_id
+				AND m.need_key = json_extract(event.details, '$.needKey') AND m.target = 'org'
+				AND m.person_user_id = '' AND m.enablement_id = '')
+	END AS credential_refs_json
+FROM (
+	SELECT id, org_id, created_at, json_extract(payload_json, '$.action') AS action,
+		json_extract(payload_json, '$.resourceType') AS resource_type,
+		json_extract(payload_json, '$.resourceId') AS resource_id,
+		json_extract(payload_json, '$.result') AS result,
+		json_extract(payload_json, '$.detailsJson') AS details
+	FROM org_audit_outbox
+) event
+WHERE (action = 'credential.mapping.update' AND resource_type = 'package')
+	OR (action = 'approval.bundle.deny' AND result = 'success'
+		AND json_extract(details, '$.type') = 'credential-picks');
+
+CREATE TRIGGER credential_mapping_decisions_enqueue
+AFTER INSERT ON org_audit_outbox
+BEGIN
+	INSERT INTO credential_mapping_decisions
+		(org_id, package_id, need_key, kind, credential_refs_json, decided_at)
+	SELECT org_id, package_id, need_key, kind, credential_refs_json, created_at
+	FROM credential_mapping_outbox_decisions WHERE id = NEW.id AND package_id IS NOT NULL
+	ON CONFLICT DO UPDATE SET credential_refs_json = excluded.credential_refs_json,
+		decided_at = excluded.decided_at WHERE excluded.decided_at > decided_at;
+END;
+
+-- An outbox row that predates this migration can drain while history is paged.
+CREATE TRIGGER credential_mapping_decisions_deliver
+BEFORE DELETE ON org_audit_outbox
+BEGIN
+	INSERT INTO credential_mapping_decisions
+		(org_id, package_id, need_key, kind, credential_refs_json, decided_at)
+	SELECT org_id, package_id, need_key, kind, credential_refs_json, created_at
+	FROM credential_mapping_outbox_decisions WHERE id = OLD.id AND package_id IS NOT NULL
+	ON CONFLICT DO UPDATE SET credential_refs_json = excluded.credential_refs_json,
+		decided_at = excluded.decided_at WHERE excluded.decided_at > decided_at;
+END;
+
+CREATE TRIGGER credential_mapping_decisions_remove
+AFTER DELETE ON credential_mappings
+BEGIN
+	INSERT INTO credential_mapping_decisions
+		(org_id, package_id, need_key, kind, credential_refs_json, decided_at)
+	VALUES (OLD.org_id, OLD.package_id, OLD.need_key, 'removed', OLD.credential_ids_json,
+		strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+	ON CONFLICT DO UPDATE SET credential_refs_json = excluded.credential_refs_json,
+		decided_at = excluded.decided_at WHERE excluded.decided_at >= decided_at;
+END;
+
+CREATE TRIGGER credential_mapping_decisions_deny
+AFTER UPDATE OF finalized_at ON approval_bundle_decisions
+WHEN NEW.decision = 'denied' AND NEW.finalized_at IS NOT NULL
+	AND NEW.item_key LIKE 'credential-picks:%'
+BEGIN
+	INSERT INTO credential_mapping_decisions (org_id, package_id, need_key, kind, decided_at)
+	SELECT p.org_id, p.package_id, '', 'declined', NEW.decided_at
+	FROM approval_bundles b JOIN credential_mapping_proposals p ON p.org_id = b.org_id
+	WHERE b.id = NEW.bundle_id AND p.id = substr(NEW.item_key, length('credential-picks:') + 1)
+	ON CONFLICT DO UPDATE SET decided_at = excluded.decided_at
+		WHERE excluded.decided_at >= decided_at;
+END;
+
+-- Include surviving older denials that may not have a delivered audit event.
+INSERT INTO credential_mapping_decisions (org_id, package_id, need_key, kind, decided_at)
+SELECT p.org_id, p.package_id, '', 'declined', MAX(d.decided_at)
+FROM approval_bundle_decisions d
+JOIN approval_bundles b ON b.id = d.bundle_id
+JOIN credential_mapping_proposals p
+	ON p.id = substr(d.item_key, length('credential-picks:') + 1) AND p.org_id = b.org_id
+WHERE d.decision = 'denied' AND d.item_key LIKE 'credential-picks:%'
+GROUP BY p.org_id, p.package_id;

@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { backfillCredentialMappingHistory } from '#worker/credentials/credential-mapping-history-backfill.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -516,6 +517,8 @@ test.each([
 	'exact name among compatible references',
 	'removed mapping',
 	'previously removed mapping',
+	'previously declined mapping',
+	'previously changed mapping',
 	'declined mapping',
 	'revoked mapping',
 	'different credential',
@@ -638,12 +641,35 @@ test.each([
 		await db
 			.prepare("DELETE FROM credential_mappings WHERE id = 'explicit'")
 			.run()
-	if (scenario === 'previously removed mapping')
+	if (
+		scenario === 'previously removed mapping' ||
+		scenario === 'previously changed mapping' ||
+		scenario === 'previously declined mapping'
+	)
 		await site.env.AUDIT_DB.prepare(
 			`INSERT INTO org_audit_events (id, org_id, action, resource_type, resource_id, result, details_json, created_at)
-			VALUES ('past-removal', ?, 'credential.mapping.update', 'package', ?, 'success', '{"needKey":"mail","afterCredentialIds":null}', ?)`,
+			VALUES ('past-decision', ?, ?, ?, ?, 'success', ?, ?)`,
 		)
-			.bind(ownerId, packageId, now)
+			.bind(
+				ownerId,
+				scenario === 'previously declined mapping'
+					? 'approval.bundle.deny'
+					: 'credential.mapping.update',
+				scenario === 'previously declined mapping'
+					? 'approval_bundle'
+					: 'package',
+				packageId,
+				JSON.stringify(
+					scenario === 'previously declined mapping'
+						? { type: 'credential-picks', packageId }
+						: {
+								needKey: 'mail',
+								afterCredentialIds:
+									scenario === 'previously removed mapping' ? null : ['old'],
+							},
+				),
+				now,
+			)
 			.run()
 	if (scenario === 'declined mapping') {
 		await db
@@ -660,8 +686,36 @@ test.each([
 		await db
 			.prepare(`INSERT INTO approval_bundle_decisions
 			(bundle_id, item_key, decision, decided_by_user_id, decided_at, finalized_at)
-			VALUES ('bundle', 'credential-picks:proposal', 'denied', 'person-owner', ?, ?)`)
-			.bind(now, now)
+			VALUES ('bundle', 'credential-picks:proposal', 'denied', 'person-owner', ?, NULL)`)
+			.bind(now)
+			.run()
+		await db
+			.prepare(
+				"UPDATE approval_bundle_decisions SET finalized_at = ? WHERE bundle_id = 'bundle'",
+			)
+			.bind(now)
+			.run()
+	}
+	if (
+		scenario === 'previously removed mapping' ||
+		scenario === 'previously changed mapping' ||
+		scenario === 'previously declined mapping'
+	) {
+		await backfillCredentialMappingHistory(site.env, ownerId)
+		await db
+			.prepare(
+				"UPDATE credential_mapping_history_coverage SET next_batch_at = '' WHERE org_id = ?",
+			)
+			.bind(ownerId)
+			.run()
+		expect(
+			await backfillCredentialMappingHistory(site.env, ownerId),
+		).toMatchObject({ complete: true })
+	} else {
+		await db
+			.prepare(`INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, complete_at)
+			VALUES (?, ?, ?)`)
+			.bind(ownerId, now, now)
 			.run()
 	}
 	if (scenario === 'pending owner approval')
@@ -689,6 +743,8 @@ test.each([
 					'ambiguous need mode',
 					'removed mapping',
 					'previously removed mapping',
+					'previously changed mapping',
+					'previously declined mapping',
 					'declined mapping',
 					'revoked mapping',
 					'different credential',
@@ -788,7 +844,11 @@ test.each([
 	if (scenario === 'policy changed during proof') {
 		const prepare = db.prepare.bind(db)
 		const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
-			if (sql.startsWith('SELECT COUNT(*) AS count FROM credentials')) {
+			if (
+				sql.startsWith(
+					'SELECT COUNT(*) AS count FROM (SELECT 1 FROM credentials',
+				)
+			) {
 				spy.mockRestore()
 				site.sqlite.exec(
 					"UPDATE secret_entries SET inject_json = NULL WHERE id = 'legacy-mail'",
@@ -819,6 +879,8 @@ test.each([
 		'pending owner approval': ['mail'],
 		'removed mapping': ['mail'],
 		'previously removed mapping': ['mail'],
+		'previously changed mapping': ['mail'],
+		'previously declined mapping': ['mail'],
 		'declined mapping': ['mail'],
 		'revoked mapping': ['mail'],
 		'different credential': ['mail'],

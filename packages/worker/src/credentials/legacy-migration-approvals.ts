@@ -27,33 +27,6 @@ const livePackageSource = `
 	WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND s.deleted_at IS NULL
 		AND s.entity_kind = 'package'`
 
-const mappingHistoryNeed = `json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey')`
-const mappingHistoryRows = `FROM org_audit_outbox o
-	WHERE o.org_id = ?2
-		AND json_extract(o.payload_json, '$.resourceId') = ?1
-		AND json_extract(o.payload_json, '$.action') = 'credential.mapping.update'`
-const pendingMappingHistory = `SELECT 1 ${mappingHistoryRows}
-		AND (${mappingHistoryNeed} IS NULL OR ${mappingHistoryNeed} IN (?6, ?15))`
-
-async function loadAuditedMappingHistory(env: Env, source: EntitySourceRow) {
-	const pending = await env.APP_DB.prepare(
-		`SELECT ${mappingHistoryNeed} AS need_key ${mappingHistoryRows}`,
-	)
-		.bind(source.entity_id, source.user_id)
-		.all<{ need_key: string | null }>()
-	const { results } = await env.AUDIT_DB.prepare(
-		`SELECT json_extract(details_json, '$.needKey') AS need_key
-		FROM org_audit_events WHERE org_id = ? AND resource_type = 'package'
-			AND resource_id = ? AND action = 'credential.mapping.update'`,
-	)
-		.bind(source.user_id, source.entity_id)
-		.all<{ need_key: string | null }>()
-	return {
-		pending: new Set(pending.results.map(({ need_key }) => need_key)),
-		delivered: new Set(results.map(({ need_key }) => need_key)),
-	}
-}
-
 function sourceForMigrationCandidate(
 	source: EntitySourceRow,
 	candidate: LegacyMigrationCandidate,
@@ -142,50 +115,32 @@ export async function evaluateLegacyMigration(input: {
 				onRefusal: (key, reason) => refusals.set(key, reason),
 			})
 			if (bindings.length) {
-				let history: Awaited<ReturnType<typeof loadAuditedMappingHistory>>
 				try {
-					history = await loadAuditedMappingHistory(env, source)
+					proofs = (
+						await Promise.all(
+							bindings.map(async (proof) => {
+								const { needKey, legacyNeed } = proof
+								if (
+									await hasLegacyMigrationOwnerDecision(
+										env.APP_DB,
+										source,
+										needKey,
+										legacyNeed,
+										evidence.servingCommit,
+									)
+								) {
+									refusals.set(needKey, 'owner_decision')
+									return null
+								}
+								return proof
+							}),
+						)
+					).filter((proof) => proof !== null)
 				} catch (error) {
 					reportHandledError('legacy-migration-mapping-history', error)
 					for (const { needKey } of bindings)
 						refusals.set(needKey, 'audit_unavailable')
-					return {
-						evidence,
-						proofs,
-						outcomes: affected.map((needKey) =>
-							migrationOutcome(
-								needKey,
-								refusals.get(needKey) ?? 'audit_unavailable',
-							),
-						),
-					}
 				}
-				proofs = (
-					await Promise.all(
-						bindings.map(async (proof) => {
-							const { needKey, legacyNeed, legacyMapped } = proof
-							if (
-								history.pending.has(null) ||
-								history.pending.has(needKey) ||
-								history.pending.has(legacyNeed) ||
-								history.delivered.has(null) ||
-								history.delivered.has(needKey) ||
-								(!legacyMapped && history.delivered.has(legacyNeed)) ||
-								(await hasLegacyMigrationOwnerDecision(
-									env.APP_DB,
-									source,
-									needKey,
-									legacyNeed,
-									evidence.servingCommit,
-								))
-							) {
-								refusals.set(needKey, 'owner_decision')
-								return null
-							}
-							return proof
-						}),
-					)
-				).filter((proof) => proof !== null)
 			}
 		} catch (error) {
 			reportHandledError('legacy-migration-proof', error)
@@ -226,10 +181,8 @@ function migrationOutcome(
 
 const removalDecision = `SELECT 1 FROM credential_mapping_removals
 	WHERE package_id = ?1 AND org_id = ?2 AND need_key IN (?6, ?15)`
-const deniedDecision = `SELECT 1 FROM credential_mapping_proposals cp
-	JOIN approval_bundle_decisions d ON d.item_key = 'credential-picks:' || cp.id
-	JOIN approval_bundles b ON b.id = d.bundle_id AND b.org_id = cp.org_id
-	WHERE cp.package_id = ?1 AND cp.org_id = ?2 AND d.decision = 'denied'`
+const mappingDecision = `SELECT 1 FROM credential_mapping_decisions
+	WHERE org_id = ?2 AND package_id = ?1 AND need_key IN ('', ?6, ?15)`
 const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_approvals a
 	WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
 		AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0`
@@ -243,7 +196,7 @@ async function hasLegacyMigrationOwnerDecision(
 ) {
 	const row = await db
 		.prepare(
-			`SELECT EXISTS (${removalDecision}) OR EXISTS (${deniedDecision})
+			`SELECT EXISTS (${removalDecision}) OR EXISTS (${mappingDecision})
 			OR EXISTS (${pendingApprovalDecision}) AS blocked`,
 		)
 		.bind(
@@ -406,11 +359,12 @@ export async function planServingLegacyMigrationApprovals(input: {
 						AND NOT EXISTS (SELECT 1 FROM credential_mappings
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?6)
 						AND NOT EXISTS (${removalDecision})
-						AND NOT EXISTS (${pendingMappingHistory})
-						AND NOT EXISTS (${deniedDecision})
+						AND NOT EXISTS (${mappingDecision})
+						AND EXISTS (SELECT 1 FROM credential_mapping_history_coverage
+							WHERE org_id = ?2 AND complete_at IS NOT NULL)
 						AND (?16 = 0 OR (
-							(SELECT COUNT(*) FROM credential_mappings
-								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15) = 1
+							(SELECT COUNT(*) FROM (SELECT 1 FROM credential_mappings
+								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15 LIMIT 2)) = 1
 							AND EXISTS (SELECT 1 FROM credential_mappings
 								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15
 									AND target = 'org' AND grandfathered_json IS NULL
@@ -421,8 +375,8 @@ export async function planServingLegacyMigrationApprovals(input: {
 						AND NOT EXISTS (${pendingApprovalDecision})
 						AND EXISTS (SELECT 1 FROM credentials
 							WHERE id = ?10 AND org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL)
-						AND (SELECT COUNT(*) FROM credentials
-							WHERE org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL) = 1
+						AND (SELECT COUNT(*) FROM (SELECT 1 FROM credentials
+							WHERE org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL LIMIT 2)) = 1
 						AND EXISTS (SELECT 1 FROM ${kind === 'secret' ? 'secret_entries' : 'user_integrations'}
 							WHERE id = ?10 AND policy_changed_at = ?13)
 					ON CONFLICT DO NOTHING`,

@@ -1,0 +1,138 @@
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test, vi } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { backfillCredentialMappingHistory } from './credential-mapping-history-backfill.ts'
+
+test('backfill walks a bounded org/time range and persists mapping decisions', async () => {
+	using app = new DatabaseSync(':memory:')
+	using audit = new DatabaseSync(':memory:')
+	applyAllMigrations(app, new URL('../../migrations/', import.meta.url))
+	applyAllMigrations(audit, new URL('../../audit-migrations/', import.meta.url))
+	const queries: Array<string> = []
+	const env = {
+		APP_DB: createD1FromSqlite(app),
+		AUDIT_DB: createD1FromSqlite(audit, { queries }),
+	} as Env
+	const insert = audit.prepare(`INSERT INTO org_audit_events
+		(id, org_id, action, resource_type, resource_id, result, details_json, created_at)
+		VALUES (?, ?, ?, ?, 'pkg', 'success', ?, ?)`)
+	const day = '2025-01-01T00:00:'
+	insert.run(
+		'remove',
+		'org',
+		'credential.mapping.update',
+		'package',
+		'{"needKey":"mail","beforeCredentialIds":["old"],"afterCredentialIds":null}',
+		day + '01Z',
+	)
+	insert.run(
+		'change',
+		'org',
+		'credential.mapping.update',
+		'package',
+		'{"needKey":"mail","afterCredentialIds":["new"]}',
+		day + '02Z',
+	)
+	insert.run(
+		'decline',
+		'org',
+		'approval.bundle.deny',
+		'approval_bundle',
+		'{"type":"credential-picks","packageId":"pkg"}',
+		day + '03Z',
+	)
+	insert.run(
+		'other',
+		'other-org',
+		'credential.mapping.update',
+		'package',
+		'{"needKey":"other"}',
+		day + '01Z',
+	)
+	for (let i = 0; i < 100; i++) {
+		insert.run(
+			'noise-' + i,
+			'org',
+			'credential.resolve',
+			'credential',
+			'{}',
+			`2025-01-01T01:00:00.${String(i).padStart(3, '0')}Z`,
+		)
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(new Date('2025-01-03T00:00:00Z'))
+		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
+			complete: false,
+			scanned: 65,
+			cursor: '2025-01-01T01:00:00.061Z',
+		})
+		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
+			complete: false,
+			scanned: 0,
+			retryAt: '2025-01-03T00:00:02.000Z',
+		})
+		for (const sql of queries) {
+			const plan = audit.prepare('EXPLAIN QUERY PLAN ' + sql)
+			const params = {
+				'?1': 'org',
+				'?2': '',
+				'?3': '2025-01-03',
+				...(sql.includes('?4') ? { '?4': 65 } : {}),
+			}
+			expect(
+				plan
+					.all(params)
+					.map((row) => row.detail)
+					.join(),
+			).toContain(
+				'idx_org_audit_org_time (org_id=? AND created_at>? AND created_at<?)',
+			)
+		}
+		vi.setSystemTime(new Date('2025-01-03T00:00:03Z'))
+		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
+			complete: false,
+			scanned: 39,
+		})
+		app
+			.prepare(`INSERT INTO org_audit_outbox (id,org_id,payload_json,created_at)
+			VALUES ('late','org',?,?)`)
+			.run(
+				JSON.stringify({
+					action: 'credential.mapping.update',
+					resourceType: 'package',
+					resourceId: 'pkg',
+					detailsJson: JSON.stringify({
+						needKey: 'late',
+						afterCredentialIds: ['last'],
+					}),
+				}),
+				day + '05Z',
+			)
+		app.exec("DELETE FROM credential_mapping_decisions WHERE need_key = 'late'")
+		vi.setSystemTime(new Date('2025-01-03T00:00:06Z'))
+		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
+			complete: false,
+			scanned: 0,
+		})
+		app.exec("DELETE FROM org_audit_outbox WHERE id = 'late'")
+		vi.setSystemTime(new Date('2025-01-03T00:00:09Z'))
+		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
+			complete: true,
+		})
+		expect(
+			app
+				.prepare(`SELECT need_key, kind, credential_refs_json FROM credential_mapping_decisions
+			ORDER BY need_key, kind`)
+				.all(),
+		).toEqual([
+			{ need_key: '', kind: 'declined', credential_refs_json: null },
+			{ need_key: 'late', kind: 'changed', credential_refs_json: '["last"]' },
+			{ need_key: 'mail', kind: 'changed', credential_refs_json: '["new"]' },
+			{ need_key: 'mail', kind: 'removed', credential_refs_json: '["old"]' },
+		])
+	} finally {
+		vi.useRealTimers()
+	}
+})

@@ -23,6 +23,8 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 		VALUES ('org', 'mail-app', 'mail', 'test-client', 'https://mail.example/token', 'https://mail.example', 'pkce');
 		INSERT INTO user_integrations (id, user_id, name, app_slug, provider, required_hosts_json, access_token_encrypted, usage_mode, connected_at, created_at, updated_at)
 		VALUES ('oauth', 'org', 'mail', 'mail-app', 'mail', '["mail.example"]', 'ct', 'any', '2025-01-01', '2025-01-01', '2025-04-01');
+		INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, complete_at)
+		VALUES ('org', '2025-01-01', '2025-01-01');
 	`)
 	const source = await readEntitySourceById(env.APP_DB, 'source')
 	if (!source) throw new Error('Missing fixture source')
@@ -99,6 +101,10 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 	await expect(prove()).resolves.toEqual([])
 
 	sqlite.exec("DELETE FROM org_audit_outbox WHERE id = 'pending-host-edit'")
+	audit.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 513)
+		INSERT INTO org_audit_events (id, org_id, action, result, created_at)
+		SELECT 'unrelated-' || i, 'org', 'credential.resolve', 'success', '2025-04-02' FROM n`)
+	await expect(prove()).rejects.toThrow('exceeds the read budget')
 	audit.exec('DROP TABLE org_audit_events')
 	await expect(prove()).rejects.toThrow('no such table: org_audit_events')
 })

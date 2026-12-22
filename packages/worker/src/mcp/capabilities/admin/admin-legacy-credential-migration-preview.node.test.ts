@@ -146,7 +146,26 @@ test.each([
 				},
 			)
 		const report = await runPreview(files)
-		expect(report).toEqual({
+		if (result === 'eligible') {
+			expect(report).toEqual({
+				baseline_commit: 'before',
+				outcomes: [
+					{
+						needKey: 'mail',
+						outcome: 'approval_required',
+						reason: 'history_incomplete',
+					},
+				],
+			})
+		}
+		await db
+			.prepare(
+				`INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, complete_at)
+			VALUES (?, ?, ?)`,
+			)
+			.bind(orgId, now, now)
+			.run()
+		expect(await runPreview(files)).toEqual({
 			baseline_commit: 'before',
 			outcomes: [{ needKey: 'mail', outcome: result, reason }],
 		})
