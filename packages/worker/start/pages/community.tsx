@@ -36,6 +36,8 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 		setDraft(searchQuery)
 	}
 	const explainer = resolveEntityExplainer('community')
+	const emptyCatalog =
+		data.listings.length === 0 && !searchQuery && category == null
 	const navigate = useNavigate()
 	// Read the org from the URL, not `data`, which can lag a picker switch.
 	const {
@@ -120,6 +122,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 							<Button
 								type="button"
 								variant="secondary"
+								size="sm"
 								aria-expanded={installOrgOpen}
 								onClick={() => setInstallOrgOpen(!installOrgOpen)}
 							>
@@ -154,16 +157,19 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 
 			<CommunityListingsContent {...data} />
 
-			<div css={communityCloseCss}>
-				<p>
-					Built something useful? Ask your agent to publish it back. Every fork
-					keeps its own history, and ratings come only from people who actually
-					ran it.
-				</p>
-				<Button href={routes.onboarding.href()} variant="secondary">
-					Connect your agent
-				</Button>
-			</div>
+			{/* An empty shelf already asks for the first package. */}
+			{emptyCatalog ? null : (
+				<div css={communityCloseCss}>
+					<p>
+						Built something useful? Ask your agent to publish it back. Every
+						fork keeps its own history, and ratings come only from people who
+						actually ran it.
+					</p>
+					<Button href={routes.onboarding.href()} variant="secondary">
+						Connect your agent
+					</Button>
+				</div>
+			)}
 		</section>
 	)
 }
@@ -174,6 +180,8 @@ const installOrgRowCss = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	marginTop: spacing.md,
+	// The head centers below 720px; keep the picker with it.
+	'@media (max-width: 720px)': { justifyContent: 'center' },
 } satisfies CSSObject
 
 /* The route owns its gutters — the app shell leaves redesigned marketing
@@ -224,7 +232,10 @@ const communityTitleRowCss = {
 	gap: spacing.xs,
 	minWidth: 0,
 	'@media (max-width: 720px)': {
-		justifyContent: 'center',
+		// The centered headline wraps to full width here, so an explainer
+		// beside it floats off at the right edge. Set it under the headline.
+		flexDirection: 'column',
+		gap: spacing.sm,
 	},
 } satisfies CSSObject
 

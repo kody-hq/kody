@@ -53,6 +53,22 @@ server so the story is readable without JavaScript. The illustrations ship as
 static WebP assets. The new `originTotalServerBytes` ceiling of 38_150_000
 leaves about 152 KB of room. The startup entry budget stays the same.
 
+Kody Chat ([#6597](https://github.com/kody-hq/kody/pull/6597)) keeps the
+38_150_000-byte ceiling. With main at `aa2a3cb90`, the combined build measured
+38_460_309 bytes across 2,074 modules. Reusing the manifest generator's schema
+factories for domains with at least 32,768 characters of savings reduced that to
+38_093_270 bytes across the same modules. Chat, admin, files, packages and
+secrets qualify. Each use constructs a separate object. The manifest tests
+compare the result with the original schemas and check object independence.
+Startup entry and CPU limits stay the same.
+
+On the combined branch the homepage initially preloaded 602,531 gzip bytes. The
+route and platform now load only the shared Chat protocol on startup. Chat
+constructs its full capability schemas on demand and initializes the emoji
+segmenter on the first reaction. File icons, attachment previews and the Files
+route use media type constants without importing the page editor schemas. These
+changes reduced the homepage total to 594,970 gzip bytes.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

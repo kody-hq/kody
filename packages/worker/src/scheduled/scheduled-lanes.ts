@@ -54,6 +54,7 @@ import { sweepOrgTransferStaging } from '#worker/org-transfer/staging-janitor.ts
 import { backfillCommunityListingsBehindPublished } from '#worker/community/listing-behind-backfill.ts'
 import { backfillStorageBucketEstimates } from '#worker/storage-buckets/estimate-backfill.ts'
 import { refreshAdminInsightsRunLogSnapshot } from '#worker/admin/insights-runlog-snapshot.ts'
+import { refreshPlatformExecutionCountsSnapshot } from '#worker/admin/platform-execution-counts-snapshot.ts'
 import { refreshFleetPackageErrorRateSnapshot } from '#worker/usage/fleet-package-error-rate.ts'
 import { aggregateUsageRollups } from '#worker/usage/aggregate-rollups.ts'
 import { runRecapRollupsLane } from '#worker/usage/recap-lane.ts'
@@ -292,6 +293,17 @@ export async function runScheduledLane(input: {
 				console.warn('admin-insights-run-log-snapshot-lane-failed', error)
 				runLogSnapshot = { status: 'failed' }
 			}
+			let platformExecutionCountsSnapshot: { status: 'ok' | 'failed' }
+			try {
+				await refreshPlatformExecutionCountsSnapshot({
+					env: input.env,
+					now: input.scheduledAt,
+				})
+				platformExecutionCountsSnapshot = { status: 'ok' }
+			} catch (error) {
+				console.warn('platform-execution-counts-snapshot-lane-failed', error)
+				platformExecutionCountsSnapshot = { status: 'failed' }
+			}
 			// Credits debit only right after a successful recompute, so they
 			// never read rollups older than this hour.
 			let creditDebits:
@@ -312,6 +324,7 @@ export async function runScheduledLane(input: {
 				fleetPackageErrorRate,
 				packageOwnerErrorSpike,
 				runLogSnapshot,
+				platformExecutionCountsSnapshot,
 				sessionAnalytics,
 				creditDebits,
 			}

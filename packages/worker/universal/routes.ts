@@ -280,6 +280,10 @@ export const routes = {
 		}) =>
 			`/@${segment(params.orgSlug)}/-/execution-contexts${filePath(params.rest)}`,
 	},
+	orgChat: {
+		href: (params: { orgSlug: string | number }) =>
+			`/@${segment(params.orgSlug)}/-/chat`,
+	},
 	orgFiles: {
 		href: (params: { orgSlug: string | number }) =>
 			`/@${segment(params.orgSlug)}/-/files`,

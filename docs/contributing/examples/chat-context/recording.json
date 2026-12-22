@@ -1,0 +1,13 @@
+{
+	"room_id": "397b9479-2854-43f7-98b4-ad687d8f37df",
+	"participant_id": "11111111111111111111111111111111",
+	"final": true,
+	"interrupted": false,
+	"event": "chat.media",
+	"stream_id": "8d70d46b-2191-4a98-8f7a-74d964039b01",
+	"thread_id": 12,
+	"sequence": 16,
+	"part_index": 3,
+	"media_type": "audio/wav",
+	"trust": "untrusted"
+}

@@ -117,6 +117,29 @@ uses a page query to select and retain the demo's agent identities for the
 visit. [`FilesFeature`](../../packages/worker/start/pages/features/files.tsx)
 passes them to a scripted collaboration demo, not a live Files workspace.
 
+### Solutions and audience pages
+
+The [solutions directory](../../packages/worker/universal/solutions.ts) groups
+landing pages by audience. The
+[`/for/$audience` route](../../packages/worker/start/routes/for.$audience.tsx)
+looks up the slug in the
+[audience registry](../../packages/worker/universal/for-audiences.ts) and
+preloads the named `Page` export through the
+[page registry](../../packages/worker/start/pages/for/registry.ts). The
+[`/for/business` page](../../packages/worker/start/pages/for/business.tsx) uses
+this same route. Each `Page` owns its illustrations and layout, and uses the
+[shared page components](../../packages/worker/start/pages/for/kit.tsx) for
+sections like the software comparison and closing call to action.
+
+Each matching `start/pages/for/content/<slug>.ts` module exports a `solution`
+that satisfies [`Solution`](../../packages/worker/start/pages/for/content.ts):
+the lead, software comparison, and closing prompt with its requirements and test
+case. The illustrated page and the
+[Markdown handler](../../packages/worker/start/server/solutions.ts) both use
+that content. The handler serves `/for/<slug>.md` and requests for `/for/<slug>`
+with `Accept: text/markdown`. Both formats append `promptInstructions(close)` to
+the short prompt in the copyable starter text.
+
 ## Writes
 
 Mutation lifecycle callbacks own cache updates and reconciliation, including

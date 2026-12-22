@@ -67,7 +67,7 @@ export const experimentListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'List the self-serve Kody experiments (execution contexts, package skills over MCP, MCP Events) with a plain-language summary, docs link, and whether each is on for the signed-in person. Use when a feature says it is behind a feature flag, or the person asks what experiments exist. Turn one on or off with experimentSet when the person asks.',
+			'List the self-serve Kody experiments with a summary, docs link, and whether each is on for the signed-in person. Use when a feature says it is behind a feature flag, or the person asks what experiments exist. Turn one on or off with experimentSet when the person asks.',
 		keywords: [
 			'experiment',
 			'experiments',
@@ -78,7 +78,7 @@ export const experimentListCapability = defineDomainCapability(
 			'beta',
 			'early access',
 			'execution contexts',
-			'package skills',
+			'kody chat',
 			'mcp events',
 		],
 		readOnly: true,

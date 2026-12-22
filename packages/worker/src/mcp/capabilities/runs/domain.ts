@@ -1,5 +1,6 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import { capabilityDomainNames } from '../domain-metadata.ts'
+import { runExecutionCountsCapability } from './run-execution-counts.ts'
 import { runGetCapability } from './run-get.ts'
 import { runListCapability } from './run-list.ts'
 import { runSummaryCapability } from './run-summary.ts'
@@ -32,6 +33,7 @@ export const runsDomain = defineDomain({
 		runGetCapability,
 		runWorkerLogsQueryCapability,
 		runSummaryCapability,
+		runExecutionCountsCapability,
 		runUpdateCapability,
 		runUpdateBulkCapability,
 	],

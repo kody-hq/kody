@@ -65,6 +65,7 @@
 				"mcp/capabilities/manifest/domain-account.generated.mjs",
 				"mcp/capabilities/manifest/domain-admin.generated.mjs",
 				"mcp/capabilities/manifest/domain-apps.generated.mjs",
+				"mcp/capabilities/manifest/domain-chat.generated.mjs",
 				"mcp/capabilities/manifest/domain-community.generated.mjs",
 				"mcp/capabilities/manifest/domain-coding.generated.mjs",
 				"mcp/capabilities/manifest/domain-email.generated.mjs",
@@ -89,6 +90,7 @@
 				"./mcp/capabilities/manifest/domain-account.generated.mjs",
 				"./mcp/capabilities/manifest/domain-admin.generated.mjs",
 				"./mcp/capabilities/manifest/domain-apps.generated.mjs",
+				"./mcp/capabilities/manifest/domain-chat.generated.mjs",
 				"./mcp/capabilities/manifest/domain-community.generated.mjs",
 				"./mcp/capabilities/manifest/domain-coding.generated.mjs",
 				"./mcp/capabilities/manifest/domain-email.generated.mjs",
@@ -282,6 +284,11 @@
 					{
 						"class_name": "FileStore",
 						"name": "FILE_STORE",
+						"script_name": "kody-platform",
+					},
+					{
+						"class_name": "ChatRoom",
+						"name": "CHAT_ROOM",
 						"script_name": "kody-platform",
 					},
 					// Workflow steps with `execution` dispatch to the context's
@@ -558,6 +565,11 @@
 					{
 						"class_name": "FileStore",
 						"name": "FILE_STORE",
+						"script_name": "kody-platform",
+					},
+					{
+						"class_name": "ChatRoom",
+						"name": "CHAT_ROOM",
 						"script_name": "kody-platform",
 					},
 					// Workflow steps with `execution` dispatch to the context's

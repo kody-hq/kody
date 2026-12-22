@@ -215,6 +215,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminCredentialMappingHistoryBackfill',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminCredentialNeedsBackfill',
 		{
 			domain: 'admin',
@@ -507,6 +516,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{
 			domain: 'admin',
 			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminLegacyCredentialMigrationPreview',
+		{
+			domain: 'admin',
+			readOnly: true,
 			contextRuns: 'deny',
 			requiredRole: 'admin',
 		},
@@ -975,6 +993,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{
 			domain: 'admin',
 			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
+		'adminPlatformExecutionCounts',
+		{
+			domain: 'admin',
+			readOnly: true,
 			contextRuns: 'deny',
 			requiredRole: 'admin',
 		},
@@ -1479,6 +1506,159 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	[
 		'buildProviderUnbind',
 		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
+	],
+	[
+		'chatActivity',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatAnswer',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatControl',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatCreate',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatDelete',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'deny',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatDownload',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatInvite',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'deny',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatJoin',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatList',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatReact',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatRead',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatSeen',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatSend',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatStream',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatStreamRead',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatSubscribe',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatUpload',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
 	],
 	[
 		'cliCredentialBootstrap',
@@ -2505,6 +2685,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	['repoUpdate', { domain: 'repo', readOnly: false, contextRuns: 'allow' }],
 	['resourceLock', { domain: 'secrets', readOnly: false, contextRuns: 'deny' }],
 	['resourceRestore', { domain: 'orgs', readOnly: false, contextRuns: 'deny' }],
+	[
+		'runExecutionCounts',
+		{ domain: 'runs', readOnly: true, contextRuns: 'allow' },
+	],
 	['runGet', { domain: 'runs', readOnly: true, contextRuns: 'allow' }],
 	['runList', { domain: 'runs', readOnly: true, contextRuns: 'allow' }],
 	['runSummary', { domain: 'runs', readOnly: true, contextRuns: 'allow' }],

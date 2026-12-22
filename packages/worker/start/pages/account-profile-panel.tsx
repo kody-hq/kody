@@ -97,70 +97,89 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 	return (
 		<AccountManagementPanel
 			title="Profile details"
-			description="Your username is permanent. Display name, bio, avatar, and visibility control your public profile at your @handle."
+			description="How you appear on your public profile."
 		>
 			<form
 				css={{ display: 'grid', gap: spacing.md, maxWidth: '34rem' }}
 				onSubmit={onProfileSubmit}
 			>
-				<div css={avatarSectionCss} data-testid="account-avatar">
-					<label
-						css={{
-							...avatarEditCss,
-							cursor:
-								avatarStatus !== 'idle' || isSaving ? 'not-allowed' : 'pointer',
-							opacity: avatarStatus !== 'idle' || isSaving ? 0.7 : 1,
-						}}
-					>
-						<UserAvatar
-							displayName={draftDisplayName || username}
-							avatarUrl={avatarUrl}
-							size={accountAvatarSize}
-							testId="account-avatar-image"
-						/>
-						<input
-							type="file"
-							name="avatar"
-							accept="image/*,.heic,.heif"
-							disabled={avatarStatus !== 'idle' || isSaving}
-							data-testid="account-avatar-file"
-							css={visuallyHiddenCss}
-							onChange={(event) => {
-								void onAvatarSelected(event)
-							}}
-						/>
-						<span data-avatar-edit-affordance css={avatarEditAffordanceCss}>
-							{avatarEditIcon()}
-						</span>
-						<span css={visuallyHiddenCss}>Change avatar</span>
-					</label>
-					{avatarUrl ? (
-						<Button
-							type="button"
-							disabled={avatarStatus !== 'idle' || isSaving}
-							variant="secondary"
-							onClick={() => {
-								void onRemoveAvatar()
+				<div css={identityCss}>
+					<div data-testid="account-avatar" css={{ display: 'contents' }}>
+						<label
+							css={{
+								...avatarEditCss,
+								cursor:
+									avatarStatus !== 'idle' || isSaving
+										? 'not-allowed'
+										: 'pointer',
+								opacity: avatarStatus !== 'idle' || isSaving ? 0.7 : 1,
 							}}
 						>
-							{avatarStatus === 'removing' ? 'Removing...' : 'Remove avatar'}
-						</Button>
-					) : null}
-				</div>
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>Username</span>
-					<p
-						id="account-username"
-						data-testid="account-username"
-						aria-describedby="account-username-note"
-						css={usernameValueCss}
-					>
-						{handleUrlPreview(username)}
-					</p>
-					<p id="account-username-note" css={fieldDescriptionCss}>
-						{handlePermanentNote} Change your display name below to change how
-						you appear.
-					</p>
+							<UserAvatar
+								displayName={draftDisplayName || username}
+								avatarUrl={avatarUrl}
+								size={accountAvatarSize}
+								testId="account-avatar-image"
+							/>
+							<input
+								type="file"
+								name="avatar"
+								accept="image/*,.heic,.heif"
+								disabled={avatarStatus !== 'idle' || isSaving}
+								data-testid="account-avatar-file"
+								css={visuallyHiddenCss}
+								onChange={(event) => {
+									void onAvatarSelected(event)
+								}}
+							/>
+							<span data-avatar-edit-affordance css={avatarEditAffordanceCss}>
+								{avatarEditIcon()}
+							</span>
+							<span css={visuallyHiddenCss}>Change avatar</span>
+						</label>
+					</div>
+					<div css={stackCss('xs')}>
+						<p
+							id="account-username"
+							data-testid="account-username"
+							aria-describedby="account-username-note"
+							css={usernameValueCss}
+						>
+							{handleUrlPreview(username)}
+						</p>
+						<p css={identityMetaCss}>
+							<span css={visuallyHiddenCss}>Email: </span>
+							{email}
+							{emailVerified ? (
+								<Badge tone="accent">verified</Badge>
+							) : (
+								' (unverified)'
+							)}
+						</p>
+						<p css={identityMetaCss}>
+							<TextLink tone="muted" href={routes.profile.href({ username })}>
+								View public profile
+							</TextLink>
+							{avatarUrl ? (
+								<Button
+									type="button"
+									size="xs"
+									disabled={avatarStatus !== 'idle' || isSaving}
+									variant="ghost"
+									onClick={() => {
+										void onRemoveAvatar()
+									}}
+								>
+									{avatarStatus === 'removing'
+										? 'Removing...'
+										: 'Remove avatar'}
+								</Button>
+							) : null}
+						</p>
+						<p id="account-username-note" css={identityMetaCss}>
+							{handlePermanentNote}
+						</p>
+					</div>
 				</div>
 				<Field label="Display name">
 					<Input
@@ -192,7 +211,9 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 				<fieldset
 					css={[{ margin: 0, padding: 0, border: 'none' }, stackCss('xs')]}
 				>
-					<legend css={[fieldLabelCss, { marginBlockEnd: spacing.sm }]}>
+					<legend
+						css={[fieldLabelCss, { padding: 0, marginBlockEnd: spacing.sm }]}
+					>
 						Profile visibility
 					</legend>
 					<label
@@ -234,21 +255,6 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 						others.
 					</p>
 				</fieldset>
-				<p css={fieldDescriptionCss}>
-					Email: {email}
-					{emailVerified ? (
-						<Badge tone="accent" css={{ marginLeft: spacing.xs }}>
-							verified
-						</Badge>
-					) : (
-						' (unverified)'
-					)}
-				</p>
-				<p css={{ margin: 0 }}>
-					<TextLink tone="muted" href={routes.profile.href({ username })}>
-						View public profile
-					</TextLink>
-				</p>
 				<div>
 					<Button
 						type="submit"
@@ -348,11 +354,26 @@ export function AccountProfilePanel(props: AccountProfilePanelProps) {
 		</AccountManagementPanel>
 	)
 }
-const accountAvatarSize = 128
-const avatarSectionCss = {
+const accountAvatarSize = 88
+const identityCss = {
 	display: 'grid',
+	gridTemplateColumns: `${accountAvatarSize}px minmax(0, 1fr)`,
+	alignItems: 'center',
+	gap: spacing.lg,
+	paddingBlockEnd: spacing.sm,
+	'@media (max-width: 340px)': {
+		gridTemplateColumns: 'minmax(0, 1fr)',
+		justifyItems: 'start',
+	},
+}
+const identityMetaCss = {
+	margin: 0,
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'center',
 	gap: spacing.sm,
-	justifyItems: 'start' as const,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
 }
 const avatarEditCss = {
 	position: 'relative' as const,

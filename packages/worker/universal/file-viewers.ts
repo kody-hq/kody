@@ -1,3 +1,5 @@
+import { workspacePageMediaType } from './workspace-media-types.ts'
+
 export type FileViewerKind =
 	| 'image'
 	| 'pdf'
@@ -78,4 +80,3 @@ export function detectFileMediaType(name: string, mediaType: string) {
 		? known[extension] || mediaType || 'application/octet-stream'
 		: mediaType
 }
-import { workspacePageMediaType } from './workspace-page.ts'

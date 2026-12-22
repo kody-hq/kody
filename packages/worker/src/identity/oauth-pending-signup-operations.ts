@@ -268,6 +268,7 @@ async function finishOauthPendingSignup({
 	})
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	await reconcileSignupWelcomeCreditsIfPending({
+		env,
 		db: env.APP_DB,
 		userId: await loadPersonalOrgIdForPerson(
 			env.APP_DB,

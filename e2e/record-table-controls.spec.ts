@@ -36,6 +36,16 @@ createRoot(document.getElementById('root')).render(
 			columns={columns}
 			dataControls={{ sorting: false, initialState: { sorting: [{ id: 'name', desc: false }] } }}
 		/>
+	) : location.search === '?empty' ? (
+		<RecordTable
+			mode="none"
+			ariaLabel="Members"
+			emptyLabel="No members."
+			countLabel="0 members"
+			rows={[]}
+			columns={columns}
+			dataControls={{ manual: true, rowCount: 0, exportName: 'members' }}
+		/>
 	) : location.search === '?server' ? (
 		<RecordTable
 			mode="none"
@@ -168,4 +178,12 @@ test('a table that owns its state sorts, searches, pages, and exports', async ({
 	await page.getByRole('button', { name: 'Export CSV' }).click()
 	const everyRow = await readFile(await (await all).path(), 'utf8')
 	expect(everyRow.split('\r\n')).toHaveLength(31)
+
+	// An empty grid has nothing to export, choose, stack, or page.
+	await page.goto('https://grid.test/?empty')
+	await expect(page.getByText('No members.')).toBeVisible()
+	await expect(page.getByText('0 members')).toBeVisible()
+	for (const name of ['Export CSV', 'Columns', 'Stack rows'])
+		await expect(page.getByRole('button', { name })).toHaveCount(0)
+	await expect(page.getByLabel('Rows per page')).toHaveCount(0)
 })

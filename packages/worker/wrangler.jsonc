@@ -92,6 +92,7 @@
 				"mcp/capabilities/manifest/domain-account.generated.mjs",
 				"mcp/capabilities/manifest/domain-admin.generated.mjs",
 				"mcp/capabilities/manifest/domain-apps.generated.mjs",
+				"mcp/capabilities/manifest/domain-chat.generated.mjs",
 				"mcp/capabilities/manifest/domain-community.generated.mjs",
 				"mcp/capabilities/manifest/domain-coding.generated.mjs",
 				"mcp/capabilities/manifest/domain-email.generated.mjs",
@@ -116,6 +117,7 @@
 				"./mcp/capabilities/manifest/domain-account.generated.mjs",
 				"./mcp/capabilities/manifest/domain-admin.generated.mjs",
 				"./mcp/capabilities/manifest/domain-apps.generated.mjs",
+				"./mcp/capabilities/manifest/domain-chat.generated.mjs",
 				"./mcp/capabilities/manifest/domain-community.generated.mjs",
 				"./mcp/capabilities/manifest/domain-coding.generated.mjs",
 				"./mcp/capabilities/manifest/domain-email.generated.mjs",
@@ -502,6 +504,11 @@
 					{
 						"class_name": "FileRoom",
 						"name": "FILE_ROOM",
+						"script_name": "kody-platform",
+					},
+					{
+						"class_name": "ChatRoom",
+						"name": "CHAT_ROOM",
 						"script_name": "kody-platform",
 					},
 					{
@@ -1195,6 +1202,11 @@
 						"script_name": "kody-platform",
 					},
 					{
+						"class_name": "ChatRoom",
+						"name": "CHAT_ROOM",
+						"script_name": "kody-platform",
+					},
+					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",
 						"script_name": "kody-platform",
@@ -1542,6 +1554,7 @@
 					"tag": "app-rate-limits-v1",
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 				},
+				{ "tag": "chat-rooms-v1", "new_sqlite_classes": ["ChatRoom"] },
 			],
 			"worker_loaders": [
 				{
@@ -1626,6 +1639,7 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{ "class_name": "ChatRoom", "name": "CHAT_ROOM" },
 					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",

@@ -168,6 +168,9 @@ These stay with the source org:
   vectors. Shared org knowledge belongs in documented packages and org
   instructions.
 - Email inboxes, addresses, sender identities, and notification destinations.
+- Chat rooms, event history, media, invitations and creator grants. A bot
+  profile that stays keeps its room grants. A package app profile that moves
+  [loses its grant to the source room](../../packages/worker/src/org-transfer/apply.node.test.ts).
 - Usage, credit, and billing history, `RunLog`, and `UserMeter`.
 - Person-owned rows (logins, passkeys, API tokens, OAuth clients).
 - Org structure (memberships, invites, teams, handles, limits).

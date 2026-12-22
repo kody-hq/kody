@@ -10,7 +10,7 @@ storage: [data storage](./architecture/data-storage.md).
 
 **Are:** transforms over the published snapshot `runRepoChecks` validates (not
 live working copies); versioned platform code; pure (`detect` and `transform`
-take and return in-memory file maps, no I/O or request context); deterministic
+take and return in-memory file maps, with host-supplied context); deterministic
 and idempotent; conservative (`needsManual` instead of guessing).
 
 **Are not:**
@@ -42,6 +42,7 @@ type PackageCodemodTransformResult = {
 	changed: boolean
 	changedPaths: Array<string>
 	needsManual: Array<PackageCodemodFinding>
+	ownerDetail?: Record<string, unknown>
 }
 
 type PackageCodemod = {
@@ -66,7 +67,8 @@ type PackageCodemod = {
   dry-runs and applies the partial tree (findings go on the ledger; the
   no-new-failures gate still runs). All-or-nothing codemods return the original
   tree with `changed: false`.
-- Pure means no `fetch`, D1, KV, secrets or caller reads.
+- Keep I/O in the engine. A codemod opts in to host facts through `hostFacts`
+  and uses the corresponding field in `PackageCodemodContext`.
 
 ## Authoring guide
 
@@ -80,8 +82,7 @@ type PackageCodemod = {
    user logic.
 4. **Never put source contents in findings**: messages are fixed strings and
    `path` names the file, per the
-   [privacy policy](../use/privacy.md#platform-maintenance-package-codemods)
-   ("codemods are forbidden from embedding file contents in their findings").
+   [privacy policy](../use/privacy.md#platform-maintenance-package-codemods).
 5. Add (and later delete) a section in the
    [catalog](./package-codemod-catalog.md).
 
@@ -95,6 +96,9 @@ Per-codemod behavior: [package codemod catalog](./package-codemod-catalog.md).
 handles up to `limit` items and returns `nextCursor` plus a status `summary`;
 continue with the same `runId` and cursor until `nextCursor` is null.
 
+- The engine stores `ownerDetail` separately from findings.
+  [Operator dry-run steps](../../packages/worker/src/package-codemods/engine.operator-dry-run.node.test.ts)
+  can include it per item; ordinary steps omit it.
 - The admin UI pages over HTTP. MCP `execute` and workflow sandboxes take **one
   dry-run, apply or revert page per sandbox** (the 5-minute observer budget);
   start a new `execute` or `workflows.create` with `runId` and cursor. Scan
@@ -244,6 +248,12 @@ Admin-only (`requiredRole: 'admin'`,
 - `adminPackageHistoryRepair` (dry run default; `apply: true` publishes one
   repair merge per package as a `history-repair` run;
   [community packages](./community-packages.md))
+
+The
+[fleet dry-run result](../../packages/worker/src/mcp/capabilities/admin/admin-package-codemod-dry-run.ts)
+includes optional `items[].ownerDetail` for operator review, such as proposed
+mapping and placement checks for
+[codemod 0022](./package-codemod-catalog.md#0022-migrate-legacy-credentials).
 
 `filters`: `userIds`, `packageIds`, `excludePackageIds` (recorded `needs_manual`
 with a fixed "excluded by the operator" finding).

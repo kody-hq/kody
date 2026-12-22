@@ -680,6 +680,8 @@ export function toApiError(
 	}
 	if (isMcpCallerError(error) || isJobIntervalFloorError(error)) {
 		const message = getErrorMessage(error)
+		if (serializeMcpCallerError(error)?.code === 'feature_disabled')
+			return new ApiError({ status: 403, code: 'feature_disabled', message })
 		const explicitlyInvalidRequest = getErrorCauseChain(error).some(
 			(entry) => serializeMcpCallerError(entry)?.code === 'invalid_request',
 		)

@@ -1,0 +1,101 @@
+import { createFileRoute, notFound } from '@tanstack/react-router'
+import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
+import { loadChatPage, listChat } from '#start/server/chat'
+import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { staticDocumentHead } from '../components/document-head.ts'
+import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
+import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
+
+const badgeQuery = createPageQuery('listChat', listChat, {
+	staleTime: 0,
+	freshAuthorization: true,
+})
+const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
+	freshAuthorization: true,
+	staleTime: 5_000,
+})
+
+export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { room?: string; focus?: string } => ({
+		room: chatRoomInput.shape.room_id.safeParse(search.room).data,
+		focus: chatFocus.safeParse(search.focus).data,
+	}),
+	loaderDeps: ({ search }) => ({ roomId: search.room, focus: search.focus }),
+	beforeLoad: ({ params, search }) => {
+		if (!params.orgSlug) throw notFound()
+		return {
+			pageQueryInput: {
+				orgSlug: params.orgSlug,
+				roomId: search.room,
+				focus: search.room ? search.focus : undefined,
+			},
+		}
+	},
+	staticData: {
+		sessionVerification: 'page-data',
+		workspaceSwitch: { section: 'chat' },
+		navigation: { rail: 'workspace', item: 'chat' },
+		orgScope: { section: 'chat' },
+	},
+	loader: ({ context, preload }) =>
+		loadPageQuery(
+			context.queryClient,
+			pageQuery(context.actorKey, context.pageQueryInput),
+			preload,
+		),
+	head: staticDocumentHead('orgChat'),
+	component: Page,
+})
+
+function Page() {
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const { data, dataUpdatedAt } = usePageQuery(
+		pageQuery(actorKey, pageQueryInput),
+	)
+	if (!data.enabled) return <ChatExperiment />
+	return <EnabledChat data={data} dataUpdatedAt={dataUpdatedAt} />
+}
+
+function EnabledChat({
+	data,
+	dataUpdatedAt,
+}: {
+	data: Awaited<ReturnType<typeof loadChatPage>>
+	dataUpdatedAt: number
+}) {
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const { orgSlug, roomId, focus } = pageQueryInput
+	const navigate = Route.useNavigate()
+	// Badge fan-out never blocks history, the composer or the initial render.
+	const directory = usePageQuery({
+		...badgeQuery(actorKey, { orgSlug }),
+		initialData: { rooms: data.rooms },
+		initialDataUpdatedAt: dataUpdatedAt,
+		refetchInterval: 30_000,
+	})
+	return (
+		<ChatPage
+			key={actorKey}
+			orgSlug={orgSlug}
+			roomId={roomId}
+			focus={focus}
+			initialRooms={
+				directory.data && directory.dataUpdatedAt >= dataUpdatedAt
+					? directory.data.rooms
+					: data.rooms
+			}
+			canCreate={data.canCreate}
+			canDirect={data.canDirect}
+			initialSnapshot={data.snapshot}
+			selectRoom={(room) =>
+				void navigate({ search: { room }, resetScroll: false })
+			}
+			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
+			renderRecording={(event, room, transcript) => (
+				<Recording room={room} event={event} transcript={transcript} />
+			)}
+		/>
+	)
+}
