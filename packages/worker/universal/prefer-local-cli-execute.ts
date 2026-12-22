@@ -1,3 +1,5 @@
+import { mcpClientById, type McpClientKind } from './onboarding-mcp-clients.ts'
+
 /**
  * Prefer-local CLI execute copy shared by MCP instructions, execute nudges,
  * and entitlement limit / how-to-reduce text.
@@ -15,11 +17,26 @@ export const preferLocalCliExecuteGuidance =
 export const preferLocalCliExecuteCommand =
 	'npx -y @kodycodes/cli@latest execute'
 
+export function mcpClientCliSupport(kind: McpClientKind | null | undefined) {
+	if (!kind || kind === 'other') return 'unknown'
+	return mcpClientById(kind).isNonCodingAgent ? 'web-only' : 'coding'
+}
+
+export function cliExecuteGuidanceForMcpClient(kind?: McpClientKind | null) {
+	switch (mcpClientCliSupport(kind)) {
+		case 'coding':
+			return `Start with \`search\`. Run \`which kody\` and use \`kody execute\` locally. If missing, use \`${preferLocalCliExecuteCommand}\` (Node 22.19+). If not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its \`cli_command\` yourself. Use hosted \`execute\` only if local execution is unavailable.`
+		case 'web-only':
+			return 'Start with `search`, then use `execute` to run code.'
+		case 'unknown':
+			return preferLocalCliExecuteGuidance
+	}
+}
+
 /**
- * Once-per-conversation warning when hosted execute keeps minting fresh
- * workers. Include the install one-liner and bootstrap path.
+ * First hosted execute warning for shell-capable MCP clients.
  */
-export const preferLocalExecuteNudgeWarning = `Fresh hosted execute code spends unique worker-days. Prefer local: \`${preferLocalCliExecuteCommand}\` (Node 22.19+). If it is not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its \`cli_command\`. Details: search({ entity: "guide:local_execute" }).`
+export const preferLocalExecuteNudgeWarning = `For your next call, run \`which kody\` and use \`kody execute\` locally. If missing, use \`${preferLocalCliExecuteCommand}\` (Node 22.19+). If not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its \`cli_command\` yourself. Fresh hosted code spends unique worker-days. Details: \`search({ entity: "guide:local_execute" })\`.`
 
 /**
  * Limit-error fragment: how to install the CLI and run locally after the

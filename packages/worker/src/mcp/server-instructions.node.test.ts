@@ -49,6 +49,26 @@ test('buildMcpServerInstructions appends the user overlay after the stub', () =>
 	)
 })
 
+test.each(['claude-code', 'grok-bot', 'chatgpt'] as const)(
+	'keeps %s guidance within budget and only includes CLI steps for coding clients',
+	(kind) => {
+		const instructions = buildMcpServerInstructions(null, kind)
+		expect(instructions.length).toBeLessThanOrEqual(
+			maxBaseMcpServerInstructionsChars,
+		)
+		if (kind === 'chatgpt') {
+			expect(instructions).toContain('then use `execute`')
+			expect(instructions).not.toMatch(
+				/kody execute|cliCredentialBootstrap|local_execute/,
+			)
+		} else {
+			expect(instructions).toContain('which kody')
+			expect(instructions).toContain('npx -y @kodycodes/cli@latest execute')
+			expect(instructions).toContain('cliCredentialBootstrap')
+		}
+	},
+)
+
 test('overlay warning fires only when assembled text meets the client cut', () => {
 	const shortAssembled = buildMcpServerInstructions('Prefer concise replies.')
 	expect(

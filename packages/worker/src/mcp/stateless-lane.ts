@@ -141,6 +141,7 @@ function createStatelessRegistrationAgent(input: {
 }): McpRegistrationAgent {
 	return {
 		server: asMcpToolServer(input.server),
+		lane: 'stateless',
 		getEnv: () => input.env,
 		getCallerContext: () => input.callerContext,
 		requireDomain: () => {

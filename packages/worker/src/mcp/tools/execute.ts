@@ -63,7 +63,8 @@ import {
 } from '#mcp/capabilities/access-control.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
 import { buildExecuteAttributionMetadata } from '#worker/run-records/execute-attribution.ts'
-import { executeToolDescription } from '#mcp/instructions/execute-tool-description.ts'
+import { describeExecuteTool } from '#mcp/instructions/execute-tool-description.ts'
+import { resolveMcpOAuthClientKind } from '#mcp/oauth-client-kind.ts'
 import { limitExecutionContextRunResult } from '@kody-internal/shared/execution-result-limit.ts'
 import {
 	defaultExecutionResponseLimitBytes,
@@ -110,14 +111,9 @@ import {
 	createRawFetchHostSink,
 	type RawFetchHostNudgeState,
 } from '#mcp/raw-fetch-host-nudge.ts'
-import {
-	applyPreferLocalExecuteNudge,
-	dailyFreshWorkersFromClaim,
-	isKnownWebOnlyMcpClient,
-	monthlyIncludeForPreferLocalNudge,
-	preferLocalNudgeMonthKey,
-	shouldTipPreferLocalExecuteNudge,
-} from '#mcp/prefer-local-execute-nudge.ts'
+import { claimPreferLocalExecuteNudge } from '#mcp/prefer-local-execute-nudge.ts'
+import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import { resolvePastIncludeStopLimits } from '#universal/compute-overage.ts'
 import { isPreRunUsageDenial } from '#worker/entitlements/errors.ts'
 import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
 import {
@@ -180,7 +176,6 @@ import {
 const executeTool = {
 	name: 'execute',
 	title: 'Execute code',
-	description: executeToolDescription,
 	annotations: {
 		readOnlyHint: false,
 		// Execute can delete, overwrite, send, revoke, or otherwise make
@@ -365,7 +360,12 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 		executeTool.name,
 		{
 			title: executeTool.title,
-			description: executeTool.description,
+			description: describeExecuteTool(
+				await resolveMcpOAuthClientKind(
+					agent.getEnv(),
+					agent.getCallerContext().oauthClientId,
+				),
+			),
 			outputSchema: { ...executeToolOutputSchema, org: mcpWorkspaceField },
 			...(icons ? { icons } : {}),
 			inputSchema: z.object({
@@ -592,6 +592,7 @@ async function runExecuteToolCallUnobserved(input: {
 		null
 	let claimedExecuteUsage: ClaimedExecuteUsage | null = null
 	let chargedWorkerUnits = Number(taskDispatch?.workerDayCreated ?? false)
+	let hostedExecute = false
 	let detachedWork: Promise<unknown> | null = null
 	const transportBudgetMs = input.transportBudgetMs
 	const response = await attachGuestResultBlock(
@@ -600,6 +601,17 @@ async function runExecuteToolCallUnobserved(input: {
 		),
 		{ env, callerContext },
 	)
+	const lane = input.mcpAgent?.lane
+	const cliHint =
+		hostedExecute && !taskDispatch && lane
+			? await claimPreferLocalExecuteNudge({
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					lane,
+					durationMs: finishToolTiming(timingStart).durationMs,
+				})
+			: null
 	// Detach only after the follow response is built, including the
 	// usage read. A caller cancel before that still stops the sandbox.
 	// Nested-function assignments are invisible to TS control-flow
@@ -614,7 +626,19 @@ async function runExecuteToolCallUnobserved(input: {
 		transportDetached = true
 		scheduleDetachedWorkDeadline(signalAfterResponse)
 	}
-	return response
+	if (!cliHint) return response
+	const warnings =
+		'warnings' in response.structuredContent
+			? response.structuredContent.warnings
+			: undefined
+	return {
+		...response,
+		content: [...response.content, { type: 'text' as const, text: cliHint }],
+		structuredContent: {
+			...response.structuredContent,
+			warnings: [...(Array.isArray(warnings) ? warnings : []), cliHint],
+		},
+	}
 
 	/**
 	 * Stop a detached run before the host drops it, so the timeout lands on
@@ -1251,6 +1275,7 @@ async function runExecuteToolCallUnobserved(input: {
 			admissionPromise = startAdmission()
 			await admissionPromise
 		}
+		hostedExecute = true
 		const startExecuteTask = input.mcpAgent?.startExecuteTask
 		if (
 			startExecuteTask &&
@@ -1655,13 +1680,6 @@ async function runExecuteToolCallUnobserved(input: {
 					hostCounts: rawFetchHosts.hostCounts(),
 					usedIntegrationAuthHelpers:
 						codeUsesIntegrationAuthHelpers(moduleCode),
-				})),
-				...(await resolvePreferLocalExecuteNudges({
-					agent: input.mcpAgent ?? agentlessNudgeState(),
-					env,
-					callerContext,
-					conversationId: resolvedConversationId,
-					claimed: claimedExecuteUsage,
 				})),
 				...(await resolveComputeIncludeHeadsUp({
 					env,
@@ -2233,7 +2251,8 @@ async function resolveComputeIncludeHeadsUp(input: {
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	claimed: ClaimedExecuteUsage | null
 }): Promise<Array<string>> {
-	if (dailyFreshWorkersFromClaim(input.claimed?.usage) === null) return []
+	const usage = input.claimed?.usage
+	if (!usage || !('created' in usage) || usage.created !== true) return []
 	const ownerId = input.callerContext.request?.org.id ?? null
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!ownerId || !kv) return []
@@ -2257,7 +2276,7 @@ async function resolveComputeIncludeHeadsUp(input: {
 			readMonthlyComputeUsage({
 				db: input.env.APP_DB,
 				stableUserId: ownerId,
-				month: preferLocalNudgeMonthKey(now),
+				month: utcMonthKey(now),
 			}),
 		])
 		const slug = input.callerContext.request?.org.slug
@@ -2267,7 +2286,8 @@ async function resolveComputeIncludeHeadsUp(input: {
 		).toString()
 		const text = formatComputeIncludeHeadsUp({
 			used: usage.unique_worker_days,
-			include: monthlyIncludeForPreferLocalNudge(entitlement, now),
+			include: resolvePastIncludeStopLimits({ ...entitlement, now })
+				.unique_worker_days,
 			creditWallet: entitlement.creditWallet,
 			usageUrl,
 		})
@@ -2280,86 +2300,6 @@ async function resolveComputeIncludeHeadsUp(input: {
 		console.warn('compute-include-heads-up-failed', error)
 		return []
 	}
-}
-
-async function resolvePreferLocalExecuteNudges(input: {
-	agent: McpRegistrationAgent
-	env: Env
-	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
-	conversationId: string
-	claimed: ClaimedExecuteUsage | null
-}): Promise<Array<string>> {
-	if (isKnownWebOnlyMcpClient(input.callerContext.oauthClientId)) {
-		return []
-	}
-	const dailyFreshWorkers = dailyFreshWorkersFromClaim(input.claimed?.usage)
-	if (dailyFreshWorkers === null) return []
-
-	const statefulAgent = input.agent as McpRegistrationAgent & {
-		state?: {
-			preferLocalExecuteNudgeConversationIds?: Array<string>
-		}
-		setState?: (state: {
-			preferLocalExecuteNudgeConversationIds?: Array<string>
-			[key: string]: unknown
-		}) => void
-	}
-	const priorIds = statefulAgent.state?.preferLocalExecuteNudgeConversationIds
-	if (
-		Array.isArray(priorIds) &&
-		priorIds.includes(input.conversationId.trim())
-	) {
-		return []
-	}
-
-	let monthlyUniqueWorkerDays: number | null = null
-	let monthlyInclude: number | null = null
-	const ownerId = input.callerContext.request?.org.id ?? null
-	if (
-		ownerId &&
-		!shouldTipPreferLocalExecuteNudge({
-			dailyFreshWorkers,
-			monthlyUniqueWorkerDays: null,
-			monthlyInclude: null,
-		})
-	) {
-		try {
-			const now = input.claimed?.claimedAt ?? new Date()
-			const entitlement = await getCachedUserEntitlement(input.env.APP_DB, {
-				userId: ownerId,
-				email: entitlementEmailForOwner(input.callerContext, ownerId),
-			})
-			const usage = await readMonthlyComputeUsage({
-				db: input.env.APP_DB,
-				stableUserId: ownerId,
-				month: preferLocalNudgeMonthKey(now),
-			})
-			monthlyUniqueWorkerDays = usage.unique_worker_days
-			monthlyInclude = monthlyIncludeForPreferLocalNudge(entitlement, now)
-		} catch (error: unknown) {
-			console.warn('prefer-local-execute-nudge-monthly-read-failed', error)
-		}
-	}
-
-	const shouldTip = shouldTipPreferLocalExecuteNudge({
-		dailyFreshWorkers,
-		monthlyUniqueWorkerDays,
-		monthlyInclude,
-	})
-	const applied = applyPreferLocalExecuteNudge({
-		state: {
-			conversationIds: Array.isArray(priorIds) ? priorIds : [],
-		},
-		conversationId: input.conversationId,
-		shouldTip,
-	})
-	if (typeof statefulAgent.setState === 'function' && shouldTip) {
-		statefulAgent.setState({
-			...statefulAgent.state,
-			preferLocalExecuteNudgeConversationIds: applied.state.conversationIds,
-		})
-	}
-	return applied.nudges
 }
 
 /** Context notices that are new or changed for the caller, once per fingerprint. */

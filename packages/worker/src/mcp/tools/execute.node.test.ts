@@ -43,6 +43,7 @@ import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import { testExecuteTasks } from './execute-task-test-cases.ts'
 import { testExecuteFollowEvidence } from './execute-follow-evidence.test-support.ts'
+import { preferLocalExecuteNudgeWarning } from '#universal/prefer-local-cli-execute.ts'
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthorizationModule>()),
@@ -351,6 +352,7 @@ type ExecuteHandler = (
 
 type CallerContext = {
 	baseUrl: string
+	oauthClientId?: string
 	user: null | {
 		userId: string
 		email?: string
@@ -365,6 +367,7 @@ type CallerContext = {
 async function getExecuteRegistration(
 	callerContext: CallerContext = { baseUrl: 'https://example.com', user: null },
 	agentExtras: {
+		lane?: 'stateful' | 'stateless'
 		state?: Record<string, unknown>
 		setState?: (state: Record<string, unknown>) => void
 		waitUntil?: (promise: Promise<unknown>) => void
@@ -452,6 +455,33 @@ const cloudRanOn = {
 	workerUnits: 0,
 }
 const cloudLine = { type: 'text', text: 'Ran on Kody cloud, 0 worker units.' }
+
+test('first hosted MCP execute attaches the CLI tip even when sandbox code fails', async () => {
+	const handler = await getExecuteHandler(
+		{
+			baseUrl: 'https://example.com',
+			oauthClientId: 'https://cursor.com/mcp',
+			user: { userId: 'cli-nudge-test-user' },
+		},
+		{ lane: 'stateless' },
+	)
+	moduleThrows(new Error('module failed'))
+	const result = await handler({ code: okCode })
+	expect(result.isError).toBe(true)
+	expect(result.structuredContent['warnings']).toContain(
+		preferLocalExecuteNudgeWarning,
+	)
+	expect(result.content).toContainEqual({
+		type: 'text',
+		text: preferLocalExecuteNudgeWarning,
+	})
+	expect(observabilityMock.logMcpEvent).toHaveBeenCalledWith(
+		expect.objectContaining({
+			message: 'cli-execute-nudge-delivered',
+			context: { mcpClientKind: 'cursor', lane: 'stateless' },
+		}),
+	)
+})
 
 test('execute tool serializes successes and errors, binds no packages helper tools, and truncates oversized returns', async () => {
 	const handler = await getExecuteHandler()

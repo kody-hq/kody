@@ -26,6 +26,7 @@ type ToolHandler = (input: {
 
 async function createAgent(
 	jobs?: Pick<JobsServiceContract, 'runJobNowFollow'>,
+	clientName?: string,
 ) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
@@ -42,15 +43,20 @@ async function createAgent(
 		COOKIE_SECRET: 'test-cookie-secret',
 		...createInMemoryUserMeterEnv().env,
 		...(jobs ? { JOBS: jobs } : {}),
+		...(clientName && {
+			OAUTH_PROVIDER: { lookupClient: async () => ({ clientName }) },
+		}),
 	} as unknown as Env
 	const authContext = await buildMcpUserContextFromGrantProps(env, { userId })
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://kody.test',
 		user: authContext?.user ?? null,
+		oauthClientId: clientName ? `registered-${clientName}` : null,
 	})
 	const registerTool = vi.fn()
 	const agent = {
+		lane: 'stateless',
 		server: { registerTool },
 		getEnv: () => env,
 		getCallerContext: () => ({ ...callerContext }),
@@ -61,6 +67,32 @@ async function createAgent(
 		handler: () => registerTool.mock.calls[0]?.[2] as ToolHandler,
 	}
 }
+
+test('logs resolved MCP kind on bootstrap without logging the credential', async () => {
+	using info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	const agent = await createAgent(undefined, 'Grok Bot')
+	const result = await agent.handler()({
+		operationId: 'cliCredentialBootstrap',
+	})
+	expect(result.isError).toBeUndefined()
+	const log = info.mock.calls.find(
+		([message, payload]) =>
+			message === 'mcp-event' && String(payload).includes('"lane":"stateless"'),
+	)
+	expect(JSON.parse(String(log?.[1]))).toMatchObject({
+		capabilityName: 'cliCredentialBootstrap',
+		outcome: 'success',
+		context: { mcpClientKind: 'grok-bot', lane: 'stateless' },
+	})
+	expect(log?.[1]).not.toMatch(/kody_bc_|kody_at_/)
+})
+
+test('omits CLI guidance from the api description for a registered web client', async () => {
+	const agent = await createAgent(undefined, 'ChatGPT')
+	expect(agent.registerTool.mock.calls[0]?.[1].description).not.toContain(
+		'cliCredentialBootstrap',
+	)
+})
 
 test.each([undefined, false])(
 	'the api tool returns a job follow handle with wait: %s',

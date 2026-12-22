@@ -559,6 +559,14 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'mcp_user_server_instructions' },
 	{ kind: 'user_id', table: 'mcp_agent_sessions' },
 	{
+		kind: 'user_columns',
+		table: 'mcp_cli_execute_nudge_claims',
+		columns: ['person_id'],
+		includeInExport: false,
+		surface: 'mcp_cli_execute_nudge_claims',
+		reason: 'Internal delivery markers only; removed during account deletion.',
+	},
+	{
 		kind: 'replace_user_column',
 		table: 'account_write_lease_repairs',
 		matchColumn: 'target_user_id',
