@@ -3,7 +3,7 @@ import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import type { ComponentProps, ReactNode } from 'react'
 import { colors, shadows, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
+import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 
 const dialogWidths = { sm: 448, md: 512, lg: 640 } as const
 
@@ -102,7 +102,6 @@ export function Dialog({
 							border: 0,
 							borderInlineStart: `1px solid ${colors.border}`,
 							borderRadius: 0,
-							cornerShape: 'round',
 							transition: 'transform 180ms ease-out',
 							'&[data-starting-style]': { transform: 'translateX(100%)' },
 							'@media (prefers-reduced-motion: reduce)': {
@@ -148,7 +147,7 @@ const popupCss = {
 	color: colors.text,
 	background: colors.surface,
 	border: `1px solid ${colors.border}`,
-	...getSquircleCss('lg'),
+	...getControlCornerCss('lg'),
 	boxShadow: shadows.md,
 	outline: 'none',
 } as const

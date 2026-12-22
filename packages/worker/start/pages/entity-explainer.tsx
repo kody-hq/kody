@@ -431,7 +431,7 @@ export function EntityExplainer(props: EntityExplainerProps) {
 					data-entity-explainer-trigger={copy.id}
 					css={entityExplainerButtonCss}
 				>
-					{renderIcon('information', { size: '1.35rem' })}
+					{renderIcon('information', { size: '1rem' })}
 				</Button>
 				<div
 					ref={closeOnNavigation}

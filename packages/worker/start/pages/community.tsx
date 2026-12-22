@@ -297,16 +297,12 @@ const searchInputCss = {
 } satisfies CSSObject
 
 /*
- * Touch pointers grow the button to the coarse height, so its squircle corners
- * reach into the pill's curved end. A full pill radius keeps it concentric.
+ * Touch pointers grow the button to the coarse height, so its corners reach
+ * into the pill's curved end. A full pill radius keeps it concentric.
  */
 const searchButtonCss = {
 	'@media (any-pointer: coarse)': {
 		borderRadius: '999px',
-		'@supports (corner-shape: squircle)': {
-			borderRadius: '999px',
-			cornerShape: 'round',
-		},
 	},
 } satisfies CSSObject
 
