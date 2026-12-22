@@ -214,6 +214,81 @@ test('testimonials resume after a tap, cancellation, vertical scroll, or lost pr
 test.describe('touch navigation', () => {
 	test.use({ hasTouch: true, isMobile: true })
 
+	test('a reduced-motion strip keeps its size and completes a swipe while the pager loads', async ({
+		page,
+	}) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' })
+		let release = () => {}
+		const held = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const chunk = /\/landing-testimonials-enhance(?:\.ts|-[^/?]+\.js)(?:\?.*)?$/
+		await page.route(chunk, async (route) => {
+			await held
+			await route.continue()
+		})
+		const carousel = page.getByRole('group', { name: 'Testimonials' })
+		const track = carousel.locator('.landing-testimonials-track')
+		const height = () =>
+			carousel.evaluate((node) => node.getBoundingClientRect().height)
+		const client = await page.context().newCDPSession(page)
+		let before = 0
+		try {
+			await page.goto('/', { waitUntil: 'domcontentloaded' })
+			await waitForClientHydration(page)
+			await carousel.evaluate(async (node) => {
+				await document.fonts.ready
+				node.scrollIntoView({ behavior: 'instant', block: 'center' })
+			})
+			await expect(track).toBeInViewport({ ratio: 0.99 })
+			before = await height()
+			expect(
+				await page.evaluate(() => document.documentElement.scrollWidth),
+			).toBe(390)
+			const box = await track.boundingBox()
+			if (!box) throw Error('Missing native strip')
+			async function move(fraction: number, start = false) {
+				await client.send('Input.dispatchTouchEvent', {
+					type: start ? 'touchStart' : 'touchMove',
+					touchPoints: [
+						{ x: box!.x + fraction * box!.width, y: box!.y + box!.height / 2 },
+					],
+				})
+			}
+			await move(0.92, true)
+			for (const step of [0.82, 0.7, 0.6, 0.49]) await move(step)
+			await expect
+				.poll(() => track.evaluate((node) => node.scrollLeft))
+				.toBeGreaterThan(60)
+			const loading = page.waitForResponse(chunk)
+			release()
+			const response = await loading
+			await response.finished()
+			await page.evaluate(
+				() =>
+					new Promise<void>((resolve) =>
+						requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+					),
+			)
+			await expect(carousel).not.toHaveAttribute('data-mode')
+			for (const step of [0.39, 0.25, 0.12, 0.04]) await move(step)
+			await client.send('Input.dispatchTouchEvent', {
+				type: 'touchEnd',
+				touchPoints: [],
+			})
+		} finally {
+			release()
+			await page.unrouteAll({ behavior: 'wait' })
+		}
+		await expect(carousel).toHaveAttribute('data-mode', 'manual')
+		const current = carousel.getByRole('article')
+		await expect(current).toHaveCount(1)
+		await expect(current).not.toHaveAccessibleName('Testimonial 1 of 8')
+		expect(await height()).toBe(before)
+		await carousel.getByRole('button', { name: 'Next testimonial' }).tap()
+		expect(await height()).toBe(before)
+	})
+
 	test('a horizontal swipe leaves Next ready for the first tap', async ({
 		page,
 	}) => {

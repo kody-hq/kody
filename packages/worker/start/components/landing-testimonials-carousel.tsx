@@ -21,27 +21,57 @@ export function LandingTestimonialsCarousel() {
 	const armFade = useCallback((node: HTMLDivElement | null) => {
 		if (!node) return
 		const controller = new AbortController()
-		// An early touch or click should pause the strip even if the
-		// enhancement is still on its way to the browser.
+		// Native scrolling owns an entire gesture, including momentum and snap.
+		// In particular, pointercancel can mean the browser took the scroll,
+		// not that the user lifted their finger.
+		const native = new AbortController()
+		const listen = { passive: true, signal: native.signal }
 		let pressed = false
-		function rememberPress() {
-			pressed = true
+		let touching = false
+		let timeout: ReturnType<typeof setTimeout> | undefined
+		let ready: (() => void) | undefined
+		function settled() {
+			clearTimeout(timeout)
+			timeout = undefined
+			if (!touching) ready?.()
 		}
-		node.addEventListener('pointerdown', rememberPress, {
-			once: true,
-			signal: controller.signal,
-		})
-		// Match the native strip's dimensions until the motion code is near.
-		// Reduced motion uses a one-card pager with a different height, so
-		// restore that layout on hydration even when it is below the fold.
+		function scrolling() {
+			clearTimeout(timeout)
+			timeout = setTimeout(settled, 150)
+		}
+		function touch(event: TouchEvent) {
+			touching = event.touches.length > 0
+			if (!touching) scrolling()
+		}
+		node.addEventListener(
+			'pointerdown',
+			() => {
+				pressed = true
+			},
+			listen,
+		)
+		node.addEventListener('touchstart', touch, listen)
+		node.addEventListener('touchend', touch, listen)
+		node.addEventListener('touchcancel', touch, listen)
+		const track = node.querySelector('.landing-testimonials-track')
+		track?.addEventListener('scroll', scrolling, listen)
+		track?.addEventListener('scrollend', settled, listen)
+		const detach = () => {
+			clearTimeout(timeout)
+			native.abort()
+			ready = undefined
+		}
 		const enhance = () => {
 			void import('./landing-testimonials-enhance.ts').then(
 				({ armTestimonialsEnhance }) => {
 					if (controller.signal.aborted) return
-					node.removeEventListener('pointerdown', rememberPress)
-					armTestimonialsEnhance(node, controller.signal, setFirst, pressed)
+					ready = () => {
+						detach()
+						armTestimonialsEnhance(node, controller.signal, setFirst, pressed)
+					}
+					if (!touching && !timeout) ready()
 				},
-				() => node.removeEventListener('pointerdown', rememberPress),
+				detach,
 			)
 		}
 		const stop = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -49,6 +79,7 @@ export function LandingTestimonialsCarousel() {
 			: observeNearViewport(node, enhance)
 		return () => {
 			stop?.()
+			detach()
 			controller.abort()
 		}
 	}, [])

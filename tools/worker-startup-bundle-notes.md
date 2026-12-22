@@ -79,9 +79,10 @@ functions. The domain equality and independence checks still apply.
 
 Homepage preloads on this branch initially measured 601,258 gzip bytes. The
 native list of testimonials renders with the page. Motion controls load near the
-viewport. The reduced-motion pager initializes at hydration to reserve its
-height. After rebasing on `a32eb6672`, the homepage measured 598,876 gzip bytes
-and the server build measured 38_068_170 bytes. All budgets are unchanged.
+viewport. The native list and reduced-motion pager reserve the same height. The
+pager waits for an active swipe, momentum and scroll snapping to finish before
+taking over. After rebasing on `a32eb6672`, the homepage measured 598,876 gzip
+bytes and the server build measured 38_068_170 bytes. All budgets are unchanged.
 
 ## platform
 
