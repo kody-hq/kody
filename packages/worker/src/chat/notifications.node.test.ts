@@ -8,6 +8,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { listMcpEventSources } from '#mcp/events/list-events.ts'
 import { subscribeMcpEvent } from '#mcp/events/subscribe.ts'
 import {
@@ -237,6 +238,38 @@ function recipients() {
 		)
 		.sort()
 }
+
+test('a team subscription can look up the received cursor with chatRead in its runtime registry', async () => {
+	using harness = setup()
+	const { env, grant, enable, sqlite } = harness
+	sqlite.exec(
+		"UPDATE users SET experiments_opt_in=0 WHERE stable_user_id <> 'alice'",
+	)
+	grant('alice', roomId, subscriberPermissions)
+	await enable('alice', 'message')
+	await dispatchChatNotice({ env, ...notice })
+	expect(recipients()).toEqual(['alice'])
+	const { actor } = mocks.invoke.mock.calls[0]![0]
+	const callerContext = createMcpCallerContext({
+		baseUrl: 'https://kody.example',
+		executionOrigin: 'background',
+		source: actor.request,
+		user: {
+			userId: personIdFromStored(actor.orgId as string),
+			username: 'acme',
+			email: '',
+			displayName: 'Acme',
+			roles: ['user'],
+		},
+		orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+	})
+	expect(callerContext.request?.actor?.userId).toBe('alice')
+	const { capabilityMap } = await getCapabilityRegistryForContext({
+		env,
+		callerContext,
+	})
+	expect(capabilityMap.chatRead?.name).toBe('chatRead')
+})
 
 test('only an on enablement with read and events on this room gets the untrusted cursor, even for a scoped owner', async () => {
 	using harness = setup()
