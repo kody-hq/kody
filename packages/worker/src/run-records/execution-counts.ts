@@ -399,13 +399,27 @@ export function syncExecutionCount(sql: SqlStorage, runId: string) {
  */
 export function backfillExecutionCounts(sql: SqlStorage): string | null {
 	const rows = sql
-		.exec<{ id: string; started_at: string }>(
-			`SELECT id, started_at FROM runs
+		.exec<{
+			id: string
+			surface: string
+			parent_run_id: string | null
+			started_at: string
+		}>(
+			`SELECT id, surface, parent_run_id, started_at FROM runs
 			WHERE counted_execution IS NULL AND status IN ('success', 'error')`,
 		)
 		.toArray()
 	let earliestDay: string | null = null
 	for (const row of rows) {
+		if (
+			!countsTowardDurableExecutions({
+				surface: String(row.surface),
+				parentRunId:
+					row.parent_run_id == null ? null : String(row.parent_run_id),
+			})
+		) {
+			continue
+		}
 		const day = String(row.started_at).slice(0, 10)
 		if (earliestDay === null || day < earliestDay) earliestDay = day
 		syncExecutionCount(sql, String(row.id))

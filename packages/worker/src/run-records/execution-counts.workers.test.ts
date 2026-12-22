@@ -321,6 +321,17 @@ test('warm v27 to v28 migration backfills durable execution counts from retained
 					id, surface, status, started_at, finished_at, duration_ms,
 					metadata_json, created_at, updated_at, counted_execution
 				) VALUES (
+					'legacy-export-0', 'export', 'success',
+					'2026-08-01T10:00:00.000Z', '2026-08-01T10:00:00.100Z', 100,
+					'{}',
+					'2026-08-01T10:00:00.000Z', '2026-08-01T10:00:00.100Z', NULL
+				)`,
+			)
+			sql.exec(
+				`INSERT INTO runs (
+					id, surface, status, started_at, finished_at, duration_ms,
+					metadata_json, created_at, updated_at, counted_execution
+				) VALUES (
 					'legacy-run-1', 'execute', 'success',
 					'2026-08-20T10:00:00.000Z', '2026-08-20T10:00:00.350Z', 350,
 					'{"ranOn":{"kind":"local"}}',
