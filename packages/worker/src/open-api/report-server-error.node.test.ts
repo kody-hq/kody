@@ -2,6 +2,7 @@ import { apiRequestIdHeader } from '@kody-internal/shared/api-request-progress.t
 import { afterEach, expect, test, vi } from 'vitest'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { buildRepoDiffTooLargeMessage } from '#worker/repo/large-file-policy.ts'
 
 const sentry = vi.hoisted(() => ({
 	captureException: vi.fn(),
@@ -262,4 +263,30 @@ test('an OrgHostError logs only allowlisted static fields without path or raw er
 		'org_host.stage': 'serialize',
 		'org_host.kind': 'rpc_error',
 	})
+})
+
+test('RPC-rebuilt repo diff line-limit McpCallerError returns 400 and is not sent to Sentry', () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const message = buildRepoDiffTooLargeMessage({
+		path: 'public/index.html',
+		lineCount: 12_294,
+	})
+	// Durable Object RPC rebuilds McpCallerError as a plain Error keeping name.
+	const rpcRebuilt = Object.assign(new Error(message), {
+		name: 'McpCallerError',
+	})
+	const apiError = toApiError(rpcRebuilt, { operation: 'packageSave' })
+	reportApiServerError({
+		label: 'open-api-operation-failed',
+		apiError,
+		error: rpcRebuilt,
+		operationId: 'packageSave',
+	})
+	expect(apiError).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message,
+	})
+	expect(spy).not.toHaveBeenCalled()
+	expect(sentry.captureException).not.toHaveBeenCalled()
 })
