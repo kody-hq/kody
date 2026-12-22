@@ -51,7 +51,7 @@ type Proof = {
 	needKey: string
 	credentialId: string
 	credentialName: string
-	credentialUpdatedAt: string
+	credentialWriteFence: string
 	kind: 'secret' | 'oauth'
 	legacyNeed: string
 	legacyMapped: boolean
@@ -89,13 +89,15 @@ export async function proveLegacyMigrationBindings(input: {
 			),
 		).map((need) => [need.key, need]),
 	)
+	const nextSlots = parseAuthoredPackageJson({
+		content: afterManifest,
+		mode: 'published',
+	}).kody.credentials
 	const nextNeeds = new Map(
-		savedCredentialNeeds(
-			ownCredentialNeeds(
-				parseAuthoredPackageJson({ content: afterManifest, mode: 'published' })
-					.kody.credentials,
-			),
-		).map((need) => [need.key, need]),
+		savedCredentialNeeds(ownCredentialNeeds(nextSlots)).map((need) => [
+			need.key,
+			need,
+		]),
 	)
 	const snapshotFiles = (snapshot: Snapshot) =>
 		packageSourceFiles({
@@ -273,12 +275,14 @@ export async function proveLegacyMigrationBindings(input: {
 			.first<{ count: number }>()
 		if (matches?.count !== 1) continue
 		const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
-		const version = await db
-			.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`)
+		const identity = await db
+			.prepare(`SELECT created_at, updated_at FROM ${table} WHERE id = ?`)
 			.bind(credentialId)
-			.first<{ updated_at: string }>()
-		const stamp = version?.updated_at
-		if (!stamp || !(Date.parse(stamp) <= Date.parse(baseline.createdAt)))
+			.first<{ created_at: string; updated_at: string }>()
+		if (
+			!identity ||
+			!(Date.parse(identity.created_at) <= Date.parse(baseline.createdAt))
+		)
 			continue
 		candidates.push({
 			provider: candidate.provider,
@@ -287,7 +291,7 @@ export async function proveLegacyMigrationBindings(input: {
 			legacyMapped,
 			credentialName: candidate.name,
 			credentialId,
-			credentialUpdatedAt: stamp,
+			credentialWriteFence: identity.updated_at,
 			restriction,
 		})
 	}
@@ -304,7 +308,13 @@ export async function proveLegacyMigrationBindings(input: {
 			continue
 		const compatible = candidates.filter(
 			(candidate) =>
-				candidate.kind === need.kind && candidate.provider === need.provider,
+				candidate.kind === need.kind &&
+				(candidate.provider === need.provider ||
+					(candidate.kind === 'secret' &&
+						!candidate.legacyMapped &&
+						candidate.credentialName === needKey &&
+						candidate.provider === null &&
+						nextSlots?.[needKey]?.provider === undefined)),
 		)
 		const exact = compatible.filter(
 			(candidate) => candidate.credentialName === needKey,

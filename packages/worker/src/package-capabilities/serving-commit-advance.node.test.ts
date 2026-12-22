@@ -506,6 +506,8 @@ test.each([
 	'computed integration helper',
 	'lookalike integration helper',
 	'already declared',
+	'providerless Key',
+	'providerless Key with explicit provider',
 	'renamed need',
 	'unchanged need',
 	'unique need mode',
@@ -561,16 +563,17 @@ test.each([
 		await db
 			.prepare(`INSERT INTO secret_entries
 			(id, bucket_id, name, encrypted_value, provider, allowed_hosts, allowed_packages, inject_json, created_at, updated_at)
-			VALUES (?, ?, ?, 'test-value', 'mail', ?, ?, ?, ?, ?)`)
+			VALUES (?, ?, ?, 'test-value', ?, ?, ?, ?, ?, ?)`)
 			.bind(
 				id,
 				bucket,
 				name,
+				scenario.startsWith('providerless Key') ? null : 'mail',
 				JSON.stringify(hosts),
 				JSON.stringify(scenario === 'already declared' ? [] : [packageId]),
 				JSON.stringify(inject),
-				now,
 				scenario === 'new credential' ? '2999-01-01T00:00:00Z' : now,
+				now,
 			)
 			.run()
 	}
@@ -584,7 +587,7 @@ test.each([
 			.prepare(`INSERT INTO user_integrations
 			(id, user_id, name, app_slug, provider, required_hosts_json, access_token_encrypted, usage_mode, connected_at, created_at, updated_at)
 			VALUES ('legacy-mail', ?, 'mail', 'mail-app', 'mail', ?, 'test-value', 'any', ?, ?, ?)`)
-			.bind(ownerId, JSON.stringify([host]), now, now, now)
+			.bind(ownerId, JSON.stringify([host]), now, now, '2999-01-01T00:00:00Z')
 			.run()
 	} else {
 		await makeKey('org-keys', 'user', '', 'legacy-mail')
@@ -731,6 +734,11 @@ test.each([
 			.bind(sourceId)
 			.run()
 	const nextFiles: Record<string, string> = { ...migrated.files }
+	if (scenario === 'providerless Key with explicit provider') {
+		const manifest = JSON.parse(nextFiles['package.json']!)
+		manifest.kody.credentials.mail.provider = 'mail'
+		nextFiles['package.json'] = JSON.stringify(manifest)
+	}
 	if (
 		[
 			'renamed need',
@@ -792,20 +800,25 @@ test.each([
 				'SELECT id, credential_ids_json, grandfathered_json FROM credential_mappings',
 			)
 			.all()
-	if (
-		scenario === 'pending owner approval' ||
-		scenario === 'blank baseline' ||
-		scenario === 'incomplete' ||
-		[
-			'unchanged need',
-			'removed mapping',
-			'previously removed mapping',
-			'declined mapping',
-			'revoked mapping',
-			'different credential',
-			'ambiguous need mode',
-		].includes(scenario)
-	) {
+	const needsMailApproval = [
+		'pending owner approval',
+		'removed mapping',
+		'previously removed mapping',
+		'declined mapping',
+		'revoked mapping',
+		'different credential',
+		'providerless Key with explicit provider',
+	].includes(scenario)
+	const otherApprovals: Partial<Record<typeof scenario, Array<string>>> = {
+		'blank baseline': [],
+		incomplete: [],
+		'unchanged need': [],
+		'ambiguous need mode': ['mailApi'],
+	}
+	const expectedApprovals = needsMailApproval
+		? ['mail']
+		: otherApprovals[scenario]
+	if (expectedApprovals) {
 		await expect(
 			loadLegacyMigrationApprovalKeys({
 				db,
@@ -813,22 +826,7 @@ test.each([
 				packageId,
 				commit: 'commit-b',
 			}),
-		).resolves.toEqual(
-			new Set(
-				scenario === 'ambiguous need mode'
-					? ['mailApi']
-					: [
-								'pending owner approval',
-								'removed mapping',
-								'previously removed mapping',
-								'declined mapping',
-								'revoked mapping',
-								'different credential',
-						  ].includes(scenario)
-						? ['mail']
-						: [],
-			),
-		)
+		).resolves.toEqual(new Set(expectedApprovals))
 	}
 	const audit = () =>
 		db
@@ -843,6 +841,7 @@ test.each([
 			'literal integration helper',
 			'exact name among compatible references',
 			'already declared',
+			'providerless Key',
 			'renamed need',
 			'unique need mode',
 		].includes(scenario)
