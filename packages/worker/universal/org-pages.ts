@@ -11,6 +11,7 @@ const orgOwnedAccountSections = [
 	'activity',
 	'agents',
 	'apps',
+	'chat',
 	'credentials',
 	'dev-mockups',
 	'email',
@@ -43,9 +44,10 @@ const orgOwnedSectionSet: ReadonlySet<string> = new Set(orgOwnedAccountSections)
  */
 const exactOrgSections: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 	['apps', new Set<string>()],
+	['chat', new Set<string>()],
+	['follows', new Set<string>()],
 	['home', new Set<string>()],
 	['library', new Set<string>()],
-	['follows', new Set<string>()],
 	['repositories', new Set(['new'])],
 	['webhooks', new Set<string>()],
 	['skills', new Set<string>()],

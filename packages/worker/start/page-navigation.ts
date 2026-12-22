@@ -9,6 +9,7 @@ const pageNavigationItems = [
 	'community-reports',
 	'connected-apps',
 	'connections',
+	'chat',
 	'credentials',
 	'credits',
 	'data',

@@ -52,6 +52,7 @@ export function commandCatalog(
 					profileUsername: session.username,
 					executionContexts: session.featureFlags['execution-contexts'],
 					files: session.featureFlags['files-workspace'],
+					chat: session.featureFlags['kody-chat'],
 				})
 			: []),
 	]

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { requestLabel } from '../../tools/app-perf/run.ts'
+import { seedStableUserIdFromEmail } from '../../tools/seed-sql.ts'
+import { executeE2eD1Command } from '../d1-utils.ts'
 import { expect, test, waitForClientHydration } from '../playwright-utils.ts'
 
 test('Usage loads plan limits when their panel comes into view', async ({
@@ -37,4 +39,74 @@ test('Usage loads plan limits when their panel comes into view', async ({
 		limits.getByRole('heading', { name: 'Daily rates' }),
 	).toBeVisible()
 	expect(reads).toEqual(['GET'])
+})
+
+test('Where it went shows included meter units without overflowing the usage page', async ({
+	page,
+	seedE2eUser,
+	login,
+}, testInfo) => {
+	const id = randomUUID().slice(0, 8)
+	const user = await seedE2eUser({
+		email: `usage-attribution-${id}@example.com`,
+		username: `usage-attribution-${id}`,
+	})
+	const ownerId = seedStableUserIdFromEmail(user.email)
+	const day = new Date().toISOString().slice(0, 10)
+	executeE2eD1Command(`
+INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+VALUES ('pkg-${id}', '${ownerId}', 'Sample package', 'sample-package', '', 'src-${id}');
+INSERT INTO usage_attribution_daily (user_id, day, package_id, meter, units)
+VALUES
+	('${ownerId}', '${day}', 'pkg-${id}', 'unique_worker_days', 20),
+	('${ownerId}', '${day}', 'pkg-${id}', 'durable_object_rows_read', 15000),
+	('${ownerId}', '${day}', 'pkg-${id}', 'customer_code_cpu_ms', 1500);
+`)
+	await login({ ...user, mode: 'login' })
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 800 })
+		if (width === 1280) {
+			await page.goto(`/@${user.username}/-/usage#where-it-went`)
+		} else {
+			await page.reload()
+		}
+		await waitForClientHydration(page)
+		const row = page.locator(`[data-where-it-went-row="pkg-${id}"]`)
+		const summary = row.locator('summary')
+		await expect(summary).toContainText('Sample package')
+		const section = page.locator('#where-it-went')
+		const pageWidths = () =>
+			page.evaluate(() => {
+				const { scrollWidth, clientWidth } = document.documentElement
+				return { scrollWidth, clientWidth }
+			})
+		const collapsedWidths = await pageWidths()
+		expect(collapsedWidths.scrollWidth).toBeLessThanOrEqual(
+			collapsedWidths.clientWidth,
+		)
+		const collapsed = await summary.boundingBox()
+		await summary.click()
+		const split = row.locator('[data-where-it-went-split]')
+		await expect(split).toBeVisible()
+		await expect(split).toContainText('Unique worker-days: 20')
+		await expect(split).toContainText('Rows read: 15,000')
+		await expect(split).toContainText('CPU time (ms): 1,500')
+		const expanded = await summary.boundingBox()
+		expect(expanded?.x).toBe(collapsed?.x)
+		expect(expanded?.width).toBe(collapsed?.width)
+		expect(expanded?.height).toBe(collapsed?.height)
+		const expandedWidths = await pageWidths()
+		expect(expandedWidths.scrollWidth).toBeLessThanOrEqual(
+			expandedWidths.clientWidth,
+		)
+		expect(expandedWidths.scrollWidth).toBe(collapsedWidths.scrollWidth)
+		expect(
+			await section.evaluate(
+				(element) => element.scrollWidth - element.clientWidth,
+			),
+		).toBe(0)
+		await section.screenshot({
+			path: testInfo.outputPath(`where-it-went-${width}.png`),
+		})
+	}
 })

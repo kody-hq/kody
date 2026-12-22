@@ -60,6 +60,7 @@ export async function reconcileSecondAgentStandardGifts(input: {
 				ownerIdFromStored(row.stable_user_id),
 			)
 			const result = await evaluateSecondAgentStandardGift({
+				env: input.env,
 				db,
 				stableUserId: row.stable_user_id,
 				ecosystemCount: countConnectedAgentEcosystems(agents),

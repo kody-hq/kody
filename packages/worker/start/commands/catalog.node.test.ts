@@ -43,6 +43,33 @@ it('includes navigation tabs and creation actions for an owner', () => {
 		commands.length,
 	)
 })
+it.each([
+	{ role: 'owner', chat: false, files: false, expected: [] },
+	{ role: 'owner', chat: true, files: false, expected: ['chat'] },
+	{ role: 'owner', chat: false, files: true, expected: ['files'] },
+	{ role: 'owner', chat: true, files: true, expected: ['chat', 'files'] },
+	{ role: null, chat: true, files: true, expected: ['chat'] },
+])(
+	'matches sidebar access for $role with chat=$chat and files=$files',
+	({ role, chat, files, expected }) => {
+		const session = parseSessionInfo({
+			ok: true,
+			session: {
+				email: 'test@example.com',
+				username: 'test',
+				featureFlags: { 'kody-chat': chat, 'files-workspace': files },
+				organizations: [
+					{ slug: 'team', displayName: 'Team', role, personal: false },
+				],
+			},
+		})
+		const links = commandCatalog(session, 'team', '/@team/-/agents')
+			.map((item) => item.href)
+			.filter((href) => href === '/@team/-/chat' || href === '/@team/-/files')
+		expect(links.sort()).toEqual(expected.map((page) => '/@team/-/' + page))
+	},
+)
+
 it('keeps every keyboard destination available after menu labels change', () => {
 	const session = parseSessionInfo({
 		ok: true,

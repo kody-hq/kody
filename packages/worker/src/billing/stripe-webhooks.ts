@@ -437,6 +437,7 @@ async function handleInvoicePaid(input: {
 			referrerOrgId: referral.referrer_org_id,
 		})
 		await rewardReferralForPaidInvoice({
+			env: input.env,
 			db: input.env.APP_DB,
 			refereeStableUserId: referral.referee_stable_user_id,
 			invoiceId,
@@ -470,6 +471,7 @@ async function handleInvoicePaid(input: {
 	for (const row of heldRows) {
 		if (!row.held_invoice_id) continue
 		await rewardReferralForPaidInvoice({
+			env: input.env,
 			db: input.env.APP_DB,
 			refereeStableUserId: row.referee_stable_user_id,
 			invoiceId: row.held_invoice_id,

@@ -59,6 +59,7 @@ test('every native organization route declares its verification policy', () => {
 		'activity',
 		'agents',
 		'apps',
+		'chat',
 		'credentials',
 		'email',
 		'execution-contexts',

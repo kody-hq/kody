@@ -581,6 +581,17 @@ function activityRailItem(orgSlug: string | null | undefined): AccountRailItem {
 	}
 }
 
+function chatRailItem(orgSlug: string | null | undefined): AccountRailItem {
+	return {
+		href: orgSectionHref(orgSlug, 'chat'),
+		id: 'chat',
+		label: 'Chat',
+		experiment: true,
+		icon: 'message',
+		description: 'Share messages, files and decisions with people and agents.',
+	}
+}
+
 function grantsRailItem(orgSlug: string | null | undefined): AccountRailItem {
 	return {
 		href: orgSlug ? orgGrantsPath(orgSlug) : routes.account.href(),
@@ -651,11 +662,13 @@ function workspaceResourceGroups(
 	personal: boolean,
 	executionContexts = false,
 	files = false,
+	chat = false,
 ): Array<AccountRailGroup> {
 	return [
 		{
 			label: null,
 			items: [
+				...(chat ? [chatRailItem(orgSlug)] : []),
 				...(files
 					? [
 							{
@@ -744,6 +757,7 @@ export function workspaceRailGroups(input: {
 	/** The `execution-contexts` flag is on for the viewer. */
 	executionContexts?: boolean
 	files?: boolean
+	chat?: boolean
 }): Array<AccountRailGroup> {
 	const { orgSlug, personal, role } = input
 	const profileUsername = personal ? input.profileUsername : null
@@ -757,8 +771,13 @@ export function workspaceRailGroups(input: {
 			{ label: null, items: [publicProfileRailItem(orgSlug, profileUsername)] },
 			{
 				label: 'Agents & data',
-				items: [agentsRailItem(orgSlug)],
-				note: 'Only Agents and Credits are available with a grant. Ask an owner for membership to open the rest of this workspace.',
+				items: [
+					...(input.chat ? [chatRailItem(orgSlug)] : []),
+					agentsRailItem(orgSlug),
+				],
+				note: input.chat
+					? 'You can use Agents, Credits and any chat rooms shared with you. Ask an owner for membership to open the rest of this workspace.'
+					: 'You can use Agents and Credits. Ask an owner for membership to open the rest of this workspace.',
 			},
 			{
 				label: 'Organization',
@@ -831,6 +850,7 @@ export function workspaceRailGroups(input: {
 			personal,
 			input.executionContexts,
 			input.files,
+			input.chat,
 		),
 		{
 			label: 'Workspace',

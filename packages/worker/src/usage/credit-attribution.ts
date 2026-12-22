@@ -15,6 +15,7 @@ import {
 	creditAttributionMeterFromComputeResource,
 	creditAttributionMeterFromRollup,
 	normalizeCreditAttributionAutomationSource,
+	type CreditAttributionAdHocConnections,
 	type CreditAttributionBreakdown,
 	type CreditAttributionDailyUnit,
 	type CreditAttributionMeter,
@@ -443,7 +444,7 @@ function nextUtcMonthKey(month: string) {
 
 /**
  * The month's attributed daily units with package labels: everything the
- * where-it-went spend rows need besides the compute includes.
+ * where-it-went meter rows need besides the compute includes.
  */
 export async function loadCreditAttributionSources(input: {
 	db: D1Database
@@ -486,10 +487,11 @@ function creditAttributionIncludes(
 	)
 }
 
-/** Where-it-went spend rows per package, without visitor or connection detail. */
+/** Where-it-went meter rows per package, without visitor detail. */
 export function buildCreditAttributionSpend(input: {
 	sources: CreditAttributionSources
 	computeOverage: AccountUsageComputeOverage | null
+	adHocConnections?: CreditAttributionAdHocConnections
 }): CreditAttributionBreakdown {
 	return buildCreditAttributionBreakdown({
 		month: input.sources.month,
@@ -497,10 +499,13 @@ export function buildCreditAttributionSpend(input: {
 		includes: creditAttributionIncludes(input.computeOverage),
 		packageNames: input.sources.names,
 		packageHrefs: input.sources.hrefs,
+		...(input.adHocConnections
+			? { adHocConnections: input.adHocConnections }
+			: {}),
 	})
 }
 
-/** Full where-it-went for `/usage`: spend rows plus visitors and ad hoc connections. */
+/** Full where-it-went for `/usage`: meter rows plus visitors and ad hoc connections. */
 export async function loadCreditAttributionBreakdown(input: {
 	db: D1Database
 	stableUserId: string
@@ -531,6 +536,7 @@ export async function loadCreditAttributionBreakdown(input: {
 	const breakdown = buildCreditAttributionSpend({
 		sources,
 		computeOverage: input.computeOverage,
+		...(adHocConnections ? { adHocConnections } : {}),
 	})
 	const visitors = await loadPackageAppVisitorAttribution({
 		db: input.db,
@@ -547,7 +553,6 @@ export async function loadCreditAttributionBreakdown(input: {
 		row.visitorCount = visitorData.total
 		row.visitorsTruncated = visitorData.truncated
 	}
-	if (adHocConnections) breakdown.adHocConnections = adHocConnections
 	return breakdown
 }
 

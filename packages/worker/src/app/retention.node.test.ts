@@ -197,6 +197,8 @@ function createRetentionDb() {
 			subject_type TEXT NOT NULL,
 			subject_id TEXT NOT NULL
 		);
+		CREATE TABLE chat_grants AS SELECT * FROM grants WHERE 0;
+		CREATE VIEW all_grants AS SELECT * FROM grants UNION ALL SELECT * FROM chat_grants;
 		CREATE TABLE grant_permissions (
 			grant_id TEXT NOT NULL,
 			permission TEXT NOT NULL

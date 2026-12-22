@@ -4,6 +4,11 @@ import type { CSSObject } from '@emotion/react'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
 import { formatLedgerMicroUsd } from '#universal/credits.ts'
+import {
+	chatDebitLabel,
+	chatDebitMeter,
+	chatRateSummary,
+} from '#universal/chat-pricing.ts'
 import type { AccountCreditsDebitMeter } from '#universal/loader-data.ts'
 import {
 	colors,
@@ -14,12 +19,47 @@ import {
 } from '#universal/styles/tokens.ts'
 import { includeBarPercent } from '#universal/usage-presentation.ts'
 
-/** Collapsed rate card for monthly compute in the usage page's Credits section. */
+/** The compute table shows estimates. Chat shows actual ledger debits. */
 export function renderCreditsDebitRateCard(
 	meters: Array<AccountCreditsDebitMeter>,
-	options: { pastIncludeNeedsAttention: boolean },
+	options: { pastIncludeNeedsAttention: boolean; chatDebitedMicroUsd: number },
 ) {
-	if (meters.length === 0) return null
+	const chat = (
+		<div
+			data-credits-debit-meter={chatDebitMeter}
+			css={{
+				display: 'grid',
+				gap: spacing.xs,
+				paddingTop: spacing.md,
+				borderTop: `1px solid ${colors.border}`,
+				minWidth: 0,
+			}}
+		>
+			<div
+				css={{
+					display: 'flex',
+					flexWrap: 'wrap',
+					justifyContent: 'space-between',
+					gap: spacing.sm,
+				}}
+			>
+				<strong>{chatDebitLabel}</strong>
+				<span css={{ fontVariantNumeric: 'tabular-nums' }}>
+					{formatLedgerMicroUsd(options.chatDebitedMicroUsd)} charged this month
+				</span>
+			</div>
+			<p css={debitRateStackRateCss}>{chatRateSummary}</p>
+			<p css={debitRateStackRateCss}>
+				Storage uses the peak across all rooms each UTC day, averaged over 30
+				days. You pay for actual bytes and requests. Downloads have no transfer
+				fee.
+				{options.pastIncludeNeedsAttention
+					? ' Uploads pause when the balance runs out. Existing attachments remain available.'
+					: null}
+			</p>
+		</div>
+	)
+	if (meters.length === 0) return chat
 	return (
 		<details
 			data-credits-rate-card
@@ -43,7 +83,7 @@ export function renderCreditsDebitRateCard(
 					maxWidth: '100%',
 				}}
 			>
-				Usage within the monthly include is free. Past it, credits pay these
+				Compute within the monthly include is free. Past it, credits pay these
 				rates until they run out. Then usage beyond your included amount stops.
 			</p>
 			{/* Narrow viewports: one stacked card per meter (no page blow-out). */}
@@ -135,6 +175,7 @@ export function renderCreditsDebitRateCard(
 					</tbody>
 				</Table>
 			</div>
+			{chat}
 		</details>
 	)
 }

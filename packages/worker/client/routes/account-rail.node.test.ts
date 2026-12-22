@@ -52,6 +52,20 @@ test('a grant-only collaborator still gets Public profile for the org home', () 
 	expect(items(rails.collaborator)[0]?.href).toBe('/@acme')
 })
 
+test('Chat appears as an experiment for enabled members and grant-only guests', () => {
+	for (const role of ['owner', 'member', null] as const) {
+		const base = { orgSlug: 'acme', personal: false, role }
+		expect(selected(workspaceRailGroups(base), 'chat')).toEqual([])
+		expect(items(workspaceRailGroups({ ...base, chat: true }))).toContainEqual(
+			expect.objectContaining({
+				id: 'chat',
+				experiment: true,
+				href: '/@acme/-/chat',
+			}),
+		)
+	}
+})
+
 test('the personal Public profile follows a renamed username, team orgs never do', () => {
 	const renamed = workspaceRailGroups({
 		orgSlug: 'jane',

@@ -40,6 +40,7 @@ test('every workspace page has a link or a parent in the visible navigation', ()
 			orgSlug: 'acme',
 			personal,
 			role: 'owner',
+			chat: true,
 			files: true,
 			executionContexts: true,
 		})

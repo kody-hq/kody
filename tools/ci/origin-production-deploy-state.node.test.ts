@@ -568,6 +568,11 @@ test('origin bootstrap omits native platform classes instead of creating stray o
 							script_name: productionPlatformScriptName,
 						},
 						{
+							name: 'CHAT_ROOM',
+							class_name: 'ChatRoom',
+							script_name: productionPlatformScriptName,
+						},
+						{
 							name: 'EXECUTION_CONTEXT_SESSION',
 							class_name: 'ExecutionContextSessionV1',
 							script_name: productionPlatformScriptName,

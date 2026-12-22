@@ -1,3 +1,4 @@
+import type { UserMeterEnv } from '#worker/entitlements/user-meter-client.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { assessAccountEmail } from '#worker/identity/account-email-policy.ts'
@@ -158,10 +159,11 @@ function runtimeAllowsExampleDomain(env?: {
 
 export async function adminCreateUserWithPasswordSetup(input: {
 	db: D1Database
-	env?: Pick<
-		Env,
-		'BUNDLE_ARTIFACTS_KV' | 'WRANGLER_IS_LOCAL_DEV' | 'SENTRY_ENVIRONMENT'
-	>
+	env?: UserMeterEnv &
+		Pick<
+			Env,
+			'BUNDLE_ARTIFACTS_KV' | 'WRANGLER_IS_LOCAL_DEV' | 'SENTRY_ENVIRONMENT'
+		>
 	email: string
 	username?: string | null
 	setupLinkOrigin: string | URL
@@ -327,6 +329,7 @@ export async function adminCreateUserWithPasswordSetup(input: {
 	}
 
 	await maybeGrantSignupWelcomeCredits({
+		env: input.env,
 		db: input.db,
 		userId: personalOrgId,
 		now,

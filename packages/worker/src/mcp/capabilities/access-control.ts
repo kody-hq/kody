@@ -1,4 +1,10 @@
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
+import { enablementIdOf } from '#worker/request-context/request-context.ts'
+import {
+	experimentOffMessage,
+	selfServeExperiments,
+} from '#universal/feature-flags/experiments.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import {
@@ -194,7 +200,15 @@ async function loadCallerFeatureFlagResolution(
 	if (!promise) {
 		promise = (async (): Promise<CallerFeatureFlagResolution> => {
 			if (!env.APP_DB) return { status: 'anonymous' }
-			const stableUserId = callerContext.user?.userId?.trim()
+			const userId = callerContext.user?.userId?.trim()
+			if (!userId) return { status: 'anonymous' }
+			// Team runs use an org identity for storage. Evaluate feature gates
+			// and cache exposures for the person who enabled this trigger, the
+			// same actor whose permissions will be checked by the capability.
+			const { request } = callerContext
+			const stableUserId = enablementIdOf(request)
+				? request?.actor?.userId.trim()
+				: userId
 			if (!stableUserId) return { status: 'anonymous' }
 			// Org rows apply to the org the call runs in (the request
 			// context org), so the same person can see different values in
@@ -439,6 +453,15 @@ export async function assertCallerCanAccessCapability(
 		email: callerContext.user?.email,
 		path: capability.name,
 	})
+	if (denial.reason === 'feature_flag') {
+		const experiment = selfServeExperiments.find(
+			({ flagKey }) => flagKey === capability.featureFlag,
+		)
+		if (experiment)
+			throw new McpCallerError(experimentOffMessage(experiment.id), {
+				code: 'feature_disabled',
+			})
+	}
 	throw new Error(denial.message)
 }
 

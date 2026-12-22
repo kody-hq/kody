@@ -4,6 +4,7 @@ import {
 	customerCpuDescription,
 } from '#universal/credits.ts'
 import { stackCss } from '../components/layout.tsx'
+import { chatRateSummary } from '#universal/chat-pricing.ts'
 import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
@@ -286,6 +287,7 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 					limits (fetches, job runs, email, and storage).
 				</p>
 				<p css={limitsFootnoteCss}>{customerCpuDescription}</p>
+				<p css={limitsFootnoteCss}>{chatRateSummary}</p>
 				<p css={limitsFootnoteCss} data-credits-small-print>
 					The &ldquo;Pro + credits&rdquo; column shows daily and weekly caps (up
 					to {creditsUnlockMultiplier}× the Pro include). When credits run out,

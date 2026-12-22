@@ -59,6 +59,7 @@ test('buildCreditAttributionBreakdown attributes past-include credits to package
 	expect(
 		alpha?.meters.some((meter) => meter.meter === 'unique_worker_days'),
 	).toBe(true)
+	expect(alpha?.meters[0]?.units).toBe(13)
 	const adHoc = breakdown.rows.find((row) => row.isAdHoc)
 	expect(adHoc?.cumulative.at(-1)?.creditsMicroUsd).toBe(adHoc?.creditsMicroUsd)
 	const shares = breakdown.rows.reduce((sum, row) => sum + row.share, 0)
@@ -114,7 +115,12 @@ test('CPU usage carries fractions across days and splits the resulting charge by
 	expect(breakdown.totalCreditsMicroUsd).toBe(2)
 	for (const id of ['pkg-a', 'pkg-b']) {
 		expect(breakdown.rows.find((row) => row.packageId === id)?.meters).toEqual([
-			{ meter, label: 'CPU time (ms)', creditsMicroUsd: 1 },
+			{
+				meter,
+				label: 'CPU time (ms)',
+				units: id === 'pkg-a' ? 50_000_037 : 13,
+				creditsMicroUsd: 1,
+			},
 		])
 	}
 })

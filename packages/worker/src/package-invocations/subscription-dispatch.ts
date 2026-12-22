@@ -682,6 +682,11 @@ export type SubscriptionInvocationInput = {
 	request: RequestSource
 	/** What an org-wide event is about, for the enablement audience rule. */
 	audience?: EnablementAudience | null
+	/** Recheck the audience with this enabler's current credentials at handoff. */
+	canDeliverTo?: (
+		access: EffectivePermissions,
+		run: EnablementRun,
+	) => Promise<boolean>
 	/** Run only enablements turned on by these people (admin events). */
 	enablerIds?: ReadonlyArray<string>
 	crossOrgEvent?: { sourceOrg: PackageEventSourceOrg; subscriberCommit: string }
@@ -868,13 +873,23 @@ export async function invokePackageSubscription(
 			})
 			continue
 		}
+		const access = plan.access?.get(run.id)
+		if (
+			input.canDeliverTo &&
+			(!access || !(await input.canDeliverTo(access, run)))
+		) {
+			plan.skipped.push({
+				enablementId: run.id,
+				enablerUserId: run.enabler.userId,
+				reason: 'audience',
+			})
+			continue
+		}
 		const response = await invokeSubscriptionOnce(
 			input.paramsForRun
 				? {
 						...input,
-						params: input.paramsForRun({
-							access: plan.access?.get(run.id) ?? null,
-						}),
+						params: input.paramsForRun({ access: access ?? null }),
 					}
 				: input,
 			subscriptionEnablementSource({ request: input.request, sourceId, run }),
@@ -897,7 +912,10 @@ export async function invokePackageSubscription(
 		}
 	}
 	if (!selected) {
-		if (plan.skipped.some(({ reason }) => reason === 'changed')) {
+		if (
+			!input.crossOrgEvent ||
+			plan.skipped.some(({ reason }) => reason === 'changed')
+		) {
 			return noEnablement()
 		}
 		return {
@@ -953,8 +971,11 @@ async function invokeSubscriptionOnce(
 		...(input.crossOrgEvent
 			? {
 					pinnedSubscriptionCommit: input.crossOrgEvent.subscriberCommit,
-					disallowOfflineQueue: true,
 				}
+			: {}),
+		// Offline execution would outlive the delivery-time access check.
+		...(input.crossOrgEvent || input.audience?.resourcePermission
+			? { disallowOfflineQueue: true }
 			: {}),
 		waitUntil: input.waitUntil,
 	})

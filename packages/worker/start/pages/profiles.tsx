@@ -39,6 +39,7 @@ import {
 	profileAgentHints,
 	profileStatusExplanation,
 	profileStatusLabel,
+	profileTokenScopes,
 	profileTreeMaxDepth,
 	subProfileBlock,
 	subProfileBlockMessage,
@@ -79,7 +80,8 @@ import {
 	accountActionsCss,
 } from './account-management-components.tsx'
 import { Input, Select } from '../components/input.tsx'
-import { Checkbox } from '../components/choice-controls.tsx'
+import { chatCreationPermissions } from '@kody-internal/shared/org-permissions.ts'
+import { GrantPermissionChecklist } from './grant-permissions.tsx'
 
 type EnabledData = ProfilesPageData
 const grantOptionsQuery = createPageQuery(
@@ -783,6 +785,7 @@ function ProfileDetail(props: {
 }
 
 function grantResourceLabel(type: string) {
+	if (type === 'chat') return 'Chat room'
 	return type === 'execution_context'
 		? 'Execution context'
 		: type[0]?.toUpperCase() + type.slice(1)
@@ -986,7 +989,7 @@ function AddProfileGrantForm(props: {
 						description={
 							props.parentName
 								? `Only grants every parent profile still holds are offered. A new grant replaces this profile’s grant on that resource.`
-								: 'A package, credential, or org-level permission you hold. A new grant replaces this profile’s grant on that resource.'
+								: 'Choose a resource or organization permission you hold. A new grant replaces this profile’s grant on that resource.'
 						}
 					>
 						<Select
@@ -1009,34 +1012,11 @@ function AddProfileGrantForm(props: {
 					{option ? (
 						<fieldset css={fieldsetCss}>
 							<legend css={fieldLabelCss}>Permissions</legend>
-							<span
-								css={{
-									display: 'flex',
-									flexWrap: 'wrap',
-									gap: `${spacing.xs} ${spacing.md}`,
-								}}
-							>
-								{option.permissions.map((permission) => (
-									<label key={permission} css={checkLabelCss}>
-										<Checkbox
-											checked={picked.has(permission)}
-											onChange={(event) =>
-												setPicked((current) => {
-													const next = new Set(current)
-													if (event.target.checked) next.add(permission)
-													else next.delete(permission)
-													return next
-												})
-											}
-										/>
-										{permission === 'secret:read_local' ? (
-											'read locally'
-										) : (
-											<code>{permission}</code>
-										)}
-									</label>
-								))}
-							</span>
+							<GrantPermissionChecklist
+								permissions={option.permissions}
+								selected={picked}
+								onChange={setPicked}
+							/>
 							<span css={fieldDescriptionCss}>
 								Kody refuses any permission you do not hold on that resource.
 							</span>
@@ -1213,8 +1193,6 @@ function RevokeProfileButton(props: {
 	)
 }
 
-const defaultTokenScopes = ['org:read', 'org:execute']
-
 function ProfileTokens(props: {
 	orgSlug: string
 	profile: ProfileItem
@@ -1223,19 +1201,14 @@ function ProfileTokens(props: {
 	onChange: () => Promise<unknown>
 }) {
 	const { profile } = props
-	const scopeChoices = useMemo(
-		() =>
-			[
-				...new Set([
-					...defaultTokenScopes,
-					...profile.grants.flatMap((grant) => grant.permissions),
-				]),
-			].sort(),
-		[profile.grants],
-	)
+	const { selected, choices: scopeChoices } = profileTokenScopes(profile)
 	const [name, setName] = useState(profile.name)
 	const [lifetime, setLifetime] = useState<'short' | 'long'>('short')
-	const [scopes, setScopes] = useState<Set<string>>(() => new Set(scopeChoices))
+	const [picked, setScopes] = useState<Set<string> | null>(null)
+	// A permission removed from a profile must not survive as a hidden choice.
+	const scopes = new Set(
+		scopeChoices.filter((scope) => (picked ?? selected).has(scope)),
+	)
 	const [secret, setSecret] = useState<string | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [pending, setPending] = useState(false)
@@ -1390,22 +1363,21 @@ function ProfileTokens(props: {
 					</Field>
 					<fieldset css={fieldsetCss}>
 						<legend css={fieldLabelCss}>Scopes</legend>
-						{scopeChoices.map((scope) => (
-							<label key={scope} css={checkLabelCss}>
-								<Checkbox
-									checked={scopes.has(scope)}
-									onChange={(event) =>
-										setScopes((current) => {
-											const next = new Set(current)
-											if (event.target.checked) next.add(scope)
-											else next.delete(scope)
-											return next
-										})
-									}
-								/>
-								<code>{scope}</code>
-							</label>
-						))}
+						{chatCreationPermissions.some((permission) =>
+							scopes.has(permission),
+						) ? (
+							<p css={{ margin: 0, color: colors.textMuted }}>
+								Starting a room or direct conversation also requires{' '}
+								<code>chat:read</code>. Choose the actions this token can take
+								in conversations the profile creates.
+							</p>
+						) : null}
+						<GrantPermissionChecklist
+							permissions={scopeChoices}
+							selected={scopes}
+							onChange={setScopes}
+							token
+						/>
 					</fieldset>
 					<div css={accountActionsCss}>
 						<Button type="submit" disabled={pending} variant="secondary">
@@ -1447,21 +1419,15 @@ function CreateProfilePanel(props: {
 	const [pending, setPending] = useState(false)
 	const limit = parent?.effectiveExpiresAt ?? null
 
-	function keyOf(option: ProfileGrantOption) {
-		return `${option.resourceType}:${option.resourceId}`
-	}
-	function togglePermission(
+	function choosePermissions(
 		option: ProfileGrantOption,
-		permission: string,
-		on: boolean,
+		permissions: Set<string>,
 	) {
 		setPicked((current) => {
 			const next = new Map(current)
-			const set = new Set(next.get(keyOf(option)) ?? [])
-			if (on) set.add(permission)
-			else set.delete(permission)
-			if (set.size) next.set(keyOf(option), set)
-			else next.delete(keyOf(option))
+			const key = grantOptionKey(option)
+			if (permissions.size) next.set(key, permissions)
+			else next.delete(key)
 			return next
 		})
 	}
@@ -1486,7 +1452,9 @@ function CreateProfilePanel(props: {
 			if (problem) return setMessage(problem)
 		}
 		const grants = props.grantOptions.flatMap((option) => {
-			const permissions = [...(picked.get(keyOf(option)) ?? [])]
+			const permissions = option.permissions.filter((permission) =>
+				picked.get(grantOptionKey(option))?.has(permission),
+			)
 			return permissions.length
 				? [
 						{
@@ -1577,43 +1545,14 @@ function CreateProfilePanel(props: {
 						</p>
 					) : (
 						props.grantOptions.map((option) => (
-							<div key={keyOf(option)} css={grantOptionCss}>
-								<span css={{ fontWeight: typography.fontWeight.semibold }}>
-									{option.label}{' '}
-									<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
-										{grantResourceLabel(option.resourceType)}
-									</span>
-								</span>
-								<span
-									css={{
-										display: 'flex',
-										flexWrap: 'wrap',
-										gap: `${spacing.xs} ${spacing.md}`,
-									}}
-								>
-									{option.permissions.map((permission) => (
-										<label key={permission} css={checkLabelCss}>
-											<Checkbox
-												checked={
-													picked.get(keyOf(option))?.has(permission) ?? false
-												}
-												onChange={(event) =>
-													togglePermission(
-														option,
-														permission,
-														event.target.checked,
-													)
-												}
-											/>
-											{permission === 'secret:read_local' ? (
-												'read locally'
-											) : (
-												<code>{permission}</code>
-											)}
-										</label>
-									))}
-								</span>
-							</div>
+							<ProfileGrantChoices
+								key={grantOptionKey(option)}
+								option={option}
+								selected={picked.get(grantOptionKey(option)) ?? new Set()}
+								onChange={(permissions) =>
+									choosePermissions(option, permissions)
+								}
+							/>
 						))
 					)}
 					<span css={fieldDescriptionCss}>
@@ -1641,6 +1580,52 @@ function CreateProfilePanel(props: {
 				</div>
 			</div>
 		</AccountManagementPanel>
+	)
+}
+
+function ProfileGrantChoices({
+	option,
+	selected,
+	onChange,
+}: {
+	option: ProfileGrantOption
+	selected: ReadonlySet<string>
+	onChange: (permissions: Set<string>) => void
+}) {
+	const [open, setOpen] = useState(false)
+	const label = (
+		<span css={{ fontWeight: typography.fontWeight.semibold }}>
+			{option.label}{' '}
+			<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
+				{grantResourceLabel(option.resourceType)}
+			</span>
+		</span>
+	)
+	const choices = (
+		<GrantPermissionChecklist
+			permissions={option.permissions}
+			selected={selected}
+			onChange={onChange}
+		/>
+	)
+	// A workspace can offer hundreds of rooms. Mount a checklist only when requested.
+	if (option.resourceType === 'chat') {
+		return (
+			<div css={grantOptionCss}>
+				<details onToggle={(event) => setOpen(event.currentTarget.open)}>
+					<summary css={{ cursor: 'pointer' }}>
+						{label} · {selected.size} selected
+					</summary>
+					{open ? choices : null}
+				</details>
+			</div>
+		)
+	}
+	return (
+		<div css={grantOptionCss}>
+			{label}
+			{choices}
+		</div>
 	)
 }
 
@@ -1797,13 +1782,6 @@ const grantOptionCss: CSSObject = {
 	gap: spacing.xs,
 	paddingBottom: spacing.sm,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
-}
-
-const checkLabelCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
 }
 
 const secretCss: CSSObject = {

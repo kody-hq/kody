@@ -490,7 +490,7 @@ export async function loadAdminUserByTargetForPage(
  */
 export async function updateAdminUserPlan(
 	db: D1Database,
-	input: AdminUserTarget & { plan: PlanName | null; now?: Date },
+	input: AdminUserTarget & { plan: PlanName | null; now?: Date; env?: Env },
 ): Promise<AdminUserListItem | null> {
 	const existing = await loadAdminUserByTarget(db, input)
 	if (!existing) return null
@@ -511,6 +511,7 @@ export async function updateAdminUserPlan(
 	const nextPlan = resolvePlanWrite(input.plan)
 	await writeOrgManualPlan({
 		db,
+		env: input.env,
 		orgId,
 		plan: nextPlan,
 		now,

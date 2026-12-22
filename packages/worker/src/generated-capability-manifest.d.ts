@@ -44,6 +44,12 @@ declare module '*/mcp/capabilities/manifest/domain-apps.generated.mjs' {
 	export const capabilityManifestDomainDetails: CapabilityManifestDomainDetails
 }
 
+declare module '*/mcp/capabilities/manifest/domain-chat.generated.mjs' {
+	import type { CapabilityManifestDomainDetails } from '#mcp/capabilities/capability-manifest.generated.d.mts'
+
+	export const capabilityManifestDomainDetails: CapabilityManifestDomainDetails
+}
+
 declare module '*/mcp/capabilities/manifest/domain-community.generated.mjs' {
 	import type { CapabilityManifestDomainDetails } from '#mcp/capabilities/capability-manifest.generated.d.mts'
 

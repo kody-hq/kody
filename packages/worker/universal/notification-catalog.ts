@@ -69,6 +69,13 @@ const tipsDefaults = {
 	agent: 'off',
 } as const satisfies Record<NotificationChannel, NotificationCellDefault>
 
+const browserOnly = {
+	email: 'na',
+	app: 'na',
+	browser: 'off',
+	agent: 'na',
+} as const satisfies Record<NotificationChannel, NotificationCellDefault>
+
 export const notificationCategories = [
 	{
 		id: 'security',
@@ -244,6 +251,32 @@ export const notificationCategories = [
 				label: 'Your runs are erroring',
 				hint: 'Your own runs are failing more than usual.',
 				defaults: { email: 'on', app: 'off', browser: 'off', agent: 'on' },
+			},
+		],
+	},
+	{
+		id: 'chat',
+		title: 'Chat',
+		description:
+			'Choose which Chat alerts reach your browsers. You can mute a conversation or follow all messages in its settings.',
+		kinds: [
+			{
+				id: 'chat_mention',
+				label: 'Mentions and direct messages',
+				hint: 'Someone mentions you or your team, asks you a question, or sends you a direct message.',
+				defaults: browserOnly,
+			},
+			{
+				id: 'chat_message',
+				label: 'Other messages',
+				hint: 'New messages in rooms where you follow all messages.',
+				defaults: browserOnly,
+			},
+			{
+				id: 'chat_invite',
+				label: 'Invitations',
+				hint: 'Someone invites you to a room or starts a direct conversation with you.',
+				defaults: browserOnly,
 			},
 		],
 	},

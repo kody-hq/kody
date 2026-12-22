@@ -26,6 +26,7 @@ const creditAttributionMeterSplitSchema = z.object({
 	meter: creditAttributionMeterSchema,
 	/** Customer-facing meter name. */
 	label: z.string(),
+	units: z.number().nonnegative(),
 	creditsMicroUsd: z.number().int().nonnegative(),
 })
 
@@ -70,7 +71,7 @@ const creditAttributionRowSchema = z.object({
 })
 
 /**
- * Current-UTC-month past-include credit attribution by package (same shape as
+ * Current-UTC-month usage and credit attribution by package (same shape as
  * account usage `whereItWent`).
  */
 export const usageByPackageGetCapability = defineDomainCapability(
@@ -80,7 +81,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'billing:read',
 		description:
-			'Read current UTC-month credits beyond the include for the bound org by package: Unique worker-days, Rows read and hosted CPU time. Use packageId for one slice. Shared apps this org visits are identified by owner; other-org visitors are billed to their org (billedToVisitorOrg). adHocConnections breaks out fresh worker starts by agent/token connection.',
+			'Read current UTC-month usage for the bound org by package: all units for Unique worker-days, Rows read and hosted CPU time, plus credits beyond the include. Packages rank by credits, then by units in that meter order. Use packageId for one slice. Shared apps this org visits are identified by owner; other-org visitors are billed to their org (billedToVisitorOrg). adHocConnections breaks out fresh worker starts by agent/token connection.',
 		keywords: [
 			'account',
 			'usage',
@@ -104,7 +105,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 				.min(1)
 				.optional()
 				.describe(
-					'When set, return only this package’s row from the current-month breakdown (zero row when the package spent nothing). Omit for the full Where-it-went list including Ad hoc.',
+					"When set, return only this package's row from the current-month breakdown (zero row when it has no usage). Omit for the full Where-it-went list.",
 				),
 		}),
 		outputSchema: z.object({
