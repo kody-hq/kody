@@ -16,6 +16,7 @@ const row: CreditAttributionRow = {
 		{
 			meter: 'unique_worker_days',
 			label: 'Unique worker-days',
+			units: 500,
 			creditsMicroUsd: 2000000,
 		},
 	],
@@ -41,6 +42,48 @@ test('usage attribution preserves package share and ad hoc credits', async () =>
 	expect(html).toContain('data-where-it-went-row="adhoc"')
 })
 
+test('included usage shows meter units even when no credits were spent', async () => {
+	const html = await renderStartPage(
+		createElement(WhereItWentPanel, {
+			breakdown: {
+				month: '2026-10',
+				totalCreditsMicroUsd: 0,
+				rows: [
+					{
+						...row,
+						creditsMicroUsd: 0,
+						share: 0,
+						meters: [
+							{
+								meter: 'unique_worker_days',
+								label: 'Unique worker-days',
+								units: 20,
+								creditsMicroUsd: 0,
+							},
+							{
+								meter: 'durable_object_rows_read',
+								label: 'Rows read',
+								units: 15_000,
+								creditsMicroUsd: 0,
+							},
+							{
+								meter: 'customer_code_cpu_ms',
+								label: 'CPU time (ms)',
+								units: 1_500,
+								creditsMicroUsd: 0,
+							},
+						],
+					},
+				],
+			},
+		}),
+	)
+	expect(html).toContain('Nothing on credits yet.')
+	expect(html).toContain('Unique worker-days: 20')
+	expect(html).toContain('Rows read: 15,000')
+	expect(html).toContain('CPU time (ms): 1,500')
+})
+
 test('the ad hoc CPU split and cumulative chart show currency even for small debits', async () => {
 	const html = await renderStartPage(
 		createElement(WhereItWentPanel, {
@@ -60,6 +103,7 @@ test('the ad hoc CPU split and cumulative chart show currency even for small deb
 							{
 								meter: 'customer_code_cpu_ms',
 								label: 'CPU time (ms)',
+								units: 1_000_000,
 								creditsMicroUsd: 40_000,
 							},
 						],
@@ -72,7 +116,7 @@ test('the ad hoc CPU split and cumulative chart show currency even for small deb
 			},
 		}),
 	)
-	expect(html).toContain('CPU time (ms): $0.04')
+	expect(html).toContain('CPU time (ms): 1,000,000 ($0.04 on credits)')
 	expect(html).toContain('$0.02')
 })
 
