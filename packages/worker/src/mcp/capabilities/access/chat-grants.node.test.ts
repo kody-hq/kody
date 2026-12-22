@@ -682,7 +682,7 @@ test('invite acceptance rechecks the room and current sharing authority before w
 
 test('the chat migration retains existing grants and the package mirror and deletion triggers', () => {
 	const db = new DatabaseSync(':memory:')
-	const before = '0491-chat.sql'
+	const before = '0492-chat.sql'
 	applyAllMigrations(db, migrations, { before })
 	db.exec(`
 		INSERT INTO grants (rowid, id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at, backfill_source, deleted_at, origin, expires_at, allow_unmappable_credential_changes)
