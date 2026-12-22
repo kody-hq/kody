@@ -11,6 +11,7 @@ import {
 	parseIntegrationTokenPlaceholders,
 	parseSecretPlaceholders,
 } from '#worker/secrets/placeholders.ts'
+import { packageHasImplicitUserSecretReadAccess } from '#worker/secrets/package-access.ts'
 import { findSecretUseMetadata } from '#worker/secrets/service.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { findCredentialById } from './credential-candidates.ts'
@@ -50,11 +51,68 @@ type Proof = {
 	needKey: string
 	credentialId: string
 	credentialName: string
-	credentialUpdatedAt: string
+	credentialWriteFence: string
 	kind: 'secret' | 'oauth'
 	legacyNeed: string
 	legacyMapped: boolean
 	restriction: GrandfatheredCredentialBinding
+}
+
+function policyAuditAction(action: string, details: string) {
+	return `(${action} IN (
+		'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
+		'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
+		'credential.pinned_connection_moved'
+	) OR (${action} = 'credential.details_updated' AND EXISTS (
+		SELECT 1 FROM json_each(${details}, '$.fields')
+		WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
+	)))`
+}
+
+function readPolicyVersion(
+	db: D1Database,
+	kind: 'secret' | 'oauth',
+	credentialId: string,
+) {
+	const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
+	return db
+		.prepare(
+			`SELECT created_at AS createdAt, policy_changed_at AS policyChangedAt
+		FROM ${table} WHERE id = ? AND deleted_at IS NULL`,
+		)
+		.bind(credentialId)
+		.first<{ createdAt: string; policyChangedAt: string | null }>()
+}
+
+async function hasLaterPolicyAudit(
+	env: Env,
+	orgId: string,
+	credentialId: string,
+	baselineAt: string,
+) {
+	const pending = await env.APP_DB.prepare(
+		`SELECT 1 FROM org_audit_outbox
+		WHERE org_id = ?1 AND julianday(created_at) > julianday(?3)
+			AND json_extract(payload_json, '$.resourceType') IN ('credential', 'secret', 'integration')
+			AND json_extract(payload_json, '$.resourceId') = ?2
+			AND json_extract(payload_json, '$.result') = 'success'
+			AND ${policyAuditAction("json_extract(payload_json, '$.action')", "json_extract(payload_json, '$.detailsJson')")}
+		LIMIT 1`,
+	)
+		.bind(orgId, credentialId, baselineAt)
+		.first()
+	if (pending) return true
+	return Boolean(
+		await env.AUDIT_DB.prepare(
+			`SELECT 1 FROM org_audit_events
+		WHERE org_id = ?1 AND resource_type IN ('credential', 'secret', 'integration') AND resource_id = ?2
+			AND result = 'success' AND julianday(created_at) > julianday(?3)
+			AND ${policyAuditAction('action', 'details_json')}
+		LIMIT 1`,
+		)
+			.bind(orgId, credentialId, baselineAt)
+			.first(),
+	)
 }
 
 const bearer = {
@@ -88,13 +146,15 @@ export async function proveLegacyMigrationBindings(input: {
 			),
 		).map((need) => [need.key, need]),
 	)
+	const nextSlots = parseAuthoredPackageJson({
+		content: afterManifest,
+		mode: 'published',
+	}).kody.credentials
 	const nextNeeds = new Map(
-		savedCredentialNeeds(
-			ownCredentialNeeds(
-				parseAuthoredPackageJson({ content: afterManifest, mode: 'published' })
-					.kody.credentials,
-			),
-		).map((need) => [need.key, need]),
+		savedCredentialNeeds(ownCredentialNeeds(nextSlots)).map((need) => [
+			need.key,
+			need,
+		]),
 	)
 	const snapshotFiles = (snapshot: Snapshot) =>
 		packageSourceFiles({
@@ -159,24 +219,38 @@ export async function proveLegacyMigrationBindings(input: {
 			sessionId: null,
 		}
 		let credentialId: string | null
+		let identity: Awaited<ReturnType<typeof readPolicyVersion>>
 		let legacyHosts: Array<string>
 		let inject: unknown
 		let storedPlacement: Awaited<ReturnType<typeof getIntegrationFillPlacement>>
 		if (kind === 'secret') {
-			const found = await findSecretUseMetadata({
+			const lookup = {
 				env,
 				userId: owner,
 				name: key,
 				...(legacyMapped ? { credentialId: legacyRow!.credentialIds[0] } : {}),
 				storageContext,
-			})
+			}
+			credentialId = (await findSecretUseMetadata(lookup))?.credentialId ?? null
+			if (!credentialId) continue
+			identity = await readPolicyVersion(db, kind, credentialId)
+			const found = await findSecretUseMetadata(lookup)
 			if (
 				!found ||
+				found.credentialId !== credentialId ||
 				(found.scope !== 'package' &&
-					!found.allowedPackages.includes(source.entity_id))
+					!found.allowedPackages.includes(source.entity_id) &&
+					!(
+						found.scope === 'user' &&
+						found.allowedPackages.length === 0 &&
+						(await packageHasImplicitUserSecretReadAccess({
+							env,
+							userId: owner,
+							packageId: source.entity_id,
+						}))
+					))
 			)
 				continue
-			credentialId = found.credentialId
 			legacyHosts = found.allowedHosts
 			inject = readCredentialInject(found.injectJson)
 			storedPlacement = found.placement
@@ -189,6 +263,7 @@ export async function proveLegacyMigrationBindings(input: {
 			})
 			credentialId = lookup.credentialId
 			if (!credentialId) continue
+			identity = await readPolicyVersion(db, kind, credentialId)
 			try {
 				await assertCanUseIntegration({
 					env,
@@ -218,7 +293,13 @@ export async function proveLegacyMigrationBindings(input: {
 				name: key,
 			})
 		}
-		if (!credentialId) continue
+		if (
+			!credentialId ||
+			!identity?.policyChangedAt ||
+			!(Date.parse(identity.createdAt) <= Date.parse(baseline.createdAt)) ||
+			!(Date.parse(identity.policyChangedAt) <= Date.parse(baseline.createdAt))
+		)
+			continue
 		const candidate = await findCredentialById({
 			db,
 			ownerId: owner,
@@ -262,13 +343,7 @@ export async function proveLegacyMigrationBindings(input: {
 			.bind(owner, candidate.name, kind === 'oauth' ? 'integration' : 'secret')
 			.first<{ count: number }>()
 		if (matches?.count !== 1) continue
-		const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
-		const version = await db
-			.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`)
-			.bind(credentialId)
-			.first<{ updated_at: string }>()
-		const stamp = version?.updated_at
-		if (!stamp || !(Date.parse(stamp) <= Date.parse(baseline.createdAt)))
+		if (await hasLaterPolicyAudit(env, owner, credentialId, baseline.createdAt))
 			continue
 		candidates.push({
 			provider: candidate.provider,
@@ -277,7 +352,7 @@ export async function proveLegacyMigrationBindings(input: {
 			legacyMapped,
 			credentialName: candidate.name,
 			credentialId,
-			credentialUpdatedAt: stamp,
+			credentialWriteFence: identity.policyChangedAt,
 			restriction,
 		})
 	}
@@ -294,12 +369,22 @@ export async function proveLegacyMigrationBindings(input: {
 			continue
 		const compatible = candidates.filter(
 			(candidate) =>
-				candidate.kind === need.kind && candidate.provider === need.provider,
+				candidate.kind === need.kind &&
+				(candidate.provider === need.provider ||
+					(candidate.kind === 'secret' &&
+						!candidate.legacyMapped &&
+						candidate.credentialName === needKey &&
+						candidate.provider === null &&
+						nextSlots?.[needKey]?.provider === undefined)),
 		)
+		const hasExactReference =
+			secretNames.has(needKey) || oauthNames.has(needKey)
 		const exact = compatible.filter(
-			(candidate) => candidate.credentialName === needKey,
+			(candidate) =>
+				candidate.credentialName === needKey &&
+				(!hasExactReference || candidate.legacyNeed === needKey),
 		)
-		const matches = exact.length ? exact : compatible
+		const matches = exact.length || hasExactReference ? exact : compatible
 		const [candidate] = matches
 		if (!candidate || matches.length !== 1) continue
 		const operation = operations.get(needKey)

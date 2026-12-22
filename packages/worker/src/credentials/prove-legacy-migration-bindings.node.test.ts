@@ -1,0 +1,104 @@
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test } from 'vitest'
+import type { PublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { readLegacyMigrationEvidence } from './legacy-migration-sites.ts'
+import { proveLegacyMigrationBindings } from './prove-legacy-migration-bindings.ts'
+
+test('OAuth migration refuses post-snapshot policy audit events but not description edits', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	using audit = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	applyAllMigrations(audit, new URL('../../audit-migrations/', import.meta.url))
+	const env = {
+		APP_DB: createD1FromSqlite(sqlite),
+		AUDIT_DB: createD1FromSqlite(audit),
+	} as Env
+	sqlite.exec(`
+		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		VALUES ('source', 'org', 'package', 'pkg', 'repo', 'commit-b', 'commit-a', 'package.json', '/', '2025-01-01', '2025-01-01');
+		INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)
+		VALUES ('org', 'mail-app', 'mail', 'test-client', 'https://mail.example/token', 'https://mail.example', 'pkce');
+		INSERT INTO user_integrations (id, user_id, name, app_slug, provider, required_hosts_json, access_token_encrypted, usage_mode, connected_at, created_at, updated_at)
+		VALUES ('oauth', 'org', 'mail', 'mail-app', 'mail', '["mail.example"]', 'ct', 'any', '2025-01-01', '2025-01-01', '2025-04-01');
+	`)
+	const source = await readEntitySourceById(env.APP_DB, 'source')
+	if (!source) throw new Error('Missing fixture source')
+	const manifest = JSON.stringify({
+		name: '@org/pkg',
+		kody: {
+			description: 'Mail',
+			credentials: { mail: { kind: 'oauth', description: 'Mail' } },
+		},
+	})
+	const baseline: PublishedSourceSnapshot = {
+		version: 1,
+		sourceId: 'source',
+		repoId: 'repo',
+		entityKind: 'package',
+		entityId: 'pkg',
+		publishedCommit: 'commit-a',
+		manifestPath: 'package.json',
+		sourceRoot: '/',
+		createdAt: '2025-03-01T00:00:00.000Z',
+		files: {
+			'package.json': manifest,
+			'index.ts':
+				'import { createAuthenticatedFetch } from "kody:runtime"; export const run = async (url: string) => (await createAuthenticatedFetch("mail"))(url)',
+		},
+	}
+	const next = {
+		...baseline,
+		publishedCommit: 'commit-b',
+		files: {
+			'package.json': manifest,
+			'index.ts':
+				'import { credential } from "kody:runtime"; export const run = async (url: string) => (await credential("mail")).fetch(url)',
+		},
+	}
+	const evidence = await readLegacyMigrationEvidence({
+		env,
+		source,
+		baseline,
+		nextCommit: next.publishedCommit,
+		files: next.files,
+	})
+	if (evidence.status !== 'compared') throw new Error(evidence.status)
+	expect(evidence.needKeys).toEqual(['mail'])
+	expect(evidence.complete).toBe(true)
+	const prove = () =>
+		proveLegacyMigrationBindings({ env, source, baseline, next, evidence })
+	const delivered = audit.prepare(`INSERT INTO org_audit_events
+		(id, org_id, action, resource_type, resource_id, result, details_json, created_at)
+		VALUES (?, 'org', ?, 'credential', 'oauth', 'success', ?, ?)`)
+	delivered.run(
+		'description',
+		'credential.details_updated',
+		'{"fields":["description"]}',
+		'2025-04-01',
+	)
+	delivered.run('early-rename', 'credential.renamed', '{}', '2025-02-01')
+	await expect(prove()).resolves.toMatchObject([{ credentialId: 'oauth' }])
+
+	delivered.run('rename', 'credential.renamed', '{}', '2025-04-01')
+	await expect(prove()).resolves.toEqual([])
+	audit.exec("DELETE FROM org_audit_events WHERE id = 'rename'")
+	sqlite
+		.prepare(`INSERT INTO org_audit_outbox (id, org_id, payload_json, created_at)
+		VALUES ('pending-host-edit', 'org', ?, '2025-04-01')`)
+		.run(
+			JSON.stringify({
+				resourceType: 'credential',
+				resourceId: 'oauth',
+				action: 'credential.hosts_updated',
+				result: 'success',
+			}),
+		)
+	await expect(prove()).resolves.toEqual([])
+
+	sqlite.exec("DELETE FROM org_audit_outbox WHERE id = 'pending-host-edit'")
+	audit.exec('DROP TABLE org_audit_events')
+	await expect(prove()).rejects.toThrow('no such table: org_audit_events')
+})
