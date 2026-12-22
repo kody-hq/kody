@@ -58,7 +58,10 @@ export function AccountWebhooksPage({
 				}
 				emptyLabel="No package declares a webhook yet. Add one under kody.webhooks in a package manifest and publish it."
 				emptyAction={
-					<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
+					// With rows, an empty table means the search matched nothing.
+					webhooks.length === 0 ? (
+						<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
+					) : undefined
 				}
 				columns={[
 					{ key: 'name', label: 'Webhook', primary: true },
