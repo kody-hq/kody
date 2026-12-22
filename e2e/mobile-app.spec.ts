@@ -39,6 +39,7 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 					register: async () => {
 						localStorage.setItem(key, 'granted')
 						return {
+							app: 'codes.kody.mobile.beta',
 							platform: 'ios',
 							environment: 'sandbox',
 							token,

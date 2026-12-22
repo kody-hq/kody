@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E562975F4E333D050C81FD58 /* KodyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9893645DC211DFD34ABA9504 /* KodyApp.swift */; };
+		E1B696699907166637EE0AC4 /* KodyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9893645DC211DFD34ABA9504 /* KodyApp.swift */; };
+		9873EF7339AEC5A00C1FA772 /* KodyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9893645DC211DFD34ABA9504 /* KodyApp.swift */; };
 		0D3F9173C8CE2F0B2D0871D0 /* KodyWidgetSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3ED9E9D869BD6AD87810E5 /* KodyWidgetSync.swift */; };
 		0D6781B3CB925DA6652185C3 /* KodyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84AF887E20D2EE656D041D96 /* KodyWidget.swift */; };
 		0DF369012B461E117BF9E8E0 /* KodyBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 448AE4EFF353349D54330470 /* KodyBridgeViewController.swift */; };
@@ -93,6 +96,7 @@
 		A0D777E73EB68DC9C1A4C9B7 /* KodyWidget.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = KodyWidget.entitlements; sourceTree = "<group>"; };
 		AEA4C3F31653EB7D04D6E6F2 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyBadge.swift; sourceTree = "<group>"; };
+		9893645DC211DFD34ABA9504 /* KodyApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyApp.swift; sourceTree = "<group>"; };
 		DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetStore.swift; sourceTree = "<group>"; };
 		F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetViews.swift; sourceTree = "<group>"; };
 		FD3ED9E9D869BD6AD87810E5 /* KodyWidgetSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetSync.swift; sourceTree = "<group>"; };
@@ -132,6 +136,7 @@
 				DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */,
 				F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */,
 				D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */,
+				9893645DC211DFD34ABA9504 /* KodyApp.swift */,
 			);
 			name = Shared;
 			path = Shared;
@@ -351,6 +356,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9873EF7339AEC5A00C1FA772 /* KodyApp.swift in Sources */,
 				9575E845302683A8004C1ED7 /* App.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
@@ -370,6 +376,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E1B696699907166637EE0AC4 /* KodyApp.swift in Sources */,
 				0D6781B3CB925DA6652185C3 /* KodyWidget.swift in Sources */,
 				67F77EA615CF3127A08C6655 /* KodyWidgetStore.swift in Sources */,
 				ECF284AF3DC6440C911C55EE /* KodyWidgetViews.swift in Sources */,
@@ -380,6 +387,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E562975F4E333D050C81FD58 /* KodyApp.swift in Sources */,
 				7C9A159FBF230BE4399BF759 /* NotificationService.swift in Sources */,
 				2CA481F6A11EC1A2E9C2BD89 /* KodyBadge.swift in Sources */,
 			);
@@ -418,7 +426,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KODY_APP_ID).widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -443,7 +451,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile.notifications;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KODY_APP_ID).notifications";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -501,6 +509,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				KODY_APP_ID = codes.kody.mobile;
+				KODY_APP_NAME = Kody;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -552,6 +562,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				KODY_APP_ID = codes.kody.mobile;
+				KODY_APP_NAME = Kody;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -576,7 +588,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
-				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KODY_APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
@@ -599,7 +611,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KODY_APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
 				SWIFT_VERSION = 5.0;
@@ -622,7 +634,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KODY_APP_ID).widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -646,7 +658,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = codes.kody.mobile.notifications;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KODY_APP_ID).notifications";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;

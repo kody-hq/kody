@@ -46,6 +46,7 @@ public class KodyShellPlugin extends Plugin {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         String origin = origin(bridge);
         JSObject app = new JSObject();
+        app.put("id", bridge.getContext().getPackageName());
         app.put("origin", origin);
         app.put("platform", "android");
         app.put("push", hasFirebase(bridge.getContext()));

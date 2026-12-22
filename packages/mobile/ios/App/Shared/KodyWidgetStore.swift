@@ -5,7 +5,7 @@ import Security
 /// keychain, in the App Group both belong to. It stays on this phone, and is
 /// readable once the phone has been unlocked so the widget can refresh.
 enum KodyWidgetStore {
-    static let appGroup = "group.codes.kody.mobile"
+    static let appGroup = KodyApp.group
     private static let accountKey = "kody.widget.account"
     private static let needsTokenKey = "kody.widget.needsToken"
 
@@ -18,7 +18,7 @@ enum KodyWidgetStore {
 
     private static let item: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword,
-        kSecAttrService: "codes.kody.mobile.widget",
+        kSecAttrService: "\(KodyApp.id).widget",
         kSecAttrAccessGroup: appGroup,
     ]
 

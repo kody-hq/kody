@@ -65,6 +65,7 @@ async function setup() {
 	}
 	const phone = await saveAppPushDevice(db, {
 		userId,
+		app: 'codes.kody.mobile',
 		platform: 'ios',
 		environment: 'production',
 		token: iosToken,
@@ -72,6 +73,7 @@ async function setup() {
 	})
 	const pixel = await saveAppPushDevice(db, {
 		userId,
+		app: 'codes.kody.mobile.beta',
 		platform: 'android',
 		environment: 'production',
 		token: androidToken,
@@ -156,6 +158,21 @@ test('a mention reaches both phones and opens the exact message under the right 
 	})
 })
 
+test('Apple gets the name of the app that registered', async () => {
+	const { db, deliver, sends } = await setup()
+	await saveAppPushDevice(db, {
+		userId,
+		app: 'codes.kody.mobile.beta',
+		platform: 'ios',
+		environment: 'production',
+		token: 'c3'.repeat(32),
+		label: 'iPhone',
+	})
+	await deliver()
+	const topics = sends().flatMap(({ headers }) => headers['apns-topic'] ?? [])
+	expect(topics.sort()).toEqual(['codes.kody.mobile', 'codes.kody.mobile.beta'])
+})
+
 test('the App preference and the phone switch each stop delivery', async () => {
 	const { db, deliver, phone, sends } = await setup()
 	await setAppPushDeviceEnabled(db, { userId, id: phone.id, enabled: false })
@@ -163,6 +180,7 @@ test('the App preference and the phone switch each stop delivery', async () => {
 	// Relaunching the app registers again but never undoes that choice.
 	const again = await saveAppPushDevice(db, {
 		userId,
+		app: 'codes.kody.mobile',
 		platform: 'ios',
 		environment: 'production',
 		token: iosToken,
@@ -216,6 +234,7 @@ test('a phone follows its signed-in account and forgets it on sign-out', async (
 	await setAppPushDeviceEnabled(db, { userId, id: phone.id, enabled: false })
 	const moved = await saveAppPushDevice(db, {
 		userId: 'someone-else',
+		app: 'codes.kody.mobile',
 		platform: 'ios',
 		environment: 'sandbox',
 		token: iosToken,

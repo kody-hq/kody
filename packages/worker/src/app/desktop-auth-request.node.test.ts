@@ -2,7 +2,6 @@ import { test, expect } from 'vitest'
 import {
 	parseDesktopAuthRequest,
 	desktopAuthHash,
-	mobileAuthCallback,
 } from './desktop-auth-request.ts'
 const valid = {
 	callback: 'http://127.0.0.1:54321/kody/desktop/callback',
@@ -26,11 +25,14 @@ test('desktop sign-in accepts only exact loopback callbacks with PKCE and state'
 	).toThrow()
 	expect(() => parseDesktopAuthRequest({ ...valid, state: '' })).toThrow()
 })
-test('mobile sign-in accepts only the exact app callback', () => {
-	expect(
-		parseDesktopAuthRequest({ ...valid, callback: mobileAuthCallback })
-			.callback,
-	).toBe(mobileAuthCallback)
+test('mobile sign-in accepts only the exact app callbacks', () => {
+	for (const callback of [
+		'codes.kody.mobile://auth/callback',
+		'codes.kody.mobile.beta://auth/callback',
+	])
+		expect(parseDesktopAuthRequest({ ...valid, callback }).callback).toBe(
+			callback,
+		)
 	for (const callback of [
 		'codes.kody.mobile://auth/callback?next=evil',
 		'codes.kody.mobile://auth/other',

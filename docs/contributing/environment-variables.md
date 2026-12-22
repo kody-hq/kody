@@ -197,7 +197,9 @@ one; unset disables push. Optional `VAPID_SUBJECT` (`mailto:` or `https:`).
 All optional; each platform is off until its keys are set.
 
 - `APNS_PRIVATE_KEY` (contents of the `.p8` key), `APNS_KEY_ID`, `APNS_TEAM_ID`:
-  from the Apple Developer account that signs `codes.kody.mobile`.
+  from the Apple Developer account that signs the iOS app. One server serves one
+  Apple team, so Kody and Kody Beta get alerts together only under the same
+  team.
 - `FCM_SERVICE_ACCOUNT`: JSON of a Google service account that may send Firebase
   Cloud Messaging for the Android app's Firebase project.
 

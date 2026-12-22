@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS browser_push_subscriptions (
 CREATE TABLE IF NOT EXISTS app_push_devices (
 	id TEXT PRIMARY KEY NOT NULL,
 	person_id TEXT NOT NULL,
+	app TEXT NOT NULL,
 	platform TEXT NOT NULL,
 	environment TEXT NOT NULL,
 	token TEXT NOT NULL UNIQUE,

@@ -29,8 +29,8 @@ part changes.
 | Home Screen widget               | `KodyWidget`            | none yet          |
 
 Sign-in is the desktop PKCE flow (`/desktop/login`, then `/desktop/session`)
-with the callback `codes.kody.mobile://auth/callback`. The session cookie goes
-straight into the web view and never to JavaScript.
+with the callback `<app ID>://auth/callback`. The session cookie goes straight
+into the web view and never to JavaScript.
 
 The app sells nothing and shows no prices, because both stores take a cut of
 plans sold inside an app and reject links around that. `AppPurchaseGate` hides
@@ -64,13 +64,31 @@ Android needs a JDK 21 and the Android SDK:
 
 ```bash
 npx cap sync android
-(cd android && ./gradlew assembleDebug)
+(cd android && ./gradlew assembleStoreDebug)
 adb reverse tcp:3742 tcp:3742
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r android/app/build/outputs/apk/store/debug/app-store-debug.apk
 ```
 
 `packages/mobile` is outside the root workspaces, and CI doesn't build it yet.
 `e2e/mobile-app.spec.ts` covers the page's side of the bridge.
+
+## Kody Beta
+
+Kody Beta is its own app, `codes.kody.mobile.beta`, so it installs beside Kody.
+Apple only transfers apps that have been released, and an app ID stays with the
+account that first uploads it. Never upload `codes.kody.mobile` from an account
+that won't own the released app.
+
+- iOS: `npm run ios:beta -- DEVELOPMENT_TEAM=<team ID>` archives it for
+  TestFlight under TanStack's Apple team.
+- Android: `npm run android:beta` builds
+  `android/app/build/outputs/apk/beta/release/app-beta-release.apk`, to share
+  directly. Set `kodyBetaKeystore` and `kodyBetaKeystorePassword` in
+  `~/.gradle/gradle.properties`. Phones only update to a build signed with the
+  same key.
+
+Both build scripts load kody.codes unless `KODY_MOBILE_APP_URL` is set. Push for
+Android goes through `android/app/src/beta/google-services.json`.
 
 ## Before the first store release
 

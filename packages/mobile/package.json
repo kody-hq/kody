@@ -7,7 +7,9 @@
   "scripts": {
     "sync": "cap sync",
     "ios:build": "cap sync ios && xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath build/ios build",
-    "ios:open": "cap open ios"
+    "ios:open": "cap open ios",
+    "ios:beta": "cap sync ios && xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS -xcconfig ios/Beta.xcconfig -archivePath build/ios/KodyBeta.xcarchive archive",
+    "android:beta": "cap sync android && cd android && ./gradlew assembleBetaRelease"
   },
   "dependencies": {
     "@capacitor/android": "9.2.0",

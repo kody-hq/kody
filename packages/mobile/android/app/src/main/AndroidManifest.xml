@@ -28,7 +28,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="codes.kody.mobile" android:host="auth" android:path="/callback" />
+                <data android:scheme="${applicationId}" android:host="auth" android:path="/callback" />
             </intent-filter>
 
         </activity>

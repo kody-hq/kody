@@ -3,7 +3,7 @@ import { Button } from '../components/button.tsx'
 import { AuthLayout } from '../components/auth-layout.tsx'
 import { AccountsPicker } from '../components/account-picker.tsx'
 import {
-	mobileAuthCallback,
+	isMobileAuthCallback,
 	parseDesktopAuthRequest,
 } from '#app/desktop-auth-request.ts'
 import { createFileRoute, useLocation } from '@tanstack/react-router'
@@ -36,8 +36,9 @@ function DesktopLogin() {
 	const [busy, setBusy] = useState(false)
 	const [done, setDone] = useState(false)
 	const [choosing, setChoosing] = useState(false)
-	const mobile =
-		new URLSearchParams(searchStr).get('callback') === mobileAuthCallback
+	const mobile = isMobileAuthCallback(
+		new URLSearchParams(searchStr).get('callback'),
+	)
 	return (
 		<AuthLayout
 			title={mobile ? 'Sign in to the Kody app' : 'Sign in to Kody desktop'}

@@ -20,6 +20,28 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Kody Beta is a separate app, shared as an APK. It installs beside Kody.
+    flavorDimensions = ["channel"]
+    productFlavors {
+        store { dimension "channel" }
+        beta {
+            dimension "channel"
+            applicationIdSuffix ".beta"
+        }
+    }
+    // Set in ~/.gradle/gradle.properties. A phone only updates an app signed
+    // with the same key, so keep it safe.
+    if (project.hasProperty("kodyBetaKeystore")) {
+        signingConfigs {
+            beta {
+                storeFile file(project.kodyBetaKeystore)
+                storePassword project.kodyBetaKeystorePassword
+                keyAlias "kody-beta"
+                keyPassword project.kodyBetaKeystorePassword
+            }
+        }
+        productFlavors.beta.signingConfig = signingConfigs.beta
+    }
     buildTypes {
         release {
             minifyEnabled true
@@ -40,11 +62,7 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+// Without a Firebase file the app builds and leaves notifications out.
+if (file('google-services.json').exists() || file('src/beta/google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
 }

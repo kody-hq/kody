@@ -11,7 +11,7 @@
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.codes.kody.mobile</string>
+		<string>group.$(KODY_APP_ID)</string>
 	</array>
 </dict>
 </plist>

@@ -17,8 +17,8 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
     ]
 
-    static let callbackScheme = "codes.kody.mobile"
-    static let callback = "codes.kody.mobile://auth/callback"
+    static let callbackScheme = KodyApp.id
+    static let callback = "\(callbackScheme)://auth/callback"
 
     private var session: ASWebAuthenticationSession?
 

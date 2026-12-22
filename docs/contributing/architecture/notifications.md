@@ -70,8 +70,8 @@ The Waiting page is not part of this system.
   ([packages/mobile](../../../packages/mobile/README.md)). The page asks the app
   for a push token after an explained tap (`start/mobile-push.ts`), registers it
   again daily, and removes it once the phone is signed out.
-- `app_push_devices` holds one row per phone with a per-device switch. A token
-  belongs to whoever signed in on that phone last.
+- `app_push_devices` holds one row per phone and app (Kody or Kody Beta) with a
+  per-device switch. A token belongs to whoever signed in on that phone last.
 - `packages/worker/src/push/app-push.ts` sends to Apple (APNs) and Google (FCM).
   Each platform works alone: `APNS_PRIVATE_KEY`, `APNS_KEY_ID` and
   `APNS_TEAM_ID` for iOS, `FCM_SERVICE_ACCOUNT` for Android. Without keys, that

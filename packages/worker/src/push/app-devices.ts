@@ -3,6 +3,7 @@ import type { AppPushRegistration } from '#universal/app-push.ts'
 export type AppPushDeviceRow = {
 	id: string
 	person_id: string
+	app: string
 	platform: 'ios' | 'android'
 	environment: 'production' | 'sandbox'
 	token: string
@@ -46,13 +47,14 @@ export async function saveAppPushDevice(
 	const row = await db
 		.prepare(
 			`INSERT INTO app_push_devices
-				(id, person_id, platform, environment, token, label, enabled, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+				(id, person_id, app, platform, environment, token, label, enabled, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 			 ON CONFLICT (token) DO UPDATE SET
 				enabled = CASE WHEN person_id = excluded.person_id THEN enabled ELSE 1 END,
 				created_at = CASE WHEN person_id = excluded.person_id THEN created_at ELSE excluded.created_at END,
 				last_used_at = CASE WHEN person_id = excluded.person_id THEN last_used_at ELSE NULL END,
 				person_id = excluded.person_id,
+				app = excluded.app,
 				platform = excluded.platform,
 				environment = excluded.environment,
 				label = excluded.label,
@@ -62,6 +64,7 @@ export async function saveAppPushDevice(
 		.bind(
 			crypto.randomUUID(),
 			input.userId,
+			input.app,
 			input.platform,
 			input.environment,
 			input.token,

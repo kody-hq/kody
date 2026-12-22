@@ -67,6 +67,7 @@ public class KodyShellPlugin: CAPPlugin, CAPBridgedPlugin {
         let environment = "production"
         #endif
         let app: [String: Any] = [
+            "id": KodyApp.id,
             "origin": origin,
             "platform": "ios",
             "push": true,

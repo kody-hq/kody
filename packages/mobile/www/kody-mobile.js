@@ -60,6 +60,7 @@
 				)
 			})
 			return {
+				app: app.id,
 				platform: app.platform,
 				environment: app.pushEnvironment,
 				token,

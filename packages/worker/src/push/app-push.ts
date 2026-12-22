@@ -30,7 +30,6 @@ export type AppPushMessage = {
 
 export type AppPushResult = { ok: boolean; status: number; gone: boolean }
 
-const bundleId = 'codes.kody.mobile'
 const appPushTimeoutMs = 10_000
 const encoder = new TextEncoder()
 
@@ -158,7 +157,7 @@ export function appPushConfigured(env: AppPushEnv): boolean {
 
 async function sendApns(
 	keys: NonNullable<ReturnType<typeof readApnsKeys>>,
-	device: Pick<AppPushDeviceRow, 'token' | 'environment'>,
+	device: Pick<AppPushDeviceRow, 'app' | 'token' | 'environment'>,
 	message: AppPushMessage,
 	fetchImpl: typeof fetch,
 ): Promise<AppPushResult> {
@@ -170,7 +169,7 @@ async function sendApns(
 		method: 'POST',
 		headers: {
 			authorization: `bearer ${await apnsAuthorization(keys, Date.now())}`,
-			'apns-topic': bundleId,
+			'apns-topic': device.app,
 			'apns-push-type': 'alert',
 			'apns-priority': '10',
 			// A day late is still worth seeing; a week late is noise.
@@ -276,7 +275,7 @@ async function sendFcm(
 /** Null when this device's platform is not set up on this server. */
 export async function sendAppPush(input: {
 	env: AppPushEnv
-	device: Pick<AppPushDeviceRow, 'platform' | 'token' | 'environment'>
+	device: Pick<AppPushDeviceRow, 'app' | 'platform' | 'token' | 'environment'>
 	message: AppPushMessage
 	fetchImpl?: typeof fetch
 }): Promise<AppPushResult | null> {

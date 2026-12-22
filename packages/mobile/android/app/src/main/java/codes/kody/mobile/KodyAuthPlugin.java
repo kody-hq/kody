@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 /**
  * Signs the web view in through the phone's browser, the Android twin of
  * KodyAuthPlugin.swift and packages/desktop/browser-login.cjs. The website
- * approves at /desktop/login and redirects to codes.kody.mobile://auth/callback.
+ * approves at /desktop/login and redirects to <app ID>://auth/callback.
  *
  * Browsers with Auth Tab hand that callback straight back. Older ones open it
  * as a link, which another app could also claim; the verifier never leaves this
@@ -43,8 +43,6 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "KodyAuth")
 public class KodyAuthPlugin extends Plugin {
 
-    private static final String SCHEME = "codes.kody.mobile";
-    private static final String CALLBACK = SCHEME + "://auth/callback";
     private static final String CANCELED = "Sign-in was canceled.";
     private static final String FAILED = "Could not complete sign-in. Please try again.";
     private static final long ATTEMPT_LIMIT_MS = 10 * 60 * 1000;
@@ -100,18 +98,18 @@ public class KodyAuthPlugin extends Plugin {
         attempt().edit().putString("state", state).putString("verifier", verifier).putLong("at", System.currentTimeMillis()).commit();
         Uri url = Uri.parse(KodyShellPlugin.origin(getBridge()) + "/desktop/login")
             .buildUpon()
-            .appendQueryParameter("callback", CALLBACK)
+            .appendQueryParameter("callback", callback())
             .appendQueryParameter("challenge", base64Url(digest))
             .appendQueryParameter("state", state)
             .appendQueryParameter("mode", mode)
             .build();
-        new AuthTabIntent.Builder().build().launch(browser, url, SCHEME);
+        new AuthTabIntent.Builder().build().launch(browser, url, getContext().getPackageName());
     }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
         Uri url = intent.getData();
-        if (url != null && url.toString().startsWith(CALLBACK + "?")) finish(url);
+        if (url != null && url.toString().startsWith(callback() + "?")) finish(url);
     }
 
     private void finish(Uri url) {
@@ -199,6 +197,11 @@ public class KodyAuthPlugin extends Plugin {
         } finally {
             connection.disconnect();
         }
+    }
+
+    /** Kody and Kody Beta each answer to their own app ID. */
+    private String callback() {
+        return getContext().getPackageName() + "://auth/callback";
     }
 
     private SharedPreferences attempt() {
