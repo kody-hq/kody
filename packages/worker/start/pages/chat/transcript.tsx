@@ -62,11 +62,17 @@ function describeControl(event: Control, snapshot: ChatSnapshot) {
 		case 'pause':
 			return 'paused the conversation'
 		case 'resume':
-			return 'resumed the conversation'
+			if (event.paused)
+				return 'lifted one hold. The conversation is still paused'
+			return event.actor.source === 'system'
+				? 'resumed the conversation because the person who paused it no longer has access'
+				: 'resumed the conversation'
 		case 'stop':
 			return `stopped ${target ?? 'a bot'}`
 		case 'allow':
-			return `allowed ${target ?? 'a bot'} to rejoin`
+			return event.actor.source === 'system'
+				? `allowed ${target ?? 'a bot'} to rejoin because the person who stopped it no longer has access`
+				: `lifted their stop on ${target ?? 'a bot'}`
 		case 'delete':
 			return 'deleted this room'
 		case 'create':

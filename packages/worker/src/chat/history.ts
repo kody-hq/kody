@@ -5,7 +5,7 @@ import type {
 	ChatReadInput,
 } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import type { ChatViewer } from './access.ts'
+import type { ChatPublisher, ChatViewer } from './access.ts'
 import { ChatInbox } from './inbox.ts'
 import { ChatOutbox } from './outbox.ts'
 import {
@@ -295,7 +295,7 @@ export class ChatHistory {
 	}
 
 	append(
-		viewer: ChatViewer,
+		viewer: ChatPublisher,
 		event: ChatEvent,
 		receipt?: string,
 		targets: Array<string> = [],
@@ -308,7 +308,10 @@ export class ChatHistory {
 			JSON.stringify(event),
 			receipt ?? null,
 		)
-		const alerts = this.inbox.address(viewer, event, targets)
+		const alerts =
+			viewer.userId === null
+				? { targeted: [], all: [] }
+				: this.inbox.address(viewer, event, targets)
 		this.outbox.post(viewer, event, targets, alerts)
 		return event
 	}

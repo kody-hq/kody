@@ -42,6 +42,41 @@ export class ChatMembers {
 		)
 	}
 
+	// Recheck a bounded slice. Ordinary writes only need this when blocked.
+	hasHolds(actor?: string) {
+		return actor
+			? this.held(roomHold) || this.held(actor)
+			: this.sql.exec('SELECT 1 FROM holds LIMIT 1').toArray().length > 0
+	}
+
+	holdBatch(after: number) {
+		return this.sql
+			.exec<{ id: number; person: string }>(
+				'SELECT rowid AS id,person FROM holds WHERE rowid>? ORDER BY rowid LIMIT 16',
+				after,
+			)
+			.toArray()
+	}
+
+	releaseOrphans(ids: Array<number>) {
+		const released = this.sql
+			.exec<{ subject: string }>(
+				'DELETE FROM holds WHERE rowid IN (SELECT value FROM json_each(?)) RETURNING subject',
+				JSON.stringify(ids),
+			)
+			.toArray()
+		const changes: Array<string | null> = []
+		for (const subject of new Set(released.map((row) => row.subject))) {
+			if (this.held(subject)) continue
+			if (subject === roomHold) changes.push(null)
+			else {
+				this.transitionBot(subject, 'stopped', false)
+				changes.push(subject)
+			}
+		}
+		return changes
+	}
+
 	private mayRelease(viewer: ChatViewer, subject: string) {
 		return (
 			this.sql
@@ -257,13 +292,17 @@ export class ChatMembers {
 
 	changeBot(viewer: ChatViewer, id: string, stop: boolean) {
 		const member = this.get(id)
-		if (!member || !this.controls(viewer, member))
+		if (!member || (stop && !this.controls(viewer, member)))
 			throw new McpCallerError(
 				'Only the bot owner or room manager can control this participant.',
 			)
 		this.hold(viewer, id, stop)
 		if ((stop && member.state === 'stopped') || (!stop && this.held(id))) return
-		const next = transitionParticipant(member.state, stop ? 'stop' : 'allow')
+		this.transitionBot(id, member.state, stop)
+	}
+
+	private transitionBot(id: string, state: ParticipantState, stop: boolean) {
+		const next = transitionParticipant(state, stop ? 'stop' : 'allow')
 		// Allow restores future notifications. Do not wake the bot for notices
 		// queued before this release, including presence (a separate clock).
 		if (!stop) {
@@ -338,8 +377,14 @@ export class ChatMembers {
 		const members = this.sql.exec<Member & { activity: string | null }>(
 			`SELECT p.*, a.value AS activity FROM participants p
 			 LEFT JOIN activity a ON a.actor=p.id AND a.expires>? AND p.state='joined'
-			 WHERE p.state<>'away' ORDER BY p.rowid`,
+			 WHERE p.state<>'away' OR EXISTS(
+				SELECT 1 FROM trust t WHERE t.person=? AND t.subject=p.id
+			 ) OR (json_extract(p.actor,'$.kind')='agent' AND (p.user_id=? OR ?=1))
+			 ORDER BY p.rowid`,
 			now,
+			viewer.userId,
+			viewer.actor.kind === 'human' ? viewer.userId : null,
+			Number(viewer.room.actions.includes('moderate')),
 		)
 		const stoppedByMe = new Set(
 			this.sql
@@ -364,8 +409,9 @@ export class ChatMembers {
 					member.online_until > now ||
 					connected.has(member.id)),
 			canControl:
-				this.controls(viewer, member) &&
-				(member.state !== 'stopped' || stoppedByMe.has(member.id)),
+				member.state === 'stopped'
+					? stoppedByMe.has(member.id)
+					: this.controls(viewer, member),
 		}))
 	}
 }

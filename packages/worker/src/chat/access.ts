@@ -52,6 +52,17 @@ export type ChatViewer = {
 	packageId?: string | null
 	resourceEventDepth?: number | null
 }
+/** Automatic control changes have a room and a public author, but no
+ * initiating account, profile, credential or package. */
+export type ChatPublisher =
+	| ChatViewer
+	| (Pick<
+			ChatViewer,
+			'orgId' | 'actor' | 'directUserIds' | 'packageId' | 'resourceEventDepth'
+	  > & {
+			room: Pick<ChatRoomSummary, 'id' | 'orgSlug'>
+			userId: null
+	  })
 export type ChatSession = {
 	request: RequestContext
 	issuedAt: number

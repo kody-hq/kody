@@ -6,7 +6,7 @@ import type {
 	ChatMessage,
 } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import type { ChatViewer } from './access.ts'
+import type { ChatPublisher, ChatViewer } from './access.ts'
 import type { ChatHistory } from './history.ts'
 import type { ChatMembers } from './participants.ts'
 import { transitionRoom } from './state.ts'
@@ -45,7 +45,7 @@ export class ChatCommands {
 		this.media = media
 	}
 
-	private base(viewer: ChatViewer) {
+	private base(viewer: ChatPublisher) {
 		return {
 			sequence: this.history.head + 1,
 			at: new Date().toISOString(),
@@ -55,7 +55,7 @@ export class ChatCommands {
 	}
 
 	private control(
-		viewer: ChatViewer,
+		viewer: ChatPublisher,
 		action: ControlEvent['action'],
 		participantId: string | null = null,
 		username: string | null = null,
@@ -74,6 +74,15 @@ export class ChatCommands {
 			undefined,
 			targets,
 		)
+	}
+
+	releaseOrphans(
+		publisher: Extract<ChatPublisher, { userId: null }>,
+		ids: Array<number>,
+	) {
+		for (const target of this.members.releaseOrphans(ids)) {
+			this.control(publisher, target === null ? 'resume' : 'allow', target)
+		}
 	}
 
 	join(viewer: ChatViewer) {

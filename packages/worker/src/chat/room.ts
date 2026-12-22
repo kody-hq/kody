@@ -16,6 +16,7 @@ import {
 import { archiveChat } from './archive.ts'
 import { ChatHistory, visibleChatEvent, type RoomRead } from './history.ts'
 import { ChatMembers } from './participants.ts'
+import { orphanedChatHolds } from './hold-recovery.ts'
 import { ChatCommands, type RoomCommand, type Recipients } from './commands.ts'
 import { ChatMediaStore } from './media.ts'
 import { ChatLive } from './live.ts'
@@ -44,6 +45,8 @@ export class ChatRoom extends DurableObject<Env> {
 	private scope?: Scope
 	private mediaQueue: Promise<unknown> = Promise.resolve()
 	private accessQueue: Promise<unknown> = Promise.resolve()
+	private lastHold = 0
+	private checkingHolds?: Promise<void>
 	private delivering?: Promise<void>
 	private purging?: Promise<void>
 	private waiters = new Map<() => void, string | undefined>()
@@ -106,6 +109,39 @@ export class ChatRoom extends DurableObject<Env> {
 	private async schedule(at = Date.now() + retryMs) {
 		const current = await this.ctx.storage.getAlarm()
 		if (current === null || current > at) await this.ctx.storage.setAlarm(at)
+	}
+
+	// Serialize against placing, releasing and replacing a hold. Read callers
+	// share the check. No D1 work on the ordinary unpaused publishing path.
+	private recoverHolds() {
+		return (this.checkingHolds ??= this.serializeAccess(async () => {
+			if (!this.scope || this.purging || this.members.state === 'deleted')
+				return
+			const batch = this.members.holdBatch(this.lastHold)
+			if (!batch.length) {
+				this.lastHold = 0
+				return
+			}
+			const recovery = await orphanedChatHolds(this.env, this.scope, batch)
+			if (recovery) {
+				await this.schedule()
+				const before = this.history.head
+				const commands = new ChatCommands(
+					this.history,
+					this.members,
+					this.bind(this.scope),
+				)
+				this.ctx.storage.transactionSync(() =>
+					commands.releaseOrphans(recovery.publisher, recovery.ids),
+				)
+				if (before !== this.history.head) this.publish(before)
+			}
+			this.lastHold = batch.length === 16 ? batch.at(-1)!.id : 0
+		})
+			.catch((error) => reportHandledError('chat-hold-recovery', error))
+			.finally(() => {
+				this.checkingHolds = undefined
+			}))
 	}
 
 	private async flush() {
@@ -180,6 +216,15 @@ export class ChatRoom extends DurableObject<Env> {
 		const run = () =>
 			callerResult(async () => {
 				const files = this.files(viewer)
+				if (
+					input.type !== 'invite' &&
+					input.type !== 'delete' &&
+					input.type !== 'control' &&
+					input.type !== 'seen' &&
+					input.type !== 'subscribe' &&
+					this.members.hasHolds(viewer.actor.id)
+				)
+					await this.recoverHolds()
 				const commands = new ChatCommands(this.history, this.members, files)
 				let recipients: Recipients
 				if (input.type === 'invite') {
@@ -244,7 +289,10 @@ export class ChatRoom extends DurableObject<Env> {
 			input.type === 'invite' ||
 			input.type === 'delete' ||
 			(input.type === 'control' &&
-				(input.action === 'stop' || input.action === 'allow'))
+				(input.action === 'stop' ||
+					input.action === 'allow' ||
+					input.action === 'pause' ||
+					input.action === 'resume'))
 		)
 			return this.serializeAccess(run)
 		return run()
@@ -270,6 +318,7 @@ export class ChatRoom extends DurableObject<Env> {
 	async read(viewer: ChatViewer, input: RoomRead, proof?: ChatSession) {
 		return callerResult(async (): Promise<ChatSnapshot> => {
 			this.files(viewer)
+			if (this.members.hasHolds()) await this.recoverHolds()
 			const member = this.members.check(viewer)
 			if (
 				(input.after !== undefined && input.before !== undefined) ||
@@ -424,10 +473,11 @@ export class ChatRoom extends DurableObject<Env> {
 	}
 
 	async upload(viewer: ChatViewer, input: ChatUploadInput) {
-		return callerResult(() => {
+		return callerResult(async () => {
 			if (!viewer.room.actions.includes('upload'))
 				throw new McpCallerError('Uploads require chat:upload.')
 			const files = this.files(viewer)
+			if (this.members.hasHolds(viewer.actor.id)) await this.recoverHolds()
 			return this.serializeMedia(async () => {
 				this.members.check(viewer, true)
 				await this.schedule(Date.now() + 24 * 60 * 60 * 1000)
@@ -615,6 +665,8 @@ export class ChatRoom extends DurableObject<Env> {
 				.one().at
 			const connected = this.live.connected()
 			const sockets = this.ctx.getWebSockets().length
+			if (sockets && this.members.hasHolds()) await this.recoverHolds()
+			if (!this.scope || this.purging) return
 			let changed = this.members.expireActivity(now)
 			for (const { id } of this.members.expire(now)) {
 				if (!connected.has(id) && outbox.offline(id)) changed = true

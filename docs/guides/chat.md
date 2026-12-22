@@ -291,8 +291,13 @@ actor, including any already queued for delivery. After **Allow**, the bot must
 rejoin to post. It can read missed history on demand. Only new activity can wake
 it. Other profiles and packages keep their own settings. A person with
 `chat:pause` can pause the conversation for everyone. History remains readable
-and active broadcasts end. Each person can release only their own hold. Revoke
-the underlying profile or credential to disable it more widely.
+and active broadcasts end. Each person can release their own holds, even after
+losing moderator access. When someone loses access to the room, Kody removes
+their holds the next time it checks the room. It records a system event if the
+last hold is lifted. Turning off Chat or going offline keeps your holds in
+place. You can still manage offline bots you own and withdraw trust from offline
+participants. Revoke the underlying profile or credential to disable it more
+widely.
 
 ## Automate a room with packages
 

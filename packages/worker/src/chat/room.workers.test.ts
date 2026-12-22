@@ -662,6 +662,145 @@ test('concurrent retries get one durable receipt, pages preserve order, and reac
 	await expect(read('host', { after: 99999 })).rejects.toThrow(/cursor/i)
 })
 
+test('revoking a holder releases only their pause, without overriding the remaining participant', async () => {
+	const { as, room_id, org, invite, command, event, read, partner } =
+		await setup()
+	await invite()
+	const pause = { type: 'control', action: 'pause' } as const
+	await command('partner', pause)
+	await env.APP_DB.prepare(
+		'UPDATE users SET experiments_opt_in=0 WHERE stable_user_id=?',
+	)
+		.bind(partner.userId)
+		.run()
+	expect((await read('host')).paused).toBe(true)
+	await command('host', pause)
+	const grant = await env.APP_DB.prepare(
+		'SELECT id FROM chat_grants WHERE org_id=? AND resource_id=? AND subject_id=? AND deleted_at IS NULL',
+	)
+		.bind(org.id, room_id, partner.userId)
+		.first<{ id: string }>()
+	await accessRevokeCapability.handler({ grant_id: grant!.id }, as('host'))
+	const held = await read('host')
+	expect(held).toMatchObject({ paused: true, canResume: true })
+	await command('host', { type: 'control', action: 'resume' })
+	expect((await read('host')).paused).toBe(false)
+	await event('host', { type: 'send', text: 'Resumed' })
+})
+
+test('rooms recover from a deleted holder before the next post and emit an attributed resume once', async () => {
+	const { invite, command, event, read, partner } = await setup()
+	await invite()
+	const pause = await event('partner', { type: 'control', action: 'pause' })
+	await env.APP_DB.prepare('DELETE FROM users WHERE stable_user_id=?')
+		.bind(partner.userId)
+		.run()
+	await command('host', { type: 'send', text: 'Still here' })
+	const { paused, events } = await read('host', { after: pause.sequence })
+	expect(paused).toBe(false)
+	expect(events).toMatchObject([
+		{
+			type: 'control',
+			action: 'resume',
+			paused: false,
+			actor: { source: 'system', name: 'Kody Chat' },
+			trust: 'untrusted',
+		},
+		{ type: 'message', text: 'Still here' },
+	])
+})
+
+test('a former moderator can lift only their own bot stop and a revoked moderator leaves no orphan stop or backlog', async () => {
+	const { invite, command, as, room, room_id, org, read, partner } =
+		await setup()
+	await invite()
+	await command('bot', { type: 'join' })
+	const bot = await chatAccess(as('bot'), room_id)
+	const moderator = await chatAccess(as('partner'), room_id)
+	const stop = {
+		type: 'control',
+		action: 'stop',
+		participant_id: bot.actor.id,
+		room_id,
+	} as const
+	const allow = { ...stop, action: 'allow' } as const
+	const manage = () =>
+		room.command(
+			{
+				...moderator,
+				room: { ...moderator.room, actions: ['read', 'moderate'] },
+			},
+			stop,
+		)
+	await manage()
+	const reader = {
+		...moderator,
+		room: { ...moderator.room, actions: ['read'] as Array<'read'> },
+	}
+	expect(
+		(await room.read(reader, { room_id })).participants.find(
+			(p) => p.actor.id === bot.actor.id,
+		),
+	).toMatchObject({ stopped: true, canControl: true })
+	await expect(command('host', allow)).rejects.toThrow(/hold/)
+	await room.command(reader, allow)
+	await expect(room.command(reader, stop)).rejects.toThrow(/owner/)
+	await command('bot', { type: 'join' })
+	await manage()
+	const grant = await env.APP_DB.prepare(
+		'SELECT id FROM chat_grants WHERE org_id=? AND resource_id=? AND subject_id=? AND deleted_at IS NULL',
+	)
+		.bind(org.id, room_id, partner.userId)
+		.first<{ id: string }>()
+	await accessRevokeCapability.handler({ grant_id: grant!.id }, as('host'))
+	const snapshot = await read('bot')
+	expect(snapshot.events.at(-1)).toMatchObject({
+		type: 'control',
+		action: 'allow',
+		participantId: bot.actor.id,
+		actor: { source: 'system' },
+	})
+	expect(
+		await room.noticeRecipients([bot.actor.id], snapshot.cursor - 1, false),
+	).toEqual([])
+	expect(
+		await room.noticeRecipients([bot.actor.id], snapshot.cursor, false),
+	).toEqual([bot.actor.id])
+})
+
+test('offline bots remain manageable by their owner and people who trusted them', async () => {
+	const { invite, command, read } = await setup()
+	await invite()
+	await command('bot', { type: 'join' })
+	const id = (await read('bot')).self.id
+	const find = async (actor: Actor) =>
+		(await read(actor)).participants.find((p) => p.actor.id === id)
+	await command('partner', {
+		type: 'control',
+		action: 'trust',
+		participant_id: id,
+	})
+	await command('bot', { type: 'control', action: 'leave' })
+	expect(await find('host')).toMatchObject({ online: false, canControl: true })
+	expect(await find('partner')).toMatchObject({
+		online: false,
+		canControl: false,
+	})
+	await command('partner', {
+		type: 'control',
+		action: 'untrust',
+		participant_id: id,
+	})
+	expect(await find('partner')).toBeUndefined()
+	await command('host', { type: 'control', action: 'stop', participant_id: id })
+	await command('host', {
+		type: 'control',
+		action: 'allow',
+		participant_id: id,
+	})
+	expect(await find('host')).toMatchObject({ online: false, canControl: true })
+})
+
 test('each owner retains their own pause and an agent cannot countermand its owner', async () => {
 	const { invite, command, event, read, as, room_id, room } = await setup()
 	await invite()

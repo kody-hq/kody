@@ -3,7 +3,7 @@ import {
 	type ChatNoticeType,
 } from '#universal/chat-protocol.ts'
 import type { ChatEvent } from '#universal/kody-chat.ts'
-import type { ChatViewer } from './access.ts'
+import type { ChatPublisher, ChatViewer } from './access.ts'
 import type { dispatchChatNotice } from './notifications.ts'
 import type { deliverChatAlerts } from './mentions.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
@@ -126,7 +126,7 @@ export class ChatOutbox {
 	}
 
 	private queue(
-		viewer: ChatViewer,
+		viewer: ChatPublisher,
 		sequence: number,
 		type: ChatNoticeType,
 		routing: Pick<
@@ -163,7 +163,7 @@ export class ChatOutbox {
 	}
 
 	post(
-		viewer: ChatViewer,
+		viewer: ChatPublisher,
 		event: ChatEvent,
 		targets: Array<string>,
 		alerts: { targeted: Array<string>; all: Array<string> },
