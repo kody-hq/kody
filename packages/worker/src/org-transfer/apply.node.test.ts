@@ -1346,7 +1346,7 @@ function insertGrant(
 ) {
 	sqlite
 		.prepare(
-			`INSERT INTO grants (
+			`INSERT INTO ${input.resourceType === 'chat' ? 'chat_grants' : 'grants'} (
 				id, org_id, resource_type, resource_id, subject_type, subject_id,
 				preset, created_by_user_id, created_at, updated_at, origin
 			) VALUES (?, ?, ?, ?, ?, ?, 'manage', ?, ?, ?, ?)`,
@@ -1410,7 +1410,7 @@ test('a transfer leaves rooms, creator access, invitations and local bot grants 
 	expect(
 		sqlite
 			.prepare(
-				`SELECT org_id, subject_id FROM grants WHERE resource_type = 'chat' AND deleted_at IS NULL ORDER BY subject_id`,
+				`SELECT org_id, subject_id FROM chat_grants WHERE resource_type = 'chat' AND deleted_at IS NULL ORDER BY subject_id`,
 			)
 			.all(),
 	).toEqual([
@@ -1664,7 +1664,7 @@ test('a moved app still runs as its publisher through its package profile', asyn
 	expect(
 		sqlite
 			.prepare(
-				'SELECT id, resource_id, org_id FROM grants WHERE deleted_at IS NULL ORDER BY id',
+				'SELECT id, resource_id, org_id FROM all_grants WHERE deleted_at IS NULL ORDER BY id',
 			)
 			.all(),
 	).toEqual([{ id: 'grant-app-package', resource_id: pkgB, org_id: dst }])

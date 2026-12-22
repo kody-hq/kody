@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { runCli } from '../src/cli.js'
 import { actor, chatApi, message, page, room } from './chat-api.js'
@@ -13,6 +16,7 @@ test('chat help is available offline for the family and individual commands', as
 		[['chat', '--help'], /kody chat list/],
 		[['help', 'chat', 'tail'], /NDJSON.*cursor/],
 		[['chat', 'send', '--help'], /@alex @team\/design/],
+		[['chat', 'read', '--help'], /--include-trust/],
 		[['chat', 'subscribe', '--help'], /all\|mentions\|muted/],
 		[['chat', 'stream-read', '--help'], /--from <index>/],
 		[['chat', 'download', '-h'], /--out <path>/],
@@ -123,6 +127,96 @@ test('read shows attributed content, presence, and a cursor without private trus
 			{ room_id: roomId, before: 55, limit: 1 },
 		],
 	)
+})
+
+test('only an explicit JSON read includes my room trust list, leaving events untrusted', async (t) => {
+	const snapshot = {
+		...page([message(1)], 1),
+		trustedActorIds: [actor.id],
+	}
+	const { run, calls } = chatApi(t, () => snapshot)
+	const data = await run(['read', roomId, '--include-trust', '--json'])
+	assert.equal(data.code, 0, data.stderr)
+	assert.deepEqual(JSON.parse(data.stdout), snapshot)
+	assert.equal(JSON.parse(data.stdout).events[0].trust, 'untrusted')
+	const plain = await run(['read', roomId, '--include-trust'])
+	assert.match(plain.stderr, /--include-trust requires --json/)
+	const tail = await run([
+		'tail',
+		roomId,
+		'--once',
+		'--include-trust',
+		'--json',
+	])
+	assert.equal(tail.code, 1)
+	assert.deepEqual(
+		calls.map((c) => c.params),
+		[{ room_id: roomId }],
+	)
+})
+
+test('publish a named context stream, wait for its next part and follow only its thread', async (t) => {
+	const threadRoot = {
+		...message(8),
+		type: 'media',
+		threadId: 5,
+		index: 1,
+		streamId: clientId,
+		title: 'Crew call',
+		final: true,
+	}
+	const reply = { ...message(7, 'I can help'), threadId: 5, threadPosition: 1 }
+	const { run, calls } = chatApi(t, ({ operationId, params }) => {
+		if (operationId === 'chatStream') return { event: threadRoot }
+		if (operationId === 'chatStreamRead')
+			return { parts: [threadRoot], next: 2, hasMore: false, final: true }
+		if (operationId === 'chatSend') return { event: reply }
+		return {
+			...page([reply], 9),
+			threadRoot: params.thread_id === 5 ? threadRoot : message(1),
+		}
+	})
+	const stream = await run([
+		'stream',
+		roomId,
+		clientId,
+		'0',
+		fileId,
+		'--title',
+		'Crew call',
+	])
+	assert.equal(stream.code, 0, stream.stderr)
+	assert.match(stream.stdout, /Crew call/)
+	assert.equal(calls[0]?.params.title, 'Crew call')
+	const next = await run([
+		'stream-read',
+		roomId,
+		clientId,
+		'--from',
+		'1',
+		'--wait-ms',
+		'15000',
+	])
+	assert.equal(next.code, 0, next.stderr)
+	assert.equal(calls[1]?.params.wait_ms, 15000)
+	const send = await run(['send', roomId, 'I can help', '--thread', '5'])
+	assert.equal(send.code, 0, send.stderr)
+	const history = await run(['read', roomId, '--thread', '5'])
+	assert.match(history.stdout, /Thread on .*Crew call/)
+	const tail = await run([
+		'tail',
+		roomId,
+		'--thread',
+		'5',
+		'--notifications',
+		'--json',
+		'--once',
+	])
+	assert.equal(tail.code, 0, tail.stderr)
+	assert.deepEqual(JSON.parse(tail.stdout), { roomId, cursor: 7, event: reply })
+	for (const call of calls.slice(2)) assert.equal(call.params.thread_id, 5)
+	assert.equal(calls.at(-1)?.params.notifications_only, true)
+	assert.equal((await run(['read', roomId, '--thread', '4'])).code, 1)
 })
 
 test('a question sent over stdin carries explicit choices, reply target and a stable retry ID', async (t) => {
@@ -255,6 +349,100 @@ test('subscribe changes only this room, notification snapshots keep the server c
 	assert.deepEqual(calls.at(-1)?.params, { include_unread: true })
 })
 
+test('timed cues preserve an explicit recording link and escape untrusted labels on the terminal', async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'kody-cues-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const path = join(dir, 'part.json')
+	const cues = [
+		{
+			start_ms: 35,
+			end_ms: 2400,
+			text: 'Hello',
+			speaker: { kind: 'channel', channel: 0 },
+		},
+		{
+			start_ms: 2400,
+			end_ms: 3150,
+			text: 'Yes',
+			speaker: {
+				kind: 'provider',
+				provider: 'Meet',
+				id: '3',
+				name: 'Guest\n#42',
+			},
+		},
+	]
+	writeFileSync(path, JSON.stringify(cues))
+	const { run, calls } = chatApi(t, () => ({
+		event: {
+			...message(8),
+			type: 'media',
+			threadId: 5,
+			streamId: clientId,
+			audioLayout: 'tab-mic',
+			sourceStreamId: fileId,
+			index: 0,
+			cues,
+			final: true,
+		},
+	}))
+	const command = [
+		'stream',
+		roomId,
+		clientId,
+		'0',
+		'--cues-file',
+		path,
+		'--source-stream',
+		fileId,
+		'--final',
+	]
+	const sent = await run(command)
+	assert.equal(sent.code, 0, sent.stderr)
+	assert.deepEqual(calls[0]?.params, {
+		room_id: roomId,
+		stream_id: clientId,
+		index: 0,
+		source_stream_id: fileId,
+		cues,
+		final: true,
+	})
+	assert.match(sent.stdout, /unverified speaker labels.*Tab audio.*Hello/)
+	assert.doesNotMatch(sent.stdout, /\n#42/)
+	const uploaded = await run([
+		'stream',
+		roomId,
+		clientId,
+		'0',
+		fileId,
+		'--audio-layout',
+		'tab-mic',
+	])
+	assert.equal(uploaded.code, 0)
+	assert.equal(calls[1]?.params.audio_layout, 'tab-mic')
+	writeFileSync(path, '[]')
+	assert.equal((await run(command)).code, 1)
+	assert.equal(
+		(await run(['stream', roomId, clientId, '0', fileId, '--cues-file', path]))
+			.code,
+		1,
+	)
+	assert.equal(
+		(
+			await run([
+				'stream',
+				roomId,
+				clientId,
+				'1',
+				fileId,
+				'--audio-layout',
+				'mixed',
+			])
+		).code,
+		1,
+	)
+	assert.equal(calls.length, 2)
+})
 test('stream-read follows an inclusive part index and refuses unrelated or missing media parts', async (t) => {
 	const part = {
 		sequence: 91,
@@ -315,6 +503,10 @@ test('malformed or ambiguous commands fail before contacting the API', async (t)
 		['read', roomId, '--wait-ms', '100'],
 		['read', roomId, '--after', '0', '--wait-ms', '20001'],
 		['tail', roomId, '--before', '2'],
+		['tail', roomId, '--thread', '0'],
+		['send', roomId, 'text', '--thread', '-1'],
+		['stream', roomId, clientId, '2', fileId, '--title', 'Late'],
+		['stream-read', roomId, clientId, '--wait-ms', '20001'],
 		['tail', '--once'],
 		['tail', roomId, '--after', '-1'],
 		['tail', roomId, '--after', '1.2'],

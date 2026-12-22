@@ -1,3 +1,4 @@
+import { grantTableForResource } from '#worker/repos/grants.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type GrantPreset,
@@ -141,11 +142,12 @@ export async function grantResourceToProfile(input: {
 			`Profile "${self.name}" already has ${maxGrantsPerProfile} grants, the most a profile can hold.`,
 		)
 	}
+	const table = grantTableForResource(resource.type)
 	const grantId = `grant_${crypto.randomUUID()}`
 	const statements: Array<D1PreparedStatement> = [
 		db
 			.prepare(
-				`UPDATE grants SET deleted_at = ?, updated_at = ?
+				`UPDATE ${table} SET deleted_at = ?, updated_at = ?
 				 WHERE org_id = ? AND subject_type = 'profile' AND subject_id = ?
 				   AND resource_type = ? AND resource_id = ?
 				   AND deleted_at IS NULL`,
@@ -153,7 +155,7 @@ export async function grantResourceToProfile(input: {
 			.bind(now, now, resourceOrgId, self.id, resource.type, resource.id),
 		db
 			.prepare(
-				`INSERT INTO grants (
+				`INSERT INTO ${table} (
 					id, org_id, resource_type, resource_id, subject_type, subject_id,
 					preset, created_by_user_id, created_at, updated_at, origin, expires_at
 				) VALUES (?, ?, ?, ?, 'profile', ?, ?, ?, ?, ?, 'manual', NULL)`,
@@ -183,6 +185,7 @@ export async function grantResourceToProfile(input: {
 
 /** Soft-deletes one live profile grant by id; false when none matched. */
 export async function removeProfileGrant(input: {
+	resourceType: string
 	db: D1Database
 	orgId: string
 	grantId: string
@@ -190,7 +193,7 @@ export async function removeProfileGrant(input: {
 	const now = new Date().toISOString()
 	const result = await input.db
 		.prepare(
-			`UPDATE grants SET deleted_at = ?, updated_at = ?
+			`UPDATE ${grantTableForResource(input.resourceType)} SET deleted_at = ?, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND subject_type = 'profile'
 			   AND deleted_at IS NULL`,
 		)

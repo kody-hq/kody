@@ -64,6 +64,7 @@ type McpDelivery = {
 	>
 	sourceId: string
 	matchingArguments?: Record<string, unknown>
+	verifiedBy?: string
 	recipientUserIds?: Array<string>
 	canRead: (
 		request: ReturnType<typeof deriveRequestContext>,
@@ -155,6 +156,7 @@ async function* teamDeliveryChunks(
 			orgId,
 			eventName: message.topic,
 			matchingArguments: input.matchingArguments,
+			verifiedBy: input.verifiedBy,
 			recipientUserIds: input.recipientUserIds,
 			now: input.now ?? new Date(),
 			afterId,
@@ -222,6 +224,7 @@ async function* teamDeliveryChunks(
 					orgId,
 					eventName: message.topic,
 					matchingArguments: input.matchingArguments,
+					verifiedBy: input.verifiedBy,
 					recipientUserIds: input.recipientUserIds,
 					now: input.now ?? new Date(),
 					ids,
@@ -305,6 +308,7 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 			emittedAt,
 		},
 		matchingArguments: { room_id: room.resource.id },
+		verifiedBy: emittedAt,
 		recipientUserIds: room.userIds,
 		canRead: (request) => canReadChatNotice(env, request, room),
 		async isCurrent(chunk) {
@@ -386,6 +390,7 @@ async function* personalDeliveryChunks(
 		userId: subscriptionUserId,
 		eventName: message.topic,
 		matchingArguments: input.matchingArguments,
+		verifiedBy: input.verifiedBy,
 		now: now ?? new Date(),
 	})
 	if (subscriptions.length === 0) {

@@ -299,7 +299,7 @@ async function loadLiveGrantRows(
 				        gp.permission AS permission,
 				        g.expires_at AS expires_at,
 				        g.allow_unmappable_credential_changes AS allow_unmappable_credential_changes
-				 FROM grants g
+				 FROM all_grants g
 				 INNER JOIN grant_permissions gp ON gp.grant_id = g.id
 				 WHERE g.org_id IN (${chunk.map(() => '?').join(', ')})
 				   AND g.deleted_at IS NULL

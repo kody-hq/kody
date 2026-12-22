@@ -50,6 +50,9 @@ export const compactChat = '@container chat (max-width: 1000px)'
 // Chat-specific toolbar glyphs use the same stroke weight as the shared icons.
 const glyphs = {
 	download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+	tab: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM2 9h20M6 6.5h.01M9 6.5h.01',
+	thread:
+		'M5 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 18h7l5 3v-4a2 2 0 0 0 1-2V9M7 7h7M7 10h4',
 	stop: 'M6 6h12v12H6z',
 	bell: 'M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 21h4',
 	hash: 'M10 3 6 21M18 3l-4 18M4 9h17M3 15h17',

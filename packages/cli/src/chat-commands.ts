@@ -6,6 +6,7 @@ import {
 	readStreamParts,
 	tailChat,
 	type ChatAttachment,
+	type ChatCue,
 	type ChatEvent,
 	type ChatPage,
 	type ChatRoom,
@@ -41,6 +42,23 @@ function formatAttachment(file: ChatAttachment) {
 	return `[${file.name}, ${file.bytes} bytes, ${file.id}]`
 }
 
+function formatCue(
+	{ start_ms, end_ms, text, speaker }: ChatCue,
+	layout?: string,
+) {
+	let label = 'Unknown speaker'
+	if (speaker.kind === 'provider')
+		label = (speaker.name ?? speaker.id) + ' · ' + speaker.provider
+	if (speaker.kind === 'diarized') label = 'Speaker ' + (speaker.cluster + 1)
+	if (speaker.kind === 'channel')
+		label =
+			layout === 'tab-mic' && speaker.channel < 2
+				? speaker.channel === 0
+					? 'Tab audio'
+					: 'Microphone'
+				: 'Channel ' + (speaker.channel + 1)
+	return '[' + start_ms + '–' + end_ms + ' ms · ' + label + '] ' + text
+}
 function formatEvent(event: ChatEvent) {
 	const details = [
 		`#${event.sequence}`,
@@ -48,6 +66,8 @@ function formatEvent(event: ChatEvent) {
 		formatActor(event.actor),
 		event.type,
 	]
+	if (event.threadId) details.push(`thread #${event.threadId}`)
+	if (event.threadCount) details.push(`[${event.threadCount} in thread]`)
 	switch (event.type) {
 		case 'message':
 			if (event.replyTo) details.push(`↪ #${event.replyTo}`)
@@ -79,8 +99,15 @@ function formatEvent(event: ChatEvent) {
 			if (event.username) details.push(`@${event.username}`)
 			break
 		case 'media':
+			if (event.title) details.push(event.title)
 			details.push(`${event.streamId}[${event.index}]`)
 			if (event.attachment) details.push(formatAttachment(event.attachment))
+			if (event.sourceStreamId) details.push('source ' + event.sourceStreamId)
+			if (event.cues)
+				details.push(
+					'[unverified speaker labels]',
+					...event.cues.map((cue) => formatCue(cue, event.audioLayout)),
+				)
 			if (event.final) details.push('(end)')
 			break
 	}
@@ -108,6 +135,7 @@ function formatPage(page: ChatPage) {
 			? [`Notifications set to ${page.notificationMode}.`]
 			: []),
 		...participants,
+		...(page.threadRoot ? ['Thread on ' + formatEvent(page.threadRoot)] : []),
 		...page.events.map(formatEvent),
 		`Cursor ${page.cursor}${page.hasMore ? ' · more events available' : ''}`,
 	]
@@ -161,8 +189,13 @@ export async function runChatCommand(input: {
 			? JSON.stringify(
 					value,
 					(key, item: unknown) => {
-						// Trust preferences are private to the account owner on the website.
-						if (key === 'trustedActorIds') return undefined
+						// A transcript can be forwarded. Include private preferences only
+						// when the caller explicitly asks for them on a room snapshot.
+						if (
+							key === 'trustedActorIds' &&
+							(plan.operation !== 'chatRead' || !plan.includeTrust)
+						)
+							return undefined
 						if (
 							/^(authorization|token|access_?token|refresh_?token|client_?secret)$/i.test(
 								key,

@@ -1,4 +1,8 @@
-import type { ChatEvent, ChatNoticeType } from '#universal/kody-chat.ts'
+import {
+	chatTranscriptType,
+	type ChatEvent,
+	type ChatNoticeType,
+} from '#universal/kody-chat.ts'
 import type { ChatViewer } from './access.ts'
 import type { dispatchChatNotice } from './notifications.ts'
 import type { deliverChatAlerts } from './mentions.ts'
@@ -27,7 +31,7 @@ const topics = {
 } as const
 
 /** A message with a file, a reply and a question can match multiple subscriptions. */
-function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
+export function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
 	switch (event.type) {
 		case 'message': {
 			const types: Array<ChatNoticeType> = ['message']
@@ -35,8 +39,15 @@ function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
 			if (event.question) types.push('question')
 			if (event.question?.approval) types.push('approval')
 			if (event.replyTo) types.push('reply')
+			if (event.threadId) types.push('thread')
 			return types
 		}
+		case 'media':
+			if (event.mediaType === chatTranscriptType)
+				return ['stream', 'transcript']
+			return /^(audio|video)\//i.test(event.mediaType ?? '')
+				? ['stream', 'media']
+				: ['stream']
 		case 'control':
 			return [topics[event.action]]
 		default:
@@ -53,7 +64,14 @@ export class ChatOutbox {
 	private insert(notice: PendingNotice) {
 		this.sql.exec(
 			'INSERT INTO outbox(notice) VALUES(?)',
-			JSON.stringify(notice),
+			JSON.stringify(
+				notice.channel === 'automation'
+					? {
+							...notice,
+							data: { emittedAt: new Date().toISOString(), ...notice.data },
+						}
+					: notice,
+			),
 		)
 	}
 
@@ -102,11 +120,14 @@ export class ChatOutbox {
 		return true
 	}
 
-	queue(
+	private queue(
 		viewer: ChatViewer,
 		sequence: number,
 		type: ChatNoticeType,
-		recipientUserIds?: Array<string>,
+		routing: Pick<
+			Parameters<typeof dispatchChatNotice>[0],
+			'recipientUserIds' | 'media' | 'threadId' | 'emittedAt'
+		> = {},
 	) {
 		const { orgId, room, actor, packageId, resourceEventDepth, directUserIds } =
 			viewer
@@ -121,7 +142,7 @@ export class ChatOutbox {
 				packageId,
 				resourceEventDepth,
 				directUserIds,
-				recipientUserIds,
+				...routing,
 			},
 		})
 	}
@@ -133,11 +154,33 @@ export class ChatOutbox {
 		alerts: { targeted: Array<string>; all: Array<string> },
 	) {
 		const { orgId, room } = viewer
+		const threadId = event.type === 'control' ? undefined : event.threadId
+		const media =
+			event.type === 'media'
+				? {
+						media_type: event.mediaType,
+						...(event.sourceStreamId && {
+							source_stream_id: event.sourceStreamId,
+						}),
+						stream_id: event.streamId,
+						part_index: event.index,
+						final: event.final,
+						interrupted: event.interrupted ?? false,
+					}
+				: undefined
 		for (const type of chatTopics(event))
-			this.queue(viewer, event.sequence, type)
+			this.queue(viewer, event.sequence, type, {
+				media,
+				threadId,
+				emittedAt: event.at,
+			})
 		if (event.type === 'message') {
 			for (const recipients of chunkArray(targets, 100))
-				this.queue(viewer, event.sequence, 'mention', recipients)
+				this.queue(viewer, event.sequence, 'mention', {
+					recipientUserIds: recipients,
+					emittedAt: event.at,
+					threadId,
+				})
 		}
 		for (const [people, reason] of [
 			[alerts.targeted, event.type === 'control' ? 'invite' : 'mention'],

@@ -102,6 +102,43 @@ test('a partner in another workspace reviews a file, answers in real time and re
 			page.getByRole('status').filter({ hasText: 'Use dusk' }),
 		).toBeVisible()
 
+		// The thread and the room have independent composers and share one connection.
+		await message.fill('Keep this draft in the room')
+		await page.getByRole('button', { name: /Start a thread on / }).click()
+		const thread = page.getByRole('dialog', { name: 'Thread' })
+		const ownerReply = thread.getByRole('textbox', { name: 'Reply in thread' })
+		await ownerReply.fill('Keep the pier dark.')
+		await ownerReply.press('Enter')
+		await expect(thread.getByRole('log')).toContainText('Keep the pier dark.')
+		await thread.getByRole('button', { name: 'Copy thread link' }).click()
+		const threadLink = await page.evaluate(() => navigator.clipboard.readText())
+		expect(threadLink).toMatch(/#chat-thread-\d+$/)
+		await mobile.getByRole('button', { name: /^1 reply/ }).click()
+		const mobileThread = mobile.getByRole('dialog', { name: 'Thread' })
+		await expect(mobileThread.getByRole('log')).toContainText(
+			'Keep the pier dark.',
+		)
+		await mobileThread.getByRole('button', { name: /Reply to / }).click()
+		await mobileThread
+			.getByRole('textbox', { name: 'Reply in thread' })
+			.fill('The pier is ready.')
+		await mobileThread.getByRole('button', { name: 'Send reply' }).click()
+		await expect(thread.getByRole('log')).toContainText('The pier is ready.')
+		await mobileThread.getByRole('button', { name: 'Close thread' }).click()
+		await thread.getByRole('button', { name: 'Close thread' }).click()
+		await expect(message).toHaveValue('Keep this draft in the room')
+		await message.fill('')
+		await expect(page.getByRole('button', { name: /^2 replies/ })).toBeVisible()
+		await expect(page.getByRole('log').getByRole('article')).toHaveCount(1)
+		await mobile.goto(threadLink)
+		await mobile.reload()
+		await waitForClientHydration(mobile)
+		await expect(mobileThread.getByRole('log')).toContainText(
+			'The pier is ready.',
+		)
+		await mobileThread.getByRole('button', { name: 'Close thread' }).click()
+		await mobile.goto(room)
+
 		await page.getByRole('button', { name: 'Go live' }).click()
 		await dialog.getByRole('button', { name: 'Start video' }).click()
 		await expect(dialog.getByLabel('Your camera preview')).toBeVisible()
@@ -156,4 +193,125 @@ test('a partner in another workspace reviews a file, answers in real time and re
 	} finally {
 		await peer.close()
 	}
+})
+
+test('a browser tab stays private until confirmation and its thread survives the live stream', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(90_000)
+	const username = 'producer-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Field notes')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	// Only canvas frames and a synthetic tone. No OS picker or real tab.
+	await page.evaluate(() => {
+		let requests = 0
+		Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+			value: async () => {
+				const canvas = document.createElement('canvas')
+				canvas.width = 280
+				canvas.height = 160
+				const surface = ++requests === 1 ? 'window' : 'browser'
+				const stream = canvas.captureStream(12)
+				if (requests === 3) {
+					const audio = new AudioContext()
+					const tone = audio.createOscillator()
+					const track = audio.createMediaStreamDestination()
+					tone.connect(track)
+					tone.start()
+					await audio.resume()
+					stream.addTrack(track.stream.getAudioTracks()[0]!)
+					Object.defineProperty(window, 'syntheticAudio', { value: audio })
+				}
+				const track = stream.getVideoTracks()[0]!
+				Object.defineProperty(track, 'getSettings', {
+					value: () => ({ displaySurface: surface }),
+				})
+				const ctx = canvas.getContext('2d')!
+				const timer = setInterval(() => {
+					if (!stream.active) return clearInterval(timer)
+					ctx.fillStyle = '#391555'
+					ctx.fillRect(0, 0, 280, 160)
+					ctx.fillStyle = '#ffee99'
+					ctx.fillRect(Math.floor(performance.now() / 20) % 255, 60, 24, 24)
+				}, 75)
+				Object.defineProperty(window, 'syntheticTrack', {
+					configurable: true,
+					value: track,
+				})
+				return stream
+			},
+		})
+	})
+	const open = page.getByRole('button', { name: 'Go live' })
+	await open.click()
+	const share = dialog.getByRole('button', { name: 'Share a tab' })
+	await share.click()
+	await expect(
+		dialog.getByText(/Choose a single browser tab/).first(),
+	).toBeVisible()
+	const state = () =>
+		page.evaluate(() => Reflect.get(window, 'syntheticTrack').readyState)
+	await expect.poll(state).toBe('ended')
+	await share.click()
+	await expect(dialog.getByLabel('Your tab preview')).toBeVisible()
+	await expect(dialog.getByText(/Tab audio is off/)).toBeVisible()
+	await expect(
+		dialog.getByRole('checkbox', { name: 'Include my microphone' }),
+	).not.toBeChecked()
+	await dialog.getByRole('button', { name: 'Cancel' }).click()
+	await expect.poll(state).toBe('ended')
+	await expect(page.getByRole('log').locator('video')).toHaveCount(0)
+	await open.click()
+	await share.click()
+	await expect(dialog.getByText(/Tab audio is included/)).toBeVisible()
+	await dialog.getByRole('checkbox', { name: 'Include my microphone' }).check()
+	await dialog.getByRole('button', { name: 'Start sharing' }).click()
+	await expect(dialog.getByText(/Your tab is live/)).toBeVisible()
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+	await page
+		.getByRole('log')
+		.getByRole('button', { name: 'Start a thread' })
+		.click({ timeout: 20_000 })
+	await dialog
+		.getByRole('textbox', { name: 'Reply in thread' })
+		.fill('Look at the timing here.')
+	await dialog.getByRole('button', { name: 'Send reply' }).click()
+	await expect(dialog.getByRole('log')).toContainText(
+		'Look at the timing here.',
+	)
+	await dialog.getByRole('button', { name: 'Close thread' }).click()
+	await page.getByRole('button', { name: 'Stop broadcast' }).click()
+	await expect.poll(state).toBe('ended')
+	await expect(page.getByLabel('Download recording')).toBeVisible({
+		timeout: 15_000,
+	})
+	await expect(page.getByText('Tab + microphone')).toBeVisible()
+	const href = await page.getByLabel('Download recording').getAttribute('href')
+	const download = await page.request.get(href!)
+	expect(download.ok()).toBe(true)
+	// Chromium records WebM/Opus. The identification header contains a
+	// one-byte version, then the actual output channel count (RFC 7845 §5.1).
+	const bytes = await download.body()
+	const header = bytes.indexOf('OpusHead')
+	expect(header).toBeGreaterThan(-1)
+	expect(bytes[header + 9]).toBe(2)
+	await page.reload()
+	await waitForClientHydration(page)
+	await page.getByRole('log').getByRole('button', { name: '1 reply' }).click()
+	await expect(dialog.getByRole('log')).toContainText(
+		'Look at the timing here.',
+	)
+	await expect(dialog.getByLabel('Download recording')).toBeVisible()
 })

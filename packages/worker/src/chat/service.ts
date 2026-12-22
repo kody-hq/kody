@@ -106,6 +106,17 @@ export async function readChat(ctx: CapabilityContext, input: RoomRead) {
 	return readRoom(ctx, viewer, input)
 }
 
+function sessionProof(ctx: CapabilityContext, waitMs: number) {
+	return {
+		request: requireMcpRequest(ctx.callerContext),
+		issuedAt:
+			ctx.openApiPrincipal?.kind === 'token'
+				? getApiTokenIssuedAtMs(ctx.openApiPrincipal.token)
+				: Date.now(),
+		expiresAt: Date.now() + waitMs + 30_000,
+	}
+}
+
 async function readRoom(
 	ctx: CapabilityContext,
 	viewer: ChatViewer,
@@ -123,16 +134,7 @@ async function readRoom(
 				room.read(
 					viewer,
 					input,
-					input.wait_ms
-						? {
-								request,
-								issuedAt:
-									ctx.openApiPrincipal?.kind === 'token'
-										? getApiTokenIssuedAtMs(ctx.openApiPrincipal.token)
-										: Date.now(),
-								expiresAt: Date.now() + input.wait_ms + 30_000,
-							}
-						: undefined,
+					input.wait_ms ? sessionProof(ctx, input.wait_ms) : undefined,
 				),
 		),
 		viewer.room.kind === 'room' && !input.wait_ms && !input.before
@@ -142,11 +144,17 @@ async function readRoom(
 	return { ...snapshot, teamSlugs }
 }
 
+// The MCP api tool has a 100 KiB JSON limit. Leave room for base64 expansion
+// and the file metadata so every successful result includes its nextOffset.
+const mcpChunkBytes = 64 * 1024
+
 export async function downloadChat(
 	ctx: CapabilityContext,
 	input: z.infer<typeof chatDownloadInput>,
 ) {
 	const viewer = await chatAccess(ctx, input.room_id)
+	const maxLength =
+		ctx.openApiPrincipal?.kind === 'mcp' ? mcpChunkBytes : chatChunkBytes
 	return withDeadline(
 		{ label: 'chat_room.download', timeoutMs: outboundTimeoutMs.durableObject },
 		() =>
@@ -154,7 +162,7 @@ export async function downloadChat(
 				viewer,
 				input.attachment_id,
 				input.offset ?? 0,
-				input.length ?? chatChunkBytes,
+				Math.min(input.length ?? maxLength, maxLength),
 			),
 	)
 }
@@ -165,13 +173,19 @@ export async function readChatStream(
 ) {
 	const viewer = await chatAccess(ctx, input.room_id)
 	return withDeadline(
-		{ label: 'chat_room.stream_parts', timeoutMs: outboundTimeoutMs.http },
+		{
+			label: 'chat_room.stream_parts',
+			timeoutMs: outboundTimeoutMs.http + (input.wait_ms ?? 0),
+		},
 		() =>
 			chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id).streamParts(
 				viewer,
 				input.stream_id,
 				input.from ?? 0,
 				input.limit ?? 50,
+				input.wait_ms
+					? { ms: input.wait_ms, proof: sessionProof(ctx, input.wait_ms) }
+					: false,
 			),
 	)
 }

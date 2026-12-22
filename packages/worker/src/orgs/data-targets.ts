@@ -16,6 +16,7 @@ const orgOwnedUserIdSoftDeleteTableExclusions = new Set([
 	'teams',
 	'team_members',
 	'grants',
+	'chat_grants',
 	'org_user_budgets',
 	'chat_rooms',
 	// Uses owner_user_id, not user_id.
@@ -70,6 +71,13 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 		parentKey: 'grant_id',
 	},
 	{ kind: 'org_id', table: 'grants' },
+	{
+		kind: 'org_via_parent',
+		table: 'grant_permissions',
+		parentTable: 'chat_grants',
+		parentKey: 'grant_id',
+	},
+	{ kind: 'org_id', table: 'chat_grants' },
 	{
 		kind: 'org_via_parent',
 		table: 'team_members',

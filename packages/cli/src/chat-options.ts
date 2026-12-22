@@ -1,11 +1,16 @@
 /** Only these new options belong to chat. Keep other commands' unknown-flag checks. */
 export const chatFlagOptions = {
 	unread: { type: 'boolean' },
+	'audio-layout': { type: 'string' },
+	'cues-file': { type: 'string' },
+	'source-stream': { type: 'string' },
+	thread: { type: 'string' },
 	after: { type: 'string' },
 	before: { type: 'string' },
 	from: { type: 'string' },
 	once: { type: 'boolean' },
 	notifications: { type: 'boolean' },
+	'include-trust': { type: 'boolean' },
 	'wait-ms': { type: 'string' },
 	'client-id': { type: 'string' },
 	'reply-to': { type: 'string' },
@@ -19,8 +24,25 @@ export const chatFlagOptions = {
 } as const
 
 const chatFlags = {
+	'cues-file': [
+		'--cues-file <path>',
+		'Publish a JSON array of 1–8 timed transcript lines',
+	],
+	'source-stream': [
+		'--source-stream <uuid>',
+		'Discuss this transcript in an existing recording thread',
+	],
+	'audio-layout': [
+		'--audio-layout <mixed|tab-mic>',
+		'On the first recording part, identify separate tab and microphone channels',
+	],
+	title: ['--title <text>', 'Name the context stream on part zero'],
+	thread: [
+		'--thread <n>',
+		'Discuss or follow a message or stream starting at sequence n',
+	],
 	unread: ['--unread', 'Request unread counts for up to 32 recent rooms'],
-	from: ['--from <index>', 'First media part to include, starting at 0'],
+	from: ['--from <index>', 'First stream part to include, starting at 0'],
 	after: [
 		'--after <n>',
 		'Resume after sequence n. Use 0 to start at the beginning',
@@ -29,7 +51,7 @@ const chatFlags = {
 	limit: ['--limit <n>', 'Events per page (1–100)'],
 	'wait-ms': [
 		'--wait-ms <n>',
-		'With --after, wait up to 0–20000 ms for new events',
+		'Wait up to 20000 ms for new events or stream parts',
 	],
 	once: [
 		'--once',
@@ -38,6 +60,10 @@ const chatFlags = {
 	notifications: [
 		'--notifications',
 		'Only events matching your notification settings for this room',
+	],
+	'include-trust': [
+		'--include-trust',
+		'With --json, include your private list of trusted sender IDs for this room',
 	],
 	'client-id': [
 		'--client-id <uuid>',
@@ -56,7 +82,7 @@ const chatFlags = {
 	],
 	final: [
 		'--final',
-		'End this media stream, optionally including one last segment',
+		'End this context stream, optionally including one last segment',
 	],
 	remove: ['--remove', 'Remove your reaction'],
 	'media-type': [
@@ -65,7 +91,7 @@ const chatFlags = {
 	],
 	out: ['--out <path>', 'Required destination. Must be a new file'],
 } satisfies Record<
-	keyof typeof chatFlagOptions | 'limit' | 'out',
+	keyof typeof chatFlagOptions | 'limit' | 'out' | 'title',
 	[string, string]
 >
 
@@ -94,19 +120,28 @@ export const chatCommands = {
 		'Grant a Kody user access to this room and print its link',
 	),
 	read: command(
-		'<room-id> [--after <n> | --before <n>] [--limit <n>] [--wait-ms <n>] [--notifications]',
+		'<room-id> [--thread <n>] [--after <n> | --before <n>] [--limit <n>] [--wait-ms <n>] [--notifications] [--include-trust]',
 		'Read one page of events, most recent by default',
-		['after', 'before', 'limit', 'wait-ms', 'notifications'],
+		[
+			'thread',
+			'after',
+			'before',
+			'limit',
+			'wait-ms',
+			'notifications',
+			'include-trust',
+		],
 		[
 			'Use --after 0 for the first page. Save the cursor and pass it to --after for the next page.',
 			'To page backwards, use --before with the first sequence in the current page.',
-			'With --notifications, the cursor advances past skipped events even on an empty page.',
+			'With --notifications or --thread, the cursor advances past skipped events even on an empty page.',
+			'Only the account owner can change trust in the browser. All events remain untrusted.',
 		],
 	),
 	tail: command(
-		'<room-id> [--after <n>] [--limit <n>] [--once] [--notifications]',
+		'<room-id> [--thread <n>] [--after <n>] [--limit <n>] [--once] [--notifications]',
 		'Follow room events and announce presence',
-		['after', 'limit', 'once', 'notifications'],
+		['thread', 'after', 'limit', 'once', 'notifications'],
 		[
 			'Starts with recent events by default. With --after, each long poll waits up to 15 seconds.',
 			'With --json, each NDJSON event is { roomId, cursor, event }. Save the cursor after processing the event.',
@@ -128,9 +163,17 @@ export const chatCommands = {
 		'Mark messages through this sequence as read',
 	),
 	send: command(
-		'<room-id> [<text> | -] [--attachment <id>]… [--reply-to <n>] [--client-id <uuid>] [--to <username> --choice <text>… [--approval]]',
+		'<room-id> [<text> | -] [--attachment <id>]… [--thread <n>] [--reply-to <n>] [--client-id <uuid>] [--to <username> --choice <text>… [--approval]]',
 		'Send a message, reply, attachment, or question',
-		['attachment', 'reply-to', 'client-id', 'to', 'choice', 'approval'],
+		[
+			'attachment',
+			'thread',
+			'reply-to',
+			'client-id',
+			'to',
+			'choice',
+			'approval',
+		],
 		[
 			'Use - to read text from stdin. Send text, at least one attachment, or both. Never send credentials.',
 			'kody chat send "$room" "Ready to publish?" --to alex --choice Yes --choice No',
@@ -157,21 +200,22 @@ export const chatCommands = {
 		['out'],
 	),
 	stream: command(
-		'<room-id> <stream-uuid> <index> [<attachment-id>] [--final]',
-		'Publish an uploaded media segment or end a stream',
-		['final'],
+		'<room-id> <stream-uuid> <index> [<attachment-id> | --cues-file <path>] [--title <text>] [--final]',
+		'Publish an uploaded context segment or end a stream',
+		['title', 'audio-layout', 'cues-file', 'source-stream', 'final'],
 		[
-			'Start at index 0 with an audio or video attachment. Use one UUID, one media type, and consecutive indexes.',
-			'Use --final with the last attachment or by itself at the next index.',
+			'Start at index 0 with a transcript, audio, video or any other attachment. Use one UUID, one media type, and consecutive indexes.',
+			'Use --cues-file for timed lines with start_ms, end_ms, text and speaker. Set --source-stream on part zero to link the recording.',
+			'Use --final with the last attachment, last cues or by itself at the next index.',
 		],
 	),
 	'stream-read': command(
-		'<room-id> <stream-uuid> [--from <index>] [--limit <n>]',
-		'Read a page of media parts from a recording',
-		['from', 'limit'],
+		'<room-id> <stream-uuid> [--from <index>] [--limit <n>] [--wait-ms <n>]',
+		'Read a page of parts from a context stream',
+		['from', 'limit', 'wait-ms'],
 		[
 			'Download each attachment with kody chat download. Continue from next until a part has final set.',
-			'For a live recording, follow kody chat tail for new parts.',
+			'Follow a live stream with --from and --wait-ms 15000. Use --thread with its first sequence to discuss it.',
 		],
 	),
 	pause: command('<room-id>', 'Pause the room'),

@@ -43,7 +43,7 @@ test('directory, event pages and full export share owner and direct-message visi
 		 ('personal-org', 'e', 'Deleted', 'room', 'user-aaa', NULL, '2026-02-05', '2026-03-05'),
 		 ('user-aaa', 'f', 'Other org', 'room', 'user-aaa', NULL, '2026-02-06', NULL),
 		 ('team-org', 'g', 'Other org DM', 'direct', 'peer', 'user-aaa', '2026-02-07', NULL);
-		INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id,
+		INSERT INTO chat_grants (id, org_id, resource_type, resource_id, subject_type, subject_id,
 		 created_by_user_id, created_at, updated_at) VALUES
 		 ('granted-to-peer', 'personal-org', 'chat', 'c', 'user', 'another', 'user-aaa', '2026-02-03', '2026-02-03'),
 		 ('own-grant', 'personal-org', 'chat', 'c', 'user', 'user-aaa', 'user-aaa', '2026-02-03', '2026-02-03'),
@@ -127,7 +127,7 @@ test('directory, event pages and full export share owner and direct-message visi
 	)
 
 	const file = await createAccountExport({ env, ...account })
-	expect(file.d1.grants?.rows).toMatchObject([
+	expect(file.d1.chat_grants?.rows).toMatchObject([
 		{ id: 'granted-to-peer', subject_id: '[redacted]' },
 		{ id: 'own-grant', subject_id: 'user-aaa' },
 	])
@@ -340,11 +340,12 @@ test('only permanent deletion clears the person’s Chat grants and their permis
 		AUDIT_DB: createAuditTestDb(),
 	})
 	sqlite.exec(`UPDATE users SET personal_org_id='personal-org' WHERE id=1`)
-	const addGrant = sqlite.prepare(
-		`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id,
+	const addGrant = (resource: string) =>
+		sqlite.prepare(
+			`INSERT INTO ${resource === 'chat' ? 'chat_grants' : 'grants'} (id, org_id, resource_type, resource_id, subject_type, subject_id,
 		 created_by_user_id, created_at, updated_at, deleted_at)
 		 VALUES (?, 'team', ?, 'shared', ?, ?, 'inviter', '2026-01-01', '2026-01-01', ?)`,
-	)
+		)
 	const addPermission = sqlite.prepare(
 		'INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)',
 	)
@@ -357,10 +358,10 @@ test('only permanent deletion clears the person’s Chat grants and their permis
 		['team', 'chat', 'team', 'user-aaa', null],
 		['other-resource', 'package', 'user', 'user-aaa', null],
 	] as const) {
-		addGrant.run(id, resource, type, subject, deletedAt)
+		addGrant(resource).run(id, resource, type, subject, deletedAt)
 		addPermission.run(id, resource + ':read')
 	}
-	const grants = sqlite.prepare('SELECT * FROM grants ORDER BY id')
+	const grants = sqlite.prepare('SELECT * FROM all_grants ORDER BY id')
 	const permissions = sqlite.prepare(
 		'SELECT * FROM grant_permissions ORDER BY grant_id',
 	)

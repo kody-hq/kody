@@ -10,6 +10,7 @@ export const softDeleteAppTables = [
 	'teams',
 	'team_members',
 	'grants',
+	'chat_grants',
 	'org_user_budgets',
 	'chat_rooms',
 	'saved_packages',

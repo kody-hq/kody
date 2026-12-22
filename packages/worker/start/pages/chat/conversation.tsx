@@ -171,6 +171,7 @@ export function Conversation({
 	const task = useChatTask()
 	const { room, participants, paused, canResume, unreadCount } = snapshot
 	const empty =
+		!snapshot.activeStreams?.length &&
 		!snapshot.hasMore &&
 		!snapshot.events.some(
 			(event) =>

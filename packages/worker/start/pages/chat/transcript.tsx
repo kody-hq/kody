@@ -27,11 +27,13 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
+import { ThreadPanel } from './thread-panel.tsx'
 import { Message } from './message.tsx'
 import {
 	ChatEmpty,
 	ChatError,
 	chatIcon,
+	clipped,
 	handle,
 	muted,
 	useChatTask,
@@ -93,11 +95,13 @@ function LinkedMessage({
 	snapshot,
 	onClose,
 	onReply,
+	onThread,
 }: {
 	sequence: number
 	session: ChatSession
 	snapshot: ChatSnapshot
 	onClose: () => void
+	onThread: (id: number) => void
 	onReply: (message: ChatMessage) => void
 }) {
 	const [message, setMessage] = useState<ChatMessage | 'failed' | null>(null)
@@ -134,10 +138,18 @@ function LinkedMessage({
 					trusted={snapshot.trustedActorIds.includes(message.actor.id)}
 					time={new Date(message.at).toLocaleString()}
 					writable={snapshot.room.canWrite && !snapshot.paused}
-					onReply={(original) => {
+					onThread={(id) => {
 						onClose()
-						requestAnimationFrame(() => onReply(original))
+						onThread(id)
 					}}
+					onReply={
+						message.threadId
+							? undefined
+							: (original) => {
+									onClose()
+									requestAnimationFrame(() => onReply(original))
+								}
+					}
 				/>
 			) : (
 				<LoadingIndicator label="Opening earlier message" />
@@ -185,6 +197,11 @@ export function Transcript({
 	const pinned = useRef(true)
 	const [atEnd, setAtEnd] = useState(true)
 	const [linked, setLinked] = useState<number | null>(null)
+	const [thread, setThread] = useState<number | null>(null)
+	const openThread = useCallback((id: number) => {
+		setLinked(null)
+		setThread(id)
+	}, [])
 	const loadingAnchor = useRef<{
 		height: number
 		top: number
@@ -207,6 +224,11 @@ export function Transcript({
 				`#chat-message-${sequence}`,
 			)
 			if (!target) {
+				const found = session
+					.read()
+					.snapshot.events.find((e) => e.sequence === sequence)
+				if (found?.type === 'message' && found.threadId)
+					return openThread(found.threadId)
 				setLinked(sequence)
 				return
 			}
@@ -216,17 +238,20 @@ export function Transcript({
 			session.setFollowing(pinned.current)
 			setAtEnd(pinned.current)
 		},
-		[session],
+		[session, openThread],
 	)
 	useResourceLifetime(() => {
 		const followNotification = () => {
+			const threadId = /^#chat-thread-([1-9]\d*)$/.exec(location.hash)?.[1]
+			if (threadId && Number.isSafeInteger(Number(threadId)))
+				return openThread(Number(threadId))
 			const id = /^#chat-message-([1-9]\d*)$/.exec(location.hash)?.[1]
 			if (id && Number.isSafeInteger(Number(id))) openMessage(Number(id))
 		}
 		followNotification()
 		window.addEventListener('hashchange', followNotification)
 		return () => window.removeEventListener('hashchange', followNotification)
-	}, [openMessage])
+	}, [openMessage, openThread])
 
 	useLayoutMeasure(() => {
 		const scroller = view.current
@@ -265,6 +290,7 @@ export function Transcript({
 			if (
 				(!latestMessage && !hasUnread) ||
 				linked ||
+				thread ||
 				!atEnd ||
 				document.hidden ||
 				!document.hasFocus()
@@ -300,7 +326,7 @@ export function Transcript({
 			document.removeEventListener('visibilitychange', schedule)
 			document.removeEventListener('focusin', schedule)
 		}
-	}, [session, atEnd, latestMessage, hasUnread, linked])
+	}, [session, atEnd, latestMessage, hasUnread, linked, thread])
 
 	function older() {
 		const node = view.current
@@ -313,17 +339,24 @@ export function Transcript({
 		void task.run(() => session.loadOlder())
 	}
 
-	const { messages, visible } = useMemo(() => {
+	const { messages, visible, latest } = useMemo(() => {
 		const messages = new Map<number, ChatMessage>()
+		const latest = new Map<number, ChatMessage>()
+		for (const item of events)
+			if (item.type === 'message' && item.threadId)
+				latest.set(item.threadId, item)
 		const visible = events.filter((event) => {
-			if (event.type === 'message') messages.set(event.sequence, event)
+			if (event.type === 'message') {
+				if (event.threadId) return latest.get(event.threadId) === event
+				messages.set(event.sequence, event)
+			}
 			return (
 				event.type === 'message' ||
 				(event.type === 'media' && event.final) ||
 				(event.type === 'control' && event.action !== 'create')
 			)
 		})
-		return { visible, messages }
+		return { visible, messages, latest }
 	}, [events])
 	const dates = useMemo(
 		() => ({
@@ -342,8 +375,21 @@ export function Transcript({
 	)
 	const rows: Array<ReactNode> = []
 	let previousDate = ''
+	const streamRoots = new Set(
+		[...events, ...(snapshot.activeStreams ?? [])].flatMap((e) =>
+			e.type === 'media' && e.threadId ? [e.threadId] : [],
+		),
+	)
+	let previousRoot: number | undefined
 	let group: { actor: string; at: number; count: number } | null = null
 	for (const event of visible) {
+		if (
+			event.type === 'message' &&
+			event.threadId &&
+			(previousRoot === event.threadId || streamRoots.has(event.threadId))
+		)
+			continue
+		previousRoot = event.type === 'message' ? event.sequence : undefined
 		const at = new Date(event.at)
 		const date = hydrated ? dates.day.format(at) : event.at.slice(0, 10)
 		const time = hydrated
@@ -353,11 +399,36 @@ export function Transcript({
 			rows.push(<Day key={date + '-' + event.sequence} date={date} />)
 		if (date !== previousDate || event.type !== 'message') group = null
 		previousDate = date
-		if (event.type === 'message') {
+		if (event.type === 'message' && event.threadId) {
+			const id = event.threadId
+			group = null
+			rows.push(
+				<Inline
+					key={'thread-' + id}
+					css={{ paddingInline: spacing.md, paddingBlock: spacing.xs }}
+				>
+					<Button
+						size="xs"
+						variant="ghost"
+						css={{ maxWidth: '100%', minWidth: 0 }}
+						onClick={() => openThread(id)}
+					>
+						{chatIcon('thread', 16)}
+						<span css={clipped}>
+							<bdi>{event.actor.name}</bdi> replied in a thread ·{' '}
+							{event.text || event.attachments[0]?.name}
+						</span>
+					</Button>
+				</Inline>,
+			)
+		} else if (event.type === 'message') {
 			// Keep short bursts readable while repeating the identity on replies,
 			// approvals, attached media and periodically in long runs.
 			const ordinary =
-				!event.replyTo && !event.question && !event.attachments.length
+				!event.replyTo &&
+				!event.question &&
+				!event.attachments.length &&
+				!event.threadCount
 			const grouped = !!(
 				ordinary &&
 				group &&
@@ -389,6 +460,8 @@ export function Transcript({
 					writable={room.canWrite && !snapshot.paused}
 					onReply={onReply}
 					onOpen={openMessage}
+					onThread={openThread}
+					lastReply={latest.get(event.sequence)}
 				/>,
 			)
 		} else if (event.type === 'control') {
@@ -423,9 +496,32 @@ export function Transcript({
 							<bdi>{event.actor.name}</bdi> ended a broadcast · {time}
 						</span>
 					)}
+					{threadAction(event)}
 				</div>,
 			)
 		}
+	}
+
+	function threadAction(event: Extract<ChatEvent, { type: 'media' }>) {
+		const id = event.threadId
+		if (!id || (!event.threadCount && (!room.canWrite || snapshot.paused)))
+			return null
+		const count = latest.get(id)?.threadPosition ?? event.threadCount
+		return (
+			<Button
+				variant="ghost"
+				size="xs"
+				css={{ color: colors.primaryText, marginTop: spacing.xs }}
+				onClick={() => openThread(id)}
+			>
+				{chatIcon('thread', 16)}
+				{count
+					? count === 1
+						? '1 reply'
+						: count + ' replies'
+					: 'Start a thread'}
+			</Button>
+		)
 	}
 
 	return (
@@ -513,6 +609,19 @@ export function Transcript({
 						</ChatEmpty>
 					) : null}
 					{rows}
+					{snapshot.activeStreams?.map((event) => (
+						<div
+							key={event.streamId}
+							css={{ padding: spacing.md, overflowWrap: 'anywhere' }}
+						>
+							{renderRecording?.(event) ?? (
+								<span css={muted}>
+									<bdi>{event.actor.name}</bdi> is live
+								</span>
+							)}
+							{threadAction(event)}
+						</div>
+					))}
 					{seenError ? (
 						<Inline justify="center" css={muted}>
 							Couldn’t mark as read.
@@ -547,12 +656,24 @@ export function Transcript({
 					</Button>
 				</div>
 			) : null}
+			{thread ? (
+				<ThreadPanel
+					key={thread}
+					id={thread}
+					snapshot={snapshot}
+					session={session}
+					renderRecording={renderRecording}
+					onMissing={setLinked}
+					onClose={() => setThread(null)}
+				/>
+			) : null}
 			{linked ? (
 				<LinkedMessage
 					key={linked}
 					session={session}
 					snapshot={snapshot}
 					sequence={linked}
+					onThread={openThread}
 					onReply={onReply}
 					onClose={() => setLinked(null)}
 				/>

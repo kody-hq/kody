@@ -158,6 +158,7 @@ async function softDeleteOrgOwnedAppRows(input: {
 		'org_memberships',
 		'teams',
 		'grants',
+		'chat_grants',
 		'org_user_budgets',
 		'chat_rooms',
 	] as const) {
@@ -232,6 +233,7 @@ async function restoreOrgOwnedAppRows(input: {
 	for (const table of [
 		'teams',
 		'grants',
+		'chat_grants',
 		'org_user_budgets',
 		'chat_rooms',
 	] as const) {

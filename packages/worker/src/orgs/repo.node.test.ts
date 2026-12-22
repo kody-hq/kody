@@ -248,6 +248,8 @@ test('listOrgsForPerson seeks only the memberships and grants for the person', a
 		CREATE INDEX IF NOT EXISTS team_members_user_idx ON team_members (user_id);
 		CREATE INDEX IF NOT EXISTS grants_subject ON grants (subject_type, subject_id)
 		WHERE deleted_at IS NULL;
+		CREATE INDEX IF NOT EXISTS chat_grants_subject ON chat_grants (subject_type, subject_id)
+		WHERE deleted_at IS NULL;
 	`)
 	queries.length = 0
 
@@ -264,9 +266,12 @@ test('listOrgsForPerson seeks only the memberships and grants for the person', a
 	expect(plan).toContain('org_memberships_user_idx (user_id=?)')
 	expect(plan).toContain('team_members_user_idx (user_id=?)')
 	expect(
-		plan.match(/grants_subject \(subject_type=\? AND subject_id=\?\)/g),
+		plan.match(/\bgrants_subject \(subject_type=\? AND subject_id=\?\)/g),
 	).toHaveLength(2)
-	expect(plan).not.toMatch(/\bSCAN (?:o|g|tm)\b/)
+	expect(
+		plan.match(/chat_grants_subject \(subject_type=\? AND subject_id=\?\)/g),
+	).toHaveLength(2)
+	expect(plan).not.toMatch(/\bSCAN (?:o|g|tm)\b|MATERIALIZE all_grants/)
 })
 
 test('listOrganizationsForPerson marks a minted personal org id as personal', async () => {

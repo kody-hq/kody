@@ -491,6 +491,7 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 	userId: OwnerId
 	eventName: string
 	matchingArguments?: Record<string, unknown>
+	verifiedBy?: string
 	now: Date
 }): Promise<Array<DeliverableMcpEventSubscription>> {
 	const result = await input.db
@@ -503,13 +504,15 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 			   AND s.event_name = ? AND s.active = 1
 			   AND s.arguments_json IN ('{}', ?)
 			   AND s.verified_at IS NOT NULL
-			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
+ ${input.verifiedBy ? 'AND s.verified_at <= ?' : ''}
+ AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
 			 ORDER BY s.id`,
 		)
 		.bind(
 			input.userId,
 			input.eventName,
 			canonicalMcpEventArgumentsJson(input.matchingArguments ?? {}),
+			...(input.verifiedBy ? [input.verifiedBy] : []),
 			input.now.toISOString(),
 		)
 		.all<McpEventSubscriptionRow & { oauth_client_revoked: number }>()
@@ -553,6 +556,7 @@ type TeamMcpEventSubscriptionScope = {
 	eventName: string
 	/** Match either an unfiltered subscription or this exact filter before paging. */
 	matchingArguments?: Record<string, unknown>
+	verifiedBy?: string
 	/** Apply narrow audiences before the per-event candidate limit. */
 	recipientUserIds?: Array<string>
 	now: Date
@@ -594,7 +598,9 @@ async function readTeamMcpEventSubscriptions(
 		? 'AND s.user_id IN (SELECT value FROM json_each(?))'
 		: ''
 	const result = await input.db
-		.prepare(`${liveTeamSubscriptionsSql} ${audience} ${selection}`)
+		.prepare(
+			`${liveTeamSubscriptionsSql} ${audience} ${input.verifiedBy ? 'AND s.verified_at <= ?' : ''} ${selection}`,
+		)
 		.bind(
 			input.orgId,
 			input.eventName,
@@ -603,6 +609,7 @@ async function readTeamMcpEventSubscriptions(
 			...(input.recipientUserIds
 				? [JSON.stringify(input.recipientUserIds)]
 				: []),
+			...(input.verifiedBy ? [input.verifiedBy] : []),
 			...params,
 		)
 		.all<

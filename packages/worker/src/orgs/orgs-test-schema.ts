@@ -204,9 +204,20 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				origin TEXT NOT NULL DEFAULT 'manual',
 				expires_at TEXT,
-				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0
+				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0,
+				backfill_source TEXT
 			)`,
 		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS chat_grants AS SELECT * FROM grants WHERE 0`,
+		)
+		.run()
+	await db
+		.prepare(`CREATE VIEW IF NOT EXISTS all_grants AS
+		SELECT rowid AS rowid, * FROM grants WHERE resource_type <> 'chat'
+		UNION ALL SELECT rowid AS rowid, * FROM chat_grants`)
 		.run()
 	await db
 		.prepare(

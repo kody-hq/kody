@@ -21,8 +21,20 @@ type Actor = {
 }
 
 export type ChatAttachment = { id: string; name: string; bytes: number }
+export type ChatCue = {
+	start_ms: number
+	end_ms: number
+	text: string
+	speaker:
+		| { kind: 'provider'; provider: string; id: string; name?: string }
+		| { kind: 'channel'; channel: number }
+		| { kind: 'diarized'; cluster: number }
+		| { kind: 'unknown' }
+}
 export type ChatEvent = {
 	sequence: number
+	threadId?: number
+	threadCount?: number
 	actor: Actor
 	at: string
 } & (
@@ -50,6 +62,10 @@ export type ChatEvent = {
 	| {
 			type: 'media'
 			streamId: string
+			cues?: Array<ChatCue>
+			sourceStreamId?: string
+			audioLayout?: 'tab-mic' | 'mixed'
+			title?: string
 			index: number
 			attachment: ChatAttachment | null
 			final: boolean
@@ -58,6 +74,7 @@ export type ChatEvent = {
 
 export type ChatPage = {
 	room: ChatRoom
+	threadRoot?: ChatEvent
 	events: Array<ChatEvent>
 	cursor: number
 	hasMore: boolean
@@ -75,12 +92,14 @@ export type ChatRead = {
 	wait_ms?: number
 	presence?: boolean
 	notifications_only?: boolean
+	thread_id?: number
 }
 
 export type ChatStreamRead = {
 	room_id: string
 	stream_id: string
 	from?: number
+	wait_ms?: number
 	limit?: number
 }
 
@@ -151,9 +170,26 @@ export async function readChatPage(
 	) {
 		throw new Error('Kody returned an invalid chat page for this room.')
 	}
+	if (params.thread_id !== undefined) {
+		const root = page.threadRoot
+		if (!root)
+			throw new Error('Kody returned a chat page without the requested thread.')
+		assertChatEvent(root)
+		if (
+			!(
+				root.type === 'message' &&
+				root.sequence === params.thread_id &&
+				!root.threadId
+			) &&
+			!(root.type === 'media' && root.threadId === params.thread_id)
+		)
+			throw new Error('Kody returned an unexpected thread root.')
+	}
 	let previous = 0
 	for (const event of page.events) {
 		assertChatEvent(event)
+		if (params.thread_id !== undefined && event.threadId !== params.thread_id)
+			throw new Error('Kody returned an event outside the requested thread.')
 		if (event.sequence < previous) {
 			throw new Error('Kody returned chat events out of order.')
 		}
@@ -173,6 +209,7 @@ export async function readChatPage(
 export async function tailChat(input: {
 	client: OpenApiClientInput
 	roomId: string
+	threadId?: number
 	after?: number
 	limit?: number
 	once: boolean
@@ -197,6 +234,7 @@ export async function tailChat(input: {
 				{ ...input.client, signal: AbortSignal.any([signal, timeout]) },
 				{
 					room_id: roomId,
+					...(input.threadId && { thread_id: input.threadId }),
 					...(after === undefined ? {} : { after }),
 					...(limit === undefined ? {} : { limit }),
 					wait_ms: wait,
@@ -235,7 +273,11 @@ export async function tailChat(input: {
 		const emitted = after !== before
 		// Filtered pages can end with skipped events, or contain no matches.
 		// Only advance over them after *all* visible events have been written.
-		if (after === undefined || (input.notifications && page.cursor > after))
+		if (
+			after === undefined ||
+			((input.notifications || input.threadId !== undefined) &&
+				page.cursor > after)
+		)
 			after = page.cursor
 		// For the initial recent snapshot, hasMore points into the past.
 		more = before !== undefined && page.hasMore && after !== before

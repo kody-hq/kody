@@ -47,6 +47,9 @@ export const Message = memo(function Message({
 	writable,
 	onReply,
 	onOpen,
+	onThread,
+	inThread,
+	lastReply,
 }: {
 	message: ChatMessage
 	original?: ChatMessage
@@ -56,7 +59,10 @@ export const Message = memo(function Message({
 	time: string
 	groupTime?: string
 	writable: boolean
-	onReply: (message: ChatMessage) => void
+	onReply?: (message: ChatMessage) => void
+	onThread?: (root: number) => void
+	inThread?: boolean
+	lastReply?: ChatMessage
 	onOpen?: (sequence: number) => void
 }) {
 	const task = useChatTask()
@@ -108,7 +114,11 @@ export const Message = memo(function Message({
 	) : null
 	return (
 		<article
-			id={onOpen ? `chat-message-${sequence}` : undefined}
+			id={
+				onOpen
+					? `${inThread ? 'thread' : 'chat'}-message-${sequence}`
+					: undefined
+			}
 			tabIndex={-1}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
 			css={{
@@ -191,16 +201,30 @@ export const Message = memo(function Message({
 							wrap={false}
 							gap="xs"
 						>
-							<Button
-								variant="ghost"
-								size="xs"
-								iconOnly
-								aria-label={`Reply to ${actor.name}`}
-								title="Reply"
-								onClick={() => onReply(message)}
-							>
-								{chatIcon('reply', 16)}
-							</Button>
+							{onReply ? (
+								<Button
+									variant="ghost"
+									size="xs"
+									iconOnly
+									aria-label={`Reply to ${actor.name}`}
+									title="Reply"
+									onClick={() => onReply(message)}
+								>
+									{chatIcon('reply', 16)}
+								</Button>
+							) : null}
+							{onThread && !message.threadId && !message.threadCount ? (
+								<Button
+									variant="ghost"
+									size="xs"
+									iconOnly
+									aria-label={`Start a thread on ${actor.name}’s message`}
+									title="Start a thread"
+									onClick={() => onThread(sequence)}
+								>
+									{chatIcon('thread', 16)}
+								</Button>
+							) : null}
 							<Button
 								ref={reactionTrigger}
 								variant="ghost"
@@ -347,6 +371,29 @@ export const Message = memo(function Message({
 								</Button>
 							)
 						})}
+					</Inline>
+				) : null}
+				{onThread && (message.threadCount || message.threadId) ? (
+					<Inline wrap={false}>
+						<Button
+							variant="ghost"
+							size="xs"
+							css={{ color: colors.primaryText, minWidth: 0, maxWidth: '100%' }}
+							onClick={() => onThread(message.threadId ?? sequence)}
+						>
+							{chatIcon('thread', 16)}
+							{message.threadId
+								? 'View thread'
+								: message.threadCount === 1
+									? '1 reply'
+									: `${message.threadCount} replies`}
+							{lastReply ? (
+								<span css={{ ...clipped, color: colors.textMuted }}>
+									· <bdi>{lastReply.actor.name}</bdi> ·{' '}
+									{lastReply.text || lastReply.attachments[0]?.name}
+								</span>
+							) : null}
+						</Button>
 					</Inline>
 				) : null}
 				{choosing && writable ? (

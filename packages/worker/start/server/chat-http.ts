@@ -1,5 +1,6 @@
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
+import { chatTranscriptType } from '#universal/kody-chat.ts'
 import { chatAssetBody } from './chat-asset-body.ts'
 import { parseFileRange } from '#universal/file-assets.ts'
 import {
@@ -102,11 +103,16 @@ export async function chatAssetHttp({
 			new URL(request.url).searchParams.get('stream') === '1'
 				? await room.streamParts(viewer, id, 0, 50)
 				: undefined
+		if (recording?.mediaType === chatTranscriptType) return unavailable()
 		const live = recording && !recording.final
 		const file = recording
 			? {
 					id,
-					name: 'Recording.' + recording.mediaType.split('/')[1],
+					name: /^(audio|video)\/(webm|mp4|ogg|mpeg|wav)$/i.test(
+						recording.mediaType,
+					)
+						? 'Recording.' + recording.mediaType.split('/')[1]
+						: 'Context.bin',
 					bytes: recording.bytes,
 					mediaType: recording.mediaType,
 				}
@@ -117,9 +123,8 @@ export async function chatAssetHttp({
 			: parseFileRange(request.headers.get('Range'), file.bytes)
 		const type = file.mediaType.toLowerCase()
 		const inline =
-			/^(?:image\/(?:png|jpeg|gif|webp|avif)|(?:audio|video)\/[a-z0-9.+_-]+)$/.test(
-				type,
-			)
+			(!recording && /^image\/(?:png|jpeg|gif|webp|avif)$/.test(type)) ||
+			/^(audio|video)\/[a-z0-9.+_-]+$/.test(type)
 		const filename = encodeURIComponent(file.name).replaceAll("'", '%27')
 		const headers = new Headers({
 			...privateHeaders,

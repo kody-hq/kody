@@ -10,6 +10,7 @@ import {
 import {
 	chatNoticeTypes,
 	chatRoomInput,
+	chatUploadInput,
 	type ChatNoticeType,
 } from '#universal/kody-chat.ts'
 import { maxResourceEventDepth } from '#worker/resource-events/projection.ts'
@@ -19,6 +20,15 @@ export const chatNoticeTopics = chatNoticeTypes.map(
 )
 
 const storedId = z.string().trim().min(1)
+// Only a cursor crosses the queue. No media bytes, file names or transcript.
+const mediaCursor = z.object({
+	stream_id: z.uuid(),
+	source_stream_id: z.uuid().optional(),
+	media_type: chatUploadInput.shape.media_type.optional(),
+	part_index: z.number().int().nonnegative().safe(),
+	final: z.boolean(),
+	interrupted: z.boolean(),
+})
 const queueMessage = z
 	.object({
 		kind: z.literal('chat-notice'),
@@ -31,10 +41,19 @@ const queueMessage = z
 		resourceEventDepth: z.number().int().min(1).max(maxResourceEventDepth),
 		directUserIds: z.array(storedId).max(2).optional(),
 		recipientUserIds: z.array(storedId).min(1).max(100).optional(),
+		media: mediaCursor.optional(),
+		threadId: z.number().int().positive().safe().optional(),
 		emittedAt: z.iso.datetime(),
 		deferrals: z.number().int().nonnegative().optional(),
 		priorAttempts: z.number().int().nonnegative().optional(),
 	})
+	.refine(
+		(message) =>
+			!message.media ||
+			message.topic === 'chat.media' ||
+			message.topic === 'chat.stream' ||
+			message.topic === 'chat.transcript',
+	)
 	.refine((message) =>
 		message.topic === 'chat.mention'
 			? message.recipientUserIds !== undefined
@@ -57,12 +76,16 @@ export async function dispatchChatNotice(input: {
 	orgId: OwnerId
 	roomId: string
 	sequence: number
+	/** Time of the committed event, preserved across outbox and queue retries. */
+	emittedAt?: string
 	type: ChatNoticeType
 	actorId: string
 	packageId?: string | null
 	resourceEventDepth?: number | null
 	directUserIds?: Array<string>
 	recipientUserIds?: Array<string>
+	media?: z.infer<typeof mediaCursor>
+	threadId?: number
 }): Promise<unknown> {
 	const depth = (input.resourceEventDepth ?? 0) + 1
 	if (depth > maxResourceEventDepth) return
@@ -81,7 +104,14 @@ export async function dispatchChatNotice(input: {
 		directUserIds: input.directUserIds,
 		recipientUserIds:
 			input.type === 'mention' ? input.recipientUserIds : undefined,
-		emittedAt: new Date().toISOString(),
+		media:
+			input.type === 'media' ||
+			input.type === 'stream' ||
+			input.type === 'transcript'
+				? input.media
+				: undefined,
+		threadId: input.threadId,
+		emittedAt: input.emittedAt ?? new Date().toISOString(),
 	})
 	const queue = input.env.PACKAGE_EVENTS_DISPATCH_QUEUE
 	if (queue) {

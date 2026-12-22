@@ -10,12 +10,15 @@ export const chatNoticeTypes = [
 	'message',
 	'mention',
 	'reply',
+	'thread',
 	'reaction',
 	'question',
 	'approval',
 	'answer',
 	'attachment',
 	'media',
+	'stream',
+	'transcript',
 	'paused',
 	'resumed',
 	'stopped',
@@ -55,7 +58,13 @@ export const chatSubscribeInput = chatRoomInput.extend({
 	mode: chatNotificationMode,
 })
 export const chatSeenInput = chatRoomInput.extend({ sequence: offset })
+const thread = sequence
+	.optional()
+	.describe(
+		'The room sequence of a top-level message or the first part of a context stream.',
+	)
 export const chatReadInput = chatRoomInput.extend({
+	thread_id: thread,
 	notifications_only: z
 		.boolean()
 		.optional()
@@ -101,6 +110,7 @@ export const chatSendInput = chatRoomInput.extend({
 		.optional()
 		.describe('Reuse the same ID when retrying this message.'),
 	reply_to: sequence.optional(),
+	thread_id: thread,
 	attachments: z.array(id).min(1).max(8).optional(),
 	question: chatQuestionSchema.optional(),
 })
@@ -139,13 +149,68 @@ export const chatDownloadInput = chatRoomInput.extend({
 	offset: offset.optional(),
 	length: z.number().int().min(1).max(chatChunkBytes).optional(),
 })
+// A speaker is a claim made by the transcript producer. It is never a Chat
+// actor, account mention, credential, approval or source of permissions.
+export const chatTranscriptType = 'application/vnd.kody.transcript+json'
+const speakerKey = z.string().trim().min(1).max(180)
+export const chatCueSchema = z.object({
+	start_ms: offset,
+	end_ms: offset,
+	text: z.string().trim().min(1).max(1000),
+	speaker: z.discriminatedUnion('kind', [
+		z.object({ kind: z.literal('unknown') }),
+		z.object({
+			kind: z.literal('channel'),
+			channel: z.number().int().min(0).max(63),
+		}),
+		z.object({
+			kind: z.literal('diarized'),
+			cluster: z.number().int().min(0).max(9999),
+		}),
+		z.object({
+			kind: z.literal('provider'),
+			provider: z.string().trim().min(1).max(48),
+			id: speakerKey,
+			name: z.string().trim().min(1).max(100).optional(),
+		}),
+	]),
+})
+export type ChatCue = z.infer<typeof chatCueSchema>
+const cues = z.array(chatCueSchema).min(1).max(8)
+const audioLayout = z.enum(['tab-mic', 'mixed'])
+const streamTitle = z.string().trim().min(1).max(120)
 export const chatStreamInput = chatRoomInput.extend({
+	cues: cues
+		.optional()
+		.describe(
+			'Up to eight timed transcript lines instead of a file. Speaker labels are untrusted claims, never account identities.',
+		),
+	source_stream_id: id
+		.optional()
+		.describe(
+			'On the first transcript part, link to an audio or video stream in this room and use its thread.',
+		),
+	audio_layout: audioLayout
+		.optional()
+		.describe(
+			'On the first audio/video part, tab-mic indicates separate channels 0 (tab) and 1 (mic). Otherwise assume a mixed track.',
+		),
+	title: streamTitle
+		.optional()
+		.describe('Optional name for this context stream. Set only on part zero.'),
 	stream_id: id,
 	index: offset,
 	attachment_id: id.optional(),
 	final: z.boolean(),
 })
 export const chatStreamReadInput = chatRoomInput.extend({
+	wait_ms: z
+		.number()
+		.int()
+		.min(0)
+		.max(20_000)
+		.optional()
+		.describe('Wait up to this long for the requested part of an open stream.'),
 	stream_id: id,
 	from: offset.optional().describe('The first part index to fetch, inclusive.'),
 	limit: z.number().int().min(1).max(100).optional(),
@@ -211,6 +276,9 @@ const eventBase = z.object({
 })
 export const chatMessageSchema = eventBase.extend({
 	type: z.literal('message'),
+	threadId: sequence.optional(),
+	threadPosition: sequence.optional(),
+	threadCount: offset.optional(),
 	text: z.string(),
 	attachments: z.array(chatAttachmentSchema),
 	replyTo: sequence.nullable(),
@@ -224,12 +292,14 @@ export const chatMessageSchema = eventBase.extend({
 export type ChatMessage = z.infer<typeof chatMessageSchema>
 export const chatReactionSchema = eventBase.extend({
 	type: z.literal('reaction'),
+	threadId: sequence.optional(),
 	target: sequence,
 	emoji: z.string(),
 	active: z.boolean(),
 })
 export const chatAnswerSchema = eventBase.extend({
 	type: z.literal('answer'),
+	threadId: sequence.optional(),
 	target: sequence,
 	choice,
 })
@@ -252,6 +322,12 @@ export const chatControlSchema = eventBase.extend({
 })
 export const chatMediaSchema = eventBase.extend({
 	type: z.literal('media'),
+	cues: cues.optional(),
+	sourceStreamId: id.optional(),
+	audioLayout: audioLayout.optional(),
+	title: streamTitle.optional(),
+	threadId: sequence.optional(),
+	threadCount: offset.optional(),
 	streamId: id,
 	mediaType: mediaType.optional(),
 	interrupted: z.boolean().optional(),
@@ -271,6 +347,7 @@ export const chatSnapshotSchema = z.object({
 	room: chatRoomSummarySchema,
 	self: chatActorSchema,
 	events: z.array(chatEventSchema),
+	threadRoot: z.union([chatMessageSchema, chatMediaSchema]).optional(),
 	cursor: offset,
 	hasMore: z.boolean(),
 	paused: z.boolean(),

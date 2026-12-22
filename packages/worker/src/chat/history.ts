@@ -8,7 +8,11 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatViewer } from './access.ts'
 import { ChatInbox } from './inbox.ts'
 import { ChatOutbox } from './outbox.ts'
-import { initializeChatLedger, transcriptFilter } from './ledger-schema.ts'
+import {
+	initializeChatLedger,
+	transcriptFilter,
+	threadFilter,
+} from './ledger-schema.ts'
 
 /** The browser only needs rendered entries when paging back. Agents, live
  * catch-up and exports always receive the full log in sequence order. */
@@ -39,6 +43,34 @@ export class ChatHistory {
 	}
 
 	private hydrate(events: Array<ChatEvent>) {
+		const roots = new Map<
+			number,
+			Array<ChatMessage | Extract<ChatEvent, { type: 'media' }>>
+		>()
+		for (const item of events) {
+			if (item.type === 'message' && !item.threadId)
+				roots.set(item.sequence, [item])
+			if (item.type === 'media') {
+				// Older streams predate threadId. Recover it from the indexed first part.
+				item.threadId ??= this.sql
+					.exec<{ sequence: number }>(
+						'SELECT sequence FROM stream_parts WHERE stream=? AND part=0',
+						item.streamId,
+					)
+					.one().sequence
+				const group = roots.get(item.threadId)
+				if (group) group.push(item)
+				else roots.set(item.threadId, [item])
+			}
+		}
+		if (roots.size) {
+			for (const row of this.sql.exec<{ root: number; replies: number }>(
+				'SELECT root,replies FROM threads WHERE root IN (SELECT value FROM json_each(?))',
+				JSON.stringify([...roots.keys()]),
+			))
+				for (const item of roots.get(row.root)!) item.threadCount = row.replies
+		}
+
 		const messages = new Map(
 			events
 				.filter((e): e is ChatMessage => e.type === 'message')
@@ -70,10 +102,55 @@ export class ChatHistory {
 		}
 	}
 
+	private root(sequence: number) {
+		const event = this.event(sequence)
+		if (event.type === 'message' && !event.threadId) return event
+		if (event.type === 'media' && !event.sourceStreamId && event.index === 0)
+			return event
+		throw new McpCallerError(
+			'Start a thread on a top-level message or the first part of a stream.',
+		)
+	}
+
+	addReply(root: number, sequence: number) {
+		this.root(root)
+		return this.sql
+			.exec<{ replies: number }>(
+				`INSERT INTO threads(root,replies,latest) VALUES (?,1,?)
+ ON CONFLICT(root) DO UPDATE SET replies=threads.replies+1, latest=excluded.latest RETURNING replies`,
+				root,
+				sequence,
+			)
+			.one().replies
+	}
+
+	private readRoot(sequence: number) {
+		const root = this.root(sequence)
+		let event = root
+		if (root.type === 'media') {
+			const row = this.sql
+				.exec<Stored>(
+					`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
+ JOIN events e ON e.sequence=p.sequence WHERE s.id=?`,
+					root.streamId,
+				)
+				.one()
+			event = JSON.parse(row.event) as typeof root
+			event.threadId = sequence
+		}
+		this.hydrate([event])
+		return event
+	}
+
 	page(
 		input: Pick<
 			RoomRead,
-			'limit' | 'after' | 'before' | 'notifications_only' | 'transcript'
+			| 'limit'
+			| 'after'
+			| 'before'
+			| 'notifications_only'
+			| 'transcript'
+			| 'thread_id'
 		>,
 		viewer?: ChatViewer,
 	) {
@@ -81,16 +158,36 @@ export class ChatHistory {
 		const forward = after !== undefined
 		const filter =
 			input.notifications_only && viewer ? this.inbox.filter(viewer) : null
+		const root = input.thread_id
+		const threadRoot = root ? this.readRoot(root) : undefined
 		const transcript = input.transcript && !forward && !filter
-		const cursor = this.sql.exec<Stored>(
-			`SELECT event FROM events WHERE sequence ${forward ? '>' : '<'} ?
-			 ${filter ? 'AND ' + filter.sql : ''}
-			 ${transcript ? 'AND (' + transcriptFilter + ')' : ''}
-			 ORDER BY sequence ${forward ? 'ASC' : 'DESC'} LIMIT ?`,
-			after ?? before ?? Number.MAX_SAFE_INTEGER,
-			...(filter?.args ?? []),
-			limit + 1,
-		)
+		const boundary = after ?? before ?? Number.MAX_SAFE_INTEGER
+		// Keep the main feed indexed even if a meeting generates thousands of
+		// fragments and replies. Fold each discussion into one activity entry.
+		const main = transcript && !root
+		const cursor = main
+			? this.sql.exec<Stored>(
+					`SELECT event FROM (
+ SELECT sequence,event FROM events WHERE sequence < ? AND (${transcriptFilter})
+ UNION ALL
+ SELECT t.latest AS sequence,e.event FROM threads t CROSS JOIN events e ON e.sequence=t.latest WHERE t.latest < ?
+ ORDER BY sequence DESC LIMIT ?
+ )`,
+					boundary,
+					boundary,
+					limit + 1,
+				)
+			: this.sql.exec<Stored>(
+					`SELECT event FROM events WHERE sequence ${forward ? '>' : '<'} ?
+ ${filter ? 'AND ' + filter.sql : ''}
+ ${root ? 'AND ' + threadFilter + " AND json_extract(event,'$.threadId')=?" : ''}
+ ${transcript ? "AND kind='message'" : ''}
+ ORDER BY sequence ${forward ? 'ASC' : 'DESC'} LIMIT ?`,
+					boundary,
+					...(filter?.args ?? []),
+					...(root ? [root] : []),
+					limit + 1,
+				)
 		const events: Array<ChatEvent> = []
 		let size = 0,
 			hasMore = false
@@ -110,10 +207,11 @@ export class ChatHistory {
 		const last = events.at(-1)?.sequence
 		return {
 			events,
+			...(threadRoot && { threadRoot }),
 			hasMore,
 			// A filtered reader must also make progress across an empty page of unrelated events.
 			cursor:
-				!before && (transcript || (filter && !hasMore))
+				!before && (transcript || ((filter || root) && (!forward || !hasMore)))
 					? this.head
 					: (last ?? after ?? 0),
 		}
@@ -125,9 +223,11 @@ export class ChatHistory {
 				`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index JOIN events e ON e.sequence=p.sequence WHERE s.ended=0 ORDER BY e.sequence`,
 			)
 			.toArray()
-		return rows.map(
+		const streams = rows.map(
 			({ event }) => JSON.parse(event) as Extract<ChatEvent, { type: 'media' }>,
 		)
+		this.hydrate(streams)
+		return streams
 	}
 
 	event(sequence: number) {

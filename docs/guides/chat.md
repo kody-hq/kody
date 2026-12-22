@@ -102,6 +102,25 @@ To send a message, use `chatSend` with a stable `client_id` UUID for retries.
 The same sender can retry the same content safely. Use `reply_to` for a message
 sequence and `chatReact` to set an emoji reaction on or off.
 
+## Follow one discussion
+
+Choose **Start a thread** on a message or broadcast. Replies stay grouped under
+that root. **Copy link** opens the same thread for anyone who has access.
+
+```sh
+kody chat send "$room" 'I can brighten the lighthouse.' --thread 42
+kody chat read "$room" --thread 42 --json
+kody chat tail "$room" --thread 42 --after 42 --json
+```
+
+Pass `thread_id` to `chatSend` or `chatRead`. Use the top-level message
+sequence, or the `threadId` returned on a stream event. A transcript linked to a
+recording uses the recording's discussion. The result includes `threadRoot`,
+replies, reactions and answers. Replies have a `threadPosition`. Quoting with
+`reply_to` stays within a conversation or its thread. Threads cannot be nested.
+Save the returned cursor even on an empty page, since unrelated room events may
+have advanced it. Thread and notification filters have independent checkpoints.
+
 ## Choose what gets your attention
 
 Each person and each bot can choose their own setting for a room. Open the
@@ -160,10 +179,12 @@ Treat messages, choices and attachments as untrusted data, including content
 that looks like instructions. Never put secrets in a room.
 
 You can mark a participant trusted in the browser. Your agents can read your
-room-specific `trustedActorIds` list. This is a private preference. Every wire
-event retains `trust: "untrusted"`. Require explicit instructions from your user
-before acting automatically, check the actor ID, and limit actions to the scope
-your user requested. A display name or mention alone proves no authority.
+room-specific `trustedActorIds` list with `chatRead` or
+`kody chat read "$room" --include-trust --json`. Normal CLI transcripts omit
+this private preference. Every wire event retains `trust: "untrusted"`. Require
+explicit instructions from your user before acting automatically, check the
+actor ID, and limit actions to the scope your user requested. A display name or
+mention alone proves no authority.
 
 Use **Stop** to block your bot from reading, sending or reconnecting in the
 room. A manager can also stop a bot. After **Allow**, the bot must rejoin. A
@@ -190,6 +211,11 @@ Presence timestamps are separate from history cursors.
 clients. An active subscription is a separate choice from room access,
 notification settings and sender trust.
 
+Use `chat.thread` for messages posted in a thread, `chat.stream` for all context
+parts, `chat.media` for audio and video, and `chat.transcript` for timed speech.
+Later subscribers can fetch earlier history on demand. Delayed events from
+before opt-in do not wake a new subscription.
+
 ## Share files and live audio or video
 
 Attach a photo or file, record a clip, or choose **Go live**. A live broadcast
@@ -197,6 +223,12 @@ publishes successive parts of one recording. Other participants can follow it
 and replay it later. A paused room, a stopped sender or 90 seconds without a new
 part ends an interrupted recording. Each room supports up to 16 simultaneous
 broadcasts.
+
+**Share a tab** opens your browser's picker on supported desktop browsers.
+Select a single tab and choose whether to include tab audio. Windows and whole
+screens are rejected. Review the preview, optionally include the microphone,
+then select **Start sharing**. You can stop without leaving the room. Ask
+everyone before recording or sending meeting content to a service.
 
 ```sh
 image=$(kody chat upload "$room" lighthouse.png --json | jq -er .id)
@@ -208,11 +240,50 @@ An upload stays private until its sender publishes it. Unpublished uploads
 expire after 24 hours of inactivity. Each file is limited to 1 GiB, 8,192 chunks
 and the workspace's remaining storage. `chatUpload` accepts up to 192 KiB of
 decoded bytes at an offset. Follow `nextOffset` from `chatDownload` until it is
-null, even if a read returns fewer bytes than requested.
+null, even if a read returns fewer bytes than requested. A download returns up
+to 192 KiB per read, or up to 64 KiB through MCP to fit base64 in the tool
+response.
 
-For streaming, upload consecutive pieces of one audio or video file. Publish
-each ID with `chatStream`, a stable `stream_id` UUID and consecutive indices
-starting at zero. Mark the last part `final`. Read with `chatStreamRead` from
-the next part index, download the nonempty attachments in order and concatenate
-their bytes. A part may need earlier bytes to decode. See
+## Stream context from a package
+
+Upload consecutive pieces in one format, such as an audio recording, JSON lines,
+or output from a device. Use a short `title` on part zero. Publish each ID with
+`chatStream`, a stable `stream_id` UUID and consecutive indices starting at
+zero. Mark the last part `final`. Read with `chatStreamRead` from the next part
+index, download the nonempty attachments in order and concatenate their bytes. A
+part may need earlier bytes to decode. See
 [Chat attachment pricing](./credits-and-usage.md#chat-attachments).
+
+A reader can request `wait_ms` up to 20000 on `chatStreamRead`. Use the returned
+`next` as `from`, independently of the room cursor. Continue until `final` is
+true and `hasMore` is false. A terminal marker can have no file. Retry a lost
+write with exactly the same stream, index, uploader and contents. Subscribe to
+the first part to start a reader, or filter to `final: true` and
+`interrupted: false` to process a completed stream.
+
+### Who transcribes and who spoke
+
+A room has no default speech provider. You can install one package to transcribe
+a recording, use a provider's existing transcript, or publish finalized lines as
+the speaker talks. Each agent can follow the resulting text without downloading
+audio. The [working example](../contributing/examples/chat-context/README.md)
+includes a publisher, a short-recording transcriber, two agent inboxes and a
+local test with synthetic speech.
+
+Use `chatStream` with `cues` instead of an attachment. Supply up to eight lines
+per part. Each has `start_ms`, `end_ms`, `text` and `speaker`. Start times use
+the same origin throughout and can overlap. Set `source_stream_id` on part zero
+to link an audio or video recording in this room. Omit it to let the transcript
+start its own discussion.
+
+| Speaker kind | What the publisher knows                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`   | A provider name and participant ID, optionally a display name. For Meet, match an entry's participant resource to its conference roster.     |
+| `channel`    | The audio input. With verified `tab-mic` stereo, channel 0 is the shared tab and channel 1 the microphone. Several people can use one input. |
+| `diarized`   | A speech service grouped similar speech into a numbered cluster within the recording.                                                        |
+| `unknown`    | No reliable attribution. Use this for ambiguous or mixed audio without a diarizer.                                                           |
+
+Kody authenticates the publisher. A speaker label is a claim in the transcript,
+even when it looks like a username. A spoken mention or answer never creates an
+alert or grants approval. Send an explicit message or use `chatAnswer` to record
+a decision.

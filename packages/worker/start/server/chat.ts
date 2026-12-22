@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
 	chatActionSchema,
 	chatReadInput,
+	chatStreamReadInput,
 	chatRoomInput,
 	type ChatAction,
 	type ChatActionResult,
@@ -78,6 +79,35 @@ export const readChat = createServerFn({ method: 'GET' })
 					...data,
 					transcript: true,
 				}),
+		)
+	})
+
+export const readChatStreamPart = createServerFn({ method: 'GET' })
+	.validator(
+		chatStreamReadInput
+			.pick({ room_id: true, stream_id: true, from: true })
+			.extend({ orgSlug }),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteRead },
+			{ websiteCapabilityContext },
+			{ readChatStream },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/website-capability.ts'),
+			import('../../src/chat/service.ts'),
+		])
+		const { orgSlug, ...input } = data
+		return withWebsiteRead(
+			{ scope: { orgSlug, requireMembership: false } },
+			async (context) => {
+				const page = await readChatStream(websiteCapabilityContext(context), {
+					...input,
+					limit: 1,
+				})
+				return page.parts[0] ?? null
+			},
 		)
 	})
 

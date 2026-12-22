@@ -60,7 +60,21 @@ vi.mock('#worker/package-registry/source.ts', () =>
 								{
 									handler: './notify.ts',
 									...(sourceId === 'filtered'
-										? { filters: { room_id: otherRoomId } }
+										? {
+												filters: {
+													room_id: otherRoomId,
+													...(type === 'media'
+														? { part_index: 0 }
+														: type === 'thread'
+															? { thread_id: 12 }
+															: type === 'stream'
+																? {
+																		media_type: 'application/x-ndjson',
+																		final: true,
+																	}
+																: {}),
+												},
+											}
 										: {}),
 								},
 							]),
@@ -137,7 +151,7 @@ function setup() {
 	) {
 		const grantId = crypto.randomUUID()
 		sqlite
-			.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+			.prepare(`INSERT INTO ${permission.startsWith('chat:') ? 'chat_grants' : 'grants'} (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, 'owner', ?, ?)`)
 			.run(
 				grantId,
@@ -235,7 +249,7 @@ test('only an on enablement with read on this room gets the untrusted cursor, ev
 		idempotencyKey: expect.stringContaining(`:listener:enablement:${alice.id}`),
 	})
 	sqlite
-		.prepare('UPDATE grants SET deleted_at = ? WHERE id = ?')
+		.prepare('UPDATE chat_grants SET deleted_at = ? WHERE id = ?')
 		.run(new Date().toISOString(), grantId)
 	sqlite
 		.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
@@ -258,7 +272,7 @@ test.each(['grant', 'room'])(
 			if (change === 'grant') {
 				sqlite
 					.prepare(
-						"UPDATE grants SET deleted_at = ? WHERE resource_type='chat'",
+						"UPDATE chat_grants SET deleted_at = ? WHERE resource_type='chat'",
 					)
 					.run(now)
 				sqlite
@@ -277,6 +291,96 @@ test.each(['grant', 'room'])(
 		expect(mocks.invoke).toHaveBeenCalledOnce()
 	},
 )
+
+test('media subscriptions can wake on the first part and expose only replay coordinates', async () => {
+	using harness = setup()
+	const { env, enable } = harness
+	await enable('owner', 'media', {
+		packageId: 'filtered',
+		instanceId: 'filtered',
+	})
+	const stream_id = crypto.randomUUID()
+	for (const part_index of [0, 1, 2]) {
+		const media = {
+			stream_id,
+			part_index,
+			final: part_index === 2,
+			interrupted: false,
+			content: 'private',
+			file_name: 'file',
+		}
+		await dispatchChatNotice({
+			env,
+			...notice,
+			roomId: otherRoomId,
+			sequence: 12 + part_index,
+			type: 'media',
+			media,
+		})
+	}
+	expect(mocks.invoke.mock.calls.map(([input]) => input.params)).toEqual([
+		expect.objectContaining({ part_index: 0 }),
+	])
+	expect(mocks.invoke.mock.calls[0]![0].params).toEqual({
+		event: 'chat.media',
+		room_id: otherRoomId,
+		participant_id: actorId,
+		sequence: 12,
+		stream_id,
+		part_index: 0,
+		final: false,
+		interrupted: false,
+		trust: 'untrusted',
+		instructions: expect.stringMatching(/chatStreamRead.*chatDownload/),
+	})
+})
+
+test('stream and thread handlers can select a format, terminal part and root without revealing content', async () => {
+	using harness = setup()
+	const { env, enable } = harness
+	for (const type of ['stream', 'thread'] as const)
+		await enable('owner', type, {
+			packageId: 'filtered',
+			instanceId: 'filtered',
+		})
+	const stream_id = crypto.randomUUID()
+	const media = {
+		stream_id,
+		part_index: 1,
+		media_type: 'application/x-ndjson',
+		final: true,
+		interrupted: false,
+		title: 'Secret meeting',
+		content: 'private',
+	}
+	const update = { env, ...notice, roomId: otherRoomId, threadId: 12 }
+	await dispatchChatNotice({
+		...update,
+		type: 'stream',
+		media: { ...media, final: false },
+	})
+	await dispatchChatNotice({
+		...update,
+		type: 'stream',
+		media: { ...media, media_type: 'video/mp4' },
+	})
+	await dispatchChatNotice({ ...update, type: 'thread', threadId: 11 })
+	expect(mocks.invoke).not.toHaveBeenCalled()
+	await dispatchChatNotice({ ...update, type: 'stream', media })
+	await dispatchChatNotice({ ...update, type: 'thread', sequence: 15 })
+	const notices = mocks.invoke.mock.calls.map(([input]) => input.params)
+	expect(notices).toMatchObject([
+		{
+			event: 'chat.stream',
+			media_type: media.media_type,
+			stream_id,
+			thread_id: 12,
+			final: true,
+		},
+		{ event: 'chat.thread', thread_id: 12, sequence: 15 },
+	])
+	expect(JSON.stringify(notices)).not.toMatch(/Secret meeting|private/)
+})
 
 test('DM notices require the queued and stored parties and exact room access, even for owners', async () => {
 	using harness = setup()
@@ -541,7 +645,7 @@ test('owner deferral and busy continuations keep DM mention limits, recheck acce
 	)
 	sqlite
 		.prepare(
-			"UPDATE grants SET deleted_at = ? WHERE subject_id = 'alice' AND resource_type = 'chat'",
+			"UPDATE chat_grants SET deleted_at = ? WHERE subject_id = 'alice' AND resource_type = 'chat'",
 		)
 		.run(new Date().toISOString())
 	sqlite
@@ -579,6 +683,27 @@ function webhooks(onDelivery?: () => void) {
 		[Symbol.dispose]: () => server.close(),
 	}
 }
+
+test('new subscriptions skip events committed before opt-in even when delivery was delayed', async () => {
+	using harness = setup()
+	const { env, enable } = harness
+	using hooks = webhooks()
+	await enable('owner', 'message')
+	await subscribeMcpEvent(
+		webhookPrincipal(env, 'owner'),
+		webhook('fresh', 'message'),
+	)
+	await dispatchChatNotice({
+		env,
+		...notice,
+		emittedAt: '2020-01-01T00:00:00.000Z',
+	})
+	expect(mocks.invoke).not.toHaveBeenCalled()
+	expect(hooks.paths()).toEqual([])
+	await dispatchChatNotice({ env, ...notice, sequence: notice.sequence + 1 })
+	expect(mocks.invoke).toHaveBeenCalledOnce()
+	expect(hooks.paths()).toHaveLength(1)
+})
 
 test('webhooks stop when a room is deleted between delivery batches', async () => {
 	using harness = setup()
@@ -665,6 +790,20 @@ test('every advertised Chat topic delivers the same cursor to an enabled package
 			...notice,
 			type,
 			sequence: type === 'presence' ? Date.now() : notice.sequence,
+			media:
+				type === 'media' || type === 'stream'
+					? {
+							stream_id: crypto.randomUUID(),
+							media_type: type === 'media' ? 'audio/webm' : 'text/plain',
+							part_index: 5,
+							final: true,
+							interrupted: true,
+						}
+					: undefined,
+			threadId:
+				type === 'stream' || type === 'media' || type === 'thread'
+					? 5
+					: undefined,
 			recipientUserIds: type === 'mention' ? ['owner'] : undefined,
 		})
 		const event = 'chat.' + type
@@ -747,7 +886,7 @@ test('Chat webhook subscriptions authorize room filters before callback verifica
 	await dispatchChatNotice({ env, ...notice, roomId: otherRoomId })
 	expect(hooks.paths()).toEqual(['all', 'other-room'])
 	sqlite
-		.prepare('UPDATE grants SET deleted_at = ? WHERE id = ?')
+		.prepare('UPDATE chat_grants SET deleted_at = ? WHERE id = ?')
 		.run(new Date().toISOString(), grantId)
 	sqlite
 		.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')

@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import {
@@ -24,10 +25,11 @@ type ChatOperation =
 
 export type ChatPlan =
 	| { operation: ChatOperation; params: Record<string, unknown> }
-	| { operation: 'chatRead'; params: ChatRead }
+	| { operation: 'chatRead'; params: ChatRead; includeTrust: boolean }
 	| { operation: 'chatStreamRead'; params: ChatStreamRead }
 	| {
 			operation: 'tail'
+			threadId?: number
 			roomId: string
 			after?: number
 			limit?: number
@@ -98,6 +100,40 @@ function integer(
 	return n
 }
 
+function transcriptLines(path: string) {
+	const file = statSync(path)
+	if (!file.isFile() || file.size > 65536)
+		throw new Error('Use a transcript JSON file up to 64 KiB.')
+	const contents = readFileSync(path, 'utf8')
+	checkForCredentials(contents)
+	let cues: unknown
+	try {
+		cues = JSON.parse(contents)
+	} catch {
+		throw new Error('Invalid JSON in --cues-file.')
+	}
+	if (
+		!Array.isArray(cues) ||
+		!cues.length ||
+		cues.length > 8 ||
+		cues.some(
+			(cue) =>
+				!cue ||
+				typeof cue.text !== 'string' ||
+				!cue.text.trim() ||
+				!Number.isSafeInteger(cue.start_ms) ||
+				!Number.isSafeInteger(cue.end_ms) ||
+				cue.start_ms < 0 ||
+				cue.start_ms >= cue.end_ms ||
+				!cue.speaker?.kind,
+		)
+	)
+		throw new Error(
+			'Use 1–8 transcript lines with start_ms, end_ms, text and speaker.',
+		)
+	checkForCredentials(JSON.stringify(cues))
+	return cues
+}
 function uuid(value: string, label: string) {
 	if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value)) {
 		throw new Error(`${label} must be a UUID.`)
@@ -151,7 +187,9 @@ export async function parseChatCommand(
 	}
 	const [first, second, third, fourth] = args
 	const roomId = first?.trim()
-	const room = { room_id: roomId }
+	const threadId =
+		values.thread === undefined ? undefined : integer(values.thread, '--thread')
+	const room = { room_id: roomId, ...(threadId && { thread_id: threadId }) }
 	const limit =
 		values.limit === undefined
 			? undefined
@@ -206,6 +244,7 @@ export async function parseChatCommand(
 			if (action === 'tail')
 				return {
 					operation: 'tail',
+					threadId,
 					roomId,
 					after,
 					limit,
@@ -216,8 +255,11 @@ export async function parseChatCommand(
 				throw new Error('Use only one of --after and --before.')
 			if (after === undefined && values['wait-ms'] !== undefined)
 				throw new Error('--wait-ms requires --after.')
+			if (values['include-trust'] && !values.json)
+				throw new Error('--include-trust requires --json.')
 			return {
 				operation: 'chatRead',
+				includeTrust: values['include-trust'] === true,
 				params: {
 					...room,
 					...(values.notifications ? { notifications_only: true } : {}),
@@ -347,6 +389,9 @@ export async function parseChatCommand(
 				params: {
 					...room,
 					stream_id: uuid(second, 'stream ID'),
+					...(values['wait-ms'] === undefined
+						? {}
+						: { wait_ms: integer(values['wait-ms'], '--wait-ms', 0, 20_000) }),
 					...(values.from === undefined
 						? {}
 						: { from: integer(values.from, '--from', 0) }),
@@ -354,9 +399,29 @@ export async function parseChatCommand(
 				},
 			}
 		case 'stream': {
-			checkArgs(values.final ? 3 : 4, 4)
+			const file = values['cues-file']
+			checkArgs(values.final || file ? 3 : 4, 4)
 			const index = integer(third, 'index', 0)
-			if (!fourth && index === 0)
+			const title =
+				values.title === undefined ? undefined : String(values.title).trim()
+			if (title && (index || title.length > 120))
+				throw new Error('Use --title on part zero with at most 120 characters.')
+			const layout = values['audio-layout']
+			const source = values['source-stream']
+			if (
+				layout &&
+				(index !== 0 ||
+					!fourth ||
+					!['mixed', 'tab-mic'].includes(String(layout)))
+			)
+				throw new Error(
+					'Use --audio-layout mixed or tab-mic with the first recording attachment.',
+				)
+			if (file && fourth)
+				throw new Error('Use --cues-file or an attachment ID.')
+			if (source && (index !== 0 || !file))
+				throw new Error('Use --source-stream with --cues-file on part zero.')
+			if (!fourth && !file && index === 0)
 				throw new Error('The first media segment needs an attachment ID.')
 			return {
 				operation: 'chatStream',
@@ -364,7 +429,13 @@ export async function parseChatCommand(
 					...room,
 					stream_id: uuid(second, 'stream ID'),
 					index,
+					...(title && { title }),
 					...(fourth ? { attachment_id: fourth } : {}),
+					...(Boolean(layout) && { audio_layout: layout }),
+					...(Boolean(source) && {
+						source_stream_id: uuid(String(source), 'source stream ID'),
+					}),
+					...(Boolean(file) && { cues: transcriptLines(String(file)) }),
 					final: values.final === true,
 				},
 			}

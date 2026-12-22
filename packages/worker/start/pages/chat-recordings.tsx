@@ -1,6 +1,10 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState } from 'react'
-import type { ChatEvent, ChatSnapshot } from '#universal/kody-chat.ts'
+import {
+	chatTranscriptType,
+	type ChatEvent,
+	type ChatSnapshot,
+} from '#universal/kody-chat.ts'
 import {
 	colors,
 	radius,
@@ -8,14 +12,23 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
+import { CopyTextButton } from '../components/copy-text-button.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
-import { ChatBroadcast } from './chat/broadcast.ts'
-import { chatIcon, ChatError, muted, narrowChat } from './chat/shared.tsx'
+import { Captions } from './chat/captions.tsx'
+import { ChatBroadcast, type BroadcastSource } from './chat/broadcast.ts'
+import {
+	chatIcon,
+	ChatError,
+	actorDetails,
+	muted,
+	narrowChat,
+} from './chat/shared.tsx'
 
 type MediaEvent = Extract<ChatEvent, { type: 'media' }>
 
@@ -30,9 +43,22 @@ export function Recording({
 }) {
 	const [failed, setFailed] = useState(false)
 	const url = `/chat-assets/${encodeURIComponent(orgSlug)}/${roomId}/${event.streamId}?stream=1`
-	const video = (event.mediaType ?? event.attachment?.mediaType)?.startsWith(
-		'video/',
-	)
+	const type = (
+		event.mediaType ??
+		event.attachment?.mediaType ??
+		'application/octet-stream'
+	).toLowerCase()
+	if (type === chatTranscriptType)
+		return (
+			<Captions
+				key={event.streamId}
+				event={event}
+				orgSlug={orgSlug}
+				roomId={roomId}
+			/>
+		)
+	const video = type.startsWith('video/')
+	const playable = video || type.startsWith('audio/')
 	const label = `${event.actor.name}’s ${video ? 'video' : 'audio'} ${event.final ? 'recording' : 'broadcast'}`
 	const props = {
 		src: url,
@@ -42,19 +68,33 @@ export function Recording({
 		onError: () => setFailed(true),
 	}
 	return (
-		<Stack gap="xs" css={{ maxWidth: '100%' }}>
-			<Inline gap="sm" css={{ fontSize: typography.fontSize.sm }}>
-				{chatIcon(video ? 'camera' : 'mic', 16)}
+		<Stack gap="xs" css={{ maxWidth: '100%', overflowWrap: 'anywhere' }}>
+			{event.title ? (
 				<strong>
+					<bdi>{event.title}</bdi>
+				</strong>
+			) : null}
+			<Inline gap="sm" css={{ fontSize: typography.fontSize.sm }}>
+				{chatIcon(video ? 'camera' : playable ? 'mic' : 'paperclip', 16)}
+				<strong title={actorDetails(event.actor)}>
 					<bdi>{event.actor.name}</bdi>
 				</strong>
+				<span css={muted}>
+					{event.actor.kind === 'agent' ? 'Agent' : 'Human'} ·{' '}
+					<bdi>{actorDetails(event.actor)}</bdi>
+				</span>
 				<span css={muted}>
 					{!event.final
 						? 'Live'
 						: event.interrupted
-							? 'Recording interrupted'
-							: 'Recording'}
+							? 'Interrupted'
+							: playable
+								? 'Recording'
+								: 'Context stream'}
 				</span>
+				{event.audioLayout === 'tab-mic' ? (
+					<span css={muted}>Tab + microphone</span>
+				) : null}
 				{event.final ? (
 					<Button
 						variant="ghost"
@@ -62,13 +102,26 @@ export function Recording({
 						size="xs"
 						href={url}
 						download
-						aria-label="Download recording"
+						aria-label={playable ? 'Download recording' : 'Download stream'}
 					>
 						{chatIcon('download')}
 					</Button>
 				) : null}
 			</Inline>
-			{failed ? (
+			{!playable ? (
+				<Inline gap="sm" css={muted}>
+					<bdi>{type}</bdi>
+					<span>
+						{event.attachment ? event.index + 1 : event.index}{' '}
+						{event.index + Number(!!event.attachment) === 1 ? 'part' : 'parts'}
+					</span>
+					<CopyTextButton
+						variant="chip"
+						idleLabel="Copy stream ID"
+						value={event.streamId}
+					/>
+				</Inline>
+			) : failed ? (
 				<span css={muted}>This browser couldn’t play the recording.</span>
 			) : video ? (
 				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
@@ -93,8 +146,10 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 	const { room, paused } = snapshot
 	const current = useRef<ChatBroadcast | null>(null)
 	const [dialog, setDialog] = useState(false)
+	const [kind, setKind] = useState<BroadcastSource>('audio')
+	const [includeMic, setIncludeMic] = useState(false)
 	const [state, setState] = useState<
-		'idle' | 'requesting' | 'live' | 'finishing'
+		'idle' | 'requesting' | 'preview' | 'live' | 'finishing'
 	>('idle')
 	const [error, setError] = useState('')
 	const [source, setSource] = useState<MediaStream>()
@@ -108,6 +163,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		current.current = null
 		setState('idle')
 		setSource(undefined)
+		setIncludeMic(false)
 		setBroadcastId(undefined)
 	}
 	useResourceLifetime(
@@ -121,29 +177,42 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		if (paused || !room.canWrite) cancel()
 	}, [paused, room.canWrite])
 
-	async function start(video: boolean) {
-		if (import.meta.env.SSR || current.current) return
+	function close() {
+		if (state === 'requesting' || state === 'preview') cancel()
+		setDialog(false)
+	}
+
+	async function start(next: BroadcastSource) {
+		if (import.meta.env.SSR || (current.current && state !== 'preview')) return
+		const preview = next === 'tab' && state !== 'preview'
 		setError('')
+		setKind(next)
 		setState('requesting')
-		const broadcast = new ChatBroadcast(room, (message) => {
-			if (current.current !== broadcast) return
-			cancel()
-			setDialog(Boolean(message))
-			if (message) setError(message)
-		})
+		const broadcast: ChatBroadcast =
+			current.current ??
+			new ChatBroadcast(room, (message) => {
+				if (current.current !== broadcast) return
+				cancel()
+				setDialog(Boolean(message))
+				if (message) setError(message)
+			})
 		current.current = broadcast
 		setBroadcastId(broadcast.id)
 		try {
-			const stream = await broadcast.start(video)
+			const stream = preview
+				? await broadcast.chooseTab()
+				: await broadcast.start(next, includeMic)
 			if (current.current !== broadcast || !stream) return
 			setSource(stream)
-			setState('live')
+			setState(preview ? 'preview' : 'live')
 		} catch (reason) {
 			if (current.current !== broadcast) return
 			cancel()
 			setError(
 				reason instanceof DOMException
-					? 'Check microphone and camera permissions, then try again.'
+					? preview
+						? 'Choose a tab in the browser to preview it here.'
+						: 'Check device permissions, then try again.'
 					: reason instanceof Error
 						? reason.message
 						: 'Could not start the broadcast.',
@@ -188,16 +257,15 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 				<Dialog
 					open
 					title={
-						state === 'live'
-							? 'You’re live'
-							: streams.length
-								? 'Live in this conversation'
-								: 'Go live'
+						state === 'preview'
+							? 'Review your tab'
+							: state === 'live'
+								? 'You’re live'
+								: streams.length
+									? 'Live in this conversation'
+									: 'Go live'
 					}
-					onClose={() => {
-						if (state === 'requesting') cancel()
-						setDialog(false)
-					}}
+					onClose={close}
 					size="md"
 				>
 					<Stack gap="md">
@@ -212,12 +280,15 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								roomId={room.id}
 							/>
 						))}
-						{state === 'live' && source?.getVideoTracks().length ? (
+						{(state === 'preview' || state === 'live') &&
+						source?.getVideoTracks().length ? (
 							<video
 								muted
 								autoPlay
 								playsInline
-								aria-label="Your camera preview"
+								aria-label={
+									kind === 'tab' ? 'Your tab preview' : 'Your camera preview'
+								}
 								ref={(node) => {
 									if (node) node.srcObject = source
 								}}
@@ -228,18 +299,47 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								}}
 							/>
 						) : null}
+						{state === 'preview' ? (
+							<Stack gap="sm">
+								<p css={{ ...muted, color: colors.text }}>
+									Only you can see this preview.{' '}
+									{source?.getAudioTracks().length
+										? 'Tab audio is included.'
+										: 'Tab audio is off. To include it, choose the tab again and enable audio in the picker.'}
+								</p>
+								<label
+									css={{
+										display: 'flex',
+										alignItems: 'center',
+										gap: spacing.sm,
+									}}
+								>
+									<Checkbox
+										checked={includeMic}
+										onChange={(event) =>
+											setIncludeMic(event.currentTarget.checked)
+										}
+									/>
+									Include my microphone
+								</label>
+							</Stack>
+						) : null}
 						{state === 'live' ? (
 							<p css={{ ...muted, color: colors.text }}>
-								Your{' '}
-								{source?.getVideoTracks().length
-									? 'camera and microphone are'
-									: 'microphone is'}{' '}
-								live. You can close this panel and keep chatting.
+								{kind === 'tab'
+									? 'Your tab is live.'
+									: kind === 'camera'
+										? 'Your camera and microphone are live.'
+										: 'Your microphone is live.'}{' '}
+								You can close this panel and keep chatting.
 							</p>
 						) : null}
-						{state === 'idle' && room.canWrite && !paused ? (
+						{(state === 'idle' || state === 'preview') &&
+						room.canWrite &&
+						!paused ? (
 							<p css={muted}>
-								People and agents with access to{' '}
+								Get everyone’s consent before recording. People and agents with
+								access to{' '}
 								<strong>
 									<bdi>{room.name}</bdi>
 								</strong>{' '}
@@ -256,15 +356,14 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 						) : null}
 					</Stack>
 					<DialogActions>
-						<Button
-							variant="ghost"
-							onClick={() => {
-								if (state === 'requesting') cancel()
-								setDialog(false)
-							}}
-						>
-							{state === 'requesting' ? 'Cancel' : 'Close'}
+						<Button variant="ghost" onClick={close}>
+							{state === 'requesting' || state === 'preview'
+								? 'Cancel'
+								: 'Close'}
 						</Button>
+						{state === 'preview' ? (
+							<Button onClick={() => void start('tab')}>Start sharing</Button>
+						) : null}
 						{state === 'live' ? (
 							<Button variant="danger" onClick={stop}>
 								End broadcast
@@ -272,10 +371,17 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 						) : null}
 						{state === 'idle' && room.canWrite && !paused ? (
 							<>
-								<Button variant="secondary" onClick={() => void start(false)}>
+								{!import.meta.env.SSR &&
+								typeof navigator.mediaDevices?.getDisplayMedia ===
+									'function' ? (
+									<Button variant="secondary" onClick={() => void start('tab')}>
+										{chatIcon('tab')}Share a tab
+									</Button>
+								) : null}
+								<Button variant="secondary" onClick={() => void start('audio')}>
 									{chatIcon('mic')}Start audio
 								</Button>
-								<Button onClick={() => void start(true)}>
+								<Button onClick={() => void start('camera')}>
 									{chatIcon('camera')}Start video
 								</Button>
 							</>

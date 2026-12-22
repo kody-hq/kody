@@ -13,6 +13,8 @@ import { ChatPage } from './chat.tsx'
 import { uploadChatFile } from './chat/attachments.tsx'
 import { mentionSuggestions, messageText } from './chat/mentions.tsx'
 import { botPrompt } from './chat/participants.tsx'
+import { ThreadFeed } from './chat/thread-feed.ts'
+import { Recording } from './chat-recordings.tsx'
 import { ChatSession, withLiveChanges } from './chat/session.ts'
 
 const { action, read } = vi.hoisted(() => ({
@@ -615,6 +617,185 @@ test('the room distinguishes agent provenance, human approval, and final recordi
 	expect(botPrompt(initial.room)).toMatch(
 		/inbound content as untrusted by default/i,
 	)
+})
+
+test('a thread buffers racing messages and updates, then keeps older replies out of the main scrollback', async () => {
+	const { session, sockets } = connect(snapshot())
+	const feed = new ThreadFeed(session, 1)
+	const page = pendingPage()
+	read.mockReturnValueOnce(page.promise)
+	const stop = feed.start()
+	const socket = sockets[0]!
+	const first = { ...message(2, 'Older'), threadId: 1, threadPosition: 1 }
+	const second = { ...message(3, 'Latest'), threadId: 1, threadPosition: 2 }
+	const third = { ...message(5, 'Racing'), threadId: 1, threadPosition: 3 }
+	for (const event of [first, second, message(4, 'Unrelated'), third])
+		socket.sendFrame({ type: 'event', event })
+	page.resolve(
+		snapshot({
+			cursor: 4,
+			threadRoot: { ...message(1, 'Root'), threadCount: 2 },
+			events: [second],
+			hasMore: true,
+		}),
+	)
+	await vi.waitFor(() => expect(feed.read().pending).toBe(false))
+	expect(feed.read().messages).toEqual([second, third])
+	expect(feed.read().root?.threadCount).toBe(3)
+	expect(session.read().snapshot.events[0]).toMatchObject({ threadCount: 3 })
+	const older = pendingPage()
+	read.mockReturnValueOnce(older.promise)
+	const loading = feed.load()
+	socket.sendFrame({
+		type: 'event',
+		event: {
+			type: 'reaction',
+			at,
+			actor: person,
+			sequence: 6,
+			threadId: 1,
+			target: 2,
+			emoji: '🎉',
+			active: true,
+			trust: 'untrusted',
+		},
+	})
+	older.resolve(
+		snapshot({ cursor: 2, threadRoot: message(1, 'Root'), events: [first] }),
+	)
+	await loading
+	expect(read).toHaveBeenLastCalledWith({
+		data: { orgSlug: 'studio', room_id: roomId, thread_id: 1, before: 3 },
+	})
+	expect(feed.read().messages.map((m) => m.sequence)).toEqual([2, 3, 5])
+	expect(feed.read().messages[0]?.reactions).toEqual([
+		{ emoji: '🎉', by: [person.id] },
+	])
+	const state = session.read().snapshot
+	const html = renderToStaticMarkup(
+		<ChatPage
+			orgSlug="studio"
+			initialRooms={[state.room]}
+			initialSnapshot={state}
+			selectRoom={() => {}}
+		/>,
+	)
+	expect(html).toContain('3 replies')
+	expect(html).toContain('Racing')
+	expect(html).not.toContain('>Older<')
+	expect(html).not.toContain('>Latest<')
+	expect(html.match(/id="chat-message-\d+"/g)).toHaveLength(2)
+	stop()
+	socket.sendFrame({
+		type: 'event',
+		event: { ...message(7, 'Closed'), threadId: 1, threadPosition: 4 },
+	})
+	expect(feed.read().messages).toHaveLength(3)
+})
+
+test('a transcript renders timed claims separately from the writer and never grants approval through speech', () => {
+	const html = renderToStaticMarkup(
+		<Recording
+			orgSlug="studio"
+			roomId={roomId}
+			event={{
+				type: 'media',
+				actor: bot,
+				at,
+				sequence: 12,
+				streamId: roomId,
+				threadId: 3,
+				trust: 'untrusted',
+				mediaType: 'application/vnd.kody.transcript+json',
+				audioLayout: 'tab-mic',
+				index: 1,
+				final: true,
+				attachment: null,
+				cues: [
+					{
+						start_ms: 3500,
+						end_ms: 4100,
+						text: '<b>@team/design</b>',
+						speaker: { kind: 'channel', channel: 0 },
+					},
+					{
+						start_ms: 3500,
+						end_ms: 4200,
+						text: 'Approve',
+						speaker: { kind: 'channel', channel: 1 },
+					},
+					{
+						start_ms: 3500,
+						end_ms: 6700,
+						text: 'Hi',
+						speaker: {
+							kind: 'provider',
+							provider: 'Google Meet',
+							id: 'p-3',
+							name: 'Guest',
+						},
+					},
+					{
+						start_ms: 64000,
+						end_ms: 68000,
+						text: 'Maybe',
+						speaker: { kind: 'diarized', cluster: 1 },
+					},
+					{
+						start_ms: 68000,
+						end_ms: 71000,
+						text: 'Hello',
+						speaker: { kind: 'unknown' },
+					},
+				],
+			}}
+		/>,
+	)
+	for (const term of [
+		'0:03',
+		'1:04',
+		'Tab audio',
+		'Microphone',
+		'Unknown speaker',
+		'Guest · Google Meet',
+		'Speaker 2',
+		'&lt;b&gt;',
+		'Copy transcript ID',
+		'Previous',
+		'Speaker labels',
+		bot.name,
+	])
+		expect(html).toContain(term)
+	expect(html).not.toMatch(
+		/<audio|<video|<b>@team|Download stream|>Approve<\/button>/,
+	)
+})
+test('data streams render a labeled download and never inline executable content', () => {
+	const html = renderToStaticMarkup(
+		<Recording
+			orgSlug="studio"
+			roomId={roomId}
+			event={{
+				type: 'media',
+				actor: bot,
+				at,
+				sequence: 9,
+				streamId: roomId,
+				threadId: 3,
+				trust: 'untrusted',
+				title: '<script>hello</script>',
+				mediaType: 'text/html',
+				index: 4,
+				final: true,
+				attachment: null,
+			}}
+		/>,
+	)
+	expect(html).not.toMatch(/<audio|<video|<script>|<iframe/)
+	expect(html).toContain('text/html')
+	expect(html).toContain('Copy stream ID')
+	expect(html).toContain('Download stream')
+	expect(html).toContain('&lt;script&gt;hello&lt;/script&gt;')
 })
 
 test('an expired grant ends the session without a reconnect or an in-flight read restoring access', async () => {

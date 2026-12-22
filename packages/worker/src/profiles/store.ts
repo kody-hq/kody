@@ -6,6 +6,7 @@
  * type `profile`) never feed a person's roles or org binding, so these writes
  * do not bump `orgs.access_epoch`.
  */
+import { grantTableForResource } from '#worker/repos/grants.ts'
 import {
 	readStoredOrgPermissions,
 	type OrgPermission,
@@ -156,18 +157,33 @@ export type ProfileGrantRow = {
 export async function findLiveProfileGrant(
 	db: D1Database,
 	input: { orgId: string; grantId: string },
-): Promise<{ grantId: string; profileId: string; orgId: string } | null> {
+): Promise<{
+	grantId: string
+	profileId: string
+	orgId: string
+	resourceType: string
+} | null> {
 	const row = await db
 		.prepare(
-			`SELECT g.id, g.subject_id, g.org_id FROM grants g
+			`SELECT g.id, g.subject_id, g.org_id, g.resource_type FROM all_grants g
 			 JOIN profiles p ON p.id = g.subject_id
 			 WHERE p.org_id = ? AND g.id = ? AND g.subject_type = 'profile'
 			   AND g.deleted_at IS NULL`,
 		)
 		.bind(input.orgId, input.grantId)
-		.first<{ id: string; subject_id: string; org_id: string }>()
+		.first<{
+			id: string
+			subject_id: string
+			org_id: string
+			resource_type: string
+		}>()
 	return row
-		? { grantId: row.id, profileId: row.subject_id, orgId: row.org_id }
+		? {
+				grantId: row.id,
+				profileId: row.subject_id,
+				orgId: row.org_id,
+				resourceType: row.resource_type,
+			}
 		: null
 }
 
@@ -203,7 +219,7 @@ export async function loadProfileGrants(
 				`SELECT g.id AS grant_id, g.org_id, g.subject_id, g.resource_type,
 					g.resource_id,
 					gp.permission
-				 FROM grants g JOIN grant_permissions gp ON gp.grant_id = g.id
+				 FROM all_grants g JOIN grant_permissions gp ON gp.grant_id = g.id
 				 WHERE g.subject_type = 'profile'
 				   ${orgId === null ? '' : 'AND g.org_id = ?'}
 				   AND g.deleted_at IS NULL
@@ -284,7 +300,7 @@ export async function insertProfile(
 		statements.push(
 			db
 				.prepare(
-					`INSERT INTO grants (
+					`INSERT INTO ${grantTableForResource(grant.resourceType)} (
 						id, org_id, resource_type, resource_id, subject_type, subject_id,
 						preset, created_by_user_id, created_at, updated_at, origin, expires_at
 					) VALUES (?, ?, ?, ?, 'profile', ?, NULL, ?, ?, ?, 'manual', NULL)`,
@@ -410,14 +426,16 @@ export async function purgeProfiles(
 			.run()
 		profiles += result.meta.changes ?? 0
 	}
-	const orphans = `SELECT g.id FROM grants g
+	const orphans = `SELECT g.id FROM all_grants g
 		WHERE g.subject_type = 'profile'
 		  AND NOT EXISTS (SELECT 1 FROM profiles p WHERE p.id = g.subject_id)`
-	await db
-		.prepare(`DELETE FROM grant_permissions WHERE grant_id IN (${orphans})`)
-		.run()
-	const grants = await db
-		.prepare(`DELETE FROM grants WHERE id IN (${orphans})`)
-		.run()
-	return { profiles, grants: grants.meta.changes ?? 0 }
+	const [, regular, rooms] = await db.batch([
+		db.prepare(`DELETE FROM grant_permissions WHERE grant_id IN (${orphans})`),
+		db.prepare(`DELETE FROM grants WHERE id IN (${orphans})`),
+		db.prepare(`DELETE FROM chat_grants WHERE id IN (${orphans})`),
+	])
+	return {
+		profiles,
+		grants: (regular?.meta.changes ?? 0) + (rooms?.meta.changes ?? 0),
+	}
 }

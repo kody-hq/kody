@@ -112,6 +112,8 @@ export type EnablementAudience =
 			/** Require this permission on the exact resource, even for Owners. */
 			resource: OrgResource
 			resourcePermission: OrgPermission
+			/** Do not backfill queued events into a newly enabled subscription. */
+			enabledBy?: string
 			/** Recheck the resource and its audience just before each invocation. */
 			resourceIsLiveFor?: (personId: PersonId) => Promise<boolean>
 			orgPermission?: never
@@ -463,6 +465,16 @@ export async function planEnablementRuns(input: {
 			})
 		) {
 			skip('sender')
+			continue
+		}
+		if (
+			input.audience?.resourcePermission &&
+			input.audience.enabledBy &&
+			!(
+				Date.parse(enablement.enabledAt) <= Date.parse(input.audience.enabledBy)
+			)
+		) {
+			skip('audience')
 			continue
 		}
 		let check = await checkRow(enablement)

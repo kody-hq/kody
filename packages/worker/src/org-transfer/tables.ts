@@ -70,6 +70,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
+	chat_grants: keep(
+		'Room access stays with the hosting organization. Profiles moving without their rooms lose the corresponding grant.',
+	),
 	chat_rooms: keep(
 		'Room directories, histories, and media stay with the org that hosts the conversations.',
 	),

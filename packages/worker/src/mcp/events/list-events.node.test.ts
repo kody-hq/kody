@@ -154,6 +154,9 @@ const chatTopics = [
 	'chat.reply',
 	'chat.resumed',
 	'chat.stopped',
+	'chat.stream',
+	'chat.thread',
+	'chat.transcript',
 ]
 
 test('Chat and mcp: true topics from readable saved packages are listed, sorted by name', async () => {

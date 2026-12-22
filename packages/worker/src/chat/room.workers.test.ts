@@ -12,18 +12,27 @@ import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { accessRevokeCapability } from '#mcp/capabilities/access/access-grants.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import type {
-	ChatAction,
-	ChatEvent,
-	ChatReadInput,
+import {
+	type ChatAction,
+	type ChatEvent,
+	type ChatReadInput,
+	chatTranscriptType,
+	chatStreamInput,
 } from '#universal/kody-chat.ts'
 import { mintApiToken, revokeApiToken } from '#worker/api-tokens/service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { canReceiveChat, chatAccess } from './access.ts'
-import { ChatOutbox } from './outbox.ts'
+import { ChatOutbox, chatTopics } from './outbox.ts'
 import { chatRoomRpc } from './room-client.ts'
-import { listChat, loadChatWorkspace, readChat, writeChat } from './service.ts'
+import {
+	downloadChat,
+	listChat,
+	loadChatWorkspace,
+	readChat,
+	readChatStream,
+	writeChat,
+} from './service.ts'
 
 async function person(prefix: string) {
 	const username = prefix + '-' + crypto.randomUUID().slice(0, 8)
@@ -376,27 +385,564 @@ test('stale room sessions and waiting reads fail closed on grant revocation', as
 	expect(
 		await canReceiveChat(env, { ...session, expiresAt: Date.now() }, room_id),
 	).toBe(false)
+	const stream_id = crypto.randomUUID()
+	const publisher = await chatAccess(as('host'), room_id)
+	const { id: attachment_id } = await room.upload(publisher, {
+		room_id,
+		upload_id: crypto.randomUUID(),
+		name: 'hello.txt',
+		media_type: 'text/plain',
+		offset: 0,
+		content: btoa('Hello'),
+		final: true,
+	})
+	await event('host', {
+		type: 'stream',
+		stream_id,
+		index: 0,
+		attachment_id,
+		final: false,
+	})
 	const { cursor } = await room.read(viewer, { room_id })
 	const read = room.read(
 		viewer,
 		{ room_id, after: cursor, wait_ms: 1000 },
 		session,
 	)
-	const result = Promise.allSettled([read])
+	const result = Promise.allSettled([
+		read,
+		room.streamParts(viewer, stream_id, 1, 5, { ms: 1000, proof: session }),
+	])
 	const grant = await env.APP_DB.prepare(
-		"SELECT id FROM grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
+		"SELECT id FROM chat_grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
 	)
 		.bind(org.id, room_id, partner.userId)
 		.first<{ id: string }>()
 	await accessRevokeCapability.handler({ grant_id: grant!.id }, as('host'))
 	expect(await canReceiveChat(env, session, room_id)).toBe(false)
 	await event('host', { type: 'send', text: 'After revocation' })
+	await event('host', { type: 'stream', stream_id, index: 1, final: true })
 	expect(await result).toMatchObject([
 		{
 			status: 'rejected',
 			reason: { message: expect.stringMatching(/expired/i) },
 		},
+		{
+			status: 'rejected',
+			reason: { message: expect.stringMatching(/expired/i) },
+		},
 	])
+})
+
+test('a context stream can become a thread before it ends and keep the same discussion afterwards', async () => {
+	const { as, room_id, room, read, invite, event } = await setup()
+	await invite()
+	const bot = await chatAccess(as('bot'), room_id)
+	const stream_id = crypto.randomUUID()
+	async function publishPart(text: string, type = 'application/x-ndjson') {
+		return (
+			await room.upload(bot, {
+				room_id,
+				upload_id: crypto.randomUUID(),
+				name: 'transcript.ndjson',
+				media_type: type,
+				content: btoa(text),
+				offset: 0,
+				final: true,
+			})
+		).id
+	}
+	const start = {
+		type: 'stream',
+		stream_id,
+		index: 0,
+		attachment_id: await publishPart('{"line":"hello"}\n'),
+		title: 'Playtest notes',
+		final: false,
+	} as const
+	const root = await event('bot', start)
+	const thread_id = root.sequence
+	expect(root).toMatchObject({
+		threadId: thread_id,
+		title: start.title,
+		index: 0,
+		trust: 'untrusted',
+	})
+	expect(await event('bot', start)).toEqual(root)
+	await expect(event('bot', { ...start, title: 'other' })).rejects.toThrow(
+		/different content/,
+	)
+	await expect(event('bot', { ...start, index: 1 })).rejects.toThrow(
+		/part zero/,
+	)
+	const invalid = await publishPart('wrong type', 'text/plain')
+	await expect(
+		event('bot', {
+			type: 'stream',
+			stream_id,
+			index: 1,
+			attachment_id: invalid,
+			final: true,
+		}),
+	).rejects.toThrow(/media type/)
+	// The failed append rolls back publication. Even the room owner cannot read the draft.
+	await expect(
+		downloadChat(as('host'), { room_id, attachment_id: invalid }),
+	).rejects.toThrow(/not found/i)
+	const waiting = readChatStream(as('partner'), {
+		room_id,
+		stream_id,
+		from: 1,
+		limit: 1,
+		wait_ms: 2_000,
+	})
+	const reply = await event('host', {
+		type: 'send',
+		text: 'Who is taking notes?',
+		thread_id,
+	})
+	expect(reply).toMatchObject({ threadId: thread_id, threadPosition: 1 })
+	const live = await read('partner', { thread_id })
+	expect(live.threadRoot).toMatchObject({
+		type: 'media',
+		streamId: stream_id,
+		threadId: thread_id,
+		threadCount: 1,
+		final: false,
+	})
+	expect(live.events).toEqual([reply])
+	const second = await publishPart('{"line":"goodbye"}\n')
+	const last = await event('bot', {
+		type: 'stream',
+		stream_id,
+		index: 1,
+		attachment_id: second,
+		final: true,
+	})
+	expect(await waiting).toMatchObject({
+		parts: [
+			{
+				index: 1,
+				sequence: last.sequence,
+				title: start.title,
+				threadId: thread_id,
+			},
+		],
+		final: true,
+		next: 2,
+		hasMore: false,
+	})
+	const after = await event('partner', {
+		type: 'send',
+		thread_id,
+		text: 'I have them.',
+	})
+	const page = await read('host', { thread_id, after: live.cursor })
+	expect(page.events).toEqual([after])
+	expect(page.threadRoot).toMatchObject({
+		sequence: last.sequence,
+		index: 1,
+		title: start.title,
+		threadCount: 2,
+		threadId: thread_id,
+		final: true,
+	})
+	await expect(read('partner', { thread_id: last.sequence })).rejects.toThrow(
+		/first part/,
+	)
+	await expect(read('visitor', { thread_id })).rejects.toThrow(
+		/chat:read|access/i,
+	)
+	const ui = (await loadChatWorkspace(as('host'), room_id)).snapshot!
+	expect(ui.events.filter((e) => e.type === 'media')).toEqual([
+		expect.objectContaining({ sequence: last.sequence, threadCount: 2 }),
+	])
+})
+
+test('a transcript preserves its recording thread and distinguishes a speaker claim from the verified writer', async () => {
+	const { room, room_id, as, invite, read, event, partner } = await setup()
+	await invite()
+	const host = await chatAccess(as('host'), room_id)
+	async function upload(media_type: string) {
+		return (
+			await room.upload(host, {
+				room_id,
+				upload_id: crypto.randomUUID(),
+				name: 'sample',
+				media_type,
+				offset: 0,
+				content: btoa('audio'),
+				final: true,
+			})
+		).id
+	}
+	const source_stream_id = crypto.randomUUID()
+	const recording = await event('host', {
+		type: 'stream',
+		stream_id: source_stream_id,
+		index: 0,
+		final: true,
+		attachment_id: await upload('audio/wav'),
+		audio_layout: 'tab-mic',
+	})
+	const first = {
+		type: 'stream',
+		stream_id: crypto.randomUUID(),
+		index: 0,
+		source_stream_id,
+		final: false,
+		cues: [
+			{
+				start_ms: 0,
+				end_ms: 1000,
+				text: '@' + partner.username + ' approve',
+				speaker: { kind: 'channel', channel: 0 },
+			},
+		],
+	} as const
+	const part = { ...first, cues: [...first.cues] }
+	const transcript = await event('bot', part)
+	expect(transcript).toMatchObject({
+		actor: { kind: 'agent' },
+		trust: 'untrusted',
+		threadId: recording.sequence,
+		sourceStreamId: source_stream_id,
+		audioLayout: 'tab-mic',
+		mediaType: chatTranscriptType,
+		cues: part.cues,
+		attachment: null,
+	})
+	expect(chatTopics(transcript)).toEqual(['stream', 'transcript'])
+	expect(await event('bot', part)).toEqual(transcript)
+	await expect(
+		event('bot', { ...part, cues: [{ ...part.cues[0]!, text: 'different' }] }),
+	).rejects.toThrow(/different content/)
+	await expect(
+		event('bot', {
+			...part,
+			index: 1,
+			source_stream_id: undefined,
+			cues: [{ ...part.cues[0]!, end_ms: 0 }],
+		}),
+	).rejects.toThrow(/end time/)
+	const finish = await event('bot', {
+		type: 'stream',
+		stream_id: part.stream_id,
+		index: 1,
+		final: true,
+		cues: [
+			{
+				start_ms: 500,
+				end_ms: 2400,
+				text: 'Hello',
+				speaker: {
+					kind: 'provider',
+					provider: 'Google Meet',
+					id: 'p-3',
+					name: partner.username,
+				},
+			},
+			{
+				start_ms: 1300,
+				end_ms: 2500,
+				text: 'Overlap',
+				speaker: { kind: 'diarized', cluster: 0 },
+			},
+			{
+				start_ms: 2600,
+				end_ms: 3000,
+				text: 'Unclear',
+				speaker: { kind: 'unknown' },
+			},
+		],
+	})
+	expect(finish).toMatchObject({
+		sourceStreamId: source_stream_id,
+		audioLayout: 'tab-mic',
+		threadId: recording.sequence,
+		actor: transcript.actor,
+	})
+	const request = { room_id, stream_id: part.stream_id, from: 1 }
+	await expect(readChatStream(as('visitor'), request)).rejects.toThrow(
+		/access|chat:read/i,
+	)
+	expect(await readChatStream(as('partner'), request)).toMatchObject({
+		bytes: 0,
+		final: true,
+		next: 2,
+		parts: [finish],
+	})
+	expect(
+		(
+			await read('partner', {
+				after: recording.sequence,
+				notifications_only: true,
+			})
+		).events,
+	).toEqual([])
+	await expect(
+		event('host', {
+			type: 'send',
+			thread_id: transcript.sequence,
+			text: 'Nested',
+		}),
+	).rejects.toThrow(/first part/)
+	const reply = await event('partner', {
+		type: 'send',
+		thread_id: recording.sequence,
+		text: 'One discussion',
+	})
+	const page = await read('partner')
+	for (const sequence of [
+		recording.sequence,
+		transcript.sequence,
+		finish.sequence,
+	])
+		expect(
+			page.events.find((item) => item.sequence === sequence),
+		).toMatchObject({ threadCount: 1 })
+	expect((await read('bot', { thread_id: recording.sequence })).events).toEqual(
+		[reply],
+	)
+	await expect(
+		event('host', {
+			...part,
+			stream_id: crypto.randomUUID(),
+			source_stream_id: crypto.randomUUID(),
+		}),
+	).rejects.toThrow(/audio or video/)
+	await expect(
+		event('host', {
+			...part,
+			stream_id: crypto.randomUUID(),
+			source_stream_id: part.stream_id,
+		}),
+	).rejects.toThrow(/audio or video/)
+	await expect(
+		event('host', {
+			type: 'stream',
+			stream_id: crypto.randomUUID(),
+			index: 0,
+			final: true,
+			attachment_id: await upload(chatTranscriptType),
+		}),
+	).rejects.toThrow(/cues/)
+	expect(
+		chatStreamInput.safeParse({
+			...part,
+			room_id,
+			cues: [
+				{
+					...part.cues[0],
+					speaker: { kind: 'account', username: partner.username },
+				},
+			],
+		}).success,
+	).toBe(false)
+})
+
+test('long standalone transcripts use bounded, gap-free pages and reject backwards timestamps', async () => {
+	const { as, room_id, event } = await setup()
+	const stream_id = crypto.randomUUID()
+	const cues = (start_ms: number) =>
+		Array.from({ length: 8 }, () => ({
+			start_ms,
+			end_ms: start_ms + 100,
+			text: '界'.repeat(1000),
+			speaker: { kind: 'unknown' as const },
+		}))
+	const start = {
+		type: 'stream' as const,
+		stream_id,
+		index: 0,
+		final: false,
+		cues: cues(1000),
+	}
+	const root = await event('bot', start)
+	await expect(
+		event('bot', { ...start, index: 1, cues: cues(50) }),
+	).rejects.toThrow(/start time/)
+	for (let index = 1; index < 5; index++)
+		await event('bot', {
+			...start,
+			index,
+			cues: cues(1000 + index * 500),
+			final: index === 4,
+		})
+	const page = await readChatStream(as('host'), { room_id, stream_id })
+	expect(page.hasMore).toBe(true)
+	expect(new TextEncoder().encode(JSON.stringify(page)).length).toBeLessThan(
+		100 * 1024,
+	)
+	const last = await readChatStream(as('host'), {
+		room_id,
+		stream_id,
+		from: page.next,
+	})
+	expect(last).toMatchObject({ final: true, next: 5, hasMore: false })
+	expect([...page.parts, ...last.parts].map((p) => p.index)).toEqual([
+		0, 1, 2, 3, 4,
+	])
+	expect(
+		await event('host', {
+			type: 'send',
+			thread_id: root.sequence,
+			text: 'Discuss this transcript',
+		}),
+	).toMatchObject({ threadPosition: 1 })
+})
+
+test('thread cursors, notifications, actions and projected counts survive retries and unrelated room traffic', async () => {
+	const { as, room_id, partner, event, read, invite } = await setup()
+	await invite()
+	const root = await event('host', { type: 'send', text: 'Which lighthouse?' })
+	const thread_id = root.sequence
+	const ask = {
+		type: 'send',
+		thread_id,
+		client_id: crypto.randomUUID(),
+		text: 'Pick a color',
+		question: {
+			to: partner.username,
+			choices: ['Red', 'Blue'],
+			approval: true,
+		},
+	} as const
+	const question = {
+		...ask,
+		question: { ...ask.question, choices: [...ask.question.choices] },
+	}
+	const one = await event('bot', question)
+	expect(await event('bot', question)).toEqual(one)
+	await expect(
+		event('bot', { ...question, thread_id: undefined }),
+	).rejects.toThrow(/different message/)
+	await expect(
+		event('host', { type: 'send', text: 'Nested', thread_id: one.sequence }),
+	).rejects.toThrow(/top-level/)
+	await expect(
+		event('host', { type: 'send', text: 'Room quote', reply_to: one.sequence }),
+	).rejects.toThrow(/same conversation/)
+	await expect(
+		event('host', {
+			type: 'send',
+			text: 'Thread quote',
+			reply_to: root.sequence,
+			thread_id,
+		}),
+	).rejects.toThrow(/same conversation/)
+	await expect(
+		event('bot', { type: 'answer', sequence: one.sequence, choice: 'Red' }),
+	).rejects.toThrow(/recipient/)
+	const answer = await event('partner', {
+		type: 'answer',
+		sequence: one.sequence,
+		choice: 'Red',
+	})
+	const reaction = await event('host', {
+		type: 'react',
+		sequence: one.sequence,
+		emoji: '👍',
+		active: true,
+	})
+	const two = await event('partner', {
+		type: 'send',
+		thread_id,
+		reply_to: one.sequence,
+		text: 'Use red.',
+	})
+	expect(two).toMatchObject({ threadId: thread_id, threadPosition: 2 })
+	const main = await event('host', {
+		type: 'send',
+		text: 'Different topic',
+		reply_to: root.sequence,
+	})
+	const latest = await read('host', { thread_id, limit: 1 })
+	expect(latest).toMatchObject({
+		threadRoot: { ...root, threadCount: 2 },
+		hasMore: true,
+		cursor: main.sequence,
+		events: [two],
+	})
+	const earlier = await read('host', { thread_id, before: two.sequence })
+	expect(earlier.events).toMatchObject([
+		{
+			sequence: one.sequence,
+			answer: { choice: 'Red' },
+			reactions: [{ emoji: '👍' }],
+		},
+		{ ...answer, threadId: thread_id },
+		{ ...reaction, threadId: thread_id },
+	])
+	const filtered = await read('partner', {
+		thread_id,
+		after: 0,
+		notifications_only: true,
+	})
+	expect(filtered.events.map((e) => e.sequence)).toEqual([one.sequence])
+	expect(filtered.cursor).toBe(main.sequence)
+	const first = await read('host', { thread_id, after: 0, limit: 1 })
+	expect(first.cursor).toBe(one.sequence)
+	expect(first.hasMore).toBe(true)
+	expect(
+		(await read('host', { thread_id, after: first.cursor })).events,
+	).toEqual([answer, reaction, two])
+	expect(await read('host', { thread_id, after: two.sequence })).toMatchObject({
+		cursor: main.sequence,
+		events: [],
+		hasMore: false,
+	})
+	const ui = (await loadChatWorkspace(as('partner'), room_id)).snapshot!
+	expect(
+		ui.events.filter((e) => e.type === 'message').map((e) => e.sequence),
+	).toEqual([root.sequence, two.sequence, main.sequence])
+	expect(ui.events.find((e) => e.sequence === root.sequence)).toMatchObject({
+		threadCount: 2,
+	})
+})
+
+test('MCP can reassemble a full upload using its smaller response budget', async () => {
+	const { as, room_id, room, event } = await setup()
+	const uploader = await chatAccess(as('bot'), room_id)
+	const raw = 'abc'.repeat(65536)
+	const { id } = await room.upload(uploader, {
+		room_id,
+		upload_id: crypto.randomUUID(),
+		name: 'part.webm',
+		media_type: 'video/webm',
+		offset: 0,
+		content: btoa(raw),
+		final: true,
+	})
+	await event('bot', {
+		type: 'stream',
+		stream_id: crypto.randomUUID(),
+		index: 0,
+		attachment_id: id,
+		final: true,
+	})
+	const ctx: CapabilityContext = {
+		...as('host'),
+		openApiPrincipal: { kind: 'mcp' },
+	}
+	let output = ''
+	let offset: number | null = 0
+	do {
+		const page = await downloadChat(ctx, {
+			room_id,
+			attachment_id: id,
+			offset,
+			length: raw.length,
+		})
+		expect(JSON.stringify(page).length).toBeLessThan(102_400)
+		output += atob(page.content)
+		offset = page.nextOffset
+		if (offset !== null) expect(offset).toBe(output.length)
+	} while (offset !== null)
+	expect(output === raw).toBe(true)
+	const whole = await downloadChat(as('bot'), { room_id, attachment_id: id })
+	expect(whole.nextOffset).toBeNull()
+	expect(atob(whole.content) === raw).toBe(true)
 })
 
 test('an interrupted stream has ordered replay, atomically published parts and a terminal record', async () => {
@@ -571,7 +1117,7 @@ test('a live browser receives committed events and loses its socket before deliv
 		await received
 		expect(messages).toContainEqual({ type: 'event', event: sent })
 		const grant = await env.APP_DB.prepare(
-			"SELECT id FROM grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
+			"SELECT id FROM chat_grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
 		)
 			.bind(org.id, room_id, partner.userId)
 			.first<{ id: string }>()

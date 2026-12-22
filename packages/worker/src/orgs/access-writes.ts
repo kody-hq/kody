@@ -1,3 +1,4 @@
+import { grantTableForResource } from '#worker/repos/grants.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	IllegalStateTransitionError,
@@ -473,9 +474,10 @@ export async function planGrantUpsert(input: {
 		throw new Error('A grant needs at least one permission.')
 	}
 	const now = new Date().toISOString()
+	const table = grantTableForResource(input.resourceType)
 	const existing = await input.db
 		.prepare(
-			`SELECT id, expires_at FROM grants
+			`SELECT id, expires_at FROM ${table}
 			 WHERE org_id = ?
 			   AND resource_type = ?
 			   AND resource_id = ?
@@ -502,7 +504,7 @@ export async function planGrantUpsert(input: {
 		statements.push(
 			input.db
 				.prepare(
-					`UPDATE grants
+					`UPDATE ${table}
 					 SET preset = ?, updated_at = ?, created_by_user_id = ?, origin = ?,
 					     expires_at = ?
 					 WHERE id = ? AND org_id = ?${andLiveDeletedAtSql()}`,
@@ -524,7 +526,7 @@ export async function planGrantUpsert(input: {
 		statements.push(
 			input.db
 				.prepare(
-					`INSERT INTO grants (
+					`INSERT INTO ${table} (
 						id, org_id, resource_type, resource_id, subject_type, subject_id,
 						preset, created_by_user_id, created_at, updated_at, origin, expires_at
 					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -549,7 +551,7 @@ export async function planGrantUpsert(input: {
 		statements.push(
 			input.db
 				.prepare(
-					`UPDATE grants SET allow_unmappable_credential_changes = ?
+					`UPDATE ${table} SET allow_unmappable_credential_changes = ?
 					 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 				)
 				.bind(
@@ -617,7 +619,7 @@ export async function softDeleteGrant(input: {
 	const existing = await input.db
 		.prepare(
 			`SELECT id, resource_type, resource_id, subject_type, subject_id
-			 FROM grants
+			 FROM all_grants
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 		)
 		.bind(input.grantId, input.orgId)
@@ -639,7 +641,7 @@ export async function softDeleteGrant(input: {
 			bumpAccessEpochStatement(input.db, input.orgId),
 			input.db
 				.prepare(
-					`UPDATE grants
+					`UPDATE ${grantTableForResource(existing.resource_type)}
 				 SET deleted_at = ?, updated_at = ?
 				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 				)
@@ -1029,7 +1031,7 @@ export async function listGrants(input: {
 			        g.expires_at AS expires_at,
 			        g.allow_unmappable_credential_changes AS allow_unmappable_credential_changes,
 			        gp.permission AS permission
-			 FROM grants g
+			 FROM all_grants g
 			 LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
 			 WHERE ${where.join(' AND ')}${andLiveDeletedAtSql('g')}
 			 ORDER BY g.created_at ASC, g.id ASC, gp.permission ASC`,

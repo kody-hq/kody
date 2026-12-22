@@ -8,12 +8,19 @@ import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts
 import { resolvePersonId } from '#mcp/capabilities/access/shared.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import type { ChatAction } from '#universal/kody-chat.ts'
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
-import { listGrants, upsertGrant } from '#worker/orgs/access-writes.ts'
 import {
+	authorizeOrgWide,
+	invalidateRequestPermissions,
+} from '#worker/authorization/authorize.ts'
+import { findMemberRole } from '#worker/orgs/creator-access.ts'
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
+import { planProfileCreatorGrants } from '#worker/profiles/creator-grants.ts'
+import { listGrants, planGrantUpsert } from '#worker/orgs/access-writes.ts'
+import {
+	commitOrgAuditOutbox,
+	orgAuditOutboxInsertStatement,
 	orgAuditWriterFromCaller,
-	runAppDbBatchWithOrgAudit,
+	planOrgAuditOutbox,
 } from '#worker/orgs/org-audit.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { chatAccess, requireActor, type ChatViewer } from './access.ts'
@@ -87,6 +94,88 @@ export async function inviteChatPerson(
 	return invitee
 }
 
+/** The directory entry, creator (including any profile), peer grants, access
+ * epochs and audit outbox rows must all commit or roll back together. Never
+ * repair an existing conversation by regranting previously revoked access. */
+async function insertRoom(
+	ctx: CapabilityContext,
+	name: string,
+	other: string | null,
+) {
+	const { env, callerContext } = ctx
+	const request = requireMcpRequest(callerContext)
+	const { userId } = requireActor(request)
+	const orgId = request.org.id
+	const profileId = request.credential.profileId
+	const db = env.APP_DB
+	const id = crypto.randomUUID()
+	const kind = other ? 'direct' : 'room'
+	const audit = orgAuditWriterFromCaller(env, callerContext)
+	const audits = [
+		planOrgAuditOutbox(audit, {
+			orgId,
+			resourceType: 'chat',
+			resourceId: id,
+			action: 'chat.created',
+			details: { kind },
+		}),
+	]
+	const statements = [
+		db
+			.prepare(
+				`INSERT INTO chat_rooms(org_id,id,name,kind,created_by,direct_user_id,created_at)
+			 VALUES (?,?,?,?,?,?,?)`,
+			)
+			.bind(
+				orgId,
+				id,
+				other ? 'Direct conversation' : name,
+				kind,
+				userId,
+				other,
+				new Date().toISOString(),
+			),
+	]
+	const resource = { resourceType: 'chat', resourceId: id } as const
+	const [role, profile] = await Promise.all([
+		findMemberRole(db, { orgId, userId }),
+		profileId
+			? planProfileCreatorGrants({
+					db,
+					orgId,
+					profileId,
+					createdByUserId: userId,
+					resources: [resource],
+				})
+			: [],
+	])
+	if (profileId && !profile.length)
+		throw new McpCallerError('The creating profile is no longer available.')
+	statements.push(...profile.flat())
+	async function planPerson(person: string, creator: boolean) {
+		const grant = await planGrantUpsert({
+			db,
+			orgId,
+			...resource,
+			subject: { type: 'user', id: person },
+			preset: creator ? 'manage' : 'contribute',
+			permissions: null,
+			createdByUserId: userId,
+			origin: creator ? 'created' : 'manual',
+		})
+		statements.push(...grant.statements)
+		audits.push(planOrgAuditOutbox(audit, grant.event))
+	}
+	if (role && !roleHasFullAccess(role)) await planPerson(userId, true)
+	if (other) await planPerson(other, false)
+	await db.batch([
+		...statements,
+		...audits.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
+	])
+	await Promise.all(audits.map((plan) => commitOrgAuditOutbox(audit, plan)))
+	return { id, created_by: userId }
+}
+
 export async function createChatRoom(
 	ctx: CapabilityContext,
 	input: Extract<ChatAction, { type: 'create' }>,
@@ -112,74 +201,33 @@ export async function createChatRoom(
 	const other = input.username ? await chatPerson(db, input.username) : null
 	if (other === userId)
 		throw new McpCallerError('Choose another person for a direct conversation.')
-	const id = crypto.randomUUID()
-	const audit = orgAuditWriterFromCaller(env, callerContext)
-	const now = new Date().toISOString()
-	// An insert with a predicate keeps concurrent attempts at a DM in one
-	// workspace on a single thread. The display name is resolved per reader.
-	const pair = `org_id=? AND kind='direct'
-		AND ((created_by=? AND direct_user_id=?) OR (created_by=? AND direct_user_id=?))`
-	const keys = [orgId, userId, other, other, userId]
-	const { changed } = await runAppDbBatchWithOrgAudit({
-		appDb: db,
-		audit,
-		onlyIfChanged: true,
-		statements: [
-			db
-				.prepare(`INSERT INTO chat_rooms(org_id,id,name,kind,created_by,direct_user_id,created_at)
-			SELECT ?,?,?,?,?,?,? ${other ? 'WHERE NOT EXISTS (SELECT 1 FROM chat_rooms WHERE deleted_at IS NULL AND ' + pair + ')' : ''}`)
-				.bind(
-					orgId,
-					id,
-					other ? 'Direct conversation' : input.name,
-					kind,
-					userId,
-					other,
-					now,
-					...(other ? keys : []),
-				),
-		],
-		event: {
-			orgId,
-			resourceType: 'chat',
-			resourceId: id,
-			action: 'chat.created',
-			details: { kind },
-		},
-	})
-	if (!changed) {
-		const existing = await db
-			.prepare(`SELECT id FROM chat_rooms WHERE deleted_at IS NULL AND ${pair}`)
-			.bind(...keys)
-			.first<{ id: string }>()
-		if (!existing)
-			throw new McpCallerError('The conversation changed. Try again.')
-		return { room: (await chatAccess(ctx, existing.id)).room }
+	const existingPair = () =>
+		db
+			.prepare(
+				`SELECT id, created_by FROM chat_rooms WHERE org_id=? AND deleted_at IS NULL
+			AND kind='direct' AND created_by <> 'deleted-user' AND direct_user_id <> 'deleted-user'
+			AND min(created_by, direct_user_id)=min(?,?) AND max(created_by, direct_user_id)=max(?,?)`,
+			)
+			.bind(orgId, userId, other, userId, other)
+			.first<{ id: string; created_by: string }>()
+	let entry = other ? await existingPair() : null
+	if (!entry) {
+		try {
+			entry = await insertRoom(ctx, input.name, other)
+		} catch (error) {
+			// The pair's unique index chooses a winner when both people start
+			// the DM together. The losing batch leaves no grants or audit rows.
+			if (!other || !String(error).includes('UNIQUE constraint failed'))
+				throw error
+			entry = await existingPair()
+			if (!entry) throw error
+		}
 	}
-	await grantCreatorAccess({
-		env,
-		orgId,
-		creatorRequest: request,
-		creatorUserId: userId,
-		creatorProfileId: request.credential.profileId,
-		resources: [{ resourceType: 'chat', resourceId: id }],
-		audit,
-	})
-	if (other) {
-		// Direct conversations never enter the generic sharing picker.
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'chat',
-			resourceId: id,
-			subject: { type: 'user', id: other },
-			preset: 'contribute',
-			permissions: null,
-			createdByUserId: userId,
-			audit,
-		})
-	}
+	invalidateRequestPermissions(request)
+	const { id } = entry
 	const viewer = await chatAccess(ctx, id)
+	// The creator can retry the idempotent first room event after an RPC failure.
+	if (entry.created_by !== userId) return { room: viewer.room }
 	await withDeadline(
 		{ label: 'chat_room.create', timeoutMs: outboundTimeoutMs.durableObject },
 		() => chatRoomRpc(env, orgId, id).command(viewer, input),

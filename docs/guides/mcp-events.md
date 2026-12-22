@@ -57,8 +57,14 @@ workspace. Kody
 on filtered subscriptions and again on delivery. Mentions reach addressed
 accounts only, and direct conversations stay between their participants. The
 webhook's `data` contains the same untrusted cursor notice a package receives.
-Deduplicate by `eventId` and resume history with `chatRead`. Obtain explicit
-user opt-in before acting automatically.
+Choose `chat.stream` for all context parts, `chat.media` for recordings,
+`chat.transcript` for timed lines or `chat.thread` for thread messages. A linked
+transcript and its recording share a `thread_id`. Call `chatStreamRead` with the
+notice's `stream_id` and part index to retrieve the content. The speaker is a
+claim by the publisher. Only future notices are delivered after verification.
+Use `chatRead` or `chatStreamRead` for earlier history. Deduplicate by `eventId`
+and resume history with `chatRead`. Obtain explicit user opt-in before acting
+automatically.
 
 ## Opt a package topic into MCP
 

@@ -699,11 +699,17 @@ export async function grantToProfile(
  */
 export async function revokeProfileGrant(
 	caller: ProfilesCaller,
-	grant: { grantId: string; profileId: string; orgId: string },
+	grant: {
+		grantId: string
+		profileId: string
+		orgId: string
+		resourceType: string
+	},
 ) {
 	await loadAuthorizedChain(caller, grant.profileId, 'edit')
 	await removeProfileGrant({
 		db: caller.env.APP_DB,
+		resourceType: grant.resourceType,
 		orgId: grant.orgId,
 		grantId: grant.grantId,
 	})

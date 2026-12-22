@@ -48,6 +48,12 @@ export function withLiveChanges(
 			event.target === message.sequence
 		)
 			message = updateMessage(message, event)
+		if (
+			event.type === 'message' &&
+			event.threadId === message.sequence &&
+			(event.threadPosition ?? 0) > (message.threadCount ?? 0)
+		)
+			message = { ...message, threadCount: event.threadPosition }
 	}
 	return message
 }
@@ -66,6 +72,30 @@ function appendEvents(events: Array<ChatEvent>, additions: Array<ChatEvent>) {
 			const message = result[index]
 			if (message?.type === 'message')
 				result[index] = updateMessage(message, event)
+		}
+		if (event.type === 'message' && event.threadId && event.threadPosition) {
+			// A recording and its transcript point to the same discussion.
+			for (const [index, root] of result.entries()) {
+				if (
+					((root.type === 'message' && root.sequence === event.threadId) ||
+						(root.type === 'media' && root.threadId === event.threadId)) &&
+					(root.threadCount ?? 0) < event.threadPosition
+				)
+					result[index] = { ...root, threadCount: event.threadPosition }
+			}
+		}
+		// A stream may have accumulated replies before its terminal record.
+		if (event.type === 'media' && event.threadId) {
+			const last = result.findLast(
+				(e) => e.type === 'message' && e.threadId === event.threadId,
+			)
+			if (
+				last?.type === 'message' &&
+				(last.threadPosition ?? 0) > (event.threadCount ?? 0)
+			) {
+				result.push({ ...event, threadCount: last.threadPosition })
+				continue
+			}
 		}
 		result.push(event)
 	}
@@ -103,6 +133,7 @@ export class ChatSession {
 	readonly roomId: string
 	private state: RoomState
 	private listeners = new Set<() => void>()
+	private threadListeners = new Set<(additions: Array<ChatEvent>) => void>()
 	private queued = new Map<number, ChatEvent>()
 	private target: number
 	private socket?: WebSocket
@@ -132,6 +163,21 @@ export class ChatSession {
 	subscribe = (listener: () => void) => {
 		this.listeners.add(listener)
 		return () => this.listeners.delete(listener)
+	}
+
+	// Only open threads require a separate history window. Live delivery and
+	// reconnect replay both flow through the room's contiguous sequence below.
+	onEvents(listener: (additions: Array<ChatEvent>) => void) {
+		this.threadListeners.add(listener)
+		return () => {
+			this.threadListeners.delete(listener)
+		}
+	}
+
+	async readThread(thread_id: number, before?: number): Promise<ChatSnapshot> {
+		return readChat({
+			data: { orgSlug: this.orgSlug, room_id: this.roomId, thread_id, before },
+		})
 	}
 
 	private publish(
@@ -168,10 +214,29 @@ export class ChatSession {
 			snapshot.activeStreams?.map((stream) => [stream.streamId, stream]),
 		)
 		for (const event of additions) {
+			if (event.type === 'message' && event.threadId && event.threadPosition) {
+				for (const [key, stream] of activeStreams)
+					if (
+						stream.threadId === event.threadId &&
+						event.threadPosition > (stream.threadCount ?? 0)
+					)
+						activeStreams.set(key, {
+							...stream,
+							threadCount: event.threadPosition,
+						})
+			}
 			if (event.type !== 'media') continue
+			const stream = activeStreams.get(event.streamId)
 			if (event.final) activeStreams.delete(event.streamId)
-			else activeStreams.set(event.streamId, event)
+			else
+				activeStreams.set(
+					event.streamId,
+					stream?.threadCount
+						? { ...event, threadCount: stream.threadCount }
+						: event,
+				)
 		}
+		for (const listener of this.threadListeners) listener(additions)
 		let history = appendEvents(snapshot.events, additions)
 		let hasMore = snapshot.hasMore
 		if (this.following && history.length > 500) {

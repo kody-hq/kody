@@ -42,7 +42,7 @@ export class ChatRoom extends DurableObject<Env> {
 	private mediaQueue: Promise<unknown> = Promise.resolve()
 	private delivering?: Promise<void>
 	private purging?: Promise<void>
-	private waiters = new Set<() => void>()
+	private waiters = new Map<() => void, string | undefined>()
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
@@ -114,11 +114,17 @@ export class ChatRoom extends DurableObject<Env> {
 		)
 	}
 
-	private wake() {
-		for (const finish of this.waiters) finish()
+	private wake(events?: Array<ChatEvent>) {
+		for (const [finish, stream] of this.waiters)
+			if (
+				!stream ||
+				!events ||
+				events.some((e) => e.type === 'media' && e.streamId === stream)
+			)
+				finish()
 	}
 
-	private wait(ms: number) {
+	private wait(ms: number, stream?: string) {
 		if (this.waiters.size >= 512)
 			throw new McpCallerError('This room is busy. Retry from the same cursor.')
 		return new Promise<void>((resolve) => {
@@ -128,7 +134,7 @@ export class ChatRoom extends DurableObject<Env> {
 				resolve()
 			}
 			const timer = setTimeout(finish, ms)
-			this.waiters.add(finish)
+			this.waiters.set(finish, stream)
 		})
 	}
 
@@ -136,7 +142,7 @@ export class ChatRoom extends DurableObject<Env> {
 		const events: Array<ChatEvent> = []
 		const head = this.history.head
 		for (let i = before + 1; i <= head; i++) events.push(this.history.event(i))
-		if (events.length) this.wake()
+		if (events.length) this.wake(events)
 		this.live.broadcast(
 			events,
 			presence || events.some((e) => e.type === 'control'),
@@ -189,6 +195,16 @@ export class ChatRoom extends DurableObject<Env> {
 		})
 	}
 
+	private async reauthorize(viewer: ChatViewer, proof?: ChatSession) {
+		if (
+			!proof ||
+			!this.scope ||
+			this.purging ||
+			!(await canReceiveChat(this.env, proof, viewer.room.id))
+		)
+			throw new McpCallerError('Chat access expired. Sign in again.')
+	}
+
 	async read(viewer: ChatViewer, input: RoomRead, proof?: ChatSession) {
 		return callerResult(async (): Promise<ChatSnapshot> => {
 			this.files(viewer)
@@ -217,12 +233,7 @@ export class ChatRoom extends DurableObject<Env> {
 			}
 			if (input.wait_ms && input.after === this.history.head) {
 				await this.wait(input.wait_ms)
-				if (
-					!proof ||
-					!this.scope ||
-					!(await canReceiveChat(this.env, proof, viewer.room.id))
-				)
-					throw new McpCallerError('Chat access expired. Sign in again.')
+				await this.reauthorize(viewer, proof)
 			}
 			this.members.check(viewer)
 			return {
@@ -352,7 +363,7 @@ export class ChatRoom extends DurableObject<Env> {
 		streamId: string,
 		from: number,
 		limit: number,
-		waitForPart = false,
+		waitForPart: boolean | { ms: number; proof: ChatSession } = false,
 	) {
 		return callerResult(async () => {
 			this.files(viewer)
@@ -370,31 +381,46 @@ export class ChatRoom extends DurableObject<Env> {
 					)
 					.toArray()[0]
 			let meta = metadata()
-			if (!meta) throw new McpCallerError('Recording not found in this room.')
+			if (!meta) throw new McpCallerError('Stream not found in this room.')
 			if (waitForPart && from > meta.lastIndex && !meta.ended) {
-				await this.wait(10_000)
+				// The website byte stream checks the browser session in its pull loop.
+				// RPC clients need a fresh grant check before receiving any new metadata.
+				await this.wait(
+					waitForPart === true ? 10_000 : waitForPart.ms,
+					streamId,
+				)
+				if (waitForPart !== true)
+					await this.reauthorize(viewer, waitForPart.proof)
 				this.members.check(viewer)
 				meta = metadata()
-				if (!meta) throw new McpCallerError('Recording unavailable.')
+				if (!meta) throw new McpCallerError('Stream unavailable.')
 			}
-			const rows = this.history.sql
-				.exec<{ event: string }>(
-					`SELECT e.event FROM stream_parts s JOIN events e ON e.sequence=s.sequence
-				WHERE s.stream=? AND s.part>=? ORDER BY s.part LIMIT ?`,
-					streamId,
-					from,
-					Math.min(100, limit) + 1,
+			const rows = this.history.sql.exec<{ event: string }>(
+				`SELECT e.event FROM stream_parts s JOIN events e ON e.sequence=s.sequence
+ WHERE s.stream=? AND s.part>=? ORDER BY s.part LIMIT ?`,
+				streamId,
+				from,
+				Math.min(100, limit) + 1,
+			)
+			// Bound the serialized response, including multibyte captions, below
+			// the 100 KiB MCP api tool limit. A short page still advances by next.
+			const parts: Array<Extract<ChatEvent, { type: 'media' }>> = []
+			const encoder = new TextEncoder()
+			let size = 0,
+				hasMore = false
+			for (const row of rows) {
+				size += encoder.encode(row.event).byteLength
+				if (parts.length >= limit || (parts.length && size > 88 * 1024)) {
+					hasMore = true
+					break
+				}
+				parts.push(
+					JSON.parse(row.event) as Extract<ChatEvent, { type: 'media' }>,
 				)
-				.toArray()
-			const parts = rows
-				.slice(0, limit)
-				.map(
-					(row) =>
-						JSON.parse(row.event) as Extract<ChatEvent, { type: 'media' }>,
-				)
+			}
 			return {
 				parts,
-				hasMore: rows.length > limit,
+				hasMore,
 				next: from + parts.length,
 				mediaType: meta.mediaType,
 				bytes: meta.bytes,

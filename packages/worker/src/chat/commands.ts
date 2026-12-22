@@ -1,7 +1,8 @@
-import type {
-	ChatAction,
-	ChatEvent,
-	ChatMessage,
+import {
+	type ChatAction,
+	type ChatEvent,
+	type ChatMessage,
+	chatTranscriptType,
 } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatViewer } from './access.ts'
@@ -153,6 +154,7 @@ export class ChatCommands {
 			text = '',
 			attachments = [],
 			reply_to: replyTo = null,
+			thread_id: threadId,
 			question = null,
 			client_id: clientId = null,
 		} = command
@@ -176,6 +178,7 @@ export class ChatCommands {
 				prior.type !== 'message' ||
 				prior.text !== text ||
 				prior.replyTo !== replyTo ||
+				prior.threadId !== threadId ||
 				JSON.stringify(prior.question) !== JSON.stringify(question) ||
 				JSON.stringify(prior.attachments.map((a) => a.id)) !==
 					JSON.stringify(attachments)
@@ -185,9 +188,17 @@ export class ChatCommands {
 				)
 			return prior
 		}
-		if (replyTo) this.history.message(replyTo)
+		if (replyTo && this.history.message(replyTo).threadId !== threadId)
+			throw new McpCallerError(
+				'Quote a message from the same conversation or thread.',
+			)
+		const base = this.base(viewer)
 		const event: ChatMessage = {
-			...this.base(viewer),
+			...base,
+			...(threadId && {
+				threadId,
+				threadPosition: this.history.addReply(threadId, base.sequence),
+			}),
 			type: 'message',
 			text,
 			replyTo,
@@ -208,7 +219,7 @@ export class ChatCommands {
 
 	private answer(viewer: ChatViewer, command: Action<'answer'>) {
 		const { sequence: target, choice } = command
-		const { question } = this.history.message(target)
+		const { question, threadId } = this.history.message(target)
 		const row = this.history.sql
 			.exec<{ person: string; answer: number | null }>(
 				'SELECT person,answer FROM questions WHERE target=?',
@@ -241,6 +252,7 @@ export class ChatCommands {
 		const event = this.history.append(viewer, {
 			...this.base(viewer),
 			type: 'answer',
+			...(threadId && { threadId }),
 			target,
 			choice,
 		})
@@ -259,7 +271,7 @@ export class ChatCommands {
 			[...segmenter.segment(emoji)].length !== 1
 		)
 			throw new McpCallerError('Choose a single emoji.')
-		this.history.message(target)
+		const { threadId } = this.history.message(target)
 		const { sql } = this.history
 		const params = [target, viewer.actor.id, emoji]
 		const prior = sql
@@ -283,6 +295,7 @@ export class ChatCommands {
 		const event = this.history.append(viewer, {
 			...this.base(viewer),
 			type: 'reaction',
+			...(threadId && { threadId }),
 			target,
 			emoji,
 			active,
@@ -329,7 +342,36 @@ export class ChatCommands {
 		command: Action<'stream'>,
 		interrupted = false,
 	) {
-		const { index, stream_id: streamId, attachment_id: id, final } = command
+		const {
+			index,
+			stream_id: streamId,
+			attachment_id: id,
+			final,
+			title,
+			audio_layout,
+			source_stream_id,
+			cues,
+		} = command
+		if (index && (source_stream_id || audio_layout))
+			throw new McpCallerError(
+				'Set the source recording or audio layout on part zero only.',
+			)
+		if ((cues && id) || (source_stream_id && !cues) || (audio_layout && !id))
+			throw new McpCallerError(
+				'Choose a file or transcript lines. A source recording belongs only on a transcript.',
+			)
+		if (
+			cues?.some(
+				(line, i) =>
+					line.end_ms <= line.start_ms ||
+					(i > 0 && line.start_ms < cues[i - 1]!.start_ms),
+			)
+		)
+			throw new McpCallerError(
+				'Use increasing transcript start times and a later end time per line.',
+			)
+		if (index && title)
+			throw new McpCallerError('Set the stream title on part zero only.')
 		const { sql } = this.history
 		const receipt = `media:${streamId}:${index}`
 		const prior = this.history.receipt(viewer.actor, receipt)
@@ -337,6 +379,11 @@ export class ChatCommands {
 			if (
 				prior.type !== 'media' ||
 				prior.attachment?.id !== id ||
+				(!index &&
+					(prior.title !== title ||
+						prior.sourceStreamId !== source_stream_id ||
+						(!source_stream_id && prior.audioLayout !== audio_layout))) ||
+				JSON.stringify(prior.cues) !== JSON.stringify(cues) ||
 				prior.final !== final
 			)
 				throw new McpCallerError(
@@ -350,15 +397,28 @@ export class ChatCommands {
 				last_index: number
 				media_type: string
 				ended: number
+				root: number
+				title: string | null
+				source: string | null
+				layout: 'mixed' | 'tab-mic' | null
+				last_start: number | null
 			}>(
-				'SELECT actor,last_index,media_type,ended FROM streams WHERE id=?',
+				`SELECT s.actor,s.last_index,s.media_type,s.ended,
+ coalesce(json_extract(e.event,'$.threadId'),p.sequence) AS root,
+ json_extract(e.event,'$.title') AS title, json_extract(e.event,'$.sourceStreamId') AS source,
+ json_extract(e.event,'$.audioLayout') AS layout,
+ json_extract(last.event,'$.cues[#-1].start_ms') AS last_start
+ FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=0
+ JOIN events e ON e.sequence=p.sequence
+ JOIN stream_parts tail ON tail.stream=s.id AND tail.part=s.last_index
+ JOIN events last ON last.sequence=tail.sequence WHERE s.id=?`,
 				streamId,
 			)
 			.toArray()[0]
 		if (
 			(stream && (stream.actor !== viewer.actor.id || stream.ended)) ||
 			index !== (stream ? stream.last_index + 1 : 0) ||
-			(!id && (!stream || !final))
+			(!id && !cues && (!stream || !final))
 		)
 			throw new McpCallerError(
 				'Append the next part of your open stream, starting at index 0.',
@@ -370,17 +430,49 @@ export class ChatCommands {
 				.exec<{ n: number }>('SELECT count(*) n FROM streams WHERE ended=0')
 				.one().n >= 16
 		)
-			throw new McpCallerError('This room already has 16 active broadcasts.')
+			throw new McpCallerError('This room already has 16 active streams.')
 		const attachment = id ? this.media.claim(viewer.actor.id, [id])[0]! : null
-		const mediaType = attachment?.mediaType ?? stream?.media_type
+		const mediaType = cues
+			? chatTranscriptType
+			: (attachment?.mediaType ?? stream?.media_type)
+		if (attachment?.mediaType.toLowerCase() === chatTranscriptType)
+			throw new McpCallerError('Use cues to publish a transcript.')
+		if (audio_layout && !/^(audio|video)\//i.test(mediaType ?? ''))
+			throw new McpCallerError('An audio layout requires audio or video.')
 		if (
-			!mediaType ||
-			!/^(audio|video)\//.test(mediaType) ||
-			(stream && stream.media_type !== mediaType)
+			cues &&
+			stream?.last_start != null &&
+			cues[0]!.start_ms < stream.last_start
 		)
+			throw new McpCallerError('Continue the transcript in start time order.')
+		if (!mediaType || (stream && stream.media_type !== mediaType))
 			throw new McpCallerError(
-				'All parts must use the same audio or video format.',
+				'Use the same media type for every part of a stream.',
 			)
+		const base = this.base(viewer)
+		const streamTitle = title ?? stream?.title
+		const sourceStreamId = source_stream_id ?? stream?.source
+		let audioLayout = audio_layout ?? stream?.layout
+		let root = stream?.root ?? base.sequence
+		if (source_stream_id) {
+			const source = sql
+				.exec<{
+					sequence: number
+					media_type: string
+					layout: 'tab-mic' | 'mixed' | null
+				}>(
+					`SELECT p.sequence,s.media_type,json_extract(e.event,'$.audioLayout') AS layout FROM streams s JOIN stream_parts p
+ ON p.stream=s.id AND p.part=0 JOIN events e ON e.sequence=p.sequence WHERE s.id=?`,
+					source_stream_id,
+				)
+				.toArray()[0]
+			if (!source || !/^(audio|video)\//i.test(source.media_type))
+				throw new McpCallerError(
+					'Choose an audio or video stream in this room as the transcript source.',
+				)
+			root = source.sequence
+			audioLayout = source.layout
+		}
 		sql.exec(
 			`INSERT INTO streams(id,actor,last_index,media_type,ended,bytes,expires,broadcaster) VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET last_index=excluded.last_index,ended=excluded.ended,
@@ -397,8 +489,13 @@ export class ChatCommands {
 		const event = this.history.append(
 			viewer,
 			{
-				...this.base(viewer),
+				...base,
 				type: 'media',
+				threadId: root,
+				...(audioLayout && { audioLayout }),
+				...(sourceStreamId && { sourceStreamId }),
+				...(cues && { cues }),
+				...(streamTitle && { title: streamTitle }),
 				mediaType,
 				...(interrupted ? { interrupted: true } : {}),
 				index,

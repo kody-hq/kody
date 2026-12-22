@@ -173,12 +173,15 @@ export function Composer({
 	session,
 	ref,
 	onSent,
+	threadId,
 }: {
 	snapshot: ChatSnapshot
 	session: ChatSession
 	ref: Ref<ComposerHandle>
 	onSent: () => void
+	threadId?: number
 }) {
+	const prefix = threadId ? 'chat-thread' : 'chat'
 	const [text, setText] = useState('')
 	const [caret, setCaret] = useState<number | null>(null)
 	const [choice, setChoice] = useState(0)
@@ -296,6 +299,7 @@ export function Composer({
 				type: 'send',
 				room_id: room.id,
 				client_id: id,
+				thread_id: threadId,
 				text: text.trim(),
 				reply_to: reply?.sequence,
 				question: question ?? undefined,
@@ -439,7 +443,7 @@ export function Composer({
 			{mentions ? (
 				<Inline
 					gap="xs"
-					id="chat-mentions"
+					id={`${prefix}-mentions`}
 					role="listbox"
 					aria-label="Mention suggestions"
 					css={{
@@ -453,7 +457,7 @@ export function Composer({
 							key={option}
 							type="button"
 							size="xs"
-							id={`chat-mention-${index}`}
+							id={`${prefix}-mention-${index}`}
 							role="option"
 							tabIndex={-1}
 							aria-selected={index === selected}
@@ -468,13 +472,13 @@ export function Composer({
 			) : null}
 			<Textarea
 				ref={input}
-				id="chat-composer"
-				aria-label="Message"
+				id={`${prefix}-composer`}
+				aria-label={threadId ? 'Reply in thread' : 'Message'}
 				autoComplete="off"
 				aria-autocomplete="list"
-				aria-controls={mentions ? 'chat-mentions' : undefined}
+				aria-controls={mentions ? `${prefix}-mentions` : undefined}
 				aria-activedescendant={
-					mentions ? `chat-mention-${selected}` : undefined
+					mentions ? `${prefix}-mention-${selected}` : undefined
 				}
 				rows={1}
 				maxLength={16_000}
@@ -483,11 +487,13 @@ export function Composer({
 						? 'Conversation paused'
 						: question
 							? 'What would you like to ask?'
-							: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
+							: threadId
+								? 'Reply in thread'
+								: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
 				}
 				value={text}
 				readOnly={busy}
-				aria-describedby="chat-compose-help"
+				aria-describedby={`${prefix}-compose-help`}
 				onChange={(event) =>
 					change(event.currentTarget.value, event.currentTarget.selectionStart)
 				}
@@ -628,7 +634,7 @@ export function Composer({
 					/>
 				</Inline>
 				<span
-					id="chat-compose-help"
+					id={`${prefix}-compose-help`}
 					css={{
 						...muted,
 						fontSize: typography.fontSize.xs,
@@ -644,7 +650,7 @@ export function Composer({
 				{!recording ? (
 					<Button
 						type="submit"
-						aria-label="Send message"
+						aria-label={threadId ? 'Send reply' : 'Send message'}
 						title="Send message"
 						pending={task.pending}
 						disabled={!canSend}

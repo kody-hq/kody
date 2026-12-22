@@ -493,10 +493,7 @@ function sanitizeRow(
 	const redactedColumns = accountExportRedactedColumnsByTable[table] ?? []
 	// Reaching a Chat grant through its creator must not reveal the peer's
 	// stable id, which the room directory itself redacts.
-	const chatUserGrant =
-		table === 'grants' &&
-		row.resource_type === 'chat' &&
-		row.subject_type === 'user'
+	const chatUserGrant = table === 'chat_grants' && row.subject_type === 'user'
 	const foreignUserIdColumns =
 		accountExportForeignUserIdColumnsByTable[table] ?? []
 	const ownedIds = new Set<string>(

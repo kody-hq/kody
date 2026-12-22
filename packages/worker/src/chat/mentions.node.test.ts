@@ -65,7 +65,7 @@ function setup() {
 		INSERT INTO chat_rooms (org_id, id, kind, name, created_by, created_at)
 			VALUES ('org', '${roomId}', 'room', 'Internal launch', 'author', 'now'),
 				('org', 'other-room', 'room', 'Other room', 'author', 'now');
-		INSERT INTO grants
+		INSERT INTO chat_grants
 			(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
 			VALUES
 			('external', 'org', 'chat', '${roomId}', 'user', 'guest', 'author', 'now', 'now'),
@@ -126,8 +126,8 @@ test('direct names, live team members and question targets need read access to t
 	expect(
 		await resolveChatMentions({ ...mentions, text: '', questionTo: 'beck' }),
 	).toEqual([])
-	sqlite.exec(`UPDATE grants SET expires_at = '2000-01-01' WHERE id = 'external';
-		UPDATE grants SET deleted_at = 'now' WHERE id = 'team'`)
+	sqlite.exec(`UPDATE chat_grants SET expires_at = '2000-01-01' WHERE id = 'external';
+		UPDATE chat_grants SET deleted_at = 'now' WHERE id = 'team'`)
 	expect(await resolveChatMentions({ ...mentions, text })).toEqual([])
 	expect(sendWebPush).not.toHaveBeenCalled()
 })
@@ -138,7 +138,7 @@ test('team autocomplete and expansion respect the sender’s credential scopes a
 	sqlite.exec(`
 		INSERT INTO profiles (id, org_id, name, acting_user_id, created_by_user_id, depth, created_at, updated_at)
 			VALUES ('bot', 'org', 'Bot', 'author', 'author', 1, 'now', 'now');
-		INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+		INSERT INTO chat_grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
 			VALUES ('restricted', 'org', 'chat', '${roomId}', 'profile', 'bot', 'author', 'now', 'now');
 		INSERT INTO grant_permissions VALUES ('restricted', 'chat:read');
 	`)
@@ -341,7 +341,7 @@ test('delivery rechecks queued people, grants, the organization and the room', a
 		UPDATE users SET suspended_at = 'now' WHERE stable_user_id = 'admin';
 		UPDATE users SET deleting_at = 'now' WHERE stable_user_id = 'reader';
 		UPDATE users SET deleted_at = 'now' WHERE stable_user_id = 'author';
-		UPDATE grants SET deleted_at = 'now' WHERE id = 'external';`)
+		UPDATE chat_grants SET deleted_at = 'now' WHERE id = 'external';`)
 	await notify()
 	expect(await resolve()).toEqual([])
 	sqlite.exec(

@@ -49,7 +49,13 @@ const chatDescriptions = {
 	'chat.approval': 'A question needs a human response.',
 	'chat.answer': 'Someone answered a question.',
 	'chat.attachment': 'A message included an attachment.',
-	'chat.media': 'A media stream changed.',
+	'chat.transcript':
+		'Timed transcript lines are available. Use chatStreamRead. Speaker labels are claims from the transcriber.',
+	'chat.thread': 'Someone posted in a message or stream thread.',
+	'chat.stream':
+		'A context stream advanced. Use chatStreamRead from your saved part index.',
+	'chat.media':
+		'An audio or video broadcast advanced. Use chatStreamRead from your saved part index.',
 	'chat.paused': 'A room was paused.',
 	'chat.resumed': 'A room resumed.',
 	'chat.stopped': 'A participant was stopped.',
@@ -88,7 +94,20 @@ function chatSource(name: keyof typeof chatDescriptions): McpEventSource {
 			},
 			payloadSchema: {
 				type: 'object',
-				properties,
+				properties: {
+					...properties,
+					thread_id: { type: 'integer', minimum: 1 },
+					...((name === 'chat.media' ||
+						name === 'chat.stream' ||
+						name === 'chat.transcript') && {
+						media_type: { type: 'string' },
+						source_stream_id: { type: 'string', format: 'uuid' },
+						stream_id: { type: 'string', format: 'uuid' },
+						part_index: { type: 'integer', minimum: 0 },
+						final: { type: 'boolean' },
+						interrupted: { type: 'boolean' },
+					}),
+				},
 				required: Object.keys(properties),
 				additionalProperties: false,
 			},

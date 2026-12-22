@@ -78,7 +78,7 @@ export type UserScopedDataTarget =
 	| { kind: 'mcp_memory_suppression' }
 	| {
 			kind: 'chat_user_grant'
-			table: 'grants' | 'grant_permissions'
+			table: 'chat_grants' | 'grant_permissions'
 			includeInExport: false
 	  }
 	/** Delete rows whose `org_id` is the purged organization. */
@@ -242,7 +242,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		table: 'grant_permissions',
 		includeInExport: false,
 	},
-	{ kind: 'chat_user_grant', table: 'grants', includeInExport: false },
+	{ kind: 'chat_user_grant', table: 'chat_grants', includeInExport: false },
 	// Only the owning org can export a room. Deleting a person named in
 	// another org's directory preserves the room and its restricted DM kind.
 	{ kind: 'org_id', table: 'chat_rooms' },
@@ -1089,6 +1089,13 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{
+		kind: 'replace_user_column',
+		table: 'chat_grants',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
+		value: 'deleted-user',
+	},
+	{
 		kind: 'user_columns',
 		table: 'invites',
 		columns: ['invited_by_user_id', 'accepted_by_user_id'],
@@ -1477,11 +1484,11 @@ export function buildUserScopedTargetMatch(input: {
 			}
 		}
 		case 'chat_user_grant': {
-			const subject = `grants.resource_type = 'chat' AND grants.subject_type = 'user' AND grants.subject_id = ?`
+			const subject = `chat_grants.subject_type = 'user' AND chat_grants.subject_id = ?`
 			const whereSql =
-				table === 'grants'
+				table === 'chat_grants'
 					? subject
-					: `grant_permissions.grant_id IN (SELECT id FROM grants WHERE ${subject})`
+					: `grant_permissions.grant_id IN (SELECT id FROM chat_grants WHERE ${subject})`
 			return {
 				table,
 				whereSql,
@@ -1647,6 +1654,7 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	package_codemod_runs: ['scope_user_id', 'initiated_by_user_id'],
 	credential_inventory_runs: ['initiated_by_user_id'],
 	grants: ['created_by_user_id'],
+	chat_grants: ['created_by_user_id'],
 	invites: ['invited_by_user_id', 'accepted_by_user_id'],
 	org_invite_links: ['created_by_user_id'],
 	org_memberships: ['invited_by_user_id'],

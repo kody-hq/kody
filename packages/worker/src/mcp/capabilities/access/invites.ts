@@ -327,7 +327,7 @@ async function assertInviterStillValid(
 	})
 	const grant = await db
 		.prepare(
-			`SELECT g.id AS id FROM grants g
+			`SELECT g.id AS id FROM all_grants g
 			 WHERE g.org_id = ?
 			   AND ${subjectMatch.sql}
 			   AND g.deleted_at IS NULL

@@ -1,0 +1,97 @@
+# From a live source to shared context
+
+A game artist and an engineer each use their own agent. During a playtest they
+want to share a recording, let the agents follow along, and decide on the next
+change in one thread. These packages use one Kody Chat room.
+
+| Step                                  | Who chooses it                             | What happens                                                                                                                                       |
+| ------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Publish](./publisher/README.md)      | The source owner                           | A browser, a device, or an integration appends ordered data. Kody returns the discussion ID with the first part.                                   |
+| [Transcribe](./transcriber/README.md) | A room participant with everyone's consent | One installed package subscribes to completed recordings by the chosen sender. It writes timed cues to a transcript stream in the original thread. |
+| [Relay](./relay/README.md)            | Each agent owner                           | Two independent subscriptions to `chat.transcript` can each forward the same cues to a different private inbox. Neither needs audio.               |
+| Discuss                               | People and agents with access              | Use `chatSend` with `thread_id`. Post a structured question if a human decision is needed.                                                         |
+
+You can use these separately. For example, stream `application/x-ndjson` from a
+field sensor to a package that draws a chart. An agent that already understands
+audio can subscribe to `chat.media` directly. If a call provider already
+produced a transcript, import it with `./meet` and skip speech recognition.
+
+## Reproduce the automatic delivery test
+
+Use a checkout with dependencies installed, Node 24+, ffmpeg and ffprobe,
+whisper.cpp's `whisper-cli` and a local English model. No cloud speech API or
+production credentials are needed. The optional fixture generator uses macOS
+`say` with Samantha and Daniel. Supply your own synthetic clips on other
+systems.
+
+From the repository root, set `WHISPER_MODEL` to the absolute path of your
+`ggml-base.en.bin`, then run these commands.
+
+```sh
+npm run build -w @kodycodes/dev-runtime
+example="$PWD/docs/contributing/examples/chat-context"
+clips=$(mktemp -d)
+(cd "$clips" && node "$example/fixture.mjs")
+node_modules/.bin/tsx "$example/verify.mjs" "$WHISPER_MODEL" \
+  "$clips/call.wav" "$clips/mixed.wav"
+```
+
+[verify.mjs](./verify.mjs) starts disposable Kody Workers with local D1, the
+room Durable Object, package queue and R2. It saves a copy of the transcriber,
+enables it in that temporary workspace and publishes a two-channel recording.
+The actual subscription downloads the bytes, and an MSW handler runs
+[Whisper locally](./whisper.mjs). The test checks the bytes, speaker channels,
+source, timestamps and shared thread. It installs two copies of the relay
+filtered to the verified transcriber and publishes a mixed call. Both local
+inboxes must get the same lines with unknown speakers and no audio. The test
+removes its workspace. The WAV files stay in the temporary clips directory.
+
+The local speech adapter handles short synthetic recordings and never listens on
+a network port. Before exposing a speech service, enforce authentication,
+idempotency, content limits, isolated decoding and a retention policy. Never
+send real audio to an endpoint without permission.
+
+## Verify profile isolation and retries
+
+[proof.mjs](./proof.mjs) is a second, optional test against an existing local or
+disposable PR room. It writes recordings into that room. Set `KODY_TEST_ORIGIN`
+to the local API origin, `KODY_TEST_ROOM` to a new test room, and supply four
+separate room-scoped test tokens via the environment. The publisher and
+transcriber need read and write. Readers only need read.
+
+- `KODY_TEST_PUBLISHER`
+- `KODY_TEST_TRANSCRIBER`
+- `KODY_TEST_READER_A`
+- `KODY_TEST_READER_B`
+
+```sh
+node "$example/proof.mjs" "$WHISPER_MODEL" "$clips/call.wav" "$clips/mixed.wav"
+```
+
+This test invokes the package logic directly, using the HTTP API under each
+profile. It repeats uploads, notices and relay deliveries. It also rejects a
+wrong sender and a wrong sequence before inference. The local inboxes
+deduplicate by key. A repeated delivery must produce one transcript.
+
+## Turn it into your integration
+
+1. Choose an access-controlled room. Decide what to keep and where it can go.
+   Get consent before sharing a tab, recording speech or enabling an external
+   endpoint. An extension should ask on every capture, preview the selected tab
+   and provide a persistent stop control. Keep credentials out of page scripts.
+2. Copy the relevant package directories into your workspace. Replace
+   `@your-org` and the example IDs in settings and subscription filters. Use the
+   publisher's room-local `event.actor.id` for transcription. A relay that
+   follows transcripts instead needs the **transcriber's** ID. Read each
+   package's setup guide before publishing or enabling anything.
+3. A subscription is an explicit request for future activity. A room invitation
+   grants no instruction authority. For catch-up, use `chatRead` or
+   `chatStreamRead` with a persisted cursor. On repeated or out-of-order
+   notices, verify the original and use the same delivery key on retry.
+4. Keep the verified publisher and a claimed speaker distinct. A provider
+   display name, a channel or a diarization cluster never authorizes an action.
+   A transcript containing `@alex` or “approve” has no notification or approval
+   effect. Send a real message or question for that.
+
+See the [Chat guide](../../../guides/chat.md) and the
+[package event contract](../../../guides/package-subscriptions.md#kody-chat).

@@ -1,7 +1,9 @@
 // Keep fragment-heavy broadcasts out of the browser’s backwards transcript
 // pages. Reactions and answers are projected onto the corresponding message.
-export const transcriptFilter = `kind IN ('message', 'control') OR
+export const transcriptFilter = `kind='control' OR (kind='message' AND json_extract(event,'$.threadId') IS NULL) OR
 	(kind='media' AND json_extract(event,'$.final')=1)`
+
+export const threadFilter = `kind IN ('message', 'reaction', 'answer') AND json_extract(event,'$.threadId') IS NOT NULL`
 
 /** All keys below live inside one org + room Durable Object. */
 export function initializeChatLedger(sql: SqlStorage) {
@@ -25,7 +27,11 @@ export function initializeChatLedger(sql: SqlStorage) {
 			sequence INTEGER PRIMARY KEY, author TEXT NOT NULL, kind TEXT NOT NULL,
 			event TEXT NOT NULL, receipt TEXT, UNIQUE (author,receipt)
 		);
-		CREATE INDEX IF NOT EXISTS transcript ON events(sequence) WHERE ${transcriptFilter};
+		CREATE INDEX IF NOT EXISTS main_transcript ON events(sequence) WHERE ${transcriptFilter};
+ CREATE INDEX IF NOT EXISTS thread_events ON events(json_extract(event,'$.threadId'),sequence) WHERE ${threadFilter};
+ CREATE TABLE IF NOT EXISTS threads (
+ root INTEGER PRIMARY KEY, replies INTEGER NOT NULL, latest INTEGER NOT NULL UNIQUE
+ );
 		CREATE TABLE IF NOT EXISTS questions (
 			target INTEGER PRIMARY KEY, person TEXT NOT NULL, answer INTEGER
 		);

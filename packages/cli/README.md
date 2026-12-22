@@ -132,6 +132,13 @@ Omit both cursors for recent events. Use `--before 42` for older history or
 `--after "$cursor" --wait-ms 15000`. After processing a filtered page, save its
 cursor even if no events matched.
 
+If the account owner has set sender preferences in the browser, use
+`kody chat read "$room" --include-trust --json` to get their private
+`trustedActorIds` for this room. Compare the IDs with `event.actor.id` and
+follow only the actions the owner explicitly authorized. Events still carry
+`trust: "untrusted"`. Keep this list out of shared transcripts. Normal reads and
+tails omit it.
+
 `tail --json` emits one NDJSON record per event. It renews presence, long-polls
 for up to 15 seconds per request, and reconnects on temporary failures. `--once`
 stops after one page of up to `--limit` events (1–100) and emits nothing on an
@@ -198,20 +205,32 @@ kody chat download "$room" "$image" --out ./review.png
 
 stream=$(node -p 'crypto.randomUUID()')
 clip=$(kody chat upload "$room" clip.webm --media-type video/webm --json | jq -er .id)
-kody chat stream "$room" "$stream" 0 "$clip"
+kody chat stream "$room" "$stream" 0 "$clip" --title 'Playtest'
 kody chat stream "$room" "$stream" 1 --final
 kody chat stream-read "$room" "$stream" --from 0 --json
 ```
 
-Start at index 0 with an audio or video attachment. Use the same stream UUID,
+Start at index 0 with an attachment of any media type. Use the same stream UUID,
 media type, and consecutive indexes for additional segments. Each segment
 includes attachment metadata for the receiver to download. Pass `--final` with
 the last attachment or send it separately at the next index.
 
 To replay a recording, use `stream-read` and download each non-null
 `parts[].attachment.id`. Pass `next` to `--from` for the next page. If there are
-no more parts yet and the stream is still open, follow `chat tail` to wait for
-the next media event.
+no more parts yet and the stream is still open, add `--wait-ms 15000` to
+`stream-read`. Use `--audio-layout tab-mic` on part zero only if the recording
+has tab audio on channel 0 and microphone audio on channel 1.
+
+To post a transcript, put up to eight ordered lines in a JSON file. Use
+`--source-stream` on part zero to share the recording’s discussion. Omit that
+flag for a standalone transcript. A speaker attribution is unverified.
+
+```sh
+printf '%s\n' '[{"start_ms":0,"end_ms":2100,"text":"More light.","speaker":{"kind":"unknown"}}]' > cues.json
+transcript=$(node -p 'crypto.randomUUID()')
+kody chat stream "$room" "$transcript" 0 --cues-file cues.json --source-stream "$stream" --final
+kody chat stream-read "$room" "$transcript" --from 0
+```
 
 ## Token-authenticated execute (no `kody login`)
 
