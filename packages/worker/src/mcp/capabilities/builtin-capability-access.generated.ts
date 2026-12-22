@@ -215,6 +215,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminCredentialMappingHistoryBackfill',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminCredentialNeedsBackfill',
 		{
 			domain: 'admin',

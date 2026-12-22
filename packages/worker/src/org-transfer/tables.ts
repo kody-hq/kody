@@ -225,8 +225,20 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_mapping_removals: keep(
 		'Mapping removals are decisions of the original org.',
 	),
+	credential_mapping_decisions: keep(
+		'Mapping decision history belongs to the original org.',
+	),
+	credential_mapping_history_coverage: keep(
+		'Backfill progress covers only the original org audit history.',
+	),
+	credential_policy_history: keep(
+		'Policy audit history belongs to the org in which it was recorded.',
+	),
 	legacy_credential_migration_approvals: keep(
 		'Migration approvals are scoped to the org that reviewed the revision and do not transfer.',
+	),
+	legacy_credential_migration_outcomes: keep(
+		'Publish diagnostics belong to the org that served the revision.',
 	),
 	credential_mapping_proposals: keep(
 		'Approved picks name source-org credentials; an agent proposes again in the target org.',
