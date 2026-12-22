@@ -299,7 +299,12 @@ export function SkillsPage({
 	}
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
-			<AccountPageHeader title="Skills" currentHref={currentHref} />
+			<AccountPageHeader
+				entity="skills"
+				title="Skills"
+				description="Agent Skills your packages publish, and how often connected agents read them."
+				currentHref={currentHref}
+			/>
 			<div css={{ display: 'grid', gap: spacing.md }}>
 				<SkillMetricsPanel
 					metrics={data.metrics}

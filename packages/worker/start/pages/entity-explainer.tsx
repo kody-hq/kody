@@ -312,6 +312,19 @@ const entityExplainerDefinitions = [
 		],
 	},
 	{
+		id: 'skills',
+		question: 'What is a skill?',
+		paragraphs: [
+			'A skill is an Agent Skill (a SKILL.md and its files) that ships inside a package. Kody checks it at publish and serves it over MCP to hosts that support skills. This page shows which skills your agents read.',
+		],
+		learnMore: [
+			{
+				href: docHref('package-skills'),
+				label: 'Ship Agent Skills in a package',
+			},
+		],
+	},
+	{
 		id: 'waiting',
 		question: 'What is waiting?',
 		paragraphs: [
