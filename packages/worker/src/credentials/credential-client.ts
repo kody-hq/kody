@@ -35,6 +35,7 @@ import {
 	type CredentialCreateLinkInput,
 } from '#universal/credential-contracts.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
+import { loadLegacyMigrationApprovalKeys } from './legacy-migration-approvals.ts'
 import {
 	appVisitorOwnsPinnedConnection,
 	listAppVisitorCredentialPicks,
@@ -856,6 +857,31 @@ async function resolveKey(
 					hint: null,
 				})),
 			)
+		}
+		if (need) {
+			const request = requireActorRequest(ctx)
+			const mappingPackageId = await mappingPackageIdFor(ctx, key)
+			const packageIds = new Set([mappingPackageId, ctx.packageId])
+			const pending = await Promise.all(
+				[...packageIds].flatMap((packageId) =>
+					packageId
+						? [
+								loadLegacyMigrationApprovalKeys({
+									db: ctx.env.APP_DB,
+									orgId: request.org.id,
+									packageId,
+									needKey: key,
+								}),
+							]
+						: [],
+				),
+			)
+			if (pending.some((keys) => keys.has(key))) {
+				throw refusal(
+					'credential_unbound',
+					`Credential need "${key}" requires the package owner's approval after a legacy credential migration.`,
+				)
+			}
 		}
 		const auto = resolution?.auto ?? {
 			autoPick: null as UsableCredential | null,

@@ -20,6 +20,7 @@ import {
 	diffServingCredentialNeeds,
 	reviewsCredentialNeedsAtServingHold,
 } from '#worker/credentials/credential-needs-approval.ts'
+import { planServingLegacyMigrationApprovals } from '#worker/credentials/legacy-migration-approvals.ts'
 import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
 	getLatestPackageCapabilityApproval,
@@ -289,20 +290,29 @@ async function advanceToServing(
 	// before the pointer moves. It writes nothing, so a commit that loses the
 	// pointer write to a newer publish leaves the job rows on the commit that
 	// is serving, with each job's enabled state as it was.
-	if (!(await checkJobsOfCommit(input))) return false
+	const source = await checkJobsOfCommit(input)
+	if (!source) return false
+	const migrationApprovals = await planServingLegacyMigrationApprovals({
+		env: input.env,
+		source,
+		commit: input.commit,
+	})
 	const advanced = await advanceEntitySourceServingCommit(
 		input.env.APP_DB,
 		{ id: input.sourceId, userId: input.userId, commit: input.commit },
 		decision?.carryForward ? [decision.carryForward] : [],
-		decision
-			? [
-					prepareMarkServedPackageCapabilityApprovals(input.env.APP_DB, {
-						sourceId: input.sourceId,
-						userId: input.userId,
-						commit: input.commit,
-					}),
-				]
-			: [],
+		[
+			...migrationApprovals,
+			...(decision
+				? [
+						prepareMarkServedPackageCapabilityApprovals(input.env.APP_DB, {
+							sourceId: input.sourceId,
+							userId: input.userId,
+							commit: input.commit,
+						}),
+					]
+				: []),
+		],
 	)
 	if (advanced && decision) {
 		invalidateApprovedCommit(decision.packageId)
@@ -391,7 +401,7 @@ async function checkJobsOfCommit(input: ServingAdvanceInput) {
 		commit: input.commit,
 		checkOnly: true,
 	})
-	return true
+	return source
 }
 
 /**

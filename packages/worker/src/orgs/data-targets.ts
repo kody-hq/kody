@@ -90,6 +90,7 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'org_id', table: 'file_storage_quota_overrides' },
 	{ kind: 'org_id', table: 'enablements' },
 	{ kind: 'org_id', table: 'credential_mappings' },
+	{ kind: 'org_id', table: 'legacy_credential_migration_approvals' },
 	{ kind: 'org_id', table: 'credential_mapping_proposals' },
 	{
 		kind: 'org_via_parent',

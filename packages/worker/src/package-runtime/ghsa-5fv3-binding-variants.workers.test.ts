@@ -2,6 +2,7 @@ import {
 	personIdFromStored,
 	ownerIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import { saveSecret, setSecretAllowedHosts } from '#worker/secrets/service.ts'
@@ -564,6 +565,15 @@ async function ensureCredentialColumns() {
 		}
 	}
 	for (const ddl of credentialTablesDdl) await runSql(ddl)
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-legacy-credential-migration-approvals.sql'),
+		),
+	)
 }
 
 const profileEndpoint = 'https://upstream.example.com/approved'

@@ -1,0 +1,242 @@
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	servingCommitForSource,
+	toPinnedSourceView,
+} from '#worker/repo/serving-commit.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
+import {
+	parseBasicAuthSecretPlaceholders,
+	parseIntegrationTokenPlaceholders,
+	parseSecretPlaceholders,
+} from '#worker/secrets/placeholders.ts'
+import { scanPackageCredentials } from './credential-inventory-scan.ts'
+import { packageSourceFiles } from './credential-needs-closure.ts'
+import { ownCredentialNeeds, savedCredentialNeeds } from './credential-needs.ts'
+import { scanParsedCredentialKeys } from './legacy-credential-stamp-scan.ts'
+import { scanModuleCredentialReferences } from './module-credential-references.ts'
+import {
+	forEachScannableModule,
+	shareModulePasses,
+} from './module-placeholder-scan.ts'
+
+export async function readLegacyPlaceholderBaseline(input: {
+	env: Env
+	source: EntitySourceRow
+	servingCommit: string
+}) {
+	try {
+		const snapshot = await loadPublishedSourceSnapshot({
+			env: input.env,
+			userId: input.source.user_id,
+			source: toPinnedSourceView(input.source, input.servingCommit),
+		})
+		return snapshot && !snapshot.recoveredFromArtifacts ? snapshot : null
+	} catch (error) {
+		reportHandledError('legacy-placeholder-publish-baseline', error)
+		return null
+	}
+}
+
+export async function scanLegacyPlaceholderSites(
+	files: Record<string, string>,
+) {
+	const sites = new Map<string, number>()
+	const { unparsedModules } = await scanPackageCredentials({
+		files,
+		slots: undefined,
+		executableSites: sites,
+	})
+	return { sites, complete: unparsedModules === 0 }
+}
+
+export async function scanLegacyMigrationSites(files: Record<string, string>) {
+	const oauthHelperSites = new Map<string, number>()
+	const credentialCalls = new Map<string | null, number>()
+	const recordHelper = (path: string, name: string | null) => {
+		const key = JSON.stringify([path, name])
+		oauthHelperSites.set(key, (oauthHelperSites.get(key) ?? 0) + 1)
+	}
+	const [placeholders] = await shareModulePasses(files, [
+		() => scanLegacyPlaceholderSites(files),
+		() =>
+			scanModuleCredentialReferences(files, (path) => ({
+				named: (name, _kind, via) => {
+					if (via === 'createAuthenticatedFetch') recordHelper(path, name)
+				},
+				computed: (_kind, via) => {
+					if (via === 'createAuthenticatedFetch') recordHelper(path, null)
+				},
+				unnamed: () => {},
+			})),
+		() =>
+			forEachScannableModule(files, (_path, parsed, constants) => {
+				if (!parsed) return
+				const record = (key: string | null) =>
+					credentialCalls.set(key, (credentialCalls.get(key) ?? 0) + 1)
+				scanParsedCredentialKeys(parsed, constants, {
+					key: record,
+					computed: () => record(null),
+					indirect: () => record(null),
+					named: () => {},
+				})
+			}),
+	])
+	return { ...placeholders, oauthHelperSites, credentialCalls }
+}
+
+function removedSites(before: Map<string, number>, after: Map<string, number>) {
+	return [...before].flatMap(([site, count]) => {
+		const removed = count - (after.get(site) ?? 0)
+		return removed > 0 ? [{ site, count: removed }] : []
+	})
+}
+
+/** Source evidence of removal only, not proof that a credential could be used. */
+export function findRemovedLegacyMigrationSites(
+	before: Awaited<ReturnType<typeof scanLegacyMigrationSites>>,
+	after: Awaited<ReturnType<typeof scanLegacyMigrationSites>>,
+) {
+	return {
+		complete: before.complete && after.complete,
+		placeholders: removedSites(before.sites, after.sites),
+		oauthHelpers: removedSites(before.oauthHelperSites, after.oauthHelperSites),
+	}
+}
+
+function triggerFingerprint({
+	kody,
+}: ReturnType<typeof parseAuthoredPackageJson>) {
+	return canonicalJsonStringify({
+		jobs: kody.jobs,
+		subscriptions: kody.subscriptions,
+		webhooks: kody.webhooks,
+	})
+}
+
+function removedLegacyNames(
+	removed: ReturnType<typeof findRemovedLegacyMigrationSites>,
+) {
+	const names = new Set<string>()
+	for (const { site } of removed.placeholders) {
+		const [, token] = JSON.parse(site) as [string, string]
+		for (const { name } of parseSecretPlaceholders(token)) names.add(name)
+		for (const { username, password } of parseBasicAuthSecretPlaceholders(
+			token,
+		)) {
+			names.add(username.name)
+			names.add(password.name)
+		}
+		for (const name of parseIntegrationTokenPlaceholders(token)) names.add(name)
+	}
+	for (const { site } of removed.oauthHelpers) {
+		const [, name] = JSON.parse(site) as [string, string | null]
+		if (name != null) names.add(name)
+	}
+	return names
+}
+
+function needAuthority(need: ReturnType<typeof ownCredentialNeeds>[number]) {
+	return canonicalJsonStringify({
+		kind: need.kind,
+		provider: need.provider,
+		supplier: need.supplier,
+		required: need.required,
+		multiple: need.multiple,
+		prefix: need.prefix,
+	})
+}
+
+export async function readLegacyMigrationEvidence(input: {
+	env: Env
+	source: EntitySourceRow
+	nextCommit: string
+	files: Record<string, string>
+}) {
+	const { source, nextCommit } = input
+	if (source.entity_kind !== 'package')
+		return { status: 'not_applicable' } as const
+	const servingCommit = servingCommitForSource(source)
+	if (!servingCommit) return { status: 'no_baseline' } as const
+	if (servingCommit === nextCommit) return { status: 'not_applicable' } as const
+
+	const baseline = await readLegacyPlaceholderBaseline({
+		env: input.env,
+		source,
+		servingCommit,
+	})
+	const unverifiable = {
+		status: 'unverifiable_baseline',
+		servingCommit,
+	} as const
+	if (!baseline) return unverifiable
+	const before = packageSourceFiles({
+		source: {
+			manifest_path: baseline.manifestPath,
+			source_root: baseline.sourceRoot,
+		},
+		files: baseline.files,
+	})
+	const after = packageSourceFiles(input)
+	if (!before.manifestContent || !after.manifestContent) return unverifiable
+	let beforeManifest: ReturnType<typeof parseAuthoredPackageJson>
+	let afterManifest: ReturnType<typeof parseAuthoredPackageJson>
+	try {
+		beforeManifest = parseAuthoredPackageJson({
+			content: before.manifestContent,
+			mode: 'published',
+		})
+		afterManifest = parseAuthoredPackageJson({
+			content: after.manifestContent,
+			mode: 'published',
+		})
+	} catch {
+		return unverifiable
+	}
+	const [beforeScan, afterScan] = await Promise.all([
+		scanLegacyMigrationSites(before.files),
+		scanLegacyMigrationSites(after.files),
+	])
+	const removed = findRemovedLegacyMigrationSites(beforeScan, afterScan)
+	const nextNeeds = savedCredentialNeeds(
+		ownCredentialNeeds(afterManifest.kody.credentials),
+	)
+	const addsCredentialCall = (key: string | null) =>
+		(afterScan.credentialCalls.get(key) ?? 0) >
+		(beforeScan.credentialCalls.get(key) ?? 0)
+	const prior = new Map(
+		ownCredentialNeeds(beforeManifest.kody.credentials).map((need) => [
+			need.key,
+			needAuthority(need),
+		]),
+	)
+	const names = removedLegacyNames(removed)
+	const removedComputedOAuth = removed.oauthHelpers.some(
+		({ site }) => (JSON.parse(site) as [string, string | null])[1] === null,
+	)
+	const needKeys =
+		removed.placeholders.length || removed.oauthHelpers.length
+			? nextNeeds
+					.filter(
+						(need) =>
+							names.has(need.key) ||
+							prior.get(need.key) !== needAuthority(need) ||
+							addsCredentialCall(need.key) ||
+							addsCredentialCall(null) ||
+							(removedComputedOAuth &&
+								(need.kind == null || need.kind === 'oauth')),
+					)
+					.map((need) => need.key)
+			: []
+	return {
+		status: 'compared',
+		servingCommit,
+		triggerChanged:
+			triggerFingerprint(beforeManifest) !== triggerFingerprint(afterManifest),
+		needKeys,
+		declaredNeedKeys: nextNeeds.map(({ key }) => key),
+		...removed,
+	} as const
+}

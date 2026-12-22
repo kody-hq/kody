@@ -57,6 +57,7 @@ import {
 } from './credential-needs.ts'
 import type { PackageCredentialsTab } from '#universal/package-credentials-page.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
+import { loadLegacyMigrationApprovalKeys } from './legacy-migration-approvals.ts'
 import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 import {
 	acceptsPublisherCredential,
@@ -73,6 +74,7 @@ export type PackageMappingScope = {
 	savedPackage: SavedPackageRecord
 	canManage: boolean
 	isPublisher: boolean
+	pendingLegacyMigrationKeys?: ReadonlySet<string>
 	/** Needs a saved credential fills; secret-provider needs are left out. */
 	needs: Array<SavedCredentialNeed>
 	usable: Array<UsableCredential>
@@ -176,25 +178,31 @@ export async function loadPackageMappingScope(input: {
 		throw new Error('Package credentials are only available to a person.')
 	}
 	const { savedPackage } = input
-	const [needs, usable, triggers] = await Promise.all([
-		loadPublishedCredentialNeeds({
-			env: input.env,
-			userId: savedPackage.userId,
-			sourceId: savedPackage.sourceId,
-			request: input.request,
-		}).then(savedCredentialNeeds),
-		listUsableCredentials({
-			env: input.env,
-			request: input.request,
-			packageId: savedPackage.id,
-			actorPersonalOrgId: input.actorPersonalOrgId,
-		}),
-		listDeclaredTriggers({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			savedPackage,
-		}),
-	])
+	const [needs, usable, triggers, pendingLegacyMigrationKeys] =
+		await Promise.all([
+			loadPublishedCredentialNeeds({
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+				request: input.request,
+			}).then(savedCredentialNeeds),
+			listUsableCredentials({
+				env: input.env,
+				request: input.request,
+				packageId: savedPackage.id,
+				actorPersonalOrgId: input.actorPersonalOrgId,
+			}),
+			listDeclaredTriggers({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				savedPackage,
+			}),
+			loadLegacyMigrationApprovalKeys({
+				db: input.env.APP_DB,
+				orgId: savedPackage.userId,
+				packageId: savedPackage.id,
+			}),
+		])
 	const pendingWebhookEnablementIds = triggers.some(
 		(trigger) => trigger.kind === 'webhook' && trigger.instanceId !== null,
 	)
@@ -265,6 +273,7 @@ export async function loadPackageMappingScope(input: {
 		savedPackage,
 		canManage: input.canManage,
 		isPublisher,
+		pendingLegacyMigrationKeys,
 		needs,
 		usable,
 		webhookSecretCandidates: new Set(
@@ -473,6 +482,8 @@ export function effectiveMapping(
 			}
 		}
 	}
+	if (scope.pendingLegacyMigrationKeys?.has(need.key))
+		return notReady('unbound', 'auto')
 	const resolution = resolveNeedCandidates(
 		need,
 		usable.filter((credential) =>
