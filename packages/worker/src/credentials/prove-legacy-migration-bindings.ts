@@ -57,21 +57,11 @@ type Proof = {
 	credentialId: string
 	credentialName: string
 	credentialWriteFence: string
+	baselineAt: string
 	kind: 'secret' | 'oauth'
 	legacyNeed: string
 	legacyMapped: boolean
 	restriction: GrandfatheredCredentialBinding
-}
-
-function policyAuditAction(action: string, details: string) {
-	return `(${action} IN (
-		'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
-		'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
-		'credential.pinned_connection_moved'
-	) OR (${action} = 'credential.details_updated' AND EXISTS (
-		SELECT 1 FROM json_each(${details}, '$.fields')
-		WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
-	)))`
 }
 
 function readPolicyVersion(
@@ -89,56 +79,21 @@ function readPolicyVersion(
 		.first<{ createdAt: string; policyChangedAt: string | null }>()
 }
 
-const policyAuditRowLimit = 512
-
-async function loadLaterPolicyAudit(
-	env: Env,
+async function hasLaterPolicyHistory(
+	db: D1Database,
 	orgId: string,
+	credentialId: string,
 	baselineAt: string,
 ) {
-	// Audit writers store UTC timestamps. Seek at the day boundary so both
-	// timestamp separators are included, then compare the exact instants.
-	const since = new Date(baselineAt).toISOString().slice(0, 10)
-	const scopes = [
-		{
-			db: env.APP_DB,
-			table: 'org_audit_outbox',
-			index: 'idx_org_audit_outbox_org_time',
-			columns: `json_extract(payload_json, '$.resourceId') AS resource_id,
-				json_extract(payload_json, '$.resourceType') AS resource_type,
-				json_extract(payload_json, '$.result') AS result,
-				json_extract(payload_json, '$.action') AS action,
-				json_extract(payload_json, '$.detailsJson') AS details_json`,
-		},
-		{
-			db: env.AUDIT_DB,
-			table: 'org_audit_events',
-			index: 'idx_org_audit_org_time',
-			columns: 'resource_id, resource_type, result, action, details_json',
-		},
-	]
-	const ids = new Set<string>()
-	for (const { db, table, index, columns } of scopes) {
-		const { results } = await db
+	return Boolean(
+		await db
 			.prepare(
-				`WITH recent AS MATERIALIZED (
-				SELECT created_at, ${columns} FROM ${table} INDEXED BY ${index}
-				WHERE org_id = ?1 AND created_at >= ?2 ORDER BY created_at DESC LIMIT ?4
+				`SELECT 1 FROM credential_policy_history
+		WHERE org_id = ? AND credential_id = ? AND changed_at > julianday(?)`,
 			)
-			SELECT (SELECT COUNT(*) FROM recent) AS scanned, NULL AS credential_id
-			UNION ALL
-			SELECT 0, resource_id FROM recent
-			WHERE resource_id IS NOT NULL AND resource_type IN ('credential', 'secret', 'integration')
-				AND result = 'success' AND julianday(created_at) > julianday(?3)
-				AND ${policyAuditAction('action', 'details_json')}`,
-			)
-			.bind(orgId, since, baselineAt, policyAuditRowLimit + 1)
-			.all<{ scanned: number; credential_id: string | null }>()
-		if (results.some(({ scanned }) => scanned > policyAuditRowLimit))
-			throw new Error('Credential policy audit window exceeds the read budget')
-		for (const { credential_id: id } of results) if (id !== null) ids.add(id)
-	}
-	return ids
+			.bind(orgId, credentialId, baselineAt)
+			.first(),
+	)
 }
 
 const bearer = {
@@ -236,7 +191,6 @@ export async function proveLegacyMigrationBindings(input: {
 		Omit<Proof, 'needKey'> & { provider: string | null }
 	> = []
 	const referenceRefusals = new Map<string, LegacyMigrationRefusal>()
-	let laterPolicy: Set<string> | undefined
 	let historyComplete: boolean | undefined
 	const references = [
 		...[...secretNames].map((key) => ({ key, kind: 'secret' as const })),
@@ -444,16 +398,17 @@ export async function proveLegacyMigrationBindings(input: {
 					.bind(owner)
 					.first(),
 			)
-			if (historyComplete) {
-				laterPolicy ??= await loadLaterPolicyAudit(
-					env,
+			if (
+				historyComplete &&
+				(await hasLaterPolicyHistory(
+					db,
 					owner,
+					credentialId,
 					baseline.createdAt,
-				)
-				if (laterPolicy.has(credentialId)) {
-					reject('policy_audit_changed')
-					continue
-				}
+				))
+			) {
+				reject('policy_audit_changed')
+				continue
 			}
 		} catch (error) {
 			for (const needKey of evidence.needKeys)
@@ -468,6 +423,7 @@ export async function proveLegacyMigrationBindings(input: {
 			credentialName: candidate.name,
 			credentialId,
 			credentialWriteFence: identity.policyChangedAt,
+			baselineAt: baseline.createdAt,
 			restriction,
 		})
 	}

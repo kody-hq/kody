@@ -7,6 +7,7 @@ type AuditRow = {
 	action: string | null
 	resource_id: string | null
 	details_json: string | null
+	is_policy: number
 }
 type Coverage = {
 	cutoff_at: string
@@ -125,11 +126,21 @@ export async function backfillCredentialMappingHistory(
 				ORDER BY created_at ASC LIMIT ?4
 			), relevant AS (
 				SELECT *, (action = 'credential.mapping.update' AND resource_type = 'package')
-					OR (action = 'approval.bundle.deny' AND result = 'success') AS is_mapping
+					OR (action = 'approval.bundle.deny' AND result = 'success') AS is_mapping,
+					(result = 'success' AND resource_type IN ('credential', 'secret', 'integration') AND (
+						action IN (
+							'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
+							'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
+							'credential.pinned_connection_moved'
+						) OR (action = 'credential.details_updated' AND EXISTS (
+							SELECT 1 FROM json_each(details_json, '$.fields')
+							WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
+						))
+					)) AS is_policy
 				FROM page
 			)
-			SELECT created_at, CASE WHEN is_mapping THEN action END AS action,
-				CASE WHEN is_mapping THEN resource_id END AS resource_id,
+			SELECT created_at, is_policy, CASE WHEN is_mapping THEN action END AS action,
+				CASE WHEN is_mapping OR is_policy THEN resource_id END AS resource_id,
 				CASE WHEN is_mapping THEN
 					CASE WHEN length(details_json) > 16384 THEN 'oversized' ELSE details_json END
 				END AS details_json FROM relevant ORDER BY created_at ASC`,
@@ -144,6 +155,18 @@ export async function backfillCredentialMappingHistory(
 			)
 		for (const row of results) {
 			if (row.created_at >= nextCursor) break
+			if (row.is_policy && row.resource_id) {
+				statements.push(
+					db
+						.prepare(
+							`INSERT INTO credential_policy_history (org_id, credential_id, changed_at)
+					SELECT ?1, ?2, julianday(?3) FROM credential_mapping_history_coverage
+					WHERE org_id = ?1 AND lease_id = ?4
+					ON CONFLICT DO UPDATE SET changed_at = max(credential_policy_history.changed_at, excluded.changed_at)`,
+						)
+						.bind(orgId, row.resource_id, row.created_at, leaseId),
+				)
+			}
 			const entry = decision(row)
 			if (!entry) continue
 			statements.push(

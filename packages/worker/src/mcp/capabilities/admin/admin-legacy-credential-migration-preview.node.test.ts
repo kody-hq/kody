@@ -47,10 +47,12 @@ test.each([
 ] as const)(
 	'operator preview and serving audit distinguish OAuth proof outcomes ($result, platform=$platform)',
 	async ({ age, result, served, reason, platform }) => {
-		const { appDb: db, db: audit } = createTestOrgAuditWriter()
+		const { appDb: db } = createTestOrgAuditWriter()
 		const env = {
 			APP_DB: db,
-			AUDIT_DB: audit,
+			get AUDIT_DB(): D1Database {
+				throw new Error('Preview must not access AUDIT_DB')
+			},
 			BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 		} as Env
 		const actorId = personIdFromStored('actor-1')
@@ -217,9 +219,9 @@ test.each([
 	},
 )
 
-test('publish diagnostics use the newest audit event for each need across both stores', async () => {
+test('publish diagnostics preserve the newest event per need after outbox delivery', async () => {
 	const writer = createTestOrgAuditWriter()
-	const env = { APP_DB: writer.appDb, AUDIT_DB: writer.db } as Env
+	const env = { APP_DB: writer.appDb } as Env
 	const orgId = ownerIdFromStored('org-1')
 	const packageId = 'package-1'
 	const commit = 'after'
@@ -243,10 +245,13 @@ test('publish diagnostics use the newest audit event for each need across both s
 			},
 		})
 		plan.payload.createdAt = `2020-01-${day}T00:00:00.000Z`
-		if (delivery === 'pending') {
-			await orgAuditOutboxInsertStatement(writer.appDb, plan).run()
-		} else {
+		await orgAuditOutboxInsertStatement(writer.appDb, plan).run()
+		if (delivery === 'delivered') {
 			await deliverOrgAuditOutboxPayload(writer.db, plan.payload)
+			await writer.appDb
+				.prepare('DELETE FROM org_audit_outbox WHERE id = ?')
+				.bind(plan.outboxId)
+				.run()
 		}
 	}
 	const fields = await servingLegacyMigrationPublishFields({

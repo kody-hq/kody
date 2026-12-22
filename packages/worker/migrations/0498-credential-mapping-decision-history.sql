@@ -23,6 +23,57 @@ CREATE TABLE credential_mapping_decisions (
 	PRIMARY KEY (org_id, package_id, need_key, kind)
 );
 
+CREATE TABLE credential_policy_history (
+	org_id TEXT NOT NULL,
+	credential_id TEXT NOT NULL,
+	changed_at REAL NOT NULL,
+	PRIMARY KEY (org_id, credential_id)
+);
+
+CREATE TABLE legacy_credential_migration_outcomes (
+	org_id TEXT NOT NULL,
+	package_id TEXT NOT NULL,
+	commit_sha TEXT NOT NULL,
+	need_key TEXT NOT NULL,
+	details_json TEXT NOT NULL,
+	recorded_at TEXT NOT NULL,
+	PRIMARY KEY (org_id, package_id, commit_sha, need_key)
+);
+
+CREATE VIEW credential_policy_outbox_events AS
+SELECT id, org_id, json_extract(payload_json, '$.resourceId') AS credential_id,
+	julianday(created_at) AS changed_at
+FROM org_audit_outbox
+WHERE json_extract(payload_json, '$.resourceType') IN ('credential', 'secret', 'integration')
+	AND json_extract(payload_json, '$.result') = 'success'
+	AND (
+		json_extract(payload_json, '$.action') IN (
+			'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
+			'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
+			'credential.pinned_connection_moved'
+		)
+		OR (json_extract(payload_json, '$.action') = 'credential.details_updated' AND EXISTS (
+			SELECT 1 FROM json_each(json_extract(payload_json, '$.detailsJson'), '$.fields')
+			WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
+		))
+	);
+
+CREATE TRIGGER legacy_credential_migration_record_outcome
+AFTER INSERT ON org_audit_outbox
+WHEN CASE WHEN json_valid(NEW.payload_json)
+	THEN json_extract(NEW.payload_json, '$.action') = 'package.serving.legacy_credential_migration' END
+BEGIN
+	INSERT INTO legacy_credential_migration_outcomes
+		(org_id, package_id, commit_sha, need_key, details_json, recorded_at)
+	SELECT NEW.org_id, json_extract(NEW.payload_json, '$.resourceId'),
+		json_extract(details, '$.servingCommit'), json_extract(details, '$.needKey'),
+		details, NEW.created_at
+	FROM (SELECT json_extract(NEW.payload_json, '$.detailsJson') AS details)
+	WHERE json_type(details, '$.servingCommit') = 'text' AND json_type(details, '$.needKey') = 'text'
+	ON CONFLICT DO UPDATE SET details_json = excluded.details_json,
+		recorded_at = excluded.recorded_at WHERE excluded.recorded_at >= recorded_at;
+END;
+
 CREATE VIEW credential_mapping_outbox_decisions AS
 SELECT id, org_id, created_at,
 	CASE WHEN action = 'approval.bundle.deny'
@@ -58,6 +109,7 @@ WHERE (action = 'credential.mapping.update' AND resource_type = 'package')
 
 CREATE TRIGGER credential_mapping_decisions_enqueue
 AFTER INSERT ON org_audit_outbox
+WHEN json_valid(NEW.payload_json)
 BEGIN
 	INSERT INTO credential_mapping_decisions
 		(org_id, package_id, need_key, kind, credential_refs_json, decided_at)
@@ -65,11 +117,16 @@ BEGIN
 	FROM credential_mapping_outbox_decisions WHERE id = NEW.id AND package_id IS NOT NULL
 	ON CONFLICT DO UPDATE SET credential_refs_json = excluded.credential_refs_json,
 		decided_at = excluded.decided_at WHERE excluded.decided_at > decided_at;
+	INSERT INTO credential_policy_history (org_id, credential_id, changed_at)
+	SELECT org_id, credential_id, changed_at FROM credential_policy_outbox_events
+	WHERE id = NEW.id AND credential_id IS NOT NULL
+	ON CONFLICT DO UPDATE SET changed_at = max(credential_policy_history.changed_at, excluded.changed_at);
 END;
 
 -- An outbox row that predates this migration can drain while history is paged.
 CREATE TRIGGER credential_mapping_decisions_deliver
 BEFORE DELETE ON org_audit_outbox
+WHEN json_valid(OLD.payload_json)
 BEGIN
 	INSERT INTO credential_mapping_decisions
 		(org_id, package_id, need_key, kind, credential_refs_json, decided_at)
@@ -77,6 +134,10 @@ BEGIN
 	FROM credential_mapping_outbox_decisions WHERE id = OLD.id AND package_id IS NOT NULL
 	ON CONFLICT DO UPDATE SET credential_refs_json = excluded.credential_refs_json,
 		decided_at = excluded.decided_at WHERE excluded.decided_at > decided_at;
+	INSERT INTO credential_policy_history (org_id, credential_id, changed_at)
+	SELECT org_id, credential_id, changed_at FROM credential_policy_outbox_events
+	WHERE id = OLD.id AND credential_id IS NOT NULL
+	ON CONFLICT DO UPDATE SET changed_at = max(credential_policy_history.changed_at, excluded.changed_at);
 END;
 
 CREATE TRIGGER credential_mapping_decisions_remove

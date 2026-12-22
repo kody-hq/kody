@@ -320,6 +320,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 				credentialId,
 				credentialName,
 				credentialWriteFence,
+				baselineAt,
 				kind,
 				legacyNeed,
 				legacyMapped,
@@ -327,8 +328,6 @@ export async function planServingLegacyMigrationApprovals(input: {
 			}) => {
 				const audit = planOrgAuditOutbox(
 					{
-						appDb: db,
-						db: env.AUDIT_DB,
 						actorUserId: null,
 						actorUsername: null,
 						credentialId: null,
@@ -362,6 +361,8 @@ export async function planServingLegacyMigrationApprovals(input: {
 						AND NOT EXISTS (${mappingDecision})
 						AND EXISTS (SELECT 1 FROM credential_mapping_history_coverage
 							WHERE org_id = ?2 AND complete_at IS NOT NULL)
+						AND NOT EXISTS (SELECT 1 FROM credential_policy_history
+							WHERE org_id = ?2 AND credential_id = ?10 AND changed_at > julianday(?17))
 						AND (?16 = 0 OR (
 							(SELECT COUNT(*) FROM (SELECT 1 FROM credential_mappings
 								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15 LIMIT 2)) = 1
@@ -398,6 +399,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 							evidence.servingCommit,
 							legacyNeed,
 							legacyMapped ? 1 : 0,
+							baselineAt,
 						),
 					orgAuditOutboxInsertStatement(db, audit, { onlyIfChanged: true }),
 				]
@@ -418,8 +420,6 @@ function prepareMigrationOutcomeAudit(input: {
 	const { env, source, commit, outcome, guarded, mappingId } = input
 	const { payload } = planOrgAuditOutbox(
 		{
-			appDb: env.APP_DB,
-			db: env.AUDIT_DB,
 			actorUserId: null,
 			actorUsername: null,
 			credentialKind: null,
@@ -472,40 +472,26 @@ async function readServingLegacyMigrationOutcomes(input: {
 	commit: string
 }) {
 	const { env, orgId, packageId, commit } = input
-	const pending = await env.APP_DB.prepare(
-		`SELECT json_extract(payload_json, '$.detailsJson') AS details, created_at
-		FROM org_audit_outbox WHERE org_id = ?
-			AND json_extract(payload_json, '$.action') = ?
-			AND json_extract(payload_json, '$.resourceId') = ?
-			AND json_extract(json_extract(payload_json, '$.detailsJson'), '$.servingCommit') = ?
-		ORDER BY created_at DESC, rowid DESC`,
+	const { results } = await env.APP_DB.prepare(
+		`SELECT details_json FROM legacy_credential_migration_outcomes
+		WHERE org_id = ? AND package_id = ? AND commit_sha = ?
+		ORDER BY need_key`,
 	)
-		.bind(orgId, migrationAuditAction, packageId, commit)
-		.all<{ details: string; created_at: string }>()
-	const delivered = await env.AUDIT_DB.prepare(
-		`SELECT details_json AS details, created_at FROM org_audit_events WHERE org_id = ? AND action = ?
-			AND resource_type = 'package' AND resource_id = ?
-			AND json_extract(details_json, '$.servingCommit') = ?
-		ORDER BY created_at DESC, rowid DESC`,
-	)
-		.bind(orgId, migrationAuditAction, packageId, commit)
-		.all<{ details: string; created_at: string }>()
-	const outcomes = new Map<string, LegacyMigrationOutcome>()
-	const newestFirst = [...pending.results, ...delivered.results].sort((a, b) =>
-		b.created_at.localeCompare(a.created_at),
-	)
-	for (const { details } of newestFirst) {
-		const parsed = legacyMigrationOutcomeSchema.safeParse(JSON.parse(details))
-		if (parsed.success && !outcomes.has(parsed.data.needKey))
-			outcomes.set(parsed.data.needKey, parsed.data)
+		.bind(orgId, packageId, commit)
+		.all<{ details_json: string }>()
+	const outcomes: Array<LegacyMigrationOutcome> = []
+	for (const { details_json } of results) {
+		const parsed = legacyMigrationOutcomeSchema.safeParse(
+			JSON.parse(details_json),
+		)
+		if (parsed.success) outcomes.push(parsed.data)
 	}
-	return [...outcomes.values()]
+	return outcomes
 }
 
 export async function servingLegacyMigrationPublishFields(
 	input: Parameters<typeof readServingLegacyMigrationOutcomes>[0],
 ) {
-	if (!input.env.AUDIT_DB) return {}
 	try {
 		const outcomes = await readServingLegacyMigrationOutcomes(input)
 		return outcomes.length ? { legacy_credential_migration: outcomes } : {}
