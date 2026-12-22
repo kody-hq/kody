@@ -54,26 +54,40 @@ test('bot mentions stay bound during a rename or collision until explicitly chan
 	const next = joinedBots([{ ...bot, actor: { ...bot.actor, id: 'id-two' } }])
 	const text =
 		'@MARLEY, @marley, @team/marley requested a reply to a@marley.test'
-	const pinned = bindBotMentions(first, text, [])
+	const draft = new Map<string, string | null>()
+	const pinned = bindBotMentions(first, text, draft)
 	expect(pinned).toEqual([{ handle: 'marley', participant_id: 'id-one' }])
-	expect(bindBotMentions(next, text + '!', pinned)).toEqual(pinned)
-	expect(bindBotMentions(next, text, pinned, '@marley')).toEqual([
-		{ handle: 'marley', participant_id: 'id-two' },
-	])
+	expect(bindBotMentions(next, text + '!', draft)).toEqual(pinned)
+	expect(bindBotMentions(next, '@marleyrecap', draft)).toEqual([])
+	expect(bindBotMentions(next, '@marley recap', draft)).toEqual(pinned)
+	expect(
+		bindBotMentions(next, text, draft, { tag: '@marley', botId: 'id-two' }),
+	).toEqual([{ handle: 'marley', participant_id: 'id-two' }])
 	expect(
 		bindBotMentions(
 			next,
 			'see @team/marley or https://example.test/@marley',
-			pinned,
+			draft,
 		),
 	).toEqual([])
 	expect(joinedBots([{ ...bot, stopped: true }]).size).toBe(0)
+	bindBotMentions(first, '', draft)
+	expect(bindBotMentions(new Map(), '@marley,', draft)).toEqual([])
+	expect(bindBotMentions(next, '@marley, can you help?', draft)).toEqual([])
 	expect(
-		bindBotMentions(next, '@marley, can you help?', [], undefined, '@marley,'),
-	).toEqual([])
-	expect(
-		bindBotMentions(next, '@marley, can you help?', [], '@marley', '@marley,'),
+		bindBotMentions(next, '@marley, can you help?', draft, {
+			tag: '@marley',
+			botId: 'id-two',
+		}),
 	).toEqual([{ handle: 'marley', participant_id: 'id-two' }])
+	expect(
+		bindBotMentions(next, '@marley', draft, { tag: '@marley', botId: null }),
+	).toEqual([])
+	expect(bindBotMentions(next, '@marley recap', draft)).toEqual([])
+	bindBotMentions(next, '', draft)
+	expect(bindBotMentions(next, '@marley', draft)).toEqual([
+		{ handle: 'marley', participant_id: 'id-two' },
+	])
 })
 
 test('the picker suggests the room bot separately from the owner even in a crowded conversation', () => {

@@ -92,6 +92,25 @@ test('the room composer follows the visible bottom as the phone keyboard opens a
 	await page.getByRole('button', { name: 'Send message' }).tap()
 	await expect(page.getByRole('log')).toContainText('Ready to send')
 	await expect.poll(composerBottom).toBe(757)
+	await page.getByRole('button', { name: /Start a thread on/ }).tap()
+	const thread = page.getByRole('dialog', { name: 'Thread' })
+	const reply = thread.getByRole('textbox', { name: 'Reply in thread' })
+	await reply.tap()
+	const replyBottom = () =>
+		reply.evaluate(
+			(field) => field.closest('form')!.getBoundingClientRect().bottom,
+		)
+	await showViewport(480)
+	await expect.poll(replyBottom).toBe(480)
+	await showViewport(480, 64)
+	await expect.poll(replyBottom).toBe(544)
+	await reply.fill('Draft @' + username.slice(0, 5))
+	await expect(thread.getByRole('listbox')).toBeVisible()
+	await reply.press('Escape')
+	await expect(thread.getByRole('listbox')).toBeHidden()
+	await expect(reply).toHaveValue('Draft @' + username.slice(0, 5))
+	await showViewport(757)
+	await expect.poll(replyBottom).toBe(757)
 })
 
 test('the guest banner stays above a multiline draft on a short phone', async ({

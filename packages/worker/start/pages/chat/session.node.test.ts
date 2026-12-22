@@ -468,6 +468,61 @@ test('an unconfirmed POST unlocks an explicit retry with the same receipt and st
 	expect(session.read().snapshot.events).toEqual([sent])
 })
 
+test('replaying a closing marker on the next page preserves the final spoken line', async () => {
+	const initial = page()
+	initial.room.actions.push('read_stream')
+	const { session, sockets } = connect(initial)
+	const part = {
+		type: 'media' as const,
+		sequence: 100,
+		at,
+		actor: peer,
+		trust: 'untrusted' as const,
+		streamId: crypto.randomUUID(),
+		index: 0,
+		threadId: 100,
+		mediaType: 'application/vnd.kody.transcript+json',
+		attachment: null,
+		final: false,
+		interrupted: false,
+	}
+	const prior = Array.from({ length: 99 }, (_, i) => message(i + 1, String(i)))
+	readChat
+		.mockResolvedValueOnce({
+			...initial,
+			activeStreams: [],
+			cursor: 100,
+			hasMore: true,
+			events: [
+				...prior,
+				{
+					...part,
+					cues: [
+						{
+							text: 'We chose green.',
+							start_ms: 0,
+							end_ms: 10,
+							speaker: { kind: 'unknown' },
+						},
+					],
+				},
+			],
+		})
+		.mockResolvedValueOnce({
+			...initial,
+			activeStreams: [],
+			cursor: 101,
+			events: [{ ...part, sequence: 101, index: 1, final: true }],
+		})
+	sockets[0]!.open()
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot.events.at(-1)).toMatchObject({
+		sequence: 101,
+		captionPreview: 'We chose green.',
+	})
+	expect(session.read().snapshot.activeStreams).toEqual([])
+})
+
 test('a multi-page outage catches up in order when the replacement socket and an acknowledgement jump ahead', async () => {
 	const { session, sockets } = connect()
 	const first = sockets[0]!

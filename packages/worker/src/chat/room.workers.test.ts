@@ -2597,6 +2597,45 @@ test('an explicit Read invitation stays view-only on re-invite, including during
 	}
 })
 
+test('a person who leaves keeps a reserved handle on every roster, including private sender lists', async () => {
+	const { partner, invite, command, read, event } = await setup()
+	await invite()
+	await command('partner', { type: 'join' })
+	const person = (await read('partner')).self
+	await command('host', {
+		type: 'control',
+		action: 'trust',
+		participant_id: person.id,
+	})
+	await command('partner', { type: 'control', action: 'leave' })
+	await command('bot', { type: 'join', name: partner.username })
+	const bot = await read('bot')
+	const otherView = await read('partner')
+	expect(otherView.participants.some((p) => p.actor.id === person.id)).toBe(
+		false,
+	)
+	const roster = (await read('host')).participants
+	expect(roster.some((p) => p.actor.id === person.id)).toBe(true)
+	const handle = roster.find((p) => p.actor.id === bot.self.id)?.botHandle
+	expect(handle).toBeTruthy()
+	expect(handle).not.toBe(person.username)
+	expect(
+		otherView.participants.find((p) => p.actor.id === bot.self.id)?.botHandle,
+	).toBe(handle)
+	await expect(
+		event('host', {
+			type: 'send',
+			text: '@' + person.username,
+			bot_mentions: [{ handle: person.username, participant_id: bot.self.id }],
+		}),
+	).rejects.toThrow(/bot mention/)
+	await event('host', {
+		type: 'send',
+		text: '@' + handle,
+		bot_mentions: [{ handle: handle!, participant_id: bot.self.id }],
+	})
+})
+
 test('changing a room name preserves sender identity, owner preferences and exactly addressed bots', async () => {
 	const { room_id, host, as, botWith, read, command, event } = await setup()
 	await expect(
@@ -2700,6 +2739,46 @@ test('a public link cache hit still needs a saved message and current room acces
 		new URL(url),
 		expect.objectContaining({ redirect: 'manual' }),
 	)
+})
+
+test('a spoken request can cross part boundaries without ordinary speech consuming the cooldown', async () => {
+	const { read, command, event } = await setup()
+	await command('bot', { type: 'join', name: 'Marley' })
+	const bot = await read('bot')
+	const voice_targets = [{ handle: 'marley', participant_id: bot.self.id }]
+	const stream_id = crypto.randomUUID()
+	const say = (index: number, text: string) =>
+		event('host', {
+			type: 'stream',
+			stream_id,
+			index,
+			final: false,
+			...(index === 0 ? { voice_targets } : {}),
+			cues: [
+				{
+					text,
+					start_ms: index * 1000,
+					end_ms: (index + 1) * 1000,
+					speaker: {
+						kind: 'provider',
+						provider: 'Meet',
+						id: 'one',
+						name: 'Ada',
+					},
+				},
+			],
+		})
+	expect(
+		await say(0, 'Marley, Priya and I already reviewed the plan.'),
+	).not.toHaveProperty('botMentions')
+	expect(await say(1, 'Hey Marley,')).not.toHaveProperty('botMentions')
+	expect(await say(2, 'can you recap?')).toMatchObject({
+		botMentions: voice_targets,
+	})
+	const alerts = await read('bot', { notifications_only: true })
+	expect(alerts.events).toMatchObject([
+		{ index: 2, botMentions: voice_targets },
+	])
 })
 
 test('only live direct speech to a selected bot wakes it and its mention resolves to the right thread and caption', async () => {

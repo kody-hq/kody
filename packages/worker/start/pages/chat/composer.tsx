@@ -219,7 +219,7 @@ function QuestionDialog({
 }
 
 export type ComposerHandle = {
-	mention: (tag: string) => void
+	mention: (tag: string, botId: string | null) => void
 	reply: (message: ChatMessage) => void
 	attach: (files: Array<File>) => void
 }
@@ -243,6 +243,7 @@ export function Composer({
 		() => joinedBots(snapshot.participants),
 		[snapshot.participants],
 	)
+	const bindings = useRef(new Map<string, string | null>())
 	const [pinned, setPinned] = useState<Array<ChatBotMention>>([])
 	const botMentions = pinned.length ? pinned : undefined
 	const changedBot = pinned.find(
@@ -344,16 +345,20 @@ export function Composer({
 	function change(
 		value: string,
 		position: number | null = null,
-		selectedTag?: string,
+		selection?: { tag: string; botId: string | null },
 	) {
 		typing?.(!busy && !!value.trim())
 		clientId.current = null
 		setText(value)
-		setPinned(bindBotMentions(bots, value, pinned, selectedTag, text))
+		setPinned(bindBotMentions(bots, value, bindings.current, selection))
 		setCaret(position)
 		setChoice(0)
 	}
-	function insert(next: string, position: number, selectedTag?: string) {
+	function insert(
+		next: string,
+		position: number,
+		selection?: { tag: string; botId: string | null },
+	) {
 		if (next.length > 16_000) {
 			setCaret(null)
 			task.setError('Trim this message before adding a mention.')
@@ -363,9 +368,14 @@ export function Composer({
 		// the same commit so a later frame can't rewind the next keystroke.
 		insertedCaret.current = position
 		input.current?.focus({ preventScroll: true })
-		change(next, position, selectedTag)
+		change(next, position, selection)
 	}
-	function pick(tag: string, from?: number, to?: number) {
+	function pick(
+		tag: string,
+		from?: number,
+		to?: number,
+		botId = bots.get(tag.slice(1))?.id ?? null,
+	) {
 		if (busy || !input.current) return
 		const { value, position } = mentionEdit(
 			text,
@@ -374,7 +384,7 @@ export function Composer({
 			to ?? input.current.selectionEnd,
 			from !== undefined,
 		)
-		insert(value, position, tag)
+		insert(value, position, { tag, botId })
 	}
 	function attach(incoming: Array<File>) {
 		if (!canUpload || busy || recording || !incoming.length) return
@@ -400,7 +410,7 @@ export function Composer({
 
 	useImperativeHandle(ref, () => ({
 		attach,
-		mention: pick,
+		mention: (tag, botId) => pick(tag, undefined, undefined, botId),
 		reply(message) {
 			if (busy) return
 			clientId.current = null
@@ -811,12 +821,14 @@ export function Composer({
 						}
 						if (event.key === 'Escape') {
 							event.preventDefault()
+							event.stopPropagation()
 							setCaret(null)
 							return
 						}
 					}
 					if (event.key === 'Escape' && reply) {
 						event.preventDefault()
+						event.stopPropagation()
 						clientId.current = null
 						setReply(null)
 					}

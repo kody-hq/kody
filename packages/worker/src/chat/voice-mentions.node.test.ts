@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { callsBot } from './voice-mentions.ts'
+import { callsBot, spokenRequests } from './voice-mentions.ts'
 import { botHandles, displayActor } from './agent-names.ts'
 import type { ChatActor } from '#universal/kody-chat.ts'
 
@@ -27,8 +27,43 @@ test('callouts accept direct questions and requests even with inconsistent punct
 		'Marleybird, come here.',
 		'Hey, Marley.',
 		'Marley went to the meeting.',
+		'Marley, Priya and I already reviewed the plan.',
+		'Marley, Priya, and Alex were there.',
 	])
 		expect(callsBot(text, 'marley')).toBe(false)
+})
+
+test('caption boundaries preserve requests and quotations without combining speakers or replaying previous requests', () => {
+	const cue = (text: string, start_ms = 0, channel = 0) => ({
+		start_ms,
+		end_ms: start_ms + 500,
+		text,
+		speaker: { kind: 'channel' as const, channel },
+	})
+	const name = cue('Hey Marley, ')
+	const rest = cue('can you recap?', 500)
+	const quote = cue('She suggested “Hey Marley, ')
+	expect(spokenRequests([name, rest])('marley')).toBe(true)
+	expect(spokenRequests([rest], name)('marley')).toBe(true)
+	expect(spokenRequests([cue('can you recap?', 500, 1)], name)('marley')).toBe(
+		false,
+	)
+	expect(spokenRequests([cue('can you recap?', 5000)], name)('marley')).toBe(
+		false,
+	)
+	expect(spokenRequests([quote, cue('can you recap?”')])('marley')).toBe(false)
+	expect(
+		spokenRequests(
+			[cue('Hey Marley, can you recap?”')],
+			cue('She said “'),
+		)('marley'),
+	).toBe(false)
+	expect(
+		spokenRequests(
+			[cue('All done.')],
+			cue('Hey Marley, can you recap?'),
+		)('marley'),
+	).toBe(false)
 })
 
 test('account handles come first and bot aliases stay distinct across display name collisions', () => {
@@ -61,6 +96,9 @@ test('account handles come first and bot aliases stay distinct across display na
 	}
 	expect([
 		...botHandles([...bots, { actor: human, joined: true }]).values(),
+	]).not.toContain('marley')
+	expect([
+		...botHandles([...bots, { actor: human, joined: false }]).values(),
 	]).not.toContain('marley')
 	expect(botHandles([{ actor, joined: false }]).size).toBe(0)
 })

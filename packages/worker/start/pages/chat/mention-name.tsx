@@ -117,7 +117,10 @@ export function MentionName({
 			onMouseDown={(event) => event.preventDefault()}
 			onClick={() => {
 				close?.()
-				target.composer.current?.mention(tag)
+				target.composer.current?.mention(
+					tag,
+					actor.kind === 'agent' ? actor.id : null,
+				)
 			}}
 		>
 			{name}

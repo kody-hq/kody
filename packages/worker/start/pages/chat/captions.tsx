@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useRef, useState } from 'react'
+import { createContext, useContext, useRef, useState } from 'react'
 import { readChatStreamPart } from '#start/server/chat'
 import type { ChatCue, ChatEvent } from '#universal/kody-chat.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -12,6 +12,12 @@ import { bottomPosition } from './scroll.ts'
 import { actorDetails, ChatError, clipped, muted } from './shared.tsx'
 
 type Part = Extract<ChatEvent, { type: 'media' }>
+
+// While reading back, keep this source selected even if another publisher
+// sends a newer cue for the same recording.
+export const TranscriptBrowsing = createContext<
+	((part?: Part) => void) | undefined
+>(undefined)
 
 function elapsed(ms: number) {
 	const s = Math.floor(ms / 1000)
@@ -51,6 +57,7 @@ export function Captions({
 	orgSlug: string
 	roomId: string
 }) {
+	const browse = useContext(TranscriptBrowsing)
 	const [selected, setSelected] = useState<Part>()
 	const [pending, setPending] = useState(false)
 	const [failed, setFailed] = useState(false)
@@ -72,10 +79,12 @@ export function Captions({
 		if (pending) return
 		setFailed(false)
 		if (from === event.index && event.cues) {
+			browse?.()
 			setReading(undefined)
 			setSelected(undefined)
 			return
 		}
+		browse?.(event)
 		setPending(true)
 		try {
 			const previous = await readChatStreamPart({
@@ -89,7 +98,9 @@ export function Captions({
 				throw new Error('Transcript part unavailable.')
 			setReading(undefined)
 			setSelected(previous)
+			if (from === last) browse?.()
 		} catch {
+			if (!selected && !reading) browse?.()
 			setFailed(true)
 		} finally {
 			setPending(false)
@@ -163,8 +174,13 @@ export function Captions({
 					aria-relevant="additions"
 					onScroll={(e) => {
 						if (selected || (event.final && !reading)) return
-						if (bottomPosition(e.currentTarget) !== null) setReading(undefined)
-						else if (!reading) setReading(visible)
+						if (bottomPosition(e.currentTarget) !== null) {
+							if (reading) browse?.()
+							setReading(undefined)
+						} else if (!reading) {
+							browse?.(event)
+							setReading(visible)
+						}
 					}}
 					css={{
 						maxHeight: '40dvh',

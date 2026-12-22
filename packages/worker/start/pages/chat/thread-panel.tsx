@@ -13,7 +13,9 @@ import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { Composer, type ComposerHandle } from './composer.tsx'
 import { MentionProvider } from './mention-name.tsx'
 import { Message } from './message.tsx'
-import { bottomPosition, pinToBottom } from './scroll.ts'
+import { TranscriptBrowsing } from './captions.tsx'
+import type { MediaPart } from './meetings.ts'
+import { bottomPosition, pinToBottom, trackChatViewport } from './scroll.ts'
 import {
 	chatIcon,
 	ChatError,
@@ -45,6 +47,7 @@ export function ThreadPanel({
 }) {
 	const [feed] = useState(() => new ThreadFeed(session, id))
 	const [producer, setProducer] = useState<string>()
+	const [browsing, setBrowsing] = useState<MediaPart>()
 	const { root, messages, earlier, pending, hasMore, failed, transcripts } =
 		useSyncExternalStore(feed.subscribe, feed.read, feed.read)
 	useResourceLifetime(() => feed.start(target), [feed, target])
@@ -64,8 +67,11 @@ export function ThreadPanel({
 			messages.some((m) => m.sequence === target))
 	const { room, self, paused } = snapshot
 	const available = room.actions.includes('read_stream') ? transcripts : []
-	const selected = available.find((part) => part.streamId === producer)
-	const caption = selected ?? available.at(-1)
+	const held = room.actions.includes('read_stream') ? browsing : undefined
+	const selected = available.find(
+		(part) => part.streamId === (held?.streamId ?? producer),
+	)
+	const caption = selected ?? held ?? available.at(-1)
 	const link = new URL(room.href, location.origin)
 	// Sign-in and account switching can only carry the path and query forward.
 	link.searchParams.set('focus', 'thread-' + id)
@@ -166,6 +172,7 @@ export function ThreadPanel({
 			<Dialog
 				open
 				aria-label="Thread"
+				ref={trackChatViewport}
 				flush
 				placement="side"
 				size="md"
@@ -173,6 +180,10 @@ export function ThreadPanel({
 				css={{
 					// The dialog renders outside the room's composer container.
 					containerName: 'chat composer',
+					top: 'var(--chat-viewport-top, 0px)',
+					height:
+						'calc(var(--chat-viewport-bottom, 100dvh) - var(--chat-viewport-top, 0px))',
+					maxHeight: 'none',
 					containerType: 'inline-size',
 					color: colors.text,
 				}}
@@ -239,9 +250,10 @@ export function ThreadPanel({
 											<Select
 												aria-label="Transcript source"
 												value={selected?.streamId ?? ''}
-												onChange={(event) =>
+												onChange={(event) => {
+													setBrowsing(undefined)
 													setProducer(event.currentTarget.value)
-												}
+												}}
 											>
 												<option value="">Follow latest transcript</option>
 												{available.map((part) => (
@@ -252,17 +264,19 @@ export function ThreadPanel({
 												))}
 											</Select>
 										) : null}
-										{renderRecording?.(
-											caption?.streamId === root.streamId
-												? { ...caption, interrupted: root.interrupted }
-												: root,
-											room,
-											caption?.sourceStreamId === root.streamId
-												? caption
-												: undefined,
-										) ??
-											root.title ??
-											'Context stream'}
+										<TranscriptBrowsing value={setBrowsing}>
+											{renderRecording?.(
+												caption?.streamId === root.streamId
+													? { ...caption, interrupted: root.interrupted }
+													: root,
+												room,
+												caption?.sourceStreamId === root.streamId
+													? caption
+													: undefined,
+											) ??
+												root.title ??
+												'Context stream'}
+										</TranscriptBrowsing>
 									</div>
 								)}
 							</div>

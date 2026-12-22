@@ -200,6 +200,8 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 	const bots = captions?.voiceTargets.length
 		? joinedBots(snapshot.participants)
 		: undefined
+	const lostMention =
+		!!captions?.voiceTargets.length && !room.actions.includes('mention')
 	const targetsChanged = captions?.voiceTargets.some(
 		({ handle, participant_id }) =>
 			!room.actions.includes('mention') ||
@@ -236,11 +238,20 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		if (!canBroadcast) {
 			cancel()
 			setError('')
-		} else if (!canTranscribe || targetsChanged) {
+		} else if (!canTranscribe || lostMention) {
 			current.current?.revokeCaptions()
 			setCaptions(undefined)
+		} else if (targetsChanged && captions && bots) {
+			current.current?.retainCaptionTargets(bots)
+			setCaptions({
+				...captions,
+				voiceTargets: captions.voiceTargets.filter(
+					({ handle, participant_id }) =>
+						bots.get(handle)?.id === participant_id,
+				),
+			})
 		}
-	}, [canBroadcast, canTranscribe, targetsChanged])
+	}, [canBroadcast, canTranscribe, lostMention, targetsChanged, captions, bots])
 
 	function close() {
 		if (state === 'requesting' || state === 'preview') cancel()
@@ -271,9 +282,13 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		setBroadcastId(broadcast.id)
 		try {
 			const request =
-				captions && canTranscribe && !targetsChanged && hasAudio
+				captions && canTranscribe && !lostMention && hasAudio
 					? {
 							...captions,
+							voiceTargets: captions.voiceTargets.filter(
+								({ handle, participant_id }) =>
+									bots?.get(handle)?.id === participant_id,
+							),
 							failed(message: string) {
 								if (current.current !== broadcast) return
 								setCaptions(undefined)

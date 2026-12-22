@@ -181,7 +181,13 @@ export class ChatHistory {
 				tail.index - 1,
 			)
 			.one()
-		return JSON.parse(event) as Media
+		// Preserve the real cue coordinates and expose the stream's end
+		// state only on this thread projection. Raw history stays unchanged.
+		return {
+			...(JSON.parse(event) as Media),
+			final: true,
+			interrupted: tail.interrupted,
+		}
 	}
 
 	private readRoot(sequence: number, viewer?: ChatViewer) {

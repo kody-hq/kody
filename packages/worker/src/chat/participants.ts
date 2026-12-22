@@ -257,13 +257,13 @@ export class ChatMembers {
 	joinedBots() {
 		return botHandles(
 			this.sql
-				.exec<{ actor: string }>(
-					"SELECT actor FROM participants WHERE state='joined' ORDER BY rowid",
+				.exec<{ actor: string; state: ParticipantState }>(
+					'SELECT actor,state FROM participants ORDER BY rowid',
 				)
 				.toArray()
 				.map((row) => ({
 					actor: displayActor(JSON.parse(row.actor) as RosterActor),
-					joined: true,
+					joined: row.state === 'joined',
 				})),
 		)
 	}
@@ -470,17 +470,21 @@ export class ChatMembers {
 		connected: ReadonlySet<string>,
 		now: number,
 	): Array<ChatParticipant> {
-		const members = this.sql.exec<Member & { activity: string | null }>(
-			`SELECT p.*, a.value AS activity FROM participants p
-			 LEFT JOIN activity a ON a.actor=p.id AND a.expires>? AND p.state='joined'
-			 WHERE p.state<>'away' OR EXISTS(
+		// Compute handles from the same complete roster for every viewer. A
+		// person who left may still appear on a private Agent requests list.
+		const members = this.sql.exec<
+			Member & { activity: string | null; visible: number }
+		>(
+			`SELECT p.*, a.value AS activity, (p.state<>'away' OR EXISTS(
 				SELECT 1 FROM trust t WHERE t.person=? AND t.subject=p.id
-			 ) OR (json_extract(p.actor,'$.kind')='agent' AND (p.user_id=? OR ?=1))
+			 ) OR (json_extract(p.actor,'$.kind')='agent' AND (p.user_id=? OR ?=1))) AS visible
+			 FROM participants p
+			 LEFT JOIN activity a ON a.actor=p.id AND a.expires>? AND p.state='joined'
 			 ORDER BY p.rowid`,
-			now,
 			viewer.userId,
 			viewer.actor.kind === 'human' ? viewer.userId : null,
 			Number(viewer.room.actions.includes('moderate')),
+			now,
 		)
 		const stoppedByMe = new Set(
 			this.sql
@@ -499,22 +503,24 @@ export class ChatMembers {
 			joined: member.state === 'joined',
 		}))
 		const handles = botHandles(roster)
-		return roster.map(({ member, actor }) => ({
-			actor,
-			...(handles.has(member.id) && { botHandle: handles.get(member.id) }),
-			...(member.activity && {
-				activity: JSON.parse(member.activity) as ChatActivity,
-			}),
-			stopped: member.state === 'stopped',
-			online:
-				member.state === 'joined' &&
-				(!!member.activity ||
-					member.online_until > now ||
-					connected.has(member.id)),
-			canControl:
-				member.state === 'stopped'
-					? stoppedByMe.has(member.id)
-					: this.controls(viewer, member),
-		}))
+		return roster
+			.filter(({ member }) => member.visible)
+			.map(({ member, actor }) => ({
+				actor,
+				...(handles.has(member.id) && { botHandle: handles.get(member.id) }),
+				...(member.activity && {
+					activity: JSON.parse(member.activity) as ChatActivity,
+				}),
+				stopped: member.state === 'stopped',
+				online:
+					member.state === 'joined' &&
+					(!!member.activity ||
+						member.online_until > now ||
+						connected.has(member.id)),
+				canControl:
+					member.state === 'stopped'
+						? stoppedByMe.has(member.id)
+						: this.controls(viewer, member),
+			}))
 	}
 }

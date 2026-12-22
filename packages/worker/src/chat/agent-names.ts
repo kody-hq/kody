@@ -21,7 +21,7 @@ export function botHandles(
 ) {
 	const reserved = new Set(
 		roster
-			.filter((p) => p.joined)
+			.filter((p) => p.joined || p.actor.kind === 'human')
 			.map(({ actor }) => actor.username.toLowerCase()),
 	)
 	const handles = new Map<string, string>()

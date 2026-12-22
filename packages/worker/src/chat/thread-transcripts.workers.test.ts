@@ -237,7 +237,11 @@ test('a recording keeps separate live, expired and restarted caption streams in 
 		hasMore: false,
 		cursor: recording.sequence,
 	})
-	expect(after.threadTranscripts).toEqual([parallel, latest, restart])
+	expect(after.threadTranscripts).toEqual([
+		parallel,
+		{ ...latest, final: true, interrupted: true },
+		restart,
+	])
 	expect(
 		await room.streamParts(viewer, latest.streamId, latest.index, 5),
 	).toMatchObject({
@@ -386,7 +390,7 @@ test('standalone captions retain their real cue part across a legacy empty final
 		)
 		const page = history.page({ thread_id }, viewer)
 		expect(page.threadRoot).toEqual(end)
-		expect(page.threadTranscripts).toEqual([last])
+		expect(page.threadTranscripts).toEqual([{ ...last, final: true }])
 		expect(history.page({ thread_id })).not.toHaveProperty('threadTranscripts')
 		const archive = part({
 			attachment_id: archiveId,

@@ -2,6 +2,7 @@ import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
 	ChatActivity,
+	ChatCue,
 	ChatEvent,
 	ChatMessage,
 } from '#universal/kody-chat.ts'
@@ -547,13 +548,13 @@ export class ChatCommands {
 				title: string | null
 				source: string | null
 				layout: 'mixed' | 'tab-mic' | null
-				last_start: number | null
+				last_cue: string | null
 			}>(
 				`SELECT s.actor,s.last_index,s.media_type,s.ended,
  coalesce(json_extract(e.event,'$.threadId'),p.sequence) AS root,
  json_extract(e.event,'$.title') AS title, json_extract(e.event,'$.sourceStreamId') AS source,
  json_extract(e.event,'$.audioLayout') AS layout,
- json_extract(last.event,'$.cues[#-1].start_ms') AS last_start
+ json_extract(last.event,'$.cues[#-1]') AS last_cue
  FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=0
  JOIN events e ON e.sequence=p.sequence
  JOIN stream_parts tail ON tail.stream=s.id AND tail.part=s.last_index
@@ -594,11 +595,11 @@ export class ChatCommands {
 			throw new McpCallerError('Use cues to publish a transcript.')
 		if (audio_layout && !/^(audio|video)\//i.test(mediaType ?? ''))
 			throw new McpCallerError('An audio layout requires audio or video.')
-		if (
-			cues &&
-			stream?.last_start != null &&
-			cues[0]!.start_ms < stream.last_start
-		)
+		const previous =
+			cues && stream?.last_cue
+				? (JSON.parse(stream.last_cue) as ChatCue)
+				: undefined
+		if (cues && previous && cues[0]!.start_ms < previous.start_ms)
 			throw new McpCallerError('Continue the transcript in start time order.')
 		if (!mediaType || (stream && stream.media_type !== mediaType))
 			throw new McpCallerError(
@@ -647,6 +648,7 @@ export class ChatCommands {
 				members: this.members,
 				stream: streamId,
 				cues,
+				previous,
 				targets: voice_targets,
 				canMention: viewer.room.actions.includes('mention'),
 				publisher: viewer.actor.id,

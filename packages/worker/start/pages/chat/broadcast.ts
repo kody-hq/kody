@@ -242,6 +242,10 @@ export class ChatBroadcast {
 			this.captions?.recordingCommitted()
 	}
 
+	retainCaptionTargets(bots: ReadonlyMap<string, { id: string }>) {
+		this.captions?.retainTargets(bots)
+	}
+
 	revokeCaptions() {
 		this.captions?.fail('Caption or spoken callout access changed.')
 	}

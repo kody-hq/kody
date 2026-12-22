@@ -315,6 +315,70 @@ test('tab captions wait for a committed source, pin bots once, and flush late fi
 	expect(finished.mock.calls).toEqual([[]])
 })
 
+test('a slow successful upload drains the last utterance before closing captions', async () => {
+	const {
+		broadcast,
+		request,
+		fragment,
+		sessions,
+		beforeCommit,
+		captions,
+		finished,
+		failed,
+	} = studio()
+	await broadcast.start('audio', false, request)
+	fragment()
+	await advance(1_000)
+	const waiting = gate()
+	beforeCommit.mockReturnValueOnce(waiting.waiting)
+	const live = sessions[0]!
+	live.emit('First line.')
+	await advance(100)
+	broadcast.stop()
+	live.emit('First line.', 'Keep this last line.')
+	live.onend?.()
+	await advance(9_000)
+	expect(finished).not.toHaveBeenCalled()
+	expect(failed).not.toHaveBeenCalled()
+	waiting.open()
+	await advance()
+	expect(captions()).toMatchObject([
+		{ index: 0, cues: [{ text: 'First line.' }] },
+		{ index: 1, cues: [{ text: 'Keep this last line.' }] },
+		{ index: 2, final: true },
+	])
+	expect(finished.mock.calls).toEqual([[]])
+})
+
+test('a changed bot drops out of future segments while other targets and speech continue', async () => {
+	const { broadcast, request, fragment, sessions, captions, failed } = studio()
+	const other = { handle: 'kody', participant_id: 'c'.repeat(32) }
+	await broadcast.start('audio', false, {
+		...request,
+		voiceTargets: [marley, other],
+	})
+	fragment()
+	await advance(1000)
+	const live = sessions[0]!
+	live.emit('Opening line.')
+	await advance()
+	broadcast.retainCaptionTargets(
+		new Map([
+			[marley.handle, { id: 'e'.repeat(32) }],
+			[other.handle, { id: other.participant_id }],
+		]),
+	)
+	await advance(61_000)
+	live.emit('Opening line.', 'Still here.')
+	await advance()
+	expect(captions()).toMatchObject([
+		{ index: 0, voice_targets: [marley, other] },
+		{ index: 1, final: true },
+		{ index: 0, voice_targets: [other], cues: [{ text: 'Still here.' }] },
+	])
+	expect(failed).not.toHaveBeenCalled()
+})
+
 test('serializes bounded Unicode batches and replays an unconfirmed write with identical contents', async () => {
 	const {
 		broadcast,

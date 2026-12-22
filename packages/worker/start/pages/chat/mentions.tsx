@@ -101,31 +101,26 @@ export function joinedBots(participants: ChatSnapshot['participants']) {
 	return bots
 }
 
-// Bind a typed handle once, while editing, and keep the same actor through
-// subsequent keystrokes, a roster refresh, and a failed send. Selecting a
-// suggestion explicitly can replace a stale binding.
+// A draft remembers who each handle meant even while editing temporarily
+// removes a token boundary. Only an explicit pick may switch recipients.
+// Null records a person, so a later bot can never take over their mention.
 export function bindBotMentions(
 	bots: ReturnType<typeof joinedBots>,
 	text: string,
-	previous: Array<ChatBotMention>,
-	selected?: string,
-	previousText = '',
+	bindings: Map<string, string | null>,
+	selected?: { tag: string; botId: string | null },
 ) {
-	if (!text.includes('@')) return []
-	const names = new Set<string>()
-	for (const part of chatMentions(text)) if (!part.team) names.add(part.handle)
-	const retained = new Map(previous.map((item) => [item.handle, item]))
-	const priorNames = new Set<string>()
-	if (previousText.includes('@'))
-		for (const part of chatMentions(previousText))
-			if (!part.team) priorNames.add(part.handle)
+	if (!text) bindings.clear()
 	const result: Array<ChatBotMention> = []
-	for (const name of names) {
-		const old = retained.get(name)
-		const bot = bots.get(name)
-		if (old && selected !== handle(name)) result.push(old)
-		else if (bot && (!priorNames.has(name) || selected === handle(name)))
-			result.push({ handle: name, participant_id: bot.id })
+	if (!text.includes('@')) return result
+	const seen = new Set<string>()
+	for (const { handle: name, team } of chatMentions(text)) {
+		if (team || seen.has(name)) continue
+		seen.add(name)
+		if (selected?.tag === handle(name)) bindings.set(name, selected.botId)
+		else if (!bindings.has(name)) bindings.set(name, bots.get(name)?.id ?? null)
+		const id = bindings.get(name)
+		if (id) result.push({ handle: name, participant_id: id })
 	}
 	return result
 }

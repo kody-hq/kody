@@ -208,4 +208,76 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await meeting.getByRole('button', { name: '2 replies' }).click()
 	await expect(thread.getByText('Last meeting note.')).toBeVisible()
 	await expect(thread.getByText('The team chose green.')).toBeVisible()
+	await thread.getByRole('button', { name: 'Close thread' }).click()
+
+	// Two providers can caption the same recording. Reading an older page
+	// stays on its source until the reader follows live or switches sources.
+	const source_stream_id = randomUUID()
+	const firstSource = randomUUID()
+	const secondSource = randomUUID()
+	const upload = (await api(producer, 'chatUpload', {
+		upload_id: randomUUID(),
+		name: 'sample.wav',
+		media_type: 'audio/wav',
+		offset: 0,
+		content: Buffer.from('sample').toString('base64'),
+		final: true,
+	})) as { id: string }
+	await api(producer, 'chatStream', {
+		stream_id: source_stream_id,
+		index: 0,
+		attachment_id: upload.id,
+		final: false,
+		title: 'Afternoon meeting',
+	})
+	const publish = (stream_id: string, index: number, text: string) =>
+		api(producer, 'chatStream', {
+			stream_id,
+			index,
+			...(index === 0 ? { source_stream_id } : {}),
+			final: false,
+			cues: [
+				{
+					text,
+					start_ms: 1000 * index,
+					end_ms: 1000 * (index + 1),
+					speaker: {
+						kind: 'provider',
+						provider: 'Meet',
+						id: 'guest',
+						name: 'Ada',
+					},
+				},
+			],
+		})
+	await publish(firstSource, 0, 'First source opening')
+	await publish(firstSource, 1, 'First source now')
+	const afternoon = meeting.filter({ hasText: 'Afternoon meeting' })
+	await afternoon
+		.getByRole('button', { name: 'Open transcript and thread' })
+		.click()
+	await expect(transcript).toContainText('First source now')
+	await thread.getByRole('button', { name: 'Previous', exact: true }).click()
+	await expect(transcript).toContainText('First source opening')
+	await publish(secondSource, 0, 'Second source live')
+	const sources = thread.getByLabel('Transcript source')
+	await expect(sources).toHaveValue(firstSource)
+	await expect(transcript).toContainText('First source opening')
+	await thread.getByRole('button', { name: 'Follow live' }).click()
+	await expect(transcript).toContainText('Second source live')
+	await sources.selectOption(firstSource)
+	await expect(transcript).toContainText('First source now')
+	await publish(secondSource, 1, 'Second source update')
+	await expect(afternoon).toContainText('Second source update')
+	await expect(transcript).toContainText('First source now')
+	await sources.selectOption('')
+	await expect(transcript).toContainText('Second source update')
+	for (const stream_id of [firstSource, secondSource, source_stream_id]) {
+		await api(producer, 'chatStream', {
+			stream_id,
+			index: stream_id === source_stream_id ? 1 : 2,
+			final: true,
+		})
+	}
+	await expect(meeting).toHaveCount(2)
 })

@@ -583,7 +583,13 @@ export class ChatSession {
 						paused: page.paused,
 						canResume: page.canResume,
 						teamSlugs: page.teamSlugs,
-						activeStreams: page.activeStreams,
+						// The room reports streams active at the head, which can be
+						// pages ahead of this cursor. Let replay carry the last cue
+						// across page boundaries until we catch up.
+						...((!page.hasMore ||
+							!page.room.actions.includes('read_stream')) && {
+							activeStreams: page.activeStreams,
+						}),
 						...(this.unreadRevision === unreadRevision && {
 							unreadCount: page.unreadCount,
 							notificationMode: page.notificationMode,

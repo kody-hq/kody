@@ -2,37 +2,77 @@ import type { ChatBotMention, ChatCue } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatMembers } from './participants.ts'
 
-// Only a producer with explicit targets opts into this. Names inside ordinary
-// conversation, quoted text, and speaker labels are never mention tokens.
+// Keep quote boundaries while masking the contents of an example or a
+// reported request, including when the recognizer splits it across lines.
+function unquoted(text: string) {
+	return text.replace(
+		/“[^”]*(?:”|$)|"[^"]*(?:"|$)|\x60[^\x60]*(?:\x60|$)|‘[^’]*(?:’|$)/g,
+		(quote) => quote.replace(/[^\n]/g, '…'),
+	)
+}
+
+const questionOrRequest =
+	/^(?:please|can you|could you|would you|will you|do you|did you|what|when|where|why|who|how|give us|tell us|summarize|recap|remind us|take notes|take a look|check|find|read|explain|look up|compare|show us|write down|help us)\b/
+
+// A bare name followed by a comma may be the start of a list. Require a
+// request or question, or an explicit greeting followed by an address.
 export function callsBot(text: string, handle: string) {
-	const normalized = text
-		.replace(
-			/“[^”]*(?:”|$)|"[^"]*(?:"|$)|\x60[^\x60]*(?:\x60|$)|‘[^’]*(?:’|$)/g,
-			'…',
-		)
+	const normalized = unquoted(text)
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')
 		.toLowerCase()
 	const name = handle.replaceAll('-', ' ')
 	for (const sentence of normalized.split(/[.!?。！？]\s+|\n+/)) {
-		const start = sentence
-			.trimStart()
+		const value = sentence.trimStart()
+		const start = value
 			.replace(/^(?:hey|hi|okay|ok)[, ]+/, '')
 			.replace(/^@/, '')
 			.replace(/[-\t ]+/g, ' ')
 		if (!start.startsWith(name)) continue
 		const rest = start.slice(name.length)
-		// Recognizers often omit punctuation. In that case require a clear
-		// request or question after the name, never just "Marley is here".
+		if (!/^[ ,，:—–]/.test(rest)) continue
+		const request = rest.replace(/^[ ,，:—–]+/, '')
 		if (
-			/^\s*[,，:—–]\s*\S/.test(rest) ||
-			/^ (?:please|can you|could you|would you|will you|do you|did you|what|when|where|why|who|how|give us|tell us|summarize|recap|remind us)\b/.test(
-				rest,
-			)
+			questionOrRequest.test(request) ||
+			(/^(?:(?:hey|hi|okay|ok)[, ]+|@)/.test(value) &&
+				/^\s*[,，:—–]/.test(rest) &&
+				/^[\p{L}\p{N}]/u.test(request))
 		)
 			return true
 	}
 	return false
+}
+
+// A speech provider may split one sentence across cues or parts. Consider
+// only consecutive lines from the same source with a short gap. The previous
+// line can complete a phrase, but cannot replay an already complete request.
+export function spokenRequests(cues: Array<ChatCue>, previous?: ChatCue) {
+	const runs: Array<Array<ChatCue>> = []
+	for (const cue of previous ? [previous, ...cues] : cues) {
+		const last = runs.at(-1)?.at(-1)
+		if (
+			last &&
+			cue.start_ms - last.end_ms <= 1500 &&
+			JSON.stringify(cue.speaker) === JSON.stringify(last.speaker)
+		)
+			runs.at(-1)!.push(cue)
+		else runs.push([cue])
+	}
+	const candidates = runs.flatMap((run) => {
+		const lines = unquoted(
+			run.map((cue) => cue.text.replace(/\s+/g, ' ').trim()).join('\n'),
+		).split('\n')
+		return lines.map((line, i) => ({
+			line,
+			phrase: lines.slice(i, i + 3).join(' '),
+			previous: run[i] === previous,
+		}))
+	})
+	return (handle: string) =>
+		candidates.some(
+			({ line, phrase, previous }) =>
+				callsBot(phrase, handle) && (!previous || !callsBot(line, handle)),
+		)
 }
 
 export function sameBotMentions(
@@ -91,6 +131,7 @@ export function voiceMentions({
 	members,
 	stream,
 	cues,
+	previous,
 	targets,
 	canMention,
 	publisher,
@@ -100,6 +141,7 @@ export function voiceMentions({
 	members: ChatMembers
 	stream: string
 	cues: Array<ChatCue>
+	previous?: ChatCue
 	targets?: Array<ChatBotMention>
 	canMention: boolean
 	publisher: string
@@ -151,13 +193,15 @@ export function voiceMentions({
 		origin = stored.origin
 	}
 
-	const current = cues.filter((cue) => {
+	const fresh = (cue: ChatCue) => {
 		const age = now - origin - cue.end_ms
 		return age >= -15_000 && age <= 90_000
-	})
-	const addressed = enabled.filter((target) =>
-		current.some((cue) => callsBot(cue.text, target.handle)),
+	}
+	const mentions = spokenRequests(
+		cues.filter(fresh),
+		previous && fresh(previous) ? previous : undefined,
 	)
+	const addressed = enabled.filter((target) => mentions(target.handle))
 	if (!addressed.length) return
 	// A linked transcriber can catch up for a long time after the call.
 	// Store those captions even after the window for live requests closes.

@@ -25,6 +25,7 @@ export class LocalCaptions {
 	private readonly room: ChatRoomSummary
 	private readonly source: string
 	private readonly request: CaptionRequest
+	private targets: CaptionSettings['voiceTargets']
 	private readonly queue: Array<ChatCue> = []
 	private speech?: CaptionSpeech
 	private stream?: { id: string; index: number; sent: number }
@@ -42,6 +43,15 @@ export class LocalCaptions {
 		this.room = room
 		this.source = source
 		this.request = request
+		this.targets = request.voiceTargets
+	}
+
+	// New transcript segments may only narrow the original selection. Existing
+	// segments recheck the pinned identity in the room on each spoken request.
+	retainTargets(bots: ReadonlyMap<string, { id: string }>) {
+		this.targets = this.targets.filter(
+			({ handle, participant_id }) => bots.get(handle)?.id === participant_id,
+		)
 	}
 
 	start(track?: MediaStreamTrack) {
@@ -136,7 +146,7 @@ export class LocalCaptions {
 						this.timer = setTimeout(() => void this.drain(), idleMs - age)
 					return
 				}
-				const { voiceTargets } = this.request
+				const voiceTargets = this.targets
 				const id = stream?.id ?? crypto.randomUUID()
 				const index = stream?.index ?? 0
 				const sent = Date.now()
@@ -166,15 +176,12 @@ export class LocalCaptions {
 		this.speech?.stop()
 	}
 
-	async finish() {
-		try {
-			await withDeadline(
-				{ label: 'chat.finishCaptions', timeoutMs: 8_000 },
-				() => this.finished,
-			)
-		} catch {
-			this.fail('The last captions could not be confirmed.')
-		}
+	finish() {
+		// Recognition has its own stop deadline. Every write, including the
+		// final marker, has a bounded deadline and the queue is capped. Let a
+		// successful slow write drain instead of racing a shorter overall timer.
+		this.stop()
+		return this.finished
 	}
 
 	fail(message: string) {

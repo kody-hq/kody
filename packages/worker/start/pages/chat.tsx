@@ -13,6 +13,7 @@ import { readChat } from '#start/server/chat'
 import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { accountManagementNarrowMq } from './account-management-link-nav.tsx'
+import { trackChatViewport } from './chat/scroll.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
 import {
@@ -67,31 +68,10 @@ export function ChatPage(props: ChatPageProps) {
 	return <ChatWorkspace key={props.orgSlug} {...props} />
 }
 
-// The keyboard can resize or pan the visible part of the page independently
-// of 100dvh. Let the workspace grid allocate the space above Chat as usual.
-function trackChatViewport(chat: HTMLElement | null) {
-	const workspace = chat?.closest<HTMLElement>('[data-workspace-content]')
-	const viewport = window.visualViewport
-	if (!workspace || !viewport) return
-	const update = () => {
-		// During a pinch zoom, leave the page at its normal layout size.
-		workspace.style.setProperty(
-			'--chat-viewport-bottom',
-			viewport.scale === 1 && viewport.height > 0
-				? `${viewport.offsetTop + viewport.height}px`
-				: null,
-		)
-	}
-	update()
-	viewport.addEventListener('resize', update)
-	viewport.addEventListener('scroll', update)
-	window.addEventListener('resize', update)
-	return () => {
-		viewport.removeEventListener('resize', update)
-		viewport.removeEventListener('scroll', update)
-		window.removeEventListener('resize', update)
-		workspace.style.removeProperty('--chat-viewport-bottom')
-	}
+function trackWorkspace(chat: HTMLElement | null) {
+	return trackChatViewport(
+		chat?.closest<HTMLElement>('[data-workspace-content]') ?? null,
+	)
 }
 
 function ChatWorkspace({
@@ -156,7 +136,7 @@ function ChatWorkspace({
 	const hasRooms = listing.rooms.length > 0
 	return (
 		<section
-			ref={trackChatViewport}
+			ref={trackWorkspace}
 			aria-label="Kody Chat"
 			css={{
 				containerName: 'chat',
