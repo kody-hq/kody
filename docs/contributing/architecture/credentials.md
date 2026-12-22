@@ -486,8 +486,12 @@ host, and placement checks.
 
 For a legacy placeholder, prefer the declared need and its credential mapping.
 Use the legacy name only where no eligible mapping exists; a denied, invalid,
-ambiguous, or intentionally cleared mapping must stay closed. Publish and
-runtime diagnostics warn about legacy use.
+ambiguous, or intentionally cleared mapping must stay closed. For publish
+diagnostics, see the
+[placeholder publish check](../../guides/credential-migration.md#migrating-from-placeholders).
+The publish-time migration binding check reads Key policy metadata with
+[`findSecretUseMetadata`](../../../packages/worker/src/secrets/service.ts); that
+lookup returns metadata without decrypting a Key value.
 [The legacy gateway](../../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
 can leave an unavailable reference literal in a body-only batch, including an
 expired mapped Key or an unavailable integration token. It records the skip
@@ -513,6 +517,30 @@ scope or no scope. The
 also recognizes percent-encoded placeholder text and reports offsets in the
 original source. Package migrations and deletion are separate from this
 compatibility change.
+
+**Serving migration.** The
+[site comparison](../../../packages/worker/src/credentials/legacy-migration-sites.ts)
+compares the proposed and serving source for executable placeholders,
+`createAuthenticatedFetch` calls, and keyed credential calls. It uses the
+[credential-key scanner](../../../packages/worker/src/credentials/legacy-credential-stamp-scan.ts)
+to record call sites, including calls with a computed key. Source removal is
+evidence of a migration, not of equivalent credential use. The
+[operation scanner](../../../packages/worker/src/credentials/legacy-migration-operations.ts)
+looks for supported operations on the replacement client and uses the
+[scope scanner's declaration binding collector](../../../packages/worker/src/credentials/module-placeholder-scan.ts)
+when resolving local bindings.
+
+The
+[approval planner](../../../packages/worker/src/credentials/legacy-migration-approvals.ts)
+records affected needs against the new serving commit. It considers an automatic
+org mapping only with
+[binding proof](../../../packages/worker/src/credentials/prove-legacy-migration-bindings.ts)
+from both revisions and the live credential configuration. For migrated Keys,
+the
+[stored restriction](../../../packages/worker/src/credentials/grandfathered-credential-binding.ts)
+contains exact hosts and a header or query injection; scoped fetch still checks
+the host and injection and the mapping does not authorize signing
+([credential client test](../../../packages/worker/src/credentials/credential-client.node.test.ts)).
 
 A request that uses one secret as a URL path segment and a separate Key as an
 `Authorization: Bearer` token uses a composition profile with a `path` site and

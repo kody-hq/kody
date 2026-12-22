@@ -30,6 +30,7 @@ import { validateCommunityForkPublishAbsorb } from '#worker/community/service.ts
 import { routes } from '#universal/routes.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
+import { servingLegacyMigrationPublishFields } from '#worker/credentials/legacy-migration-approvals.ts'
 import {
 	bundlePausedPublishes,
 	pausedPublishBundleMessage,
@@ -206,7 +207,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 						)
 					}
 					const absorbNotice = finished.notice
-					const { held, appAccessApprovalNotice } =
+					const { held, appAccessApprovalNotice, packageId } =
 						await loadPublishStatusForSource({
 							env: ctx.env,
 							baseUrl: ctx.callerContext.baseUrl,
@@ -239,6 +240,13 @@ export const repoPublishSessionCapability = defineDomainCapability(
 						session_id: result.sessionId,
 						published_commit: result.publishedCommit,
 						message: result.message,
+						...(packageId &&
+							(await servingLegacyMigrationPublishFields({
+								env: ctx.env,
+								orgId: owner.ownerUserId,
+								packageId,
+								commit: result.publishedCommit,
+							}))),
 						...(absorbNotice ? { notice: absorbNotice } : {}),
 						...(appAccessApprovalNotice
 							? { app_access_approval_notice: appAccessApprovalNotice }
@@ -397,7 +405,11 @@ export const repoPublishSessionCapability = defineDomainCapability(
 	},
 )
 
-const nothingWaits = { held: null, appAccessApprovalNotice: null } as const
+const nothingWaits = {
+	held: null,
+	appAccessApprovalNotice: null,
+	packageId: null,
+} as const
 
 async function loadPublishStatusForSource(input: {
 	env: Env
@@ -428,5 +440,5 @@ async function loadPublishStatusForSource(input: {
 		loadHeldForApprovalPublishStatus(target),
 		loadAppAccessApprovalNotice(target),
 	])
-	return { held, appAccessApprovalNotice }
+	return { held, appAccessApprovalNotice, packageId: savedPackage.id }
 }

@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { publicOgPages } from '#universal/og-pages.ts'
+import { assert, expect, test } from 'vitest'
+import { getPublicOgPage, publicOgPages } from '#universal/og-pages.ts'
 import { getOgPalette } from '#worker/og/palette.ts'
 import {
 	ogTitleChildren,
@@ -21,6 +21,14 @@ const render = (
 ) => renderPageOgImage({ page: publicOgPages.home, ...options })
 const samePng = (a: Uint8Array, b: Uint8Array) =>
 	Buffer.from(a).equals(Buffer.from(b))
+
+test('existing Business shares use the audience page’s card', async () => {
+	const page = getPublicOgPage('for-business')
+	assert(page)
+	expect(page.path).toBe('/for/business')
+	expect(getPublicOgPage('business')).toEqual(page)
+	expectPngBytes(await render({ page }))
+})
 
 test('renderPageOgImage renders each theme differently', async () => {
 	const light = await render({ theme: 'light' })

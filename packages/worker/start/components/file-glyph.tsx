@@ -2,7 +2,7 @@ import { fileViewerKind } from '#universal/file-viewers.ts'
 import {
 	workspaceDirectoryMediaType,
 	workspacePageMediaType,
-} from '#universal/workspace-page.ts'
+} from '#universal/workspace-media-types.ts'
 import { colors } from '#universal/styles/tokens.ts'
 
 export function FileGlyph({

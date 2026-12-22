@@ -94,6 +94,7 @@ export type AdminOrgPlatformAudit =
 
 export async function writeOrgManualPlan(input: {
 	db: D1Database
+	env?: Env
 	orgId: string
 	plan: PlanName
 	now: Date
@@ -120,6 +121,7 @@ export async function writeOrgManualPlan(input: {
 	})
 	await forgiveCreditUsageBeforeUnlock({
 		db: input.db,
+		env: input.env,
 		userId: input.orgId,
 		current: row,
 		next: { ...row, plan: input.plan, entitlement_ladder: nextLadder },
@@ -197,6 +199,7 @@ async function throwManualPlanWriteError(input: {
 
 export async function writeOrgCreditEligibility(input: {
 	db: D1Database
+	env: Env
 	orgId: string
 	creditsEligible: boolean
 	now: Date
@@ -217,6 +220,7 @@ export async function writeOrgCreditEligibility(input: {
 	const next = input.creditsEligible ? 1 : 0
 	await forgiveCreditUsageBeforeUnlock({
 		db: input.db,
+		env: input.env,
 		userId: input.orgId,
 		current: row,
 		next: { ...row, admin_credits_eligible: next },
@@ -332,6 +336,7 @@ export async function setAdminOrgPlan(input: {
 	const now = input.now ?? new Date()
 	await writeOrgManualPlan({
 		db,
+		env: input.env,
 		orgId: org.id,
 		plan: input.plan,
 		now,
@@ -440,6 +445,7 @@ export async function grantAdminCreditsToOrg(input: {
 	await ensureCreditWallet({ db, userId: org.id, entitlement, now })
 	const grant = await buildAdminCreditGrantStatements({
 		db,
+		env: input.env,
 		recipientUserId: org.id,
 		grantedByUserId: input.grantedBy.stableUserId,
 		amountCents: normalized.cents,
@@ -520,6 +526,7 @@ export async function setAdminOrgCreditEligibility(input: {
 	}
 	await writeOrgCreditEligibility({
 		db,
+		env: input.env,
 		orgId: org.id,
 		creditsEligible: next,
 		now: input.now ?? new Date(),

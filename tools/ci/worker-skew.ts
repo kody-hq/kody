@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
 	Miniflare,
 	convertV4MiniflareOptions,
@@ -13,11 +14,14 @@ import {
 	type ReleaseWorker,
 } from './worker-release-bundles.ts'
 
+type Migration = { tag: string; new_sqlite_classes?: Array<string> }
 type Config = {
 	compatibility_date: string
 	compatibility_flags: Array<string>
+	migrations?: Array<Migration>
 	env: {
 		production: {
+			migrations?: Array<Migration>
 			services?: Array<{
 				binding: string
 				service: string
@@ -114,7 +118,7 @@ async function loadWorker(
 	worker: ReleaseWorker,
 	checkout: string,
 	bundle: string,
-): Promise<V4WorkerOptions> {
+) {
 	const origin = worker === 'origin'
 	const packageDir = origin ? 'worker' : worker + '-worker'
 	const config = parseJsonc<Config>(
@@ -124,7 +128,7 @@ async function loadWorker(
 		),
 	)
 	const directory = path.resolve(bundle, worker, origin ? 'server' : '')
-	return {
+	const options: V4WorkerOptions = {
 		name: releaseWorkerNames[worker],
 		modulesRoot: directory,
 		modules: await bundleModules(
@@ -142,6 +146,69 @@ async function loadWorker(
 		},
 		...skewBindings(config.env.production, worker),
 	}
+	return {
+		options,
+		migrations: config.env.production.migrations ?? config.migrations ?? [],
+	}
+}
+
+// Approved platform migrations run before either caller can deploy. Allow
+// only newly appended SQLite classes to be absent from the previous platform.
+export function addedPlatformClasses(
+	previous: Array<Migration>,
+	current: Array<Migration>,
+) {
+	const added = new Set<string>()
+	if (
+		!previous.length ||
+		!isDeepStrictEqual(current.slice(0, previous.length), previous)
+	)
+		return added
+	for (const migration of current.slice(previous.length)) {
+		if (
+			!migration.new_sqlite_classes?.length ||
+			Object.keys(migration).some(
+				(key) => key !== 'tag' && key !== 'new_sqlite_classes',
+			)
+		)
+			return new Set<string>()
+		for (const name of migration.new_sqlite_classes) added.add(name)
+	}
+	return added
+}
+
+export function callerForPreviousPlatform(
+	caller: V4WorkerOptions,
+	added: ReadonlySet<string>,
+) {
+	if (!added.size) return caller
+	const durableObjects = { ...caller.durableObjects }
+	for (const [name, binding] of Object.entries(durableObjects)) {
+		if (
+			typeof binding === 'object' &&
+			binding.scriptName === releaseWorkerNames.platform &&
+			added.has(binding.className)
+		)
+			delete durableObjects[name]
+	}
+	return { ...caller, durableObjects }
+}
+
+// A request without a WebSocket upgrade initializes the SQLite storage on
+// both room classes without joining a room or requiring any other services.
+async function probeRoom(
+	runtime: Miniflare,
+	worker: string | undefined,
+	binding: 'FILE_ROOM' | 'CHAT_ROOM',
+) {
+	const namespace = await runtime.getDurableObjectNamespace(binding, worker)
+	const id = namespace.idFromName('release-skew')
+	const room = await namespace.get(id).fetch('https://skew.example.com/')
+	if (room.status !== 404 || (await room.text()) !== 'Not found')
+		throw new Error(
+			`${worker} could not reach the platform ${binding} binding.`,
+		)
+	return id.toString()
 }
 
 export async function checkWorkerSkew(workers: Array<V4WorkerOptions>) {
@@ -163,17 +230,14 @@ export async function checkWorkerSkew(workers: Array<V4WorkerOptions>) {
 			throw new Error(
 				'Origin did not reach the runtime Worker through its named service.',
 			)
-		const namespace = await runtime.getDurableObjectNamespace(
-			'FILE_ROOM',
-			releaseWorkerNames.origin,
-		)
-		const room = await namespace
-			.get(namespace.idFromName('release-skew'))
-			.fetch('https://skew.example.com/')
-		if (room.status !== 404 || (await room.text()) !== 'Not found')
-			throw new Error(
-				'Origin could not reach the platform FileRoom Durable Object.',
-			)
+		await probeRoom(runtime, releaseWorkerNames.origin, 'FILE_ROOM')
+		const chatRoomIds = new Set<string>()
+		for (const { name, durableObjects } of workers) {
+			if (!durableObjects?.CHAT_ROOM) continue
+			chatRoomIds.add(await probeRoom(runtime, name, 'CHAT_ROOM'))
+		}
+		if (chatRoomIds.size > 1)
+			throw new Error('Workers resolved different ChatRoom namespaces.')
 	} finally {
 		await runtime.dispose()
 	}
@@ -185,21 +249,39 @@ if (isExecutedDirectly(import.meta.url)) {
 		throw new Error(
 			'Expected current bundle, previous checkout and previous bundle paths.',
 		)
-	const [origin, platform, runtime, oldOrigin, oldPlatform, oldRuntime] =
-		await Promise.all([
-			loadWorker('origin', '.', current),
-			loadWorker('platform', '.', current),
-			loadWorker('runtime', '.', current),
-			loadWorker('origin', previousCheckout, previous),
-			loadWorker('platform', previousCheckout, previous),
-			loadWorker('runtime', previousCheckout, previous),
-		])
-	await checkWorkerSkew([origin, oldPlatform, oldRuntime])
+	const [
+		{ options: origin },
+		{ options: platform, migrations },
+		{ options: runtime },
+		{ options: oldOrigin },
+		{ options: oldPlatform, migrations: previousMigrations },
+		{ options: oldRuntime },
+	] = await Promise.all([
+		loadWorker('origin', '.', current),
+		loadWorker('platform', '.', current),
+		loadWorker('runtime', '.', current),
+		loadWorker('origin', previousCheckout, previous),
+		loadWorker('platform', previousCheckout, previous),
+		loadWorker('runtime', previousCheckout, previous),
+	])
+	const added = addedPlatformClasses(previousMigrations, migrations)
+	const compatibleOrigin = callerForPreviousPlatform(origin, added)
+	const compatibleRuntime = callerForPreviousPlatform(runtime, added)
+	if (added.size) {
+		// A rollback can restore runtime before origin, but the approved
+		// migration is already part of the starting platform version.
+		await checkWorkerSkew([origin, platform, oldRuntime])
+		await checkWorkerSkew([origin, platform, runtime])
+		console.log(
+			`Checked ${[...added].join(', ')} on the migrated platform with both runtime versions. Comparisons with the previous platform omit only these new classes.`,
+		)
+	}
+	await checkWorkerSkew([compatibleOrigin, oldPlatform, oldRuntime])
 	console.log('New origin accepted previous platform and runtime bundles.')
 	await checkWorkerSkew([oldOrigin, platform, runtime])
 	console.log('Previous origin accepted new platform and runtime bundles.')
 	await checkWorkerSkew([oldOrigin, platform, oldRuntime])
 	console.log('Previous origin accepted new platform with previous runtime.')
-	await checkWorkerSkew([origin, oldPlatform, runtime])
+	await checkWorkerSkew([compatibleOrigin, oldPlatform, compatibleRuntime])
 	console.log('New origin accepted previous platform with new runtime.')
 }

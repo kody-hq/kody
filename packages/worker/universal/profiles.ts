@@ -3,6 +3,10 @@
  * logic behind the Agent profiles page. The capabilities stay the authority;
  * these helpers only decide what the page offers.
  */
+import {
+	chatCreationPermissions,
+	chatRoomPermissions,
+} from '@kody-internal/shared/org-permissions.ts'
 
 /** Same cap as `maxProfileDepth` in `src/profiles/rules.ts`. */
 export const profileTreeMaxDepth = 5
@@ -239,6 +243,21 @@ export function subProfileBlockMessage(block: Exclude<SubProfileBlock, null>) {
 	}
 }
 
+/** Rooms and DMs return the conversation, so creation needs read. Other actions stay optional. */
+export function profileTokenScopes(profile: ProfileItem) {
+	const selected = new Set([
+		'org:read',
+		'org:execute',
+		...profile.grants.flatMap((grant) => grant.permissions),
+	])
+	const choices = new Set(selected)
+	if (chatCreationPermissions.some((permission) => selected.has(permission))) {
+		selected.add('chat:read')
+		for (const scope of chatRoomPermissions) choices.add(scope)
+	}
+	return { selected, choices: [...choices].sort() }
+}
+
 /** Tokens bound to one profile, live ones first. */
 export function tokensForProfile(
 	tokens: ReadonlyArray<ProfileTokenItem>,
@@ -286,6 +305,9 @@ export function subProfileGrantOptions(
 	)
 	if (chain.some((profile) => !profile)) return []
 	return parent.grants.flatMap((grant) => {
+		// Only visible, shareable rooms have a label. A creator grant on a
+		// direct conversation never becomes an option for a child profile.
+		if (grant.resourceType === 'chat' && !grant.label) return []
 		const permissions = grant.permissions.filter((permission) =>
 			chain.every((profile) =>
 				profile!.grants.some(

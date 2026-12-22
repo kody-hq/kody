@@ -535,25 +535,28 @@ const reviewCss: CSSObject = {
 }
 const sheetCss: CSSObject = {
 	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
-	background: 'oklch(0.995 0.003 90)',
-	color: 'oklch(0.27 0.02 350)',
+	background: 'light-dark(oklch(0.995 0.003 90), oklch(0.335 0.024 85))',
+	color: 'light-dark(oklch(0.27 0.02 350), oklch(0.93 0.01 350))',
 	boxShadow: '0 1px 2px rgb(0 0 0 / .1), 0 18px 36px -24px rgb(0 0 0 / .45)',
 	'& h3': { fontSize: '1.7rem', fontWeight: 680, lineHeight: 1.2 },
-	'& h3 + p': { color: 'oklch(0.47 0.02 350)' },
+	'& h3 + p': {
+		color: 'light-dark(oklch(0.47 0.02 350), oklch(0.78 0.02 350))',
+	},
 	'& dl': { display: 'grid', gap: spacing.md, marginBlock: spacing.xl },
 	'& dl > div': {
 		display: 'grid',
 		gridTemplateColumns: '5rem minmax(0, 1fr)',
 		gap: spacing.md,
 	},
-	'& dt': { fontWeight: 650, color: 'oklch(0.47 0.15 8)' },
+	'& dt': { fontWeight: 650, color: 'var(--for-accent)' },
 }
 const marcoCss: CSSObject = {
 	fontWeight: 650,
 	'& span': {
 		display: 'block',
 		height: '2.4rem',
-		borderBottom: '1px solid oklch(0.7 0.02 350)',
+		borderBottom:
+			'1px solid light-dark(oklch(0.7 0.02 350), oklch(0.5 0.02 350))',
 	},
 }
 const reviewCopyCss: CSSObject = {

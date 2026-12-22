@@ -154,8 +154,8 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					<Button
 						type="button"
 						data-testid="credential-hosts-edit"
-						variant="ghost"
-						size="sm"
+						variant="secondary"
+						size="xs"
 						onClick={startEditing}
 					>
 						Edit sites

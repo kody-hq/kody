@@ -466,10 +466,10 @@ const intakeCss: CSSObject = {
 /** The pink message pad every front desk has. */
 const slipCss: CSSObject = {
 	padding: `${spacing.lg} ${spacing.lg} ${spacing.xl}`,
-	background: 'oklch(0.89 0.052 5)',
-	color: 'oklch(0.3 0.06 10)',
+	background: 'light-dark(oklch(0.89 0.052 5), oklch(0.32 0.05 5))',
+	color: 'light-dark(oklch(0.3 0.06 10), oklch(0.92 0.03 10))',
 	boxShadow:
-		'0 1px 2px rgb(0 0 0 / .12), 5px 6px 0 -1px oklch(0.84 0.058 5), 0 22px 32px -22px rgb(0 0 0 / .5)',
+		'0 1px 2px rgb(0 0 0 / .12), 5px 6px 0 -1px light-dark(oklch(0.84 0.058 5), oklch(0.27 0.045 5)), 0 22px 32px -22px rgb(0 0 0 / .5)',
 	transform: 'rotate(-1.2deg)',
 	'& figcaption': {
 		paddingBottom: spacing.md,
@@ -485,10 +485,14 @@ const slipCss: CSSObject = {
 		gridTemplateColumns: '4.5rem minmax(0, 1fr)',
 		gap: spacing.md,
 		paddingBlock: spacing.md,
-		borderBottom: '1px solid oklch(0.3 0.06 10 / .35)',
+		borderBottom:
+			'1px solid color-mix(in oklch, currentColor 35%, transparent)',
 	},
 	'& dt': { fontSize: '.92rem' },
-	'& dd': { fontWeight: 600, color: ink },
+	'& dd': {
+		fontWeight: 600,
+		color: `light-dark(${ink}, oklch(0.98 0.01 10))`,
+	},
 }
 const namesCss: CSSObject = {
 	display: 'grid',

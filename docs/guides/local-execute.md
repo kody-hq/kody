@@ -148,6 +148,17 @@ still auth or permission; use the Failure section below. Two workarounds for
 - To test the **published** exports, run the entry from a directory outside the
   checkout so every `kody:@` import resolves from package-graph.
 
+With `--target prod`, calling `packageStorage()`, `packageSecrets.get()`, or
+`packageSecrets.has()` from the working-tree entry or its relative imports
+[throws](/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod).
+Code imported from a published package uses that package's hosted storage,
+including writes, and can check its mounted secrets or get opaque references to
+them, subject to the caller's permissions. `packageSecrets` has no write
+methods; [writing a package-scoped secret](#failure) uses a separate API. To use
+scratch storage, run a declared package export with `--target mock` using
+`--invoke <export>` or `--file <path-to-export>`. A `--file` entry that is not a
+declared export has no package storage.
+
 Published packages that import `.wasm` run locally: the package graph carries
 small binaries inline. For larger binaries it issues a
 [download grant for the specific SHA-256](../../packages/worker/src/open-api/local-execute-package-wasm-route.node.test.ts)

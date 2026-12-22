@@ -320,7 +320,11 @@ export function PackageCollaboratorsRoute({
 		return (
 			<AccountManagementPanel
 				title="Add one of your profiles"
-				description="A profile is an agent identity you control. It can only use what you can, and a sub-profile only what its parent holds here too."
+				description={
+					profiles.length === 0
+						? undefined
+						: 'A profile is an agent identity you control. It can only use what you can, and a sub-profile only what its parent holds here too.'
+				}
 			>
 				{profiles.length === 0 ? (
 					<p css={mutedCopyCss}>
@@ -764,6 +768,18 @@ export function PackageCollaboratorsRoute({
 				))}
 				<PackageUnmappableCredentialsCallout
 					notice={view?.unmappableCredentials?.notice}
+					hasAllowableGrant={
+						view?.unmappableCredentials?.canAllowChanges === true &&
+						(showAllCollaborators
+							? view.collaborators
+							: view.collaborators.slice(0, collaboratorPreviewCount)
+						).some(
+							(collaborator) =>
+								Boolean(collaborator.unmappableCredentialWarning) &&
+								(collaborator.subjectType === 'user' ||
+									collaborator.subjectType === 'team'),
+						)
+					}
 				/>
 				{view ? (
 					<>

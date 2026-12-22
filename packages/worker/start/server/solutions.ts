@@ -49,37 +49,8 @@ function starterPrompt(text: string) {
 	return ['## Starter prompt', '', '```text', text, '```', '']
 }
 
-async function overview(slug: 'business' | 'internal-tools') {
-	const page = publicOgPages[slug]
-	if (slug === 'business') {
-		const { businessExamples } = await import('../pages/business-examples.ts')
-		return [
-			'# Kody for Business',
-			'',
-			page.ogDescription,
-			'',
-			'## Example workflows',
-			'',
-			...Object.values(businessExamples).flatMap((example) => [
-				`### ${example.title}`,
-				'',
-				example.request,
-				'',
-				...example.steps.map((step) => `- ${step}`),
-				'',
-				example.trigger,
-				'',
-				example.prompt,
-				'',
-				example.answer,
-				'',
-			]),
-			'## Tools and integrations',
-			'',
-			'Use the client’s accounting system, project records and CRM. Keep credentials, approvals and job history separate for each client.',
-			'',
-		]
-	}
+async function internalToolsOverview() {
+	const page = publicOgPages['internal-tools']
 	const { personas, pillars } = await import('../pages/internal-tools/story.ts')
 	return [
 		'# Kody for Internal tools',
@@ -115,10 +86,10 @@ export async function audienceMarkdown({
 		`[Browse all solutions](${origin}/solutions.md) · [Connect your agent](${origin}/auth.md)`,
 		'',
 	]
-	if (slug === 'business' || slug === 'internal-tools') {
+	if (slug === 'internal-tools') {
 		return markdownResponse(
 			[
-				...(await overview(slug)),
+				...(await internalToolsOverview()),
 				...starterPrompt(buildWithAgentPrompt({ business: true })),
 				...footer,
 			].join('\n'),

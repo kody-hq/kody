@@ -70,6 +70,12 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
+	chat_grants: keep(
+		'Room access stays with the hosting organization. Profiles moving without their rooms lose the corresponding grant.',
+	),
+	chat_rooms: keep(
+		'Room directories, histories, and media stay with the org that hosts the conversations.',
+	),
 	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
@@ -180,6 +186,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	grants: move(
 		'Eligible creator grants and grants between moved app profiles and moved resources re-pointed. Other grants either stay, are dropped, or refuse transfer.',
 	),
+	grant_permissions: keep(
+		'Permission rows stay keyed by the same grant id when a grant moves, stays or is tombstoned.',
+	),
 	access_cache: keep('Compiled access; both orgs bump access_epoch.'),
 	account_write_lease_repairs: keep(personOwned),
 	agent_package_conversation_uses: keep(
@@ -216,8 +225,20 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_mapping_removals: keep(
 		'Mapping removals are decisions of the original org.',
 	),
+	credential_mapping_decisions: keep(
+		'Mapping decision history belongs to the original org.',
+	),
+	credential_mapping_history_coverage: keep(
+		'Backfill progress covers only the original org audit history.',
+	),
+	credential_policy_history: keep(
+		'Policy audit history belongs to the org in which it was recorded.',
+	),
 	legacy_credential_migration_approvals: keep(
 		'Migration approvals are scoped to the org that reviewed the revision and do not transfer.',
+	),
+	legacy_credential_migration_outcomes: keep(
+		'Publish diagnostics belong to the org that served the revision.',
 	),
 	credential_mapping_proposals: keep(
 		'Approved picks name source-org credentials; an agent proposes again in the target org.',

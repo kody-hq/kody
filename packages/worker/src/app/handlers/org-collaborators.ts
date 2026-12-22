@@ -24,30 +24,38 @@ export async function loadOrgCollaboratorsData(input: {
 		!input.org.personal &&
 			orgHasPermission(input.env, input.user, 'member:write'),
 		userGrants.then((rows) => listOutsideCollaborators(db, orgId, rows)),
-		userGrants.then((rows) => listOrgGrantsForView(db, orgId, rows)),
+		userGrants.then((rows) =>
+			listOrgGrantsForView(db, orgId, rows, {
+				env: input.env,
+				request: input.user.request,
+			}),
+		),
 	])
 	const grantsById = new Map(grants.map((grant) => [grant.id, grant]))
 	return {
 		ok: true,
 		org: input.org,
-		collaborators: people.map((person): OrgCollaboratorView => {
+		collaborators: people.flatMap((person): Array<OrgCollaboratorView> => {
 			const personGrants: Array<OrgGrantView> = []
 			for (const grant of person.grants) {
 				const view = grantsById.get(grant.id)
 				if (view) personGrants.push(view)
 			}
-			return {
-				userId: person.userId,
-				username: person.username,
-				displayName: person.displayName,
-				avatarUrl: person.username
-					? buildUserAvatarUrl({
-							username: person.username,
-							avatarKey: person.avatarKey,
-						})
-					: null,
-				grants: personGrants,
-			}
+			if (!personGrants.length) return []
+			return [
+				{
+					userId: person.userId,
+					username: person.username,
+					displayName: person.displayName,
+					avatarUrl: person.username
+						? buildUserAvatarUrl({
+								username: person.username,
+								avatarKey: person.avatarKey,
+							})
+						: null,
+					grants: personGrants,
+				},
+			]
 		}),
 		canManage,
 	}

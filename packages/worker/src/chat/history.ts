@@ -1,0 +1,318 @@
+import type {
+	ChatActor,
+	ChatEvent,
+	ChatMessage,
+	ChatReadInput,
+} from '#universal/kody-chat.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import type { ChatPublisher, ChatViewer } from './access.ts'
+import { ChatInbox } from './inbox.ts'
+import { ChatOutbox } from './outbox.ts'
+import {
+	initializeChatLedger,
+	transcriptFilter,
+	threadFilter,
+} from './ledger-schema.ts'
+
+/** The browser only needs rendered entries when paging back. Agents, live
+ * catch-up and exports always receive the full log in sequence order. */
+export type RoomRead = ChatReadInput & { transcript?: boolean }
+
+type Answer = Extract<ChatEvent, { type: 'answer' }>
+type Stored = { event: string }
+const maxPageBytes = 512 * 1024
+const encoder = new TextEncoder()
+
+/** A normal room reader can see that a meeting exists and discuss it. Only
+ * stream readers get captions and part references on any transport. */
+export function visibleChatEvent(
+	viewer: ChatViewer,
+	event: ChatEvent,
+): ChatEvent {
+	if (event.type !== 'media' || viewer.room.actions?.includes('read_stream'))
+		return event
+	const summary = { ...event, attachment: null }
+	delete summary.cues
+	if (event.archive)
+		summary.archive = { date: event.archive.date, source: event.archive.source }
+	return summary
+}
+
+/** One SQLite transaction commits the event, its projections and the delivery intent. */
+export class ChatHistory {
+	readonly sql: SqlStorage
+	readonly inbox: ChatInbox
+	readonly outbox: ChatOutbox
+
+	constructor(sql: SqlStorage) {
+		initializeChatLedger(sql)
+		this.sql = sql
+		this.inbox = new ChatInbox(sql)
+		this.outbox = new ChatOutbox(sql, this.inbox)
+	}
+
+	get head() {
+		return this.sql
+			.exec<{ n: number }>('SELECT coalesce(max(sequence),0) n FROM events')
+			.one().n
+	}
+
+	private hydrate(events: Array<ChatEvent>, viewer?: ChatViewer) {
+		const roots = new Map<
+			number,
+			Array<ChatMessage | Extract<ChatEvent, { type: 'media' }>>
+		>()
+		for (const item of events) {
+			if (item.type === 'message' && !item.threadId)
+				roots.set(item.sequence, [item])
+			if (item.type === 'media') {
+				// Older streams predate threadId. Recover it from the indexed first part.
+				item.threadId ??= this.sql
+					.exec<{ sequence: number }>(
+						'SELECT sequence FROM stream_parts WHERE stream=? AND part=0',
+						item.streamId,
+					)
+					.one().sequence
+				const group = roots.get(item.threadId)
+				if (group) group.push(item)
+				else roots.set(item.threadId, [item])
+			}
+		}
+		if (roots.size) {
+			for (const row of this.sql.exec<{ root: number; replies: number }>(
+				'SELECT root,replies FROM threads WHERE root IN (SELECT value FROM json_each(?))',
+				JSON.stringify([...roots.keys()]),
+			))
+				for (const item of roots.get(row.root)!) item.threadCount = row.replies
+		}
+
+		const messages = new Map(
+			events
+				.filter((e): e is ChatMessage => e.type === 'message')
+				.map((e) => [e.sequence, e]),
+		)
+		if (!messages.size) return
+		const targets = JSON.stringify([...messages.keys()])
+		for (const row of this.sql.exec<{
+			target: number
+			person: string
+			event: string | null
+		}>(
+			`SELECT q.target,q.person,e.event FROM questions q LEFT JOIN events e ON e.sequence=q.answer
+			 WHERE q.target IN (SELECT value FROM json_each(?))`,
+			targets,
+		)) {
+			if (viewer)
+				messages.get(row.target)!.addressedToMe = row.person === viewer.userId
+			if (!row.event) continue
+			const { target, actor, at, choice } = JSON.parse(row.event) as Answer
+			messages.get(target)!.answer = { actor, at, choice }
+		}
+		for (const { target, emoji, actor } of this.sql.exec<{
+			target: number
+			emoji: string
+			actor: string
+		}>(
+			`SELECT target,emoji,actor FROM reactions
+			 WHERE target IN (SELECT value FROM json_each(?)) AND active=1 ORDER BY sequence`,
+			targets,
+		)) {
+			const reactions = messages.get(target)!.reactions
+			const current = reactions.find((item) => item.emoji === emoji)
+			if (current) current.by.push(actor)
+			else reactions.push({ emoji, by: [actor] })
+		}
+	}
+
+	root(sequence: number) {
+		const event = this.event(sequence)
+		if (event.type === 'message' && !event.threadId) return event
+		if (event.type === 'media' && !event.sourceStreamId && event.index === 0)
+			return event
+		throw new McpCallerError(
+			'Start a thread on a top-level message or the first part of a stream.',
+		)
+	}
+
+	addReply(root: number, sequence: number) {
+		this.root(root)
+		return this.sql
+			.exec<{ replies: number }>(
+				`INSERT INTO threads(root,replies,latest) VALUES (?,1,?)
+ ON CONFLICT(root) DO UPDATE SET replies=threads.replies+1, latest=excluded.latest RETURNING replies`,
+				root,
+				sequence,
+			)
+			.one().replies
+	}
+
+	private readRoot(sequence: number, viewer?: ChatViewer) {
+		const root = this.root(sequence)
+		let event = root
+		if (root.type === 'media') {
+			const row = this.sql
+				.exec<Stored>(
+					`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
+ JOIN events e ON e.sequence=p.sequence WHERE s.id=?`,
+					root.streamId,
+				)
+				.one()
+			event = JSON.parse(row.event) as typeof root
+			event.threadId = sequence
+		}
+		this.hydrate([event], viewer)
+		return event
+	}
+
+	page(
+		input: Pick<
+			RoomRead,
+			| 'limit'
+			| 'after'
+			| 'before'
+			| 'notifications_only'
+			| 'transcript'
+			| 'thread_id'
+		>,
+		viewer?: ChatViewer,
+	) {
+		const { after, before, limit = 50 } = input
+		const forward = after !== undefined
+		const filter =
+			input.notifications_only && viewer ? this.inbox.filter(viewer) : null
+		const root = input.thread_id
+		const threadRoot = root ? this.readRoot(root, viewer) : undefined
+		const transcript = input.transcript && !forward && !filter
+		const boundary = after ?? before ?? Number.MAX_SAFE_INTEGER
+		// Keep the main feed indexed even if a meeting generates thousands of
+		// fragments and replies. Fold each discussion into one activity entry.
+		const main = transcript && !root
+		const cursor = main
+			? this.sql.exec<Stored>(
+					`SELECT event FROM (
+ SELECT sequence,event FROM events WHERE sequence < ? AND (${transcriptFilter})
+ UNION ALL
+ SELECT t.latest AS sequence,e.event FROM threads t CROSS JOIN events e ON e.sequence=t.latest WHERE t.latest < ?
+ ORDER BY sequence DESC LIMIT ?
+ )`,
+					boundary,
+					boundary,
+					limit + 1,
+				)
+			: this.sql.exec<Stored>(
+					`SELECT event FROM events WHERE sequence ${forward ? '>' : '<'} ?
+ ${filter ? 'AND ' + filter.sql : ''}
+ ${root ? 'AND ' + threadFilter + " AND json_extract(event,'$.threadId')=?" : ''}
+ ${transcript ? "AND kind='message'" : ''}
+ ORDER BY sequence ${forward ? 'ASC' : 'DESC'} LIMIT ?`,
+					boundary,
+					...(filter?.args ?? []),
+					...(root ? [root] : []),
+					limit + 1,
+				)
+		const events: Array<ChatEvent> = []
+		let size = 0,
+			hasMore = false
+		for (const { event } of cursor) {
+			size += encoder.encode(event).byteLength
+			if (
+				events.length >= limit ||
+				(size > maxPageBytes && events.length > 0)
+			) {
+				hasMore = true
+				break
+			}
+			events.push(JSON.parse(event) as ChatEvent)
+		}
+		if (!forward) events.reverse()
+		this.hydrate(events, viewer)
+		const last = events.at(-1)?.sequence
+		return {
+			events,
+			...(threadRoot && { threadRoot }),
+			hasMore,
+			// A filtered reader must also make progress across an empty page of unrelated events.
+			cursor:
+				!before && (transcript || ((filter || root) && (!forward || !hasMore)))
+					? this.head
+					: (last ?? after ?? 0),
+		}
+	}
+
+	/** Resolve once per broadcast batch. Keep stable account IDs inside the room. */
+	questionTargets(events: Array<ChatEvent>) {
+		const targets = events
+			.filter((e) => e.type === 'message' && e.question)
+			.map((e) => e.sequence)
+		const recipients = new Map<number, string>()
+		if (targets.length)
+			for (const row of this.sql.exec<{ target: number; person: string }>(
+				'SELECT target,person FROM questions WHERE target IN (SELECT value FROM json_each(?))',
+				JSON.stringify(targets),
+			))
+				recipients.set(row.target, row.person)
+		return recipients
+	}
+
+	activeStreams() {
+		const rows = this.sql
+			.exec<Stored>(
+				`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index JOIN events e ON e.sequence=p.sequence WHERE s.ended=0 ORDER BY e.sequence`,
+			)
+			.toArray()
+		const streams = rows.map(
+			({ event }) => JSON.parse(event) as Extract<ChatEvent, { type: 'media' }>,
+		)
+		this.hydrate(streams)
+		return streams
+	}
+
+	event(sequence: number) {
+		const row = this.sql
+			.exec<Stored>('SELECT event FROM events WHERE sequence=?', sequence)
+			.toArray()[0]
+		if (!row)
+			throw new McpCallerError('That event does not exist in this room.')
+		return JSON.parse(row.event) as ChatEvent
+	}
+
+	message(sequence: number) {
+		const event = this.event(sequence)
+		if (event.type !== 'message')
+			throw new McpCallerError('Select a message from this room.')
+		return event
+	}
+
+	receipt(actor: ChatActor, key: string) {
+		const row = this.sql
+			.exec<Stored>(
+				'SELECT event FROM events WHERE author=? AND receipt=?',
+				actor.id,
+				key,
+			)
+			.toArray()[0]
+		return row ? (JSON.parse(row.event) as ChatEvent) : undefined
+	}
+
+	append(
+		viewer: ChatPublisher,
+		event: ChatEvent,
+		receipt?: string,
+		targets: Array<string> = [],
+	) {
+		this.sql.exec(
+			'INSERT INTO events(sequence,author,kind,event,receipt) VALUES (?,?,?,?,?)',
+			event.sequence,
+			event.actor.id,
+			event.type,
+			JSON.stringify(event),
+			receipt ?? null,
+		)
+		const alerts =
+			viewer.userId === null
+				? { targeted: [], all: [] }
+				: this.inbox.address(viewer, event, targets)
+		this.outbox.post(viewer, event, targets, alerts)
+		return event
+	}
+}

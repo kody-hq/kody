@@ -9,7 +9,7 @@ import {
 	pageDescriptionCss,
 	pageHeaderCss,
 	pageTitleCss,
-	stackedPageCss,
+	readingPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { termsLastUpdated } from '#client/routes/legal-last-updated.ts'
 
@@ -32,7 +32,7 @@ export function TermsRoute() {
 				<p css={descriptionCss}>
 					Kody at kody.codes is operated by Kent C. Dodds. Questions about these
 					terms or the service can go to{' '}
-					<TextLink tone="muted" href="mailto:support@kody.codes">
+					<TextLink tone="prose" href="mailto:support@kody.codes">
 						support@kody.codes
 					</TextLink>
 					.
@@ -122,7 +122,7 @@ export function TermsRoute() {
 					at the price and interval shown when you subscribe. You can manage or
 					cancel a subscription from Account settings. Plan limits are listed on
 					the{' '}
-					<TextLink tone="muted" href="/pricing">
+					<TextLink tone="prose" href="/pricing">
 						Pricing
 					</TextLink>{' '}
 					page. Published limits can change; we will give reasonable notice of
@@ -131,7 +131,7 @@ export function TermsRoute() {
 				<p css={descriptionCss}>
 					Apart from account deletion, there are no automatic refunds. If
 					something went wrong, email{' '}
-					<TextLink tone="muted" href="mailto:support@kody.codes">
+					<TextLink tone="prose" href="mailto:support@kody.codes">
 						support@kody.codes
 					</TextLink>
 					. Refund requests are considered case by case. Deleting your account
@@ -170,7 +170,7 @@ export function TermsRoute() {
 				<p css={descriptionCss}>
 					Kody responds to notices of claimed copyright infringement under 17
 					U.S.C. §512 concerning public packages and profiles. Send notices to{' '}
-					<TextLink tone="muted" href="mailto:dmca@kody.codes">
+					<TextLink tone="prose" href="mailto:dmca@kody.codes">
 						dmca@kody.codes
 					</TextLink>
 					. A valid notice must identify the copyrighted work, identify the
@@ -236,7 +236,7 @@ export function TermsRoute() {
 				<h2 css={cardTitleCss}>Privacy and changes</h2>
 				<p css={descriptionCss}>
 					The{' '}
-					<TextLink tone="muted" href="/privacy">
+					<TextLink tone="prose" href="/privacy">
 						Privacy
 					</TextLink>{' '}
 					page explains how Kody handles data. We may update these terms by
@@ -263,11 +263,7 @@ export function TermsRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
-}
+const pageCss: CSSObject = readingPageCss
 
 const lastUpdatedCss: CSSObject = {
 	margin: 0,

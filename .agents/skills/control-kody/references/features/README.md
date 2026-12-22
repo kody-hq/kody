@@ -17,6 +17,7 @@ npm run feature-map:check
 - [two-factor](./two-factor.md)
 - [passkeys](./passkeys.md)
 - [account](./account.md)
+- [chat](./chat.md)
 - [files](./files.md)
 - [connections](./connections.md)
 - [packages](./packages.md)

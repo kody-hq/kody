@@ -1,4 +1,6 @@
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { filterChatGrants } from '#worker/orgs/chat-grant-targets.ts'
 import {
 	listOrgCredentialsByIds,
 	type CredentialKind,
@@ -61,14 +63,19 @@ function credentialKindLabel(kind: CredentialKind) {
  * Grants for an organization with display labels for subjects and common
  * resources (packages by kody id / name, credentials by kind and current
  * name). Only objects the organization owns are labeled; a grant naming
- * anything else shows its opaque id.
+ * anything else shows its opaque id. Chat grants require a viewer with
+ * access to that room, even to list the grant.
  */
 export async function listOrgGrantsForView(
 	db: D1Database,
 	orgId: string,
 	loadedGrants?: ReadonlyArray<GrantView>,
+	viewer?: { env: Env; request: RequestContext },
 ): Promise<Array<ListedOrgGrant>> {
-	const grants = loadedGrants ?? (await listGrants({ db, orgId }))
+	const { grants, rooms } = await filterChatGrants(
+		loadedGrants ?? (await listGrants({ db, orgId })),
+		viewer?.request.org.id === orgId ? viewer : undefined,
+	)
 	if (grants.length === 0) return []
 
 	const userIds = [
@@ -176,7 +183,7 @@ export async function listOrgGrantsForView(
 	const packageById = new Map(packages.map((row) => [row.id, row]))
 
 	return grants.map((grant) =>
-		toOrgGrantView(grant, userById, teamById, packageById, credentials),
+		toOrgGrantView(grant, userById, teamById, packageById, credentials, rooms),
 	)
 }
 
@@ -192,6 +199,7 @@ function toOrgGrantView(
 		{ id: string; name: string | null; kody_id: string | null }
 	>,
 	credentialById: Map<string, OrgCredential>,
+	rooms: ReadonlyMap<string, string>,
 ): ListedOrgGrant {
 	let subjectLabel = grant.subjectId
 	if (grant.subjectType === 'user') {
@@ -211,6 +219,8 @@ function toOrgGrantView(
 		const pkg = packageById.get(grant.resourceId)
 		if (pkg?.kody_id) resourceLabel = pkg.name?.trim() || pkg.kody_id
 		else if (pkg?.name?.trim()) resourceLabel = pkg.name.trim()
+	} else if (grant.resourceType === 'chat') {
+		resourceLabel = rooms.get(grant.resourceId) ?? resourceLabel
 	} else if (grant.resourceType === 'credential') {
 		const credential = credentialById.get(grant.resourceId)
 		resourceLabel = credential

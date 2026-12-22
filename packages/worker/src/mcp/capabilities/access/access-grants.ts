@@ -23,6 +23,9 @@ import {
 	type GrantSubjectType,
 } from '#worker/orgs/access-writes.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { filterChatGrants } from '#worker/orgs/chat-grant-targets.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	type ProfileView,
@@ -248,14 +251,14 @@ export const accessGrantCapability = defineDomainCapability(
 			return existing.some(grantChangesMemberOrBilling)
 		},
 		description:
-			'Grant Use, Contribute, Manage or explicit permissions to a user, team or everyone (subject_type org) on a resource in the bound org. Need resource manage access, or member:write for org grants. Use resource_type credential with credential_id from secretList, integrationList, mcpServerList or secretProviderList; legacy secret/integration names resolve once. Org grants use resource_type org and the bound org ID. Org-wide reads: package:read, app:read, job:read, integration:read, email:read. Only Owners may grant org:delete. Owners and Admins may grant org:write, member:write, member:delete and package/app management org-wide. Package/app management (package:execute, package:write, package:publish, package:delete, package:manage_access, app:execute, app:manage_access) may target users/teams only and covers current/future packages/apps. Org package:write/publish still blocks unmappable credentials unless a package grant allows changes. No other org-wide write, execute or use.',
+			'Grant Read, Use, Contribute, Manage or explicit permissions to a user, team or everyone (subject_type org) on a resource in the bound org. Need resource manage access, or member:write for org grants. Use resource_type credential with credential_id from secretList, integrationList, mcpServerList or secretProviderList; legacy secret/integration names resolve once. Org grants use resource_type org and the bound org ID. Org-wide reads: package:read, app:read, job:read, integration:read, email:read. Only Owners may grant org:delete. Owners and Admins may grant org:write, member:write, member:delete and package/app management org-wide. Package/app management (package:execute, package:write, package:publish, package:delete, package:manage_access, app:execute, app:manage_access) may target users/teams only and covers current/future packages/apps. Org package:write/publish still blocks unmappable credentials unless a package grant allows changes. No other org-wide write, execute or use.',
 		keywords: ['grant', 'access', 'permission', 'share', 'preset'],
 		readOnly: false,
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({
 			resource_type: grantTargetTypeSchema.describe(
-				'package, app, job, credential, memory, email, or org. secret or integration take a name instead of a credential id.',
+				'package, app, job, credential, file, chat, memory, email, or org. For chat, pass a shared room id. Read includes history, streams, and downloads. Use adds presence, notifications, personal trust, and automation events. Contribute adds participation and pausing. Manage adds moderation, imports, sharing, and deletion. Direct conversations have fixed participants. Grant chat:create and chat:dm on org only. secret or integration take a name instead of a credential id.',
 			),
 			resource_id: z.string().min(1),
 			subject_type: z
@@ -370,6 +373,10 @@ export const accessGrantCapability = defineDomainCapability(
 					subjectType: subject.type,
 					allow: args.allow_changes_despite_unmappable_credentials,
 				})
+				const preserveHiddenChat =
+					scoped.family === 'org' &&
+					!resolved.some(isChatPermission) &&
+					!(await chatEnabled(scoped.db, scoped.request))
 				const written = await upsertGrant({
 					db: scoped.db,
 					orgId: scoped.request.org.id,
@@ -379,6 +386,7 @@ export const accessGrantCapability = defineDomainCapability(
 					subject,
 					preset: args.preset ?? null,
 					permissions: args.preset ? null : [...resolved],
+					preserveHiddenChat,
 					createdByUserId: scoped.user.userId,
 					...(expiresAt === undefined ? {} : { expiresAt }),
 					...(args.allow_changes_despite_unmappable_credentials === undefined
@@ -404,7 +412,12 @@ export const accessGrantCapability = defineDomainCapability(
 					changesAllowed: grant.allowUnmappableCredentialChanges,
 					request: scoped.request,
 				})
-				return { grant: toAccessGrantPayload(grant), warnings }
+				const payload = toAccessGrantPayload(grant)
+				if (preserveHiddenChat)
+					payload.permissions = payload.permissions.filter(
+						(p) => !isChatPermission(p),
+					)
+				return { grant: payload, warnings }
 			} catch (error) {
 				rethrowAccessError(error)
 			}
@@ -596,7 +609,11 @@ export const accessListCapability = defineDomainCapability(
 							),
 						)
 					: grants
-				return { grants: listed.map(toAccessGrantPayload) }
+				const visible = await filterChatGrants(listed, {
+					env: ctx.env,
+					request,
+				})
+				return { grants: visible.grants.map(toAccessGrantPayload) }
 			} catch (error) {
 				rethrowAccessError(error)
 			}

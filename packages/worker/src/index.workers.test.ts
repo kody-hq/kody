@@ -67,6 +67,30 @@ const mocks = vi.hoisted(() => ({
 		medianRunDurationMs: null,
 		hours: [],
 	})),
+	refreshPlatformExecutionCountsSnapshot: vi.fn(async () => ({
+		version: 1,
+		completeness: {
+			orgsAttempted: 0,
+			orgsLoaded: 0,
+			complete: true,
+			snapshotUpdatedAt: '2026-09-10T00:00:00.000Z',
+		},
+		lifetime: {
+			total: 0,
+			success: 0,
+			error: 0,
+			totalDurationMs: 0,
+			bySurface: {},
+			byLocationKind: {
+				cloud: { total: 0, success: 0, error: 0, totalDurationMs: 0 },
+				context: { total: 0, success: 0, error: 0, totalDurationMs: 0 },
+				local: { total: 0, success: 0, error: 0, totalDurationMs: 0 },
+			},
+		},
+		daily: [],
+		monthly: [],
+		countedSurfaces: [],
+	})),
 	backfillStorageBucketEstimates: vi.fn(async () => ({
 		scanned: 0,
 		updated: 0,
@@ -134,6 +158,11 @@ vi.mock('#worker/billing/credit-debits.ts', () => ({
 
 vi.mock('#worker/admin/insights-runlog-snapshot.ts', () => ({
 	refreshAdminInsightsRunLogSnapshot: mocks.refreshAdminInsightsRunLogSnapshot,
+}))
+
+vi.mock('#worker/admin/platform-execution-counts-snapshot.ts', () => ({
+	refreshPlatformExecutionCountsSnapshot:
+		mocks.refreshPlatformExecutionCountsSnapshot,
 }))
 
 vi.mock('#worker/storage-buckets/estimate-backfill.ts', () => ({
