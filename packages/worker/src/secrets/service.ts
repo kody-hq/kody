@@ -1592,14 +1592,9 @@ export async function findSecret(
  * Looks up stored secrets. A mapped webhook lookup can opt in to a stored
  * signing credential by ID.
  */
-export async function findSecretForUse(
+async function findUsableSecretEntry(
 	input: ResolveSecretInput & { allowSigning?: boolean },
-): Promise<{
-	found: FoundSecret
-	storedName?: string
-	injectJson?: string
-	readValue: () => Promise<ResolvedSecret>
-}> {
+) {
 	const found = await findSecretEntry(input)
 	if (
 		!found ||
@@ -1611,7 +1606,34 @@ export async function findSecretForUse(
 			)) ||
 		readVaultItemConfig(found.entry.config_json) ||
 		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
-	) {
+	)
+		return null
+	return found
+}
+
+export async function findSecretUseMetadata(input: ResolveSecretInput) {
+	const found = await findUsableSecretEntry(input)
+	if (!found) return null
+	return {
+		credentialId: found.entry.id,
+		scope: found.scope,
+		allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
+		allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
+		placement: readCredentialFillPlacement(found.entry.placement_json),
+		injectJson: found.entry.inject_json,
+	}
+}
+
+export async function findSecretForUse(
+	input: ResolveSecretInput & { allowSigning?: boolean },
+): Promise<{
+	found: FoundSecret
+	storedName?: string
+	injectJson?: string
+	readValue: () => Promise<ResolvedSecret>
+}> {
+	const found = await findUsableSecretEntry(input)
+	if (!found) {
 		const missing: ResolvedSecret = {
 			found: false,
 			credentialId: null,

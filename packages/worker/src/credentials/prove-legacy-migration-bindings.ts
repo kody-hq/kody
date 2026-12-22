@@ -10,7 +10,7 @@ import {
 	parseIntegrationTokenPlaceholders,
 	parseSecretPlaceholders,
 } from '#worker/secrets/placeholders.ts'
-import { findSecretForUse } from '#worker/secrets/service.ts'
+import { findSecretUseMetadata } from '#worker/secrets/service.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { findCredentialById } from './credential-candidates.ts'
 import { readCredentialInject } from './credential-fields.ts'
@@ -153,21 +153,21 @@ export async function proveLegacyMigrationBindings(input: {
 				}
 				let credentialId: string | null
 				if (kind === 'secret') {
-					const { found, injectJson } = await findSecretForUse({
+					const found = await findSecretUseMetadata({
 						env,
 						userId: owner,
 						name: key,
 						storageContext,
 					})
 					if (
-						!found.found ||
+						!found ||
 						!found.allowedHosts.includes(host!) ||
 						// Require an explicit package binding, not a caller-dependent grant.
 						(found.scope !== 'package' &&
 							!found.allowedPackages.includes(source.entity_id)) ||
 						!grandfatheredInjectionMatches(
 							profile.data.inject,
-							readCredentialInject(injectJson),
+							readCredentialInject(found.injectJson),
 						)
 					)
 						return 'placement mismatch'
