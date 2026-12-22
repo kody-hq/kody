@@ -1,0 +1,290 @@
+/** @jsxImportSource @emotion/react */
+import type { CSSObject } from '@emotion/react'
+import { useState, type ReactNode } from 'react'
+import { Alert } from '../../components/alert.tsx'
+import { Button } from '../../components/button.tsx'
+import { ErrorAgentPromptButton } from '../../components/error-agent-prompt-button.tsx'
+import { renderIcon } from '../../components/icon.tsx'
+import { Inline, Stack } from '../../components/layout.tsx'
+import { UserAvatar } from '../../components/user-avatar.tsx'
+import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
+import type { ChatActor } from '#universal/kody-chat.ts'
+import { actorColor } from '#universal/collaboration-color.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
+
+export const muted: CSSObject = {
+	margin: 0,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+	lineHeight: 1.5,
+}
+export const clipped: CSSObject = {
+	display: 'block',
+	minWidth: 0,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap',
+}
+export const heading: CSSObject = {
+	margin: 0,
+	fontFamily: typography.fontFamilyDisplay,
+	fontWeight: 700,
+	fontSize: '1.1rem',
+	letterSpacing: '-0.015em',
+	lineHeight: 1.25,
+}
+export const chatHeader: CSSObject = {
+	boxSizing: 'border-box',
+	minHeight: 68,
+	padding: `${spacing.sm} ${spacing.md}`,
+	borderBottom: `1px solid ${colors.borderSubtle}`,
+}
+export const narrowChat = '@container chat (max-width: 700px)'
+export const compactChat = '@container chat (max-width: 1000px)'
+
+// Chat-specific toolbar glyphs use the same stroke weight as the shared icons.
+const glyphs = {
+	download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+	tab: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM2 9h20M6 6.5h.01M9 6.5h.01',
+	thread:
+		'M5 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 18h7l5 3v-4a2 2 0 0 0 1-2V9M7 7h7M7 10h4',
+	stop: 'M6 6h12v12H6z',
+	bell: 'M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 21h4',
+	hash: 'M10 3 6 21M18 3l-4 18M4 9h17M3 15h17',
+	paperclip:
+		'm20 11-8.6 8.6a6 6 0 0 1-8.5-8.5l8.3-8.3a4 4 0 0 1 5.7 5.7l-8.3 8.3a2 2 0 0 1-2.8-2.8l8-8',
+	mic: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3',
+	camera:
+		'M3 7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15 10l6-4v12l-6-4',
+	send: 'M12 20V4m-7 7 7-7 7 7',
+	reply: 'M10 5 3 12l7 7v-4c6 0 9 1 11 4-1-7-4-10-11-10z',
+	smile:
+		'M20.8 10A9 9 0 1 1 14 3.2M8 14a5 5 0 0 0 8 0M9 10h.01M15 10h.01M19 2v6m-3-3h6',
+	question:
+		'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9.5 9.5a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1-1.5 2M12 17h.01',
+	invite:
+		'M15 21v-2a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M19 8v6m-3-3h6',
+}
+export function chatIcon(name: keyof typeof glyphs, size = 18) {
+	return (
+		<svg
+			aria-hidden="true"
+			focusable="false"
+			viewBox="0 0 24 24"
+			width={size}
+			height={size}
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.9"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			css={{ flexShrink: 0 }}
+		>
+			<path d={glyphs[name]} />
+		</svg>
+	)
+}
+
+export function handle(username: string) {
+	return username.startsWith('@') ? username : `@${username}`
+}
+
+export function actorDetails(actor: ChatActor) {
+	return [
+		...new Set([
+			handle(actor.username),
+			actor.profile,
+			actor.source === 'package'
+				? 'package · ' + actor.id.slice(0, 8)
+				: actor.source,
+		]),
+	]
+		.filter((text) => text && text !== actor.name)
+		.join(' · ')
+}
+
+export function Avatar({
+	actor,
+	online,
+	size = 36,
+}: {
+	actor: ChatActor
+	online?: boolean
+	size?: number
+}) {
+	return (
+		<span
+			aria-hidden="true"
+			css={{ display: 'inline-flex', position: 'relative', flexShrink: 0 }}
+		>
+			{actor.kind === 'agent' ? (
+				<span
+					css={{
+						width: size,
+						height: size,
+						borderRadius: radius.lg,
+						display: 'grid',
+						placeItems: 'center',
+						background: `color-mix(in srgb, ${actorColor(actor.id)} 16%, ${colors.surface})`,
+						color: `color-mix(in srgb, ${actorColor(actor.id)} 55%, ${colors.text})`,
+					}}
+				>
+					{renderIcon('robot', { size: `${Math.round(size * 0.55)}px` })}
+				</span>
+			) : (
+				<UserAvatar
+					size={size}
+					avatarUrl={null}
+					displayName={actor.name.replace(/^@/, '') || actor.username}
+					variant="well"
+				/>
+			)}
+			{online !== undefined ? (
+				<span
+					css={{
+						position: 'absolute',
+						insetInlineEnd: -1,
+						bottom: -1,
+						width: 9,
+						height: 9,
+						borderRadius: radius.full,
+						border: `2px solid ${colors.surface}`,
+						background: online ? colors.primary : colors.fieldBorder,
+					}}
+				/>
+			) : null}
+		</span>
+	)
+}
+
+export function ChatEmpty({
+	icon,
+	title,
+	children,
+	actions,
+	pageTitle = false,
+}: {
+	icon: ReactNode
+	title: string
+	children: ReactNode
+	actions?: ReactNode
+	pageTitle?: boolean
+}) {
+	const Heading = pageTitle ? 'h1' : 'h2'
+	return (
+		<Stack
+			align="center"
+			css={{
+				margin: 'auto',
+				padding: spacing.lg,
+				maxWidth: '28rem',
+				boxSizing: 'border-box',
+				textAlign: 'center',
+				overflowWrap: 'anywhere',
+			}}
+		>
+			<span
+				aria-hidden="true"
+				css={{
+					display: 'grid',
+					placeItems: 'center',
+					width: 64,
+					height: 64,
+					color: colors.primaryText,
+					background: colors.primarySoft,
+					borderRadius: radius.xl,
+					boxShadow: `0 0 0 8px ${colors.primarySoftest}`,
+				}}
+			>
+				{icon}
+			</span>
+			<Stack gap="sm">
+				{pageTitle ? (
+					<span css={{ ...muted, color: colors.warningText }}>
+						Experimental
+					</span>
+				) : null}
+				<Heading
+					css={{
+						...heading,
+						fontSize: pageTitle ? '1.75rem' : '1.45rem',
+						textWrap: 'balance',
+					}}
+				>
+					{title}
+				</Heading>
+				<div css={muted}>{children}</div>
+			</Stack>
+			{actions ? <Inline justify="center">{actions}</Inline> : null}
+		</Stack>
+	)
+}
+
+export function useChatTask() {
+	const [pending, setPending] = useState(false)
+	const [error, setError] = useState<string | null>(null)
+	async function run(task: () => Promise<unknown>) {
+		if (pending) return
+		setPending(true)
+		setError(null)
+		try {
+			await task()
+		} catch (cause) {
+			setError(
+				cause instanceof Error
+					? cause.message
+					: 'Check your connection and try again.',
+			)
+		} finally {
+			setPending(false)
+		}
+	}
+	return { run, pending, error, setError }
+}
+
+export function ChatError({
+	message,
+	dismiss,
+}: {
+	message: string
+	dismiss?: () => void
+}) {
+	return (
+		<Alert
+			tone="error"
+			role="alert"
+			css={{ overflowWrap: 'anywhere', padding: spacing.sm }}
+		>
+			<Inline wrap={false} align="start" justify="between">
+				<span>{message}</span>
+				{dismiss ? (
+					<Button
+						type="button"
+						size="xs"
+						variant="ghost"
+						iconOnly
+						aria-label="Dismiss error"
+						onClick={dismiss}
+					>
+						{renderIcon('close')}
+					</Button>
+				) : null}
+			</Inline>
+			<ErrorAgentPromptButton
+				variant="chip"
+				prompt={buildErrorAgentPrompt({
+					activity: 'Using Kody Chat in the browser',
+					errorMessage: message,
+					nextSteps: [
+						'Check my connection and room access. Ask before retrying a message or changing permissions.',
+					],
+				})}
+			/>
+		</Alert>
+	)
+}

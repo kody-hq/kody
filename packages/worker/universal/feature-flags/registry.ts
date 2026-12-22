@@ -110,6 +110,22 @@ export const featureFlagDefinitions = [
 			'Read-only Worker hop diagnostics for execution-context runs the caller started. Off by default for a controlled rollout to ship agents.',
 	},
 	{
+		key: 'kody-chat',
+		removeWhen: 'Kody Chat graduates from the experiment or is retired.',
+		reviewBy: '2027-03-15',
+		defaultEnabled: true,
+		defaultAudience: 'experiments_opt_in',
+		description:
+			'Experimental chat for people and agents. Includes rooms, direct messages, streams and event delivery. On for experimenters.',
+		successMetric: {
+			eventType: 'execute',
+			measure: 'event_count',
+			goal: 'increase',
+			hypothesis:
+				'People who share context in Chat will run more packages to coordinate work with their agents.',
+		},
+	},
+	{
 		key: 'files-workspace',
 		removeWhen:
 			'Workspace Files is on for everyone; delete the flag and gate sites.',
@@ -267,6 +283,8 @@ export const searchConfidentMatchDetailFlagKey =
 	'search-confident-match-detail' satisfies FeatureFlagKey
 
 export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']
+
+export const chatFlagKey = 'kody-chat' as const satisfies FeatureFlagKey
 
 export const mcpEventsExtensionFlagKey =
 	'mcp-events-extension' satisfies FeatureFlagKey

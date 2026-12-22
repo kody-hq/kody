@@ -28,5 +28,6 @@ export const entitySourcesTableSql = `CREATE TABLE IF NOT EXISTS entity_sources 
 	published_attempt INTEGER NOT NULL DEFAULT 0,
 	requires_explicit_first_publish INTEGER NOT NULL DEFAULT 0,
 	assets_manifest_digest TEXT,
-	pending_assets_digest TEXT
+	pending_assets_digest TEXT,
+	previous_serving_commit TEXT
 )`

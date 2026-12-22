@@ -235,7 +235,7 @@ export async function syncArtifactSourceSnapshot(
 				Object.entries(input.files),
 			)
 			if (oversizedFile) {
-				throw new Error(buildRepoLargeFileMessage(oversizedFile))
+				throw new McpCallerError(buildRepoLargeFileMessage(oversizedFile))
 			}
 			// Plain repos have no manifest requirement (live-at-HEAD).
 			if (source.entity_kind !== 'repo') {

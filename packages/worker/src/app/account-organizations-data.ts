@@ -61,6 +61,7 @@ function storedPresetLabel(preset: string | null) {
 
 const grantResourceNouns: Record<string, string> = {
 	org: 'the organization',
+	chat: 'a chat room',
 	credential: 'a credential',
 	app: 'an app',
 	job: 'a job',

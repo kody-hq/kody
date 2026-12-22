@@ -136,6 +136,8 @@ function renderCredentialsError(input: {
 					input.orgSlug,
 				)}
 				idleLabel="Copy prompt for your agent"
+				variant="ghost"
+				size="sm"
 			/>
 		</div>
 	)

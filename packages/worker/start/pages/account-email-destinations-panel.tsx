@@ -147,16 +147,17 @@ export function renderAccountEmailDestinationsPanel(
 					css={{
 						display: 'grid',
 						gap: spacing.md,
+						// The help text and the field share one measure.
+						maxWidth: '32rem',
 					}}
 				>
 					<Field
 						label="Add an address"
 						description={
 							<>
-								Up to {additionalLimit} extra addresses besides your account
-								email. We send a verification link before emailSend can use this
-								address. New accounts can request that link 24 hours after
-								signup.
+								Up to {additionalLimit} besides your account email. Each one
+								gets a verification link first; new accounts can request it 24
+								hours after signup.
 							</>
 						}
 					>
@@ -167,7 +168,6 @@ export function renderAccountEmailDestinationsPanel(
 							value={draftEmail}
 							disabled={isSending}
 							onInput={onDraftEmailInput}
-							css={{ maxWidth: '28rem' }}
 						/>
 					</Field>
 					<Button

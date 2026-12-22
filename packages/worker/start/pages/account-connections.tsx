@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { BackLink } from '../components/back-link.tsx'
+import { Disclosure } from '../components/disclosure.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { orgScopedMcpUrl } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
@@ -184,7 +185,6 @@ function renderReadyView(input: {
 						)}
 					</PageSection>
 					{renderMcpUrlPanel({ mcpServerUrl: input.mcpServerUrl })}
-					{renderAdvancedPanel()}
 				</>
 			)
 		case 'usage':
@@ -220,21 +220,6 @@ function renderReadyView(input: {
 	}
 }
 
-function renderAdvancedPanel() {
-	return (
-		<AccountManagementPanel
-			title="Advanced"
-			description="Optional tools for hosts that cannot finish dynamic OAuth on their own. This is not the list of agents already connected to your account."
-		>
-			<div css={accountActionsCss}>
-				<Button href={routes.accountMcpOauthClients.href()} variant="secondary">
-					MCP OAuth clients
-				</Button>
-			</div>
-		</AccountManagementPanel>
-	)
-}
-
 function renderVerifyNote() {
 	return (
 		<p
@@ -254,7 +239,7 @@ function renderMcpUrlPanel(input: { mcpServerUrl: string }) {
 	return (
 		<AccountManagementPanel
 			title="MCP URL"
-			description="Every host reaches the same account through one MCP URL. Connect an agent walks through a specific one; any other agent that speaks MCP can paste this URL and approve the Kody OAuth window."
+			description="Any agent that speaks MCP can paste this URL and approve the Kody sign-in window."
 			ariaLabel="MCP URL"
 		>
 			{input.mcpServerUrl ? (
@@ -272,6 +257,21 @@ function renderMcpUrlPanel(input: { mcpServerUrl: string }) {
 					Connect your agent docs
 				</Button>
 			</div>
+			<Disclosure summary="Host can't finish sign-in?" tone="muted">
+				<p css={{ margin: 0, color: colors.textMuted }}>
+					Some hosts cannot register themselves through dynamic OAuth. Create a
+					client for them by hand.
+				</p>
+				<div css={accountActionsCss}>
+					<Button
+						href={routes.accountMcpOauthClients.href()}
+						variant="secondary"
+						size="sm"
+					>
+						MCP OAuth clients
+					</Button>
+				</div>
+			</Disclosure>
 		</AccountManagementPanel>
 	)
 }

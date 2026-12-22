@@ -436,12 +436,12 @@ the mock session store, or refuses with `dev_state_in_use`.
 **`--target prod`** and non-export mock execute code use a light working-tree
 bridge: local workerd, `kody.*` sent through the CapabilityProxy.
 
-| Command + target    | `packageStorage`                                                                                                            | `packageSecrets`                                   | Outbound network                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
-| `kody dev` **mock** | Real StorageRunner, shared with mock execute package exports                                                                | Placeholders only                                  | `.kody/mocks.ts` (fail closed), else public hosts |
-| `kody dev` **prod** | Throws ([won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod)) | Throws                                             | Real network                                      |
-| `execute` **mock**  | Package exports share the `kody dev` store; other code has no state                                                         | Placeholders for package exports; otherwise throws | `.kody/mocks.ts` (fail closed), else public hosts |
-| `execute` **prod**  | Throws                                                                                                                      | Throws                                             | Real network                                      |
+| Command + target                                            | `packageStorage`                                                                                                            | `packageSecrets`                                   | Outbound network                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
+| `kody dev` **mock**                                         | Real StorageRunner, shared with mock execute package exports                                                                | Placeholders only                                  | `.kody/mocks.ts` (fail closed), else public hosts |
+| `kody dev` **prod**                                         | Throws ([won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod)) | Throws                                             | Real network                                      |
+| `execute` **mock**                                          | Package exports share the `kody dev` store; other code has no state                                                         | Placeholders for package exports; otherwise throws | `.kody/mocks.ts` (fail closed), else public hosts |
+| `execute` **prod**, working-tree entry and relative imports | Throws                                                                                                                      | Throws                                             | Real network                                      |
 
 **Seed state** with `kody execute --target mock --invoke <export>` (or `--file`
 for a declared export). Execute attaches to a running `kody dev --target mock`
@@ -517,12 +517,20 @@ Approximations of Cloudflare scheduling:
 
 ### Won't do: storage, secrets, email, events and packages on `--target prod`
 
-On `--target prod`, `packageStorage()` and `packageSecrets` throw saying so;
-`email`, `events` and `packages` are `null`. Unpublished working trees have no
-published package id, and publish is the trust boundary, so they never reach
-production storage or secrets. Use `--target mock`, or publish and call
-`appFetch`. CI fails when a working-tree export is nulled or refused without
-being listed as an open gap or a won't-do (none are open).
+On `--target prod`, the working-tree runtime's `packageStorage()`,
+`packageSecrets.get()`, and `packageSecrets.has()`
+[throw](../../packages/cli/test/package-local-runtime-source.test.ts). Use
+`--target mock` for scratch storage, or publish and call `appFetch`. `email` and
+`packages` are `null` in the working-tree runtime, and `events.dispatch`
+requires a published package binding. CI fails when a working-tree export is
+nulled or refused without being listed as an open gap or a won't-do (none are
+open).
+
+This does not apply to code imported from a published package. It uses that
+package's hosted storage for reads and writes and can access its mounted secrets
+with `packageSecrets.get()` and `.has()`, subject to the caller's permissions.
+`packageSecrets` has no write methods. See
+[Running from a package checkout](./local-execute.md#running-from-a-package-checkout).
 
 ### Capabilities outside the guarded surface
 

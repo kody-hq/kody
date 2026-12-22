@@ -184,16 +184,6 @@ export function PackageMergeRequestListRoute(props: {
 							))}
 						</div>
 					) : null}
-					<Button
-						href={withInstallOrg(
-							packageHref(props.username, props.kodyId),
-							installOrg,
-						)}
-						variant="secondary"
-						css={{ display: 'inline-flex', textDecoration: 'none' }}
-					>
-						Back to package
-					</Button>
 				</section>
 			</PackageRepoTabPanel>
 		</article>

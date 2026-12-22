@@ -1,5 +1,5 @@
 /**
- * Customer credit attribution: where past-include compute charges landed this UTC month. Package ids come from metering when known;
+ * Customer credit attribution: compute usage and past-include charges this UTC month. Package ids come from metering when known;
  * everything else is Ad hoc. Never invents a package. Never surfaces RunLog
  * / platform rows. Customer copy never says UWD.
  */
@@ -97,6 +97,7 @@ type CreditAttributionMeterSplit = {
 	meter: CreditAttributionMeter
 	/** Customer-facing meter name. */
 	label: string
+	units: number
 	creditsMicroUsd: number
 }
 
@@ -233,9 +234,9 @@ export function summarizeAdHocConnectionUsage(input: {
 }
 
 /**
- * Attribute past-include debit cost to packages from daily unit rows.
+ * Attribute monthly units and past-include debit cost to packages.
  * Within each day, billable units (after the month's remaining include) are
- * split proportionally by that day's package unit share — no guessing which
+ * split proportionally by that day's package unit share, without guessing which
  * package burned the include first.
  */
 export function buildCreditAttributionBreakdown(input: {
@@ -244,13 +245,14 @@ export function buildCreditAttributionBreakdown(input: {
 	includes: ReadonlyArray<CreditAttributionMeterInclude>
 	packageNames: ReadonlyMap<string, string>
 	packageHrefs: ReadonlyMap<string, string>
+	adHocConnections?: CreditAttributionAdHocConnections
 }): CreditAttributionBreakdown {
 	const costForDay = createDailyCreditCost(input.includes)
 	const days = [...new Set(input.dailyUnits.map((row) => row.day))].sort()
 	const packageDayCredits = new Map<string, Map<string, number>>()
-	const packageMeterCredits = new Map<
+	const packageMeters = new Map<
 		string,
-		Map<CreditAttributionMeter, number>
+		Map<CreditAttributionMeter, CreditAttributionMeterSplit>
 	>()
 
 	for (const day of days) {
@@ -261,57 +263,50 @@ export function buildCreditAttributionBreakdown(input: {
 			if (dayRows.length === 0) continue
 			const dayTotal = dayRows.reduce((sum, row) => sum + row.units, 0)
 			const dayCredits = costForDay(meter, dayTotal)
-			if (dayCredits <= 0) continue
 			let attributed = 0
-			const allocations = dayRows.map((row, index) => {
+			for (const [index, row] of dayRows.entries()) {
 				const packageId = normalizeCreditAttributionPackageId(row.packageId)
-				const share = row.units / dayTotal
+				const byMeter = packageMeters.get(packageId) ?? new Map()
+				const split = byMeter.get(meter) ?? {
+					meter,
+					label: computeOverageWarningResourceLabels[meter],
+					units: 0,
+					creditsMicroUsd: 0,
+				}
+				split.units += row.units
+				byMeter.set(meter, split)
+				packageMeters.set(packageId, byMeter)
+				if (dayCredits <= 0) continue
 				const isLast = index === dayRows.length - 1
 				const credits = isLast
 					? dayCredits - attributed
-					: Math.floor(dayCredits * share)
+					: Math.floor(dayCredits * (row.units / dayTotal))
 				attributed += credits
-				return { packageId, credits }
-			})
-			for (const allocation of allocations) {
-				if (allocation.credits <= 0) continue
-				const byDay = packageDayCredits.get(allocation.packageId) ?? new Map()
-				byDay.set(day, (byDay.get(day) ?? 0) + allocation.credits)
-				packageDayCredits.set(allocation.packageId, byDay)
-				const byMeter =
-					packageMeterCredits.get(allocation.packageId) ?? new Map()
-				byMeter.set(meter, (byMeter.get(meter) ?? 0) + allocation.credits)
-				packageMeterCredits.set(allocation.packageId, byMeter)
+				if (credits <= 0) continue
+				split.creditsMicroUsd += credits
+				const byDay = packageDayCredits.get(packageId) ?? new Map()
+				byDay.set(day, (byDay.get(day) ?? 0) + credits)
+				packageDayCredits.set(packageId, byDay)
 			}
 		}
 	}
 
-	const packageIds = new Set<string>([
-		...packageDayCredits.keys(),
-		creditAttributionAdHocPackageId,
-	])
-	// Drop Ad hoc when it has no credits unless it is the only row we need
-	// for an empty-state total of zero (handled below).
+	const packageIds = new Set(packageMeters.keys())
+	if (packageIds.size === 0 || input.adHocConnections?.rows.length) {
+		packageIds.add(creditAttributionAdHocPackageId)
+	}
 	const rows: Array<CreditAttributionRow> = []
 	for (const packageId of packageIds) {
-		const byMeter = packageMeterCredits.get(packageId) ?? new Map()
-		const meters: Array<CreditAttributionMeterSplit> = creditAttributionMeters
-			.map((meter) => ({
-				meter,
-				label: computeOverageWarningResourceLabels[meter],
-				creditsMicroUsd: byMeter.get(meter) ?? 0,
-			}))
-			.filter((entry) => entry.creditsMicroUsd > 0)
+		const byMeter = packageMeters.get(packageId)
+		const meters = creditAttributionMeters.flatMap((meter) => {
+			const split = byMeter?.get(meter)
+			return split ? [split] : []
+		})
 		const creditsMicroUsd = meters.reduce(
 			(sum, entry) => sum + entry.creditsMicroUsd,
 			0,
 		)
 		const isAdHoc = packageId === creditAttributionAdHocPackageId
-		if (!isAdHoc && creditsMicroUsd <= 0) continue
-		if (isAdHoc && creditsMicroUsd <= 0 && packageDayCredits.size > 0) {
-			// Other packages already cover the spend; skip empty Ad hoc.
-			continue
-		}
 		const byDay = packageDayCredits.get(packageId) ?? new Map()
 		let running = 0
 		const cumulative = days.map((day) => {
@@ -346,6 +341,14 @@ export function buildCreditAttributionBreakdown(input: {
 		if (right.creditsMicroUsd !== left.creditsMicroUsd) {
 			return right.creditsMicroUsd - left.creditsMicroUsd
 		}
+		const leftMeters = packageMeters.get(left.packageId)
+		const rightMeters = packageMeters.get(right.packageId)
+		for (const meter of creditAttributionMeters) {
+			const difference =
+				(rightMeters?.get(meter)?.units ?? 0) -
+				(leftMeters?.get(meter)?.units ?? 0)
+			if (difference !== 0) return difference
+		}
 		return left.name.localeCompare(right.name)
 	})
 
@@ -353,6 +356,9 @@ export function buildCreditAttributionBreakdown(input: {
 		month: input.month,
 		totalCreditsMicroUsd,
 		rows,
+		...(input.adHocConnections
+			? { adHocConnections: input.adHocConnections }
+			: {}),
 	}
 }
 

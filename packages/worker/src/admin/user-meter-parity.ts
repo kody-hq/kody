@@ -137,7 +137,7 @@ async function readStorageParity(input: {
 			label: 'meter.read_storage_bytes',
 			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-		() => meter.readStorageBytes(),
+		() => meter.readStorageBytes({ d1Only: true }),
 	)
 	const needsBootstrap = meterRead.outcome === 'needs_bootstrap'
 	const meterBytes = needsBootstrap ? null : meterRead.bytes

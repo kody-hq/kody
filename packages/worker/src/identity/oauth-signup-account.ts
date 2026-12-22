@@ -330,6 +330,7 @@ export async function createOauthSignupAccount(input: {
 	})
 	scheduleFounderWelcomeEmail({ env, email, stableUserId })
 	await maybeGrantSignupWelcomeCredits({
+		env,
 		db: env.APP_DB,
 		userId: signupPersonalOrgId,
 	})

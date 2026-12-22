@@ -31,6 +31,8 @@ import {
 	type ReferredByState,
 } from '#universal/referral-program.ts'
 
+import type { UserMeterEnv } from './user-meter-client.ts'
+import { forgiveCreditUsageBeforeProOverlay } from '#worker/billing/credit-wallet.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const rejectReferralGuard = sqlSourcesOf(referralState, 'REJECT_FRAUD', [
 	'pending',
@@ -724,6 +726,7 @@ export async function recordFirstPaidReferralInvoice(input: {
 }
 
 export async function rewardReferralForPaidInvoice(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	refereeStableUserId: string
 	invoiceId: string
@@ -812,6 +815,16 @@ export async function rewardReferralForPaidInvoice(input: {
 		pending.status === 'pending'
 			? (pending.held_invoice_id ?? input.invoiceId)
 			: input.invoiceId
+	await Promise.all(
+		[referrer.org_id, referee.org_id].map((userId) =>
+			forgiveCreditUsageBeforeProOverlay({
+				db: input.db,
+				env: input.env,
+				userId,
+				now,
+			}),
+		),
+	)
 	// The reads above can race a deletion. Claim both credits only while both
 	// organizations and people are still live. The immediately following UPDATE
 	// uses changes() in the same D1 transaction, including on an incomplete retry.
@@ -880,6 +893,7 @@ export async function rewardReferralForPaidInvoice(input: {
 }
 
 export async function maybeRewardHeldReferralAfterEmailVerified(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	stableUserId: string
 	referrerPaidPeriodEndAt?: string | null
@@ -930,6 +944,7 @@ export async function maybeRewardHeldReferralAfterEmailVerified(input: {
 			continue
 		}
 		last = await rewardReferralForPaidInvoice({
+			env: input.env,
 			db: input.db,
 			refereeStableUserId: pending.referee_stable_user_id,
 			invoiceId: pending.held_invoice_id,

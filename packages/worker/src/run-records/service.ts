@@ -17,6 +17,14 @@ import {
 	listedExternalWrites,
 	type RunExternalWrite,
 } from './external-writes.ts'
+import {
+	durableExecutionCountSurfaces,
+	emptyByLocationKind,
+	emptyExecutionCountTotals,
+	type ExecutionCountsQuery,
+	type ExecutionCountsResult,
+	type PlatformOrgExecutionCountsSlice,
+} from './execution-counts.ts'
 import type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 import type {
 	RunLogPackageFailureSummary,
@@ -2438,6 +2446,77 @@ export type {
 	WorkflowProjectionUpsertInput,
 } from './workflow-projection.ts'
 export { workflowProjectionCreatingTtlMs } from './workflow-projection.ts'
+
+/** Durable lifetime and time-bucketed execution counts for one org/owner. */
+export async function loadExecutionCounts(input: {
+	env: Env
+	userId: OwnerId
+	query?: ExecutionCountsQuery
+	now?: Date
+}): Promise<ExecutionCountsResult> {
+	const now = input.now ?? new Date()
+	const query = input.query ?? {}
+	if (!runLogBinding(input.env)) {
+		const granularity = query.granularity === 'month' ? 'month' : 'day'
+		const until = query.until ?? now.toISOString().slice(0, 10)
+		const sinceDate = new Date(`${until}T00:00:00.000Z`)
+		if (granularity === 'month')
+			sinceDate.setUTCMonth(sinceDate.getUTCMonth() - 11, 1)
+		else sinceDate.setUTCDate(sinceDate.getUTCDate() - 29)
+		return {
+			lifetime: {
+				...emptyExecutionCountTotals(),
+				bySurface: {},
+				byLocationKind: emptyByLocationKind(),
+				byRanOn: [],
+			},
+			window: {
+				since: query.since ?? sinceDate.toISOString().slice(0, 10),
+				until,
+				granularity,
+				totals: emptyExecutionCountTotals(),
+				buckets: [],
+			},
+			countsSince: null,
+			countedSurfaces: durableExecutionCountSurfaces,
+		}
+	}
+	return await withDeadline(
+		{
+			label: 'run_log.execution_counts',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).executionCounts(query),
+	)
+}
+
+/** Content-free execution counts slice for one org (used by platform-wide admin rollups). */
+export async function loadPlatformOrgExecutionCountsSlice(input: {
+	env: Env
+	userId: OwnerId
+	sinceDay: string
+	sinceMonthDay: string
+}): Promise<PlatformOrgExecutionCountsSlice | null> {
+	if (!runLogBinding(input.env)) return null
+	return await withDeadline(
+		{
+			label: 'run_log.platform_execution_counts_slice',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).platformExecutionCountsSlice({
+				sinceDay: input.sinceDay,
+				sinceMonthDay: input.sinceMonthDay,
+			}),
+	)
+}
 
 /** "Where runs happened" aggregate rows for the Overview seven-day window. */
 export async function loadRunLocationCounts(input: {

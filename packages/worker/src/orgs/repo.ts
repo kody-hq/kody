@@ -134,9 +134,9 @@ export const grantOnlyBindingSubjects = {
 } as const satisfies GrantSubjectChoices
 
 /**
- * A package or app grant binds only while its package still lives in the
- * grant's org, so a grant left behind by a deleted package never keeps an
- * outside collaborator bound.
+ * A leftover package, app, or chat grant must not bind a guest to an org
+ * after its target is gone. Only the two participants can hold direct
+ * conversation grants, which are written by Chat itself.
  */
 const grantTargetLiveSql = `(g.resource_type NOT IN ('package', 'app')
 	  OR EXISTS (
@@ -144,6 +144,15 @@ const grantTargetLiveSql = `(g.resource_type NOT IN ('package', 'app')
 	    WHERE grant_package.id = g.resource_id
 	      AND grant_package.user_id = g.org_id
 	      AND grant_package.deleted_at IS NULL
+	  ))
+	  AND (g.resource_type <> 'chat' OR EXISTS (
+	    SELECT 1 FROM chat_rooms grant_room
+	    WHERE grant_room.org_id = g.org_id
+	      AND grant_room.id = g.resource_id
+	      AND grant_room.deleted_at IS NULL
+	      AND (grant_room.kind <> 'direct'
+	        OR (g.subject_type = 'user'
+	          AND g.subject_id IN (grant_room.created_by, grant_room.direct_user_id)))
 	  ))`
 
 /**
@@ -160,7 +169,7 @@ export function liveGrantForPersonSql(
 		personId,
 	})
 	return {
-		sql: `SELECT 1 FROM grants g
+		sql: `SELECT 1 FROM all_grants g
 	        WHERE g.org_id = ${orgIdSql}
 	          AND g.deleted_at IS NULL
 	          AND ${grantTargetLiveSql}
@@ -279,20 +288,25 @@ export type ListedOrganization = {
 
 function personGrantOrgIdsSql(personId: string) {
 	const now = new Date().toISOString()
-	return {
-		sql: `SELECT g.org_id FROM grants g
+	// Join seats to each physical subject index. Joining against a UNION ALL
+	// view here can materialize every team's grants before filtering by person.
+	const select = (table: 'grants' | 'chat_grants') =>
+		`SELECT g.org_id FROM ${table} g
 		      WHERE g.subject_type = 'user' AND g.subject_id = ?
 		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
 		        AND ${grantTargetLiveSql}
 		      UNION
 		      SELECT g.org_id FROM team_members tm
 		      CROSS JOIN teams t ON t.id = tm.team_id AND t.deleted_at IS NULL
-		      CROSS JOIN grants g
+		      CROSS JOIN ${table} g
 		        ON g.subject_type = 'team' AND g.subject_id = t.id AND g.org_id = t.org_id
 		      WHERE tm.user_id = ? AND tm.deleted_at IS NULL
 		        AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
-		        AND ${grantTargetLiveSql}`,
-		binds: [personId, now, personId, now],
+		        AND ${grantTargetLiveSql}`
+	const binds = [personId, now, personId, now]
+	return {
+		sql: `${select('grants')} UNION ${select('chat_grants')}`,
+		binds: [...binds, ...binds],
 	}
 }
 
@@ -375,6 +389,13 @@ export async function listOrganizationsForPerson(
 	return listed
 }
 
+// Only show shareable room invites. The recipient has no room access yet.
+const liveChatInviteSql = `(i.resource_type IS NOT 'chat' OR EXISTS (
+	SELECT 1 FROM chat_rooms room
+	WHERE room.org_id = i.org_id AND room.id = i.resource_id
+	  AND room.deleted_at IS NULL AND room.kind <> 'direct'
+))`
+
 export async function countPendingInvitesForPerson(
 	db: D1Database,
 	input: { email: string; username: string; now: string },
@@ -385,6 +406,7 @@ export async function countPendingInvitesForPerson(
 			 FROM invites i
 			 INNER JOIN orgs o ON o.id = i.org_id
 			 WHERE i.status = 'pending'
+			   AND ${liveChatInviteSql}
 			   AND i.expires_at > ?${andActiveOrgSql('o')}
 			   AND (
 			     lower(COALESCE(i.invitee_email, '')) = lower(?)
@@ -438,6 +460,7 @@ export async function listPendingInvitesForPerson(
 			  AND sp.id = i.resource_id AND sp.user_id = i.org_id
 			  AND sp.deleted_at IS NULL
 			 WHERE i.status = 'pending'
+			   AND ${liveChatInviteSql}
 			   AND i.expires_at > ?${andActiveOrgSql('o')}
 			   AND (
 			     (? = 1 AND lower(COALESCE(i.invitee_email, '')) = lower(?))

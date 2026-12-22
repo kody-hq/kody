@@ -4,8 +4,14 @@ import type {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
+/** Writes with a known resource type use its physical table. Cross-resource
+ * reads use the all_grants view. Never interpolate an untrusted identifier. */
+export function grantTableForResource(resourceType: string) {
+	return resourceType === 'chat' ? 'chat_grants' : 'grants'
+}
+
 /**
- * Typed front door for the `grants` table. Grants live inside one org, so
+ * Typed front door for grant rows. Grants live inside one org, so
  * every read is scoped by `OwnerId` (`grants.org_id`) and skips soft-deleted
  * and expired rows.
  */
@@ -70,7 +76,7 @@ export async function getLiveGrant(
 ): Promise<GrantRecord | null> {
 	const row = await db
 		.prepare(
-			`SELECT ${grantColumns} FROM grants
+			`SELECT ${grantColumns} FROM all_grants
 			WHERE org_id = ? AND id = ? AND ${unexpiredSql}${andLiveDeletedAtSql()}
 			LIMIT 1`,
 		)
@@ -87,7 +93,7 @@ export async function listLiveGrantsForResource(
 ): Promise<Array<GrantRecord>> {
 	const { results } = await db
 		.prepare(
-			`SELECT ${grantColumns} FROM grants
+			`SELECT ${grantColumns} FROM ${grantTableForResource(resource.resourceType)}
 			WHERE org_id = ? AND resource_type = ? AND resource_id = ?
 				AND ${unexpiredSql}${andLiveDeletedAtSql()}
 			ORDER BY created_at ASC, id ASC`,

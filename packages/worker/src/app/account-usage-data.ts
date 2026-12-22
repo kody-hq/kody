@@ -158,6 +158,7 @@ export async function loadAccountUsageData(input: {
 	// Team orgs never receive the signup welcome grant.
 	if (resolved.welcomeCreditsPending) {
 		await reconcileSignupWelcomeCreditsIfPending({
+			env: input.env,
 			db: input.env.APP_DB,
 			userId: usageUserId,
 			now,

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { repoCheckKinds } from '#worker/repo/checks.ts'
+import { legacyMigrationOutcomeSchema } from '#worker/credentials/legacy-migration-outcomes.ts'
 import { credentialNeedChangeSchema } from '#mcp/capabilities/packages/shared.ts'
 import {
 	heldForApprovalStatusDescription,
@@ -630,6 +631,9 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 		status: z.literal('ok'),
 		session_id: z.string(),
 		published_commit: z.string(),
+		legacy_credential_migration: z
+			.array(legacyMigrationOutcomeSchema)
+			.optional(),
 		message: z.string(),
 		package_shaped: z.boolean().optional(),
 		notice: z.string().nullable().optional(),

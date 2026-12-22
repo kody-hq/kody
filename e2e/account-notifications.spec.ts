@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -68,4 +69,55 @@ test('notification settings persist cells and category switches, keep locked row
 		'Your agent sees this in search and execute results',
 	)
 	await expect(page.locator('#tip-context_elevation-desktop')).toBeVisible()
+})
+
+test('Chat browser alerts stay off after enabling the experiment until the person chooses them', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'notify-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/account/notifications')
+	await waitForClientHydration(page)
+	const category = page.getByRole('switch', {
+		name: 'All optional notifications in Chat',
+		exact: true,
+	})
+	await expect(
+		page.getByRole('heading', { level: 1, name: 'Notifications' }),
+	).toBeVisible()
+	await expect(category).toHaveCount(0)
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Turn on Kody Chat' }).click()
+	await expect(
+		page.getByRole('link', { name: 'Chat Experiment' }),
+	).toBeVisible()
+	await page.goto('/account/notifications')
+	await waitForClientHydration(page)
+	const alerts = [
+		'Mentions and direct messages',
+		'Other messages',
+		'Invitations',
+	].map((label) =>
+		page.getByRole('switch', { name: label + ', Browser', exact: true }),
+	)
+	await expect(category).not.toBeChecked()
+	for (const alert of alerts) await expect(alert).not.toBeChecked()
+	// Change the account preferences without prompting to enroll a real device.
+	await Promise.all([saved(page), category.click()])
+	await page.reload()
+	await waitForClientHydration(page)
+	for (const alert of alerts) await expect(alert).toBeChecked()
+	await Promise.all([saved(page), alerts[1]!.click()])
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(alerts[0]!).toBeChecked()
+	await expect(alerts[1]!).not.toBeChecked()
+	await expect(alerts[2]!).toBeChecked()
 })

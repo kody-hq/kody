@@ -273,14 +273,8 @@ const toolbarCss: CSSObject = {
 	flexWrap: 'wrap' as const,
 	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
-	// Conditional actions share field sizing so appearing buttons do not grow the row.
-	'& > button:not([data-stack-toggle])': {
-		borderWidth: '1px',
-		fontSize: 'var(--control-font-size, 1rem)',
-		lineHeight: 'var(--control-line-height, 1.2)',
-		paddingBlock: `var(--control-padding-y, ${spacing.md})`,
-		minHeight: 'var(--control-min-height, auto)',
-	},
+	// Toolbar buttons are `size="sm"`, the height of the dense fields beside
+	// them, so a conditional action appearing never grows the row.
 	'@container (max-width: 620px)': {
 		gap: spacing.xs,
 	},
@@ -437,6 +431,16 @@ const recordRowCss: CSSObject = {
 		// The editor (datetime-local, combobox, long help text) must not
 		// contribute min-content width back into the table.
 		minWidth: 0,
+	},
+	// Rows scroll sideways when the columns need more room than the card has,
+	// but the open record is read top to bottom. Pin it to the visible part
+	// of the scroller so a phone never has to scroll sideways to read it.
+	'& > td > *': {
+		position: 'sticky',
+		left: 0,
+		// The card's 1px border sits inside the container query box.
+		maxWidth: 'calc(100cqi - 2px)',
+		boxSizing: 'border-box',
 	},
 }
 
@@ -912,6 +916,16 @@ export function RecordTable(props: RecordTableProps) {
 			</table>
 		)
 
+		/*
+		 * With no rows there is nothing to export, hide, or stack. Without a
+		 * page toolbar the controls go; beside a page's own search they keep
+		 * their space, so a search with no matches does not widen the box
+		 * being typed into.
+		 */
+		const gridEmpty = !virtualMode && resolved.rows.length === 0
+		const emptyControlsCss = gridEmpty
+			? { visibility: 'hidden' as const }
+			: undefined
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
@@ -946,13 +960,18 @@ export function RecordTable(props: RecordTableProps) {
 						/>
 					) : null}
 
-					{props.dataControls ? (
-						<RecordTableDataControls
-							model={model}
-							iconOnly={props.compactToolbar}
-							columns={props.columns}
-							options={props.dataControls}
-						/>
+					{props.dataControls && !(gridEmpty && !props.toolbar) ? (
+						<div
+							inert={gridEmpty}
+							css={[{ display: 'contents' }, emptyControlsCss]}
+						>
+							<RecordTableDataControls
+								model={model}
+								iconOnly={props.compactToolbar}
+								columns={props.columns}
+								options={props.dataControls}
+							/>
+						</div>
 					) : null}
 					{props.countLabel ? (
 						<p css={countCss} data-busy={props.busy ? 'true' : undefined}>
@@ -960,10 +979,11 @@ export function RecordTable(props: RecordTableProps) {
 						</p>
 					) : null}
 					<Button
-						hidden={virtualMode}
+						hidden={virtualMode || (gridEmpty && !props.toolbar)}
+						inert={gridEmpty}
 						type="button"
 						variant="secondary"
-						size="xs"
+						size="sm"
 						iconOnly
 						data-stack-toggle=""
 						aria-label="Stack rows"
@@ -972,7 +992,11 @@ export function RecordTable(props: RecordTableProps) {
 						onClick={() => setStacked((value) => !value)}
 						css={{
 							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display: virtualMode ? 'none' : undefined,
+							display:
+								virtualMode || (gridEmpty && !props.toolbar)
+									? 'none'
+									: undefined,
+							...emptyControlsCss,
 							'&[aria-pressed="true"]': {
 								backgroundColor: colors.primarySoftest,
 							},
@@ -1193,6 +1217,7 @@ export function RecordTable(props: RecordTableProps) {
 								!props.dataControls.manual &&
 								!props.dataControls.state?.pagination
 							}
+							hideWhenEmpty={!props.toolbar}
 						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}

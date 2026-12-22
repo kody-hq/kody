@@ -262,7 +262,12 @@ export function AccountConnectedAppsPage({
 			/>
 			<AccountManagementPanel
 				title="Apps allowed to run as you"
-				description="Remove an approval to make that app ask the next time you open it."
+				// The removal hint only helps once there is something to remove.
+				description={
+					payload.runApprovals.length > 0
+						? 'Remove an approval to make that app ask the next time you open it.'
+						: undefined
+				}
 				ariaLabel="Apps allowed to run as you"
 			>
 				{payload.runApprovals.length > 0 ? (
@@ -292,7 +297,10 @@ export function AccountConnectedAppsPage({
 						))}
 					</ul>
 				) : (
-					<p css={emptyCss}>You have no approvals to run apps as you.</p>
+					<p css={emptyCss}>
+						No apps can run as you. An app asks when you first open it, and the
+						ones you approve show up here.
+					</p>
 				)}
 			</AccountManagementPanel>
 			<div ref={signInsVisibility.observeSection}>
