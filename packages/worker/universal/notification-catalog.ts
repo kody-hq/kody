@@ -259,7 +259,7 @@ export const notificationCategories = [
 		id: 'chat',
 		title: 'Chat',
 		description:
-			'Choose which Chat alerts reach your browsers. You can mute a conversation or follow all messages in its settings.',
+			'Choose which Chat alerts reach your phone and browsers. You can mute a conversation or follow all messages in its settings.',
 		kinds: [
 			{
 				id: 'chat_mention',

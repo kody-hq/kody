@@ -81,6 +81,8 @@
 				supportsCliLogin: false,
 			}),
 			...(app.push && { push: Object.freeze(push) }),
+			// Who is signed in, so the widget never shows anyone else's work.
+			setAccount: (id) => call('KodyShell', 'setAccount', { id }),
 			haptics: Object.freeze({ tap: () => call('KodyShell', 'tap') }),
 		}),
 	})

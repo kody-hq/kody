@@ -1,0 +1,127 @@
+import { randomUUID } from 'node:crypto'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+
+// Plays the phone: the app's user agent, and the bridge that
+// packages/mobile/www/kody-mobile.js puts on the page.
+test.use({
+	userAgent:
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 KodyMobile/0',
+	viewport: { width: 390, height: 780 },
+	hasTouch: true,
+})
+
+test('the phone app opens on chats, turns on notifications, follows a tapped one and forgets the phone at sign-out', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(120_000)
+	const username = 'phone-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	const userId = seedStableUserIdFromEmail(owner.email)
+	executeE2eD1Command(
+		`UPDATE users SET experiments_opt_in=1 WHERE stable_user_id='${userId}'`,
+	)
+	const token = randomUUID().replaceAll('-', '').repeat(2)
+	await page.addInitScript((token) => {
+		const key = 'test-permission'
+		Object.defineProperty(window, 'kodyMobile', {
+			value: {
+				version: 1,
+				platform: 'ios',
+				push: {
+					permission: async () => localStorage.getItem(key) ?? 'prompt',
+					register: async () => {
+						localStorage.setItem(key, 'granted')
+						return {
+							platform: 'ios',
+							environment: 'sandbox',
+							token,
+							label: 'Test iPhone',
+						}
+					},
+					openSettings: async () => {},
+					setBadge: async (count: number) => {
+						document.documentElement.dataset.badge = String(count)
+					},
+				},
+			},
+		})
+	}, token)
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/account/chat')
+	await waitForClientHydration(page)
+	const tabs = page.getByRole('navigation', { name: 'App' })
+	await expect(tabs.getByRole('link', { name: 'Chats' })).toHaveAttribute(
+		'aria-current',
+		'page',
+	)
+	await expect(page.locator('html')).toHaveAttribute('data-badge', '0')
+
+	await page.getByRole('button', { name: 'Turn on notifications' }).click()
+	await expect(
+		page.getByRole('region', { name: 'Turn on notifications' }),
+	).toHaveCount(0)
+	await page.goto('/account/notifications')
+	const phones = page.getByTestId('notifications-phones')
+	await expect(
+		phones.getByRole('switch', { name: 'Notifications on Test iPhone' }),
+	).toBeChecked()
+
+	// An open conversation takes the whole screen. Its back arrow returns here.
+	await page.goto(`/@${username}/-/chat`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Field notes')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	const room = page.url()
+	const message = page.getByRole('textbox', { name: 'Message', exact: true })
+	await message.fill('Packed and ready')
+	// Enter is a new line on a touch keyboard.
+	await page.getByRole('button', { name: 'Send message' }).click()
+	const sent = page.getByRole('article').filter({ hasText: 'Packed and ready' })
+	await expect(sent).toBeVisible()
+	const id = await sent.getAttribute('id')
+	await expect(tabs).toBeHidden()
+	await page
+		.getByRole('button', {
+			name: 'Back to conversations',
+		})
+		.click()
+	await expect(page).toHaveURL(/\/account\/chat$/)
+	await expect(tabs).toBeVisible()
+	await expect(page.getByRole('link', { name: /Field notes/ })).toContainText(
+		'Packed and ready',
+	)
+
+	// What the app sends for a tapped notification.
+	const handled = await page.evaluate(
+		(url) =>
+			!window.dispatchEvent(
+				new CustomEvent('kody:open', { detail: { url }, cancelable: true }),
+			),
+		`${room}&focus=${id!.replace('chat-', '')}&authuser=${userId}`,
+	)
+	expect(handled).toBe(true)
+	await expect(page).toHaveURL(/focus=message-/)
+	await expect(sent).toBeFocused()
+
+	await page.goto('/pricing')
+	await expect(
+		page.getByRole('heading', { name: /available in the app/ }),
+	).toBeVisible()
+
+	await page.context().clearCookies()
+	await page.goto('/login')
+	await waitForClientHydration(page)
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('kody-app-push')))
+		.toBeNull()
+})

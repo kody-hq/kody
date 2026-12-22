@@ -4,12 +4,10 @@ import SwiftUI
 import WebKit
 import WidgetKit
 
-// The Kody shell's bridge view controller. In debug builds, launching with
-// `-KodySpikeProbe YES` walks the WebView through a fixed set of navigations
-// and logs whether the Capacitor bridge answers on each page, as KODY_PROBE
-// lines. The spike uses it to check that the bridge survives navigation.
 class KodyBridgeViewController: CAPBridgeViewController {
     private var widgetSync: KodyWidgetSync?
+    // WebKit holds its delegate weakly.
+    private var navigation: KodyNavigation?
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
@@ -18,6 +16,10 @@ class KodyBridgeViewController: CAPBridgeViewController {
         if let response = AppDelegate.launchNotification {
             AppDelegate.launchNotification = nil
             bridge?.notificationRouter.pushNotificationHandler?.didReceive(response: response)
+        }
+        if let webView, let capacitor = webView.navigationDelegate as? NSObject & WKNavigationDelegate {
+            navigation = KodyNavigation(capacitor: capacitor, presenter: self)
+            webView.navigationDelegate = navigation
         }
         // Swiping from the edge goes back, as everywhere else on iOS.
         webView?.allowsBackForwardNavigationGestures = true
@@ -35,50 +37,12 @@ class KodyBridgeViewController: CAPBridgeViewController {
     }
 
     #if DEBUG
-    private var loadingObservation: NSKeyValueObservation?
-    private var debugEvalObservation: NSKeyValueObservation?
-    private var stepIndex = 0
-    private var probing = false
-
-    private struct Step {
-        let name: String
-        // nil: probe the page already loading. Otherwise run this in the page.
-        let navigate: String?
-        // Navigations the shell cancels never finish loading, so wait instead.
-        let waitsForLoad: Bool
-    }
-
-    private let steps: [Step] = [
-        Step(name: "initial-load", navigate: nil, waitsForLoad: true),
-        Step(name: "spa-push-state", navigate: "history.pushState({}, '', '/pricing')", waitsForLoad: false),
-        Step(name: "full-navigation", navigate: "location.assign('https://kody.codes/docs')", waitsForLoad: true),
-        Step(name: "reload", navigate: "location.reload()", waitsForLoad: true),
-        Step(name: "allow-navigation-host", navigate: "location.assign('https://github.com/login')", waitsForLoad: true),
-        Step(name: "back-to-kody", navigate: "location.assign('https://kody.codes/')", waitsForLoad: true),
-        Step(name: "external-origin", navigate: "location.assign('https://example.com/')", waitsForLoad: false),
-    ]
-
     private func startDebugHooks() {
         // `-KodyWidgetRender YES` renders the widget offscreen with live data,
         // as PNGs in the app's tmp directory, so it can be checked without
         // adding it to a Home Screen.
         if UserDefaults.standard.bool(forKey: "KodyWidgetRender") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { Self.renderWidget() }
-        }
-        // `-KodyDebugEval '<js>'` runs after every page load.
-        if let js = UserDefaults.standard.string(forKey: "KodyDebugEval"), let webView {
-            debugEvalObservation = webView.observe(\.isLoading, options: [.new]) { webView, _ in
-                guard !webView.isLoading else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    webView.evaluateJavaScript(js) { _, _ in }
-                }
-            }
-        }
-        guard UserDefaults.standard.bool(forKey: "KodySpikeProbe"), let webView else { return }
-        NSLog("KODY_PROBE start")
-        loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
-            guard !webView.isLoading else { return }
-            DispatchQueue.main.async { self?.loadFinished() }
         }
     }
 
@@ -104,54 +68,6 @@ class KodyBridgeViewController: CAPBridgeViewController {
                     NSLog("KODY_WIDGET_RENDER %@", url.path)
                 }
             }
-        }
-    }
-
-    private func loadFinished() {
-        guard stepIndex < steps.count, steps[stepIndex].waitsForLoad, !probing else { return }
-        probing = true
-        // Let the page's own scripts settle before probing.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.probeCurrentStep() }
-    }
-
-    private func probeCurrentStep() {
-        guard let webView, stepIndex < steps.count else { return }
-        let step = steps[stepIndex]
-        let script = """
-        const out = { href: location.href, hasCapacitor: typeof Capacitor !== 'undefined' }
-        if (out.hasCapacitor) {
-            out.isNative = Capacitor.isNativePlatform()
-            out.platform = Capacitor.getPlatform()
-            const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('no native reply in 3s')), 3000))
-            try {
-                out.appGetInfo = await Promise.race([Capacitor.nativePromise('App', 'getInfo', {}), timeout])
-            } catch (error) {
-                out.pluginError = String(error)
-            }
-        }
-        return JSON.stringify(out)
-        """
-        webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
-            switch result {
-            case .success(let value): NSLog("KODY_PROBE %@ %@", step.name, String(describing: value))
-            case .failure(let error): NSLog("KODY_PROBE %@ error %@", step.name, error.localizedDescription)
-            }
-            self.advance()
-        }
-    }
-
-    private func advance() {
-        stepIndex += 1
-        probing = false
-        guard stepIndex < steps.count, let webView else {
-            NSLog("KODY_PROBE done")
-            return
-        }
-        let step = steps[stepIndex]
-        if !step.waitsForLoad { probing = true }
-        webView.evaluateJavaScript(step.navigate ?? "") { _, _ in }
-        if !step.waitsForLoad {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.probeCurrentStep() }
         }
     }
     #endif

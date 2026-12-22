@@ -44,8 +44,8 @@ always off, and a storage failure falls back to the default.
   `sendGatedTransactionalEmail` to the person the notice is for (the grantee for
   access warnings, the operator for misconfiguration and open shell), which also
   sends the web push for accounts with Browser on.
-- App: preferences are stored and checked; native desktop delivery is a
-  follow-up.
+- App: notices that reach Browser also reach phones running the Kody app. The
+  desktop app doesn't show them yet.
 
 The Waiting page is not part of this system.
 
@@ -63,3 +63,22 @@ The Waiting page is not part of this system.
 - `browser_push_subscriptions` holds one row per browser profile with a
   per-device switch. The Browser column is the account-level switch per kind.
 - `public/push-sw.js` shows the notification and opens same-origin URLs only.
+
+## Phone push
+
+- The phone apps are a shell around this website
+  ([packages/mobile](../../../packages/mobile/README.md)). The page asks the app
+  for a push token after an explained tap (`start/mobile-push.ts`), registers it
+  again daily, and removes it once the phone is signed out.
+- `app_push_devices` holds one row per phone with a per-device switch. A token
+  belongs to whoever signed in on that phone last.
+- `packages/worker/src/push/app-push.ts` sends to Apple (APNs) and Google (FCM).
+  Each platform works alone: `APNS_PRIVATE_KEY`, `APNS_KEY_ID` and
+  `APNS_TEAM_ID` for iOS, `FCM_SERVICE_ACCOUNT` for Android. Without keys, that
+  platform is skipped.
+- A token that Apple or Google calls gone is deleted. Any other refusal keeps
+  it, so a wrong key can't unregister everyone.
+- Alerts never include what was said. The app opens the exact message, under the
+  account the alert was for.
+- The number on the iOS icon is the inbox's unread count while Kody is open, and
+  goes up by one per alert while it is closed.

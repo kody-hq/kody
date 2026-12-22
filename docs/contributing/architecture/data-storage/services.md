@@ -44,8 +44,8 @@ columns may be renamed in place with `ALTER TABLE ... RENAME COLUMN`.
     `first_touch_landing_path`, `first_touch_referrer`), activation timestamps
     (`first_mcp_connected_at` and siblings, `mcp_client_name`,
     `last_active_at`), verify-mail delivery columns, `notification_preferences`,
-    and `browser_push_subscriptions`. Billing columns live on the personal
-    `orgs` row.
+    `browser_push_subscriptions` and `app_push_devices`. Billing columns live on
+    the personal `orgs` row.
   - Attribution cookies (one week): first-touch-wins `kody_first_touch` and
     last-wins `kody_ref`. `referrals` holds attribution and the invoice-gated
     reward ledger ([referral credit](../entitlements.md#referral-pro-credit)).

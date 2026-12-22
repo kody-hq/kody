@@ -111,6 +111,12 @@ public class KodyShellPlugin extends Plugin {
         call.resolve();
     }
 
+    /** There is no Android widget yet, so nothing outside the page to update. */
+    @PluginMethod
+    public void setAccount(PluginCall call) {
+        call.resolve();
+    }
+
     /** The offline page's "Try again". */
     @PluginMethod
     public void retry(PluginCall call) {

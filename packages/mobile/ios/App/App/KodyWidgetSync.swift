@@ -18,6 +18,9 @@ final class KodyWidgetSync {
             guard !webView.isLoading else { return }
             Task { @MainActor in self?.syncIfNeeded() }
         }
+        NotificationCenter.default.addObserver(forName: Self.accountDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.syncIfNeeded() }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.syncIfNeeded()
@@ -26,11 +29,24 @@ final class KodyWidgetSync {
         }
     }
 
+    private static let accountDidChange = Notification.Name("KodyAccountDidChange")
+
+    /// The page says who is signed in on every load. A different answer drops
+    /// the old account's token at once, then gets the new one its own.
+    static func accountChanged(to account: String?) {
+        guard account != KodyWidgetStore.account else { return }
+        KodyWidgetStore.clear()
+        KodyWidgetStore.account = account
+        WidgetCenter.shared.reloadAllTimelines()
+        if account != nil { NotificationCenter.default.post(name: accountDidChange, object: nil) }
+    }
+
     private func syncIfNeeded() {
-        guard !minting, let webView, let url = webView.url, Self.origin(of: url) == origin else { return }
+        guard !minting, KodyWidgetStore.account != nil, let webView, let url = webView.url, Self.origin(of: url) == origin else { return }
         let stored = KodyWidgetStore.credential
         guard stored == nil || stored?.origin != origin || KodyWidgetStore.needsToken else { return }
         minting = true
+        let account = KodyWidgetStore.account
         // Run in the client content world so page scripts can't intercept it.
         let script = """
         const response = await fetch('/mobile/widget-token', {
@@ -46,6 +62,8 @@ final class KodyWidgetSync {
         webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
             guard let self else { return }
             self.minting = false
+            // Signed out or switched while Kody answered.
+            guard account == KodyWidgetStore.account else { return self.syncIfNeeded() }
             guard case .success(let value) = result, let body = value as? [String: Any] else { return }
             if body["signedOut"] as? Bool == true {
                 if KodyWidgetStore.credential != nil {

@@ -1,6 +1,7 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
+import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
@@ -46,6 +47,11 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
 			pageQuery(context.actorKey, context.pageQueryInput),
 			preload,
 		),
+	// Reading and posting here changed the inbox's previews and unread counts.
+	onLeave: ({ context }) =>
+		void context.queryClient.invalidateQueries({
+			queryKey: chatInboxQuery(context.actorKey, {}).queryKey,
+		}),
 	head: staticDocumentHead('orgChat'),
 	component: Page,
 })

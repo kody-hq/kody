@@ -123,6 +123,7 @@ test('a mention reaches both phones and opens the exact message under the right 
 		aps: {
 			alert: { title: 'Kody Chat', body: 'There’s a new message for you.' },
 			sound: 'default',
+			'mutable-content': 1,
 			'thread-id': 'r1',
 		},
 		url,

@@ -352,6 +352,11 @@ export function useMobileApp(person: string | null) {
 		}
 	}, [router, person])
 	useResourceLifetime(() => {
+		mobileShell()
+			?.setAccount?.(person)
+			.catch((error: unknown) =>
+				console.warn('phone account sync failed', error),
+			)
 		const sync = () => {
 			if (document.hidden) return
 			syncMobilePush(person).catch((error: unknown) =>

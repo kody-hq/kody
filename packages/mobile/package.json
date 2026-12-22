@@ -2,7 +2,7 @@
   "name": "@kodycodes/mobile",
   "version": "0.0.0",
   "private": true,
-  "description": "Spike: Kody iOS and Android shell that loads the Kody website in a Capacitor WebView",
+  "description": "Kody for iOS and Android: a native shell around the Kody website",
   "type": "module",
   "scripts": {
     "sync": "cap sync",

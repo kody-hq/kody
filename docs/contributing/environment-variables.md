@@ -192,6 +192,15 @@ Local uses the example key; production needs its own secret. JWKS is served at
 (`openssl rand 32 | basenc --base64url | tr -d '='`). Previews generate and keep
 one; unset disables push. Optional `VAPID_SUBJECT` (`mailto:` or `https:`).
 
+## Phone push (Apple and Google)
+
+All optional; each platform is off until its keys are set.
+
+- `APNS_PRIVATE_KEY` (contents of the `.p8` key), `APNS_KEY_ID`, `APNS_TEAM_ID`:
+  from the Apple Developer account that signs `codes.kody.mobile`.
+- `FCM_SERVICE_ACCOUNT`: JSON of a Google service account that may send Firebase
+  Cloud Messaging for the Android app's Firebase project.
+
 ## Saved-secret encryption (`SECRET_STORE_KEY`)
 
 Required in every environment, including local and CI; derives the AES-GCM key

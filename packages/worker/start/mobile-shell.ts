@@ -19,6 +19,8 @@ export type MobileShell = {
 		openSettings: () => Promise<void>
 		setBadge: (count: number) => Promise<void>
 	}
+	/** Who is signed in, or null. The app keeps its widget in step. */
+	setAccount?: (id: string | null) => Promise<void>
 	haptics?: { tap: () => Promise<void> }
 }
 
