@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
@@ -123,23 +124,27 @@ function Page() {
 					<Tab name="open-merge-requests">Open Merge Requests</Tab>
 				</TabList>
 				<TabPanel name="repositories">
-					{activeTab === 'repositories' ? (
-						<ProfileRoute
-							data={data}
-							repositoryCountsOrg={orgSlug}
-							openMergeRequestCounts={openMergeRequestCounts}
-							currentHref={href}
-							basePath={pageLocation.pathname}
-						/>
-					) : null}
+					<div css={{ paddingTop: spacing.md }}>
+						{activeTab === 'repositories' ? (
+							<ProfileRoute
+								data={data}
+								repositoryCountsOrg={orgSlug}
+								openMergeRequestCounts={openMergeRequestCounts}
+								currentHref={href}
+								basePath={pageLocation.pathname}
+							/>
+						) : null}
+					</div>
 				</TabPanel>
 				<TabPanel name="open-merge-requests">
-					{activeTab === 'open-merge-requests' ? (
-						<OpenMergeRequests
-							username={data.profile.username}
-							requests={requests}
-						/>
-					) : null}
+					<div css={{ paddingTop: spacing.md }}>
+						{activeTab === 'open-merge-requests' ? (
+							<OpenMergeRequests
+								username={data.profile.username}
+								requests={requests}
+							/>
+						) : null}
+					</div>
 				</TabPanel>
 			</Tabs>
 		</AccountManagementShell>
