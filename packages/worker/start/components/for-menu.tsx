@@ -9,6 +9,7 @@ export function ForMenu(props: Props) {
 		<NavMenu
 			id="for"
 			label="Solutions"
+			labelHref="/solutions"
 			pathPrefix="/for"
 			content={{ groups: solutionGroups }}
 			currentPathname={props.currentPathname}

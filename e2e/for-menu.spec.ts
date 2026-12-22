@@ -12,7 +12,10 @@ test('Solutions menu switches categories on desktop', async ({ page }) => {
 		await nav.evaluate((node) => node.scrollWidth <= node.clientWidth),
 	).toBe(true)
 
-	const trigger = nav.getByRole('button', { name: 'Solutions', exact: true })
+	const trigger = nav.getByRole('button', {
+		name: 'Solutions menu',
+		exact: true,
+	})
 	await trigger.focus()
 	await page.keyboard.press('Enter')
 	const business = nav.getByRole('link', { name: 'Business', exact: true })
@@ -28,7 +31,8 @@ test('Solutions menu switches categories on desktop', async ({ page }) => {
 	await expect(trigger).toBeFocused()
 	await expect(internalTools).toBeHidden()
 
-	await trigger.hover()
+	await nav.getByRole('link', { name: 'Solutions', exact: true }).hover()
+	await expect(business).toBeVisible()
 	await nav.getByRole('button', { name: 'Teams' }).hover()
 	await internalTools.click()
 	await expect(page).toHaveURL(/\/for\/internal-tools$/)
@@ -42,7 +46,7 @@ test('Solutions menu nests categories on mobile', async ({ page }) => {
 
 	await page.getByRole('button', { name: 'Menu', exact: true }).click()
 	const menu = page.locator('#site-menu')
-	await menu.locator('summary', { hasText: /^Solutions/ }).click()
+	await menu.getByLabel('Solutions menu', { exact: true }).click()
 	const internalTools = menu.getByRole('link', { name: 'Internal tools' })
 	await expect(internalTools).toBeHidden()
 	await menu.locator('summary', { hasText: 'Teams' }).click()
@@ -168,4 +172,24 @@ test('agents can follow the Markdown directory to every solution', async ({
 		expect(text).toContain('## Starter prompt')
 	}
 	expect((await request.get('/for/nobody.md')).status()).toBe(404)
+})
+
+test('Solutions label opens the directory independently of the menu', async ({
+	page,
+}) => {
+	for (const width of [821, 390]) {
+		await page.setViewportSize({ width, height: 844 })
+		await page.goto('/')
+		await waitForClientHydration(page)
+		if (width === 390)
+			await page.getByRole('button', { name: 'Menu', exact: true }).click()
+		const label = page.getByRole('link', { name: 'Solutions', exact: true })
+		await expect(label).toHaveAttribute('href', '/solutions')
+		await label.click()
+		await expect(page).toHaveURL(/\/solutions$/)
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+		await expect(
+			page.locator('#for-navigation:popover-open, #site-menu:popover-open'),
+		).toHaveCount(0)
+	}
 })
