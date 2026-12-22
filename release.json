@@ -1,9 +1,9 @@
 {
-	"commit": "a7ce5b853407cdf29051cf1f86ab18ca5ba85073",
+	"commit": "e71e4cbf39998c2b45be7cb6d5be053e968587a6",
 	"versions": {
-		"platform": "36c6112e-779d-46a4-af81-4e9e82256b56",
-		"runtime": "576e33d2-6438-420a-bf2b-6c68109ba2f0",
-		"origin": "e2670a04-6498-4df2-af5a-9d9b2a1f6e10"
+		"platform": "cb318156-8d63-4a74-922d-40fa758c5f7e",
+		"runtime": "fc165e02-b5b1-4850-a2bb-82cc0ae8bb57",
+		"origin": "b4f513d1-4eee-4a12-af4b-e5684414e30a"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "5038210dd29a93dc82072e28033acb423628f7db:0490-restricted-credential-mappings.sql",
