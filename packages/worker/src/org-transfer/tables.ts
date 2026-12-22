@@ -70,6 +70,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
+	chat_rooms: keep(
+		'Room directories, histories, and media stay with the org that hosts the conversations.',
+	),
 	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
@@ -179,6 +182,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 
 	grants: move(
 		'Eligible creator grants and grants between moved app profiles and moved resources re-pointed. Other grants either stay, are dropped, or refuse transfer.',
+	),
+	grant_permissions: keep(
+		'Permission rows stay keyed by the same grant id when a grant moves, stays or is tombstoned.',
 	),
 	access_cache: keep('Compiled access; both orgs bump access_epoch.'),
 	account_write_lease_repairs: keep(personOwned),

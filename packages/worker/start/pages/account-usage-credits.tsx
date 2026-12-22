@@ -43,6 +43,7 @@ import {
 	type CreditNotifySettings,
 } from '#universal/credits.ts'
 import { buyCreditsUnavailableGuidance } from '#universal/usage-presentation.ts'
+import { chatRateSummary } from '#universal/chat-pricing.ts'
 import type {
 	AccountUsageCredits,
 	AccountUsageCreditsWallet,
@@ -420,6 +421,7 @@ export function AccountUsageCreditsSection(
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
 				<p css={descriptionCss}>{proCreditRatesSummary}</p>
+				<p css={descriptionCss}>{chatRateSummary}</p>
 				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
 				{credits.canSwitchToPro && props.giftTrialCheckout ? (
 					<p css={descriptionCss}>
@@ -663,7 +665,7 @@ export function AccountUsageCreditsSection(
 				<AccountManagementPanel
 					id={creditsSectionId}
 					title="Credits"
-					description="Prepaid balance for Pro. Usage past your monthly include is charged here until it runs out."
+					description="Your prepaid Pro balance covers compute past the monthly include and Chat attachments."
 				>
 					{renderMessage()}
 					<p
@@ -736,6 +738,7 @@ export function AccountUsageCreditsSection(
 
 				{renderCreditsDebitRateCard(credits.debitMeters, {
 					pastIncludeNeedsAttention: !credits.hasCredits,
+					chatDebitedMicroUsd: credits.chatDebitedMicroUsd,
 				})}
 
 				<AccountManagementPanel title="Credit history">

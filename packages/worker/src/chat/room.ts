@@ -1,0 +1,504 @@
+import { DurableObject } from 'cloudflare:workers'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type {
+	ChatSnapshot,
+	ChatUploadInput,
+	ChatEvent,
+} from '#universal/kody-chat.ts'
+import { canReceiveChat, type ChatViewer, type ChatSession } from './access.ts'
+import { archiveChat } from './archive.ts'
+import { ChatHistory, type RoomRead } from './history.ts'
+import { ChatMembers } from './participants.ts'
+import { ChatCommands, type RoomCommand, type Recipients } from './commands.ts'
+import { ChatMediaStore } from './media.ts'
+import { ChatLive } from './live.ts'
+
+type Scope = { orgId: OwnerId; roomId: string }
+const retryMs = 5_000
+
+/** Preserve caller-correctable refusals across the Durable Object RPC boundary. */
+async function callerResult<T>(run: () => Promise<T> | T) {
+	try {
+		return { ok: true as const, value: await run() }
+	} catch (error) {
+		if (!isMcpCallerError(error) || !(error instanceof Error)) throw error
+		return { ok: false as const, message: error.message }
+	}
+}
+
+/** Each room owns its sequence, projections, file claims and durable delivery
+ * intents. No network I/O occurs inside a message transaction. */
+export class ChatRoom extends DurableObject<Env> {
+	private readonly history: ChatHistory
+	private readonly members: ChatMembers
+	private readonly live: ChatLive
+	private media?: ChatMediaStore
+	private scope?: Scope
+	private mediaQueue: Promise<unknown> = Promise.resolve()
+	private delivering?: Promise<void>
+	private purging?: Promise<void>
+	private waiters = new Set<() => void>()
+
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env)
+		this.history = new ChatHistory(ctx.storage.sql)
+		this.members = new ChatMembers(ctx.storage.sql)
+		this.live = new ChatLive(ctx, env, this.history, this.members)
+		this.scope = this.history.sql
+			.exec<Scope>('SELECT org_id AS orgId,room_id AS roomId FROM room')
+			.toArray()[0]
+	}
+
+	private bind({ orgId, roomId }: Scope) {
+		if (this.purging) throw new McpCallerError('This room has been deleted.')
+		if (!this.scope) {
+			const expected = this.env.CHAT_ROOM.idFromName(
+				`${orgId}:chat:${roomId}:v1`,
+			)
+			if (!this.ctx.id.equals(expected))
+				throw new Error('Chat room namespace mismatch.')
+			this.history.sql.exec(
+				'INSERT INTO room(singleton,org_id,room_id) VALUES(1,?,?)',
+				orgId,
+				roomId,
+			)
+			this.scope = { orgId, roomId }
+		}
+		if (this.scope.orgId !== orgId || this.scope.roomId !== roomId)
+			throw new Error('Chat room scope mismatch.')
+		return (this.media ??= new ChatMediaStore(
+			this.env,
+			this.ctx.storage,
+			orgId,
+			roomId,
+		))
+	}
+
+	private files(viewer: ChatViewer) {
+		return this.bind({ orgId: viewer.orgId, roomId: viewer.room.id })
+	}
+
+	private serializeMedia<T>(run: () => Promise<T>) {
+		const next = this.mediaQueue.then(run)
+		// The caller awaits next and receives its failure. Keep only the queue usable for the following operation.
+		this.mediaQueue = next.catch(() => {})
+		return next
+	}
+
+	private async schedule(at = Date.now() + retryMs) {
+		const current = await this.ctx.storage.getAlarm()
+		if (current === null || current > at) await this.ctx.storage.setAlarm(at)
+	}
+
+	private async flush() {
+		if (this.delivering) return this.delivering
+		if (!this.scope || this.purging || !this.history.outbox.pending()) return
+		this.delivering = this.history.outbox.flush(this.env).finally(() => {
+			this.delivering = undefined
+		})
+		await this.delivering
+		// A successful full batch should continue promptly. A failed handoff
+		// leaves its notice for the slower, pre-commit retry alarm.
+		if (!this.purging && this.history.outbox.pending())
+			await this.schedule(Date.now() + 100)
+	}
+
+	private deliver() {
+		this.ctx.waitUntil(
+			this.flush().catch((error) => reportHandledError('chat-outbox', error)),
+		)
+	}
+
+	private wake() {
+		for (const finish of this.waiters) finish()
+	}
+
+	private wait(ms: number) {
+		if (this.waiters.size >= 512)
+			throw new McpCallerError('This room is busy. Retry from the same cursor.')
+		return new Promise<void>((resolve) => {
+			const finish = () => {
+				this.waiters.delete(finish)
+				clearTimeout(timer)
+				resolve()
+			}
+			const timer = setTimeout(finish, ms)
+			this.waiters.add(finish)
+		})
+	}
+
+	private publish(before: number, presence = false) {
+		const events: Array<ChatEvent> = []
+		const head = this.history.head
+		for (let i = before + 1; i <= head; i++) events.push(this.history.event(i))
+		if (events.length) this.wake()
+		this.live.broadcast(
+			events,
+			presence || events.some((e) => e.type === 'control'),
+		)
+		this.deliver()
+	}
+
+	private async archive() {
+		if (!this.scope) return
+		const { orgId, roomId } = this.scope
+		const { deleted_by } = this.history.sql
+			.exec<{ deleted_by: string | null }>('SELECT deleted_by FROM room')
+			.one()
+		if (deleted_by) await archiveChat(this.env, orgId, roomId, deleted_by)
+	}
+
+	async command(
+		viewer: ChatViewer,
+		input: RoomCommand,
+		recipients: Recipients = {},
+	) {
+		return callerResult(async () => {
+			const files = this.files(viewer)
+			const commands = new ChatCommands(this.history, this.members, files)
+			// This alarm also runs if the object is evicted after commit and before delivery.
+			if (input.type !== 'subscribe' && input.type !== 'seen')
+				await this.schedule()
+			const before = this.history.head
+			const result = this.ctx.storage.transactionSync(() =>
+				commands.apply(viewer, input, recipients),
+			)
+			if (input.type === 'delete') {
+				this.wake()
+				this.live.close()
+				await this.archive()
+				this.deliver()
+			} else {
+				if (
+					input.type === 'control' &&
+					(input.action === 'stop' || input.action === 'leave')
+				) {
+					const id =
+						input.action === 'leave' ? viewer.actor.id : input.participant_id!
+					this.live.close(id)
+					this.history.outbox.offline(id)
+				}
+				if (this.history.head !== before) this.publish(before)
+			}
+			return result
+		})
+	}
+
+	async read(viewer: ChatViewer, input: RoomRead, proof?: ChatSession) {
+		return callerResult(async (): Promise<ChatSnapshot> => {
+			this.files(viewer)
+			const member = this.members.check(viewer)
+			if (
+				(input.after !== undefined && input.before !== undefined) ||
+				(input.wait_ms && input.after === undefined)
+			)
+				throw new McpCallerError(
+					'Choose after or before. Waiting requires an after cursor.',
+				)
+			if (input.after !== undefined && input.after > this.history.head)
+				throw new McpCallerError('The cursor is beyond the end of this room.')
+			// An opt-in heartbeat can extend an existing lease, never join a
+			// passive reader or undo an explicit leave.
+			if (input.presence && member?.state === 'joined') {
+				await this.schedule()
+				const before = this.history.head
+				const changed = this.ctx.storage.transactionSync(() => {
+					return (
+						this.members.renew(viewer, Date.now()) &&
+						this.history.outbox.online(viewer)
+					)
+				})
+				if (changed) this.publish(before, true)
+			}
+			if (input.wait_ms && input.after === this.history.head) {
+				await this.wait(input.wait_ms)
+				if (
+					!proof ||
+					!this.scope ||
+					!(await canReceiveChat(this.env, proof, viewer.room.id))
+				)
+					throw new McpCallerError('Chat access expired. Sign in again.')
+			}
+			this.members.check(viewer)
+			return {
+				...this.history.page(input, viewer),
+				room: viewer.room,
+				self: viewer.actor,
+				teamSlugs: [],
+				paused: this.members.state === 'paused',
+				canResume: this.members.canResume(viewer),
+				activeStreams: this.history.activeStreams(),
+				participants: this.members.list(
+					viewer,
+					this.live.connected(),
+					Date.now(),
+				),
+				trustedActorIds: this.members.trusted(viewer),
+				notificationMode: this.history.inbox.preference(viewer).mode,
+				unreadCount: this.history.inbox.unread(viewer),
+			}
+		})
+	}
+
+	async unread(viewer: ChatViewer) {
+		if (!this.scope || this.purging || this.members.state === 'deleted')
+			return 0
+		this.files(viewer)
+		try {
+			this.members.check(viewer)
+			return this.history.inbox.unread(viewer)
+		} catch (error) {
+			if (isMcpCallerError(error)) return 0
+			throw error
+		}
+	}
+
+	async issueTicket(viewer: ChatViewer, session: ChatSession) {
+		return callerResult(async () => {
+			this.files(viewer)
+			await this.schedule(Date.now() + 30_000)
+			return this.live.issue({ viewer, session })
+		})
+	}
+
+	async fetch(request: Request) {
+		if (
+			!this.scope ||
+			this.purging ||
+			request.headers.get('Upgrade')?.toLowerCase() !== 'websocket'
+		)
+			return new Response('Not found', { status: 404 })
+		const proof = await this.live.consume(request)
+		if (!proof) return new Response('Session expired', { status: 403 })
+		const { viewer } = proof
+		await this.schedule()
+		const before = this.history.head
+		const commands = new ChatCommands(
+			this.history,
+			this.members,
+			this.files(viewer),
+		)
+		this.ctx.storage.transactionSync(() => commands.join(viewer))
+		const response = this.live.open(proof)
+		this.history.outbox.online(viewer)
+		this.publish(before, true)
+		return response
+	}
+
+	async webSocketMessage(socket: WebSocket) {
+		socket.close(1008, 'Use the Chat API to send messages.')
+	}
+
+	async webSocketClose(socket: WebSocket) {
+		const id = this.ctx.getTags(socket)[0]
+		socket.close()
+		if (!id || !this.scope || this.purging || this.members.state === 'deleted')
+			return
+		if (!this.live.connected().has(id) && !this.members.isLeased(id)) {
+			await this.schedule()
+			if (
+				!this.live.connected().has(id) &&
+				!this.members.isLeased(id) &&
+				this.history.outbox.offline(id)
+			)
+				this.publish(this.history.head, true)
+		}
+	}
+
+	async webSocketError(socket: WebSocket) {
+		await this.webSocketClose(socket)
+	}
+
+	async upload(viewer: ChatViewer, input: ChatUploadInput) {
+		return callerResult(() => {
+			const files = this.files(viewer)
+			return this.serializeMedia(async () => {
+				this.members.check(viewer, true)
+				await this.schedule(Date.now() + 24 * 60 * 60 * 1000)
+				this.members.check(viewer, true)
+				return files.upload(viewer.actor.id, input)
+			})
+		})
+	}
+
+	async download(
+		viewer: ChatViewer,
+		id: string,
+		offset: number,
+		length: number,
+	) {
+		return callerResult(async () => {
+			const files = this.files(viewer)
+			this.members.check(viewer)
+			return files.download(id, offset, length)
+		})
+	}
+
+	async info(viewer: ChatViewer, id: string) {
+		return callerResult(() => {
+			const files = this.files(viewer)
+			this.members.check(viewer)
+			return files.info(id)
+		})
+	}
+
+	async streamParts(
+		viewer: ChatViewer,
+		streamId: string,
+		from: number,
+		limit: number,
+		waitForPart = false,
+	) {
+		return callerResult(async () => {
+			this.files(viewer)
+			this.members.check(viewer)
+			const metadata = () =>
+				this.history.sql
+					.exec<{
+						mediaType: string
+						bytes: number
+						ended: number
+						lastIndex: number
+					}>(
+						'SELECT media_type AS mediaType,bytes,ended,last_index AS lastIndex FROM streams WHERE id=?',
+						streamId,
+					)
+					.toArray()[0]
+			let meta = metadata()
+			if (!meta) throw new McpCallerError('Recording not found in this room.')
+			if (waitForPart && from > meta.lastIndex && !meta.ended) {
+				await this.wait(10_000)
+				this.members.check(viewer)
+				meta = metadata()
+				if (!meta) throw new McpCallerError('Recording unavailable.')
+			}
+			const rows = this.history.sql
+				.exec<{ event: string }>(
+					`SELECT e.event FROM stream_parts s JOIN events e ON e.sequence=s.sequence
+				WHERE s.stream=? AND s.part>=? ORDER BY s.part LIMIT ?`,
+					streamId,
+					from,
+					Math.min(100, limit) + 1,
+				)
+				.toArray()
+			const parts = rows
+				.slice(0, limit)
+				.map(
+					(row) =>
+						JSON.parse(row.event) as Extract<ChatEvent, { type: 'media' }>,
+				)
+			return {
+				parts,
+				hasMore: rows.length > limit,
+				next: from + parts.length,
+				mediaType: meta.mediaType,
+				bytes: meta.bytes,
+				final: Boolean(meta.ended),
+			}
+		})
+	}
+
+	async exportPage(scope: Scope, after: number, limit = 50) {
+		if (!this.scope || this.purging || this.members.state === 'deleted')
+			return { events: [], next: null }
+		this.bind(scope)
+		const page = this.history.page({
+			after,
+			limit: Math.max(1, Math.min(limit, 100)),
+		})
+		return { events: page.events, next: page.hasMore ? page.cursor : null }
+	}
+
+	async exportMediaPage(scope: Scope, after: string | null, limit: number) {
+		if (!this.scope || this.purging || this.members.state === 'deleted')
+			return { keys: [], next: null }
+		return this.bind(scope).exportMediaPage(after, limit)
+	}
+
+	async countExportMedia(scope: Scope) {
+		if (!this.scope || this.purging || this.members.state === 'deleted')
+			return 0
+		return this.bind(scope).countExportMedia()
+	}
+
+	async purge(scope: Scope) {
+		if (!this.scope || this.purging) return this.purging
+		const files = this.bind(scope)
+		this.history.sql.exec('UPDATE room SET deleted=1')
+		this.wake()
+		this.live.close()
+		this.purging = this.erase(files).catch((error) => {
+			this.purging = undefined
+			throw error
+		})
+		return this.purging
+	}
+
+	private async erase(files: ChatMediaStore) {
+		await this.serializeMedia(() => files.purge())
+		await this.delivering
+		await this.ctx.storage.deleteAlarm()
+		await this.ctx.storage.deleteAll()
+		this.scope = undefined
+		this.media = undefined
+	}
+
+	/** One alarm multiplexes retry, idle sockets, expiring leases and orphaned uploads. */
+	async alarm() {
+		if (!this.scope || this.purging) return
+		try {
+			const { sql, outbox } = this.history
+			const now = Date.now()
+			if (this.members.state === 'deleted') {
+				await this.archive()
+				await this.flush()
+				if (outbox.pending()) await this.schedule()
+				else await this.purge(this.scope)
+				return
+			}
+			sql.exec('DELETE FROM tickets WHERE expires<=?', now)
+			const nextTicket = sql
+				.exec<{ at: number | null }>('SELECT min(expires) at FROM tickets')
+				.one().at
+			const connected = this.live.connected()
+			let changed = false
+			for (const { id } of this.members.expire(now)) {
+				if (!connected.has(id) && outbox.offline(id)) changed = true
+			}
+			if (changed || connected.size) this.live.broadcast([], true)
+			const media = this.bind(this.scope)
+			const before = this.history.head
+			this.ctx.storage.transactionSync(() =>
+				new ChatCommands(this.history, this.members, media).interrupt(
+					undefined,
+					now,
+				),
+			)
+			if (before !== this.history.head) this.publish(before)
+			const nextStream = sql
+				.exec<{ at: number | null }>(
+					'SELECT min(expires) at FROM streams WHERE ended=0',
+				)
+				.one().at
+			const nextFile = await this.serializeMedia(() => media.sweep())
+			await this.flush()
+			const next = Math.min(
+				nextTicket ?? Infinity,
+				nextStream ?? Infinity,
+				connected.size ? now + 60_000 : Infinity,
+				this.members.nextExpiry() ?? Infinity,
+				nextFile ?? Infinity,
+				outbox.pending() ? now + retryMs : Infinity,
+			)
+			if (Number.isFinite(next)) await this.schedule(next)
+		} catch (error) {
+			reportHandledError('chat-alarm', error)
+			await this.schedule(Date.now() + 30_000)
+		}
+	}
+}

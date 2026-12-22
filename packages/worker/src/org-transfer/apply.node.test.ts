@@ -1365,6 +1365,62 @@ function insertGrant(
 		)
 }
 
+test('a transfer leaves rooms, creator access, invitations and local bot grants with their org', async () => {
+	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, created_at)
+		 VALUES (?, 'room-stays', 'Private discussion', 'room', 'person-brad', ?)`,
+		)
+		.run(src, now)
+	sqlite
+		.prepare(
+			`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, expires_at, created_by_user_id, created_at, updated_at)
+		 VALUES ('room-bot', ?, 'person-brad', 'Chat bot', 1, '2099-01-01', 'person-brad', ?, ?)`,
+		)
+		.run(src, now, now)
+	for (const [subjectType, subjectId, origin] of [
+		['user', 'person-brad', 'created'],
+		['user', 'invited-person', 'manual'],
+		['profile', 'room-bot', 'manual'],
+	] as const) {
+		insertGrant(sqlite, {
+			id: `room-grant-${subjectId}`,
+			resourceId: 'room-stays',
+			resourceType: 'chat',
+			subjectType,
+			subjectId,
+			origin,
+		})
+	}
+	const backups: Array<string> = []
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({ db, calls: [], backups }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: true,
+	})
+	expect(result.outcome).toBe('applied')
+	expect(
+		sqlite.prepare('SELECT org_id, deleted_at FROM chat_rooms').all(),
+	).toEqual([{ org_id: src, deleted_at: null }])
+	expect(
+		sqlite
+			.prepare(
+				`SELECT org_id, subject_id FROM grants WHERE resource_type = 'chat' AND deleted_at IS NULL ORDER BY subject_id`,
+			)
+			.all(),
+	).toEqual([
+		{ org_id: src, subject_id: 'invited-person' },
+		{ org_id: src, subject_id: 'person-brad' },
+		{ org_id: src, subject_id: 'room-bot' },
+	])
+	expect(backups[0]).not.toContain('room-stays')
+})
+
 test('a manually made package grant still blocks the transfer', async () => {
 	const { sqlite, db } = await seed()
 	insertGrant(sqlite, {
@@ -1552,6 +1608,7 @@ test('a moved app still runs as its publisher through its package profile', asyn
 		['grant-app-package', 'package', pkgB],
 		['grant-app-org', 'org', src],
 		['grant-app-stays-behind', 'memory', 'memory-1'],
+		['grant-app-chat', 'chat', 'room-stays'],
 	]) {
 		insertGrant(sqlite, {
 			id: id!,
@@ -1598,6 +1655,10 @@ test('a moved app still runs as its publisher through its package profile', asyn
 				acting_person: 'publisher',
 				app_profile: true,
 			}),
+		}),
+		expect.objectContaining({
+			subject: 'grant-app-chat',
+			details: expect.objectContaining({ app_profile: true }),
 		}),
 	])
 	expect(

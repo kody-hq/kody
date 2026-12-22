@@ -43,6 +43,11 @@ const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {
 	'package:delete': 'Delete saved packages.',
 	'package:publish': 'Publish packages to the community catalog.',
 	'package:manage_access': 'Manage package access grants.',
+	'chat:create': 'Create chat rooms.',
+	'chat:read': 'Read chat rooms and messages.',
+	'chat:write': 'Write messages in chat rooms.',
+	'chat:manage_access': 'Manage chat room access grants.',
+	'chat:delete': 'Delete chat rooms.',
 	'secret:use': 'Use secrets without reading plaintext.',
 	'secret:read_local':
 		'Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.',

@@ -1,0 +1,275 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import type { z } from 'zod'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import {
+	chatChunkBytes,
+	type ChatAction,
+	type ChatActionResult,
+	type chatDownloadInput,
+	type chatStreamReadInput,
+} from '#universal/kody-chat.ts'
+import type { RoomRead } from './history.ts'
+import { getApiTokenIssuedAtMs } from '#worker/api-tokens/service.ts'
+import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
+import {
+	checkPermission,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	chatAccess,
+	chatActor,
+	listChatRooms,
+	requireActor,
+	type ChatViewer,
+} from './access.ts'
+import type { Recipients } from './commands.ts'
+import {
+	chatPerson,
+	chatUsername,
+	createChatRoom,
+	inviteChatPerson,
+} from './directory.ts'
+import { chatTeamSlugs, resolveChatMentions } from './mentions.ts'
+import { chatRoomRpc } from './room-client.ts'
+
+export async function listChat(ctx: CapabilityContext, includeUnread = false) {
+	const { env, callerContext } = ctx
+	const request = requireMcpRequest(callerContext)
+	const access = await computeEffectivePermissions({ env, request })
+	const rooms = await listChatRooms(env, request, access)
+	if (includeUnread) {
+		const { userId } = requireActor(request)
+		const orgId = request.org.id
+		const cause = orgAuditCauseFromCaller(callerContext)
+		// Only the visible part of a large directory needs live badges. Opening
+		// any room always returns its full current count and preference.
+		await mapWithConcurrency(rooms.slice(0, 32), 6, async (room) => {
+			const actor = await chatActor(request, access, room.id, cause?.packageId)
+			try {
+				room.unreadCount = await withDeadline(
+					{ label: 'chat_room.unread', timeoutMs: outboundTimeoutMs.http },
+					() =>
+						chatRoomRpc(env, orgId, room.id).unread({
+							orgId,
+							userId,
+							actor,
+							room,
+						}),
+				)
+			} catch (error) {
+				reportHandledError('chat-directory-unread', error)
+			}
+		})
+	}
+	return { rooms }
+}
+
+/** The directory has already filtered the selected room by grant, profile,
+ * workspace and DM pair. The initial website snapshot can reuse that decision
+ * for a passive read in the same request. */
+export async function loadChatWorkspace(
+	ctx: CapabilityContext,
+	roomId?: string,
+) {
+	const request = requireMcpRequest(ctx.callerContext)
+	const { userId } = requireActor(request)
+	const access = await computeEffectivePermissions({ env: ctx.env, request })
+	const canCreate = checkPermission(access, 'chat:create').allowed
+	const rooms = await listChatRooms(ctx.env, request, access)
+	if (!roomId) return { rooms, canCreate, snapshot: null }
+	const room = rooms.find((item) => item.id === roomId)
+	if (!room) throw new McpCallerError('Chat room unavailable.')
+	const viewer: ChatViewer = {
+		orgId: request.org.id,
+		userId,
+		room,
+		actor: await chatActor(request, access, roomId),
+	}
+	const snapshot = await readRoom(ctx, viewer, {
+		room_id: roomId,
+		transcript: true,
+	})
+	return { rooms, canCreate, snapshot }
+}
+
+export async function readChat(ctx: CapabilityContext, input: RoomRead) {
+	const viewer = await chatAccess(ctx, input.room_id)
+	return readRoom(ctx, viewer, input)
+}
+
+async function readRoom(
+	ctx: CapabilityContext,
+	viewer: ChatViewer,
+	input: RoomRead,
+) {
+	const request = requireMcpRequest(ctx.callerContext)
+	const room = chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id)
+	const [snapshot, teamSlugs] = await Promise.all([
+		withDeadline(
+			{
+				label: 'chat_room.read',
+				timeoutMs: outboundTimeoutMs.http + (input.wait_ms ?? 0),
+			},
+			() =>
+				room.read(
+					viewer,
+					input,
+					input.wait_ms
+						? {
+								request,
+								issuedAt:
+									ctx.openApiPrincipal?.kind === 'token'
+										? getApiTokenIssuedAtMs(ctx.openApiPrincipal.token)
+										: Date.now(),
+								expiresAt: Date.now() + input.wait_ms + 30_000,
+							}
+						: undefined,
+				),
+		),
+		viewer.room.kind === 'room' && !input.wait_ms && !input.before
+			? chatTeamSlugs(ctx.env, request)
+			: [],
+	])
+	return { ...snapshot, teamSlugs }
+}
+
+export async function downloadChat(
+	ctx: CapabilityContext,
+	input: z.infer<typeof chatDownloadInput>,
+) {
+	const viewer = await chatAccess(ctx, input.room_id)
+	return withDeadline(
+		{ label: 'chat_room.download', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id).download(
+				viewer,
+				input.attachment_id,
+				input.offset ?? 0,
+				input.length ?? chatChunkBytes,
+			),
+	)
+}
+
+export async function readChatStream(
+	ctx: CapabilityContext,
+	input: z.infer<typeof chatStreamReadInput>,
+) {
+	const viewer = await chatAccess(ctx, input.room_id)
+	return withDeadline(
+		{ label: 'chat_room.stream_parts', timeoutMs: outboundTimeoutMs.http },
+		() =>
+			chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id).streamParts(
+				viewer,
+				input.stream_id,
+				input.from ?? 0,
+				input.limit ?? 50,
+			),
+	)
+}
+
+function requiredPermission(action: Exclude<ChatAction, { type: 'create' }>) {
+	switch (action.type) {
+		case 'delete':
+			return 'chat:delete'
+		case 'invite':
+			return 'chat:manage_access'
+		case 'join':
+		case 'subscribe':
+		case 'seen':
+			return 'chat:read'
+		case 'control':
+			return action.action === 'pause' || action.action === 'resume'
+				? 'chat:write'
+				: 'chat:read'
+		default:
+			return 'chat:write'
+	}
+}
+
+async function messageTargets(
+	ctx: CapabilityContext,
+	viewer: ChatViewer,
+	action: Extract<ChatAction, { type: 'send' }>,
+): Promise<Recipients> {
+	const { env, callerContext } = ctx
+	const request = requireMcpRequest(callerContext)
+	const [mentions, questionTo] = await Promise.all([
+		resolveChatMentions({
+			env,
+			request,
+			roomId: viewer.room.id,
+			text: action.text ?? '',
+			directUserIds: viewer.directUserIds,
+			questionTo: action.question?.to,
+		}),
+		action.question ? chatPerson(env.APP_DB, action.question.to) : undefined,
+	])
+	if (questionTo && !mentions.includes(questionTo))
+		throw new McpCallerError(
+			'Address the question to someone with access to this conversation.',
+		)
+	return { mentions, questionTo }
+}
+
+type Success = Exclude<ChatActionResult, { error: string }>
+async function apply(
+	ctx: CapabilityContext,
+	action: ChatAction,
+): Promise<Success> {
+	if (action.type === 'create') return createChatRoom(ctx, action)
+	const viewer = await chatAccess(
+		ctx,
+		action.room_id,
+		requiredPermission(action),
+	)
+	const room = chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id)
+	return withDeadline(
+		{
+			label: 'chat_room.' + action.type,
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		async () => {
+			switch (action.type) {
+				case 'upload':
+					return room.upload(viewer, action)
+				case 'invite': {
+					// A stopped manager must be refused before an invitation can grant access.
+					await room.read(viewer, { room_id: viewer.room.id, limit: 1 })
+					const username = chatUsername(action.username)
+					const invitee = await inviteChatPerson(ctx, viewer, username)
+					return room.command(viewer, { ...action, username }, { invitee })
+				}
+				case 'send': {
+					const question = action.question
+						? { ...action.question, to: chatUsername(action.question.to) }
+						: undefined
+					const recipients = await messageTargets(ctx, viewer, action)
+					return room.command(viewer, { ...action, question }, recipients)
+				}
+				default:
+					return room.command(viewer, action)
+			}
+		},
+	)
+}
+
+export async function writeChat(ctx: CapabilityContext, action: ChatAction) {
+	const { env, callerContext } = ctx
+	const request = requireMcpRequest(callerContext)
+	return withAccountWriteLease({
+		db: env.APP_DB,
+		env,
+		ownerId: request.org.id,
+		holder: 'chat:' + action.type,
+		write: () => runOnD1Primary(() => apply(ctx, action)),
+	})
+}

@@ -1014,6 +1014,9 @@ jobs:
           CLOUDFLARE_OBSERVABILITY_READ_TOKEN:
             ${{ secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN }}
           ECP_FRAME_SIGNING_KEYS: ${{ secrets.ECP_FRAME_SIGNING_KEYS }}
+          # ChatRoom sends browser alerts for subscriptions registered on origin.
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
         run: >
           node tools/ci/sync-worker-secrets.ts --versioned --env "" --name
           kody-platform --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
@@ -1035,7 +1038,8 @@ jobs:
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
           --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
-          --set-from-env-optional ECP_FRAME_SIGNING_KEYS
+          --set-from-env-optional ECP_FRAME_SIGNING_KEYS --set-from-env-optional
+          VAPID_PRIVATE_KEY --set-from-env-optional VAPID_SUBJECT
 
       - name: 🗄️ Apply D1 Migrations
         if: steps.product_workers.outputs.deploy == 'true'

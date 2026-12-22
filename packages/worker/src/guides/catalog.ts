@@ -31,6 +31,7 @@ import oauth from '../../../../docs/guides/oauth.md'
 import openapiIntegrations from '../../../../docs/guides/openapi-integrations.md'
 import packageAuthoring from '../../../../docs/guides/package-authoring.md'
 import organizations from '../../../../docs/guides/organizations.md'
+import chat from '../../../../docs/guides/chat.md'
 import packageSharing from '../../../../docs/guides/package-sharing.md'
 import sharedPackages from '../../../../docs/guides/shared-packages.md'
 import packageSkills from '../../../../docs/guides/package-skills.md'
@@ -106,6 +107,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'secret-providers', raw: secretProviders },
 	{ slug: 'packages-integrations-mcp', raw: packagesIntegrationsMcp },
 	{ slug: 'organizations', raw: organizations },
+	{ slug: 'chat', raw: chat },
 	{ slug: 'text-your-agent', raw: textYourAgent },
 	{ slug: 'openmuse', raw: openmuse },
 	{ slug: 'triggers', raw: triggers },

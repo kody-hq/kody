@@ -9,11 +9,15 @@ import {
 	websiteCapabilityContext,
 } from '#app/website-capability.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import {
 	canSeeResource,
+	checkOrgWide,
+	listScopeIncludes,
 	computeEffectivePermissions,
 	hasOwnerAuthority,
 	packageResource,
+	resourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
@@ -22,6 +26,10 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { invokeApiOperation } from '#worker/open-api/invoke.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import {
+	chatGrantOptions,
+	visibleChatGrantLabels,
+} from '#worker/orgs/chat-grant-targets.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { profileOrgLevelAllowlist } from '#worker/profiles/rules.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -67,6 +75,7 @@ const profileStatuses = new Set<ProfileStatus>([
 /** Packages offered as grants on a new top-level profile. */
 const maxPackageGrantOptions = 200
 const maxSecretGrantOptions = 200
+const maxChatGrantOptions = 200
 
 async function loadScope(input: ScopedInput): Promise<ProfilesScope | null> {
 	const binding = await loadOrgBindingForSlug(
@@ -221,12 +230,15 @@ async function usernames(db: D1Database, ids: Array<string>) {
 }
 
 async function toProfileItems(
-	db: D1Database,
+	env: Env,
+	request: RequestContext | null,
 	orgSlug: string,
 	orgId: string,
 	raw: Array<Record<string, unknown>>,
 ): Promise<Array<ProfileItem>> {
+	const db = env.APP_DB
 	const packageIds = new Set<string>()
+	const roomIds = new Set<string>()
 	const people = new Set<string>()
 	for (const profile of raw) {
 		const acting = text(profile.actingUserId)
@@ -234,11 +246,15 @@ async function toProfileItems(
 		for (const grant of rawProfiles(profile.grants)) {
 			const id = text(grant.resourceId)
 			if (grant.resourceType === 'package' && id) packageIds.add(id)
+			if (grant.resourceType === 'chat' && id) roomIds.add(id)
 		}
 	}
-	const [packages, handles] = await Promise.all([
+	const [packages, handles, rooms] = await Promise.all([
 		packageLabels(db, { id: orgId, slug: orgSlug }, [...packageIds]),
 		usernames(db, [...people]),
+		request
+			? visibleChatGrantLabels({ env, request }, [...roomIds])
+			: new Map<string, string>(),
 	])
 	return raw.flatMap((profile) => {
 		const id = text(profile.id)
@@ -266,6 +282,7 @@ async function toProfileItems(
 					permissions,
 					label:
 						pkg?.label ??
+						(resourceType === 'chat' ? rooms.get(resourceId) : null) ??
 						(resourceType === 'org' && resourceId === orgId
 							? `@${orgSlug}`
 							: null),
@@ -336,16 +353,19 @@ async function loadGrantOptions(
 	orgId: string,
 	orgSlug: string,
 ): Promise<Array<ProfileGrantOption>> {
-	const [packages, secretOptions] = await Promise.all([
+	const [packages, secretOptions, chat] = await Promise.all([
 		loadPackageGrantOptions(env, request, orgId),
 		loadSecretGrantOptions(env, request, orgId),
+		loadChatGrantOptions(env, request),
 	])
+	const orgPermissions = [...profileOrgLevelAllowlist]
+	if (chat.canCreate) orgPermissions.push('chat:create')
 	return [
 		{
 			resourceType: 'org',
 			resourceId: orgId,
 			label: `@${orgSlug} (org-level)`,
-			permissions: [...profileOrgLevelAllowlist],
+			permissions: orgPermissions,
 		},
 		...packages.map((row) => ({
 			resourceType: 'package',
@@ -354,7 +374,40 @@ async function loadGrantOptions(
 			permissions: [...packageCollaboratorPermissions],
 		})),
 		...secretOptions,
+		...chat.rooms,
 	]
+}
+
+/** A profile can receive only the permissions its person has in each room. */
+async function loadChatGrantOptions(
+	env: Env,
+	request: RequestContext | null | undefined,
+) {
+	if (!request) return { canCreate: false, rooms: [] }
+	const access = await computeEffectivePermissions({ env, request })
+	const rooms = await chatGrantOptions(
+		env.APP_DB,
+		access,
+		'chat:read',
+		maxChatGrantOptions,
+	)
+	const scopes = permissionsForGrantPreset('chat', 'manage').map(
+		(permission) => ({
+			permission,
+			scope: resourceListScope(access, permission, 'chat'),
+		}),
+	)
+	return {
+		canCreate: checkOrgWide(access, 'chat:create').allowed,
+		rooms: Array.from(rooms, ([resourceId, label]) => ({
+			resourceType: 'chat',
+			resourceId,
+			label,
+			permissions: scopes
+				.filter(({ scope }) => listScopeIncludes(scope, resourceId))
+				.map(({ permission }) => permission),
+		})),
+	}
 }
 
 /** Org packages the person can see, as package lists show them. */
@@ -433,7 +486,6 @@ export async function loadProfilesPageData(
 ): Promise<ProfilesPageData | { notFound: true }> {
 	const scope = await loadScope(input)
 	if (!scope) return { notFound: true }
-	const db = input.env.APP_DB
 	const org = scope.binding.org
 	const userId = input.user.mcpUser.userId
 	const scopedRequest = scope.ctx.callerContext.request
@@ -457,7 +509,8 @@ export async function loadProfilesPageData(
 			allMembers ? { all_members: true } : {},
 		)
 		const profiles = await toProfileItems(
-			db,
+			input.env,
+			scopedRequest,
 			input.orgSlug,
 			org.id,
 			rawProfiles(listed.profiles),

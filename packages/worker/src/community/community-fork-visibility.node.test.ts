@@ -23,6 +23,9 @@ function createSeededDb() {
 			resource_id TEXT NOT NULL, subject_type TEXT NOT NULL,
 			subject_id TEXT NOT NULL, deleted_at TEXT, expires_at TEXT
 		);
+		CREATE TABLE chat_rooms (
+			org_id TEXT, id TEXT, kind TEXT, created_by TEXT, direct_user_id TEXT, deleted_at TEXT
+		);
 		CREATE TABLE teams (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, deleted_at TEXT);
 		CREATE TABLE team_members (
 			team_id TEXT NOT NULL, user_id TEXT NOT NULL, deleted_at TEXT

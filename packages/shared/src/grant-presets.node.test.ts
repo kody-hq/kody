@@ -52,10 +52,11 @@ test('org grants carry org-wide reads plus package and app manage, and nothing e
 	}
 	expect(isGrantablePermission('org', 'secret:read')).toBe(false)
 	expect(isGrantablePermission('org', 'memory:read')).toBe(false)
+	expect(isGrantablePermission('org', 'chat:read')).toBe(false)
 	const grantableResourceActions = orgPermissions.filter(
 		(permission) =>
 			isGrantablePermission('org', permission) &&
-			/^(file|package|app|job|secret|integration|memory|email|execution_context):/.test(
+			/^(chat|file|package|app|job|secret|integration|memory|email|execution_context):/.test(
 				permission,
 			) &&
 			!permission.endsWith(':create'),
@@ -73,9 +74,26 @@ test('org grants carry org-wide reads plus package and app manage, and nothing e
 	)
 })
 
-test('read is package-only and grants package:read alone', () => {
+test('read on a package grants package:read alone and does not apply to apps', () => {
 	expect(permissionsForGrantPreset('package', 'read')).toEqual(['package:read'])
 	expect(() => permissionsForGrantPreset('app', 'read')).toThrow(
 		/Read preset does not apply/,
 	)
+})
+
+test('chat presets grant access to one room, while creation belongs to the org', () => {
+	expect(permissionsForGrantPreset('chat', 'read')).toEqual(['chat:read'])
+	expect(permissionsForGrantPreset('chat', 'use')).toEqual(['chat:read'])
+	expect(permissionsForGrantPreset('chat', 'contribute')).toEqual([
+		'chat:read',
+		'chat:write',
+	])
+	expect(permissionsForGrantPreset('chat', 'manage')).toEqual([
+		'chat:read',
+		'chat:write',
+		'chat:delete',
+		'chat:manage_access',
+	])
+	expect(isGrantablePermission('org', 'chat:create')).toBe(true)
+	expect(isGrantablePermission('chat', 'chat:create')).toBe(false)
 })

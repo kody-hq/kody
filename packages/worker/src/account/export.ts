@@ -25,6 +25,12 @@ import {
 } from '#worker/account/data-targets.ts'
 import { getAccountExportExcludedDurableObjects } from '#worker/account/user-owned-surfaces.ts'
 import {
+	chatRoomExportCondition,
+	exportChatRooms,
+	maxChatExportEvents,
+	readChatRoomExportPage,
+} from '#worker/account/chat-export.ts'
+import {
 	countAccountR2ObjectRefs,
 	readAccountR2ExportPage,
 } from '#worker/account/r2-export.ts'
@@ -84,6 +90,7 @@ export const accountExportSectionNames = [
 	'mailbox',
 	'repo_session_index',
 	'file_store',
+	'chat_rooms',
 	'oauth_grants',
 	'artifact_repos',
 	'kv_keys',
@@ -148,7 +155,6 @@ type UserExportInventory = {
 	savedPackages: Array<UserSavedPackageSnapshot>
 	communityListingIds: Array<string>
 	bundleKvKeys: Array<string>
-	r2ObjectCount: number
 	artifactRepos: Array<AccountExportArtifactRepo>
 }
 
@@ -188,6 +194,7 @@ const nonD1ManifestSectionDiscovery = {
 	user_meter: { section: 'user_meter' },
 	mailbox: { section: 'mailbox' },
 	file_store: { section: 'file_store' },
+	chat_rooms: { section: 'chat_rooms' },
 	repo_session_index: { section: 'repo_session_index' },
 	oauth_grants: { section: 'oauth_grants' },
 	artifact_repos: { section: 'artifact_repos' },
@@ -315,6 +322,7 @@ function formatRunRecordsExportSectionItems(page: RunRecordsExportPayload) {
 }
 
 type AccountExportDurableObjects = {
+	chatRooms: Awaited<ReturnType<typeof exportChatRooms>>
 	jobManager: unknown | null
 	runRecords: RunRecordsExportPayload | null
 	userMeter: UserMeterExportResult | null
@@ -434,7 +442,7 @@ function resolveAccountExportUserIds(input: {
 
 function buildD1TableConditions(input: {
 	mcpUserId: OwnerId
-	personUserId?: PersonId
+	personUserId: PersonId
 	dbUserId: number
 }) {
 	const conditionsByTable = new Map<string, Array<D1TableCondition>>()
@@ -449,6 +457,17 @@ function buildD1TableConditions(input: {
 	add('users', { condition: `users.id = ?`, params: [input.dbUserId] })
 	for (const target of accountUserDataTargets) {
 		if (isExcludedFromAccountExport(target)) {
+			continue
+		}
+		if (target.kind === 'org_id' && target.table === 'chat_rooms') {
+			const { condition, params } = chatRoomExportCondition(
+				input.mcpUserId,
+				input.personUserId,
+			)
+			add(target.table, {
+				condition: `${condition}${andLiveDeletedAtSql(target.table)}`,
+				params,
+			})
 			continue
 		}
 		const match = buildUserScopedTargetMatch({
@@ -472,14 +491,25 @@ function sanitizeRow(
 	personUserId: PersonId,
 ) {
 	const redactedColumns = accountExportRedactedColumnsByTable[table] ?? []
+	// Reaching a Chat grant through its creator must not reveal the peer's
+	// stable id, which the room directory itself redacts.
+	const chatUserGrant =
+		table === 'grants' &&
+		row.resource_type === 'chat' &&
+		row.subject_type === 'user'
 	const foreignUserIdColumns =
 		accountExportForeignUserIdColumnsByTable[table] ?? []
-	const ownedIds = new Set<string>([ownerUserId, personUserId])
+	const ownedIds = new Set<string>(
+		table === 'chat_rooms' || chatUserGrant
+			? [personUserId]
+			: [ownerUserId, personUserId],
+	)
 	const sanitized: Record<string, unknown> = {}
 	for (const [key, value] of Object.entries(row)) {
 		if (redactedColumns.includes(key)) continue
 		if (
-			foreignUserIdColumns.includes(key) &&
+			(foreignUserIdColumns.includes(key) ||
+				(chatUserGrant && key === 'subject_id')) &&
 			typeof value === 'string' &&
 			value !== '' &&
 			!ownedIds.has(value)
@@ -881,51 +911,35 @@ async function listUserCommunityListingIds(env: Env, userId: OwnerId) {
 async function collectInventory(input: {
 	env: AccountExportEnv
 	userId: OwnerId
-	dbUserId: number
 	warnings: Array<string>
 }): Promise<UserExportInventory> {
-	const [
-		storageIds,
-		sourceSnapshots,
-		savedPackages,
-		communityListingIds,
-		r2ObjectCount,
-	] = await Promise.all([
-		listUserStorageIds(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate storage ids: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<string>
-		}),
-		listUserSourceSnapshots(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate entity sources: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<UserSourceSnapshot>
-		}),
-		listUserSavedPackages(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate saved packages: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<UserSavedPackageSnapshot>
-		}),
-		listUserCommunityListingIds(input.env, input.userId).catch((error) => {
-			input.warnings.push(
-				`Failed to enumerate community listings: ${getErrorMessage(error)}`,
-			)
-			return [] as Array<string>
-		}),
-		countAccountR2ObjectRefs({
-			env: input.env,
-			userId: input.userId,
-			dbUserId: input.dbUserId,
-		}).catch((error) => {
-			input.warnings.push(
-				`Failed to count R2 objects: ${getErrorMessage(error)}`,
-			)
-			return 0
-		}),
-	])
+	const [storageIds, sourceSnapshots, savedPackages, communityListingIds] =
+		await Promise.all([
+			listUserStorageIds(input.env, input.userId).catch((error) => {
+				input.warnings.push(
+					`Failed to enumerate storage ids: ${getErrorMessage(error)}`,
+				)
+				return [] as Array<string>
+			}),
+			listUserSourceSnapshots(input.env, input.userId).catch((error) => {
+				input.warnings.push(
+					`Failed to enumerate entity sources: ${getErrorMessage(error)}`,
+				)
+				return [] as Array<UserSourceSnapshot>
+			}),
+			listUserSavedPackages(input.env, input.userId).catch((error) => {
+				input.warnings.push(
+					`Failed to enumerate saved packages: ${getErrorMessage(error)}`,
+				)
+				return [] as Array<UserSavedPackageSnapshot>
+			}),
+			listUserCommunityListingIds(input.env, input.userId).catch((error) => {
+				input.warnings.push(
+					`Failed to enumerate community listings: ${getErrorMessage(error)}`,
+				)
+				return [] as Array<string>
+			}),
+		])
 	const bundleKvKeys = await listUserBundleKvKeys({
 		env: input.env,
 		userId: input.userId,
@@ -953,7 +967,6 @@ async function collectInventory(input: {
 		savedPackages,
 		communityListingIds,
 		bundleKvKeys,
-		r2ObjectCount,
 		artifactRepos,
 	}
 }
@@ -1110,6 +1123,7 @@ async function countUserBundleKvKeys(input: {
 async function collectManifestInventoryCounts(input: {
 	env: AccountExportEnv
 	userId: OwnerId
+	personUserId: PersonId
 	dbUserId: number
 	warnings: Array<string>
 }): Promise<ManifestInventoryCounts> {
@@ -1215,6 +1229,7 @@ async function collectManifestInventoryCounts(input: {
 			countAccountR2ObjectRefs({
 				env: input.env,
 				userId: input.userId,
+				personUserId: input.personUserId,
 				dbUserId: input.dbUserId,
 			}),
 		),
@@ -1686,38 +1701,53 @@ async function exportRepoSessionIndexRows(input: {
 async function exportDurableObjects(input: {
 	env: AccountExportEnv
 	userId: OwnerId
+	personUserId: PersonId
+	chatDirectory: AccountExportD1Table | undefined
 	inventory: UserExportInventory
 	warnings: Array<string>
 }): Promise<AccountExportDurableObjects> {
-	const [storageRunners, runRecords, userMeter, mailbox, repoSessionIndex] =
-		await Promise.all([
-			exportStorageRunners({
-				env: input.env,
-				userId: input.userId,
-				storageIds: input.inventory.storageIds,
-				warnings: input.warnings,
-			}),
-			exportUserRunRecords({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-			exportUserMeterCounters({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-			exportMailboxRows({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-			exportRepoSessionIndexRows({
-				env: input.env,
-				userId: input.userId,
-				warnings: input.warnings,
-			}),
-		])
+	const [
+		storageRunners,
+		runRecords,
+		userMeter,
+		mailbox,
+		repoSessionIndex,
+		chatRooms,
+	] = await Promise.all([
+		exportStorageRunners({
+			env: input.env,
+			userId: input.userId,
+			storageIds: input.inventory.storageIds,
+			warnings: input.warnings,
+		}),
+		exportUserRunRecords({
+			env: input.env,
+			userId: input.userId,
+			warnings: input.warnings,
+		}),
+		exportUserMeterCounters({
+			env: input.env,
+			userId: input.userId,
+			warnings: input.warnings,
+		}),
+		exportMailboxRows({
+			env: input.env,
+			userId: input.userId,
+			warnings: input.warnings,
+		}),
+		exportRepoSessionIndexRows({
+			env: input.env,
+			userId: input.userId,
+			warnings: input.warnings,
+		}),
+		exportChatRooms({
+			env: input.env,
+			userId: input.userId,
+			personUserId: input.personUserId,
+			directory: input.chatDirectory?.rows ?? [],
+			warnings: input.warnings,
+		}),
+	])
 	let jobManager: unknown | null = null
 	try {
 		jobManager = await exportJobManagerForUser({
@@ -1742,6 +1772,7 @@ async function exportDurableObjects(input: {
 		input.warnings.push(`File store export failed: ${getErrorMessage(error)}`)
 	}
 	return {
+		chatRooms,
 		fileStore,
 		jobManager,
 		runRecords,
@@ -1761,6 +1792,7 @@ function buildManifest(input: {
 	durableObjects?: AccountExportDurableObjects | null
 	oauthGrants?: ReadonlyArray<{ id: string; clientId: string }>
 	oauthGrantCount?: number
+	r2ObjectCount?: number
 	inventory?: UserExportInventory
 	inventoryCounts?: ManifestInventoryCounts
 	warnings: Array<string>
@@ -1840,6 +1872,15 @@ function buildManifest(input: {
 		),
 		discovery: nonD1ManifestSectionDiscovery.file_store,
 	}
+	sections.chat_rooms = {
+		count: sections['d1.chat_rooms']?.count ?? 0,
+		warnings: input.warnings.filter(
+			(warning) =>
+				warning.startsWith('Chat room ') ||
+				warning.startsWith('D1 export failed for chat_rooms:'),
+		),
+		discovery: nonD1ManifestSectionDiscovery.chat_rooms,
+	}
 	sections.repo_session_index = {
 		count:
 			input.durableObjects?.repoSessionIndex == null
@@ -1876,8 +1917,7 @@ function buildManifest(input: {
 		discovery: nonD1ManifestSectionDiscovery.kv_keys,
 	}
 	sections.r2_object = {
-		count:
-			input.inventoryCounts?.r2Objects ?? input.inventory?.r2ObjectCount ?? 0,
+		count: input.inventoryCounts?.r2Objects ?? input.r2ObjectCount ?? 0,
 		warnings: input.warnings.filter((warning) => warning.includes('R2 object')),
 		discovery: nonD1ManifestSectionDiscovery.r2_object,
 	}
@@ -1906,7 +1946,7 @@ function buildManifest(input: {
 		derivedData: {
 			vectorize:
 				'Vectorize entries for memories, jobs, and packages are derived from exported D1 rows and are intentionally excluded; rebuild them by reindexing after import.',
-			r2: 'R2 raw MIME, attachment, avatar, and icon bytes are exported through the r2_object section in bounded 256 KiB base64 chunks. Missing objects are returned explicitly instead of being silently omitted.',
+			r2: 'R2 raw MIME, attachments, avatars, icons, file revisions, and published chat media are exported through r2_object in bounded 256 KiB base64 chunks. Missing objects are reported explicitly. Private draft uploads are excluded.',
 		},
 		excludedOperationalData: {
 			email_outbound_provider_index:
@@ -1991,6 +2031,7 @@ export async function createAccountExportManifest(input: {
 		collectManifestInventoryCounts({
 			env: input.env,
 			userId: ownerUserId,
+			personUserId,
 			dbUserId: input.dbUserId,
 			warnings,
 		}),
@@ -2023,7 +2064,7 @@ export async function createAccountExport(input: {
 	const personKeyedOwnerId = brandPersonKeyedOwner(personUserId)
 	const warnings: Array<string> = []
 	const generatedAt = input.generatedAt ?? new Date().toISOString()
-	const [d1, inventory, oauthGrants] = await Promise.all([
+	const [d1, inventory, oauthGrants, r2ObjectCount] = await Promise.all([
 		collectD1Tables({
 			env: input.env,
 			dbUserId: input.dbUserId,
@@ -2034,7 +2075,6 @@ export async function createAccountExport(input: {
 		collectInventory({
 			env: input.env,
 			userId: ownerUserId,
-			dbUserId: input.dbUserId,
 			warnings,
 		}),
 		listOAuthGrants({
@@ -2042,10 +2082,21 @@ export async function createAccountExport(input: {
 			userId: personKeyedOwnerId,
 			warnings,
 		}),
+		countAccountR2ObjectRefs({
+			env: input.env,
+			userId: ownerUserId,
+			personUserId,
+			dbUserId: input.dbUserId,
+		}).catch((error) => {
+			warnings.push(`Failed to count R2 objects: ${getErrorMessage(error)}`)
+			return 0
+		}),
 	])
 	const durableObjects = await exportDurableObjects({
 		env: input.env,
 		userId: ownerUserId,
+		personUserId,
+		chatDirectory: d1.chat_rooms,
 		inventory,
 		warnings,
 	})
@@ -2057,6 +2108,7 @@ export async function createAccountExport(input: {
 			d1,
 			durableObjects,
 			oauthGrants,
+			r2ObjectCount,
 			inventory,
 			warnings,
 		}),
@@ -2072,12 +2124,14 @@ async function readR2ObjectSection(input: {
 	env: AccountExportEnv
 	dbUserId: number
 	mcpUserId: OwnerId
+	personUserId: PersonId
 	startAfter: string | undefined
 	warnings: Array<string>
 }): Promise<AccountExportSectionResult> {
 	const page = await readAccountR2ExportPage({
 		env: input.env,
 		userId: input.mcpUserId,
+		personUserId: input.personUserId,
 		dbUserId: input.dbUserId,
 		startAfter: input.startAfter,
 		warnings: input.warnings,
@@ -2183,9 +2237,24 @@ export async function readAccountExportSection(input: {
 			env: input.env,
 			dbUserId: input.dbUserId,
 			mcpUserId: ownerUserId,
+			personUserId,
 			startAfter: input.startAfter,
 			warnings,
 		})
+	}
+	if (input.section === 'chat_rooms') {
+		const pageSize = Math.min(
+			normalizePageSize(input.pageSize),
+			maxChatExportEvents,
+		)
+		const page = await readChatRoomExportPage({
+			env: input.env,
+			userId: ownerUserId,
+			personUserId,
+			pageSize,
+			startAfter: input.startAfter,
+		})
+		return { section: input.section, ...page, pageSize, warnings }
 	}
 	if (input.section === 'storage_runner') {
 		if (!input.storageId) {
@@ -2430,7 +2499,6 @@ export async function readAccountExportSection(input: {
 			const inventory = await collectInventory({
 				env: input.env,
 				userId: ownerUserId,
-				dbUserId: input.dbUserId,
 				warnings,
 			})
 			items = inventory.artifactRepos
@@ -2440,7 +2508,6 @@ export async function readAccountExportSection(input: {
 			const inventory = await collectInventory({
 				env: input.env,
 				userId: ownerUserId,
-				dbUserId: input.dbUserId,
 				warnings,
 			})
 			items = inventory.bundleKvKeys

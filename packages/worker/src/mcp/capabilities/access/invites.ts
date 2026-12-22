@@ -70,6 +70,7 @@ import {
 	assertCompedSeatAvailable,
 } from '#worker/orgs/billing.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
 import { isOrgActive } from '#worker/orgs/repo.ts'
 import {
 	orgAuditWriterFromRequest,
@@ -353,6 +354,15 @@ async function grantInviteFamily(
 	resourceId: string,
 ): Promise<OrgResourceType | 'org'> {
 	switch (resourceType) {
+		case 'chat': {
+			const rooms = await chatGrantTargets(db, orgId, [resourceId])
+			if (!rooms.has(resourceId)) {
+				throw new McpCallerError(
+					'This invite is no longer valid because the chat room is unavailable.',
+				)
+			}
+			return resourceType
+		}
 		case 'file': {
 			const owner = ownerIdFromStored(orgId)
 			const file = await withDeadline(

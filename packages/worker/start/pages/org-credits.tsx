@@ -78,7 +78,7 @@ function renderBalance(wallet: NonNullable<OrgCreditsLoaderData['wallet']>) {
 			title="Balance"
 			description={
 				wallet.creditsEligible
-					? 'Usage past the monthly include is charged here until it runs out.'
+					? 'Your prepaid balance covers compute past the monthly include and Chat attachments.'
 					: 'Credits pay for usage past the Pro monthly include. This organization is not on Pro, so the balance is kept until it is.'
 			}
 		>

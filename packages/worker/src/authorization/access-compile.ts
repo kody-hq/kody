@@ -35,7 +35,10 @@ import {
 	memberCreationGrants,
 	type OrgMemberCreation,
 } from '#worker/authorization/member-creation-permissions.ts'
-import { memoizePerRequest } from '#worker/request-context.ts'
+import {
+	getRequestContext,
+	memoizePerRequest,
+} from '#worker/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { retryAuthorizationRead } from './d1-read-retry.ts'
 
@@ -65,6 +68,7 @@ export const rolePresets: Record<OrgRole, ReadonlySet<OrgPermission>> = {
 		'team:read',
 		'search:read',
 		'profile:manage',
+		'chat:create',
 	]),
 	billing: new Set([
 		'org:read',
@@ -137,9 +141,9 @@ type AccessCacheRow = {
 
 /**
  * Cache rows with a different format recompile even at the current access
- * epoch. Format 5 includes normalized stored grant permissions.
+ * epoch. Format 6 includes chat:create for members.
  */
-const compiledCacheFormat = 5
+const compiledCacheFormat = 6
 
 function parseCompiledJson(
 	json: string,
@@ -702,6 +706,31 @@ export async function compileAccessForActor(input: {
 	return compiled
 }
 
+function compiledAccessMemoKey(
+	orgId: OwnerId,
+	userId: string,
+	role: OrgRole | null,
+	mode: 'live' | 'cached',
+) {
+	return `compiled-access:${orgId}:${userId}:${role ?? 'none'}:${mode}`
+}
+
+/** A grant written during this request must be visible to its next compile. */
+export function forgetCompiledAccess(request: RequestContext) {
+	const memo = getRequestContext()?.memo
+	if (!memo || !request.actor) return
+	for (const mode of ['live', 'cached'] as const) {
+		memo.delete(
+			compiledAccessMemoKey(
+				request.org.id,
+				request.actor.userId,
+				request.membership?.role ?? null,
+				mode,
+			),
+		)
+	}
+}
+
 /**
  * {@link compileAccessForActor} for one person in many orgs, in input order.
  * The orgs that need a compile share one set of reads instead of paying
@@ -740,7 +769,12 @@ export async function compileAccessForActorInOrgs(input: {
 			if (org.role === 'owner') return ownerCompiledAccess(org.orgId, 0)
 			if (org.role === 'admin') return adminCompiledAccess(org.orgId, 0)
 			return await memoizePerRequest({
-				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}:${readOnlyCompiles.getStore() ? 'live' : 'cached'}`,
+				key: compiledAccessMemoKey(
+					org.orgId,
+					userId,
+					org.role,
+					readOnlyCompiles.getStore() ? 'live' : 'cached',
+				),
 				load: () => load(org),
 				isFresh: (compiled) => !compiledAccessExpired(compiled),
 			})

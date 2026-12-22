@@ -7,6 +7,7 @@ import {
 	descendantCount,
 	expiryChangeProblem,
 	findTreeNode,
+	profileTokenScopes,
 	subProfileBlock,
 	subProfileGrantOptions,
 	visibleTreeIds,
@@ -37,6 +38,58 @@ function profile(
 }
 
 const jane = { userId: 'u_jane', username: 'jane', isOwner: false }
+
+test('creator tokens include read, other room actions are opt-in, and hidden rooms cannot pass to a sub-profile', () => {
+	const creation = {
+		resourceType: 'org',
+		resourceId: 'org-1',
+		label: '@work',
+		grantId: 'g-1',
+		href: null,
+		permissions: ['chat:create'],
+	}
+	const root = profile('root', null, 1, { grants: [creation] })
+	const { selected, choices } = profileTokenScopes(root)
+	expect(choices).toEqual([
+		'chat:create',
+		'chat:delete',
+		'chat:manage_access',
+		'chat:read',
+		'chat:write',
+		'org:execute',
+		'org:read',
+	])
+	expect([...selected].sort()).toEqual([
+		'chat:create',
+		'chat:read',
+		'org:execute',
+		'org:read',
+	])
+	const room = {
+		resourceType: 'chat',
+		resourceId: 'room-1',
+		label: 'Launch',
+		permissions: ['chat:read'],
+	}
+	const reader = profile('reader', null, 1, {
+		grants: [
+			{ ...room, grantId: 'g-2', href: null },
+			{
+				...room,
+				grantId: 'g-3',
+				resourceId: 'private',
+				href: null,
+				label: null,
+			},
+		],
+	})
+	expect(subProfileGrantOptions(reader, [reader])).toEqual([room])
+	expect(profileTokenScopes(reader).choices).toEqual([
+		'chat:read',
+		'org:execute',
+		'org:read',
+	])
+})
 
 test('nests sub-profiles under their parents down to depth 5', () => {
 	const flat = [

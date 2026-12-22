@@ -490,6 +490,7 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 	db: D1Database
 	userId: OwnerId
 	eventName: string
+	matchingArguments?: Record<string, unknown>
 	now: Date
 }): Promise<Array<DeliverableMcpEventSubscription>> {
 	const result = await input.db
@@ -500,11 +501,17 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 			 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
 			 WHERE s.user_id = ? AND s.team_org_id IS NULL
 			   AND s.event_name = ? AND s.active = 1
+			   AND s.arguments_json IN ('{}', ?)
 			   AND s.verified_at IS NOT NULL
 			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
 			 ORDER BY s.id`,
 		)
-		.bind(input.userId, input.eventName, input.now.toISOString())
+		.bind(
+			input.userId,
+			input.eventName,
+			canonicalMcpEventArgumentsJson(input.matchingArguments ?? {}),
+			input.now.toISOString(),
+		)
 		.all<McpEventSubscriptionRow & { oauth_client_revoked: number }>()
 	return (result.results ?? []).map(toDeliverableSubscription)
 }
@@ -535,6 +542,7 @@ const liveTeamSubscriptionsSql = `SELECT ${columnNames.map((column) => `s.${colu
 	   AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 	 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
 	 WHERE s.team_org_id = ? AND s.event_name = ?
+	   AND s.arguments_json IN ('{}', ?)
 	   AND o.deleting_at IS NULL AND c.revoked_at IS NULL
 	   AND s.active = 1 AND s.verified_at IS NOT NULL
 	   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}`
@@ -543,6 +551,10 @@ type TeamMcpEventSubscriptionScope = {
 	db: D1Database
 	orgId: OwnerId
 	eventName: string
+	/** Match either an unfiltered subscription or this exact filter before paging. */
+	matchingArguments?: Record<string, unknown>
+	/** Apply narrow audiences before the per-event candidate limit. */
+	recipientUserIds?: Array<string>
 	now: Date
 }
 
@@ -578,9 +590,21 @@ async function readTeamMcpEventSubscriptions(
 	selection: string,
 	params: Array<string | number>,
 ): Promise<Array<TeamMcpEventSubscription>> {
+	const audience = input.recipientUserIds
+		? 'AND s.user_id IN (SELECT value FROM json_each(?))'
+		: ''
 	const result = await input.db
-		.prepare(`${liveTeamSubscriptionsSql} ${selection}`)
-		.bind(input.orgId, input.eventName, input.now.toISOString(), ...params)
+		.prepare(`${liveTeamSubscriptionsSql} ${audience} ${selection}`)
+		.bind(
+			input.orgId,
+			input.eventName,
+			canonicalMcpEventArgumentsJson(input.matchingArguments ?? {}),
+			input.now.toISOString(),
+			...(input.recipientUserIds
+				? [JSON.stringify(input.recipientUserIds)]
+				: []),
+			...params,
+		)
 		.all<
 			McpEventSubscriptionRow & {
 				oauth_client_revoked: number
@@ -599,19 +623,26 @@ async function readTeamMcpEventSubscriptions(
 	}))
 }
 
-/** Which of `ids` still exist (revoke paths delete rows mid fan-out). */
+/** Recheck expiry and revocation after earlier delivery chunks may have waited. */
 export async function listLiveMcpEventSubscriptionIds(input: {
 	db: D1Database
 	userId: OwnerId
 	ids: Array<string>
+	now: Date
 }): Promise<Set<string>> {
 	if (input.ids.length === 0) return new Set()
 	const result = await input.db
 		.prepare(
-			`SELECT id FROM mcp_event_subscriptions
-			 WHERE user_id = ? AND id IN (${input.ids.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+			`SELECT id FROM mcp_event_subscriptions s
+			 WHERE user_id = ? AND id IN (${input.ids.map(() => '?').join(', ')})${andLiveDeletedAtSql('s')}
+			   AND s.active = 1 AND s.verified_at IS NOT NULL
+			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)
+			   AND NOT EXISTS (
+			     SELECT 1 FROM user_mcp_oauth_clients c
+			     WHERE c.client_id = s.oauth_client_id AND c.revoked_at IS NOT NULL
+			   )`,
 		)
-		.bind(input.userId, ...input.ids)
+		.bind(input.userId, ...input.ids, input.now.toISOString())
 		.all<{ id: string }>()
 	return new Set((result.results ?? []).map((row) => row.id))
 }

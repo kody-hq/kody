@@ -9,6 +9,12 @@ import {
 	AuthorizationError,
 	authorizePackageRead,
 } from '#worker/authorization/authorize.ts'
+import {
+	canReadChatNotice,
+	loadChatNoticeRoom,
+	type ChatNoticeRoom,
+} from '#worker/chat/notice-audience.ts'
+import type { ChatNoticePayload } from '#worker/chat/notification-delivery.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -46,8 +52,26 @@ export type McpEventFanOutResult = {
 		| 'fanned_out'
 	delivered: number
 	failed: number
-	/** Subscriptions whose credential or profile can no longer read the source package. */
+	/** Subscriptions whose credential or profile can no longer read the source. */
 	denied: number
+}
+
+type McpDelivery = {
+	env: Env
+	message: Pick<
+		PackageEventsDispatchQueueMessage,
+		'userId' | 'topic' | 'payload' | 'emittedAt' | 'idempotencyKey'
+	>
+	sourceId: string
+	matchingArguments?: Record<string, unknown>
+	recipientUserIds?: Array<string>
+	canRead: (
+		request: ReturnType<typeof deriveRequestContext>,
+	) => Promise<boolean>
+	isCurrent?: (
+		chunk: Array<DeliverableMcpEventSubscription>,
+	) => Promise<boolean>
+	now?: Date
 }
 
 async function getMcpEventPersonalOrgSubscriber(input: {
@@ -114,14 +138,12 @@ async function canReadMcpEventSource(
 	}
 }
 
-async function* teamDeliveryChunks(input: {
-	env: Env
-	message: PackageEventsDispatchQueueMessage
-	pkg: SavedPackageRecord
-	now?: Date
-	result: McpEventFanOutResult
-}): AsyncGenerator<Array<DeliverableMcpEventSubscription>> {
-	const { env, message, pkg, result } = input
+async function* teamDeliveryChunks(
+	input: McpDelivery & {
+		result: McpEventFanOutResult
+	},
+): AsyncGenerator<Array<DeliverableMcpEventSubscription>> {
+	const { env, message, result } = input
 	const db = env.APP_DB
 	const orgId = message.userId
 	let afterId = ''
@@ -132,6 +154,8 @@ async function* teamDeliveryChunks(input: {
 			db,
 			orgId,
 			eventName: message.topic,
+			matchingArguments: input.matchingArguments,
+			recipientUserIds: input.recipientUserIds,
 			now: input.now ?? new Date(),
 			afterId,
 			limit: limit + 1,
@@ -139,7 +163,7 @@ async function* teamDeliveryChunks(input: {
 		if (page.length === 0) return
 		if (limit === 0) {
 			console.warn('mcp-event-team-fan-out-limit', {
-				packageId: pkg.id,
+				packageId: input.sourceId,
 				limit: mcpEventTeamCandidateLimit,
 			})
 			return
@@ -171,7 +195,7 @@ async function* teamDeliveryChunks(input: {
 							role: candidate.role,
 						},
 					})
-					allowed = canReadMcpEventSource(env, request, pkg)
+					allowed = input.canRead(request)
 					readAllowed.set(key, allowed)
 				}
 				return await allowed
@@ -182,7 +206,7 @@ async function* teamDeliveryChunks(input: {
 			if (decision?.status === 'fulfilled' && decision.value) return true
 			if (decision?.status === 'rejected') {
 				console.warn('mcp-event-team-authorization-failed', {
-					packageId: pkg.id,
+					packageId: input.sourceId,
 					subscriptionId: candidate.id,
 					error: decision.reason,
 				})
@@ -197,6 +221,8 @@ async function* teamDeliveryChunks(input: {
 					db,
 					orgId,
 					eventName: message.topic,
+					matchingArguments: input.matchingArguments,
+					recipientUserIds: input.recipientUserIds,
 					now: input.now ?? new Date(),
 					ids,
 				})
@@ -243,32 +269,90 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	now?: Date
 }): Promise<McpEventFanOutResult> {
 	const { message } = input
-	const result: McpEventFanOutResult = {
+	const skipped: McpEventFanOutResult = {
 		status: 'skipped_not_mcp',
 		delivered: 0,
 		failed: 0,
 		denied: 0,
 	}
-	if (message.mcp !== true) return result
+	if (message.mcp !== true) return skipped
 	const pkg = await loadMcpEventSourcePackage(input)
-	if (!pkg) return result
+	if (!pkg) return skipped
+	return await fanOutMcpEvent({
+		...input,
+		sourceId: pkg.id,
+		canRead: (request) => canReadMcpEventSource(input.env, request, pkg),
+	})
+}
 
+/** Platform topics share the verified OAuth subscriptions and signed delivery path. */
+export async function fanOutChatNoticeToMcpSubscriptions(input: {
+	env: Env
+	room: ChatNoticeRoom
+	payload: ChatNoticePayload
+	idempotencyKey: string
+	emittedAt: string
+}) {
+	const { env, room, payload, idempotencyKey, emittedAt } = input
+	return await fanOutMcpEvent({
+		env,
+		sourceId: 'internal:chat',
+		message: {
+			userId: room.resource.orgId,
+			topic: payload.event,
+			payload,
+			idempotencyKey,
+			emittedAt,
+		},
+		matchingArguments: { room_id: room.resource.id },
+		recipientUserIds: room.userIds,
+		canRead: (request) => canReadChatNotice(env, request, room),
+		async isCurrent(chunk) {
+			const live = await loadChatNoticeRoom({
+				db: env.APP_DB,
+				orgId: room.resource.orgId,
+				roomId: room.resource.id,
+				deleted: payload.event === 'chat.deleted',
+			})
+			return (
+				!!live &&
+				chunk.every(
+					({ userId }) => !live.userIds || live.userIds.includes(userId),
+				)
+			)
+		},
+	})
+}
+
+async function fanOutMcpEvent(
+	input: McpDelivery,
+): Promise<McpEventFanOutResult> {
+	const { message } = input
+	const result: McpEventFanOutResult = {
+		status: 'no_subscriptions',
+		delivered: 0,
+		failed: 0,
+		denied: 0,
+	}
 	const db = input.env.APP_DB
 	const now = input.now ?? new Date()
 	const subscriber = await getMcpEventPersonalOrgSubscriber({
 		db,
 		orgId: message.userId,
 	})
-	result.status = 'no_subscriptions'
 	const chunks = subscriber
-		? personalDeliveryChunks({ ...input, pkg, now, result, subscriber })
-		: teamDeliveryChunks({ ...input, pkg, result })
+		? personalDeliveryChunks({ ...input, result, subscriber })
+		: teamDeliveryChunks({ ...input, result })
 	let event: { occurrence: McpEventOccurrence; body: string } | undefined
 	for await (const chunk of chunks) {
+		if (input.isCurrent && !(await input.isCurrent(chunk))) {
+			result.denied += chunk.length
+			break
+		}
 		if (!event) {
 			const occurrence: McpEventOccurrence = {
 				eventId: await buildMcpEventId({
-					sourcePackageId: message.source.packageId,
+					sourcePackageId: input.sourceId,
 					topic: message.topic,
 					idempotencyKey: message.idempotencyKey,
 				}),
@@ -284,14 +368,12 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	return result
 }
 
-async function* personalDeliveryChunks(input: {
-	env: Env
-	message: PackageEventsDispatchQueueMessage
-	pkg: SavedPackageRecord
-	now: Date
-	result: McpEventFanOutResult
-	subscriber: { id: number; stable_user_id: string }
-}): AsyncGenerator<Array<DeliverableMcpEventSubscription>> {
+async function* personalDeliveryChunks(
+	input: McpDelivery & {
+		result: McpEventFanOutResult
+		subscriber: { id: number; stable_user_id: string }
+	},
+): AsyncGenerator<Array<DeliverableMcpEventSubscription>> {
 	const { subscriber, message, now, result } = input
 	const db = input.env.APP_DB
 	const subscriberPersonId = personIdFromStored(subscriber.stable_user_id)
@@ -303,7 +385,8 @@ async function* personalDeliveryChunks(input: {
 		db,
 		userId: subscriptionUserId,
 		eventName: message.topic,
-		now,
+		matchingArguments: input.matchingArguments,
+		now: now ?? new Date(),
 	})
 	if (subscriptions.length === 0) {
 		return
@@ -314,49 +397,35 @@ async function* personalDeliveryChunks(input: {
 		return
 	}
 
-	const profileIds = [
-		...new Set(subscriptions.map((subscription) => subscription.profileId)),
-	]
-	const profileReadAllowed = new Map(
-		await Promise.all(
-			profileIds.map(async (profileId) => {
-				const request = deriveRequestContext({
-					user: {
-						userId: subscriberPersonId,
-						personalOrgId: message.userId,
-					},
-					source: { kind: 'mcp-oauth' },
-					profileId,
-				})
-				return [
-					profileId,
-					await canReadMcpEventSource(input.env, request, input.pkg),
-				] as const
-			}),
-		),
-	)
-	// Owned OAuth clients that were revoked must not receive deliveries even
-	// when subscription cleanup lagged. Third-party clients (no ownership row)
-	// stay eligible; revoke paths delete those rows and retry on already-revoked.
-	const allowed: Array<DeliverableMcpEventSubscription> = []
-	for (const subscription of subscriptions) {
-		if (
-			!subscription.oauthClientRevoked &&
-			profileReadAllowed.get(subscription.profileId) === true
-		) {
-			allowed.push(subscription)
-		} else {
-			result.denied += 1
-		}
-	}
-
 	result.status = 'fanned_out'
-	for (const candidates of chunkArray(allowed, mcpEventDeliveryConcurrency)) {
+	// One slow callback can outlive a profile's access. Rebuild credentials
+	// for each batch, just like team deliveries.
+	for (const page of chunkArray(subscriptions, mcpEventDeliveryConcurrency)) {
+		const profileIds = [...new Set(page.map(({ profileId }) => profileId))]
+		const readAllowed = new Map(
+			await Promise.all(
+				profileIds.map(async (profileId) => {
+					const request = deriveRequestContext({
+						user: { userId: subscriberPersonId, personalOrgId: message.userId },
+						source: { kind: 'mcp-oauth' },
+						profileId,
+					})
+					return [profileId, await input.canRead(request)] as const
+				}),
+			),
+		)
+		const candidates = page.filter(
+			({ oauthClientRevoked, profileId }) =>
+				!oauthClientRevoked && readAllowed.get(profileId) === true,
+		)
+		result.denied += page.length - candidates.length
+		if (!candidates.length) continue
 		let liveIds: Set<string>
 		try {
 			liveIds = await listLiveMcpEventSubscriptionIds({
 				db,
 				userId: subscriptionUserId,
+				now: now ?? new Date(),
 				ids: candidates.map((subscription) => subscription.id),
 			})
 		} catch (error) {
@@ -379,7 +448,7 @@ async function* personalDeliveryChunks(input: {
 
 async function deliverMcpEventChunk(input: {
 	env: Env
-	message: PackageEventsDispatchQueueMessage
+	message: McpDelivery['message']
 	now: Date
 	result: McpEventFanOutResult
 	chunk: Array<DeliverableMcpEventSubscription>

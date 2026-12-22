@@ -181,6 +181,7 @@ import { Route as AuthProviderCallbackRouteImport } from './routes/auth_.$provid
 import { Route as BlogCategoryCategoryRouteImport } from './routes/blog.category.$category'
 import { Route as BlogSeriesSeriesRouteImport } from './routes/blog.series.$series'
 import { Route as BlogSlugOgDotpngRouteImport } from './routes/blog_.$slug_.og[.]png'
+import { Route as ChatSessionOrgSlugRoomIdRouteImport } from './routes/chat-session_.$orgSlug.$roomId'
 import { Route as CommunityListingIdOgDotpngRouteImport } from './routes/community_.$listingId_.og[.]png'
 import { Route as DevMockupsIndexRouteImport } from './routes/dev.mockups.index'
 import { Route as DevMockupsSplatRouteImport } from './routes/dev.mockups.$'
@@ -207,6 +208,7 @@ import { Route as AppAtChar123orgSlugChar125ActivityRouteImport } from './routes
 import { Route as AppAtChar123orgSlugChar125AgentsRouteImport } from './routes/_app.@{$orgSlug}_.-.agents'
 import { Route as AppAtChar123orgSlugChar125AppsRouteImport } from './routes/_app.@{$orgSlug}_.-.apps'
 import { Route as AppAtChar123orgSlugChar125BillingRouteImport } from './routes/_app.@{$orgSlug}_.-.billing'
+import { Route as AppAtChar123orgSlugChar125ChatRouteImport } from './routes/_app.@{$orgSlug}_.-.chat'
 import { Route as AppAtChar123orgSlugChar125CollaboratorsRouteImport } from './routes/_app.@{$orgSlug}_.-.collaborators'
 import { Route as AppAtChar123orgSlugChar125CredentialsRouteImport } from './routes/_app.@{$orgSlug}_.-.credentials'
 import { Route as AppAtChar123orgSlugChar125CreditsRouteImport } from './routes/_app.@{$orgSlug}_.-.credits'
@@ -276,6 +278,7 @@ import { Route as AppAdminUsersStableUserIdRouteImport } from './routes/_app.adm
 import { Route as AccountMcpServersLogosServerIdRouteImport } from './routes/account_.mcp-servers_.logos_.$serverId'
 import { Route as AccountMcpServersOauthCallbackRouteImport } from './routes/account_.mcp-servers_.oauth_.callback'
 import { Route as BlogCategoryCategoryRssDotxmlRouteImport } from './routes/blog_.category.$category_.rss[.]xml'
+import { Route as ChatAssetsOrgSlugRoomIdAttachmentIdRouteImport } from './routes/chat-assets_.$orgSlug.$roomId.$attachmentId'
 import { Route as CommunityListingIdFilesSplatRouteImport } from './routes/community_.$listingId.files.$'
 import { Route as CommunityListingIdAssetsSplatRouteImport } from './routes/community_.$listingId_.assets_.$'
 import { Route as CommunityListingIdIconIconCommitRouteImport } from './routes/community_.$listingId_.icon_.$iconCommit'
@@ -1222,6 +1225,12 @@ const BlogSlugOgDotpngRoute = BlogSlugOgDotpngRouteImport.update({
   path: '/blog/$slug/og.png',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChatSessionOrgSlugRoomIdRoute =
+  ChatSessionOrgSlugRoomIdRouteImport.update({
+    id: '/chat-session_/$orgSlug/$roomId',
+    path: '/chat-session/$orgSlug/$roomId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const CommunityListingIdOgDotpngRoute =
   CommunityListingIdOgDotpngRouteImport.update({
     id: '/community_/$listingId_/og.png',
@@ -1366,6 +1375,12 @@ const AppAtChar123orgSlugChar125BillingRoute =
   AppAtChar123orgSlugChar125BillingRouteImport.update({
     id: '/@{$orgSlug}_/-/billing',
     path: '/@{$orgSlug}/-/billing',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAtChar123orgSlugChar125ChatRoute =
+  AppAtChar123orgSlugChar125ChatRouteImport.update({
+    id: '/@{$orgSlug}_/-/chat',
+    path: '/@{$orgSlug}/-/chat',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAtChar123orgSlugChar125CollaboratorsRoute =
@@ -1772,6 +1787,12 @@ const BlogCategoryCategoryRssDotxmlRoute =
   BlogCategoryCategoryRssDotxmlRouteImport.update({
     id: '/blog_/category/$category_/rss.xml',
     path: '/blog/category/$category/rss.xml',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ChatAssetsOrgSlugRoomIdAttachmentIdRoute =
+  ChatAssetsOrgSlugRoomIdAttachmentIdRouteImport.update({
+    id: '/chat-assets_/$orgSlug/$roomId/$attachmentId',
+    path: '/chat-assets/$orgSlug/$roomId/$attachmentId',
     getParentRoute: () => rootRouteImport,
   } as any)
 const CommunityListingIdFilesSplatRoute =
@@ -2314,6 +2335,7 @@ export interface FileRoutesByFullPath {
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
   '/blog/$slug/og.png': typeof BlogSlugOgDotpngRoute
+  '/chat-session/$orgSlug/$roomId': typeof ChatSessionOrgSlugRoomIdRoute
   '/community/$listingId/og.png': typeof CommunityListingIdOgDotpngRoute
   '/dev/mockups/$': typeof DevMockupsSplatRoute
   '/docs/$slug/og.png': typeof DocsSlugOgDotpngRoute
@@ -2341,6 +2363,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/agents': typeof AppAtChar123orgSlugChar125AgentsRoute
   '/@{$orgSlug}/-/apps': typeof AppAtChar123orgSlugChar125AppsRoute
   '/@{$orgSlug}/-/billing': typeof AppAtChar123orgSlugChar125BillingRoute
+  '/@{$orgSlug}/-/chat': typeof AppAtChar123orgSlugChar125ChatRoute
   '/@{$orgSlug}/-/collaborators': typeof AppAtChar123orgSlugChar125CollaboratorsRoute
   '/@{$orgSlug}/-/credentials': typeof AppAtChar123orgSlugChar125CredentialsRoute
   '/@{$orgSlug}/-/credits': typeof AppAtChar123orgSlugChar125CreditsRoute
@@ -2409,6 +2432,7 @@ export interface FileRoutesByFullPath {
   '/account/mcp-servers/logos/$serverId': typeof AccountMcpServersLogosServerIdRoute
   '/account/mcp-servers/oauth/callback': typeof AccountMcpServersOauthCallbackRoute
   '/blog/category/$category/rss.xml': typeof BlogCategoryCategoryRssDotxmlRoute
+  '/chat-assets/$orgSlug/$roomId/$attachmentId': typeof ChatAssetsOrgSlugRoomIdAttachmentIdRoute
   '/community/$listingId/files/$': typeof CommunityListingIdFilesSplatRoute
   '/community/$listingId/assets/$': typeof CommunityListingIdAssetsSplatRoute
   '/community/$listingId/icon/$iconCommit': typeof CommunityListingIdIconIconCommitRoute
@@ -2641,6 +2665,7 @@ export interface FileRoutesByTo {
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
   '/blog/$slug/og.png': typeof BlogSlugOgDotpngRoute
+  '/chat-session/$orgSlug/$roomId': typeof ChatSessionOrgSlugRoomIdRoute
   '/community/$listingId/og.png': typeof CommunityListingIdOgDotpngRoute
   '/dev/mockups/$': typeof DevMockupsSplatRoute
   '/docs/$slug/og.png': typeof DocsSlugOgDotpngRoute
@@ -2668,6 +2693,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/agents': typeof AppAtChar123orgSlugChar125AgentsRoute
   '/@{$orgSlug}/-/apps': typeof AppAtChar123orgSlugChar125AppsRoute
   '/@{$orgSlug}/-/billing': typeof AppAtChar123orgSlugChar125BillingRoute
+  '/@{$orgSlug}/-/chat': typeof AppAtChar123orgSlugChar125ChatRoute
   '/@{$orgSlug}/-/collaborators': typeof AppAtChar123orgSlugChar125CollaboratorsRoute
   '/@{$orgSlug}/-/credentials': typeof AppAtChar123orgSlugChar125CredentialsRoute
   '/@{$orgSlug}/-/credits': typeof AppAtChar123orgSlugChar125CreditsRoute
@@ -2736,6 +2762,7 @@ export interface FileRoutesByTo {
   '/account/mcp-servers/logos/$serverId': typeof AccountMcpServersLogosServerIdRoute
   '/account/mcp-servers/oauth/callback': typeof AccountMcpServersOauthCallbackRoute
   '/blog/category/$category/rss.xml': typeof BlogCategoryCategoryRssDotxmlRoute
+  '/chat-assets/$orgSlug/$roomId/$attachmentId': typeof ChatAssetsOrgSlugRoomIdAttachmentIdRoute
   '/community/$listingId/files/$': typeof CommunityListingIdFilesSplatRoute
   '/community/$listingId/assets/$': typeof CommunityListingIdAssetsSplatRoute
   '/community/$listingId/icon/$iconCommit': typeof CommunityListingIdIconIconCommitRoute
@@ -2971,6 +2998,7 @@ export interface FileRoutesById {
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
   '/blog_/$slug_/og.png': typeof BlogSlugOgDotpngRoute
+  '/chat-session_/$orgSlug/$roomId': typeof ChatSessionOrgSlugRoomIdRoute
   '/community_/$listingId_/og.png': typeof CommunityListingIdOgDotpngRoute
   '/dev/mockups/$': typeof DevMockupsSplatRoute
   '/docs_/$slug_/og.png': typeof DocsSlugOgDotpngRoute
@@ -2998,6 +3026,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/agents': typeof AppAtChar123orgSlugChar125AgentsRoute
   '/_app/@{$orgSlug}_/-/apps': typeof AppAtChar123orgSlugChar125AppsRoute
   '/_app/@{$orgSlug}_/-/billing': typeof AppAtChar123orgSlugChar125BillingRoute
+  '/_app/@{$orgSlug}_/-/chat': typeof AppAtChar123orgSlugChar125ChatRoute
   '/_app/@{$orgSlug}_/-/collaborators': typeof AppAtChar123orgSlugChar125CollaboratorsRoute
   '/_app/@{$orgSlug}_/-/credentials': typeof AppAtChar123orgSlugChar125CredentialsRoute
   '/_app/@{$orgSlug}_/-/credits': typeof AppAtChar123orgSlugChar125CreditsRoute
@@ -3066,6 +3095,7 @@ export interface FileRoutesById {
   '/account_/mcp-servers_/logos_/$serverId': typeof AccountMcpServersLogosServerIdRoute
   '/account_/mcp-servers_/oauth_/callback': typeof AccountMcpServersOauthCallbackRoute
   '/blog_/category/$category_/rss.xml': typeof BlogCategoryCategoryRssDotxmlRoute
+  '/chat-assets_/$orgSlug/$roomId/$attachmentId': typeof ChatAssetsOrgSlugRoomIdAttachmentIdRoute
   '/community_/$listingId/files/$': typeof CommunityListingIdFilesSplatRoute
   '/community_/$listingId_/assets_/$': typeof CommunityListingIdAssetsSplatRoute
   '/community_/$listingId_/icon_/$iconCommit': typeof CommunityListingIdIconIconCommitRoute
@@ -3301,6 +3331,7 @@ export interface FileRouteTypes {
     | '/blog/category/$category'
     | '/blog/series/$series'
     | '/blog/$slug/og.png'
+    | '/chat-session/$orgSlug/$roomId'
     | '/community/$listingId/og.png'
     | '/dev/mockups/$'
     | '/docs/$slug/og.png'
@@ -3328,6 +3359,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/agents'
     | '/@{$orgSlug}/-/apps'
     | '/@{$orgSlug}/-/billing'
+    | '/@{$orgSlug}/-/chat'
     | '/@{$orgSlug}/-/collaborators'
     | '/@{$orgSlug}/-/credentials'
     | '/@{$orgSlug}/-/credits'
@@ -3396,6 +3428,7 @@ export interface FileRouteTypes {
     | '/account/mcp-servers/logos/$serverId'
     | '/account/mcp-servers/oauth/callback'
     | '/blog/category/$category/rss.xml'
+    | '/chat-assets/$orgSlug/$roomId/$attachmentId'
     | '/community/$listingId/files/$'
     | '/community/$listingId/assets/$'
     | '/community/$listingId/icon/$iconCommit'
@@ -3628,6 +3661,7 @@ export interface FileRouteTypes {
     | '/blog/category/$category'
     | '/blog/series/$series'
     | '/blog/$slug/og.png'
+    | '/chat-session/$orgSlug/$roomId'
     | '/community/$listingId/og.png'
     | '/dev/mockups/$'
     | '/docs/$slug/og.png'
@@ -3655,6 +3689,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/agents'
     | '/@{$orgSlug}/-/apps'
     | '/@{$orgSlug}/-/billing'
+    | '/@{$orgSlug}/-/chat'
     | '/@{$orgSlug}/-/collaborators'
     | '/@{$orgSlug}/-/credentials'
     | '/@{$orgSlug}/-/credits'
@@ -3723,6 +3758,7 @@ export interface FileRouteTypes {
     | '/account/mcp-servers/logos/$serverId'
     | '/account/mcp-servers/oauth/callback'
     | '/blog/category/$category/rss.xml'
+    | '/chat-assets/$orgSlug/$roomId/$attachmentId'
     | '/community/$listingId/files/$'
     | '/community/$listingId/assets/$'
     | '/community/$listingId/icon/$iconCommit'
@@ -3957,6 +3993,7 @@ export interface FileRouteTypes {
     | '/blog/category/$category'
     | '/blog/series/$series'
     | '/blog_/$slug_/og.png'
+    | '/chat-session_/$orgSlug/$roomId'
     | '/community_/$listingId_/og.png'
     | '/dev/mockups/$'
     | '/docs_/$slug_/og.png'
@@ -3984,6 +4021,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/agents'
     | '/_app/@{$orgSlug}_/-/apps'
     | '/_app/@{$orgSlug}_/-/billing'
+    | '/_app/@{$orgSlug}_/-/chat'
     | '/_app/@{$orgSlug}_/-/collaborators'
     | '/_app/@{$orgSlug}_/-/credentials'
     | '/_app/@{$orgSlug}_/-/credits'
@@ -4052,6 +4090,7 @@ export interface FileRouteTypes {
     | '/account_/mcp-servers_/logos_/$serverId'
     | '/account_/mcp-servers_/oauth_/callback'
     | '/blog_/category/$category_/rss.xml'
+    | '/chat-assets_/$orgSlug/$roomId/$attachmentId'
     | '/community_/$listingId/files/$'
     | '/community_/$listingId_/assets_/$'
     | '/community_/$listingId_/icon_/$iconCommit'
@@ -4237,6 +4276,7 @@ export interface RootRouteChildren {
   BlogCategoryCategoryRoute: typeof BlogCategoryCategoryRoute
   BlogSeriesSeriesRoute: typeof BlogSeriesSeriesRoute
   BlogSlugOgDotpngRoute: typeof BlogSlugOgDotpngRoute
+  ChatSessionOrgSlugRoomIdRoute: typeof ChatSessionOrgSlugRoomIdRoute
   CommunityListingIdOgDotpngRoute: typeof CommunityListingIdOgDotpngRoute
   DevMockupsSplatRoute: typeof DevMockupsSplatRoute
   DocsSlugOgDotpngRoute: typeof DocsSlugOgDotpngRoute
@@ -4259,6 +4299,7 @@ export interface RootRouteChildren {
   AccountMcpServersLogosServerIdRoute: typeof AccountMcpServersLogosServerIdRoute
   AccountMcpServersOauthCallbackRoute: typeof AccountMcpServersOauthCallbackRoute
   BlogCategoryCategoryRssDotxmlRoute: typeof BlogCategoryCategoryRssDotxmlRoute
+  ChatAssetsOrgSlugRoomIdAttachmentIdRoute: typeof ChatAssetsOrgSlugRoomIdAttachmentIdRoute
   CommunityListingIdAssetsSplatRoute: typeof CommunityListingIdAssetsSplatRoute
   CommunityListingIdIconIconCommitRoute: typeof CommunityListingIdIconIconCommitRoute
   CommunityListingIdRawSplatRoute: typeof CommunityListingIdRawSplatRoute
@@ -5478,6 +5519,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BlogSlugOgDotpngRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/chat-session_/$orgSlug/$roomId': {
+      id: '/chat-session_/$orgSlug/$roomId'
+      path: '/chat-session/$orgSlug/$roomId'
+      fullPath: '/chat-session/$orgSlug/$roomId'
+      preLoaderRoute: typeof ChatSessionOrgSlugRoomIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/community_/$listingId_/og.png': {
       id: '/community_/$listingId_/og.png'
       path: '/community/$listingId/og.png'
@@ -5658,6 +5706,13 @@ declare module '@tanstack/react-router' {
       path: '/@{$orgSlug}/-/billing'
       fullPath: '/@{$orgSlug}/-/billing'
       preLoaderRoute: typeof AppAtChar123orgSlugChar125BillingRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/@{$orgSlug}_/-/chat': {
+      id: '/_app/@{$orgSlug}_/-/chat'
+      path: '/@{$orgSlug}/-/chat'
+      fullPath: '/@{$orgSlug}/-/chat'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125ChatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/@{$orgSlug}_/-/collaborators': {
@@ -6141,6 +6196,13 @@ declare module '@tanstack/react-router' {
       path: '/blog/category/$category/rss.xml'
       fullPath: '/blog/category/$category/rss.xml'
       preLoaderRoute: typeof BlogCategoryCategoryRssDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat-assets_/$orgSlug/$roomId/$attachmentId': {
+      id: '/chat-assets_/$orgSlug/$roomId/$attachmentId'
+      path: '/chat-assets/$orgSlug/$roomId/$attachmentId'
+      fullPath: '/chat-assets/$orgSlug/$roomId/$attachmentId'
+      preLoaderRoute: typeof ChatAssetsOrgSlugRoomIdAttachmentIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/community_/$listingId/files/$': {
@@ -6633,6 +6695,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125AgentsRoute: typeof AppAtChar123orgSlugChar125AgentsRoute
   AppAtChar123orgSlugChar125AppsRoute: typeof AppAtChar123orgSlugChar125AppsRoute
   AppAtChar123orgSlugChar125BillingRoute: typeof AppAtChar123orgSlugChar125BillingRoute
+  AppAtChar123orgSlugChar125ChatRoute: typeof AppAtChar123orgSlugChar125ChatRoute
   AppAtChar123orgSlugChar125CollaboratorsRoute: typeof AppAtChar123orgSlugChar125CollaboratorsRoute
   AppAtChar123orgSlugChar125CredentialsRoute: typeof AppAtChar123orgSlugChar125CredentialsRoute
   AppAtChar123orgSlugChar125CreditsRoute: typeof AppAtChar123orgSlugChar125CreditsRoute
@@ -6803,6 +6866,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAtChar123orgSlugChar125AppsRoute: AppAtChar123orgSlugChar125AppsRoute,
   AppAtChar123orgSlugChar125BillingRoute:
     AppAtChar123orgSlugChar125BillingRoute,
+  AppAtChar123orgSlugChar125ChatRoute: AppAtChar123orgSlugChar125ChatRoute,
   AppAtChar123orgSlugChar125CollaboratorsRoute:
     AppAtChar123orgSlugChar125CollaboratorsRoute,
   AppAtChar123orgSlugChar125CredentialsRoute:
@@ -7158,6 +7222,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogCategoryCategoryRoute: BlogCategoryCategoryRoute,
   BlogSeriesSeriesRoute: BlogSeriesSeriesRoute,
   BlogSlugOgDotpngRoute: BlogSlugOgDotpngRoute,
+  ChatSessionOrgSlugRoomIdRoute: ChatSessionOrgSlugRoomIdRoute,
   CommunityListingIdOgDotpngRoute: CommunityListingIdOgDotpngRoute,
   DevMockupsSplatRoute: DevMockupsSplatRoute,
   DocsSlugOgDotpngRoute: DocsSlugOgDotpngRoute,
@@ -7185,6 +7250,8 @@ const rootRouteChildren: RootRouteChildren = {
   AccountMcpServersLogosServerIdRoute: AccountMcpServersLogosServerIdRoute,
   AccountMcpServersOauthCallbackRoute: AccountMcpServersOauthCallbackRoute,
   BlogCategoryCategoryRssDotxmlRoute: BlogCategoryCategoryRssDotxmlRoute,
+  ChatAssetsOrgSlugRoomIdAttachmentIdRoute:
+    ChatAssetsOrgSlugRoomIdAttachmentIdRoute,
   CommunityListingIdAssetsSplatRoute: CommunityListingIdAssetsSplatRoute,
   CommunityListingIdIconIconCommitRoute: CommunityListingIdIconIconCommitRoute,
   CommunityListingIdRawSplatRoute: CommunityListingIdRawSplatRoute,

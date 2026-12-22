@@ -6,6 +6,7 @@
  */
 
 const resourceActions = {
+	chat: ['read', 'write', 'delete', 'manage_access'],
 	file: ['read', 'comment', 'write', 'delete', 'manage_access'],
 	package: ['read', 'execute', 'write', 'delete', 'publish', 'manage_access'],
 	app: ['read', 'execute', 'write', 'delete', 'manage_access'],
@@ -87,6 +88,7 @@ type ResourcePermission = {
  * are made at signup, so they have none.
  */
 const creatableResourceTypes = [
+	'chat',
 	'file',
 	'package',
 	'secret',

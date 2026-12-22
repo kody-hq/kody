@@ -39,6 +39,7 @@ import {
 	profileAgentHints,
 	profileStatusExplanation,
 	profileStatusLabel,
+	profileTokenScopes,
 	profileTreeMaxDepth,
 	subProfileBlock,
 	subProfileBlockMessage,
@@ -783,6 +784,7 @@ function ProfileDetail(props: {
 }
 
 function grantResourceLabel(type: string) {
+	if (type === 'chat') return 'Chat room'
 	return type === 'execution_context'
 		? 'Execution context'
 		: type[0]?.toUpperCase() + type.slice(1)
@@ -986,7 +988,7 @@ function AddProfileGrantForm(props: {
 						description={
 							props.parentName
 								? `Only grants every parent profile still holds are offered. A new grant replaces this profile’s grant on that resource.`
-								: 'A package, credential, or org-level permission you hold. A new grant replaces this profile’s grant on that resource.'
+								: 'Choose a package, credential, chat room, or organization permission you hold. A new grant replaces this profile’s grant on that resource.'
 						}
 					>
 						<Select
@@ -1213,8 +1215,6 @@ function RevokeProfileButton(props: {
 	)
 }
 
-const defaultTokenScopes = ['org:read', 'org:execute']
-
 function ProfileTokens(props: {
 	orgSlug: string
 	profile: ProfileItem
@@ -1223,19 +1223,10 @@ function ProfileTokens(props: {
 	onChange: () => Promise<unknown>
 }) {
 	const { profile } = props
-	const scopeChoices = useMemo(
-		() =>
-			[
-				...new Set([
-					...defaultTokenScopes,
-					...profile.grants.flatMap((grant) => grant.permissions),
-				]),
-			].sort(),
-		[profile.grants],
-	)
+	const { selected, choices: scopeChoices } = profileTokenScopes(profile)
 	const [name, setName] = useState(profile.name)
 	const [lifetime, setLifetime] = useState<'short' | 'long'>('short')
-	const [scopes, setScopes] = useState<Set<string>>(() => new Set(scopeChoices))
+	const [scopes, setScopes] = useState(selected)
 	const [secret, setSecret] = useState<string | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [pending, setPending] = useState(false)
@@ -1390,6 +1381,12 @@ function ProfileTokens(props: {
 					</Field>
 					<fieldset css={fieldsetCss}>
 						<legend css={fieldLabelCss}>Scopes</legend>
+						{selected.has('chat:create') ? (
+							<p css={{ margin: 0, color: colors.textMuted }}>
+								Creating a room requires chat:read so the profile can open it.
+								Select chat:write to send messages.
+							</p>
+						) : null}
 						{scopeChoices.map((scope) => (
 							<label key={scope} css={checkLabelCss}>
 								<Checkbox

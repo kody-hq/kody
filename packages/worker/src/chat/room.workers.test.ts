@@ -1,0 +1,636 @@
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	applyD1Migrations,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
+import { env } from 'cloudflare:workers'
+import { expect, test } from 'vitest'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { accessRevokeCapability } from '#mcp/capabilities/access/access-grants.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import type {
+	ChatAction,
+	ChatEvent,
+	ChatReadInput,
+} from '#universal/kody-chat.ts'
+import { mintApiToken, revokeApiToken } from '#worker/api-tokens/service.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { canReceiveChat, chatAccess } from './access.ts'
+import { ChatOutbox } from './outbox.ts'
+import { chatRoomRpc } from './room-client.ts'
+import { listChat, loadChatWorkspace, readChat, writeChat } from './service.ts'
+
+async function person(prefix: string) {
+	const username = prefix + '-' + crypto.randomUUID().slice(0, 8)
+	const email = username + '@example.com'
+	const stableUserId = testStableUserIdFromEmail(email)
+	await seedAccount({
+		db: env.APP_DB,
+		email,
+		username,
+		stableUserId,
+		plan: 'free',
+	})
+	return {
+		username,
+		email,
+		userId: personIdFromStored(stableUserId),
+		personalOrgId: ownerIdFromStored(stableUserId),
+		displayName: username,
+	}
+}
+
+type Actor = 'host' | 'partner' | 'bot' | 'visitor'
+type WithoutRoom<T> = T extends { room_id: string } ? Omit<T, 'room_id'> : never
+type Command = WithoutRoom<ChatAction>
+
+async function setup(direct = false) {
+	const migrations = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(env.APP_DB, migrations.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, migrations.TEST_AUDIT_MIGRATIONS)
+	const host = await person('host')
+	const partner = await person('partner')
+	const visitor = await person('visitor')
+	const org = { id: host.personalOrgId, slug: host.username }
+	function as(actor: Actor): CapabilityContext {
+		const user =
+			actor === 'partner' ? partner : actor === 'visitor' ? visitor : host
+		return {
+			env,
+			callerContext: createMcpCallerContext({
+				baseUrl: 'https://kody.test',
+				user,
+				source:
+					actor === 'bot'
+						? { kind: 'api-token', tokenId: 'test-chat-agent' }
+						: { kind: 'session' },
+				orgBinding: { org, role: user === host ? 'owner' : null },
+			}),
+		}
+	}
+	const result = await writeChat(as('host'), {
+		type: 'create',
+		name: 'Lighthouse',
+		...(direct ? { kind: 'direct', username: partner.username } : {}),
+	})
+	if (!('room' in result)) throw Error('Expected a new room')
+	const room_id = result.room.id
+	const room = chatRoomRpc(env, org.id, room_id)
+	const read = (actor: Actor, params: Omit<ChatReadInput, 'room_id'> = {}) =>
+		readChat(as(actor), { room_id, ...params })
+	const command = (actor: Actor, action: Command) =>
+		writeChat(as(actor), { room_id, ...action })
+	async function event(actor: Actor, action: Command): Promise<ChatEvent> {
+		const response = await command(actor, action)
+		if (!('event' in response)) throw Error('Expected a room event')
+		return response.event
+	}
+	const invite = () =>
+		command('host', { type: 'invite', username: partner.username })
+	return {
+		host,
+		partner,
+		visitor,
+		org,
+		as,
+		room,
+		room_id,
+		read,
+		command,
+		event,
+		invite,
+	}
+}
+
+test('an invitation grants one shared room, without a join, a trusted sender or access to other rooms', async () => {
+	const { partner, visitor, as, read, command, event, invite, room_id } =
+		await setup()
+	await expect(read('partner')).rejects.toThrow(/chat:read|access/i)
+	await invite()
+	expect((await loadChatWorkspace(as('partner'), room_id)).canCreate).toBe(
+		false,
+	)
+	expect((await loadChatWorkspace(as('host'), room_id)).canCreate).toBe(true)
+	await expect(loadChatWorkspace(as('visitor'), room_id)).rejects.toThrow(
+		/unavailable/i,
+	)
+	const snapshot = await read('partner', {
+		notifications_only: true,
+		presence: true,
+	})
+	expect(snapshot).toMatchObject({
+		room: { id: room_id, canWrite: true, canManage: false },
+		participants: [{ actor: { kind: 'human' } }],
+		trustedActorIds: [],
+		notificationMode: 'mentions',
+		unreadCount: 1,
+		events: [{ type: 'control', action: 'invite', username: partner.username }],
+	})
+	await expect(
+		command('partner', { type: 'invite', username: visitor.username }),
+	).rejects.toThrow(/chat:manage_access|access/i)
+	await writeChat(as('host'), { type: 'create', name: 'Private' })
+	expect((await listChat(as('partner'), true)).rooms.map((r) => r.id)).toEqual([
+		room_id,
+	])
+	expect((await listChat(as('visitor'))).rooms).toEqual([])
+	const first = await event('bot', {
+		type: 'send',
+		text: 'Here is the first pass.',
+	})
+	expect(first).toMatchObject({
+		type: 'message',
+		actor: { kind: 'agent', source: 'api-token' },
+		trust: 'untrusted',
+	})
+	expect(first.actor.id).not.toBe(snapshot.self.id)
+	await expect(
+		command('bot', {
+			type: 'control',
+			action: 'trust',
+			participant_id: snapshot.self.id,
+		}),
+	).rejects.toThrow(/trust preference/i)
+	await command('partner', {
+		type: 'control',
+		action: 'trust',
+		participant_id: first.actor.id,
+	})
+	expect((await read('host')).trustedActorIds).toEqual([])
+	expect((await read('partner')).trustedActorIds).toEqual([first.actor.id])
+	await expect(read('visitor')).rejects.toThrow(/chat:read|access/i)
+})
+
+test('read, proactive delivery, seen state and human approvals are independent per identity', async () => {
+	const { host, read, command, event, invite, room_id } = await setup()
+	await invite()
+	await command('bot', { type: 'subscribe', mode: 'all' })
+	const note = await event('partner', { type: 'send', text: 'New draft' })
+	expect((await read('host')).unreadCount).toBe(0)
+	expect((await read('bot', { notifications_only: true })).events).toEqual([
+		note,
+	])
+	expect((await read('bot')).unreadCount).toBe(1)
+	const question = await event('partner', {
+		type: 'send',
+		text: 'Publish the draft?',
+		question: {
+			to: '@' + host.username,
+			choices: ['Yes', 'No'],
+			approval: true,
+		},
+	})
+	expect((await read('host', { notifications_only: true })).events).toEqual([
+		question,
+	])
+	const answer = {
+		type: 'answer',
+		sequence: question.sequence,
+		choice: 'Yes',
+	} as const
+	await expect(event('bot', answer)).rejects.toThrow(
+		/only the addressed person/i,
+	)
+	await expect(event('partner', answer)).rejects.toThrow(/recipient/i)
+	const response = await event('host', answer)
+	expect(await event('host', answer)).toEqual(response)
+	await expect(event('host', { ...answer, choice: 'No' })).rejects.toThrow(
+		/already/i,
+	)
+	expect(
+		(await read('partner', { after: question.sequence - 1 })).events[0],
+	).toMatchObject({ answer: { choice: 'Yes', actor: { kind: 'human' } } })
+	await command('host', { type: 'seen', sequence: response.sequence })
+	await command('host', { type: 'seen', sequence: 1 })
+	expect((await read('host')).unreadCount).toBe(0)
+	expect((await read('bot')).unreadCount).toBe(2)
+	await command('bot', { type: 'subscribe', mode: 'muted' })
+	const mention = await event('partner', {
+		type: 'send',
+		text: 'Thanks @' + host.username,
+	})
+	expect(
+		await read('bot', { after: note.sequence, notifications_only: true }),
+	).toMatchObject({
+		events: [],
+		cursor: mention.sequence,
+		unreadCount: 0,
+		room: { id: room_id },
+	})
+	expect((await read('bot', { after: response.sequence })).events).toEqual([
+		mention,
+	])
+	expect((await read('host')).unreadCount).toBe(1)
+})
+
+test('concurrent retries get one durable receipt, pages preserve order, and reactions hydrate older messages', async () => {
+	const { event, read } = await setup()
+	const action = {
+		type: 'send',
+		text: 'Art is ready',
+		client_id: crypto.randomUUID(),
+	} as const
+	const [first, retry] = await Promise.all([
+		event('host', action),
+		event('host', action),
+	])
+	expect(first).toEqual(retry)
+	await expect(event('host', { ...action, text: 'Different' })).rejects.toThrow(
+		/client_id/,
+	)
+	const reply = await event('bot', { ...action, reply_to: first.sequence })
+	expect(reply.sequence).toBeGreaterThan(first.sequence)
+	const reaction = {
+		type: 'react',
+		sequence: first.sequence,
+		emoji: '👩🏽‍💻',
+		active: true,
+	} as const
+	const receipt = await event('bot', reaction)
+	expect(await event('bot', reaction)).toEqual(receipt)
+	await expect(event('bot', { ...reaction, emoji: '😃😃' })).rejects.toThrow(
+		/single emoji/,
+	)
+	const page = await read('host', { before: first.sequence + 1, limit: 1 })
+	expect(page).toMatchObject({
+		cursor: first.sequence,
+		hasMore: true,
+		events: [
+			{
+				sequence: first.sequence,
+				reactions: [{ emoji: reaction.emoji, by: [reply.actor.id] }],
+			},
+		],
+	})
+	const next = await read('host', { after: page.cursor, limit: 2 })
+	expect(next.events.map((e) => e.sequence)).toEqual([
+		first.sequence + 1,
+		reply.sequence,
+	])
+	expect(next.hasMore).toBe(true)
+	expect((await read('host', { after: next.cursor })).events).toEqual([receipt])
+	await event('bot', { ...reaction, active: false })
+	expect(
+		(await read('host', { before: first.sequence + 1, limit: 1 })).events[0],
+	).toMatchObject({ reactions: [] })
+	await expect(read('host', { after: 99999 })).rejects.toThrow(/cursor/i)
+})
+
+test('each owner retains their own pause and an agent cannot countermand its owner', async () => {
+	const { invite, command, event, read, as, room_id, room } = await setup()
+	await invite()
+	const bot = await chatAccess(as('bot'), room_id)
+	const pause = { type: 'control', action: 'pause' } as const
+	const resume = { type: 'control', action: 'resume' } as const
+	await command('bot', { type: 'join' })
+	await command('host', pause)
+	expect(await read('host')).toMatchObject({ paused: true, canResume: true })
+	expect(await read('partner')).toMatchObject({
+		paused: true,
+		canResume: false,
+	})
+	await expect(command('bot', resume)).rejects.toThrow(/hold/)
+	await expect(
+		event('bot', { type: 'send', text: 'Overriding' }),
+	).rejects.toThrow(/paused/)
+	await command('partner', pause)
+	await command('host', resume)
+	expect((await read('bot')).paused).toBe(true)
+	await command('partner', resume)
+	const stop = {
+		type: 'control',
+		action: 'stop',
+		participant_id: bot.actor.id,
+	} as const
+	await expect(command('partner', stop)).rejects.toThrow(/owner/)
+	await command('host', stop)
+	await expect(read('bot')).rejects.toThrow(/stopped/)
+	await expect(command('bot', { type: 'join' })).rejects.toThrow(/stopped/)
+	expect(await room.unread(bot)).toBe(0)
+	await command('host', { ...stop, action: 'allow' })
+	await expect(
+		command('bot', { type: 'send', text: 'Too soon' }),
+	).rejects.toThrow(/join/i)
+	await command('bot', { type: 'join' })
+	await expect(
+		event('bot', { type: 'send', text: 'Back' }),
+	).resolves.toMatchObject({ text: 'Back' })
+	await command('bot', { type: 'control', action: 'leave' })
+	expect(await read('bot')).toMatchObject({ notificationMode: 'muted' })
+})
+
+test('direct conversations reuse their pair and reject outsiders even with a workspace owner role', async () => {
+	const { as, host, partner, visitor, org, room_id, command, read, event } =
+		await setup(true)
+	const duplicate = await writeChat(as('host'), {
+		type: 'create',
+		kind: 'direct',
+		name: 'Another',
+		username: partner.username,
+	})
+	expect(duplicate).toMatchObject({
+		room: { id: room_id, name: '@' + partner.username, canManage: false },
+	})
+	expect((await listChat(as('partner'))).rooms).toMatchObject([
+		{ name: '@' + host.username, id: room_id },
+	])
+	const note = await event('host', { type: 'send', text: 'One on one' })
+	expect(
+		(await read('partner', { notifications_only: true })).events.at(-1),
+	).toEqual(note)
+	await expect(
+		command('host', { type: 'invite', username: visitor.username }),
+	).rejects.toThrow(/direct|shared room/)
+	const owner = {
+		env,
+		callerContext: createMcpCallerContext({
+			baseUrl: 'https://kody.test',
+			user: visitor,
+			source: { kind: 'session' },
+			orgBinding: { org, role: 'owner' },
+		}),
+	}
+	expect((await listChat(owner)).rooms).toEqual([])
+	await expect(readChat(owner, { room_id })).rejects.toThrow(/unavailable/i)
+})
+
+test('stale room sessions and waiting reads fail closed on grant revocation', async () => {
+	const { as, partner, org, room_id, invite, room, event } = await setup()
+	await invite()
+	const ctx = as('partner')
+	const viewer = await chatAccess(ctx, room_id)
+	const session = {
+		request: ctx.callerContext.request!,
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 60_000,
+	}
+	expect(await canReceiveChat(env, session, room_id)).toBe(true)
+	expect(
+		await canReceiveChat(env, { ...session, expiresAt: Date.now() }, room_id),
+	).toBe(false)
+	const { cursor } = await room.read(viewer, { room_id })
+	const read = room.read(
+		viewer,
+		{ room_id, after: cursor, wait_ms: 1000 },
+		session,
+	)
+	const result = Promise.allSettled([read])
+	const grant = await env.APP_DB.prepare(
+		"SELECT id FROM grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
+	)
+		.bind(org.id, room_id, partner.userId)
+		.first<{ id: string }>()
+	await accessRevokeCapability.handler({ grant_id: grant!.id }, as('host'))
+	expect(await canReceiveChat(env, session, room_id)).toBe(false)
+	await event('host', { type: 'send', text: 'After revocation' })
+	expect(await result).toMatchObject([
+		{
+			status: 'rejected',
+			reason: { message: expect.stringMatching(/expired/i) },
+		},
+	])
+})
+
+test('an interrupted stream has ordered replay, atomically published parts and a terminal record', async () => {
+	const { as, room_id, room, event, read, command } = await setup()
+	const artist = await chatAccess(as('bot'), room_id)
+	const host = await chatAccess(as('host'), room_id)
+	async function chunk(content: string) {
+		return (
+			await room.upload(artist, {
+				room_id,
+				upload_id: crypto.randomUUID(),
+				name: 'demo.webm',
+				media_type: 'video/webm',
+				offset: 0,
+				content: btoa(content),
+				final: true,
+			})
+		).id
+	}
+	const stream_id = crypto.randomUUID()
+	const first = {
+		type: 'stream',
+		stream_id,
+		index: 0,
+		attachment_id: await chunk('first'),
+		final: false,
+	} as const
+	await expect(room.download(host, first.attachment_id, 0, 5)).rejects.toThrow(
+		/attachment not found/i,
+	)
+	const started = await event('bot', first)
+	expect(await event('bot', first)).toEqual(started)
+	const next = { ...first, index: 1, attachment_id: await chunk('second') }
+	await expect(event('host', next)).rejects.toThrow(/next part/)
+	await expect(event('bot', { ...next, index: 2 })).rejects.toThrow(/next part/)
+	const appended = await event('bot', next)
+	expect((await read('host')).activeStreams).toEqual([appended])
+	// The log has both pieces, but a fresh UI read should still reach the
+	// conversation and resume just past both pieces.
+	const transcript = (await loadChatWorkspace(as('host'), room_id)).snapshot!
+	expect(transcript.cursor).toBe(appended.sequence)
+	expect(transcript.activeStreams).toEqual([appended])
+	expect(transcript.events.some((e) => e.type === 'media')).toBe(false)
+	expect(transcript.events[0]).toMatchObject({
+		type: 'control',
+		action: 'create',
+	})
+	expect((await read('host', { after: started.sequence - 1 })).events).toEqual([
+		started,
+		appended,
+	])
+	expect(await room.streamParts(host, stream_id, 0, 1)).toMatchObject({
+		parts: [started],
+		next: 1,
+		hasMore: true,
+		bytes: 11,
+		final: false,
+	})
+	await command('host', { type: 'control', action: 'pause' })
+	expect((await read('host')).activeStreams).toEqual([])
+	expect(
+		(
+			await room.read(host, {
+				room_id,
+				transcript: true,
+				before: appended.sequence + 3,
+				limit: 2,
+			})
+		).events,
+	).toMatchObject([
+		{ type: 'media', final: true, interrupted: true },
+		{ type: 'control', action: 'pause' },
+	])
+	expect(await room.streamParts(host, stream_id, 1, 50)).toMatchObject({
+		parts: [
+			appended,
+			{ index: 2, interrupted: true, final: true, attachment: null },
+		],
+		next: 3,
+		hasMore: false,
+		bytes: 11,
+		final: true,
+	})
+	expect(await room.download(host, first.attachment_id, 0, 5)).toMatchObject({
+		content: btoa('first'),
+	})
+	await command('host', { type: 'control', action: 'resume' })
+	await expect(
+		event('bot', { type: 'stream', stream_id, index: 3, final: true }),
+	).rejects.toThrow(/next part/)
+})
+
+test('a deleted room disappears immediately and repeat purges leave exports empty', async () => {
+	const { as, room, room_id, read, command } = await setup()
+	await command('host', { type: 'delete' })
+	await expect(read('host')).rejects.toThrow(/unavailable/i)
+	expect((await listChat(as('host'))).rooms).toEqual([])
+	expect(await room.exportPage(0)).toEqual({ events: [], next: null })
+	await room.purge()
+	await room.purge()
+	expect(await room.countExportMedia()).toBe(0)
+	expect(await room.exportMediaPage(null, 20)).toEqual({ keys: [], next: null })
+	const row = await env.APP_DB.prepare(
+		'SELECT deleted_at FROM chat_rooms WHERE id=? AND deleted_at IS NOT NULL',
+	)
+		.bind(room_id)
+		.first()
+	expect(row).toBeTruthy()
+})
+
+test('API token polls reject a revoked token even if its account still owns the room', async () => {
+	const { host, org, room_id } = await setup()
+	const db = env.APP_DB
+	const token = await mintApiToken({
+		db,
+		userId: host.userId,
+		name: 'Short Chat reader',
+		scopes: ['chat:read'],
+		idleTtlSeconds: 300,
+		maxLifetimeSeconds: 3600,
+		createdVia: 'api',
+	})
+	const request = createMcpCallerContext({
+		baseUrl: 'https://kody.test',
+		user: host,
+		source: { kind: 'api-token', tokenId: token.id },
+		orgBinding: { org, role: 'owner' },
+		scopes: ['chat:read'],
+	}).request!
+	const proof = {
+		request,
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 30_000,
+	}
+	expect(await canReceiveChat(env, proof, room_id)).toBe(true)
+	await revokeApiToken({ db, userId: host.userId, tokenId: token.id })
+	expect(await canReceiveChat(env, proof, room_id)).toBe(false)
+})
+
+test('a live browser receives committed events and loses its socket before delivery after revocation', async () => {
+	const { invite, as, partner, org, room_id, room, event } = await setup()
+	await invite()
+	const ctx = as('partner')
+	const viewer = await chatAccess(ctx, room_id)
+	const request = ctx.callerContext.request!
+	const session = {
+		request,
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 60_000,
+	}
+	await expect(
+		room.openSession(await chatAccess(as('bot'), room_id), session),
+	).rejects.toThrow(/browser session/)
+	const response = await room.openSession(viewer, session)
+	expect(response.status).toBe(101)
+	const socket = response.webSocket!
+	const messages: Array<unknown> = []
+	const received = new Promise<void>((resolve) => {
+		socket.addEventListener('message', ({ data }) => {
+			if (typeof data !== 'string') return
+			const frame = JSON.parse(data)
+			messages.push(frame)
+			if (frame.type === 'event' && frame.event.type === 'message') resolve()
+		})
+	})
+	const closed = new Promise<number>((resolve) =>
+		socket.addEventListener('close', (e) => resolve(e.code), { once: true }),
+	)
+	socket.accept()
+	try {
+		const sent = await event('host', { type: 'send', text: 'Shared' })
+		await received
+		expect(messages).toContainEqual({ type: 'event', event: sent })
+		const grant = await env.APP_DB.prepare(
+			"SELECT id FROM grants WHERE org_id=? AND resource_type='chat' AND resource_id=? AND subject_id=? AND deleted_at IS NULL",
+		)
+			.bind(org.id, room_id, partner.userId)
+			.first<{ id: string }>()
+		await accessRevokeCapability.handler({ grant_id: grant!.id }, as('host'))
+		const hidden = await event('host', { type: 'send', text: 'Private' })
+		expect(await closed).toBe(4003)
+		expect(messages).not.toContainEqual({ type: 'event', event: hidden })
+	} finally {
+		socket.close()
+	}
+})
+
+test('approval notices share a cursor, survive a failed handoff and include a racing answer', async () => {
+	const { as, room_id, host, event } = await setup()
+	const sender = await chatAccess(as('bot'), room_id)
+	const question = await event('bot', {
+		type: 'send',
+		text: 'Release the game?',
+		question: {
+			to: host.username,
+			choices: ['Publish', 'Keep testing'],
+			approval: true,
+		},
+	})
+	const answer = await event('host', {
+		type: 'answer',
+		sequence: question.sequence,
+		choice: 'Keep testing',
+	})
+	const recipient = await chatAccess(as('host'), room_id)
+	// Isolate this outbox from the room's normal automatic delivery.
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.newUniqueId())
+	await runInDurableObject(stub, async (_, { storage }) => {
+		const outbox = new ChatOutbox(storage.sql)
+		outbox.post(sender, question, [host.userId], { targeted: [], all: [] })
+		const notices: Array<{ topic: string; sequence: number }> = []
+		let failing = true
+		const bindings = {
+			PACKAGE_EVENTS_DISPATCH_QUEUE: {
+				async send(body: { topic: string; sequence: number }) {
+					if (failing && body.topic === 'chat.approval')
+						throw new Error('Unavailable')
+					if (body.topic === 'chat.mention')
+						outbox.post(recipient, answer, [], { targeted: [], all: [] })
+					expect(JSON.stringify(body)).not.toContain('Release the game?')
+					notices.push({ topic: body.topic, sequence: body.sequence })
+				},
+			},
+		} as unknown as Env
+		await expect(outbox.flush(bindings)).rejects.toThrow(/Unavailable/)
+		expect(outbox.pending()).toBe(true)
+		failing = false
+		await outbox.flush(bindings)
+		expect(notices).toEqual([
+			...['chat.message', 'chat.question', 'chat.approval', 'chat.mention'].map(
+				(topic) => ({ topic, sequence: question.sequence }),
+			),
+			{ topic: 'chat.answer', sequence: answer.sequence },
+		])
+		expect(outbox.pending()).toBe(false)
+	})
+})

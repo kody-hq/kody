@@ -11,6 +11,7 @@ export const softDeleteAppTables = [
 	'team_members',
 	'grants',
 	'org_user_budgets',
+	'chat_rooms',
 	'saved_packages',
 	'user_repos',
 	'webhook_endpoints',

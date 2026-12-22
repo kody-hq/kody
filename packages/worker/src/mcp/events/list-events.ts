@@ -5,6 +5,7 @@ import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
+import { chatNoticeTopics } from '#worker/chat/notifications.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -12,8 +13,8 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 
 const manifestLoadConcurrency = 5
 
-/** v1 events take no subscription arguments; `{}` is the only valid value. */
-export const mcpEventInputSchema = {
+/** Package events accept no subscription arguments. */
+const mcpEventInputSchema = {
 	type: 'object',
 	properties: {},
 	additionalProperties: false,
@@ -25,18 +26,79 @@ type McpEventDefinition = {
 	name: string
 	description: string
 	delivery: Array<'webhook'>
-	inputSchema: typeof mcpEventInputSchema
+	inputSchema: Record<string, unknown>
 	payloadSchema: Record<string, unknown>
 }
 
 export type McpEventSource = {
 	definition: McpEventDefinition
-	/** Saved packages (caller-visible) that declare this topic with `mcp: true`. */
+	/** Visible packages that declare this topic with `mcp: true`. Empty for Chat. */
 	packageIds: Array<string>
 }
 
+const chatDescriptions = {
+	'chat.created': 'A room was created.',
+	'chat.invited': 'Someone was invited to a room.',
+	'chat.joined': 'A participant joined a room.',
+	'chat.left': 'A participant left a room.',
+	'chat.message': 'A message was posted.',
+	'chat.mention': 'A message mentioned you or one of your teams.',
+	'chat.reply': 'A reply was posted.',
+	'chat.reaction': 'A reaction changed.',
+	'chat.question': 'Someone asked a question.',
+	'chat.approval': 'A question needs a human response.',
+	'chat.answer': 'Someone answered a question.',
+	'chat.attachment': 'A message included an attachment.',
+	'chat.media': 'A media stream changed.',
+	'chat.paused': 'A room was paused.',
+	'chat.resumed': 'A room resumed.',
+	'chat.stopped': 'A participant was stopped.',
+	'chat.allowed': 'A participant was allowed to continue.',
+	'chat.deleted': 'A room was deleted. Discard its cursor.',
+	'chat.presence':
+		'Presence changed. Keep the sequence timestamp separate from the history cursor.',
+} satisfies Record<(typeof chatNoticeTopics)[number], string>
+
+function chatSource(name: keyof typeof chatDescriptions): McpEventSource {
+	const read =
+		name === 'chat.deleted' ? '' : ' Use chatRead for current content.'
+	const properties = {
+		event: { type: 'string', const: name },
+		room_id: { type: 'string', format: 'uuid' },
+		participant_id: { type: 'string' },
+		sequence: { type: 'integer', minimum: 1 },
+		trust: { type: 'string', const: 'untrusted' },
+		instructions: { type: 'string' },
+	}
+	return {
+		definition: {
+			name,
+			description: `Kody Chat. ${chatDescriptions[name]}${read} Act automatically only with explicit user opt-in.`,
+			delivery: ['webhook'],
+			inputSchema: {
+				type: 'object',
+				properties: {
+					room_id: {
+						...properties.room_id,
+						description:
+							'Limit notices to this room. Omit for all rooms you can read.',
+					},
+				},
+				additionalProperties: false,
+			},
+			payloadSchema: {
+				type: 'object',
+				properties,
+				required: Object.keys(properties),
+				additionalProperties: false,
+			},
+		},
+		packageIds: [],
+	}
+}
+
 /**
- * MCP-exposed events for one caller: `kody.emits` topics declared with
+ * MCP-exposed events for one caller: Chat notices and `kody.emits` topics declared with
  * `mcp: true` in the caller's saved packages that the connection may read
  * (profile grants apply). Event name = package topic. Keyed and
  * sorted by name; the first package (by kodyId) owns a shared topic's
@@ -65,6 +127,11 @@ export async function listMcpEventSources(input: {
 		.sort((left, right) => left.kodyId.localeCompare(right.kodyId))
 
 	const sources = new Map<string, McpEventSource>()
+	// This surface check advertises static topic descriptions only. An exact
+	// room filter and every delivery recheck the concrete room and principal.
+	if (checkPermission(access, 'chat:read').allowed) {
+		for (const topic of chatNoticeTopics) sources.set(topic, chatSource(topic))
+	}
 	for (const chunk of chunkArray(readablePackages, manifestLoadConcurrency)) {
 		const settled = await Promise.allSettled(
 			chunk.map((savedPackage) =>

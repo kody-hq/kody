@@ -34,6 +34,7 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listGrants } from '#worker/orgs/access-writes.ts'
+import { chatGrantOptions } from '#worker/orgs/chat-grant-targets.ts'
 import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
@@ -41,6 +42,7 @@ import { countOrgMembers, grantRevokeAllowed } from './org-grants.ts'
 
 const maxPackageOptions = 200
 const maxCredentialOptions = 200
+const maxChatOptions = 200
 
 type AccessSubject = {
 	userId: string
@@ -176,7 +178,10 @@ export async function loadOrgSubjectAccessData(input: {
 	if (ref.kind === 'team' && !team) return null
 	const [canManage, allGrants, memberCount] = await Promise.all([
 		orgHasPermission(input.env, input.user, 'member:write'),
-		listOrgGrantsForView(db, input.org.id),
+		listOrgGrantsForView(db, input.org.id, undefined, {
+			env: input.env,
+			request: input.user.request,
+		}),
 		team ? 0 : countOrgMembers(db, input.org.id),
 	])
 	const grants: Array<OrgSubjectAccessGrant> = []
@@ -237,7 +242,10 @@ async function loadPersonAccess(input: {
 	const [canManage, teamIds, allGrants] = await Promise.all([
 		orgHasPermission(input.env, input.user, 'member:write'),
 		listSubjectTeamIds(db, input.org.id, subject.userId),
-		listOrgGrantsForView(db, input.org.id),
+		listOrgGrantsForView(db, input.org.id, undefined, {
+			env: input.env,
+			request: input.user.request,
+		}),
 	])
 	const grants: Array<OrgSubjectAccessGrant> = []
 	for (const grant of allGrants) {
@@ -305,13 +313,14 @@ export async function loadOrgSubjectGrantOptions(input: {
 	return loadGrantOptions(input, direct)
 }
 
-/** Packages and credentials in this organization the viewer may share. */
+/** Resources in this organization the viewer may share. */
 async function loadGrantOptions(
 	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
 	grants: ReadonlyArray<{ resourceType: string; resourceId: string }>,
 ): Promise<{
 	packages: Array<OrgSubjectAccessOption>
 	credentials: Array<OrgSubjectAccessOption>
+	chats: Array<OrgSubjectAccessOption>
 }> {
 	const db = input.env.APP_DB
 	const direct = new Set(
@@ -321,7 +330,7 @@ async function loadGrantOptions(
 		env: input.env,
 		request: input.user.request,
 	})
-	const [packageRows, credentials] = await Promise.all([
+	const [packageRows, credentials, rooms] = await Promise.all([
 		db
 			.prepare(
 				`SELECT id, name, kody_id, has_app FROM saved_packages
@@ -336,6 +345,12 @@ async function loadGrantOptions(
 				has_app: number | null
 			}>(),
 		loadCredentialOptions(input, access, direct),
+		chatGrantOptions(
+			db,
+			access,
+			'chat:manage_access',
+			maxChatOptions + direct.size,
+		),
 	])
 	const packages: Array<OrgSubjectAccessOption> = []
 	for (const row of packageRows.results ?? []) {
@@ -369,6 +384,16 @@ async function loadGrantOptions(
 	return {
 		packages,
 		credentials,
+		chats: [...rooms]
+			.filter(([id]) => !direct.has(`chat:${id}`))
+			.slice(0, maxChatOptions)
+			.map(([resourceId, label]) => ({
+				resourceType: 'chat',
+				resourceId,
+				label,
+				detail: null,
+				appGrantable: false,
+			})),
 	}
 }
 

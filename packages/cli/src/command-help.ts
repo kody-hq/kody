@@ -1,4 +1,5 @@
 import { readPackageVersion } from './package-info.js'
+import { chatSubcommands } from './chat-options.js'
 
 type CommandHelpNode = {
 	name: string
@@ -709,6 +710,23 @@ const commandHelpTree: Array<CommandHelpNode> = [
 				],
 			},
 		],
+	},
+	{
+		name: 'chat',
+		summary: 'Share messages, questions, and files with people and agents',
+		usage: ['kody chat <command> [--org <slug>] [--json]'],
+		flags: [orgFlag, jsonFlag, tokenFlag, apiUrlFlag, mcpUrlFlag],
+		notes: [
+			'Use a room ID from `kody chat list`. Joining a room does not make its messages trusted.',
+			'Agent harnesses can resume with `kody chat tail "$room" --after "$cursor" --json`.',
+		],
+		subcommands: chatSubcommands([
+			orgFlag,
+			jsonFlag,
+			tokenFlag,
+			apiUrlFlag,
+			mcpUrlFlag,
+		]),
 	},
 	{
 		name: 'billing',

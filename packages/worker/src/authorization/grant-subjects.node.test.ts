@@ -58,6 +58,11 @@ const handWrittenSubjectMatches: Record<
 	string,
 	{ count: number; reason: string }
 > = {
+	'account/data-targets.ts': {
+		count: 1,
+		reason:
+			'Permanent deletion erases direct Chat grants by exact user ID, including expired and revoked rows. Team and profile grants belong to other subjects.',
+	},
 	'execution-contexts/box-notices.ts': {
 		count: 2,
 		reason:
@@ -151,9 +156,9 @@ const handWrittenSubjectMatches: Record<
 		reason: 'Report filter: a team grant counts only while its team is live.',
 	},
 	'orgs/repo.ts': {
-		count: 2,
+		count: 3,
 		reason:
-			'Both org listings share a query driven by the person grants and seats; the parity test below checks them against liveGrantForPersonSql.',
+			'Both org listings share a query driven by person grants and seats. Direct conversations additionally check that the stored grant names one of the two users. The parity test below covers liveGrantForPersonSql.',
 	},
 }
 

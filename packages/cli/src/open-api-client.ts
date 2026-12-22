@@ -74,6 +74,8 @@ export type OpenApiClientInput = {
 	apiUrl?: string
 	token: string
 	fetchFn?: typeof fetch
+	/** Cancels route discovery and the operation, including a pending long poll. */
+	signal?: AbortSignal
 	/** Called once per HTTP exchange with its status, error code and request id. */
 	onHttpDebug?: (event: OpenApiHttpDebugEvent) => void
 	/**
@@ -86,6 +88,7 @@ export type OpenApiClientInput = {
 export class OpenApiError extends Error {
 	readonly status: number | null
 	readonly code: string | null
+	readonly retryAfterSeconds?: number
 	/** `X-Kody-Request-Id` from the failed response, when there was one. */
 	readonly requestId: string | null
 	/** `error.details.reason` from the failed response, when there was one. */
@@ -107,6 +110,7 @@ export class OpenApiError extends Error {
 		options: {
 			status?: number | null
 			code?: string | null
+			retryAfterSeconds?: number
 			requestId?: string | null
 			reason?: string | null
 			runId?: string | null
@@ -118,6 +122,7 @@ export class OpenApiError extends Error {
 		this.name = 'OpenApiError'
 		this.status = options.status ?? null
 		this.code = options.code ?? null
+		this.retryAfterSeconds = options.retryAfterSeconds
 		this.requestId = options.requestId ?? null
 		this.reason = options.reason ?? null
 		this.runId = options.runId ?? null
@@ -302,8 +307,15 @@ export async function openApiRequest(
 			const startedAt = Date.now()
 			let res: Response
 			try {
-				res = await fetchFn(url, { method, headers, body, redirect: 'error' })
+				res = await fetchFn(url, {
+					method,
+					headers,
+					body,
+					redirect: 'error',
+					...(input.signal ? { signal: input.signal } : {}),
+				})
 			} catch (error) {
+				input.signal?.throwIfAborted()
 				input.onHttpDebug?.({
 					...debugBase,
 					elapsedMs: Date.now() - startedAt,
@@ -340,7 +352,13 @@ export async function openApiRequest(
 		options: input.cpuBudgetRetry,
 	})
 	if (!response.ok) {
-		throw describeOpenApiFailure(response.status, responseBody, url, requestId)
+		throw describeOpenApiFailure(
+			response.status,
+			responseBody,
+			url,
+			requestId,
+			readRetryAfterSeconds(response.headers.get('retry-after')) ?? undefined,
+		)
 	}
 	return responseBody
 }
@@ -370,7 +388,11 @@ export async function callOpenApiOperation(
 	const apiUrl = input.apiUrl || defaultApiUrl
 	const operations =
 		input.operations ??
-		(await loadOpenApiOperations({ apiUrl, fetchFn: input.fetchFn }))
+		(await loadOpenApiOperations({
+			apiUrl,
+			fetchFn: input.fetchFn,
+			signal: input.signal,
+		}))
 	const route = operations.get(operationId)
 	if (!route) {
 		throw new OpenApiError(
@@ -386,6 +408,7 @@ export async function callOpenApiOperation(
 		token: input.token,
 		apiUrl,
 		fetchFn: input.fetchFn,
+		signal: input.signal,
 		...(input.onHttpDebug ? { onHttpDebug: input.onHttpDebug } : {}),
 		...(input.org ? { org: input.org } : {}),
 		method: built.method,
@@ -485,6 +508,7 @@ function readRetryAfterSeconds(value: string | null): number | null {
 export async function loadOpenApiOperations(input: {
 	apiUrl?: string
 	fetchFn?: typeof fetch
+	signal?: AbortSignal
 	/** Bypass cache (tests). */
 	bustCache?: boolean
 	/** Where the stale-route-map warning goes (default stderr). */
@@ -518,6 +542,7 @@ export async function loadOpenApiOperations(input: {
 		response = await fetchFn(url, {
 			method: 'GET',
 			redirect: 'error',
+			...(input.signal ? { signal: input.signal } : {}),
 			headers: {
 				accept: 'application/json',
 				...cliApiHeaders(),
@@ -525,6 +550,7 @@ export async function loadOpenApiOperations(input: {
 			},
 		})
 	} catch (error) {
+		input.signal?.throwIfAborted()
 		// A cold cache fails here; the API call it was resolving would hit the
 		// same unreachable origin.
 		if (persisted) return usePersisted(persisted.operations, 'unreachable')
@@ -555,7 +581,7 @@ export async function loadOpenApiOperations(input: {
 	if (!response.ok) {
 		throw new OpenApiError(
 			`Could not load OpenAPI from ${url.href} (${failure}).`,
-			{ status: response.status },
+			{ status: response.status, retryAfterSeconds: retryAfter ?? undefined },
 		)
 	}
 	const entry = {
@@ -831,12 +857,14 @@ function describeOpenApiFailure(
 	body: unknown,
 	url: URL,
 	requestId: string | null = null,
+	retryAfterSeconds?: number,
 ): OpenApiError {
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const meta = {
 		status,
 		code,
+		retryAfterSeconds,
 		requestId,
 		reason: failure?.reason ?? null,
 		runId: failure?.runId ?? null,

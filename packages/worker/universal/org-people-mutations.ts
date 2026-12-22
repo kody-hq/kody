@@ -51,7 +51,7 @@ export const grantOrganizationReadAccessSchema = z.object({
 })
 
 const orgSubjectAccessItemSchema = z.object({
-	resourceType: z.enum(['package', 'app', 'credential']),
+	resourceType: z.enum(['package', 'app', 'credential', 'chat']),
 	resourceId: z.string().trim().min(1),
 	preset: z.enum(['read', 'use', 'contribute', 'manage']),
 })

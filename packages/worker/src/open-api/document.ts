@@ -118,6 +118,7 @@ export type ResolvedApiOperation = {
 }
 
 const tagDescriptions: Record<ApiOperation['tag'], string> = {
+	chat: 'Rooms, direct conversations, resumable events, attachments and recordings.',
 	files:
 		'Private workspace files, immutable revisions, and conflict-aware saves.',
 	account: 'Account profile, usage, waiting items, export, and feedback.',

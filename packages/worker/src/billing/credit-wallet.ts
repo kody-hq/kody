@@ -11,6 +11,7 @@
  * `credit-debits.ts`.
  */
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
+import { chatDebitLabel, chatDebitMeter } from '#universal/chat-pricing.ts'
 import {
 	computeMonthlyOverage,
 	computeOverageWarningResourceLabels,
@@ -34,6 +35,8 @@ import {
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
+import { chatProgressStatement, loadChatCharges } from './chat-charges.ts'
+import type { UserMeterEnv } from '#worker/entitlements/user-meter-client.ts'
 
 type CreditWalletRow = {
 	user_id: string
@@ -149,13 +152,26 @@ export async function ensureCreditWallet(input: {
  */
 export async function forgiveUnchargedCreditUsage(input: {
 	db: D1Database
+	env?: UserMeterEnv
 	userId: string
 	entitlement: UserEntitlement
 	now: Date
 }): Promise<void> {
 	const nowIso = input.now.toISOString()
 	const statements: Array<D1PreparedStatement> = []
+	// Settlement and forgiveness must price the same standing storage,
+	// including quiet days before a top-up or newly eligible plan.
+	const chatCharges: Record<string, number> =
+		input.env?.USER_METER && input.entitlement.creditWallet !== 'none'
+			? await loadChatCharges({ ...input, env: input.env })
+			: {}
 	for (const month of creditDebitMonths(input.now)) {
+		const chatMicroUsd = chatCharges[month] ?? 0
+		if (chatMicroUsd > 0) {
+			statements.push(
+				chatProgressStatement({ ...input, month, next: chatMicroUsd }),
+			)
+		}
 		const usage = await readMonthlyComputeUsage({
 			db: input.db,
 			stableUserId: input.userId,
@@ -190,6 +206,7 @@ export async function forgiveUnchargedCreditUsage(input: {
  */
 export async function forgiveCreditUsageBeforeUnlock(input: {
 	db: D1Database
+	env?: UserMeterEnv
 	userId: string
 	current: UserEntitlementRow
 	next: UserEntitlementRow
@@ -212,6 +229,7 @@ export async function forgiveCreditUsageBeforeUnlock(input: {
 	if (previous.creditWallet !== 'none' || next.creditWallet === 'none') return
 	await forgiveUnchargedCreditUsage({
 		db: input.db,
+		env: input.env,
 		userId: input.userId,
 		entitlement: next,
 		now: input.now,
@@ -221,6 +239,7 @@ export async function forgiveCreditUsageBeforeUnlock(input: {
 /** Forgive uncharged usage when a credit is about to fund an empty wallet. */
 async function forgiveBeforeFunding(input: {
 	db: D1Database
+	env?: UserMeterEnv
 	userId: string
 	now: Date
 }) {
@@ -261,6 +280,7 @@ export type CreditTopUpResult = {
  */
 export async function applyCreditPayment(input: {
 	db: D1Database
+	env?: UserMeterEnv
 	userId: string
 	kind: Extract<CreditLedgerEntryKind, 'top_up' | 'auto_refill'>
 	amountCents: number
@@ -329,6 +349,7 @@ export type CreditAdminGrantResult = {
 
 export async function buildAdminCreditGrantStatements(input: {
 	db: D1Database
+	env: UserMeterEnv
 	recipientUserId: string
 	grantedByUserId: string
 	amountCents: number
@@ -345,6 +366,7 @@ export async function buildAdminCreditGrantStatements(input: {
 	const entryId = crypto.randomUUID()
 	await forgiveBeforeFunding({
 		db: input.db,
+		env: input.env,
 		userId: input.recipientUserId,
 		now: input.now,
 	})
@@ -392,6 +414,7 @@ export async function buildAdminCreditGrantStatements(input: {
  */
 export async function grantAdminCredits(input: {
 	db: D1Database
+	env: UserMeterEnv
 	recipientUserId: string
 	grantedByUserId: string
 	amountCents: number
@@ -469,21 +492,37 @@ export async function markCreditAutoRefillFailed(input: {
 		.run()
 }
 
+/** The Credits page can show the full month's Chat charges even when only
+ * the most recent ten ledger entries are displayed. */
+export async function monthlyCreditTotals(input: {
+	db: D1Database
+	userId: string
+	month: string
+}) {
+	const row = await input.db
+		.prepare(
+			`SELECT SUM(amount_micro_usd) FILTER (WHERE kind = 'auto_refill') AS refills,
+				SUM(-amount_micro_usd) FILTER (WHERE kind = 'debit' AND meter = ?) AS chat
+			 FROM credit_ledger_entries
+			 WHERE user_id = ? AND month = ?`,
+		)
+		.bind(chatDebitMeter, input.userId, input.month)
+		.first<{ refills: number | null; chat: number | null }>()
+	return {
+		refilledThisMonthCents: Math.round(
+			Number(row?.refills ?? 0) / microUsdPerCent,
+		),
+		chatDebitedMicroUsd: Number(row?.chat ?? 0),
+	}
+}
+
 /** Whole cents auto-refilled in one UTC month (for the monthly cap). */
 export async function sumCreditAutoRefillCents(input: {
 	db: D1Database
 	userId: string
 	month: string
 }): Promise<number> {
-	const row = await input.db
-		.prepare(
-			`SELECT COALESCE(SUM(amount_micro_usd), 0) AS total
-			 FROM credit_ledger_entries
-			 WHERE user_id = ? AND kind = 'auto_refill' AND month = ?`,
-		)
-		.bind(input.userId, input.month)
-		.first<{ total: number }>()
-	return Math.round(Number(row?.total ?? 0) / microUsdPerCent)
+	return (await monthlyCreditTotals(input)).refilledThisMonthCents
 }
 
 export async function countCreditAutoRefills(input: {
@@ -625,6 +664,7 @@ function describeLedgerEntry(entry: CreditLedgerEntry): string {
 				? signupWelcomeCreditNote
 				: 'Credits granted'
 		case 'debit': {
+			if (entry.meter === chatDebitMeter) return chatDebitLabel
 			if (entry.meter === 'customer_code_cpu_ms' && entry.units != null) {
 				return `CPU time · ${entry.units.toLocaleString('en-US')} ms`
 			}

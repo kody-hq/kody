@@ -21,6 +21,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { resolveOrgManagementAccess } from '#app/org-management-access.ts'
 import { revokeOrganizationGrants } from './org-grants.ts'
+import { loadProfileGrantOptions } from './profiles.ts'
 import {
 	grantOrganizationSubjectAccess,
 	loadOrgSubjectAccessData,
@@ -284,6 +285,94 @@ test('an Owner gives a member several packages, an app, and a credential in one 
 	expect(
 		changed?.grants.find((entry) => entry.resourceType === 'credential'),
 	).toMatchObject({ presetLabel: 'Manage' })
+})
+
+test('grant and profile pickers show only shareable rooms and permissions the viewer holds', async () => {
+	const { orgId, sqlite, ids, load, grant, subjectInput, revokeMany } =
+		await setup()
+	sqlite
+		.prepare(
+			`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, created_at, deleted_at)
+		 VALUES (?, 'room-a', 'Launch', 'room', ?, ?, NULL),
+		        (?, 'private', 'Private', 'direct', ?, ?, NULL),
+		        (?, 'deleted', 'Old', 'room', ?, ?, ?),
+		        (?, 'foreign', 'Elsewhere', 'room', ?, ?, NULL)`,
+		)
+		.run(
+			orgId,
+			ids.bea,
+			now,
+			orgId,
+			ids.bea,
+			now,
+			orgId,
+			ids.bea,
+			now,
+			now,
+			ids.bea,
+			ids.bea,
+			now,
+		)
+	const profileOptions = async (viewer: Person) => {
+		const { env, user } = await subjectInput(viewer, `user:${ids[viewer]}`)
+		const options = await loadProfileGrantOptions({
+			env,
+			user,
+			orgSlug: 'work-co',
+			request: new Request('https://kody.test/@work-co/-/profiles'),
+		})
+		if (!Array.isArray(options))
+			throw new Error('Expected profile grant options')
+		expect(
+			options.find((entry) => entry.resourceType === 'org')?.permissions,
+		).toContain('chat:create')
+		return options.filter((entry) => entry.resourceType === 'chat')
+	}
+	const room = { resourceType: 'chat', resourceId: 'room-a' } as const
+	const option = { ...room, label: 'Launch' }
+	expect((await load('bea', 'ann'))?.options?.chats).toEqual([
+		expect.objectContaining(option),
+	])
+	expect(await profileOptions('bea')).toEqual([
+		{
+			...option,
+			permissions: [
+				'chat:read',
+				'chat:write',
+				'chat:delete',
+				'chat:manage_access',
+			],
+		},
+	])
+	await grant('bea', 'cy', [{ ...room, preset: 'read' }])
+	expect(
+		(await load('ann', 'cy'))?.grants.map((entry) => entry.resourceType),
+	).toEqual(['package'])
+	expect(await profileOptions('ann')).toEqual([])
+
+	await grant('bea', 'ann', [{ ...room, preset: 'contribute' }])
+	const after = await load('bea', 'ann')
+	expect(after?.options?.chats).toEqual([])
+	expect(after?.grants).toEqual([
+		expect.objectContaining({
+			...room,
+			resourceLabel: 'Launch',
+			presetLabel: 'Contribute',
+			canRevoke: true,
+		}),
+	])
+	expect(await profileOptions('ann')).toEqual([
+		{ ...option, permissions: ['chat:read', 'chat:write'] },
+	])
+	expect((await load('ann', 'cy'))?.grants).toContainEqual(
+		expect.objectContaining({
+			...room,
+			resourceLabel: 'Launch',
+			canRevoke: false,
+		}),
+	)
+	await revokeMany('bea', [after!.grants[0]!.id])
+	expect(await profileOptions('ann')).toEqual([])
 })
 
 test('an outside collaborator with a grant has a page; a stranger and an Owner do not take grants', async () => {

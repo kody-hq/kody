@@ -2,7 +2,7 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 
 export type OrgCreatePermission = Extract<
 	OrgPermission,
-	'package:create' | 'secret:create' | 'integration:create'
+	'package:create' | 'secret:create' | 'integration:create' | 'chat:create'
 >
 
 /** Labels for the create permissions an organization grant may carry. */
@@ -27,6 +27,11 @@ export const orgCreateAccessOptions: ReadonlyArray<{
 		label: 'Connections and MCP servers',
 		description:
 			'Connect new OAuth accounts and add new MCP servers for this organization.',
+	},
+	{
+		permission: 'chat:create',
+		label: 'Chat rooms',
+		description: 'Create rooms. Members already have this permission.',
 	},
 ]
 

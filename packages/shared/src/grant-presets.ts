@@ -13,17 +13,19 @@ export const grantPresets = ['read', 'use', 'contribute', 'manage'] as const
 export type GrantPreset = (typeof grantPresets)[number]
 
 /**
- * Read is a package preset: read and fork the source without running it.
- * Other families keep Use as their smallest preset.
+ * Read allows reading a package without running it. Files and chat rooms
+ * also accept Read as a read-only preset.
  */
 const readByType: Partial<
 	Record<OrgResourceType, ReadonlyArray<OrgPermission>>
 > = {
 	package: ['package:read'],
 	file: ['file:read'],
+	chat: ['chat:read'],
 }
 
 const useByType: Record<OrgResourceType, ReadonlyArray<OrgPermission>> = {
+	chat: ['chat:read'],
 	file: ['file:read'],
 	package: ['package:read', 'package:execute'],
 	app: ['app:read', 'app:execute'],
@@ -40,6 +42,7 @@ const contributeExtraByType: Record<
 	OrgResourceType,
 	ReadonlyArray<OrgPermission>
 > = {
+	chat: ['chat:write'],
 	file: ['file:write', 'file:comment'],
 	package: ['package:write'],
 	app: [],
@@ -56,6 +59,7 @@ const manageExtraByType: Record<
 	OrgResourceType,
 	ReadonlyArray<OrgPermission>
 > = {
+	chat: ['chat:delete', 'chat:manage_access'],
 	file: ['file:delete', 'file:manage_access'],
 	package: ['package:delete', 'package:manage_access', 'package:publish'],
 	app: ['app:manage_access'],
@@ -75,6 +79,7 @@ const manageExtraByType: Record<
  * Read-only resource permissions an `org` grant may carry, so a Member can read
  * every resource of that type without Owner. None of them writes, runs, or
  * reveals a secret value. Left out: `secret:read` (reveals values),
+ * `chat:read` (rooms are shared individually),
  * `memory:read` (memories are personal, ADR 0072), and `execution_context:read`
  * (machines are listed per share, not org-wide).
  */
@@ -130,6 +135,7 @@ const orgResourceGrantable: ReadonlyArray<OrgPermission> = [
 	'org:delete',
 	'org:execute',
 	'package:create',
+	'chat:create',
 	'file:create',
 	'secret:create',
 	'integration:create',

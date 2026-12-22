@@ -1,0 +1,133 @@
+import { createServerFn } from '@tanstack/react-start'
+import { notFound } from '@tanstack/react-router'
+import { z } from 'zod'
+import {
+	chatActionSchema,
+	chatReadInput,
+	chatRoomInput,
+	type ChatAction,
+	type ChatActionResult,
+} from '#universal/kody-chat.ts'
+import { routes } from '#universal/routes.ts'
+
+const orgSlug = z.string().regex(/^[a-zA-Z0-9_-]+$/)
+
+const operations = {
+	create: 'chatCreate',
+	invite: 'chatInvite',
+	join: 'chatJoin',
+	send: 'chatSend',
+	react: 'chatReact',
+	answer: 'chatAnswer',
+	control: 'chatControl',
+	subscribe: 'chatSubscribe',
+	seen: 'chatSeen',
+	upload: 'chatUpload',
+	stream: 'chatStream',
+	delete: 'chatDelete',
+} satisfies Record<ChatAction['type'], string>
+
+export const chatAction = createServerFn({ method: 'POST' })
+	.validator(z.object({ orgSlug, action: chatActionSchema }))
+	.handler(async ({ data }): Promise<ChatActionResult> => {
+		const [
+			{ withWebsiteMutation },
+			{ callCapabilityAsWebsite },
+			{ chatDomain },
+			{ isMcpCallerError },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/website-capability.ts'),
+			import('../../src/mcp/capabilities/chat/domain.ts'),
+			import('../../src/errors/caller-error.ts'),
+		])
+		const { type, ...args } = data.action
+		const operation = operations[type]
+		const capability = chatDomain.capabilities.find((c) => c.name === operation)
+		if (!capability) throw new Error(`Missing capability ${operation}`)
+		try {
+			return await withWebsiteMutation(
+				{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+				async (context) =>
+					(await callCapabilityAsWebsite(
+						context,
+						capability,
+						args,
+					)) as ChatActionResult,
+			)
+		} catch (error) {
+			if (error instanceof Error && isMcpCallerError(error))
+				return { error: error.message }
+			throw error
+		}
+	})
+
+export const readChat = createServerFn({ method: 'GET' })
+	.validator(chatReadInput.omit({ presence: true }).extend({ orgSlug }))
+	.handler(async ({ data }) => {
+		const [{ withWebsiteRead }, { websiteCapabilityContext }, chat] =
+			await Promise.all([
+				import('./mutation-context.ts'),
+				import('../../src/app/website-capability.ts'),
+				import('../../src/chat/service.ts'),
+			])
+		return withWebsiteRead(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			(context) =>
+				chat.readChat(websiteCapabilityContext(context), {
+					...data,
+					transcript: true,
+				}),
+		)
+	})
+
+export const listChat = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug }))
+	.handler(async ({ data }) => {
+		const [{ withWebsiteRead }, { websiteCapabilityContext }, chat] =
+			await Promise.all([
+				import('./mutation-context.ts'),
+				import('../../src/app/website-capability.ts'),
+				import('../../src/chat/service.ts'),
+			])
+		return withWebsiteRead(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			(context) => chat.listChat(websiteCapabilityContext(context), true),
+		)
+	})
+
+export const loadChatPage = createServerFn({ method: 'GET' })
+	.validator(
+		z.object({ orgSlug, roomId: chatRoomInput.shape.room_id.optional() }),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ loadScopedCollection },
+			{ websiteCapabilityContext },
+			chat,
+			{ isMcpCallerError },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/website-capability.ts'),
+			import('../../src/chat/service.ts'),
+			import('../../src/errors/caller-error.ts'),
+		])
+		const { orgSlug, roomId } = data
+		const {
+			bindings: env,
+			user,
+			request,
+		} = await loadScopedCollection({
+			orgSlug,
+			section: 'chat',
+			returnTo:
+				routes.orgChat.href({ orgSlug }) + (roomId ? '?room=' + roomId : ''),
+		})
+		const ctx = websiteCapabilityContext({ env, user, request })
+		try {
+			return await chat.loadChatWorkspace(ctx, roomId)
+		} catch (error) {
+			if (isMcpCallerError(error)) throw notFound()
+			throw error
+		}
+	})

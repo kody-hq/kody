@@ -1,4 +1,6 @@
 import type { OrgResourceType } from '@kody-internal/shared/org-permissions.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { invalidateRequestPermissions } from '#worker/authorization/authorize.ts'
 import { type GrantResourceType, upsertGrant } from './access-writes.ts'
 import { grantProfileCreatorAccess } from '#worker/profiles/creator-grants.ts'
 import { orgAuditWriterForPerson, type OrgAuditWriter } from './org-audit.ts'
@@ -25,7 +27,7 @@ export type UserGrantState = 'live' | 'revoked' | 'none'
 
 /**
  * Give a non-owner member `manage` on what they just created, so a member
- * with `package:create` (or `secret:create`, `integration:create`) can keep
+ * with a creation permission such as `chat:create` can keep
  * using it. Owners already hold everything. An existing grant for the creator
  * is left alone. Idempotent: the backfill reuses it.
  */
@@ -43,6 +45,8 @@ export async function grantCreatorAccess(input: {
 	 * grant, even under an owner, since owner status does not reach a profile.
 	 */
 	creatorProfileId?: string | null
+	/** Refresh the creator's access when the same request will use the resource. */
+	creatorRequest?: RequestContext | null
 }): Promise<{ granted: number }> {
 	const creatorUserId = input.creatorUserId
 	if (!creatorUserId || input.resources.length === 0) return { granted: 0 }
@@ -59,7 +63,10 @@ export async function grantCreatorAccess(input: {
 			).granted
 		: 0
 	const person = await grantPersonCreatorAccess({ ...input, creatorUserId })
-	return { granted: person.granted + profileGranted }
+	const granted = person.granted + profileGranted
+	if (granted && input.creatorRequest)
+		invalidateRequestPermissions(input.creatorRequest)
+	return { granted }
 }
 
 async function grantPersonCreatorAccess(input: {

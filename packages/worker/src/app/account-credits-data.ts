@@ -31,7 +31,7 @@ import {
 import {
 	listCreditLedgerEntries,
 	readCreditWallet,
-	sumCreditAutoRefillCents,
+	monthlyCreditTotals,
 	toAccountCreditsLedgerItem,
 	type CreditWallet,
 } from '#worker/billing/credit-wallet.ts'
@@ -198,21 +198,22 @@ export async function loadAccountUsageCredits(input: {
 		}
 	}
 	const db = input.env.APP_DB
-	const [wallet, refilledThisMonthCents, recent] = await Promise.all([
-		input.wallet
-			? Promise.resolve(input.wallet)
-			: readCreditWallet(db, input.stableUserId),
-		sumCreditAutoRefillCents({
-			db,
-			userId: input.stableUserId,
-			month: utcMonthKey(input.now),
-		}),
-		listCreditLedgerEntries({
-			db,
-			userId: input.stableUserId,
-			limit: recentLedgerLimit,
-		}),
-	])
+	const [wallet, { refilledThisMonthCents, chatDebitedMicroUsd }, recent] =
+		await Promise.all([
+			input.wallet
+				? Promise.resolve(input.wallet)
+				: readCreditWallet(db, input.stableUserId),
+			monthlyCreditTotals({
+				db,
+				userId: input.stableUserId,
+				month: utcMonthKey(input.now),
+			}),
+			listCreditLedgerEntries({
+				db,
+				userId: input.stableUserId,
+				limit: recentLedgerLimit,
+			}),
+		])
 	return {
 		credits: {
 			eligible: true,
@@ -233,6 +234,7 @@ export async function loadAccountUsageCredits(input: {
 			},
 			notify: wallet.notify,
 			limits: listCreditsCeilingLimits(input.entitlement.seats),
+			chatDebitedMicroUsd,
 			debitMeters: input.computeOverage
 				? toCreditsDebitMeters(input.computeOverage.meters)
 				: [],

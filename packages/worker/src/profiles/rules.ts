@@ -50,6 +50,7 @@ export function isProfileOrgLevelPermission(permission: OrgPermission) {
 export const profileGrantResourceTypes = [
 	'org',
 	'package',
+	'chat',
 	'file',
 	'app',
 	'job',

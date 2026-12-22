@@ -92,6 +92,11 @@ const presetChoices: Record<
 		{ value: 'contribute', label: 'Contribute: use and update it' },
 		{ value: 'manage', label: 'Manage: also delete and share it' },
 	],
+	chat: [
+		{ value: 'read', label: 'Read messages' },
+		{ value: 'contribute', label: 'Contribute messages and replies' },
+		{ value: 'manage', label: 'Manage access and delete the room' },
+	],
 }
 
 function isEditableType(
@@ -100,6 +105,7 @@ function isEditableType(
 	return (
 		resourceType === 'package' ||
 		resourceType === 'app' ||
+		resourceType === 'chat' ||
 		resourceType === 'credential'
 	)
 }
@@ -153,6 +159,7 @@ const typeGroups = [
 	{ value: 'package', label: 'Packages' },
 	{ value: 'app', label: 'Package apps' },
 	{ value: 'credential', label: 'Credentials' },
+	{ value: 'chat', label: 'Chat rooms' },
 	{ value: 'other', label: 'Other resources' },
 ] as const
 
@@ -243,8 +250,15 @@ function OrgSubjectAccessContent({
 					grant.resourceId === result.resourceId &&
 					grant.resourceType === result.resourceType,
 			)?.resourceLabel ??
-			[...(options?.packages ?? []), ...(options?.credentials ?? [])].find(
-				(option) => option.resourceId === result.resourceId,
+			[
+				...(options?.packages ?? []),
+				...(options?.credentials ?? []),
+				...(options?.chats ?? []),
+			].find(
+				(option) =>
+					option.resourceId === result.resourceId &&
+					option.resourceType ===
+						(result.resourceType === 'app' ? 'package' : result.resourceType),
 			)?.label ??
 			result.resourceId
 		return result.resourceType === 'app' ? `the ${known} app` : known
@@ -625,6 +639,9 @@ function GrantAccessCell({
 		data.canManage &&
 		isEditableType(resourceType)
 	) {
+		// Read and Use give the same room access. Offer it once.
+		const current =
+			resourceType === 'chat' && grant.preset === 'use' ? 'read' : grant.preset
 		return (
 			<Select
 				aria-label={`Access to ${grant.resourceLabel}`}
@@ -632,7 +649,7 @@ function GrantAccessCell({
 				value={
 					change.isPending
 						? (change.variables?.items[0]?.preset ?? '')
-						: (grant.preset ?? '')
+						: (current ?? '')
 				}
 				disabled={change.isPending}
 				css={selectCss}
@@ -665,7 +682,7 @@ function GrantAccessCell({
 				)}
 				{presetChoices[resourceType].map((choice) => (
 					<option key={choice.value} value={choice.value}>
-						{choice.label.split(':')[0]}
+						{choice.value[0]!.toUpperCase() + choice.value.slice(1)}
 					</option>
 				))}
 			</Select>
@@ -773,9 +790,33 @@ function AddAccessForm({
 	const [packageIds, setPackageIds] = useState<Array<string>>([])
 	const [appIds, setAppIds] = useState<Array<string>>([])
 	const [credentialIds, setCredentialIds] = useState<Array<string>>([])
+	const [chatIds, setChatIds] = useState<Array<string>>([])
 	const [packagePreset, setPackagePreset] = useState<Preset>('use')
 	const [credentialPreset, setCredentialPreset] = useState<Preset>('use')
+	const [chatPreset, setChatPreset] = useState<Preset>('read')
 	const [message, setMessage] = useState<Message | null>(null)
+	const groups = [
+		{
+			type: 'credential',
+			title: 'Credentials',
+			accessLabel: 'Credential access',
+			options: options.credentials,
+			ids: credentialIds,
+			setIds: setCredentialIds,
+			preset: credentialPreset,
+			setPreset: setCredentialPreset,
+		},
+		{
+			type: 'chat',
+			title: 'Chat rooms',
+			accessLabel: 'Chat room access',
+			options: options.chats,
+			ids: chatIds,
+			setIds: setChatIds,
+			preset: chatPreset,
+			setPreset: setChatPreset,
+		},
+	] as const
 	const needle = filter.trim().toLowerCase()
 	const matches = (option: OrgSubjectAccessOption) =>
 		!needle ||
@@ -794,11 +835,13 @@ function AddAccessForm({
 				resourceId,
 				preset: 'use' as const,
 			})),
-		...credentialIds.map((resourceId) => ({
-			resourceType: 'credential' as const,
-			resourceId,
-			preset: credentialPreset,
-		})),
+		...groups.flatMap((group) =>
+			group.ids.map((resourceId) => ({
+				resourceType: group.type,
+				resourceId,
+				preset: group.preset,
+			})),
+		),
 	]
 	const toggle = (
 		set: (update: (current: Array<string>) => Array<string>) => void,
@@ -810,11 +853,12 @@ function AddAccessForm({
 				: [...current, id],
 		)
 	const nothingToGrant =
-		options.packages.length === 0 && options.credentials.length === 0
+		options.packages.length === 0 &&
+		groups.every((group) => !group.options.length)
 	return (
 		<AccountManagementPanel
 			title="Give access"
-			description={`Pick the packages and credentials ${label} should be able to use. Each one is its own grant, so you can trim it later.`}
+			description={`Choose packages, credentials, and chat rooms for ${label}. You can change each grant individually.`}
 		>
 			{nothingToGrant ? (
 				<p css={mutedCopyCss} data-testid="access-add-empty">
@@ -851,9 +895,11 @@ function AddAccessForm({
 									setAppIds((current) =>
 										current.filter((id) => !saved.has(`app:${id}`)),
 									)
-									setCredentialIds((current) =>
-										current.filter((id) => !saved.has(`credential:${id}`)),
-									)
+									for (const group of groups) {
+										group.setIds((current) =>
+											current.filter((id) => !saved.has(`${group.type}:${id}`)),
+										)
+									}
 									setMessage(summarize(result.results, labelFor))
 								},
 								onError: (error) => {
@@ -881,7 +927,7 @@ function AddAccessForm({
 						<Input
 							type="search"
 							value={filter}
-							placeholder="Search packages and credentials"
+							placeholder="Search packages, credentials, and chat rooms"
 							data-testid="access-add-filter"
 							onChange={(event) => setFilter(event.currentTarget.value)}
 						/>
@@ -963,52 +1009,56 @@ function AddAccessForm({
 							</Field>
 						</fieldset>
 					) : null}
-					{options.credentials.length > 0 ? (
-						<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-							<legend css={fieldLabelCss}>Credentials</legend>
-							<div css={checkListCss}>
-								{options.credentials.filter(matches).map((option) => (
-									<label
-										key={option.resourceId}
-										css={checkRowCss}
-										data-testid="access-add-credential"
-										data-resource-id={option.resourceId}
-									>
-										<Checkbox
-											checked={credentialIds.includes(option.resourceId)}
-											css={checkboxCss}
-											onChange={() =>
-												toggle(setCredentialIds, option.resourceId)
-											}
-										/>
-										<span css={checkTextCss}>
-											<span css={checkLabelCss}>{option.label}</span>
-											{option.detail &&
-											!option.label.includes(option.detail) ? (
-												<span css={fieldDescriptionCss}>{option.detail}</span>
-											) : null}
-										</span>
-									</label>
-								))}
-							</div>
-							<Field label="Credential access">
-								<Select
-									value={credentialPreset}
-									data-testid="access-add-credential-preset"
-									css={selectCss}
-									onChange={(event) =>
-										setCredentialPreset(event.currentTarget.value as Preset)
-									}
-								>
-									{presetChoices.credential.map((choice) => (
-										<option key={choice.value} value={choice.value}>
-											{choice.label}
-										</option>
+					{groups.map((group) =>
+						group.options.length > 0 ? (
+							<fieldset
+								key={group.type}
+								css={fieldsetCss}
+								disabled={mutation.isPending}
+							>
+								<legend css={fieldLabelCss}>{group.title}</legend>
+								<div css={checkListCss}>
+									{group.options.filter(matches).map((option) => (
+										<label
+											key={option.resourceId}
+											css={checkRowCss}
+											data-testid={`access-add-${group.type}`}
+											data-resource-id={option.resourceId}
+										>
+											<Checkbox
+												checked={group.ids.includes(option.resourceId)}
+												css={checkboxCss}
+												onChange={() => toggle(group.setIds, option.resourceId)}
+											/>
+											<span css={checkTextCss}>
+												<span css={checkLabelCss}>{option.label}</span>
+												{option.detail &&
+												!option.label.includes(option.detail) ? (
+													<span css={fieldDescriptionCss}>{option.detail}</span>
+												) : null}
+											</span>
+										</label>
 									))}
-								</Select>
-							</Field>
-						</fieldset>
-					) : null}
+								</div>
+								<Field label={group.accessLabel}>
+									<Select
+										value={group.preset}
+										data-testid={`access-add-${group.type}-preset`}
+										css={selectCss}
+										onChange={(event) =>
+											group.setPreset(event.currentTarget.value as Preset)
+										}
+									>
+										{presetChoices[group.type].map((choice) => (
+											<option key={choice.value} value={choice.value}>
+												{choice.label}
+											</option>
+										))}
+									</Select>
+								</Field>
+							</fieldset>
+						) : null,
+					)}
 					{message ? (
 						<AccountManagementMessage tone={message.tone}>
 							{message.text}

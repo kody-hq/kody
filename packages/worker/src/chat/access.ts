@@ -1,0 +1,267 @@
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { ChatActor, ChatRoomSummary } from '#universal/kody-chat.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	authorize,
+	checkPermission,
+	computeEffectivePermissions,
+	resourceListScope,
+	type EffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import {
+	getApiTokenRecord,
+	getApiTokenIssuedAtMs,
+	getApiTokenStatus,
+} from '#worker/api-tokens/service.ts'
+import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
+import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
+
+export type RoomRow = {
+	id: string
+	name: string
+	kind: 'room' | 'direct'
+	created_by: string
+	direct_user_id: string | null
+	created_at: string
+}
+
+export type ChatViewer = {
+	orgId: OwnerId
+	userId: PersonId
+	room: ChatRoomSummary
+	actor: ChatActor
+	directUserIds?: Array<string>
+	packageId?: string | null
+	resourceEventDepth?: number | null
+}
+export type ChatSession = {
+	request: RequestContext
+	issuedAt: number
+	expiresAt: number
+}
+function chatResource(orgId: OwnerId, id: string) {
+	return { type: 'chat' as const, id, orgId }
+}
+
+export function requireActor(request: RequestContext) {
+	if (!request.actor?.username || !request.org.slug)
+		throw new McpCallerError('Sign in with a Kody username to use Chat.')
+	return {
+		userId: request.actor.userId,
+		username: request.actor.username,
+		slug: request.org.slug,
+	}
+}
+
+function participants(row: RoomRow) {
+	return row.kind === 'direct'
+		? [row.created_by, ...(row.direct_user_id ? [row.direct_user_id] : [])]
+		: undefined
+}
+
+function roomSummary(
+	request: RequestContext,
+	access: EffectivePermissions,
+	row: RoomRow,
+): ChatRoomSummary | null {
+	const { userId, slug } = requireActor(request)
+	const parties = participants(row)
+	if (parties && !parties.includes(userId)) return null
+	const resource = chatResource(request.org.id, row.id)
+	if (!checkPermission(access, 'chat:read', resource).allowed) return null
+	return {
+		id: row.id,
+		name: row.name,
+		kind: row.kind,
+		createdAt: row.created_at,
+		orgSlug: slug,
+		href: `/@${encodeURIComponent(slug)}/-/chat?room=${encodeURIComponent(row.id)}`,
+		canWrite: checkPermission(access, 'chat:write', resource).allowed,
+		canDelete: checkPermission(access, 'chat:delete', resource).allowed,
+		canManage:
+			row.kind === 'room' &&
+			checkPermission(access, 'chat:manage_access', resource).allowed,
+	}
+}
+
+const roomColumns = `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
+	CASE WHEN r.kind='direct' THEN coalesce((
+		SELECT '@'||u.username FROM users u
+		WHERE u.stable_user_id=CASE WHEN r.created_by=? THEN r.direct_user_id ELSE r.created_by END
+			AND u.deleted_at IS NULL
+	),'Deleted user') ELSE r.name END AS name`
+
+export async function listChatRooms(
+	env: Env,
+	request: RequestContext,
+	access: EffectivePermissions,
+) {
+	const { userId } = requireActor(request)
+	const scope = resourceListScope(access, 'chat:read', 'chat')
+	if (scope.kind === 'granted' && scope.ids.size === 0) return []
+	const rows = await env.APP_DB.prepare(
+		`SELECT ${roomColumns}
+		 FROM chat_rooms r WHERE org_id = ? AND deleted_at IS NULL
+		 AND (kind='room' OR created_by=? OR direct_user_id=?)
+		 ${scope.kind === 'granted' ? 'AND id IN (SELECT value FROM json_each(?))' : ''}
+		 ORDER BY created_at DESC,id`,
+	)
+		.bind(
+			userId,
+			request.org.id,
+			userId,
+			userId,
+			...(scope.kind === 'granted' ? [JSON.stringify([...scope.ids])] : []),
+		)
+		.all<RoomRow>()
+	return rows.results.flatMap((row) => roomSummary(request, access, row) ?? [])
+}
+
+/** Names come only from the authenticated account, source and profile chain. */
+export async function chatActor(
+	request: RequestContext,
+	access: EffectivePermissions,
+	roomId: string,
+	packageId?: string | null,
+): Promise<ChatActor> {
+	const { username, userId } = requireActor(request)
+	const { credential } = request
+	const profile =
+		access.profileChain?.layers.find((layer) => layer.self)?.name ?? null
+	const human =
+		credential.kind === 'session' &&
+		!packageId &&
+		!credential.profileId &&
+		request.attribution.kind === 'user'
+	const source = human ? 'website' : packageId ? 'package' : credential.kind
+	// No cross-room tracking, raw credential ids or public account keys on the wire.
+	const identity = human
+		? 'human'
+		: credential.profileId
+			? ['profile', credential.profileId]
+			: packageId
+				? ['package', packageId]
+				: [source, credential.id]
+	const id = (
+		await sha256Hex(JSON.stringify([request.org.id, roomId, userId, identity]))
+	).slice(0, 32)
+	return {
+		id,
+		username,
+		profile,
+		source,
+		kind: human ? 'human' : 'agent',
+		name: human ? username : (profile ?? `${username}’s bot`),
+	}
+}
+
+export async function chatAccess(
+	ctx: CapabilityContext,
+	roomId: string,
+	permission:
+		| 'chat:read'
+		| 'chat:write'
+		| 'chat:manage_access'
+		| 'chat:delete' = 'chat:read',
+): Promise<ChatViewer> {
+	const request = requireMcpRequest(ctx.callerContext)
+	const { userId } = requireActor(request)
+	const orgId = request.org.id
+	const resource = chatResource(orgId, roomId)
+	const { env } = ctx
+	const [, access, row] = await Promise.all([
+		authorize({ env, request }, permission, resource),
+		computeEffectivePermissions({ env, request }),
+		env.APP_DB.prepare(`SELECT ${roomColumns}
+		 FROM chat_rooms r WHERE org_id=? AND id=? AND deleted_at IS NULL`)
+			.bind(userId, orgId, roomId)
+			.first<RoomRow>(),
+	])
+	const room = row && roomSummary(request, access, row)
+	if (!row || !room)
+		throw new McpCallerError(
+			'Chat room unavailable. Check the workspace and your room grant.',
+		)
+	const cause = orgAuditCauseFromCaller(ctx.callerContext)
+	return {
+		orgId,
+		userId,
+		room,
+		actor: await chatActor(request, access, roomId, cause?.packageId),
+		directUserIds: participants(row),
+		...cause,
+	}
+}
+
+async function canContinuePolling(
+	env: Env,
+	session: ChatSession,
+	userId: PersonId,
+) {
+	const { credential } = session.request
+	if (credential.kind !== 'api-token') return true
+	if (!credential.id) return false
+	const token = await getApiTokenRecord({
+		db: env.APP_DB,
+		userId,
+		tokenId: credential.id,
+	})
+	return Boolean(
+		token &&
+		getApiTokenStatus(token) === 'active' &&
+		getApiTokenIssuedAtMs(token) <= session.issuedAt &&
+		(token.profile_id ?? null) === (credential.profileId ?? null),
+	)
+}
+
+/** A socket or a waiting cursor must not retain the role, grant or credential that opened it. */
+export async function canReceiveChat(
+	env: Env,
+	session: ChatSession,
+	roomId: string,
+) {
+	const { request, issuedAt, expiresAt } = session
+	if (!request.actor || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
+		return false
+	const { userId } = request.actor
+	const [binding, person, valid] = await Promise.all([
+		loadLiveOrgBindingForOrg(env.APP_DB, userId, request.org.id),
+		env.APP_DB.prepare(`SELECT u.password_changed_at FROM users u
+			JOIN chat_rooms r ON r.org_id=? AND r.id=? AND r.deleted_at IS NULL
+			WHERE u.stable_user_id=? AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.deleting_at IS NULL
+			AND (r.kind='room' OR u.stable_user_id=r.created_by OR u.stable_user_id=r.direct_user_id)`)
+			.bind(request.org.id, roomId, userId)
+			.first<{ password_changed_at: string | null }>(),
+		canContinuePolling(env, session, userId),
+	])
+	if (
+		!valid ||
+		!binding ||
+		!person ||
+		isCredentialInvalidatedByStoredPasswordChange({
+			issuedAtMs: issuedAt,
+			storedPasswordChangedAt: person.password_changed_at,
+		})
+	)
+		return false
+	const access = await computeEffectivePermissions({
+		env,
+		request: {
+			...request,
+			membership: binding.role ? { role: binding.role } : null,
+		},
+	})
+	return checkPermission(
+		access,
+		'chat:read',
+		chatResource(request.org.id, roomId),
+	).allowed
+}

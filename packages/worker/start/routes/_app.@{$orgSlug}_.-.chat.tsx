@@ -1,0 +1,80 @@
+import { createFileRoute, notFound } from '@tanstack/react-router'
+import { chatRoomInput } from '#universal/kody-chat.ts'
+import { loadChatPage, listChat } from '#start/server/chat'
+import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { staticDocumentHead } from '../components/document-head.ts'
+import { ChatPage } from '../pages/chat.tsx'
+import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
+
+const badgeQuery = createPageQuery('listChat', listChat, {
+	staleTime: 0,
+	freshAuthorization: true,
+})
+const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
+	freshAuthorization: true,
+	staleTime: 5_000,
+})
+
+export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
+	validateSearch: (search: Record<string, unknown>): { room?: string } => ({
+		room: chatRoomInput.shape.room_id.safeParse(search.room).data,
+	}),
+	loaderDeps: ({ search }) => ({ roomId: search.room }),
+	beforeLoad: ({ params, search }) => {
+		if (!params.orgSlug) throw notFound()
+		return { pageQueryInput: { orgSlug: params.orgSlug, roomId: search.room } }
+	},
+	staticData: {
+		sessionVerification: 'page-data',
+		workspaceSwitch: { section: 'chat' },
+		navigation: { rail: 'workspace', item: 'chat' },
+		orgScope: { section: 'chat' },
+	},
+	loader: ({ context, preload }) =>
+		loadPageQuery(
+			context.queryClient,
+			pageQuery(context.actorKey, context.pageQueryInput),
+			preload,
+		),
+	head: staticDocumentHead('orgChat'),
+	component: Page,
+})
+
+function Page() {
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const { orgSlug, roomId } = pageQueryInput
+	const navigate = Route.useNavigate()
+	const { data, dataUpdatedAt } = usePageQuery(
+		pageQuery(actorKey, pageQueryInput),
+	)
+	// Badge fan-out never blocks history, the composer or the initial render.
+	const directory = usePageQuery({
+		...badgeQuery(actorKey, { orgSlug }),
+		initialData: { rooms: data.rooms },
+		initialDataUpdatedAt: dataUpdatedAt,
+		refetchInterval: 30_000,
+	})
+	return (
+		<ChatPage
+			key={actorKey}
+			orgSlug={orgSlug}
+			roomId={roomId}
+			initialRooms={
+				directory.data && directory.dataUpdatedAt >= dataUpdatedAt
+					? directory.data.rooms
+					: data.rooms
+			}
+			canCreate={data.canCreate}
+			initialSnapshot={data.snapshot}
+			selectRoom={(room) =>
+				void navigate({ search: { room }, resetScroll: false })
+			}
+			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
+			renderRecording={(event) =>
+				roomId ? (
+					<Recording orgSlug={orgSlug} roomId={roomId} event={event} />
+				) : null
+			}
+		/>
+	)
+}

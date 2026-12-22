@@ -24,6 +24,7 @@ import type {
 } from '#universal/loader-data.ts'
 import {
 	AuthorizationError,
+	checkPermission,
 	computeEffectivePermissions,
 	hasOwnerAuthority,
 } from '#worker/authorization/authorize.ts'
@@ -66,9 +67,22 @@ import {
 export async function grantRevokeAllowed(
 	env: Env,
 	user: AuthenticatedAppUser,
-	grant: { resourceType: string; resourceId: string },
+	grant: ListedOrgGrant,
 ) {
 	if (!isGrantResourceType(grant.resourceType)) return false
+	// The list already checked that each room is live and shareable in this
+	// org. Avoid another lookup per grant. A revoke rechecks the target.
+	if (grant.resourceType === 'chat') {
+		const access = await computeEffectivePermissions({
+			env,
+			request: user.request,
+		})
+		return checkPermission(access, 'chat:manage_access', {
+			type: 'chat',
+			orgId: user.request.org.id,
+			id: grant.resourceId,
+		}).allowed
+	}
 	try {
 		await authorizeGrantRevoke(
 			{
@@ -100,7 +114,15 @@ export async function loadOrgGrantsData(input: {
 		input.user,
 		'member:write',
 	)
-	const grants = await listOrgGrantsForView(input.env.APP_DB, input.org.id)
+	const grants = await listOrgGrantsForView(
+		input.env.APP_DB,
+		input.org.id,
+		undefined,
+		{
+			env: input.env,
+			request: input.user.request,
+		},
+	)
 	return {
 		ok: true,
 		org: input.org,
@@ -563,8 +585,7 @@ export async function grantOrganizationReadAccess(
 }
 
 /**
- * Set which create permissions (`package:create`, `secret:create`,
- * `integration:create`) a member or team holds on the organization, on top of
+ * Set which create permissions a member or team holds on the organization, on top of
  * what the org's member settings give every Member. Other permissions on that
  * subject's organization grant are kept as they are.
  */

@@ -74,12 +74,12 @@ Surfaces deletion must cover:
   target.
 - **Durable Objects:** `JobManager`, `StorageRunner`, `RepoSession`,
   `RepoSessionIndex`, `PackageRealtimeSession`, `McpClientHub`, `RunLog`,
-  `UserMeter`, `StripePlanRefresh`, `Mailbox`, `FileStore` via deletion RPCs
-  (the per-user ones, `RunLog`, `UserMeter`, `StripePlanRefresh`, `Mailbox`,
-  `RepoSessionIndex`, `FileStore`, need no D1 id scan). `MCP` objects are SDK
-  session-keyed; `mcp_agent_sessions` maps DO ids to stable user id so props,
-  conversation, raw-fetch and transport state purge before OAuth grants are
-  revoked.
+  `UserMeter`, `StripePlanRefresh`, `Mailbox`, `FileStore`, `ChatRoom` via
+  deletion RPCs (the per-user ones, `RunLog`, `UserMeter`, `StripePlanRefresh`,
+  `Mailbox`, `RepoSessionIndex`, `FileStore`, need no D1 id scan). `MCP` objects
+  are SDK session-keyed; `mcp_agent_sessions` maps DO ids to stable user id so
+  props, conversation, raw-fetch and transport state purge before OAuth grants
+  are revoked.
 - **Mailbox + `EMAIL_BLOBS`:** first `Mailbox.listBlobReferences` (raw keys from
   owner/message ids, canonical external attachment keys), delete those keys plus
   defensive prefixes `email-raw:v1:{userId}/` and
@@ -87,10 +87,22 @@ Surfaces deletion must cover:
   R2; see [Mailbox](services.md#durable-objects-mailbox)). A failed inventory or
   delete aborts purge and finalization for retry. `system:email` blobs are not
   user data and leave via system-email retention.
-- **`FILE_BLOBS`:** inventoried by `FileStore.inventory`
-  (`collectAccountR2Inventory`) when `FILE_STORE` is bound but not deleted by
-  key; `FileStore.purge` prefix-deletes `files:v1/{ownerId}/` then clears the
+- **File revisions in `FILE_BLOBS`.** When `FILE_STORE` is bound,
+  `collectAccountR2Inventory` reads revision keys from `FileStore.inventory`.
+  `FileStore.purge` deletes the `files:v1/{ownerId}/` prefix and clears the
   catalog.
+- **Chat rooms and media.** The
+  [deletion inventory](../../../../packages/worker/src/app/account-deletion.ts)
+  lists every `chat_rooms.id` under the owner, including tombstones. Each
+  `ChatRoom.purge` removes published and pending chunks from `FILE_BLOBS`,
+  releases quota and clears the room before `UserMeter` and D1 cleanup. A
+  failure preserves the meter and directory for retry. Org restore revives rooms
+  marked by that deletion only. Deleting a person replaces their `created_by`
+  and `direct_user_id` in surviving orgs with `deleted-user`. Permanent deletion
+  removes that person's Chat grants and their permission rows, including grants
+  held as an outside collaborator. Shared history and room-local participant
+  records stay with the host org.
+  [Direct conversations remain restricted to the surviving participant](../../../../packages/worker/src/chat/access.ts).
 - **`REPO_SESSION_BLOBS`:** ephemeral scratch at
   `repo-session:{durableObjectId}/`; each enumerated session's `purgeSession`
   prefix-purges after `deleteAll`.
@@ -225,7 +237,21 @@ or R2 bytes. The `account` domain is the complete chunked interface:
 | `mailbox`        | `Mailbox.exportMailbox` (prefixed cursors), counts via `countMailbox`. Sole USER email export; D1 has no duplicate graph. `email_message_retention_retries` excluded.                                            |
 | `run_records`    | `RunLog.exportRuns`: one cursor pages runs, then ledger rows, then each dedicated phase (workflow projections, job-run observability, package run successes, activation milestones).                             |
 | `file_store`     | `FileStore.exportMetadata`: catalog, revision manifests, collaboration and public-link state. No bytes.                                                                                                          |
-| `r2_object`      | Raw MIME, attachments, avatars, icons, file revisions: at most one 256 KiB `contentBase64` chunk plus opaque cursor per call.                                                                                    |
+| `chat_rooms`     | The count is rooms. Each page contains one `{roomId, events}` item with up to 100 events. The cursor continues from the last event sequence or starts the next room.                                             |
+| `r2_object`      | Raw MIME, attachments, avatars, icons, file revisions and published chat media. Each call returns at most one 256 KiB `contentBase64` chunk plus an opaque cursor.                                               |
+
+- **Chat.** The
+  [directory and history export](../../../../packages/worker/src/account/chat-export.ts)
+  covers live rooms hosted by the personal org. Direct messages also require the
+  exporting person to be one of the two participants. The `d1.chat_rooms`
+  directory and Chat user grants redact other people's stable ids.
+  `ChatRoom.exportMediaPage` identifies published media chunks in Kody's
+  `FILE_BLOBS` bucket. Temporary uploads stay private. Continue while
+  `truncated` is true even if the page contains no media. The
+  [lifecycle tests](../../../../packages/worker/src/account/chat-lifecycle.node.test.ts)
+  cover visibility, pagination and purge retries. The
+  [Workers test](../../../../packages/worker/src/account/chat-lifecycle.workers.test.ts)
+  checks published and unsubmitted uploads against the room, bucket and meter.
 
 - **`r2_object` rules:** email, avatar and icon use bounded `LIMIT 1` ownership
   queries; file revisions page `FileStore.inventory` and resolve through

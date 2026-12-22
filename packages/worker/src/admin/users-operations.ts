@@ -232,6 +232,7 @@ export async function setAdminUserPlan(input: {
 	}
 
 	const updatedUser = await updateAdminUserPlan(input.env.APP_DB, {
+		env: input.env,
 		stableUserId: targetStableUserId,
 		plan: planUpdate.plan,
 	})

@@ -17,6 +17,7 @@ const orgOwnedUserIdSoftDeleteTableExclusions = new Set([
 	'team_members',
 	'grants',
 	'org_user_budgets',
+	'chat_rooms',
 	// Uses owner_user_id, not user_id.
 	'community_listings',
 	// Child rows keyed by bucket_id; soft-deleted via parent buckets.
@@ -160,6 +161,8 @@ const personScopedUserIdTablesExcludedFromOrgHardPurge = new Set([
  */
 function appliesToOrgHardPurge(target: UserScopedDataTarget): boolean {
 	switch (target.kind) {
+		case 'org_id':
+			return true
 		case 'user_id':
 			if (orgOwnedUserIdSoftDeleteTableSet.has(target.table)) return true
 			if (personScopedUserIdTablesExcludedFromOrgHardPurge.has(target.table)) {
@@ -198,7 +201,7 @@ function appliesToOrgHardPurge(target: UserScopedDataTarget): boolean {
 		case 'replace_user_column':
 		case 'replace_user_id_in_json_column':
 		case 'mcp_memory_suppression':
-		case 'org_id':
+		case 'chat_user_grant':
 		case 'org_via_parent':
 			return false
 		default: {

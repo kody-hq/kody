@@ -13,6 +13,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { ProfileError } from './errors.ts'
 import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
+import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { grantResourceToProfile, removeProfileGrant } from './package-grants.ts'
 import {
@@ -426,6 +427,23 @@ export async function createProfile(
 		orgId: caller.orgId,
 	})
 	if (refusal) throw profileGrantRefusalError(refusal)
+	// An Owner's implicit permissions alone cannot make a direct, deleted, or
+	// foreign room a valid profile target. Check the initial snapshot in bulk.
+	const rooms = grants.filter((grant) => grant.resourceType === 'chat')
+	if (rooms.length) {
+		const targets = await chatGrantTargets(
+			db,
+			caller.orgId,
+			rooms.map((grant) => grant.resourceId),
+		)
+		const missing = rooms.find((grant) => !targets.has(grant.resourceId))
+		if (missing) {
+			throw profileGrantRefusalError({
+				code: 'profile_grant_not_allowed',
+				grant: missing,
+			})
+		}
+	}
 	const row: ProfileRow = {
 		id: `prf_${crypto.randomUUID().replaceAll('-', '')}`,
 		org_id: caller.orgId,

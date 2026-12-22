@@ -175,6 +175,21 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS chat_rooms (
+				org_id TEXT NOT NULL,
+				id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				kind TEXT NOT NULL,
+				created_by TEXT NOT NULL,
+				direct_user_id TEXT,
+				created_at TEXT NOT NULL,
+				deleted_at TEXT,
+				PRIMARY KEY (org_id, id)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS grants (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,

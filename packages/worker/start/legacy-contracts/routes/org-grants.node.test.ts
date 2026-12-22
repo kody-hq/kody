@@ -2,6 +2,7 @@ import { jsx } from 'react/jsx-runtime'
 import { expect, test } from 'vitest'
 import { renderStartPage } from '../../test-support/render-start-page.ts'
 import { OrgGrantsPage } from '../../pages/org-management.tsx'
+import { OrgSubjectAccessPage } from '../../pages/org-subject-access.tsx'
 import type { OrgGrantsLoaderData } from '#universal/loader-data.ts'
 
 function grant(
@@ -95,6 +96,7 @@ test('teams and the whole organization get one row each with a compact summary a
 			...Array.from({ length: 14 }, (_, index) => teamGrant(`p${index}`)),
 			teamGrant('a1', { resourceType: 'app' }),
 			teamGrant('a2', { resourceType: 'app', resourceId: 'pkg-p2' }),
+			teamGrant('room-1', { resourceType: 'chat' }),
 			{
 				...grant('everyone-1', true),
 				subjectType: 'org',
@@ -103,7 +105,7 @@ test('teams and the whole organization get one row each with a compact summary a
 			},
 		],
 	})
-	expect(html).toContain('Org: 9 permissions, 14 packages, 2 apps')
+	expect(html).toContain('Org: 9 permissions, 14 packages, 2 apps, 1 chat room')
 	expect(html).toContain('href="/@zeta-co/-/grants/team/team-1"')
 	expect(html).toContain('href="/@zeta-co/-/grants/team/team-2"')
 	expect(html).toContain('href="/@zeta-co/-/grants/everyone"')
@@ -176,16 +178,83 @@ test('the read access form lists members and teams with read-only options', asyn
 	expect(html).toContain('Support (@support)')
 	expect(html.match(/data-testid="org-wide-read-option"/g)).toHaveLength(6)
 	expect(html).toContain('data-permission="job:read"')
+	expect(html).not.toContain('data-permission="chat:read"')
 	expect(html).not.toMatch(/data-permission="[a-z_]+:(write|execute|use)"/)
 	expect(html).toContain('data-testid="org-create-access-form"')
-	expect(html.match(/data-testid="org-create-access-option"/g)).toHaveLength(3)
+	expect(html.match(/data-testid="org-create-access-option"/g)).toHaveLength(4)
 	for (const permission of [
+		'chat:create',
 		'package:create',
 		'secret:create',
 		'integration:create',
 	]) {
 		expect(html).toContain(`data-permission="${permission}"`)
 	}
+})
+
+test('a room uses one read-only choice, with separate controls for credentials', async () => {
+	const html = await renderStartPage(
+		jsx(OrgSubjectAccessPage, {
+			data: {
+				ok: true,
+				org: { ...org, role: 'owner' },
+				canManage: true,
+				subject: {
+					kind: 'team',
+					teamId: 'team-1',
+					name: 'Platform',
+					slug: 'platform',
+					memberCount: 3,
+				},
+				grants: [
+					{
+						...teamGrant('existing-room', {
+							resourceType: 'chat',
+							resourceLabel: 'Existing room',
+						}),
+						via: 'direct',
+						canRevoke: true,
+					},
+				],
+				options: {
+					packages: [],
+					credentials: [
+						{
+							resourceType: 'credential',
+							resourceId: 'secret-1',
+							label: 'Deploy key',
+							detail: null,
+							appGrantable: false,
+						},
+					],
+					chats: [
+						{
+							resourceType: 'chat',
+							resourceId: 'room-1',
+							label: 'Launch',
+							detail: null,
+							appGrantable: false,
+						},
+					],
+				},
+			},
+			queryKey: [
+				'page',
+				'bob',
+				'loadOrgSubjectAccess',
+				{ slug: 'zeta-co', subject: 'team:team-1' },
+			],
+		}),
+		'/@zeta-co/-/grants/team/team-1',
+	)
+	expect(html).toContain('aria-label="Access to Existing room"')
+	expect(html).toContain('data-testid="access-add-credential-preset"')
+	expect(html).toContain('data-testid="access-add-chat-preset"')
+	expect(html).toContain('Launch')
+	expect(html).toContain('Read messages')
+	expect(html).toContain('Contribute messages and replies')
+	expect(html).toContain('Manage access and delete the room')
+	expect(html).toMatch(/value="read" selected="">Read<\/option>/)
 })
 
 test('the read access form is hidden from viewers who cannot grant', async () => {

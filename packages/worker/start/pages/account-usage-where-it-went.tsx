@@ -112,14 +112,12 @@ export function WhereItWentPanel({
 			title="Where it went"
 			description={
 				breakdown.totalCreditsMicroUsd > 0
-					? `Credits beyond this month's included amount, by package. Total ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
-					: "Credits beyond this month's included amount, by package. Nothing on credits yet."
+					? `Compute past this month's include, by package. Total ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
+					: "Compute past this month's include, by package."
 			}
 		>
 			{rows.length === 0 ? (
-				<p css={descriptionCss}>
-					No credits beyond your included amount this period.
-				</p>
+				<p css={descriptionCss}>No compute charges this month.</p>
 			) : (
 				<ul data-where-it-went css={listCss}>
 					{rows.map((row) => (

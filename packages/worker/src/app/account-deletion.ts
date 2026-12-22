@@ -1,4 +1,5 @@
 import { fileStoreRpc } from '#worker/files/client.ts'
+import { chatRoomRpc } from '#worker/chat/room-client.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -205,6 +206,7 @@ type UserDeletionInventory = {
 	email: string | null
 	vectorIds: Array<string>
 	storageIds: Array<string>
+	chatRoomIds: Array<string>
 	bundleKvKeys: Array<string>
 	artifactSourceIds: Array<string>
 	transferLinkedPrefixes: Array<string>
@@ -523,6 +525,24 @@ function publishedPayloadPrefixes(inventory: UserDeletionInventory) {
 	]
 }
 
+// Tombstoned rooms still own their Durable Object and any unfinished uploads.
+async function listChatRoomsForPurge(env: Env, ownerId: OwnerId) {
+	const ids: Array<string> = []
+	const pageSize = 500
+	while (true) {
+		const { results } = await env.APP_DB.prepare(
+			`SELECT id FROM chat_rooms WHERE org_id = ? AND id > ? ORDER BY id LIMIT ?`,
+		)
+			.bind(ownerId, ids.at(-1) ?? '', pageSize)
+			.all<{ id: string }>()
+		if (results.length && !env.CHAT_ROOM) {
+			throw new Error('CHAT_ROOM binding was unavailable.')
+		}
+		ids.push(...results.map(({ id }) => id))
+		if (results.length < pageSize) return ids
+	}
+}
+
 async function collectUserDeletionInventory(input: {
 	env: Env
 	userId: OwnerId
@@ -539,6 +559,7 @@ async function collectUserDeletionInventory(input: {
 		billingIdentity,
 		vectorIds,
 		storageIds,
+		chatRoomIds,
 		r2Inventory,
 		sourceSnapshots,
 		savedPackages,
@@ -556,6 +577,10 @@ async function collectUserDeletionInventory(input: {
 		}),
 		listUserStorageIds(input.env, input.userId).catch((error) => {
 			recordInventoryError('storage ids', error)
+			return [] as Array<string>
+		}),
+		listChatRoomsForPurge(input.env, input.userId).catch((error) => {
+			recordInventoryError('chat rooms', error)
 			return [] as Array<string>
 		}),
 		collectAccountR2Inventory({
@@ -613,6 +638,7 @@ async function collectUserDeletionInventory(input: {
 		email: billingIdentity.email,
 		vectorIds,
 		storageIds,
+		chatRoomIds,
 		...bundleInventory,
 		r2Objects: r2Inventory.objects,
 		sourceSnapshots,
@@ -1060,6 +1086,50 @@ async function clearRunLog(input: {
 		const message = getErrorMessage(error)
 		input.warnings.push(`Run log clear failed: ${message}`)
 		return 0
+	}
+}
+
+// Both stores own FILE_BLOBS prefixes. Finish all room quota releases before
+// clearing UserMeter. On failure leave the directory intact for a retry.
+async function purgeFileAndChatStores(input: {
+	env: Env
+	ownerId: OwnerId
+	chatRoomIds: ReadonlyArray<string>
+	result: AccountDeletionResult
+}) {
+	const { env, ownerId, result } = input
+	if (env.FILE_STORE) {
+		try {
+			await withDeadline(
+				{
+					label: 'file_store.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(env, ownerId).purge(ownerId),
+			)
+			result.clearedDurableObjects.fileStores = 1
+		} catch (error) {
+			result.warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
+			throw new AccountDeletionCleanupError(result.warnings, result)
+		}
+	}
+	for (const roomId of input.chatRoomIds) {
+		try {
+			await withDeadline(
+				{
+					label: 'chat_room.purge',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => chatRoomRpc(env, ownerId, roomId).purge(),
+			)
+			result.clearedDurableObjects.chatRooms =
+				(result.clearedDurableObjects.chatRooms ?? 0) + 1
+		} catch (error) {
+			result.warnings.push(
+				`Chat room ${roomId} purge failed: ${getErrorMessage(error)}`,
+			)
+			throw new AccountDeletionCleanupError(result.warnings, result)
+		}
 	}
 }
 
@@ -1682,21 +1752,12 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 		return 0
 	})
 
-	if (input.env.FILE_STORE) {
-		try {
-			await withDeadline(
-				{
-					label: 'file_store.purge',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() => fileStoreRpc(input.env, input.ownerId).purge(input.ownerId),
-			)
-			result.clearedDurableObjects.fileStores = 1
-		} catch (error) {
-			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
-			throw new AccountDeletionCleanupError(warnings, result)
-		}
-	}
+	await purgeFileAndChatStores({
+		env: input.env,
+		ownerId: input.ownerId,
+		chatRoomIds: inventory.chatRoomIds,
+		result,
+	})
 
 	result.clearedDurableObjects.repoSessions = await purgeRepoSessions({
 		env: input.env,
@@ -2056,21 +2117,12 @@ export async function deleteUserAccount(input: {
 		return 0
 	})
 
-	if (input.env.FILE_STORE) {
-		try {
-			await withDeadline(
-				{
-					label: 'file_store.purge',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() => fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId),
-			)
-			result.clearedDurableObjects.fileStores = 1
-		} catch (error) {
-			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
-			throw new AccountDeletionCleanupError(warnings, result)
-		}
-	}
+	await purgeFileAndChatStores({
+		env: input.env,
+		ownerId: input.mcpUserId,
+		chatRoomIds: inventory.chatRoomIds,
+		result,
+	})
 
 	result.clearedDurableObjects.repoSessions = await purgeRepoSessions({
 		env: input.env,

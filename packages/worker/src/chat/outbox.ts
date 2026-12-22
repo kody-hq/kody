@@ -1,0 +1,193 @@
+import type { ChatEvent, ChatNoticeType } from '#universal/kody-chat.ts'
+import type { ChatViewer } from './access.ts'
+import type { dispatchChatNotice } from './notifications.ts'
+import type { deliverChatAlerts } from './mentions.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
+
+type PendingNotice =
+	| {
+			channel: 'automation'
+			data: Omit<Parameters<typeof dispatchChatNotice>[0], 'env'>
+	  }
+	| {
+			channel: 'browser'
+			data: Omit<Parameters<typeof deliverChatAlerts>[0], 'env'>
+	  }
+
+const topics = {
+	join: 'joined',
+	leave: 'left',
+	invite: 'invited',
+	create: 'created',
+	delete: 'deleted',
+	pause: 'paused',
+	resume: 'resumed',
+	stop: 'stopped',
+	allow: 'allowed',
+} as const
+
+/** A message with a file, a reply and a question can match multiple subscriptions. */
+function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
+	switch (event.type) {
+		case 'message': {
+			const types: Array<ChatNoticeType> = ['message']
+			if (event.attachments.length) types.push('attachment')
+			if (event.question) types.push('question')
+			if (event.question?.approval) types.push('approval')
+			if (event.replyTo) types.push('reply')
+			return types
+		}
+		case 'control':
+			return [topics[event.action]]
+		default:
+			return [event.type]
+	}
+}
+
+export class ChatOutbox {
+	private readonly sql: SqlStorage
+	constructor(sql: SqlStorage) {
+		this.sql = sql
+	}
+
+	private insert(notice: PendingNotice) {
+		this.sql.exec(
+			'INSERT INTO outbox(notice) VALUES(?)',
+			JSON.stringify(notice),
+		)
+	}
+
+	/** Save only the delivery coordinates needed for a later offline transition. */
+	online(viewer: ChatViewer) {
+		const { orgId, room, actor, packageId, resourceEventDepth, directUserIds } =
+			viewer
+		const data = {
+			orgId,
+			roomId: room.id,
+			actorId: actor.id,
+			packageId,
+			resourceEventDepth,
+			directUserIds,
+			type: 'presence' as const,
+			sequence: Date.now(),
+		}
+		if (
+			this.sql.exec(
+				'INSERT OR IGNORE INTO presence(actor,routing) VALUES(?,?)',
+				actor.id,
+				JSON.stringify(data),
+			).rowsWritten === 0
+		)
+			return false
+		this.insert({ channel: 'automation', data })
+		return true
+	}
+
+	offline(actorId: string) {
+		const row = this.sql
+			.exec<{ routing: string }>(
+				'DELETE FROM presence WHERE actor=? RETURNING routing',
+				actorId,
+			)
+			.toArray()[0]
+		if (!row) return false
+		const data = JSON.parse(row.routing) as Extract<
+			PendingNotice,
+			{ channel: 'automation' }
+		>['data']
+		this.insert({
+			channel: 'automation',
+			data: { ...data, sequence: Math.max(Date.now(), data.sequence + 1) },
+		})
+		return true
+	}
+
+	queue(
+		viewer: ChatViewer,
+		sequence: number,
+		type: ChatNoticeType,
+		recipientUserIds?: Array<string>,
+	) {
+		const { orgId, room, actor, packageId, resourceEventDepth, directUserIds } =
+			viewer
+		this.insert({
+			channel: 'automation',
+			data: {
+				orgId,
+				roomId: room.id,
+				type,
+				sequence,
+				actorId: actor.id,
+				packageId,
+				resourceEventDepth,
+				directUserIds,
+				recipientUserIds,
+			},
+		})
+	}
+
+	post(
+		viewer: ChatViewer,
+		event: ChatEvent,
+		targets: Array<string>,
+		alerts: { targeted: Array<string>; all: Array<string> },
+	) {
+		const { orgId, room } = viewer
+		for (const type of chatTopics(event))
+			this.queue(viewer, event.sequence, type)
+		if (event.type === 'message') {
+			for (const recipients of chunkArray(targets, 100))
+				this.queue(viewer, event.sequence, 'mention', recipients)
+		}
+		for (const [people, reason] of [
+			[alerts.targeted, event.type === 'control' ? 'invite' : 'mention'],
+			[alerts.all, 'message'],
+		] as const) {
+			for (const recipientUserIds of chunkArray(people, 100)) {
+				this.insert({
+					channel: 'browser',
+					data: {
+						orgId,
+						orgSlug: room.orgSlug,
+						roomId: room.id,
+						sequence: event.sequence,
+						recipientUserIds,
+						reason,
+					},
+				})
+			}
+		}
+	}
+
+	pending() {
+		return this.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray().length > 0
+	}
+
+	/** Delivery is at least once. Subscription keys include topic, actor, room and cursor. */
+	async flush(env: Env) {
+		// New commands can commit while a queue write is in flight. Pick up
+		// those notices without waiting for the retry alarm, within one budget.
+		let remaining = 32
+		while (remaining > 0) {
+			const page = this.sql
+				.exec<{ id: number; notice: string }>(
+					'SELECT id,notice FROM outbox ORDER BY id LIMIT ?',
+					remaining,
+				)
+				.toArray()
+			if (!page.length) break
+			remaining -= page.length
+			for (const { id, notice } of page) {
+				const item = JSON.parse(notice) as PendingNotice
+				if (item.channel === 'automation') {
+					const { dispatchChatNotice } = await import('./notifications.ts')
+					await dispatchChatNotice({ env, ...item.data })
+				} else {
+					const { deliverChatAlerts } = await import('./mentions.ts')
+					await deliverChatAlerts({ env, ...item.data })
+				}
+				this.sql.exec('DELETE FROM outbox WHERE id=?', id)
+			}
+		}
+	}
+}

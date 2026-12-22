@@ -21,6 +21,7 @@ import { retryAuthorizationRead } from './d1-read-retry.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
+	forgetCompiledAccess,
 	resourceGrantKey,
 	type CompiledAccess,
 } from './access-compile.ts'
@@ -385,6 +386,12 @@ const effectivePermissionsByRequest = new WeakMap<
 	Promise<EffectivePermissions>
 >()
 
+/** After a grant write, recompute person and profile access on the next check. */
+export function invalidateRequestPermissions(request: RequestContext) {
+	effectivePermissionsByRequest.delete(request)
+	forgetCompiledAccess(request)
+}
+
 /**
  * Compile what `request` may do in its org. Cached per request context, so a
  * request that checks many permissions loads its grants once, until a grant
@@ -636,8 +643,7 @@ function profileDenialMessage(
 			: `Parent profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so the profiles below it cannot use ${permission}${target}.`
 	}
 	const resourceType = resource?.type ?? 'org'
-	// The Agent profiles page offers org, package, and credential grants.
-	const onPage = ['org', 'package', 'credential'].includes(resourceType)
+	const onPage = ['org', 'package', 'credential', 'chat'].includes(resourceType)
 		? 'under Agent profiles (/account/profiles) or '
 		: ''
 	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}", subject_type "profile", subject_id the profile id).`

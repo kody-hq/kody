@@ -953,8 +953,11 @@ async function invokeSubscriptionOnce(
 		...(input.crossOrgEvent
 			? {
 					pinnedSubscriptionCommit: input.crossOrgEvent.subscriberCommit,
-					disallowOfflineQueue: true,
 				}
+			: {}),
+		// Offline execution would outlive the delivery-time access check.
+		...(input.crossOrgEvent || input.audience?.resourcePermission
+			? { disallowOfflineQueue: true }
 			: {}),
 		waitUntil: input.waitUntil,
 	})

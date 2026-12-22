@@ -46,6 +46,7 @@ function selected(groups: Array<AccountRailGroup>, itemId: string) {
 test('a grant-only collaborator still gets Public profile for the org home', () => {
 	expect(items(rails.collaborator).map((item) => item.id)).toEqual([
 		'public-profile',
+		'chat',
 		'agents',
 		'credits',
 	])

@@ -34,6 +34,8 @@ vi.mock('#worker/authorization/authorize.ts', () => ({
 		return { isOwner: mocks.ownerAuthority }
 	},
 	hasOwnerAuthority: (access: { isOwner: boolean }) => access.isOwner,
+	checkOrgWide: () => ({ allowed: mocks.ownerAuthority }),
+	resourceListScope: () => ({ kind: 'granted', ids: new Set() }),
 	packageResource: (pkg: { id: string }) => ({ type: 'package', id: pkg.id }),
 	canSeeResource: (_access: unknown, resource: { id: string }) =>
 		mocks.visible.has(resource.id),

@@ -1735,9 +1735,9 @@ export type OrgSubjectAccessGrant = OrgGrantView & {
 	canRevoke: boolean
 }
 
-/** A package or credential the viewer may share with this subject. */
+/** A resource the viewer may share with this subject. */
 export type OrgSubjectAccessOption = {
-	resourceType: 'package' | 'credential'
+	resourceType: 'package' | 'credential' | 'chat'
 	resourceId: string
 	label: string
 	detail: string | null
@@ -1775,6 +1775,7 @@ export type OrgSubjectAccessLoaderData = {
 	options: {
 		packages: Array<OrgSubjectAccessOption>
 		credentials: Array<OrgSubjectAccessOption>
+		chats: Array<OrgSubjectAccessOption>
 	} | null
 }
 
@@ -1784,7 +1785,7 @@ export type OrgGrantRevokeResult = { grantId: string } & (
 )
 
 export type OrgSubjectAccessWriteResult = {
-	resourceType: 'package' | 'app' | 'credential'
+	resourceType: 'package' | 'app' | 'credential' | 'chat'
 	resourceId: string
 	preset: 'read' | 'use' | 'contribute' | 'manage'
 } & ({ ok: true; warnings: Array<string> } | { ok: false; error: string })
@@ -3949,6 +3950,8 @@ export type AccountUsageCreditsWallet = {
 	limits: Array<AccountCreditsLimit>
 	/** Monthly compute rate card and this-period usage. */
 	debitMeters: Array<AccountCreditsDebitMeter>
+	/** Actual Chat storage and request debits in the current UTC month. */
+	chatDebitedMicroUsd: number
 	recent: Array<AccountCreditsLedgerItem>
 }
 

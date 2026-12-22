@@ -1,0 +1,64 @@
+// Keep fragment-heavy broadcasts out of the browser’s backwards transcript
+// pages. Reactions and answers are projected onto the corresponding message.
+export const transcriptFilter = `kind IN ('message', 'control') OR
+	(kind='media' AND json_extract(event,'$.final')=1)`
+
+/** All keys below live inside one org + room Durable Object. */
+export function initializeChatLedger(sql: SqlStorage) {
+	sql.exec(`
+		CREATE TABLE IF NOT EXISTS room (
+			singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+			org_id TEXT NOT NULL, room_id TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, deleted_by TEXT
+		);
+		CREATE TABLE IF NOT EXISTS participants (
+			id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor TEXT NOT NULL,
+			state TEXT NOT NULL, online_until INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE IF NOT EXISTS holds (
+			subject TEXT NOT NULL, person TEXT NOT NULL, actor TEXT NOT NULL,
+			PRIMARY KEY (subject,person)
+		);
+		CREATE TABLE IF NOT EXISTS trust (
+			person TEXT NOT NULL, subject TEXT NOT NULL, PRIMARY KEY (person,subject)
+		);
+		CREATE TABLE IF NOT EXISTS events (
+			sequence INTEGER PRIMARY KEY, author TEXT NOT NULL, kind TEXT NOT NULL,
+			event TEXT NOT NULL, receipt TEXT, UNIQUE (author,receipt)
+		);
+		CREATE INDEX IF NOT EXISTS transcript ON events(sequence) WHERE ${transcriptFilter};
+		CREATE TABLE IF NOT EXISTS questions (
+			target INTEGER PRIMARY KEY, person TEXT NOT NULL, answer INTEGER
+		);
+		CREATE TABLE IF NOT EXISTS reactions (
+			target INTEGER NOT NULL, actor TEXT NOT NULL, emoji TEXT NOT NULL,
+			active INTEGER NOT NULL, sequence INTEGER NOT NULL,
+			PRIMARY KEY (target,actor,emoji)
+		);
+		CREATE TABLE IF NOT EXISTS streams (
+			id TEXT PRIMARY KEY, actor TEXT NOT NULL, last_index INTEGER NOT NULL,
+			media_type TEXT NOT NULL, ended INTEGER NOT NULL, bytes INTEGER NOT NULL,
+			expires INTEGER, broadcaster TEXT
+		);
+		CREATE INDEX IF NOT EXISTS open_streams ON streams(expires) WHERE ended=0;
+		CREATE TABLE IF NOT EXISTS stream_parts (
+			stream TEXT NOT NULL, part INTEGER NOT NULL, sequence INTEGER NOT NULL,
+			PRIMARY KEY (stream,part)
+		);
+		CREATE TABLE IF NOT EXISTS subscriptions (
+			actor TEXT PRIMARY KEY, person TEXT NOT NULL, human INTEGER NOT NULL,
+			mode TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, since INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE IF NOT EXISTS alerts (
+			person TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(person,sequence)
+		);
+		CREATE TABLE IF NOT EXISTS presence (
+			actor TEXT PRIMARY KEY, routing TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS tickets (
+			token TEXT PRIMARY KEY, proof TEXT NOT NULL, expires INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS outbox (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, notice TEXT NOT NULL
+		);
+	`)
+}

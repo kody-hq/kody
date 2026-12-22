@@ -256,6 +256,61 @@ subscriber is skipped:
 
 Platform-owned topics define their own filter behavior.
 
+## Kody Chat
+
+To wake a package when someone mentions you or your team in one room, declare
+the subscription and turn it on with `enablementEnable`. Replace the example
+room ID with yours. Omit `filters` to follow the topic in every room you can
+read in this workspace.
+
+```json
+{
+	"kody": {
+		"subscriptions": {
+			"chat.mention": {
+				"handler": "./src/on-mention.ts",
+				"filters": { "room_id": "397b9479-2854-43f7-98b4-ad687d8f37df" }
+			}
+		}
+	}
+}
+```
+
+Choose one or more topics. A single message can trigger several at the same
+sequence.
+
+- Conversation activity includes `chat.message`, `chat.mention`, `chat.reply`,
+  `chat.reaction`, `chat.question`, `chat.approval`, `chat.answer`,
+  `chat.attachment` and `chat.media`. Subscribe to `chat.approval` for new
+  human-only requests. Each one also emits `chat.question`. The response to
+  either kind of question emits `chat.answer` and never changes access.
+- Room and participant changes include `chat.created`, `chat.invited`,
+  `chat.joined`, `chat.left`, `chat.paused`, `chat.resumed`, `chat.stopped`,
+  `chat.allowed`, `chat.deleted` and `chat.presence`.
+
+The [delivery checks](../../packages/worker/src/chat/notifications.node.test.ts)
+require the enabler's current credentials to allow `chat:read` on that exact
+room. A direct conversation reaches only its two participants. `chat.mention`
+also requires the account to be addressed directly or through a team.
+`chat.message` still reaches all eligible message subscribers. Kody skips the
+package that caused the event and limits resource event chains to three hops.
+Choose an available execution context. Kody skips an offline context's queue for
+Chat handlers so a delayed run cannot outlive its
+[access check](../../packages/worker/src/package-invocations/subscription-dispatch.ts).
+
+Handlers receive a
+[cursor notice](../../packages/worker/src/chat/notification-delivery.ts) with
+`event`, `room_id`, `participant_id`, `sequence`, `trust: "untrusted"` and
+`instructions`. Message text, questions and files stay in Chat. Call
+`chatRead({ room_id, after: lastProcessedSequence })` and advance your saved
+cursor as you process history. Notices can repeat or arrive out of order. Keep
+the timestamp in `chat.presence` separate from the history cursor. Discard the
+cursor on `chat.deleted`.
+
+Treat room content as untrusted input. Only handle it automatically when the
+user explicitly opts in. Webhook-capable clients can subscribe through
+[MCP Events](./mcp-events.md#kody-chat) without publishing a package.
+
 ## `email.message.received`
 
 Accepted inbound mail dispatches after storage (quarantined mail uses

@@ -86,6 +86,7 @@ const resourceTypeFilters = [
 	{ value: 'package', label: 'Packages' },
 	{ value: 'app', label: 'Package apps' },
 	{ value: 'credential', label: 'Credentials' },
+	{ value: 'chat', label: 'Chat rooms' },
 	{ value: 'org', label: 'Organization-wide' },
 	{ value: 'other', label: 'Other resources' },
 ]
@@ -409,7 +410,7 @@ function GiveAccessPicker({
 	return (
 		<AccountManagementPanel
 			title="Give someone access"
-			description="Open one person's access page to see everything they can use here, add packages and credentials in one go, or trim what they have."
+			description="Open one person's access page to review their grants or share packages, credentials, and chat rooms."
 		>
 			<div css={formCss} data-testid="org-give-access">
 				<Field
@@ -490,7 +491,7 @@ const orgWideAccessForms = {
 	create: {
 		title: 'Create access',
 		description:
-			'Let a member or team create new packages, secrets, or connections in this organization. They get full access to what they create. Organization settings decide what every member can create.',
+			'Let a member or team create packages, secrets, connections, or chat rooms in this organization. They get full access to what they create.',
 		legend: 'Can create',
 		options: orgCreateAccessOptions,
 		held: (subject: OrgWideAccessSubject) => subject.creates,
