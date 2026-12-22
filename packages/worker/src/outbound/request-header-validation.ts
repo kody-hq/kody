@@ -17,6 +17,7 @@ export function assertValidRequestHeader(name: string, value: string) {
 	if (!name || invalidHttpTokenCharacter.test(name)) {
 		throw new McpCallerError(
 			`Invalid request header name ${displayHeaderName(name)}. Use an HTTP token such as "X-Request-Id", with no spaces or colons.`,
+			{ code: 'invalid_request' },
 		)
 	}
 
@@ -27,6 +28,7 @@ export function assertValidRequestHeader(name: string, value: string) {
 	if (value.includes('\0') || /[\r\n]/.test(value.slice(start, end))) {
 		throw new McpCallerError(
 			`Invalid value for request header ${displayHeaderName(name)}. Remove line breaks and NUL characters from the value.`,
+			{ code: 'invalid_request' },
 		)
 	}
 }

@@ -150,7 +150,7 @@ test('appFetch marks a smoke test only when synthetic is true', async () => {
 	expect(lastServe().dispatch).toEqual({ agent: true, synthetic: true })
 })
 
-test.each(['X-Bad\nName', ' X-Request-Id ', '', ' '])(
+test.each(['X-Bad\nName', ' X-Request-Id ', '', ' ', 'not found'])(
 	'appFetch rejects invalid header name %j before resolving the target',
 	async (name) => {
 		const error = await fetchApp({
