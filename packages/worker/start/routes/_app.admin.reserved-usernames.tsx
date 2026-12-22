@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AdminReservedUsernamesPage } from '../pages/admin-reserved-usernames.tsx'
@@ -31,7 +32,7 @@ function ReservedUsernamesPage() {
 	const data = usePageData()
 	const { pageLocation: location } = Route.useRouteContext()
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminReservedUsernamesPage
 			payload={data.payload}

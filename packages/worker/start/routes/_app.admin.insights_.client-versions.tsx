@@ -1,3 +1,4 @@
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadAdminClientVersions } from '#start/server/admin-client-versions'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
@@ -31,7 +32,7 @@ function Page() {
 	const { actorKey } = Route.useRouteContext()
 	const { data } = usePageQuery(pageQuery(actorKey, undefined))
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminClientVersionsPage data={data.payload} />
 	)

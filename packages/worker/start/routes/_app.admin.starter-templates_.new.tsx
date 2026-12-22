@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { searchText, textSearch } from '../filter-search.ts'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -44,7 +45,7 @@ function StarterTemplatesPage() {
 	const { actorKey, pageQueryInput, pageLocation } = Route.useRouteContext()
 	const data = usePageQuery(pageQuery(actorKey, pageQueryInput)).data
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminStarterTemplatesPage
 			payload={data.payload}

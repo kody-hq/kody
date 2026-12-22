@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AdminAccountDeletionApprovalPage } from '../pages/admin-account-deletion-approval.tsx'
@@ -39,7 +40,7 @@ function ApprovalPage() {
 	const data = usePageData()
 	const { approvalId } = Route.useParams()
 	const { pageLocation: location } = Route.useRouteContext()
-	if (data.forbidden || !data.approval) return <p>Forbidden</p>
+	if (data.forbidden || !data.approval) return <AdminForbidden />
 	return (
 		<AdminAccountDeletionApprovalPage
 			approvalId={approvalId}

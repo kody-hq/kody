@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import {
 	createPageQuery,
 	loadPageQuery,
@@ -65,7 +66,7 @@ function OrgsPage() {
 	const { pageLocation, pageQueryInput } = Route.useRouteContext()
 	if (!data) return null
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminOrgsPage
 			payload={{ ...data.payload, items: data.payload.items }}

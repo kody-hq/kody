@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { adminPageNumber } from '../admin-read-input.ts'
 import {
 	loadPageQuery,
@@ -61,7 +62,7 @@ function SystemEmailPage() {
 	const { pageLocation: location } = Route.useRouteContext()
 	if (!data) return null
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminSystemEmailPage payload={data.payload} currentHref={location.href} />
 	)

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import {
 	createPageQuery,
 	loadPageQuery,
@@ -46,7 +47,7 @@ function OrgPage() {
 	const data = usePageData()
 	const { pageLocation } = Route.useRouteContext()
 	if (!data) return null
-	if (data.forbidden) return <p>Forbidden</p>
+	if (data.forbidden) return <AdminForbidden />
 	if (!data.payload) return <p>Organization not found.</p>
 	return (
 		<AdminOrgDetailPage

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AdminRolesPage } from '../pages/admin-roles.tsx'
@@ -30,7 +31,7 @@ function RolesPage() {
 	const data = usePageData()
 	const { pageLocation: location } = Route.useRouteContext()
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminRolesPage payload={data.payload} currentHref={location.href} />
 	)

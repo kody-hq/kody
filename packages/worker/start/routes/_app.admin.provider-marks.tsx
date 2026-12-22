@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AdminProviderMarksRoute } from '../pages/admin-provider-marks.tsx'
@@ -28,7 +29,7 @@ export const Route = createFileRoute('/_app/admin/provider-marks')({
 function Page() {
 	const data = usePageData()
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminProviderMarksRoute initialData={data.payload} />
 	)

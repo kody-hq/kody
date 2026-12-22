@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { AdminForbidden } from '../components/admin-forbidden.tsx'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AdminSessionInsightsRoute } from '../pages/admin-session-insights.tsx'
@@ -30,7 +31,7 @@ function Page() {
 	const query = pageQuery(actorKey, pageQueryInput)
 	const { data } = usePageQuery(query)
 	return data.forbidden ? (
-		<p>Forbidden</p>
+		<AdminForbidden />
 	) : (
 		<AdminSessionInsightsRoute data={data.payload} queryKey={query.queryKey} />
 	)
