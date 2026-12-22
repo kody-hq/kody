@@ -1,5 +1,5 @@
 import { grantTableForResource } from '#worker/repos/grants.ts'
-import { grantPermissionsStatement } from '#worker/orgs/grant-permissions.ts'
+import { grantPermissionsStatements } from '#worker/orgs/grant-permissions.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type GrantPreset,
@@ -172,7 +172,7 @@ export async function grantResourceToProfile(input: {
 				now,
 				now,
 			),
-		grantPermissionsStatement(db, grantId, permissions),
+		...grantPermissionsStatements(db, grantId, permissions, 'profile-only'),
 	]
 	await db.batch(statements)
 	return { grantId, profileName: self.name }

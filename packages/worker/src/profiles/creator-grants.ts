@@ -2,7 +2,7 @@
 import { grantTableForResource } from '#worker/repos/grants.ts'
 import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import type { CreatedResource } from '#worker/orgs/creator-access.ts'
-import { grantPermissionsStatement } from '#worker/orgs/grant-permissions.ts'
+import { grantPermissionsStatements } from '#worker/orgs/grant-permissions.ts'
 import { profileStatus } from './rules.ts'
 import { loadProfileChain } from './store.ts'
 
@@ -111,7 +111,12 @@ export async function planProfileCreatorGrants(input: {
 						now,
 						now,
 					),
-				grantPermissionsStatement(input.db, grantId, permissions),
+				...grantPermissionsStatements(
+					input.db,
+					grantId,
+					permissions,
+					'profile-only',
+				),
 			])
 		}
 	}

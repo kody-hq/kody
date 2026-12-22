@@ -1790,7 +1790,7 @@ export type OrgSubjectAccessWriteResult = OrgSubjectAccessItem &
 	({ ok: true; warnings: Array<string> } | { ok: false; error: string })
 
 /** Someone the Grants page can open an access page for. */
-export type OrgGrantPersonView = {
+type OrgGrantPersonView = {
 	userId: string
 	label: string
 	kind: 'member' | 'collaborator'
