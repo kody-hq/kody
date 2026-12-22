@@ -1,7 +1,9 @@
 import { z } from 'zod'
+import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { evaluateLegacyMigration } from '#worker/credentials/legacy-migration-approvals.ts'
 import { legacyMigrationOutcomeSchema } from '#worker/credentials/legacy-migration-outcomes.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -71,9 +73,23 @@ export const adminLegacyCredentialMigrationPreviewCapability =
 							repoId: source.repo_id,
 							commit,
 							publishSourceRoot: source.source_root,
+							allowTokenMint: false,
 						})
-			if (!files?.[source.manifest_path])
+			if (!files)
+				throw new McpCallerError(
+					'Candidate revision is unavailable through read-only lookup. Supply candidate source files instead.',
+				)
+			const { manifestContent } = packageSourceFiles({ source, files })
+			if (manifestContent === null)
 				throw new McpCallerError('Candidate package manifest is unavailable.')
+			try {
+				parseAuthoredPackageJson({
+					content: manifestContent,
+					mode: 'published',
+				})
+			} catch {
+				throw new McpCallerError('Candidate package manifest is invalid.')
+			}
 			const evaluation = await evaluateLegacyMigration({
 				env: ctx.env,
 				source,

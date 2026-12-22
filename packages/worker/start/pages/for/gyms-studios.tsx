@@ -681,7 +681,7 @@ const gusCss: CSSObject = {
 	color: nightMuted,
 }
 
-const boardInk = 'oklch(0.32 0.08 262)'
+const boardInk = 'light-dark(oklch(0.32 0.08 262), oklch(0.9 0.05 262))'
 const subCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)',
@@ -693,11 +693,14 @@ const boardCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
 	padding: `clamp(${spacing.sm}, 2vw, ${spacing.lg})`,
-	border: '9px solid oklch(0.74 0.012 240)',
+	border: '9px solid light-dark(oklch(0.74 0.012 240), oklch(0.42 0.012 240))',
 	borderRadius: 8,
-	background: 'oklch(0.985 0.003 230)',
+	background: 'light-dark(oklch(0.985 0.003 230), oklch(0.27 0.022 240))',
 	color: boardInk,
-	'& > div + div': { borderLeft: '2px solid oklch(0.8 0.03 262)' },
+	'& > div + div': {
+		borderLeft:
+			'2px solid light-dark(oklch(0.8 0.03 262), oklch(0.42 0.03 262))',
+	},
 	'& h3': {
 		paddingInline: spacing.sm,
 		fontSize: 'clamp(1.2rem, 2.4vw, 1.7rem)',
@@ -712,10 +715,10 @@ const boardCss: CSSObject = {
 		lineHeight: 1.35,
 	},
 	'& .time': { fontWeight: 700 },
-	'& s': { color: 'oklch(0.5 0.03 262)' },
+	'& s': { color: 'light-dark(oklch(0.5 0.03 262), oklch(0.72 0.03 262))' },
 	'& strong': {
 		fontSize: '1.2em',
-		color: 'oklch(0.5 0.19 8)',
+		color: 'light-dark(oklch(0.5 0.19 8), oklch(0.8 0.13 5))',
 		transform: 'rotate(-3deg)',
 		transformOrigin: 'left',
 	},

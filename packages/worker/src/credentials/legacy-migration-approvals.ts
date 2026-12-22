@@ -6,9 +6,12 @@ import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
 } from '#worker/orgs/org-audit-outbox.ts'
+import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
+	findExactServingRollback,
 	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
+	scanLegacyPlaceholderSites,
 } from './legacy-migration-sites.ts'
 import {
 	legacyMigrationOutcomeSchema,
@@ -51,6 +54,17 @@ async function loadAuditedMappingHistory(env: Env, source: EntitySourceRow) {
 	}
 }
 
+function sourceForMigrationCandidate(
+	source: EntitySourceRow,
+	candidate: LegacyMigrationCandidate,
+) {
+	return {
+		...source,
+		manifest_path: candidate.manifestPath,
+		source_root: candidate.sourceRoot,
+	}
+}
+
 export async function evaluateLegacyMigration(input: {
 	env: Env
 	source: EntitySourceRow
@@ -73,13 +87,10 @@ export async function evaluateLegacyMigration(input: {
 		}),
 	])
 	if (!next) return null
+	const nextSource = sourceForMigrationCandidate(source, next)
 	const evidence = await readLegacyMigrationEvidence({
 		env,
-		source: {
-			...source,
-			manifest_path: next.manifestPath,
-			source_root: next.sourceRoot,
-		},
+		source: nextSource,
 		nextCommit: commit,
 		files: next.files,
 		baseline,
@@ -92,7 +103,10 @@ export async function evaluateLegacyMigration(input: {
 	>[number]
 	let proofs: Array<Proof> = []
 	if (evidence.status !== 'compared' || !baseline) {
-		const content = next.files[next.manifestPath]
+		const { manifestContent: content } = packageSourceFiles({
+			source: nextSource,
+			files: next.files,
+		})
 		if (content) {
 			try {
 				const manifest = parseAuthoredPackageJson({
@@ -259,12 +273,56 @@ export async function planServingLegacyMigrationApprovals(input: {
 	commit: string
 }) {
 	const { env, source, commit } = input
-	const evaluated = await evaluateLegacyMigration(input)
-	if (!evaluated) return []
-	const { evidence, proofs, outcomes } = evaluated
+	if (!source.serving_commit || source.serving_commit === commit) return []
+	const next = await readLegacyPlaceholderBaseline({
+		env,
+		source,
+		servingCommit: commit,
+	})
+	if (!next) return []
+	const nextSource = sourceForMigrationCandidate(source, next)
+	const rollback = await findExactServingRollback({
+		env,
+		source: nextSource,
+		files: next.files,
+	})
+	if (rollback.kind === 'unavailable') {
+		const { files } = packageSourceFiles({
+			source: nextSource,
+			files: next.files,
+		})
+		const scan = await scanLegacyPlaceholderSites(files)
+		if (!scan.complete || scan.sites.size > 0)
+			throw new Error('Could not verify legacy credential rollback history.')
+	}
 	const db = env.APP_DB
 	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
 		AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)`
+	const copyPending = (from: string, needKeys: ReadonlyArray<string> | null) =>
+		db
+			.prepare(
+				`INSERT INTO legacy_credential_migration_approvals
+				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+			SELECT ?2, ?1, ?3, ?4, a.need_key, a.baseline_commit_sha
+			FROM legacy_credential_migration_approvals a
+			WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
+				AND a.commit_sha = ?5 AND a.approved = 0
+				AND (?6 IS NULL OR a.need_key IN (SELECT value FROM json_each(?6)))
+				AND ${guarded}
+			ON CONFLICT DO NOTHING`,
+			)
+			.bind(
+				source.entity_id,
+				source.user_id,
+				source.id,
+				commit,
+				from,
+				needKeys === null ? null : JSON.stringify(needKeys),
+			)
+	if (rollback.kind === 'match') return [copyPending(rollback.commit, null)]
+	const evaluated = await evaluateLegacyMigration({ ...input, candidate: next })
+	if (!evaluated) return []
+	const { evidence, proofs, outcomes } = evaluated
 	const mappingIds = new Map(
 		proofs.map(({ needKey }) => [needKey, crypto.randomUUID()]),
 	)
@@ -285,26 +343,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 	)
 		return auditOutcomes
 	return [
-		db
-			.prepare(
-				`INSERT INTO legacy_credential_migration_approvals
-				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
-			SELECT ?2, ?1, ?3, ?4, a.need_key, a.baseline_commit_sha
-			FROM legacy_credential_migration_approvals a
-			WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
-				AND a.commit_sha = ?5 AND a.approved = 0
-				AND a.need_key IN (SELECT value FROM json_each(?6))
-				AND ${guarded}
-			ON CONFLICT DO NOTHING`,
-			)
-			.bind(
-				source.entity_id,
-				source.user_id,
-				source.id,
-				commit,
-				evidence.servingCommit,
-				JSON.stringify(evidence.declaredNeedKeys),
-			),
+		copyPending(evidence.servingCommit, evidence.declaredNeedKeys),
 		db
 			.prepare(
 				`INSERT INTO legacy_credential_migration_approvals
@@ -480,7 +519,7 @@ async function readServingLegacyMigrationOutcomes(input: {
 }) {
 	const { env, orgId, packageId, commit } = input
 	const pending = await env.APP_DB.prepare(
-		`SELECT json_extract(payload_json, '$.detailsJson') AS details
+		`SELECT json_extract(payload_json, '$.detailsJson') AS details, created_at
 		FROM org_audit_outbox WHERE org_id = ?
 			AND json_extract(payload_json, '$.action') = ?
 			AND json_extract(payload_json, '$.resourceId') = ?
@@ -488,17 +527,20 @@ async function readServingLegacyMigrationOutcomes(input: {
 		ORDER BY created_at DESC, rowid DESC`,
 	)
 		.bind(orgId, migrationAuditAction, packageId, commit)
-		.all<{ details: string }>()
+		.all<{ details: string; created_at: string }>()
 	const delivered = await env.AUDIT_DB.prepare(
-		`SELECT details_json AS details FROM org_audit_events WHERE org_id = ? AND action = ?
+		`SELECT details_json AS details, created_at FROM org_audit_events WHERE org_id = ? AND action = ?
 			AND resource_type = 'package' AND resource_id = ?
 			AND json_extract(details_json, '$.servingCommit') = ?
 		ORDER BY created_at DESC, rowid DESC`,
 	)
 		.bind(orgId, migrationAuditAction, packageId, commit)
-		.all<{ details: string }>()
+		.all<{ details: string; created_at: string }>()
 	const outcomes = new Map<string, LegacyMigrationOutcome>()
-	for (const { details } of [...pending.results, ...delivered.results]) {
+	const newestFirst = [...pending.results, ...delivered.results].sort((a, b) =>
+		b.created_at.localeCompare(a.created_at),
+	)
+	for (const { details } of newestFirst) {
 		const parsed = legacyMigrationOutcomeSchema.safeParse(JSON.parse(details))
 		if (parsed.success && !outcomes.has(parsed.data.needKey))
 			outcomes.set(parsed.data.needKey, parsed.data)

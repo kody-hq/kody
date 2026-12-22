@@ -574,11 +574,6 @@ const routeDocumentHeads = {
 		}),
 		description: publicOgPages.solutions.ogDescription,
 	},
-	business: publicPageHead(
-		'business',
-		'AI Agent Cloud for Business and Agencies | Kody',
-		{ links: [markdownAlternate('/for/business')] },
-	),
 	internalTools: {
 		...publicPageHead(
 			'internal-tools',
@@ -800,7 +795,11 @@ function forAudienceHead({
 		og: {
 			title: `${audience.headline} | ${title}`,
 			description: forAudienceDescription(audience),
-			imagePath: `/og/for-${audience.slug}.png`,
+			// Keep publishing the URL that older Workers can serve on rollback.
+			imagePath:
+				audience.slug === 'business'
+					? '/og/business.png'
+					: `/og/for-${audience.slug}.png`,
 		},
 	}
 }

@@ -324,6 +324,7 @@ export async function getJoinedIntegration(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
+	persistPlatformHosts?: boolean
 }): Promise<JoinedIntegration | null> {
 	const name = canonicalIntegrationName(input.name)
 	if (!name) return null
@@ -333,11 +334,14 @@ export async function getJoinedIntegration(input: {
 		name,
 	})
 	if (!joined) return null
-	return refreshPlatformIntegrationRequiredHosts(input.env.APP_DB, joined)
+	return refreshPlatformIntegrationRequiredHosts(
+		input.persistPlatformHosts === false ? null : input.env.APP_DB,
+		joined,
+	)
 }
 
 async function refreshPlatformIntegrationRequiredHosts(
-	db: D1Database,
+	db: D1Database | null,
 	joined: JoinedIntegration,
 ): Promise<JoinedIntegration> {
 	if (joined.lane === 'user') return joined
@@ -353,12 +357,13 @@ async function refreshPlatformIntegrationRequiredHosts(
 	) {
 		return joined
 	}
-	await addPlatformIntegrationRequiredHosts({
-		db,
-		userId: joined.connection.userId,
-		name: joined.connection.name,
-		hosts: joined.app.requiredHosts,
-	})
+	if (db)
+		await addPlatformIntegrationRequiredHosts({
+			db,
+			userId: joined.connection.userId,
+			name: joined.connection.name,
+			hosts: joined.app.requiredHosts,
+		})
 	return {
 		...joined,
 		connection: {

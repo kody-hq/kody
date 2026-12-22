@@ -146,19 +146,29 @@ export async function proveLegacyMigrationBindings(input: {
 		return []
 	}
 	if (!evidence.needKeys.length) return []
-	const beforeManifest = baseline.files[baseline.manifestPath]
-	const afterManifest = next.files[next.manifestPath]
-	if (!beforeManifest || !afterManifest) return []
+	const snapshotSource = (snapshot: LegacyMigrationCandidate) =>
+		packageSourceFiles({
+			source: {
+				manifest_path: snapshot.manifestPath,
+				source_root: snapshot.sourceRoot,
+			},
+			files: snapshot.files,
+		})
+	const before = snapshotSource(baseline)
+	const after = snapshotSource(next)
+	if (!before.manifestContent || !after.manifestContent) return []
 	const beforeNeeds = new Map(
 		savedCredentialNeeds(
 			ownCredentialNeeds(
-				parseAuthoredPackageJson({ content: beforeManifest, mode: 'published' })
-					.kody.credentials,
+				parseAuthoredPackageJson({
+					content: before.manifestContent,
+					mode: 'published',
+				}).kody.credentials,
 			),
 		).map((need) => [need.key, need]),
 	)
 	const nextSlots = parseAuthoredPackageJson({
-		content: afterManifest,
+		content: after.manifestContent,
 		mode: 'published',
 	}).kody.credentials
 	const nextNeeds = new Map(
@@ -167,19 +177,10 @@ export async function proveLegacyMigrationBindings(input: {
 			need,
 		]),
 	)
-	const snapshotFiles = (snapshot: LegacyMigrationCandidate) =>
-		packageSourceFiles({
-			source: {
-				manifest_path: snapshot.manifestPath,
-				source_root: snapshot.sourceRoot,
-			},
-			files: snapshot.files,
-		}).files
-	const baselineFiles = snapshotFiles(baseline)
 	const [{ sites }, oauthNames, operations] = await Promise.all([
-		scanLegacyPlaceholderSites(baselineFiles),
-		scanLiteralLegacyOAuthNames(baselineFiles),
-		scanProvenMigrationOperations(snapshotFiles(next)),
+		scanLegacyPlaceholderSites(before.files),
+		scanLiteralLegacyOAuthNames(before.files),
+		scanProvenMigrationOperations(after.files),
 	])
 	const secretNames = new Set<string>()
 	for (const site of sites.keys()) {
@@ -311,6 +312,7 @@ export async function proveLegacyMigrationBindings(input: {
 				env,
 				userId: owner,
 				name: key,
+				persistPlatformHosts: false,
 			})
 			if (!joined || joined.connection.credentialId !== credentialId) {
 				reject('ineligible_credential')

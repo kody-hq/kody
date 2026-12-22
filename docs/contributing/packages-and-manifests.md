@@ -522,11 +522,10 @@ await workflows.create({
 })
 ```
 
-In package runtime contexts (package jobs, subscription handlers, package apps),
-`packageId` is resolved from `packageContext`. Outside package runtime
-(`execute`, ad hoc execute), pass `packageId` explicitly. See
-[Workflows](../use/workflows.md) for the full runtime reference, including the
-inline `code` shape.
+For export runs, the package-bound runtime defaults `packageId` to the declaring
+package, including for imported dependencies. See
+[Workflows](../use/workflows.md#workflowscreate-fields) for the remaining
+defaults and the inline `code` shape.
 
 Kody stores workflow payloads as routing metadata (`userId`, package id, package
 name leaf, source id, workflow name, export name, idempotency key, `runAt`/plan
@@ -607,6 +606,9 @@ unless the caller passes `allow_force: true`. When `saved_packages.locked_at` is
 set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
+
+The isolated artifact rebuild stages a reference to the existing published
+source snapshot when one exists, and stages source files otherwise.
 
 When a publish sealed and noted `published_commit` but stopped before
 `serving_commit` advanced, an admin can hand it to durable finalization with

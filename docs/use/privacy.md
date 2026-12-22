@@ -402,11 +402,12 @@ owner merges or rejects; a rejected or closed one declines that codemod for the
 package. Packages opted out of codemods are skipped. Fleet runs are
 audit-logged.
 
-Running a codemod never shows an admin your source. Scan and run results expose
-only package identity (ids), affected file paths, and the codemod's own fixed
-finding messages — codemods are forbidden from embedding file contents in their
-findings. Ambiguous matches are skipped and reported for the owner rather than
-rewritten.
+Codemod findings report file paths and fixed messages; codemod authors must keep
+file contents out of findings. Ambiguous matches are reported for manual review.
+The
+[admin dry-run capability](../../packages/worker/src/mcp/capabilities/admin/admin-package-codemod-dry-run.ts)
+can also return per-package review details, such as credential need names and
+request placement.
 
 ## How long Kody keeps data
 

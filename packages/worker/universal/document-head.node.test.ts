@@ -9,6 +9,11 @@ test('sign in and sign up pages get their own document titles', () => {
 	expect(resolveDocumentHead('signup', '/signup').title).toBe('Sign up')
 })
 
+test('Business keeps its original share image URL across rollbacks', () => {
+	const head = resolveDocumentHead('forAudience', '/for/business')
+	expect(head.og?.imagePath).toBe('/og/business.png')
+})
+
 test('file heads use the selected name and keep the view label as the fallback', () => {
 	expect(fileDocumentHead('Meeting notes', 'Files').title).toBe(
 		'Meeting notes | Kody',
