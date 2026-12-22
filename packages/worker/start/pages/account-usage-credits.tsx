@@ -701,6 +701,7 @@ export function AccountUsageCreditsSection(
 						mode="none"
 						ariaLabel="Included limits and how far credits go"
 						scrollHeight="none"
+						stackWhenNarrow
 						columns={[
 							{ key: 'label', label: 'Limit', primary: true },
 							{ key: 'included', label: 'Included', align: 'end' },
