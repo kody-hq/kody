@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { BackLink } from '../components/back-link.tsx'
 import {
 	orgRoleAccessDescription,
 	orgRoleHasFullAccess,
@@ -38,7 +39,6 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import type { RowSelectionState } from '@tanstack/react-table'
 import { useMemo, useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
@@ -259,12 +259,9 @@ function OrgSubjectAccessContent({
 				description={`What ${subject.kind === 'org' ? 'every member' : label} can use in @${data.org.slug}. Grants apply only inside this organization, and credentials stay here.`}
 				currentHref={href}
 			/>
-			<p css={backCss}>
-				<SiteLink href={orgGrantsPath(data.org.slug)} data-testid="access-back">
-					{renderIcon('arrow-left', { size: '1rem' })}
-					All grants
-				</SiteLink>
-			</p>
+			<BackLink href={orgGrantsPath(data.org.slug)} data-testid="access-back">
+				All grants
+			</BackLink>
 			<div
 				css={personCss}
 				data-testid="access-subject"
@@ -1054,16 +1051,6 @@ const mutedCopyCss = {
 	margin: 0,
 	color: colors.textMuted,
 	lineHeight: 1.5,
-}
-
-const backCss = {
-	margin: 0,
-	'& a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		gap: spacing.xs,
-		fontWeight: 600,
-	},
 }
 
 const personCss = {

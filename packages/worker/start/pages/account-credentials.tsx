@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { BackLink } from '../components/back-link.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 import { useState } from 'react'
@@ -321,19 +322,12 @@ export function AccountCredentialsRoute({
 				currentHref={currentHref}
 			>
 				<div key={selectedId} css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-					<SiteLink
+					<BackLink
 						href={credentialsRoute.buildListHref(search, currentHref)}
-						css={{
-							display: 'inline-flex',
-							alignItems: 'center',
-							gap: spacing.xs,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-							marginBottom: spacing.lg,
-						}}
+						css={{ marginBottom: spacing.lg }}
 					>
-						{renderIcon('chevron-left')} Back to credentials
-					</SiteLink>
+						Back to credentials
+					</BackLink>
 					{selectedItem
 						? renderCredentialDetail({
 								credential: selectedItem,
