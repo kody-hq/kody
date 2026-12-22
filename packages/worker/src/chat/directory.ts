@@ -164,7 +164,9 @@ async function insertRoom(
 		statements.push(...grant.statements)
 		audits.push(planOrgAuditOutbox(audit, grant.event))
 	}
-	if (role && !roleHasFullAccess(role)) await planPerson(userId, true)
+	// An explicitly authorized guest has no membership role. A DM cannot be
+	// shared later, so both participants need a grant independent of org role.
+	if (other || !roleHasFullAccess(role)) await planPerson(userId, true)
 	if (other) await planPerson(other, false)
 	await db.batch([
 		...statements,

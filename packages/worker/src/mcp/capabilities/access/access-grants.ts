@@ -24,6 +24,8 @@ import {
 } from '#worker/orgs/access-writes.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { filterChatGrants } from '#worker/orgs/chat-grant-targets.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	type ProfileView,
@@ -371,6 +373,10 @@ export const accessGrantCapability = defineDomainCapability(
 					subjectType: subject.type,
 					allow: args.allow_changes_despite_unmappable_credentials,
 				})
+				const preserveHiddenChat =
+					scoped.family === 'org' &&
+					!resolved.some(isChatPermission) &&
+					!(await chatEnabled(scoped.db, scoped.request))
 				const written = await upsertGrant({
 					db: scoped.db,
 					orgId: scoped.request.org.id,
@@ -380,6 +386,7 @@ export const accessGrantCapability = defineDomainCapability(
 					subject,
 					preset: args.preset ?? null,
 					permissions: args.preset ? null : [...resolved],
+					preserveHiddenChat,
 					createdByUserId: scoped.user.userId,
 					...(expiresAt === undefined ? {} : { expiresAt }),
 					...(args.allow_changes_despite_unmappable_credentials === undefined
@@ -405,7 +412,12 @@ export const accessGrantCapability = defineDomainCapability(
 					changesAllowed: grant.allowUnmappableCredentialChanges,
 					request: scoped.request,
 				})
-				return { grant: toAccessGrantPayload(grant), warnings }
+				const payload = toAccessGrantPayload(grant)
+				if (preserveHiddenChat)
+					payload.permissions = payload.permissions.filter(
+						(p) => !isChatPermission(p),
+					)
+				return { grant: payload, warnings }
 			} catch (error) {
 				rethrowAccessError(error)
 			}

@@ -16,6 +16,7 @@ import {
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
+	chatCreationPermissions,
 	readStoredOrgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
@@ -439,6 +440,8 @@ export async function planGrantUpsert(input: {
 	 * which no preset carries). Each must be grantable on the family.
 	 */
 	extraPermissions?: ReadonlyArray<OrgPermission>
+	/** A partial org grant editor cannot replace Chat permissions it hides. */
+	preserveHiddenChat?: boolean
 	createdByUserId: string
 	/** Defaults to `manual`; a manual write over a `created` grant claims it. */
 	origin?: GrantOrigin
@@ -500,6 +503,28 @@ export async function planGrantUpsert(input: {
 			? existing.expires_at
 			: null
 	const expiresAt = input.expiresAt === undefined ? keptExpiry : input.expiresAt
+	const retained: Array<OrgPermission> = []
+	if (
+		input.preserveHiddenChat &&
+		input.resourceType === 'org' &&
+		existing &&
+		(!existing.expires_at || keptExpiry)
+	) {
+		const held = await input.db
+			.prepare(
+				`SELECT permission FROM grant_permissions WHERE grant_id = ?
+			 AND permission IN (SELECT value FROM json_each(?))`,
+			)
+			.bind(grantId, JSON.stringify(chatCreationPermissions))
+			.all<{ permission: OrgPermission }>()
+		for (const { permission } of held.results) {
+			if (!permissions.includes(permission)) retained.push(permission)
+		}
+		if (retained.length && expiresAt !== keptExpiry)
+			throw new McpCallerError(
+				'This grant includes hidden Chat permissions. Enable Chat to change the shared expiry.',
+			)
+	}
 	const statements: Array<D1PreparedStatement> = []
 	if (existing) {
 		statements.push(
@@ -519,9 +544,16 @@ export async function planGrantUpsert(input: {
 					grantId,
 					input.orgId,
 				),
-			input.db
-				.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
-				.bind(grantId),
+			// Leave hidden rows in place. Re-inserting a stale read could
+			// resurrect a permission that another editor just revoked.
+			retained.length
+				? input.db
+						.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?
+					AND permission NOT IN (SELECT value FROM json_each(?))`)
+						.bind(grantId, JSON.stringify(retained))
+				: input.db
+						.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
+						.bind(grantId),
 		)
 	} else {
 		statements.push(
@@ -567,6 +599,7 @@ export async function planGrantUpsert(input: {
 			orgId: input.orgId,
 		}),
 	)
+	permissions.push(...retained)
 	const event: OrgAuditOutboxEvent = {
 		orgId: input.orgId,
 		action: existing ? 'grant.updated' : 'grant.created',

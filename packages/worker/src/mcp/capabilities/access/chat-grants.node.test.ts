@@ -422,6 +422,73 @@ test('a failed DM grant rolls back the pair, creator grants and audit intents be
 	expect(parties()).toEqual(['alex', profileId].sort())
 })
 
+test('an invited creator without a seat gets access to just their new room and DM', async () => {
+	const { as, sqlite } = setup()
+	await accessGrantCapability.handler(
+		{
+			resource_type: 'org',
+			resource_id: org.id,
+			subject_type: 'user',
+			subject_id: 'visitor',
+			permissions: ['chat:create', 'chat:dm'],
+		},
+		as('owner'),
+	)
+	const shared = await createChatRoom(as('visitor'), {
+		type: 'create',
+		name: 'Handoff',
+	})
+	const dm = await createChatRoom(as('visitor'), {
+		type: 'create',
+		kind: 'direct',
+		username: 'drew',
+		name: 'Discuss',
+	})
+	expect(shared.room.canManage).toBe(true)
+	expect(dm.room.canWrite).toBe(true)
+	expect(dm.room.canManage).toBe(false)
+	expect(
+		sqlite
+			.prepare(
+				"SELECT resource_id FROM chat_grants WHERE subject_id='visitor' AND deleted_at IS NULL ORDER BY resource_id",
+			)
+			.all(),
+	).toEqual(
+		[shared.room.id, dm.room.id].sort().map((resource_id) => ({ resource_id })),
+	)
+	await expect(authorize(as('visitor'), 'chat:read', room)).rejects.toThrow(
+		/chat:read/,
+	)
+})
+
+test('a DM creator keeps private access across demotion, without restoring a revoked grant', async () => {
+	const { as, sqlite } = setup()
+	sqlite.exec("UPDATE org_memberships SET role='admin' WHERE user_id='alex'")
+	const start = () =>
+		createChatRoom(as('alex'), {
+			type: 'create',
+			kind: 'direct',
+			username: 'drew',
+			name: 'Private',
+		})
+	const { room: dm } = await start()
+	sqlite.exec(
+		"UPDATE org_memberships SET role='member' WHERE user_id='alex'; DELETE FROM access_cache",
+	)
+	expect((await start()).room).toMatchObject({
+		id: dm.id,
+		canWrite: true,
+		canManage: false,
+	})
+	sqlite
+		.prepare(
+			"UPDATE chat_grants SET deleted_at='2026-01-02' WHERE subject_id='alex' AND resource_id=?",
+		)
+		.run(dm.id)
+	sqlite.exec('DELETE FROM access_cache')
+	await expect(start()).rejects.toThrow(/chat:read/)
+})
+
 test('starting the same DM from both accounts commits exactly one pair and no orphan grants', async () => {
 	const { as, sqlite } = setup()
 	const start = (person: 'alex' | 'drew', username: string) =>
@@ -665,7 +732,21 @@ test('opting out hides room grants and Chat org permissions and rejects new gran
 		as('owner'),
 	)
 	expect(changed.grant.permissions).toEqual(['team:read'])
+	const edit = await accessGrantCapability.handler(
+		{ ...orgTarget, ...subject, permissions: ['package:create', 'team:read'] },
+		as('owner'),
+	)
+	expect(edit.grant.permissions).toEqual(['package:create', 'team:read'])
 	sqlite.exec("UPDATE users SET experiments_opt_in=1 WHERE username='owner'")
+	const orgGrants = await accessListCapability.handler(
+		{ ...orgTarget, ...subject },
+		as('owner'),
+	)
+	expect(orgGrants.grants[0]?.permissions).toEqual([
+		'chat:dm',
+		'package:create',
+		'team:read',
+	])
 	const listed = await accessListCapability.handler(profile, as('owner'))
 	expect(listed.grants).toEqual(
 		expect.arrayContaining([
@@ -679,6 +760,37 @@ test('opting out hides room grants and Chat org permissions and rejects new gran
 			}),
 		]),
 	)
+})
+
+test('an edit with Chat hidden cannot extend or revive a temporary Chat grant', async () => {
+	const { as, sqlite } = setup()
+	const target = {
+		resource_type: 'org',
+		resource_id: org.id,
+		subject_type: 'user',
+		subject_id: 'visitor',
+	} as const
+	const expires_at = '2099-01-01T00:00:00.000Z'
+	const { grant } = await accessGrantCapability.handler(
+		{ ...target, permissions: ['chat:create', 'team:read'], expires_at },
+		as('owner'),
+	)
+	sqlite.exec("UPDATE users SET experiments_opt_in=0 WHERE username='owner'")
+	const edit = { ...target, permissions: ['package:create'] }
+	await expect(
+		accessGrantCapability.handler({ ...edit, expires_at: null }, as('owner')),
+	).rejects.toThrow(/expiry/)
+	expect(
+		(await accessGrantCapability.handler(edit, as('owner'))).grant,
+	).toMatchObject({ permissions: ['package:create'], expires_at })
+	sqlite
+		.prepare("UPDATE grants SET expires_at='2020-01-01' WHERE id=?")
+		.run(grant.id)
+	await accessGrantCapability.handler(edit, as('owner'))
+	sqlite.exec("UPDATE users SET experiments_opt_in=1 WHERE username='owner'")
+	expect(
+		(await accessListCapability.handler(target, as('owner'))).grants,
+	).toMatchObject([{ permissions: ['package:create'], expires_at: null }])
 })
 
 test('a profile can narrow access to one room, and loses it when the person loses it', async () => {
