@@ -892,12 +892,12 @@ export function Composer({
 						dismiss()
 					}}
 					onCompositionStart={() => setComposing(true)}
-					onCompositionEnd={(event) => {
+					onCompositionEnd={({ currentTarget: field }) => {
+						// Some keyboards commit the value before firing the final input
+						// event. Preserve it before React renders the controlled field.
 						setComposing(false)
-						suggest(
-							event.currentTarget.value,
-							event.currentTarget.selectionStart,
-						)
+						if (field.value !== text) change(field.value, field.selectionStart)
+						else suggest(field.value, field.selectionStart)
 					}}
 					aria-describedby={`${prefix}-compose-help`}
 					onChange={(event) =>

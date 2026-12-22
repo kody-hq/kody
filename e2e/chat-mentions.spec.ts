@@ -174,12 +174,19 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await expect(picker).toBeVisible()
 	await box.dispatchEvent('compositionstart')
 	await expect(picker).toBeHidden()
-	await box.dispatchEvent('compositionend')
-	await expect(picker).toBeVisible()
+	// Firefox can commit a composition before dispatching its final input.
+	await box.evaluate((field: HTMLTextAreaElement) => {
+		field.setRangeText('ma', field.selectionStart, field.selectionEnd, 'end')
+		field.dispatchEvent(
+			new CompositionEvent('compositionend', { bubbles: true, data: 'ma' }),
+		)
+	})
+	await expect(box).toHaveValue('Ask @ma')
+	await expect(picker.getByRole('option')).toHaveCount(2)
 	await box.press('Escape')
 	await expect(picker).toBeHidden()
 	await trigger.tap()
-	await expect(box).toHaveValue('Ask @')
+	await expect(box).toHaveValue('Ask @ma')
 	await expect(picker).toBeVisible()
 	await page
 		.getByRole('heading', { name: 'Trail planning' })
