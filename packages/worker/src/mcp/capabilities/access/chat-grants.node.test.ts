@@ -88,6 +88,7 @@ function setup() {
 		person: Person,
 		options: {
 			profileId?: string
+			profileChain?: Array<string>
 			scopes?: Array<OrgPermission>
 			home?: boolean
 		} = {},
@@ -110,6 +111,7 @@ function setup() {
 					}
 				: { org, role: roles[person] },
 			profileId: options.profileId,
+			profileChain: options.profileChain,
 			scopes: options.scopes,
 		})
 		return { env, callerContext, request: callerContext.request }
@@ -462,6 +464,49 @@ test('a profile can narrow access to one room, and loses it when the person lose
 	await expect(
 		accessListCapability.handler(request, as('drew')),
 	).resolves.toEqual({ grants: [] })
+})
+
+test('a long-lived reader checks the live profile parents even with an old chain hint', async () => {
+	const { as, sqlite } = setup()
+	const create = async (name: string, parent_profile_id?: string) => {
+		const profile = await profileCreateCapability.handler(
+			{
+				name,
+				parent_profile_id,
+				grants: [{ ...target, permissions: ['chat:read'] }],
+			},
+			as('owner'),
+		)
+		return z.object({ id: z.string() }).parse(profile).id
+	}
+	const parent = await create('artist')
+	const child = await create('reviewer', parent)
+	const allowed = (profileChain: Array<string>) =>
+		authorize(
+			as('owner', { profileId: child, profileChain }),
+			'chat:read',
+			room,
+		)
+	const hints = [[parent, child], [child], ['another-parent', child]]
+	for (const chain of hints) await allowed(chain)
+	const revoked = sqlite
+		.prepare(`UPDATE chat_grants SET deleted_at = '2026-01-01'
+			WHERE subject_type = 'profile' AND subject_id = ? AND resource_type = 'chat'`)
+		.run(parent)
+	expect(revoked.changes).toBe(1)
+	for (const chain of hints) {
+		await expect(allowed(chain)).rejects.toMatchObject({
+			code: 'profile_grant',
+		})
+	}
+	sqlite
+		.prepare("UPDATE profiles SET revoked_at = '2026-01-01' WHERE id = ?")
+		.run(parent)
+	for (const chain of hints) {
+		await expect(allowed(chain)).rejects.toMatchObject({
+			code: 'profile_inactive',
+		})
+	}
 })
 
 test('a member who manages a room can invite and revoke an outside collaborator', async () => {

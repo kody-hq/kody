@@ -25,7 +25,7 @@ import {
 	resourceGrantKey,
 	type CompiledAccess,
 } from './access-compile.ts'
-import { chainExpiry } from '#worker/profiles/rules.ts'
+import { chainExpiry, maxProfileDepth } from '#worker/profiles/rules.ts'
 import {
 	loadProfileChain,
 	loadProfileGrants as loadProfileSnapshotGrants,
@@ -174,12 +174,28 @@ async function loadProfileChainAccess(
 	// The chain is read in the profile's own org; its grants below are read in
 	// the request's org, so a visit to an app shared from another org counts
 	// only the grants written against that app's org.
-	const rows = await retryAuthorizationRead(() =>
-		loadProfileChain(env.APP_DB, {
-			orgId: request.credential.profileOrgId ?? request.org.id,
-			profileId,
-		}),
-	)
+	const readGrants = (profileIds: ReadonlyArray<string>) =>
+		retryAuthorizationRead(() =>
+			loadProfileSnapshotGrants(env.APP_DB, {
+				orgId: request.org.id,
+				profileIds,
+			}),
+		)
+	// Authentication already walked this chain. Use the IDs only to start
+	// the two primary reads together. Long-lived readers must still check
+	// the live chain on every delivery, including revocation and expiry.
+	const hint = request.credential.profileChain
+	const [rows, prefetched] = await Promise.all([
+		retryAuthorizationRead(() =>
+			loadProfileChain(env.APP_DB, {
+				orgId: request.credential.profileOrgId ?? request.org.id,
+				profileId,
+			}),
+		),
+		hint && hint.length <= maxProfileDepth + 1 && hint.at(-1) === profileId
+			? readGrants(hint)
+			: null,
+	])
 	const tip = rows.at(-1)
 	if (
 		!tip ||
@@ -206,12 +222,12 @@ async function loadProfileChainAccess(
 			row.revoked_at !== null ||
 			(row.expires_at !== null && row.expires_at <= now),
 	)
-	const grants = await retryAuthorizationRead(() =>
-		loadProfileSnapshotGrants(env.APP_DB, {
-			orgId: request.org.id,
-			profileIds: rows.map((row) => row.id),
-		}),
-	)
+	const grants =
+		prefetched &&
+		hint?.length === rows.length &&
+		rows.every((row, index) => row.id === hint[index])
+			? prefetched
+			: await readGrants(rows.map((row) => row.id))
 	const layers = nearestFirst.map((row): ProfileChainLayer => {
 		const orgLevel = new Set<OrgPermission>()
 		const byResource = new Map<string, Set<OrgPermission>>()
