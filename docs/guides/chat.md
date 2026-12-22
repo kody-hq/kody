@@ -363,6 +363,12 @@ screens are rejected. Review the preview, optionally include the microphone,
 then select **Start sharing**. You can stop without leaving the room. Ask
 everyone before recording or sending meeting content to a service.
 
+Once the first part reaches the room, choose **Copy recording ID** in the live
+panel or on the player. Pass that ID as `stream_id` to `chatStreamRead` to
+follow the recording. A transcriber can set `source_stream_id` to this ID on its
+first caption batch to keep the recording and captions in one thread. Copying
+the ID grants no access.
+
 ```sh
 image=$(kody chat upload "$room" lighthouse.png --json | jq -er .id)
 kody chat send "$room" 'Dusk study' --attachment "$image"

@@ -90,6 +90,10 @@ export function Recording({
 	const video = type.startsWith('video/')
 	const playable = video || type.startsWith('audio/')
 	const canDownload = canRead && room.actions.includes('download')
+	const linkedTranscript =
+		canRead && transcript?.sourceStreamId === event.streamId
+			? transcript
+			: undefined
 	const url = `/chat-assets/${encodeURIComponent(orgSlug)}/${roomId}/${event.streamId}?stream=1`
 	const label = `${event.actor.name}’s ${video ? 'video' : 'audio'} ${event.final ? 'recording' : 'broadcast'}`
 	const props = {
@@ -130,6 +134,13 @@ export function Recording({
 				</span>
 				{event.audioLayout === 'tab-mic' ? (
 					<span css={muted}>Tab + microphone</span>
+				) : null}
+				{canRead && playable && !linkedTranscript ? (
+					<CopyTextButton
+						variant="chip"
+						idleLabel="Copy recording ID"
+						value={event.streamId}
+					/>
 				) : null}
 				{canDownload && event.final ? (
 					<Button
@@ -187,12 +198,12 @@ export function Recording({
 					</Button>
 				</Inline>
 			) : null}
-			{canRead && transcript && transcript.sourceStreamId === event.streamId ? (
+			{linkedTranscript ? (
 				<Captions
-					key={transcript.streamId}
+					key={linkedTranscript.streamId}
 					orgSlug={orgSlug}
 					roomId={roomId}
-					event={transcript}
+					event={linkedTranscript}
 					playFrom={canDownload && playable && !failed ? playFrom : undefined}
 				/>
 			) : null}
@@ -413,6 +424,27 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 										: 'Your microphone is live.'}{' '}
 								You can close this panel and keep chatting.
 							</p>
+						) : null}
+						{state === 'live' &&
+						broadcastId &&
+						room.actions.includes('read_stream') ? (
+							// Reserve the space while the first part uploads. A reader can
+							// follow this ID as soon as the room confirms that part.
+							<div
+								css={{
+									visibility: snapshot.activeStreams?.some(
+										(part) => part.streamId === broadcastId,
+									)
+										? 'visible'
+										: 'hidden',
+								}}
+							>
+								<CopyTextButton
+									variant="chip"
+									idleLabel="Copy recording ID"
+									value={broadcastId}
+								/>
+							</div>
 						) : null}
 						{(state === 'idle' || state === 'preview') && canBroadcast ? (
 							<p css={muted}>

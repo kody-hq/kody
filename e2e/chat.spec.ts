@@ -478,6 +478,10 @@ test('a browser tab stays private until confirmation and its thread survives the
 	await dialog.getByLabel('Room name').fill('Field notes')
 	await dialog.getByRole('button', { name: 'Create room' }).click()
 	await expect(page).toHaveURL(/\?room=/)
+	// Changing the permission set mid-recording can end the synthetic mic.
+	await page
+		.context()
+		.grantPermissions(['microphone', 'clipboard-read', 'clipboard-write'])
 	// Only canvas frames and a synthetic tone. No OS picker or real tab.
 	await page.evaluate(() => {
 		let requests = 0
@@ -540,9 +544,17 @@ test('a browser tab stays private until confirmation and its thread survives the
 	await open.click()
 	await share.click()
 	await expect(dialog.getByText(/Tab audio is included/)).toBeVisible()
+	await expect(
+		dialog.getByRole('button', { name: 'Copy recording ID' }),
+	).toHaveCount(0)
 	await dialog.getByRole('checkbox', { name: 'Include my microphone' }).check()
 	await dialog.getByRole('button', { name: 'Start sharing' }).click()
 	await expect(dialog.getByText(/Your tab is live/)).toBeVisible()
+	await dialog
+		.getByRole('button', { name: 'Copy recording ID' })
+		.click({ timeout: 15_000 })
+	const recordingId = await page.evaluate(() => navigator.clipboard.readText())
+	expect(recordingId).toMatch(/^[a-f0-9-]{36}$/)
 	await dialog.getByRole('button', { name: 'Close', exact: true }).click()
 	await page
 		.getByRole('log')
@@ -563,6 +575,10 @@ test('a browser tab stays private until confirmation and its thread survives the
 	})
 	await expect(page.getByText('Tab + microphone')).toBeVisible()
 	const href = await page.getByLabel('Download recording').getAttribute('href')
+	expect(href).toContain('/' + recordingId + '?stream=1')
+	await expect(
+		page.getByRole('button', { name: 'Copy recording ID' }),
+	).toBeVisible()
 	const download = await page.request.get(href!)
 	expect(download.ok()).toBe(true)
 	// Chromium records WebM/Opus. The identification header contains a

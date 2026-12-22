@@ -1140,6 +1140,7 @@ test('a recording and its adjacent transcript share a player and discussion with
 	}
 	const grouped = render(false)
 	expect(grouped).toContain('Play recording from 0:11')
+	expect(grouped.match(/Copy recording ID/g)).toHaveLength(1)
 	expect(grouped.match(/3 replies/g)).toHaveLength(1)
 	expect(grouped.match(/Keep the pier dark/g)).toHaveLength(1)
 	const separate = render(true)
@@ -1184,11 +1185,13 @@ test('live playback, broadcasting and starting a stream discussion each require 
 	const viewer = render(roomWith('read', 'read_stream', 'download'))
 	expect(viewer).toContain('Watch live broadcasts')
 	expect(viewer).toContain('<video')
+	expect(viewer).toContain('Copy recording ID')
+	expect(render(roomWith('read', 'read_stream'))).toContain('Copy recording ID')
 	expect(viewer).not.toContain('Start a thread')
 	const broadcaster = render(roomWith('read', 'stream', 'upload', 'thread'))
 	expect(broadcaster).toContain('Go live')
 	expect(broadcaster).toContain('Start a thread')
-	expect(broadcaster).not.toContain('chat-assets')
+	expect(broadcaster).not.toMatch(/chat-assets|Copy recording ID/)
 	for (const limited of [
 		render(roomWith('read', 'write', 'upload', 'download')),
 		render(roomWith('read', 'write', 'stream', 'read_stream')),
