@@ -489,6 +489,9 @@ Use the legacy name only where no eligible mapping exists; a denied, invalid,
 ambiguous, or intentionally cleared mapping must stay closed. For publish
 diagnostics, see the
 [placeholder publish check](../../guides/credential-migration.md#migrating-from-placeholders).
+The publish-time migration binding check reads Key policy metadata with
+[`findSecretUseMetadata`](../../../packages/worker/src/secrets/service.ts); that
+lookup returns metadata without decrypting a Key value.
 [The legacy gateway](../../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
 can leave an unavailable reference literal in a body-only batch, including an
 expired mapped Key or an unavailable integration token. It records the skip

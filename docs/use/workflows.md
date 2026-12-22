@@ -62,7 +62,7 @@ export default async function main(params) {
 | Field            | Meaning                                                                                                                                                |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `code`           | Complete ESM module string with a default export; same loader as `execute` (static `kody:@`, data-driven `import(specifier)`)                          |
-| `exportName`     | Saved-package export; `packageId` comes from `packageContext` in package code, else pass it                                                            |
+| `exportName`     | Saved-package export; see `packageId` defaults below                                                                                                   |
 | `workflowName`   | Display name; defaults to `inline-code` (shown with the idempotency key as subtitle) or the export path                                                |
 | `runAt`          | ISO string or `Date`; default now                                                                                                                      |
 | `idempotencyKey` | Same key and identity for the same user returns the existing run (include the job identity, for example `storage-sweep:2026-05-08`); omitted = new run |
@@ -70,6 +70,13 @@ export default async function main(params) {
 | `execution`      | `exportName` only: `context`, `fallback`, `chain`, `requires` as in [Execute](./execute.md#execution-contexts). Rejects `whenOffline: "queue"`         |
 | `sourceRevision` | `exportName` only: `'latest'` (default) or `'pinned'` ([below](#source-revision-across-queue-waits-and-retries))                                       |
 | `safeToRepeat`   | Keep normal retries after external writes ([below](#external-writes-and-step-retries))                                                                 |
+
+For an export run with no `packageId`, the
+[package-bound runtime](../../packages/worker/src/package-runtime/package-bound-runtime-exports.ts)
+uses the declaring package, even when called from a dependency loaded by another
+package. This default applies to hosted and local package graphs. Outside the
+package-bound runtime, the current package context supplies the default when
+present; otherwise pass `packageId` explicitly.
 
 `exportName` runs follow your [execution contexts](./execution-contexts.md)
 chain when that experiment is on (falling back to cloud if all are offline or

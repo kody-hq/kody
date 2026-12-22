@@ -257,6 +257,12 @@ retries run out, the workflow parks reconciliation and reports the reason in
 `parked_releases` without rolling back the move. Check that field and reconcile
 the default branch with the published commit before pushing or publishing.
 
+For staged releases, review uses parsed credential needs; cutover uses the
+validated raw closure to preserve its stored format. The cutover batch records
+the closure in D1 when it fits the 1 MiB limit. The
+[credential-needs cutover test](../../packages/worker/src/package-transfer/release-cutover-credential-needs.node.test.ts)
+covers reading that row on a KV miss.
+
 ## Scale
 
 The dry run and apply read only the moved packages, the rows they own, the

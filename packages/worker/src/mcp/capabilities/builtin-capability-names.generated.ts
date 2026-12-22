@@ -60,6 +60,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminJobCallerContextPackageIdBackfill',
 	'adminJobOwnerEnablementBackfill',
 	'adminJobRunObservabilityReset',
+	'adminLegacyCredentialMigrationPreview',
 	'adminLegacyCredentialUsage',
 	'adminLegacyPlaceholderFleetAudit',
 	'adminListedPackageCredentialUseDetail',
