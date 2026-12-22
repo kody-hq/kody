@@ -20,6 +20,11 @@ import {
 	proseCss,
 } from '#universal/styles/style-primitives.ts'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
+import {
+	nextMarkdownHeadingId,
+	parseKodyMarkdown,
+} from '#universal/markdown.ts'
+import { markdownInlineText } from '#universal/markdown-first-party.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	formatLastVerified,
@@ -83,6 +88,10 @@ export function DocDetailRoute({
 			}),
 		[doc.body, doc.bodyFences],
 	)
+	const sections = useMemo(
+		() => (interactiveDocRenderers[doc.slug] ? [] : listDocSections(doc.body)),
+		[doc.slug, doc.body],
+	)
 	const watch = useMemo(
 		() =>
 			interactiveDocRenderers[doc.slug]
@@ -142,6 +151,19 @@ export function DocDetailRoute({
 						style={{ '--rise': '3' } as CSSProperties}
 						css={docImageCss}
 					/>
+				) : null}
+
+				{sections.length >= minSectionsForContents ? (
+					<details css={docContentsCss} data-testid="doc-contents">
+						<summary>On this page</summary>
+						<ol>
+							{sections.map((section) => (
+								<li key={section.id}>
+									<a href={`#${section.id}`}>{section.title}</a>
+								</li>
+							))}
+						</ol>
+					</details>
 				) : null}
 
 				{watch.length ? <div css={docProseCss}>{watch}</div> : null}
@@ -246,6 +268,68 @@ const docFootCss = {
 	},
 	'& a': {
 		color: colors.primaryText,
+	},
+} satisfies CSSObject
+
+/** A short page reads fine top to bottom; a list only helps past this. */
+const minSectionsForContents = 4
+
+/**
+ * The page's top-level `##` sections, with the ids the renderer gives them.
+ * Ids are numbered in document order across every heading, so this walks
+ * nested blocks too and keeps only the top-level h2s.
+ */
+function listDocSections(body: string) {
+	const used = new Map<string, number>()
+	const sections: Array<{ id: string; title: string }> = []
+	const walk = (nodes: ReadonlyArray<unknown>, topLevel: boolean) => {
+		for (const node of nodes) {
+			if (!node || typeof node !== 'object') continue
+			const block = node as {
+				type?: string
+				depth?: number
+				children?: unknown
+				items?: unknown
+			}
+			if (block.type === 'heading') {
+				const title = markdownInlineText(
+					block.children as Parameters<typeof markdownInlineText>[0],
+				)
+				const id = nextMarkdownHeadingId(used, title)
+				if (topLevel && block.depth === 2) sections.push({ id, title })
+				continue
+			}
+			if (block.type === 'paragraph') continue
+			if (Array.isArray(block.children)) walk(block.children, false)
+			if (Array.isArray(block.items)) walk(block.items, false)
+		}
+	}
+	walk(parseKodyMarkdown(stripLeadingH1(body), true).children, true)
+	return sections
+}
+
+const docContentsCss = {
+	marginTop: `clamp(${spacing.lg}, 4vw, ${spacing.xl})`,
+	padding: `${spacing.sm} ${spacing.md}`,
+	border: `1px solid ${colors.border}`,
+	borderRadius: radius.card,
+	fontSize: '0.92rem',
+	'& > summary': {
+		cursor: 'pointer',
+		fontWeight: 600,
+		color: colors.primaryText,
+		width: 'fit-content',
+	},
+	'& > ol': {
+		margin: `${spacing.sm} 0 ${spacing.xs}`,
+		paddingLeft: spacing.lg,
+		display: 'grid',
+		gap: spacing.xs,
+	},
+	'& a': {
+		color: colors.text,
+		textDecoration: 'none',
+		'&:hover': { color: colors.primaryText, textDecoration: 'underline' },
 	},
 } satisfies CSSObject
 
