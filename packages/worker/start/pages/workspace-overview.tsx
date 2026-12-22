@@ -18,7 +18,7 @@ import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { routes } from '#universal/routes.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
-import { renderIcon } from '../components/icon.tsx'
+import { renderIcon, type IconName } from '../components/icon.tsx'
 import {
 	runDisplayName,
 	statusColor,
@@ -419,6 +419,34 @@ const emptyCss: CSSObject = {
 	'& p': { margin: `0 0 ${spacing.sm}` },
 }
 
+/*
+ * A loaded panel keeps the block size reserved for its rows (the overview is
+ * CLS-gated), so an empty one centers its message in that space instead of
+ * leaving a blank card under a single line.
+ */
+const panelEmptyCss: CSSObject = {
+	display: 'grid',
+	placeContent: 'center',
+	justifyItems: 'center',
+	gap: spacing.sm,
+	padding: spacing.xl,
+	textAlign: 'center',
+	fontSize: '0.875rem',
+	color: colors.textMuted,
+	'& p': { margin: 0 },
+}
+
+function PanelEmpty(props: { icon: IconName; children: ReactNode }) {
+	return (
+		<div css={panelEmptyCss}>
+			<span aria-hidden="true" css={iconCss}>
+				{renderIcon(props.icon, { size: '1.2rem' })}
+			</span>
+			{props.children}
+		</div>
+	)
+}
+
 export function WorkspaceRecentRuns({
 	runs,
 	activity,
@@ -454,7 +482,9 @@ export function WorkspaceRecentRuns({
 			))}
 		</ul>
 	) : (
-		<p css={emptyCss}>No executions in the last 7 days.</p>
+		<PanelEmpty icon="chart">
+			<p>No executions in the last 7 days.</p>
+		</PanelEmpty>
 	)
 }
 
@@ -492,12 +522,12 @@ export function WorkspaceRecentRepositories({
 			))}
 		</ul>
 	) : (
-		<div css={emptyCss}>
+		<PanelEmpty icon="box">
 			<p>No repositories yet.</p>
 			<TextLink href={`${base}/agents`}>
 				Connect an agent to start building
 			</TextLink>
-		</div>
+		</PanelEmpty>
 	)
 }
 
@@ -530,7 +560,9 @@ export function WorkspaceUpcomingJobs({
 			))}
 		</ul>
 	) : (
-		<p css={emptyCss}>No jobs scheduled.</p>
+		<PanelEmpty icon="clock">
+			<p>No jobs scheduled.</p>
+		</PanelEmpty>
 	)
 }
 
