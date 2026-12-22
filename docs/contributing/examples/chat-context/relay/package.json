@@ -1,0 +1,39 @@
+{
+  "name": "@your-org/chat-relay",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./inspect": "./inspect.ts"
+  },
+  "kody": {
+    "id": "chat-relay",
+    "capabilities": [
+      "chatRead",
+      "chatStreamRead",
+      "chatDownload"
+    ],
+    "description": "Send authorized Kody Chat context to a personal agent.",
+    "credentials": {
+      "agent": {
+        "kind": "url",
+        "description": "The full HTTPS endpoint for my agent’s context inbox."
+      }
+    },
+    "subscriptions": {
+      "chat.message": {
+        "handler": "./on-context.ts",
+        "filters": {
+          "room_id": "397b9479-2854-43f7-98b4-ad687d8f37df",
+          "participant_id": "11111111111111111111111111111111"
+        }
+      },
+      "chat.stream": {
+        "handler": "./on-context.ts",
+        "filters": {
+          "room_id": "397b9479-2854-43f7-98b4-ad687d8f37df",
+          "participant_id": "11111111111111111111111111111111"
+        }
+      }
+    }
+  }
+}

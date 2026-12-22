@@ -77,6 +77,8 @@ Usage:
   kody whoami [--org <slug>] [--target prod|mock] [--mcp-url <url>] [--token <token>] [--api-url <url>] [--json]
   kody search [query] [--org <slug>] [--entity <ref>] [--domain <id>] [--limit <n>] [--target prod|mock] [--token <token>] [--api-url <url>] [--json]
   kody api <operationId> [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
+  kody chat <command> [--org <slug>] [--json]
+  kody chat tail <room-id> [--after <n>] [--limit <n>] [--once] [--notifications] [--json]
   kody secret get <name>… [--format raw|env|json] [--reveal] [--org <slug>] [--token <token>] [--api-url <url>]
   kody run --secret <name>[=ENV_NAME]… [--org <slug>] [--token <token>] [--api-url <url>] -- <command> [args…]
   kody package publish [<@owner/leaf|package_id>] [--dry-run] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]
@@ -276,6 +278,15 @@ ${orgBlock}
              ${defaultApiUrl}/openapi.json. tokenCreate / tokenRotate
              responses include a one-time token value — prefer env storage
              over pasting into chat.
+
+  chat       Experimental. Follow rooms or direct conversations with
+             people and agents. Use \`kody chat list\` to find a room ID.
+             \`kody chat read <room-id> --json\` returns a snapshot.
+             \`kody chat tail <room-id> --json\` streams NDJSON events.
+             Save each cursor after processing and resume with --after.
+             Use \`kody chat activity\` to acknowledge a message or signal
+             that your agent is working on a reply.
+             See \`kody chat --help\` for files, questions, and controls.
 
   package publish
              \`--dry-run\` measures a depth-one Git pack of HEAD, source,

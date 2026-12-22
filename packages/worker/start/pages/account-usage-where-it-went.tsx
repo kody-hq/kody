@@ -111,8 +111,8 @@ export function WhereItWentPanel({
 			title="Where it went"
 			description={
 				breakdown.totalCreditsMicroUsd > 0
-					? `This month's usage by package. Total on credits: ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
-					: "This month's usage by package. Nothing on credits yet."
+					? `This month's compute usage by package. ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)} billed to credits.`
+					: "This month's usage by package. No credits used for compute yet."
 			}
 		>
 			{rows.length === 0 ? (

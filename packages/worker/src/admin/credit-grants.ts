@@ -230,6 +230,7 @@ export async function grantAdminCreditsToUser(input: {
 	})
 	const grant = await grantAdminCredits({
 		db,
+		env: input.env,
 		recipientUserId: orgId,
 		grantedByUserId: input.grantedBy.stableUserId,
 		amountCents: amount.cents,
@@ -296,6 +297,7 @@ export async function setAdminCreditEligibility(input: {
 	const orgId = row.org_id
 	const previousAdminCreditsEligible = await writeOrgCreditEligibility({
 		db,
+		env: input.env,
 		orgId,
 		creditsEligible: input.creditsEligible,
 		now,

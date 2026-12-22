@@ -4,6 +4,7 @@ export const capabilityDomainNames = {
 	account: 'account',
 	admin: 'admin',
 	apps: 'apps',
+	chat: 'chat',
 	community: 'community',
 	coding: 'coding',
 	email: 'email',

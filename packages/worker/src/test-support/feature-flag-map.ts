@@ -6,7 +6,8 @@ import {
 type FeatureFlagMap = Record<FeatureFlagKey, boolean>
 
 /**
- * Every registry flag at its `defaultEnabled` value, with `overrides` on top.
+ * Default evaluations for a user outside the experiments audience, with
+ * `overrides` on top.
  * Fixtures name only the flags a test cares about, so registering a flag
  * touches the registry and nothing else.
  */
@@ -17,7 +18,11 @@ export function featureFlagMap(
 		...(Object.fromEntries(
 			featureFlagDefinitions.map((definition) => [
 				definition.key,
-				definition.defaultEnabled,
+				definition.defaultEnabled &&
+					!(
+						'defaultAudience' in definition &&
+						definition.defaultAudience === 'experiments_opt_in'
+					),
 			]),
 		) as FeatureFlagMap),
 		...overrides,

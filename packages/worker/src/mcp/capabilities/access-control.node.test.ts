@@ -741,3 +741,85 @@ test('a package app acting as its publisher profile keeps site-admin capabilitie
 	expect(siteAccessActorTriggerOf(noProfile)).toBeNull()
 	expect(callerCanAccessCapability(noProfile, adminOnly)).toBe(false)
 })
+
+test('team subscriptions see Chat tools only for their own opted-in enabler', async () => {
+	const orgId = ownerIdFromStored('org-studio')
+	const people = new Map([
+		['artist', 1],
+		['engineer', 2],
+	])
+	const env = {
+		APP_DB: {
+			prepare() {
+				return {
+					bind(id: string) {
+						const person = people.get(id)
+						return {
+							async first() {
+								return person ? { id: person } : null
+							},
+						}
+					},
+				}
+			},
+		},
+	} as unknown as Env
+	const subscriber = (name?: string) =>
+		createMcpCallerContext({
+			source: {
+				kind: 'platform-event',
+				sourceId: 'chat',
+				...(name
+					? {
+							enablement: {
+								id: 'sub-' + name,
+								enabler: { userId: personIdFromStored(name), username: name },
+								role: 'member' as const,
+							},
+						}
+					: {}),
+			},
+			executionOrigin: 'background',
+			baseUrl: 'https://example.com',
+			orgBinding: { org: { id: orgId, slug: 'studio' }, role: 'owner' },
+			user: {
+				userId: personIdFromStored('org-studio'),
+				email: '',
+				displayName: 'Studio',
+				username: 'studio',
+				roles: ['user'],
+			},
+		})
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
+	flagMocks.recordFeatureFlagExposures.mockClear()
+	flagMocks.getFeatureFlagEvaluationsForUser.mockImplementation(
+		async (_db, id) => createEvaluations({ 'kody-chat': id === 1 }),
+	)
+	const registry = createRegistry([
+		createCapability('chatRead', 'kody-chat'),
+		open,
+	])
+	async function available(name?: string) {
+		const ctx = subscriber(name)
+		const flags = await resolveCallerFeatureFlags(env, ctx)
+		return Object.keys(
+			filterCapabilityRegistryForCaller(registry, ctx, flags).capabilityMap,
+		)
+	}
+	expect(await available('artist')).toContain('chatRead')
+	expect(await available('engineer')).toEqual(['example_open'])
+	expect(await available('artist')).toContain('chatRead')
+	expect(await available('removed')).toEqual(['example_open'])
+	expect(await available()).toEqual(['example_open'])
+	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(2)
+	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledWith(
+		env.APP_DB,
+		1,
+		{ orgId },
+	)
+	expect(
+		flagMocks.recordFeatureFlagExposures.mock.calls.map(
+			([, item]) => item.stableUserId,
+		),
+	).toEqual(['artist', 'engineer'])
+})

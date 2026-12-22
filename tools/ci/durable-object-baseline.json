@@ -247,6 +247,11 @@
 					"tag": "app-rate-limits-v1",
 					"location": "env.test.migrations",
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
+				},
+				{
+					"tag": "chat-rooms-v1",
+					"location": "env.test.migrations",
+					"new_sqlite_classes": ["ChatRoom"]
 				}
 			],
 			"protected_binding_sets": [
@@ -326,6 +331,11 @@
 						{
 							"class_name": "FileRoom",
 							"name": "FILE_ROOM",
+							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM",
 							"script_name": "kody-platform"
 						}
 					]
@@ -407,6 +417,11 @@
 							"class_name": "FileRoom",
 							"name": "FILE_ROOM",
 							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM",
+							"script_name": "kody-platform"
 						}
 					]
 				},
@@ -472,6 +487,10 @@
 						{
 							"class_name": "FileRoom",
 							"name": "FILE_ROOM"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM"
 						}
 					]
 				}
@@ -587,6 +606,11 @@
 							"name": "EXECUTION_CONTEXT_SESSION",
 							"class_name": "ExecutionContextSessionV1",
 							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM",
+							"script_name": "kody-platform"
 						}
 					]
 				},
@@ -649,6 +673,11 @@
 							"name": "EXECUTION_CONTEXT_SESSION",
 							"class_name": "ExecutionContextSessionV1",
 							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM",
+							"script_name": "kody-platform"
 						}
 					]
 				}
@@ -698,6 +727,10 @@
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
 				},
 				{
+					"tag": "chat-rooms-v1",
+					"new_sqlite_classes": ["ChatRoom"]
+				},
+				{
 					"tag": "file-rooms-v1",
 					"new_sqlite_classes": ["FileRoom"],
 					"location": "env.preview.migrations"
@@ -705,6 +738,11 @@
 				{
 					"tag": "app-rate-limits-v1",
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+					"location": "env.preview.migrations"
+				},
+				{
+					"tag": "chat-rooms-v1",
+					"new_sqlite_classes": ["ChatRoom"],
 					"location": "env.preview.migrations"
 				}
 			],
@@ -821,6 +859,10 @@
 						{
 							"class_name": "FileRoom",
 							"name": "FILE_ROOM"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM"
 						}
 					]
 				},
@@ -889,6 +931,10 @@
 						{
 							"class_name": "FileRoom",
 							"name": "FILE_ROOM"
+						},
+						{
+							"class_name": "ChatRoom",
+							"name": "CHAT_ROOM"
 						}
 					]
 				}

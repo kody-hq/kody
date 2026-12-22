@@ -199,6 +199,7 @@ async function finishWebsiteTwoFactor({
 		stableUserId: pendingSession.stableUserId,
 	})
 	await reconcileSignupWelcomeCreditsIfPending({
+		env,
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(liveUserRecord),
 	})

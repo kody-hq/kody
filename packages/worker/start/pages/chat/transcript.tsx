@@ -1,0 +1,730 @@
+/** @jsxImportSource @emotion/react */
+import {
+	useCallback,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+	type Ref,
+} from 'react'
+import { Button } from '../../components/button.tsx'
+import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import { renderIcon } from '../../components/icon.tsx'
+import { Inline } from '../../components/layout.tsx'
+import { LoadingIndicator } from '../../components/loading-indicator.tsx'
+import { useHydrated } from '../../components/use-hydrated.ts'
+import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
+import { parseChatFocus } from '#universal/chat-protocol.ts'
+import type {
+	ChatEvent,
+	ChatMessage,
+	ChatSnapshot,
+} from '#universal/kody-chat.ts'
+import {
+	colors,
+	shadows,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
+import { withLiveChanges, type ChatSession } from './session.ts'
+import { ThreadPanel } from './thread-panel.tsx'
+import { Message } from './message.tsx'
+import { bottomPosition, pinToBottom } from './scroll.ts'
+import {
+	ChatEmpty,
+	ChatError,
+	chatIcon,
+	clipped,
+	handle,
+	muted,
+	useChatTask,
+} from './shared.tsx'
+
+export type RecordingRenderer = (
+	event: Extract<ChatEvent, { type: 'media' }>,
+	room: ChatSnapshot['room'],
+	transcript?: Extract<ChatEvent, { type: 'media' }>,
+) => ReactNode
+type Control = Extract<ChatEvent, { type: 'control' }>
+
+function describeControl(event: Control, snapshot: ChatSnapshot) {
+	const target = snapshot.participants.find(
+		(item) => item.actor.id === event.participantId,
+	)?.actor.name
+	switch (event.action) {
+		case 'invite':
+			return `invited ${event.username ? handle(event.username) : 'a participant'}`
+		case 'join':
+			return 'joined'
+		case 'leave':
+			return 'left'
+		case 'pause':
+			return 'paused the conversation'
+		case 'resume':
+			if (event.paused)
+				return 'lifted one hold. The conversation is still paused'
+			return event.actor.source === 'system'
+				? 'resumed the conversation because the person who paused it no longer has access'
+				: 'resumed the conversation'
+		case 'stop':
+			return `stopped ${target ?? 'a bot'}`
+		case 'allow':
+			return event.actor.source === 'system'
+				? `allowed ${target ?? 'a bot'} to rejoin because the person who stopped it no longer has access`
+				: `lifted their stop on ${target ?? 'a bot'}`
+		case 'delete':
+			return 'deleted this room'
+		case 'create':
+			return 'created this room'
+	}
+}
+
+function Day({ date }: { date: string }) {
+	const line = { height: 1, flex: 1, background: colors.borderSubtle }
+	return (
+		<Inline
+			wrap={false}
+			css={{
+				...muted,
+				fontSize: typography.fontSize.xs,
+				fontWeight: 600,
+				padding: `${spacing.sm} ${spacing.md}`,
+			}}
+		>
+			<span css={line} />
+			{date}
+			<span css={line} />
+		</Inline>
+	)
+}
+
+function LinkedMessage({
+	sequence,
+	session,
+	snapshot,
+	onClose,
+	onReply,
+	onThread,
+}: {
+	sequence: number
+	session: ChatSession
+	snapshot: ChatSnapshot
+	onClose: () => void
+	onThread: (id: number) => void
+	onReply: (message: ChatMessage) => void
+}) {
+	const [message, setMessage] = useState<ChatMessage | 'failed' | null>(null)
+	useResourceLifetime(() => {
+		let current = true
+		if (!message)
+			void session.readMessage(sequence).then(
+				(result) => {
+					if (current) setMessage(result)
+				},
+				() => {
+					if (current) setMessage('failed')
+				},
+			)
+		return () => {
+			current = false
+		}
+	}, [sequence, session, message])
+	return (
+		<Dialog
+			open
+			title="Earlier message"
+			size="lg"
+			dismissOnOutsideClick
+			onClose={onClose}
+		>
+			{message === 'failed' ? (
+				<ChatError message="Couldn’t open this message. Check the link and try again." />
+			) : message ? (
+				<Message
+					message={withLiveChanges(message, snapshot.events)}
+					session={session}
+					self={snapshot.self}
+					trusted={snapshot.trustedActorIds.includes(message.actor.id)}
+					time={new Date(message.at).toLocaleString()}
+					room={snapshot.room}
+					paused={snapshot.paused}
+					onThread={(id) => {
+						onClose()
+						onThread(id)
+					}}
+					onReply={
+						message.threadId
+							? undefined
+							: (original) => {
+									onClose()
+									requestAnimationFrame(() => onReply(original))
+								}
+					}
+				/>
+			) : (
+				<LoadingIndicator label="Opening earlier message" />
+			)}
+			<DialogActions>
+				{message === 'failed' ? (
+					<Button variant="secondary" onClick={() => setMessage(null)}>
+						Try again
+					</Button>
+				) : null}
+				<Button onClick={onClose}>Close</Button>
+			</DialogActions>
+		</Dialog>
+	)
+}
+
+export function Transcript({
+	snapshot,
+	focus,
+	session,
+	onReply,
+	onBot,
+	onInvite,
+	empty,
+	renderRecording,
+	ref,
+}: {
+	snapshot: ChatSnapshot
+	focus?: string
+	session: ChatSession
+	onReply: (message: ChatMessage) => void
+	onInvite: () => void
+	onBot: () => void
+	empty: boolean
+	renderRecording?: RecordingRenderer
+	ref: Ref<() => void>
+}) {
+	const { events, cursor, room, self, trustedActorIds } = snapshot
+	const task = useChatTask()
+	const hydrated = useHydrated()
+	const view = useRef<HTMLDivElement>(null)
+	const list = useRef<HTMLDivElement>(null)
+	const pinnedAt = useRef<number | null>(0)
+	const [atEnd, setAtEnd] = useState(true)
+	const [linked, setLinked] = useState<number | null>(null)
+	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
+		null,
+	)
+	const openThread = useCallback((id: number, target?: number) => {
+		setLinked(null)
+		setThread({ id, target })
+	}, [])
+	const loadingAnchor = useRef<{
+		height: number
+		top: number
+		first?: number
+	} | null>(null)
+	const first = events[0]?.sequence
+	const scrollEnd = useCallback(() => {
+		pinnedAt.current = pinToBottom(view.current)
+		session.setFollowing(true)
+		setAtEnd(true)
+	}, [session])
+	useImperativeHandle(ref, () => scrollEnd, [scrollEnd])
+	const openMessage = useCallback(
+		(sequence: number) => {
+			const node = view.current
+			if (!node) return
+			const target = node.querySelector<HTMLElement>(
+				`#chat-message-${sequence}`,
+			)
+			if (!target) {
+				const found = session
+					.read()
+					.snapshot.events.find((e) => e.sequence === sequence)
+				if (found?.type === 'message' && found.threadId)
+					return openThread(found.threadId, sequence)
+				setLinked(sequence)
+				return
+			}
+			target.scrollIntoView({ block: 'center' })
+			target.focus({ preventScroll: true })
+			pinnedAt.current = bottomPosition(node)
+			session.setFollowing(pinnedAt.current !== null)
+			setAtEnd(pinnedAt.current !== null)
+		},
+		[session, openThread],
+	)
+	useLayoutMeasure(() => {
+		const target = focus ? parseChatFocus(focus) : undefined
+		if (target?.thread) return openThread(target.thread, target.message)
+		setThread(null)
+		setLinked(null)
+		const sequence = target?.message
+		if (!sequence) return
+		if (!thread && !linked) return openMessage(sequence)
+		// On same-room navigation the old dialog still makes the log inert.
+		const frame = requestAnimationFrame(() => openMessage(sequence))
+		return () => cancelAnimationFrame(frame)
+	}, [focus])
+
+	useLayoutMeasure(() => {
+		const scroller = view.current
+		const content = list.current
+		if (!scroller || !content) return
+		const observer = new ResizeObserver(() => {
+			if (pinnedAt.current !== null) scrollEnd()
+		})
+		observer.observe(content)
+		observer.observe(scroller)
+		return () => observer.disconnect()
+	}, [])
+
+	useLayoutMeasure(() => {
+		const node = view.current
+		const anchor = loadingAnchor.current
+		if (node && anchor && first !== anchor.first) {
+			node.scrollTop = anchor.top + node.scrollHeight - anchor.height
+			loadingAnchor.current = null
+		} else if (pinnedAt.current !== null) scrollEnd()
+	}, [cursor, first])
+
+	const [seenError, setSeenError] = useState(false)
+	// Continuous live media parts must not keep resetting a message's timer.
+	const latestMessage = events.findLast(
+		(event) =>
+			event.type === 'message' ||
+			(event.type === 'control' &&
+				(event.action === 'invite' || event.action === 'create')),
+	)?.sequence
+	const hasUnread = snapshot.unreadCount > 0
+	useResourceLifetime(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined
+		function schedule() {
+			clearTimeout(timer)
+			if (
+				(!latestMessage && !hasUnread) ||
+				snapshot.notificationMode === 'muted' ||
+				linked ||
+				thread ||
+				!atEnd ||
+				document.hidden ||
+				!document.hasFocus()
+			)
+				return
+			timer = setTimeout(() => {
+				const node = view.current
+				if (
+					!node?.clientHeight ||
+					pinnedAt.current === null ||
+					bottomPosition(node) === null ||
+					document.hidden ||
+					!document.hasFocus() ||
+					node.closest('[inert], [aria-hidden="true"]') ||
+					document.activeElement?.closest(
+						'[role="dialog"], [role="alertdialog"]',
+					)
+				)
+					return
+				void session.markSeen().then(
+					() => setSeenError(false),
+					() => setSeenError(true),
+				)
+			}, 500)
+		}
+		schedule()
+		document.addEventListener('visibilitychange', schedule)
+		document.addEventListener('focusin', schedule)
+		window.addEventListener('focus', schedule)
+		return () => {
+			clearTimeout(timer)
+			window.removeEventListener('focus', schedule)
+			document.removeEventListener('visibilitychange', schedule)
+			document.removeEventListener('focusin', schedule)
+		}
+	}, [
+		session,
+		atEnd,
+		latestMessage,
+		hasUnread,
+		snapshot.notificationMode,
+		linked,
+		thread,
+	])
+
+	function older() {
+		const node = view.current
+		if (!node) return
+		loadingAnchor.current = {
+			height: node.scrollHeight,
+			top: node.scrollTop,
+			first,
+		}
+		void task.run(() => session.loadOlder())
+	}
+
+	const { messages, visible, latest, transcriptsBySource } = useMemo(() => {
+		const messages = new Map<number, ChatMessage>()
+		const latest = new Map<number, ChatMessage>()
+		for (const item of events)
+			if (item.type === 'message' && item.threadId)
+				latest.set(item.threadId, item)
+		const entries = events.filter((event) => {
+			if (event.type === 'message') {
+				if (event.threadId) return latest.get(event.threadId) === event
+				messages.set(event.sequence, event)
+			}
+			return (
+				event.type === 'message' ||
+				(event.type === 'media' && event.final) ||
+				(event.type === 'control' && event.action !== 'create')
+			)
+		})
+		// Combine an adjacent recording and transcript into one player. Keep
+		// separate entries in chronological order if someone spoke in between.
+		const visible: Array<ChatEvent> = []
+		const transcriptsBySource = new Map<
+			string,
+			Extract<ChatEvent, { type: 'media' }>
+		>()
+		for (const entry of entries) {
+			const previous = visible.at(-1)
+			if (
+				entry.type === 'media' &&
+				previous?.type === 'media' &&
+				entry.sourceStreamId === previous.streamId &&
+				!transcriptsBySource.has(previous.streamId)
+			) {
+				transcriptsBySource.set(previous.streamId, entry)
+			} else visible.push(entry)
+		}
+		return { visible, messages, latest, transcriptsBySource }
+	}, [events])
+	const dates = useMemo(
+		() => ({
+			day: new Intl.DateTimeFormat(undefined, {
+				weekday: 'short',
+				month: 'short',
+				day: 'numeric',
+				year: 'numeric',
+			}),
+			time: new Intl.DateTimeFormat(undefined, {
+				hour: 'numeric',
+				minute: '2-digit',
+			}),
+		}),
+		[],
+	)
+	const rows: Array<ReactNode> = []
+	let previousDate = ''
+	const streamRoots = new Set(
+		[...events, ...(snapshot.activeStreams ?? [])].flatMap((e) =>
+			e.type === 'media' && e.threadId ? [e.threadId] : [],
+		),
+	)
+	let previousRoot: number | undefined
+	let group: { actor: string; at: number; count: number } | null = null
+	for (const event of visible) {
+		if (
+			event.type === 'message' &&
+			event.threadId &&
+			(previousRoot === event.threadId || streamRoots.has(event.threadId))
+		)
+			continue
+		previousRoot = event.type === 'message' ? event.sequence : undefined
+		const at = new Date(event.at)
+		const date = hydrated ? dates.day.format(at) : event.at.slice(0, 10)
+		const time = hydrated
+			? dates.time.format(at)
+			: event.at.slice(11, 16) + ' UTC'
+		if (date !== previousDate)
+			rows.push(<Day key={date + '-' + event.sequence} date={date} />)
+		if (date !== previousDate || event.type !== 'message') group = null
+		previousDate = date
+		if (event.type === 'message' && event.threadId) {
+			const id = event.threadId
+			group = null
+			rows.push(
+				<Inline
+					key={'thread-' + id}
+					css={{ paddingInline: spacing.md, paddingBlock: spacing.xs }}
+				>
+					<Button
+						size="xs"
+						variant="ghost"
+						css={{ maxWidth: '100%', minWidth: 0 }}
+						onClick={() => openThread(id)}
+					>
+						{chatIcon('thread', 16)}
+						<span css={clipped}>
+							<bdi>{event.actor.name}</bdi> replied in a thread ·{' '}
+							{event.text || event.attachments[0]?.name}
+						</span>
+					</Button>
+				</Inline>,
+			)
+		} else if (event.type === 'message') {
+			// Keep short bursts readable while repeating the identity on replies,
+			// approvals, attached media and periodically in long runs.
+			const ordinary =
+				!event.replyTo &&
+				!event.question &&
+				!event.attachments.length &&
+				!event.threadCount
+			const grouped = !!(
+				ordinary &&
+				group &&
+				group.actor === event.actor.id &&
+				group.count < 4 &&
+				at.valueOf() - group.at < 120_000
+			)
+			if (grouped && group) group.count++
+			else
+				group = ordinary
+					? { actor: event.actor.id, at: at.valueOf(), count: 1 }
+					: null
+			rows.push(
+				<Message
+					key={event.sequence}
+					message={event}
+					original={event.replyTo ? messages.get(event.replyTo) : undefined}
+					session={session}
+					self={self}
+					trusted={trustedActorIds.includes(event.actor.id)}
+					time={time}
+					groupTime={
+						grouped
+							? hydrated
+								? at.toTimeString().slice(0, 5)
+								: event.at.slice(11, 16)
+							: undefined
+					}
+					room={room}
+					paused={snapshot.paused}
+					onReply={onReply}
+					onOpen={openMessage}
+					onThread={openThread}
+					lastReply={latest.get(event.sequence)}
+				/>,
+			)
+		} else if (event.type === 'control') {
+			rows.push(
+				<p
+					key={event.sequence}
+					css={{
+						...muted,
+						fontSize: '0.8125rem',
+						padding: `${spacing.xs} ${spacing.lg}`,
+						overflowWrap: 'anywhere',
+					}}
+				>
+					<strong>
+						<bdi>{event.actor.name}</bdi>
+					</strong>{' '}
+					{describeControl(event, snapshot)} ·{' '}
+					<time dateTime={event.at}>{time}</time>
+				</p>,
+			)
+		} else if (event.type === 'media') {
+			rows.push(
+				<div
+					key={event.sequence}
+					css={{
+						padding: `${spacing.sm} ${spacing.lg}`,
+						overflowWrap: 'anywhere',
+					}}
+				>
+					{renderRecording?.(
+						event,
+						room,
+						transcriptsBySource.get(event.streamId),
+					) ?? (
+						<span css={muted}>
+							<bdi>{event.actor.name}</bdi> ended a broadcast · {time}
+						</span>
+					)}
+					{threadAction(event)}
+				</div>,
+			)
+		}
+	}
+
+	function threadAction(event: Extract<ChatEvent, { type: 'media' }>) {
+		const id = event.threadId
+		if (!id) return null
+		const count = latest.get(id)?.threadPosition ?? event.threadCount
+		if (!count && (snapshot.paused || !room.actions.includes('thread')))
+			return null
+		return (
+			<Button
+				variant="ghost"
+				size="xs"
+				css={{ color: colors.primaryText, marginTop: spacing.xs }}
+				onClick={() => openThread(id)}
+			>
+				{chatIcon('thread', 16)}
+				{count
+					? count === 1
+						? '1 reply'
+						: count + ' replies'
+					: 'Start a thread'}
+			</Button>
+		)
+	}
+
+	return (
+		<div css={{ flex: 1, position: 'relative', minHeight: 0 }}>
+			<div
+				ref={view}
+				role="log"
+				aria-label="Conversation history"
+				aria-live="polite"
+				aria-relevant="additions"
+				// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Allow keyboard scrolling without tabbing through message actions.
+				tabIndex={0}
+				css={{
+					height: '100%',
+					overflowY: 'auto',
+					overscrollBehavior: 'contain',
+					overflowAnchor: 'none',
+					'&:focus-visible': { outlineOffset: -2 },
+				}}
+				onScroll={(event) => {
+					const node = event.currentTarget
+					if (pinnedAt.current === node.scrollTop) return
+					pinnedAt.current = bottomPosition(node)
+					session.setFollowing(pinnedAt.current !== null)
+					setAtEnd(pinnedAt.current !== null)
+				}}
+			>
+				<div
+					ref={list}
+					css={{
+						display: 'flex',
+						flexDirection: 'column',
+						minHeight: '100%',
+						paddingBlock: spacing.sm,
+						boxSizing: 'border-box',
+					}}
+				>
+					{snapshot.hasMore ? (
+						<Inline justify="center">
+							<Button
+								variant="secondary"
+								size="xs"
+								pending={task.pending}
+								pendingLabel="Loading…"
+								onClick={older}
+							>
+								Load older messages
+							</Button>
+						</Inline>
+					) : null}
+					{task.error ? (
+						<ChatError
+							message={task.error}
+							dismiss={() => task.setError(null)}
+						/>
+					) : null}
+					{empty ? (
+						<ChatEmpty
+							title={
+								room.kind === 'room'
+									? `Welcome to ${room.name}`
+									: 'Start a conversation'
+							}
+							icon={
+								room.kind === 'room'
+									? chatIcon('hash', 32)
+									: renderIcon('message', { size: '1.8rem' })
+							}
+							actions={
+								<>
+									{room.canManage && room.kind === 'room' ? (
+										<Button onClick={onInvite}>
+											{chatIcon('invite')}Invite people
+										</Button>
+									) : null}
+									<Button variant="secondary" onClick={onBot}>
+										{renderIcon('robot')}Invite your bot
+									</Button>
+								</>
+							}
+						>
+							{room.kind === 'direct'
+								? 'Only the two of you and your connected agents can take part.'
+								: room.canWrite && !snapshot.paused
+									? 'Share an update or bring an agent into the room.'
+									: 'Messages from people and agents will appear here.'}
+						</ChatEmpty>
+					) : null}
+					{rows}
+					{snapshot.activeStreams?.map((event) => (
+						<div
+							key={event.streamId}
+							css={{ padding: spacing.md, overflowWrap: 'anywhere' }}
+						>
+							{renderRecording?.(event, room) ?? (
+								<span css={muted}>
+									<bdi>{event.actor.name}</bdi> is live
+								</span>
+							)}
+							{threadAction(event)}
+						</div>
+					))}
+					{seenError ? (
+						<Inline justify="center" css={muted}>
+							Couldn’t mark as read.
+							<Button
+								size="xs"
+								variant="ghost"
+								onClick={() =>
+									void task.run(async () => {
+										await session.markSeen()
+										setSeenError(false)
+									})
+								}
+							>
+								Try again
+							</Button>
+						</Inline>
+					) : null}
+				</div>
+			</div>
+			{!atEnd ? (
+				<div
+					css={{
+						position: 'absolute',
+						bottom: spacing.md,
+						left: '50%',
+						transform: 'translateX(-50%)',
+						boxShadow: shadows.md,
+					}}
+				>
+					<Button size="xs" onClick={scrollEnd}>
+						{renderIcon('chevron-down')}Jump to latest
+					</Button>
+				</div>
+			) : null}
+			{/* Fragments and user actions open these panels after hydration.
+			    The server can render the history without the thread reader. */}
+			{!import.meta.env.SSR && thread ? (
+				<ThreadPanel
+					key={thread.id}
+					id={thread.id}
+					target={thread.target}
+					snapshot={snapshot}
+					session={session}
+					renderRecording={renderRecording}
+					onMissing={setLinked}
+					onClose={() => setThread(null)}
+				/>
+			) : null}
+			{!import.meta.env.SSR && linked ? (
+				<LinkedMessage
+					key={linked}
+					session={session}
+					snapshot={snapshot}
+					sequence={linked}
+					onThread={openThread}
+					onReply={onReply}
+					onClose={() => setLinked(null)}
+				/>
+			) : null}
+		</div>
+	)
+}

@@ -20,7 +20,7 @@ import {
 	mcpEventsSubscribeMethod,
 	mcpEventsUnsubscribeMethod,
 } from './constants.ts'
-import { listMcpEventSources, mcpEventInputSchema } from './list-events.ts'
+import { listMcpEventSources } from './list-events.ts'
 import {
 	mcpEventsSubscribeParamsSchema,
 	mcpEventsSubscribeResultSchema,
@@ -146,10 +146,7 @@ export async function registerMcpEvents(input: {
 				callerContext,
 			})
 			return {
-				events: [...sources.values()].map(({ definition }) => ({
-					...definition,
-					inputSchema: { ...mcpEventInputSchema },
-				})),
+				events: [...sources.values()].map(({ definition }) => definition),
 			}
 		},
 	)

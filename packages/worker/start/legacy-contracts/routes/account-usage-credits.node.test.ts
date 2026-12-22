@@ -111,6 +111,7 @@ function wallet(
 			},
 		],
 		debitMeters: sampleDebitMeters,
+		chatDebitedMicroUsd: 529,
 		recent: [
 			{
 				id: 'entry-1',
@@ -263,6 +264,14 @@ test('Pro Usage renders the wallet, rate card, and credit history while plan lim
 			'$0.002 per million rows read',
 			'$0.04 per million CPU-ms',
 			'data-credits-debit-meter="customer_code_cpu_ms"',
+			'data-credits-debit-meter="chat_r2"',
+			'Chat attachments use credits only on eligible Pro plans with a positive balance.',
+			'$0.000529',
+			'5% above Cloudflare R2 Standard',
+			'$0.01575 per GB-month',
+			'$0.019425',
+			'$4.725 per million',
+			'$0.378 per million',
 			'data-included-compute-meter="customer_code_cpu_ms"',
 			'1,000,000 of 50,000,000 CPU-ms included',
 			'Waiting for I/O, local execution',
@@ -306,6 +315,20 @@ test('rate card keeps sub-cent estimated credits visible', async () => {
 	)
 	expect(html).toContain('>$0.004<')
 	expect(html).toContain('No credit activity yet.')
+})
+
+test('the Chat line is independent of the compute breakdown and recent ledger page', async () => {
+	const { html } = await renderUsagePage(
+		usage({
+			credits: wallet({
+				chatDebitedMicroUsd: 11,
+				debitMeters: [],
+				recent: [],
+			}),
+		}),
+	)
+	expect(html.match(/data-credits-debit-meter="chat_r2"/g)).toHaveLength(1)
+	expect(html).toContain('$0.000011')
 })
 
 test('auto-refill on shows its settings, cap notices, and the card note', async () => {
