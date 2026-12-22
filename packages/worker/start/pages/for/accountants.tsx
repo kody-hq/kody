@@ -183,8 +183,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="accountants"
-				action="Start with one client"
-				lead="A shoebox of receipts, one sideways photo and a $212.40 charge nobody remembers. Put your agent to work on Kody matching each slip to the ledger and asking about missing ones while the purchase is still fresh."
+				action="Build a receipt tracker"
+				lead="“Match receipts to QuickBooks and tell me what’s missing.” Your AI agent can build that with Kody for every client. Want one Friday email and a $25 cutoff? Just say so."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/accountants.webp',
@@ -412,8 +412,9 @@ export function Page() {
 
 			<ForClose
 				slug="accountants"
-				title="You already know which client has the worst shoebox"
-				prompt="I’m a bookkeeper and I keep about forty clients in QuickBooks Online. Take one client and pull every uncategorized transaction from last month. For each one, draft a short, friendly text asking what it was and whether they have the receipt. When they answer, match the photo to the charge and suggest a category, but let me approve it before it posts. Show me the first ten questions now."
+				title="Start with one client’s shoebox"
+				growth="Ask your AI agent to build on that same client history. It could spot a missing statement in February and have the year’s review notes waiting in March."
+				prompt="Match this client’s receipts to QuickBooks each Friday. Show me unmatched charges over $25 in one draft email. Leave anything you’re unsure about for me to review."
 			/>
 		</ForPage>
 	)

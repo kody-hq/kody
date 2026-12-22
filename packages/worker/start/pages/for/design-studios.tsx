@@ -554,8 +554,8 @@ export function Page() {
 					layout="tableau"
 					backdrop={{ src: '/images/for/design-studios.webp', alt: '' }}
 					slug="design-studios"
-					action="Sort your next round"
-					lead="“Make it pop.” “Can it be calmer?” Your agent gathers nine comments on one proof, sends that question back to the client and gives you two edits. Tell it how your studio runs a round and build that process on Kody."
+					action="Build a proofing tool"
+					lead="Describe a review round to your AI agent. It can build a proofing tool with Kody that groups comments by artwork. Then say “Flag conflicting edits before they reach the designer.”"
 					visual={<Proof />}
 				/>
 			</div>
@@ -813,8 +813,9 @@ export function Page() {
 
 			<ForClose
 				slug="design-studios"
-				title="Hand over the round that’s in your inbox now"
-				prompt="I run a small design studio. We work in Figma and Illustrator, send proofs as PDFs, and clients reply by email and in Slack. When feedback comes back on a proof, collect every comment, merge the ones asking for the same thing, and show me where two people disagree. Check each request against the signed proposal, keep count of the rounds, and draft a price for anything extra. Start with the messiest round I have open."
+				title="Start with the proof in your inbox"
+				growth="Tell your agent what counts as approval. That same reply can unlock the print files, archive the proof and put any extra rounds on the invoice."
+				prompt="Put the comments on this proof next to the artwork they refer to. Combine repeats, flag contradictions and give me one question to send the client."
 			/>
 		</ForPage>
 	)

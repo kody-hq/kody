@@ -205,8 +205,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="plumbers-hvac"
-				action="Route your next call"
-				lead="The water heater lets go. Before Boone starts the truck, he has the address, the tank size and a photo of the hookup. Tell your agent who’s on call and what counts as urgent. Kody runs the night shift."
+				action="Build a booking tool"
+				lead="Ask your AI agent to build an after-hours booking tool with Kody. Tell it what wakes the on-call plumber and what waits until morning. Changing the rotation? Send it the new schedule."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/plumbers-hvac.webp',
@@ -500,8 +500,9 @@ export function Page() {
 
 			<ForClose
 				slug="plumbers-hvac"
-				title="Set your on-call rules before the next cold snap"
-				prompt="I run a plumbing and HVAC shop with three vans. Build me an after-hours intake that asks callers what’s leaking, what’s out and who’s in the house, then sorts it by my rules. No heat below freezing, active flooding and sewage backups go to whoever’s on call. Everything else gets the first open window on our Google Calendar and a text saying so. Start by asking me about ten calls we’ve had and what I’d have done with each one."
+				title="Start with last night’s calls"
+				growth="Tell your agent what the crew needs next. A photo from the customer can help prepare a parts list, a quote and a reminder for next year’s service."
+				prompt="Make an after-hours form that collects the address, issue and a photo. Use my on-call rules to suggest who gets each job. Let me test it on last week’s calls."
 			/>
 		</ForPage>
 	)

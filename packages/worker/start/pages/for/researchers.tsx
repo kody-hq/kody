@@ -512,8 +512,8 @@ export function Page() {
 					alt: 'Illustration of fluorescent tissue growing at the tips of fin rays.',
 					position: '72% center',
 				}}
-				action="Trace your first figure"
-				lead="One dot sits way above the others. Trace it back to fish 19, the original image and the night the tank heater failed. Your agent builds the links on Kody as you work, so they’re still there when a reviewer asks."
+				action="Build a lab notebook"
+				lead="Click a dot and see the original image. Ask your AI agent to build that link for every figure with Kody. Add the tank logs and you can see why fish 19 stands out."
 			/>
 			<div css={[wrapCss, notebookCss]}>
 				<TracedFigure />
@@ -719,8 +719,9 @@ export function Page() {
 
 			<ForClose
 				slug="researchers"
-				title="Make one old figure traceable this afternoon"
-				prompt="I run experiments in a research lab. Take one figure from my last paper and connect every point in it to its raw file, its row in our data sheet and the script in GitHub that drew it. Show me which points you can’t trace. Then redraw it with individual samples visible, and save the whole recipe so I can rerun it when a reviewer asks."
+				title="Start with one figure"
+				growth="Ask your agent to carry the same source links into new analyses, figures and grant reports. A reviewer’s question can take you straight back to the original record."
+				prompt="Link each point in this figure to the source file, sample ID and analysis script. Let me click through to the originals. Mark missing links instead of guessing."
 			/>
 		</ForPage>
 	)

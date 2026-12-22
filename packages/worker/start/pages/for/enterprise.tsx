@@ -266,8 +266,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="enterprise"
-				action="Start with one department"
-				lead="Legal wants a contract desk. Field service wants tomorrow’s stops on a phone. Give each team an agent to build its tool on Kody. IT controls access, data and approvals across every floor."
+				action="Start with one team"
+				lead="Each team can describe the software it needs to an AI agent. Kody runs it with the access you grant. Legal can ask for a new review step without waiting for the next IT rollout."
 				layout="landscape"
 				backdrop={{
 					src: '/images/for/enterprise-night.webp',
@@ -491,8 +491,9 @@ export function Page() {
 
 			<ForClose
 				slug="enterprise"
-				title="Give one department its floor this week"
-				prompt="I run business systems at a manufacturer with SAP, Workday and Microsoft 365. Our returns team logs damaged pallets in a shared spreadsheet with a macro nobody understands. Ask me for the sheet, build the team a replacement they can use from email, and give it read-only access to SAP orders. Credits over $5,000 wait for the plant manager. Show me who can see what before anyone uses it."
+				title="Pick one request in the IT queue"
+				growth="A new department can describe its own process and reuse the access rules IT already set. Staff can approve work right where they receive the request."
+				prompt="Build a returns desk for our service team. Show order history from SAP, let staff draft a return and require a manager’s approval before anything changes in SAP."
 			/>
 		</ForPage>
 	)

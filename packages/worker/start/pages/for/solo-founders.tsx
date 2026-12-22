@@ -256,8 +256,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="solo-founders"
-				action="Hand off a job"
-				lead="You’re halfway through a bug fix when a sale lands, a card fails and a customer asks for help. Teach your agent how you’d handle each one. Kody keeps it working while you finish the fix."
+				action="Build your support inbox"
+				lead="Ask your AI agent to build a support inbox with Kody from the answers you already send. Let it draft replies while you code. Then tell it “Interrupt me only when a customer can’t pay.”"
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/solo-founders.webp',
@@ -366,8 +366,9 @@ export function Page() {
 
 			<ForClose
 				slug="solo-founders"
-				title="Give away the hat you like least"
-				prompt="I run a software company by myself. Start with support. Read my help docs and the last 50 support threads in Gmail, then draft a reply to each new ticket in my voice. Look customers up in Stripe so you know what they pay for. Bring me anything about refunds, discounts or someone who’s upset. When I’m in a meeting, save it all up and text me one summary when I’m out."
+				title="Start with the job that interrupts you most"
+				growth="Teach your agent how you handle the rest of the business. A support thread could become a bug report, a billing adjustment for review or a lead worth calling."
+				prompt="Build an inbox that groups repeat questions and drafts replies from my help docs. Show me which source each answer uses. Flag payment failures for me right away."
 			/>
 		</ForPage>
 	)

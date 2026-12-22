@@ -695,8 +695,8 @@ export function Page() {
 			<ForHero
 				slug="real-estate"
 
-				action="Start with one buyer"
-				lead="Ned needs a four-foot fence for Biscuit. Ottoline needs a front door wide enough for an upright piano. Tell your agent once and the software you build on Kody checks the details before you book a showing."
+				action="Build a buyer shortlist"
+				lead="Tell your AI agent what each buyer cares about. It can build a search with Kody that checks every listing. Ned adopted Biscuit? “Flag yards without a four-foot fence.”"
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/real-estate.webp',
@@ -872,8 +872,9 @@ export function Page() {
 
 			<ForClose
 				slug="real-estate"
-				title="Begin with whoever’s in your passenger seat"
-				prompt="I’m a real estate agent. After a showing I’ll send you a voice note about what my buyers said, like the studio light, the carpet or the dog. Keep a page on each client, and before the next showing, text me what to check at that house. Start with the buyers on my Google Calendar this week and ask me what I remember about them. Stick to what they’ve asked for in a home, and let me read anything before it goes to a client."
+				title="Start with one buyer"
+				growth="Use those same notes all the way to closing. Ask your agent to draft the offer checklist, track dates and remind you about Biscuit when you write the anniversary card."
+				prompt="Turn my showing notes into a checklist for this buyer. Compare it with new listings and flag anything we need to confirm with the listing agent before a visit."
 			/>
 		</ForPage>
 	)

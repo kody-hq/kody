@@ -273,8 +273,8 @@ export function Page() {
 				slug="musicians"
 				layout="tableau"
 				backdrop={{ src: '/images/for/tour-wall.webp', alt: '' }}
-				action="Bring your next show"
-				lead="You counted 141 at the door. The bar counted 129. Send your agent the deal memo and a photo of the sheet. Kody runs the numbers while you pack the van, right down to what those twelve tickets are worth."
+				action="Build a gig calculator"
+				lead="You counted 141. The bar counted 129. Show your AI agent the deal and it can build a calculator with Kody for every gig. New split tomorrow? Tell it what changed."
 				visual={
 					<div css={flyerCss}>
 						<TourPoster />
@@ -457,8 +457,9 @@ export function Page() {
 
 			<ForClose
 				slug="musicians"
-				title="Forward the deal memo before you load the van"
-				prompt="I’m in a four-piece band and we book our own shows. Read the deal memo and advance email for our next gig in my Gmail. Make a day sheet with load-in, soundcheck, set time and curfew, and list anything the venue hasn’t answered. After the show I’ll text you the paid count and a photo of their settlement sheet. Tell me what we’re owed and point out any cost that isn’t in the memo."
+				title="Check the last show you played"
+				growth="Tell your agent how the band splits costs and royalties. The same show records can help settle tour expenses, credit a co-writer and price the next run of dates."
+				prompt="Compare our door count with the venue’s sheet using the deal we signed. Show me what each missing ticket is worth and split the payout after expenses."
 			/>
 		</ForPage>
 	)

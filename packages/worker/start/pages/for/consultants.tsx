@@ -201,8 +201,8 @@ export function Page() {
 			<ForHero
 				layout="stage"
 				slug="consultants"
-				action="Turn a framework into a tool"
-				lead="You rolled off the project. Diesel went up. Page 34 stayed exactly as you left it. Have your agent turn that slide into a tool on Kody that recalculates priorities and hands out Monday’s work."
+				action="Build a client tool"
+				lead="Give your AI agent the scoring sheet from your last project. Ask it to build a tool with Kody that ranks Monday’s work. When fuel prices jump, tell it how to adjust the scores."
 				visual={
 					<div css={machineCss}>
 						<img
@@ -389,8 +389,9 @@ export function Page() {
 
 			<ForClose
 				slug="consultants"
-				title="Pick the slide clients always ask about later"
-				prompt="I’m an independent operations consultant. I’m attaching the prioritization 2x2 from my last deck and the Excel sheet behind it. Turn it into a small tool my client can open: same criteria, same weights, but they can update the inputs and see what moves. Every Monday, email their ops lead the top three with an owner next to each. Interview me about how I score effort first, because half of that is in my head."
+				title="Start with the slide clients keep asking about"
+				growth="Ask your agent to carry the priorities into staffing and budgets. The client can keep working in their spreadsheet while your method keeps working after you leave."
+				prompt="Turn my priority matrix into a tool my client can use every Monday. Let them enter current fuel costs and see which projects move up the list and why."
 			/>
 		</ForPage>
 	)

@@ -713,8 +713,8 @@ export function Page() {
 			<ForHero
 				slug="event-planners"
 
-				action="Start with your next Saturday"
-				lead="The shuttle’s running twenty minutes late. Sunset won’t budge. One text from the lawn and your agent on Kody trims cocktail hour, moves the toasts and keeps the photographer on the hill for golden hour."
+				action="Build your timeline"
+				lead="Describe your ideal wedding timeline to your AI agent. It can build it with Kody. On the day, text “Shuttle’s late. Move the toasts, but keep sunset photos at 7:08.”"
 				layout="landscape"
 				backdrop={{
 					src: '/images/for/event-planners.webp',
@@ -885,8 +885,9 @@ export function Page() {
 
 			<ForClose
 				slug="event-planners"
-				title="Load in your next event"
-				prompt="I plan weddings and events. Take the timeline and vendor list for my next one from Google Drive and make a call sheet for each vendor with only their arrival time, cues, parking and load-in notes. When I text you a change, like “push the ceremony 20 minutes,” work out who it affects, protect sunset photos and the venue’s music cutoff, and show me the message for each vendor before it goes out."
+				title="Try a delay on your next timeline"
+				growth="Ask your agent to connect the seating plan, loading dock and budget. Adding one table could update the caterer’s count and flag an extra rental before you say yes."
+				prompt="Make a timeline from my vendor list and schedule. Show me what moves if the shuttle runs late, keep sunset photos fixed and draft a separate update for each vendor."
 			/>
 		</ForPage>
 	)

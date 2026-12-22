@@ -186,7 +186,7 @@ export function Page() {
 			<ForHero
 				slug="saas-teams"
 				action="Build a trial extension tool"
-				lead="A customer needs two more weeks on their trial. Why does that send an engineer down the hall? Let your agent build the controls support needs on Kody, with your limits and an audit trail."
+				lead="Ask your AI agent to give support a button to extend trials by two weeks. Kody keeps track of who used it. Need longer trials? Ask for a manager approval step."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/saas-teams.webp',
@@ -347,8 +347,9 @@ export function Page() {
 
 			<ForClose
 				slug="saas-teams"
-				title="Start with the request support sends most"
-				prompt="I work on a B2B SaaS product. Code is in GitHub, billing is in Stripe, and support asks engineering for the same account changes all week in Slack. Build a small admin page where support can look up a customer, extend a trial and request a refund. Log who did it, cap extensions at 30 days, and send me any refund over $200 to approve."
+				title="Start with one support request"
+				growth="Give your agent the next request support sends engineering. Build the controls into the screens you already use, with the same permissions and history for every change."
+				prompt="Give support a tool to extend a trial by up to 14 days. Show the old and new dates, require a reason and log who approved it. Start with a test account."
 			/>
 		</ForPage>
 	)

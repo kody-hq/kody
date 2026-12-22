@@ -254,8 +254,8 @@ export function Page() {
 			<ForHero
 				slug="auto-shops"
 				layout="panorama"
-				action="Start with the next car on the lift"
-				lead="Two millimeters of pad left. Your tech snaps a photo and talks through the repair. Your agent turns it into a text with a price and a pickup time. One yes from Mrs. Varga and Kody puts the parts on the next truck."
+				action="Build your estimate tool"
+				lead="Tell your AI agent how you quote a repair. It can build a tool with Kody that turns a tech’s voice note into an estimate. Then ask it to add photos and a pickup time."
 				visual={<InspectionLift />}
 			/>
 
@@ -458,8 +458,9 @@ export function Page() {
 
 			<ForClose
 				slug="auto-shops"
-				title="Try it on whatever’s in the air right now"
-				prompt="I run an independent auto repair shop. When my tech sends a voice note and photos from under a car, turn them into an estimate with my labor rate and parts markup, sorted into needs it now, getting close and good. Text it to me first, then to the customer so she can approve each line. Keep a list of what she turns down and remind me about it in three months, with the measurement we took."
+				title="Try it on the car in bay two"
+				growth="Once the customer says yes, ask Kody to check parts, reserve a bay and text a pickup time. Your tech can do the whole job from the shop phone."
+				prompt="Turn my tech’s notes and photos into a repair estimate using our labor rates. Separate what needs fixing now from what can wait. Show me the text before it goes out."
 			/>
 		</ForPage>
 	)

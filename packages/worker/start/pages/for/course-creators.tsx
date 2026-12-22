@@ -492,8 +492,8 @@ export function Page() {
 			<ForHero
 				slug="course-creators"
 				layout="stack"
-				action="Find your lesson 4"
-				lead="Nine students made it to lesson four. None turned in the skirt pattern. Ask your agent where they stopped, then let Kody deliver three shorter lessons and a different first step for each student."
+				action="Build your course"
+				lead="Describe the course you want to teach. Your AI agent can build it with Kody. When nine students stall on the same pattern, say “Split lesson four and let them submit a sketch first.”"
 				visual={<HeroTrail />}
 			/>
 
@@ -629,8 +629,9 @@ export function Page() {
 
 			<ForClose
 				slug="course-creators"
-				title="Go and find your own lesson 4"
-				prompt="I teach an online course with weekly live calls on Zoom and payments in Stripe. I’ll give you my student progress export and lesson transcripts. Show me the lesson where most people stop, suggest where to cut it into shorter parts with something to make at the end of each, and draft a personal note to every student who’s stuck there. I’ll read the notes before they go out."
+				title="Start with one tricky lesson"
+				growth="Build out the rest as you teach. A student’s first sketch could decide which exercise comes next, who gets invited to office hours and what you cover on Friday."
+				prompt="Show me where students stopped in my last class. Build a shorter path through that lesson with a place to upload a first attempt. Let me try it as a student."
 			/>
 		</ForPage>
 	)

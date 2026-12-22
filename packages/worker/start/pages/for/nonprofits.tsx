@@ -284,8 +284,8 @@ export function Page() {
 					alt: 'A pantry box of fresh produce and bread tied with red string.',
 					position: '80% center',
 				}}
-				action="Start with your next thank-you"
-				lead="Ruth gave $120 on Tuesday. By Saturday it had packed four boxes at the pantry. Tell your agent how you track gifts and shifts, and Kody turns a photo of the packing list into a thank-you only Ruth could get."
+				action="Build a gift tracker"
+				lead="Show your AI agent how the pantry tracks gifts. It can build software with Kody to follow each dollar. Ask it to draft a thank-you showing Ruth the four boxes her $120 packed."
 			/>
 			<div css={visualCss}>
 				<Drawing />
@@ -517,8 +517,9 @@ export function Page() {
 				</svg>
 				<ForClose
 					slug="nonprofits"
-					title="Write to last week’s donors first"
-					prompt="I run a small food pantry. Pull last week’s gifts from Stripe and the check log in our Google Sheet, then match them to what we did on Saturday using Yolanda’s pantry notes. Draft a thank-you to each donor that says what their gift paid for, uses the name they go by, and keeps our receipt wording exactly. Never name a family we serve. Put the drafts in a Google Doc for me to sign."
+					title="Start with last week’s gifts"
+					growth="A packing list can do more than thank a donor. Ask your agent to use it to plan Saturday’s shifts, track supplies and prepare the numbers for your grant report."
+					prompt="Match last week’s donations to our packing records. Draft a note for each donor using only details we can verify. Flag anything we can’t trace."
 				/>
 			</div>
 		</ForPage>

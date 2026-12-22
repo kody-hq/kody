@@ -253,8 +253,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="law-firms"
-				action="Open your first matter"
-				lead="Pell Masonry was served on June 14, 2027. Day 21 falls on a holiday. Give your agent the firm’s calendar rules and it builds a timeline on Kody, ready for you to check."
+				action="Build a deadline tracker"
+				lead="Give your AI agent the firm’s calendar rules. Ask it to build a deadline tracker with Kody. Want a second attorney to check every date? Add that step by asking."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/law-firms.webp',
@@ -498,8 +498,9 @@ export function Page() {
 
 			<ForClose
 				slug="law-firms"
-				title="Begin with the next name that calls"
-				prompt="I run a small law firm. When a potential client calls or emails, write up who they are, who’s on the other side and what they need, then check every name, spouse, former name and company against my matters in Clio and my Outlook mail. Send me the possible conflicts with the old matter attached, and let me decide. If I clear it, fill in my engagement letter from the Word version I already use and leave it for me to review."
+				title="Start with a matter you’ve closed"
+				growth="Ask your agent to carry the details you approve into intake, forms and time entries. Your team can keep working in the matter file it already uses."
+				prompt="Use our firm’s rules to draft a timeline for this closed matter. Show the source and calculation for each date so I can compare it with the file. Leave the live calendar alone."
 			/>
 		</ForPage>
 	)

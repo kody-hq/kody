@@ -647,8 +647,8 @@ export function Page() {
 			<ForHero
 				slug="general-contractors"
 
-				action="Start with your next change order"
-				lead="The owner wants the pantry door two feet over. Reggie’s holding the tape. Text your agent the price and Kody gets the change order to her phone while you’re both still standing there."
+				action="Build a change order tool"
+				lead="“Turn my voice notes into change orders the owner can sign.” Your AI agent can build that with Kody. Want each change to show days added to the job? Just ask."
 				layout="landscape"
 				backdrop={{
 					src: '/images/for/general-contractors.webp',
@@ -850,8 +850,9 @@ export function Page() {
 
 			<ForClose
 				slug="general-contractors"
-				title="Think of the last thing an owner changed out loud"
-				prompt="I’m a general contractor building custom homes. When I text you a change from the job site, write it up as a change order with the sub’s price, my markup and the days it adds, and show it to me before it goes to the owner to sign. Once it’s signed, update the job in QuickBooks and tell me which subs need to know. If a change is more than two days old and still unsigned, remind me before anyone builds it."
+				title="Try the last change an owner asked for"
+				growth="Tell your agent who needs to know when the owner signs. That one signature could update the budget, move the drywall crew and change Friday’s draw."
+				prompt="Turn my job site notes into a change order with labor, materials and days added. Show me the draft before it goes to the owner for a signature."
 			/>
 		</ForPage>
 	)

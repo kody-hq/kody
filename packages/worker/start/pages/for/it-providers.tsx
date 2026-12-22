@@ -922,8 +922,8 @@ export function Page() {
 			<ForHero
 				slug="it-providers"
 				layout="panorama"
-				action="Start with your noisiest client"
-				lead="Thirty-eight alerts from one dental office. Your tech needs one ticket, the right spare switch and a head start on the morning traffic. Teach your agent how you trace an outage and run that check across every client on Kody."
+				action="Build an outage tracker"
+				lead="Thirty-eight alerts, one failed switch. Show your AI agent how you traced it. With Kody it can run that check for every client. Then ask it to include the right spare on the ticket."
 				visual={<NightTown />}
 			/>
 
@@ -1123,8 +1123,9 @@ export function Page() {
 
 			<ForClose
 				slug="it-providers"
-				title="You already know which client it is"
-				prompt="I run an IT company that looks after small offices. Connect to my RMM and PSA and take the last 30 days of alerts from our noisiest client. Group the ones that came from the same failure, tell me which device was really at fault each time, and show me how many tickets we’d have opened. Then ask me which alerts should always ring, and use those rules on tomorrow morning’s queue."
+				title="Start with your noisiest client"
+				growth="Put each fix to work across the other offices you manage. Ask your agent to update the inventory, check for the same risk elsewhere and draft each client’s report."
+				prompt="Group yesterday’s alerts by site and likely cause. Show me one ticket per outage with the affected devices, the last known configuration and the spare we should bring."
 			/>
 		</ForPage>
 	)

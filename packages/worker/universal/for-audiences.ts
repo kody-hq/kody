@@ -34,27 +34,27 @@ export const forAudiences = [
 		name: 'Startups',
 		category: 'companies',
 		menu: 'Run like a company three times your size.',
-		headline: 'Your next ten hires can wait.',
+		headline: 'Build the tools your startup needs next.',
 		description:
-			'Startups describe how the company should run and their agents build it: the CRM, the investor updates, the onboarding, the back office. No stack to assemble.',
+			'Build the sales, support and reporting tools your team needs next. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'small-business',
 		name: 'Small businesses',
 		category: 'companies',
 		menu: 'The back office, handled.',
-		headline: 'Your odd rules are the business.',
+		headline: 'Software that knows your regulars.',
 		description:
-			'Small businesses tell their agent how they work, and the scheduling, quoting, follow-up and reporting happens behind the scenes with Kody.',
+			'Build software around the way your shop takes and fills orders. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'solo-founders',
 		name: 'Solo founders',
 		category: 'companies',
 		menu: 'A whole company behind one person.',
-		headline: 'A company of one, with everyone on it.',
+		headline: 'Keep coding while the business runs.',
 		description:
-			'Solo founders use Kody to give their agents the memory, access and software to run sales, support, billing and operations.',
+			'Run support, billing and sales while you build your product. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'enterprise',
@@ -63,7 +63,7 @@ export const forAudiences = [
 		menu: 'Every department builds. You keep control.',
 		headline: 'Every team builds. You keep the keys.',
 		description:
-			'Enterprises let every department build the software it needs with AI agents, while access, credentials and approvals stay in one place on Kody.',
+			'Let teams build their own software with access controlled by IT. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'nonprofits',
@@ -72,25 +72,25 @@ export const forAudiences = [
 		menu: 'More hours for the mission.',
 		headline: 'Spend the grant on the mission.',
 		description:
-			'Nonprofits replace donor, volunteer and grant software with tools shaped around their programs, built and run by their agents on Kody.',
+			'Connect donations, volunteer shifts and grant reports. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'engineering',
 		name: 'Engineering',
 		category: 'teams',
-		menu: 'The platform team you never staffed.',
+		menu: 'Your own tools for CI and releases.',
 		headline: 'Every chore becomes a pull request.',
 		description:
-			'Engineering teams turn release chores, flaky tests, on-call handoffs and dependency work into software their agents build once and Kody keeps running.',
+			'Build custom checks for flaky tests, pull requests and releases. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'operations',
 		name: 'Operations',
 		category: 'teams',
 		menu: 'Processes that run themselves.',
-		headline: 'The process is the product. Ship it.',
+		headline: 'Run it the way you drew it.',
 		description:
-			'Operations teams describe a process once and get software that runs it: intake, approvals, handoffs, exceptions and reporting, without a workflow builder.',
+			'Turn the process on your whiteboard into working software. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'support',
@@ -99,7 +99,7 @@ export const forAudiences = [
 		menu: 'Answers with the whole story attached.',
 		headline: 'Read the whole story before you hit reply.',
 		description:
-			'Support teams get tools that gather the account, order and bug history behind every ticket, built around their own policies by agents on Kody.',
+			'Bring customer history, billing and bug reports into each ticket. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'sales',
@@ -108,25 +108,25 @@ export const forAudiences = [
 		menu: 'The CRM that fills itself in.',
 		headline: 'Nobody got into sales to update fields.',
 		description:
-			'Sales teams get research, follow-up, deal reviews and forecasting that happen around the conversation instead of inside another tab.',
+			'Turn calls into CRM updates, proposals and forecasts. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'marketing',
 		name: 'Marketing',
 		category: 'teams',
 		menu: 'Campaigns that report on themselves.',
-		headline: 'Launch it Tuesday. Know by Wednesday.',
+		headline: 'One brief. A whole campaign.',
 		description:
-			'Marketing teams turn briefs into launches, reporting and repurposing pipelines built around their own channels and brand by agents on Kody.',
+			'Build campaigns that change with the offer and track the results. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'finance',
 		name: 'Finance',
 		category: 'teams',
 		menu: 'A close that starts itself.',
-		headline: 'Close the books on day one.',
+		headline: 'Start closing the books every morning.',
 		description:
-			'Finance teams get software for reconciliations, approvals, collections and board reporting shaped around their own chart of accounts and controls.',
+			'Reconcile payouts daily and carry approved changes into reports. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'hr-recruiting',
@@ -135,7 +135,7 @@ export const forAudiences = [
 		menu: 'People work, minus the portals.',
 		headline: 'Be there for the people part.',
 		description:
-			'People teams replace portals and checklists with onboarding, reviews, time off and hiring workflows that meet employees where they already talk.',
+			'Build hiring and onboarding software around your team’s routines. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'game-developers',
@@ -144,7 +144,7 @@ export const forAudiences = [
 		menu: 'Playtests, builds and launch day, handled.',
 		headline: 'Spend the hours on the game.',
 		description:
-			'Game developers get their own playtest pipeline, build distribution, community triage and launch tools, built around their game by agents on Kody.',
+			'Map playtest clips to bugs and follow fixes through release. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'indie-hackers',
@@ -153,7 +153,7 @@ export const forAudiences = [
 		menu: 'Ship ten ideas. Keep the one that works.',
 		headline: 'Ship the idea before you talk yourself out of it.',
 		description:
-			'Indie hackers go from idea to a live app with accounts, data, scheduled jobs and a domain in one conversation with their agent.',
+			'Launch a side project with sign-in, storage and email built in. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'open-source',
@@ -162,16 +162,16 @@ export const forAudiences = [
 		menu: 'Triage, releases and thank-yous.',
 		headline: 'Get back to the code you started this for.',
 		description:
-			'Open source maintainers get issue triage, reproduction, release notes, sponsor care and contributor onboarding that know their project.',
+			'Connect issue triage, regression tests and release notes in GitHub. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'saas-teams',
 		name: 'SaaS teams',
 		category: 'builders',
 		menu: 'The features around your product.',
-		headline: 'Stay in the room customers pay for.',
+		headline: 'Give support the controls they need.',
 		description:
-			'SaaS teams get the admin panel, onboarding, churn alerts, changelog and customer reporting around their product without buying a tool for each.',
+			'Give support custom account controls with approval limits. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'mobile-apps',
@@ -180,7 +180,7 @@ export const forAudiences = [
 		menu: 'Every store, build and review, looked after.',
 		headline: 'Two stores. One you.',
 		description:
-			'Mobile app developers get store listings, phased rollouts, crash triage, review replies and subscription reporting run by software built for their app.',
+			'Manage releases, crashes and reviews across both app stores. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'data-teams',
@@ -189,25 +189,25 @@ export const forAudiences = [
 		menu: 'Answers that show up before the question.',
 		headline: 'Retire the dashboard nobody opens.',
 		description:
-			'Data teams deliver answers, alerts and definitions where decisions happen, with pipelines and checks their agents build and Kody runs.',
+			'Trace a metric to its source and bring the answer back to Slack. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'software-agencies',
 		name: 'Software agencies',
 		category: 'agencies',
-		menu: 'A delivery platform for every client.',
-		headline: 'Every client gets a platform. You build it once.',
+		menu: 'Reuse the work. Customize each client’s copy.',
+		headline: 'Build once. Make it fit each client.',
 		description:
-			'Software agencies give each client a separate home for tools, credentials and automation, and reuse what they build on the next engagement.',
+			'Reuse software across clients and change each version independently. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'marketing-agencies',
 		name: 'Marketing agencies',
 		category: 'agencies',
 		menu: 'Client reporting that writes itself.',
-		headline: 'Twelve client reports, done by Friday coffee.',
+		headline: 'Twelve client reports by Friday morning.',
 		description:
-			'Marketing agencies replace reporting, approval and client portal tools with software shaped to each account and run by agents on Kody.',
+			'Turn each client’s numbers into reports and next steps. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'design-studios',
@@ -216,16 +216,16 @@ export const forAudiences = [
 		menu: 'Feedback, files and approvals, sorted.',
 		headline: 'Round three should be about the design.',
 		description:
-			'Design studios get feedback rounds, asset delivery, scope tracking and client approvals that fit how the studio actually works.',
+			'Connect proofing, client feedback, approvals and billing. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'consultants',
 		name: 'Consultants',
 		category: 'agencies',
-		menu: 'Leave clients with software, not slides.',
+		menu: 'Put your method to work after you leave.',
 		headline: 'Leave them something that runs.',
 		description:
-			'Consultants turn their method into working software for each client, from discovery and analysis to a system that keeps running after the engagement.',
+			'Turn your consulting method into software clients can keep using. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'freelancers',
@@ -234,16 +234,16 @@ export const forAudiences = [
 		menu: 'Proposals, invoices and nudges, done.',
 		headline: 'Do the work you’re actually hired for.',
 		description:
-			'Freelancers get proposals, contracts, time, invoicing and polite follow-up handled by software that learned how they work.',
+			'Turn scope changes into quotes, invoices and payment reminders. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'it-providers',
 		name: 'IT providers',
 		category: 'agencies',
-		menu: 'One pane for every client you protect.',
+		menu: 'Turn a flood of alerts into one ticket.',
 		headline: 'Know before the client calls.',
 		description:
-			'IT providers and MSPs get alert triage, onboarding, patch reporting and client reviews built around their own runbooks and tools.',
+			'Turn alerts into tickets and fixes across client sites. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'accountants',
@@ -252,16 +252,16 @@ export const forAudiences = [
 		menu: 'Every client’s missing receipt, chased.',
 		headline: 'Tax season, without the chasing.',
 		description:
-			'Accountants and bookkeepers get document collection, transaction questions, deadline tracking and review prep that run themselves around their ledger.',
+			'Match receipts, chase missing documents and prepare the books for review. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'law-firms',
 		name: 'Law firms',
 		category: 'agencies',
 		menu: 'Intake to invoice, on your terms.',
-		headline: 'The matter gets your attention. The admin doesn’t.',
+		headline: 'Keep every deadline in sight.',
 		description:
-			'Law firms get intake, conflict checks, deadline tracking, document assembly and billing prep shaped to their practice and kept under their control.',
+			'Build intake, calendars and document tools around your firm’s rules. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'landscapers',
@@ -270,7 +270,7 @@ export const forAudiences = [
 		menu: 'Quotes, crews and rain days, handled.',
 		headline: 'Finish the yard. The office is already done.',
 		description:
-			'Landscapers describe the job from the truck and the quote, crew schedule, rain-day reshuffle and invoice take care of themselves on Kody.',
+			'Turn walkthroughs into quotes, crew routes and QuickBooks invoices. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'general-contractors',
@@ -279,16 +279,16 @@ export const forAudiences = [
 		menu: 'Every sub, permit and change order.',
 		headline: 'The plans changed. So did the bid.',
 		description:
-			'General contractors get change orders, daily logs, sub coordination, permits and draw requests assembled from what already gets said on site.',
+			'Turn job site changes into signed orders, schedules and draws. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'plumbers-hvac',
 		name: 'Plumbers and HVAC',
 		category: 'trades',
 		menu: 'Emergency calls, routed and booked.',
-		headline: 'The 2 a.m. call, already booked.',
+		headline: 'Know which calls can wait until morning.',
 		description:
-			'Plumbing and HVAC companies get call intake, dispatch, maintenance plans and parts lookup that work the way their techs do.',
+			'Route night calls, prepare quotes and plan service visits. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'electricians',
@@ -297,25 +297,25 @@ export const forAudiences = [
 		menu: 'Panel to permit to paid.',
 		headline: 'The panel is labeled. So is the bill.',
 		description:
-			'Electricians get load calculations, permit packets, inspection scheduling, material lists and invoices prepared from what they see on site.',
+			'Turn site notes into quotes, parts lists and permit paperwork. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'cleaning-companies',
 		name: 'Cleaning companies',
 		category: 'trades',
 		menu: 'Shifts filled, keys tracked, clients happy.',
-		headline: 'The sick text at 6 a.m. handles itself.',
+		headline: 'Find cover for the 6 a.m. shift.',
 		description:
-			'Cleaning companies get shift coverage, checklists, supplies, quality checks and recurring billing run by software built around their clients.',
+			'Cover shifts, track keys and send proof of service from one schedule. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'roofers',
 		name: 'Roofers',
 		category: 'trades',
 		menu: 'From hail map to signed contract.',
-		headline: 'The storm passed. You’re already booked.',
+		headline: 'Know which roofs to visit first.',
 		description:
-			'Roofers get storm-driven leads, inspection reports, insurance supplements, crew scheduling and material orders moving before the competition knocks.',
+			'Turn hail maps into routes, inspections and job reports. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'auto-shops',
@@ -324,16 +324,16 @@ export const forAudiences = [
 		menu: 'Estimates, parts and pickups, moving.',
 		headline: 'Keep the bays full and the phone quiet.',
 		description:
-			'Auto repair shops get estimates, approvals, parts chasing, customer updates and service reminders built around how their shop runs.',
+			'Turn a mechanic’s notes into estimates, parts orders and pickup texts. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'online-stores',
 		name: 'Online stores',
 		category: 'local',
-		menu: 'The app stack, replaced.',
-		headline: 'Uninstall eleven apps.',
+		menu: 'Make your store work your way.',
+		headline: 'Give your store exactly what it needs.',
 		description:
-			'Online stores replace a pile of plugins with their own software for reviews, returns, restocks, bundles and customer care, built by agents on Kody.',
+			'Build the shopping experience you want and keep Shopify checkout. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'restaurants',
@@ -342,7 +342,7 @@ export const forAudiences = [
 		menu: 'Prep lists, rotas and suppliers, sorted.',
 		headline: 'Out of the office before the first ticket.',
 		description:
-			'Restaurants get prep lists, ordering, rotas, review replies and nightly numbers prepared by software that knows their menu and their regulars.',
+			'Connect tonight’s sales to prep lists and supplier orders. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'real-estate',
@@ -351,16 +351,16 @@ export const forAudiences = [
 		menu: 'Every client feels like your only one.',
 		headline: 'You remembered the dog’s name.',
 		description:
-			'Real estate agents get listing prep, showing feedback, transaction deadlines and personal follow-up that never lets a client go quiet.',
+			'Match listings to buyers and carry showing notes through closing. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'property-managers',
 		name: 'Property managers',
 		category: 'local',
 		menu: 'Leaks, leases and landlords, handled.',
-		headline: 'The leak is fixed. You hear about it at breakfast.',
+		headline: 'Get the right help to 3B at 11 p.m.',
 		description:
-			'Property managers get maintenance dispatch, leasing, rent follow-up, inspections and owner reports that keep moving for every door.',
+			'Manage repairs, vendors and owner approvals by property. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'gyms-studios',
@@ -369,7 +369,7 @@ export const forAudiences = [
 		menu: 'Full classes and members who stay.',
 		headline: 'Notice who stopped showing up.',
 		description:
-			'Gyms and fitness studios get class booking, waitlists, retention check-ins, instructor pay and challenges shaped to their own community.',
+			'Connect attendance, coaching and class schedules. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'salons',
@@ -378,7 +378,7 @@ export const forAudiences = [
 		menu: 'Full books and no-show gaps filled.',
 		headline: 'The 2:15 canceled. It’s already filled.',
 		description:
-			'Salons and barbershops get bookings, waitlists, color formulas, rebooking and commissions run by software that knows every client in the chair.',
+			'Fill cancellations and plan the next visit around each client. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'event-planners',
@@ -387,7 +387,7 @@ export const forAudiences = [
 		menu: 'Run-of-show that keeps itself current.',
 		headline: 'The timeline changed. Everyone already knows.',
 		description:
-			'Event planners get living timelines, vendor coordination, guest lists, seating and budgets that update everyone when one thing moves.',
+			'Keep vendors, schedules and budgets in sync when plans change. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'youtubers-podcasters',
@@ -396,7 +396,7 @@ export const forAudiences = [
 		menu: 'One recording, everywhere it belongs.',
 		headline: 'An hour of tape. One perfect line.',
 		description:
-			'YouTubers and podcasters get clips, show notes, sponsor tracking, guest booking and publishing handled from the moment recording ends.',
+			'Turn recordings into chapters, clips and sponsor checks. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'newsletters',
@@ -405,7 +405,7 @@ export const forAudiences = [
 		menu: 'From saved links to sent.',
 		headline: 'A week of scraps. One good story.',
 		description:
-			'Newsletter writers get research, link collection, sponsor booking, growth reporting and archives built around their own voice and schedule.',
+			'Turn notes into issues and manage sponsors from your inbox. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'course-creators',
@@ -414,7 +414,7 @@ export const forAudiences = [
 		menu: 'Students who actually finish.',
 		headline: 'Where did the class get stuck?',
 		description:
-			'Course creators replace course platforms with their own lessons, cohorts, feedback, certificates and student check-ins built by agents on Kody.',
+			'Shape lessons, feedback and office hours around where students get stuck. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'musicians',
@@ -423,7 +423,7 @@ export const forAudiences = [
 		menu: 'Shows, splits and releases, tracked.',
 		headline: 'Get paid for all 141 tickets.',
 		description:
-			'Musicians and bands get gig booking, settlements, release plans, split sheets, setlists and fan lists run by software made for them.',
+			'Check ticket counts, split gig money and plan the next tour. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'teachers',
@@ -432,7 +432,7 @@ export const forAudiences = [
 		menu: 'Sundays back.',
 		headline: 'Take Sunday back.',
 		description:
-			'Teachers get lesson adaptations, feedback drafts, family updates and classroom tools made for their own students, built by describing what they need.',
+			'Adapt lessons, plan groups and draft family updates. Tell your AI agent what to build or change with Kody.',
 	},
 	{
 		slug: 'researchers',
@@ -441,7 +441,7 @@ export const forAudiences = [
 		menu: 'Literature, data and grants, organized.',
 		headline: 'Where did that dot come from?',
 		description:
-			'Researchers get literature watches, data pipelines, lab inventory, reproducible analysis and grant reporting built around their own questions.',
+			'Link figures to raw data and reuse those links in reports. Tell your AI agent what to build or change with Kody.',
 	},
 ] as const satisfies ReadonlyArray<ForAudience>
 

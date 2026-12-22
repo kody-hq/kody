@@ -327,8 +327,8 @@ export function Page() {
 			<ForHero
 				slug="finance"
 				layout="stage"
-				action="Start with your bank rec"
-				lead="One wire pays two invoices. One payout hides a fee. Show your agent how you reconcile them and Kody matches each deposit as it clears. The $45 nobody booked comes to you for approval."
+				action="Build a payout check"
+				lead="Show your AI agent how you match payouts to invoices. Kody can run that check every morning. To change it, say “Send unbooked fees to me for approval.”"
 				visual={<Reconciliation />}
 			/>
 
@@ -553,8 +553,9 @@ export function Page() {
 
 			<ForClose
 				slug="finance"
-				title="Give it your ugliest reconciliation"
-				prompt="I run the month-end close for a company on QuickBooks Online. Start with our operating account. Match this month’s bank lines to the books, including Stripe payouts that need splitting into gross sales and fees, and wires that cover more than one invoice. Show me what didn’t match, draft the missing entries for me to approve, and don’t post anything yourself."
+				title="Start with one messy payout"
+				growth="Extend the same rules to accruals, approvals and board reports. When one entry changes, ask your agent to update every number it touches and show you the difference."
+				prompt="Match deposits in our operating account to QuickBooks invoices each morning. Show the fees separately and leave any difference for me to approve before posting."
 			/>
 		</ForPage>
 	)

@@ -439,8 +439,8 @@ export function Page() {
 			<ForHero
 				slug="data-teams"
 				layout="overlap"
-				action="Trace a missing metric"
-				lead="“Why did signups dip?” Noemi asks in Slack. Your agent follows the number back through dbt to a renamed iPhone event. Build that check once on Kody and the next answer comes with the SQL."
+				action="Build a signup check"
+				lead="Ask your AI agent to build a signup check with Kody. It can trace a dip back to a missing event in dbt. Need the SQL in every Slack alert? Ask for it."
 				visual={
 					<>
 						<Lineage key={`wide-${take}`} graph={wide} className="wide" />
@@ -680,8 +680,9 @@ export function Page() {
 
 			<ForClose
 				slug="data-teams"
-				title="Start with the source that went quiet last time"
-				prompt="I run data for a company on Snowflake and dbt. After each morning’s dbt run, compare row counts for every source with the same weekday over the last month. If one looks wrong, trace what’s downstream of it, tell me in Slack which numbers to distrust, and draft the fix as a pull request. Start with our signup events, split by platform."
+				title="Start with the number you had to explain last week"
+				growth="Once the check knows which tables depend on each other, ask it to warn the people using bad numbers and prepare a fix for review in GitHub."
+				prompt="After each dbt run, compare signups with the last four matching weekdays. Break out iPhone events and show me the query behind any unusual drop."
 			/>
 		</ForPage>
 	)

@@ -332,8 +332,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="landscapers"
-				action="Start with your next quote"
-				lead="“Eleven junipers out, sod in back. Gate’s too narrow for the loader.” By the time you reach the truck, your agent has a QuickBooks estimate ready, wheelbarrow time included. Kody runs the software behind it."
+				action="Build your estimator"
+				lead="“Turn my voice notes into QuickBooks estimates.” Tell your AI agent once and Kody keeps doing it. Change the rules anytime, from wheelbarrow time at narrow gates to rain delays for the whole crew."
 				layout="landscape"
 				backdrop={{
 					src: '/images/for/landscapers.webp',
@@ -459,7 +459,8 @@ export function Page() {
 			<ForClose
 				slug="landscapers"
 				title="Try it on the next yard you walk"
-				prompt="I run a landscaping company. When I describe a yard after a walkthrough, turn it into an estimate using my prices and put it in QuickBooks for me to check. Ask about anything I forgot, like gate width, haul-away and access. If a customer hasn’t answered in five days, write the follow-up."
+				growth="Once a quote gets a yes, ask your agent to plan the route, text crews when rain changes it and draft the QuickBooks invoice when they text “done.”"
+				prompt="Use my prices to turn a voice note into a QuickBooks estimate. Ask about gate width and haul-away, then show me labor and materials before I send it."
 			/>
 		</ForPage>
 	)

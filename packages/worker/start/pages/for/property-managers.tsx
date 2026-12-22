@@ -712,8 +712,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="property-managers"
-				action="Hand off your after-hours calls"
-				lead="It’s 11 p.m. Water’s pooling under the sink in 3B. Juno needs the shutoff, Radu needs the gate code and the owner has a $400 limit. Teach your agent the drill once. Kody runs it for every door you manage."
+				action="Build a repair desk"
+				lead="Tell your AI agent how you handle a leak at night. It can build that into a repair desk with Kody. Different owner, different rules? “For 3B, ask before spending over $400.”"
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/property-managers.webp',
@@ -821,8 +821,9 @@ export function Page() {
 
 			<ForClose
 				slug="property-managers"
-				title="Decide what counts as an emergency, once"
-				prompt="I manage rental units and keep everything in AppFolio. Help me set up after-hours maintenance. When a tenant texts, ask for a photo and work out if it can wait until morning. Running water, no heat and a door that won’t lock can’t. For those, help them find the shutoff, message my vendors in my order until one says yes, and stay under each owner’s spending limit. Start by asking me for my vendor list and those limits, then show me how you’d handle a leak."
+				title="Test it on the last leak"
+				growth="Ask your agent to follow a repair through to the owner’s statement. A vendor’s “done” text could start the inspection, collect the invoice and update the tenant."
+				prompt="Make a repair request form for tenants. Look up the unit’s spending limit and approved vendors in AppFolio. Show me who needs to approve the work before dispatch."
 			/>
 		</ForPage>
 	)

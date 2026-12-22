@@ -565,8 +565,8 @@ export function Page() {
 			<ForHero
 				slug="marketing"
 
-				action="Hand over your next brief"
-				lead="It’s going to freeze tonight. Your customers need to move the petunias inside. Give your agent one brief and Kody puts the page, ads and emails to work. Tomorrow you’ll know which ad got growers to act."
+				action="Build your launch tool"
+				lead="“Tell our growers before the first frost.” Your AI agent can build that with Kody. Start with a weather check and an email. Add local advice for each garden just by asking."
 				layout="landscape"
 				backdrop={{
 					src: '/images/for/marketing.webp',
@@ -783,8 +783,9 @@ export function Page() {
 
 			<ForClose
 				slug="marketing"
-				title="Give it the brief you’re sitting on"
-				prompt="I run marketing for a software company. We use HubSpot, Google Analytics, LinkedIn Ads and Slack. I’ll paste the brief for our next launch. Draft the landing page, an email each for customers, trials and lapsed accounts, and three LinkedIn ads, then make every tracking link with our naming rules. The morning after launch, post in Slack which ad and which email brought signups."
+				title="Try one brief"
+				growth="Tell your agent which results matter. It can follow a campaign from the first draft to a sale and put the lesson back into your next brief."
+				prompt="Turn this brief into a landing page, two ads and an email. Keep the offer in one place so I can change it everywhere. Give me a private preview before publishing."
 			/>
 		</ForPage>
 	)

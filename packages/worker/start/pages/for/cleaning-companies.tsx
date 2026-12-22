@@ -538,8 +538,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="cleaning-companies"
-				action="Get your next shift covered"
-				lead="At 6:02 Femi calls in sick. Pell Street Dental opens at eight. Your agent checks the key log, alarm training and hours on the schedule you built with Kody. At 6:09 Ivonne says yes."
+				action="Build a shift planner"
+				lead="“If someone calls in sick, find a sub with the right keys.” Your AI agent can build that into your schedule with Kody. New alarm system? Ask it to check training too."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/cleaning-companies.webp',
@@ -734,8 +734,9 @@ export function Page() {
 
 			<ForClose
 				slug="cleaning-companies"
-				title="Be ready for the next 6 a.m. text"
-				prompt="I run a commercial cleaning company with 14 cleaners and 11 buildings. The schedule is in Google Calendar and the key list is in a spreadsheet. When someone texts that they can’t make a shift, find who’s free, has the key, knows the alarm and stays under 40 hours. Show me your first pick and the text you’d send them. Start with this week’s schedule and tell me which buildings only one person can open."
+				title="Plan for the next sick call"
+				growth="The same schedule can handle keys, proof of service and payroll. Tell your agent which details belong in a cleaner’s text and which go on the client’s invoice."
+				prompt="Use our schedule and key log to suggest a backup for each building. Check alarm training and overtime before you put anyone on the list. Let me pick who to call."
 			/>
 		</ForPage>
 	)

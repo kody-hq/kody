@@ -488,8 +488,8 @@ export function Page() {
 			<ForHero
 				slug="marketing-agencies"
 				layout="panorama"
-				action="Start with one client’s report"
-				lead="Eleven reports are ready. On the twelfth, cost per lead jumped 38%. Your agent builds each deck on Kody from the client’s own numbers and template, then asks you the one question the charts can’t answer."
+				action="Build a report for one client"
+				lead="Ask your AI agent to build a reporting tool with Kody from your best client deck. Use it for all twelve accounts. Then say “For Ray, count booked jobs instead of leads.”"
 				visual={<DeckFan />}
 			/>
 
@@ -732,8 +732,9 @@ export function Page() {
 
 			<ForClose
 				slug="marketing-agencies"
-				title="Hand over the deck you dread most"
-				prompt="I run a marketing agency with twelve retainer clients. Take the one whose monthly report I dread most and build last month’s in our Google Slides template from Google Ads, Meta and GA4. Count leads from their HubSpot, whatever the ad platforms claim. Write three plain sentences on what changed and why, and ask me about anything that moved more than 20% before the client sees it."
+				title="Start with the deck you dread"
+				growth="Ask your agent to follow the work behind each chart too. A client’s email can approve a creative, change next month’s plan or flag work outside the retainer."
+				prompt="Fill our Google Slides template from this client’s ad spend and HubSpot bookings each month. Flag any change over 20% and ask me for context before drafting the summary."
 			/>
 		</ForPage>
 	)

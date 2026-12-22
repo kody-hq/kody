@@ -514,8 +514,8 @@ export function Page() {
 			<ForHero
 				slug="restaurants"
 
-				action="Hang your first ticket"
-				lead="At 8:14 sauté calls the last halibut. The host stand gets the word, the dish comes off the website and the POS stops taking orders for it. Give your agent the rules for your kitchen and Kody keeps the rail moving."
+				action="Build a live menu"
+				lead="Tell AI how your kitchen calls the last halibut. It can build a tool with Kody that updates the menu and alerts the hosts. Want a warning at three portions? Just ask."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/restaurants.webp',
@@ -679,8 +679,9 @@ export function Page() {
 
 			<ForClose
 				slug="restaurants"
-				title="Fire the produce order first"
-				prompt="I run a restaurant. We use Toast, and I order produce by text before an 11 p.m. cutoff. After service each night, look at what we sold, tomorrow’s reservations and my pars, then draft the produce order for me to fix or approve. When I send a photo of the invoice, tell me what was short, what went up since last time, and which dishes it hits."
+				title="Start with tonight’s specials"
+				growth="Ask your agent to use tonight’s sales for tomorrow’s prep, margins and produce order. Your cook can get a prep list while you review a text to the supplier."
+				prompt="Make a board that shows how many specials are left as orders come into Toast. Warn the host at three portions and let the kitchen confirm when a dish sells out."
 			/>
 		</ForPage>
 	)

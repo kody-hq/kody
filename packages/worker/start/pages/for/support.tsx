@@ -290,8 +290,8 @@ export function Page() {
 			<ForHero
 				slug="support"
 				layout="stack"
-				action="Unfold your next ticket"
-				lead="Dana paused her coffee subscription. You charged her anyway. Three people have already tried to help. Give your agent access to the order, the bug report and your refund policy through Kody. The next reply can put this right."
+				action="Build a ticket view"
+				lead="“Show me the order, charges and past replies right next to the ticket.” Your AI agent can build that with Kody. Then ask it to include the refund policy in effect on the day of purchase."
 				visual={<Dossier />}
 			/>
 
@@ -448,7 +448,8 @@ export function Page() {
 			<ForClose
 				slug="support"
 				title="Start with the ticket everyone’s avoiding"
-				prompt="I lead a support team. We use Zendesk, Shopify, Stripe and Jira. When a customer writes in for the second time about the same thing, add an internal note to the ticket with their order, their last three contacts, any open bug that matches and the refund rule that applies. Then draft a reply that doesn’t ask them anything they’ve already told us. Start with the oldest reopened ticket in our queue."
+				growth="Ask your agent to spot the next 40 tickets about the same bug. It can gather evidence for engineering and queue a personal reply for each customer when the fix ships."
+				prompt="Pull this customer’s Shopify order, Stripe charges and past replies into one view beside the Zendesk ticket. Draft a response with links to the records for me to check."
 			/>
 		</ForPage>
 	)

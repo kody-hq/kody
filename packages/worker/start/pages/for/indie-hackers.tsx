@@ -654,8 +654,8 @@ export function Page() {
 			<ForHero
 				layout="stage"
 				slug="indie-hackers"
-				action="Launch a side project"
-				lead="You bought whohasaladder.com at 2 a.m. By Sunday, a neighbor could be borrowing Zadie’s ladder. Tell your agent the idea and put it live on Kody with sign-in, saved listings and email."
+				action="Build your first version"
+				lead="Tell your AI agent “Build a site where neighbors can lend tools.” Kody already has sign-in, storage and email. Need overdue reminders? Just ask."
 				visual={<DomainDrawer />}
 			/>
 
@@ -881,8 +881,9 @@ export function Page() {
 
 			<ForClose
 				slug="indie-hackers"
-				title="Which one still bugs you?"
-				prompt="I have a list of domains I bought for side projects and never launched. I’ll paste them in with a line on what each was meant to be. Ask me a few questions, help me pick the one I could show a stranger by Sunday, and build the smallest version with real sign-in and saved data. Then help me point the domain at it and draft a Show HN post in my own words."
+				title="Try the idea you bought a domain for"
+				growth="A neighbor wants to reserve a saw for Saturday. Ask your agent for reservations, then a repair fund or a pickup map. The site can grow with the neighborhood."
+				prompt="Build a site where neighbors list tools and request a pickup date. Start with one street. Let me try both sides of a loan before we invite anyone."
 			/>
 		</ForPage>
 	)

@@ -68,7 +68,7 @@ function audienceFor(slug: ForAudienceSlug) {
 
 type HeroProps = {
 	slug: ForAudienceSlug
-	lead: ReactNode
+	lead: string
 	action: string
 } & (
 	| {
@@ -221,6 +221,12 @@ export function ForLedger(props: {
 					))}
 				</ul>
 				<p>{props.keepNote}</p>
+				<h3 css={keepTitleCss}>What Kody already does</h3>
+				<p>
+					Kody already handles storage, permissions and schedules. Tell your AI
+					agent what you want to happen. Kody keeps the software running after
+					you close the chat.
+				</p>
 			</div>
 			<p css={sourcesCss}>
 				Prices checked in December 2026.{' '}
@@ -242,6 +248,8 @@ export function ForLedger(props: {
 export function ForClose(props: {
 	slug: ForAudienceSlug
 	title: string
+	/** How the first request grows into software for the rest of the job. */
+	growth: string
 	/** First-person request in the reader's words. Shown and copied. */
 	prompt: string
 }) {
@@ -253,12 +261,15 @@ export function ForClose(props: {
 	return (
 		<section css={panelBandCss}>
 			<div css={[wrapCss, sectionCss, closeCss]}>
-				<h2 css={sectionTitleCss}>{props.title}</h2>
+				<div css={closeIntroCss}>
+					<h2 css={sectionTitleCss}>{props.title}</h2>
+					<p css={sectionLeadCss}>{props.growth}</p>
+				</div>
 				<blockquote css={promptCss}>{props.prompt}</blockquote>
 				<div css={actionsCss}>
 					<CopyTextButton
 						variant="pill"
-						value={`${props.prompt}\n\nBuild this with Kody, my agents' cloud. If Kody is not connected yet, read https://kody.codes/auth.md and help me connect it first. Ask me what you need to know, start with one small piece I can use today, and check with me before sending anything to other people.`}
+						value={`${props.prompt}\n\nBuild this as reusable software with Kody. Check what Kody already has before building anything new. If Kody is not connected yet, read https://kody.codes/auth.md and help me connect it first. Ask me what you need to know, start with one small piece I can use today, and check with me before sending anything to other people.`}
 						idleLabel="Copy this for your agent"
 						copiedLabel="Copied! Paste it into your agent"
 					/>
@@ -529,6 +540,7 @@ const heroLeadCss: CSSObject = {
 	color: colors.textMuted,
 }
 const actionsCss: CSSObject = {
+	alignItems: 'center',
 	'& > [data-button]:first-child': {
 		background: 'var(--action-bg,var(--for-accent))',
 		borderColor: 'transparent',
@@ -646,9 +658,14 @@ const closeCss: CSSObject = {
 	'@media (min-width: 1000px)': {
 		gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
 		columnGap: '6%',
-		'& > h2': { gridRow: '1 / 3' },
+		'& > div:first-child': { gridRow: '1 / 3' },
 		'& > nav': { gridColumn: '1 / -1', marginTop: spacing.lg },
 	},
+}
+const closeIntroCss: CSSObject = {
+	display: 'grid',
+	alignContent: 'start',
+	gap: spacing.md,
 }
 const promptCss: CSSObject = {
 	maxWidth: '46rem',

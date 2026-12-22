@@ -194,8 +194,8 @@ export function Page() {
 				layout="tableau"
 				backdrop={{ src: '/images/for/software-agencies.webp', alt: '' }}
 				slug="software-agencies"
-				action="Set up your first client"
-				lead="The next shop needs the same order sync. Give it a fresh set of keys. Your agent turns the first build into a reusable starting point on Kody, with separate logins and run history for each client."
+				action="Build a reusable sync"
+				lead="Give your AI agent one client’s order sync. With Kody you can reuse it for every shop, keep their data separate and change one store’s return rules with a sentence."
 				visual={
 					<figure css={cabinetCss}>
 						<img
@@ -409,8 +409,9 @@ export function Page() {
 
 			<ForClose
 				slug="software-agencies"
-				title="Hang up the first set of keys"
-				prompt="I run a small software agency. Set up a separate home for one client, starting with their Stripe and Shopify access, so only the people on that project can use it. Then look at the order sync we built for them, pull out everything that isn’t specific to them, and save that as our starting point for the next client. Show me what you’d keep and what you’d strip before you change anything."
+				title="Start with the job you’ve built twice"
+				growth="Ask your agent to add onboarding, support and monthly reports to the same software. Each client can get a different experience while your team maintains one shared version."
+				prompt="Turn this order sync into a tool I can set up for each client. Keep credentials and run history separate. Show me how to change one client’s return rules without affecting the others."
 			/>
 		</ForPage>
 	)

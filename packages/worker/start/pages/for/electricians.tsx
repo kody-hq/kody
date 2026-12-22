@@ -292,8 +292,8 @@ export function Page() {
 				layout="tableau"
 				backdrop={{ src: '/images/for/electricians.webp', alt: '' }}
 				slug="electricians"
-				action="Start with your next charger quote"
-				lead="A 48 amp charger, 28 feet from the panel. Send your agent the photos and Kody puts the load calculation, quote and permit packet in front of you before you leave the driveway. You check the numbers and sign."
+				action="Build your quoting tool"
+				lead="Ask your AI agent to build a quoting tool with Kody around your panel photos and price book. When an inspector wants a new form, tell it to add that form to every local job."
 				visual={<BreakerPanel />}
 			/>
 
@@ -482,8 +482,9 @@ export function Page() {
 
 			<ForClose
 				slug="electricians"
-				title="Send it the next panel you open"
-				prompt="I’m a residential electrician and I quote a lot of EV chargers. When I send a photo of a panel and the appliance nameplates, draft the load calculation with every line shown so I can check it. Then write the quote from my price list, with a material list for the supply house. If the service is too small, price the upgrade and a load-managed charger side by side. Put the approved quote in QuickBooks."
+				title="Start with one charger quote"
+				growth="Tell your agent what happens after a quote is accepted. It can prepare a parts list, pull together permit paperwork and turn your final notes into a bill."
+				prompt="Make a draft EV charger quote from my site notes, photos and rates. Ask for missing measurements and leave load calculations and the final signoff to me."
 			/>
 		</ForPage>
 	)

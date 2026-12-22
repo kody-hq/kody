@@ -858,8 +858,8 @@ export function Page() {
 				slug="teachers"
 				layout="tableau"
 				backdrop={{ src: '/images/for/teachers-desk.webp', alt: '' }}
-				action="Start with Monday’s lesson"
-				lead="Monday’s lesson is fractions. Noor needs shorter sentences. Casimir needs a tougher problem. Tell your agent once, and Kody gets the right version into each folder while you’re still enjoying Sunday."
+				action="Build a lesson planner"
+				lead="Tell your AI agent how you teach fractions. It can build a lesson planner with Kody. Then say “Keep the brownie problem, shorten the sentences and add a challenge.”"
 				visual={<LessonPlan />}
 			/>
 
@@ -1116,8 +1116,9 @@ export function Page() {
 
 			<ForClose
 				slug="teachers"
-				title="Monday’s math block is a good place to begin"
-				prompt="I teach fourth grade, and my plans are in Google Docs. Take Monday’s math lesson and make three reading levels of the word problem with the same numbers in all three, one harder question for kids who finish early, and a one-page catch-up for a student who’s been out since Tuesday. I’ll describe my groups without full names. Show me everything before it goes into Google Classroom, and remember what I change for next week."
+				title="Try Monday’s math lesson"
+				growth="Tell your agent how you run the week. Monday’s work can shape Tuesday’s groups, a substitute’s plan and a draft note home, all in the folders you already use."
+				prompt="Turn my fractions lesson into three versions with the same learning goal. Use shorter sentences in one and add a challenge to another. Show them side by side before I print."
 			/>
 		</ForPage>
 	)

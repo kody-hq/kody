@@ -353,8 +353,8 @@ export function Page() {
 			<ForHero
 				slug="sales"
 				layout="panorama"
-				action="Start with your next call"
-				lead="When Thea says she can sign up to forty thousand, you keep listening. Your agent updates the CRM and drafts two proposals on Kody. One Thea can sign, one she can take to Martin."
+				action="Build a sales assistant"
+				lead="“Fill in Salesforce from my calls.” Your AI agent can build that with Kody. Then go further. “If the quote exceeds their signing limit, draft a smaller option too.”"
 				visual={<CallRecording />}
 			/>
 
@@ -522,8 +522,9 @@ export function Page() {
 
 			<ForClose
 				slug="sales"
-				title="Hand over the call you just finished"
-				prompt="I’m an account executive and we use Salesforce, Gmail and Zoom. Take the transcript from my last call and show me what should change on the opportunity: close date, next step, who has to sign off, and any objection, each with the buyer’s exact words. List what I forgot to ask. Then draft the follow-up email I promised, and let me read everything before it’s saved or sent."
+				title="Start with the call you just finished"
+				growth="Tell your agent how you follow a deal from first call to signature. Your notes can drive proposals, reminders and the weekly forecast without another round of data entry."
+				prompt="Turn this transcript into a Salesforce update and a follow-up email. Include the buyer’s signing limit and who approves a bigger deal. Let me review both drafts."
 			/>
 		</ForPage>
 	)

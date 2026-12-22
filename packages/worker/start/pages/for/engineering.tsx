@@ -591,8 +591,8 @@ export function Page() {
 			<ForHero
 				slug="engineering"
 				layout="panorama"
-				action="Hand off your first chore"
-				lead="That coupon test everyone reruns? It fails at 5 p.m. in Denver, right when the date changes in UTC. Put your agent on CI duty with Kody and wake up to a pull request with the failing runs and the fix."
+				action="Build a CI bot"
+				lead="Ask your AI agent to build a bot with Kody that investigates flaky tests. Start with the failing runs. Then tell it to open a PR when it can reproduce the bug."
 				visual={
 					<div css={graphStageCss}>
 						<div css={historyCss}>
@@ -708,7 +708,8 @@ export function Page() {
 			<ForClose
 				slug="engineering"
 				title="Start with the test everyone reruns"
-				prompt="I’m on an engineering team that uses GitHub Actions and Slack. Go through the last 30 days of CI runs on our main repo and find tests that failed and then passed on the same commit. Rank them by how many builds they broke. For the worst one, work out why it’s flaky and open a draft pull request with the evidence. Then check again every weekday morning and only post in Slack when there’s a new one."
+				growth="Keep handing off the chores between a commit and a release. Your agent can build the checks, update the docs and bring the decisions back to the pull request."
+				prompt="Find tests that passed on a rerun with no code change in the last month of GitHub Actions. Group failures by cause and show me how to reproduce the most common one."
 			/>
 		</ForPage>
 	)

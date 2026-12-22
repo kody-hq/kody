@@ -673,8 +673,8 @@ export function Page() {
 			<ForHero
 				slug="operations"
 
-				action="Start with your messiest process"
-				lead="Carol signs off on anything over $5,000. She’s on vacation. Now what? Walk your agent through the exceptions. Kody routes the request to Neha and knows when to wait for Carol."
+				action="Build an approval flow"
+				lead="Take a photo of the whiteboard. Your AI agent can turn it into software that runs on Kody. When Carol takes a vacation, say “Let Neha cover for Carol up to $10,000.”"
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/operations.webp',
@@ -807,8 +807,9 @@ export function Page() {
 
 			<ForClose
 				slug="operations"
-				title="Take a photo of the whiteboard"
-				prompt="I run operations. Here’s a photo of our purchase approval process, scribbles included. Write it back to me as plain sentences, then ask me about every exception I left out: who covers for whom, what changes in Q4, which vendors are special. After that, watch our purchasing channel in Slack and draft the approval message for the next request, with the quote and the budget in it, so I can check it before it goes to anyone."
+				title="Start with a photo of the whiteboard"
+				growth="Ask your agent to follow a request all the way to payment. A yes in Slack could start a vendor check, reserve budget and give finance the paperwork."
+				prompt="Turn this sketch into a purchase request form. Show who approves each amount, ask about missing rules and let me test a few requests without notifying anyone."
 			/>
 		</ForPage>
 	)

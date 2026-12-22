@@ -432,8 +432,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="freelancers"
-				action="Send your next invoice"
-				lead="The seventh tea tin took an afternoon to draw. Collecting the extra $800 could take all month. Show your agent how you price extras and let Kody handle the quote, the invoice and the follow-up."
+				action="Build your quoting tool"
+				lead="You quoted six tea tins. They asked for seven. Show your AI agent how you price extras and it can build a tool with Kody to flag them. Then ask it to draft the invoice too."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/freelancers.webp',
@@ -591,8 +591,9 @@ export function Page() {
 
 			<ForClose
 				slug="freelancers"
-				title="Start with whoever owes you money"
-				prompt="I’m a freelancer and I invoice clients through Stripe. Show me every unpaid invoice and how late it is. For the latest one, read my last few Gmail threads with that client and draft a reminder that sounds like me. Then check every weekday morning, get a little firmer each time, show me anything past two weeks before it goes, and stop the moment they pay."
+				title="Try it on the next “small change”"
+				growth="Decide what a client’s yes should set in motion. It could book studio time, update the project price and put the extra work on the next Stripe invoice."
+				prompt="Compare each client request with my signed proposal. Price anything extra using my rates and draft a short note asking for approval before I start."
 			/>
 		</ForPage>
 	)

@@ -682,8 +682,8 @@ export function Page() {
 			<ForHero
 				slug="roofers"
 
-				action="Set up for the next storm"
-				lead="Hail stops at 6:40. Your agent lays the radar track over your customer list and sends each rep a street to work, biggest hail first. Kody tracks each roof from the first knock to the last magnet sweep."
+				action="Build a storm map"
+				lead="“Map the hail over our customer list and give each rep a route.” Your AI agent can build that with Kody. To change the plan, say “Put past customers first on every street.”"
 				layout="landscape"
 				backdrop={{
 					src: '/images/for/roofers.webp',
@@ -869,8 +869,9 @@ export function Page() {
 
 			<ForClose
 				slug="roofers"
-				title="Run last month’s storm through it first"
-				prompt="I run a storm restoration roofing company. When hail hits a zip code I work, lay the swath from public radar over my past customers in Google Sheets and text me a knock list, biggest hail first, split up by rep. Leave out any roof we’ve replaced since 2021. Start with last month’s storm so I can check the list against what we chalked."
+				title="Replay last month’s storm"
+				growth="Ask your agent to follow each roof from first knock to final payment. A rep’s photos can become the inspection report, the crew’s material list and the owner’s update."
+				prompt="Map last month’s hail against our customer addresses. Group inspections by street and give each rep a route to review. Keep booked inspections off the list."
 			/>
 		</ForPage>
 	)

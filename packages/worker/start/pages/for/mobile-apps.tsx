@@ -254,8 +254,8 @@ export function Page() {
 			<ForHero
 				layout="stage"
 				slug="mobile-apps"
-				action="Bring your next release"
-				lead="Your widget starts crashing at 11:52 p.m. You’re asleep. Give your agent a rollout rule on Kody and it can stop both stores, text you the trace and hold the replies until each fix goes live."
+				action="Build a release monitor"
+				lead="One app, two stores, your rollout rules. Tell your AI agent when a crash should pause a release. Kody can run the checks. Next release, ask it to watch the widget separately."
 				visual={<HeroDoors />}
 			/>
 
@@ -481,8 +481,9 @@ export function Page() {
 
 			<ForClose
 				slug="mobile-apps"
-				title="Start with the release you’re nervous about"
-				prompt="I ship one app to the App Store and Google Play, with crash reports in Crashlytics. Watch my next rollout in both stores. If a crash shows up that wasn’t in the last version, pause the phased release and halt the Play rollout, then text me the stack trace and the commit you suspect. Collect the reviews that mention it and draft replies, but hold each one until the fix is live in that person’s store."
+				title="Start with your next release"
+				growth="Ask your agent to carry a fix through both stores, from new screenshots to a reply for each reviewer when their version is live."
+				prompt="Track each rollout against our last stable build in Crashlytics. If crashes spike, show me the trace and which store is affected. Ask me before pausing a rollout."
 			/>
 		</ForPage>
 	)

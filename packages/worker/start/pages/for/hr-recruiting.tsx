@@ -196,8 +196,8 @@ export function Page() {
 			<ForHero
 				slug="hr-recruiting"
 				layout="panorama"
-				action="Start with your next hire"
-				lead="Anjali remembers the card on her desk and the lunch Marco planned. She never sees the nine logins, the laptop order or the payroll forms. Tell your agent how you welcome people and let Kody handle those details."
+				action="Build a new hire checklist"
+				lead="Walk your AI agent through a new hire’s first week. It can build the checklist with Kody and assign each task. Hiring remotely? Ask it to move laptop orders up a week."
 				visual={<Desk />}
 			/>
 
@@ -403,8 +403,9 @@ export function Page() {
 
 			<ForClose
 				slug="hr-recruiting"
-				title="Someone starts soon. Begin with them."
-				prompt="I run People at a company that uses Slack, Google Workspace and a separate payroll system. When I tell you someone signed, build their onboarding list from their role, location and manager, and show me who owns each step. Remind the owners in Slack, and tell me two days before the start date what isn’t ready. Then draft a welcome note for me to finish."
+				title="Start with your next hire"
+				growth="Ask your agent to follow the employee from the offer through their first review. A change to the start date can move every task and reminder with it."
+				prompt="Make a first-week checklist from our handbook. Assign a person and a due date to each step. For remote hires, work backward from the laptop delivery date."
 			/>
 		</ForPage>
 	)

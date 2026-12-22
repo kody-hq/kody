@@ -685,8 +685,8 @@ export function Page() {
 				layout="tableau"
 				backdrop={{ src: '/images/for/online-stores.webp', alt: '' }}
 				slug="online-stores"
-				action="Replace your first app"
-				lead="You wanted a back-in-stock email. Then a wishlist. Now the kettle on your product page is buried under widgets. Your agent can rebuild the pieces you want on Kody and leave checkout with Shopify."
+				action="Build a restock button"
+				lead="“Tell me when this kettle’s back in blue.” Your AI agent can build that button with Kody. You decide how it looks, who gets notified and what happens next. Keep Shopify for checkout."
 				visual={<ExplodedPage />}
 			/>
 
@@ -890,8 +890,9 @@ export function Page() {
 
 			<ForClose
 				slug="online-stores"
-				title="Pick the app you’d miss least"
-				prompt="I run a Shopify store. Go through my installed apps and my theme code, and list what each app really does on the product page, plus any script tags left by apps I’ve already removed. Then replace my review requests: ask ten days after delivery, skip anyone with an open return or complaint, and message me the same day when one comes in under four stars."
+				title="Start with one sold-out item"
+				growth="Tell your agent what should happen after checkout. The same order history can guide reorders and stop a review request when a customer reports a chipped kettle."
+				prompt="Make a restock form for this product that matches my theme. Save the color each shopper picked. Test the alert with my email before adding it to the live store."
 			/>
 		</ForPage>
 	)

@@ -222,8 +222,8 @@ export function Page() {
 			<ForHero
 				slug="small-business"
 				layout="panorama"
-				action="Start with your oddest rule"
-				lead="The last loaf of rye is Mr. Okafor’s until noon. No booking app would think to ask about that. Tell your agent once and Kody keeps it off the order form every morning."
+				action="Build your order form"
+				lead="Tell your AI agent “Build an order form that holds Mr. Okafor’s rye until noon.” Kody keeps it running. To change it, say “Save his loaf until two on Fridays.”"
 				visual={<Street choose={setOpen} />}
 			/>
 
@@ -414,8 +414,9 @@ export function Page() {
 
 			<ForClose
 				slug="small-business"
-				title="Start with the rule you’re tired of explaining"
-				prompt="I run a small shop with two part-timers. We use Square, QuickBooks, Gmail and a paper order book. Interview me about the rules we never wrote down: who gets a tab, what we won’t quote without seeing, who has to be phoned. Then take the inquiries sitting in my Gmail this week and draft a reply to each one the way I’d answer it, for me to check."
+				title="Start with the rule you explain to every new hire"
+				growth="Tell your agent how the rest of the shop works. Tomorrow’s orders can decide how much flour to buy, when to start the ovens and who gets a pickup text."
+				prompt="Make an order form for my bakery. Hold one loaf of rye for Mr. Okafor until noon, then put it back on sale if he hasn’t picked it up. Let me change the cutoff by day."
 			/>
 		</ForPage>
 	)

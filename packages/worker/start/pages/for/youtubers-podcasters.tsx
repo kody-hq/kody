@@ -425,8 +425,8 @@ export function Page() {
 					alt: 'Elspeth looking up at the ferry in the boat shed.',
 					position: '18% 65%',
 				}}
-				action="Start with your last episode"
-				lead="Elspeth spent an hour telling you how she saved a ferry. Your agent finds the line that sells the episode. Kody turns the cut into clips, chapters, a sponsor check and a thank-you with her name on it."
+				action="Build a show notes tool"
+				lead="Show your AI agent one finished episode. It can build software with Kody to draft chapters and pick clips for every interview. New sponsor? Ask it to check the read against the brief."
 			/>
 			<div css={suiteCss}>
 				<div css={wrapCss}>
@@ -656,8 +656,9 @@ export function Page() {
 
 			<ForClose
 				slug="youtubers-podcasters"
-				title="You’ve already recorded the first test"
-				prompt="I make a weekly interview show for YouTube and podcast apps. When I put a finished transcript in Google Drive, write chapters that match the timecodes, show notes in my style with a link for everything we mention, and five clip picks with in and out points. Find the sponsor’s brief in my email and check my read against it: the code, the link and the talking points. Put it all in one doc for me and my editor. Do my latest episode first."
+				title="Start with your last episode"
+				growth="Teach your agent the rest of your show. From the guest’s first email to a listener’s question a year later, it can keep the releases, clips and sources together."
+				prompt="Turn this transcript into chapters and five clip ideas with exact timecodes. Check the sponsor read against the brief. Put everything in one document for my editor."
 			/>
 		</ForPage>
 	)

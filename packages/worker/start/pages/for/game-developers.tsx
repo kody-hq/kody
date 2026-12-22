@@ -633,8 +633,8 @@ export function Page() {
 			<ForHero
 				slug="game-developers"
 				layout="panorama"
-				action="Hand over your next playtest"
-				lead="You sat down to fix one jump. Forty-one Discord messages later, you’re still looking for the clip. Have your agent build a playtest map on Kody that pins each bug to the room, the build and the moment it happened."
+				action="Build a playtest map"
+				lead="“Put every Discord clip on the map where it happened.” Your AI agent can build that with Kody. Next playtest, ask it to hide anything fixed in Friday’s build."
 				visual={<Level />}
 			/>
 
@@ -863,8 +863,9 @@ export function Page() {
 
 			<ForClose
 				slug="game-developers"
-				title="Give it one messy playtest channel"
-				prompt="I’m making a 2D platformer in Godot with one other person. Our testers post in a Discord channel called #playtest. Read the last two weeks, group messages that describe the same problem, and give me one list with the room, the build number, steps to reproduce and links to the clips. Keep “I got lost” separate from real bugs. If something is already fixed in a newer build, draft the reply for me to send."
+				title="Start with one playtest channel"
+				growth="Ask your agent to follow each fix through the next build. It can draft patch notes and put the right clip back in front of the tester on Discord."
+				prompt="Make a bug map from the last two weeks of #playtest. Group duplicate reports by room and build. Link the clips and keep “I got lost” separate from bugs."
 			/>
 		</ForPage>
 	)

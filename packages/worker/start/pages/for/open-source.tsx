@@ -319,8 +319,8 @@ export function Page() {
 			<ForHero
 				slug="open-source"
 				layout="panorama"
-				action="Start with your oldest issues"
-				lead="Of the 214 issues that piled up while you were away, three need a maintainer’s call. Teach your agent your project’s rules once. Kody keeps it sorting duplicates, testing reports and drafting replies between releases."
+				action="Build a triage bot"
+				lead="Ask your AI agent to build a triage bot with Kody using your contribution guide. When the backlog grows, tell it “Group duplicates, but always show me new regressions first.”"
 				visual={<Tide />}
 			/>
 
@@ -470,8 +470,9 @@ export function Page() {
 
 			<ForClose
 				slug="open-source"
-				title="Hand over the 50 issues you’ve been avoiding"
-				prompt="I maintain an open source library on GitHub. Read my contributing guide and docs, then go through my 50 oldest open issues. Tell me which are duplicates, which the docs already answer, and which still break on the latest release, with a failing test for each. Draft the replies in my voice and show me first. Give me a short list of the ones only I can decide."
+				title="Try it on 50 open issues"
+				growth="Teach your agent how you ship. An issue can lead to a failing test, a patch for review and a thank-you in the release notes, all in GitHub."
+				prompt="Group 50 open GitHub issues by likely cause. Link duplicates to the original report and draft replies using our docs. Leave closing and posting to me."
 			/>
 		</ForPage>
 	)

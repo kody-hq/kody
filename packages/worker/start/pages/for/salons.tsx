@@ -466,8 +466,8 @@ export function Page() {
 			<HairDefs />
 			<ForHero
 				slug="salons"
-				action="Start with your waitlist"
-				lead="Wanda cancels while your hands are covered in color. Your agent knows who wants a gloss, who’ll see Bettina and who can get here in time. Eleven minutes later Noor has the chair. Kody keeps the book."
+				action="Build your waitlist"
+				lead="Tell your AI agent how you fill a cancellation. It can build a waitlist with Kody that checks service length and stylist. Then say “Check who can get here in time, too.”"
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/salons.webp',
@@ -625,8 +625,9 @@ export function Page() {
 
 			<ForClose
 				slug="salons"
-				title="Somebody’s going to cancel this week"
-				prompt="I own a salon with three chairs, and our appointments are in Google Calendar. When someone cancels, look at my waitlist and tell me who fits: enough time for the service, the right stylist, and close enough to get here. Draft one text to that person, and if they don’t answer in 15 minutes, line up the next. Start by asking me who’s on the waitlist and how long each service really takes."
+				title="Try the next opening in your book"
+				growth="Ask your agent to remember formulas, time the next booking and calculate each stylist’s share. You can run the chair from the calendar you already check."
+				prompt="Compare my waitlist with gaps in Google Calendar. Match the stylist, service length and travel time. Show me who fits and draft the first text."
 			/>
 		</ForPage>
 	)

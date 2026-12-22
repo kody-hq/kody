@@ -769,8 +769,8 @@ export function Page() {
 				<ForHero
 					slug="newsletters"
 					layout="overlap"
-					action="Start with this week’s issue"
-					lead="A reader’s email, a bus ride voice memo and a photo of a map. Send your scraps to your agent all week. By Thursday, Kody has the sources lined up, the sponsor in place and a blank space for your opening line."
+					action="Build your writing desk"
+					lead="Forward a link, a voice memo and a photo. Tell your AI agent how to turn them into a draft every Thursday. Kody keeps it running. You can change the format with a sentence."
 					visual={<DeskToIssue />}
 				/>
 			</div>
@@ -939,8 +939,9 @@ export function Page() {
 
 			<ForClose
 				slug="newsletters"
-				title="Send it everything you’ve saved since Monday"
-				prompt="I write a weekly newsletter that goes out on Fridays. I’ll send you links, screenshots and voice notes as I find them. On Thursday morning, read all of it, pick the five strongest, and lay them out in my usual sections with a two-line summary and the original source for each. Leave the opening blank for me. Then test every link, check names and dates against the sources, and save it as a draft in beehiiv."
+				title="Try it with this week’s scraps"
+				growth="Ask your agent to keep the sponsor calendar, find past stories and watch renewals. You can run the whole publication from the inbox you write in."
+				prompt="Collect the notes I forward during the week. Every Thursday, group them into stories with links to the originals and leave space for my intro and the sponsor."
 			/>
 		</ForPage>
 	)

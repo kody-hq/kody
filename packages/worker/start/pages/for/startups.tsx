@@ -297,8 +297,8 @@ export function Page() {
 			<ForHero
 				slug="startups"
 				visual={<NightShift />}
-				action="Start your night shift"
-				lead="Maya owes fourteen investors an update. Theo has five bug reports and one customer who can’t get started. They tell their agents what to do, then go home. Here’s what Kody has waiting for each of them in the morning."
+				action="Build a sales tracker"
+				lead="Tell your AI agent what keeps you up at night. It can build software with Kody to track deals, triage bugs or get new customers started. Change any of it just by asking."
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/startups.webp',
@@ -418,8 +418,9 @@ export function Page() {
 
 			<ForClose
 				slug="startups"
-				title="Start with the job you keep putting off"
-				prompt="I’m a founder at a two-person startup and I do all the selling. Go through my Gmail and Google Calendar and list every deal that’s still open: who it is, what they last said, and what I promised to send. Every weekday at 8, message me in Slack with the three that need me most and a draft reply for each. On the first of the month, pull MRR from Stripe and cash from QuickBooks and draft my investor update. Leave a gap at the top for me to write."
+				title="Start with the deals in your inbox"
+				growth="As the team grows, ask your agent to turn those same deals into a forecast, a customer onboarding plan and the first draft of your investor update."
+				prompt="Build a sales tracker from my recent emails and calendar. Show the next step for each deal and remind me on Friday if I owe anyone a reply."
 			/>
 		</ForPage>
 	)

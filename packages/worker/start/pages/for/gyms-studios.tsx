@@ -286,8 +286,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="gyms-studios"
-				action="Find your empty spots"
-				lead="Ingrid always takes the mat by the fan. She missed Monday. Now it’s Wednesday and her spot’s empty again. Your agent on Kody catches the break in her routine and gives her coach a reason to reach out."
+				action="Build an attendance tool"
+				lead="Ask your AI agent to build an attendance tool with Kody that spots a break in each member’s routine. Then tell it “Skip vacation holds and give each coach just their own list.”"
 				layout="cinema"
 				backdrop={{
 					src: '/images/for/gyms-studios.webp',
@@ -597,8 +597,9 @@ export function Page() {
 
 			<ForClose
 				slug="gyms-studios"
-				title="Find the empty mats before Monday’s first class"
-				prompt="I run a small fitness studio with about 180 members and fourteen teachers. I’ll give you a check-in export. Work out each person’s normal rhythm and show me who has broken theirs, newest members first. For each one, tell me which teacher knows them best and draft a two-line text from that teacher. Leave out anyone who always comes in bursts. Do it again every Thursday morning."
+				title="Find the regulars you haven’t seen"
+				growth="Use the same class history to plan the next schedule, find a sub or fill a canceled spot. Coaches can get just the names they need before class."
+				prompt="Use our class history to find regulars who missed two usual sessions. Skip vacation holds and draft a personal check-in for each coach to review."
 			/>
 		</ForPage>
 	)
