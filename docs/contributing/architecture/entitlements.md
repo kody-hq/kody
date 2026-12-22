@@ -367,8 +367,8 @@ the caller. Account usage, `usageGet` and Waiting use one
 - `usageGet` reports the connection's bound org (`ownerIdFromCaller`), the same
   org enforcement uses.
 - `usageTrendGet` (`GET /v1/account/usage/trend`) and `usageByPackageGet`
-  (`GET /v1/account/usage/by-package`, past-include credit attribution plus
-  `adHocConnections` from `usage_connection_daily`).
+  (`GET /v1/account/usage/by-package`, monthly meter units and past-include
+  credit attribution plus `adHocConnections` from `usage_connection_daily`).
 - [`readAccountComputeOverage`](../../../packages/worker/src/billing/compute-overage-account.ts)
   for customer meters and overage cost.
 - admin per-user drill-down and the fleet pressure panel via
