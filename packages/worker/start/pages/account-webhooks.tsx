@@ -44,72 +44,77 @@ export function AccountWebhooksPage({
 			<AccountPageHeader
 				entity="webhooks"
 				title="Webhooks"
-				description="Every inbound webhook your packages declare, in one list. Webhooks belong to the package that declares them, so open a row to mint, reveal, copy, rotate, or disable its URL in that package's settings."
+				description="Inbound webhooks your packages declare. Open one to manage its URL in that package's settings."
 				currentHref={currentHref}
 			/>
 
-			{
-				<RecordTable
-					mode="none"
-					ariaLabel="Webhooks"
-					countLabel={`${webhookDeclaredCount(webhooks)} declared · ${mintedCount} minted`}
-					emptyLabel="No package on this account declares a webhook yet. Add a kody.webhooks entry to a package manifest and publish it."
-					columns={[
-						{ key: 'name', label: 'Webhook', primary: true },
-						{ key: 'package', label: 'Package' },
-						{ key: 'status', label: 'Status' },
-						{ key: 'mode', label: 'Mode' },
-						{ key: 'verification', label: 'Verification' },
-					]}
-					dataControls={{
-						search: { label: 'Search webhooks' },
-						visibilityKey: 'webhooks',
-						exportName: 'webhooks',
-					}}
-					rows={webhooks.map((webhook) => ({
-						id: webhook.id,
-						href: buildPackageWebhooksHref({
-							packageName: webhook.packageName,
-							kodyId: webhook.packageKodyId,
-							webhookName: webhook.name,
-							endpointId: webhook.endpointId,
-						}),
-						cells: {
-							name: <span css={clampedCellCss}>{webhook.name}</span>,
-							package: <span css={clampedCellCss}>{webhook.packageName}</span>,
-							status: (
-								<span css={{ color: webhookStatusColor(webhook) }}>
-									{webhookStatusLabel(webhook)}
-								</span>
-							),
-							mode: (
-								<span css={clampedCellCss}>{webhookModeLabel(webhook)}</span>
-							),
-							verification: (
-								<span css={clampedCellCss}>
-									{webhookVerificationLabel(webhook)}
-								</span>
-							),
-						},
-						values: {
-							name: webhook.name,
-							package: webhook.packageName,
-							status: webhookStatusLabel(webhook),
-							mode: webhookModeLabel(webhook),
-							verification: webhookVerificationLabel(webhook),
-						},
-					}))}
-				/>
-			}
+			<RecordTable
+				mode="none"
+				ariaLabel="Webhooks"
+				countLabel={
+					webhooks.length > 0
+						? `${webhookDeclaredCount(webhooks)} declared · ${mintedCount} minted`
+						: undefined
+				}
+				emptyLabel="No package declares a webhook yet. Add one under kody.webhooks in a package manifest and publish it."
+				emptyAction={
+					// With rows, an empty table means the search matched nothing.
+					webhooks.length === 0 ? (
+						<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
+					) : undefined
+				}
+				columns={[
+					{ key: 'name', label: 'Webhook', primary: true },
+					{ key: 'package', label: 'Package' },
+					{ key: 'status', label: 'Status' },
+					{ key: 'mode', label: 'Mode' },
+					{ key: 'verification', label: 'Verification' },
+				]}
+				dataControls={{
+					search: { label: 'Search webhooks' },
+					visibilityKey: 'webhooks',
+					exportName: 'webhooks',
+				}}
+				rows={webhooks.map((webhook) => ({
+					id: webhook.id,
+					href: buildPackageWebhooksHref({
+						packageName: webhook.packageName,
+						kodyId: webhook.packageKodyId,
+						webhookName: webhook.name,
+						endpointId: webhook.endpointId,
+					}),
+					cells: {
+						name: <span css={clampedCellCss}>{webhook.name}</span>,
+						package: <span css={clampedCellCss}>{webhook.packageName}</span>,
+						status: (
+							<span css={{ color: webhookStatusColor(webhook) }}>
+								{webhookStatusLabel(webhook)}
+							</span>
+						),
+						mode: <span css={clampedCellCss}>{webhookModeLabel(webhook)}</span>,
+						verification: (
+							<span css={clampedCellCss}>
+								{webhookVerificationLabel(webhook)}
+							</span>
+						),
+					},
+					values: {
+						name: webhook.name,
+						package: webhook.packageName,
+						status: webhookStatusLabel(webhook),
+						mode: webhookModeLabel(webhook),
+						verification: webhookVerificationLabel(webhook),
+					},
+				}))}
+			/>
 
-			{
+			{/* The empty state already carries the declaration hint and docs. */}
+			{webhooks.length > 0 ? (
 				<p css={{ color: colors.textMuted, margin: 0 }}>
-					Webhooks are declared in <code>package.json#kody.webhooks</code>; each
-					name binds one export and its URL is managed from the owning package's
-					settings.{' '}
+					Each name in <code>package.json#kody.webhooks</code> binds one export.{' '}
 					<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
 				</p>
-			}
+			) : null}
 		</AccountManagementShell>
 	)
 }
