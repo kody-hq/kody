@@ -43,8 +43,17 @@ The actual subscription downloads the bytes, and an MSW handler runs
 [Whisper locally](./whisper.mjs). The test checks the bytes, speaker channels,
 source, timestamps and shared thread. It installs two copies of the relay
 filtered to the verified transcriber and publishes a mixed call. Both local
-inboxes must get the same lines with unknown speakers and no audio. The test
-removes its workspace. The WAV files stay in the temporary clips directory.
+inboxes must get the same lines with unknown speakers and no audio.
+
+The test then installs the publisher. Its Meet import preserves overlapping
+speech, the provider's participant ID and an anonymous speaker without calling
+Whisper. Finally, a third relay receives a 44 psi measurement before the
+publisher sends the next reading. The reader replies in the open thread. The
+publisher completes the stream with 52 psi. The test checks both payloads,
+retries each write, and reads the same discussion after the stream closes.
+
+The test removes its workspace. The WAV files stay in the temporary clips
+directory.
 
 The local speech adapter handles short synthetic recordings and never listens on
 a network port. Before exposing a speech service, enforce authentication,

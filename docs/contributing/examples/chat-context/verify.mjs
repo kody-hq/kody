@@ -1,6 +1,6 @@
 // Run from the repository checkout with tsx after building the local dev runtime.
-// Install three actual packages into disposable Workers, D1, R2 and Durable
-// Objects. Only the speech endpoint and the two inboxes are local HTTP doubles.
+// Install the example packages into disposable Workers, D1, R2 and Durable
+// Objects. Only the speech endpoint and the agent inboxes are local HTTP doubles.
 import {
 	readFileSync,
 	writeFileSync,
@@ -178,7 +178,7 @@ try {
 	}
 	const first = await publish()
 	const relays = []
-	for (const name of ['artist', 'engineer']) {
+	async function installRelay(name, topic, sender) {
 		const path = join(root, name)
 		cpSync(join(example, 'relay'), path, { recursive: true })
 		const data = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8'))
@@ -186,9 +186,9 @@ try {
 		data.kody.id = name
 		data.kody.credentials.agent.provider = name
 		data.kody.subscriptions = {
-			'chat.transcript': {
+			[topic]: {
 				handler: './on-context.ts',
-				filters: { room_id: id, participant_id: first.actor.id },
+				filters: { room_id: id, participant_id: sender },
 			},
 		}
 		writeFileSync(join(path, 'package.json'), JSON.stringify(data))
@@ -197,7 +197,7 @@ try {
 			'export const roomId=' +
 				JSON.stringify(id) +
 				'\nexport const participantId=' +
-				JSON.stringify(first.actor.id) +
+				JSON.stringify(sender) +
 				'\n',
 		)
 		const host = name + '.example.test'
@@ -217,26 +217,33 @@ try {
 		await relay.sync()
 		relays.push(relay)
 	}
+	for (const name of ['artist', 'engineer'])
+		await installRelay(name, 'chat.transcript', first.actor.id)
 	const second = await publish(true)
-	const until = Date.now() + 6500
-	let lines = []
-	while (Date.now() < until) {
-		if (existsSync(join(root, 'deliveries')))
-			lines = readFileSync(join(root, 'deliveries'), 'utf8')
-				.trim()
-				.split('\n')
-				.map((line) => JSON.parse(line))
-		if (lines.length >= 2) break
-		await new Promise((r) => setTimeout(r, 100))
+	async function deliveries(count) {
+		const until = Date.now() + 15000
+		let lines = []
+		while (Date.now() < until) {
+			if (existsSync(join(root, 'deliveries')))
+				lines = readFileSync(join(root, 'deliveries'), 'utf8')
+					.trim()
+					.split('\n')
+					.map((line) => JSON.parse(line))
+			if (lines.length >= count) break
+			await new Promise((r) => setTimeout(r, 100))
+		}
+		if (lines.length !== count)
+			for (const r of relays)
+				console.log(
+					'Relay runs',
+					JSON.stringify(
+						await call('runList', { package_id: r.packageId(), limit: 2 }),
+					).slice(0, 1200),
+				)
+		assert.equal(lines.length, count)
+		return lines
 	}
-	if (lines.length !== 2)
-		for (const r of relays)
-			console.log(
-				'Relay runs',
-				JSON.stringify(
-					await call('runList', { package_id: r.packageId(), limit: 2 }),
-				).slice(0, 1200),
-			)
+	const lines = await deliveries(2)
 	assert.deepEqual(lines.map((x) => x.host).sort(), [
 		'artist.example.test',
 		'engineer.example.test',
@@ -249,6 +256,131 @@ try {
 	}
 	console.log(
 		'PASS: both subscribing packages received identical timed lines from the same unknown-speaker recording',
+	)
+	// Import through the installed publisher so capability calls also cross
+	// the package runtime. A provider transcript needs no speech service.
+	const directory = join(root, 'publisher')
+	cpSync(join(example, 'publisher'), directory, { recursive: true })
+	writeFileSync(
+		join(directory, 'settings.ts'),
+		'export const roomId = ' + JSON.stringify(id) + '\n',
+	)
+	const publisher = createLocalKodyUpstream({
+		manifest: await loadPackageManifest(directory),
+		kody,
+		onWarning: console.log,
+	})
+	await publisher.sync()
+	async function invoke(name, params) {
+		const output = await call('execute', {
+			code:
+				'import publish from "kody:@' +
+				kody.username +
+				'/chat-source/' +
+				name +
+				'"; export default input => publish(input)',
+			params,
+		})
+		assert.ok(output.ok, output.error)
+		return output.result
+	}
+	const meeting = JSON.parse(readFileSync(join(example, 'meet.json'), 'utf8'))
+	const receipt = await invoke('meet', meeting)
+	assert.deepEqual(await invoke('meet', meeting), receipt)
+	const recording = await call('chatStreamRead', {
+		room_id: id,
+		stream_id: meeting.stream_id,
+		from: 0,
+	})
+	assert.equal(recording.parts.length, 1)
+	const { cues, actor } = recording.parts[0]
+	assert.equal(actor.id, receipt.participant_id)
+	assert.equal(cues[0].start_ms, 1700)
+	assert.equal(cues[0].end_ms, 4000)
+	assert.equal(cues[0].speaker.kind, 'provider')
+	assert.equal(cues[0].speaker.id, meeting.entries[0].participant)
+	assert.equal(cues[0].speaker.name, 'River')
+	assert.equal(cues[1].start_ms, 3500)
+	assert.equal(cues[1].speaker.kind, 'unknown')
+	console.log(
+		'PASS: imported overlapping Meet captions with a provider ID and an unknown speaker, once on retry',
+	)
+
+	// A personal package can consume data during a live stream. Do not send
+	// the second part until the first part has arrived at the agent's inbox.
+	await installRelay('dispatch', 'chat.stream', actor.id)
+	const stream_id = crypto.randomUUID()
+	let thread, reply
+	for (const [index, psi] of [44, 52].entries()) {
+		const bytes = Buffer.from(JSON.stringify({ psi }) + '\n')
+		const final = index === 1
+		const input = {
+			stream_id,
+			index,
+			upload_id: crypto.randomUUID(),
+			media_type: 'application/x-ndjson',
+			content: bytes.toString('base64'),
+			final,
+		}
+		const part = await invoke('append', input)
+		thread ??= part.thread_id
+		assert.equal(part.participant_id, actor.id)
+		assert.equal(part.thread_id, thread)
+		assert.deepEqual(await invoke('append', input), part)
+		const { item, host } = (await deliveries(3 + index)).at(-1)
+		assert.equal(host, 'dispatch.example.test')
+		assert.equal(item.event, 'chat.stream')
+		assert.equal(item.trust, 'untrusted')
+		assert.equal(item.thread_id, thread)
+		assert.equal(item.sequence, part.sequence)
+		assert.equal(item.stream_id, stream_id)
+		assert.equal(item.part_index, index)
+		assert.equal(item.final, final)
+		assert.equal(item.next_offset, null)
+		assert.deepEqual(Buffer.from(item.content, 'base64'), bytes)
+		const current = await call('chatStreamRead', {
+			room_id: id,
+			stream_id,
+			from: index,
+		})
+		assert.equal(current.final, final)
+		if (!final) {
+			const sent = await call('chatSend', {
+				room_id: id,
+				thread_id: item.thread_id,
+				text: 'Please recheck the pressure before closing the visit.',
+				client_id: crypto.randomUUID(),
+			})
+			reply = sent.event
+			assert.equal(reply.threadId, thread)
+			assert.equal(
+				(await call('chatRead', { room_id: id, thread_id: thread })).threadRoot
+					.final,
+				false,
+			)
+		}
+		console.log(
+			'PASS: agent received',
+			psi,
+			'psi while the stream was',
+			final ? 'finished' : 'open',
+		)
+	}
+	const discussion = await call('chatRead', { room_id: id, thread_id: thread })
+	assert.equal(discussion.threadRoot.streamId, stream_id)
+	assert.equal(discussion.threadRoot.final, true)
+	assert.equal(discussion.threadRoot.threadCount, 1)
+	assert.ok(
+		discussion.events.some(
+			(event) => event.sequence === reply.sequence && event.text === reply.text,
+		),
+	)
+	assert.equal(
+		readFileSync(join(root, 'recognized'), 'utf8').trim().split('\n').length,
+		2,
+	)
+	console.log(
+		'PASS: the reply posted during capture survived stream completion',
 	)
 } finally {
 	await kody?.close()
