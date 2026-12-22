@@ -34,11 +34,13 @@ the mount.
 Placeholder references (secret and integration-token templates written into a
 request, with or without a scope suffix), `kody.secretMounts` with
 `packageSecrets` refs, `createAuthenticatedFetch(name)`, vault provider
-templates, and name-based provider settings are **legacy**. They still work
-during migration, and publish and runtime warn on each legacy use. When a need
-is declared and mapped, a legacy reference resolves that mapped credential ID
-first and falls back to the name only when no mapping applies. Removal is a
-separate, later step
+templates, and name-based provider settings are **legacy**. Publish reports
+legacy references. When the
+[fetch gateway](../../packages/worker/src/mcp/fetch-gateway.ts) records legacy
+placeholder use, it adds `x-kody-legacy-credential-warning` to the response;
+sandboxed execute also logs that warning. When a need is declared and mapped, a
+legacy reference resolves that mapped credential ID first and falls back to the
+name only when no mapping applies. Removal is a separate, later step
 ([ADR 0068 sunset amendment](../contributing/architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
 Do not add new legacy references, and do not paste the old template into docs,
 prompts, or examples.

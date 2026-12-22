@@ -487,7 +487,10 @@ host, and placement checks.
 For a legacy placeholder, prefer the declared need and its credential mapping.
 Use the legacy name only where no eligible mapping exists; a denied, invalid,
 ambiguous, or intentionally cleared mapping must stay closed. Publish and
-runtime diagnostics warn about legacy use.
+runtime diagnostics warn about legacy use. The publish-time migration binding
+check reads Key policy metadata with
+[`findSecretUseMetadata`](../../../packages/worker/src/secrets/service.ts); that
+lookup returns metadata without decrypting a Key value.
 [The legacy gateway](../../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
 can leave an unavailable reference literal in a body-only batch, including an
 expired mapped Key or an unavailable integration token. It records the skip

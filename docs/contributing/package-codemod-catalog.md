@@ -148,8 +148,8 @@ engine compute facts with I/O (`computePackageAppCapabilityHostFacts`,
 `PackageCodemodContext.packageAppCapabilities`. Exact added names and per-app
 unresolved counts (computed names, `kody.mcp`, unfollowable imports,
 non-platform names, `credential.named` refusals) go to admin-only
-`owner_detail_json`, never step results. Read with
-`adminPackageAppCapabilityMigrationReport` (`runId`, optional `packageId`).
+`owner_detail_json`. Read with `adminPackageAppCapabilityMigrationReport`
+(`runId`, optional `packageId`), or in the `ownerDetail` of an operator dry run.
 
 ### `0019-detect-package-app-host-migration`
 
@@ -193,3 +193,17 @@ and fan-out differ from `follow.published`. Count with `adminPackageCodemodScan`
 (`codemodId` `0021-detect-fork-upstream-updated-subscription`); remove the topic
 at zero
 ([planned breaking changes](./planned-breaking-changes.md#communityforkupstream_updated)).
+
+### `0022-migrate-legacy-credentials`
+
+Rewrites supported, statically recognized legacy requests to
+`credential(key).fetch` and adds missing declared needs. The engine supplies
+`checkLegacyCredentialPlacement` for
+`hostFacts: ['legacy-credential-placement']`. The
+[placement check](../../packages/worker/src/package-codemods/legacy-credential-placement.ts)
+reads stored mappings and credential metadata to compare the request's host and
+placement. A mismatch or unverified request stays unchanged and gets a manual
+finding, as covered by the
+[transform tests](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.node.test.ts).
+Operator dry runs include review details such as file locations, need keys, and
+the proposed request placement.

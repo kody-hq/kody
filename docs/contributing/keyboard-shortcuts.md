@@ -51,6 +51,12 @@ shortcuts, but Customize does not rebind them.
 Arrow, Home, and End navigation inside a list, tree, table, tab list, menu, or
 slider stays in the widget.
 
+In the command menu, the
+[Open shortcut](../../packages/worker/start/commands/should-open-on-enter.node.test.ts)
+runs the selection from the search field or Open submit button. The default
+`Enter` binding leaves other buttons, selects, and textareas to handle the key
+normally. Rebinding Open to a different key skips this control check.
+
 The media player has the keyboard while focus is inside the player or on nothing
 at all, in the page and in fullscreen. Clicking the video focuses the player.
 Focus in any other control, such as the comment box or the file list, gives the
