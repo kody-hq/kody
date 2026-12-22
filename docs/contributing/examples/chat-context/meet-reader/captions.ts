@@ -37,17 +37,23 @@ function split(text: string) {
 	if (typeof text !== 'string' || !text.trim())
 		throw new Error('Empty transcript entry.')
 	const result: Array<string> = []
-	let line = ''
-	for (const point of text.trim()) {
-		if (line.length + point.length > 1000) {
-			const space = line.lastIndexOf(' ')
-			const cut = space > 500 ? space : line.length
-			result.push(line.slice(0, cut))
-			line = line.slice(cut).trimStart()
-		}
-		line += point
+	// Leave at least one non-blank code point for the last cue, even when
+	// the entry ends in whitespace. Keep each separator on the left.
+	const last = text.trimEnd().length - 1
+	let start = 0
+	while (text.length - start > 1000) {
+		let end = Math.min(start + 1000, last)
+		const right = text.charCodeAt(end)
+		if (end > start && right >= 0xdc00 && right <= 0xdfff) end--
+		const chunk = text.slice(start, end)
+		if (!chunk.trim())
+			throw new Error('Cannot split this entry into non-blank cues.')
+		const space = chunk.lastIndexOf(' ')
+		if (space > 500 && chunk.slice(0, space).trim()) end = start + space + 1
+		result.push(text.slice(start, end))
+		start = end
 	}
-	if (line.trim()) result.push(line)
+	result.push(text.slice(start))
 	return result
 }
 

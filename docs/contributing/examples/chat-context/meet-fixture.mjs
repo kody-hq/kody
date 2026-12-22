@@ -19,7 +19,7 @@ export function mockMeet(url, meeting) {
 			transcriptEntries: [
 				{ ...meeting.entries[index], name: transcript + '/entries/' + index },
 			],
-			...(!index && { nextPageToken: 'more+/=' }),
+			...(!index && meeting.entries.length > 1 && { nextPageToken: 'more+/=' }),
 		}
 	}
 	if (pathname === '/v2/' + meeting.participants[0].name)

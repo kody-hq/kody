@@ -17,6 +17,8 @@ import {
 	createLocalKodyUpstream,
 } from '../../../../packages/cli/src/dev/local-kody.ts'
 import { loadPackageManifest } from '../../../../packages/cli/src/package-manifest.ts'
+import { readCaptions } from './meet-reader/captions.ts'
+import { mockMeet } from './meet-fixture.mjs'
 import { verifyLiveAudio } from './live-audio.mjs'
 import { appendPart } from './publisher/source.ts'
 import assert from 'node:assert/strict'
@@ -457,10 +459,35 @@ try {
 		'PASS: a subscriber received the first caption before the second was published, preserving overlap across batches',
 	)
 
+	// A long provider entry can span several cues. Verify the actual relay
+	// gets every separator after input validation, storage and readback.
+	const sentence = 'Guide the boat to the dock.  🌊\t'.repeat(70)
+	const sample = {
+		...meeting,
+		entries: [{ ...meeting.entries[0], text: sentence }],
+	}
+	const { batch } = await readCaptions(
+		{
+			transcript: 'conferenceRecords/demo/transcripts/check',
+			stream_id: crypto.randomUUID(),
+		},
+		async (url) => Response.json(mockMeet(url, sample)),
+	)
+	assert.ok(batch.final && batch.entries.length > 1)
+	const longCaption = await invoke('meet', batch)
+	const forwarded = await deliveries(lines.length + meeting.entries.length + 1)
+	const last = forwarded.at(-1)
+	assert.equal(last.host, 'captions.example.test')
+	assert.equal(last.item.sequence, longCaption.sequence)
+	assert.equal(last.item.cues.map((cue) => cue.text).join(''), sentence)
+	console.log(
+		'PASS: a subscribed relay reconstructed a long Meet entry exactly',
+	)
+
 	// A personal package can consume data during a live stream. Do not send
 	// the second part until the first part has arrived at the agent's inbox.
 	await installRelay('dispatch', 'chat.stream', actor.id)
-	const priorDeliveries = lines.length + meeting.entries.length
+	const priorDeliveries = forwarded.length
 	const stream_id = crypto.randomUUID()
 	let thread, reply
 	for (const [index, psi] of [44, 52].entries()) {

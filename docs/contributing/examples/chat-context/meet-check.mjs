@@ -96,6 +96,49 @@ test('split long lines on the same page without guessing times or breaking Unico
 	)
 	assert.equal(cues.map((c) => c.text).join(''), text)
 })
+test('preserve every separator across word, emoji and eight-cue boundaries', async () => {
+	for (const text of [
+		'  ' + 'Light the dock.  \t Keep the pier dark. 🌊\n'.repeat(260),
+		'a'.repeat(997) + '   \t\n' + 'b'.repeat(800),
+		'🕯'.repeat(500) + ' ',
+		'👋'.repeat(499) + 'a' + '🌅' + 'b',
+	]) {
+		const { get } = fixture((data) =>
+			data.transcriptEntries
+				? {
+						...data,
+						transcriptEntries: [{ ...data.transcriptEntries[0], text }],
+					}
+				: data,
+		)
+		const fragments = []
+		let current = input
+		do {
+			const { batch, next } = await readCaptions(current, get)
+			for (const cue of meetLines(batch)) {
+				assert.ok(cue.text.trim() && cue.text.length <= 1000)
+				assert.ok(cue.text.isWellFormed())
+				fragments.push(cue.text)
+			}
+			current = next
+		} while (current && !current.cursor.page)
+		assert.ok(fragments.length > 1)
+		assert.equal(fragments.join(''), text)
+	}
+})
+test('reject an entry that cannot fit without a blank cue', async () => {
+	const { get } = fixture((data) =>
+		data.transcriptEntries
+			? {
+					...data,
+					transcriptEntries: [
+						{ ...data.transcriptEntries[0], text: '⚓' + ' '.repeat(1000) },
+					],
+				}
+			: data,
+	)
+	await assert.rejects(readCaptions(input, get), /non-blank cues/)
+})
 test('do not expose a dial-in number, follow a repeating cursor or swallow a permission error', async () => {
 	const { get } = fixture((data) =>
 		data.signedinUser

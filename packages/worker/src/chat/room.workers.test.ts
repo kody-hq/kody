@@ -18,6 +18,7 @@ import {
 	type ChatEvent,
 	type ChatReadInput,
 	chatTranscriptType,
+	chatMediaSchema,
 	chatStreamInput,
 } from '#universal/kody-chat.ts'
 import { mintApiToken, revokeApiToken } from '#worker/api-tokens/service.ts'
@@ -828,13 +829,24 @@ test('a transcript preserves its recording thread and distinguishes a speaker cl
 			{
 				start_ms: 0,
 				end_ms: 1000,
-				text: '@' + partner.username + ' approve',
+				text: '@' + partner.username + ' approve  \t',
 				speaker: { kind: 'channel', channel: 0 },
 			},
 		],
 	} as const
 	const part = { ...first, cues: [...first.cues] }
+	const parsed = chatStreamInput.parse({ ...part, room_id })
+	expect(parsed.cues).toEqual(part.cues)
+	for (const text of [' ', '\n\t', 'a'.repeat(1001)]) {
+		expect(
+			chatStreamInput.safeParse({
+				...parsed,
+				cues: [{ ...part.cues[0], text }],
+			}).success,
+		).toBe(false)
+	}
 	const transcript = await event('bot', part)
+	expect(chatMediaSchema.parse(transcript).cues).toEqual(part.cues)
 	expect(transcript).toMatchObject({
 		actor: { kind: 'agent' },
 		trust: 'untrusted',

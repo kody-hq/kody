@@ -72,9 +72,11 @@ The reader checks for `FILE_GENERATED`, reads up to eight ordered
 [entries](https://developers.google.com/workspace/meet/api/reference/rest/v2/conferenceRecords.transcripts.entries/list)
 and fetches only the named participants in this batch. Elapsed time starts at
 the conference start. Long entries become several cues with the same source
-interval. The reader never guesses word timings. A display name is an untrusted
-label. A participant resource without a usable name keeps its provider ID.
-Missing participants stay unknown. Phone numbers are omitted.
+interval. The reader keeps the spaces between fragments so concatenating them
+recovers the original text. It rejects entries that require a whitespace-only
+cue. It never guesses word timings. A display name is an untrusted label. A
+participant resource without a usable name keeps its provider ID. Missing
+participants stay unknown. Phone numbers are omitted.
 
 The reader stops on an empty page, mismatched resource, malformed timestamp,
 repeated page token or failed request. Use the same input for a transient

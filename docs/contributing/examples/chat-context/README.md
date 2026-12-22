@@ -66,7 +66,9 @@ on a reserved test host. Real Google OAuth and account access are outside the
 test. Meet's REST transcript is a post-call artifact. To simulate a live caption
 provider, the publisher sends those same lines in two batches. It waits for a
 separate `chat.transcript` subscriber to receive the first line before
-publishing the second. The overlap and speaker labels must survive both paths.
+publishing the second. The overlap and speaker labels must survive both paths. A
+separate long entry must survive splitting, room storage and subscription
+delivery with every separator and Unicode character intact.
 
 A field dispatch relay receives a 44 psi measurement before the publisher sends
 the next reading. The reader replies in the open thread. The publisher completes

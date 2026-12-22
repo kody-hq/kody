@@ -156,7 +156,9 @@ const speakerKey = z.string().trim().min(1).max(180)
 const chatCueSchema = z.object({
 	start_ms: offset,
 	end_ms: offset,
-	text: z.string().trim().min(1).max(1000),
+	// A producer may split one sentence into several cues. Retain the spaces
+	// between fragments while rejecting a line made entirely of whitespace.
+	text: z.string().min(1).max(1000).regex(/\S/),
 	speaker: z.discriminatedUnion('kind', [
 		z.object({ kind: z.literal('unknown') }),
 		z.object({
