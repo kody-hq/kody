@@ -555,6 +555,12 @@ export function AccountSecretsPage({
 					{ key: 'description', label: 'Description' },
 					{ key: 'ttl', label: 'Expires' },
 				]}
+				dataControls={{
+					// The expanded record must stay on screen, so the list never pages.
+					pageSize: false,
+					visibilityKey: 'secrets',
+					exportName: 'secrets',
+				}}
 				createRow={
 					selection.isCreating
 						? {
@@ -596,6 +602,14 @@ export function AccountSecretsPage({
 									: formatRelativeTtl(secret.ttlMs)}
 							</span>
 						),
+					},
+					values: {
+						name: secret.name,
+						package: secret.packageTitle ?? '',
+						description: secret.description,
+						ttl: secret.disconnected
+							? 'Disconnected'
+							: (secret.expiresAt ?? ''),
 					},
 				}))}
 				record={

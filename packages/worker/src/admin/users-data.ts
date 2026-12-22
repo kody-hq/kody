@@ -48,6 +48,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { listAdminUserOrgMemberships } from '#worker/admin/orgs-data.ts'
+import type { AdminUserSort } from '#universal/admin-list-sort.ts'
 import { writeOrgManualPlan } from './org-billing-mutations.ts'
 
 export const adminUserRowSelectSql = `u.id, u.stable_user_id, o.id AS org_id, u.username, u.email, u.email_verified_at, COALESCE(o.plan, 'free') AS plan, o.stripe_plan, COALESCE(o.entitlement_ladder, 'public') AS entitlement_ladder, o.stripe_customer_id, u.suspended_at, u.deleted_at, u.deleting_at,
@@ -55,6 +56,13 @@ export const adminUserRowSelectSql = `u.id, u.stable_user_id, o.id AS org_id, u.
 				u.utm_source, u.utm_medium, u.utm_campaign, u.utm_content, u.utm_term, u.first_touch_landing_path, u.first_touch_referrer,
 				u.first_mcp_connected_at, u.first_execute_at, u.first_search_at, u.first_saved_package_at, u.mcp_client_name, u.last_active_at,
 				o.second_agent_standard_gift_expires_at, o.referral_standard_credit_expires_at, u.created_at, u.updated_at`
+
+const adminUserSortSql: Record<AdminUserSort['id'], string> = {
+	username: 'u.username COLLATE NOCASE',
+	email: 'u.email COLLATE NOCASE',
+	joined: 'u.created_at',
+	active: 'u.last_active_at',
+}
 
 const adminUsersFromSql = `users u LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) AND o.deleted_at IS NULL`
 
@@ -301,6 +309,8 @@ export async function readAdminUsersData(
 		role: string | null
 		verification: string | null
 		status?: 'live' | 'deleted'
+		/** Omitted: oldest account first. */
+		sort?: AdminUserSort
 		page: number
 		pageSize: number
 		selectedStableUserId?: string | null
@@ -348,7 +358,7 @@ export async function readAdminUsersData(
 			`SELECT ${adminUserRowSelectSql}
 			 FROM ${adminUsersFromSql}
 			 ${whereClause}
-			 ORDER BY u.id ASC
+			 ORDER BY ${input.sort ? `${adminUserSortSql[input.sort.id]} ${input.sort.desc ? 'DESC' : 'ASC'} NULLS LAST, ` : ''}u.id ASC
 			 LIMIT ? OFFSET ?`,
 		)
 			.bind(...params, pageSize, offset)

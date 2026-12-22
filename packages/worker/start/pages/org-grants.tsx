@@ -250,7 +250,6 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 							...(kind ? [{ id: 'role', value: kind }] : []),
 							...(type ? [{ id: 'access', value: type }] : []),
 						],
-						sorting: [],
 						pagination: { pageIndex: page, pageSize: orgGrantsPageSize },
 					},
 					onStateChange: (patch) => {

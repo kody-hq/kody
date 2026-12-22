@@ -1,7 +1,6 @@
 /** @jsxImportSource @emotion/react */
 
-import { SiteLink } from '../components/site-link.tsx'
-import { Table } from '../components/table.tsx'
+import { RecordTable } from './record-table.tsx'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import {
@@ -18,13 +17,7 @@ import {
 	formatAdminCostRiskLabel,
 	formatUsdFromCents,
 } from '#client/routes/admin-insights-shared.ts'
-import {
-	ChartCard,
-	TableScroller,
-	tableHeadCellCss,
-	tableNumericCellCss,
-	tableStickyColumnCss,
-} from './admin-insights-sections.tsx'
+import { ChartCard } from './admin-insights-sections.tsx'
 
 const riskBucketOrder = [
 	'paid_underwater',
@@ -95,6 +88,7 @@ function renderRiskBadge(row: AdminInsightsDynamicWorkerCostConsumer) {
 
 function renderCostVsPayTable(input: {
 	ariaLabel: string
+	exportName: string
 	emptyText: string
 	rows: Array<AdminInsightsDynamicWorkerCostConsumer>
 }) {
@@ -102,76 +96,63 @@ function renderCostVsPayTable(input: {
 		return <p css={{ margin: 0, color: colors.textMuted }}>{input.emptyText}</p>
 	}
 	return (
-		<TableScroller>
-			<Table aria-label={input.ariaLabel}>
-				<thead>
-					<tr>
-						<th
-							scope="col"
-							css={{ ...tableHeadCellCss, ...tableStickyColumnCss }}
+		<RecordTable
+			mode="none"
+			dense
+			surface="plain"
+			ariaLabel={input.ariaLabel}
+			columns={[
+				{ key: 'user', label: 'User', primary: true },
+				{ key: 'cost', label: 'Est. cost', align: 'end', sortType: 'number' },
+				{ key: 'paid', label: 'Paid', align: 'end', sortType: 'number' },
+				{ key: 'margin', label: 'Margin', align: 'end', sortType: 'number' },
+			]}
+			rows={input.rows.map((row) => ({
+				id: row.stableUserId,
+				href: adminUserDetailHref(row.stableUserId),
+				primaryAccessory: renderRiskBadge(row),
+				cells: {
+					user: row.username,
+					cost: (
+						<>
+							{formatDynamicWorkerUsd(row.estimatedGrossUsd)}
+							<span css={{ color: colors.textMuted }}>
+								{' '}
+								({formatIntegerNumber(row.uniqueWorkerDays)} days ·{' '}
+								{formatIntegerNumber(row.customerCodeCpuMs)} CPU-ms)
+							</span>
+						</>
+					),
+					paid: (
+						<span css={{ color: colors.textMuted }}>
+							{formatUsdFromCents(row.estimatedPaidUsdCents)}
+						</span>
+					),
+					margin: (
+						<span
+							css={{
+								color:
+									row.risk === 'paid_underwater'
+										? colors.danger
+										: colors.textMuted,
+							}}
 						>
-							User
-						</th>
-						<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
-							Est. cost
-						</th>
-						<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
-							Paid
-						</th>
-						<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
-							Margin
-						</th>
-					</tr>
-				</thead>
-				<tbody>
-					{input.rows.map((row) => (
-						<tr key={row.stableUserId}>
-							<td
-								css={{
-									...tableStickyColumnCss,
-									padding: `${spacing.xs} ${spacing.sm}`,
-									// Long usernames wrap inside a bounded column instead
-									// of pushing every number off a phone screen.
-									minWidth: '7rem',
-									maxWidth: '12rem',
-									overflowWrap: 'anywhere',
-								}}
-							>
-								<SiteLink
-									href={adminUserDetailHref(row.stableUserId)}
-									css={{ color: colors.text, textDecoration: 'none' }}
-								>
-									{row.username}
-								</SiteLink>
-								{renderRiskBadge(row)}
-							</td>
-							<td css={tableNumericCellCss}>
-								{formatDynamicWorkerUsd(row.estimatedGrossUsd)}
-								<span css={{ color: colors.textMuted }}>
-									{' '}
-									({formatIntegerNumber(row.uniqueWorkerDays)} days ·{' '}
-									{formatIntegerNumber(row.customerCodeCpuMs)} CPU-ms)
-								</span>
-							</td>
-							<td css={{ ...tableNumericCellCss, color: colors.textMuted }}>
-								{formatUsdFromCents(row.estimatedPaidUsdCents)}
-							</td>
-							<td
-								css={{
-									...tableNumericCellCss,
-									color:
-										row.risk === 'paid_underwater'
-											? colors.danger
-											: colors.textMuted,
-								}}
-							>
-								{formatMarginUsd(row.estimatedMarginUsd)}
-							</td>
-						</tr>
-					))}
-				</tbody>
-			</Table>
-		</TableScroller>
+							{formatMarginUsd(row.estimatedMarginUsd)}
+						</span>
+					),
+				},
+				values: {
+					cost: row.estimatedGrossUsd,
+					paid: row.estimatedPaidUsdCents / 100,
+					margin: row.estimatedMarginUsd,
+				},
+			}))}
+			dataControls={{
+				pageSize: false,
+				exportName: input.exportName,
+				visibilityKey: input.exportName,
+			}}
+		/>
 	)
 }
 
@@ -204,6 +185,7 @@ function renderRiskBuckets(
 						</h4>
 						{renderCostVsPayTable({
 							ariaLabel: riskBucketCopy[bucket].title,
+							exportName: `admin-insights-cost-risk-${bucket.replaceAll('_', '-')}`,
 							emptyText: riskBucketCopy[bucket].emptyText,
 							rows,
 						})}
@@ -244,6 +226,7 @@ export function renderCostVsPay(cost: AdminInsightsDynamicWorkerCost) {
 					</h3>
 					{renderCostVsPayTable({
 						ariaLabel: 'Highest estimated Dynamic Worker cost vs list pay',
+						exportName: 'admin-insights-cost-vs-pay',
 						emptyText: 'No unique worker-days recorded this month yet.',
 						rows: cost.topConsumers,
 					})}

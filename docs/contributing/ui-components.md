@@ -407,8 +407,68 @@ headers. Compose it from native table elements so screen readers keep row and
 column navigation. Name it with a `caption`, `aria-label`, or `aria-labelledby`,
 and give header cells a `scope`. Wrap a wide table in an `overflowX: 'auto'`
 box. The cell defaults have zero specificity, so a cell's own `css` (numeric
-alignment, a sticky first column) always wins. `RecordTable` stays the sortable,
-paged list for records.
+alignment, a sticky first column) always wins. Use `Table` only for layout
+tables and edit forms; a list of records or a report of rows is a `RecordTable`.
+
+## RecordTable (datagrid)
+
+`start/pages/record-table.tsx`, on `@tanstack/react-table`
+
+```tsx
+<RecordTable
+	mode="none"
+	ariaLabel="Organization members"
+	columns={[
+		{ key: 'username', label: 'Username', primary: true },
+		{ key: 'joined', label: 'Joined', searchable: false },
+		{ key: 'spend', label: 'Spend', align: 'end', sortType: 'number' },
+	]}
+	rows={members.map((member) => ({
+		id: member.id,
+		href: member.href,
+		cells: {
+			username: member.username,
+			joined: <TimestampValue value={member.joinedAt} />,
+			spend: formatUsd(member.spend),
+		},
+		values: { joined: member.joinedAt, spend: member.spend },
+	}))}
+	dataControls={{
+		search: { label: 'Search members' },
+		exportName: 'org-members',
+		visibilityKey: 'admin-org-members',
+	}}
+/>
+```
+
+Every admin table and account record list uses it. `mode` picks where a selected
+record renders (`expand`, `pane`, `none`). `dataControls` turns the table into a
+datagrid: sortable headers, a Columns menu, paging, and the options below.
+
+- State is partly controlled. Pass a piece in `dataControls.state` when the
+  screen owns it (a URL search param, a server query) and report changes with
+  `onStateChange`; the table owns every piece you leave out. `dataControls={{}}`
+  is a complete client-side grid. Seed the default order with
+  `initialState: { sorting: [{ id, desc }] }`.
+- Sort, search, and export read `row.values[key]`, else a string or number cell.
+  Give element cells (timestamps, badges, formatted money) a raw value, and set
+  `sortType: 'number'` on numeric columns.
+- `search`: a built-in search box, for screens without their own.
+- `pageSize`: rows per page, default 25. When the table owns its paging, the
+  pager hides at ten rows or fewer. Pass `false` for load-more lists and
+  `expand` lists, so paging never hides the selected record.
+- `sorting: false`: for partial server lists, where sorting only the loaded rows
+  misleads, and for grouped rows (`rowGroup`).
+- `exportName`: an Export CSV button for the loaded rows that match, across
+  pages, in the visible columns. On a server-paged list that is the current page
+  only, unless `exportRows` reads the rest (`readEveryPage` walks a
+  page-numbered list). Action columns (`sortable: false, searchable: false`) are
+  left out.
+- `visibilityKey` and `defaultHidden`: column choices are remembered per table.
+- `manual` with `rowCount`: the server already sorted, filtered, and paged. For
+  server sorting on a load-more list, combine `manual`, `pageSize: false`, and a
+  controlled `state.sorting` (see `admin-users.tsx`).
+- `selection`: row checkboxes and bulk actions.
 
 ## Toasts
 

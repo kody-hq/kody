@@ -9,12 +9,8 @@ import {
 } from '#client/routes/admin-insights-bill.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
-import { Table } from '../components/table.tsx'
-import {
-	ChartCard,
-	TableScroller,
-	tableNumericCellCss,
-} from './admin-insights-sections.tsx'
+import { RecordTable } from './record-table.tsx'
+import { ChartCard } from './admin-insights-sections.tsx'
 
 const currency = new Intl.NumberFormat('en-US', {
 	style: 'currency',
@@ -296,67 +292,66 @@ function BillSummary({ period }: { period: BillPeriod }) {
 
 function BillLines({ period }: { period: BillPeriod }) {
 	return (
-		<TableScroller>
-			<Table
-				aria-label="Cloudflare billable line items"
-				css={{ minWidth: '42rem', '& td, & th': { paddingBlock: spacing.sm } }}
-			>
-				<thead>
-					<tr>
-						<th scope="col">Billable line item</th>
-						<th scope="col" css={tableNumericCellCss}>
-							Usage cost
-						</th>
-						<th scope="col">Architecture areas</th>
-						<th scope="col">Attribution method</th>
-					</tr>
-				</thead>
-				<tbody>
-					{period.lines.map((line) => {
-						const entries = Object.entries(line.areas)
-						return (
-							<tr key={line.lineItem}>
-								<th
-									scope="row"
-									css={{
-										width: '32%',
-										fontWeight: typography.fontWeight.medium,
-									}}
-								>
-									{line.lineItem}
-								</th>
-								<td css={tableNumericCellCss}>{precise.format(line.usd)}</td>
-								<td css={{ width: '30%' }}>
-									{entries.length === 1 ? (
-										entries[0]?.[0]
-									) : (
-										<details>
-											<summary css={summary}>
-												{entries.length} areas · estimated
-											</summary>
-											{entries.map(([area, amount]) => (
-												<div key={area} css={{ ...row, marginTop: spacing.sm }}>
-													<span>{area}</span>
-													<span>{precise.format(amount)}</span>
-												</div>
-											))}
-										</details>
-									)}
-								</td>
-								<td>{line.method}</td>
-							</tr>
-						)
-					})}
-				</tbody>
-				<tfoot>
-					<tr>
-						<th scope="row">Billable usage</th>
-						<td css={tableNumericCellCss}>{money(period.usageApiUsd)}</td>
-						<td colSpan={2}>After included amounts</td>
-					</tr>
-				</tfoot>
-			</Table>
-		</TableScroller>
+		<RecordTable
+			mode="none"
+			surface="plain"
+			ariaLabel="Cloudflare billable line items"
+			columns={[
+				{ key: 'lineItem', label: 'Billable line item', primary: true },
+				{ key: 'usd', label: 'Usage cost', align: 'end', sortType: 'number' },
+				{ key: 'areas', label: 'Architecture areas' },
+				{ key: 'method', label: 'Attribution method' },
+			]}
+			rows={period.lines.map((line) => {
+				const entries = Object.entries(line.areas)
+				return {
+					id: line.lineItem,
+					cells: {
+						lineItem: line.lineItem,
+						usd: precise.format(line.usd),
+						areas:
+							entries.length === 1 ? (
+								entries[0]?.[0]
+							) : (
+								<details>
+									<summary css={summary}>
+										{entries.length} areas · estimated
+									</summary>
+									{entries.map(([area, amount]) => (
+										<div key={area} css={{ ...row, marginTop: spacing.sm }}>
+											<span>{area}</span>
+											<span>{precise.format(amount)}</span>
+										</div>
+									))}
+								</details>
+							),
+						method: line.method,
+					},
+					values: {
+						usd: line.usd,
+						areas: entries.map(([area]) => area).join(', '),
+					},
+				}
+			})}
+			dataControls={{
+				initialState: { sorting: [{ id: 'usd', desc: true }] },
+				search: {
+					label: 'Search line items',
+					placeholder: 'Search line items, areas, or methods',
+				},
+				exportName: 'admin-insights-cloudflare-bill',
+				visibilityKey: 'admin-insights-cloudflare-bill',
+			}}
+			footer={
+				<div css={row}>
+					<strong>Billable usage</strong>
+					<span>
+						{money(period.usageApiUsd)}{' '}
+						<span css={secondary}>after included amounts</span>
+					</span>
+				</div>
+			}
+		/>
 	)
 }
 

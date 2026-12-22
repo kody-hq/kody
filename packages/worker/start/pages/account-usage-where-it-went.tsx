@@ -9,7 +9,6 @@ import { AccountManagementPanel } from './account-management-components.tsx'
 import { RecordTable } from './record-table.tsx'
 import {
 	creditAttributionDefaultVisiblePackages,
-	filterAndSortCreditAttributionVisitors,
 	type CreditAttributionAdHocConnections,
 	type CreditAttributionBreakdown,
 	type CreditAttributionRow,
@@ -19,8 +18,7 @@ import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
 import { formatLedgerMicroUsd } from '#universal/credits.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { descriptionCss } from '#universal/styles/style-primitives.ts'
-import { Input } from '../components/input.tsx'
-import { Inline, Section, Toolbar, stackCss } from '../components/layout.tsx'
+import { Inline, Section } from '../components/layout.tsx'
 
 /**
  * "Where it went" on `/account/usage`: ranked packages + Ad hoc for this
@@ -234,72 +232,12 @@ function PackageVisitorsTable({
 	total: number
 	truncated: boolean
 }) {
-	const [search, setSearch] = useState('')
-	const [sort, setSort] = useState<'credits' | 'username'>('credits')
-	const [page, setPage] = useState(0)
-	const pageSize = 20
-	const filtered = filterAndSortCreditAttributionVisitors(rows, search, sort)
-	const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
-	const currentPage = Math.min(page, pageCount - 1)
-	const visible = filtered.slice(
-		currentPage * pageSize,
-		(currentPage + 1) * pageSize,
-	)
 	return (
 		<Section
 			title="Visitors"
 			headingId="package-visitors-heading"
 			data-package-visitors
 		>
-			<Toolbar
-				aria-label="Visitor search and sort"
-				search={
-					<label css={stackCss('xs')}>
-						Search visitors
-						<Input
-							type="search"
-							value={search}
-							onChange={(event) => {
-								setSearch(event.currentTarget.value)
-								setPage(0)
-							}}
-							placeholder="Search usernames"
-							data-visitors-search
-						/>
-					</label>
-				}
-				controls={
-					<>
-						<Button
-							type="button"
-							aria-pressed={sort === 'credits'}
-							onClick={() => setSort('credits')}
-							data-visitors-sort="credits"
-							variant={sort === 'credits' ? 'primary' : 'secondary'}
-						>
-							Sort by credits
-						</Button>
-						<Button
-							type="button"
-							aria-pressed={sort === 'username'}
-							onClick={() => setSort('username')}
-							data-visitors-sort="username"
-							variant={sort === 'username' ? 'primary' : 'secondary'}
-						>
-							Sort by username
-						</Button>
-					</>
-				}
-				count={
-					<span data-visitors-count>
-						Showing {formatIntegerNumber(visible.length)} of{' '}
-						{formatIntegerNumber(filtered.length)} visitors
-						{truncated
-							? ` (top ${formatIntegerNumber(rows.length)} of ${formatIntegerNumber(total)})`
-							: ''}
-					</span>
-				}
-			/>
 			{rows.some((row) => row.billedToVisitorOrg) ? (
 				<p css={descriptionCss} data-visitors-billed-elsewhere>
 					Visitors marked "their org pays" came from another organization. Their
@@ -311,14 +249,29 @@ function PackageVisitorsTable({
 				mode="none"
 				ariaLabel="Visitors"
 				scrollHeight="none"
-				emptyLabel="No visitors match your search."
+				emptyLabel="No visitors yet."
+				countLabel={
+					truncated
+						? `Top ${formatIntegerNumber(rows.length)} of ${formatIntegerNumber(total)} visitors`
+						: `${formatIntegerNumber(rows.length)} ${rows.length === 1 ? 'visitor' : 'visitors'}`
+				}
 				columns={[
 					{ key: 'visitor', label: 'Visitor', primary: true },
-					{ key: 'credits', label: 'Credits', align: 'end' },
+					{
+						key: 'credits',
+						label: 'Credits',
+						align: 'end',
+						sortType: 'number',
+					},
 					{ key: 'meters', label: 'Meters' },
 					{ key: 'lastDay', label: 'Last day' },
 				]}
-				rows={visible.map((row, index) => ({
+				dataControls={{
+					search: { label: 'Search visitors' },
+					initialState: { sorting: [{ id: 'credits', desc: true }] },
+					exportName: 'visitors',
+				}}
+				rows={rows.map((row, index) => ({
 					id: `${row.displayName}-${row.lastDay}-${index}`,
 					cells: {
 						visitor: [
@@ -337,31 +290,9 @@ function PackageVisitorsTable({
 							.join(' · '),
 						lastDay: row.lastDay,
 					},
+					values: { credits: row.creditsMicroUsd / 1_000_000 },
 				}))}
 			/>
-			{pageCount > 1 ? (
-				<Inline>
-					<Button
-						type="button"
-						disabled={currentPage === 0}
-						onClick={() => setPage(currentPage - 1)}
-						variant="secondary"
-					>
-						Previous
-					</Button>
-					<span>
-						Page {currentPage + 1} of {pageCount}
-					</span>
-					<Button
-						type="button"
-						disabled={currentPage + 1 >= pageCount}
-						onClick={() => setPage(currentPage + 1)}
-						variant="secondary"
-					>
-						Next
-					</Button>
-				</Inline>
-			) : null}
 		</Section>
 	)
 }

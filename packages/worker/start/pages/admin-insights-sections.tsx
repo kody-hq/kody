@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { consumerMedian } from '#client/routes/admin-insights-signals.ts'
 import { FunnelChart } from '../charts/funnel-chart.tsx'
-import { Table } from '../components/table.tsx'
+import { RecordTable } from './record-table.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import type { CSSObject } from '@emotion/react'
 import type { ReactNode } from 'react'
@@ -59,54 +59,50 @@ function renderConsumerTable(input: {
 		return <p css={{ margin: 0, color: colors.textMuted }}>{input.emptyText}</p>
 	}
 	return (
-		<Table aria-label={input.ariaLabel}>
-			<thead>
-				<tr>
-					<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'left' }}>
-						User
-					</th>
-					<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
-						{input.valueHeader}
-					</th>
-				</tr>
-			</thead>
-			<tbody>
-				{input.rows.map((row) => (
-					<tr key={row.key}>
-						<td
-							css={{
-								padding: `${spacing.xs} ${spacing.sm}`,
-								overflowWrap: 'anywhere',
-							}}
-						>
-							<SiteLink
-								href={adminUserDetailHref(row.stableUserId)}
-								css={{ color: colors.text, textDecoration: 'none' }}
-							>
-								{row.username}
-							</SiteLink>
-						</td>
-						<td
-							css={{
-								...tableNumericCellCss,
-								// Multi-part values ("$1.20 (600) · underwater") may
-								// wrap at their separators on a phone.
-								whiteSpace: 'normal',
-								color: colors.textMuted,
-							}}
-						>
+		<RecordTable
+			mode="none"
+			dense
+			surface="plain"
+			ariaLabel={input.ariaLabel}
+			columns={[
+				{ key: 'user', label: 'User', primary: true },
+				{
+					key: 'value',
+					label: input.valueHeader,
+					align: 'end',
+					sortType: 'number',
+				},
+			]}
+			rows={input.rows.map((row) => ({
+				id: row.key,
+				href: adminUserDetailHref(row.stableUserId),
+				cells: {
+					user: row.username,
+					value: (
+						<span css={{ color: colors.textMuted }}>
 							{row.value}
 							{typical > 0 && row.amount >= typical * 3 ? (
 								<strong css={{ display: 'block', color: colors.warningText }}>
 									{(row.amount / typical).toFixed(1)}× list median
 								</strong>
 							) : null}
-						</td>
-					</tr>
-				))}
-			</tbody>
-		</Table>
+						</span>
+					),
+				},
+				values: { value: row.amount },
+			}))}
+			dataControls={{
+				pageSize: false,
+				initialState: { sorting: [{ id: 'value', desc: true }] },
+				exportName: recordTableSlug(input.ariaLabel),
+				visibilityKey: recordTableSlug(input.ariaLabel),
+			}}
+		/>
 	)
+}
+
+function recordTableSlug(label: string) {
+	return `admin-insights-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
 }
 
 export function renderDurationConsumers(
@@ -396,83 +392,49 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 						})
 					: null}
 			</div>
-			<Table>
-				<caption
-					css={{
-						captionSide: 'top',
-						textAlign: 'left',
-						color: colors.textMuted,
-						paddingBottom: spacing.xs,
-					}}
-				>
-					Combined rates for package_export, package_static_call, job_run, and
-					workflow_run. Totals omit user ids and package UUIDs.
-				</caption>
-				<thead>
-					<tr>
-						<th
-							scope="col"
-							css={{
-								textAlign: 'left',
-								padding: spacing.xs,
-								whiteSpace: 'nowrap',
-							}}
-						>
-							Metric
-						</th>
-						<th
-							scope="col"
-							css={{
-								textAlign: 'right',
-								padding: spacing.xs,
-								whiteSpace: 'nowrap',
-							}}
-						>
-							Last 24h
-						</th>
-						<th
-							scope="col"
-							css={{
-								textAlign: 'right',
-								padding: spacing.xs,
-								whiteSpace: 'nowrap',
-							}}
-						>
-							Previous 24h
-						</th>
-					</tr>
-				</thead>
-				<tbody>
-					{rows.map(({ recent, previous }) => (
-						<tr key={recent.metric}>
-							<td css={{ padding: spacing.xs }}>
-								{packageErrorRateMetricLabels[recent.metric]}
-							</td>
-							<td
-								css={{
-									textAlign: 'right',
-									padding: spacing.xs,
-									whiteSpace: 'nowrap',
-									fontVariantNumeric: 'tabular-nums',
-								}}
-							>
-								{formatErrorRate(recent)}
-							</td>
-							<td
-								css={{
-									textAlign: 'right',
-									padding: spacing.xs,
-									whiteSpace: 'nowrap',
-									fontVariantNumeric: 'tabular-nums',
-									color: colors.textMuted,
-								}}
-							>
+			<p css={{ margin: 0, color: colors.textMuted }}>
+				Combined rates for package_export, package_static_call, job_run, and
+				workflow_run. Totals omit user ids and package UUIDs.
+			</p>
+			<RecordTable
+				mode="none"
+				dense
+				surface="plain"
+				ariaLabel="Fleet package error rate by metric"
+				columns={[
+					{ key: 'metric', label: 'Metric', primary: true },
+					{
+						key: 'recent',
+						label: 'Last 24h',
+						align: 'end',
+						sortType: 'number',
+					},
+					{
+						key: 'previous',
+						label: 'Previous 24h',
+						align: 'end',
+						sortType: 'number',
+					},
+				]}
+				rows={rows.map(({ recent, previous }) => ({
+					id: recent.metric,
+					cells: {
+						metric: packageErrorRateMetricLabels[recent.metric],
+						recent: formatErrorRate(recent),
+						previous: (
+							<span css={{ color: colors.textMuted }}>
 								{formatErrorRate(previous)}
-							</td>
-						</tr>
-					))}
-				</tbody>
-			</Table>
+							</span>
+						),
+					},
+					values: { recent: recent.rate, previous: previous.rate },
+				}))}
+				dataControls={{
+					pageSize: false,
+					exportName: 'admin-insights-package-error-rate',
+					visibilityKey: 'admin-insights-package-error-rate',
+				}}
+			/>
 			{rate.concentration ? (
 				<p css={{ margin: 0 }}>
 					{formatFleetPackageErrorRateConcentration(rate.concentration)}

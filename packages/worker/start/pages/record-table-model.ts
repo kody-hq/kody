@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 import {
@@ -12,6 +12,7 @@ import {
 	createSortedRowModel,
 	createPaginatedRowModel,
 	filterFn_includesString,
+	sortFn_alphanumeric,
 	sortFn_text,
 	sortFn_basic,
 	tableFeatures,
@@ -26,17 +27,50 @@ import {
 } from '@tanstack/react-table'
 import type { RecordTableColumn, RecordTableRow } from './record-table.tsx'
 
-type RecordTableState = {
+export type RecordTableState = {
 	sorting: SortingState
 	columnFilters: ColumnFiltersState
 	globalFilter: string
 	pagination: PaginationState
 }
+/**
+ * Turns RecordTable into a datagrid: header sorting, column choice, search,
+ * paging, selection, and CSV export, all from TanStack Table.
+ *
+ * State is partly controlled. Pass a piece in `state` when the screen owns it
+ * (a URL search param, a server query); the table keeps every piece you leave
+ * out. `dataControls={{}}` is a complete client-side grid.
+ */
 export type RecordTableOptions = {
 	scrollMode?: 'virtual'
 
-	state: RecordTableState
-	onStateChange: (patch: Partial<RecordTableState>) => void
+	state?: Partial<RecordTableState>
+	/** Seeds the pieces the table owns. */
+	initialState?: Partial<RecordTableState>
+	/** Reports every change, controlled or not. */
+	onStateChange?: (patch: Partial<RecordTableState>) => void
+	/**
+	 * A search box over the searchable columns, for screens that do not render
+	 * their own. Ignored while `state.globalFilter` is controlled.
+	 */
+	search?: { label: string; placeholder?: string }
+	/**
+	 * Rows per page when the table pages its rows. `false` shows every row,
+	 * for lists that load more on demand. Default 25.
+	 */
+	pageSize?: number | false
+	/**
+	 * Header sorting. Turn it off where the loaded rows are only part of the
+	 * collection, because sorting a partial list misleads.
+	 */
+	sorting?: boolean
+	/** Offers "Export CSV" of the filtered, sorted rows under this file name. */
+	exportName?: string
+	/**
+	 * Reads every matching row for the export when the server holds more than
+	 * the table has loaded. Without it the export covers the loaded rows.
+	 */
+	exportRows?: () => Promise<Array<RecordTableRow>>
 	/** Server mode trusts the supplied page and total, without processing it again. */
 	manual?: boolean
 	rowCount?: number
@@ -65,9 +99,15 @@ const recordTableFeatures = tableFeatures({
 	sortedRowModel: createSortedRowModel(),
 	paginatedRowModel: createPaginatedRowModel(),
 	filterFns: { includesString: filterFn_includesString },
-	sortFns: { text: sortFn_text, basic: sortFn_basic },
+	sortFns: {
+		alphanumeric: sortFn_alphanumeric,
+		text: sortFn_text,
+		basic: sortFn_basic,
+	},
 })
 const emptySelection: RowSelectionState = {}
+const emptyState: Partial<RecordTableState> = {}
+const recordTableDefaultPageSize = 25
 
 export function useRecordTableModel(
 	columns: Array<RecordTableColumn>,
@@ -99,20 +139,49 @@ export function useRecordTableModel(
 		setChosen({ key: storageKey, value })
 	}
 	const enabled = Boolean(options)
+	const paged = options?.pageSize !== false
+	const [owned, setOwned] = useState<RecordTableState>(() => ({
+		sorting: [],
+		columnFilters: [],
+		globalFilter: '',
+		...options?.initialState,
+		pagination: {
+			pageIndex: 0,
+			pageSize:
+				typeof options?.pageSize === 'number'
+					? options.pageSize
+					: recordTableDefaultPageSize,
+			...options?.initialState?.pagination,
+		},
+	}))
+	const controlled = options?.state ?? emptyState
+	const state: RecordTableState = {
+		sorting: controlled.sorting ?? owned.sorting,
+		columnFilters: controlled.columnFilters ?? owned.columnFilters,
+		globalFilter: controlled.globalFilter ?? owned.globalFilter,
+		pagination: controlled.pagination ?? owned.pagination,
+	}
+	const onStateChange = options?.onStateChange
+	const change = useCallback(
+		(patch: Partial<RecordTableState>) => {
+			setOwned((current) => ({ ...current, ...patch }))
+			onStateChange?.(patch)
+		},
+		[onStateChange],
+	)
 	const defs = useMemo<
 		Array<ColumnDef<typeof recordTableFeatures, RecordTableRow>>
 	>(
 		() =>
 			columns.map((column) => ({
 				id: column.key,
-				accessorFn: (row) =>
-					row.values?.[column.key] ??
-					(typeof row.cells[column.key] === 'string' ||
-					typeof row.cells[column.key] === 'number'
-						? row.cells[column.key]
-						: ''),
-				enableSorting: enabled && column.sortable !== false,
-				sortFn: column.sortType === 'number' ? 'basic' : 'auto',
+				accessorFn: (row) => recordTableCellValue(row, column.key),
+				enableSorting:
+					enabled && options?.sorting !== false && column.sortable !== false,
+				sortFn:
+					column.sortType === 'number'
+						? (a, b, id) => compareRecordNumbers(a.getValue(id), b.getValue(id))
+						: 'auto',
 				enableHiding: !column.primary && column.hideable !== false,
 				enableGlobalFilter: column.searchable !== false,
 				filterFn: column.filter
@@ -120,7 +189,7 @@ export function useRecordTableModel(
 							column.filter!(row.getValue(id), value, row.original)
 					: 'includesString',
 			})),
-		[columns, enabled],
+		[columns, enabled, options?.sorting],
 	)
 	const model = useTable({
 		features: recordTableFeatures,
@@ -128,7 +197,7 @@ export function useRecordTableModel(
 		data: rows,
 		getRowId: (row) => row.id,
 		manualPagination:
-			!options || options.manual || options.scrollMode === 'virtual',
+			!options || options.manual || options.scrollMode === 'virtual' || !paged,
 		manualSorting: !options || options.manual,
 		manualFiltering: !options || options.manual,
 		rowCount: options?.manual ? options.rowCount : undefined,
@@ -140,7 +209,7 @@ export function useRecordTableModel(
 					(options.selection?.canSelect?.(row.original) ?? true)
 			: false,
 		state: {
-			...options?.state,
+			...(options ? state : null),
 			columnVisibility: {
 				...visibility,
 				...Object.fromEntries(
@@ -153,26 +222,26 @@ export function useRecordTableModel(
 		},
 		onSortingChange: (updater) =>
 			options &&
-			options.onStateChange({
-				sorting: functionalUpdate(updater, options.state.sorting),
-				pagination: { ...options.state.pagination, pageIndex: 0 },
+			change({
+				sorting: functionalUpdate(updater, state.sorting),
+				pagination: { ...state.pagination, pageIndex: 0 },
 			}),
 		onColumnFiltersChange: (updater) =>
 			options &&
-			options.onStateChange({
-				columnFilters: functionalUpdate(updater, options.state.columnFilters),
-				pagination: { ...options.state.pagination, pageIndex: 0 },
+			change({
+				columnFilters: functionalUpdate(updater, state.columnFilters),
+				pagination: { ...state.pagination, pageIndex: 0 },
 			}),
 		onGlobalFilterChange: (updater) =>
 			options &&
-			options.onStateChange({
-				globalFilter: functionalUpdate(updater, options.state.globalFilter),
-				pagination: { ...options.state.pagination, pageIndex: 0 },
+			change({
+				globalFilter: functionalUpdate(updater, state.globalFilter),
+				pagination: { ...state.pagination, pageIndex: 0 },
 			}),
 		onPaginationChange: (updater) =>
 			options &&
-			options.onStateChange({
-				pagination: functionalUpdate(updater, options.state.pagination),
+			change({
+				pagination: functionalUpdate(updater, state.pagination),
 			}),
 		onRowSelectionChange: (updater) =>
 			options?.selection?.onChange(
@@ -189,17 +258,39 @@ export function useRecordTableModel(
 				}
 			}
 		},
-		globalFilterFn: 'includesString',
+		globalFilterFn: (row, id, value) =>
+			String(row.getValue(id) ?? '')
+				.toLowerCase()
+				.includes(String(value).trim().toLowerCase()),
 	})
 	// Direct links and deletions can leave a requested page beyond the new final page.
 	const lastPage = Math.max(0, model.getPageCount() - 1)
 	useExternalInstanceSync(() => {
-		if (options && options.state.pagination.pageIndex > lastPage)
-			options.onStateChange({
-				pagination: { ...options.state.pagination, pageIndex: lastPage },
+		if (options && state.pagination.pageIndex > lastPage)
+			change({
+				pagination: { ...state.pagination, pageIndex: lastPage },
 			})
-	}, [options, lastPage])
+	}, [options, lastPage, state.pagination, change])
 	return model
+}
+
+/** What a cell sorts, searches, and exports as. */
+export function recordTableCellValue(row: RecordTableRow, key: string) {
+	const cell = row.cells[key]
+	return (
+		row.values?.[key] ??
+		(typeof cell === 'string' || typeof cell === 'number' ? cell : '')
+	)
+}
+
+/** Placeholders such as "n/a" rank together below every number. */
+export function compareRecordNumbers(a: unknown, b: unknown) {
+	const left = typeof a === 'number' && !Number.isNaN(a) ? a : null
+	const right = typeof b === 'number' && !Number.isNaN(b) ? b : null
+	if (left === right) return 0
+	if (left === null) return -1
+	if (right === null) return 1
+	return left < right ? -1 : 1
 }
 
 function readSavedVisibility(storageKey: string): ColumnVisibilityState | null {

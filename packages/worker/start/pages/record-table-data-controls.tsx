@@ -1,9 +1,12 @@
 /** @jsxImportSource @emotion/react */
-import type {
-	useRecordTableModel,
-	RecordTableOptions,
+import { useState } from 'react'
+import { toast } from '#client/toast.ts'
+import {
+	recordTableCellValue,
+	type useRecordTableModel,
+	type RecordTableOptions,
 } from './record-table-model.ts'
-import type { RecordTableColumn } from './record-table.tsx'
+import type { RecordTableColumn, RecordTableRow } from './record-table.tsx'
 import {
 	Menu,
 	MenuCheckboxItem,
@@ -14,6 +17,7 @@ import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Select } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { recordTableCsvText } from './record-table-csv.ts'
 type Model = ReturnType<typeof useRecordTableModel>
 export function RecordSelectionCheckbox({
 	label,
@@ -58,67 +62,175 @@ export function RecordTableDataControls({
 					{options.selection.actions(selected, selectedIds)}
 				</>
 			) : null}
-			<Menu>
-				<MenuTrigger
-					aria-label="Columns"
-					title="Choose columns"
-					render={
-						<Button
-							variant={iconOnly ? 'ghost' : 'secondary'}
-							size="xs"
-							iconOnly={iconOnly}
-							css={{
-								marginLeft: 'auto',
-								'@media (any-pointer: coarse)': { minHeight: 28, minWidth: 28 },
-							}}
-						/>
-					}
-				>
-					{iconOnly ? (
-						<svg
-							aria-hidden="true"
-							width="16"
-							height="16"
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.2"
-						>
-							<path d="M3 2v12M8 2v12m5-12v12" />
-							<path d="M1 5h4M6 10h4m1-5h4" strokeWidth="2.5" />
-						</svg>
-					) : (
-						'Columns'
-					)}
-				</MenuTrigger>
-				<MenuContent
-					align="end"
-					aria-label="Choose columns"
-					css={{ width: '13rem' }}
-				>
-					{columns.map((column) => {
-						const modelColumn = model.getColumn(column.key)!
-						return (
-							<MenuCheckboxItem
-								key={column.key}
-								checked={modelColumn.getIsVisible()}
-								disabled={!modelColumn.getCanHide()}
-								onCheckedChange={(checked) =>
-									modelColumn.toggleVisibility(checked)
-								}
+			{options.exportName ? (
+				<RecordTableExportButton
+					model={model}
+					columns={columns}
+					name={options.exportName}
+					readRows={options.exportRows}
+					iconOnly={iconOnly}
+				/>
+			) : null}
+			{columns.some((column) => model.getColumn(column.key)!.getCanHide()) ? (
+				<Menu>
+					<MenuTrigger
+						aria-label="Columns"
+						title="Choose columns"
+						render={
+							<Button
+								variant={iconOnly ? 'ghost' : 'secondary'}
+								size="xs"
+								iconOnly={iconOnly}
+								css={{
+									marginLeft: options.exportName ? undefined : 'auto',
+									'@media (any-pointer: coarse)': {
+										minHeight: 28,
+										minWidth: 28,
+									},
+								}}
+							/>
+						}
+					>
+						{iconOnly ? (
+							<svg
+								aria-hidden="true"
+								width="16"
+								height="16"
+								viewBox="0 0 16 16"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.2"
 							>
-								{column.label}
-							</MenuCheckboxItem>
-						)
-					})}
-				</MenuContent>
-			</Menu>
+								<path d="M3 2v12M8 2v12m5-12v12" />
+								<path d="M1 5h4M6 10h4m1-5h4" strokeWidth="2.5" />
+							</svg>
+						) : (
+							'Columns'
+						)}
+					</MenuTrigger>
+					<MenuContent
+						align="end"
+						aria-label="Choose columns"
+						css={{ width: '13rem' }}
+					>
+						{columns.map((column) => {
+							const modelColumn = model.getColumn(column.key)!
+							return (
+								<MenuCheckboxItem
+									key={column.key}
+									checked={modelColumn.getIsVisible()}
+									disabled={!modelColumn.getCanHide()}
+									onCheckedChange={(checked) =>
+										modelColumn.toggleVisibility(checked)
+									}
+								>
+									{column.label}
+								</MenuCheckboxItem>
+							)
+						})}
+					</MenuContent>
+				</Menu>
+			) : null}
 		</div>
 	)
 }
-export function RecordTablePagination({ model }: { model: Model }) {
+function RecordTableExportButton({
+	model,
+	columns,
+	name,
+	readRows,
+	iconOnly,
+}: {
+	model: Model
+	columns: Array<RecordTableColumn>
+	name: string
+	readRows: RecordTableOptions['exportRows']
+	iconOnly: boolean
+}) {
+	const [exporting, setExporting] = useState(false)
+	async function exportCsv() {
+		if (!readRows) {
+			downloadRecordTableCsv(
+				recordTableCsv(
+					model,
+					columns,
+					model.getPrePaginatedRowModel().rows.map((row) => row.original),
+				),
+				name,
+			)
+			return
+		}
+		setExporting(true)
+		try {
+			downloadRecordTableCsv(
+				recordTableCsv(model, columns, await readRows()),
+				name,
+			)
+		} catch (error) {
+			toast.error('Could not export the table.', {
+				description: error instanceof Error ? error.message : undefined,
+			})
+		} finally {
+			setExporting(false)
+		}
+	}
+	return (
+		<Button
+			type="button"
+			variant={iconOnly ? 'ghost' : 'secondary'}
+			size="xs"
+			iconOnly={iconOnly}
+			aria-label="Export CSV"
+			aria-busy={exporting ? 'true' : undefined}
+			title={
+				readRows
+					? 'Export every matching row as CSV'
+					: 'Export the loaded rows that match as CSV'
+			}
+			disabled={exporting || model.getPrePaginatedRowModel().rows.length === 0}
+			css={{ marginLeft: 'auto' }}
+			onClick={() => void exportCsv()}
+		>
+			{iconOnly ? (
+				<svg
+					aria-hidden="true"
+					width="16"
+					height="16"
+					viewBox="0 0 16 16"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.4"
+				>
+					<path d="M8 2v8m-3-3 3 3 3-3M3 12v2h10v-2" />
+				</svg>
+			) : exporting ? (
+				'Exporting…'
+			) : (
+				'Export CSV'
+			)}
+		</Button>
+	)
+}
+
+/** The smallest page a reader can choose; a list no longer than it never pages. */
+const recordTablePageSizes = [10, 25, 50, 100]
+
+export function RecordTablePagination({
+	model,
+	hideWhenShort,
+}: {
+	model: Model
+	/** For a table that owns its paging: a list this short never pages. */
+	hideWhenShort: boolean
+}) {
 	const { pageIndex, pageSize } = model.state.pagination
 	const total = model.getRowCount()
+	if (
+		hideWhenShort &&
+		pageIndex === 0 &&
+		total <= Math.min(pageSize, recordTablePageSizes[0]!)
+	)
+		return null
 	return (
 		<div
 			css={{
@@ -140,11 +252,14 @@ export function RecordTablePagination({ model }: { model: Model }) {
 				)}{' '}
 				of {total}
 			</span>
-			<label>
+			<label
+				css={{ display: 'inline-flex', alignItems: 'center', gap: spacing.xs }}
+			>
 				Rows{' '}
 				<Select
 					size="sm"
 					aria-label="Rows per page"
+					css={{ width: 'auto' }}
 					value={pageSize}
 					onChange={(event) =>
 						model.setPagination({
@@ -153,36 +268,82 @@ export function RecordTablePagination({ model }: { model: Model }) {
 						})
 					}
 				>
-					{[10, 25, 50, 100].map((size) => (
+					{recordTablePageSizes.map((size) => (
 						<option key={size} value={size}>
 							{size}
 						</option>
 					))}
 				</Select>
 			</label>
-			<Button
-				type="button"
-				variant="secondary"
-				size="xs"
-				aria-label="Previous page"
-				disabled={!model.getCanPreviousPage()}
-				onClick={() => model.previousPage()}
+			<div
+				css={{
+					display: 'flex',
+					alignItems: 'center',
+					gap: spacing.sm,
+					whiteSpace: 'nowrap',
+				}}
 			>
-				‹
-			</Button>
-			<span>
-				Page {pageIndex + 1} of {Math.max(1, model.getPageCount())}
-			</span>
-			<Button
-				type="button"
-				variant="secondary"
-				size="xs"
-				aria-label="Next page"
-				disabled={!model.getCanNextPage()}
-				onClick={() => model.nextPage()}
-			>
-				›
-			</Button>
+				<Button
+					type="button"
+					variant="secondary"
+					size="xs"
+					aria-label="Previous page"
+					disabled={!model.getCanPreviousPage()}
+					onClick={() => model.previousPage()}
+				>
+					‹
+				</Button>
+				<span>
+					Page {pageIndex + 1} of {Math.max(1, model.getPageCount())}
+				</span>
+				<Button
+					type="button"
+					variant="secondary"
+					size="xs"
+					aria-label="Next page"
+					disabled={!model.getCanNextPage()}
+					onClick={() => model.nextPage()}
+				>
+					›
+				</Button>
+			</div>
 		</div>
 	)
+}
+
+/**
+ * The given rows in the visible columns. Cells export their sort/filter value:
+ * `row.values`, else string and number cells. A column whose cells are
+ * elements without a value exports blank.
+ */
+function recordTableCsv(
+	model: Model,
+	columns: Array<RecordTableColumn>,
+	rows: Array<RecordTableRow>,
+) {
+	const visible = columns.filter(
+		(column) =>
+			model.getColumn(column.key)!.getIsVisible() &&
+			// Neither sortable nor searchable: an action column with no data.
+			(column.sortable !== false || column.searchable !== false),
+	)
+	return recordTableCsvText(
+		visible.map((column) => column.label),
+		rows
+			.filter((row) => row.id !== '__new__')
+			.map((row) =>
+				visible.map((column) => recordTableCellValue(row, column.key)),
+			),
+	)
+}
+
+function downloadRecordTableCsv(csv: string, name: string) {
+	const url = URL.createObjectURL(
+		new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+	)
+	const link = document.createElement('a')
+	link.href = url
+	link.download = `${name}.csv`
+	link.click()
+	URL.revokeObjectURL(url)
 }

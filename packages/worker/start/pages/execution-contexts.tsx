@@ -289,6 +289,13 @@ function EnabledPage(props: {
 					{ key: 'chains', label: 'Chains' },
 					{ key: 'exposes', label: 'Exposes' },
 				]}
+				dataControls={{
+					pageSize: false,
+					// With more pages on the server, sorting would only reorder this one.
+					sorting: !payload.cursor && !payload.nextCursor,
+					visibilityKey: 'execution-contexts',
+					exportName: 'execution-contexts',
+				}}
 				rows={filtered.map((context) => ({
 					id: context.id,
 					href: links.buildDetailHref(context.id, search, currentHref),

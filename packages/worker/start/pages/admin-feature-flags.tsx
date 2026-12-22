@@ -1392,7 +1392,7 @@ export function AdminFeatureFlagsPage({
 						{ key: 'flag', label: 'Flag', primary: true, searchable: true },
 						{ key: 'rollout', label: 'Rollout' },
 						{ key: 'metric', label: 'Metric' },
-						{ key: 'overrides', label: 'Overrides' },
+						{ key: 'overrides', label: 'Overrides', sortType: 'number' },
 						{ key: 'updated', label: 'Updated' },
 					]}
 					rows={visibleFlags.map((flag) => {
@@ -1420,8 +1420,21 @@ export function AdminFeatureFlagsPage({
 									</span>
 								),
 							},
+							values: {
+								flag: flag.key,
+								rollout: summarizeRollout(flag).label,
+								metric: metric.label,
+								overrides: flag.orgOverrides.length + flag.overrides.length,
+								updated,
+							},
 						}
 					})}
+					dataControls={{
+						// Expand mode: paging could hide the selected flag's row.
+						pageSize: false,
+						visibilityKey: 'admin-feature-flags',
+						exportName: 'feature-flags',
+					}}
 					record={
 						selectedFlag && selectedMetric ? (
 							<FlagDetail

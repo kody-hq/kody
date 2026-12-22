@@ -1,5 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { stackCss } from '../components/layout.tsx'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { formatFindings } from '#client/routes/admin-codemods-shared.ts'
@@ -72,8 +71,22 @@ export function renderCodemodItemsTable(input: {
 			scrollHeight="28rem"
 			emptyLabel={input.emptyLabel ?? 'No items.'}
 			columns={codemodItemColumns}
+			// Live results stream in and history loads more on demand, so the
+			// loaded rows are partial: search them, but do not sort or page.
+			dataControls={{
+				search: { label: 'Search items' },
+				sorting: false,
+				pageSize: false,
+				exportName: 'codemod-items',
+				visibilityKey: 'admin-codemod-items',
+			}}
 			rows={input.items.map((item) => ({
 				id: item.id,
+				values: {
+					userId: item.userId,
+					changedPaths: item.changedPaths.join(' '),
+					error: item.error,
+				},
 				cells: {
 					kodyId: item.kodyId,
 					userId: <span css={clampedCellCss}>{item.userId}</span>,
@@ -106,30 +119,31 @@ export function renderRegisteredCodemodsPanel(
 					No package codemods are registered.
 				</p>
 			) : (
-				<ul
-					css={{
-						margin: 0,
-						paddingLeft: spacing.lg,
-						display: 'grid',
-						gap: spacing.sm,
+				<RecordTable
+					mode="none"
+					ariaLabel="Registered codemods"
+					columns={[
+						{ key: 'id', label: 'Codemod', primary: true },
+						{ key: 'description', label: 'Description' },
+					]}
+					dataControls={{
+						search: { label: 'Search codemods' },
+						exportName: 'registered-codemods',
+						visibilityKey: 'admin-registered-codemods',
 					}}
-				>
-					{codemods.map((codemod) => (
-						<li key={codemod.id} css={stackCss('xs')}>
-							<code css={{ fontSize: typography.fontSize.sm }}>
-								{codemod.id}
-							</code>
-							<p
-								css={{
-									margin: 0,
-									color: colors.textMuted,
-								}}
-							>
-								{codemod.description}
-							</p>
-						</li>
-					))}
-				</ul>
+					rows={codemods.map((codemod) => ({
+						id: codemod.id,
+						values: { id: codemod.id },
+						cells: {
+							id: (
+								<code css={{ fontSize: typography.fontSize.sm }}>
+									{codemod.id}
+								</code>
+							),
+							description: codemod.description,
+						},
+					}))}
+				/>
 			)}
 		</AccountManagementPanel>
 	)
@@ -182,15 +196,30 @@ export function RunHistoryPanel(input: {
 					ariaLabel="Codemod run history"
 					selectedId={selectedHistoryRunId}
 					columns={[
-						{ key: 'run', label: 'Run', primary: true },
+						{ key: 'run', label: 'Run ID', primary: true },
 						{ key: 'created', label: 'Created' },
 						{ key: 'codemod', label: 'Codemod' },
 						{ key: 'mode', label: 'Mode' },
 						{ key: 'status', label: 'Status' },
 						{ key: 'scope', label: 'Scope' },
 						{ key: 'initiatedBy', label: 'Initiated by' },
-						{ key: 'actions', label: 'Actions' },
+						{
+							key: 'actions',
+							label: 'Actions',
+							sortable: false,
+							searchable: false,
+						},
 					]}
+					dataControls={{
+						search: { label: 'Search runs' },
+						// Paging could hide the expanded run.
+						pageSize: false,
+						// The server sends the newest 50 runs; sorting part of the
+						// history would mislead.
+						sorting: runs.length < 50,
+						exportName: 'codemod-runs',
+						visibilityKey: 'admin-codemod-runs',
+					}}
 					rows={runs.map((run) => {
 						const revertConfirmActive = input.isRevertConfirmActive(run.id)
 						// Abandoned and failed apply runs can hold applied items
@@ -201,6 +230,13 @@ export function RunHistoryPanel(input: {
 							run.status !== 'running'
 						return {
 							id: run.id,
+							values: {
+								run: run.id,
+								created: run.createdAt,
+								codemod: run.codemodId,
+								scope: run.scopeUserId ?? 'fleet',
+								initiatedBy: run.initiatedByUserId,
+							},
 							cells: {
 								run: (
 									<code

@@ -126,25 +126,6 @@ export type CreditAttributionVisitorRow = {
 	}>
 }
 
-export function filterAndSortCreditAttributionVisitors(
-	rows: ReadonlyArray<CreditAttributionVisitorRow>,
-	search: string,
-	sort: 'credits' | 'username',
-): Array<CreditAttributionVisitorRow> {
-	const normalizedSearch = search.trim().toLocaleLowerCase()
-	return rows
-		.filter((row) =>
-			row.displayName.toLocaleLowerCase().includes(normalizedSearch),
-		)
-		.slice()
-		.sort((left, right) =>
-			sort === 'credits'
-				? right.creditsMicroUsd - left.creditsMicroUsd ||
-					left.displayName.localeCompare(right.displayName)
-				: left.displayName.localeCompare(right.displayName),
-		)
-}
-
 type CreditAttributionCumulativePoint = {
 	day: string
 	creditsMicroUsd: number
