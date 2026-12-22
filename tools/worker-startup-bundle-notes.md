@@ -69,6 +69,20 @@ segmenter on the first reaction. File icons, attachment previews and the Files
 route use media type constants without importing the page editor schemas. These
 changes reduced the homepage total to 594,970 gzip bytes.
 
+Named agents, meeting threads and link previews put the server build at
+38_199_861 bytes with main at `8bd53b022`. The manifest generator now visits the
+contents of each repeated parent just once. This avoids factories for children
+that only repeat inside that parent. It considers objects of at least 48
+characters and keeps a domain compact only when it saves at least 4,096
+characters. The same build measured 38_057_794 bytes with 235 fewer generated
+functions. The domain equality and independence checks still apply.
+
+Homepage preloads on this branch initially measured 601,258 gzip bytes. The
+native list of testimonials renders with the page. Motion controls load near the
+viewport. The reduced-motion pager initializes at hydration to reserve its
+height. After rebasing on `a32eb6672`, the homepage measured 598,876 gzip bytes
+and the server build measured 38_068_170 bytes. All budgets are unchanged.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,
