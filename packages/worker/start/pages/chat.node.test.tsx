@@ -654,7 +654,9 @@ test('a file spanning a chunk boundary uploads byte-exact parts under one id and
 
 test('mentions suggest participants once per username and teams at the caret, and preserve untrusted text literally', () => {
 	const room = snapshot()
-	expect(mentionSuggestions(room, '@mi', 3)?.options).toEqual(['@mira'])
+	expect(
+		mentionSuggestions(room, '@mi', 3)?.options.map((option) => option.tag),
+	).toEqual(['@mira'])
 	const participants = Array.from({ length: 12 }, (_, index) => ({
 		...room.participants[0]!,
 		actor: { ...person, username: `person-${index}` },
@@ -663,16 +665,18 @@ test('mentions suggest participants once per username and teams at the caret, an
 		{ ...room, participants },
 		'@',
 		1,
-	)?.options
-	expect(suggested).toHaveLength(8)
-	expect(suggested).toContain('@team/design')
+	)?.options.map((option) => option.tag)
+	expect(suggested).toHaveLength(14)
+	expect(suggested?.slice(0, 8)).toContain('@team/design')
 	expect(
 		mentionSuggestions(room, 'Talk to @team/de before shipping', 16),
-	).toEqual({ start: 8, end: 16, options: ['@team/design'] })
+	).toMatchObject({ start: 8, end: 16, options: [{ tag: '@team/design' }] })
 	expect(mentionSuggestions(room, 'name@mi', 7)).toBeNull()
-	expect(mentionSuggestions(room, '@mira,@team/s', 13)?.options).toEqual([
-		'@team/support',
-	])
+	expect(
+		mentionSuggestions(room, '@mira,@team/s', 13)?.options.map(
+			(option) => option.tag,
+		),
+	).toEqual(['@team/support'])
 	const html = renderToStaticMarkup(
 		<div>
 			{messageText(
@@ -847,7 +851,9 @@ test('a renamed recipient can still approve, but a reassigned handle cannot answ
 
 test('mention and question tools follow separate permissions, including typed handles and ordinary links', () => {
 	const people = snapshot({ room: roomWith('read', 'write', 'mention', 'ask') })
-	expect(mentionSuggestions(people, '@', 1)?.options).toEqual(['@mira'])
+	expect(
+		mentionSuggestions(people, '@', 1)?.options.map((option) => option.tag),
+	).toEqual(['@mira'])
 	expect(restrictedMention(people.room, 'Ask @mira, (@Team/design).')).toBe(
 		'@Team/design',
 	)
@@ -863,10 +869,9 @@ test('mention and question tools follow separate permissions, including typed ha
 	const teams = snapshot({
 		room: roomWith('read', 'write', 'mention_team', 'request_approval'),
 	})
-	expect(mentionSuggestions(teams, '@', 1)?.options).toEqual([
-		'@team/design',
-		'@team/support',
-	])
+	expect(
+		mentionSuggestions(teams, '@', 1)?.options.map((option) => option.tag),
+	).toEqual(['@team/design', '@team/support'])
 	expect(restrictedMention(teams.room, 'Ping @team/design and @mira.')).toBe(
 		'@mira',
 	)

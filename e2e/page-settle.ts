@@ -1,5 +1,32 @@
 import type { Page } from '@playwright/test'
 
+/** Include shifts during recent input, which a field CLS score excludes. */
+export async function observeLayoutShifts(page: Page) {
+	const read = await page.evaluateHandle(() => {
+		const shifts: Array<PerformanceEntry> = []
+		const observer = new PerformanceObserver((entries) =>
+			shifts.push(...entries.getEntries()),
+		)
+		observer.observe({ type: 'layout-shift' })
+		return async () => {
+			await new Promise(requestAnimationFrame)
+			await new Promise(requestAnimationFrame)
+			shifts.push(...observer.takeRecords())
+			observer.disconnect()
+			return shifts.map(
+				(entry) => (entry as PerformanceEntry & { value: number }).value,
+			)
+		}
+	})
+	return async () => {
+		try {
+			return await read.evaluate((finish) => finish())
+		} finally {
+			await read.dispose()
+		}
+	}
+}
+
 /**
  * Wait for entrance animations to settle before sampling colours.
  *

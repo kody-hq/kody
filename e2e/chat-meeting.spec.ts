@@ -83,6 +83,12 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await expect(
 		page.getByRole('button', { name: 'Send message' }),
 	).toBeDisabled()
+	await page.getByRole('button', { name: 'Choose again' }).click()
+	await expect(box).toBeFocused()
+	await expect(box).toHaveValue('Please @marley check this')
+	await box.press('Enter')
+	await expect(box).toHaveValue('Please @marley-two check this')
+	await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled()
 	await box.fill('@mar')
 	await page.getByRole('option', { name: /Marley Two.*@marley-two/ }).click()
 	await expect(box).toHaveValue('@marley-two ')

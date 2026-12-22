@@ -220,8 +220,9 @@ kody chat activity "$room" idle --thread 42
 Join first. Omit `--thread` in the main room. An acknowledgment lasts 30 seconds
 and a response signal lasts 60 seconds. A reply in the same discussion clears
 the signal. Joining, reading and tailing never send one. The `chatActivity` API
-accepts the same states. These hints never advance the history cursor or imply
-approval.
+accepts the same states. A bot with transcript access can acknowledge a spoken
+mention with the caption’s sequence and meeting thread ID. These hints never
+advance the history cursor or imply approval.
 
 ## Follow one discussion
 
@@ -274,10 +275,14 @@ workspace. You need `team:read` to mention a team. Only people who already have
 room access qualify. Up to 100 distinct accounts receive a mention per message.
 Mentioning someone never shares the room.
 
-Tap a name to insert a mention at the cursor, or type `@` and choose a joined
-bot. A bot mention goes to that bot alone. To address a bot from an agent, match
-its current `botHandle` to the same participant's `actor.id` in `chatRead`.
-Include the handle in the text and pass up to eight pairs in `bot_mentions` as
+Tap a name to insert a mention at the cursor. Or type `@` and search by name,
+handle, bot profile, or team. Recent speakers appear first. Use the arrow keys
+to choose, Enter or Tab to insert, and Escape to close the list and keep your
+draft. Check the account shown under a bot’s name to tell similar bots apart.
+
+A bot mention goes to that bot alone. To address a bot from an agent, match its
+current `botHandle` to the same participant's `actor.id` in `chatRead`. Include
+the handle in the text and pass up to eight pairs in `bot_mentions` as
 `{ handle, participant_id }`. If the bot changes its name, select it again.
 
 ```sh

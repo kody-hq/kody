@@ -1,6 +1,16 @@
 /** @jsxImportSource @emotion/react */
-import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
-import { maxBotMentions } from '@kody-internal/shared/chat-mentions.ts'
+import {
+	useEffectEvent,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	type Ref,
+} from 'react'
+import {
+	chatMentions,
+	maxBotMentions,
+} from '@kody-internal/shared/chat-mentions.ts'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
@@ -14,12 +24,7 @@ import type {
 	ChatMessage,
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
-import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	ClipRecorder,
 	DraftFile,
@@ -30,10 +35,14 @@ import {
 	bindBotMentions,
 	joinedBots,
 	mentionEdit,
+	mentionRange,
+	type MentionOption,
 	mentionSuggestions,
 	messageText,
+	refreshSuggestions,
 	restrictedMention,
 } from './mentions.tsx'
+import { MentionPicker } from './mention-picker.tsx'
 import { ActivityLine, typingSignal } from './activity.tsx'
 import type { ChatSession } from './session.ts'
 import {
@@ -249,8 +258,14 @@ export function Composer({
 	const changedBot = pinned.find(
 		({ handle, participant_id }) => bots.get(handle)?.id !== participant_id,
 	)
-	const [caret, setCaret] = useState<number | null>(null)
-	const [choice, setChoice] = useState(0)
+	const [search, setSearch] = useState<{
+		caret: number
+		recent: ReadonlyMap<string, number>
+		matches: ReturnType<typeof mentionSuggestions>
+	} | null>(null)
+	const [selected, setSelected] = useState(0)
+	const [composing, setComposing] = useState(false)
+	const dismissed = useRef<number | null>(null)
 	const [reply, setReply] = useState<ChatMessage | null>(null)
 	const [question, setQuestion] = useState<Question | null>(null)
 	const [editingQuestion, setEditingQuestion] = useState(false)
@@ -305,11 +320,20 @@ export function Composer({
 		!pending &&
 		!recording &&
 		(!!text.trim() || (files.length > 0 && !question))
-	const mentions =
-		import.meta.env.SSR || busy
-			? null
-			: mentionSuggestions(snapshot, text, caret)
-	const selected = mentions ? choice % mentions.options.length : 0
+	const searching =
+		!import.meta.env.SSR &&
+		!busy &&
+		!composing &&
+		(canMention || canMentionTeam) &&
+		search !== null
+	const { participants, teamSlugs } = snapshot
+	const mentions = useMemo(
+		() =>
+			searching
+				? refreshSuggestions(search.matches, { room, participants, teamSlugs })
+				: null,
+		[searching, search, room, participants, teamSlugs],
+	)
 	const signal = !import.meta.env.SSR && canCompose && canType(snapshot)
 	const typing = useMemo(
 		() => (signal ? typingSignal(session, threadId) : undefined),
@@ -342,6 +366,60 @@ export function Composer({
 		}
 	}, [text, pinned, canCompose])
 
+	function dismiss(
+		position: number | null = input.current?.selectionStart ?? null,
+	) {
+		dismissed.current = position
+		setSearch(null)
+	}
+	function suggest(
+		value: string,
+		position: number | null,
+		recent = search?.recent,
+	) {
+		dismissed.current = null
+		if (
+			position === null ||
+			(!canMention && !canMentionTeam) ||
+			!mentionRange(value, position)
+		) {
+			dismiss(position)
+			return
+		}
+		if (!recent) {
+			const order = new Map<string, number>()
+			if (reply) order.set(reply.actor.id, 0)
+			for (const event of snapshot.events.slice(-50).reverse())
+				if (event.type === 'message' && !order.has(event.actor.id))
+					order.set(event.actor.id, order.size)
+			recent = order
+		}
+		setSearch({
+			caret: position,
+			recent,
+			matches: mentionSuggestions(snapshot, value, position, recent),
+		})
+		setSelected(0)
+	}
+	// A collapsed caret move (including a phone's selection handle) can
+	// fire selectionchange without a React select event.
+	function followCaret(node: HTMLTextAreaElement) {
+		if (node.selectionStart !== node.selectionEnd) dismiss(null)
+		else if (
+			node.selectionStart !== dismissed.current &&
+			node.selectionStart !== search?.caret
+		)
+			suggest(node.value, node.selectionStart)
+	}
+	const trackCaret = useEffectEvent(() => {
+		const node = input.current
+		if (node && node === document.activeElement) followCaret(node)
+	})
+	useResourceLifetime(() => {
+		const node = canCompose ? input.current : null
+		node?.addEventListener('selectionchange', trackCaret)
+		return () => node?.removeEventListener('selectionchange', trackCaret)
+	}, [canCompose])
 	function change(
 		value: string,
 		position: number | null = null,
@@ -351,8 +429,8 @@ export function Composer({
 		clientId.current = null
 		setText(value)
 		setPinned(bindBotMentions(bots, value, bindings.current, selection))
-		setCaret(position)
-		setChoice(0)
+		if (selection) dismiss(position)
+		else suggest(value, position)
 	}
 	function insert(
 		next: string,
@@ -360,7 +438,7 @@ export function Composer({
 		selection?: { tag: string; botId: string | null },
 	) {
 		if (next.length > 16_000) {
-			setCaret(null)
+			dismiss()
 			task.setError('Trim this message before adding a mention.')
 			return
 		}
@@ -374,7 +452,7 @@ export function Composer({
 		tag: string,
 		from?: number,
 		to?: number,
-		botId = bots.get(tag.slice(1))?.id ?? null,
+		botId: string | null = null,
 	) {
 		if (busy || !input.current) return
 		const { value, position } = mentionEdit(
@@ -385,6 +463,81 @@ export function Composer({
 			from !== undefined,
 		)
 		insert(value, position, { tag, botId })
+	}
+	function accept(option: MentionOption) {
+		if (!mentions || option.unavailable) return
+		pick(
+			option.tag,
+			mentions.start,
+			mentions.end,
+			option.actor?.kind === 'agent' ? option.actor.id : null,
+		)
+	}
+	function togglePicker() {
+		const node = input.current
+		if (!node) return
+		const { selectionStart: start, selectionEnd: end } = node
+		if (start === end && mentionRange(text, start)) {
+			node.focus({ preventScroll: true })
+			if (mentions) dismiss(start)
+			else suggest(text, start)
+			return
+		}
+		const prefix =
+			text.slice(0, start) +
+			(start && !/[\s,([{"'“‘]/.test(text[start - 1]!) ? ' ' : '') +
+			(canMention ? '@' : '@team/')
+		const after = text.slice(end)
+		insert(
+			prefix + (/^[\p{L}\p{N}@_-]/u.test(after) ? ' ' : '') + after,
+			prefix.length,
+		)
+	}
+	function reviewMention() {
+		const node = input.current
+		if (!node || !changedBot || busy || !canMention) return
+		// Position the caret just after @. Keep the old text until the
+		// sender explicitly picks a replacement, including after a rename.
+		for (const { team, handle: name, mention, end } of chatMentions(text)) {
+			if (team || name !== changedBot.handle) continue
+			const position = end - mention.length + 1
+			node.focus({ preventScroll: true })
+			node.setSelectionRange(position, position)
+			suggest(text, position, new Map([[changedBot.participant_id, 0]]))
+			break
+		}
+	}
+	function draftNotice() {
+		if (restriction)
+			return {
+				type: 'warning' as const,
+				text: restriction,
+				review: changedBot && canMention && !busy ? reviewMention : undefined,
+			}
+		if (searching && !mentions) {
+			const team =
+				!canMention ||
+				mentionRange(text, search.caret)?.query.startsWith('@team/')
+			return {
+				type: 'hint' as const,
+				text: team
+					? 'No matching teams.'
+					: 'No room matches. You can still type a full @username.',
+			}
+		}
+		if (!botMentions) return
+		const textLabel = botMentions
+			.map(({ handle: tag }) => {
+				const actor = bots.get(tag)!
+				return (
+					handle(tag) +
+					' · ' +
+					handle(actor.username) +
+					(actor.profile ? ' / ' + actor.profile : '')
+				)
+			})
+			.join(', ')
+		return { type: 'agent' as const, text: textLabel }
 	}
 	function attach(incoming: Array<File>) {
 		if (!canUpload || busy || recording || !incoming.length) return
@@ -410,7 +563,7 @@ export function Composer({
 
 	useImperativeHandle(ref, () => ({
 		attach,
-		mention: (tag, botId) => pick(tag, undefined, undefined, botId),
+		mention: (tag, botId) => pick(tag, mentions?.start, mentions?.end, botId),
 		reply(message) {
 			if (busy) return
 			clientId.current = null
@@ -516,10 +669,11 @@ export function Composer({
 				send()
 			}}
 			css={{
-				...stackCss('sm'),
+				display: 'flex',
+				flexDirection: 'column',
+				gap: spacing.sm,
 				flex: 'none',
 				maxHeight: 'min(55dvh, 32rem)',
-				overflowY: 'auto',
 				padding: `${spacing.sm} ${spacing.lg} max(${spacing.md}, env(safe-area-inset-bottom))`,
 				[narrowChat]: {
 					paddingInline: spacing.sm,
@@ -527,331 +681,318 @@ export function Composer({
 				},
 			}}
 		>
-			<ActivityLine snapshot={snapshot} threadId={threadId} />
-			{!import.meta.env.SSR && pending ? (
-				<Stack gap="xs" role={pending.error ? 'alert' : 'status'}>
-					<Inline gap="sm" css={muted}>
-						<strong>
-							<bdi>{snapshot.self.name}</bdi>
-						</strong>
-						{pending.replyTo ? chatIcon('reply', 15) : null}
+			<div
+				css={{
+					...stackCss('sm'),
+					overflowY: 'auto',
+					minHeight: 0,
+					'&:empty': { display: 'none' },
+				}}
+			>
+				{!import.meta.env.SSR && pending ? (
+					<Stack gap="xs" role={pending.error ? 'alert' : 'status'}>
+						<Inline gap="sm" css={muted}>
+							<strong>
+								<bdi>{snapshot.self.name}</bdi>
+							</strong>
+							{pending.replyTo ? chatIcon('reply', 15) : null}
+							{pending.error ? (
+								<>
+									<span css={{ color: colors.warningText }}>
+										Send unconfirmed
+									</span>
+									<Button
+										type="button"
+										size="xs"
+										variant="secondary"
+										disabled={locked || !!restrictedMention(room, pending.text)}
+										onClick={() => void session.sendText(pending, threadId)}
+									>
+										Retry
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										variant="ghost"
+										onClick={() => session.discardText(threadId)}
+									>
+										Discard
+									</Button>
+								</>
+							) : (
+								'Sending…'
+							)}
+						</Inline>
+						<div
+							dir="auto"
+							css={{
+								whiteSpace: 'pre-wrap',
+								overflowWrap: 'anywhere',
+								maxHeight: '12dvh',
+								overflowY: 'auto',
+							}}
+						>
+							{messageText(pending.text)}
+						</div>
 						{pending.error ? (
-							<>
-								<span css={{ color: colors.warningText }}>
-									Send unconfirmed
-								</span>
-								<Button
-									type="button"
-									size="xs"
-									variant="secondary"
-									disabled={locked || !!restrictedMention(room, pending.text)}
-									onClick={() => void session.sendText(pending, threadId)}
-								>
-									Retry
-								</Button>
-								<Button
-									type="button"
-									size="xs"
-									variant="ghost"
-									onClick={() => session.discardText(threadId)}
-								>
-									Discard
-								</Button>
-							</>
-						) : (
-							'Sending…'
-						)}
-					</Inline>
-					<div
-						dir="auto"
-						css={{
-							whiteSpace: 'pre-wrap',
-							overflowWrap: 'anywhere',
-							maxHeight: '12dvh',
-							overflowY: 'auto',
-						}}
-					>
-						{messageText(pending.text)}
-					</div>
-					{pending.error ? (
-						<span css={{ ...muted, overflowWrap: 'anywhere' }}>
-							{pending.error}
+							<span css={{ ...muted, overflowWrap: 'anywhere' }}>
+								{pending.error}
+							</span>
+						) : null}
+					</Stack>
+				) : null}
+				{task.error ? (
+					<ChatError message={task.error} dismiss={() => task.setError(null)} />
+				) : null}
+				{reply ? (
+					<Inline wrap={false} css={{ ...muted, paddingInline: spacing.sm }}>
+						{chatIcon('reply', 15)}
+						<span css={{ ...clipped, flex: 1 }}>
+							Replying to{' '}
+							<strong>
+								<ActorName actor={reply.actor} />
+							</strong>{' '}
+							· {reply.text || reply.attachments[0]?.name}
 						</span>
-					) : null}
-				</Stack>
-			) : null}
-			{task.error ? (
-				<ChatError message={task.error} dismiss={() => task.setError(null)} />
-			) : null}
-			{restriction ? (
-				<span role="status" css={muted}>
-					{restriction}
-				</span>
-			) : null}
-			{reply ? (
-				<Inline wrap={false} css={{ ...muted, paddingInline: spacing.sm }}>
-					{chatIcon('reply', 15)}
-					<span css={{ ...clipped, flex: 1 }}>
-						Replying to{' '}
-						<strong>
-							<ActorName actor={reply.actor} />
-						</strong>{' '}
-						· {reply.text || reply.attachments[0]?.name}
-					</span>
-					<Button
-						type="button"
-						variant="ghost"
-						size="xs"
-						iconOnly
-						aria-label="Cancel reply"
-						disabled={busy}
-						onClick={() => {
-							clientId.current = null
-							setReply(null)
-						}}
-					>
-						{renderIcon('close')}
-					</Button>
-				</Inline>
-			) : null}
-			{question ? (
-				<Inline wrap={false}>
-					<span css={{ ...clipped, ...muted, flex: 1 }}>
-						{question.approval ? 'Approval' : 'Question'} for{' '}
-						{handle(question.to)} · {question.choices.join(' / ')}
-					</span>
-					{!blockedQuestion ? (
 						<Button
 							type="button"
-							variant="secondary"
+							variant="ghost"
 							size="xs"
+							iconOnly
+							aria-label="Cancel reply"
 							disabled={busy}
-							onClick={() => setEditingQuestion(true)}
-						>
-							Edit
-						</Button>
-					) : null}
-					<Button
-						type="button"
-						variant="ghost"
-						size="xs"
-						iconOnly
-						disabled={busy}
-						aria-label="Remove question"
-						onClick={() => {
-							clientId.current = null
-							setQuestion(null)
-						}}
-					>
-						{renderIcon('close')}
-					</Button>
-				</Inline>
-			) : null}
-			{files.length ? (
-				<Inline align="start" css={{ maxHeight: '20dvh', overflowY: 'auto' }}>
-					{files.map(({ id, file }) => (
-						<DraftFile
-							key={id}
-							file={file}
-							disabled={busy || recording}
-							remove={() => {
+							onClick={() => {
 								clientId.current = null
-								offsets.current.delete(id)
-								setFiles(files.filter((item) => item.id !== id))
+								setReply(null)
 							}}
-						/>
-					))}
-				</Inline>
-			) : null}
-			{progress !== null ? (
-				<Inline>
-					<progress
-						aria-label="Uploading attachments"
-						value={progress}
-						max={1}
-						css={{ flex: 1 }}
-					/>
-					<span>{Math.round(progress * 100)}%</span>
-					<Button
-						type="button"
-						variant="ghost"
-						size="xs"
-						onClick={() => sending.current?.abort()}
-					>
-						Cancel upload
-					</Button>
-				</Inline>
-			) : null}
-			{botMentions && !restriction ? (
-				<Inline
-					gap="sm"
-					css={{ ...muted, fontSize: typography.fontSize.xs }}
-					role="status"
-				>
-					{renderIcon('robot', { size: '14px' })}
-					{botMentions.map(({ handle: tag }) => {
-						const actor = bots.get(tag)!
-						return (
-							<span key={tag} css={clipped}>
-								<bdi>{handle(tag)}</bdi> · <bdi>{handle(actor.username)}</bdi>
-								{actor.profile ? ' / ' + actor.profile : ''}
-							</span>
-						)
-					})}
-				</Inline>
-			) : null}
-			{mentions ? (
-				<Inline
-					gap="xs"
-					id={`${prefix}-mentions`}
-					role="listbox"
-					aria-label="Mention suggestions"
-					css={{
-						padding: spacing.sm,
-						background: colors.background,
-						borderRadius: radius.md,
-					}}
-				>
-					{mentions.options.map((option, index) => {
-						const actor = bots.get(option.slice(1))
-						return (
+						>
+							{renderIcon('close')}
+						</Button>
+					</Inline>
+				) : null}
+				{question ? (
+					<Inline wrap={false}>
+						<span css={{ ...clipped, ...muted, flex: 1 }}>
+							{question.approval ? 'Approval' : 'Question'} for{' '}
+							{handle(question.to)} · {question.choices.join(' / ')}
+						</span>
+						{!blockedQuestion ? (
 							<Button
-								key={option}
 								type="button"
+								variant="secondary"
 								size="xs"
-								id={`${prefix}-mention-${index}`}
-								role="option"
-								tabIndex={-1}
-								aria-selected={index === selected}
-								variant={index === selected ? 'primary' : 'ghost'}
-								onMouseDown={(event) => event.preventDefault()}
-								title={
-									actor
-										? actor.name +
-											' · ' +
-											handle(actor.username) +
-											(actor.profile ? ' · ' + actor.profile : '')
-										: undefined
-								}
-								css={{ maxWidth: '100%', minWidth: 0 }}
-								onClick={() => pick(option, mentions.start, mentions.end)}
+								disabled={busy}
+								onClick={() => setEditingQuestion(true)}
 							>
-								{actor ? (
-									<>
-										{renderIcon('robot', { size: '14px' })}
-										<span css={clipped}>
-											<bdi>{actor.name}</bdi> · {option} ·{' '}
-											{handle(actor.username)}
-										</span>
-									</>
-								) : (
-									option
-								)}
+								Edit
 							</Button>
-						)
-					})}
-				</Inline>
-			) : null}
-			{/* Keep focus and the live recorder mounted when Redact inserts
-			    suggestions, reply context, or upload status ahead of them. */}
-			<Textarea
-				key="message"
-				ref={input}
-				id={`${prefix}-composer`}
-				aria-label={threadId ? 'Reply in thread' : 'Message'}
-				autoComplete="off"
-				aria-autocomplete={canMention || canMentionTeam ? 'list' : undefined}
-				aria-controls={mentions ? `${prefix}-mentions` : undefined}
-				aria-activedescendant={
-					mentions ? `${prefix}-mention-${selected}` : undefined
-				}
-				rows={1}
-				maxLength={16_000}
-				placeholder={
-					locked
-						? 'Conversation paused'
-						: question
-							? 'What would you like to ask?'
-							: threadId
-								? 'Reply in thread'
-								: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
-				}
-				value={text}
-				readOnly={busy}
-				onBlur={() => typing?.(false)}
-				aria-describedby={`${prefix}-compose-help`}
-				onChange={(event) =>
-					change(event.currentTarget.value, event.currentTarget.selectionStart)
-				}
-				onSelect={(event) =>
-					setCaret(
-						event.currentTarget.selectionStart ===
-							event.currentTarget.selectionEnd
-							? event.currentTarget.selectionStart
-							: null,
-					)
-				}
-				onPaste={(event) => {
-					if (canUpload && event.clipboardData.files.length) {
-						event.preventDefault()
-						attach(Array.from(event.clipboardData.files))
-					}
+						) : null}
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							iconOnly
+							disabled={busy}
+							aria-label="Remove question"
+							onClick={() => {
+								clientId.current = null
+								setQuestion(null)
+							}}
+						>
+							{renderIcon('close')}
+						</Button>
+					</Inline>
+				) : null}
+				{files.length ? (
+					<Inline align="start" css={{ maxHeight: '20dvh', overflowY: 'auto' }}>
+						{files.map(({ id, file }) => (
+							<DraftFile
+								key={id}
+								file={file}
+								disabled={busy || recording}
+								remove={() => {
+									clientId.current = null
+									offsets.current.delete(id)
+									setFiles(files.filter((item) => item.id !== id))
+								}}
+							/>
+						))}
+					</Inline>
+				) : null}
+				{progress !== null ? (
+					<Inline>
+						<progress
+							aria-label="Uploading attachments"
+							value={progress}
+							max={1}
+							css={{ flex: 1 }}
+						/>
+						<span>{Math.round(progress * 100)}%</span>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onClick={() => sending.current?.abort()}
+						>
+							Cancel upload
+						</Button>
+					</Inline>
+				) : null}
+			</div>
+			<ActivityLine
+				snapshot={snapshot}
+				threadId={threadId}
+				notice={draftNotice()}
+			/>
+			<div
+				css={{
+					position: 'relative',
+					display: 'grid',
+					gridTemplateColumns: 'minmax(0,1fr)',
+					flex: 'none',
 				}}
-				onKeyDown={(event) => {
-					if (event.nativeEvent.isComposing || busy) return
-					if (mentions) {
-						const count = mentions.options.length
-						if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			>
+				{mentions ? (
+					<MentionPicker
+						prefix={prefix}
+						suggestions={mentions}
+						selected={selected}
+						choose={setSelected}
+						pick={accept}
+					/>
+				) : null}
+				<Textarea
+					key="message"
+					ref={input}
+					id={`${prefix}-composer`}
+					aria-label={threadId ? 'Reply in thread' : 'Message'}
+					autoComplete="off"
+					aria-autocomplete={canMention || canMentionTeam ? 'list' : undefined}
+					aria-controls={mentions ? `${prefix}-mentions` : undefined}
+					aria-activedescendant={
+						mentions
+							? `${prefix}-mention-${mentions.options[selected]!.tag}`
+							: undefined
+					}
+					rows={1}
+					maxLength={16_000}
+					placeholder={
+						locked
+							? 'Conversation paused'
+							: question
+								? 'What would you like to ask?'
+								: threadId
+									? 'Reply in thread'
+									: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
+					}
+					value={text}
+					readOnly={busy}
+					onBlur={() => {
+						typing?.(false)
+						dismiss()
+					}}
+					onCompositionStart={() => setComposing(true)}
+					onCompositionEnd={(event) => {
+						setComposing(false)
+						suggest(
+							event.currentTarget.value,
+							event.currentTarget.selectionStart,
+						)
+					}}
+					aria-describedby={`${prefix}-compose-help`}
+					onChange={(event) =>
+						change(
+							event.currentTarget.value,
+							event.currentTarget.selectionStart,
+						)
+					}
+					onKeyUp={({ currentTarget, key }) => {
+						// Keyup can precede the browser’s batched selectionchange.
+						if (/^(ArrowLeft|ArrowRight|Home|End)$/.test(key))
+							followCaret(currentTarget)
+					}}
+					onPaste={(event) => {
+						if (canUpload && event.clipboardData.files.length) {
 							event.preventDefault()
-							setChoice(
-								(selected + (event.key === 'ArrowDown' ? 1 : count - 1)) %
-									count,
-							)
-							return
+							attach(Array.from(event.clipboardData.files))
 						}
+					}}
+					onKeyDown={(event) => {
 						if (
-							(event.key === 'Enter' || event.key === 'Tab') &&
-							!event.ctrlKey &&
-							!event.metaKey &&
-							!event.shiftKey
-						) {
-							event.preventDefault()
-							pick(mentions.options[selected]!, mentions.start, mentions.end)
+							event.nativeEvent.isComposing ||
+							composing ||
+							event.keyCode === 229 ||
+							busy
+						)
 							return
-						}
-						if (event.key === 'Escape') {
+						if (searching && event.key === 'Escape') {
 							event.preventDefault()
 							event.stopPropagation()
-							setCaret(null)
+							dismiss()
 							return
 						}
-					}
-					if (event.key === 'Escape' && reply) {
-						event.preventDefault()
-						event.stopPropagation()
-						clientId.current = null
-						setReply(null)
-					}
-					if (
-						event.key === 'Enter' &&
-						!event.shiftKey &&
-						!event.altKey &&
-						(event.metaKey ||
-							event.ctrlKey ||
-							!matchMedia('(pointer: coarse)').matches)
-					) {
-						event.preventDefault()
-						send()
-					}
-				}}
-				css={{
-					minHeight: '2.8rem',
-					maxHeight: 'min(22dvh, 12rem)',
-					resize: 'none',
-					'--control-padding-y': spacing.sm,
-					'--control-padding-x': spacing.md,
-				}}
-			/>
+						if (mentions) {
+							const count = mentions.options.length
+							if (
+								!event.altKey &&
+								!event.shiftKey &&
+								!event.ctrlKey &&
+								!event.metaKey &&
+								(event.key === 'ArrowDown' || event.key === 'ArrowUp')
+							) {
+								event.preventDefault()
+								const step = event.key === 'ArrowDown' ? 1 : count - 1
+								let index = selected
+								do {
+									index = (index + step) % count
+								} while (
+									index !== selected &&
+									mentions.options[index]!.unavailable
+								)
+								setSelected(index)
+								return
+							}
+							if (
+								(event.key === 'Enter' ||
+									(event.key === 'Tab' &&
+										!mentions.options[selected]!.unavailable)) &&
+								!event.ctrlKey &&
+								!event.metaKey &&
+								!event.altKey &&
+								!event.shiftKey
+							) {
+								event.preventDefault()
+								accept(mentions.options[selected]!)
+								return
+							}
+						}
+						if (event.key === 'Escape' && reply) {
+							event.preventDefault()
+							event.stopPropagation()
+							clientId.current = null
+							setReply(null)
+						}
+						if (
+							event.key === 'Enter' &&
+							!event.shiftKey &&
+							!event.altKey &&
+							(event.metaKey ||
+								event.ctrlKey ||
+								!matchMedia('(pointer: coarse)').matches)
+						) {
+							event.preventDefault()
+							send()
+						}
+					}}
+					css={{
+						minHeight: '2.8rem',
+						maxHeight: 'min(22dvh, 12rem)',
+						resize: 'none',
+						'--control-padding-y': spacing.sm,
+						'--control-padding-x': spacing.md,
+					}}
+				/>
+			</div>
 			{canUpload ? (
 				<input
 					type="file"
@@ -895,17 +1036,10 @@ export function Composer({
 											: mentionLabel
 									}
 									disabled={busy}
-									onClick={() => {
-										const start = input.current?.selectionStart ?? text.length
-										const prefix =
-											text.slice(0, start) +
-											(start && !/\s/.test(text[start - 1]!) ? ' ' : '') +
-											(canMention ? '@' : '@team/')
-										insert(
-											prefix + text.slice(input.current?.selectionEnd ?? start),
-											prefix.length,
-										)
-									}}
+									aria-haspopup="listbox"
+									aria-expanded={!!mentions}
+									onMouseDown={(event) => event.preventDefault()}
+									onClick={togglePicker}
 								>
 									<span css={{ fontSize: '1.05rem' }}>@</span>
 								</Button>
@@ -942,12 +1076,15 @@ export function Composer({
 						...muted,
 						fontSize: typography.fontSize.xs,
 						marginInlineStart: 'auto',
+						...clipped,
+						flex: 1,
+						textAlign: 'end',
 						'@container composer (max-width: 560px)': { display: 'none' },
 						'@media (pointer: coarse)': { display: 'none' },
 					}}
 				>
 					{mentions
-						? '↑↓ to choose · Tab to insert'
+						? '↑↓ Choose · Tab Insert · Esc Close'
 						: 'Shift + Enter for a new line'}
 				</span>
 				{!recording ? (

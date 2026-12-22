@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { chatMentions } from '@kody-internal/shared/chat-mentions.ts'
 import { chatLinks } from '#universal/chat-links.ts'
 import type {
+	ChatActor,
 	ChatBotMention,
 	ChatParticipant,
 	ChatSnapshot,
@@ -26,10 +27,7 @@ export function restrictedMention(room: ChatSnapshot['room'], text: string) {
 	}
 }
 
-export function messageText(
-	text: string,
-	{ links, previews } = chatLinks(text),
-) {
+export function messageText(text: string, { links } = chatLinks(text)) {
 	if (!text.includes('@') && !links.length) return text
 	const output: Array<ReactNode> = []
 	let start = 0
@@ -39,7 +37,6 @@ export function messageText(
 			const link = links[nextLink]!
 			if (link.end > offset) break
 			if (link.start < start) continue
-			const preview = previews.find((item) => item.href === link.href)
 			output.push(text.slice(start, link.start))
 			output.push(
 				<a
@@ -53,11 +50,7 @@ export function messageText(
 						textUnderlineOffset: '0.15em',
 					}}
 				>
-					<bdi>
-						{preview?.target.kind === 'x'
-							? preview.target.url.slice(8)
-							: link.href}
-					</bdi>
+					<bdi>{link.href}</bdi>
 				</a>,
 			)
 			start = link.end
@@ -125,17 +118,21 @@ export function bindBotMentions(
 	return result
 }
 
-function mentionRange(text: string, caret: number) {
-	const match = /(?:^|[\s,])[([{"'“‘]*(@(?:team\/)?[a-z0-9-]*)$/i.exec(
-		text.slice(0, caret),
-	)
+export function mentionRange(text: string, caret: number) {
+	const match =
+		/(?:^|[\s,])[([{"'“‘]*(@(?:team\/)?(?:[\p{L}\p{N}\p{M}_-]|[’'](?=\p{L}))*)$/iu.exec(
+			text.slice(0, caret),
+		)
 	if (!match?.[1]) return
 	const query = match[1].toLowerCase()
-	const start = caret - query.length
+	const start = caret - match[1].length
 	const end =
 		start +
-		(/^@(?:team\/)?[a-z0-9-]*/i.exec(text.slice(start))?.[0].length ??
-			query.length)
+		(/^@(?:team\/)?(?:[\p{L}\p{N}\p{M}_-]|[’'](?=\p{L}))*/iu.exec(
+			text.slice(start),
+		)?.[0].length ?? query.length)
+	// Don't offer to replace part of a link, email address or Markdown label.
+	if (/^[/.]\w/.test(text.slice(end)) || text.startsWith('](', end)) return
 	return { query, start, end }
 }
 
@@ -163,41 +160,106 @@ export function mentionEdit(
 	}
 }
 
+export type MentionOption = {
+	tag: string
+	actor?: ChatActor
+	unavailable?: boolean
+}
+
+type Roster = Pick<ChatSnapshot, 'room' | 'participants' | 'teamSlugs'>
+
+function mentionDirectory({ room, participants, teamSlugs }: Roster) {
+	const directory = new Map<string, ChatActor | undefined>()
+	if (room.actions.includes('mention')) {
+		for (const participant of participants) {
+			const tag = mentionHandle(participant)
+			if (tag && !directory.has(tag)) directory.set(tag, participant.actor)
+		}
+	}
+	if (room.actions.includes('mention_team'))
+		for (const slug of teamSlugs) directory.set('@team/' + slug, undefined)
+	return directory
+}
+
+// Keep the rows under the pointer and keyboard highlight still until the
+// sender edits the query. Never substitute a new owner for a visible handle.
+export function refreshSuggestions(
+	matches: ReturnType<typeof mentionSuggestions>,
+	current: Roster,
+) {
+	if (!matches) return null
+	const directory = mentionDirectory(current)
+	const options = matches.options.map((option): MentionOption => {
+		const { actor, tag } = option
+		const available = directory.has(tag) && directory.get(tag)?.id === actor?.id
+		return available ? option : { ...option, unavailable: true }
+	})
+	return { ...matches, options }
+}
+
+export function foldMention(value: string) {
+	return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+}
+
+function matchScore(query: string, name: string, actor?: ChatActor) {
+	if (!query || name === query) return 0
+	const labels = actor
+		? [foldMention(actor.name)]
+		: [name.slice('team/'.length)]
+	if (actor?.kind === 'agent' && actor.profile)
+		labels.push(foldMention(actor.profile))
+	if (labels.includes(query)) return 1
+	if (name.startsWith(query)) return 2
+	if (labels.some((label) => label.startsWith(query))) return 3
+	const fields = [name, ...labels]
+	if (
+		fields.some((field) =>
+			field.split(/[\s._/-]+/).some((part) => part.startsWith(query)),
+		)
+	)
+		return 4
+	if (query.length >= 3 && fields.some((field) => field.includes(query)))
+		return 5
+	return -1
+}
+
+// Search in the room's already visible roster. Never look up a draft remotely.
 export function mentionSuggestions(
-	snapshot: Pick<ChatSnapshot, 'room' | 'participants' | 'teamSlugs'>,
+	snapshot: Roster & Partial<Pick<ChatSnapshot, 'self'>>,
 	text: string,
 	caret: number | null,
+	recent: ReadonlyMap<string, number> = new Map(),
 ) {
 	if (caret === null) return null
 	const range = mentionRange(text, caret)
 	if (!range) return null
-	const { query, start, end } = range
-	const matches = (option: string) => option.toLowerCase().startsWith(query)
-	const people = new Set<string>()
-	const bots = new Set<string>()
-	if (snapshot.room.actions.includes('mention')) {
-		for (const participant of snapshot.participants) {
-			const tag = mentionHandle(participant)
-			if (!tag) continue
-			const { actor } = participant
-			if (actor.kind === 'human') {
-				if (matches(tag)) people.add(tag)
-			} else if (
-				matches(tag) ||
-				matches(handle(actor.name)) ||
-				(actor.profile && matches(handle(actor.profile)))
-			)
-				bots.add(tag)
-		}
+	const query = foldMention(range.query.slice(1))
+	const matches: Array<MentionOption & { score: number; order: number }> = []
+	for (const [tag, actor] of mentionDirectory(snapshot)) {
+		const name = tag.slice(1)
+		const score = matchScore(query, name, actor)
+		if (score < 0) continue
+		const order = !actor
+			? recent.size + 2
+			: actor.id === snapshot.self?.id
+				? recent.size + 1
+				: (recent.get(actor.id) ?? recent.size)
+		matches.push({ tag, actor, score, order })
 	}
-	const teams = snapshot.room.actions.includes('mention_team')
-		? snapshot.teamSlugs.map((slug) => `@team/${slug}`).filter(matches)
-		: []
-	// Keep both bots and team syntax discoverable in a room with many people.
-	const places = teams.length ? 7 : 8
-	const options = [...people].slice(0, places - Number(bots.size > 0))
-	options.push(...[...bots].slice(0, places - options.length))
-	options.push(...teams.slice(0, 8 - options.length))
-	if (!options.length) return null
-	return { options, start, end }
+	matches.sort((a, b) => a.score - b.score || a.order - b.order)
+	if (!matches.length) return null
+	// On a bare @, leave room for every kind of addressee. A search always
+	// ranks the closest matches first, even if they all have the same kind.
+	if (!query) {
+		const first = new Set<MentionOption>()
+		for (const kind of ['human', 'agent', undefined]) {
+			const option = matches.find((option) => option.actor?.kind === kind)
+			if (option) first.add(option)
+		}
+		// Keep the first few rows personal, then surface any missing kind
+		// without hiding less frequent participants from touch browsing.
+		const ordered = new Set([...matches.slice(0, 4), ...first, ...matches])
+		return { ...range, options: [...ordered] }
+	}
+	return { ...range, options: matches }
 }

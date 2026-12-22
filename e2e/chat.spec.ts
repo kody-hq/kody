@@ -3,6 +3,7 @@ import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
 } from './d1-utils.ts'
+import { observeLayoutShifts } from './page-settle.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -248,21 +249,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 			.getByRole('status')
 			.filter({ hasText: owner.username + ' is typing' })
 		const composerBefore = await otherComposer.boundingBox()
-		await mobile.evaluate(() => {
-			const records: Array<PerformanceEntry> = []
-			const observer = new PerformanceObserver((list) =>
-				records.push(...list.getEntries()),
-			)
-			observer.observe({ type: 'layout-shift' })
-			Object.assign(window, {
-				typingShifts: () => {
-					observer.disconnect()
-					return records.map(
-						(r) => (r as PerformanceEntry & { value: number }).value,
-					)
-				},
-			})
-		})
+		const typingShifts = await observeLayoutShifts(mobile)
 		await message.fill('draft visible only to the sender')
 		await expect(typing).toBeVisible()
 		await expect(
@@ -272,14 +259,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await message.fill('')
 		await expect(typing).toHaveCount(0)
 		expect(await otherComposer.boundingBox()).toEqual(composerBefore)
-		expect(
-			await mobile.evaluate(() =>
-				(
-					window as Window &
-						typeof globalThis & { typingShifts: () => Array<number> }
-				).typingShifts(),
-			),
-		).toEqual([])
+		expect(await typingShifts()).toEqual([])
 		await message.fill('Use the sunset colors for the new scene?')
 		await page
 			.locator('input[type=file][aria-label="Attach files"]')

@@ -5,6 +5,7 @@ import {
 	joinedBots,
 	mentionEdit,
 	mentionSuggestions,
+	refreshSuggestions,
 } from './mentions.tsx'
 
 const bot: ChatParticipant = {
@@ -94,7 +95,13 @@ test('the picker suggests the room bot separately from the owner even in a crowd
 	const participants = Array.from({ length: 20 }, (_, i) => ({
 		...bot,
 		botHandle: undefined,
-		actor: { ...bot.actor, kind: 'human' as const, username: 'human-' + i },
+		actor: {
+			...bot.actor,
+			id: 'person-' + i,
+			name: 'Alex ' + i,
+			kind: 'human' as const,
+			username: 'human-' + i,
+		},
 	}))
 	const data: Parameters<typeof mentionSuggestions>[0] = {
 		room: {
@@ -111,10 +118,106 @@ test('the picker suggests the room bot separately from the owner even in a crowd
 		participants: [...participants, bot],
 		teamSlugs: ['review'],
 	}
-	expect(mentionSuggestions(data, '@', 1)?.options).toEqual(
-		expect.arrayContaining(['@marley', '@team/review']),
-	)
-	expect(mentionSuggestions(data, '@ma', 3)?.options).toEqual(['@marley'])
-	expect(mentionSuggestions(data, '@chat-ma', 8)?.options).toEqual(['@marley'])
+	expect(
+		mentionSuggestions(data, '@', 1)?.options.map((option) => option.tag),
+	).toEqual(expect.arrayContaining(['@marley', '@team/review']))
+	expect(
+		mentionSuggestions(data, '@ma', 3)?.options.map((option) => option.tag),
+	).toEqual(['@marley'])
+	expect(
+		mentionSuggestions(data, '@chat-ma', 8)?.options.map(
+			(option) => option.tag,
+		),
+	).toEqual(['@marley'])
 	expect(mentionSuggestions(data, '@owner', 6)).toBeNull()
+})
+test('a mention can search a surname, a profile, a team slug or an exact handle without a directory lookup', () => {
+	const person: ChatParticipant = {
+		...bot,
+		botHandle: undefined,
+		actor: {
+			...bot.actor,
+			kind: 'human',
+			id: 'jane',
+			username: 'jlee',
+			name: 'Jane Lévesque',
+			profile: null,
+		},
+	}
+	const second = {
+		...bot,
+		botHandle: 'marley-notes',
+		actor: {
+			...bot.actor,
+			id: 'other',
+			name: 'Marley Notes',
+			profile: 'team-scribe',
+		},
+	}
+	const hidden = { ...bot, botHandle: 'marley-old', stopped: true }
+	const data = {
+		room: {
+			id: 'id',
+			name: 'Test',
+			href: '/chat',
+			createdAt: 'today',
+			kind: 'room',
+			canWrite: true,
+			canManage: true,
+			orgSlug: 'studio',
+			actions: ['mention', 'mention_team'],
+		},
+		participants: [second, person, bot, hidden],
+		teamSlugs: ['launch-review', 'art'],
+		self: person.actor,
+	} satisfies Parameters<typeof mentionSuggestions>[0]
+	const matches = (text: string) =>
+		mentionSuggestions(
+			data,
+			text,
+			text.length,
+			new Map([['other', 0]]),
+		)?.options.map((item) => item.tag)
+	expect(matches('@')).toEqual([
+		'@marley-notes',
+		'@marley',
+		'@jlee',
+		'@team/launch-review',
+		'@team/art',
+	])
+	expect(matches('@marley')).toEqual(['@marley', '@marley-notes'])
+	expect(matches('See @LeVe')).toEqual(['@jlee'])
+	expect(matches('@Léve')).toEqual(['@jlee'])
+	expect(matches('@scribe')).toEqual(['@marley-notes'])
+	expect(matches('@review')).toEqual(['@team/launch-review'])
+	expect(matches('@team/art')).toEqual(['@team/art'])
+	const menu = mentionSuggestions(data, '@', 1)
+	const changed = refreshSuggestions(menu, {
+		...data,
+		participants: [second, { ...bot, actor: { ...bot.actor, id: 'new' } }],
+		teamSlugs: ['art'],
+	})
+	expect(
+		changed?.options
+			.filter((option) => option.unavailable)
+			.map(({ tag }) => tag),
+	).toEqual(['@marley', '@jlee', '@team/launch-review'])
+	expect(refreshSuggestions(menu, data)?.options).toEqual(menu?.options)
+	expect(matches('contact@example.com')).toBeUndefined()
+	expect(mentionSuggestions(data, '[@ma](https://example.com)', 4)).toBeNull()
+	expect(mentionSuggestions(data, 'https://example.com/@jlee', 25)).toBeNull()
+	expect(mentionSuggestions(data, '@jlee.test', 5)).toBeNull()
+})
+test('replacing a partial mention preserves closing punctuation and following words', () => {
+	for (const punctuation of ['!', ')', '”', '’', "'", '.']) {
+		const draft = 'Hey @ma' + punctuation
+		expect(mentionEdit(draft, '@marley', 7, 7)).toEqual({
+			value: 'Hey @marley' + punctuation,
+			position: 11,
+		})
+	}
+	expect(mentionEdit('Review @ma-old now', '@marley', 10, 10)).toEqual({
+		value: 'Review @marley now',
+		position: 15,
+	})
 })
