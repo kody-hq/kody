@@ -150,6 +150,7 @@ import {
 } from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
+import { adminLegacyCredentialMigrationPreviewCapability } from './admin-legacy-credential-migration-preview.ts'
 import { adminLegacyPlaceholderFleetAuditCapability } from './admin-legacy-placeholder-fleet-audit.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
 import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admin-credential-allowed-packages-would-block-report.ts'
@@ -306,6 +307,7 @@ export const adminDomain = defineDomain({
 		adminProtectedMainMigrateCapability,
 		adminCredentialInventoryScanCapability,
 		adminLegacyCredentialUsageCapability,
+		adminLegacyCredentialMigrationPreviewCapability,
 		adminLegacyPlaceholderFleetAuditCapability,
 		adminCredentialPathSegmentImpactCapability,
 		adminCredentialAllowedPackagesWouldBlockReportCapability,
