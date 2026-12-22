@@ -900,28 +900,48 @@ export const descriptionCss = {
  * other in-flow disclosures. Keep new disclosures on this object
  * instead of inventing a second accordion.
  */
-export const nativeDisclosureCss = {
+/**
+ * The disclosure look (`Disclosure` in start/components/disclosure.tsx): a
+ * semibold link-colored summary with a chevron that turns when open, and
+ * revealed content that fades in. Spread it on a `details` that must stay
+ * raw; otherwise render `Disclosure`.
+ */
+export const disclosureCss = {
 	margin: 0,
+	minWidth: 0,
 	'& > summary': {
+		display: 'flex',
+		alignItems: 'center',
+		gap: spacing.sm,
+		listStyle: 'none',
 		cursor: 'pointer',
 		fontWeight: 600,
 		color: colors.primaryText,
 		width: 'fit-content',
 		minHeight: '44px',
 		boxSizing: 'border-box' as const,
-		paddingBlock: '0.55rem',
+		paddingBlock: spacing.sm,
 		transition: `color ${transitions.fast}`,
 	},
+	'& > summary::-webkit-details-marker': { display: 'none' },
+	// A drawn chevron, so the marker matches across browsers and themes.
+	'& > summary::before': {
+		content: '""',
+		flex: 'none',
+		width: '0.4em',
+		height: '0.4em',
+		marginInline: '0.1em 0.05em',
+		borderInlineEnd: '1.5px solid currentColor',
+		borderBlockEnd: '1.5px solid currentColor',
+		rotate: '-45deg',
+		transition: `rotate ${transitions.fast}`,
+	},
+	'&[open] > summary::before': { rotate: '45deg' },
 	[hoverMq]: {
 		'& > summary:hover': { color: colors.text },
 	},
-	'&[open] > summary': { marginBottom: '0.4rem' },
+	'&[open] > summary': { marginBottom: spacing.sm },
 	'& > :not(summary)': {
-		display: 'grid',
-		gap: '0.7rem',
-		color: colors.textMuted,
-		fontSize: '0.98rem',
-		lineHeight: 1.5,
 		'@media (prefers-reduced-motion: no-preference)': {
 			transition: `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
 		},
@@ -929,6 +949,19 @@ export const nativeDisclosureCss = {
 			opacity: 0,
 			translate: '0 4px',
 		},
+	},
+}
+
+/** `disclosureCss` plus prose styling for authored or explanatory content. */
+export const nativeDisclosureCss = {
+	...disclosureCss,
+	'& > :not(summary)': {
+		...disclosureCss['& > :not(summary)'],
+		display: 'grid',
+		gap: '0.7rem',
+		color: colors.textMuted,
+		fontSize: '0.98rem',
+		lineHeight: 1.5,
 	},
 	'& p': {
 		margin: 0,
