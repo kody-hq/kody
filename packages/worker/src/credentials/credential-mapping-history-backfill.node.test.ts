@@ -3,7 +3,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { backfillCredentialMappingHistory } from './credential-mapping-history-backfill.ts'
+import {
+	backfillCredentialMappingHistory,
+	maxCredentialHistoryPageSize,
+} from './credential-mapping-history-backfill.ts'
 
 test('backfill resumes inside a busy timestamp group and projects oversized details', async () => {
 	using app = new DatabaseSync(':memory:')
@@ -78,11 +81,75 @@ test('backfill resumes inside a busy timestamp group and projects oversized deta
 	expect(
 		audit
 			.prepare('EXPLAIN QUERY PLAN ' + continuation)
-			.all({ '?1': 'org', '?2': tied, '?3': 130, '?4': 65 })
+			.all({ '?1': 'org', '?2': tied, '?3': 130, '?4': 65, '?5': 2_000_000 })
 			.map((row) => row.detail)
 			.join(),
 	).toContain('idx_org_audit_org_time (org_id=? AND created_at=? AND rowid<?)')
 })
+
+test.each([
+	{ rows: 2_030, payload: '', firstScan: 2_001 },
+	{ rows: 160, payload: 'x'.repeat(16_000), firstScan: 125 },
+])(
+	'larger pages resume from the row or byte limit ($rows rows)',
+	async ({ rows, payload, firstScan }) => {
+		using app = new DatabaseSync(':memory:')
+		using audit = new DatabaseSync(':memory:')
+		applyAllMigrations(app, new URL('../../migrations/', import.meta.url))
+		applyAllMigrations(
+			audit,
+			new URL('../../audit-migrations/', import.meta.url),
+		)
+		app.exec(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org', 'org', '2025-01-01', '2025-01-01')`)
+		const env = {
+			APP_DB: createD1FromSqlite(app),
+			AUDIT_DB: createD1FromSqlite(audit),
+		} as Env
+		const add = audit.prepare(`INSERT INTO org_audit_events
+		(id, org_id, action, resource_type, resource_id, result, details_json, created_at)
+		VALUES (?, 'org', 'credential.mapping.update', 'package', 'pkg', 'success', ?, '2025-01-01T00:00:00Z')`)
+		for (let i = 0; i < rows; i++) {
+			add.run(
+				String(i),
+				JSON.stringify({
+					needKey: `need-${i}`,
+					afterCredentialIds: ['ref'],
+					payload,
+				}),
+			)
+		}
+		const run = () =>
+			backfillCredentialMappingHistory(env, 'org', maxCredentialHistoryPageSize)
+		const page = await run()
+		expect(page).toMatchObject({ complete: false, scanned: firstScan })
+		expect(await run()).toMatchObject({
+			complete: false,
+			cursor: page.cursor,
+			retryAt: page.retryAt,
+			scanned: 0,
+		})
+		for (let i = 0; i < 2; i++) {
+			app.exec(
+				"UPDATE credential_mapping_history_coverage SET next_batch_at = ''",
+			)
+			const next = await run()
+			expect(next.complete).toBe(i === 1)
+		}
+		expect(
+			app
+				.prepare('SELECT count(*) AS count FROM credential_mapping_decisions')
+				.get(),
+		).toEqual({ count: rows })
+		await expect(
+			backfillCredentialMappingHistory(
+				env,
+				'org',
+				maxCredentialHistoryPageSize + 1,
+			),
+		).rejects.toThrow('out of range')
+	},
+)
 
 test('purging an org clears migration history and prevents recreating its coverage', async () => {
 	using app = new DatabaseSync(':memory:')
@@ -210,7 +277,7 @@ test('backfill walks a bounded org/time range and persists mapping decisions', a
 				'?1': 'org',
 				'?2': '',
 				'?3': '2025-01-03',
-				...(sql.includes('?4') ? { '?4': 65 } : {}),
+				...(sql.includes('?4') ? { '?4': 65, '?5': 2_000_000 } : {}),
 			}
 			expect(
 				plan

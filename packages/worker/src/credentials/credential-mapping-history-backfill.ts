@@ -1,10 +1,13 @@
 import { legacyMigrationOutcomeSchema } from './legacy-migration-outcomes.ts'
 
-const pageSize = 64
+const defaultCredentialHistoryPageSize = 64
+export const maxCredentialHistoryPageSize = 2_000
+const maxPageBytes = 2_000_000
 const pauseMs = 2_000
 const leaseMs = 45_000
 
 type AuditRow = {
+	over_budget: number
 	row_id: number
 	created_at: string
 	action: string | null
@@ -59,7 +62,14 @@ function decision(row: AuditRow) {
 export async function backfillCredentialMappingHistory(
 	env: Env,
 	orgId: string,
+	pageSize = defaultCredentialHistoryPageSize,
 ) {
+	if (
+		!Number.isInteger(pageSize) ||
+		pageSize < 1 ||
+		pageSize > maxCredentialHistoryPageSize
+	)
+		throw new Error('Credential history page size is out of range')
 	const db = env.APP_DB
 	const now = new Date()
 	const leaseId = crypto.randomUUID()
@@ -134,30 +144,8 @@ export async function backfillCredentialMappingHistory(
 			.toISOString()
 			.slice(0, 10)
 		const upper = dayEnd < cutoff ? dayEnd : cutoff
-		const { results } = await env.AUDIT_DB.prepare(
-			`WITH page AS MATERIALIZED (
-				SELECT rowid AS row_id, created_at, action, resource_type, resource_id, result, details_json
-				FROM org_audit_events INDEXED BY idx_org_audit_org_time
-				WHERE org_id = ?1 AND ${continuation ? 'created_at = ?2 AND rowid < ?3' : 'created_at >= ?2 AND created_at < ?3'}
-				ORDER BY created_at ASC, rowid DESC LIMIT ?4
-			), relevant AS (
-				SELECT *, (action = 'credential.mapping.update' AND resource_type = 'package')
-					OR (action = 'approval.bundle.deny' AND result = 'success')
-					OR (action = 'package.serving.legacy_credential_migration' AND resource_type = 'package'
-						AND result = 'success') AS is_mapping,
-					(result = 'success' AND resource_type IN ('credential', 'secret', 'integration') AND (
-						action IN (
-							'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
-							'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
-							'credential.pinned_connection_moved'
-						) OR (action = 'credential.details_updated' AND EXISTS (
-							SELECT 1 FROM json_each(details_json, '$.fields')
-							WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
-						))
-					)) AS is_policy
-				FROM page
-			)
-			SELECT row_id, created_at, is_policy, CASE WHEN is_mapping THEN action END AS action,
+		const projectRows = (keys: 'page' | 'bounded') => `
+			SELECT row_id, created_at, over_budget, is_policy, CASE WHEN is_mapping THEN action END AS action,
 				CASE WHEN is_mapping OR is_policy THEN resource_id END AS resource_id,
 				CASE WHEN is_mapping THEN
 					CASE WHEN length(details_json) <= 16384 THEN details_json
@@ -185,19 +173,77 @@ export async function backfillCredentialMappingHistory(
 									AND length(json_extract(details_json, '$.afterCredentialIds')) <= 4096
 								THEN json_extract(details_json, '$.afterCredentialIds') ELSE json('false') END)
 					END
-				END AS details_json FROM relevant ORDER BY created_at ASC, row_id DESC`,
+				END AS details_json
+			FROM (
+				SELECT keys.row_id, keys.created_at, event.action, event.resource_id, event.details_json,
+					${keys === 'bounded' ? 'page_bytes > ?5' : '0'} AS over_budget,
+					(action = 'credential.mapping.update' AND resource_type = 'package')
+					OR (action = 'approval.bundle.deny' AND result = 'success')
+					OR (action = 'package.serving.legacy_credential_migration' AND resource_type = 'package'
+						AND result = 'success') AS is_mapping,
+					(result = 'success' AND resource_type IN ('credential', 'secret', 'integration') AND (
+						action IN (
+							'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
+							'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
+							'credential.pinned_connection_moved'
+						) OR (action = 'credential.details_updated' AND EXISTS (
+							SELECT 1 FROM json_each(details_json, '$.fields')
+							WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
+						))
+					)) AS is_policy
+				FROM ${keys} AS keys
+				${
+					keys === 'bounded'
+						? 'LEFT JOIN org_audit_events AS event ON event.rowid = keys.row_id AND page_bytes <= ?5 WHERE prior_bytes <= ?5'
+						: 'CROSS JOIN org_audit_events AS event ON event.rowid = keys.row_id'
+				}
+			)`
+		const { results } = await env.AUDIT_DB.prepare(
+			`WITH page AS MATERIALIZED (
+				SELECT rowid AS row_id, created_at
+				FROM org_audit_events INDEXED BY idx_org_audit_org_time
+				WHERE org_id = ?1 AND ${continuation ? 'created_at = ?2 AND rowid < ?3' : 'created_at >= ?2 AND created_at < ?3'}
+				ORDER BY created_at ASC, rowid DESC LIMIT ?4
+			), projected AS NOT MATERIALIZED (
+				${projectRows('page')}
+			), sized AS (
+				SELECT row_id, created_at, sum(
+					coalesce(length(CAST(details_json AS BLOB)), 0) +
+					coalesce(length(CAST(resource_id AS BLOB)), 0) +
+					length(CAST(created_at AS BLOB))
+				) OVER (ORDER BY created_at ASC, row_id DESC ROWS UNBOUNDED PRECEDING) AS page_bytes
+				FROM projected
+			), bounded AS (
+				SELECT *, lag(page_bytes, 1, 0) OVER (ORDER BY created_at ASC, row_id DESC) AS prior_bytes
+				FROM sized
+			)
+			${projectRows('bounded')}
+			ORDER BY created_at ASC, row_id DESC`,
 		)
-			.bind(orgId, time, continuation ? cursorRowId : upper, pageSize + 1)
+			.bind(
+				orgId,
+				time,
+				continuation ? cursorRowId : upper,
+				pageSize + 1,
+				maxPageBytes,
+			)
 			.all<AuditRow>()
 		scanned = results.length
-		const last = results[pageSize - 1]
-		const extra = results[pageSize]
+		const byteLimit = results.findIndex((row) => row.over_budget)
+		const count =
+			byteLimit < 0
+				? Math.min(results.length, pageSize)
+				: Math.min(byteLimit, pageSize)
+		if (byteLimit === 0)
+			throw new Error('Credential history row exceeds the page byte budget')
+		const last = results[count - 1]
+		const extra = results[count]
 		const splitTimestamp = extra && last?.created_at === extra.created_at
 		nextCursor = splitTimestamp
 			? last.created_at
 			: (extra?.created_at ?? (continuation ? time : upper))
 		nextCursorRowId = splitTimestamp ? last.row_id : continuation ? 0 : null
-		for (const row of results.slice(0, pageSize)) {
+		for (const row of results.slice(0, count)) {
 			if (row.action === 'package.serving.legacy_credential_migration') {
 				let details
 				try {
