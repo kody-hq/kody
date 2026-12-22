@@ -83,7 +83,9 @@ export const chatActivityInput = chatRoomInput.extend({
 	state: z.enum([...activeStates, 'idle']),
 	sequence: sequence
 		.optional()
-		.describe('The message being acknowledged or answered.'),
+		.describe(
+			'The message or spoken mention being acknowledged or answered. For a spoken mention include its thread_id.',
+		),
 	thread_id: thread,
 })
 export const chatActivitySchema = z.object({

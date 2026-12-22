@@ -521,6 +521,31 @@ test('no opt-in or insufficient room permissions leaves the media-only path alon
 	])
 })
 
+test('a tab preview uses permissions at confirmation when captions become available', async () => {
+	const { broadcast, request, sessions, failed } = studio({
+		...room,
+		actions: ['stream', 'upload'],
+	})
+	await broadcast.chooseTab()
+	await broadcast.start('tab', false, request, room.actions)
+	await advance()
+	expect(sessions).toHaveLength(1)
+	expect(failed).not.toHaveBeenCalled()
+})
+
+test('a tab preview also respects lost mention access at confirmation', async () => {
+	const { broadcast, request, sessions, failed } = studio()
+	await broadcast.chooseTab()
+	await broadcast.start('tab', false, request, [
+		'stream',
+		'upload',
+		'transcribe',
+	])
+	await advance()
+	expect(sessions).toHaveLength(0)
+	expect(failed).toHaveBeenCalledOnce()
+})
+
 test('permissions changing during device approval prevent recognition from starting', async () => {
 	const {
 		broadcast,

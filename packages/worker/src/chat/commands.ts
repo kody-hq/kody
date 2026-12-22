@@ -211,8 +211,23 @@ export class ChatCommands {
 			)
 		if (threadId) this.history.root(threadId)
 		if (sequence) {
-			const message = this.history.message(sequence)
-			if (message.threadId !== threadId && message.sequence !== threadId)
+			const target = this.history.event(sequence)
+			// A spoken mention points to one caption part. Only its recipient
+			// can acknowledge that part, inside its original meeting thread.
+			if (target.type === 'media') {
+				if (
+					!threadId ||
+					target.threadId !== threadId ||
+					!viewer.room.actions.includes('read_stream') ||
+					!target.botMentions?.some((bot) => bot.participant_id === actor.id)
+				)
+					throw new McpCallerError(
+						'Choose a message or a spoken mention addressed to you in this thread.',
+					)
+			} else if (
+				target.type !== 'message' ||
+				(target.threadId !== threadId && target.sequence !== threadId)
+			)
 				throw new McpCallerError(
 					'Choose a message in this conversation or thread.',
 				)

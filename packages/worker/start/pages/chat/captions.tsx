@@ -58,6 +58,7 @@ export function Captions({
 	roomId: string
 }) {
 	const browse = useContext(TranscriptBrowsing)
+	const panel = useRef<HTMLDivElement>(null)
 	const [selected, setSelected] = useState<Part>()
 	const [pending, setPending] = useState(false)
 	const [failed, setFailed] = useState(false)
@@ -96,10 +97,12 @@ export function Captions({
 				previous.index !== from
 			)
 				throw new Error('Transcript part unavailable.')
+			if (!panel.current) return
 			setReading(undefined)
 			setSelected(previous)
 			if (from === last) browse?.()
 		} catch {
+			if (!panel.current) return
 			if (!selected && !reading) browse?.()
 			setFailed(true)
 		} finally {
@@ -149,6 +152,7 @@ export function Captions({
 	}
 	return (
 		<Stack
+			ref={panel}
 			gap="sm"
 			css={{ maxWidth: '42rem', minWidth: 0, overflowWrap: 'anywhere' }}
 		>

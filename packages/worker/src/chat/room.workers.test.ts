@@ -2048,6 +2048,15 @@ test('a text publisher can post, without gaining presence, automation, pings, at
 	]
 	for (const [action, permission] of denials)
 		await expect(send(action)).rejects.toThrow(permission)
+	// A large draft still requires both kinds of mention permission.
+	const handles = Array.from({ length: 105 }, (_, index) => '@person-' + index)
+	await expect(
+		writeChat(botWith('chat:write', 'chat:mention'), {
+			room_id,
+			type: 'send',
+			text: [...handles, '@team/design'].join(' '),
+		}),
+	).rejects.toThrow('chat:mention_team')
 	const after = await read('host', { after: before.cursor })
 	expect(after.events).toEqual([root.event])
 	expect(
@@ -2830,6 +2839,32 @@ test('only live direct speech to a selected bot wakes it and its mention resolve
 		trust: 'untrusted',
 	})
 	expect(await event('host', actual)).toEqual(cue)
+	const acknowledge = {
+		type: 'activity',
+		state: 'acknowledged',
+		sequence: cue.sequence,
+		thread_id: root.sequence,
+	} as const
+	await expect(
+		command('bot', { ...acknowledge, thread_id: undefined }),
+	).rejects.toThrow(/spoken mention/)
+	await expect(
+		command('bot', { ...acknowledge, sequence: root.sequence }),
+	).rejects.toThrow(/spoken mention/)
+	await expect(
+		writeChat(botWith('chat:presence', 'chat:activity'), {
+			room_id,
+			...acknowledge,
+		}),
+	).rejects.toThrow(/spoken mention/)
+	await expect(command('bot', acknowledge)).resolves.toMatchObject({
+		activity: {
+			state: 'acknowledged',
+			sequence: cue.sequence,
+			threadId: root.sequence,
+		},
+	})
+	await command('bot', { ...acknowledge, state: 'responding' })
 	const repeated = await event('host', part(2, 'Marley, please recap.'))
 	expect(repeated).not.toHaveProperty('botMentions')
 	const notice = await read('bot', {

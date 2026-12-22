@@ -3,6 +3,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import type { z } from 'zod'
+import { chatMentions } from '@kody-internal/shared/chat-mentions.ts'
 import type { ChatRoomPermission } from '@kody-internal/shared/org-permissions.ts'
 import { defaultExecutionResponseLimitBytes } from '@kody-internal/shared/execution-result-limit.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
@@ -45,11 +46,7 @@ import {
 	createChatRoom,
 	inviteChatPerson,
 } from './directory.ts'
-import {
-	chatTeamSlugs,
-	mentionTargets,
-	resolveChatMentions,
-} from './mentions.ts'
+import { chatTeamSlugs, resolveChatMentions } from './mentions.ts'
 import { chatRoomRpc } from './room-client.ts'
 import { roomActorId } from './actor-id.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
@@ -396,9 +393,17 @@ function requiredPermissions(
 					action.question.approval ? 'chat:request_approval' : 'chat:ask',
 				)
 			if (action.text?.includes('@') || action.bot_mentions) {
-				const { usernames, teams } = mentionTargets(action.text ?? '')
-				if (usernames.size || action.bot_mentions) needed.push('chat:mention')
-				if (teams.size) needed.push('chat:mention_team')
+				// Authorize the text independently of the delivery batch size.
+				// A question or an exact bot can change the space left in that batch.
+				let mention = !!action.bot_mentions
+				let team = false
+				for (const token of chatMentions(action.text ?? '')) {
+					if (token.team) team = true
+					else mention = true
+					if (mention && team) break
+				}
+				if (mention) needed.push('chat:mention')
+				if (team) needed.push('chat:mention_team')
 			}
 			return needed
 		}

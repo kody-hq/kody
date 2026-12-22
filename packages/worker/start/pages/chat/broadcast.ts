@@ -125,13 +125,15 @@ export class ChatBroadcast {
 		kind: BroadcastSource,
 		includeMic = false,
 		captions?: CaptionRequest,
+		// A tab can stay in preview while its room permissions change.
+		actions = this.room.actions,
 	) {
 		if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined')
 			throw new Error('Live recording needs a browser with recording support.')
 		if (captions) {
 			if (
-				this.room.actions.includes('transcribe') &&
-				(!captions.voiceTargets.length || this.room.actions.includes('mention'))
+				actions.includes('transcribe') &&
+				(!captions.voiceTargets.length || actions.includes('mention'))
 			)
 				this.captions = new LocalCaptions(this.room, this.id, captions)
 			else captions.failed('Check your transcription and mention access.')

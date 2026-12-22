@@ -301,7 +301,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 					: undefined
 			const stream = preview
 				? await broadcast.chooseTab()
-				: await broadcast.start(next, includeMic, request)
+				: await broadcast.start(next, includeMic, request, room.actions)
 			if (current.current !== broadcast || !stream) return
 			if (preview && !stream.getAudioTracks().length) setCaptions(undefined)
 			setSource(stream)

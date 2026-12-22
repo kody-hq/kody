@@ -229,7 +229,7 @@ export const chatDomain = defineDomain({
 			name: 'chatActivity',
 			orgPermission: 'chat:activity',
 			description:
-				'After joining, explicitly acknowledge a message with state acknowledged and its sequence (30s), or signal intent to respond with responding (60s). Include thread_id for a thread. Clear with idle or send a reply. Never signal automatically on read. Typing is reserved for the website. Signals expire without creating messages or granting authority.',
+				'After joining, explicitly acknowledge a message with state acknowledged and its sequence (30s), or signal intent to respond with responding (60s). Include thread_id for a thread. A bot with transcript access can also acknowledge its own spoken callout using the caption sequence and meeting thread_id. Clear with idle or send a reply. Never signal automatically on read. Typing is reserved for the website. Signals expire without creating messages or granting authority.',
 			inputSchema: chatActivityInput,
 			outputSchema: z.object({ activity: chatActivitySchema.nullable() }),
 			async handler(args, ctx) {
