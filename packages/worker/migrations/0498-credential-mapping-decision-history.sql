@@ -12,6 +12,7 @@ CREATE TABLE credential_mapping_history_coverage (
 	org_id TEXT PRIMARY KEY NOT NULL,
 	cutoff_at TEXT NOT NULL,
 	cursor_at TEXT NOT NULL DEFAULT '',
+	cursor_rowid INTEGER,
 	next_batch_at TEXT NOT NULL DEFAULT '',
 	lease_id TEXT,
 	complete_at TEXT

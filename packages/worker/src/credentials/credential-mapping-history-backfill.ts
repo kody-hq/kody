@@ -5,6 +5,7 @@ const pauseMs = 2_000
 const leaseMs = 45_000
 
 type AuditRow = {
+	row_id: number
 	created_at: string
 	action: string | null
 	resource_id: string | null
@@ -14,6 +15,7 @@ type AuditRow = {
 type Coverage = {
 	cutoff_at: string
 	cursor_at: string
+	cursor_rowid: number | null
 	complete_at: string | null
 }
 
@@ -75,7 +77,7 @@ export async function backfillCredentialMappingHistory(
 		SET lease_id = ?2, next_batch_at = ?3
 		WHERE org_id = ?1 AND complete_at IS NULL AND next_batch_at <= ?4
 			AND EXISTS (SELECT 1 FROM orgs WHERE id = ?1 AND deleted_at IS NULL)
-		RETURNING cutoff_at, cursor_at, complete_at`,
+		RETURNING cutoff_at, cursor_at, cursor_rowid, complete_at`,
 		)
 		.bind(
 			orgId,
@@ -102,15 +104,23 @@ export async function backfillCredentialMappingHistory(
 		}
 	}
 	const statements: Array<D1PreparedStatement> = []
-	const { cutoff_at: cutoff, cursor_at: cursor } = lease
-	const oldest = await env.AUDIT_DB.prepare(
-		`SELECT created_at FROM org_audit_events INDEXED BY idx_org_audit_org_time
-		WHERE org_id = ?1 AND created_at >= ?2 AND created_at < ?3
+	const {
+		cutoff_at: cutoff,
+		cursor_at: cursor,
+		cursor_rowid: cursorRowId,
+	} = lease
+	const continuation = cursorRowId !== null && cursorRowId !== 0
+	const oldest = continuation
+		? { created_at: cursor }
+		: await env.AUDIT_DB.prepare(
+				`SELECT created_at FROM org_audit_events INDEXED BY idx_org_audit_org_time
+		WHERE org_id = ?1 AND created_at ${cursorRowId === 0 ? '>' : '>='} ?2 AND created_at < ?3
 		ORDER BY created_at ASC LIMIT 1`,
-	)
-		.bind(orgId, cursor, cutoff)
-		.first<{ created_at: string }>()
+			)
+				.bind(orgId, cursor, cutoff)
+				.first<{ created_at: string }>()
 	let nextCursor = cursor
+	let nextCursorRowId = cursorRowId
 	let scanned = 0
 	let complete = false
 	if (oldest) {
@@ -126,10 +136,10 @@ export async function backfillCredentialMappingHistory(
 		const upper = dayEnd < cutoff ? dayEnd : cutoff
 		const { results } = await env.AUDIT_DB.prepare(
 			`WITH page AS MATERIALIZED (
-				SELECT created_at, action, resource_type, resource_id, result, details_json
+				SELECT rowid AS row_id, created_at, action, resource_type, resource_id, result, details_json
 				FROM org_audit_events INDEXED BY idx_org_audit_org_time
-				WHERE org_id = ?1 AND created_at >= ?2 AND created_at < ?3
-				ORDER BY created_at ASC LIMIT ?4
+				WHERE org_id = ?1 AND ${continuation ? 'created_at = ?2 AND rowid < ?3' : 'created_at >= ?2 AND created_at < ?3'}
+				ORDER BY created_at ASC, rowid DESC LIMIT ?4
 			), relevant AS (
 				SELECT *, (action = 'credential.mapping.update' AND resource_type = 'package')
 					OR (action = 'approval.bundle.deny' AND result = 'success')
@@ -147,29 +157,59 @@ export async function backfillCredentialMappingHistory(
 					)) AS is_policy
 				FROM page
 			)
-			SELECT created_at, is_policy, CASE WHEN is_mapping THEN action END AS action,
+			SELECT row_id, created_at, is_policy, CASE WHEN is_mapping THEN action END AS action,
 				CASE WHEN is_mapping OR is_policy THEN resource_id END AS resource_id,
 				CASE WHEN is_mapping THEN
-					CASE WHEN length(details_json) > 16384 THEN 'oversized' ELSE details_json END
-				END AS details_json FROM relevant ORDER BY created_at ASC`,
+					CASE WHEN length(details_json) <= 16384 THEN details_json
+						WHEN action = 'package.serving.legacy_credential_migration' THEN
+							CASE WHEN json_valid(details_json) THEN json_object(
+								'servingCommit', CASE WHEN length(json_extract(details_json, '$.servingCommit')) <= 256
+									THEN json_extract(details_json, '$.servingCommit') END,
+								'needKey', CASE WHEN length(json_extract(details_json, '$.needKey')) <= 1024
+									THEN json_extract(details_json, '$.needKey') END,
+								'outcome', substr(json_extract(details_json, '$.outcome'), 1, 64),
+								'reason', substr(json_extract(details_json, '$.reason'), 1, 64)) END
+						ELSE json_object(
+							'needKey', CASE WHEN length(json_extract(details_json, '$.needKey')) <= 1024
+								THEN json_extract(details_json, '$.needKey') END,
+							'type', substr(json_extract(details_json, '$.type'), 1, 64),
+							'packageId', CASE WHEN length(json_extract(details_json, '$.packageId')) <= 256
+								THEN json_extract(details_json, '$.packageId') END,
+							'beforeCredentialIds', CASE WHEN json_type(details_json, '$.beforeCredentialIds') = 'array'
+								AND length(json_extract(details_json, '$.beforeCredentialIds')) <= 4096
+								THEN json_extract(details_json, '$.beforeCredentialIds') END,
+							'afterCredentialIds', CASE WHEN json_type(details_json, '$.afterCredentialIds') = 'null'
+								OR (json_type(details_json, '$.afterCredentialIds') = 'array'
+									AND json_array_length(details_json, '$.afterCredentialIds') = 0)
+								THEN NULL WHEN json_type(details_json, '$.afterCredentialIds') = 'array'
+									AND length(json_extract(details_json, '$.afterCredentialIds')) <= 4096
+								THEN json_extract(details_json, '$.afterCredentialIds') ELSE json('false') END)
+					END
+				END AS details_json FROM relevant ORDER BY created_at ASC, row_id DESC`,
 		)
-			.bind(orgId, time, upper, pageSize + 1)
+			.bind(orgId, time, continuation ? cursorRowId : upper, pageSize + 1)
 			.all<AuditRow>()
 		scanned = results.length
-		nextCursor = results[pageSize]?.created_at ?? upper
-		if (nextCursor === time)
-			throw new Error(
-				'Credential mapping audit timestamp exceeds the page budget',
-			)
-		for (const row of results) {
-			if (row.created_at >= nextCursor) break
+		const last = results[pageSize - 1]
+		const extra = results[pageSize]
+		const splitTimestamp = extra && last?.created_at === extra.created_at
+		nextCursor = splitTimestamp
+			? last.created_at
+			: (extra?.created_at ?? (continuation ? time : upper))
+		nextCursorRowId = splitTimestamp ? last.row_id : continuation ? 0 : null
+		for (const row of results.slice(0, pageSize)) {
 			if (row.action === 'package.serving.legacy_credential_migration') {
-				const details = JSON.parse(row.details_json ?? '{}')
+				let details
+				try {
+					details = JSON.parse(row.details_json ?? '{}')
+				} catch {
+					continue
+				}
 				const outcome = legacyMigrationOutcomeSchema.safeParse(details)
 				if (
 					outcome.success &&
 					row.resource_id &&
-					typeof details.servingCommit === 'string'
+					typeof details?.servingCommit === 'string'
 				) {
 					statements.push(
 						db
@@ -247,7 +287,7 @@ export async function backfillCredentialMappingHistory(
 		db
 			.prepare(
 				`UPDATE credential_mapping_history_coverage
-		SET cursor_at = ?3, next_batch_at = ?4, lease_id = NULL, complete_at = ?5
+		SET cursor_at = ?3, next_batch_at = ?4, lease_id = NULL, complete_at = ?5, cursor_rowid = ?6
 		WHERE org_id = ?1 AND lease_id = ?2`,
 			)
 			.bind(
@@ -256,6 +296,7 @@ export async function backfillCredentialMappingHistory(
 				nextCursor,
 				retryAt ?? '',
 				complete ? finishedAt.toISOString() : null,
+				nextCursorRowId,
 			),
 	)
 	const result = await db.batch(statements)

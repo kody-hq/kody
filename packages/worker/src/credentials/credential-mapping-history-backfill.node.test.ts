@@ -5,6 +5,85 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { backfillCredentialMappingHistory } from './credential-mapping-history-backfill.ts'
 
+test('backfill resumes inside a busy timestamp group and projects oversized details', async () => {
+	using app = new DatabaseSync(':memory:')
+	using audit = new DatabaseSync(':memory:')
+	applyAllMigrations(app, new URL('../../migrations/', import.meta.url))
+	applyAllMigrations(audit, new URL('../../audit-migrations/', import.meta.url))
+	app.exec(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org', 'org', '2025-01-01', '2025-01-01')`)
+	const queries: Array<string> = []
+	const env = {
+		APP_DB: createD1FromSqlite(app),
+		AUDIT_DB: createD1FromSqlite(audit, { queries }),
+	} as Env
+	const add = audit.prepare(`INSERT INTO org_audit_events
+		(id, org_id, action, resource_type, resource_id, result, details_json, created_at)
+		VALUES (?, 'org', ?, 'package', 'pkg', 'success', ?, ?)`)
+	const tied = '2025-01-01T00:00:00Z'
+	for (let i = 0; i < 130; i++) {
+		add.run(
+			String(i),
+			'credential.mapping.update',
+			JSON.stringify({
+				needKey: 'need-' + i,
+				afterCredentialIds: ['ref'],
+				description: i === 0 ? 'x'.repeat(17000) : undefined,
+			}),
+			tied,
+		)
+	}
+	add.run(
+		'outcome',
+		'package.serving.legacy_credential_migration',
+		JSON.stringify({
+			servingCommit: 'commit',
+			needKey: 'need-0',
+			outcome: 'bound',
+			reason: null,
+			description: 'x'.repeat(17000),
+		}),
+		'2025-01-01T00:00:01Z',
+	)
+	const batches = []
+	let complete = false
+	for (let i = 0; i < 5; i++) {
+		app.exec(
+			"UPDATE credential_mapping_history_coverage SET next_batch_at = ''",
+		)
+		const page = await backfillCredentialMappingHistory(env, 'org')
+		batches.push(page.scanned)
+		complete = page.complete
+	}
+	expect(batches).toEqual([65, 65, 2, 1, 0])
+	expect(complete).toBe(true)
+	expect(
+		app
+			.prepare('SELECT COUNT(*) AS count FROM credential_mapping_decisions')
+			.get(),
+	).toEqual({ count: 130 })
+	expect(
+		app
+			.prepare(
+				"SELECT credential_refs_json FROM credential_mapping_decisions WHERE need_key = 'need-0'",
+			)
+			.get(),
+	).toEqual({ credential_refs_json: '["ref"]' })
+	expect(
+		app
+			.prepare('SELECT commit_sha FROM legacy_credential_migration_outcomes')
+			.get(),
+	).toEqual({ commit_sha: 'commit' })
+	const continuation = queries.find((sql) => sql.includes('rowid < ?3'))!
+	expect(
+		audit
+			.prepare('EXPLAIN QUERY PLAN ' + continuation)
+			.all({ '?1': 'org', '?2': tied, '?3': 130, '?4': 65 })
+			.map((row) => row.detail)
+			.join(),
+	).toContain('idx_org_audit_org_time (org_id=? AND created_at=? AND rowid<?)')
+})
+
 test('purging an org clears migration history and prevents recreating its coverage', async () => {
 	using app = new DatabaseSync(':memory:')
 	applyAllMigrations(app, new URL('../../migrations/', import.meta.url))
