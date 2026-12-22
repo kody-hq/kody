@@ -118,6 +118,13 @@ function renderLedgerTable(entries: Array<OrgCreditsLedgerEntry>) {
 				{ key: 'amount', label: 'Amount', align: 'end' },
 				{ key: 'balance', label: 'Balance after', align: 'end' },
 			]}
+			dataControls={{
+				// A ledger reads newest first, and older entries load on demand.
+				sorting: false,
+				pageSize: false,
+				visibilityKey: 'credit-ledger',
+				exportName: 'credit-ledger',
+			}}
 			rows={entries.map((entry) => ({
 				id: entry.id,
 				cells: {
@@ -150,6 +157,14 @@ function renderLedgerTable(entries: Array<OrgCreditsLedgerEntry>) {
 						</span>
 					),
 					balance: formatLedgerMicroUsd(entry.balanceAfterMicroUsd),
+				},
+				values: {
+					description: [entry.description, entry.detail]
+						.filter(Boolean)
+						.join(' · '),
+					date: entry.createdAt,
+					amount: entry.amountMicroUsd / 1_000_000,
+					balance: entry.balanceAfterMicroUsd / 1_000_000,
 				},
 			}))}
 		/>

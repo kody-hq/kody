@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { adminOrgSortKeys } from '#universal/admin-list-sort.ts'
 
 const orgsInput = z.object({
 	query: z.string(),
@@ -7,6 +8,9 @@ const orgsInput = z.object({
 	kind: z.enum(['personal', 'team', 'all']),
 	page: z.number().int().positive(),
 	pageSize: z.number().int().positive().max(100),
+	sort: z
+		.object({ id: z.enum(adminOrgSortKeys), desc: z.boolean() })
+		.optional(),
 	returnTo: z.string().regex(/^\/admin\/orgs(?:\/[^/?#\\]+)?(?:\?[^#\\]*)?$/),
 })
 

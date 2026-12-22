@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { adminFleetEntitlementSweepUserLimit } from '#universal/usage-event-types.ts'
 
-import { Table } from '../components/table.tsx'
+import { RecordTable } from './record-table.tsx'
 import {
 	activitySeries,
 	diagnosticSeries,
@@ -42,8 +42,6 @@ import {
 import {
 	ChartCard,
 	ChartGrid,
-	TableScroller,
-	tableNumericCellCss,
 	StatGrid,
 	activationSubtitle,
 	renderActivationFunnel,
@@ -294,36 +292,47 @@ export function renderDashboard(
 							/>
 							<details css={{ minWidth: 0 }}>
 								<summary>Monthly row reads and CPU usage</summary>
-								<TableScroller>
-									<Table aria-label="Monthly row reads and CPU usage">
-										<thead>
-											<tr>
-												<th scope="col">Month</th>
-												{diagnosticSeries.map(({ metric, label }) => (
-													<th
-														scope="col"
-														key={metric}
-														css={tableNumericCellCss}
-													>
-														{label}
-													</th>
-												))}
-											</tr>
-										</thead>
-										<tbody>
-											{data.usageByMonth.map((month, index) => (
-												<tr key={month.month}>
-													<th scope="row">{monthLabels[index]}</th>
-													{diagnosticSeries.map(({ metric }) => (
-														<td key={metric} css={tableNumericCellCss}>
-															{formatIntegerNumber(month.events[metric] ?? 0)}
-														</td>
-													))}
-												</tr>
-											))}
-										</tbody>
-									</Table>
-								</TableScroller>
+								<RecordTable
+									mode="none"
+									dense
+									surface="plain"
+									ariaLabel="Monthly row reads and CPU usage"
+									columns={[
+										{ key: 'month', label: 'Month', primary: true },
+										...diagnosticSeries.map(({ metric, label }) => ({
+											key: metric,
+											label,
+											align: 'end' as const,
+											sortType: 'number' as const,
+										})),
+									]}
+									rows={data.usageByMonth.map((month, index) => ({
+										id: month.month,
+										cells: {
+											month: monthLabels[index],
+											...Object.fromEntries(
+												diagnosticSeries.map(({ metric }) => [
+													metric,
+													formatIntegerNumber(month.events[metric] ?? 0),
+												]),
+											),
+										},
+										values: {
+											month: month.month,
+											...Object.fromEntries(
+												diagnosticSeries.map(({ metric }) => [
+													metric,
+													month.events[metric] ?? 0,
+												]),
+											),
+										},
+									}))}
+									dataControls={{
+										pageSize: false,
+										exportName: 'admin-insights-monthly-diagnostics',
+										visibilityKey: 'admin-insights-monthly-diagnostics',
+									}}
+								/>
 							</details>
 						</ChartCard>
 						<ChartCard

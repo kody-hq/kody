@@ -36,6 +36,7 @@ export const loadAdminUsers = createServerFn({ method: 'GET' })
 				verification: data.verification,
 				status: data.status,
 				pageSize: data.pageSize,
+				sort: data.sort,
 				selectedStableUserId: data.selectedStableUserId,
 				page: 1,
 			}),

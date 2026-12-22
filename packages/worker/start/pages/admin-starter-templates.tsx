@@ -949,7 +949,23 @@ export function AdminStarterTemplatesPage(props: {
 								</span>
 							),
 						},
+						values: {
+							rank: starter.rank,
+							name: starter.name,
+							enabled: starter.enabled ? 'Enabled' : 'Disabled',
+							status: starter.status === 'ready' ? 'Ready' : 'Failed',
+							updated: starter.updatedAt ?? null,
+						},
 					}))}
+					dataControls={{
+						// Row order is the editable rank order (Rank controls), so
+						// header sorting stays off; expand mode keeps paging off so
+						// the selected starter is never paged away.
+						pageSize: false,
+						sorting: false,
+						visibilityKey: 'admin-starter-templates',
+						exportName: 'starter-templates',
+					}}
 					record={
 						selection.isCreating ? (
 							<AddStarterForm

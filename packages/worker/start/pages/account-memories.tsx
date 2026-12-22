@@ -357,6 +357,12 @@ export function AccountMemoriesPage({
 							{ key: 'tags', label: 'Tags' },
 							{ key: 'summary', label: 'Summary' },
 						]}
+						dataControls={{
+							// The expanded record must stay on screen, so the list never pages.
+							// The toolbar's Export already covers every memory in full.
+							pageSize: false,
+							visibilityKey: 'memories',
+						}}
 						rows={filteredMemories.map((item) => ({
 							id: item.id,
 							// A delete or restore is in flight; navigating away from
@@ -378,6 +384,13 @@ export function AccountMemoriesPage({
 								category: item.category ?? '—',
 								tags: <RecordChips items={item.tags} empty="—" />,
 								summary: <span css={clampedCellCss}>{item.summary}</span>,
+							},
+							values: {
+								subject: item.subject,
+								status: statusLabel(item.status),
+								category: item.category ?? '',
+								tags: item.tags.join(', '),
+								summary: item.summary,
 							},
 						}))}
 						record={

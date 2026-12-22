@@ -342,8 +342,14 @@ export function AccountJobsPage({
 					{ key: 'schedule', label: 'Schedule' },
 					{ key: 'package', label: 'Package' },
 					{ key: 'flags', label: 'Flags' },
-					{ key: 'runs', label: 'Runs', align: 'end' },
+					{ key: 'runs', label: 'Runs', align: 'end', sortType: 'number' },
 				]}
+				dataControls={{
+					// The expanded record must stay on screen, so the list never pages.
+					pageSize: false,
+					visibilityKey: 'jobs',
+					exportName: 'jobs',
+				}}
 				rows={filteredJobs.map((item) => ({
 					id: item.id,
 					// A save, toggle, or delete is in flight; the expanded
@@ -373,6 +379,14 @@ export function AccountJobsPage({
 							<RecordChips items={item.expired ? ['Expired'] : []} empty="—" />
 						),
 						runs: String(item.runCount),
+					},
+					values: {
+						name: item.name,
+						status: statusLabel(item),
+						schedule: item.scheduleSummary,
+						package: packageLabel(item),
+						flags: item.expired ? 'Expired' : '',
+						runs: item.runCount,
 					},
 				}))}
 				record={

@@ -9,7 +9,7 @@ import {
 	AdminPageHeader,
 } from './account-management-components.tsx'
 import { TextLink } from '../components/text-link.tsx'
-import { Table } from '../components/table.tsx'
+import { RecordTable } from './record-table.tsx'
 import { Select } from '../components/input.tsx'
 
 const formatPercent = (value: number | null) =>
@@ -144,36 +144,56 @@ export function AdminClientVersionsPage({
 							),
 					)}
 				</svg>
-				<Table>
-					<thead>
-						<tr>
-							<th scope="col">Client</th>
-							<th scope="col">Active</th>
-							<th scope="col">Known build date</th>
-							<th scope="col">Older than {days} days</th>
-						</tr>
-					</thead>
-					<tbody>
-						{series.map((client) => {
-							const point = client.points[days]
-							return (
-								<tr key={client.client}>
-									<th scope="row">
-										{clientLabels[client.client]} (
-										{client.client === 'cli' ? 'solid' : 'dashed'})
-									</th>
-									<td>{client.active.toLocaleString()}</td>
-									<td>{client.known.toLocaleString()}</td>
-									<td>
-										{point && point.percent !== null
-											? `${point.older.toLocaleString()} (${formatPercent(point.percent)})`
-											: 'Not available'}
-									</td>
-								</tr>
-							)
-						})}
-					</tbody>
-				</Table>
+				<RecordTable
+					mode="none"
+					ariaLabel="Older builds by client"
+					columns={[
+						{ key: 'client', label: 'Client', primary: true },
+						{
+							key: 'active',
+							label: 'Active',
+							align: 'end',
+							sortType: 'number',
+						},
+						{
+							key: 'known',
+							label: 'Known build date',
+							align: 'end',
+							sortType: 'number',
+						},
+						{
+							key: 'older',
+							label: `Older than ${days} days`,
+							align: 'end',
+							sortType: 'number',
+						},
+					]}
+					rows={series.map((client) => {
+						const point = client.points[days]
+						const hasPercent = point != null && point.percent !== null
+						return {
+							id: client.client,
+							cells: {
+								client: `${clientLabels[client.client]} (${client.client === 'cli' ? 'solid' : 'dashed'})`,
+								active: client.active.toLocaleString(),
+								known: client.known.toLocaleString(),
+								older: hasPercent
+									? `${point.older.toLocaleString()} (${formatPercent(point.percent)})`
+									: 'Not available',
+							},
+							values: {
+								active: client.active,
+								known: client.known,
+								older: hasPercent ? point.older : null,
+							},
+						}
+					})}
+					dataControls={{
+						pageSize: false,
+						exportName: 'admin-client-versions',
+						visibilityKey: 'admin-client-versions',
+					}}
+				/>
 				<p css={{ color: colors.textMuted }}>
 					Percentages exclude observations without a build date. The
 					distinct-user view counts signed-in users once per client using their

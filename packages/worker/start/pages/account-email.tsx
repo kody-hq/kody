@@ -602,6 +602,14 @@ export function AccountEmailPage({
 							{ key: 'status', label: 'Status' },
 							{ key: 'date', label: 'Date' },
 						]}
+						dataControls={{
+							// The server pages this list, so sorting would only
+							// reorder the loaded rows.
+							sorting: false,
+							pageSize: false,
+							visibilityKey: 'inbox',
+							exportName: 'inbox',
+						}}
 						rows={data.messages.map((emailMessage) => ({
 							id: emailMessage.id,
 							href: emailRoute.buildDetailHref(
@@ -654,6 +662,12 @@ export function AccountEmailPage({
 										)}
 									</span>
 								),
+							},
+							values: {
+								subject: emailMessage.subject ?? '',
+								from:
+									emailMessage.from_address ?? emailMessage.envelope_from ?? '',
+								date: messageDate(emailMessage) ?? '',
 							},
 						}))}
 						footer={

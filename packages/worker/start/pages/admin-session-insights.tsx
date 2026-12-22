@@ -15,10 +15,10 @@ import {
 	sessionInsightsMinSessions,
 	sessionStuckKindLabels,
 } from '#universal/session-analytics.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
-import { Table } from '../components/table.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { RecordTable } from './record-table.tsx'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
@@ -32,18 +32,15 @@ const mutedCss = {
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,
 }
-const numberCellCss = {
-	textAlign: 'end' as const,
-	fontVariantNumeric: 'tabular-nums',
-	whiteSpace: 'nowrap' as const,
-}
-const tableScrollCss = { overflowX: 'auto' as const, minWidth: 0 }
 
 function percent(value: number | null) {
 	return value === null ? 'Not enough data' : `${Math.round(value * 100)}%`
 }
 function share(part: number, whole: number) {
 	return whole > 0 ? `${Math.round((part / whole) * 100)}%` : 'None yet'
+}
+function ratio(part: number, whole: number) {
+	return whole > 0 ? part / whole : null
 }
 
 export function AdminSessionInsightsRoute({
@@ -131,75 +128,83 @@ export function AdminSessionInsightsRoute({
 				{data.patterns.length === 0 ? (
 					<p css={mutedCss}>No stuck pattern is over the minimum yet.</p>
 				) : (
-					<div css={tableScrollCss}>
-						<Table aria-label="Stuck patterns">
-							<thead>
-								<tr>
-									<th scope="col">Category</th>
-									<th scope="col">Stuck on</th>
-									<th scope="col" css={numberCellCss}>
-										Sessions
-									</th>
-									<th scope="col" css={numberCellCss}>
-										Organizations
-									</th>
-									<th scope="col" css={numberCellCss}>
-										Share of category
-									</th>
-									<th scope="col">Fix</th>
-								</tr>
-							</thead>
-							<tbody>
-								{data.patterns.map((pattern) => (
-									<tr
-										key={`${pattern.categoryId}|${pattern.stuckKind}|${pattern.stuckTool}`}
-									>
-										<th scope="row" css={{ fontWeight: 'inherit' }}>
-											{pattern.categoryName}
-										</th>
-										<td>
-											{sessionStuckKindLabels[pattern.stuckKind]} (
-											{pattern.stuckTool})
-										</td>
-										<td css={numberCellCss}>
-											{pattern.sessions.toLocaleString()}
-										</td>
-										<td css={numberCellCss}>{pattern.orgs.toLocaleString()}</td>
-										<td css={numberCellCss}>
-											{Math.round(pattern.share * 100)}%
-										</td>
-										<td>
-											{pattern.fixedOn ? (
-												<span>
-													Marked fixed {pattern.fixedOn}:{' '}
-													{percent(pattern.before)} before,{' '}
-													{percent(pattern.after)} after
-												</span>
-											) : (
-												<Button
-													type="button"
-													variant="secondary"
-													size="sm"
-													disabled={busy}
-													onClick={() =>
-														markFixed.mutate({
-															data: {
-																categoryId: pattern.categoryId,
-																stuckKind: pattern.stuckKind,
-																stuckTool: pattern.stuckTool,
-															},
-														})
-													}
-												>
-													Mark fixed
-												</Button>
-											)}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</Table>
-					</div>
+					<RecordTable
+						mode="none"
+						stackWhenNarrow
+						ariaLabel="Stuck patterns"
+						columns={[
+							{ key: 'category', label: 'Category', primary: true },
+							{ key: 'stuckOn', label: 'Stuck on' },
+							{
+								key: 'sessions',
+								label: 'Sessions',
+								align: 'end',
+								sortType: 'number',
+							},
+							{
+								key: 'orgs',
+								label: 'Organizations',
+								align: 'end',
+								sortType: 'number',
+							},
+							{
+								key: 'share',
+								label: 'Share of category',
+								align: 'end',
+								sortType: 'number',
+							},
+							{ key: 'fix', label: 'Fix', sortable: false },
+						]}
+						rows={data.patterns.map((pattern) => {
+							const fixed = pattern.fixedOn
+								? `Marked fixed ${pattern.fixedOn}: ${percent(pattern.before)} before, ${percent(pattern.after)} after`
+								: null
+							return {
+								id: `${pattern.categoryId}|${pattern.stuckKind}|${pattern.stuckTool}`,
+								cells: {
+									category: pattern.categoryName,
+									stuckOn: `${sessionStuckKindLabels[pattern.stuckKind]} (${pattern.stuckTool})`,
+									sessions: pattern.sessions.toLocaleString(),
+									orgs: pattern.orgs.toLocaleString(),
+									share: `${Math.round(pattern.share * 100)}%`,
+									fix: fixed ?? (
+										<Button
+											type="button"
+											variant="secondary"
+											size="sm"
+											disabled={busy}
+											onClick={() =>
+												markFixed.mutate({
+													data: {
+														categoryId: pattern.categoryId,
+														stuckKind: pattern.stuckKind,
+														stuckTool: pattern.stuckTool,
+													},
+												})
+											}
+										>
+											Mark fixed
+										</Button>
+									),
+								},
+								values: {
+									sessions: pattern.sessions,
+									orgs: pattern.orgs,
+									share: pattern.share,
+									fix: fixed ?? 'Not marked fixed',
+								},
+							}
+						})}
+						dataControls={{
+							initialState: { sorting: [{ id: 'sessions', desc: true }] },
+							search: {
+								label: 'Search stuck patterns',
+								placeholder: 'Search category or tool',
+							},
+							exportName: 'admin-session-stuck-patterns',
+							visibilityKey: 'admin-session-stuck-patterns',
+						}}
+					/>
 				)}
 			</AccountManagementPanel>
 			<AccountManagementPanel
@@ -209,40 +214,50 @@ export function AdminSessionInsightsRoute({
 				{data.clients.length === 0 ? (
 					<p css={mutedCss}>No client is over the minimum yet.</p>
 				) : (
-					<div css={tableScrollCss}>
-						<Table aria-label="Sessions by client">
-							<thead>
-								<tr>
-									<th scope="col">Client</th>
-									<th scope="col" css={numberCellCss}>
-										Sessions
-									</th>
-									<th scope="col" css={numberCellCss}>
-										Ended without errors
-									</th>
-									<th scope="col" css={numberCellCss}>
-										Ended stuck
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{data.clients.map((row) => (
-									<tr key={row.clientName}>
-										<th scope="row" css={{ fontWeight: 'inherit' }}>
-											{row.clientName}
-										</th>
-										<td css={numberCellCss}>{row.sessions.toLocaleString()}</td>
-										<td css={numberCellCss}>
-											{share(row.endedWithoutErrors, row.sessions)}
-										</td>
-										<td css={numberCellCss}>
-											{share(row.stuck, row.sessions)}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</Table>
-					</div>
+					<RecordTable
+						mode="none"
+						ariaLabel="Sessions by client"
+						columns={[
+							{ key: 'client', label: 'Client', primary: true },
+							{
+								key: 'sessions',
+								label: 'Sessions',
+								align: 'end',
+								sortType: 'number',
+							},
+							{
+								key: 'endedWithoutErrors',
+								label: 'Ended without errors',
+								align: 'end',
+								sortType: 'number',
+							},
+							{
+								key: 'stuck',
+								label: 'Ended stuck',
+								align: 'end',
+								sortType: 'number',
+							},
+						]}
+						rows={data.clients.map((row) => ({
+							id: row.clientName,
+							cells: {
+								client: row.clientName,
+								sessions: row.sessions.toLocaleString(),
+								endedWithoutErrors: share(row.endedWithoutErrors, row.sessions),
+								stuck: share(row.stuck, row.sessions),
+							},
+							values: {
+								sessions: row.sessions,
+								endedWithoutErrors: ratio(row.endedWithoutErrors, row.sessions),
+								stuck: ratio(row.stuck, row.sessions),
+							},
+						}))}
+						dataControls={{
+							search: { label: 'Search clients' },
+							exportName: 'admin-session-clients',
+							visibilityKey: 'admin-session-clients',
+						}}
+					/>
 				)}
 			</AccountManagementPanel>
 			<AccountManagementPanel
@@ -297,54 +312,62 @@ export function AdminSessionInsightsRoute({
 				{data.categories.length === 0 ? (
 					<p css={mutedCss}>No categories yet.</p>
 				) : (
-					<div css={tableScrollCss}>
-						<Table aria-label="Categories">
-							<thead>
-								<tr>
-									<th scope="col">Name</th>
-									<th scope="col">Status</th>
-									<th scope="col" css={numberCellCss}>
-										Sessions
-									</th>
-									<th scope="col">
-										<span css={{ position: 'absolute', left: '-9999px' }}>
+					<RecordTable
+						mode="none"
+						stackWhenNarrow
+						ariaLabel="Categories"
+						columns={[
+							{ key: 'name', label: 'Name', primary: true },
+							{ key: 'status', label: 'Status' },
+							{
+								key: 'sessions',
+								label: 'Sessions',
+								align: 'end',
+								sortType: 'number',
+							},
+							{
+								key: 'retire',
+								label: 'Retire',
+								sortable: false,
+								searchable: false,
+								hideable: false,
+							},
+						]}
+						rows={data.categories.map((category) => ({
+							id: category.id,
+							cells: {
+								name: category.name,
+								status: category.status,
+								sessions:
+									category.sessions === null
+										? 'Under minimum'
+										: category.sessions.toLocaleString(),
+								retire:
+									category.status === 'active' ? (
+										<Button
+											type="button"
+											variant="ghost"
+											size="sm"
+											disabled={busy}
+											onClick={() =>
+												retire.mutate({ data: { categoryId: category.id } })
+											}
+										>
 											Retire
-										</span>
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{data.categories.map((category) => (
-									<tr key={category.id}>
-										<th scope="row" css={{ fontWeight: 'inherit' }}>
-											{category.name}
-										</th>
-										<td>{category.status}</td>
-										<td css={numberCellCss}>
-											{category.sessions === null
-												? 'Under minimum'
-												: category.sessions.toLocaleString()}
-										</td>
-										<td css={{ textAlign: 'end', paddingBlock: spacing.xs }}>
-											{category.status === 'active' ? (
-												<Button
-													type="button"
-													variant="ghost"
-													size="sm"
-													disabled={busy}
-													onClick={() =>
-														retire.mutate({ data: { categoryId: category.id } })
-													}
-												>
-													Retire
-												</Button>
-											) : null}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</Table>
-					</div>
+										</Button>
+									) : null,
+							},
+							values: { sessions: category.sessions },
+						}))}
+						dataControls={{
+							search: {
+								label: 'Search categories',
+								placeholder: 'Search name or status',
+							},
+							exportName: 'admin-session-categories',
+							visibilityKey: 'admin-session-categories',
+						}}
+					/>
 				)}
 			</AccountManagementPanel>
 		</AccountManagementShell>

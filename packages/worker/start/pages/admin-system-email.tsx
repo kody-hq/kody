@@ -320,7 +320,28 @@ export function AdminSystemEmailPage({
 										</span>
 									),
 								},
+								values: {
+									subject: systemMessage.subject || '(no subject)',
+									to: systemMessage.to_addresses.join(', ') || 'None',
+									from:
+										systemMessage.from_address ??
+										systemMessage.envelope_from ??
+										'Unknown',
+									bytes: systemMessage.raw_size,
+									received:
+										systemMessage.received_at ??
+										systemMessage.created_at ??
+										null,
+								},
 							}))}
+							dataControls={{
+								// Server-paged: sorting or paging here would only reorder
+								// the current page.
+								pageSize: false,
+								sorting: false,
+								visibilityKey: 'admin-system-email',
+								exportName: 'system-email',
+							}}
 							footer={
 								totalPages > 1 ? (
 									<p

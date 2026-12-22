@@ -362,6 +362,12 @@ export function AccountWorkflowsPage({
 						</span>
 					),
 				},
+				values: {
+					name: item.workflowName,
+					status: statusLabel(item.status),
+					runAt: item.runAt,
+					updated: item.updatedAt,
+				},
 			})),
 		[filteredWorkflows, isMutating, listHref, listSearch],
 	)
@@ -442,6 +448,12 @@ export function AccountWorkflowsPage({
 					</>
 				}
 				columns={workflowColumns}
+				dataControls={{
+					// The expanded record must stay on screen, so the list never pages.
+					pageSize: false,
+					visibilityKey: 'workflows',
+					exportName: 'workflows',
+				}}
 				rows={rows}
 				record={
 					detail ? (

@@ -476,6 +476,7 @@ export function AdminPlatformIntegrationsPage(props: {
 							key: 'connections',
 							label: 'Connections',
 							align: 'end',
+							sortType: 'number',
 						},
 						{ key: 'updated', label: 'Updated' },
 					]}
@@ -520,7 +521,23 @@ export function AdminPlatformIntegrationsPage(props: {
 								</span>
 							),
 						},
+						values: {
+							slug: app.slug,
+							provider: app.provider || '—',
+							label: app.label || '—',
+							enabled: app.enabled ? 'Enabled' : 'Disabled',
+							visibility:
+								app.visibility === 'published' ? 'Published' : 'Draft',
+							connections: app.connectionCount,
+							updated: app.updatedAt,
+						},
 					}))}
+					dataControls={{
+						// Expand mode: paging could hide the selected integration.
+						pageSize: false,
+						visibilityKey: 'admin-platform-integrations',
+						exportName: 'platform-integrations',
+					}}
 					record={
 						showEditor ? (
 							<IntegrationForm

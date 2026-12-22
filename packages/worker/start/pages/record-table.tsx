@@ -40,7 +40,10 @@ import {
 	getSurfaceCardCss,
 	hoverMq,
 } from '#universal/styles/style-primitives.ts'
-import { visuallyHiddenCss } from './record-table-controls.tsx'
+import {
+	RecordTableSearch,
+	visuallyHiddenCss,
+} from './record-table-controls.tsx'
 
 export {
 	RecordChips,
@@ -623,7 +626,14 @@ export function RecordTable(props: RecordTableProps) {
 			visibleColumns.length === props.columns.length
 				? props.columns
 				: visibleColumns
-		const modelRows = model.getRowModel().rows
+		const sortedRows = model.getRowModel().rows
+		// An open create form stays first, whatever the sort.
+		const modelRows = props.createRow
+			? [
+					...sortedRows.filter((row) => row.id === recordTableCreateId),
+					...sortedRows.filter((row) => row.id !== recordTableCreateId),
+				]
+			: sortedRows
 		const rows = modelRows.map((row) => row.original)
 		const virtualMode = props.dataControls?.scrollMode === 'virtual'
 		const scrollElement = useRef<HTMLDivElement>(null)
@@ -767,6 +777,8 @@ export function RecordTable(props: RecordTableProps) {
 											.getToggleSortingHandler()}
 										css={{
 											font: 'inherit',
+											letterSpacing: 'inherit',
+											textTransform: 'inherit',
 											color: 'inherit',
 											background: 'none',
 											border: 0,
@@ -903,7 +915,8 @@ export function RecordTable(props: RecordTableProps) {
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
-			props.dataControls ||
+			// An empty grid with no toolbar of its own has nothing to control.
+			(props.dataControls && (virtualMode || resolved.rows.length > 0)) ||
 			rows.length > 0 ? (
 				<div
 					key="record-table-toolbar"
@@ -919,6 +932,19 @@ export function RecordTable(props: RecordTableProps) {
 					]}
 				>
 					{props.toolbar}
+					{props.dataControls?.search &&
+					resolved.rows.length > 0 &&
+					props.dataControls.state?.globalFilter === undefined ? (
+						<RecordTableSearch
+							label={props.dataControls.search.label}
+							placeholder={
+								props.dataControls.search.placeholder ??
+								props.dataControls.search.label
+							}
+							value={model.state.globalFilter ?? ''}
+							onInput={(value) => model.setGlobalFilter(value)}
+						/>
+					) : null}
 
 					{props.dataControls ? (
 						<RecordTableDataControls
@@ -1089,7 +1115,9 @@ export function RecordTable(props: RecordTableProps) {
 								</div>
 							) : (
 								<p css={emptyCss}>
-									{props.emptyLabel ?? 'Nothing to show yet.'}
+									{props.dataControls?.search && resolved.rows.length > 0
+										? 'No rows match.'
+										: (props.emptyLabel ?? 'Nothing to show yet.')}
 								</p>
 							)))
 						) : (
@@ -1156,8 +1184,16 @@ export function RecordTable(props: RecordTableProps) {
 							</div>
 						)}
 					</div>
-					{props.dataControls && !virtualMode ? (
-						<RecordTablePagination model={model} />
+					{props.dataControls &&
+					!virtualMode &&
+					props.dataControls.pageSize !== false ? (
+						<RecordTablePagination
+							model={model}
+							hideWhenShort={
+								!props.dataControls.manual &&
+								!props.dataControls.state?.pagination
+							}
+						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}
 				</div>

@@ -1,3 +1,4 @@
+import type { AdminOrgSort, AdminUserSort } from '#universal/admin-list-sort.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -189,6 +190,61 @@ test('organization list filters by state, kind, query, and live seat definition'
 			})
 		).total,
 	).toBe(4)
+})
+
+test('organization list sorts on the server before it pages', async () => {
+	const { db } = createOrgDataDb()
+	const slugs = async (sort: AdminOrgSort, page = 1, pageSize = 20) =>
+		(
+			await readAdminOrgsData(db, {
+				status: 'all',
+				kind: 'all',
+				sort,
+				page,
+				pageSize,
+			})
+		).items.map((org) => org.slug)
+	expect((await slugs({ id: 'seats', desc: true }))[0]).toBe('blue-team')
+	expect(await slugs({ id: 'seats', desc: true }, 1, 1)).toEqual(['blue-team'])
+	// Organizations without a wallet come last in both directions.
+	expect((await slugs({ id: 'credits', desc: true }))[0]).toBe('blue-team')
+	expect((await slugs({ id: 'credits', desc: false }))[0]).toBe('blue-team')
+	expect((await slugs({ id: 'kind', desc: false }))[0]).toBe('owner')
+	expect((await slugs({ id: 'state', desc: false }))[0]).toBe('archived-team')
+	const byName = await slugs({ id: 'organization', desc: false })
+	expect(await slugs({ id: 'organization', desc: true })).toEqual(
+		byName.toReversed(),
+	)
+	expect(await slugs({ id: 'created', desc: false })).toHaveLength(4)
+})
+
+test('user list sorts on the server, with never-active accounts last', async () => {
+	const { db, sqlite } = createOrgDataDb()
+	sqlite
+		.prepare(`UPDATE users SET last_active_at = ? WHERE stable_user_id = ?`)
+		.run('2026-02-01T00:00:00.000Z', memberId)
+	const ids = async (sort: AdminUserSort) =>
+		(
+			await readAdminUsersData({ APP_DB: db } as Env, {
+				query: '',
+				role: null,
+				verification: null,
+				sort,
+				page: 1,
+				pageSize: 20,
+			})
+		).users
+	const names = (await ids({ id: 'username', desc: false })).map(
+		(user) => user.username,
+	)
+	expect(names.length).toBeGreaterThan(1)
+	expect(
+		(await ids({ id: 'username', desc: true })).map((user) => user.username),
+	).toEqual(names.toReversed())
+	for (const desc of [true, false])
+		expect((await ids({ id: 'active', desc }))[0]?.stableUserId).toBe(memberId)
+	expect(await ids({ id: 'email', desc: false })).toHaveLength(names.length)
+	expect(await ids({ id: 'joined', desc: true })).toHaveLength(names.length)
 })
 
 test('organization detail resolves slug/id, tombstone deadline, budgets, and org wallet', async () => {

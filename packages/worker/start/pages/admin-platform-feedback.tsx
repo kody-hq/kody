@@ -261,7 +261,20 @@ export function AdminPlatformFeedbackPage({
 								</span>
 							),
 						},
+						values: {
+							summary: feedback.summary_untrusted ?? null,
+							id: feedback.id,
+							created: feedback.created_at,
+						},
 					}))}
+					dataControls={{
+						// Server-paged: sorting or paging here would only reorder
+						// the current page.
+						pageSize: false,
+						sorting: false,
+						visibilityKey: 'admin-platform-feedback',
+						exportName: 'platform-feedback',
+					}}
 					footer={
 						totalPages > 1 ? (
 							<nav
