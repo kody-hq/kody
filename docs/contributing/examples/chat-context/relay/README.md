@@ -24,6 +24,9 @@ receiver stores untrusted context and chooses how to present it.
 
 ## Receiving contract
 
+The [live audio test](../live-audio.mjs) shows an agent consuming two parts of a
+single WebM stream and sharing the first line before the recording ends.
+
 Store POSTs durably before returning a 2xx status. Deduplicate the
 `Idempotency-Key` header. Every body has `room_id`, `event`, `sequence`,
 `actor`, `at` and `trust`. Use `thread_id` when present to group discussion.

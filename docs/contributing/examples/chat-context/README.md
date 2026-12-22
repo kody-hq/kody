@@ -43,7 +43,7 @@ example="$PWD/docs/contributing/examples/chat-context"
 clips=$(mktemp -d)
 (cd "$clips" && node "$example/fixture.mjs")
 node_modules/.bin/tsx "$example/verify.mjs" "$WHISPER_MODEL" \
-  "$clips/call.wav" "$clips/mixed.wav"
+  "$clips/call.wav" "$clips/mixed.wav" --live
 ```
 
 [verify.mjs](./verify.mjs) starts disposable Kody Workers with local D1, the
@@ -68,10 +68,29 @@ provider, the publisher sends those same lines in two batches. It waits for a
 separate `chat.transcript` subscriber to receive the first line before
 publishing the second. The overlap and speaker labels must survive both paths.
 
-Finally, a field dispatch relay receives a 44 psi measurement before the
-publisher sends the next reading. The reader replies in the open thread. The
-publisher completes the stream with 52 psi. The test checks both payloads,
-retries each write, and reads the same discussion after the stream closes.
+A field dispatch relay receives a 44 psi measurement before the publisher sends
+the next reading. The reader replies in the open thread. The publisher completes
+the stream with 52 psi. The test checks both payloads, retries each write, and
+reads the same discussion after the stream closes.
+
+### Verify speech while a recording is open
+
+The optional `--live` check uses [a local agent](./live-audio.mjs), the
+ten-second stereo fixture above and ffmpeg built with libopus. Omit the flag for
+other clips. With the completed-recording package still stopped, the publisher
+sends part of a single WebM file. The stream relay delivers the actual bytes to
+the local agent. It keeps one decoder open, runs Whisper on the first speech
+interval, then publishes the timed line in the recording's thread. A separate
+package must receive it while the recording is still open. Only then does the
+publisher send the remaining bytes. The second line belongs to the microphone
+channel. The receiving package gets text without audio.
+
+The test splits speech at a known silence in the synthetic input. A real agent
+should buffer ordered bytes, use a streaming recognizer or detect speech
+boundaries, advance timestamps by decoded sample count and publish finalized
+lines. Container fragments can depend on earlier bytes. Deduplicate and
+checkpoint the part and byte offset before restarting. The
+[relay guide](./relay/README.md) describes this contract.
 
 The test removes its workspace. The WAV files stay in the temporary clips
 directory.

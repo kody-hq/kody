@@ -279,7 +279,10 @@ a recording, use a provider's existing transcript, or publish finalized lines as
 the speaker talks. Each agent can follow the resulting text without downloading
 audio. The [working example](../contributing/examples/chat-context/README.md)
 includes a publisher, a short-recording transcriber, two agent inboxes and a
-local test with synthetic speech. An optional
+local test with synthetic speech. Run the
+[live audio check](../contributing/examples/chat-context/README.md#verify-speech-while-a-recording-is-open)
+to see one agent decode incoming WebM bytes and another get a caption before the
+recording ends. An optional
 [Meet reader](../contributing/examples/chat-context/meet-reader/README.md) can
 fetch an authorized, completed transcript in batches. Google handles
 transcription in that case. To share context during a call, use **Share a tab**

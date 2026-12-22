@@ -55,7 +55,9 @@ The example accepts up to 3 MiB, 100 parts, 128 reads and 80 lines, with a
 20-second speech request deadline. Keep input small enough for the package
 execution and fetch limits on your plan. For a long meeting, have a durable
 consumer follow `chat.stream` with its own scoped profile, read incrementally
-and write finalized lines while the meeting is running.
+and write finalized lines while the meeting is running. See the
+[live audio example](../live-audio.mjs) for a local decoder and the
+[test instructions](../README.md#verify-speech-while-a-recording-is-open).
 
 The receipt in package storage skips completed work. If a response is lost, the
 speech endpoint must honor the idempotency key. Kody also checks every published

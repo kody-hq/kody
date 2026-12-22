@@ -17,10 +17,13 @@ import {
 	createLocalKodyUpstream,
 } from '../../../../packages/cli/src/dev/local-kody.ts'
 import { loadPackageManifest } from '../../../../packages/cli/src/package-manifest.ts'
+import { verifyLiveAudio } from './live-audio.mjs'
 import { appendPart } from './publisher/source.ts'
 import assert from 'node:assert/strict'
 const example = import.meta.dirname
-const [model, stereo, mono] = process.argv.slice(2).map((path) => resolve(path))
+const [model, stereo, mono] = process.argv
+	.slice(2, 5)
+	.map((path) => resolve(path))
 assert.ok(
 	model &&
 		stereo &&
@@ -537,6 +540,30 @@ try {
 	console.log(
 		'PASS: a stopped transcriber stayed asleep on the third recording while other subscriptions ran',
 	)
+
+	if (process.argv.includes('--live')) {
+		// The live reader is a separate speech path. It processes a continuous
+		// recording at a personal agent, while the installed transcriber stays stopped.
+		await installRelay('live-notes', 'chat.transcript', self.id)
+		let delivered = priorDeliveries + 2
+		await verifyLiveAudio({
+			stereo,
+			model,
+			call,
+			invoke,
+			id,
+			source: actor.id,
+			self: self.id,
+			async expectDelivery(name) {
+				const { item, host } = (await deliveries(++delivered)).at(-1)
+				assert.equal(host, name + '.example.test')
+				assert.equal(item.trust, 'untrusted')
+				assert.equal(item.room_id, id)
+				return item
+			},
+		})
+		assert.deepEqual(await transcriberRuns(), beforeStop)
+	}
 } finally {
 	await kody?.close()
 	rmSync(root, { recursive: true, force: true })
