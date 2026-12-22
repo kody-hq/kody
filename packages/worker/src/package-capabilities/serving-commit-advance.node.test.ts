@@ -667,7 +667,7 @@ test.each([
 			.bind(ownerId, packageId, sourceId)
 			.run()
 	const source = (await readEntitySourceById(db, sourceId))!
-	const files = {
+	const files: Record<string, string> = {
 		'package.json': JSON.stringify({
 			name: '@owner/site',
 			kody: {
