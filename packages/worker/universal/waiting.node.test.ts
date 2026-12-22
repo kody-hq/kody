@@ -1,5 +1,9 @@
 import { expect, test } from 'vitest'
-import { buildWaitingItems, type WaitingSignals } from './waiting.ts'
+import {
+	buildWaitingItems,
+	sortWaitingItems,
+	type WaitingSignals,
+} from './waiting.ts'
 
 const quiet: WaitingSignals = {
 	username: 'ada',
@@ -150,5 +154,20 @@ test('a denied app call waits on the owner with how to fix it', () => {
 			href: '/@acme/app/approve-capabilities',
 			severity: 'degraded',
 		},
+	])
+})
+
+test('setup steps on Waiting follow the onboarding checklist, not the alphabet', () => {
+	const items = buildWaitingItems(
+		{
+			...quiet,
+			onboardingDismissed: false,
+			onboardingRemaining: ['connect-second-agent', 'connect-agent'],
+		},
+		'ada',
+	)
+	expect(sortWaitingItems(items).map((item) => item.title)).toEqual([
+		'Connect your agent',
+		'Connect a second agent',
 	])
 })
