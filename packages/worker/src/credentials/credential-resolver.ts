@@ -29,6 +29,7 @@ import {
 } from './credential-ids.ts'
 import { authorizePersonalCredentialUse } from './personal-credentials.ts'
 import type { CredentialFillSite } from './fill-placement.ts'
+import type { GrandfatheredCredentialBinding } from './grandfathered-credential-binding.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import type { ResolvedLoginSession } from './login-resolver.ts'
 import type { SigningOperation, SigningResult } from './signing-resolver.ts'
@@ -244,13 +245,19 @@ export type CredentialTarget =
 			requestUrl: URL
 			outboundRequest?: Request
 			attestedPackageId?: string
+			grandfathered?: GrandfatheredCredentialBinding
 	  }
 	/**
 	 * An OAuth connection picked by id through a `credential()` client: its
 	 * access token as a Bearer header for the HTTPS request to `requestUrl`,
 	 * on one of the connection's hosts.
 	 */
-	| { use: 'client-oauth'; credentialId: string; requestUrl: URL }
+	| {
+			use: 'client-oauth'
+			credentialId: string
+			requestUrl: URL
+			grandfathered?: GrandfatheredCredentialBinding
+	  }
 	/** A `credential()` client's OAuth connection refreshing its tokens. */
 	| {
 			use: 'client-oauth-refresh'

@@ -499,6 +499,7 @@ export async function advanceEntitySourceServingCommit(
 		id: string
 		userId: OwnerId
 		commit: string
+		expectedServingCommit?: string | null
 	},
 	alsoWrite: ReadonlyArray<D1PreparedStatement> = [],
 	thenWrite: ReadonlyArray<D1PreparedStatement> = [],
@@ -507,7 +508,8 @@ export async function advanceEntitySourceServingCommit(
 		.prepare(
 			`UPDATE entity_sources
 			SET assets_manifest_digest = NULLIF(COALESCE(pending_assets_digest, assets_manifest_digest), ''), pending_assets_digest = NULL, serving_commit = ?, held_commit = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
+				${input.expectedServingCommit === undefined ? '' : 'AND serving_commit IS ?'}`,
 		)
 		.bind(
 			input.commit,
@@ -516,6 +518,9 @@ export async function advanceEntitySourceServingCommit(
 			input.id,
 			input.userId,
 			input.commit,
+			...(input.expectedServingCommit === undefined
+				? []
+				: [input.expectedServingCommit]),
 		)
 	if (alsoWrite.length === 0 && thenWrite.length === 0) {
 		const result = await runD1WithRetry(() => advance.run())

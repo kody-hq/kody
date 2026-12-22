@@ -13,6 +13,7 @@ import { z } from 'zod'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { packageCredentialKindValues } from '#worker/package-registry/types.ts'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
+import { grandfatheredCredentialBindingSchema } from './grandfathered-credential-binding.ts'
 
 const handlePrefix = 'kch1.'
 const handleLifetimeMs = 12 * 60 * 60 * 1000
@@ -26,6 +27,7 @@ const handlePayloadSchema = z.object({
 	org: z.string().min(1),
 	actor: z.string().min(1),
 	binding: z.string().min(1),
+	grandfathered: grandfatheredCredentialBindingSchema.optional(),
 	/**
 	 * Deprecated no-op. Kept so handles stamped before publisher authority
 	 * still parse. Verification ignores it.
