@@ -512,6 +512,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminLegacyCredentialMigrationPreview',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminLegacyCredentialUsage',
 		{
 			domain: 'admin',
