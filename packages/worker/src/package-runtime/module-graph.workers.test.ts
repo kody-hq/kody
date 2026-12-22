@@ -14,8 +14,15 @@ import {
 	buildKodyImportableModuleBundle,
 	buildKodyModuleBundle,
 } from './module-graph.ts'
-import { persistPublishedSourceSnapshot } from './published-runtime-artifacts.ts'
+import {
+	persistPublishedSourceSnapshot,
+	readPublishedBundleArtifact,
+	writePublishedBundleArtifact,
+} from './published-runtime-artifacts.ts'
 import { persistPublishedBundleArtifact } from './published-bundle-artifacts.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { runtimeModulePath } from './module-graph-paths.ts'
+import { createRuntimeModuleSource } from './runtime-source-modules.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -250,6 +257,63 @@ async function publishImportablePackage(input: {
 		callerContext: callerContextFor(userId),
 	}
 }
+
+test('a published workflow facade links without a shared workflow creator', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const { kv } = createMemoryKvNamespace()
+	const artifactEnv = { BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+	const bundle = await buildKodyImportableModuleBundle({
+		env: artifactEnv,
+		baseUrl,
+		userId: ownerIdFromStored('owner-workflow-compat'),
+		rootPackageId: 'pkg-workflow-compat',
+		entryPoint: 'index.js',
+		linkKodyPackageImports: true,
+		sourceFiles: {
+			'index.js':
+				'import { workflows } from "kody:runtime"; export default () => workflows.create({ exportName: "./tick" });',
+		},
+	})
+	const kvKey = await writePublishedBundleArtifact({
+		env: artifactEnv,
+		artifact: {
+			version: 1,
+			kind: 'importable-module',
+			artifactName: './index',
+			sourceId: 'source-workflow-compat',
+			publishedCommit: 'fixture-commit',
+			entryPoint: 'index.js',
+			mainModule: bundle.mainModule,
+			modules: bundle.modules,
+			dependencies: bundle.dependencies,
+			packageContext: {
+				packageId: 'pkg-workflow-compat',
+				kodyId: 'demo',
+				sourceId: 'source-workflow-compat',
+			},
+			createdAt: '2026-12-21T00:00:00Z',
+			packageBindingRewrite: 1,
+		},
+	})
+	const saved = await readPublishedBundleArtifact({ env: artifactEnv, kvKey })
+	expect(saved).not.toBeNull()
+	expect(saved!.modules).toEqual(bundle.modules)
+	expect(saved!.modules[runtimeModulePath]).toBeUndefined()
+	const sharedRuntime = createRuntimeModuleSource()
+	expect(sharedRuntime).not.toContain('__kodyCreatePackageBoundWorkflows')
+	const worker = env.APP_LOADER.load({
+		compatibilityDate: '2026-05-01',
+		compatibilityFlags: ['nodejs_compat'],
+		mainModule: 'probe.js',
+		modules: {
+			...saved!.modules,
+			[runtimeModulePath]: sharedRuntime,
+			'probe.js': `import "./${saved!.mainModule}"; export default { fetch() { return new Response("linked"); } };`,
+		},
+	})
+	const response = await worker.getEntrypoint().fetch(baseUrl)
+	expect(await response.text()).toBe('linked')
+})
 
 test(
 	'saved package bundles and executes npm dependencies declared in package.json',

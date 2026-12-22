@@ -71,6 +71,88 @@ export async function smokeTest() {
 `
 }
 
+test.each([
+	{ entryWorkflows: 'workflows', dependencyWorkflows: 'workflows2' },
+	{ entryWorkflows: 'workflows2', dependencyWorkflows: 'workflows' },
+	{ entryWorkflows: null, dependencyWorkflows: 'workflows' },
+])(
+	'the local inlined runtime keeps dependency $dependencyWorkflows separate from the entry default ($entryWorkflows)',
+	async ({ entryWorkflows, dependencyWorkflows }) => {
+		const source = inlinedDropboxStyleBundle()
+			.replace(
+				'var __kodyPackageRuntimeDefault',
+				`${entryWorkflows ? `var ${entryWorkflows} = __kodyCreatePackageBoundWorkflows("${packageId}");\n` : ''}
+var ${dependencyWorkflows} = __kodyBindWorkflows2("${dependencyPackageId}");
+var __kodyPackageRuntimeDefault`,
+			)
+			.replace(
+				'return typeof fetchFn;',
+				`return Promise.all([
+  ${dependencyWorkflows}.create({ exportName: "./wakes/tick" }),
+  __kodyPackageRuntimeDefault.workflows.create({ exportName: "./entry/tick" }),
+]);`,
+			)
+		const rewritten = await rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'published/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		})
+		expect(rewritten.packageId).toBe(packageId)
+		expect(rewritten.source).toContain(
+			`var ${dependencyWorkflows} = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");`,
+		)
+		expect(rewritten.source).toContain(`${dependencyWorkflows}.create(`)
+		if (entryWorkflows) {
+			expect(rewritten.source).toContain(
+				`var ${entryWorkflows} = __kodyCreatePackageBoundWorkflows("${packageId}");`,
+			)
+		} else {
+			expect(rewritten.source).toContain('workflows as __kodyShimWorkflows,')
+		}
+		const facade = rewritten.source.match(
+			/var __kodyPackageRuntimeDefault = \{([^}]+)\}/,
+		)?.[1]
+		const local = entryWorkflows ?? '__kodyShimWorkflows'
+		expect(facade).toContain(
+			local === 'workflows' ? '\n\tworkflows,' : `workflows: ${local},`,
+		)
+	},
+)
+
+test.each([false, true])(
+	'legacy inlined runtime routes named and default workflow creates (renamed: %s)',
+	async (renamed) => {
+		const workflows = renamed ? 'workflows2' : 'workflows'
+		const source = inlinedDropboxStyleBundle()
+			.replace(
+				'var runtime_default = { createAuthenticatedFetch };',
+				`function __kodyOptionalRuntimeObjectExport(name) { return __kodyInitialRuntime?.[name] ?? null; }
+var ${workflows} = __kodyOptionalRuntimeObjectExport("workflows", null);
+var runtime_default = { createAuthenticatedFetch, workflows: ${workflows} };`,
+			)
+			.replace(
+				'return typeof fetchFn;',
+				`return Promise.all([
+  ${workflows}.create({ exportName: "./wakes/tick" }),
+  __kodyPackageRuntimeDefault.workflows.create({ exportName: "./wakes/tick" }),
+]);`,
+			)
+		const result = await rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'published/dependency.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		})
+		expect(result.source).toContain(
+			`var workflows = __kodyCreatePackageBoundWorkflows("${packageId}");`,
+		)
+		if (renamed) expect(result.source).toContain('var workflows2 = workflows;')
+		expect(result.source).toContain('\n\tworkflows,')
+		expect(result.source.match(/import \{([^}]+)\}/)?.[1]).not.toMatch(
+			/\bworkflows\b/,
+		)
+	},
+)
+
 test('moduleSourceHasInlinedKodyRuntime detects virtual banner and optional CAF export', () => {
 	expect(moduleSourceHasInlinedKodyRuntime(inlinedDropboxStyleBundle())).toBe(
 		true,

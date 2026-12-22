@@ -1,9 +1,10 @@
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import { createPackageBoundWorkflowsSource } from './package-bound-runtime-exports.ts'
 
 /**
  * Published bundles inline each package's `kody:runtime` facade (only the
  * shared runtime module stays external). Facades built before
- * `createAuthenticatedFetch`, `oauthClientCredentials`, and `packageContext`
+ * `createAuthenticatedFetch`, `oauthClientCredentials`, `packageContext`, and `workflows`
  * joined `packageBoundRuntimeExports` take them straight from the shared
  * runtime, so package code calls the run's own helper and acts as the caller
  * (an integration locked to the package refuses it as "execute"), and reads
@@ -83,7 +84,7 @@ const proxyGetHeadPattern = new RegExp(
 	String.raw`get\(${identifierSource}, (${identifierSource}), ${identifierSource}\) \{[ \t]*\n`,
 )
 const boundCreatorCallPattern =
-	/__kodyCreatePackageBound[A-Za-z]+\d*\(("[^"\n]*")\)/g
+	/(?:__kodyCreatePackageBound[A-Za-z]+|__kodyBindWorkflows)\d*\(("[^"\n]*")\)/g
 const boundCreatorNamePattern = /^__kodyCreatePackageBound[A-Za-z]+$/
 
 /** Shared-runtime imports a facade must bind, and the creator for each. */
@@ -91,6 +92,7 @@ const facadeRepairCreators: Record<string, string> = {
 	createAuthenticatedFetch: '__kodyCreatePackageBoundAuthenticatedFetch',
 	oauthClientCredentials: '__kodyCreatePackageBoundOauthClientCredentials',
 	packageContext: '__kodyCreatePackageBoundPackageContext',
+	workflows: '__kodyBindWorkflows',
 }
 
 function moduleSource(module: WorkerLoaderModules[string]) {
@@ -163,7 +165,7 @@ type FacadeMatch = {
 	creatorList: string
 }
 
-/** Creator imports and `var` bindings for the helpers a facade must bind. */
+/** Runtime imports and `var` bindings for the helpers a facade must bind. */
 function createBoundHelpers(input: {
 	names: Array<{ imported: string; local: string }>
 	specifier: string
@@ -176,11 +178,23 @@ function createBoundHelpers(input: {
 	for (const name of input.names) {
 		const creator = facadeRepairCreators[name.imported]!
 		const alias = input.allocate(creator)
-		creatorImports.push(alias === creator ? creator : `${creator} as ${alias}`)
+		if (name.imported === 'workflows') {
+			const shared = input.allocate('__kodySharedWorkflows')
+			bindings.push(
+				`import { workflows as ${shared} } from ${input.specifier};`,
+				createPackageBoundWorkflowsSource(alias, shared),
+			)
+		} else {
+			creatorImports.push(
+				alias === creator ? creator : `${creator} as ${alias}`,
+			)
+		}
 		bindings.push(`var ${name.local} = ${alias}(${id});`)
 	}
 	return {
-		creatorImport: `import { ${creatorImports.join(', ')} } from ${input.specifier};`,
+		creatorImport: creatorImports.length
+			? `import { ${creatorImports.join(', ')} } from ${input.specifier};\n`
+			: '',
 		bindings: bindings.join('\n'),
 	}
 }
@@ -211,7 +225,7 @@ function repairNamedFacade(input: FacadeRepairInput): FacadeRepair | null {
 					`import { ${kept.map((entry) => entry.entry).join(', ')} } from ${specifier};`,
 				]
 			: []),
-		helpers.creatorImport,
+		helpers.creatorImport.trimEnd(),
 	].join('\n')
 	// Shared import first, then the rest of the head (base default import and
 	// the first bound export), then the bound helpers.
@@ -257,7 +271,7 @@ function repairStarFacade(input: FacadeRepairInput): FacadeRepair | null {
 		.join(',\n')}\n});\n`
 	const restOfHead = head.slice(head.indexOf('__reExport('))
 	return {
-		head: `${exportsHead}${restOfHead}\n${helpers.creatorImport}\n${helpers.bindings}`,
+		head: `${exportsHead}${restOfHead}\n${helpers.creatorImport}${helpers.bindings}`,
 		patchBody: (body) =>
 			body.replace(
 				proxyGetHeadPattern,
@@ -362,8 +376,7 @@ export function repairInlinedFacadeBindings(input: {
 }
 
 /**
- * Bind `createAuthenticatedFetch`, `oauthClientCredentials`, and
- * `packageContext` in every inlined
+ * Bind package-scoped runtime exports in every inlined
  * package facade of a stored bundle (see file comment). Returns the artifact
  * unchanged when no module needs it.
  */

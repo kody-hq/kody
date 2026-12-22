@@ -1409,7 +1409,7 @@ export { ${sharedExportNames.join(', ')} } from ${JSON.stringify(baseRuntimeSpec
 import __kodyBaseRuntimeDefault, { __kodyCreatePackageBoundRealtime, ${packageBoundRuntimeCreatorNames().join(', ')} } from ${JSON.stringify(
 		baseRuntimeSpecifier,
 	)};
-${createPackageBoundRuntimeExportLines(packageId)}
+${createPackageBoundRuntimeExportLines(packageId, baseRuntimeSpecifier)}
 const __kodyPackageRealtime = __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)});
 // The default export mirrors the shared runtime default but resolves every
 // package-bound export to this package's bound variant.
@@ -1434,6 +1434,8 @@ const __kodyPackageRuntimeDefault = new Proxy(Object.create(__kodyBaseRuntimeDef
 	getOwnPropertyDescriptor(target, property) {
 		const own = Reflect.getOwnPropertyDescriptor(target, property);
 		if (own) return own;
+		const bound = Reflect.getOwnPropertyDescriptor(__kodyPackageBound, property);
+		if (bound) return bound;
 		const base = Reflect.getOwnPropertyDescriptor(__kodyBaseRuntimeDefault, property);
 		return base && { ...base, configurable: true };
 	},
