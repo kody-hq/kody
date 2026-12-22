@@ -95,7 +95,7 @@ test('does not misclassify a credential whose name contains "could not be checke
 			{
 				needKey: 'api',
 				credentialName: 'could not be checked',
-				reason: 'unmappable',
+				reason: 'publisher',
 			},
 		],
 	})
