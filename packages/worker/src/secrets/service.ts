@@ -1586,6 +1586,38 @@ export async function findSecret(
 	}
 }
 
+async function findUsableSecretEntry(
+	input: ResolveSecretInput & { allowSigning?: boolean },
+) {
+	const found = await findSecretEntry(input)
+	if (
+		!found ||
+		(found.entry.kind !== 'secret' &&
+			!(
+				input.allowSigning &&
+				input.credentialId &&
+				found.entry.kind === 'signing'
+			)) ||
+		readVaultItemConfig(found.entry.config_json) ||
+		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
+	)
+		return null
+	return found
+}
+
+export async function findSecretUseMetadata(input: ResolveSecretInput) {
+	const found = await findUsableSecretEntry(input)
+	if (!found) return null
+	return {
+		credentialId: found.entry.id,
+		scope: found.scope,
+		allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
+		allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
+		placement: readCredentialFillPlacement(found.entry.placement_json),
+		injectJson: found.entry.inject_json,
+	}
+}
+
 /**
  * One lookup for `resolveCredential`: the metadata it authorizes on, and a
  * `readValue` that decrypts only when the door calls it after authorizing.
@@ -1600,18 +1632,8 @@ export async function findSecretForUse(
 	injectJson?: string
 	readValue: () => Promise<ResolvedSecret>
 }> {
-	const found = await findSecretEntry(input)
-	if (
-		!found ||
-		(found.entry.kind !== 'secret' &&
-			!(
-				input.allowSigning &&
-				input.credentialId &&
-				found.entry.kind === 'signing'
-			)) ||
-		readVaultItemConfig(found.entry.config_json) ||
-		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
-	) {
+	const found = await findUsableSecretEntry(input)
+	if (!found) {
 		const missing: ResolvedSecret = {
 			found: false,
 			credentialId: null,

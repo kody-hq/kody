@@ -9,7 +9,7 @@ import {
 } from '#start/server/admin-mutations'
 import type { AdminReservedUsernamesLoaderData } from '#universal/loader-data.ts'
 import { cardCss, descriptionCss } from '#universal/styles/style-primitives.ts'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -21,9 +21,9 @@ import {
 	AdminPageHeader,
 	IdValue,
 } from './account-management-components.tsx'
-import { Input, Textarea } from '../components/input.tsx'
+import { Textarea } from '../components/input.tsx'
+import { RecordTable } from './record-table.tsx'
 type ActionState = 'idle' | 'adding' | 'removing'
-const builtInPreviewCount = 60
 
 export function AdminReservedUsernamesPage(props: {
 	payload: AdminReservedUsernamesLoaderData
@@ -44,7 +44,6 @@ export function AdminReservedUsernamesPage(props: {
 		onMutate: () => invalidate,
 		onSettled: (_data, _error, _input, reconcile) => reconcile?.(),
 	})
-	const [builtInQuery, setBuiltInQuery] = useState('')
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
 	)
@@ -109,14 +108,6 @@ export function AdminReservedUsernamesPage(props: {
 	const pending = false
 	const status: string = 'ready'
 	const isMutating = actionState !== 'idle'
-	const [showAllBuiltIn, setShowAllBuiltIn] = useState(false)
-	const normalizedQuery = builtInQuery.trim().toLowerCase()
-	const matchingBuiltIn = normalizedQuery
-		? builtIn.filter((name) => name.includes(normalizedQuery))
-		: builtIn
-	const visibleBuiltIn = showAllBuiltIn
-		? matchingBuiltIn
-		: matchingBuiltIn.slice(0, builtInPreviewCount)
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -320,62 +311,28 @@ export function AdminReservedUsernamesPage(props: {
 					Built-in names
 				</h2>
 				<p css={descriptionCss}>
-					Code-defined denylist. Search to filter. These stay reserved unless
-					moved to Unreserved built-ins.
+					Code-defined denylist. These stay reserved unless moved to Unreserved
+					built-ins.
 				</p>
-				<Field label="Search">
-					<Input
-						type="text"
-						role="searchbox"
-						inputMode="search"
-						autoComplete="off"
-						placeholder="autodiscover"
-						onInput={(event) => {
-							if (!(event.currentTarget instanceof HTMLInputElement)) return
-							setBuiltInQuery(event.currentTarget.value)
-						}}
-					/>
-				</Field>
-				<p css={{ color: colors.textMuted, margin: 0 }}>
-					{matchingBuiltIn.length} of {builtIn.length} names
-				</p>
-				<ul
-					css={{
-						display: 'grid',
-						gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-						gap: spacing.sm,
-						listStyle: 'none',
-						margin: 0,
-						padding: 0,
-						[mq.tablet]: {
-							gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+				<RecordTable
+					mode="none"
+					ariaLabel="Built-in reserved usernames"
+					countLabel={`${builtIn.length} names`}
+					emptyLabel={builtIn.length ? 'No names match.' : 'No built-in names.'}
+					columns={[{ key: 'username', label: 'Username', primary: true }]}
+					dataControls={{
+						search: {
+							label: 'Search built-in names',
 						},
-						[mq.mobile]: {
-							gridTemplateColumns: 'minmax(0, 1fr)',
-						},
+						exportName: 'reserved-usernames-built-in',
+						visibilityKey: 'admin-reserved-usernames-built-in',
 					}}
-				>
-					{visibleBuiltIn.map((username) => (
-						<li key={username}>
-							<code>{username}</code>
-						</li>
-					))}
-				</ul>
-				{matchingBuiltIn.length > builtInPreviewCount ? (
-					<div>
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							aria-expanded={showAllBuiltIn}
-							onClick={() => setShowAllBuiltIn((value) => !value)}
-						>
-							{showAllBuiltIn
-								? 'Show fewer'
-								: `Show all (${matchingBuiltIn.length})`}
-						</Button>
-					</div>
-				) : null}
+					rows={builtIn.map((username) => ({
+						id: username,
+						values: { username },
+						cells: { username: <code>{username}</code> },
+					}))}
+				/>
 			</section>
 		</AccountManagementShell>
 	)

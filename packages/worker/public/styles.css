@@ -730,6 +730,15 @@ html.is-settled {
 	--color-text-muted: var(--color-text);
 	gap: clamp(1rem, 2.3vw, 2.4rem);
 }
+/* Keep the full navigation on one row just above the mobile menu breakpoint. */
+@media (min-width: 821px) and (max-width: 900px) {
+	[data-app-frame]:has(.landing-home) .site-header > nav {
+		width: calc(100% - 2.5rem);
+	}
+	[data-app-frame]:has(.landing-home) .site-links {
+		gap: 0.75rem;
+	}
+}
 .landing-github {
 	display: flex;
 	padding: 0.5rem;
@@ -1953,6 +1962,27 @@ html.is-settled {
 .landing-transcript summary:hover {
 	color: var(--color-primary-text);
 }
+
+.landing-solutions {
+	text-align: center;
+	margin-top: clamp(2rem, 4vw, 3rem);
+	line-height: 1.65;
+	text-wrap: balance;
+	color: var(--color-text-muted);
+}
+
+.landing-solutions strong {
+	display: block;
+	color: var(--color-text);
+	font-size: 1.125rem;
+}
+
+.landing-solutions a {
+	white-space: nowrap;
+	color: var(--color-primary-text);
+	text-underline-offset: 0.2em;
+}
+
 .landing-walkthrough-story {
 	max-width: 40rem;
 	margin: 2rem auto 0;

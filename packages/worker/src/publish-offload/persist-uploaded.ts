@@ -1,4 +1,5 @@
 import { resolveWorkspaceSourceFilePath } from '#worker/package-runtime/module-graph-paths.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import { buildProvidersEnabled } from './flag.ts'
 
@@ -213,38 +214,39 @@ async function loadSealedUpload(input: {
 	publishedCommit: string
 }) {
 	const row = await getPublishBuild(input.env.APP_DB, input.buildId)
-	const stored = row
-		? await readPublishBuildDocument({
-				bucket: input.env.REPO_SESSION_BLOBS,
-				row,
-			})
-		: ({ kind: 'missing' } as const)
-	if (stored.kind === 'invalid_json') {
-		throw new PublishBuildVerificationError(
-			'the sealed build document is not valid JSON.',
+	if (!row) throw new Error('The admitted publish build row is missing.')
+	if (row.status !== 'sealed' && row.status !== 'committed')
+		throw new Error(
+			`The admitted publish build has unexpected status "${row.status}".`,
 		)
-	}
-	const decoded =
-		stored.kind === 'ok'
-			? decodeUntrusted(publishBuildDocumentSchema, stored.value)
-			: null
-	if (decoded?.kind === 'invalid_shape') {
-		throw new PublishBuildVerificationError(
-			`the sealed build document is malformed: ${decoded.message}`,
-		)
-	}
-	const document = decoded?.value
 	if (
-		!row ||
-		!document ||
 		row.source_id !== input.source.id ||
-		row.commit_sha !== input.publishedCommit ||
-		document.commit !== input.publishedCommit
+		row.commit_sha !== input.publishedCommit
 	) {
-		throw new PublishBuildVerificationError(
-			'the sealed build does not match this publish.',
+		throw new Error(
+			'The admitted publish build row does not match the source and commit.',
 		)
 	}
+	const stored = await readPublishBuildDocument({
+		bucket: input.env.REPO_SESSION_BLOBS,
+		row,
+	})
+	if (stored.kind === 'missing')
+		throw new Error('The sealed build document is missing from storage.')
+	if (stored.kind === 'invalid_json') {
+		throw new Error('The stored sealed build document is not valid JSON.')
+	}
+	const decoded = decodeUntrusted(publishBuildDocumentSchema, stored.value)
+	if (decoded.kind === 'invalid_shape') {
+		throw new Error(
+			`The stored sealed build document is malformed: ${decoded.message}`,
+		)
+	}
+	const document = decoded.value
+	if (document.commit !== row.commit_sha)
+		throw new Error(
+			'The stored sealed build document is for a different commit than its build row.',
+		)
 	if (row.origin === 'provider')
 		await assertProviderRelease(input.env.APP_DB, row)
 	assertSupportedBuilderVersion(document)
@@ -524,41 +526,69 @@ export async function persistUploadedPublishBuildTargets(input: {
 
 // A generated release must be sealed on the same ticket as the source bundle.
 export async function verifyUploadedAssets(
-	input: Parameters<typeof loadSealedUpload>[0] & {
+	input: Omit<Parameters<typeof loadSealedUpload>[0], 'buildId'> & {
+		buildId: string | undefined
 		files: Record<string, string>
 	},
 ) {
 	const manifest = input.files['package.json']
 	if (!manifest) return
-	const directory = assetBuildDirectory(manifest)
+	let directory: string | null
+	try {
+		directory = assetBuildDirectory(manifest)
+	} catch (error) {
+		throw new McpCallerError(
+			error instanceof SyntaxError
+				? 'Fix the invalid JSON in package.json and publish again.'
+				: 'kody:build-assets needs a build script and a dedicated kody.app.assets directory in package.json.',
+			{ cause: error },
+		)
+	}
 	if (!directory) return
-	const { row, document } = await loadSealedUpload(input)
-	if (
-		(row.origin !== 'context' && row.origin !== 'provider') ||
-		!(await buildProvidersEnabled(
-			input.env.APP_DB,
-			row.requester_user_id,
-			row.org_id,
-		)) ||
-		(row.status !== 'sealed' && row.status !== 'committed') ||
-		!row.assets_sealed ||
-		!row.assets_digest
-	) {
-		throw new PublishBuildVerificationError(
-			'Publish this package on a build context that supports kody:build-assets.',
+	if (!input.buildId)
+		throw new McpCallerError(
+			'This package needs generated assets. Protected merges and preview promotion cannot generate them. Publish the commit with an approved build provider or --build context.',
 		)
+	try {
+		const { row, document } = await loadSealedUpload({
+			...input,
+			buildId: input.buildId,
+		})
+		if (row.origin !== 'context' && row.origin !== 'provider')
+			throw new McpCallerError(
+				'This upload is not from a build context or provider. Publish with an approved build provider or --build context to run kody:build-assets.',
+			)
+		if (
+			!(await buildProvidersEnabled(
+				input.env.APP_DB,
+				row.requester_user_id,
+				row.org_id,
+			))
+		)
+			throw new McpCallerError(
+				'Build providers are not enabled for this publisher and org. Enable build providers for this org before publishing generated assets.',
+			)
+		if (!row.assets_sealed)
+			throw new Error(
+				'The generated assets were not sealed before the publish build was sealed.',
+			)
+		if (!row.assets_digest)
+			throw new Error('The sealed generated assets have no recorded digest.')
+		if (
+			Object.keys(input.files).some(
+				(path) => path === directory || path.startsWith(directory + '/'),
+			)
+		)
+			throw new McpCallerError(
+				'The generated assets directory must be empty in Git. Remove the generated files from the commit and publish again.',
+			)
+		await verifySourceManifest({
+			serverFiles: input.files,
+			claimed: document.files,
+		})
+	} catch (error) {
+		if (error instanceof PublishBuildVerificationError)
+			throw new McpCallerError(error.message, { cause: error })
+		throw error
 	}
-	if (
-		Object.keys(input.files).some(
-			(path) => path === directory || path.startsWith(directory + '/'),
-		)
-	) {
-		throw new PublishBuildVerificationError(
-			'The generated assets directory must be empty in Git.',
-		)
-	}
-	await verifySourceManifest({
-		serverFiles: input.files,
-		claimed: document.files,
-	})
 }

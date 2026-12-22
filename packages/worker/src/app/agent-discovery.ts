@@ -455,6 +455,7 @@ export function buildHomeMarkdown(origin: string): string {
 		'',
 		'## Start here',
 		'',
+		`- [Solutions by industry and team](${origin}/solutions.md) including example workflows, integrations and starter prompts`,
 		`- [What is Kody?](${origin}/docs/what-is-kody.md) — capability tour, no account`,
 		`- [How to connect](${origin}${authMdPath}) — OAuth and host setup`,
 		`- [Docs](${origin}/docs.md) — introduction plus the full index (compact: ${origin}/llms.txt)`,

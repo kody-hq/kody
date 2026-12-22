@@ -25,6 +25,9 @@ const mockModule = vi.hoisted(() => {
 			lockedAt: null as string | null,
 		})),
 		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
+		getPackageMergeRequest: vi.fn<
+			() => Promise<{ status: string; mergedCommit: string | null } | null>
+		>(async () => null),
 		publishedPublishChecksAreCurrent: vi.fn(async () => true),
 		checkSourceRepoCommitAncestry: vi.fn(
 			async (input: { ancestor: string; descendant: string }) => ({
@@ -120,6 +123,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		callMock(mockModule.getSavedPackageById, args),
 }))
 vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
+	getPackageMergeRequest: mockModule.getPackageMergeRequest,
 	resolvePackageMergeRequest: (...args: Array<unknown>) =>
 		callMock(mockModule.resolvePackageMergeRequest, args),
 }))
@@ -821,6 +825,64 @@ test('reconciles without republishing when default branch and release already se
 	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
 })
+
+test.each(['already landed', 'new publish'])(
+	'accepts an existing resolution only at the same commit after %s',
+	async (path) => {
+		const topicRef = 'refs/heads/agent/change'
+		const alreadyLanded = path === 'already landed'
+		const publish = vi.fn<
+			Parameters<typeof runPackageMergeEngine>[0]['publish']
+		>(async ({ beforeFinalize, commit }) => {
+			await beforeFinalize()
+			return {
+				status: 'published',
+				previous_commit: 'base-1',
+				published_commit: commit,
+				manifest: {} as never,
+				checks: [],
+			}
+		})
+		for (const stored of [
+			{ status: 'rejected', mergedCommit: null },
+			{ status: 'open', mergedCommit: null },
+			{ status: 'merged', mergedCommit: 'other-commit' },
+			{ status: 'merged', mergedCommit: 'merge-1' },
+		]) {
+			setFreshRefs()
+			publish.mockClear()
+			if (alreadyLanded) {
+				mockModule.refs.set('refs/heads/main', 'merge-1')
+				mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+				const source = await mockModule.getEntitySourceById()
+				mockModule.getEntitySourceById.mockResolvedValue({
+					...source,
+					published_commit: 'merge-1',
+				})
+			}
+			mockModule.resolvePackageMergeRequest.mockResolvedValueOnce(false)
+			mockModule.getPackageMergeRequest.mockResolvedValueOnce(stored)
+			const merge = runPackageMergeEngine({
+				env: { APP_DB: {} } as Env,
+				request: baseRequest,
+				publish,
+			})
+			if (stored.mergedCommit === 'merge-1') {
+				await expect(merge).resolves.toMatchObject({
+					status: 'merged',
+					merged_commit: 'merge-1',
+				})
+				expect(mockModule.refs.has(topicRef)).toBe(false)
+			} else {
+				await expect(merge).rejects.toThrow(
+					'Merge request could not be resolved after publishing; its topic branch was kept.',
+				)
+				expect(mockModule.refs.get(topicRef)).toBe('head-1')
+			}
+			expect(publish).toHaveBeenCalledTimes(alreadyLanded ? 0 : 1)
+		}
+	},
+)
 
 test('deletePackageSourceBranch reports keptNewerCommits when topic ref advances before pre-push', async () => {
 	mockModule.refs.set('refs/heads/agent/change', 'head-1')

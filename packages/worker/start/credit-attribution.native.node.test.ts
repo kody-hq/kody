@@ -107,15 +107,13 @@ test('visitor usage reuses the account search, sort, and record table styles', a
 		}),
 	)
 
-	expect(html).toContain('data-visitors-search')
+	expect(html).toContain('aria-label="Search visitors"')
 	expect(html).toContain('data-field-ring')
 	expect(html).toContain('aria-label="Visitors"')
 	expect(html).toContain('text-transform:uppercase')
-	expect(html).toContain('data-visitors-sort="credits"')
-	expect(html).toContain('data-visitors-sort="username"')
+	expect(html).toContain('aria-sort="descending"')
 	expect(html).toContain('Anonymous')
-	expect(html).toContain('Showing')
-	expect(html).toContain('visitors')
+	expect(html).toContain('1 visitor')
 })
 
 test('visitors from another org are marked as paid by their own org', async () => {

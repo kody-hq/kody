@@ -473,9 +473,10 @@ function AccessGrantTable(props: {
 					state: {
 						globalFilter: query.trim(),
 						columnFilters: type ? [{ id: 'resource', value: type }] : [],
-						sorting: [],
 						pagination: { pageIndex: page, pageSize: accessPageSize },
 					},
+					// Rows are grouped by resource type; sorting would split the groups.
+					sorting: false,
 					onStateChange: (patch) => {
 						if (patch.pagination) setPage(patch.pagination.pageIndex)
 					},

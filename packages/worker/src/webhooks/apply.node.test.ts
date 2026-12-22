@@ -2,6 +2,7 @@ import type * as PackageAccessModule from '#worker/integrations/package-access.t
 import type * as TokenRefreshModule from '#worker/integrations/token-refresh.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi, type Mock } from 'vitest'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	decryptWebhookHmacSecret,
 	userWebhookHmacSecretContext,
@@ -489,6 +490,35 @@ test('webhookUrlApply rejects invalid destinations before fetch', async () => {
 		expect(fetchMock).not.toHaveBeenCalled()
 	}
 })
+
+test.each([
+	['X-Bad Name', 'example-secret', 'Invalid request header name "X-Bad Name"'],
+	[
+		'X-Example-Token',
+		'example-secret\nsuffix',
+		'Invalid value for request header "X-Example-Token"',
+	],
+])(
+	'webhookUrlApply rejects malformed header %s before fetch',
+	async (name, value, message) => {
+		const { apply } = await setupOwner()
+		using fetchMock = stubFetch(vi.fn())
+		const error = await apply({
+			type: 'http',
+			url: hooksRegister,
+			headers: { [name]: value },
+			body: '{"url":"{{webhookUrl}}"}',
+		}).catch((error: unknown) => error)
+
+		expect(error).toBeInstanceOf(McpCallerError)
+		expect(error).toHaveProperty('message', expect.stringContaining(message))
+		expect(error).not.toHaveProperty(
+			'message',
+			expect.stringContaining('example-secret'),
+		)
+		expect(fetchMock).not.toHaveBeenCalled()
+	},
+)
 
 test('webhookUrlApply http destination encodes {{webhookUrl}} in URLs and form bodies', async () => {
 	const { reveal, apply } = await setupOwner()

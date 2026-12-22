@@ -40,7 +40,10 @@ import {
 	getSurfaceCardCss,
 	hoverMq,
 } from '#universal/styles/style-primitives.ts'
-import { visuallyHiddenCss } from './record-table-controls.tsx'
+import {
+	RecordTableSearch,
+	visuallyHiddenCss,
+} from './record-table-controls.tsx'
 
 export {
 	RecordChips,
@@ -623,7 +626,14 @@ export function RecordTable(props: RecordTableProps) {
 			visibleColumns.length === props.columns.length
 				? props.columns
 				: visibleColumns
-		const modelRows = model.getRowModel().rows
+		const sortedRows = model.getRowModel().rows
+		// An open create form stays first, whatever the sort.
+		const modelRows = props.createRow
+			? [
+					...sortedRows.filter((row) => row.id === recordTableCreateId),
+					...sortedRows.filter((row) => row.id !== recordTableCreateId),
+				]
+			: sortedRows
 		const rows = modelRows.map((row) => row.original)
 		const virtualMode = props.dataControls?.scrollMode === 'virtual'
 		const scrollElement = useRef<HTMLDivElement>(null)
@@ -745,49 +755,51 @@ export function RecordTable(props: RecordTableProps) {
 								/>
 							</th>
 						) : null}
-						{columns.map((column) => (
-							<th
-								key={column.key}
-								scope="col"
-								aria-sort={
-									model.getColumn(column.key)!.getIsSorted() === 'asc'
-										? 'ascending'
-										: model.getColumn(column.key)!.getIsSorted() === 'desc'
-											? 'descending'
-											: undefined
-								}
-								css={[headCellCss, ...columnCss(column)]}
-							>
-								{model.getColumn(column.key)!.getCanSort() ? (
-									// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
-									<button
-										type="button"
-										onClick={model
-											.getColumn(column.key)!
-											.getToggleSortingHandler()}
-										css={{
-											font: 'inherit',
-											color: 'inherit',
-											background: 'none',
-											border: 0,
-											padding: 0,
-											cursor: 'pointer',
-										}}
-									>
-										{column.label}{' '}
-										<span aria-hidden="true">
-											{model.getColumn(column.key)!.getIsSorted() === 'desc'
-												? '↓'
-												: model.getColumn(column.key)!.getIsSorted() === 'asc'
-													? '↑'
-													: '↕'}
-										</span>
-									</button>
-								) : (
-									column.label
-								)}
-							</th>
-						))}
+						{columns.map((column) => {
+							const header = model.getColumn(column.key)!
+							const sortable = header.getCanSort()
+							// A sort chosen before sorting became unavailable no longer applies.
+							const sorted = sortable && header.getIsSorted()
+							return (
+								<th
+									key={column.key}
+									scope="col"
+									aria-sort={
+										sorted === 'asc'
+											? 'ascending'
+											: sorted === 'desc'
+												? 'descending'
+												: undefined
+									}
+									css={[headCellCss, ...columnCss(column)]}
+								>
+									{sortable ? (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
+										<button
+											type="button"
+											onClick={header.getToggleSortingHandler()}
+											css={{
+												font: 'inherit',
+												letterSpacing: 'inherit',
+												textTransform: 'inherit',
+												color: 'inherit',
+												background: 'none',
+												border: 0,
+												padding: 0,
+												cursor: 'pointer',
+											}}
+										>
+											{column.label}{' '}
+											<span aria-hidden="true">
+												{sorted === 'desc' ? '↓' : sorted === 'asc' ? '↑' : '↕'}
+											</span>
+										</button>
+									) : (
+										column.label
+									)}
+								</th>
+							)
+						})}
 					</tr>
 				</thead>
 				<tbody>
@@ -903,7 +915,8 @@ export function RecordTable(props: RecordTableProps) {
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
-			props.dataControls ||
+			// An empty grid with no toolbar of its own has nothing to control.
+			(props.dataControls && (virtualMode || resolved.rows.length > 0)) ||
 			rows.length > 0 ? (
 				<div
 					key="record-table-toolbar"
@@ -919,6 +932,19 @@ export function RecordTable(props: RecordTableProps) {
 					]}
 				>
 					{props.toolbar}
+					{props.dataControls?.search &&
+					resolved.rows.length > 0 &&
+					props.dataControls.state?.globalFilter === undefined ? (
+						<RecordTableSearch
+							label={props.dataControls.search.label}
+							placeholder={
+								props.dataControls.search.placeholder ??
+								props.dataControls.search.label
+							}
+							value={model.state.globalFilter ?? ''}
+							onInput={(value) => model.setGlobalFilter(value)}
+						/>
+					) : null}
 
 					{props.dataControls ? (
 						<RecordTableDataControls
@@ -1089,7 +1115,9 @@ export function RecordTable(props: RecordTableProps) {
 								</div>
 							) : (
 								<p css={emptyCss}>
-									{props.emptyLabel ?? 'Nothing to show yet.'}
+									{props.dataControls?.search && resolved.rows.length > 0
+										? 'No rows match.'
+										: (props.emptyLabel ?? 'Nothing to show yet.')}
 								</p>
 							)))
 						) : (
@@ -1156,8 +1184,16 @@ export function RecordTable(props: RecordTableProps) {
 							</div>
 						)}
 					</div>
-					{props.dataControls && !virtualMode ? (
-						<RecordTablePagination model={model} />
+					{props.dataControls &&
+					!virtualMode &&
+					props.dataControls.pageSize !== false ? (
+						<RecordTablePagination
+							model={model}
+							hideWhenShort={
+								!props.dataControls.manual &&
+								!props.dataControls.state?.pagination
+							}
+						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}
 				</div>

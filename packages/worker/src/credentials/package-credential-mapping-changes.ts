@@ -781,6 +781,7 @@ export async function writeMappingChanges(
 		 */
 		sender?: CredentialProposalSender | null
 		also?: ReadonlyArray<D1PreparedStatement>
+		guards?: ReadonlyArray<D1PreparedStatement>
 		requireUnchanged?: boolean
 		webhookMappings?: Awaited<
 			ReturnType<typeof checkWebhookApproval>
@@ -852,7 +853,7 @@ export async function writeMappingChanges(
 		const gatedIds = new Set<string>()
 		const newEnablements: Array<NewTriggerEnablementPlan> = []
 		const enabledIds = new Map<DeclaredTrigger, string>()
-		const guards: Array<D1PreparedStatement> = []
+		const guards = [...(options.guards ?? [])]
 		const staging: Array<D1PreparedStatement> = []
 		const statements: Array<D1PreparedStatement> = []
 		const auditPlans: Array<OrgAuditOutboxPlan> = []

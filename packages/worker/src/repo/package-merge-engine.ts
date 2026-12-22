@@ -7,7 +7,10 @@ import {
 import { diffCredentialNeedsForPublish } from '#worker/credentials/credential-needs-approval.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { resolvePackageMergeRequest } from '#worker/package-capabilities/merge-requests-repo.ts'
+import {
+	getPackageMergeRequest,
+	resolvePackageMergeRequest,
+} from '#worker/package-capabilities/merge-requests-repo.ts'
 import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import {
@@ -182,6 +185,34 @@ async function refOid(input: { remote: string; token: string; ref: string }) {
 	return refs.find((entry) => entry.ref === input.ref)?.oid ?? null
 }
 
+async function resolvePublishedMergeRequest(
+	db: D1Database,
+	request: PackageMergeEngineInput,
+	mergedCommit: string,
+) {
+	const key = {
+		id: request.requestId,
+		packageId: request.packageId,
+		ownerUserId: request.ownerUserId,
+	}
+	const resolved = await resolvePackageMergeRequest(db, {
+		...key,
+		status: 'merged',
+		resolvedByUserId: request.mergerUserId,
+		mergedCommit,
+		...(request.expectedBaseCommit !== mergedCommit
+			? { baseCommit: request.expectedBaseCommit }
+			: {}),
+	})
+	if (resolved) return
+	const stored = await getPackageMergeRequest(db, key)
+	if (stored?.status === 'merged' && stored.mergedCommit === mergedCommit)
+		return
+	throw new Error(
+		'Merge request could not be resolved after publishing; its topic branch was kept.',
+	)
+}
+
 /** Stage, validate, and publish a package merge candidate against the reviewed refs. */
 export async function runPackageMergeEngine(input: {
 	env: Env
@@ -293,22 +324,11 @@ export async function runPackageMergeEngine(input: {
 			publishedAttempt: source.published_attempt ?? 0,
 		}))
 	) {
-		const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {
-			id: request.requestId,
-			packageId: request.packageId,
-			ownerUserId: request.ownerUserId,
-			status: 'merged',
-			resolvedByUserId: request.mergerUserId,
-			mergedCommit: currentBaseCommit,
-			...(request.expectedBaseCommit !== currentBaseCommit
-				? { baseCommit: request.expectedBaseCommit }
-				: {}),
-		})
-		if (!requestResolved) {
-			throw new Error(
-				'Merge request could not be resolved after publishing; its topic branch was kept.',
-			)
-		}
+		await resolvePublishedMergeRequest(
+			input.env.APP_DB,
+			request,
+			currentBaseCommit,
+		)
 		let branchKeptNewerCommits =
 			currentBranchCommit !== null &&
 			currentBranchCommit !== request.expectedHeadCommit
@@ -728,22 +748,7 @@ export async function runPackageMergeEngine(input: {
 		)
 	}
 
-	const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {
-		id: request.requestId,
-		packageId: request.packageId,
-		ownerUserId: request.ownerUserId,
-		status: 'merged',
-		resolvedByUserId: request.mergerUserId,
-		mergedCommit: candidateCommit,
-		...(request.expectedBaseCommit !== candidateCommit
-			? { baseCommit: request.expectedBaseCommit }
-			: {}),
-	})
-	if (!requestResolved) {
-		throw new Error(
-			'Merge request could not be resolved after publishing; its topic branch was kept.',
-		)
-	}
+	await resolvePublishedMergeRequest(input.env.APP_DB, request, candidateCommit)
 
 	let branchKeptNewerCommits = false
 	let branchDeletionSkipped = false

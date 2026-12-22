@@ -448,6 +448,91 @@ test('a team-owned background package is denied named credentials without a pers
 	}
 })
 
+test('a grandfathered mapping permits only the proven host and injection, not HMAC', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme/test',
+	})
+	mockNeeds([{ key: 'resend' }])
+	const id = await t.storeKey({
+		name: 'resend-prod',
+		hosts: ['api.resend.com', 'other.resend.com'],
+	})
+	const request = t.requestAs('bea', 'owner')
+	const ctx = t.contextFor({ request, packageId })
+	await t.db
+		.prepare(`INSERT INTO credential_mappings
+		(id, org_id, package_id, target, need_key, credential_ids_json, grandfathered_json, created_at, updated_at)
+		VALUES ('restricted', ?, ?, 'org', 'resend', ?, ?, ?, ?)`)
+		.bind(
+			t.acmeId,
+			packageId,
+			JSON.stringify([id]),
+			JSON.stringify({
+				hosts: ['api.resend.com'],
+				inject: {
+					kind: 'header',
+					name: 'Authorization',
+					format: 'Bearer {value}',
+				},
+			}),
+			now,
+			now,
+		)
+		.run()
+	const { handle } = await openCredentialClient(ctx, { key: 'resend' })
+	const apply = (host: string) =>
+		applyCredentialClient({
+			env: t.env,
+			request,
+			baseUrl: 'https://example.com',
+			packageId,
+			binding: ctx.binding,
+			token: handle,
+			requestUrl: new URL(`https://${host}/emails`),
+		})
+	await expect(apply('api.resend.com')).resolves.toMatchObject({
+		placement: { kind: 'header', name: 'Authorization' },
+	})
+	await expect(apply('other.resend.com')).rejects.toMatchObject({
+		body: { code: 'host_not_allowed' },
+	})
+	await expect(
+		signWithCredentialClient(ctx, {
+			handle,
+			host: 'api.resend.com',
+			operation: {
+				type: 'hmac',
+				algorithm: 'hmac-sha256',
+				encoding: 'hex',
+				payload: {
+					type: 'timestamp.body',
+					timestamp: '1700000000',
+					body: 'test',
+				},
+			},
+		}),
+	).rejects.toMatchObject({ body: { code: 'credential_denied' } })
+	await t.db
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.bind(
+			JSON.stringify({ kind: 'header', name: 'x-other', format: '{value}' }),
+			id,
+		)
+		.run()
+	await expect(apply('api.resend.com')).rejects.toMatchObject({
+		body: { code: 'invalid_request' },
+	})
+	await t.db
+		.prepare('UPDATE secret_entries SET allowed_hosts = ? WHERE id = ?')
+		.bind(JSON.stringify(['*.resend.com']), id)
+		.run()
+	await expect(apply('api.resend.com')).rejects.toMatchObject({
+		body: { code: 'host_not_allowed' },
+	})
+})
+
 test('a handle is refused when forged, expired, or used by another actor', async () => {
 	const t = await setup()
 	const id = await t.storeKey({ name: 'resend-prod' })
@@ -1189,6 +1274,49 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 	).toBe(1)
 })
 
+test('a serving migration refusal overrides the sole automatic candidate', async () => {
+	const t = await setup()
+	await t.storeKey({ name: 'resend-a' })
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme-clients/digest',
+	})
+	const sourceId = `source-${packageId}`
+	await t.db
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		VALUES (?, ?, 'package', ?, 'repo', 'migration', 'migration', 'package.json', '/', ?, ?)`,
+		)
+		.bind(sourceId, t.acmeId, packageId, now, now)
+		.run()
+	mockNeeds([{ key: 'resend' }])
+	const open = () =>
+		openCredentialClient(
+			t.contextFor({ request: t.requestAs('bea', 'owner'), packageId }),
+			{ key: 'resend' },
+		)
+	await expect(open()).resolves.toMatchObject({ name: 'resend-a' })
+	await t.db
+		.prepare(
+			`INSERT INTO legacy_credential_migration_approvals
+			(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+		VALUES (?, ?, ?, 'migration', 'resend', 'legacy')`,
+		)
+		.bind(t.acmeId, packageId, sourceId)
+		.run()
+	await expect(open()).rejects.toMatchObject({
+		body: { code: 'credential_unbound' },
+	})
+	await t.db
+		.prepare(
+			`UPDATE entity_sources SET serving_commit = 'other', published_commit = 'other' WHERE id = ?`,
+		)
+		.bind(sourceId)
+		.run()
+	await expect(open()).resolves.toMatchObject({ name: 'resend-a' })
+})
+
 test('a call map pick wins over a stored mapping, and credentials() opens every mapped credential', async () => {
 	const t = await setup()
 	const keyA = await t.storeKey({ name: 'resend-a' })
@@ -1465,8 +1593,30 @@ test('a dependency credential() reads stored mappings and the creation link from
 	await expect(open()).rejects.toMatchObject({
 		body: { code: 'credential_ambiguous' },
 	})
+	await t.db
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+			VALUES (?, ?, 'package', ?, 'repo', 'migration', 'migration', 'package.json', '/', ?, ?)`,
+		)
+		.bind(`source-${t.depId}`, t.acmeId, t.depId, now, now)
+		.run()
+	await t.db
+		.prepare(
+			`INSERT INTO legacy_credential_migration_approvals
+			(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+			VALUES (?, ?, ?, 'migration', 'MAIL', 'legacy')`,
+		)
+		.bind(t.acmeId, t.depId, `source-${t.depId}`)
+		.run()
+	await expect(open()).rejects.toMatchObject({
+		body: { code: 'credential_unbound' },
+	})
 	await t.map(t.entryId, { target: 'org' }, [t.keyB])
 	await expect(open()).resolves.toMatchObject({ key: 'MAIL', name: 'resend-b' })
+	await t.db
+		.prepare('UPDATE legacy_credential_migration_approvals SET approved = 1')
+		.run()
 	// The dependency's own scope has no mapping, so without the run's entries
 	// the same call stays ambiguous.
 	await expect(

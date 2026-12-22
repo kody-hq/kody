@@ -12,7 +12,16 @@ import {
 	setAdminOrgCreditEligibility,
 	setAdminOrgPlan,
 } from '#start/server/admin-controls'
-import { loadAdminOrgSeatQuantityReport } from '#start/server/admin-orgs'
+import {
+	loadAdminOrgs,
+	loadAdminOrgSeatQuantityReport,
+} from '#start/server/admin-orgs'
+import {
+	adminOrgSortKeys,
+	readAdminListSort,
+	type AdminOrgSort,
+} from '#universal/admin-list-sort.ts'
+import { readEveryPage } from './record-table-export-pages.ts'
 import { parseDollarsToCents } from '#client/routes/credit-amount-input.ts'
 import {
 	formatMicroUsd,
@@ -48,6 +57,7 @@ import {
 	RecordTable,
 	RecordTableSearch,
 	RecordTableSelect,
+	type RecordTableRow,
 } from './record-table.tsx'
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -101,8 +111,17 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 						emptyLabel="No seat changes recorded."
 						columns={[
 							{ key: 'change', label: 'Old → new seats', primary: true },
-							{ key: 'orgs', label: 'Organizations', align: 'end' },
+							{
+								key: 'orgs',
+								label: 'Organizations',
+								align: 'end',
+								sortType: 'number',
+							},
 						]}
+						dataControls={{
+							exportName: 'seat-sync-history',
+							visibilityKey: 'admin-org-seat-sync',
+						}}
 						rows={report.data.syncs.changes.map((change) => ({
 							id: `${change.previousQuantity}-${change.nextQuantity}`,
 							cells: {
@@ -152,6 +171,13 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 							{ key: 'live', label: 'Live seats' },
 							{ key: 'orgs', label: 'Organizations', align: 'end' },
 						]}
+						// One Stripe page at a time: sorting it would mislead.
+						dataControls={{
+							sorting: false,
+							pageSize: false,
+							exportName: 'stripe-seat-mismatches',
+							visibilityKey: 'admin-org-seat-mismatches',
+						}}
 						rows={stripeReport.mismatches.map((mismatch) => ({
 							id: `${mismatch.stripeQuantity}-${mismatch.liveSeats}`,
 							cells: {
@@ -511,12 +537,49 @@ function AdminOrgCreditsForms(props: {
 	)
 }
 
+function orgRow(org: AdminOrgsData['items'][number]): RecordTableRow {
+	return {
+		id: org.slug,
+		href: `/admin/orgs/${encodeURIComponent(org.slug)}`,
+		values: {
+			organization: org.displayName
+				? `${org.displayName} (@${org.slug})`
+				: `@${org.slug}`,
+			credits:
+				org.creditBalanceMicroUsd == null
+					? ''
+					: org.creditBalanceMicroUsd / 1_000_000,
+			created: org.createdAt,
+		},
+		cells: {
+			organization: (
+				<span css={{ display: 'grid' }}>
+					<span>{org.displayName || `@${org.slug}`}</span>
+					{org.kind === 'team' ? (
+						<span css={{ color: colors.textMuted }}>@{org.slug}</span>
+					) : null}
+				</span>
+			),
+			kind: org.kind === 'personal' ? 'Personal' : 'Team',
+			plan: org.effectivePlan,
+			seats: org.seats,
+			credits:
+				org.creditBalanceMicroUsd == null
+					? '—'
+					: formatMicroUsd(org.creditBalanceMicroUsd),
+			state: org.deletedAt ? 'Deleted' : org.suspendedAt ? 'Suspended' : 'Live',
+			created: <TimestampValue value={org.createdAt} />,
+		},
+	}
+}
+
 export function AdminOrgsPage(props: {
 	payload: AdminOrgsData
 	currentHref: string
 	status: AdminOrgStatus
 	kind: AdminOrgKind | 'all'
 	query: string
+	sort: AdminOrgSort | undefined
 }) {
 	const router = useRouter()
 	function updateFilters(next: {
@@ -537,6 +600,18 @@ export function AdminOrgsPage(props: {
 		void router.navigate({
 			href: `${url.pathname}${url.search}`,
 			replace: true,
+		})
+	}
+	function sortBy(sort: AdminOrgSort) {
+		const url = new URL(props.currentHref, 'http://localhost')
+		url.searchParams.set('sort', sort.id)
+		if (sort.desc) url.searchParams.set('desc', 'true')
+		else url.searchParams.delete('desc')
+		url.searchParams.delete('page')
+		void router.navigate({
+			href: `${url.pathname}${url.search}`,
+			replace: true,
+			resetScroll: false,
 		})
 	}
 	function goToPage(page: number) {
@@ -591,37 +666,57 @@ export function AdminOrgsPage(props: {
 				columns={[
 					{ key: 'organization', label: 'Organization', primary: true },
 					{ key: 'kind', label: 'Kind' },
-					{ key: 'plan', label: 'Plan' },
-					{ key: 'seats', label: 'Seats', align: 'end' },
-					{ key: 'credits', label: 'Credits', align: 'end' },
-					{ key: 'state', label: 'State' },
-				]}
-				rows={props.payload.items.map((org) => ({
-					id: org.slug,
-					href: `/admin/orgs/${encodeURIComponent(org.slug)}`,
-					cells: {
-						organization: (
-							<span css={{ display: 'grid' }}>
-								<span>{org.displayName || `@${org.slug}`}</span>
-								{org.kind === 'team' ? (
-									<span css={{ color: colors.textMuted }}>@{org.slug}</span>
-								) : null}
-							</span>
-						),
-						kind: org.kind === 'personal' ? 'Personal' : 'Team',
-						plan: org.effectivePlan,
-						seats: org.seats,
-						credits:
-							org.creditBalanceMicroUsd == null
-								? '—'
-								: formatMicroUsd(org.creditBalanceMicroUsd),
-						state: org.deletedAt
-							? 'Deleted'
-							: org.suspendedAt
-								? 'Suspended'
-								: 'Live',
+					// The effective plan is computed after the query, so the server
+					// cannot sort by it.
+					{ key: 'plan', label: 'Plan', sortable: false },
+					{ key: 'seats', label: 'Seats', align: 'end', sortType: 'number' },
+					{
+						key: 'credits',
+						label: 'Credits',
+						align: 'end',
+						sortType: 'number',
 					},
-				}))}
+					{ key: 'state', label: 'State' },
+					{ key: 'created', label: 'Created' },
+				]}
+				// The server pages, searches, filters, and sorts this list.
+				dataControls={{
+					manual: true,
+					pageSize: false,
+					state: { sorting: props.sort ? [props.sort] : [] },
+					onStateChange: ({ sorting }) => {
+						const sort = readAdminListSort(
+							{ sort: sorting?.[0]?.id, desc: sorting?.[0]?.desc },
+							adminOrgSortKeys,
+						)
+						if (sort) sortBy(sort)
+					},
+					exportName: 'organizations',
+					exportRows: async () =>
+						(
+							await readEveryPage(
+								async (page) => {
+									const data = await loadAdminOrgs({
+										data: {
+											query: props.query,
+											status: props.status,
+											kind: props.kind,
+											sort: props.sort,
+											page,
+											pageSize: 100,
+											returnTo: props.currentHref,
+										},
+									})
+									if (data.forbidden) throw new Error('Admin access required.')
+									return { rows: data.payload.items, total: data.payload.total }
+								},
+								(org) => org.id,
+							)
+						).map(orgRow),
+					visibilityKey: 'admin-orgs',
+					defaultHidden: ['created'],
+				}}
+				rows={props.payload.items.map(orgRow)}
 			/>
 			{props.payload.total > props.payload.pageSize ? (
 				<Inline
@@ -831,14 +926,33 @@ export function AdminOrgDetailPage(props: {
 					emptyLabel="No per-user budget overrides."
 					columns={[
 						{ key: 'username', label: 'Username', primary: true },
-						{ key: 'budget', label: 'Individual budget', align: 'end' },
-						{ key: 'effective', label: 'Effective budget', align: 'end' },
+						{
+							key: 'budget',
+							label: 'Individual budget',
+							align: 'end',
+							sortType: 'number',
+						},
+						{
+							key: 'effective',
+							label: 'Effective budget',
+							align: 'end',
+							sortType: 'number',
+						},
 					]}
+					dataControls={{
+						search: { label: 'Search budget overrides' },
+						exportName: 'org-budget-overrides',
+						visibilityKey: 'admin-org-budget-overrides',
+					}}
 					rows={data.members
 						.filter((member) => member.individualBudgetMicroUsd !== null)
 						.map((member) => ({
 							id: member.stableUserId,
 							href: adminMemberUserHref(member),
+							values: {
+								budget: microUsdToDollars(member.individualBudgetMicroUsd),
+								effective: microUsdToDollars(member.effectiveBudgetMicroUsd),
+							},
 							cells: {
 								username: member.username,
 								budget:
@@ -863,13 +977,27 @@ export function AdminOrgDetailPage(props: {
 					ariaLabel="Recent credit ledger"
 					columns={[
 						{ key: 'type', label: 'Type', primary: true },
-						{ key: 'amount', label: 'Amount', align: 'end' },
+						{
+							key: 'amount',
+							label: 'Amount',
+							align: 'end',
+							sortType: 'number',
+						},
 						{ key: 'description', label: 'Description' },
-						{ key: 'created', label: 'Created' },
+						{ key: 'created', label: 'Created', searchable: false },
 						{ key: 'granter', label: 'Granted by' },
 					]}
+					dataControls={{
+						search: { label: 'Search credit ledger' },
+						exportName: 'org-credit-ledger',
+						visibilityKey: 'admin-org-credit-ledger',
+					}}
 					rows={data.wallet.recent.map((item, index) => ({
 						id: `${item.createdAt}-${index}`,
+						values: {
+							amount: item.amountMicroUsd / 1_000_000,
+							created: item.createdAt,
+						},
 						cells: {
 							type: formatAdminCreditLedgerKind(item.kind),
 							amount: formatMicroUsd(item.amountMicroUsd),
@@ -901,13 +1029,7 @@ export function AdminOrgDetailPage(props: {
 	)
 }
 
-/** Deleted users only resolve on the users page with `status=deleted`. */
-const adminOrgMembersPageSize = 25
-
 function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
-	const [query, setQuery] = useState('')
-	const [page, setPage] = useState(0)
-	const large = props.members.length > adminOrgMembersPageSize
 	return (
 		<RecordTable
 			mode="none"
@@ -922,43 +1044,25 @@ function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
 					label: 'Effective budget',
 					align: 'end',
 					searchable: false,
+					sortType: 'number',
 				},
 				{ key: 'state', label: 'State' },
 			]}
-			dataControls={
-				large
-					? {
-							state: {
-								globalFilter: query.trim(),
-								columnFilters: [],
-								sorting: [],
-								pagination: {
-									pageIndex: page,
-									pageSize: adminOrgMembersPageSize,
-								},
-							},
-							onStateChange: (patch) => {
-								if (patch.pagination) setPage(patch.pagination.pageIndex)
-							},
-						}
-					: undefined
-			}
-			toolbar={
-				large ? (
-					<RecordTableSearch
-						label="Search members"
-						placeholder="Search username, role, or state"
-						value={query}
-						onInput={(value) => {
-							setQuery(value)
-							setPage(0)
-						}}
-					/>
-				) : undefined
-			}
+			dataControls={{
+				search: {
+					label: 'Search members',
+					placeholder: 'Search username, role, or state',
+				},
+				exportName: 'org-members',
+				visibilityKey: 'admin-org-members',
+			}}
 			rows={props.members.map((member) => ({
 				id: member.stableUserId,
 				href: adminMemberUserHref(member),
+				values: {
+					joined: member.joinedAt,
+					budget: microUsdToDollars(member.effectiveBudgetMicroUsd),
+				},
 				cells: {
 					username: member.username,
 					role: formatAdminOrganizationRole(member.role),
@@ -978,6 +1082,11 @@ function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
 	)
 }
 
+function microUsdToDollars(value: number | null) {
+	return value == null ? null : value / 1_000_000
+}
+
+/** Deleted users only resolve on the users page with `status=deleted`. */
 function adminMemberUserHref(member: {
 	stableUserId: string
 	userDeletedAt: string | null

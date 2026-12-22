@@ -7,6 +7,7 @@ import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
 import { BrandContextMenu } from './brand-context-menu.tsx'
 import { FeaturesMenu } from './features-menu.tsx'
+import { ForMenu } from './for-menu.tsx'
 import { KodyMark } from './kody-mark.tsx'
 import { SiteLink } from './site-link.tsx'
 import { lazy, Suspense, useRef, useState } from 'react'
@@ -46,7 +47,7 @@ export type SiteHeaderProps = {
 
 /**
  * Sticky site header from the 2026 landing redesign: brand, marketing nav
- * (Features · Community · Docs · Pricing · Blog), and the organization and account menu. The bottom hairline is a static CSS border so
+ * (Features · For · Community · Docs · Pricing · Blog), and the organization and account menu. The bottom hairline is a static CSS border so
  * it paints before JS.
  */
 const marketingLinks = [
@@ -150,6 +151,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 					</SiteLink>
 				</BrandContextMenu>
 				<div className="site-links" css={navLinksCss}>
+					<ForMenu currentPathname={props.currentPathname} />
 					<FeaturesMenu currentPathname={props.currentPathname} />
 					{marketingLinks.map((link) => (
 						<SiteLink
@@ -243,9 +245,10 @@ export function SiteHeader(props: SiteHeaderProps) {
 					onClickCapture={(event) => {
 						const link = mobileNavigationLink(event)
 						if (!link) return
-						const submenu = link.closest('details')
-						if (submenu && event.currentTarget.contains(submenu)) {
+						let submenu = link.closest('details')
+						while (submenu && event.currentTarget.contains(submenu)) {
 							closeDetails(submenu)
+							submenu = submenu.parentElement?.closest('details') ?? null
 						}
 						dismissOpenPopoverPanel(event.currentTarget)
 						menuToggle.current?.focus({ preventScroll: true })
@@ -253,6 +256,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 					onToggle={(event) => onMenuToggle(event.nativeEvent)}
 				>
 					<div css={menuGroupCss}>
+						<ForMenu currentPathname={props.currentPathname} mobile />
 						<FeaturesMenu currentPathname={props.currentPathname} mobile />
 						{marketingLinks.map((link) => (
 							<SiteLink

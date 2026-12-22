@@ -525,8 +525,15 @@ export function AccountIntegrationsPage({
 								key: 'accounts',
 								label: 'Accounts',
 								align: 'end',
+								sortType: 'number',
 							},
 						]}
+						dataControls={{
+							// The expanded record must stay on screen, so the list never pages.
+							pageSize: false,
+							visibilityKey: 'integrations',
+							exportName: 'integrations',
+						}}
 						rows={filteredApps.map((app) => ({
 							id: integrationListId(app),
 							href: buildIntegrationHref(app, getCurrentSearch(), currentHref),
@@ -542,6 +549,10 @@ export function AccountIntegrationsPage({
 								}),
 								status: oauthAppStatusLabel(app, integrations),
 								accounts: String(app.connectionCount),
+							},
+							values: {
+								name: oauthAppTitle(app),
+								accounts: app.connectionCount,
 							},
 						}))}
 						record={

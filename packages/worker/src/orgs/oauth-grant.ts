@@ -15,6 +15,7 @@ type GrantBinding = {
 	personId: string
 	orgAccess: OrgAccessClaim
 	orgId?: string
+	orgSlug?: string
 	homeOrgId?: string
 	profileId?: string
 	orgAccessVersion?: number
@@ -24,6 +25,7 @@ export function grantBindingFields(input: {
 	orgId: string
 	personId: string
 	orgAccess?: OrgAccessClaim
+	orgSlug?: string | null
 	profileId?: string | null
 	orgAccessVersion?: number
 }): {
@@ -47,7 +49,10 @@ export function grantBindingFields(input: {
 		personId: input.personId,
 		orgAccess,
 		...(orgAccess.mode === 'single'
-			? { orgId: orgAccess.orgId }
+			? {
+					orgId: orgAccess.orgId,
+					...(input.orgSlug ? { orgSlug: input.orgSlug } : {}),
+				}
 			: { homeOrgId: input.orgId }),
 		...(input.profileId ? { profileId: input.profileId } : {}),
 		...(orgAccess.mode === 'selected'
@@ -80,6 +85,10 @@ function readStringField(value: unknown, key: string): string | null {
 	if (typeof field !== 'string') return null
 	const trimmed = field.trim()
 	return trimmed.length > 0 ? trimmed : null
+}
+
+export function readGrantOrgSlug(value: unknown) {
+	return readStringField(value, 'orgSlug')
 }
 
 export function readGrantProfileId(value: unknown): string | null {

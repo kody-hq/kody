@@ -14,6 +14,10 @@ const router = createRouter({
 })
 test.each([
 	'/',
+	'/solutions',
+	'/for/landscapers',
+	'/for/business',
+	'/for/internal-tools',
 	'/use-cases',
 	'/use-cases/mcp-gateway',
 	'/compare/n8n-alternatives',

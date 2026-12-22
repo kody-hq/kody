@@ -23,6 +23,7 @@ import {
 } from './resolve-declared-credential-need.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
 import { findNeedNearMisses } from './need-near-misses.ts'
+import { loadLegacyMigrationApprovalKeys } from './legacy-migration-approvals.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	savedCredentialNeeds,
@@ -45,6 +46,7 @@ function resolveNeedForCaller(
 	usable: ReadonlyArray<UsableCredential>,
 	rows: ReadonlyArray<CredentialMappingRow>,
 	isPublisher: boolean,
+	migrationApprovalRequired: boolean,
 ): {
 	status: NeedStatus
 	autoPick: string | null
@@ -81,6 +83,9 @@ function resolveNeedForCaller(
 			source: stored.source === 'mine' ? 'mine' : 'org',
 		}
 	}
+	if (migrationApprovalRequired) {
+		return { status: 'unbound', autoPick: null, source: 'auto' }
+	}
 	return {
 		status: resolution.auto.status,
 		autoPick: resolution.auto.autoPick?.name ?? null,
@@ -115,7 +120,7 @@ export async function describePackageCredentialNeeds(input: {
 			}),
 		)
 		if (needs.length === 0) return []
-		const [usable, rows, isPublisher] = await Promise.all([
+		const [usable, rows, isPublisher, migrationApprovals] = await Promise.all([
 			listUsableCredentials({
 				env: input.env,
 				request: input.request,
@@ -135,13 +140,25 @@ export async function describePackageCredentialNeeds(input: {
 					packageId: input.packageId,
 					personId: input.request.actor?.userId ?? null,
 				}),
+			loadLegacyMigrationApprovalKeys({
+				db: input.env.APP_DB,
+				orgId: input.request.org.id,
+				packageId: input.packageId,
+				commit: input.source?.published_commit,
+			}),
 		])
 		return needs.map((need) => {
 			const candidates = usable.filter((credential) =>
 				acceptsPublisherCredential(need, credential, isPublisher),
 			)
 			const resolution = resolveNeedCandidates(need, candidates)
-			const forCaller = resolveNeedForCaller(need, usable, rows, isPublisher)
+			const forCaller = resolveNeedForCaller(
+				need,
+				usable,
+				rows,
+				isPublisher,
+				migrationApprovals.has(need.key),
+			)
 			return {
 				...need,
 				...forCaller,

@@ -15,6 +15,12 @@ import {
 import { useRouteContext, useRouter } from '@tanstack/react-router'
 import { type FormEvent, useCallback, useState } from 'react'
 import { adminUsersFilters, adminUsersSearch } from '../admin-users-input.ts'
+import {
+	adminUserSortKeys,
+	readAdminListSort,
+	type AdminUserSort,
+} from '#universal/admin-list-sort.ts'
+import { readEveryPage } from './record-table-export-pages.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import {
 	type AdminUserFilterState,
@@ -43,6 +49,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementShell,
 	AdminPageHeader,
+	TimestampValue,
 } from './account-management-components.tsx'
 import { AdminCreateUserPanel } from './admin-users-create.tsx'
 import {
@@ -55,6 +62,7 @@ import {
 	RecordTable,
 	RecordTableSearch,
 	RecordTableSelect,
+	type RecordTableRow,
 } from './record-table.tsx'
 const clampedCellCss = recordCellClamp(28)
 type UsageStatus = 'loading' | 'ready' | 'error'
@@ -189,7 +197,9 @@ export function AdminUsersPage(props: {
 		)
 	}
 
-	function updateFilters(next: Partial<AdminUserFilterState>) {
+	function updateFilters(
+		next: Partial<AdminUserFilterState> & { sort?: AdminUserSort },
+	) {
 		const matchedUrl = pageLocation
 		const pathname: string = matchedUrl.pathname
 		const samePage = router.latestLocation.pathname === matchedUrl.pathname
@@ -211,6 +221,11 @@ export function AdminUsersPage(props: {
 					if (value === undefined) continue
 					if (value) search[key] = value
 					else delete search[key]
+				}
+				if (next.sort) {
+					search.sort = next.sort.id
+					if (next.sort.desc) search.desc = true
+					else delete search.desc
 				}
 				delete search.page
 				return search
@@ -481,6 +496,33 @@ export function AdminUsersPage(props: {
 		usageData.stableUserId === selectedUser.stableUserId
 			? usageData
 			: null
+	function userRow(
+		user: AdminUsersLoaderData['users'][number],
+	): RecordTableRow {
+		return {
+			id: user.stableUserId,
+			// A role or plan mutation is in flight against the selected
+			// user; navigating away mid-write would strand it.
+			href: isMutating ? undefined : buildUserDetailHref(user.stableUserId),
+			cells: {
+				username: user.username,
+				email: <span css={clampedCellCss}>{user.email}</span>,
+				roles: <RecordChips items={user.roles} empty="No roles" />,
+				joined: <TimestampValue value={user.created_at} />,
+				active: user.last_active_at ? (
+					<TimestampValue value={user.last_active_at} />
+				) : (
+					'—'
+				),
+			},
+			values: {
+				email: user.email,
+				roles: user.roles.join(', '),
+				joined: user.created_at,
+				active: user.last_active_at ?? '',
+			},
+		}
+	}
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -579,19 +621,38 @@ export function AdminUsersPage(props: {
 				columns={[
 					{ key: 'username', label: 'Username', primary: true },
 					{ key: 'email', label: 'Email' },
-					{ key: 'roles', label: 'Roles' },
+					{ key: 'roles', label: 'Roles', sortable: false },
+					{ key: 'joined', label: 'Joined' },
+					{ key: 'active', label: 'Last active' },
 				]}
-				rows={users.map((user) => ({
-					id: user.stableUserId,
-					// A role or plan mutation is in flight against the selected
-					// user; navigating away mid-write would strand it.
-					href: isMutating ? undefined : buildUserDetailHref(user.stableUserId),
-					cells: {
-						username: user.username,
-						email: <span css={clampedCellCss}>{user.email}</span>,
-						roles: <RecordChips items={user.roles} empty="No roles" />,
+				rows={users.map(userRow)}
+				dataControls={{
+					// The server filters and sorts; more rows load on scroll.
+					manual: true,
+					pageSize: false,
+					state: { sorting: listFilters.sort ? [listFilters.sort] : [] },
+					onStateChange: ({ sorting }) => {
+						const sort = readAdminListSort(
+							{ sort: sorting?.[0]?.id, desc: sorting?.[0]?.desc },
+							adminUserSortKeys,
+						)
+						if (sort) void updateFilters({ sort })
 					},
-				}))}
+					visibilityKey: 'admin-users',
+					exportName: 'admin-users',
+					exportRows: async () =>
+						(
+							await readEveryPage(
+								async (page) => {
+									const data = await readAdminUsersPage({
+										data: { ...listFilters, page, pageSize: 100 },
+									})
+									return { rows: data.users, total: data.total }
+								},
+								(user) => user.stableUserId,
+							)
+						).map(userRow),
+				}}
 				footer={
 					hasMore ? (
 						<div ref={sentinelRef}>
@@ -655,6 +716,8 @@ export function AdminUsersPage(props: {
 											status: 'live',
 											selected: undefined,
 											pageSize: 20,
+											sort: undefined,
+											desc: undefined,
 										},
 									})
 								},

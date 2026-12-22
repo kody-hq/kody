@@ -15,8 +15,10 @@ import {
 	resolveIntegrationAccessToken,
 } from '#worker/integrations/credentials.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
+import { getIntegrationFillPlacement } from '#worker/integrations/repo.ts'
 import { oauthEditHostsHint } from '#worker/integrations/integration-host-allowlist.ts'
 import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
+import { grandfatheredInjectionMatches } from './grandfathered-credential-binding.ts'
 import {
 	findCredentialById,
 	type UsableCredential,
@@ -59,6 +61,7 @@ import {
 	resolveEffectiveFillPlacement,
 } from './fill-placement-enforcement.ts'
 import {
+	fillPlacementAllows,
 	fillSiteFromCredentialInject,
 	type CredentialFillSite,
 } from './fill-placement.ts'
@@ -222,6 +225,14 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 					lookup,
 					'secret',
 				)
+				if (
+					credential.grandfathered &&
+					!found.allowedHosts.includes(credential.requestUrl.hostname)
+				)
+					throw new CredentialRequestRefusedError(
+						'host_not_allowed',
+						'The grandfathered Key requires an exact host approval.',
+					)
 				assertRequestOnHosts(
 					found.allowedHosts,
 					credential.requestUrl,
@@ -229,6 +240,17 @@ export const clientKeyResolver: CredentialResolver<'client-key'> = {
 				)
 				readValue = await prepareVaultItemRead(call, found, lookup!.readValue)
 				inject = readCredentialInject(found.injectJson)
+				if (
+					credential.grandfathered &&
+					!grandfatheredInjectionMatches(
+						credential.grandfathered.inject,
+						inject,
+					)
+				)
+					throw new CredentialRequestRefusedError(
+						'invalid_request',
+						'The grandfathered Key injection placement has changed.',
+					)
 				if (!inject) {
 					throw new CredentialRequestRefusedError(
 						'invalid_request',
@@ -525,6 +547,38 @@ function oauthHandle(
 	return {
 		async authorize() {
 			await authorizeOauthConnection(call, found)
+			if (
+				call.credential.use === 'client-oauth' &&
+				call.credential.grandfathered
+			) {
+				const { owner, connection } = found!
+				if (!connection.hosts.includes(call.credential.requestUrl.hostname))
+					throw new CredentialRequestRefusedError(
+						'host_not_allowed',
+						'The grandfathered connection requires an exact host approval.',
+					)
+				const db = call.input.env.APP_DB
+				const stored = await getIntegrationFillPlacement({
+					db,
+					userId: owner,
+					name: connection.name,
+				})
+				const placement = await resolveEffectiveFillPlacement({
+					db,
+					credentialId: connection.id,
+					stored,
+				})
+				if (
+					!fillPlacementAllows(placement, {
+						part: 'header',
+						name: 'Authorization',
+					})
+				)
+					throw new CredentialRequestRefusedError(
+						'invalid_request',
+						'The grandfathered connection injection placement has changed.',
+					)
+			}
 			try {
 				assertRequestOnHosts(
 					found!.connection.hosts,

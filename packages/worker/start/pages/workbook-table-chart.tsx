@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { RecordTableOptions } from './record-table-model.ts'
+import type { RecordTableState } from './record-table-model.ts'
 import {
 	RecordTable,
 	RecordTableSearch,
@@ -57,7 +57,7 @@ export function WorkbookTableChart({
 	height: number
 	pageSize: number
 }) {
-	const [state, setState] = useState<RecordTableOptions['state']>({
+	const [state, setState] = useState<RecordTableState>({
 		sorting: [],
 		columnFilters: [],
 		globalFilter: '',

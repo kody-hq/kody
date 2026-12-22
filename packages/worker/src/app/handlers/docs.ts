@@ -96,6 +96,9 @@ function publicContentLinks(
 
 /** Docs, public website pages, and blog posts share their source metadata. */
 function buildLlmsTxt(baseUrl: string): string {
+	const pages = listPublicWebsitePages()
+	const isSolution = (page: (typeof pages)[number]) =>
+		page.path.startsWith('/for/')
 	const lines = [
 		'# Kody',
 		'',
@@ -114,9 +117,18 @@ function buildLlmsTxt(baseUrl: string): string {
 		buildOpenApiDiscoveryMarkdown(baseUrl).trimEnd(),
 		'',
 		...buildDocsIndexSections(baseUrl),
+		'## Solutions',
+		'',
+		`[Browse by industry and team](${baseUrl}/solutions.md). Request \`text/markdown\` for workflows, integrations and starter prompts.`,
+		'',
+		...publicContentLinks(baseUrl, pages.filter(isSolution)),
+		'',
 		'## Website',
 		'',
-		...publicContentLinks(baseUrl, listPublicWebsitePages()),
+		...publicContentLinks(
+			baseUrl,
+			pages.filter((page) => !isSolution(page)),
+		),
 		'',
 		'## Blog posts',
 		'',

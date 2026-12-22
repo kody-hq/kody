@@ -1,13 +1,14 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import {
-	servingCommitForSource,
-	toPinnedSourceView,
-} from '#worker/repo/serving-commit.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
-import { scanPackageCredentials } from './credential-inventory-scan.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
+import {
+	readLegacyMigrationEvidence,
+	readLegacyPlaceholderBaseline,
+	scanLegacyPlaceholderSites,
+} from './legacy-migration-sites.ts'
 
 type SiteScan = { sites: Map<string, number>; complete: boolean }
 type LegacyPlaceholderPolicy = { incompleteBaseline: 'warn' | 'block' }
@@ -57,29 +58,56 @@ export async function checkLegacyPlaceholderPublish(input: {
 			source,
 			files: allFiles,
 		})
-		const sites = new Map<string, number>()
-		const { unparsedModules } = await scanPackageCredentials({
-			files,
-			slots: undefined,
-			executableSites: sites,
-		})
-		return { sites, complete: manifestContent != null && unparsedModules === 0 }
+		const { sites, complete } = await scanLegacyPlaceholderSites(files)
+		return { sites, complete: manifestContent != null && complete }
 	}
 	const next = await scan(input.files)
-	if (next.complete && next.sites.size === 0) return null
+	if (next.complete && next.sites.size === 0) {
+		if (
+			!servingCommit ||
+			!input.nextCommit ||
+			servingCommit === input.nextCommit
+		)
+			return null
+		const { manifestContent } = packageSourceFiles(input)
+		if (!manifestContent) return null
+		try {
+			const manifest = parseAuthoredPackageJson({
+				content: manifestContent,
+				mode: 'published',
+			})
+			if (!Object.keys(manifest.kody.credentials ?? {}).length) return null
+		} catch {
+			return null
+		}
+		const evidence = await readLegacyMigrationEvidence({
+			...input,
+			nextCommit: input.nextCommit,
+		})
+		if (
+			evidence.status === 'unverifiable_baseline' ||
+			(evidence.status === 'compared' && !evidence.complete)
+		) {
+			return {
+				block: false,
+				message:
+					'The serving commit could not be verified for legacy credential migration. Existing credential resolution is unchanged.',
+			}
+		}
+		return null
+	}
 	if (servingCommit && servingCommit === input.nextCommit)
 		return decideLegacyPlaceholderPublish(next, next)
 	let serving: SiteScan | null = null
 	if (servingCommit) {
 		serving = { sites: new Map(), complete: false }
 		try {
-			const snapshot = await loadPublishedSourceSnapshot({
+			const snapshot = await readLegacyPlaceholderBaseline({
 				env: input.env,
-				userId: source.user_id,
-				source: toPinnedSourceView(source, servingCommit),
+				source,
+				servingCommit,
 			})
-			if (snapshot && !snapshot.recoveredFromArtifacts)
-				serving = await scan(snapshot.files)
+			if (snapshot) serving = await scan(snapshot.files)
 		} catch (error) {
 			reportHandledError('legacy-placeholder-publish-baseline', error)
 		}

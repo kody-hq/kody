@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { assertValidRequestHeader } from '#worker/outbound/request-header-validation.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -378,13 +379,13 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 async function sendAuthorizedApplyRequest(input: {
 	url: string
 	method: string
-	headers: Record<string, string>
+	headers: Headers
 	body?: string
 	authorization: string | null
 	retryAuthorization: (() => Promise<string | null>) | null
 	secrets: ReadonlyArray<string>
 }): Promise<WebhookUrlApplyResult> {
-	const headers = new Headers(input.headers)
+	const headers = input.headers
 	if (input.authorization) {
 		headers.set('Authorization', input.authorization)
 	}
@@ -422,7 +423,7 @@ async function sendAuthorizedApplyRequest(input: {
 				authorization: retryAuthorization,
 			}),
 		]
-		const retryHeaders = new Headers(input.headers)
+		const retryHeaders = new Headers(headers)
 		retryHeaders.set('Authorization', retryAuthorization)
 		response = await fetchApplyDestination({
 			url: input.url,
@@ -848,13 +849,16 @@ async function dispatchHttpApply(input: {
 	).toString()
 	const resolvedHeaders: Record<string, string> = {}
 	for (const [name, value] of Object.entries(headers)) {
-		resolvedHeaders[name] = substituteApplyPlaceholders(
+		const resolvedValue = substituteApplyPlaceholders(
 			value,
 			input.webhookUrl,
 			webhookSecret,
 			false,
 		)
+		assertValidRequestHeader(name, resolvedValue)
+		resolvedHeaders[name] = resolvedValue
 	}
+	const requestHeaders = new Headers(resolvedHeaders)
 	let resolvedBody: string | undefined
 	if (body.length > 0) {
 		if (isFormUrlEncodedContentType(contentType)) {
@@ -915,7 +919,7 @@ async function dispatchHttpApply(input: {
 	return sendAuthorizedApplyRequest({
 		url: resolvedUrl,
 		method,
-		headers: resolvedHeaders,
+		headers: requestHeaders,
 		body: resolvedBody,
 		authorization: auth.authorization,
 		retryAuthorization: auth.retryAuthorization,

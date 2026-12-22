@@ -6,6 +6,7 @@ import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { BuildWithAgentButton } from '../components/build-with-agent-button.tsx'
 import { docHref } from '#universal/docs-nav.ts'
+import { solutionGroups } from '#universal/solutions.ts'
 import { routes } from '#universal/routes.ts'
 import type { WalkthroughHostPick } from '#universal/walkthrough-hosts.ts'
 import { LandingAgentMarquee } from '../components/landing-agent-marquee.tsx'
@@ -24,6 +25,9 @@ import {
 	landingHeroChooserLabelEmphasis,
 	type LandingHeroVideo as LandingHeroVideoItem,
 } from '#universal/landing-hero-copy.ts'
+
+const moreSolutions =
+	solutionGroups.reduce((sum, group) => sum + group.items.length, 0) - 3
 
 export function HomeRoute({
 	initialHosts,
@@ -101,6 +105,20 @@ export function HomeRoute({
 						<LandingLoopPlayer hosts={walkthroughHosts} />
 					</div>
 				</details>
+				<p className="landing-solutions">
+					<strong>What could you build with Kody?</strong> Explore solutions for{' '}
+					<SiteLink href="/for/landscapers">landscapers</SiteLink>,{' '}
+					<SiteLink href="/for/game-developers">game developers</SiteLink>,{' '}
+					<SiteLink href="/for/software-agencies">software agencies</SiteLink>{' '}
+					and{' '}
+					<SiteLink
+						href="/solutions"
+						aria-label={`${moreSolutions} more solutions by industry and team`}
+					>
+						{moreSolutions} more
+					</SiteLink>
+					.
+				</p>
 			</section>
 			<section
 				aria-labelledby="testimonials-title"

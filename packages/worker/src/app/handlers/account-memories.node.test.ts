@@ -193,6 +193,7 @@ test('memories API lists, filters, and selects user-scoped memories', async () =
 				updatedAt: memoryRow.updatedAt,
 			},
 		],
+		complete: true,
 		selectedMemory: null,
 		query: '',
 		includeDeleted: false,

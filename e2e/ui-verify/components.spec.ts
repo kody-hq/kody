@@ -102,7 +102,7 @@ test('gallery mobile header closes the Features submenu and restores focus', asy
 	const header = page.locator('[data-ui-gallery-section="site-header"]')
 	const toggle = header.getByRole('button', { name: 'Menu', exact: true })
 	const panel = header.locator('#site-menu')
-	const features = panel.locator('details').filter({ hasText: 'Features' })
+	const features = panel.locator('#features-navigation-mobile')
 	await toggle.click()
 	await features.locator('summary').click()
 	const link = features.getByRole('link', { name: 'Explore all features' })
