@@ -83,6 +83,7 @@ const storeMethodNames = [
 	'armJobForEnablement',
 	'getJobById',
 	'listJobsForUser',
+	'listScopedJobsForUser',
 	'listJobsPage',
 	'listDueJobs',
 	'getNextRunnableJob',

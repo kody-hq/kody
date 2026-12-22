@@ -6,7 +6,7 @@ import { expect, test } from 'vitest'
 import { jobsService } from './jobs-data.ts'
 
 // Use the full Workers pool. The repository suite runs with D1 only.
-test('the Jobs binding checks the original settings across an edit, republish, delete and move', async () => {
+test('the Jobs binding checks visibility and stale writes across edits and workspace moves', async () => {
 	const service = jobsService(env)
 	if (!service) throw new Error('Expected the Jobs test worker.')
 	const userId = ownerIdFromStored('org-binding')
@@ -41,6 +41,14 @@ test('the Jobs binding checks the original settings across an edit, republish, d
 	})
 	const expected = await service.getJobById(key)
 	if (!expected) throw new Error('Expected a job before the edit.')
+	const scope = { userId, packageId, visibleJobIds: [jobId] }
+	expect(await service.listScopedJobsForUser(scope)).toEqual([expected])
+	expect(
+		await service.listScopedJobsForUser({ ...scope, packageId: 'other' }),
+	).toEqual([])
+	expect(
+		await service.listScopedJobsForUser({ ...scope, visibleJobIds: [] }),
+	).toEqual([])
 	expect(
 		await service.updateJobIfCurrent({
 			userId,
@@ -77,6 +85,8 @@ test('the Jobs binding checks the original settings across an edit, republish, d
 			],
 		}),
 	).toEqual({ transferred: 1 })
+	// An old grant must not expose a job after it moves to a different workspace.
+	expect(await service.listScopedJobsForUser(scope)).toEqual([])
 	expect(await service.getJobById({ userId: toUserId, jobId })).toMatchObject({
 		owner_transfer_id: 'move',
 		enabled: 0,
