@@ -149,7 +149,11 @@ name needs a new Allow.
 
 **Rules.** `https://` only; redirects are not followed. Auth is `secretName` or
 `integration` (Bearer, host-approved), or a caller `Authorization` header, not
-both; these authorize the request and are not the HMAC secret.
+both; these authorize the request and are not the HMAC secret. Header names use
+HTTP token syntax, and values must pass the
+[request-header validator](../../packages/worker/src/outbound/request-header-validation.ts)
+after placeholder substitution
+([request building](../../packages/worker/src/webhooks/apply.ts)).
 `{{webhookSecret}}` is package-owned HMAC on the URL record; with
 `verification.secretName`, mint or rotate copies the Key value there once, and
 apply never looks it up live. The placeholder fails clearly when verification is

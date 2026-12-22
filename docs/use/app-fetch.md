@@ -46,6 +46,12 @@ Pass `app` or `package_id`. Lookup uses the org in the address (not the bound
 org), so shared apps in other orgs work. `path` defaults to the address path or
 `/`. Websocket upgrades are rejected.
 
+For forwarded headers, use HTTP token names such as `X-Request-Id`. A NUL
+anywhere in the value or a line break within its content returns
+`invalid_request`; leading and trailing HTTP whitespace is trimmed by `Headers`.
+The error identifies the header without showing its value
+([header validation tests](../../packages/worker/src/mcp/capabilities/packages/app-fetch.node.test.ts)).
+
 ```json
 {
 	"app": "@acme/board",
