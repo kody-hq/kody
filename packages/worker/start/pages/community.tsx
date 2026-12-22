@@ -224,7 +224,10 @@ const communityTitleRowCss = {
 	gap: spacing.xs,
 	minWidth: 0,
 	'@media (max-width: 720px)': {
-		justifyContent: 'center',
+		// The centered headline wraps to full width here, so an explainer
+		// beside it floats off at the right edge. Set it under the headline.
+		flexDirection: 'column',
+		gap: spacing.sm,
 	},
 } satisfies CSSObject
 
