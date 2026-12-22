@@ -9,8 +9,7 @@ import type { SentryClientConfig } from '#universal/sentry-config.ts'
 import { redactGuestClaimLinksInPayload } from '#universal/guest-claim-link.ts'
 
 /**
- * Real browser Sentry SDK init. Loaded only via dynamic `import()` from
- * `sentry-client.ts` so `@sentry/*` stays out of the critical-path entry chunk.
+ * The browser entry loads this module on idle or on the first error.
  *
  * Privacy defaults match the previous synchronous client: all text masked and
  * all media blocked in replays, error-only Session Replay (no session sample),
