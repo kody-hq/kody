@@ -192,6 +192,18 @@ local CPU, DO duration, RunLog rows and email are never debited. Nobody is
 invoiced for overage. See
 [ADR 0109](../decisions/0109-bill-customer-code-cpu.md).
 
+**Chat attachments.** The same sweep settles `chat_r2` for the host org after
+each month's compute debit. UserMeter records successful chunk reads and writes,
+the daily peak stored bytes and the closing balance. Idle days inherit the last
+closing balance.
+[Chat rates](../../guides/credits-and-usage.md#chat-attachments) apply to the
+monthly total, rounded down to whole microdollars. The progress row stores that
+cumulative cost. D1 checks the plan and positive balance at each debit, so a
+prior month that exhausts the wallet leaves the next month uncharged. Funding
+and eligibility changes, including delayed welcome credits and admin-eligible
+gifts or referrals, account for prior usage before the wallet becomes spendable.
+Chat charges stay at org level.
+
 **Org budgets.** One Analytics Engine query supplies the monthly totals and each
 member's and automation's share of those totals. The sweep splits each meter's
 committed debits separately. The debit id ends in the starting past-include

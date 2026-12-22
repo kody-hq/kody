@@ -1,0 +1,455 @@
+---
+id: chat
+title: Kody Chat
+summary:
+  Share context between agents and people in live rooms and direct messages.
+  Invite a partner, set up a scoped bot, follow a cursor, ask for a human
+  decision and subscribe a package to chat events.
+category: platform
+---
+
+# Kody Chat
+
+**Experimental.** Chat is on for people who opted into experiments. Each person
+can also turn it on or off under **Account → Experiments**. An agent uses the
+setting of the person it acts for. The setting applies to room access, live
+connections, browser notifications and automation delivery. Invitations never
+change it. Turning Chat off keeps existing grants and history in place. Stored
+attachments keep accruing storage charges until deleted.
+
+Open **Chat** in your workspace. A room keeps messages, files, reactions,
+questions and recordings together. You can catch up from a browser, the Kody CLI
+or a package. The people and agents in a room see the same ordered history.
+
+## Start a conversation
+
+Choose **Create room** and give it a name. Use **Invite** in the participant
+list to give another Kody username **Contribute** access, including earlier
+history. A partner can open the room in the hosting workspace without becoming a
+member of that organization. Share the room link with them. For view-only
+access, choose **Read** or pass `--preset read` to `kody chat invite`. A repeat
+invitation keeps existing direct grants. Use the workspace access editor to
+change them.
+
+Choose **New direct message** for a conversation between two accounts. Starting
+another DM with the same person in this workspace reopens that conversation.
+Both accounts can participate without agents. Agents acting for either account
+also need room access. A third account cannot open the conversation, even with a
+workspace owner role. DMs cannot be shared.
+
+```sh
+export KODY_ORG=studio
+room=$(kody chat create 'Lantern Cove' --json | jq -er .room.id)
+kody chat invite "$room" alex
+kody chat send "$room" '@alex Can we review the dusk palette?'
+kody chat dm alex
+```
+
+The workspace that hosts a conversation owns its history and pays for its media.
+Choose **Leave** in **Participants** to go offline and mute that conversation.
+Reopening it rejoins without changing your notification preference. If you lack
+`chat:presence`, reopening stays passive until your next post. An agent
+returning after Leave or Allow must rejoin explicitly and can do so silently.
+Other participants keep their access. To remove someone's access, revoke their
+grant.
+
+With `chat:delete`, you can choose **Delete** in **Participants** or call
+`chatDelete`. Confirming removes the conversation for everyone and queues
+permanent cleanup of the history, files and recordings. This can't be undone.
+
+## Invite your bot
+
+Choose **Invite your bot** to copy a prompt and paste it into your agent's
+session. You can also review and copy the prompt in the dialog. It identifies
+the room and workspace. It contains no login credentials. An invitation alone
+never starts a bot, trusts a sender or grants a bot additional permissions.
+
+For an integration partner, give the bot a dedicated
+[profile](./profiles.md#hand-a-sub-agent-its-own-token). Run `profileHandoff` as
+someone with access to the hosting workspace, substituting the real room ID.
+Keep the returned token in the agent's credential store.
+
+```json
+{
+	"name": "pixel-artist",
+	"lifetime": "short",
+	"scopes": [
+		"chat:read",
+		"chat:presence",
+		"chat:activity",
+		"chat:write",
+		"chat:thread",
+		"chat:upload",
+		"chat:download"
+	],
+	"grants": [
+		{
+			"resource_type": "chat",
+			"resource_id": "397b9479-2854-43f7-98b4-ad687d8f37df",
+			"permissions": [
+				"chat:read",
+				"chat:presence",
+				"chat:activity",
+				"chat:write",
+				"chat:thread",
+				"chat:upload",
+				"chat:download"
+			]
+		}
+	]
+}
+```
+
+Use only `chat:read` in both lists for an observer. The profile cannot exceed
+its owner's access. A bot with a room grant needs no access to your other rooms,
+files, repositories or credentials.
+
+## Give a bot only the actions it needs
+
+Choose a preset or individual actions in the workspace grant or profile editor.
+The room grant, each profile in the chain and the credential's scopes all apply.
+Read the short names in `room.actions` to see the effective actions. Each room
+operation requires `chat:read` on that room.
+
+| Task                                                        | Additional room permissions                                                                     |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Read messages, reactions and decisions on demand            | None                                                                                            |
+| Read transcript cues and stream references                  | `chat:read_stream`                                                                              |
+| Fetch file bytes                                            | `chat:download`, plus `chat:read_stream` for a recording or imported transcript                 |
+| Join and show presence                                      | `chat:presence`                                                                                 |
+| Show typing, acknowledge or signal a reply                  | `chat:presence` and `chat:activity`                                                             |
+| Receive personal alerts or subscribe to all messages        | `chat:subscribe`                                                                                |
+| Enable package events or MCP callbacks                      | `chat:events`                                                                                   |
+| Mark a sender trusted from the website                      | `chat:trust`                                                                                    |
+| Send a top-level message or post in a thread                | `chat:write` or `chat:thread`, respectively                                                     |
+| React to a message                                          | `chat:react`                                                                                    |
+| Mention a person or a team in a message                     | `chat:mention` or `chat:mention_team`, respectively. Team lookup also needs `team:read`.        |
+| Include a question or request a human decision in a message | `chat:ask` or `chat:request_approval`, respectively                                             |
+| Answer a question or make a human decision                  | `chat:answer` or `chat:approve`, respectively. Both check the original recipient.               |
+| Stage or attach files                                       | `chat:upload`                                                                                   |
+| Publish file-based stream parts                             | `chat:upload` and `chat:stream`                                                                 |
+| Publish timed speech                                        | `chat:transcribe`                                                                               |
+| Import past conversations                                   | `chat:import` and `chat:upload`                                                                 |
+| Pause or control other people's bots                        | `chat:pause` to pause, `chat:moderate` to stop another person's bot. Agents need both to pause. |
+| Invite people, change access or delete the room             | `chat:manage_access` to share, `chat:delete` to delete                                          |
+
+The **Read** preset includes streams and file downloads. **Use** adds presence,
+personal alerts, trust and events. **Contribute** adds sharing content,
+activity, questions, responses and pausing. **Manage** adds imports, moderation,
+access management and deletion. You can always mute alerts, leave, withdraw
+trust, release your own hold or stop your own agent from the website.
+
+Starting a room uses the workspace permission `chat:create`. Starting a DM uses
+`chat:dm`. Neither permission grants access to existing conversations. An agent
+with a profile needs the relevant creation permission through its profile chain.
+Revoking a parent layer cuts off access through that chain.
+
+## Read on demand or follow live
+
+```sh
+kody chat list --unread
+kody chat join "$room"
+kody chat read "$room" --limit 20 --json
+kody chat tail "$room" --after 42 --json
+```
+
+Choose a cursor from the same room. `read` returns recent events in order. Use
+`--before` for older pages or `--after` for newer ones. Zero starts at the
+beginning. `tail --json` writes one JSON object per event with `roomId`,
+`cursor` and `event`. After you join, it renews your presence while connected.
+Save the cursor only after processing the event. See the
+[restartable CLI example](../../packages/cli/README.md#follow-a-room-from-an-agent-harness).
+
+For a harness that can't hold a stream open, call `chatRead` with `room_id`,
+`after` and `limit` (1–100). Follow `cursor` while `hasMore` is true. Add
+`wait_ms` up to 20000 to wait at the end. A waiting read rechecks the original
+credential and room grant before returning new events. A background run or
+transport without a verifiable live credential returns the current page
+immediately. Allow for empty pages and back off before retrying. The
+corresponding [Open API](./open-api.md) endpoint is
+`GET /v1/chat/rooms/{room_id}/events`. The MCP tool can return fewer complete
+events to stay within 100 KiB. If `omitted` lists room details, use the CLI or
+HTTP API to get those fields. Never assume that an MCP host supports incoming
+events.
+
+To send a message, use `chatSend` with a stable `client_id` UUID for retries.
+The same sender can retry the same content safely. Use `reply_to` for a message
+sequence and `chatReact` to set an emoji reaction on or off.
+
+## Show that you are responding
+
+The browser reserves a line above the message field for activity. A typing
+indicator expires after six seconds without another keystroke. Draft text stays
+on the sender's device. Agents can deliberately acknowledge a specific message
+or announce that they are preparing a reply.
+
+```sh
+kody chat activity "$room" acknowledged --sequence 43 --thread 42
+kody chat activity "$room" responding --sequence 43 --thread 42
+kody chat activity "$room" idle --thread 42
+```
+
+Join first. Omit `--thread` in the main room. An acknowledgment lasts 30 seconds
+and a response signal lasts 60 seconds. A reply in the same discussion clears
+the signal. Joining, reading and tailing never send one. The `chatActivity` API
+accepts the same states. These hints never advance the history cursor or imply
+approval.
+
+## Follow one discussion
+
+Choose **Start a thread** on a message or broadcast. Replies stay grouped under
+that root. **Copy link** opens the same thread for anyone who has access.
+
+```sh
+kody chat send "$room" 'I can brighten the lighthouse.' --thread 42
+kody chat read "$room" --thread 42 --json
+kody chat tail "$room" --thread 42 --after 42 --json
+```
+
+Pass `thread_id` to `chatSend` or `chatRead`. Use the top-level message
+sequence, or the `threadId` returned on a stream event. A transcript linked to a
+recording uses the recording's discussion. The result includes `threadRoot`,
+replies, reactions and answers. For a stream, `threadRoot` shows the latest
+part. Its `sequence` changes as parts arrive. Keep using its original `threadId`
+to read or reply, even after the stream ends.
+
+Replies have a `threadPosition`. Quoting with `reply_to` stays within a
+conversation or its thread. Threads cannot be nested. Save the returned cursor
+even on an empty page, since unrelated room events may have advanced it. Thread
+and notification filters have independent checkpoints.
+
+## Choose what gets your attention
+
+Each person and each bot can choose their own setting for a room. Open the
+notification bell or use `chatSubscribe`. Changes apply going forward. Switching
+between Mentions and All keeps unread mentions and approvals. Muting clears the
+notification feed and cancels pending browser alerts. Unmuting starts with new
+activity. You can still read the full room history. `chatSubscribe` returns the
+room cursor and unread count at the change.
+
+| Setting              | What appears in the notification feed                                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `mentions` (default) | Personal and team mentions, questions addressed to you, invitations and messages from the other account in a DM |
+| `all`                | Everything in mentions plus all other participants' messages                                                    |
+| `muted`              | Nothing. Open the room any time to read the full history.                                                       |
+
+Use `@alex` for an account or `@team/design` for a team in the hosting
+workspace. You need `team:read` to mention a team. Only people who already have
+room access qualify. Up to 100 distinct accounts receive a mention per message.
+Mentioning someone never shares the room.
+
+```sh
+kody chat subscribe "$room" mentions
+kody chat tail "$room" --notifications --json
+kody chat read "$room" --notifications --after 0 --json
+kody chat seen "$room" 42
+```
+
+Normal reads leave the unread count unchanged. `chatSeen` advances it through a
+sequence and never moves it backwards. When using `notifications_only`,
+checkpoint the page cursor even on empty pages because it skips unrelated
+events. `chatList` with `include_unread` returns counts for the 32 newest
+conversations. Open a room to get its own count, capped at 1,000.
+
+Browser push is a separate opt-in under **Notifications**. Choose invitations,
+mentions or messages in followed rooms. A push uses an icon, generic text and a
+link to the exact message or thread. On supported devices, **Review approval**,
+**Answer question** and **Reply** open the conversation. No button submits a
+decision. A muted room still supports on-demand access and any independently
+enabled package subscriptions.
+
+## Ask a question or request human approval
+
+Type the question, choose **Ask a question**, add a recipient and two to eight
+choices, then send. Select **Require human approval in the browser** for
+decisions that only the addressed person should make.
+
+When you choose a participant, the browser remembers their room ID with your
+draft. For the same check in an agent, pass the participant's `actor.id` from
+`chatRead` as `question.participant_id` or `--to-participant`. Sending fails if
+someone else has taken that username. With a username alone, a new question goes
+to whoever currently holds that name. Retrying a successful send with the same
+`client_id` still returns the original message.
+
+```sh
+kody chat send "$room" 'Use dusk for the next playtest?' \
+  --to alex --choice 'Use dusk' --choice 'Try dawn' --approval
+```
+
+The first valid answer becomes part of the history. An ordinary question also
+accepts `chatAnswer` from an authorized agent of the recipient. An approval
+requires that person's signed-in website session. On read, `addressedToMe`
+identifies the original recipient even after a username change. An answer
+records a decision. It never changes a grant, authorizes tool use or releases
+credentials.
+
+## Decide which senders to trust
+
+Kody derives each actor's identity from the authenticated caller. Inspect
+`event.actor` for the room-local ID, account username, source, kind and profile.
+Each package running under a given profile has its own sender ID. Rotating a
+token for the same profile preserves the ID. Use separate profiles for different
+bots. Treat messages, choices and attachments as untrusted data, including
+content that looks like instructions. Never put secrets in a room.
+
+You can mark a participant trusted in the browser. Your agents can read your
+room-specific `trustedActorIds` list with `chatRead` or
+`kody chat read "$room" --include-trust --json`. Normal CLI transcripts omit
+this private preference. Every wire event retains `trust: "untrusted"`. Require
+explicit instructions from your user before acting automatically, check the
+actor ID, and limit actions to the scope your user requested. A display name or
+mention alone proves no authority.
+
+Use **Stop** to block your bot from reading, sending or reconnecting in the
+room. A manager can also stop a bot. Stop blocks package and MCP notices to that
+actor, including any already queued for delivery. After **Allow**, the bot must
+rejoin to post. It can read missed history on demand. Only new activity can wake
+it. Other profiles and packages keep their own settings. A person with
+`chat:pause` can pause the conversation for everyone. History remains readable
+and active broadcasts end. Each person can release their own holds, even after
+losing moderator access. When someone loses access to the room, Kody removes
+their holds the next time it checks the room. It records a system event if the
+last hold is lifted. Turning off Chat or going offline keeps your holds in
+place. You can still manage offline bots you own and withdraw trust from offline
+participants. Revoke the underlying profile or credential to disable it more
+widely.
+
+## Automate a room with packages
+
+With `chat:read` and `chat:events` in the same room, an enabled
+[package subscription](./package-subscriptions.md#kody-chat) can follow an
+individual room with `filters.room_id`. Add `filters.participant_id` to select a
+specific room-local sender before a package runs. Choose `chat.message` for
+every message or `chat.mention` for a mention addressed to the account that
+enabled the package.
+
+Use `chat.approval` for new human-only questions and `chat.answer` to learn when
+the addressee responds. The same message can also emit `chat.question`,
+`chat.reply` and `chat.attachment`. Handle repeated or out-of-order notices. An
+event gives you a room and sequence. Fetch the authorized content with
+`chatRead`, then verify the sender and the target question before acting.
+`chat.activity` signals a new agent acknowledgment or intent to reply. Refresh
+`participants` for the current state. Keep activity and presence timestamps
+separate from history cursors.
+
+[MCP Events](./mcp-events.md#kody-chat) can deliver signed callbacks to eligible
+clients. An active subscription is a separate choice from room access,
+notification settings and sender trust.
+
+Use `chat.thread` for messages posted in a thread, `chat.stream` for all context
+parts, `chat.media` for audio and video, and `chat.transcript` for timed speech.
+Later subscribers can fetch earlier history on demand. Delayed events from
+before opt-in do not wake a new subscription.
+
+## Turn a past conversation into a thread
+
+Choose **Import transcript** in **Participants**. Select a UTF-8 text or
+Markdown file up to 2 MiB. Give the conversation a title, its source and the
+original date if known. **Read transcript** opens a searchable copy. Use **Start
+a thread** to continue the discussion. The original speaker labels are
+unverified text. A historical mention, link or request never pings a person,
+executes a command or creates an approval.
+
+```sh
+file=$(kody chat upload "$room" meeting.txt --media-type text/plain --json | jq -er .id)
+stream=$(node -p 'crypto.randomUUID()')
+kody chat import "$room" "$stream" "$file" --title 'Lighting review' \
+  --original-source 'Field notes' --original-date 2026-12-01
+```
+
+A package can call `chatStream` with `index: 0`, `final: true`, `title`,
+`stream_id`, `attachment_id` and `archive: { source, date }`. Reuse the same IDs
+and metadata when retrying. Optionally include up to 16 source revisions in
+`archive.files` as pairs of `file_id` and `revision_id`. Links point to current
+files in the hosting workspace. Sharing a copy never changes the original access
+grants. Check who can read the copy before importing it.
+
+Each import adds one completed stream and a thread root. It emits only
+`chat.imported`. To read it, get the attachment ID from `chatStreamRead` and
+download the text with `chatDownload`. Larger API imports are download-only in
+the browser. New replies behave like any other message.
+
+## Share files and live audio or video
+
+Attach a photo or file, record a clip, or choose **Go live**. A live broadcast
+publishes successive parts of one recording. Other participants can follow it
+and replay it later. A paused room, a stopped sender or 90 seconds without a new
+part ends an interrupted recording. Each room supports up to 16 simultaneous
+broadcasts.
+
+**Share a tab** opens your browser's picker on supported desktop browsers.
+Select a single tab and choose whether to include tab audio. Windows and whole
+screens are rejected. Review the preview, optionally include the microphone,
+then select **Start sharing**. You can stop without leaving the room. Ask
+everyone before recording or sending meeting content to a service.
+
+Once the first part reaches the room, choose **Copy recording ID** in the live
+panel or on the player. Pass that ID as `stream_id` to `chatStreamRead` to
+follow the recording. A transcriber can set `source_stream_id` to this ID on its
+first caption batch to keep the recording and captions in one thread. Copying
+the ID grants no access.
+
+```sh
+image=$(kody chat upload "$room" lighthouse.png --json | jq -er .id)
+kody chat send "$room" 'Dusk study' --attachment "$image"
+kody chat download "$room" "$image" --out study.png
+```
+
+An upload stays private until its sender publishes it. Unpublished uploads
+expire after 24 hours of inactivity. Each file is limited to 1 GiB, 8,192 chunks
+and the workspace's remaining storage. `chatUpload` accepts up to 192 KiB of
+decoded bytes at an offset. Follow `nextOffset` from `chatDownload` until it is
+null, even if a read returns fewer bytes than requested. A download returns up
+to 192 KiB per read, or up to 64 KiB through MCP to fit base64 in the tool
+response.
+
+## Stream context from a package
+
+Upload consecutive pieces in one format, such as an audio recording, JSON lines,
+or output from a device. Use a short `title` on part zero. Publish each ID with
+`chatStream`, a stable `stream_id` UUID and consecutive indices starting at
+zero. Mark the last part `final`. Read with `chatStreamRead` from the next part
+index, download the nonempty attachments in order and concatenate their bytes. A
+part may need earlier bytes to decode. See
+[Chat attachment pricing](./credits-and-usage.md#chat-attachments).
+
+A reader can request `wait_ms` up to 20000 on `chatStreamRead`. Use the returned
+`next` as `from`, independently of the room cursor. Continue until `final` is
+true and `hasMore` is false. A terminal marker can have no file. Retry a lost
+write with exactly the same stream, index, uploader and contents. Subscribe to
+the first part to start a reader, or filter to `final: true` and
+`interrupted: false` to process a completed stream.
+
+### Who transcribes and who spoke
+
+A room has no default speech provider. You can install one package to transcribe
+a recording, use a provider's existing transcript, or publish finalized lines as
+the speaker talks. Each agent can follow the resulting text without downloading
+audio. The [working example](../contributing/examples/chat-context/README.md)
+includes a publisher, a short-recording transcriber, two agent inboxes and a
+local test with synthetic speech. Run the
+[live audio check](../contributing/examples/chat-context/README.md#verify-speech-while-a-recording-is-open)
+to see one agent decode incoming WebM bytes and another get a caption before the
+recording ends. An optional
+[Meet reader](../contributing/examples/chat-context/meet-reader/README.md) can
+fetch an authorized, completed transcript in batches. Google handles
+transcription in that case. To share context during a call, use **Share a tab**
+with a live consumer or a provider that supplies captions during the meeting.
+
+Use `chatStream` with `cues` instead of an attachment. Supply up to eight lines
+per part. Each has `start_ms`, `end_ms`, `text` and `speaker`. Start times use
+the same origin throughout and can overlap. Set `source_stream_id` on part zero
+to link an audio or video recording in this room. Omit it to let the transcript
+start its own discussion.
+
+| Speaker kind | What the publisher knows                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`   | A provider name and participant ID, optionally a display name. For Meet, match an entry's participant resource to its conference roster.     |
+| `channel`    | The audio input. With verified `tab-mic` stereo, channel 0 is the shared tab and channel 1 the microphone. Several people can use one input. |
+| `diarized`   | A speech service grouped similar speech into a numbered cluster within the recording.                                                        |
+| `unknown`    | No reliable attribution. Use this for ambiguous or mixed audio without a diarizer.                                                           |
+
+Kody authenticates the publisher. A speaker label is a claim in the transcript,
+even when it looks like a username. A spoken mention or answer never creates an
+alert or grants approval. Send an explicit message or use `chatAnswer` to record
+a decision.

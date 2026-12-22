@@ -9,6 +9,11 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { listMcpEventSources } from './list-events.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
+
+vi.mock('#worker/chat/feature.ts', () => ({
+	chatEnabled: vi.fn(async () => true),
+}))
 
 const mocks = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),
@@ -134,7 +139,44 @@ function arrange() {
 	return createCallerContext()
 }
 
-test('only mcp: true topics from readable saved packages are listed, sorted by name', async () => {
+const chatTopics = [
+	'chat.activity',
+	'chat.allowed',
+	'chat.answer',
+	'chat.approval',
+	'chat.attachment',
+	'chat.created',
+	'chat.deleted',
+	'chat.imported',
+	'chat.invited',
+	'chat.joined',
+	'chat.left',
+	'chat.media',
+	'chat.mention',
+	'chat.message',
+	'chat.paused',
+	'chat.presence',
+	'chat.question',
+	'chat.reaction',
+	'chat.reply',
+	'chat.resumed',
+	'chat.stopped',
+	'chat.stream',
+	'chat.thread',
+	'chat.transcript',
+]
+
+test('with Chat off, MCP lists only readable package events', async () => {
+	vi.mocked(chatEnabled).mockResolvedValueOnce(false)
+	const sources = await listMcpEventSources({ env, callerContext: arrange() })
+	expect([...sources.keys()]).toEqual([
+		'@kentcdodds/alerts.fired',
+		'@kentcdodds/discord.message.created',
+		'@kentcdodds/private.note.saved',
+	])
+})
+
+test('Chat and mcp: true topics from readable saved packages are listed, sorted by name', async () => {
 	const callerContext = arrange()
 	const sources = await listMcpEventSources({ env, callerContext })
 
@@ -142,7 +184,25 @@ test('only mcp: true topics from readable saved packages are listed, sorted by n
 		'@kentcdodds/alerts.fired',
 		'@kentcdodds/discord.message.created',
 		'@kentcdodds/private.note.saved',
+		...chatTopics,
 	])
+	expect(sources.get('chat.question')).toMatchObject({
+		definition: {
+			delivery: ['webhook'],
+			inputSchema: {
+				properties: { room_id: { type: 'string', format: 'uuid' } },
+				additionalProperties: false,
+			},
+			payloadSchema: {
+				properties: {
+					event: { const: 'chat.question' },
+					trust: { const: 'untrusted' },
+				},
+				additionalProperties: false,
+			},
+		},
+		packageIds: [],
+	})
 	expect(sources.get('@kentcdodds/alerts.fired')).toEqual({
 		definition: {
 			name: '@kentcdodds/alerts.fired',
@@ -207,6 +267,7 @@ test('an org-bound connection lists the org packages, not the acting person pack
 	expect([...sources.keys()]).toEqual([
 		'@kentcdodds/alerts.fired',
 		'@kentcdodds/discord.message.created',
+		...chatTopics,
 	])
 	expect(mocks.loadPackageManifestBySourceId).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: ownerIdFromStored('org-1') }),
@@ -228,6 +289,7 @@ test('a package whose manifest fails to load is skipped and logged', async () =>
 	expect([...sources.keys()]).toEqual([
 		'@kentcdodds/discord.message.created',
 		'@kentcdodds/private.note.saved',
+		...chatTopics,
 	])
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'mcp-events-manifest-load-failed',

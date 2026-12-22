@@ -1,3 +1,4 @@
+import { grantTableForResource } from '#worker/repos/grants.ts'
 import type { OrgResourceType } from '@kody-internal/shared/org-permissions.ts'
 import { type GrantResourceType, upsertGrant } from './access-writes.ts'
 import { grantProfileCreatorAccess } from '#worker/profiles/creator-grants.ts'
@@ -135,7 +136,7 @@ export async function findUserGrantState(
 ): Promise<UserGrantState> {
 	const row = await db
 		.prepare(
-			`SELECT MAX(deleted_at IS NULL) AS live FROM grants
+			`SELECT MAX(deleted_at IS NULL) AS live FROM ${grantTableForResource(input.resource.resourceType)}
 			 WHERE org_id = ? AND resource_type = ? AND resource_id = ?
 			   AND subject_type = 'user' AND subject_id = ?`,
 		)

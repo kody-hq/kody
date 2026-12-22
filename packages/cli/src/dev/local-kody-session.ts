@@ -3,6 +3,25 @@ import { StructuredCliError } from '../structured-error.js'
 import { defaultDevPort } from './dev-port.js'
 import { devCallPath, findRunningDevServer } from './dev-registry.js'
 
+// Both mock surfaces must use the capability's actual package reference.
+// Dispatch never creates an endpoint or turns the webhook on.
+export async function callLocalDevOperation(
+	upstream: {
+		packageId: () => string | null
+		call: (operation: string, args: Record<string, unknown>) => Promise<unknown>
+	},
+	operation: string,
+	args: Record<string, unknown>,
+) {
+	const packageId = upstream.packageId()
+	if (!packageId || operation === 'jobList' || operation === 'jobRunNow')
+		return upstream.call(operation, args)
+	if (operation === 'webhookSyntheticDispatch') {
+		return upstream.call(operation, { ...args, packageId })
+	}
+	return upstream.call(operation, { ...args, package_id: packageId })
+}
+
 export const devCallUnavailable = Symbol('devCallUnavailable')
 
 export async function resolveLocalKodySession(input: {
@@ -83,13 +102,7 @@ export async function resolveLocalKodySession(input: {
 			kind: 'one-shot' as const,
 			api: { origin: kody.origin, apiToken: kody.apiToken },
 			call: async (operation: string, args: Record<string, unknown>) => {
-				const packageId = upstream.packageId()
-				return await upstream.call(
-					operation,
-					packageId && operation !== 'jobList' && operation !== 'jobRunNow'
-						? { ...args, package_id: packageId }
-						: args,
-				)
+				return callLocalDevOperation(upstream, operation, args)
 			},
 			sync: upstream.sync,
 			ranOn: 'a one-shot local Kody',

@@ -14,6 +14,7 @@ type EnvConfig = {
 	name?: string
 	limits?: { cpu_ms?: number; subrequests?: number }
 	workers_dev?: boolean
+	migrations?: Array<Entry>
 	durable_objects?: { bindings?: Array<Entry> }
 	d1_databases?: Array<Entry>
 	kv_namespaces?: Array<Entry>
@@ -97,6 +98,7 @@ function buildMainGeneratedConfig(envName: string) {
 		durable_objects: {
 			bindings: [
 				doBinding('MCP_OBJECT', 'MCP', 'kody-platform'),
+				doBinding('CHAT_ROOM', 'ChatRoom', 'kody-platform'),
 				doBinding('USER_METER', 'UserMeter', 'kody-platform'),
 				doBinding('STORAGE_RUNNER', 'StorageRunner', 'kody-runtime'),
 			],
@@ -319,12 +321,27 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 	expect(byName(patchedMain.env?.preview, 'MCP_OBJECT')?.script_name).toBe(
 		'kody-pr-7-platform',
 	)
+	expect(byName(patchedMain.env?.preview, 'CHAT_ROOM')).toMatchObject({
+		class_name: 'ChatRoom',
+		script_name: 'kody-pr-7-platform',
+	})
 
 	// The bootstrap variant deploys before the runtime script exists, so
 	// it carries no binding that resolves to it; platform-owned classes
 	// and every other binding stay intact.
 	const bootstrapEnv = bootstrap?.env?.preview
 	const bootstrapBindings = bootstrapEnv?.durable_objects?.bindings ?? []
+	// Runtime capability calls bind ChatRoom before the full platform deploy.
+	for (const env of [bootstrapEnv, previewEnv]) {
+		expect(byName(env, 'CHAT_ROOM')).toEqual({
+			name: 'CHAT_ROOM',
+			class_name: 'ChatRoom',
+		})
+		expect(env?.migrations).toContainEqual({
+			tag: 'chat-rooms-v1',
+			new_sqlite_classes: ['ChatRoom'],
+		})
+	}
 	expect(
 		bootstrapBindings.filter(
 			(binding) => binding.script_name === 'kody-pr-7-runtime',
@@ -355,6 +372,10 @@ test('generate rewrites the production transfer from_script to the main worker n
 		subrequests: 100_000,
 	})
 	expect(platform.migrations?.[0]?.tag).toBe('v1')
+	expect(platform.migrations).toContainEqual({
+		tag: 'chat-rooms-v1',
+		new_sqlite_classes: ['ChatRoom'],
+	})
 	expect(
 		platform.migrations?.[0]?.transferred_classes?.every(
 			(entry) => entry.from_script === 'kody-production',

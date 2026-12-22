@@ -421,7 +421,12 @@ export function ConnectCredentialRoute({
 					rows={2}
 					value={hosts}
 					placeholder="api.example.com"
-					onChange={(event) => setEditedKeyHosts(event.currentTarget.value)}
+					onChange={(event) => {
+						// An error can open the disclosure before its queued toggle event.
+						// Keep the editor visible when this edit clears the error.
+						if (hostError) setAdvancedOpen(true)
+						setEditedKeyHosts(event.currentTarget.value)
+					}}
 				/>
 			</Field>
 		) : null

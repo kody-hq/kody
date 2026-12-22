@@ -75,6 +75,7 @@
 				"mcp/capabilities/manifest/domain-account.generated.mjs",
 				"mcp/capabilities/manifest/domain-admin.generated.mjs",
 				"mcp/capabilities/manifest/domain-apps.generated.mjs",
+				"mcp/capabilities/manifest/domain-chat.generated.mjs",
 				"mcp/capabilities/manifest/domain-community.generated.mjs",
 				"mcp/capabilities/manifest/domain-coding.generated.mjs",
 				"mcp/capabilities/manifest/domain-email.generated.mjs",
@@ -99,6 +100,7 @@
 				"./mcp/capabilities/manifest/domain-account.generated.mjs",
 				"./mcp/capabilities/manifest/domain-admin.generated.mjs",
 				"./mcp/capabilities/manifest/domain-apps.generated.mjs",
+				"./mcp/capabilities/manifest/domain-chat.generated.mjs",
 				"./mcp/capabilities/manifest/domain-community.generated.mjs",
 				"./mcp/capabilities/manifest/domain-coding.generated.mjs",
 				"./mcp/capabilities/manifest/domain-email.generated.mjs",
@@ -213,6 +215,7 @@
 			"tag": "app-rate-limits-v1",
 			"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 		},
+		{ "tag": "chat-rooms-v1", "new_sqlite_classes": ["ChatRoom"] },
 	],
 	"observability": {
 		"enabled": true,
@@ -311,6 +314,7 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{ "class_name": "ChatRoom", "name": "CHAT_ROOM" },
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
@@ -535,6 +539,7 @@
 					"tag": "app-rate-limits-v1",
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 				},
+				{ "tag": "chat-rooms-v1", "new_sqlite_classes": ["ChatRoom"] },
 			],
 			"ratelimits": [
 				{
@@ -605,6 +610,7 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{ "class_name": "ChatRoom", "name": "CHAT_ROOM" },
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",

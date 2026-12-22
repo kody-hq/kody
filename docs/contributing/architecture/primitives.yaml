@@ -632,6 +632,26 @@ primitives:
       - docs/contributing/decisions/0103-marketing-opt-in.md
       - docs/contributing/decisions/0074-org-email-address-and-per-sender-enablement.md
 
+  - id: chat
+    group: assistant
+    name: Kody Chat
+    summary:
+      Agent and human rooms, direct conversations, resumable events, approvals,
+      scoped invitations, subscriptions and private R2 recordings. Each ChatRoom
+      owns its SQLite history and delivery outbox.
+    code:
+      - packages/worker/src/chat/
+      - packages/worker/universal/kody-chat.ts
+      - packages/worker/src/mcp/capabilities/chat/
+      - packages/worker/start/pages/chat.tsx
+      - packages/cli/src/chat-commands.ts
+    docs:
+      - docs/guides/chat.md
+      - docs/guides/package-subscriptions.md
+      - docs/guides/credits-and-usage.md
+    adrs:
+      - docs/contributing/decisions/0092-profiles-are-scoped-agent-identities.md
+
   - id: notifications
     group: assistant
     name: Notification preferences and web push

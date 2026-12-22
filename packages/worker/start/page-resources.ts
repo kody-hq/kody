@@ -24,6 +24,7 @@ import type * as connect from '#start/server/connect'
 import type * as discord from '#start/server/discord'
 import type * as docs from '#start/server/docs'
 import type * as error_page from '#start/server/error-page'
+import type * as chat from '#start/server/chat'
 import type * as files from '#start/server/files'
 import type * as home from '#start/server/home'
 import type * as oauth from '#start/server/oauth'
@@ -72,6 +73,7 @@ export type PageResource =
 	| keyof typeof discord
 	| keyof typeof docs
 	| keyof typeof error_page
+	| keyof typeof chat
 	| keyof typeof files
 	| keyof typeof home
 	| keyof typeof oauth

@@ -106,6 +106,12 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Per-user durable storage bucket ownership is current state for backup, export, and deletion enumeration; it is removed only by account deletion.',
 		},
 		{
+			table: 'chat_rooms',
+			kind: 'durable_forever',
+			reason:
+				'Room ids locate the authoritative ChatRoom history and media. Owner purge needs the directory, including tombstones, until every room has been cleared.',
+		},
+		{
 			table: 'recap_monthly_rollups',
 			kind: 'durable_forever',
 			reason:

@@ -67,6 +67,7 @@ import {
 	type DevServerError,
 	type DevServerStatus,
 } from './dev/dev-registry.js'
+import { callLocalDevOperation } from './dev/local-kody-session.js'
 import { createDevWatcher, type DevWatcher } from './dev/dev-watcher.js'
 import { sendDevError, type DevErrorView } from './dev/error-page.js'
 import {
@@ -1057,12 +1058,9 @@ export async function startPackageAppDev(
 						return
 					}
 					await waitForBuild()
-					const packageId = localKody.packageId()
-					const scoped =
-						packageId && operation !== 'jobList' && operation !== 'jobRunNow'
-							? { ...input, package_id: packageId }
-							: input
-					send(200, { result: await localKody.call(operation, scoped) })
+					send(200, {
+						result: await callLocalDevOperation(localKody, operation, input),
+					})
 				})
 				.catch((error: unknown) =>
 					send(502, {

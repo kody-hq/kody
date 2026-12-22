@@ -37,7 +37,16 @@ test('the shell and the Organizations page share one organization and invite rea
 			avatarKey: null,
 		},
 	])
-	mocks.listPendingInvitesForPerson.mockResolvedValue([])
+	mocks.listPendingInvitesForPerson.mockResolvedValue([
+		{
+			id: 'invite-1',
+			kind: 'grant',
+			orgSlug: 'acme',
+			resourceType: 'chat',
+			preset: 'contribute',
+			expiresAt: '2026-12-31T00:00:00.000Z',
+		},
+	])
 	mocks.listPendingInviteLinksForPerson.mockResolvedValue([])
 	mocks.listRestorableOrganizationsForPerson.mockResolvedValue([
 		{
@@ -72,4 +81,6 @@ test('the shell and the Organizations page share one organization and invite rea
 	expect(shell.restorableOrganizations).toEqual([])
 	expect(page.restorableOrganizations.map((org) => org.slug)).toEqual(['acme'])
 	expect(page.organizations).toEqual(shell.organizations)
+	expect(page.pendingInvites).toEqual(shell.pendingInvites)
+	expect(page.pendingInvites[0]?.label).toBe('Contribute access to a chat room')
 })

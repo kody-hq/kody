@@ -37,6 +37,7 @@ test('usage attribution preserves package share and ad hoc credits', async () =>
 		}),
 	)
 	expect(html).toContain('Unique worker-days:')
+	expect(html).toContain('compute usage by package')
 	expect(html).toContain('50%')
 	expect(html).toContain('href="/@ada/report"')
 	expect(html).toContain('data-where-it-went-row="adhoc"')
@@ -78,7 +79,8 @@ test('included usage shows meter units even when no credits were spent', async (
 			},
 		}),
 	)
-	expect(html).toContain('Nothing on credits yet.')
+	// The workspace can have attachment charges even when compute is included.
+	expect(html).toContain('No credits used for compute yet.')
 	expect(html).toContain('Unique worker-days: 20')
 	expect(html).toContain('Rows read: 15,000')
 	expect(html).toContain('CPU time (ms): 1,500')
