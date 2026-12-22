@@ -18,6 +18,8 @@ test('OAuth migration refuses post-snapshot policy audit events but not descript
 		AUDIT_DB: createD1FromSqlite(audit),
 	} as Env
 	sqlite.exec(`
+		INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org', 'org', '2025-01-01', '2025-01-01');
 		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
 		VALUES ('source', 'org', 'package', 'pkg', 'repo', 'commit-b', 'commit-a', 'package.json', '/', '2025-01-01', '2025-01-01');
 		INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)

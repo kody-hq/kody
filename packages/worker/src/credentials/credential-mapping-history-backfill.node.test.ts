@@ -5,6 +5,30 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { backfillCredentialMappingHistory } from './credential-mapping-history-backfill.ts'
 
+test('purging an org clears migration history and prevents recreating its coverage', async () => {
+	using app = new DatabaseSync(':memory:')
+	applyAllMigrations(app, new URL('../../migrations/', import.meta.url))
+	app.exec(`
+		INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('org', 'org', '2025-01-01', '2025-01-01');
+		INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, lease_id) VALUES ('org', '2025-01-01', 'lease');
+		INSERT INTO credential_mapping_decisions VALUES ('org', 'pkg', 'need', 'removed', NULL, '2025-01-01');
+		INSERT INTO credential_policy_history VALUES ('org', 'credential', julianday('2025-01-01'));
+		INSERT INTO legacy_credential_migration_outcomes VALUES ('org', 'pkg', 'sha', 'need', '{}', '2025-01-01');
+		DELETE FROM orgs WHERE id = 'org';
+	`)
+	const env = { APP_DB: createD1FromSqlite(app) } as Env
+	await expect(backfillCredentialMappingHistory(env, 'org')).rejects.toThrow(
+		'requires a live org',
+	)
+	for (const table of [
+		'credential_mapping_history_coverage',
+		'credential_mapping_decisions',
+		'credential_policy_history',
+		'legacy_credential_migration_outcomes',
+	])
+		expect(app.prepare(`SELECT org_id FROM ${table}`).all()).toEqual([])
+})
+
 test('only finalized historical proposal denials are summarized when the migration runs', () => {
 	using app = new DatabaseSync(':memory:')
 	const dir = new URL('../../migrations/', import.meta.url)
@@ -40,6 +64,8 @@ test('backfill walks a bounded org/time range and persists mapping decisions', a
 		APP_DB: createD1FromSqlite(app),
 		AUDIT_DB: createD1FromSqlite(audit, { queries }),
 	} as Env
+	app.exec(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org', 'org', '2025-01-01', '2025-01-01')`)
 	const insert = audit.prepare(`INSERT INTO org_audit_events
 		(id, org_id, action, resource_type, resource_id, result, details_json, created_at)
 		VALUES (?, ?, ?, ?, 'pkg', 'success', ?, ?)`)

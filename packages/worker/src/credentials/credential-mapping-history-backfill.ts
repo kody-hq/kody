@@ -64,7 +64,8 @@ export async function backfillCredentialMappingHistory(
 	await db
 		.prepare(
 			`INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at)
-		VALUES (?, ?) ON CONFLICT DO NOTHING`,
+		SELECT id, ?2 FROM orgs WHERE id = ?1 AND deleted_at IS NULL
+		ON CONFLICT DO NOTHING`,
 		)
 		.bind(orgId, now.toISOString())
 		.run()
@@ -73,6 +74,7 @@ export async function backfillCredentialMappingHistory(
 			`UPDATE credential_mapping_history_coverage
 		SET lease_id = ?2, next_batch_at = ?3
 		WHERE org_id = ?1 AND complete_at IS NULL AND next_batch_at <= ?4
+			AND EXISTS (SELECT 1 FROM orgs WHERE id = ?1 AND deleted_at IS NULL)
 		RETURNING cutoff_at, cursor_at, complete_at`,
 		)
 		.bind(
@@ -90,6 +92,8 @@ export async function backfillCredentialMappingHistory(
 			)
 			.bind(orgId)
 			.first<Coverage & { next_batch_at: string }>()
+		if (!current)
+			throw new Error('Credential history backfill requires a live org')
 		return {
 			complete: Boolean(current?.complete_at),
 			cursor: current?.cursor_at ?? '',

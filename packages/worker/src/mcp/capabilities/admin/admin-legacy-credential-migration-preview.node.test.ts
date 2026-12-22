@@ -224,6 +224,10 @@ test('publish diagnostics preserve the newest event per need after outbox delive
 	const writer = createTestOrgAuditWriter()
 	const env = { APP_DB: writer.appDb } as Env
 	const orgId = ownerIdFromStored('org-1')
+	await writer.appDb
+		.prepare(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org-1', 'org-1', '2020-01-01', '2020-01-01')`)
+		.run()
 	const packageId = 'package-1'
 	const commit = 'after'
 	for (const [needKey, delivery, day] of [

@@ -186,6 +186,23 @@ const mappingDecision = `SELECT 1 FROM credential_mapping_decisions
 const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_approvals a
 	WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
 		AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0`
+const denialClaim = `WITH proposals AS MATERIALIZED (
+		SELECT id FROM credential_mapping_proposals
+		WHERE org_id = ?2 AND package_id = ?1 LIMIT 65
+	)
+	SELECT 1 WHERE (SELECT COUNT(*) FROM proposals) > 64 OR EXISTS (
+		SELECT 1 FROM proposals p WHERE EXISTS (
+			WITH claims AS MATERIALIZED (
+				SELECT bundle_id FROM approval_bundle_decisions INDEXED BY idx_credential_migration_denial_claim
+				WHERE item_key = 'credential-picks:' || p.id AND decision = 'denied'
+					AND finalized_at IS NULL AND item_key LIKE 'credential-picks:%' LIMIT 3
+			)
+			SELECT 1 WHERE (SELECT COUNT(*) FROM claims) > 2 OR EXISTS (
+				SELECT 1 FROM claims JOIN approval_bundles b ON b.id = claims.bundle_id
+				WHERE b.org_id = ?2
+			)
+		)
+	)`
 
 async function hasLegacyMigrationOwnerDecision(
 	db: D1Database,
@@ -206,7 +223,7 @@ async function hasLegacyMigrationOwnerDecision(
 	const row = await db
 		.prepare(
 			`SELECT EXISTS (${removalDecision}) OR EXISTS (${mappingDecision})
-			OR EXISTS (${pendingApprovalDecision}) AS blocked`,
+			OR EXISTS (${pendingApprovalDecision}) OR EXISTS (${denialClaim}) AS blocked`,
 		)
 		.bind(
 			source.entity_id,
@@ -384,6 +401,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 						AND (?16 <> 0 OR NOT EXISTS (SELECT 1 FROM credential_mappings
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15))
 						AND NOT EXISTS (${pendingApprovalDecision})
+						AND NOT EXISTS (${denialClaim})
 						AND EXISTS (SELECT 1 FROM credentials
 							WHERE id = ?10 AND org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL)
 						AND (SELECT COUNT(*) FROM (SELECT 1 FROM credentials

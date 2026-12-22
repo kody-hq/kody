@@ -9,7 +9,7 @@ export async function seedServingCredentialHistory(
 	scenario: string,
 ) {
 	const db = env.APP_DB
-	if (scenario === 'declined mapping') {
+	if (scenario === 'declined mapping' || scenario === 'denial in flight') {
 		await db
 			.prepare(`INSERT INTO credential_mapping_proposals
 			(id, org_id, package_id, person_user_id, agent_credential_kind, agent_credential_id, proposal_json, created_at)
@@ -27,12 +27,13 @@ export async function seedServingCredentialHistory(
 			VALUES ('bundle', 'credential-picks:proposal', 'denied', 'person-owner', ?, NULL)`)
 			.bind(now)
 			.run()
-		await db
-			.prepare(
-				"UPDATE approval_bundle_decisions SET finalized_at = ? WHERE bundle_id = 'bundle'",
-			)
-			.bind(now)
-			.run()
+		if (scenario === 'declined mapping')
+			await db
+				.prepare(
+					"UPDATE approval_bundle_decisions SET finalized_at = ? WHERE bundle_id = 'bundle'",
+				)
+				.bind(now)
+				.run()
 	}
 	if (
 		scenario === 'previously removed mapping' ||
@@ -75,6 +76,11 @@ export async function seedServingCredentialHistory(
 		scenario === 'previously declined mapping' ||
 		scenario === 'unique need mode'
 	) {
+		await db
+			.prepare(`INSERT OR IGNORE INTO orgs (id, slug, created_at, updated_at)
+			VALUES (?, ?, ?, ?)`)
+			.bind(ownerId, ownerId, now, now)
+			.run()
 		await backfillCredentialMappingHistory(env, ownerId)
 		await db
 			.prepare(

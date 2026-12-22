@@ -4,6 +4,10 @@ CREATE INDEX idx_org_audit_outbox_org_time
 CREATE INDEX idx_credential_mappings_package_need
 	ON credential_mappings (org_id, package_id, need_key);
 
+CREATE INDEX idx_credential_migration_denial_claim
+	ON approval_bundle_decisions (item_key, bundle_id)
+	WHERE decision = 'denied' AND finalized_at IS NULL AND item_key LIKE 'credential-picks:%';
+
 CREATE TABLE credential_mapping_history_coverage (
 	org_id TEXT PRIMARY KEY NOT NULL,
 	cutoff_at TEXT NOT NULL,
@@ -39,6 +43,15 @@ CREATE TABLE legacy_credential_migration_outcomes (
 	recorded_at TEXT NOT NULL,
 	PRIMARY KEY (org_id, package_id, commit_sha, need_key)
 );
+
+CREATE TRIGGER credential_migration_history_purge
+AFTER DELETE ON orgs
+BEGIN
+	DELETE FROM credential_mapping_history_coverage WHERE org_id = OLD.id;
+	DELETE FROM credential_mapping_decisions WHERE org_id = OLD.id;
+	DELETE FROM credential_policy_history WHERE org_id = OLD.id;
+	DELETE FROM legacy_credential_migration_outcomes WHERE org_id = OLD.id;
+END;
 
 CREATE VIEW credential_policy_outbox_events AS
 SELECT id, org_id, json_extract(payload_json, '$.resourceId') AS credential_id,
