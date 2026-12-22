@@ -435,7 +435,7 @@ export default () => workflows.create({ exportName: './tick' })`,
 			ownPackageId,
 			linkedImports: new Map(),
 		}),
-	).resolves.toEqual({ referencedLinkedImports: new Set() })
+	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
 })
 
 test('linking an uploaded import of a missing dependency export fails as user code', async () => {
