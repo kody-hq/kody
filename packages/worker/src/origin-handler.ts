@@ -13,7 +13,7 @@ import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
+import { OAuthError, OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
@@ -139,7 +139,10 @@ import { handleOidcJwksRequest } from '#worker/oidc/jwks.ts'
 import { handleOidcUserinfoRequest } from '#worker/oidc/userinfo.ts'
 import { handleOidcLogoutRequest } from '#worker/oidc/logout.ts'
 import { enrichOAuthTokenResponse } from '#worker/oidc/token-enrichment.ts'
-import { handleMcpOAuthTokenRequest } from '#worker/oauth-refresh-family.ts'
+import {
+	handleMcpOAuthTokenRequest,
+	validateMcpOAuthRefresh,
+} from '#worker/oauth-refresh-family.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
@@ -615,8 +618,22 @@ function getInsecureOriginRedirect(appOrigin: string, url: URL) {
 function getOriginOAuthProvider(resource: string) {
 	const existing = oauthProvidersByResource.get(resource)
 	if (existing) return existing
+	const options = createSharedOAuthProviderOptions(resource)
 	const provider = new OAuthProvider({
-		...createSharedOAuthProviderOptions(resource),
+		...options,
+		async tokenExchangeCallback(exchange) {
+			if (exchange.grantType === 'refresh_token') {
+				const error = await validateMcpOAuthRefresh(
+					exchange.env,
+					exchange.userId,
+					exchange.grantId,
+					exchange.props,
+				)
+				if (error)
+					throw new OAuthError(error.code, { description: error.description })
+			}
+			return options.tokenExchangeCallback?.(exchange)
+		},
 		apiHandler: mcpApiHandler,
 		defaultHandler: {
 			fetch(request, env, ctx) {

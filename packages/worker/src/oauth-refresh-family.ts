@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { RefreshWindow } from './oauth-refresh-window.ts'
 import { timingSafeEqualBytes } from '@kody-internal/shared/timing-safe.ts'
@@ -17,7 +18,13 @@ import { runSingleUseAuthorizationCodeExchange } from './oauth-authorization-cod
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { oauthErrorResponse } from '#worker/oauth-device/oauth-errors.ts'
 import { parseScopedMcpResource } from '#worker/orgs/oauth-authorize.ts'
-import { grantAccessAuditReason } from '#worker/orgs/oauth-grant.ts'
+import {
+	grantAccessAuditReason,
+	readGrantOrgSlug,
+	readGrantProfileId,
+	readOrgAccessClaim,
+} from '#worker/orgs/oauth-grant.ts'
+import { singleWorkspaceRefreshError } from '#worker/orgs/oauth-connection.ts'
 import { readEffectiveOrgAccess } from '#worker/orgs/oauth-org-access-lifecycle.ts'
 import {
 	resolveCallOrg,
@@ -106,6 +113,45 @@ type TokenResponseBody = {
 	expires_in?: unknown
 	scope?: unknown
 	resource?: unknown
+}
+
+type RefreshWorkspaceMetadata = {
+	orgAccess: { mode: 'single'; orgId: string }
+	orgSlug?: string
+	profileId?: string
+}
+
+const authenticatedRefresh = new AsyncLocalStorage<{
+	metadata?: RefreshWorkspaceMetadata
+	requestedOrgSlug?: string
+}>()
+
+export async function validateMcpOAuthRefresh(
+	env: Env,
+	personId: string,
+	grantId: string,
+	props: unknown,
+) {
+	const refresh = authenticatedRefresh.getStore()
+	const claim = readOrgAccessClaim(props)
+	if (refresh && claim?.mode === 'single') {
+		const profileId = readGrantProfileId(props)
+		const orgSlug = readGrantOrgSlug(props)
+		refresh.metadata = {
+			orgAccess: claim,
+			...(orgSlug ? { orgSlug } : {}),
+			...(profileId !== null ? { profileId } : {}),
+		}
+	}
+	const error = await singleWorkspaceRefreshError(
+		env,
+		personId,
+		props,
+		refresh?.requestedOrgSlug,
+	)
+	if (error?.code === 'invalid_grant')
+		markRefreshFamilyForgotten(refreshFamilyGrantLockKey(personId, grantId))
+	return error
 }
 
 export function mcpOAuthRefreshFamilySnapshotKey(
@@ -277,6 +323,7 @@ function refreshFamilyGrantLockKey(userId: string, grantId: string) {
 function rememberRefreshFamily(
 	snapshot: RefreshFamilySnapshot,
 	presentedHash: string | null,
+	metadata?: RefreshWorkspaceMetadata,
 ) {
 	const key = refreshFamilyGrantLockKey(snapshot.userId, snapshot.grantId)
 	const now = refreshNowSeconds()
@@ -293,6 +340,7 @@ function rememberRefreshFamily(
 			snapshot,
 			grant: {
 				clientId: snapshot.clientId,
+				metadata,
 				currentRefreshTokenHash: snapshot.currentRefreshTokenHash,
 				previousRefreshTokenHash:
 					presentedHash ?? existing?.grant.previousRefreshTokenHash,
@@ -308,14 +356,16 @@ export async function forgetRefreshFamilyGrant(
 	grantId: string,
 ) {
 	const key = refreshFamilyGrantLockKey(userId, grantId)
+	markRefreshFamilyForgotten(key)
+	await withRefreshFamilyGrantLock(userId, grantId, async () => {
+		markRefreshFamilyForgotten(key)
+	})
+}
+
+function markRefreshFamilyForgotten(key: string) {
 	refreshFamilyForgotten.set(key, true, refreshNowSeconds())
 	recentlyConsumed.delete(key)
 	refreshFamilyMemory.delete(key)
-	await withRefreshFamilyGrantLock(userId, grantId, async () => {
-		refreshFamilyMemory.delete(key)
-		refreshFamilyForgotten.set(key, true, refreshNowSeconds())
-		recentlyConsumed.delete(key)
-	})
 }
 
 function resolveRefreshFamilyViews(input: {
@@ -420,6 +470,7 @@ async function routeMcpOAuthTokenRequest(
 	formData: FormData | null,
 ) {
 	const grantType = readFormString(formData?.get('grant_type'))
+	let requestedOrgSlug: string | undefined
 	if (
 		formData &&
 		mediaType(input.request.headers.get('Content-Type')) ===
@@ -467,24 +518,28 @@ async function routeMcpOAuthTokenRequest(
 					grantType,
 				}
 			}
-			const requested = await resolveCallOrg({
-				db: input.env.APP_DB,
-				personId: parts.userId,
-				claim,
-				pinnedSlug: scoped.orgSlug,
-			})
-			if ('code' in requested) {
-				return {
-					response: addOAuthTokenCorsHeaders(
-						oauthErrorResponse(
-							requested.code === 'org_requires_dedicated_connection'
-								? requested.code
-								: 'invalid_target',
-							callOrgErrorMessages[requested.code],
+			if (grantType === 'refresh_token' && claim.mode === 'single') {
+				requestedOrgSlug = scoped.orgSlug
+			} else {
+				const requested = await resolveCallOrg({
+					db: input.env.APP_DB,
+					personId: parts.userId,
+					claim,
+					pinnedSlug: scoped.orgSlug,
+				})
+				if ('code' in requested) {
+					return {
+						response: addOAuthTokenCorsHeaders(
+							oauthErrorResponse(
+								requested.code === 'org_requires_dedicated_connection'
+									? requested.code
+									: 'invalid_target',
+								callOrgErrorMessages[requested.code],
+							),
+							input.request,
 						),
-						input.request,
-					),
-					grantType,
+						grantType,
+					}
 				}
 			}
 			formData.set('resource', scoped.canonicalResource)
@@ -512,6 +567,7 @@ async function routeMcpOAuthTokenRequest(
 				env: input.env,
 				request: input.request,
 				formData,
+				requestedOrgSlug,
 			})
 			if (reuseResponse) {
 				return {
@@ -520,7 +576,12 @@ async function routeMcpOAuthTokenRequest(
 				}
 			}
 			return withRefreshFamilyGrantLock(parsed.userId, parsed.grantId, () =>
-				completeMcpOAuthTokenRequest(input, formData, grantType),
+				completeMcpOAuthTokenRequest(
+					input,
+					formData,
+					grantType,
+					requestedOrgSlug,
+				),
 			)
 		}
 	}
@@ -554,12 +615,14 @@ async function completeMcpOAuthTokenRequest(
 	},
 	formData: FormData | null,
 	grantType: string | null,
+	requestedOrgSlug?: string,
 ) {
 	if (grantType === 'refresh_token' && formData) {
 		const reuseResponse = await tryRefreshFamilyReuse({
 			env: input.env,
 			request: input.request,
 			formData,
+			requestedOrgSlug,
 		})
 		if (reuseResponse) {
 			return {
@@ -568,7 +631,15 @@ async function completeMcpOAuthTokenRequest(
 			}
 		}
 	}
-	const response = await input.fetchProvider(input.request)
+	const refresh: {
+		metadata?: RefreshWorkspaceMetadata
+		requestedOrgSlug?: string
+	} = { requestedOrgSlug }
+	const response = await (grantType === 'refresh_token'
+		? authenticatedRefresh.run(refresh, () =>
+				input.fetchProvider(input.request),
+			)
+		: input.fetchProvider(input.request))
 	if (response.ok) {
 		// A CIMD document that resolved live for this token request becomes the
 		// last known good copy (oauth-cimd-last-known-good.ts). Rejected token
@@ -580,6 +651,7 @@ async function completeMcpOAuthTokenRequest(
 		await persistRefreshFamilyBestEffort({
 			env: input.env,
 			response,
+			metadata: refresh.metadata,
 			client: formData
 				? await readPresentedClient(input.request, formData)
 				: null,
@@ -670,6 +742,7 @@ async function tryRefreshFamilyReuse(input: {
 	env: Env
 	request: Request
 	formData: FormData
+	requestedOrgSlug?: string
 }) {
 	const presented = readFormString(input.formData.get('refresh_token'))
 	if (!presented) return null
@@ -711,6 +784,15 @@ async function tryRefreshFamilyReuse(input: {
 		client,
 		nowSeconds,
 	})
+	if (action.kind === 'return-replay' || action.kind === 'return-snapshot') {
+		const error = await singleWorkspaceRefreshError(
+			input.env,
+			parsed.userId,
+			grant?.metadata,
+			input.requestedOrgSlug,
+		)
+		if (error) return oauthErrorResponse(error.code, error.description)
+	}
 	if (
 		action.kind === 'return-replay' ||
 		action.kind === 'return-snapshot' ||
@@ -749,6 +831,7 @@ async function tryRefreshFamilyReuse(input: {
 async function persistRefreshFamilyBestEffort(input: {
 	env: Env
 	response: Response
+	metadata?: RefreshWorkspaceMetadata
 	client: RefreshFamilyClient | null
 	presentedRefreshToken: string | null
 }) {
@@ -768,6 +851,7 @@ async function persistRefreshFamilyBestEffort(input: {
 async function persistRefreshFamilyFromTokenResponse(input: {
 	env: Env
 	response: Response
+	metadata?: RefreshWorkspaceMetadata
 	client: RefreshFamilyClient | null
 	presentedRefreshToken: string | null
 }) {
@@ -805,7 +889,7 @@ async function persistRefreshFamilyFromTokenResponse(input: {
 	const presentedHash = input.presentedRefreshToken
 		? await hashOAuthToken(input.presentedRefreshToken)
 		: null
-	rememberRefreshFamily(snapshot, presentedHash)
+	rememberRefreshFamily(snapshot, presentedHash, input.metadata)
 	if (!canPersistRefreshFamily(input.env)) return
 	await writeRefreshFamilySnapshot(input.env, snapshot)
 	if (presentedHash) {
