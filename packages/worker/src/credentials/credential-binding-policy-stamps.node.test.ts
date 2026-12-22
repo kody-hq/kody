@@ -67,7 +67,7 @@ test('binding policy versions backfill conservatively and ignore token and value
 	for (const [table, id] of [
 		['secret_entries', 'key'],
 		['user_integrations', 'oauth'],
-	]) {
+	] as const) {
 		for (const edit of [
 			`INSERT INTO credential_fill_placement_opt_ins
 			 (credential_id, query, source, updated_at)
