@@ -14,6 +14,7 @@ import type { advanceServingCommit } from '#worker/package-capabilities/serving-
 import type * as ApprovalRequestsRepoModule from '#worker/package-capabilities/approval-requests-repo.ts'
 import { credentialNeedsApprovalCredentialId } from '#worker/credentials/durable-credential-needs-approval.ts'
 import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 
 // These fixtures have no owner or package rows, so no profile package exists.
 vi.mock('#worker/package-app-profile-host.ts', () => ({
@@ -377,6 +378,27 @@ function publish(
 		createContext(executionOrigin),
 	)
 }
+
+test.each([
+	['McpCallerError', 'Use a build context for generated assets.', true],
+	['Error', 'The generated assets were not sealed.', false],
+] as const)(
+	'a durable publish preserves clone RPC failure classification (%s)',
+	async (name, message, owner) => {
+		setupDefaultMocks()
+		mockModule.publishFromExternalRef.mockRejectedValue(
+			Object.assign(new Error(message), { name }),
+		)
+		await expect(publish()).rejects.toSatisfy((error: Error) => {
+			expect(error.message).toBe(
+				`Failed while checking and recording the source commit: ${message}`,
+			)
+			expect(isMcpCallerError(error)).toBe(owner)
+			return true
+		})
+		expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(1)
+	},
+)
 
 test('restoring an older commit finds retained media even after the live app dropped its assets', async () => {
 	setupDefaultMocks({ publish: publishedResult({}) })

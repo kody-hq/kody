@@ -1,6 +1,7 @@
 import type * as VerifyModule from './verify.ts'
 import type * as LinkDependenciesModule from './link-dependencies.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	publishOffloadLimits,
 	uploadedBuildPersistBatchBytes,
@@ -30,20 +31,31 @@ const jsonModuleTarget = {
 }
 const state: {
 	sealedAssets?: boolean
+	digest: string | null | undefined
+	status: string
+	providersEnabled: boolean
 	origin: string
 	document: Record<string, unknown>
 } = {
 	origin: 'cli',
+	digest: undefined,
+	status: 'sealed',
+	providersEnabled: true,
 	document: documentWith(jsonModuleTarget),
 }
 beforeEach(() => {
 	state.sealedAssets = false
 	state.origin = 'cli'
+	state.status = 'sealed'
+	state.digest = undefined
+	state.providersEnabled = true
 	state.document = documentWith(jsonModuleTarget)
 	finished.mockClear()
 })
 
-vi.mock('./flag.ts', () => ({ buildProvidersEnabled: async () => true }))
+vi.mock('./flag.ts', () => ({
+	buildProvidersEnabled: async () => state.providersEnabled,
+}))
 vi.mock('./store.ts', () => ({
 	getPublishBuild: async () => ({
 		id: 'pb_1',
@@ -51,8 +63,13 @@ vi.mock('./store.ts', () => ({
 		commit_sha: commit,
 		origin: state.origin,
 		assets_sealed: state.sealedAssets ? 1 : 0,
-		assets_digest: state.sealedAssets ? 'digest' : null,
-		status: 'sealed',
+		assets_digest:
+			state.digest === undefined
+				? state.sealedAssets
+					? 'digest'
+					: null
+				: state.digest,
+		status: state.status,
 		context_name: null,
 		document_sha256: 'e'.repeat(64),
 	}),
@@ -243,24 +260,17 @@ test('a module that repeats one chunk is refused before any chunk is read', asyn
 		},
 	})
 	let reads = 0
-	const result = await persist({
-		get: async () => {
-			reads += 1
-			return {
-				arrayBuffer: async () =>
-					new Uint8Array(publishOffloadLimits.chunkBytes).buffer,
-			}
-		},
-	})
-	expect(result).toEqual({
-		ok: false,
-		message: expect.stringMatching(
-			/^Publish build rejected: the sealed build document is malformed: .*chunks/,
-		),
-		uploadRejection: expect.stringContaining(
-			'the sealed build document is malformed:',
-		),
-	})
+	await expect(
+		persist({
+			get: async () => {
+				reads += 1
+				return {
+					arrayBuffer: async () =>
+						new Uint8Array(publishOffloadLimits.chunkBytes).buffer,
+				}
+			},
+		}),
+	).rejects.toThrow(/^The stored sealed build document is malformed: .*chunks/)
 	expect(reads).toBe(0)
 })
 
@@ -294,7 +304,7 @@ test('a chunk larger than its module size stops the read at that chunk', async (
 	expect(reads).toBe(1)
 })
 
-test('a sealed document with a malformed files entry rejects the build instead of throwing', async () => {
+test('a sealed document with a malformed files entry remains retryable', async () => {
 	state.document = {
 		builderVersion: publishBuilderVersion,
 		commit,
@@ -311,15 +321,8 @@ test('a sealed document with a malformed files entry rejects the build instead o
 			sourceFiles: {},
 			targets: [],
 		}),
-	).resolves.toEqual({
-		ok: false,
-		message: expect.stringMatching(
-			/^Publish build rejected: the sealed build document is malformed: files\.0/,
-		),
-	})
-	expect(finished).toHaveBeenCalledWith(
-		expect.objectContaining({ buildId: 'pb_1' }),
-	)
+	).rejects.toThrow(/^The stored sealed build document is malformed: files\.0/)
+	expect(finished).not.toHaveBeenCalled()
 })
 
 test('an uploaded Wasm module is accepted for any org', async () => {
@@ -450,13 +453,77 @@ test('requires a sealed asset release on the selected build and keeps generated 
 			files,
 		})
 	state.origin = 'context'
-	await expect(check()).rejects.toThrow(/build context/)
+	await expect(check()).rejects.toSatisfy(
+		(error: Error) =>
+			!isMcpCallerError(error) &&
+			error.message.includes('assets were not sealed'),
+	)
 	state.sealedAssets = true
 	await check()
 	expect(Object.keys(files)).toEqual(['package.json'])
 	files['dist/index.html'] = 'stale'
-	await expect(check()).rejects.toThrow(/empty in Git/)
+	await expect(check()).rejects.toMatchObject({
+		name: 'McpCallerError',
+		message: expect.stringContaining('empty in Git'),
+	})
+	expect(finished).not.toHaveBeenCalled()
 })
+
+test.each([
+	['{', 'invalid JSON in package.json'],
+	[
+		'{"scripts":{"kody:build-assets":""}}',
+		'dedicated kody.app.assets directory',
+	],
+])(
+	'reports an invalid generated assets manifest as a caller error',
+	async (manifest, message) => {
+		const { verifyUploadedAssets } = await import('./persist-uploaded.ts')
+		await expect(
+			verifyUploadedAssets({
+				env: {} as Env,
+				buildId: undefined,
+				source: { id: 'src_1' } as never,
+				publishedCommit: commit,
+				files: { 'package.json': manifest },
+			}),
+		).rejects.toMatchObject({
+			name: 'McpCallerError',
+			message: expect.stringContaining(message),
+		})
+	},
+)
+
+test.each([
+	[{ origin: 'cli' }, true, 'not from a build context or provider'],
+	[{ providersEnabled: false }, true, 'not enabled for this publisher and org'],
+	[{ status: 'rejected' }, false, 'unexpected status "rejected"'],
+	[{ digest: null }, false, 'no recorded digest'],
+] as const)(
+	'classifies generated asset build refusal %j',
+	async (overrides, owner, message) => {
+		const { verifyUploadedAssets } = await import('./persist-uploaded.ts')
+		Object.assign(state, { origin: 'context', sealedAssets: true }, overrides)
+		await expect(
+			verifyUploadedAssets({
+				env: { APP_DB: {} } as Env,
+				buildId: 'pb_1',
+				source: { id: 'src_1' } as never,
+				publishedCommit: commit,
+				files: {
+					'package.json': JSON.stringify({
+						scripts: { 'kody:build-assets': 'vite build' },
+						kody: { app: { assets: 'dist' } },
+					}),
+				},
+			}),
+		).rejects.toSatisfy(
+			(error: Error) =>
+				isMcpCallerError(error) === owner && error.message.includes(message),
+		)
+		expect(finished).not.toHaveBeenCalled()
+	},
+)
 
 test('a generated file cannot supply a server entry point', async () => {
 	const { verifyUploadedPublishBuild } = await import('./persist-uploaded.ts')

@@ -131,7 +131,6 @@ import {
 	loadPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import {
 	loadStagedTransferPackages,
 	StagedTransferPackageUnavailable,
@@ -3536,19 +3535,13 @@ class RepoSessionBase extends DurableObject<Env> {
 		const phaseTimings: PublishPhaseTimings = {}
 		const { collected, headCommit, isFastForward } =
 			await this.cloneExternalRefForPublish(request, phaseTimings)
-		const manifest = collected.files['package.json']
 		if (
 			!request.checkOnly &&
 			request.source.entity_kind === 'package' &&
 			request.source.manifest_path === 'package.json' &&
 			request.source.source_root === '/' &&
-			manifest &&
-			assetBuildDirectory(manifest)
+			collected.files['package.json']
 		) {
-			if (!request.uploadedBuildId)
-				throw new McpCallerError(
-					'This package needs generated assets. Protected merges and preview promotion cannot generate them. Publish the commit with an approved build provider or --build context.',
-				)
 			const { verifyUploadedAssets } =
 				await import('#worker/publish-offload/persist-uploaded.ts')
 			await verifyUploadedAssets({

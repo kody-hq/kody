@@ -4,6 +4,8 @@
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
+import { publishBuilderVersion } from '#worker/publish-offload/types.ts'
 import type { Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -889,6 +891,75 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 	])
 	expectStagingCleared(kv)
 })
+
+test.each([true, false])(
+	'external publish verifies generated assets in the clone phase (isolated: %s)',
+	async (isolated) => {
+		setCommonSessionFixtures()
+		const userId = ownerIdFromStored('user-1')
+		const commit = 'c'.repeat(40)
+		const files = {
+			'package.json': JSON.stringify({
+				scripts: { 'kody:build-assets': 'vite build' },
+				kody: { app: { assets: 'dist' } },
+			}),
+		}
+		mockModule.cloneExternalPublishWorkspace.mockResolvedValue({
+			...createExternalClone(commit),
+			collectFiles: async () => ({ files, ignoredPaths: [] }),
+		} as never)
+		mockModule.getEntitySourceById.mockResolvedValue({
+			id: 'source-1',
+			user_id: userId,
+			entity_kind: 'package',
+			repo_id: 'source-repo',
+			manifest_path: 'package.json',
+			source_root: '/',
+		} as never)
+		const { env, isolateRuns, kv } = createIsolateEnv()
+		if (!isolated) Reflect.deleteProperty(env, 'REPO_SESSION')
+		const row = {
+			id: 'build-1',
+			source_id: 'source-1',
+			commit_sha: commit,
+			origin: 'cli',
+			status: 'sealed',
+			document_sha256: 'digest',
+		}
+		env.APP_DB = {
+			prepare: (sql: string) => {
+				expect(sql).toContain('FROM publish_builds')
+				return { bind: () => ({ first: async () => row }) }
+			},
+		} as unknown as D1Database
+		env.REPO_SESSION_BLOBS = {
+			get: async () => ({
+				text: async () =>
+					JSON.stringify({
+						builderVersion: publishBuilderVersion,
+						commit,
+						files: [],
+						targets: [],
+					}),
+			}),
+		} as unknown as R2Bucket
+		const failure: unknown = await repoSession(env)
+			.publishFromExternalRef({
+				sessionId: 'external-publish-source-1',
+				sourceId: 'source-1',
+				userId,
+				newCommit: commit,
+				uploadedBuildId: row.id,
+			})
+			.catch((error: unknown) => error)
+		expect(isMcpCallerError(failure)).toBe(true)
+		expect(failure).toMatchObject({
+			message: expect.stringContaining('not from a build context or provider'),
+		})
+		expect(isolateRuns.map((run) => run.op)).toEqual(isolated ? ['clone'] : [])
+		expectStagingCleared(kv)
+	},
+)
 
 test('packagePublishExternalPush clones, checks, and finalizes a large package on throwaway isolates only', async () => {
 	consoleWarn.mockImplementation(() => {})
