@@ -667,17 +667,28 @@ function profileDenialMessage(
 			? `Profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so it cannot use ${permission}${target}.`
 			: `Parent profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so the profiles below it cannot use ${permission}${target}.`
 	}
-	const resourceType = resource?.type ?? 'org'
+	// Capability discovery can deny a room action before loading the room.
+	// Only creation and starting a DM can be granted on the organization.
+	const resourceType =
+		resource?.type ??
+		(isGrantablePermission('chat', permission) ? 'chat' : 'org')
 	const onPage = ['org', 'package', 'credential', 'chat'].includes(resourceType)
 		? 'under Agent profiles (/account/profiles) or '
 		: ''
-	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}", subject_type "profile", subject_id the profile id).`
+	const room = resourceType === 'chat' ? ', resource_id the room ID' : ''
+	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}"${room}, subject_type "profile", subject_id the profile id).`
 	const message = layer.self
 		? `Profile "${layer.name}" was not granted ${permission}${target}. ${grantHint}`
 		: `Parent profile "${layer.name}" does not hold ${permission}${target}, so the profiles below it cannot use it.`
-	return access.credentialScopes && !access.credentialScopes.has(permission)
-		? `${message} This token is also not scoped for ${permission}; after the grant, mint one whose scopes include it.`
-		: message
+	const scope =
+		access.credentialScopes && !access.credentialScopes.has(permission)
+			? ` This token is also not scoped for ${permission}. After the grant, mint one whose scopes include it.`
+			: ''
+	const approval =
+		permission === 'chat:answer' || permission === 'chat:approve'
+			? ' Only the addressed person can approve in the Kody website.'
+			: ''
+	return message + scope + approval
 }
 
 /**

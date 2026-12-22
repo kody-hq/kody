@@ -60,14 +60,14 @@ export function ConversationList({
 			}}
 		>
 			<Inline justify="between" wrap={false} css={chatHeader}>
-				<Inline gap="sm" wrap={false}>
+				<Inline gap="sm" css={{ rowGap: spacing.xs }}>
 					<span css={{ display: 'flex', color: colors.primaryText }}>
 						{renderIcon('message', { size: '1.15rem' })}
 					</span>
 					<h2 css={heading}>Chat</h2>
 					<Badge tone="warning">Experimental</Badge>
 				</Inline>
-				<Inline gap="xs" wrap={false}>
+				<Inline gap="xs" wrap={false} css={{ flexShrink: 0 }}>
 					<Button
 						iconOnly
 						variant="ghost"

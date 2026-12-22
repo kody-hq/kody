@@ -52,6 +52,24 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	await dialog.getByLabel('Room name').fill('Mobile review')
 	await dialog.getByRole('button', { name: 'Create room' }).click()
 	await expect(page).toHaveURL(/\?room=/)
+	// When the workspace sidebar is open, the room rail can be just 12rem.
+	// The whole refresh target must stay clear of the experiment label.
+	const conversations = page.getByRole('navigation', { name: 'Conversations' })
+	const badge = conversations.getByText('Experimental')
+	const refresh = conversations.getByRole('button', {
+		name: 'Refresh conversations',
+	})
+	await expect(badge).toBeVisible()
+	await expect(refresh).toBeVisible()
+	await expect
+		.poll(async () => {
+			const [label, button] = await Promise.all([
+				badge.boundingBox(),
+				refresh.boundingBox(),
+			])
+			return label && button && label.x + label.width <= button.x
+		})
+		.toBe(true)
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Will this framing work with the score?')
 	await message.press('Enter')
