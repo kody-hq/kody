@@ -261,7 +261,8 @@ export function SkillMetricsPanel({
 					gap: spacing.lg,
 				}}
 			>
-				{!compact ? (
+				{/* An empty chart only repeats the "no reads" line beside it. */}
+				{!compact && metrics.topSkills.length > 0 ? (
 					<div css={{ minWidth: 0 }}>
 						<h3
 							css={{
