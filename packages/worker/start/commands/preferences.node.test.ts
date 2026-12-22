@@ -15,10 +15,34 @@ function browser() {
 	vi.stubGlobal('window', new EventTarget())
 	vi.stubGlobal('localStorage', {
 		getItem: (key: string) => saved.get(key) ?? null,
+		removeItem: (key: string) => saved.delete(key),
 		setItem: vi.fn((key: string, value: string) => saved.set(key, value)),
 	})
 	return saved
 }
+
+test('an old Search tab cannot replace migrated favorites or undo a clear', async () => {
+	const saved = browser()
+	vi.stubGlobal('navigator', {})
+	const previousKey = 'kody:commands:v1:migration'
+	const key = historyKeyFor('migration')
+	const previous = JSON.stringify({
+		old: { pinned: true, count: 1, lastUsed: 2 },
+	})
+	saved.set(previousKey, previous)
+	expect(readCommandHistory(key).old?.pinned).toBe(true)
+	await updateCommandHistory(key, 'new', 'togglePin')
+	expect(saved.has(previousKey)).toBe(false)
+	saved.set(previousKey, previous)
+	expect(readCommandHistory(key)).toMatchObject({
+		old: { pinned: true },
+		new: { pinned: true },
+	})
+	await clearCommandHistory(key)
+	expect(saved.has(previousKey)).toBe(false)
+	saved.set(previousKey, previous)
+	expect(readCommandHistory(key)).toEqual({})
+})
 
 test('when writes fail, edits belong to one actor and persist with the next successful write', async () => {
 	const saved = browser()
@@ -36,6 +60,21 @@ test('when writes fail, edits belong to one actor and persist with the next succ
 		pinned: true,
 		count: 1,
 	})
+	saved.delete(key)
+	expect(readCommandHistory(key)).toEqual({})
+})
+
+test('a replaced local edit stays discarded when storage returns to its earlier value', async () => {
+	const saved = browser()
+	vi.stubGlobal('navigator', {})
+	const key = historyKeyFor('replaced')
+	vi.mocked(localStorage.setItem).mockImplementationOnce(() => {
+		throw new DOMException('full', 'QuotaExceededError')
+	})
+	await updateCommandHistory(key, 'work', 'togglePin')
+	expect(readCommandHistory(key).work?.pinned).toBe(true)
+	saved.set(key, '{}')
+	expect(readCommandHistory(key)).toEqual({})
 	saved.delete(key)
 	expect(readCommandHistory(key)).toEqual({})
 })

@@ -61,17 +61,35 @@ export function useWorkspaceShortcuts(
 	const { pinned, recent } = workspaceHistoryIds(history, slug ?? '')
 	// Home and Library wait on their authorized page loader. Other pages keep
 	// the rail mounted, so each new path needs its own access check.
-	const { data, isSuccess, fetchStatus } = useQuery({
-		...workspaceLibraryQuery(actorKey, {
-			slug: slug ?? '',
+	const candidates = new Set([...pinned, ...recent])
+	const { data, isSuccess, isStale, isFetchedAfterMount, fetchStatus } =
+		useQuery({
+			...workspaceLibraryQuery(actorKey, {
+				slug: slug ?? '',
+				...(shortcutPath === null
+					? {}
+					: { shortcuts: { pinned, recent, pathname: shortcutPath } }),
+			}),
+			enabled: Boolean(slug && candidates.size),
+			// Renew before expiry so a routine refresh keeps keyboard focus. Stop
+			// showing the names after a minute even if the next read hangs.
+			staleTime: 60_000,
+			refetchInterval: (query) =>
+				query.state.data?.items.some((item) => candidates.has(item.kodyId))
+					? 45_000
+					: false,
 			...(shortcutPath === null
 				? {}
-				: { shortcuts: { pinned, recent, pathname: shortcutPath } }),
-		}),
-		enabled: Boolean(slug && (pinned.length || recent.length)),
-		...(shortcutPath === null ? {} : { staleTime: 0, gcTime: 0 }),
-	})
-	if (!slug || !isSuccess || fetchStatus !== 'idle') return []
+				: { gcTime: 0, refetchOnMount: 'always' as const }),
+		})
+	if (
+		!slug ||
+		!isSuccess ||
+		isStale ||
+		fetchStatus === 'paused' ||
+		(!isFetchedAfterMount && fetchStatus === 'fetching')
+	)
+		return []
 	const index = new Map(data.items.map((item) => [item.kodyId, item]))
 	const links = (ids: Array<string>, limit: number) =>
 		ids

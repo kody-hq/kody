@@ -158,7 +158,26 @@ export function WorkList({
 							size="sm"
 							variant="secondary"
 							href={item.appHref}
-							onClick={() => visit(item.kodyId)}
+							onClick={async (event) => {
+								if (event.defaultPrevented) return
+								const recorded = visit(item.kodyId)
+								if (
+									event.button !== 0 ||
+									event.metaKey ||
+									event.ctrlKey ||
+									event.shiftKey ||
+									event.altKey
+								)
+									return
+								// A full navigation cancels a queued Web Lock request.
+								event.preventDefault()
+								const link = event.currentTarget
+								try {
+									await recorded
+								} finally {
+									if (link.isConnected) window.location.assign(link.href)
+								}
+							}}
 							reloadDocument
 						>
 							Open app

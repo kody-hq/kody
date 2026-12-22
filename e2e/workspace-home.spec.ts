@@ -186,6 +186,76 @@ test('a scoped Jobs URL keeps the work ID separate from text search', async ({
 	)
 })
 
+test('Open app records a queued visit and Recent rechecks access on an idle page', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'recent-' + randomUUID().slice(0, 5),
+	})
+	const id = randomUUID()
+	executeE2eD1Command(`INSERT INTO saved_packages
+		(id, user_id, name, kody_id, description, source_id, has_app, is_private)
+		VALUES ('${id}', '${seedStableUserIdFromEmail(user.email)}', '@${user.username}/team-calendar',
+			'team-calendar', '', 'source-${id}', 1, 1)`)
+	await login({ ...user, mode: 'login' })
+	const base = '/@' + user.username + '/-/'
+	await page.goto(base + 'library')
+	await waitForClientHydration(page)
+	const open = page.locator('main#main').getByRole('link', { name: 'Open app' })
+	const app = new URL((await open.getAttribute('href'))!, page.url()).href
+	await page.route(app, (route) =>
+		route.fulfill({ contentType: 'text/html', body: '<main>Calendar</main>' }),
+	)
+	// Hold the same Web Lock as another history writer until after the click.
+	await page.evaluate(
+		(key) =>
+			new Promise<void>((ready) => {
+				void navigator.locks.request(
+					key,
+					() =>
+						new Promise<void>((release) => {
+							window.addEventListener('release-history', () => release(), {
+								once: true,
+							})
+							ready()
+						}),
+				)
+			}),
+		'kody:commands:v2:' + user.username,
+	)
+	await open.click()
+	await expect(page).toHaveURL(base + 'library', { timeout: 1000 })
+	await page.evaluate(() => window.dispatchEvent(new Event('release-history')))
+	await expect(page).toHaveURL(app)
+	await page.clock.install()
+	await page.goto(base + 'jobs')
+	await waitForClientHydration(page)
+	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+	const recent = rail
+		.getByRole('group', { name: 'Recent' })
+		.getByRole('link', { name: 'Team calendar' })
+	await expect(recent).toBeVisible()
+	const nextAccessCheck = () =>
+		page.waitForResponse(
+			(response) => decodeURIComponent(response.url()).includes('packageSlugs'),
+			{ timeout: 5000 },
+		)
+	await recent.focus()
+	const stillVisible = nextAccessCheck()
+	await page.clock.fastForward(46_000)
+	expect((await stillVisible).ok()).toBe(true)
+	await expect(recent).toBeFocused()
+	executeE2eD1Command(
+		`UPDATE saved_packages SET deleted_at = '${new Date().toISOString()}' WHERE id = '${id}'`,
+	)
+	const refreshed = nextAccessCheck()
+	await page.clock.fastForward(46_000)
+	expect((await refreshed).ok()).toBe(true)
+	await expect(recent).toHaveCount(0)
+})
+
 test('a first project leads into a real library, including tools without apps', async ({
 	page,
 	login,

@@ -11,8 +11,13 @@ const schema = z.record(
 		pinned: z.boolean().optional(),
 	}),
 )
+// Older Search tabs write whole snapshots. Import their history until the
+// first edit, then keep those writers separate, even after a clear.
+const historyPrefix = 'kody:commands:v2:'
 export const historyKeyFor = (username: string | undefined) =>
-	'kody:commands:v1:' + (username ?? 'public')
+	historyPrefix + (username ?? 'public')
+const previousHistoryKey = (key: string) =>
+	'kody:commands:v1:' + key.slice(historyPrefix.length)
 const eventName = 'kody:commands:changed'
 
 // When a browser denies writes, keep this tab usable until the saved value
@@ -22,7 +27,8 @@ const localEdits = new Map<string, { base: string | null; value: string }>()
 function subscribeCommandHistory(refresh: () => void) {
 	function storageChanged(event: StorageEvent) {
 		if (event.key === null) localEdits.clear()
-		else localEdits.delete(event.key)
+		else if (localEdits.get(event.key)?.base !== event.newValue)
+			localEdits.delete(event.key)
 		refresh()
 	}
 	window.addEventListener(eventName, refresh)
@@ -35,7 +41,9 @@ function subscribeCommandHistory(refresh: () => void) {
 
 function storedHistory(key: string) {
 	try {
-		return localStorage.getItem(key)
+		return (
+			localStorage.getItem(key) ?? localStorage.getItem(previousHistoryKey(key))
+		)
 	} catch {
 		return undefined
 	}
@@ -44,8 +52,10 @@ function storedHistory(key: string) {
 function commandHistorySnapshot(key: string) {
 	const stored = storedHistory(key)
 	const local = localEdits.get(key)
-	if (local && (stored === undefined || stored === local.base))
-		return local.value
+	if (local) {
+		if (stored === undefined || stored === local.base) return local.value
+		localEdits.delete(key)
+	}
 	return stored ?? null
 }
 
@@ -125,6 +135,11 @@ function saveCommandHistory(key: string, history: CommandHistory) {
 	try {
 		localStorage.setItem(key, value)
 		localEdits.delete(key)
+		try {
+			localStorage.removeItem(previousHistoryKey(key))
+		} catch {
+			// The new record already takes precedence.
+		}
 	} catch {
 		localEdits.set(key, { base: storedHistory(key) ?? null, value })
 	}
