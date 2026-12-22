@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Table } from '../components/table.tsx'
+import { accountDisclosureCss } from './account-management-components.tsx'
 import type {
 	SkillReadChannel,
 	SkillMetrics,
@@ -376,8 +377,8 @@ export function SkillMetricsPanel({
 						not confirmed execution. Cached and offline reads aren't visible.
 					</p>
 					{metrics.recentReads.length > 0 ? (
-						<details>
-							<summary css={{ cursor: 'pointer' }}>Recent reads</summary>
+						<details css={accountDisclosureCss}>
+							<summary>Recent reads</summary>
 							<div css={{ overflowX: 'auto' }}>
 								<Table
 									css={{
