@@ -33,7 +33,7 @@ import {
 // target and named people before expanding teams.
 const maxPeople = 100
 
-export function mentionTargets(
+function mentionTargets(
 	text: string,
 	questionTo?: string,
 	botHandles?: ReadonlySet<string>,
