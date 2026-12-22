@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -18,7 +19,9 @@ import {
 	advanceEntitySourceServingCommit,
 	readEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { adminLegacyCredentialMigrationPreviewCapability as preview } from './admin-legacy-credential-migration-preview.ts'
 
@@ -47,7 +50,14 @@ test.each([
 ] as const)(
 	'operator preview and serving audit distinguish OAuth proof outcomes ($result, platform=$platform)',
 	async ({ age, result, served, reason, platform }) => {
-		const { appDb: db, db: audit } = createTestOrgAuditWriter()
+		using auditSqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(
+			auditSqlite,
+			new URL('../../../../audit-migrations/', import.meta.url),
+		)
+		const queries: Array<string> = []
+		const audit = createD1FromSqlite(auditSqlite, { queries })
+		const { appDb: db } = createTestOrgAuditWriter({ db: audit })
 		const env = {
 			APP_DB: db,
 			AUDIT_DB: audit,
@@ -127,11 +137,11 @@ test.each([
 		(SELECT required_hosts_json FROM user_integrations WHERE name = 'mail') AS hosts`)
 				.first()
 		const before = await counts()
-		const runPreview = (candidateFiles: typeof files) =>
+		const runPreview = (candidateFiles: typeof files, previewEnv = env) =>
 			preview.handler(
 				{ packageId, candidate: { kind: 'source', files: candidateFiles } },
 				{
-					env,
+					env: previewEnv,
 					callerContext: createMcpCallerContext({
 						source: { kind: 'mcp-oauth' },
 						baseUrl: 'https://example.test',
@@ -150,6 +160,51 @@ test.each([
 			baseline_commit: 'before',
 			outcomes: [{ needKey: 'mail', outcome: result, reason }],
 		})
+		if (result === 'eligible' && !platform) {
+			const policyQuery = queries.find((sql) =>
+				sql.includes('julianday(created_at)'),
+			)!
+			const mappingQuery = queries.find((sql) =>
+				sql.includes("action = 'credential.mapping.update'"),
+			)!
+			expect(
+				auditSqlite
+					.prepare('EXPLAIN QUERY PLAN ' + policyQuery)
+					.all({ '?1': orgId, '?2': 'private-credential-id', '?3': now })
+					.map(({ detail }) => detail)
+					.join(),
+			).toContain('USING INDEX idx_org_audit_credential_policy_history')
+			expect(
+				auditSqlite
+					.prepare('EXPLAIN QUERY PLAN ' + mappingQuery)
+					.all(orgId, packageId)
+					.map(({ detail }) => detail)
+					.join(),
+			).toContain('USING INDEX idx_org_audit_credential_mapping_history')
+			await expect(
+				runPreview(files, {
+					...env,
+					AUDIT_DB: {
+						...audit,
+						prepare(sql) {
+							if (sql.includes("action = 'credential.mapping.update'")) {
+								throw new Error('Audit database unavailable')
+							}
+							return audit.prepare(sql)
+						},
+					},
+				}),
+			).resolves.toEqual({
+				baseline_commit: 'before',
+				outcomes: [
+					{
+						needKey: 'mail',
+						outcome: 'approval_required',
+						reason: 'audit_unavailable',
+					},
+				],
+			})
+		}
 		await expect(
 			runPreview({ ...files, 'package.json': '{"name":' }),
 		).rejects.toThrow('Candidate package manifest is invalid.')
