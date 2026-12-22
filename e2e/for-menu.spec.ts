@@ -1,3 +1,4 @@
+import { businessOnboardingHref } from '../packages/worker/universal/business-onboarding.ts'
 import { forAudiences } from '../packages/worker/universal/for-audiences.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -77,6 +78,53 @@ test('every audience page is readable without JavaScript', async ({
 	expect((await request.get('/for/nobody')).status()).toBe(404)
 })
 
+test('Business shows the same job in the app and the agent', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.emulateMedia({ colorScheme: 'dark' })
+	await page.goto('/for/business#in-action')
+	await waitForClientHydration(page)
+	const article = page.locator('article')
+	await expect(
+		article.locator(`a[href="${businessOnboardingHref}"]`),
+	).toHaveCount(2)
+
+	const example = article.locator('#in-action')
+	const report = example.getByRole('tabpanel')
+	await expect(report).toContainText('Missing PO')
+	await example.getByRole('tab', { name: 'App' }).press('ArrowRight')
+	await expect(report).toHaveAccessibleName('AI agent')
+	await expect(report).toContainText('waiting for a purchase order')
+	await example.getByRole('button', { name: 'Add purchase order' }).click()
+	await expect(report).toContainText('matches the $2,600 repair')
+	await example.getByRole('tab', { name: 'App' }).click()
+	await expect(report).toContainText('$2,600')
+	await expect(example.getByRole('status')).toContainText('$14,650')
+
+	await example.getByRole('button', { name: 'Audits' }).click()
+	await expect(report).toContainText('No permit')
+	await example.getByRole('button', { name: 'Invoicing' }).click()
+	await expect(report).toContainText('$2,600')
+	await example.getByRole('button', { name: 'Reset example' }).click()
+	await expect(report).toContainText('Missing PO')
+})
+
+test('the Business handoff changes access for just one client', async ({
+	page,
+}) => {
+	await page.goto('/for/business#client-spaces')
+	await waitForClientHydration(page)
+	const clients = page.locator('#client-spaces')
+	const studio = clients.getByText('Northline Studio', { exact: true })
+	await expect(studio).toHaveCount(2)
+	await clients.getByRole('button', { name: 'Show the handoff' }).click()
+	await expect(clients.getByText('Acme’s own team')).toBeVisible()
+	await expect(studio).toHaveCount(1)
+	await clients.getByRole('button', { name: 'Reset handoff' }).click()
+	await expect(studio).toHaveCount(2)
+})
+
 test('copy includes the request and all the instructions shown in the preview', async ({
 	page,
 	context,
@@ -130,7 +178,6 @@ test('the homepage leads to the complete Solutions directory without JavaScript'
 			).sort(),
 		).toEqual(
 			[
-				'/for/business',
 				'/for/internal-tools',
 				...forAudiences.map((a) => '/for/' + a.slug),
 			].sort(),
@@ -162,11 +209,7 @@ test('agents can follow the Markdown directory to every solution', async ({
 	expect(solutions).toContain('/solutions.md)')
 	const sitemap = await (await request.get('/sitemap.xml')).text()
 	expect(sitemap).toContain('/solutions</loc>')
-	for (const slug of [
-		'business',
-		'internal-tools',
-		...forAudiences.map((a) => a.slug),
-	]) {
+	for (const slug of ['internal-tools', ...forAudiences.map((a) => a.slug)]) {
 		const path = '/for/' + slug
 		expect(index).toContain(path + '.md)')
 		expect(solutions).toContain(path + ')')

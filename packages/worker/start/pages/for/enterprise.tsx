@@ -700,8 +700,10 @@ const auditCss: CSSObject = {
 	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)',
 	gap: `${spacing.md} clamp(${spacing.xl}, 5vw, calc(${spacing.xl} * 2))`,
 	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
-	background: 'oklch(0.975 0.006 240)',
-	color: 'oklch(0.25 0.04 256)',
+	background: 'light-dark(oklch(0.975 0.006 240), oklch(0.255 0.035 256))',
+	color: 'light-dark(oklch(0.25 0.04 256), oklch(0.93 0.012 250))',
+	boxShadow:
+		'inset 0 0 0 1px light-dark(transparent, oklch(0.97 0.006 240 / .14))',
 	'& h3': { fontSize: '1.6rem', lineHeight: 1.18 },
 	'& > p': { gridColumn: 1 },
 	'& ol': { gridColumn: 2, gridRow: '1 / span 2' },
@@ -710,7 +712,9 @@ const auditCss: CSSObject = {
 		gridTemplateColumns: '4rem minmax(0, 1fr)',
 		paddingBlock: spacing.md,
 	},
-	'& li + li': { borderTop: '1px solid oklch(0.25 0.04 256 / .2)' },
+	'& li + li': {
+		borderTop: '1px solid color-mix(in oklch, currentColor 20%, transparent)',
+	},
 	[twoColumns]: {
 		gridTemplateColumns: 'minmax(0, 1fr)',
 		'& > p, & ol': { gridColumn: 1, gridRow: 'auto' },
