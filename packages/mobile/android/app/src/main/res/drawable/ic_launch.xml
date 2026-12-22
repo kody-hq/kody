@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The splash icon is 240dp, on a 160dp circle of kody_green. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="112dp"
+        android:height="112dp"
+        android:drawable="@drawable/ic_kody"
+        android:gravity="center" />
+</layer-list>

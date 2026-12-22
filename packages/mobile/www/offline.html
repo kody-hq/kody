@@ -11,33 +11,48 @@
 			:root {
 				color-scheme: light dark;
 				font-family: -apple-system, system-ui, sans-serif;
+				background: light-dark(#f7f8fa, #111417);
+				color: light-dark(#16191d, #f1f3f5);
 			}
 			body {
 				margin: 0;
 				min-height: 100vh;
 				display: grid;
 				place-items: center;
-				padding: 16px;
+				padding: 24px;
 				box-sizing: border-box;
 				text-align: center;
 			}
+			h1 {
+				margin: 0 0 8px;
+				font-size: 1.35rem;
+			}
+			p {
+				margin: 0 0 20px;
+				opacity: 0.7;
+			}
 			button {
 				font: inherit;
-				padding: 10px 18px;
+				font-weight: 600;
+				min-height: 44px;
+				padding: 0 20px;
+				border: 0;
 				border-radius: 10px;
-				border: 1px solid currentColor;
-				background: none;
-				color: inherit;
+				background: #0b8020;
+				color: white;
 			}
 		</style>
 	</head>
 	<body>
 		<main>
-			<h1>Can't reach Kody</h1>
+			<h1>Can’t reach Kody</h1>
 			<p>Check your connection and try again.</p>
-			<button type="button" onclick="location.replace('https://kody.codes')">
-				Try again
-			</button>
+			<button type="button">Try again</button>
 		</main>
+		<script>
+			const retry = () => window.Capacitor.nativePromise('KodyShell', 'retry')
+			document.querySelector('button').addEventListener('click', retry)
+			window.addEventListener('online', retry)
+		</script>
 	</body>
 </html>

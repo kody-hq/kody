@@ -18,7 +18,7 @@ function opensInApp(path: string) {
 	return false
 }
 
-test('desktop app opens app pages and leaves marketing, files, and auth flows to the browser', () => {
+test('the apps open app pages and leaves marketing, files, and auth flows to the browser', () => {
 	const app = [
 		'/account',
 		'/account/secrets',
@@ -83,7 +83,7 @@ test('desktop app opens app pages and leaves marketing, files, and auth flows to
 	expect(browser.filter(opensInApp)).toEqual([])
 })
 
-test('apple-app-site-association is plain JSON for the signed desktop app id', async () => {
+test('apple-app-site-association is plain JSON for the signed app ids', async () => {
 	const response = await createAppleAppSiteAssociationHandler()()
 	expect(response.status).toBe(200)
 	expect(response.headers.get('content-type')).toBe('application/json')
@@ -93,5 +93,6 @@ test('apple-app-site-association is plain JSON for the signed desktop app id', a
 	>
 	expect(body.applinks.details[0]?.appIDs).toEqual([
 		'7A84LHNSXV.codes.kody.desktop',
+		'7A84LHNSXV.codes.kody.mobile',
 	])
 })

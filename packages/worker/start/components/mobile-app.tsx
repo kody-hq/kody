@@ -29,6 +29,7 @@ import {
 	inMobileApp,
 	isInMobileApp,
 	isPurchasePath,
+	mobileBackEvent,
 	mobileOpenEvent,
 	mobileShell,
 	purchaseLinkSelector,
@@ -327,9 +328,25 @@ export function useMobileApp(person: string | null) {
 			if (link && !link.download && link.origin === location.origin)
 				link.removeAttribute('target')
 		}
+		// Escape already closes whatever is on top, in every overlay we have.
+		function back(event: Event) {
+			if (
+				!document.querySelector(
+					':is([role=dialog], [role=alertdialog], [role=menu], [role=listbox])[data-open]',
+				)
+			)
+				return
+			event.preventDefault()
+			const target = document.activeElement ?? document.body
+			target.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+			)
+		}
+		window.addEventListener(mobileBackEvent, back)
 		window.addEventListener(mobileOpenEvent, open)
 		if (isInMobileApp()) document.addEventListener('click', keepInApp, true)
 		return () => {
+			window.removeEventListener(mobileBackEvent, back)
 			window.removeEventListener(mobileOpenEvent, open)
 			document.removeEventListener('click', keepInApp, true)
 		}

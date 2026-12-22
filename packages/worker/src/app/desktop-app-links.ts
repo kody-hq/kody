@@ -1,6 +1,6 @@
 import { jsonResponse } from '#worker/json-response.ts'
 
-const desktopAppId = '7A84LHNSXV.codes.kody.desktop'
+const appIds = ['7A84LHNSXV.codes.kody.desktop', '7A84LHNSXV.codes.kody.mobile']
 
 type AppLinkComponent = { '/': string; exclude?: true; comment: string }
 
@@ -17,7 +17,7 @@ const inApp = (path: string, comment: string): AppLinkComponent => ({
 // The first matching component wins, so files, downloads, and callbacks under
 // app paths are excluded before the app paths themselves. Anything unlisted
 // (homepage, docs, blog, pricing, auth, and token flows) stays in the browser.
-const desktopAppLinkComponents: Array<AppLinkComponent> = [
+const appLinkComponents: Array<AppLinkComponent> = [
 	browserOnly('/account/*.json', 'Exports download in the browser'),
 	browserOnly('/account/mcp-servers/oauth/*', 'OAuth callback'),
 	browserOnly('/account/mcp-servers/logos/*', 'Image'),
@@ -46,9 +46,7 @@ const desktopAppLinkComponents: Array<AppLinkComponent> = [
 export function buildAppleAppSiteAssociation() {
 	return {
 		applinks: {
-			details: [
-				{ appIDs: [desktopAppId], components: desktopAppLinkComponents },
-			],
+			details: [{ appIDs: appIds, components: appLinkComponents }],
 		},
 	}
 }

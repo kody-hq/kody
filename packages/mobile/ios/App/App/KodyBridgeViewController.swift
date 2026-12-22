@@ -15,6 +15,10 @@ class KodyBridgeViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(KodyAuthPlugin())
         bridge?.registerPluginInstance(KodyShellPlugin())
+        if let response = AppDelegate.launchNotification {
+            AppDelegate.launchNotification = nil
+            bridge?.notificationRouter.pushNotificationHandler?.didReceive(response: response)
+        }
         // Swiping from the edge goes back, as everywhere else on iOS.
         webView?.allowsBackForwardNavigationGestures = true
         // Capacitor replaces the configuration's content controller after

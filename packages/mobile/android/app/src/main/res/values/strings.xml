@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="app_name">Kody</string>
-    <string name="title_activity_main">Kody</string>
-    <string name="package_name">codes.kody.mobile</string>
-    <string name="custom_url_scheme">codes.kody.mobile</string>
+    <string name="channel_chat">Chat</string>
+    <string name="channel_account">Account and approvals</string>
+    <string name="downloading">Downloading %1$s</string>
 </resources>

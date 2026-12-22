@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background"/>
-    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <background android:drawable="@color/kody_green" />
+    <foreground>
+        <inset android:drawable="@drawable/ic_kody" android:inset="23%" />
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ic_kody" android:inset="23%" />
+    </monochrome>
 </adaptive-icon>

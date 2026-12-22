@@ -4,6 +4,7 @@ ext {
     targetSdkVersion = 37
     androidxActivityVersion = '1.13.0'
     androidxAppCompatVersion = '1.8.0'
+    androidxBrowserVersion = '1.10.0'
     androidxCoordinatorLayoutVersion = '1.3.0'
     androidxCoreVersion = '1.19.1'
     androidxFragmentVersion = '1.9.1'

@@ -9,6 +9,14 @@
 
 	// The phone app (packages/mobile) names itself in the user agent. Marking
 	// it here lets CSS lay out the app frame before first paint.
+	// Chrome 126 and Safari 18 added this. Phones and web views lag behind.
+	URL.parse ??= (url, base) => {
+		try {
+			return new URL(url, base)
+		} catch {
+			return null
+		}
+	}
 	if (/ KodyMobile\//.test(navigator.userAgent)) {
 		document.documentElement.setAttribute(
 			'data-kody-app',

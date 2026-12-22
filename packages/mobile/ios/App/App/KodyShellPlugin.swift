@@ -12,6 +12,7 @@ public class KodyShellPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setBadge", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "retry", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "tap", returnType: CAPPluginReturnPromise),
     ]
 
@@ -31,6 +32,15 @@ public class KodyShellPlugin: CAPPlugin, CAPBridgedPlugin {
         // Everything is read, so nothing should still be waiting on the Lock Screen.
         if count == 0 { center.removeAllDeliveredNotifications() }
         center.setBadgeCount(count) { _ in call.resolve() }
+    }
+
+    /// The offline page's "Try again".
+    @objc func retry(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let bridge = self.bridge else { return call.reject("Kody isn't loaded.") }
+            bridge.webView?.load(URLRequest(url: bridge.config.appStartServerURL))
+            call.resolve()
+        }
     }
 
     @objc func tap(_ call: CAPPluginCall) {

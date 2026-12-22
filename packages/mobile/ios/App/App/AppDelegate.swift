@@ -1,7 +1,12 @@
 import UIKit
 import Capacitor
+import UserNotifications
 
 class AppDelegate: NSObject, UIApplicationDelegate {
+    /// The notification that opened the app, until the web view can take it.
+    /// iOS reports it here, before Capacitor starts listening for taps.
+    static var launchNotification: UNNotificationResponse?
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         return true
     }
@@ -11,6 +16,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         configurationForConnecting connectingSceneSession: UISceneSession,
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
+        Self.launchNotification = options.notificationResponse
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         configuration.delegateClass = SceneDelegate.self
         return configuration

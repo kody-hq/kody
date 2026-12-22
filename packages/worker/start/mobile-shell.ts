@@ -28,6 +28,9 @@ export type MobileShell = {
  */
 export const mobileOpenEvent = 'kody:open'
 
+/** Android's back button, before it leaves the page. Cancel it when handled. */
+export const mobileBackEvent = 'kody:back'
+
 export function mobileShell(): MobileShell | undefined {
 	return typeof window === 'undefined' ? undefined : window.kodyMobile
 }
