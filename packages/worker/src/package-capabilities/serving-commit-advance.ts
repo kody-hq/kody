@@ -21,6 +21,7 @@ import {
 	reviewsCredentialNeedsAtServingHold,
 } from '#worker/credentials/credential-needs-approval.ts'
 import { planServingLegacyMigrationApprovals } from '#worker/credentials/legacy-migration-approvals.ts'
+import { noteCredentialMappingWritesCommitted } from '#worker/credentials/credential-mappings.ts'
 import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import {
 	getLatestPackageCapabilityApproval,
@@ -299,7 +300,12 @@ async function advanceToServing(
 	})
 	const advanced = await advanceEntitySourceServingCommit(
 		input.env.APP_DB,
-		{ id: input.sourceId, userId: input.userId, commit: input.commit },
+		{
+			id: input.sourceId,
+			userId: input.userId,
+			commit: input.commit,
+			expectedServingCommit: source.serving_commit,
+		},
 		decision?.carryForward ? [decision.carryForward] : [],
 		[
 			...migrationApprovals,
@@ -317,6 +323,8 @@ async function advanceToServing(
 	if (advanced && decision) {
 		invalidateApprovedCommit(decision.packageId)
 	}
+	if (advanced && migrationApprovals.length > 1)
+		noteCredentialMappingWritesCommitted(input.env.APP_DB)
 	if (advanced && decision?.carriedApprovedBy && decision.carriedApprovalId) {
 		await applyCarriedForwardProfileGrants(input, {
 			packageId: decision.packageId,

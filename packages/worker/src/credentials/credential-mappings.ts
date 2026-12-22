@@ -25,6 +25,7 @@ export type CredentialMappingRow = {
 	/** Ordered; `[]` is "none on purpose". */
 	credentialIds: Array<string>
 	invalidIds?: true
+	grandfatheredJson?: string
 	updatedByUserId: string | null
 	updatedAt: string
 }
@@ -35,6 +36,7 @@ type Row = {
 	person_user_id: string
 	enablement_id: string
 	credential_ids_json: string
+	grandfathered_json?: string | null
 	updated_by_user_id: string | null
 	updated_at: string
 }
@@ -190,8 +192,7 @@ async function queryCredentialMappings(input: {
 	}
 	const result = await input.db
 		.prepare(
-			`SELECT need_key, target, person_user_id, enablement_id,
-				credential_ids_json, updated_by_user_id, updated_at
+			`SELECT *
 			FROM credential_mappings
 			WHERE org_id = ? AND package_id = ? AND (${clauses.join(' OR ')})${needFilter}
 			ORDER BY need_key, target, enablement_id`,
@@ -219,6 +220,9 @@ async function queryCredentialMappings(input: {
 				target,
 				credentialIds: credentialIds ?? [],
 				...(credentialIds ? {} : { invalidIds: true as const }),
+				...(row.grandfathered_json != null
+					? { grandfatheredJson: row.grandfathered_json }
+					: {}),
 				updatedByUserId: row.updated_by_user_id,
 				updatedAt: row.updated_at,
 			},
@@ -370,8 +374,7 @@ export async function loadAllCredentialMappingsForPackage(input: {
 }): Promise<Array<CredentialMappingRow>> {
 	const result = await input.db
 		.prepare(
-			`SELECT need_key, target, person_user_id, enablement_id,
-				credential_ids_json, updated_by_user_id, updated_at
+			`SELECT *
 			FROM credential_mappings
 			WHERE org_id = ? AND package_id = ?
 			ORDER BY need_key, target, person_user_id, enablement_id`,
@@ -388,6 +391,9 @@ export async function loadAllCredentialMappingsForPackage(input: {
 				target,
 				credentialIds: credentialIds ?? [],
 				...(credentialIds ? {} : { invalidIds: true as const }),
+				...(row.grandfathered_json != null
+					? { grandfatheredJson: row.grandfathered_json }
+					: {}),
 				updatedByUserId: row.updated_by_user_id,
 				updatedAt: row.updated_at,
 			},
@@ -432,6 +438,7 @@ export function buildWriteCredentialMappingStatement(input: {
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (org_id, package_id, target, person_user_id, enablement_id, need_key)
 			DO UPDATE SET credential_ids_json = excluded.credential_ids_json,
+				grandfathered_json = NULL,
 				updated_by_user_id = excluded.updated_by_user_id,
 				updated_at = excluded.updated_at`,
 		)

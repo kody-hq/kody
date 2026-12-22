@@ -45,7 +45,10 @@ export function selectWebhookSecretNeedMapping(
 export function webhookSecretMappingCredentialId(
 	row: CredentialMappingRow | null,
 ) {
-	return row && !row.invalidIds && row.credentialIds.length === 1
+	return row &&
+		!row.invalidIds &&
+		row.grandfatheredJson === undefined &&
+		row.credentialIds.length === 1
 		? row.credentialIds[0] || null
 		: null
 }

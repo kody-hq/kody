@@ -13,6 +13,7 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { loadLegacyMigrationApprovalKeys } from '#worker/credentials/legacy-migration-approvals.ts'
+import { migrateLegacyCredentialsCodemod } from '#worker/package-codemods/codemods/0022-migrate-legacy-credentials.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import {
@@ -490,6 +491,203 @@ test('records migration approvals only when the held revision becomes serving', 
 		}),
 	).resolves.toBe(true)
 	await expect(keysAt('commit-c')).resolves.toEqual(new Set(['mail']))
+})
+
+test.each([
+	'positive',
+	'existing mapping',
+	'pending owner approval',
+	'ambiguous',
+	'new credential',
+	'blank baseline',
+	'incomplete',
+	'wider host',
+	'wildcard',
+	'different placement',
+	'signing',
+	'trigger change',
+	'first publish',
+	'superseded',
+] as const)('restricted migration: %s', async (scenario) => {
+	const site = await setUp({ approvedEntries: [storage] })
+	const { db } = site
+	const host = 'api.mail.example'
+	const inject = { kind: 'header', name: 'x-key', format: '{value}' }
+	const hosts =
+		scenario === 'wider host'
+			? ['other.example']
+			: scenario === 'wildcard'
+				? [host, '*.example.com']
+				: [host]
+	const makeKey = async (
+		bucket: string,
+		scope: string,
+		binding: string,
+		id: string,
+	) => {
+		await db
+			.prepare(`INSERT INTO secret_buckets
+			(id, user_id, scope, binding_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+			.bind(bucket, ownerId, scope, binding, now, now)
+			.run()
+		await db
+			.prepare(`INSERT INTO secret_entries
+			(id, bucket_id, name, encrypted_value, provider, allowed_hosts, allowed_packages, inject_json, created_at, updated_at)
+			VALUES (?, ?, 'mail', 'test-value', 'mail', ?, ?, ?, ?, ?)`)
+			.bind(
+				id,
+				bucket,
+				JSON.stringify(hosts),
+				JSON.stringify([packageId]),
+				JSON.stringify(
+					scenario === 'different placement'
+						? { ...inject, name: 'x-other' }
+						: inject,
+				),
+				now,
+				scenario === 'new credential' ? '2999-01-01T00:00:00Z' : now,
+			)
+			.run()
+	}
+	await makeKey('org-keys', 'user', '', 'legacy-mail')
+	if (scenario === 'ambiguous')
+		await makeKey('package-keys', 'package', packageId, 'also-mail')
+	if (scenario === 'existing mapping')
+		await db
+			.prepare(`INSERT INTO credential_mappings
+			(id, org_id, package_id, target, need_key, credential_ids_json, created_at, updated_at)
+			VALUES ('explicit', ?, ?, 'org', 'mail', '[]', ?, ?)`)
+			.bind(ownerId, packageId, now, now)
+			.run()
+	if (scenario === 'pending owner approval')
+		await db
+			.prepare(
+				`INSERT INTO legacy_credential_migration_approvals
+				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+				VALUES (?, ?, ?, 'commit-a', 'mail', 'prior-legacy')`,
+			)
+			.bind(ownerId, packageId, sourceId)
+			.run()
+	const source = (await readEntitySourceById(db, sourceId))!
+	const files = {
+		'package.json': JSON.stringify({
+			name: '@owner/site',
+			kody: { description: 'A public site' },
+		}),
+		'index.ts': `export async function run() {
+			return fetch('https://${host}/email', { headers: { 'x-key': '{{secret:mail}}' } })
+		}`,
+	}
+	const write = (commit: string, files: Record<string, string>) =>
+		writePublishedSourceSnapshot({
+			env: site.env,
+			source: { ...source, published_commit: commit },
+			files,
+		})
+	const migrated = await migrateLegacyCredentialsCodemod.transform(files, {
+		packageName: '@owner/site',
+		checkLegacyCredentialPlacement: async () => 'match',
+	})
+	expect(migrated.changed).toBe(true)
+	if (scenario !== 'blank baseline')
+		await write(
+			'commit-a',
+			scenario === 'incomplete'
+				? { ...files, 'broken.ts': 'function {' }
+				: files,
+		)
+	if (scenario === 'first publish')
+		await db
+			.prepare('UPDATE entity_sources SET serving_commit = NULL WHERE id = ?')
+			.bind(sourceId)
+			.run()
+	const nextFiles = { ...migrated.files }
+	if (scenario === 'signing')
+		nextFiles['index.ts'] +=
+			'\nexport const sign = async () => (await credential("mail")).sign()'
+	if (scenario === 'trigger change') {
+		const manifest = JSON.parse(nextFiles['package.json']!)
+		manifest.kody.jobs = { later: { cron: '0 0 * * *', tool: 'run' } }
+		nextFiles['package.json'] = JSON.stringify(manifest)
+	}
+	await write('commit-b', nextFiles)
+	compute.entriesByCommit.set('commit-b', [storage])
+	await site.publish('commit-b')
+	if (scenario === 'superseded') await site.publish('commit-c')
+	const advance = () =>
+		advanceServingCommit({
+			env: site.env,
+			sourceId,
+			userId: ownerId,
+			commit: 'commit-b',
+		})
+	if (scenario === 'superseded') {
+		await expect(advance()).resolves.toBe(false)
+	} else {
+		if (!(await advance())) await site.approveLive()
+		await site.expectEveryoneOn('commit-b')
+	}
+	const mappings = () =>
+		db
+			.prepare(
+				'SELECT id, credential_ids_json, grandfathered_json FROM credential_mappings',
+			)
+			.all()
+	if (
+		scenario === 'pending owner approval' ||
+		scenario === 'blank baseline' ||
+		scenario === 'incomplete'
+	) {
+		await expect(
+			loadLegacyMigrationApprovalKeys({
+				db,
+				orgId: ownerId,
+				packageId,
+				commit: 'commit-b',
+			}),
+		).resolves.toEqual(
+			new Set(scenario === 'pending owner approval' ? ['mail'] : []),
+		)
+	}
+	const audit = () =>
+		db
+			.prepare(
+				"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
+			)
+			.all()
+	if (scenario === 'positive') {
+		expect((await mappings()).results).toEqual([
+			{
+				id: expect.any(String),
+				credential_ids_json: '["legacy-mail"]',
+				grandfathered_json: JSON.stringify({ hosts: [host], inject }),
+			},
+		])
+		expect((await audit()).results).toEqual([
+			{
+				payload_json: expect.stringContaining('legacy_migration_grandfathered'),
+			},
+		])
+		expect((await audit()).results[0]?.payload_json).not.toContain(
+			'legacy-mail',
+		)
+		await advance()
+		expect((await mappings()).results).toHaveLength(1)
+		expect((await audit()).results).toHaveLength(1)
+	} else {
+		expect((await audit()).results).toHaveLength(0)
+		expect((await mappings()).results).toEqual(
+			scenario === 'existing mapping'
+				? [
+						{
+							id: 'explicit',
+							credential_ids_json: '[]',
+							grandfathered_json: null,
+						},
+					]
+				: [],
+		)
+	}
 })
 
 test('a wider republish holds everyone on the approved version until it is approved', async () => {
