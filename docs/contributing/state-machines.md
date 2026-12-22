@@ -40,6 +40,61 @@ supplied; machines with context initializers require explicit context.
 Use `defineStatusEnum` for fields accepting arbitrary status replacement and
 register them separately in `statusEnums`; they have no transition graph.
 
+## chat.room
+
+Source:
+[`packages/worker/src/chat/state.ts`](../../packages/worker/src/chat/state.ts)
+
+States: open, paused, deleted
+
+Final states: deleted
+
+```mermaid
+stateDiagram-v2
+    [*] --> open
+    open --> open: publish
+    open --> paused: pause
+    open --> deleted: delete
+    paused --> open: resume
+    paused --> deleted: delete
+    deleted --> [*]
+```
+
+| Event   | From   | To      | Guard |
+| ------- | ------ | ------- | ----- |
+| publish | open   | open    |       |
+| pause   | open   | paused  |       |
+| delete  | open   | deleted |       |
+| resume  | paused | open    |       |
+| delete  | paused | deleted |       |
+
+## chat.participant
+
+Source:
+[`packages/worker/src/chat/state.ts`](../../packages/worker/src/chat/state.ts)
+
+States: away, joined, stopped
+
+Final states: None
+
+```mermaid
+stateDiagram-v2
+    [*] --> away
+    away --> joined: join
+    away --> stopped: stop
+    joined --> away: leave
+    joined --> stopped: stop
+    stopped --> away: allow
+```
+
+| Event | From    | To      | Guard |
+| ----- | ------- | ------- | ----- |
+| join  | away    | joined  |       |
+| stop  | away    | stopped |       |
+| leave | joined  | away    |       |
+| stop  | joined  | stopped |       |
+| allow | stopped | away    |       |
+
 ## oauth_device_authorizations.status
 
 Device requests await a decision before an approved request can be consumed.

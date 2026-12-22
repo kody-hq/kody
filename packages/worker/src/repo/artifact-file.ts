@@ -184,6 +184,7 @@ export async function readArtifactTreeAtCommit(input: {
 	repoId: string
 	commit: string
 	publishSourceRoot?: string
+	allowTokenMint?: boolean
 	trace?: Pick<RepoReadTrace, 'phase' | 'decoded'>
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
@@ -222,6 +223,7 @@ export async function readArtifactTreeAtCommit(input: {
 			: omitKodyIgnoredFiles(snapshot.files, input.publishSourceRoot)
 	}
 
+	if (input.allowTokenMint === false) return null
 	const token = await withDeadline(
 		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
 		() => repo.createToken('read', 300),

@@ -3,6 +3,7 @@ import { Button } from '../components/button.tsx'
 import type { ReactNode } from 'react'
 import { css } from '@emotion/react'
 import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { shortCommunityCommit } from '#universal/community-display.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -194,7 +195,7 @@ export function PackagePublishingPanel(input: {
 					>
 						{packageDetail.lockedAt
 							? 'No unpublished commit is waiting. Review open merge requests for proposed changes.'
-							: 'No unpublished commit is waiting. Lock publishes if you want agents to ask before going live.'}
+							: 'No unpublished commit is waiting.'}
 					</p>
 				) : null}
 				{packageDetail.listingNeedsRepublish ? (
@@ -223,18 +224,13 @@ export function PackagePublishingPanel(input: {
 						{primaryPublishLabel(packageDetail)}
 					</Button>
 				) : (
-					<SiteLink
+					<TextLink
 						href={publishHref}
 						data-testid="account-approve-publish"
-						css={css({
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-							textDecoration: 'underline',
-							textUnderlineOffset: '0.15em',
-						})}
+						tone="primary"
 					>
 						{primaryPublishLabel(packageDetail)}
-					</SiteLink>
+					</TextLink>
 				)}
 			</div>
 			{pickerCommits.length > 0 ? (

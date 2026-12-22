@@ -43,6 +43,8 @@ export type UserScopedDataTarget =
 			matchColumn: string
 			setColumn: string
 			value: string
+			includeInExport?: boolean
+			personOnly?: boolean
 	  }
 	| {
 			/**
@@ -74,6 +76,11 @@ export type UserScopedDataTarget =
 			reason?: string
 	  }
 	| { kind: 'mcp_memory_suppression' }
+	| {
+			kind: 'chat_user_grant'
+			table: 'chat_grants' | 'grant_permissions'
+			includeInExport: false
+	  }
 	/** Delete rows whose `org_id` is the purged organization. */
 	| { kind: 'org_id'; table: string }
 	/**
@@ -228,6 +235,26 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{ kind: 'user_id', table: 'agent_registrations' },
 	{ kind: 'user_id', table: 'user_storage_buckets' },
+	// A DM peer or outside collaborator can hold a grant without having
+	// a membership. Remove even tombstoned grants only on permanent deletion.
+	{
+		kind: 'chat_user_grant',
+		table: 'grant_permissions',
+		includeInExport: false,
+	},
+	{ kind: 'chat_user_grant', table: 'chat_grants', includeInExport: false },
+	// Only the owning org can export a room. Deleting a person named in
+	// another org's directory preserves the room and its restricted DM kind.
+	{ kind: 'org_id', table: 'chat_rooms' },
+	...(['created_by', 'direct_user_id'] as const).map((column) => ({
+		kind: 'replace_user_column' as const,
+		table: 'chat_rooms',
+		matchColumn: column,
+		setColumn: column,
+		value: 'deleted-user',
+		includeInExport: false,
+		personOnly: true,
+	})),
 	{ kind: 'user_id', table: 'usage_rollups' },
 	{
 		kind: 'user_columns',
@@ -1062,6 +1089,13 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{
+		kind: 'replace_user_column',
+		table: 'chat_grants',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
+		value: 'deleted-user',
+	},
+	{
 		kind: 'user_columns',
 		table: 'invites',
 		columns: ['invited_by_user_id', 'accepted_by_user_id'],
@@ -1146,8 +1180,12 @@ export function getAccountD1UserColumnCoverage() {
 				covered.add(`${target.table}.${target.column ?? 'user_id'}`)
 				break
 			}
-			case 'user_columns': {
-				for (const column of target.columns) {
+			case 'user_columns':
+			case 'null_user_column':
+			case 'replace_user_column': {
+				const columns =
+					target.kind === 'user_columns' ? target.columns : [target.matchColumn]
+				for (const column of columns) {
 					// Inventory guards scan `user_id` / `*_user_id` only. Org
 					// owner columns such as `follower_org_id` stay on the target
 					// for purge but are not part of that coverage set.
@@ -1157,25 +1195,15 @@ export function getAccountD1UserColumnCoverage() {
 				}
 				break
 			}
-			case 'null_user_column': {
-				covered.add(`${target.table}.${target.matchColumn}`)
-				break
-			}
-			case 'replace_user_column': {
-				covered.add(`${target.table}.${target.matchColumn}`)
-				break
-			}
 			case 'replace_user_id_in_json_column':
+			case 'chat_user_grant':
 			case 'bucket_parent':
 			case 'community_listing_child':
 			// db_user_target tables key rows by `target`, not a *_user_id
 			// column, so there is no schema column for the guard to cover.
 			case 'db_user_target':
+			case 'org_id':
 			case 'org_via_parent': {
-				break
-			}
-			case 'org_id': {
-				covered.add(`${target.table}.org_id`)
 				break
 			}
 			default: {
@@ -1234,6 +1262,7 @@ export function resolveUserScopedTargetTable(
 		case 'null_user_column':
 		case 'replace_user_column':
 		case 'replace_user_id_in_json_column':
+		case 'chat_user_grant':
 		case 'bucket_parent':
 		case 'community_listing_child':
 		case 'org_id':
@@ -1352,12 +1381,17 @@ export function buildUserScopedTargetMatch(input: {
 			}
 		}
 		case 'replace_user_column': {
-			const match = columnInIdsSql(target.matchColumn, ids)
+			const matchIds = target.personOnly
+				? [input.personUserId ?? input.mcpUserId]
+				: ids
+			const match = columnInIdsSql(target.matchColumn, matchIds)
 			return {
 				table,
 				whereSql: match.sql,
-				qualifiedWhereSql: columnInIdsSql(`${table}.${target.matchColumn}`, ids)
-					.sql,
+				qualifiedWhereSql: columnInIdsSql(
+					`${table}.${target.matchColumn}`,
+					matchIds,
+				).sql,
 				params: match.params,
 				mutation: {
 					kind: 'replace_column',
@@ -1446,6 +1480,20 @@ export function buildUserScopedTargetMatch(input: {
 				whereSql: match.sql,
 				qualifiedWhereSql: columnInIdsSql(`${table}.user_id`, ids).sql,
 				params: match.params,
+				mutation: { kind: 'delete' },
+			}
+		}
+		case 'chat_user_grant': {
+			const subject = `chat_grants.subject_type = 'user' AND chat_grants.subject_id = ?`
+			const whereSql =
+				table === 'chat_grants'
+					? subject
+					: `grant_permissions.grant_id IN (SELECT id FROM chat_grants WHERE ${subject})`
+			return {
+				table,
+				whereSql,
+				qualifiedWhereSql: whereSql,
+				params: [input.personUserId ?? input.mcpUserId],
 				mutation: { kind: 'delete' },
 			}
 		}
@@ -1590,6 +1638,7 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	Record<string, ReadonlyArray<string>>
 > = {
 	build_provider_bindings: ['approved_by_user_id'],
+	chat_rooms: ['created_by', 'direct_user_id'],
 	community_activity_events: ['actor_user_id'],
 	durable_object_duration_daily: ['actor_user_id'],
 	usage_attribution_daily: ['actor_user_id'],
@@ -1605,6 +1654,7 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	package_codemod_runs: ['scope_user_id', 'initiated_by_user_id'],
 	credential_inventory_runs: ['initiated_by_user_id'],
 	grants: ['created_by_user_id'],
+	chat_grants: ['created_by_user_id'],
 	invites: ['invited_by_user_id', 'accepted_by_user_id'],
 	org_invite_links: ['created_by_user_id'],
 	org_memberships: ['invited_by_user_id'],

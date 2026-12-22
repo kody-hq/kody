@@ -184,6 +184,10 @@ export function parseMcpCallerContext(
 export function toMcpCallerContextWire(
 	context: McpCallerContext,
 ): McpCallerContextWire {
-	const { request: _request, ...wire } = context
+	const {
+		request: _request,
+		liveOAuthGrant: _liveOAuthGrant,
+		...wire
+	} = context
 	return wire
 }

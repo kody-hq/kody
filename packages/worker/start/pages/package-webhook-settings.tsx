@@ -26,6 +26,7 @@ import {
 	renderPackageWebhookCard as PackageWebhookCard,
 } from './package-webhook-card.tsx'
 import {
+	accountDisclosureCss,
 	AccountManagementMessage,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
@@ -185,7 +186,15 @@ export function PackageWebhookSettings({
 	return (
 		<div
 			ref={observeSection}
-			css={{ minBlockSize: 'clamp(20rem, calc(49rem - 36vw), 40rem)' }}
+			// Hold room for the card only while it loads. Kept after load, the
+			// reservation outgrows a short card on a phone and leaves a blank
+			// gap above Agent sessions.
+			css={{
+				minBlockSize:
+					status === 'loading'
+						? 'clamp(20rem, calc(49rem - 36vw), 40rem)'
+						: undefined,
+			}}
 		>
 			<AccountManagementPanel
 				id={packageWebhooksSectionId}
@@ -195,13 +204,8 @@ export function PackageWebhookSettings({
 				title="Webhooks"
 				description={
 					<>
-						Inbound webhook URLs this package declares in{' '}
-						<code>package.json#kody.webhooks</code>. Mint a URL here, copy it
-						into the provider that will POST to it, and rotate it if it leaks.
-						Turn it off from Triggers when it goes unused. Rotate keeps the
-						previous URL live for a short overlap so providers can finish
-						switching. Agents connected over MCP can mint and apply handles but
-						never see these URLs.
+						Inbound URLs this package declares in{' '}
+						<code>package.json#kody.webhooks</code>.
 					</>
 				}
 			>
@@ -235,6 +239,16 @@ export function PackageWebhookSettings({
 							{webhookDeclaredCount(webhooks)} declared ·{' '}
 							{webhooks.filter((x) => x.minted).length} minted
 						</p>
+						<details css={accountDisclosureCss}>
+							<summary>Minting and rotating</summary>
+							<p css={mutedCss}>
+								Mint a URL here, copy it into the provider that will POST to it,
+								and rotate it if it leaks. Turn it off from Triggers when it
+								goes unused. Rotate keeps the previous URL live for a short
+								overlap so providers can finish switching. Agents connected over
+								MCP can mint and apply handles but never see these URLs.
+							</p>
+						</details>
 						<div css={{ display: 'grid', gap: spacing.md }}>
 							{(showAllWebhooks
 								? webhooks

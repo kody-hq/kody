@@ -5,6 +5,11 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	expectServingMappingAuditCount,
+	readServingMappingAudit,
+	seedServingCredentialHistory,
+} from './serving-credential-history-test-fixture.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -511,12 +516,16 @@ test.each([
 	'renamed need',
 	'unchanged need',
 	'unique need mode',
+	'pending legacy mapping',
 	'ambiguous need mode',
 	'ambiguous compatible references',
 	'exact name among compatible references',
 	'removed mapping',
 	'previously removed mapping',
+	'previously declined mapping',
+	'previously changed mapping',
 	'declined mapping',
+	'denial in flight',
 	'revoked mapping',
 	'different credential',
 	'existing mapping',
@@ -616,7 +625,9 @@ test.each([
 			'backup',
 		)
 	const picks =
-		scenario === 'unique need mode' || scenario === 'removed mapping'
+		scenario === 'unique need mode' ||
+		scenario === 'pending legacy mapping' ||
+		scenario === 'removed mapping'
 			? ['legacy-mail']
 			: scenario === 'ambiguous need mode'
 				? ['legacy-mail', 'another-key']
@@ -638,32 +649,13 @@ test.each([
 		await db
 			.prepare("DELETE FROM credential_mappings WHERE id = 'explicit'")
 			.run()
-	if (scenario === 'previously removed mapping')
-		await site.env.AUDIT_DB.prepare(
-			`INSERT INTO org_audit_events (id, org_id, action, resource_type, resource_id, result, details_json, created_at)
-			VALUES ('past-removal', ?, 'credential.mapping.update', 'package', ?, 'success', '{"needKey":"mail","afterCredentialIds":null}', ?)`,
-		)
-			.bind(ownerId, packageId, now)
-			.run()
-	if (scenario === 'declined mapping') {
-		await db
-			.prepare(`INSERT INTO credential_mapping_proposals
-			(id, org_id, package_id, person_user_id, agent_credential_kind, agent_credential_id, proposal_json, created_at)
-			VALUES ('proposal', ?, ?, 'person-owner', 'cli', 'agent', '{}', ?)`)
-			.bind(ownerId, packageId, now)
-			.run()
-		await db
-			.prepare(`INSERT INTO approval_bundles (id, org_id, person_user_id, items_json, created_at)
-			VALUES ('bundle', ?, 'person-owner', '[]', ?)`)
-			.bind(ownerId, now)
-			.run()
-		await db
-			.prepare(`INSERT INTO approval_bundle_decisions
-			(bundle_id, item_key, decision, decided_by_user_id, decided_at, finalized_at)
-			VALUES ('bundle', 'credential-picks:proposal', 'denied', 'person-owner', ?, ?)`)
-			.bind(now, now)
-			.run()
-	}
+	await seedServingCredentialHistory(
+		site.env,
+		ownerId,
+		packageId,
+		now,
+		scenario,
+	)
 	if (scenario === 'pending owner approval')
 		await db
 			.prepare(
@@ -686,9 +678,12 @@ test.each([
 					'already declared',
 					'unchanged need',
 					'unique need mode',
+					'pending legacy mapping',
 					'ambiguous need mode',
 					'removed mapping',
 					'previously removed mapping',
+					'previously changed mapping',
+					'previously declined mapping',
 					'declined mapping',
 					'revoked mapping',
 					'different credential',
@@ -747,6 +742,7 @@ test.each([
 		[
 			'renamed need',
 			'unique need mode',
+			'pending legacy mapping',
 			'ambiguous need mode',
 			'ambiguous compatible references',
 		].includes(scenario)
@@ -788,7 +784,11 @@ test.each([
 	if (scenario === 'policy changed during proof') {
 		const prepare = db.prepare.bind(db)
 		const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
-			if (sql.startsWith('SELECT COUNT(*) AS count FROM credentials')) {
+			if (
+				sql.startsWith(
+					'SELECT COUNT(*) AS count FROM (SELECT 1 FROM credentials',
+				)
+			) {
 				spy.mockRestore()
 				site.sqlite.exec(
 					"UPDATE secret_entries SET inject_json = NULL WHERE id = 'legacy-mail'",
@@ -819,7 +819,10 @@ test.each([
 		'pending owner approval': ['mail'],
 		'removed mapping': ['mail'],
 		'previously removed mapping': ['mail'],
+		'previously changed mapping': ['mail'],
+		'previously declined mapping': ['mail'],
 		'declined mapping': ['mail'],
+		'denial in flight': ['mail'],
 		'revoked mapping': ['mail'],
 		'different credential': ['mail'],
 		'providerless Key with explicit provider': ['mail'],
@@ -828,16 +831,13 @@ test.each([
 		incomplete: [],
 		'unchanged need': [],
 		'ambiguous need mode': ['mailApi'],
+		'pending legacy mapping': ['mailApi'],
 	}
 	if (approvals[scenario]) {
 		const input = { db, orgId: ownerId, packageId, commit: 'commit-b' }
 		const keys = await loadLegacyMigrationApprovalKeys(input)
 		expect(keys).toEqual(new Set(approvals[scenario]))
 	}
-	const audit = () =>
-		query(
-			"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
-		)
 	if (
 		[
 			'positive',
@@ -859,7 +859,7 @@ test.each([
 				grandfathered_json: JSON.stringify({ hosts: [host], inject }),
 			},
 		])
-		const audited = (await audit()).results
+		const audited = (await readServingMappingAudit(db)).results
 		expect(audited).toEqual([
 			{
 				payload_json: expect.stringContaining('legacy_migration_grandfathered'),
@@ -869,9 +869,9 @@ test.each([
 		await advance()
 		const count = scenario === 'unique need mode' ? 2 : 1
 		expect((await mappings()).results).toHaveLength(count)
-		expect((await audit()).results).toHaveLength(1)
+		expect((await readServingMappingAudit(db)).results).toHaveLength(1)
 	} else {
-		expect((await audit()).results).toHaveLength(0)
+		await expectServingMappingAuditCount(db, scenario)
 		expect((await mappings()).results).toEqual(
 			picks && scenario !== 'removed mapping'
 				? [

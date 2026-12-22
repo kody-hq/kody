@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import type * as AccessControlModule from '#mcp/capabilities/access-control.ts'
 import type * as CapabilityRegistryModule from '#mcp/capabilities/registry.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as ExecuteTransportBudgetModule from '#mcp/execute-transport-budget.ts'
 import { runWithInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
 import type * as ObservabilityModule from '#mcp/observability.ts'
@@ -170,21 +170,24 @@ async function createGuestFixture() {
 	})
 	if (!created.ok) throw new Error('guest account creation failed')
 	const ownerId = created.personalOrgId
-	const callerContext = {
+	const callerContext = createMcpCallerContext({
 		baseUrl: 'https://kody.test',
+		source: { kind: 'mcp-oauth' },
 		user: {
 			userId: created.personId,
+			personalOrgId: ownerId,
 			email: created.email,
+			displayName: 'Guest',
 			guestExpiresAt: created.expiresAt,
 		},
-		storageContext: { sessionId: 'guest-session', userId: ownerId },
-		request: {
-			actor: { userId: created.personId, email: created.email },
-			org: { id: ownerId, slug: 'guest-org' },
-			credential: { kind: 'mcp-oauth', scopes: null },
-			membership: { role: 'owner' },
+		storageContext: {
+			sessionId: 'guest-session',
+			appId: null,
+			packageId: null,
+			storageId: null,
 		},
-	} as unknown as McpCallerContext
+		orgBinding: { org: { id: ownerId, slug: 'guest-org' }, role: 'owner' },
+	})
 	return { env, callerContext, ownerId }
 }
 

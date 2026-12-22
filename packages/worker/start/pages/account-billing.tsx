@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Disclosure } from '../components/disclosure.tsx'
 import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
@@ -494,8 +495,8 @@ export function AccountBillingPage({
 										title="Refer a friend"
 										description={
 											payload.org.personal
-												? 'Share your link. When someone signs up with it, or an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment, you both get one month of Pro once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
-												: `Share ${orgName}'s link. When someone signs up with it, or an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment, ${orgName} gets one month of Pro and so do they, once they verify their email and pay their first invoice (an owner of ${orgName} also needs a verified email). There is no cap. Rewards from this link go to ${orgName}, not your personal account; your personal link is on your personal billing page.`
+												? 'Share your link. When someone you refer pays their first invoice, you both get a month of Pro.'
+												: `Share ${orgName}'s link. When someone you refer pays their first invoice, ${orgName} and they each get a month of Pro.`
 										}
 									>
 										<div
@@ -594,6 +595,13 @@ export function AccountBillingPage({
 													No one has used this link yet.
 												</p>
 											)}
+											<Disclosure summary="How referrals work" tone="muted">
+												<p css={descriptionCss}>
+													{payload.org.personal
+														? 'A referral counts when someone signs up with your link, or when an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment. The month of Pro arrives once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
+														: `A referral counts when someone signs up with this link, or when an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment. The month of Pro arrives once they verify their email and pay their first invoice, and an owner of ${orgName} also needs a verified email. There is no cap. Rewards go to ${orgName}, not your personal account; your personal link is on your personal billing page.`}
+												</p>
+											</Disclosure>
 										</div>
 									</AccountManagementPanel>
 

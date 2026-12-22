@@ -800,6 +800,7 @@ async function runWebsiteAuthentication({
 			attribution: signupAttribution,
 		})
 		await maybeGrantSignupWelcomeCredits({
+			env,
 			db: env.APP_DB,
 			userId: record.personalOrgId,
 		})
@@ -985,6 +986,7 @@ async function runWebsiteAuthentication({
 		stableUserId,
 	})
 	await reconcileSignupWelcomeCreditsIfPending({
+		env,
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(liveUserRecord),
 	})

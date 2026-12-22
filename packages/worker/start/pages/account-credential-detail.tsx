@@ -9,6 +9,7 @@ import { Textarea } from '../components/input.tsx'
 import { useCredentialMutation } from '../credential-mutation.ts'
 import { saveCredentialRequestProfile } from '#start/server/credential-placement'
 import {
+	accountDisclosureCss,
 	IdValue,
 	MetadataGrid,
 	TimestampValue,
@@ -99,7 +100,7 @@ function CredentialRequestProfileEditor(props: {
 			}),
 	)
 	return (
-		<details>
+		<details css={accountDisclosureCss}>
 			<summary>Approve an exact request</summary>
 			<form
 				css={{ display: 'grid', gap: spacing.sm }}

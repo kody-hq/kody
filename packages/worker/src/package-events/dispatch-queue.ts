@@ -1,5 +1,10 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { deliverChatNotice } from '#worker/chat/notification-delivery.ts'
+import {
+	parseChatNoticeQueueMessage,
+	type ChatNoticeQueueMessage,
+} from '#worker/chat/notifications.ts'
 import { deliverPackageEvent } from '#worker/package-invocations/service.ts'
 import {
 	continueDeferredPackageInvocation,
@@ -217,6 +222,19 @@ type DeferredPackageEvent = {
 	body: unknown
 }
 
+type DispatchMessage =
+	| PackageEventsDispatchQueueMessage
+	| ChatNoticeQueueMessage
+
+function parseDispatchMessage(body: unknown): DispatchMessage | null {
+	return body &&
+		typeof body === 'object' &&
+		'kind' in body &&
+		body.kind === 'chat-notice'
+		? parseChatNoticeQueueMessage(body)
+		: parsePackageEventsDispatchQueueMessage(body)
+}
+
 async function handlePackageEventsQueueMessages(
 	messages: Array<Message<unknown>>,
 	env: Env,
@@ -228,7 +246,7 @@ async function handlePackageEventsQueueMessages(
 	const deferred: Array<DeferredPackageEvent> = []
 	for (const queueMessage of messages) {
 		const continuation = readPackageInvocationContinuation(queueMessage.body)
-		const message = parsePackageEventsDispatchQueueMessage(
+		const message = parseDispatchMessage(
 			continuation ? continuation.body : queueMessage.body,
 		)
 		if (!message) {
@@ -269,15 +287,20 @@ async function handlePackageEventsQueueMessages(
 			await deferPackageEvent(queueMessage, message, env)
 			continue
 		}
+		const sourcePackageId =
+			'source' in message ? message.source.packageId : message.packageId
 		try {
-			const result = await deliverPackageEvent({
+			const delivery = {
 				env,
-				baseUrl,
-				message,
 				deferInProgressInvocations: true,
 				subscriptionOnly: continuation !== null,
-				waitUntil: (promise) => ctx.waitUntil(promise),
-			}).catch(async (error: unknown) => {
+				waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise),
+			}
+			const result = await (
+				'kind' in message
+					? deliverChatNotice({ ...delivery, message })
+					: deliverPackageEvent({ ...delivery, baseUrl, message })
+			).catch(async (error: unknown) => {
 				if (
 					await continueDeferredPackageInvocation({
 						error,
@@ -305,7 +328,7 @@ async function handlePackageEventsQueueMessages(
 				console.error('package-events-dispatch-subscribers-failed', {
 					queueMessageId: queueMessage.id,
 					topic: message.topic,
-					sourcePackageId: message.source.packageId,
+					sourcePackageId,
 					failed: result.failed,
 					delivered: result.delivered,
 				})
@@ -315,7 +338,7 @@ async function handlePackageEventsQueueMessages(
 			console.error('package-events-dispatch-queue-processing-failed', {
 				queueMessageId: queueMessage.id,
 				topic: message.topic,
-				sourcePackageId: message.source.packageId,
+				sourcePackageId,
 				error,
 			})
 			queueMessage.retry({
@@ -393,7 +416,7 @@ async function sendDeferredPackageEvents(
  */
 async function deferPackageEvent(
 	queueMessage: Message<unknown>,
-	message: PackageEventsDispatchQueueMessage,
+	message: DispatchMessage,
 	env: Env,
 ) {
 	const deferrals = message.deferrals ?? 0
@@ -403,7 +426,7 @@ async function deferPackageEvent(
 		...message,
 		deferrals: deferrals + 1,
 		...(priorAttempts > 0 ? { priorAttempts } : {}),
-	} satisfies PackageEventsDispatchQueueMessage
+	} satisfies DispatchMessage
 	try {
 		await withDeadline(
 			{
@@ -432,7 +455,7 @@ async function deferPackageEvent(
 /** Deliveries of this event that failed, across every time it was put back. */
 function failedAttempts(
 	queueMessage: Message<unknown>,
-	message: PackageEventsDispatchQueueMessage,
+	message: DispatchMessage,
 ) {
 	return (message.priorAttempts ?? 0) + queueMessage.attempts - 1
 }

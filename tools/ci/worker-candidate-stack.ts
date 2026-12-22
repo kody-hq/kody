@@ -339,12 +339,24 @@ export async function prepareCandidateStack(input: {
 	commit: string
 	requireExisting?: boolean
 	migrateRehearsal?: boolean
+	approvedPlatformTag?: string
 }) {
 	const { stack, root, tree, commit } = input
 	const started = performance.now()
 	assertCandidateStack(stack)
 	if (input.migrateRehearsal && stack === candidateStack)
 		throw new Error('Automatic migrations are only allowed for rehearsals.')
+	const { approvedPlatformTag } = input
+	if (
+		approvedPlatformTag &&
+		(stack !== candidateStack ||
+			process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+			process.env.GITHUB_REF !== 'refs/heads/main' ||
+			process.env.GITHUB_SHA !== commit)
+	)
+		throw new Error(
+			'Candidate platform migrations require a manual Deploy of the selected main commit.',
+		)
 	const artifactsToken = candidateArtifactsToken()
 	const account = candidateAccount()
 	await readReleaseBundles(root, tree)
@@ -370,6 +382,8 @@ export async function prepareCandidateStack(input: {
 	const entry = resources.get('origin_entry')
 	const reason = resources.get('origin_deploy_reason')
 	const plan = `${mode ?? 'unknown'} (${entry ?? 'unknown'} entry): ${reason ?? 'No classifier reason reported.'}`
+	if (approvedPlatformTag && mode !== 'steady')
+		throw new Error('Only an existing candidate platform can be migrated.')
 	if (input.requireExisting && mode !== 'steady')
 		throw new Error(
 			`Run a normal rehearsal to establish a live baseline first. Preview plan: ${plan}`,
@@ -627,19 +641,36 @@ export async function prepareCandidateStack(input: {
 		platform: await target('platform'),
 		runtime: await target('runtime'),
 	}
-	if (mode === 'steady' && input.migrateRehearsal) {
+	if (mode === 'steady' && (input.migrateRehearsal || approvedPlatformTag)) {
+		// The fixed CI candidate cannot use the automatic rehearsal path.
+		// A manual approval covers only the named platform tag, never siblings.
+		if (
+			approvedPlatformTag &&
+			targets.platform.migrations?.at(-1)?.tag !== approvedPlatformTag
+		)
+			throw new Error(
+				'The approved tag must match the candidate platform migration head.',
+			)
 		const pending = await Promise.all(
 			releaseWorkers.map(async (worker) => {
 				const { migrations } = targets[worker]
+				if (approvedPlatformTag && worker !== 'platform') return false
 				if (!migrations?.length) return false
 				const name = candidateWorkerName(stack, worker)
 				const { result } = await cloudflareApiRequest<{
 					default_environment?: { script?: { migration_tag?: string } }
 				}>({ ...account, pathname: `/workers/services/${name}` })
-				return needsAdditiveRehearsalMigration(
-					migrations,
-					result?.default_environment?.script?.migration_tag,
+				const applied = result?.default_environment?.script?.migration_tag
+				const migrate = needsAdditiveRehearsalMigration(migrations, applied)
+				if (
+					approvedPlatformTag &&
+					migrate &&
+					migrations.at(-2)?.tag !== applied
 				)
+					throw new Error(
+						'Approval covers a single pending candidate platform migration.',
+					)
+				return migrate
 			}),
 		)
 		for (const [index, worker] of releaseWorkers.entries()) {
@@ -648,7 +679,7 @@ export async function prepareCandidateStack(input: {
 			console.log(`Applying additive Durable Object migrations to ${name}.`)
 			await deployBundle(
 				targets[worker],
-				`Could not migrate isolated rehearsal Worker ${name}`,
+				`Could not migrate isolated preview Worker ${name}`,
 			)
 		}
 	}

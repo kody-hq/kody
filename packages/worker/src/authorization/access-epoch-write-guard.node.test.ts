@@ -42,6 +42,7 @@ type Invalidation =
 const writers: Record<string, Invalidation> = {
 	'admin/personal-org-repair.ts': 'same-batch-bump',
 	'orgs/access-writes.ts': 'same-batch-bump',
+	'orgs/grant-permissions.ts': 'same-batch-bump',
 	'orgs/offboarding.ts': 'same-batch-bump',
 	'org-transfer/batch.ts': 'same-batch-bump',
 	'orgs/convert-personal-org.ts': 'same-batch-bump',
@@ -64,6 +65,7 @@ const writers: Record<string, Invalidation> = {
 const genericWriters = new Set([
 	'orgs/soft-delete.ts',
 	'account/data-targets.ts',
+	'profiles/creator-grants.ts',
 ])
 const genericWritePattern = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+\$\{/
 
@@ -111,7 +113,10 @@ test('every module that writes an access table is a known writer with a document
 		const mentionsTables = accessEpochGuardedTables.some((table) =>
 			new RegExp(`'${table}'`).test(source),
 		)
-		if (genericWritePattern.test(source) && mentionsTables) {
+		if (
+			genericWritePattern.test(source) &&
+			(mentionsTables || source.includes('grantTableForResource('))
+		) {
 			tables.add('${table}')
 		}
 		if (tables.size > 0) found.set(file, tables)

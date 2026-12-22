@@ -46,6 +46,7 @@ import {
 	viewFilterOptions,
 } from './account-activity-shared.ts'
 import {
+	accountDisclosureCss,
 	AccountManagementMessage,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -270,32 +271,40 @@ export function AccountActivityPage({
 				description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 				currentHref={currentHref}
 			/>
-			<figure
-				css={{
-					display: 'grid',
-					gap: spacing.sm,
-					justifyItems: 'start',
-					margin: 0,
-					maxWidth: '46rem',
-				}}
-			>
-				<blockquote
+			{/* The prompt is for the agent; people need the button, not the text. */}
+			<div css={{ display: 'grid', gap: spacing.xs, maxWidth: '46rem' }}>
+				<div
 					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						lineHeight: 1.5,
+						display: 'flex',
+						flexWrap: 'wrap',
+						alignItems: 'center',
+						gap: spacing.sm,
 					}}
 				>
-					{reviewPrompt}
-				</blockquote>
-				<CopyTextButton
-					value={reviewPrompt}
-					idleLabel="Copy prompt"
-					variant="ghost"
-					size="sm"
-				/>
-			</figure>
+					<p css={{ margin: 0, color: colors.textMuted }}>
+						Ask your agent to triage open errors.
+					</p>
+					<CopyTextButton
+						value={reviewPrompt}
+						idleLabel="Copy prompt"
+						variant="ghost"
+						size="sm"
+					/>
+				</div>
+				<details css={accountDisclosureCss}>
+					<summary>Show prompt</summary>
+					<blockquote
+						css={{
+							margin: 0,
+							color: colors.textMuted,
+							fontSize: typography.fontSize.sm,
+							lineHeight: 1.5,
+						}}
+					>
+						{reviewPrompt}
+					</blockquote>
+				</details>
+			</div>
 
 			{message ? (
 				<AccountManagementMessage tone="error">
@@ -354,20 +363,24 @@ export function AccountActivityPage({
 						))}
 					</div>
 
-					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
-					>
-						Ad-hoc execute runs are kept on success and on failure, the same as
-						jobs and webhooks. Run records are kept for about {retentionDays}{' '}
-						days. Open errors is the default view. Recent runs lists the last 7
-						days across successes, running work, and errors. Ignored and
-						resolved errors stay hidden from Open errors until you change the
-						triage filter.
-					</p>
+					<details css={accountDisclosureCss}>
+						<summary>What is listed and for how long</summary>
+						<p
+							css={{
+								margin: 0,
+								color: colors.textMuted,
+								fontSize: typography.fontSize.sm,
+								maxWidth: '46rem',
+							}}
+						>
+							Ad-hoc execute runs are kept on success and on failure, the same
+							as jobs and webhooks. Run records are kept for about{' '}
+							{retentionDays} days. Open errors is the default view. Recent runs
+							lists the last 7 days across successes, running work, and errors.
+							Ignored and resolved errors stay hidden from Open errors until you
+							change the triage filter.
+						</p>
+					</details>
 
 					{showRunNotFound ? (
 						<AccountManagementMessage tone="error">

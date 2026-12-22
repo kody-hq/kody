@@ -119,9 +119,11 @@ export default async function main(input) {
 	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
 		timeout: 15_000,
 	})
-	await expect(
-		page.getByRole('link', { name: 'Back to package' }),
-	).toHaveAttribute('href', repoHref + installOrgQuery)
+	// The Repo tab is the way back, and keeps the install org.
+	await expect(nav.getByTestId('package-repo-nav-repo')).toHaveAttribute(
+		'href',
+		repoHref + installOrgQuery,
+	)
 	await page.mouse.move(0, 0)
 
 	const originalViewport = page.viewportSize()!

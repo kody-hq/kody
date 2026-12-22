@@ -19,21 +19,28 @@ test('every experiments-audience flag is in the self-serve registry or says why 
 	expect(missing).toEqual([])
 })
 
-test('every self-serve experiment names a real flag that is off by default', () => {
+test('self-serve experiments are off by default outside the opted-in audience', () => {
 	for (const experiment of selfServeExperiments) {
 		const definition = featureFlagDefinitions.find(
 			(flag) => flag.key === experiment.flagKey,
 		)
-		expect({
-			id: experiment.id,
-			defaultEnabled: definition?.defaultEnabled,
-		}).toEqual({
-			id: experiment.id,
-			defaultEnabled: false,
-		})
+		expect(definition, experiment.id).toBeDefined()
+		if (definition?.defaultEnabled)
+			expect(definition).toMatchObject({
+				defaultAudience: 'experiments_opt_in',
+			})
 	}
 	const ids = selfServeExperiments.map((e) => e.id)
 	expect(new Set(ids).size).toBe(ids.length)
+})
+
+test('Chat is on for experimenters without a global rollout row', () => {
+	expect(
+		featureFlagDefinitions.find((flag) => flag.key === 'kody-chat'),
+	).toMatchObject({
+		defaultEnabled: true,
+		defaultAudience: 'experiments_opt_in',
+	})
 })
 
 test('every self-serve experiment has a served guide, a nav entry, and a docs/use page', () => {

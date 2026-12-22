@@ -1,7 +1,10 @@
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	loadPublishedSourceSnapshot,
+	publishedSourceSnapshotFilesMatch,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	servingCommitForSource,
 	toPinnedSourceView,
@@ -45,6 +48,49 @@ export async function scanLegacyPlaceholderSites(
 		executableSites: sites,
 	})
 	return { sites, complete: unparsedModules === 0 }
+}
+
+export async function findExactServingRollback(input: {
+	env: Env
+	source: EntitySourceRow
+	files: Record<string, string>
+}) {
+	const { source } = input
+	if (!source.serving_commit) return { kind: 'no_match' } as const
+	try {
+		const history = await input.env.APP_DB.prepare(
+			`SELECT previous_serving_commit FROM entity_sources
+		WHERE id = ? AND user_id = ? AND entity_id = ? AND repo_id = ?
+			AND serving_commit = ? AND previous_serving_commit IS NOT NULL
+			AND deleted_at IS NULL`,
+		)
+			.bind(
+				source.id,
+				source.user_id,
+				source.entity_id,
+				source.repo_id,
+				source.serving_commit,
+			)
+			.first<{ previous_serving_commit: string }>()
+		if (!history) return { kind: 'no_match' } as const
+		const prior = await readLegacyPlaceholderBaseline({
+			...input,
+			servingCommit: history.previous_serving_commit,
+		})
+		if (!prior) return { kind: 'unavailable' } as const
+		if (
+			prior.repoId !== source.repo_id ||
+			prior.entityId !== source.entity_id ||
+			prior.manifestPath !== source.manifest_path ||
+			prior.sourceRoot !== source.source_root ||
+			!publishedSourceSnapshotFilesMatch(prior, input.files)
+		)
+			return { kind: 'no_match' } as const
+		return { kind: 'match', commit: history.previous_serving_commit } as const
+	} catch (error) {
+		reportHandledError('legacy-placeholder-publish-rollback', error)
+		return { kind: 'unavailable' } as const
+	}
 }
 
 export async function scanLegacyMigrationSites(files: Record<string, string>) {

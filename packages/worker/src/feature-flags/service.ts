@@ -411,6 +411,74 @@ export async function isFeatureEnabled(
 	return (await evaluateFeatureFlag(db, key, userId, orgContext)).enabled
 }
 
+/**
+ * Re-evaluate a delivery audience in one D1 read. Long-lived connections and
+ * delayed notifications must not reuse the initiating request's flag memo.
+ * Use the same numeric rollout subject and org membership rules as the
+ * single-user path. An outside grantee cannot inherit a team's override.
+ */
+export async function enabledPeopleForFeature(
+	db: D1Database,
+	key: FeatureFlagKey,
+	orgId: string,
+	people: ReadonlyArray<string>,
+) {
+	const enabled = new Set<string>()
+	if (!people.length) return enabled
+	const rows = await db
+		.prepare(
+			`SELECT u.id, u.stable_user_id, u.experiments_opt_in,
+			f.enabled, f.rollout_percent, f.audience,
+			v.enabled AS user_enabled, g.enabled AS org_enabled
+		FROM users u
+		LEFT JOIN feature_flags f ON f.key = ?1
+		LEFT JOIN feature_flag_user_overrides v ON v.flag_key = ?1 AND v.user_id = u.id
+		LEFT JOIN orgs o ON o.id = ?2${andActiveOrgSql('o')}
+		LEFT JOIN feature_flag_org_overrides g ON g.org_id = o.id AND g.flag_key = ?1
+			AND (u.personal_org_id = o.id OR EXISTS (
+				SELECT 1 FROM org_memberships m WHERE m.org_id = o.id
+				AND m.user_id = u.stable_user_id${andLiveDeletedAtSql('m')}
+			))
+		WHERE u.stable_user_id IN (SELECT value FROM json_each(?3))
+		AND u.deleted_at IS NULL AND u.deleting_at IS NULL AND u.suspended_at IS NULL`,
+		)
+		.bind(key, orgId, JSON.stringify(people))
+		.all<{
+			id: number
+			stable_user_id: string
+			experiments_opt_in: number
+			enabled: number | null
+			rollout_percent: number | null
+			audience: string | null
+			user_enabled: number | null
+			org_enabled: number | null
+		}>()
+	const { defaultEnabled } = getFeatureFlagDefinition(key)
+	const defaultAudience = getFeatureFlagDefaultAudience(key)
+	for (const row of rows.results) {
+		const evaluation = evaluateFlagState({
+			key,
+			rolloutSubject: row.id,
+			overrideEnabled:
+				row.user_enabled === null ? null : row.user_enabled === 1,
+			orgEnabled: row.org_enabled === null ? null : row.org_enabled === 1,
+			global:
+				row.enabled === null
+					? null
+					: {
+							enabled: row.enabled === 1,
+							rolloutPercent: row.rollout_percent,
+							audience: normalizeAudience(row.audience),
+						},
+			defaultEnabled,
+			defaultAudience,
+			experimentsOptIn: row.experiments_opt_in === 1,
+		})
+		if (evaluation.enabled) enabled.add(row.stable_user_id)
+	}
+	return enabled
+}
+
 type GlobalEvaluationRow = {
 	key: string
 	enabled: number

@@ -1,0 +1,28 @@
+{
+  "name": "@your-org/chat-source",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./append": "./append.ts",
+    "./ingest": "./ingest.ts",
+    "./meet": "./meet.ts"
+  },
+  "kody": {
+    "id": "chat-source",
+    "capabilities": [
+      "chatUpload",
+      "chatStream"
+    ],
+    "description": "Append authorized context from an integration to one Kody Chat room.",
+    "webhooks": [
+      {
+        "name": "ingest",
+        "export": "./ingest",
+        "responseMode": "sync",
+        "verification": {
+          "type": "url-secret"
+        }
+      }
+    ]
+  }
+}
