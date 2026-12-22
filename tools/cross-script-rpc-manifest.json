@@ -1075,6 +1075,9 @@
 			"deleteWorkflowProjectionIfCreating": [
 				"(input: { id: string; }): Promise<{ deleted: boolean; }>"
 			],
+			"executionCounts": [
+				"(input?: ExecutionCountsQuery): Promise<ExecutionCountsResult> /* resolves: packages/worker/src/run-records/execution-counts.ts:ExecutionCountsResult, packages/worker/src/run-records/execution-counts.ts:ExecutionCountsQuery */"
+			],
 			"exportRunHistoryPage": [
 				"(input: { afterId: string | null; limit: number; }): Promise<RunHistoryTransferPage> /* resolves: packages/worker/src/run-records/run-log-do.ts:RunHistoryTransferPage */"
 			],
@@ -1153,6 +1156,9 @@
 			],
 			"packageAppCpuSummary": [
 				"(): Promise<PackageAppCpuSummary> /* resolves: packages/worker/universal/package-app-cpu-samples.ts:PackageAppCpuSummary */"
+			],
+			"platformExecutionCountsSlice": [
+				"(input: { sinceDay: string; sinceMonthDay: string; }): Promise<PlatformOrgExecutionCountsSlice> /* resolves: packages/worker/src/run-records/execution-counts.ts:PlatformOrgExecutionCountsSlice */"
 			],
 			"recordExternalWrite": [
 				"(input: { runId: string; write: RunExternalWrite; }): Promise<{ recorded: number; }> /* resolves: packages/worker/src/run-records/external-writes.ts:RunExternalWrite */"
@@ -3531,6 +3537,30 @@
 		"packages/worker/src/run-records/admin-insights-snapshot.ts:RunLogAdminInsightsWorkflowStatusCount": [
 			"type RunLogAdminInsightsWorkflowStatusCount = {\n    status: string;\n    count: number;\n};"
 		],
+		"packages/worker/src/run-records/execution-counts.ts:DurableExecutionCountSurface": [
+			"export type DurableExecutionCountSurface = (typeof durableExecutionCountSurfaces)[number]; /* resolves: typeof packages/worker/src/run-records/execution-counts.ts:durableExecutionCountSurfaces */"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:ExecutionCountBucket": [
+			"export type ExecutionCountBucket = ExecutionCountTotals & {\n    bucket: string;\n    bySurface: Record<string, ExecutionCountTotals>;\n    byLocationKind: Record<ExecutionLocationKind, ExecutionCountTotals>;\n}; /* resolves: packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind, packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals */"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:ExecutionCountByRanOn": [
+			"type ExecutionCountByRanOn = ExecutionCountTotals & {\n    ranOn: string;\n    kind: ExecutionLocationKind;\n}; /* resolves: packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind */"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals": [
+			"export type ExecutionCountTotals = {\n    total: number;\n    success: number;\n    error: number;\n    totalDurationMs: number;\n};"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:ExecutionCountsQuery": [
+			"export type ExecutionCountsQuery = {\n    since?: string | null;\n    until?: string | null;\n    granularity?: 'day' | 'month';\n    surface?: DurableExecutionCountSurface | null;\n    ranOn?: string | null;\n}; /* resolves: packages/worker/src/run-records/execution-counts.ts:DurableExecutionCountSurface */"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:ExecutionCountsResult": [
+			"export type ExecutionCountsResult = {\n    lifetime: ExecutionCountTotals & {\n        bySurface: Record<string, ExecutionCountTotals>;\n        byLocationKind: Record<ExecutionLocationKind, ExecutionCountTotals>;\n        byRanOn: Array<ExecutionCountByRanOn>;\n    };\n    window: {\n        since: string;\n        until: string;\n        granularity: 'day' | 'month';\n        totals: ExecutionCountTotals;\n        buckets: Array<ExecutionCountBucket>;\n    };\n    countsSince: string | null;\n    countedSurfaces: ReadonlyArray<DurableExecutionCountSurface>;\n}; /* resolves: packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind, packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionCountByRanOn, packages/worker/src/run-records/execution-counts.ts:ExecutionCountTotals, packages/worker/src/run-records/execution-counts.ts:ExecutionCountBucket, packages/worker/src/run-records/execution-counts.ts:DurableExecutionCountSurface */"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind": [
+			"export type ExecutionLocationKind = 'cloud' | 'context' | 'local';"
+		],
+		"packages/worker/src/run-records/execution-counts.ts:PlatformOrgExecutionCountsSlice": [
+			"export type PlatformOrgExecutionCountsSlice = {\n    lifetime: Array<{\n        surface: string;\n        locationKind: ExecutionLocationKind;\n        status: 'success' | 'error';\n        count: number;\n        totalDurationMs: number;\n    }>;\n    daily: Array<{\n        day: string;\n        surface: string;\n        locationKind: ExecutionLocationKind;\n        status: 'success' | 'error';\n        count: number;\n        totalDurationMs: number;\n    }>;\n    monthly: Array<{\n        month: string;\n        surface: string;\n        locationKind: ExecutionLocationKind;\n        status: 'success' | 'error';\n        count: number;\n        totalDurationMs: number;\n    }>;\n}; /* resolves: packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind, packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind, packages/worker/src/run-records/execution-counts.ts:ExecutionLocationKind */"
+		],
 		"packages/worker/src/run-records/external-writes.ts:RunExternalWrite": [
 			"export type RunExternalWrite = {\n    method: string;\n    target: string;\n    status: number;\n    at: string;\n};"
 		],
@@ -4074,6 +4104,9 @@
 		],
 		"typeof packages/worker/src/repo/types.ts:repoSessionRowSchema": [
 			"z.ZodObject<{ id: z.ZodString; user_id: z.ZodString; source_id: z.ZodString; source_repo_id: z.ZodString; session_branch: z.ZodString; source_branch: z.ZodString; base_commit: z.ZodString; source_root: z.ZodString; conversation_id: z.ZodNullable<z.ZodString>; status: z.ZodEnum<{ active: \"active\"; published: \"published\"; discarded: \"discarded\"; }>; expires_at: z.ZodNullable<z.ZodString>; last_checkpoint_at: z.ZodNullable<z.ZodString>; last_checkpoint_commit: z.ZodNullable<z.ZodString>; last_check_run_id: z.ZodNullable<z.ZodString>; last_check_tree_hash: z.ZodNullable<z.ZodString>; created_at: z.ZodString; updated_at: z.ZodString; }, z.core.$strip>"
+		],
+		"typeof packages/worker/src/run-records/execution-counts.ts:durableExecutionCountSurfaces": [
+			"readonly [\"execute\", \"job\", \"workflow\", \"webhook\", \"subscription\", \"app_fetch\", \"app_realtime\"]"
 		],
 		"typeof packages/worker/src/run-records/package-invocation-state.ts:packageInvocationState": [
 			"import(\"xstate\").StateMachine<import(\"xstate\").MachineContext, import(\"xstate\").InferEvents<{ readonly CLAIM: import(\"xstate\").TypeSchema<{}>; readonly COMPLETE: import(\"xstate\").TypeSchema<{}>; readonly FAIL: import(\"xstate\").TypeSchema<{}>; }>, { [x: string]: import(\"xstate\").AnyActor; }, \"failed\" | \"completed\" | \"in_progress\", string, unknown, undefined, { type: string; }, never, { input: undefined; } & { id: \"package_invocation_ledger.status\"; } & { initial: \"in_progress\"; } & { states: { readonly in_progress: { input: undefined; }; readonly completed: { input: undefined; } & { type: \"final\"; }; readonly failed: { input: undefined; } & { type: \"final\"; }; }; } & { schemas: { events: Omit<{}, \"CLAIM\" | \"COMPLETE\" | \"FAIL\"> & { readonly CLAIM: import(\"xstate\").TypeSchema<{}>; readonly COMPLETE: import(\"xstate\").TypeSchema<{}>; readonly FAIL: import(\"xstate\").TypeSchema<{}>; }; }; }, {}, {}, {}, {}, never, never> & { readonly id: \"package_invocation_ledger.status\"; readonly version: undefined; }"

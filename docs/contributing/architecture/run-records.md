@@ -199,6 +199,34 @@ re-executes.
   state); deletion runs `clearAll`. DR does not stage this DO, so losing it
   risks duplicate replays ([disaster recovery](../disaster-recovery.md)).
 
+## Durable execution counts
+
+`execution_counts_lifetime` and `execution_day_counts` in RunLog keep durable,
+non-pruned totals for every finished top-level execution across cloud, connected
+machines (`context:<id>`), and CLI local runs (`local`).
+
+- **What counts:** finished top-level runs (`parent_run_id IS NULL`,
+  `status IN ('success', 'error')`) on `execute`, `job`, `workflow`, `webhook`,
+  `subscription`, `app_fetch`, and `app_realtime`. Saved-package `export` runs
+  and nested child runs are excluded so one logical execution is never
+  double-counted.
+- **Idempotency:** `runs.counted_execution` stores each run's active
+  `(day, surface, ran_on, status, duration_ms)` contribution. Retries, replays,
+  fallback chains, and late finishes move that single contribution in place
+  without double counting.
+- **Retention survival:** 30-day and 2,000-run retention evicts `runs` rows and
+  prunes `run_day_counts` / `run_location_day_counts`, but never prunes
+  `execution_counts_lifetime` or `execution_day_counts`. Only account deletion
+  (`clearAll`) clears them. Warm upgrades from schema < 28 backfill retained
+  finished runs once and record the earliest covered UTC day in
+  `run_log_meta.execution_counts_since`.
+- **Read-only capabilities:** `runExecutionCounts` (`job:read`, org-scoped)
+  reads one org's lifetime and daily/monthly totals directly from its RunLog DO.
+  `adminPlatformExecutionCounts` (site-admin only) reads a content-free hourly
+  KV snapshot (`admin-platform-execution-counts:v1`, refreshed in the
+  `usage_aggregation` scheduled lane) that strips org IDs and machine context
+  IDs.
+
 ## Invariant: state vs history
 
 Entity rows hold current state; run records hold history. D1 `jobs` keeps
