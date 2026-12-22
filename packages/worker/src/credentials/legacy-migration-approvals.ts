@@ -4,9 +4,12 @@ import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
 } from '#worker/orgs/org-audit-outbox.ts'
+import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
+	findExactServingRollback,
 	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
+	scanLegacyPlaceholderSites,
 } from './legacy-migration-sites.ts'
 
 const livePackageSource = `
@@ -61,14 +64,55 @@ export async function planServingLegacyMigrationApprovals(input: {
 			servingCommit: source.serving_commit,
 		}),
 	])
-	if (!next || !baseline) return []
+	if (!next) return []
+	const nextSource = {
+		...source,
+		manifest_path: next.manifestPath,
+		source_root: next.sourceRoot,
+	}
+	const rollback = await findExactServingRollback({
+		env,
+		source: nextSource,
+		files: next.files,
+	})
+	if (rollback.kind === 'unavailable') {
+		const { files } = packageSourceFiles({
+			source: nextSource,
+			files: next.files,
+		})
+		const scan = await scanLegacyPlaceholderSites(files)
+		if (!scan.complete || scan.sites.size > 0)
+			throw new Error('Could not verify legacy credential rollback history.')
+	}
+	const db = env.APP_DB
+	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
+		AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)`
+	const copyPending = (from: string, needKeys: ReadonlyArray<string> | null) =>
+		db
+			.prepare(
+				`INSERT INTO legacy_credential_migration_approvals
+				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
+			SELECT ?2, ?1, ?3, ?4, a.need_key, a.baseline_commit_sha
+			FROM legacy_credential_migration_approvals a
+			WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
+				AND a.commit_sha = ?5 AND a.approved = 0
+				AND (?6 IS NULL OR a.need_key IN (SELECT value FROM json_each(?6)))
+				AND ${guarded}
+			ON CONFLICT DO NOTHING`,
+			)
+			.bind(
+				source.entity_id,
+				source.user_id,
+				source.id,
+				commit,
+				from,
+				needKeys === null ? null : JSON.stringify(needKeys),
+			)
+	if (rollback.kind === 'match') return [copyPending(rollback.commit, null)]
+	if (!baseline) return []
 	const evidence = await readLegacyMigrationEvidence({
 		env,
-		source: {
-			...source,
-			manifest_path: next.manifestPath,
-			source_root: next.sourceRoot,
-		},
+		source: nextSource,
 		nextCommit: commit,
 		files: next.files,
 		baseline,
@@ -109,30 +153,8 @@ export async function planServingLegacyMigrationApprovals(input: {
 				)
 		: { ok: false as const }
 	const proofs = proof.ok ? proof.bindings : []
-	const db = env.APP_DB
-	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
-		AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)`
 	return [
-		db
-			.prepare(
-				`INSERT INTO legacy_credential_migration_approvals
-				(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
-			SELECT ?2, ?1, ?3, ?4, a.need_key, a.baseline_commit_sha
-			FROM legacy_credential_migration_approvals a
-			WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
-				AND a.commit_sha = ?5 AND a.approved = 0
-				AND a.need_key IN (SELECT value FROM json_each(?6))
-				AND ${guarded}
-			ON CONFLICT DO NOTHING`,
-			)
-			.bind(
-				source.entity_id,
-				source.user_id,
-				source.id,
-				commit,
-				evidence.servingCommit,
-				JSON.stringify(evidence.declaredNeedKeys),
-			),
+		copyPending(evidence.servingCommit, evidence.declaredNeedKeys),
 		db
 			.prepare(
 				`INSERT INTO legacy_credential_migration_approvals
