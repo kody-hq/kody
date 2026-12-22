@@ -74,6 +74,7 @@ function fingerprintOf(
 			changes: resolved.map((change) => [
 				change.target,
 				change.needKey,
+				change.need,
 				change.beforeCredentialIds,
 				change.before?.map((ref) => [ref.id, ref.name, ref.scope]) ?? null,
 				change.after.map((ref) => [ref.id, ref.name, ref.scope]),
@@ -117,7 +118,7 @@ async function resolveLegacyMigrationApproval(
 		packageId: scope.savedPackage.id,
 		commit: source.serving_commit,
 	})
-	let needKeys = [...proposed.values()]
+	const needKeys = [...proposed.values()]
 		.filter(
 			(change) =>
 				!change.error &&
@@ -132,27 +133,27 @@ async function resolveLegacyMigrationApproval(
 		request: scope.request,
 	})
 	if (!access.isOwner) return null
-	if (source.serving_commit !== source.published_commit) {
-		const servingNeeds = savedCredentialNeeds(
-			await loadPublishedCredentialNeeds({
-				env: scope.env,
-				userId: scope.savedPackage.userId,
-				sourceId: source.id,
-				source: toPinnedSourceView(source, source.serving_commit),
-				request: scope.request,
-			}),
+	const servingNeeds = savedCredentialNeeds(
+		await loadPublishedCredentialNeeds({
+			env: scope.env,
+			userId: scope.savedPackage.userId,
+			sourceId: source.id,
+			source: toPinnedSourceView(source, source.serving_commit),
+			request: scope.request,
+		}),
+	)
+	const matchingKeys = needKeys.filter((key) => {
+		const serving = servingNeeds.find((need) => need.key === key)
+		const reviewed = scope.needs.find((need) => need.key === key)
+		return (
+			serving != null &&
+			reviewed != null &&
+			canonicalJsonStringify(serving) === canonicalJsonStringify(reviewed)
 		)
-		needKeys = needKeys.filter((key) => {
-			const serving = servingNeeds.find((need) => need.key === key)
-			const reviewed = scope.needs.find((need) => need.key === key)
-			return (
-				serving != null &&
-				reviewed != null &&
-				canonicalJsonStringify(serving) === canonicalJsonStringify(reviewed)
-			)
-		})
-	}
-	return needKeys.length ? { commit: source.serving_commit, needKeys } : null
+	})
+	return matchingKeys.length
+		? { commit: source.serving_commit, needKeys: matchingKeys }
+		: null
 }
 
 export type ResolvedCredentialApproval = {

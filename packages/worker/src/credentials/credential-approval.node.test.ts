@@ -43,12 +43,13 @@ const setup = () =>
 	})
 
 test.each([
-	['migration', false],
-	['held', false],
-	['other', true],
+	['migration', 'none'],
+	['held', 'none'],
+	['other', 'before write'],
+	['migration', 'after scope loads'],
 ] as const)(
 	'owner approval only clears the reviewed serving migration need when published is %s (serving changes: %s)',
-	async (published, advanceBeforeWrite) => {
+	async (published, changeTiming) => {
 		const t = await setup()
 		await t.storeKey('resend-prod', 'resend')
 		const { savedPackage, db } = t
@@ -88,7 +89,37 @@ test.each([
 		)
 		expect(mail?.effective).toMatchObject({ status: 'unbound', source: 'auto' })
 		const { view } = await resolveCredentialApproval(scope, proposal)
-		if (advanceBeforeWrite) {
+		if (changeTiming === 'after scope loads') {
+			await db
+				.prepare(
+					"UPDATE entity_sources SET published_commit = 'other', serving_commit = 'other' WHERE id = ?",
+				)
+				.bind(savedPackage.sourceId)
+				.run()
+			vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockImplementation(
+				async () =>
+					scope.needs.map((need) =>
+						need.key === 'mail' ? { ...need, multiple: true } : need,
+					),
+			)
+			await expect(
+				resolveCredentialApproval(scope, proposal),
+			).resolves.toMatchObject({
+				migration: null,
+			})
+			await expect(
+				approveCredentialProposal({
+					scope,
+					proposal,
+					fingerprint: view.fingerprint,
+				}),
+			).resolves.toMatchObject({ status: 'stale' })
+			await expect(
+				db.prepare('SELECT id FROM credential_mappings').all(),
+			).resolves.toMatchObject({ results: [] })
+			return
+		}
+		if (changeTiming === 'before write') {
 			const batch = db.batch.bind(db)
 			using race = vi
 				.spyOn(db, 'batch')
