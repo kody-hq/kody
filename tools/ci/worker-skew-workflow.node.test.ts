@@ -84,6 +84,10 @@ node() {
         return 1
       fi ;;
     --input-type=module)
+      if [[ "$3" == *worker-startup-bundle-budget* ]]; then
+        echo "lift size ceiling in $(cat sha)"
+        return
+      fi
       echo "read production health" >&2
       echo "$DEPLOYED" ;;
     tools/ci/worker-skew.ts)
@@ -108,6 +112,16 @@ test('compares against a buildable base without checking live production', () =>
 	expect(result.stdout).toContain(`compare against ${base}`)
 	expect(result.stderr).not.toContain('read production health')
 	expect(result.outputs).toBe('checked_base=true\n')
+})
+
+test('does not hold the base to the size ceiling, so a PR can repair an over-budget main', () => {
+	const result = checkSkew({})
+	expect(result.stdout.indexOf(`lift size ceiling in ${base}`)).toBeGreaterThan(
+		-1,
+	)
+	expect(result.stdout.indexOf(`lift size ceiling in ${base}`)).toBeLessThan(
+		result.stdout.indexOf(`build ${base}`),
+	)
 })
 
 test('compares against the deployed checkout when the base build fails', () => {
