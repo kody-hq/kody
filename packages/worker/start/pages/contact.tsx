@@ -26,7 +26,7 @@ export function ContactRoute() {
 			<p css={descriptionCss}>
 				For help with your account, billing, connections, packages, or anything
 				else on the hosted service, email{' '}
-				<TextLink tone="muted" href="mailto:support@kody.codes">
+				<TextLink tone="prose" href="mailto:support@kody.codes">
 					support@kody.codes
 				</TextLink>
 				. A lot of what you experience as Kody is the agent you connected, if
@@ -37,11 +37,11 @@ export function ContactRoute() {
 
 			<p css={descriptionCss}>
 				For teams and sales questions about plans beyond Free, email{' '}
-				<TextLink tone="muted" href="mailto:kody@kody.codes">
+				<TextLink tone="prose" href="mailto:kody@kody.codes">
 					kody@kody.codes
 				</TextLink>
 				. Pricing details, including the $0 Free plan caps, are on{' '}
-				<TextLink tone="muted" href="/pricing">
+				<TextLink tone="prose" href="/pricing">
 					Pricing
 				</TextLink>
 				.
@@ -49,12 +49,12 @@ export function ContactRoute() {
 
 			<p css={descriptionCss}>
 				Security reports for the hosted product go to{' '}
-				<TextLink tone="muted" href="mailto:me@kentcdodds.com">
+				<TextLink tone="prose" href="mailto:me@kentcdodds.com">
 					me@kentcdodds.com
 				</TextLink>{' '}
 				or through{' '}
 				<TextLink
-					tone="muted"
+					tone="prose"
 					href="https://github.com/kody-hq/kody/security/advisories/new"
 
 					target="_blank"
@@ -64,7 +64,7 @@ export function ContactRoute() {
 				</TextLink>
 				. The public policy is in{' '}
 				<TextLink
-					tone="muted"
+					tone="prose"
 					href="https://github.com/kody-hq/kody/blob/main/SECURITY.md"
 
 					target="_blank"
@@ -73,7 +73,7 @@ export function ContactRoute() {
 					SECURITY.md
 				</TextLink>
 				, and{' '}
-				<TextLink tone="muted" href="/.well-known/security.txt">
+				<TextLink tone="prose" href="/.well-known/security.txt">
 					/.well-known/security.txt
 				</TextLink>{' '}
 				lists the same contacts.
@@ -81,12 +81,12 @@ export function ContactRoute() {
 
 			<p css={descriptionCss}>
 				Community chat is on the official Discord (
-				<TextLink tone="muted" href="/discord">
+				<TextLink tone="prose" href="/discord">
 					join via /discord
 				</TextLink>
 				). Product source, issues, and pull requests live at{' '}
 				<TextLink
-					tone="muted"
+					tone="prose"
 					href="https://github.com/kody-hq/kody"
 
 					target="_blank"
@@ -95,19 +95,19 @@ export function ContactRoute() {
 					github.com/kody-hq/kody
 				</TextLink>
 				. Site blocked by a DNS filter, or signup mail never arrives? See{' '}
-				<TextLink tone="muted" href="/docs/cant-open-or-get-mail">
+				<TextLink tone="prose" href="/docs/cant-open-or-get-mail">
 					If you can&apos;t open kody.codes or get mail from us
 				</TextLink>
 				. More product context is on{' '}
-				<TextLink tone="muted" href="/about">
+				<TextLink tone="prose" href="/about">
 					About
 				</TextLink>
 				,{' '}
-				<TextLink tone="muted" href="/faq">
+				<TextLink tone="prose" href="/faq">
 					FAQ
 				</TextLink>
 				, and{' '}
-				<TextLink tone="muted" href="/support">
+				<TextLink tone="prose" href="/support">
 					Support
 				</TextLink>
 				.
