@@ -511,6 +511,12 @@ const markdownTableCss = {
 		textAlign: 'left' as const,
 		verticalAlign: 'top' as const,
 		overflowWrap: 'break-word' as const,
+		// Full desktop padding eats a third of a phone-width row and wraps
+		// each cell every two or three words.
+		[mq.mobile]: {
+			padding: `${spacing.xs} ${spacing.sm}`,
+			fontSize: typography.fontSize.sm,
+		},
 	},
 	'& th': {
 		fontWeight: typography.fontWeight.semibold,
