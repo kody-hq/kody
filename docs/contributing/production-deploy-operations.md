@@ -31,7 +31,7 @@ tags, removals, transfers and renames fail closed.
 
 Deploy then runs the usual probes and proceeds toward production. Production
 still has its own migration gate. For Chat, confirm the production APP_DB step
-applied `0494-chat.sql` before using the
+applied `0496-chat.sql` before using the
 [approved Worker operation](#approved-worker-operations) `migrate-platform`.
 Then rerun Deploy with the candidate input empty and verify the recorded tuple
 and health.
