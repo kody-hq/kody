@@ -270,32 +270,16 @@ export function AccountActivityPage({
 				description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 				currentHref={currentHref}
 			/>
-			<figure
-				css={{
-					display: 'grid',
-					gap: spacing.sm,
-					justifyItems: 'start',
-					margin: 0,
-					maxWidth: '46rem',
-				}}
-			>
-				<blockquote
-					css={{
-						margin: 0,
-						color: colors.textMuted,
-						fontSize: typography.fontSize.sm,
-						lineHeight: 1.5,
-					}}
-				>
-					{reviewPrompt}
-				</blockquote>
-				<CopyTextButton
-					value={reviewPrompt}
-					idleLabel="Copy prompt"
-					variant="ghost"
-					size="sm"
-				/>
-			</figure>
+			{summary && summary.errors > 0 ? (
+				<div>
+					<CopyTextButton
+						value={reviewPrompt}
+						idleLabel="Copy a prompt to review open errors"
+						variant="ghost"
+						size="sm"
+					/>
+				</div>
+			) : null}
 
 			{message ? (
 				<AccountManagementMessage tone="error">
@@ -361,12 +345,9 @@ export function AccountActivityPage({
 							fontSize: typography.fontSize.sm,
 						}}
 					>
-						Ad-hoc execute runs are kept on success and on failure, the same as
-						jobs and webhooks. Run records are kept for about {retentionDays}{' '}
-						days. Open errors is the default view. Recent runs lists the last 7
-						days across successes, running work, and errors. Ignored and
-						resolved errors stay hidden from Open errors until you change the
-						triage filter.
+						Runs, including ad-hoc executes, are kept for about {retentionDays}{' '}
+						days. Ignored and resolved errors leave Open errors until you change
+						the triage filter.
 					</p>
 
 					{showRunNotFound ? (
