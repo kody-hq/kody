@@ -21,9 +21,7 @@ test('Usage loads plan limits when their panel comes into view', async ({
 	await page.setViewportSize({ width: 1280, height: 420 })
 	await page.goto(`/@${user.username}/-/usage`)
 	await waitForClientHydration(page)
-	await expect(
-		page.getByRole('heading', { name: 'Plan', exact: true }),
-	).toBeVisible()
+	await expect(page.getByRole('heading', { name: /^\w+ plan$/ })).toBeVisible()
 	const limits = page.locator('[data-page-section="Plan limits"]')
 	await expect(limits).not.toBeInViewport()
 	expect(reads).toEqual([])
