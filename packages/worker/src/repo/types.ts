@@ -26,7 +26,6 @@ export const entitySourceRowSchema = z.object({
 	pending_assets_digest: z.string().optional(),
 	assets_manifest_digest: z.string().nullable().optional(),
 	serving_commit: z.string().nullable().optional(),
-	previous_serving_commit: z.string().nullable().optional(),
 	/**
 	 * A published commit whose build is complete but that waits for its
 	 * internet-visible app's owner to approve wider capabilities. Everyone

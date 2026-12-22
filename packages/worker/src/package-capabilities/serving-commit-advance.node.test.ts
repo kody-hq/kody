@@ -13,7 +13,6 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { loadLegacyMigrationApprovalKeys } from '#worker/credentials/legacy-migration-approvals.ts'
-import { checkLegacyPlaceholderPublish } from '#worker/credentials/legacy-placeholder-publish-gate.ts'
 import { migrateLegacyCredentialsCodemod } from '#worker/package-codemods/codemods/0022-migrate-legacy-credentials.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
@@ -53,88 +52,6 @@ const projection = vi.hoisted(() => ({
 	PackageProjectionSupersededError: class PackageProjectionSupersededError extends Error {},
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
 }))
-
-test('a non-app package can restore its previous serving snapshot without inheriting the abandoned revision approval', async () => {
-	const { env, publish } = await setUp({})
-	const db = env.APP_DB
-	await db
-		.prepare(
-			'UPDATE saved_packages SET has_app = 0, is_internet_visible = 0 WHERE id = ?',
-		)
-		.bind(packageId)
-		.run()
-	const readSource = async () => (await readEntitySourceById(db, sourceId))!
-	const original = {
-		'package.json': JSON.stringify({
-			name: '@owner/site',
-			kody: {
-				description: 'Site',
-				credentials: {
-					mail: { kind: 'secret', description: 'Mail' },
-					other: { kind: 'secret', description: 'Other' },
-				},
-			},
-		}),
-		'index.ts':
-			'export const run = () => fetch("https://mail.example", { headers: { Authorization: "Bearer {{secret:mail}}" } })',
-	}
-	const write = async (
-		published_commit: string,
-		files: Record<string, string>,
-	) =>
-		writePublishedSourceSnapshot({
-			env,
-			source: { ...(await readSource()), published_commit },
-			files,
-		})
-	const advance = (commit: string) =>
-		advanceServingCommit({ env, sourceId, userId: ownerId, commit })
-	const pending = () =>
-		loadLegacyMigrationApprovalKeys({ db, orgId: ownerId, packageId })
-
-	await write('commit-a', original)
-	await db
-		.prepare(`INSERT INTO legacy_credential_migration_approvals
-			(org_id, package_id, source_id, commit_sha, need_key, baseline_commit_sha)
-			VALUES (?, ?, ?, 'commit-a', 'other', 'earlier')`)
-		.bind(ownerId, packageId, sourceId)
-		.run()
-	await publish('commit-b')
-	await write('commit-b', {
-		...original,
-		'index.ts':
-			'import { credential } from "kody:runtime"; export const run = async () => (await credential("mail")).fetch("https://mail.example")',
-	})
-	expect((await readSource()).previous_serving_commit).toBeNull()
-	await expect(advance('commit-b')).resolves.toBe(true)
-	await expect(pending()).resolves.toEqual(new Set(['mail', 'other']))
-
-	const source = await readSource()
-	expect(source.previous_serving_commit).toBe('commit-a')
-	await expect(
-		checkLegacyPlaceholderPublish({
-			env,
-			source,
-			files: original,
-			nextCommit: 'commit-c',
-		}),
-	).resolves.toMatchObject({ block: false })
-	await expect(
-		checkLegacyPlaceholderPublish({
-			env,
-			source,
-			files: {
-				...original,
-				'index.ts': original['index.ts'] + '\nexport const extra = 1',
-			},
-			nextCommit: 'commit-c',
-		}),
-	).resolves.toMatchObject({ block: true })
-	await publish('commit-c')
-	await write('commit-c', original)
-	await expect(advance('commit-c')).resolves.toBe(true)
-	await expect(pending()).resolves.toEqual(new Set(['other']))
-})
 
 const prewarmPublishedPackageApp = vi.hoisted(() => vi.fn())
 vi.mock('#worker/package-runtime/package-app-prewarm.ts', () => ({

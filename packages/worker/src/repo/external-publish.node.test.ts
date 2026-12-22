@@ -348,7 +348,11 @@ function publish(
 	overrides: Partial<Parameters<typeof publishFromExternalRef>[0]> = {},
 ) {
 	return publishFromExternalRef({
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: {
+				prepare: () => ({ bind: () => ({ first: async () => null }) }),
+			},
+		} as unknown as Env,
 		sourceId: 'source-1',
 		userId: ownerIdFromStored('user-1'),
 		newCommit: 'commit-new',
