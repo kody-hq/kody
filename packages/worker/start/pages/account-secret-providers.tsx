@@ -96,6 +96,7 @@ export function AccountSecretProvidersPage({
 	const [bindPackageId, setBindPackageId] = useState('')
 	const [bindDoorSecret, setBindDoorSecret] = useState('')
 	const [bindConfig, setBindConfig] = useState('')
+	const [configOpen, setConfigOpen] = useState(false)
 
 	function grantKey(grant: {
 		provider: string
@@ -383,7 +384,8 @@ export function AccountSecretProvidersPage({
 				{/* Most providers need no config; keep it one click away. */}
 				<details
 					css={accountDisclosureCss}
-					open={bindConfig.trim() ? true : undefined}
+					open={configOpen}
+					onToggle={(event) => setConfigOpen(event.currentTarget.open)}
 				>
 					<summary>Provider config</summary>
 					<Field label="Config JSON (non-secret, for example a provider base URL)">
@@ -412,9 +414,13 @@ export function AccountSecretProvidersPage({
 									throw new Error('Config must be a JSON object.')
 								}
 								for (const [key, value] of Object.entries(parsed)) {
-									if (typeof value === 'string') config[key] = value
+									if (typeof value !== 'string') {
+										throw new Error(`Config value "${key}" must be a string.`)
+									}
+									config[key] = value
 								}
 							} catch (error) {
+								setConfigOpen(true)
 								setMessage(
 									error instanceof Error
 										? error.message
