@@ -2295,6 +2295,7 @@ html.is-settled {
 }
 
 .landing-testimonials-marquee {
+	--testimonial-width: min(32rem, 82vw);
 	margin: clamp(1.8rem, 4vw, 2.5rem) 0 0;
 	text-align: left;
 }
@@ -2489,24 +2490,29 @@ html.js .landing-testimonial-card {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+	/* Reserve the full strip before hydration. Center the first native
+	   card where the moving carousel will put it. */
+	html.js .landing-testimonials-marquee {
+		width: 100vw;
+		max-width: 100vw;
+		margin-inline: calc(50% - 50vw);
+	}
+
+	html.js .landing-testimonials-fade {
+		padding-block: 0.4rem;
+	}
+
 	html.js
 		.landing-testimonials-marquee:not([data-mode])
-		.landing-testimonials-fade {
-		padding-block: 0.4rem;
-		width: min(32rem, 82vw);
-		margin-inline: auto;
+		.landing-testimonials-track {
+		--gutter: calc((100% - var(--testimonial-width)) / 2);
+		padding-inline: var(--gutter);
+		scroll-padding-inline: var(--gutter);
 	}
-}
-
-.landing-testimonials-marquee[data-mode='motion'] {
-	width: 100vw;
-	max-width: 100vw;
-	margin-inline: calc(50% - 50vw);
 }
 
 .landing-testimonials-marquee[data-mode='motion'] .landing-testimonials-fade {
 	overflow: clip;
-	padding-block: 0.4rem;
 	touch-action: pan-y pinch-zoom;
 	mask-image: linear-gradient(
 		to right,
@@ -2527,7 +2533,7 @@ html.js .landing-testimonial-card {
 .landing-testimonials-marquee[data-mode='motion'] .landing-testimonial-card {
 	grid-area: 1 / 1;
 	justify-self: start;
-	width: min(32rem, 82vw);
+	width: var(--testimonial-width);
 	will-change: transform;
 }
 
