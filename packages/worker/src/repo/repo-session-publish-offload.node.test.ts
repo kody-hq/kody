@@ -1083,6 +1083,12 @@ test.each([
 		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 		const db = createD1FromSqlite(sqlite)
 		const { env, isolateRuns } = createIsolateEnv({ db })
+		using audit = new DatabaseSync(':memory:')
+		applyAllMigrations(
+			audit,
+			new URL('../../audit-migrations/', import.meta.url),
+		)
+		env.AUDIT_DB = createD1FromSqlite(audit)
 		env.BUNDLE_ARTIFACTS_KV = createMemoryKvNamespace().kv
 		const sourceId = 'source-1'
 		const packageId = 'package-1'
