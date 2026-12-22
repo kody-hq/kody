@@ -19,6 +19,9 @@ import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { SessionPublishFinalization } from '#worker/repo/session-publish-finalization.ts'
 
 const mockModule = vi.hoisted(() => ({
+	servingLegacyMigrationPublishFields: vi.fn(
+		async (_input: unknown): Promise<Record<string, unknown>> => ({}),
+	),
 	repoSessionRpc: vi.fn(),
 	getMcpUserPackageScope: vi.fn(),
 	rebuildPublishedPackageArtifactsViaRepoSession: vi.fn(),
@@ -34,6 +37,17 @@ const mockModule = vi.hoisted(() => ({
 	advanceServingCommit: vi.fn(),
 	readPublishGitNoteFromArtifactsRepo: vi.fn(),
 }))
+
+vi.mock(
+	'#worker/credentials/legacy-migration-approvals.ts',
+	async (original) => ({
+		...(await original<
+			typeof import('#worker/credentials/legacy-migration-approvals.ts')
+		>()),
+		servingLegacyMigrationPublishFields:
+			mockModule.servingLegacyMigrationPublishFields,
+	}),
+)
 
 vi.mock('#worker/repo/publish-git-notes.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -855,6 +869,27 @@ test('repoPublishSession reports a held publish as held_for_approval, not ok', a
 	expect(mockModule.loadHeldForApprovalPublishStatus).toHaveBeenCalledWith(
 		expect.objectContaining({ packageId: 'package-1', kodyId: 'demo' }),
 	)
+})
+
+test('repoPublishSession reports restricted credential proof for the serving commit', async () => {
+	resetMocks()
+	const outcomes = [{ needKey: 'mail', outcome: 'bound', reason: null }]
+	mockModule.servingLegacyMigrationPublishFields.mockResolvedValueOnce({
+		legacy_credential_migration: outcomes,
+	})
+	const ctx = createCtx()
+	await expect(
+		repoPublishSessionCapability.handler({ session_id: 'session-1' }, ctx),
+	).resolves.toMatchObject({
+		status: 'ok',
+		legacy_credential_migration: outcomes,
+	})
+	expect(mockModule.servingLegacyMigrationPublishFields).toHaveBeenCalledWith({
+		env: ctx.env,
+		orgId: 'user-1',
+		packageId: 'package-1',
+		commit: 'commit-1',
+	})
 })
 
 test('repoPublishSession fails instead of reporting ok when the held state cannot be read', async () => {

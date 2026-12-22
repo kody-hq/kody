@@ -137,8 +137,9 @@ shared `DynamicCallableWorkflow` binding (no per-context class).
   queues an inline ESM module, run later by the `execute` module loader;
   `workflowName` defaults to `inline-code`.
 - `workflows.create({ exportName, packageId?, workflowName?, runAt, idempotencyKey, params })`
-  queues a saved-package export; package contexts take `packageId` from
-  `packageContext`, ad hoc must pass it; name defaults to the export path.
+  queues a saved-package export; see
+  [the package ID defaults](../../use/workflows.md#workflowscreate-fields). The
+  workflow name defaults to the export path.
 - The hub verifies package ownership first and records rows for
   `workflowRunList`.
 
