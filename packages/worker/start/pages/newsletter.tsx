@@ -33,7 +33,6 @@ import { useCallback, type FormEvent } from 'react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { sendUiEvent } from '#client/ui-actor.ts'
 import { Button } from '../components/button.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { Input } from '../components/input.tsx'
 
 // Keeps the card's grid spacing while letting the no-JavaScript note hide
@@ -103,9 +102,9 @@ export function NewsletterRoute(props: { data: NewsletterPageData }) {
 				<article css={cardCss} aria-labelledby="newsletter-latest-title">
 					<span css={pageEyebrowCss}>Latest from the blog</span>
 					<h2 css={sectionTitleCss} id="newsletter-latest-title">
-						<SiteLink href={`/blog/${data.latest.slug}`}>
+						<TextLink tone="inherit" href={`/blog/${data.latest.slug}`}>
 							{data.latest.title}
-						</SiteLink>
+						</TextLink>
 					</h2>
 					<p css={descriptionCss}>{data.latest.description}</p>
 					<TextLink tone="muted" href="/blog">
@@ -258,7 +257,7 @@ function SignupForm(props: {
 			</div>
 			<p css={descriptionCss}>
 				We email a confirmation link first. Nothing is sent until you confirm.
-				See the <SiteLink href="/privacy">privacy policy</SiteLink>.
+				See the <TextLink href="/privacy">privacy policy</TextLink>.
 			</p>
 		</form>
 	)
@@ -304,7 +303,7 @@ export function NewsletterConfirmRoute(props: { token: string }) {
 			) : (
 				<Alert tone="error" role="alert">
 					This confirmation link is incomplete.{' '}
-					<SiteLink href="/newsletter">Get a new link</SiteLink>.
+					<TextLink href="/newsletter">Get a new link</TextLink>.
 				</Alert>
 			)}
 		</section>

@@ -295,6 +295,7 @@ Tab order, and Tab moves on into its panel.
 <TextLink href="/docs">Read the docs</TextLink>
 <TextLink tone="muted" href="/privacy">Privacy</TextLink>
 <p>Read the <TextLink tone="prose" href="/terms">terms</TextLink> first.</p>
+<h2><TextLink tone="inherit" href="/blog/post">Post title</TextLink></h2>
 ```
 
 An inline text link over `SiteLink`, so internal paths navigate on the client
@@ -304,7 +305,10 @@ on keyboard focus.
 
 - `tone`: `primary` (default) | `muted` (smaller, secondary text) | `prose`
   (always underlined, for a link inside a sentence so it does not rely on color
-  alone).
+  alone) | `inherit` (keeps the surrounding color and weight, for a heading or
+  title that links).
+- Use `TextLink` for every text link. A bare `SiteLink` or `<a>` with no styles
+  renders in the browser's default blue.
 - A link styled as a button is `<Button href>`, not `TextLink`.
 
 ## HandleSuggestion
