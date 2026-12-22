@@ -751,6 +751,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 	...capabilityRoutes('runs', [
 		['GET', '/v1/runs', 'runList'],
 		['GET', '/v1/runs/summary', 'runSummary'],
+		['GET', '/v1/runs/execution-counts', 'runExecutionCounts'],
 		['POST', '/v1/runs/triage', 'runUpdateBulk'],
 		['GET', '/v1/runs/{run_id}', 'runGet'],
 		['PATCH', '/v1/runs/{run_id}', 'runUpdate'],
