@@ -34,14 +34,23 @@ the mount.
 Placeholder references (secret and integration-token templates written into a
 request, with or without a scope suffix), `kody.secretMounts` with
 `packageSecrets` refs, `createAuthenticatedFetch(name)`, vault provider
-templates, and name-based provider settings are **legacy**. They still work
-during migration, and publish and runtime warn on each legacy use. When a need
-is declared and mapped, a legacy reference resolves that mapped credential ID
-first and falls back to the name only when no mapping applies. Removal is a
-separate, later step
+templates, and name-based provider settings are **legacy**. Existing references
+can still resolve during migration. For eligible Key placeholders, the
+[legacy resolver](../../packages/worker/src/secrets/legacy-placeholder-gateway.ts)
+checks a mapped credential ID before using name lookup. Retirement is tracked
+separately
 ([ADR 0068 sunset amendment](../contributing/architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
 Do not add new legacy references, and do not paste the old template into docs,
 prompts, or examples.
+
+The
+[placeholder publish check](../../packages/worker/src/credentials/legacy-placeholder-publish-gate.ts)
+rejects added executable placeholder sites relative to the serving commit (an
+empty baseline for a first publish). An incomplete serving baseline produces a
+warning instead of counting every site as new. Without detected additions,
+retained sites or an incomplete proposed scan can also produce a warning. For an
+operator-assisted migration, see
+[codemod 0022](../contributing/package-codemod-catalog.md#0022-migrate-legacy-credentials).
 
 To move a package, declare each service in `kody.credentials`. Use
 `credentialMappingPropose` or the package's **Default mappings** tab to map a
