@@ -1,11 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import { useState } from 'react'
-import { readChatStreamPart } from '#start/server/chat'
 import type { ChatCue, ChatEvent } from '#universal/kody-chat.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
+import { readStreamPart } from './read.ts'
 import { actorDetails, ChatError, muted } from './shared.tsx'
 
 type Part = Extract<ChatEvent, { type: 'media' }>
@@ -60,8 +60,11 @@ export function Captions({
 		}
 		setPending(true)
 		try {
-			const previous = await readChatStreamPart({
-				data: { orgSlug, room_id: roomId, stream_id: event.streamId, from },
+			const previous = await readStreamPart({
+				orgSlug,
+				room_id: roomId,
+				stream_id: event.streamId,
+				from,
 			})
 			if (
 				!previous?.cues ||
