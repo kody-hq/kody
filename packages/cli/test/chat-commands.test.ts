@@ -256,6 +256,8 @@ test('a question sent over stdin carries explicit choices, reply target and a st
 			fileId,
 			'--to',
 			'@alex',
+			'--to-participant',
+			actor.id,
 			'--choice',
 			'Ship',
 			'--choice',
@@ -273,7 +275,12 @@ test('a question sent over stdin carries explicit choices, reply target and a st
 		client_id: clientId,
 		reply_to: 4,
 		attachments: [fileId],
-		question: { to: 'alex', choices: ['Ship', 'Hold'], approval: true },
+		question: {
+			to: 'alex',
+			participant_id: actor.id,
+			choices: ['Ship', 'Hold'],
+			approval: true,
+		},
 	})
 	assert.equal(calls[0]?.operationId, 'chatSend')
 	await run(['send', roomId, '--attachment', fileId, '--attachment', clientId])
@@ -585,6 +592,7 @@ test('malformed or ambiguous commands fail before contacting the API', async (t)
 		['send', roomId, 'test', '--to', 'alex'],
 		['send', roomId, 'test', '--choice', 'a', '--choice', 'b'],
 		['send', roomId, 'test', '--approval'],
+		['send', roomId, 'test', '--to-participant', actor.id],
 		['send', roomId, 'test', '--client-id', 'abc'],
 		['send', roomId, 'test', '--after', '2'],
 		['subscribe', roomId, 'everything'],

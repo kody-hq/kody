@@ -315,6 +315,9 @@ export async function parseChatCommand(
 				(choice) => choice.trim(),
 			)
 			const to = values.to as string | undefined
+			const participantId = values['to-participant'] as string | undefined
+			if (participantId && participantId.length > 128)
+				throw new Error('Use the room participant’s actor.id from chat read.')
 			if (text) {
 				checkForCredentials(text)
 				if (text.length > 16_000)
@@ -326,7 +329,7 @@ export async function parseChatCommand(
 				throw new Error('Pass message text, - for stdin, or --attachment <id>.')
 			if (attachments && attachments.length > 8)
 				throw new Error('Send at most eight attachments at once.')
-			if (to || choices || values.approval) {
+			if (to || choices || values.approval || participantId) {
 				if (
 					!to ||
 					!text ||
@@ -356,6 +359,7 @@ export async function parseChatCommand(
 						? {
 								question: {
 									to: username(to),
+									...(participantId && { participant_id: participantId }),
 									choices,
 									...(values.approval ? { approval: true } : {}),
 								},

@@ -60,10 +60,14 @@ function QuestionDialog({
 	onSave: (question: Question) => void
 	onClose: () => void
 }) {
-	const participants = new Set(
-		snapshot.participants.map(({ actor }) => actor.username),
-	)
+	const participants = new Map<string, string>()
+	for (const { actor } of snapshot.participants) {
+		if (!participants.has(actor.username) || actor.kind === 'human')
+			participants.set(actor.username, actor.id)
+	}
 	const [to, setTo] = useState(initial?.to ?? '')
+	// A live roster update must not move a drafted approval to another account.
+	const [participantId, setParticipantId] = useState(initial?.participant_id)
 	const [options, setOptions] = useState(initial?.choices ?? ['', ''])
 	const canAsk = snapshot.room.actions.includes('ask')
 	const canRequest = snapshot.room.actions.includes('request_approval')
@@ -87,7 +91,12 @@ function QuestionDialog({
 					// Portal form submissions otherwise bubble to the send handler.
 					event.stopPropagation()
 					if (blocked) return
-					onSave({ to: to.trim().replace(/^@/, ''), choices, approval })
+					onSave({
+						to: to.trim().replace(/^@/, ''),
+						participant_id: participantId,
+						choices,
+						approval,
+					})
 				}}
 			>
 				<Field label="Ask" description="Enter a Kody username.">
@@ -99,11 +108,17 @@ function QuestionDialog({
 						maxLength={64}
 						pattern="@?[A-Za-z0-9_\-]+"
 						value={to}
-						onChange={(event) => setTo(event.currentTarget.value)}
+						onChange={(event) => {
+							const value = event.currentTarget.value
+							setTo(value)
+							setParticipantId(
+								participants.get(value.trim().replace(/^@/, '').toLowerCase()),
+							)
+						}}
 					/>
 				</Field>
 				<datalist id="chat-recipients">
-					{[...participants].map((name) => (
+					{[...participants.keys()].map((name) => (
 						<option key={name} value={handle(name)}>
 							{name}
 						</option>

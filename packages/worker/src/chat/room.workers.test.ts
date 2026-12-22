@@ -2050,6 +2050,113 @@ test('stream authorship, transcription, viewing, and byte downloads remain indep
 	).resolves.toMatchObject({ content: btoa('chunk') })
 })
 
+test('a question retry survives recipient rename and deletion without re-resolving the saved handle', async () => {
+	const { host, partner, event, read, invite } = await setup()
+	await invite()
+	const command = {
+		type: 'send' as const,
+		text: 'Can we publish?',
+		client_id: crypto.randomUUID(),
+		question: {
+			to: partner.username,
+			choices: ['Approve', 'Hold'],
+			approval: true,
+		},
+	}
+	const first = await event('host', command)
+	const renamed = 'after-' + crypto.randomUUID().slice(0, 8)
+	await env.APP_DB.prepare('UPDATE users SET username=? WHERE stable_user_id=?')
+		.bind(renamed, partner.userId)
+		.run()
+	expect(await event('host', command)).toEqual(first)
+	await expect(
+		event('host', { ...command, text: 'Something else' }),
+	).rejects.toThrow(/different message/)
+	await env.APP_DB.prepare('DELETE FROM users WHERE stable_user_id=?')
+		.bind(partner.userId)
+		.run()
+	expect(await event('host', command)).toEqual(first)
+	expect((await read('host')).cursor).toBe(first.sequence)
+	expect(JSON.stringify(first)).not.toContain(host.userId)
+})
+
+test.each(['join', 'send'] as const)(
+	'a repeated %s refreshes the room roster and a saved question cannot follow a reassigned username',
+	async (how) => {
+		const { host, partner, event, command, read, invite } = await setup()
+		await invite()
+		await command('bot', { type: 'join' })
+		const original = await event('host', { type: 'send', text: 'Before' })
+		const old = host.username
+		const pinned = {
+			type: 'send' as const,
+			text: 'Review this?',
+			client_id: crypto.randomUUID(),
+			question: {
+				to: old,
+				participant_id: original.actor.id,
+				approval: true,
+				choices: ['Yes', 'No'],
+			},
+		}
+		host.username = 'renamed-' + crypto.randomUUID().slice(0, 8)
+		partner.username = old
+		for (const user of [host, partner])
+			await env.APP_DB.prepare(
+				'UPDATE users SET username=? WHERE stable_user_id=?',
+			)
+				.bind(user.username, user.userId)
+				.run()
+		await command(
+			'host',
+			how === 'join' ? { type: 'join' } : { type: 'send', text: 'After' },
+		)
+		const current = await read('partner')
+		expect(current.cursor).toBe(original.sequence + (how === 'join' ? 0 : 1))
+		expect(
+			current.events.find((e) => e.sequence === original.sequence)?.actor
+				.username,
+		).toBe(old)
+		expect(current.participants.map((p) => p.actor.username)).toEqual([
+			host.username,
+			host.username,
+		])
+		expect(
+			current.participants.find((p) => p.actor.kind === 'agent')?.actor.name,
+		).toBe(host.username + '’s bot')
+		await expect(event('partner', pinned)).rejects.toThrow(
+			/participant|changed/i,
+		)
+		expect((await read('partner')).cursor).toBe(current.cursor)
+		const right = {
+			...pinned,
+			question: { ...pinned.question, to: host.username },
+		}
+		const posted = await event('partner', right)
+		expect(await event('partner', right)).toEqual(posted)
+		await expect(
+			event('partner', {
+				...right,
+				question: { ...right.question, participant_id: current.self.id },
+			}),
+		).rejects.toThrow(/different message/)
+		await expect(
+			command('partner', {
+				type: 'answer',
+				sequence: posted.sequence,
+				choice: 'Yes',
+			}),
+		).rejects.toThrow(/recipient/)
+		await expect(
+			command('host', {
+				type: 'answer',
+				sequence: posted.sequence,
+				choice: 'Yes',
+			}),
+		).resolves.toMatchObject({ event: { choice: 'Yes' } })
+	},
+)
+
 test('question recipient stays bound to the original person across renames and narrowed answer grants', async () => {
 	const { botWith, as, room_id, room, host, partner, event, invite, read } =
 		await setup()

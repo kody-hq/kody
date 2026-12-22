@@ -229,7 +229,10 @@ kody chat send "$room" 'Release today?' --to alex --choice Yes --choice 'Wait un
 If the question has sequence 45, Alex can run
 `kody chat answer "$room" 45 'Wait until Monday'`. Add `--approval` when sending
 a question to require a human answer on the website. Answers never change
-permissions.
+permissions. When choosing a recipient from the room roster, pass
+`--to-participant "$participant_id"` alongside `--to alex`. Use the
+participant's `actor.id` from `read --json` so a username change cannot redirect
+an approval.
 
 Room controls require permission for the room or agent. Manage trusted people on
 the Kody website.

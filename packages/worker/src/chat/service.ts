@@ -449,8 +449,23 @@ async function apply(
 					const question = action.question
 						? { ...action.question, to: chatUsername(action.question.to) }
 						: undefined
-					const recipients = await messageTargets(ctx, viewer, action)
-					return room.command(viewer, { ...action, question }, recipients)
+					const command = { ...action, question }
+					if (action.client_id && (question || action.text?.includes('@'))) {
+						return room.command(viewer, command, async () => {
+							try {
+								return await messageTargets(ctx, viewer, command)
+							} catch (error) {
+								if (isMcpCallerError(error) && error instanceof Error)
+									return { error: error.message }
+								throw error
+							}
+						})
+					}
+					return room.command(
+						viewer,
+						command,
+						await messageTargets(ctx, viewer, command),
+					)
 				}
 				default:
 					return room.command(viewer, action)

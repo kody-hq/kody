@@ -32,6 +32,7 @@ function isSingleEmoji(emoji: string) {
 
 /** Synchronous by design. The caller wraps a command in a single SQLite transaction. */
 export class ChatCommands {
+	rosterChanged = false
 	readonly history: ChatHistory
 	readonly members: ChatMembers
 	private readonly media: Pick<ChatMediaStore, 'claim'>
@@ -88,7 +89,9 @@ export class ChatCommands {
 	join(viewer: ChatViewer) {
 		// Every publisher is identifiable and stoppable. A profile without
 		// presence rights never emits a separate arrival or a heartbeat.
-		if (this.members.join(viewer) && viewer.room.actions.includes('presence'))
+		const change = this.members.join(viewer)
+		this.rosterChanged = !!change
+		if (change === 'joined' && viewer.room.actions.includes('presence'))
 			this.control(viewer, 'join', viewer.actor.id)
 	}
 
@@ -226,6 +229,35 @@ export class ChatCommands {
 		return { activity }
 	}
 
+	/** The receipt is immutable and scoped to the authenticated sender. Check
+	 * before looking up mutable usernames and again inside the transaction. */
+	sent(viewer: ChatViewer, command: Action<'send'>) {
+		if (!command.client_id) return
+		const prior = this.history.receipt(
+			viewer.actor,
+			`message:${command.client_id}`,
+		)
+		if (!prior) return
+		const question = command.question
+		if (
+			prior.type !== 'message' ||
+			prior.text !== (command.text ?? '') ||
+			prior.replyTo !== (command.reply_to ?? null) ||
+			prior.threadId !== command.thread_id ||
+			prior.question?.to !== question?.to ||
+			prior.question?.participant_id !== question?.participant_id ||
+			prior.question?.approval !== question?.approval ||
+			JSON.stringify(prior.question?.choices) !==
+				JSON.stringify(question?.choices) ||
+			JSON.stringify(prior.attachments.map((a) => a.id)) !==
+				JSON.stringify(command.attachments ?? [])
+		)
+			throw new McpCallerError(
+				'That client_id was used for a different message.',
+			)
+		return prior
+	}
+
 	private send(
 		viewer: ChatViewer,
 		command: Action<'send'>,
@@ -239,6 +271,8 @@ export class ChatCommands {
 			question = null,
 			client_id: clientId = null,
 		} = command
+		const prior = this.sent(viewer, command)
+		if (prior) return prior
 		if (!text && !attachments.length)
 			throw new McpCallerError('Write a message or attach a file.')
 		if (
@@ -251,24 +285,12 @@ export class ChatCommands {
 				'Include a question, an addressee and distinct choices.',
 			)
 		const receipt = clientId ? `message:${clientId}` : undefined
-		const prior = receipt
-			? this.history.receipt(viewer.actor, receipt)
-			: undefined
-		if (prior) {
-			if (
-				prior.type !== 'message' ||
-				prior.text !== text ||
-				prior.replyTo !== replyTo ||
-				prior.threadId !== threadId ||
-				JSON.stringify(prior.question) !== JSON.stringify(question) ||
-				JSON.stringify(prior.attachments.map((a) => a.id)) !==
-					JSON.stringify(attachments)
+		if (question)
+			this.members.verifyRecipient(
+				question.participant_id,
+				question.to,
+				recipients.questionTo!,
 			)
-				throw new McpCallerError(
-					'That client_id was used for a different message.',
-				)
-			return prior
-		}
 		if (replyTo && this.history.message(replyTo).threadId !== threadId)
 			throw new McpCallerError(
 				'Quote a message from the same conversation or thread.',

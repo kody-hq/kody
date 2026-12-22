@@ -22,7 +22,7 @@ import { ChatMediaStore } from './media.ts'
 import { ChatLive } from './live.ts'
 
 type Scope = { orgId: OwnerId; roomId: string }
-type GrantInvite = () => Promise<{ invitee: string } | { error: string }>
+type ResolveTargets = () => Promise<Recipients | { error: string }>
 const retryMs = 5_000
 
 /** Preserve caller-correctable refusals across the Durable Object RPC boundary. */
@@ -211,7 +211,7 @@ export class ChatRoom extends DurableObject<Env> {
 	async command(
 		viewer: ChatViewer,
 		input: RoomCommand,
-		targets: Recipients | GrantInvite = {},
+		targets: Recipients | ResolveTargets = {},
 	) {
 		const run = () =>
 			callerResult(async () => {
@@ -237,14 +237,26 @@ export class ChatRoom extends DurableObject<Env> {
 						throw new McpCallerError(
 							'Only a room manager can invite people to a shared room.',
 						)
-					const result = await targets()
-					if ('error' in result) throw new McpCallerError(result.error)
-					recipients = result
-				} else {
-					if (typeof targets === 'function')
-						throw new Error('Unexpected invitation callback.')
-					recipients = targets
 				}
+				if (typeof targets === 'function') {
+					if (input.type === 'send') {
+						this.members.check(viewer, true)
+						const prior = commands.sent(viewer, input)
+						if (prior) return { event: prior }
+					} else if (input.type !== 'invite')
+						throw new Error('Unexpected recipient callback.')
+					const result = await targets()
+					if ('error' in result) {
+						// Another copy may have committed during recipient lookup.
+						if (input.type === 'send') {
+							this.members.check(viewer, true)
+							const prior = commands.sent(viewer, input)
+							if (prior) return { event: prior }
+						}
+						throw new McpCallerError(result.error)
+					}
+					recipients = result
+				} else recipients = targets
 				// Arm after any grant I/O, immediately before the transaction, so
 				// eviction between commit and notice delivery cannot lose the retry.
 				if (input.type !== 'subscribe' && input.type !== 'seen')
@@ -263,6 +275,7 @@ export class ChatRoom extends DurableObject<Env> {
 							viewer.actor.id,
 							event.threadId,
 						)
+					presence ||= commands.rosterChanged
 					return receipt
 				})
 				if (input.type === 'delete') {

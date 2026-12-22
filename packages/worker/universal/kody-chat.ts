@@ -93,6 +93,14 @@ export const chatReadInput = chatRoomInput.extend({
 })
 const chatQuestionSchema = z.object({
 	to: username,
+	participant_id: z
+		.string()
+		.min(1)
+		.max(128)
+		.optional()
+		.describe(
+			'Pin the recipient to a room participant’s actor.id. If the username changes hands, sending fails instead of addressing another account.',
+		),
 	choices: z.array(choice).min(2).max(8),
 	approval: z
 		.boolean()

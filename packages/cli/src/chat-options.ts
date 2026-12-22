@@ -19,6 +19,7 @@ export const chatFlagOptions = {
 	'reply-to': { type: 'string' },
 	attachment: { type: 'string', multiple: true },
 	to: { type: 'string' },
+	'to-participant': { type: 'string' },
 	choice: { type: 'string', multiple: true },
 	approval: { type: 'boolean' },
 	final: { type: 'boolean' },
@@ -94,6 +95,10 @@ const chatFlags = {
 		'Attach an upload from this room (repeatable)',
 	],
 	to: ['--to <username>', 'Ask this Kody user a question with --choice'],
+	'to-participant': [
+		'--to-participant <id>',
+		'Require --to to match this room participant’s actor.id',
+	],
 	choice: ['--choice <text>', 'Offer a choice. Repeat for each answer'],
 	approval: [
 		'--approval',
@@ -198,7 +203,7 @@ export const chatCommands = {
 		],
 	),
 	send: command(
-		'<room-id> [<text> | -] [--attachment <id>]… [--thread <n>] [--reply-to <n>] [--client-id <uuid>] [--to <username> --choice <text>… [--approval]]',
+		'<room-id> [<text> | -] [--attachment <id>]… [--thread <n>] [--reply-to <n>] [--client-id <uuid>] [--to <username> [--to-participant <id>] --choice <text>… [--approval]]',
 		'Send a message, reply, attachment, or question',
 		[
 			'attachment',
@@ -206,6 +211,7 @@ export const chatCommands = {
 			'reply-to',
 			'client-id',
 			'to',
+			'to-participant',
 			'choice',
 			'approval',
 		],

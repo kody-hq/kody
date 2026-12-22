@@ -256,6 +256,12 @@ Type the question, choose **Ask a question**, add a recipient and two to eight
 choices, then send. Select **Require human approval in the browser** for
 decisions that only the addressed person should make.
 
+When you choose a participant, the browser remembers their room ID with your
+draft. For the same check in an agent, pass the participant's `actor.id` from
+`chatRead` as `question.participant_id` or `--to-participant`. Sending fails if
+someone else has taken that username. Retrying a successful send with the same
+`client_id` still returns the original message.
+
 ```sh
 kody chat send "$room" 'Use dusk for the next playtest?' \
   --to alex --choice 'Use dusk' --choice 'Try dawn' --approval

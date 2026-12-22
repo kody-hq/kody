@@ -168,23 +168,67 @@ export class ChatMembers {
 
 	join(viewer: ChatViewer) {
 		const current = this.check(viewer)
-		if (current?.state === 'joined') return false
+		const actor = JSON.stringify(viewer.actor)
+		const joining = current?.state !== 'joined'
+		if (!joining && current.actor === actor) return
 		if (
 			!current &&
 			this.sql.exec<{ n: number }>('SELECT count(*) n FROM participants').one()
 				.n >= 512
 		)
 			throw new McpCallerError('This room has reached 512 participants.')
-		const state = transitionParticipant(current?.state ?? 'away', 'join')
+		const state = joining
+			? transitionParticipant(current?.state ?? 'away', 'join')
+			: 'joined'
 		this.sql.exec(
 			`INSERT INTO participants (id,user_id,actor,state) VALUES(?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET state=excluded.state,actor=excluded.actor`,
 			viewer.actor.id,
 			viewer.userId,
-			JSON.stringify(viewer.actor),
+			actor,
 			state,
 		)
-		return true
+		// The current roster describes the account today. Event authors remain
+		// the immutable snapshots recorded when each message was published.
+		for (const row of this.sql
+			.exec<{ id: string; actor: string }>(
+				'SELECT id,actor FROM participants WHERE user_id=? AND id<>?',
+				viewer.userId,
+				viewer.actor.id,
+			)
+			.toArray()) {
+			const peer = JSON.parse(row.actor) as ChatActor
+			if (peer.username === viewer.actor.username) continue
+			peer.username = viewer.actor.username
+			peer.name =
+				peer.kind === 'human'
+					? peer.username
+					: (peer.profile ?? `${peer.username}’s bot`)
+			this.sql.exec(
+				'UPDATE participants SET actor=? WHERE id=?',
+				JSON.stringify(peer),
+				row.id,
+			)
+		}
+		return joining ? 'joined' : 'refreshed'
+	}
+
+	verifyRecipient(id: string | undefined, username: string, person: string) {
+		if (
+			id
+				? this.get(id)?.user_id !== person
+				: this.sql
+						.exec(
+							`SELECT 1 FROM participants WHERE state<>'away' AND user_id<>?
+			 AND json_extract(actor,'$.username')=? LIMIT 1`,
+							person,
+							username,
+						)
+						.toArray().length > 0
+		)
+			throw new McpCallerError(
+				'That username no longer matches the selected participant. Refresh the room and choose the recipient again.',
+			)
 	}
 
 	leave(viewer: ChatViewer) {
