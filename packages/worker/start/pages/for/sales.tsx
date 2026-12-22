@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties } from 'react'
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -351,7 +352,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="sales"
-				layout="stack"
+				layout="panorama"
 				action="Start with your next call"
 				lead="When Thea says she can sign up to forty thousand, you keep listening. Your agent updates the CRM and drafts two proposals on Kody. One Thea can sign, one she can take to Martin."
 				visual={<CallRecording />}
@@ -544,6 +545,10 @@ const land = keyframes({ from: { opacity: 0, translate: '0 8px' } })
 const drop = keyframes({ from: { opacity: 0, translate: '0 -18px' } })
 
 const recordingCss: CSSObject = {
+	padding: `clamp(${spacing.lg},4vw,calc(${spacing.xl} * 2)) max(${spacing.lg},calc((100vw - ${layoutMaxWidths.extended}) / 2))`,
+	background:
+		'radial-gradient(ellipse 65% 55% at 52% 50%,color-mix(in oklab,var(--for-accent) 9%,transparent),transparent), var(--for-paper)',
+
 	'--you': 'light-dark(oklch(0.62 0.03 320), oklch(0.6 0.035 325))',
 	'--buyer': 'light-dark(oklch(0.74 0.09 12), oklch(0.53 0.1 12))',
 	display: 'grid',
@@ -586,6 +591,11 @@ const callCss: CSSObject = {
 	},
 }
 const stretchCss: CSSObject = {
+	'@media(hover:hover)': {
+		'&:hover i': { scale: '1 1.16' },
+		'&:hover div:first-of-type span': { color: 'var(--for-accent)' },
+	},
+
 	display: 'grid',
 	gridRow: 'span 3',
 	gridTemplateRows: 'subgrid',
@@ -634,6 +644,7 @@ const waveCss: CSSObject = {
 	},
 	'& i': {
 		flex: '1 1 0',
+		transition: 'scale .22s ease-out',
 		marginInline: '1px',
 		height: 'calc(var(--size) * 1.45px)',
 		translate: '0 calc(var(--shift) * 1.45px)',

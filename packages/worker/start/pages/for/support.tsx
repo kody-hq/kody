@@ -462,6 +462,17 @@ const unfold = keyframes({
 const narrow = '@media (max-width: 860px)'
 
 const dossierCss: CSSObject = {
+	isolation: 'isolate',
+	position: 'relative',
+	'&::before': {
+		position: 'absolute',
+		content: '""',
+		inset: '-2rem 0 -4rem',
+		zIndex: -1,
+		background:
+			'radial-gradient(ellipse 60% 64% at center,color-mix(in oklab,var(--for-accent) 17%, transparent),transparent)',
+	},
+
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr)',
 	gridTemplateAreas: '"order ticket bug" "contacts ticket rule"',
@@ -504,6 +515,14 @@ const flapCss: CSSObject = {
 			'linear-gradient(to bottom, oklch(0.25 0.05 268 / .16), transparent 1.4rem)',
 	},
 }
+const revealSheet: CSSObject = {
+	'@supports (animation-timeline: view())': {
+		animationTimeline: 'view()',
+		animationDuration: 'auto',
+		animationRange: 'entry 0% cover 32%',
+		animationDelay: '0s !important',
+	},
+}
 const crease = 'oklch(0.25 0.05 268 / .2), transparent 2.6rem'
 const leftFlapCss: CSSObject = {
 	'--folded': 'rotateY(82deg)',
@@ -511,6 +530,7 @@ const leftFlapCss: CSSObject = {
 
 	backgroundImage: `linear-gradient(to left, ${crease})`,
 	animation: `${unfold} .8s cubic-bezier(.2, .75, .25, 1) backwards`,
+	...revealSheet,
 	[narrow]: flapCss[narrow] as CSSObject,
 }
 const rightFlapCss: CSSObject = {
@@ -519,6 +539,7 @@ const rightFlapCss: CSSObject = {
 
 	backgroundImage: `linear-gradient(to right, ${crease})`,
 	animation: `${unfold} .8s cubic-bezier(.2, .75, .25, 1) backwards`,
+	...revealSheet,
 	[narrow]: flapCss[narrow] as CSSObject,
 }
 const orderAreaCss: CSSObject = {
@@ -549,6 +570,19 @@ const ticketCss: CSSObject = {
 	gap: spacing.md,
 	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	background: paper,
+	'&::after': {
+		content: '""',
+		position: 'absolute',
+		top: '-.95rem',
+		left: '43%',
+		width: '19%',
+		height: '1.8rem',
+		transform: 'rotate(-3deg)',
+		background: 'light-dark(#eadcbd96,#f0dbab59)',
+		backdropFilter: 'blur(2px)',
+		boxShadow: '0 1px 2px #0001',
+	},
+
 	boxShadow: '0 22px 30px -18px oklch(0.2 0.05 268 / .5)',
 	'& .subject': { fontWeight: 650 },
 	'& .message': {

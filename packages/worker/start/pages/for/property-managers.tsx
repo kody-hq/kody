@@ -35,14 +35,22 @@ const ink = {
 const handoff = keyframes({
 	from: { opacity: 0.3, transform: 'translateY(5px)' },
 })
-const heroVisualCss: CSSObject = { display: 'grid', gap: spacing.lg }
 const crewCss: CSSObject = {
 	'& > div': { animation: `${handoff} .45s ease-out backwards` },
 	'& > div:nth-child(2)': { animationDelay: '.18s' },
 	'& > div:nth-child(3)': { animationDelay: '.36s' },
 	'& > div:nth-child(4)': { animationDelay: '.54s' },
 	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+	gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+	paddingBlock: spacing['2xl'],
+	'@media(max-width:960px)': { gridTemplateColumns: 'repeat(2,minmax(0,1fr))' },
+	'@supports (animation-timeline: view())': {
+		'& > div': {
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 38%',
+		},
+	},
+
 	gap: `${spacing.md} ${spacing.xl}`,
 	fontSize: '.98rem',
 	lineHeight: 1.5,
@@ -50,51 +58,37 @@ const crewCss: CSSObject = {
 	'@media (max-width: 480px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 
-const heroVisual = (
-	<div css={heroVisualCss}>
-		<img
-			src="/images/for/property-managers.webp"
-			width="1080"
-			height="1080"
-			alt="In a sleeping apartment building, Juno checks the kitchen sink as a plumber pulls up outside."
-			css={{
-				display: 'block',
-				width: '100%',
-				height: 'auto',
-				borderRadius: '.75rem',
-			}}
-		/>
-		<dl css={crewCss}>
-			<div>
-				<dt>Juno, 3B</dt>
-				<dd>
-					Texts a photo. Gets one back, with the shutoff valve circled. 2B
-					downstairs sleeps through it, dry.
-				</dd>
-			</div>
-			<div>
-				<dt>Radu, the plumber</dt>
-				<dd>
-					Gets the photo, the gate code and the part he’ll need before he starts
-					the van.
-				</dd>
-			</div>
-			<div>
-				<dt>Mr. Varga, the owner</dt>
-				<dd>
-					The fix is $285, under the $400 he lets you spend without a call. He
-					reads about it over coffee.
-				</dd>
-			</div>
-			<div>
-				<dt>The ledger</dt>
-				<dd>
-					Radu’s bill is on 3B in AppFolio, coded to plumbing, with the before
-					and after photos.
-				</dd>
-			</div>
-		</dl>
-	</div>
+const handoffs = (
+	<dl css={crewCss}>
+		<div>
+			<dt>Juno, 3B</dt>
+			<dd>
+				Texts a photo. Gets one back, with the shutoff valve circled. 2B
+				downstairs sleeps through it, dry.
+			</dd>
+		</div>
+		<div>
+			<dt>Radu, the plumber</dt>
+			<dd>
+				Gets the photo, the gate code and the part he’ll need before he starts
+				the van.
+			</dd>
+		</div>
+		<div>
+			<dt>Mr. Varga, the owner</dt>
+			<dd>
+				The fix is $285, under the $400 he lets you spend without a call. He
+				reads about it over coffee.
+			</dd>
+		</div>
+		<div>
+			<dt>The ledger</dt>
+			<dd>
+				Radu’s bill is on 3B in AppFolio, coded to plumbing, with the before and
+				after photos.
+			</dd>
+		</div>
+	</dl>
 )
 
 /* ---------------------------------------------------------------- hallway */
@@ -720,9 +714,17 @@ export function Page() {
 				slug="property-managers"
 				action="Hand off your after-hours calls"
 				lead="It’s 11 p.m. Water’s pooling under the sink in 3B. Juno needs the shutoff, Radu needs the gate code and the owner has a $400 limit. Teach your agent the drill once. Kody runs it for every door you manage."
-				visual={heroVisual}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/property-managers.webp',
+					alt: 'In a sleeping apartment building, Juno checks the kitchen sink as a plumber pulls up outside.',
+					position: '55% 22%',
+				}}
 			/>
 
+			<section css={{ background: 'var(--for-panel)' }}>
+				<div css={wrapCss}>{handoffs}</div>
+			</section>
 			<Hallway />
 
 			<ForSection

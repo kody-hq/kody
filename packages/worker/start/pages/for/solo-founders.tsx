@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState } from 'react'
-import { publicAsset } from '../../public-assets.ts'
+
 import { Button } from '../../components/button.tsx'
 import {
 	layoutMaxWidths,
@@ -28,19 +28,6 @@ const palette: ForPalette = {
 const wall = 'light-dark(oklch(0.86 0.15 88), oklch(0.72 0.13 82))'
 const shadeNear = 'light-dark(oklch(0.6 0.125 68), oklch(0.43 0.09 66))'
 const night = 'oklch(0.27 0.075 264)'
-
-function Founder() {
-	return (
-		<div css={sceneCss}>
-			<img
-				src={publicAsset('/images/for/solo-founders.webp')}
-				width={1280}
-				height={1024}
-				alt="A founder works at her laptop. Four shadows on the wall behind her take calls, keep the books, promote the business and handle support."
-			/>
-		</div>
-	)
-}
 
 const lanes = [
 	{
@@ -269,9 +256,14 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="solo-founders"
-				action="Hand over your first hat"
+				action="Hand off a job"
 				lead="You’re halfway through a bug fix when a sale lands, a card fails and a customer asks for help. Teach your agent how you’d handle each one. Kody keeps it working while you finish the fix."
-				visual={<Founder />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/solo-founders.webp',
+					alt: 'A founder at her laptop casts four enormous shadows, each doing a different job.',
+					position: '82% center',
+				}}
 			/>
 
 			<ForSection
@@ -381,20 +373,6 @@ export function Page() {
 	)
 }
 
-const pullBack = keyframes({ from: { transform: 'scale(1.055)' } })
-const sceneCss: CSSObject = {
-	overflow: 'hidden',
-	borderRadius: '1rem',
-	background: night,
-	'& img': {
-		display: 'block',
-		width: '100%',
-		height: 'auto',
-		transformOrigin: '50% 67%',
-		animation: `${pullBack} 3.8s cubic-bezier(.17,.52,.32,1) backwards`,
-	},
-}
-
 const morningCss: CSSObject = { display: 'grid', gap: spacing.md }
 const toggleCss: CSSObject = {
 	display: 'flex',
@@ -474,7 +452,16 @@ const callCss: CSSObject = {
 		'@media (max-width: 760px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 	},
 }
+const send = keyframes({
+	from: { opacity: 0.25, transform: 'translate(-1.2rem,1.5rem) scale(.96)' },
+})
 const bubblesCss: CSSObject = {
+	'@supports (animation-timeline: view())': {
+		animation: `${send} linear both`,
+		animationTimeline: 'view()',
+		animationRange: 'entry 0% cover 28%',
+		transformOrigin: 'left bottom',
+	},
 	display: 'grid',
 	gap: spacing.sm,
 	fontSize: 'clamp(1.05rem, 1.5vw, 1.2rem)',

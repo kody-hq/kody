@@ -434,7 +434,12 @@ export function Page() {
 				slug="freelancers"
 				action="Send your next invoice"
 				lead="The seventh tea tin took an afternoon to draw. Collecting the extra $800 could take all month. Show your agent how you price extras and let Kody handle the quote, the invoice and the follow-up."
-				visual={<Invoice />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/freelancers.webp',
+					alt: 'A hand-painted chamomile tin rests on its original illustration in a sunlit studio.',
+					position: '76% 50%',
+				}}
 			/>
 
 			<ForSection
@@ -484,18 +489,21 @@ export function Page() {
 				title="Three reminders, and you only wince at one"
 				lead="Chasing money feels personal because you’re the artist, the project manager and the collections department. These go out from your own email, sounding like you on a good day."
 			>
-				<ol css={remindersCss}>
-					{reminders.map((reminder) => (
-						<li key={reminder.when}>
-							<div css={noteCss} style={{ background: reminder.tone }}>
-								<h3>{reminder.when}</h3>
-								<p>{reminder.note}</p>
-								<p className="sign">Nell</p>
-							</div>
-							<p css={whyCss}>{reminder.why}</p>
-						</li>
-					))}
-				</ol>
+				<div css={collectionCss}>
+					<Invoice />
+					<ol css={remindersCss}>
+						{reminders.map((reminder) => (
+							<li key={reminder.when}>
+								<div css={noteCss} style={{ background: reminder.tone }}>
+									<h3>{reminder.when}</h3>
+									<p>{reminder.note}</p>
+									<p className="sign">Nell</p>
+								</div>
+								<p css={whyCss}>{reminder.why}</p>
+							</li>
+						))}
+					</ol>
+				</div>
 				<p css={paidCss}>
 					The minute Stripe says 047 is paid, the next reminder is torn up and
 					Petra gets a thank-you. She never hears about money she already sent.
@@ -598,6 +606,10 @@ const stamp = keyframes({
 })
 const padCss: CSSObject = {
 	position: 'relative',
+	'@media(min-width:921px) and (min-height:780px)': {
+		position: 'sticky',
+		top: '6.5rem',
+	},
 	maxWidth: '35rem',
 	marginInline: 'auto',
 	// The canary and pink copies, still attached at the top of the pad.
@@ -812,31 +824,33 @@ const scopeTotalCss: CSSObject = {
 	},
 }
 
+const unfold = keyframes({ from: { translate: '0 42px', rotate: '-3deg' } })
+const collectionCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0,1.12fr) minmax(0,1fr)',
+	gap: `clamp(${spacing.xl},6vw,calc(${spacing.xl} * 2.5))`,
+	alignItems: 'start',
+	'@media(max-width:920px)': { gridTemplateColumns: 'minmax(0,1fr)' },
+}
 const remindersCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-	alignItems: 'start',
-	'& > li': { display: 'grid', gap: spacing.lg, position: 'relative' },
-	// Each sheet slides under your attention a little lower and overlaps the last.
-	'& > li:nth-of-type(2)': {
-		marginTop: spacing['2xl'],
-		marginLeft: `calc(${spacing.sm} * -1)`,
-	},
-	'& > li:nth-of-type(3)': {
-		marginTop: `calc(${spacing['2xl']} * 2)`,
-		marginLeft: `calc(${spacing.sm} * -1)`,
-	},
-	'@media (max-width: 860px)': {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		gap: spacing.xl,
-		'& > li:nth-of-type(n)': { margin: 0 },
+	gap: spacing.xl,
+	'& li': { display: 'grid', gap: spacing.md },
+	'& li:nth-of-type(2) > div': { rotate: '1.3deg' },
+	'& li:nth-of-type(3) > div': { rotate: '-.8deg' },
+	'@supports (animation-timeline:view())': {
+		'& li': {
+			animation: `${unfold} linear both`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% entry 85%',
+		},
 	},
 }
 const noteCss: CSSObject = {
 	display: 'grid',
 	alignContent: 'start',
 	gap: spacing.md,
-	minHeight: '17rem',
+	minHeight: '12rem',
 	boxSizing: 'border-box',
 	padding: spacing.xl,
 	color: ink,

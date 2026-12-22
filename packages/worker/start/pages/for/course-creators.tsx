@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 import { useState } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -137,7 +138,7 @@ function Trail(props: { split: boolean }) {
 				<path
 					key={x}
 					className="pine"
-					d="M0-78 17-46H10L24-20H4V4H-4V-20H-24L-10-46H-17Z"
+					d="M0-91 6-67 3-69 13-53 7-55 18-40 10-43 21-29 13-30 24-16 16-18 29-7 2-12 2 4H-2V-12L-20-6 -14-13 -28-11 -12-26 -22-22 -8-37 -17-35 -7-50 -13-48 -4-66 -7-63Z"
 					transform={`translate(${x} ${heightAt(wall, x)}) scale(${scale})`}
 				/>
 			))}
@@ -161,6 +162,25 @@ function Trail(props: { split: boolean }) {
 				className="rock front"
 				points={`${points(beforeWall)} 612,560 -700,560`}
 			/>
+			<g aria-hidden="true">
+				<path
+					fill="rgb(0 8 20 / .24)"
+					d="M612 214L691 207 661 228 747 216 627 257 611 339 596 414Z M860 180 1000 150 1130 116 1080 153 960 174 824 240Z M1000 222 1330 135 1330 262 1206 229 1122 283 1182 208 1052 240 949 298Z"
+				/>
+				<path
+					fill="rgb(255 240 194 / .1)"
+					d="M0 478L270 448 420 430 520 418 596 414 489 432 454 462 474 437 242 461 126 490 160 474 0 504Z M720 204L860 180 810 200 780 229 787 210 718 225 689 244Z M1130 116L1280 110 1208 121 1173 149 1177 126 1040 165Z"
+				/>
+				{Array.from({ length: 9 }, (_, i) => (
+					<path
+						key={i}
+						transform={`translate(${i * 7} ${i * 11})`}
+						d="M733 365Q821 352 861 310T1004 254Q1058 252 1106 237T1305 188"
+						fill="none"
+						stroke="rgb(204 224 237 / .11)"
+					/>
+				))}
+			</g>
 			<polyline points={points(beforeWall)} className="path front" />
 			<polyline points={points(afterWall)} className="path" />
 			<text x="636" y="276" className="wallName">
@@ -624,8 +644,7 @@ const sceneCss: CSSObject = {
 		position: 'absolute',
 		inset: '0 0 18%',
 		zIndex: -1,
-		background:
-			'linear-gradient(var(--for-paper), transparent 28%), linear-gradient(light-dark(transparent, rgb(12 24 50 / .52)), light-dark(transparent, rgb(10 26 52 / .72))), url(/images/for/course-creators.webp) center bottom / cover',
+		background: `linear-gradient(var(--for-paper), transparent 28%), linear-gradient(light-dark(transparent, rgb(12 24 50 / .52)), light-dark(transparent, rgb(10 26 52 / .72))), url(${publicAsset('/images/for/course-creators.webp')}) center bottom / cover`,
 	},
 	width: '100vw',
 	marginInline: 'calc(50% - 50vw)',
@@ -713,6 +732,11 @@ const groundCss: CSSObject = {
 	color: chalk,
 }
 const captionCss: CSSObject = {
+	'& [data-button]': {
+		background: blaze,
+		color: '#152639',
+		borderColor: 'transparent',
+	},
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',

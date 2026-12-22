@@ -9,6 +9,7 @@ import {
 	ForLedger,
 	ForPage,
 	ForSection,
+	wrapCss,
 	type ForPalette,
 } from './kit.tsx'
 
@@ -76,7 +77,6 @@ const sem = (values: ReadonlyArray<number>) => {
 	return Math.sqrt(squares / (values.length - 1) / values.length)
 }
 
-const wide = '@media (min-width: 1240px)'
 /** SVG type grows as the drawing shrinks, so it stays readable on a phone. */
 const svgTextCss = (size: number, small: number, phone: number): CSSObject => ({
 	fontSize: size,
@@ -123,7 +123,6 @@ function DotPlot({ selected }: { selected: Fish }) {
 		>
 			<Axes />
 			<path d={`M${x + 12} ${y}H620`} className="leader near" />
-			<path d={`M${x + 12} ${y}H494V-240H620`} className="leader far" />
 			{groups.map((group, g) => (
 				<g key={group.name} className={`g${g}`}>
 					<path
@@ -507,11 +506,18 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="researchers"
-				layout="overlap"
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/researchers-scope.webp',
+					alt: 'Illustration of fluorescent tissue growing at the tips of fin rays.',
+					position: '72% center',
+				}}
 				action="Trace your first figure"
 				lead="One dot sits way above the others. Trace it back to fish 19, the original image and the night the tank heater failed. Your agent builds the links on Kody as you work, so they’re still there when a reviewer asks."
-				visual={<TracedFigure />}
 			/>
+			<div css={[wrapCss, notebookCss]}>
+				<TracedFigure />
+			</div>
 
 			<ForSection
 				title="Reviewer 2 would like the bars replaced"
@@ -759,9 +765,8 @@ const plotCss: CSSObject = {
 	},
 	'& .near': {
 		[narrow]: { display: 'none' },
-		[wide]: { display: 'none' },
 	},
-	'& .far': { display: 'none', [wide]: { display: 'inline' } },
+
 	'& .bar': { fill: `color-mix(in oklab, ${colors.text} 48%, transparent)` },
 	'& .c0': { color: slate },
 	'& .c1': { color: magenta },
@@ -778,6 +783,8 @@ const figureCss: CSSObject = {
 	'& figcaption strong': { color: colors.text },
 }
 const plateCss: CSSObject = {
+	borderRadius: '.6rem',
+	boxShadow: '0 22px 56px -22px #0005',
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.12fr) minmax(0, 1fr)',
 	gap: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
@@ -790,6 +797,11 @@ const plateCss: CSSObject = {
 	[narrow]: { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const plotSideCss: CSSObject = {
+	'@media (min-width:861px) and (min-height:660px)': {
+		position: 'sticky',
+		top: '12svh',
+		alignSelf: 'start',
+	},
 	display: 'grid',
 	alignContent: 'start',
 	gap: spacing.lg,
@@ -809,17 +821,17 @@ const traceSideCss: CSSObject = {
 	gap: spacing.md,
 	minWidth: 0,
 }
-// With room to spare, the micrograph rises beside the headline.
+const notebookCss: CSSObject = {
+	position: 'relative',
+	marginTop: `calc(-1 * ${spacing.xl})`,
+	'@media (max-width:800px)': { marginTop: `calc(-.5 * ${spacing.lg})` },
+}
 const finSeatCss: CSSObject = {
 	'& svg': {
 		borderRadius: '.4rem',
 		boxShadow: '0 14px 36px -16px rgb(0 16 10 / .55)',
 	},
 	position: 'relative',
-	[wide]: {
-		marginTop: `calc(${spacing['2xl']} * -9.5)`,
-		marginBottom: `calc(${spacing.lg} * 3)`,
-	},
 }
 const traceCss: CSSObject = {
 	background: colors.surface,

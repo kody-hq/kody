@@ -1,6 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Checkbox } from '../../components/choice-controls.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -102,7 +104,8 @@ function InspectionLift() {
 		<div css={bayCss}>
 			<div css={sceneCss}>
 				<img
-					src="/images/for/auto-shops.webp"
+					src={publicAsset('/images/for/auto-shops.webp')}
+					fetchPriority="high"
 					width="1536"
 					height="1024"
 					alt="Mrs. Varga’s blue wagon on the lift with the front wheel off for a brake inspection"
@@ -250,7 +253,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="auto-shops"
-				layout="stack"
+				layout="panorama"
 				action="Start with the next car on the lift"
 				lead="Two millimeters of pad left. Your tech snaps a photo and talks through the repair. Your agent turns it into a text with a price and a pickup time. One yes from Mrs. Varga and Kody puts the parts on the next truck."
 				visual={<InspectionLift />}
@@ -477,7 +480,6 @@ const sway = keyframes({
 const roll = keyframes({ from: { transform: 'translateY(var(--from))' } })
 
 const bayCss: CSSObject = {
-	borderRadius: '14px',
 	overflow: 'hidden',
 	background: colors.surface,
 	boxShadow: '0 0 0 1px var(--for-line)',
@@ -486,6 +488,8 @@ const sceneCss: CSSObject = { position: 'relative' }
 const tagInk = 'oklch(0.25 0.02 250)'
 const tagPaper = 'oklch(0.985 0.006 90)'
 const tagsCss: CSSObject = {
+	maxWidth: layoutMaxWidths.extended,
+	marginInline: 'auto',
 	display: 'grid',
 	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 	gap: spacing.sm,
@@ -555,6 +559,8 @@ const tagLabelCss: CSSObject = {
 	'& b': { marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' },
 }
 const ticketCss: CSSObject = {
+	maxWidth: layoutMaxWidths.extended,
+	marginInline: 'auto',
 	display: 'grid',
 	gridTemplateColumns: 'auto auto auto minmax(0, 1fr)',
 	gap: `${spacing.md} ${spacing.xl}`,

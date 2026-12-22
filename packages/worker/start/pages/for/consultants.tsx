@@ -199,6 +199,7 @@ export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
+				layout="stage"
 				slug="consultants"
 				action="Turn a framework into a tool"
 				lead="You rolled off the project. Diesel went up. Page 34 stayed exactly as you left it. Have your agent turn that slide into a tool on Kody that recalculates priorities and hands out Monday’s work."
@@ -410,7 +411,19 @@ const machineCss: CSSObject = {
 	},
 }
 
+const lift = keyframes({
+	from: { translate: '0 32px', opacity: 0.5 },
+	to: { translate: '0', opacity: 1 },
+})
 const liveCss: CSSObject = {
+	'@supports (animation-timeline:view())': {
+		'& > :last-child': {
+			animation: `${lift} linear both`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% entry 88%',
+		},
+	},
+
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
 	gap: `${spacing.xl} clamp(${spacing.xl}, 5vw, calc(${spacing.xl} * 2))`,

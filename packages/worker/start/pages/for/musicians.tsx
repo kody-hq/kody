@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
+import { publicAsset } from '../../public-assets.ts'
 import { useState, type CSSProperties } from 'react'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -41,7 +42,11 @@ function TourPoster() {
 			aria-label="Heavy Geese tour poster. Thunder Bay and Duluth paid up, Eau Claire tomorrow, Madison advanced."
 			css={posterCss}
 		>
-			<image href="/images/for/musicians.webp" width="600" height="750" />
+			<image
+				href={publicAsset('/images/for/musicians.webp')}
+				width="600"
+				height="750"
+			/>
 			<rect y="749" width="600" height="175" fill={ink.night} />
 			{dates.map(([day, town, paid], i) => (
 				<g key={town} transform={`translate(0 ${787 + i * 36})`}>
@@ -266,9 +271,15 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="musicians"
+				layout="tableau"
+				backdrop={{ src: '/images/for/tour-wall.webp', alt: '' }}
 				action="Bring your next show"
 				lead="You counted 141 at the door. The bar counted 129. Send your agent the deal memo and a photo of the sheet. Kody runs the numbers while you pack the van, right down to what those twelve tickets are worth."
-				visual={<TourPoster />}
+				visual={
+					<div css={flyerCss}>
+						<TourPoster />
+					</div>
+				}
 			/>
 
 			<ForSection
@@ -459,13 +470,39 @@ const stampCss: CSSObject = {
 	transformOrigin: 'center',
 	animation: `${stamp} .28s cubic-bezier(.3, 0, .2, 1) backwards`,
 }
+const flyerCss: CSSObject = {
+	position: 'relative',
+	width: 'min(100%, 28rem, 54svh)',
+	marginInline: 'auto',
+	rotate: '-3deg',
+	boxShadow: '-8px 13px 14px -6px #000b, -1px 2px 2px #000a',
+	'&::before,&::after': {
+		content: '""',
+		position: 'absolute',
+		pointerEvents: 'none',
+		inset: 0,
+	},
+	'&::after': {
+		background:
+			'linear-gradient(35deg,#07172e61,transparent 54%,#ffcf8333),linear-gradient(90deg,transparent 49%,#02091430 49.9%,#fff2 50%,transparent 52%)',
+	},
+	'&::before': {
+		inset: '-1.5% 35% auto',
+		height: '5%',
+		background:
+			'repeating-linear-gradient(5deg, #171717e8 0 2px,#202020eb 2px 4px)',
+		rotate: '4deg',
+		boxShadow: '0 2px 2px #0004',
+		zIndex: 1,
+	},
+}
 const posterCss: CSSObject = {
 	display: 'block',
 	width: '100%',
-	maxWidth: 'min(29rem, 51svh)',
+
 	height: 'auto',
 	marginInline: 'auto',
-	rotate: '1.2deg',
+
 	boxShadow: '0 2px 3px rgb(0 0 0 / .2), 0 26px 44px -24px rgb(0 0 0 / .55)',
 	fontFamily: 'var(--font-display)',
 	fontWeight: 800,
@@ -473,7 +510,6 @@ const posterCss: CSSObject = {
 	fill: ink.night,
 	'& .date': { fontSize: 26, fontWeight: 650 },
 	'& .paid': { fontSize: 24, fontWeight: 750, fill: ink.night },
-	'@media (max-width: 900px)': { rotate: 'none' },
 }
 
 const dealCss: CSSObject = {
@@ -576,7 +612,7 @@ const catchCss: CSSObject = {
 }
 
 const floorCss: CSSObject = {
-	background: `repeating-linear-gradient(90deg, transparent 0 116px, oklch(0.13 0.02 272) 116px 119px), oklch(0.22 0.022 272)`,
+	background: `radial-gradient(ellipse at 85% 15%, #dc803c38, transparent 55%),repeating-linear-gradient(90deg, transparent 0 116px, oklch(0.13 0.02 272) 116px 119px), oklch(0.22 0.022 272)`,
 	color: ink.bone,
 }
 const floorGridCss: CSSObject = {
@@ -605,6 +641,12 @@ const floorCopyCss: CSSObject = {
 	},
 }
 const setlistCss: CSSObject = {
+	'@media (min-width:861px) and (min-height:750px)': {
+		position: 'sticky',
+		top: '15svh',
+		alignSelf: 'start',
+		boxShadow: '-8px 15px 24px #0007',
+	},
 	position: 'relative',
 	gridRow: '1 / span 2',
 	gridColumn: 2,
@@ -651,7 +693,21 @@ const setlistCss: CSSObject = {
 		'&::after': { right: '-.75rem', rotate: '12deg' },
 	},
 }
+const stick = keyframes({
+	from: {
+		clipPath:
+			'polygon(0 0, 10% 0, 9% 18%, 10% 34%, 8.8% 52%, 10% 70%, 9.2% 86%, 10% 100%, .8% 100%, 0 82%, 1.1% 64%, .2% 46%, 1% 28%)',
+		translate: '-6px 0',
+	},
+})
 const tapeListCss: CSSObject = {
+	'@supports (animation-timeline: view())': {
+		'& li': {
+			animation: `${stick} linear backwards`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 23%',
+		},
+	},
 	display: 'grid',
 	gap: spacing.md,
 	justifyItems: 'start',

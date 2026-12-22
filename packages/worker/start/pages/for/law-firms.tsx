@@ -22,239 +22,6 @@ const palette: ForPalette = {
 const tape = 'oklch(0.47 0.16 20)'
 const tapeDark = 'oklch(0.38 0.135 20)'
 const ink = 'oklch(0.27 0.045 258)'
-const manila = 'oklch(0.86 0.062 86)'
-
-const unroll = keyframes({ from: { clipPath: 'inset(0 0 100% 0)' } })
-const check = keyframes({ from: { strokeDashoffset: 1 } })
-const folderCss: CSSObject = {
-	filter:
-		'drop-shadow(1px 5px 4px rgb(0 0 0 / .08)) drop-shadow(5px 17px 15px rgb(0 0 0 / .13))',
-	'& .check': {
-		strokeDasharray: 1,
-		animation: `${check} .36s ease-out backwards`,
-	},
-	display: 'block',
-	width: '100%',
-	maxWidth: '33rem',
-	marginInline: 'auto',
-	height: 'auto',
-	overflow: 'visible',
-	fontFamily: 'var(--font-body)',
-	'& .strong': { fontWeight: 650 },
-	'& .display': { fontFamily: 'var(--font-display)', fontWeight: 700 },
-	'& .ribbon': {
-		animation: `${unroll} 1.5s cubic-bezier(.3, 0, .2, 1) backwards`,
-	},
-}
-
-/** Ribbon position for a day counted from service: sixteen units a day. */
-const ribbonY = (day: number) => 150 + day * 16
-
-const folderNotes = [
-	['Conflicts cleared', 'by you, Jun 15'],
-	['Engagement signed', 'retainer in trust'],
-	['Answer, second draft', 'waiting on your edits'],
-] as const
-
-function MatterFolder() {
-	return (
-		<svg
-			viewBox="0 0 480 610"
-			role="img"
-			aria-label="A manila folder for Pell Masonry adv. Ostrowski, tied with cord. A red ribbon counts from service on Monday, June 14, to a draft on June 25 and an answer due Tuesday, July 6."
-			css={folderCss}
-		>
-			<path
-				d="M26 540V52Q26 40 38 40H206Q214 40 218 47L232 72H442Q454 72 454 84V540Z"
-				fill="oklch(0.75 0.07 80)"
-			/>
-			<g transform="rotate(1.2 350 80)">
-				<rect
-					x="246"
-					y="46"
-					width="196"
-					height="120"
-					fill="oklch(0.7 0.07 245)"
-				/>
-				<path d="M262 60H426" stroke="oklch(0.55 0.08 250)" strokeWidth="2" />
-			</g>
-			<rect
-				x="238"
-				y="62"
-				width="200"
-				height="110"
-				fill="oklch(0.985 0.004 90)"
-			/>
-			<path
-				d="M276 78H400M300 88H376M254 104H330"
-				stroke="oklch(0.62 0.02 258)"
-				strokeWidth="3"
-			/>
-			<text x="46" y="84" className="display" fontSize="24" fill={ink}>
-				Pell Masonry
-			</text>
-			<rect
-				x="14"
-				y="116"
-				width="452"
-				height="430"
-				rx="9"
-				fill="oklch(0.2 0.03 60 / .22)"
-				transform="translate(5 9)"
-			/>
-			<defs>
-				<linearGradient id="case-stock" x2=".4" y2="1">
-					<stop style={{ stopColor: 'oklch(.91 .048 90)' }} />
-					<stop offset=".7" style={{ stopColor: manila }} />
-					<stop offset="1" style={{ stopColor: 'oklch(.81 .07 79)' }} />
-				</linearGradient>
-			</defs>
-			<rect
-				x="14"
-				y="112"
-				width="452"
-				height="430"
-				rx="9"
-				fill="url(#case-stock)"
-			/>
-			<path
-				d="M20 114H458M22 523H458M22 531H458"
-				stroke="white"
-				strokeOpacity=".4"
-				strokeWidth="1.5"
-			/>
-			<path
-				d="M22 522H458M22 530H458"
-				stroke="oklch(0.74 0.068 80)"
-				strokeWidth="1.5"
-			/>
-
-			<g fill={ink}>
-				<rect
-					x="38"
-					y="138"
-					width="236"
-					height="104"
-					rx="2"
-					fill="oklch(0.985 0.004 90)"
-				/>
-				<path d="M38 148H274" stroke="oklch(0.55 0.08 250)" strokeWidth="3" />
-				<text x="54" y="180" className="display" fontSize="23">
-					adv. Ostrowski
-				</text>
-				<text x="54" y="204" fontSize="19">
-					No. 1:27-cv-00418
-				</text>
-				<text x="54" y="228" fontSize="19">
-					Breach of contract
-				</text>
-				{folderNotes.map(([title, detail], index) => (
-					<g key={title} transform={`translate(38 ${274 + index * 50})`}>
-						<path
-							d={index < 2 ? 'M2-6 9 2 22-15' : 'M3-6H21'}
-							className="check"
-							pathLength={1}
-							style={{ animationDelay: `${0.55 + index * 0.4}s` }}
-							fill="none"
-							stroke={tape}
-							strokeWidth="3.5"
-							strokeLinecap="round"
-							strokeLinejoin="round"
-						/>
-						<text x="34" className="strong" fontSize="19.5">
-							{title}
-						</text>
-						<text x="34" y="21" fontSize="18.5">
-							{detail}
-						</text>
-					</g>
-				))}
-			</g>
-
-			<g className="ribbon">
-				<path
-					d="M312 112H448V606L380 582 312 606Z"
-					fill="oklch(0.2 0.03 60 / .25)"
-					transform="translate(4 5)"
-				/>
-				<path d="M308 112H444V602L376 578 308 602Z" fill={tape} />
-				<path d="M430 112H444V602L430 597Z" fill={tapeDark} opacity=".55" />
-				<path d="M308 112H444V120H308Z" fill={tapeDark} />
-				<path
-					d="M436 121V591L376 570L317 591"
-					fill="none"
-					stroke="white"
-					strokeOpacity=".42"
-					strokeDasharray="3 3"
-				/>
-				{Array.from({ length: 23 }, (_, day) => (
-					<path
-						key={day}
-						d={`M308 ${ribbonY(day)}h${day === 0 || day === 11 || day === 22 ? 20 : 9}`}
-						stroke="oklch(0.95 0.02 60)"
-						strokeWidth={day === 0 || day === 11 || day === 22 ? 3 : 1.5}
-					/>
-				))}
-				<g fill="oklch(0.99 0.005 60)" fontSize="19">
-					<text x="334" y="157">
-						Served
-					</text>
-					<text x="334" y="181" className="display" fontSize="22">
-						Mon 6/14
-					</text>
-					<text x="334" y="333">
-						Your draft
-					</text>
-					<text x="334" y="357" className="display" fontSize="22">
-						Fri 6/25
-					</text>
-					<text x="334" y="509">
-						Answer due
-					</text>
-					<text x="334" y="533" className="display" fontSize="22">
-						Tue 7/6
-					</text>
-				</g>
-			</g>
-
-			<g
-				fill="none"
-				strokeLinecap="round"
-				strokeLinejoin="round"
-				transform="translate(0 12)"
-			>
-				<g
-					stroke="oklch(0.2 0.03 60 / .28)"
-					strokeWidth="5"
-					transform="translate(2 5)"
-				>
-					<path d="M14 432C120 436 300 430 466 434" />
-					<path d={bow} />
-				</g>
-				<g stroke={ink} strokeWidth="5">
-					<path d="M14 432C120 436 300 430 466 434" />
-					<path d="M14 440C120 442 300 438 466 442" />
-					<path d={bow} />
-				</g>
-				<g stroke="oklch(0.5 0.07 258)" strokeWidth="1.4" strokeDasharray="3 6">
-					<path d="M14 432C120 436 300 430 466 434" />
-					<path d="M14 440C120 442 300 438 466 442" />
-					<path d={bow} />
-				</g>
-			</g>
-			<rect x="147" y="437" width="20" height="23" rx="8" fill={ink} />
-			<path
-				d="M153 441 161 456"
-				stroke="oklch(0.5 0.07 258)"
-				strokeWidth="1.6"
-			/>
-		</svg>
-	)
-}
-
-const bow =
-	'M157 436C130 398 82 396 80 420S128 448 157 436C184 398 234 396 236 420S186 448 157 436C150 462 128 480 104 492M157 436C164 464 184 484 206 498'
-
 const conflictNames = [
 	{
 		name: 'Renata Voss',
@@ -383,7 +150,7 @@ function DeadlineCount() {
 					const count = day.offset - current.offset
 					return (
 						<div
-							key={day.offset}
+							key={`${current.offset}-${day.offset}`}
 							css={[dayCss, day.closed ? closedCss : undefined]}
 						>
 							<span className="date">
@@ -392,7 +159,10 @@ function DeadlineCount() {
 									: day.date}
 							</span>
 							{kind === 'plain' ? null : (
-								<span css={[bandCss, bandKinds[kind]]}>
+								<span
+									css={[bandCss, bandKinds[kind]]}
+									style={{ animationDelay: `${count * 36}ms` }}
+								>
 									{kind === 'served'
 										? 'Served'
 										: kind === 'due'
@@ -484,9 +254,27 @@ export function Page() {
 			<ForHero
 				slug="law-firms"
 				action="Open your first matter"
-				lead="Your draft is due Friday. Day 21 falls on a holiday. Give your agent the firm’s calendar rules and it builds a timeline on Kody from the date of service, ready for you to check."
-				visual={<MatterFolder />}
+				lead="Pell Masonry was served on June 14, 2027. Day 21 falls on a holiday. Give your agent the firm’s calendar rules and it builds a timeline on Kody, ready for you to check."
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/law-firms.webp',
+					alt: 'A red ribbon marks a case file under a green lamp in a dark law office.',
+					position: '78% 50%',
+				}}
 			/>
+
+			<ForSection
+				tone="panel"
+				title="What if the papers came two days earlier?"
+				lead="Federal Rule 6 says skip the day of service, count every day after it, and roll forward if the last one falls on a weekend or legal holiday. Add your judge’s standing order and your own cushion, and the whole count shows its work for you to check."
+			>
+				<DeadlineCount />
+				<p css={asideCss}>
+					When the court resets a date, forward the order. Everything counted
+					from that date moves, the things that don’t move stay put, and you get
+					a list of both before your calendar changes.
+				</p>
+			</ForSection>
 
 			<ForSection
 				title="She called about a divorce while you were arguing a motion"
@@ -552,19 +340,6 @@ export function Page() {
 						))}
 					</dl>
 				</div>
-			</ForSection>
-
-			<ForSection
-				tone="panel"
-				title="Day 21 lands on a holiday. The ribbon already knows."
-				lead="Federal Rule 6 says skip the day of service, count every day after it, and roll forward if the last one falls on a weekend or legal holiday. Add your judge’s standing order and your own cushion, and the whole count shows its work for you to check."
-			>
-				<DeadlineCount />
-				<p css={asideCss}>
-					When the court resets a date, forward the order. Everything counted
-					from that date moves, the things that don’t move stay put, and you get
-					a list of both before your calendar changes.
-				</p>
 			</ForSection>
 
 			<ForSection
@@ -833,6 +608,11 @@ const dueCss: CSSObject = {
 	'@media (max-width: 900px)': { minHeight: '12rem' },
 }
 const calendarCss: CSSObject = {
+	border: '1px solid var(--for-line)',
+	borderRadius: '1rem',
+	overflow: 'hidden',
+	background: 'var(--for-paper)',
+	boxShadow: '0 22px 45px -26px rgb(0 0 0 / .36)',
 	display: 'grid',
 	gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
 	borderBottom: '1px solid var(--for-line)',
@@ -865,7 +645,9 @@ const dayCss: CSSObject = {
 const closedCss: CSSObject = {
 	background: 'color-mix(in oklab, var(--for-accent) 11%, transparent)',
 }
+const unroll = keyframes({ from: { clipPath: 'inset(0 100% 0 0)' } })
 const bandCss: CSSObject = {
+	animation: `${unroll} 60ms ease-out backwards`,
 	display: 'grid',
 	placeItems: 'center',
 	height: '2rem',

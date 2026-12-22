@@ -453,6 +453,11 @@ const rise = keyframes({
 	'72%': { transform: 'translateY(-7px) rotate(1deg)' },
 })
 const riseCss: CSSObject = {
+	'@media (hover:hover) and (prefers-reduced-motion:no-preference)': {
+		transition: 'transform .5s ease',
+		'&:hover': { transform: 'translateY(-10px) rotate(-2deg)' },
+	},
+
 	transformOrigin: '440px 380px',
 	filter: 'drop-shadow(-7px 9px 7px oklch(0.2 0.04 240 / .38))',
 	animation: `${rise} 1.25s cubic-bezier(.25, .7, .3, 1) .35s backwards`,
@@ -647,6 +652,7 @@ export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
+				layout="stage"
 				slug="indie-hackers"
 				action="Launch a side project"
 				lead="You bought whohasaladder.com at 2 a.m. By Sunday, a neighbor could be borrowing Zadie’s ladder. Tell your agent the idea and put it live on Kody with sign-in, saved listings and email."

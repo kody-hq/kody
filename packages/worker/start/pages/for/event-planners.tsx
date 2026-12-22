@@ -712,12 +712,20 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="event-planners"
-				layout="stack"
+
 				action="Start with your next Saturday"
 				lead="The shuttle’s running twenty minutes late. Sunset won’t budge. One text from the lawn and your agent on Kody trims cocktail hour, moves the toasts and keeps the photographer on the hill for golden hour."
-				visual={<RunOfShow />}
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/event-planners.webp',
+					alt: 'The couple getting their sunset portrait in the meadow beyond the reception',
+					position: '83% 57%',
+				}}
 			/>
 
+			<ForSection title="Sunset is at 7:08. What can move?">
+				<RunOfShow />
+			</ForSection>
 			<ForSection
 				tone="panel"
 				title="Five trucks, two bays and a freight elevator"

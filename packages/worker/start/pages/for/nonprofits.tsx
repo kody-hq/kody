@@ -21,7 +21,7 @@ const sun = 'light-dark(oklch(0.89 0.12 92), oklch(0.42 0.07 85))'
 const sky = 'light-dark(oklch(0.86 0.06 225), oklch(0.38 0.05 230))'
 
 /**
- * One red thread runs the length of the page. In the hero it draws the gift's
+ * One red thread runs the length of the page. It draws the gift's
  * journey, then each section hands it to the next at the page's center line.
  * Drawings use absolute `x y` pairs, with the baseline at y = 0.
  */
@@ -71,15 +71,8 @@ const stops = [
 	{ title: 'Ruth hears about it', note: 'Monday’s mail' },
 ] as const
 
-/** Turns of thread around the spool, top to bottom. */
-const winding = Array.from({ length: 13 }, (_, row) => -378 + row * 14)
 const wideThread = [
-	'M1028 -378',
-	...winding.map(
-		(y, row) =>
-			`C${row % 2 ? 1120 : 1060} ${y + 4} ${row % 2 ? 1060 : 1120} ${y + 14} ${row % 2 ? 1028 : 1152} ${y + 13}`,
-	),
-	'C1250 -196 1270 -34 1130 -26C900 -13 640 -50 320 -22C120 -4 44 30 44 116C44 184 96 214 170 214',
+	'M720 0C720 36 44 0 44 116C44 184 96 214 170 214',
 	place(envelope, 170, 214),
 	'C405 214 456 218 456 184C456 156 418 156 418 184C418 216 460 214 500 214',
 	place(crate, 500, 214),
@@ -130,82 +123,10 @@ function Drawing(props: { tall?: boolean }) {
 			aria-label="One red thread unwinds and draws an envelope, a crate of groceries, a house with a box at the door, and a handwritten letter, then carries on down the page"
 			css={[drawingCss, props.tall ? tallCss : wideCss]}
 		>
-			{props.tall ? null : (
-				<g>
-					<defs>
-						<linearGradient id="bobbin">
-							<stop
-								offset="0"
-								style={{ stopColor: 'oklch(.3 .08 25)', stopOpacity: 0.4 }}
-							/>
-							<stop
-								offset=".32"
-								style={{ stopColor: 'white', stopOpacity: 0.16 }}
-							/>
-							<stop
-								offset=".58"
-								style={{ stopColor: 'white', stopOpacity: 0 }}
-							/>
-							<stop
-								offset="1"
-								style={{ stopColor: 'oklch(.25 .09 20)', stopOpacity: 0.48 }}
-							/>
-						</linearGradient>
-					</defs>
-					<ellipse
-						cx="1090"
-						cy="-144"
-						rx="96"
-						ry="12"
-						fill="currentColor"
-						opacity=".08"
-					/>
-					<rect x="1028" y="-392" width="124" height="206" fill={sun} />
-					<rect
-						x="1028"
-						y="-392"
-						width="124"
-						height="206"
-						fill="url(#bobbin)"
-					/>
-					<path
-						d="M1028 -388H1152V-190H1028Z"
-						fill="var(--for-accent)"
-						opacity=".24"
-					/>
-					{winding.map((y) => (
-						<path
-							key={y}
-							d={`M1028 ${y}q62 8 124 0m-124 5q62 8 124 0`}
-							stroke="var(--for-accent)"
-							strokeWidth="2"
-							opacity=".32"
-							fill="none"
-						/>
-					))}
-					<ellipse cx="1090" cy="-419" rx="92" ry="15" fill={sky} />
-					<ellipse cx="1090" cy="-419" rx="22" ry="6" fill="var(--for-paper)" />
-					<path
-						d="M1028 -392H1152V-378L1028 -385ZM1028 -195L1152 -202V-186H1028Z"
-						fill="oklch(.32 .08 65 / .12)"
-					/>
-					<path
-						d="M998 -418Q1090 -390 1182 -418V-392Q1090 -374 998 -392ZM998 -186Q1090 -168 1182 -186V-160Q1090 -137 998 -160Z"
-						fill={sky}
-					/>
-					<path
-						d="M998 -418Q1090 -390 1182 -418V-392Q1090 -374 998 -392ZM998 -186Q1090 -168 1182 -186V-160Q1090 -137 998 -160Z"
-						fill="url(#bobbin)"
-					/>
-				</g>
-			)}
 			{spots.map(([x, y], index) => (
 				<g key={x}>
 					<path
 						css={paperCss}
-						style={{
-							animationDelay: `${(props.tall ? 0.3 : 1.33) + index * 0.65}s`,
-						}}
 						d={blocks[index]}
 						transform={`translate(${x} ${y}) scale(${scale})`}
 						fill={index % 2 ? sky : sun}
@@ -357,17 +278,19 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="nonprofits"
-				layout="overlap"
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/nonprofits.webp',
+					alt: 'A pantry box of fresh produce and bread tied with red string.',
+					position: '80% center',
+				}}
 				action="Start with your next thank-you"
 				lead="Ruth gave $120 on Tuesday. By Saturday it had packed four boxes at the pantry. Tell your agent how you track gifts and shifts, and Kody turns a photo of the packing list into a thank-you only Ruth could get."
-				visual={
-					<div css={visualCss}>
-						<Drawing />
-						<Drawing tall />
-					</div>
-				}
 			/>
-
+			<div css={visualCss}>
+				<Drawing />
+				<Drawing tall />
+			</div>
 			<Threaded side="right">
 				<ForSection
 					title="The letter Ruth gets on Monday"
@@ -384,6 +307,7 @@ export function Page() {
 							<div className="line">
 								<svg viewBox="0 0 190 54" aria-hidden="true" css={signatureCss}>
 									<path
+										pathLength="1"
 										d={`M8 40C30 30 44 4 30 6C14 8 14 24 28 24C8 24 6 46 30 42${scribble(30, 108, 40)}C140 42 160 34 184 20C150 34 90 50 40 51`}
 									/>
 								</svg>
@@ -611,10 +535,7 @@ const draw = keyframes({
 })
 const visualCss: CSSObject = {
 	position: 'relative',
-	width: '100vw',
-	marginLeft: 'calc(50% - 50vw)',
-	// Cancels the hero's own bottom padding so the thread reaches the edge.
-	marginBottom: `calc(-1 * clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} * 2)))`,
+	viewTimelineName: '--journey',
 }
 const drawingCss: CSSObject = {
 	width: '100%',
@@ -629,7 +550,13 @@ const drawingCss: CSSObject = {
 		strokeWidth: 3.5,
 		strokeLinecap: 'round',
 		strokeLinejoin: 'round',
-		animation: `${draw} 4.5s cubic-bezier(.45, .1, .4, 1) backwards`,
+		animation: `${draw} 2.5s cubic-bezier(.45, .1, .4, 1) backwards`,
+		'@supports (animation-timeline:view())': {
+			animationTimeline: '--journey',
+			animationRange: 'entry 0% cover 46%',
+			animationDuration: 'auto',
+			animationFillMode: 'both',
+		},
 	},
 }
 // Hidden without `display: none`, which would replay the drawing on resize.
@@ -743,7 +670,17 @@ const letterRowCss: CSSObject = {
 		'&:last-of-type .from': { paddingBottom: spacing.xl },
 	},
 }
+const autograph = keyframes({ from: { strokeDashoffset: 1 } })
 const signatureCss: CSSObject = {
+	'@supports (animation-timeline:view())': {
+		'& path': {
+			strokeDasharray: 1,
+			animation: `${autograph} linear both`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 34%',
+		},
+	},
+
 	display: 'block',
 	width: '11rem',
 	overflow: 'visible',

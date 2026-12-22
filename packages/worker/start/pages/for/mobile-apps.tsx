@@ -252,6 +252,7 @@ export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
+				layout="stage"
 				slug="mobile-apps"
 				action="Bring your next release"
 				lead="Your widget starts crashing at 11:52 p.m. You’re asleep. Give your agent a rollout rule on Kody and it can stop both stores, text you the trace and hold the replies until each fix goes live."
@@ -508,6 +509,11 @@ const doorsCss: CSSObject = {
 	'& img': { display: 'block', width: '100%', height: 'auto' },
 	'& figcaption': {
 		position: 'relative',
+		margin: '-14% 3% 3%',
+		background: 'rgb(7 20 35 / .77)',
+		backdropFilter: 'blur(17px)',
+		borderRadius: '.8rem',
+		boxShadow: 'inset 0 1px 1px #fff4,0 10px 20px #0004',
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
 		paddingBlock: spacing.md,

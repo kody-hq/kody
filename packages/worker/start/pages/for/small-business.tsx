@@ -125,12 +125,18 @@ function Shopfront(props: { index: number; label?: string }) {
 	)
 }
 
-function Street() {
+function Street(props: { choose: (index: number) => void }) {
 	return (
 		<ul css={streetCss}>
 			{shops.map((shop, i) => (
 				<li key={shop.key} style={{ '--i': String(i) } as CSSProperties}>
-					<Shopfront index={i} />
+					<a
+						href="#shop-replies"
+						onClick={() => props.choose(i)}
+						aria-label={`Read the reply from ${shop.sign}`}
+					>
+						<Shopfront index={i} />
+					</a>
 					<div css={pavementCss}>
 						<h2>{shop.trade}</h2>
 						<p>{shop.rule}</p>
@@ -215,10 +221,10 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="small-business"
-				layout="stack"
+				layout="panorama"
 				action="Start with your oddest rule"
 				lead="The last loaf of rye is Mr. Okafor’s until noon. No booking app would think to ask about that. Tell your agent once and Kody keeps it off the order form every morning."
-				visual={<Street />}
+				visual={<Street choose={setOpen} />}
 			/>
 
 			<ForSection
@@ -249,7 +255,7 @@ export function Page() {
 				title="Six shops, one question, six right answers"
 				lead="Every one of them gets this message on a Wednesday. A form would send the same auto-reply from all six doors. Knock on one and see what its own rules say."
 			>
-				<div css={questionCss}>
+				<div css={questionCss} id="shop-replies">
 					<div css={cornerCss}>
 						<Shopfront
 							key={shop?.key}
@@ -428,8 +434,17 @@ const streetCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
 	overflow: 'hidden',
-	borderRadius: '.75rem',
-	background: 'oklch(0.27 0.03 258)',
+	'& a': { overflow: 'hidden', display: 'block', position: 'relative' },
+	'& a:focus-visible': { outlineOffset: '-5px' },
+	'& img': {
+		transition: 'scale .65s ease,filter .36s ease',
+		transformOrigin: '50% 76%',
+	},
+	'& a:is(:hover,:focus-visible) img': {
+		scale: '1.075',
+		filter: 'brightness(1.16)',
+	},
+	background: 'oklch(0.21 0.035 258)',
 	'& > li': { display: 'grid', gridTemplateRows: 'auto 1fr' },
 	// Narrow screens turn the corner instead of shrinking the shops.
 	'@media (max-width: 1000px)': {
@@ -440,6 +455,7 @@ const streetCss: CSSObject = {
 	},
 }
 const pavementCss: CSSObject = {
+	'& > *': { maxWidth: '20rem' },
 	// Covers the hairline a fractional-height drawing can leave.
 	marginTop: '-1px',
 	display: 'grid',
@@ -592,6 +608,7 @@ const ruleCopyCss: CSSObject = {
 }
 
 const questionCss: CSSObject = {
+	scrollMarginTop: '6rem',
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 20rem) minmax(0, 1fr)',
 	gap: `${spacing.xl} clamp(${spacing.xl}, 6vw, calc(${spacing['2xl']} * 1.6))`,

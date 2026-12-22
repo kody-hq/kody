@@ -140,11 +140,12 @@ const sheetCss: CSSObject = {
 		clipPath:
 			'polygon(0 0,100% 0,98% 18%,100% 39%,98% 67%,100% 100%,0 100%,2% 77%,0 58%,2% 30%)',
 	},
-	'@media (min-width: 960px)': { rotate: '1deg' },
+	'@media (min-width: 960px)': { rotate: '2deg' },
 	position: 'relative',
 	padding: `${spacing.lg} ${spacing.lg} ${spacing.lg} calc(${spacing.xl} + ${spacing.md})`,
 	borderRadius: '4px',
-	background: 'light-dark(oklch(0.998 0.002 100), oklch(0.29 0.03 168))',
+	background:
+		'linear-gradient(135deg,#ba92451c,transparent 36%,#ac82461a), light-dark(#fffdf6, #19312c)',
 	color: colors.text,
 	boxShadow:
 		'0 1px 2px rgb(0 0 0 / .12), 0 26px 48px -30px rgb(0 0 0 / .5), 7px 8px 0 -1px light-dark(oklch(0.985 0.012 100), oklch(0.255 0.028 168)), 7px 8px 0 0 light-dark(oklch(0.86 0.05 100), oklch(0.36 0.03 168))',
@@ -158,7 +159,7 @@ const holeCss: CSSObject = {
 	width: '1rem',
 	height: '1rem',
 	borderRadius: '50%',
-	background: 'var(--for-paper)',
+	background: '#352012',
 	boxShadow: 'inset 0 1px 2px rgb(0 0 0 / .35)',
 }
 const sheetHeadCss: CSSObject = {
@@ -709,7 +710,25 @@ const commentsCss: CSSObject = {
 	gap: `${spacing['2xl']} clamp(${spacing.xl}, 6vw, calc(${spacing['2xl']} * 2))`,
 	'@media (max-width: 860px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
+const jot = keyframes({
+	from: { translate: '0 24px', rotate: '-2deg', opacity: 0.4 },
+})
 const jottedCss: CSSObject = {
+	'@media (min-width:861px) and (min-height:680px)': {
+		'& li': {
+			minHeight: '26svh',
+			display: 'grid',
+			alignContent: 'center',
+			gap: spacing.sm,
+		},
+	},
+	'@supports (animation-timeline: view())': {
+		'& li': {
+			animation: `${jot} linear both`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 38%',
+		},
+	},
 	display: 'grid',
 	alignContent: 'start',
 	gap: spacing.xl,
@@ -719,6 +738,14 @@ const jottedCss: CSSObject = {
 	'& p:last-of-type': { fontSize: '1.1rem', lineHeight: 1.6 },
 }
 const commentCss: CSSObject = {
+	'@media (min-width:861px) and (min-height:680px)': {
+		position: 'sticky',
+		top: '18svh',
+		alignSelf: 'start',
+	},
+	padding: spacing.xl,
+	background: 'var(--for-panel)',
+	boxShadow: '0 15px 38px -24px #0006',
 	display: 'grid',
 	alignContent: 'start',
 	gap: spacing.lg,
@@ -829,6 +856,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="teachers"
+				layout="tableau"
+				backdrop={{ src: '/images/for/teachers-desk.webp', alt: '' }}
 				action="Start with Monday’s lesson"
 				lead="Monday’s lesson is fractions. Noor needs shorter sentences. Casimir needs a tougher problem. Tell your agent once, and Kody gets the right version into each folder while you’re still enjoying Sunday."
 				visual={<LessonPlan />}

@@ -114,6 +114,17 @@ function Lineage(props: { graph: Graph; className: string }) {
 			role="img"
 			aria-label="A sticky note asks why signups dipped. Its path runs upstream through fct_signups and int_signups to stg_ios, which has received no rows since Sunday because an app release renamed an event. The answer: signups were up slightly at 4,154, and the report had missed 1,284 iPhone signups."
 		>
+			<defs>
+				<pattern
+					id={`grid-${props.className}`}
+					width="20"
+					height="20"
+					patternUnits="userSpaceOnUse"
+				>
+					<circle cx="2" cy="2" r="1.1" fill="currentColor" opacity=".16" />
+				</pattern>
+			</defs>
+			<rect width="100%" height="100%" fill={`url(#grid-${props.className})`} />
 			{graph.edges.map((d) => (
 				<path key={d} d={d} className="edge" />
 			))}
@@ -422,6 +433,7 @@ function Retired(props: {
 }
 
 export function Page() {
+	const [take, setTake] = useState(0)
 	return (
 		<ForPage palette={palette}>
 			<ForHero
@@ -431,8 +443,22 @@ export function Page() {
 				lead="“Why did signups dip?” Noemi asks in Slack. Your agent follows the number back through dbt to a renamed iPhone event. Build that check once on Kody and the next answer comes with the SQL."
 				visual={
 					<>
-						<Lineage graph={wide} className="wide" />
-						<Lineage graph={tall} className="tall" />
+						<Lineage key={`wide-${take}`} graph={wide} className="wide" />
+						<Lineage key={`tall-${take}`} graph={tall} className="tall" />
+						<div
+							css={{
+								textAlign: 'center',
+								'@media (prefers-reduced-motion:reduce)': { display: 'none' },
+							}}
+						>
+							<Button
+								variant="secondary"
+								size="sm"
+								onClick={() => setTake(take + 1)}
+							>
+								Replay trace
+							</Button>
+						</div>
 					</>
 				}
 			/>
@@ -709,6 +735,8 @@ const lineageCss: CSSObject = {
 	},
 	'& .broken .code': { fontWeight: 700 },
 	'& .trace': {
+		filter:
+			'drop-shadow(0 0 5px color-mix(in oklab,var(--for-accent) 40%,transparent))',
 		fill: 'none',
 		stroke: 'var(--for-accent)',
 		strokeWidth: 4,

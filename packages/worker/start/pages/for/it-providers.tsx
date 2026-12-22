@@ -81,6 +81,7 @@ function Building(props: {
 	const unlit: Array<string> = []
 	const floors = Math.floor((h - 8) / 20)
 	const step = (x2 - x) / 4
+	const vent = box(x + 8, y + 8, h, step, step * 0.7, 6)
 	for (let floor = 0; floor < floors; floor++) {
 		const z = 11 + floor * 20
 		for (let n = 0; n < 4; n++) {
@@ -117,6 +118,13 @@ function Building(props: {
 				d={shape([x, y, h], [x2, y, h], [x2, y2, h], [x, y2, h])}
 				fill={night.roof}
 			/>
+			{state !== 'down' && floors > 1 ? (
+				<g>
+					<path d={vent.left} fill={night.left} />
+					<path d={vent.right} fill={night.right} />
+					<path d={vent.top} fill={night.dim} />
+				</g>
+			) : null}
 			<path d={unlit.join('')} fill={night.dim} />
 			<path d={lit.join('')} fill={night.lit} />
 			{state === 'down' ? (
@@ -690,15 +698,23 @@ const titleCss: CSSObject = {
 }
 const bandPadding = `clamp(${spacing['2xl']}, 8vw, calc(${spacing['2xl']} * 2))`
 
+const flyover = keyframes({
+	from: { transform: 'scale(1.08)' },
+	to: { transform: 'scale(1)' },
+})
 const townCss: CSSObject = {
 	position: 'relative',
-	width: '100vw',
-	marginInline: 'calc(50% - 50vw)',
+	overflow: 'hidden',
 	background: night.ground,
 	'& > svg': {
 		display: 'block',
 		width: '100%',
 		height: 'clamp(380px, 46vw, 700px)',
+		'@supports (animation-timeline:view())': {
+			animation: `${flyover} linear both`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 50%',
+		},
 	},
 	'& text': {
 		textAnchor: 'middle',
@@ -732,7 +748,12 @@ const noticeCss: CSSObject = {
 	gap: spacing.sm,
 	maxWidth: '25rem',
 	padding: spacing.lg,
-	background: 'oklch(0.13 0.03 285)',
+	'@media (min-width:1001px)': {
+		background: 'oklch(.13 .03 285 / .76)',
+		borderRadius: '1rem',
+		boxShadow: '0 18px 36px #02021a66, inset 0 1px 1px #ffffff38',
+		backdropFilter: 'blur(18px)',
+	},
 	color: night.muted,
 	fontSize: '.98rem',
 	pointerEvents: 'auto',
@@ -900,7 +921,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="it-providers"
-				layout="stack"
+				layout="panorama"
 				action="Start with your noisiest client"
 				lead="Thirty-eight alerts from one dental office. Your tech needs one ticket, the right spare switch and a head start on the morning traffic. Teach your agent how you trace an outage and run that check across every client on Kody."
 				visual={<NightTown />}

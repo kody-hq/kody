@@ -67,11 +67,6 @@ const circuits = [
 function BreakerPanel() {
 	return (
 		<figure css={figureCss}>
-			<div css={conduitsCss} aria-hidden="true">
-				<i />
-				<i />
-				<i />
-			</div>
 			<div css={panelCss}>
 				<label css={mainCss}>
 					<span css={jobCss} id="ep-job">
@@ -294,6 +289,8 @@ export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
+				layout="tableau"
+				backdrop={{ src: '/images/for/electricians.webp', alt: '' }}
 				slug="electricians"
 				action="Start with your next charger quote"
 				lead="A 48 amp charger, 28 feet from the panel. Send your agent the photos and Kody puts the load calculation, quote and permit packet in front of you before you leave the driveway. You check the numbers and sign."
@@ -562,18 +559,6 @@ const ink = 'oklch(0.24 0.02 250)'
 
 const throwLeft = keyframes({ from: { transform: 'translateX(0)' } })
 const figureCss: CSSObject = { display: 'grid', minWidth: 0 }
-const conduitsCss: CSSObject = {
-	display: 'flex',
-	justifyContent: 'center',
-	gap: spacing.xl,
-	'& i': {
-		width: '1.6rem',
-		height: '2.6rem',
-		background:
-			'linear-gradient(90deg, oklch(0.6 0.01 240), oklch(0.88 0.006 240) 38%, oklch(0.56 0.01 240))',
-		borderBottom: '.55rem solid oklch(0.5 0.012 240)',
-	},
-}
 const panelCss: CSSObject = {
 	'--panel-off': 'light-dark(#d0d4d7, #2b343d)',
 	'--panel-metal': 'light-dark(#c2c7cd, #48525c)',
@@ -599,7 +584,7 @@ const panelCss: CSSObject = {
 	border: '1px solid oklch(0.58 0.012 240)',
 	borderRadius: '6px',
 	boxShadow:
-		'inset 0 0 0 6px var(--panel-metal), 0 24px 40px -28px rgb(0 0 0 / .6)',
+		'inset 0 0 0 6px var(--panel-metal), 0 16px 40px #0009, 0 24px 40px -28px rgb(0 0 0 / .6)',
 	'& input': {
 		position: 'absolute',
 		width: '1px',
@@ -737,7 +722,8 @@ const circuitsCss: CSSObject = {
 const captionCss: CSSObject = {
 	marginTop: spacing.md,
 	fontSize: '.95rem',
-	color: colors.textMuted,
+	color: '#fff',
+	textShadow: '0 1px 5px #000',
 	textAlign: 'center',
 	textWrap: 'balance',
 }

@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -165,8 +166,14 @@ function DeckCard(props: { deck: Deck; index: number; children?: ReactNode }) {
 }
 
 function DeckFan() {
+	const [ready, setReady] = useState(false)
 	return (
-		<figure css={fanFigureCss}>
+		<figure
+			css={fanFigureCss}
+			style={{
+				backgroundImage: `linear-gradient(0deg,#110f0dc9,transparent 54%),url("${publicAsset('/images/for/design-studios.webp')}")`,
+			}}
+		>
 			<div css={fanCss}>
 				<ul css={handCss}>
 					{firstDecks.map((deck, i) => (
@@ -188,7 +195,7 @@ function DeckFan() {
 										/>
 										<circle cx="116" cy="5" r="4" fill="oklch(.55 .22 25)" />
 									</svg>
-									<em>What changed?</em>
+									<em>{ready ? 'Smaller territory' : 'What changed?'}</em>
 								</div>
 							) : null}
 						</DeckCard>
@@ -209,9 +216,14 @@ function DeckFan() {
 				</ul>
 			</div>
 			<figcaption css={fanNoteCss}>
-				<strong>Friday, 9:05 a.m.</strong> Juno cut its service area in half
-				mid-month. You were on that call. Two lines from you and the last report
-				is ready.
+				<p aria-live="polite">
+					{ready
+						? '“We cut the service area in half on November 14. Leads cost 38% more in November. Let’s check what we spent per booked job in the smaller area.”'
+						: 'Juno cut its service area in half on November 14. You were on that call.'}
+				</p>
+				<Button size="sm" variant="secondary" onClick={() => setReady(!ready)}>
+					{ready ? 'Show draft' : 'Add the call notes'}
+				</Button>
 			</figcaption>
 		</figure>
 	)
@@ -475,7 +487,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="marketing-agencies"
-				layout="stack"
+				layout="panorama"
 				action="Start with one client’s report"
 				lead="Eleven reports are ready. On the twelfth, cost per lead jumped 38%. Your agent builds each deck on Kody from the client’s own numbers and template, then asks you the one question the charts can’t answer."
 				visual={<DeckFan />}
@@ -734,7 +746,14 @@ const flagReport = keyframes({
 	from: { translate: '0 30px' },
 	'75%': { translate: '0 -3px' },
 })
-const fanFigureCss: CSSObject = { display: 'grid', gap: spacing.xl }
+const fanFigureCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.xl,
+	backgroundSize: 'cover',
+	backgroundPosition: 'center',
+	paddingBlock: `calc(${spacing.xl} * 2)`,
+	boxShadow: 'inset 0 8px 30px #0004',
+}
 const fanCss: CSSObject = {
 	'--card': '192px',
 	'--card-height': '290px',
@@ -767,9 +786,11 @@ const deckCss: CSSObject = {
 	marginRight: 'calc(var(--step) - var(--card))',
 	overflow: 'hidden',
 	borderRadius: '5px',
-	background: 'var(--ground)',
+	background:
+		'linear-gradient(130deg,#fff3,transparent 28%,#0001 55%,transparent 85%),var(--ground)',
 	color: 'var(--ink)',
-	boxShadow: '-6px 4px 16px -6px oklch(0.2 0.04 240 / .5)',
+	boxShadow:
+		'-7px 8px 16px -5px #17130d99, inset 1px 1px 1px #fff9, 0 3px #ddd4c4,0 5px #afaa9f',
 	transform: 'translateY(var(--drop)) rotate(var(--tilt))',
 	transformOrigin: '50% 100%',
 	animation: `${deal} .6s cubic-bezier(.2, .8, .3, 1) backwards`,
@@ -851,8 +872,22 @@ const coverCss: CSSObject = {
 	},
 }
 const fanNoteCss: CSSObject = {
+	'& button': {
+		background: 'rgb(8 14 22 / .74)',
+		backdropFilter: 'blur(12px)',
+		color: '#fff',
+		borderColor: '#ffffff63',
+		'&:hover': { background: '#26333f', color: '#fff' },
+	},
+	marginInline: 'auto',
+	paddingInline: spacing.lg,
+	textAlign: 'center',
+	display: 'grid',
+	justifyItems: 'center',
+	gap: spacing.md,
 	maxWidth: '40rem',
-	color: colors.textMuted,
+	color: '#fff',
+	textShadow: '0 2px 5px #000',
 	'& strong': { color: colors.text },
 }
 

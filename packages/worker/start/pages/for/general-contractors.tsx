@@ -482,7 +482,7 @@ function HouseSection(props: { stage: number }) {
 
 /** The house and its paperwork, stacked to the same scale on one grade line. */
 function JobSite() {
-	const [stage, setStage] = useState(2)
+	const [stage, setStage] = useState(1)
 	const current = stages[stage]
 	if (!current) return null
 	const shown = stages.slice(0, stage + 1)
@@ -646,10 +646,15 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="general-contractors"
-				layout="stack"
+
 				action="Start with your next change order"
 				lead="The owner wants the pantry door two feet over. Reggie’s holding the tape. Text your agent the price and Kody gets the change order to her phone while you’re both still standing there."
-				visual={<JobSite />}
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/general-contractors.webp',
+					alt: 'A yellow tape measure stretched across a rough opening in a newly framed home',
+					position: '79% 86%',
+				}}
 			/>
 
 			<ForSection
@@ -674,7 +679,11 @@ export function Page() {
 				</p>
 			</ForSection>
 
+			<ForSection title="The paper trail grows with the house">
+				<JobSite />
+			</ForSection>
 			<ForSection
+				tone="panel"
 				title="The plumber isn’t coming Thursday. Drywall already knows."
 				lead="One no-show used to cost you a morning of calls down the line. Now the answer to “can you do Friday?” moves every trade behind it, and they get it as a normal text from you."
 			>
@@ -722,7 +731,6 @@ export function Page() {
 			</ForSection>
 
 			<ForSection
-				tone="panel"
 				title="Friday’s draw gets built from Monday’s daily log"
 				lead="Nobody wants to write a log at the end of a ten-hour day, and the bank won’t release money without the proof that’s in it. So talk for a minute on the drive home."
 			>

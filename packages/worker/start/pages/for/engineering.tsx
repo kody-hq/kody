@@ -590,13 +590,15 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="engineering"
-				layout="stack"
+				layout="panorama"
 				action="Hand off your first chore"
 				lead="That coupon test everyone reruns? It fails at 5 p.m. in Denver, right when the date changes in UTC. Put your agent on CI duty with Kody and wake up to a pull request with the failing runs and the fix."
 				visual={
-					<div css={historyCss}>
-						<WideGraph />
-						<TallGraph />
+					<div css={graphStageCss}>
+						<div css={historyCss}>
+							<WideGraph />
+							<TallGraph />
+						</div>
 					</div>
 				}
 			/>
@@ -712,6 +714,18 @@ export function Page() {
 	)
 }
 
+const graphStageCss: CSSObject = {
+	padding: `clamp(${spacing.xl},5vw,calc(${spacing.xl} * 2.5)) 0`,
+	background: `radial-gradient(circle, var(--for-line) .7px,transparent .9px) 50% 50% / 18px 18px,radial-gradient(ellipse at center, var(--for-paper),var(--for-panel))`,
+	'& svg': { marginInline: 'auto' },
+	'& text': {
+		paintOrder: 'stroke',
+		stroke: 'var(--for-paper)',
+		strokeWidth: 4,
+		strokeLinejoin: 'round',
+	},
+	'& text.initials': { stroke: 'none' },
+}
 const across = keyframes({
 	from: { clipPath: 'inset(-6px 100% -6px -6px)' },
 	to: { clipPath: 'inset(-6px)' },
@@ -722,6 +736,9 @@ const down = keyframes({
 })
 // Follow the direction of the commit history in each layout.
 const historyCss: CSSObject = {
+	maxWidth: '88rem',
+	marginInline: 'auto',
+	'@media(max-width:900px)': { paddingInline: spacing.md },
 	animation: `${across} 1.85s cubic-bezier(.23, .5, .4, 1) backwards`,
 	'@media (max-width: 900px)': { animationName: `${down}` },
 }
@@ -786,7 +803,21 @@ const spineCss: CSSObject = {
 		background: colors.text,
 	},
 }
+const advance = keyframes({ from: { scale: '1 0' } })
 const branchCss: CSSObject = {
+	viewTimelineName: '--branch',
+	'@supports (animation-timeline:view())': {
+		'& > .lane::after': {
+			content: '""',
+			position: 'absolute',
+			inset: 0,
+			background: 'var(--lane)',
+			transformOrigin: 'top',
+			animation: `${advance} linear both`,
+			animationTimeline: '--branch',
+			animationRange: 'entry 15% exit 25%',
+		},
+	},
 	position: 'relative',
 	paddingLeft: `calc(var(--fork) + clamp(${spacing.md}, 4vw, ${spacing['2xl']}))`,
 	paddingBlock: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing.xl}`,
@@ -812,6 +843,9 @@ const branchCss: CSSObject = {
 		bottom: '8.25rem',
 		width: 5,
 		background: 'var(--lane)',
+		'@supports (animation-timeline:view())': {
+			background: 'color-mix(in oklab,var(--lane) 25%,transparent)',
+		},
 	},
 }
 const branchNameCss: CSSObject = {

@@ -479,15 +479,17 @@ function ExplodedPage() {
 			<g transform={plane(0)}>
 				<ProductPage />
 			</g>
-			{storeApps.map((app) => {
-				const [x, y] = project(app.foot)
-				return (
-					<g key={app.id} className="drop">
-						<path d={`M${x} ${y}V${y - app.lift}`} />
-						<circle cx={x} cy={y} r="3" />
-					</g>
-				)
-			})}
+			<g className="threads">
+				{storeApps.map((app) => {
+					const [x, y] = project(app.foot)
+					return (
+						<g key={app.id} className="drop">
+							<path d={`M${x} ${y}V${y - app.lift}`} />
+							<circle cx={x} cy={y} r="3" />
+						</g>
+					)
+				})}
+			</g>
 			{storeApps.toReversed().map((app, i) => (
 				<g
 					key={app.id}
@@ -499,7 +501,9 @@ function ExplodedPage() {
 						} as CSSProperties
 					}
 				>
-					<g transform={plane(app.lift)}>{app.widget}</g>
+					<g className="pack">
+						<g transform={plane(app.lift)}>{app.widget}</g>
+					</g>
 				</g>
 			))}
 		</svg>
@@ -678,6 +682,8 @@ export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
+				layout="tableau"
+				backdrop={{ src: '/images/for/online-stores.webp', alt: '' }}
 				slug="online-stores"
 				action="Replace your first app"
 				lead="You wanted a back-in-stock email. Then a wishlist. Now the kettle on your product page is buried under widgets. Your agent can rebuild the pieces you want on Kody and leave checkout with Shopify."
@@ -902,17 +908,34 @@ const liftCss: CSSObject = {
 		'drop-shadow(0 3px 0 rgb(35 30 20 / .18)) drop-shadow(0 9px 5px rgb(30 18 10 / .10))',
 	animation: `${settle} 1.1s cubic-bezier(.2, .9, .25, 1) backwards`,
 }
+const pack = keyframes({
+	from: { transform: 'translateY(0)' },
+	to: { transform: 'translateY(var(--lift))' },
+})
 const explodedCss: CSSObject = {
+	viewTimelineName: '--shop',
+	'@supports (animation-timeline: view())': {
+		'& .pack': {
+			animation: `${pack} linear both`,
+			animationTimeline: '--shop',
+			animationRange: 'exit 0% exit 58%',
+		},
+		'& .threads': {
+			animation: `${appear} linear reverse both`,
+			animationTimeline: '--shop',
+			animationRange: 'exit 0% exit 30%',
+		},
+	},
 	display: 'block',
 	width: '100%',
 	height: 'auto',
 	fontFamily: 'var(--font-display)',
 	background:
-		'radial-gradient(ellipse 62% 45% at 51% 61%,light-dark(#efe7d8,#30271e),transparent)',
+		'radial-gradient(ellipse 62% 45% at 51% 61%,rgb(255 236 206 / .16),transparent)',
 	'& .drop': {
 		animation: `${appear} .6s ease 1.5s backwards`,
 		'& path': {
-			stroke: 'oklch(0.6 0.02 80)',
+			stroke: '#ffe9bd',
 			strokeWidth: 1.3,
 			strokeDasharray: '2 5',
 			strokeLinecap: 'round',

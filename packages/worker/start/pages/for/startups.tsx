@@ -23,106 +23,9 @@ const palette: ForPalette = {
 /** Highlighter yellow marks people, everywhere on the page. */
 const person = 'light-dark(oklch(0.91 0.155 100), oklch(0.86 0.135 97))'
 const ink = 'oklch(0.24 0.045 265)'
-const personOutline: CSSObject = {
-	// Ink disappears on the dark page, so the box keeps its own color there.
-	'& > svg:first-of-type': {
-		color: `light-dark(${ink}, oklch(0.86 0.135 97))`,
-	},
-}
-
-/** Marker outlines: four strokes that overshoot their corners a little. */
-const outlines = [
-	'M-1 2C28 -1 68 3 101 .5M99 -3C100 34 98.2 66 99.4 104M101 98C70 101.5 32 97 -1 99.6M.8 103C-.4 68 1.8 30 .4 -4',
-	'M-.6 0C34 3 70 -1.6 100.8 2M99.6 -3C98.2 30 100.4 72 98.8 103M100.6 99.6C66 97 30 101.4 -1 98M.4 104C1.6 70 -.6 36 1 -3',
-	'M-1 1.4C24 -1 74 2 101 -.4M98.8 -4C100.2 28 98.6 70 99.8 103M101 98.6C64 100.6 36 98 -.6 100.6M1 103C-.2 62 1.4 32 0 -3',
-] as const
-
-const outlineCss: CSSObject = {
-	position: 'absolute',
-	inset: 0,
-	width: '100%',
-	height: '100%',
-	overflow: 'visible',
-	pointerEvents: 'none',
-	fill: 'none',
-	stroke: 'currentColor',
-	strokeWidth: 2,
-	strokeLinecap: 'round',
-	'& path': { vectorEffect: 'non-scaling-stroke' },
-}
-
-function Outline(props: { variant: number }) {
-	return (
-		<svg
-			viewBox="0 0 100 100"
-			preserveAspectRatio="none"
-			aria-hidden="true"
-			css={outlineCss}
-		>
-			<path pathLength="1" d={outlines[props.variant % outlines.length]} />
-		</svg>
-	)
-}
-
-/** Hair, drawn over the same head. */
-const hair = [
-	'M15 21C13 10 20 5 27 6C36 6 40 13 37 22C33 19 31 15 30 12C26 17 20 18 15 21ZM27 6C23 1 32 -1 32 6Z',
-	'M14 20C12 10 18 6 26 6C35 6 39 11 38 20C36 17 35 14 33 13C27 15 20 14 17 13C16 15 15 17 14 20Z',
-	'M14 34C9 18 14 5 26 5C39 5 43 19 38 34C36 29 37 20 34 14C28 14 20 15 17 14C15 21 17 29 14 34Z',
-	'M15 17C13 14 15 10 18 10C18 6 23 5 25 7C28 4 33 6 33 9C37 9 39 13 37 17C32 14 21 13 15 17Z',
-] as const
-
-const faceCss: CSSObject = {
-	display: 'block',
-	flex: 'none',
-	overflow: 'visible',
-	fill: 'none',
-	stroke: ink,
-	strokeWidth: 2,
-	strokeLinecap: 'round',
-	strokeLinejoin: 'round',
-	'& .hair': { fill: ink },
-}
-
-function Face(props: {
-	variant: number
-	size: number
-	glasses?: boolean
-	beard?: boolean
-}) {
-	return (
-		<svg
-			viewBox="0 0 52 52"
-			width={props.size}
-			height={props.size}
-			aria-hidden="true"
-			css={faceCss}
-		>
-			<path d="M4 51C5 41 13 38 21 37.5V33M48 51C47 41 39 38 31 37.5V33" />
-			<path d="M16 19C15 29 19 36 26 36S37 29 36 19" />
-			<path d={hair[props.variant % hair.length]} className="hair" />
-			{props.beard ? (
-				<path
-					d="M17 26C19 30 22 28 26 28S33 30 35 26C34 33 31 37 26 37S18 33 17 26Z"
-					className="hair"
-				/>
-			) : (
-				<path d="M22.5 30C25 32 28 32 30 29.5" />
-			)}
-			{props.glasses ? (
-				<path d="M17.5 22.5a3.5 3.3 0 1 0 7 0a3.5 3.3 0 1 0-7 0M27.5 22.5a3.5 3.3 0 1 0 7 0a3.5 3.3 0 1 0-7 0M24.5 22H27.5" />
-			) : (
-				<path d="M21.5 23V24M30.5 23V24" strokeWidth="3" />
-			)}
-		</svg>
-	)
-}
-
 const founders = [
 	{
 		name: 'Maya',
-		role: 'CEO, sales, HR, snacks',
-		face: <Face variant={0} size={52} />,
 		seats: [
 			{ job: 'Pipeline', now: 'Followed up with 3 deals that went quiet' },
 			{ job: 'Investor updates', now: 'November is drafted, needs your intro' },
@@ -131,8 +34,6 @@ const founders = [
 	},
 	{
 		name: 'Theo',
-		role: 'CTO, support, the Wi-Fi',
-		face: <Face variant={1} size={52} glasses beard />,
 		seats: [
 			{ job: 'Onboarding', now: 'Fernbank’s import failed, fix is in GitHub' },
 			{ job: 'Bug intake', now: '5 emails turned out to be one bug' },
@@ -141,65 +42,36 @@ const founders = [
 	},
 ] as const
 
-function FounderChart() {
+function NightShift() {
+	const [person, setPerson] = useState<(typeof founders)[number]['name']>(
+		founders[0].name,
+	)
+	const owner =
+		founders.find((founder) => founder.name === person) ?? founders[0]
 	return (
-		<figure css={chartCss}>
-			<div css={chartColumnsCss}>
-				{founders.map((founder, column) => (
-					<div key={founder.name}>
-						<div css={founderCss}>
-							<Outline variant={column} />
-							{founder.face}
-							<p>
-								<strong>{founder.name}</strong>
-								{founder.role}
-							</p>
-						</div>
-						<ul>
-							{founder.seats.map((seat, index) => (
-								<li
-									key={seat.job}
-									css={seatCss}
-									style={
-										{
-											'--delay': `${0.35 + index * 0.4 + column * 0.2}s`,
-										} as CSSProperties
-									}
-								>
-									<svg
-										viewBox="0 0 20 100"
-										preserveAspectRatio="none"
-										aria-hidden="true"
-										css={elbowCss}
-									>
-										<path
-											d={
-												index === founder.seats.length - 1
-													? 'M3 0C4 20 2.5 38 3 56C9 58 15 55 20 57'
-													: 'M3 0C4 30 2 70 3 100M3 56C9 58 15 55 20 57'
-											}
-										/>
-									</svg>
-									<div css={seatBoxCss}>
-										<Outline variant={index + column + 1} />
-										<strong>{seat.job}</strong>
-										<span>{seat.now}</span>
-									</div>
-								</li>
-							))}
-						</ul>
-					</div>
+		<div css={shiftCss}>
+			<div role="group" aria-label="Whose morning update?" css={founderPickCss}>
+				{founders.map((founder) => (
+					<Button
+						variant="ghost"
+						type="button"
+						key={founder.name}
+						aria-pressed={person === founder.name}
+						onClick={() => setPerson(founder.name)}
+					>
+						{founder.name}
+					</Button>
 				))}
 			</div>
-			<figcaption css={legendCss}>
-				<span>
-					<i css={personSwatchCss} /> A person
-				</span>
-				<span>
-					<i css={softwareSwatchCss} /> Software you described once
-				</span>
-			</figcaption>
-		</figure>
+			<ul aria-live="polite">
+				{owner.seats.map((seat, index) => (
+					<li key={seat.job} style={{ animationDelay: `${index * 0.09}s` }}>
+						<strong>{seat.job}</strong>
+						<p>{seat.now}</p>
+					</li>
+				))}
+			</ul>
+		</div>
 	)
 }
 
@@ -357,9 +229,6 @@ function StageChart() {
 			</div>
 			<div css={treeCss}>
 				<p css={treeRootCss}>
-					<Outline variant={2} />
-					<Face variant={0} size={36} />
-					<Face variant={1} size={36} glasses beard />
 					<strong>Maya and Theo</strong>
 				</p>
 				<ul
@@ -385,20 +254,13 @@ function StageChart() {
 														key={face}
 														css={tokenCss}
 														style={{ animationDelay: `${face * 0.035}s` }}
-													>
-														<Face
-															variant={face + index}
-															size={24}
-															glasses={(face + index) % 5 === 3}
-														/>
-													</span>
+													></span>
 												))}
 											</div>
 										</>
 									)}
 								</div>
 								<div css={branchSeatCss}>
-									<Outline variant={index} />
 									<strong>{seat}</strong>
 									<p>{does}</p>
 								</div>
@@ -429,35 +291,20 @@ const firstDay: ReadonlyArray<{ ask: string; answer: ReactNode }> = [
 	},
 ]
 
-function OpenChair() {
-	return (
-		<svg viewBox="0 0 260 250" aria-hidden="true" css={chairCss}>
-			<path
-				d="M78 16C104 11 150 10 178 16C186 18 189 25 188 34C187 62 184 86 180 108C179 116 174 119 166 120C142 123 114 123 90 120C82 119 78 115 76 107C71 82 69 58 68 33C67 24 70 18 78 16Z"
-				className="fill"
-			/>
-			<path d="M112 121C113 131 113 138 111 147M145 121C144 131 144 138 146 147" />
-			<path
-				d="M62 149C100 143 156 143 196 149C206 151 208 159 204 166C201 172 195 174 187 175C150 179 106 179 70 175C61 174 56 171 54 165C51 158 53 151 62 149Z"
-				className="fill"
-			/>
-			<path d="M129 178C130 190 129 200 129 211M129 211C108 214 88 220 72 229M129 211C150 214 172 219 188 228M129 211C130 219 129 226 129 235" />
-			<circle cx="70" cy="235" r="6" />
-			<circle cx="190" cy="234" r="6" />
-			<circle cx="129" cy="241" r="6" />
-			<path d="M54 160C42 158 36 150 36 138V113M24 112C32 108 44 108 52 111M204 160C216 158 222 150 222 138V113M208 111C216 108 228 108 236 112" />
-		</svg>
-	)
-}
-
 export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
 				slug="startups"
-				action="Fill your first seat"
-				lead="Maya owes fourteen investors an update. Theo has five bug reports and one customer who can’t get started. They tell their agents how to handle each job once. Kody runs the next shift."
-				visual={<FounderChart />}
+				visual={<NightShift />}
+				action="Start your night shift"
+				lead="Maya owes fourteen investors an update. Theo has five bug reports and one customer who can’t get started. They tell their agents what to do, then go home. Here’s what Kody has waiting for each of them in the morning."
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/startups.webp',
+					alt: 'Two founders are still working by lamplight above a city at dusk.',
+					position: '86% center',
+				}}
 			/>
 
 			<ForSection
@@ -557,7 +404,6 @@ export function Page() {
 							founder’s head. All of it was written down while you were selling,
 							so Ana can just ask.
 						</p>
-						<OpenChair />
 					</div>
 					<dl css={askListCss}>
 						{firstDay.map((item) => (
@@ -579,122 +425,68 @@ export function Page() {
 	)
 }
 
-const appear = keyframes({
-	from: { opacity: 0, transform: 'translateX(-8px)' },
-})
-const drop = keyframes({ from: { clipPath: 'inset(0 0 100% 0)' } })
 const pop = keyframes({ from: { opacity: 0, transform: 'scale(.3)' } })
-
-const chartCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.lg,
-	paddingTop: spacing.sm,
-	'& > div > div:nth-of-type(even) > div::after': { transform: 'rotate(4deg)' },
-}
-const chartColumnsCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: `clamp(${spacing.md}, 3vw, ${spacing.xl})`,
-}
-const markSeat = keyframes({
-	from: { strokeDashoffset: 1 },
+const deliver = keyframes({
+	from: { opacity: 0, transform: 'translateY(6px)' },
 })
-const founderCss: CSSObject = {
-	...personOutline,
-	position: 'relative',
-	display: 'flex',
+const shiftCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'auto 1fr',
+	gap: spacing.lg,
 	alignItems: 'center',
-	gap: spacing.md,
-	padding: spacing.md,
-	background: `linear-gradient(170deg, oklch(1 0 0 / .25),transparent 70%,oklch(.64 .1 85 / .1)),${person}`,
-	boxShadow: '1px 3px 1px rgb(0 0 0 / .12), 0 12px 14px -10px rgb(0 0 0 / .26)',
-	'&::after': {
-		content: '""',
-		position: 'absolute',
-		top: '-.5rem',
-		left: '38%',
-		width: '26%',
-		height: '1rem',
-		transform: 'rotate(-4deg)',
-		background: 'oklch(.94 .035 95 / .72)',
-		borderInline: '1px dashed oklch(.7 .05 95 / .4)',
+	background: 'linear-gradient(115deg,#162635a8,#0a141cc9)',
+	backdropFilter: 'blur(20px)',
+	border: '1px solid #d3e4ff38',
+	borderRadius: '.85rem',
+	padding: spacing.lg,
+	boxShadow: '0 14px 36px #0003, inset 0 1px 0 #ffffff0d',
+	'& ul': {
+		display: 'grid',
+		gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+		gap: spacing.lg,
 	},
-
-	color: ink,
-	lineHeight: 1.3,
-	fontSize: '.92rem',
+	'& li': {
+		paddingLeft: spacing.lg,
+		borderLeft: '1px solid #fff3',
+		lineHeight: 1.4,
+		animation: `${deliver} .38s ease-out backwards`,
+	},
 	'& strong': {
 		display: 'block',
-		fontFamily: 'var(--font-display)',
-		fontSize: '1.35rem',
+		fontWeight: 600,
+		fontSize: '.87rem',
+		color: '#ffcd80',
+		marginBottom: spacing.xs,
 	},
-	'@media (max-width: 520px)': {
-		flexDirection: 'column',
-		alignItems: 'start',
-		gap: spacing.sm,
-		minHeight: '8.5rem',
+	'@media (max-width: 900px)': {
+		gridTemplateColumns: 'minmax(0,1fr)',
+		'& ul': { gridTemplateColumns: 'minmax(0,1fr)', gap: spacing.md },
+		'& li': { borderLeft: 0, paddingLeft: 0 },
 	},
 }
-const seatCss: CSSObject = {
-	position: 'relative',
-	paddingTop: spacing.lg,
-	paddingLeft: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-}
-const elbowCss: CSSObject = {
-	position: 'absolute',
-	left: 0,
-	top: 0,
-	width: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	height: '100%',
-	fill: 'none',
-	stroke: 'var(--for-accent)',
-	overflow: 'visible',
-	'& path': { vectorEffect: 'non-scaling-stroke', strokeWidth: 2 },
-	animation: `${drop} .4s linear backwards`,
-	animationDelay: 'var(--delay)',
-}
-const seatBoxCss: CSSObject = {
-	background: 'color-mix(in oklab, var(--for-accent) 3%, var(--for-paper))',
-	'& > svg path': {
-		strokeDasharray: 1,
-		animation: `${markSeat} .55s ease-in-out calc(var(--delay) + .2s) backwards`,
-	},
-	position: 'relative',
-	display: 'grid',
-	alignContent: 'center',
-	gap: spacing.xs,
-	minHeight: '5.6rem',
-	boxSizing: 'border-box',
-	padding: `${spacing.sm} ${spacing.md}`,
-	lineHeight: 1.35,
-	fontSize: '.92rem',
-	color: 'var(--for-accent)',
-	animation: `${appear} .45s ease-out backwards`,
-	animationDelay: 'calc(var(--delay) + .3s)',
-	'& strong': { fontFamily: 'var(--font-display)', fontSize: '1.1rem' },
-	'& span': { color: colors.text },
-	'@media (max-width: 520px)': { minHeight: '8rem', padding: spacing.sm },
-}
-const legendCss: CSSObject = {
+const founderPickCss: CSSObject = {
 	display: 'flex',
-	flexWrap: 'wrap',
-	gap: `${spacing.xs} ${spacing.lg}`,
-	fontSize: '.9rem',
-	color: colors.textMuted,
-	'& span': { display: 'flex', alignItems: 'center', gap: spacing.sm },
+	gap: spacing.xs,
+	alignSelf: 'center',
+	flexDirection: 'column',
+	'& button[data-button]': {
+		background: 'none',
+		color: 'inherit',
+		border: 0,
+		cursor: 'pointer',
+		padding: `${spacing.sm} ${spacing.lg}`,
+		font: 'inherit',
+		fontWeight: 600,
+		borderRadius: '.5rem',
+		transition: 'background .15s',
+	},
+	'& button[data-button]:hover': { background: '#ffffff1f' },
+	'& button[data-button][aria-pressed=true]': {
+		color: '#111b28',
+		background: '#ffe0a6',
+	},
+	'@media (max-width:900px)': { flexDirection: 'row' },
 }
-const personSwatchCss: CSSObject = {
-	width: '1.1rem',
-	height: '.8rem',
-	background: person,
-	border: `1.5px solid ${ink}`,
-}
-const softwareSwatchCss: CSSObject = {
-	width: '1.1rem',
-	height: '.8rem',
-	border: '1.5px solid var(--for-accent)',
-}
-
 const letterCss: CSSObject = {
 	display: 'grid',
 	maxWidth: layoutMaxWidths.content,
@@ -738,7 +530,14 @@ const letterHumanCss: CSSObject = {
 		color: ink,
 	},
 }
+const pencil = keyframes({ from: { opacity: 0.25, translate: '2rem 0' } })
 const noteCss: CSSObject = {
+	'@supports (animation-timeline: view())': {
+		animation: `${pencil} linear both`,
+		animationTimeline: 'view()',
+		animationRange: 'entry 0% cover 30%',
+	},
+
 	display: 'grid',
 	gridTemplateColumns: '2.6rem minmax(0, 1fr)',
 	gap: spacing.md,
@@ -788,7 +587,7 @@ const stageSayCss: CSSObject = {
 }
 const treeCss: CSSObject = { display: 'grid', justifyItems: 'center' }
 const treeRootCss: CSSObject = {
-	...personOutline,
+	borderRadius: '.35rem',
 	position: 'relative',
 	display: 'flex',
 	alignItems: 'center',
@@ -891,13 +690,16 @@ const crowdCss: CSSObject = {
 const tokenCss: CSSObject = {
 	display: 'grid',
 	placeItems: 'end center',
-	width: '1.8rem',
-	height: '1.8rem',
+	width: '1rem',
+	height: '1rem',
+	borderRadius: '50%',
+	boxShadow: 'inset 0 -2px 3px #0003',
 	overflow: 'hidden',
 	background: person,
 	animation: `${pop} .3s ease-out backwards`,
 }
 const branchSeatCss: CSSObject = {
+	borderTop: lineOf,
 	position: 'relative',
 	padding: spacing.md,
 	color: 'var(--for-accent)',
@@ -929,16 +731,6 @@ const hireCopyCss: CSSObject = {
 		letterSpacing: '-0.03em',
 	},
 	'& p': { fontSize: '1.12rem', maxWidth: '30rem' },
-}
-const chairCss: CSSObject = {
-	width: 'clamp(9rem, 18vw, 14rem)',
-	marginTop: spacing.md,
-	fill: 'none',
-	stroke: 'currentColor',
-	strokeWidth: 3.5,
-	strokeLinecap: 'round',
-	strokeLinejoin: 'round',
-	'& .fill': { fill: 'light-dark(oklch(0.97 0.05 100), oklch(0.44 0.07 97))' },
 }
 const askListCss: CSSObject = {
 	display: 'grid',

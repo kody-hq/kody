@@ -334,23 +334,12 @@ export function Page() {
 				slug="landscapers"
 				action="Start with your next quote"
 				lead="“Eleven junipers out, sod in back. Gate’s too narrow for the loader.” By the time you reach the truck, your agent has a QuickBooks estimate ready, wheelbarrow time included. Kody runs the software behind it."
-				visual={
-					<div css={{ borderRadius: '.8rem', overflow: 'hidden' }}>
-						<img
-							src="/images/for/landscapers.webp"
-							width="1152"
-							height="1152"
-							alt="A red wheelbarrow parked beside the narrow garden gate, with fresh mowing stripes in the late afternoon sun"
-							css={{
-								display: 'block',
-								width: '100%',
-								height: 'auto',
-								transformOrigin: '20% 90%',
-								animation: `${pullBack} 4.5s cubic-bezier(.2,.55,.3,1) backwards`,
-							}}
-						/>
-					</div>
-				}
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/landscapers.webp',
+					alt: 'A mower finishing a striped lawn between old trees and a curved flower bed',
+					position: '58% 24%',
+				}}
 			/>
 
 			<ForSection
@@ -476,7 +465,10 @@ export function Page() {
 	)
 }
 
-const pullBack = keyframes({ from: { transform: 'scale(1.045)' } })
+const daylight = keyframes({
+	from: { transform: 'translateY(28px)', opacity: 0.5 },
+	to: { transform: 'none', opacity: 1 },
+})
 const mow = keyframes({ from: { transform: 'scaleY(0)' } })
 const mowCss: CSSObject = {
 	transformBox: 'fill-box',
@@ -509,7 +501,11 @@ const planCss: CSSObject = {
 	},
 }
 
-const dayCss: CSSObject = { display: 'grid' }
+const dayCss: CSSObject = {
+	display: 'grid',
+	background:
+		'linear-gradient(180deg, #3b4f83, #81c9d8 35%, #ecc467 64%, #cf6237) left top / 5px 100% no-repeat',
+}
 const momentCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: '7rem minmax(0, 1.2fr) minmax(0, 1fr)',
@@ -517,7 +513,27 @@ const momentCss: CSSObject = {
 	alignItems: 'center',
 	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) 0 clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) ${spacing.lg}`,
 	// The sky runs down the day's edge, each hour fading into the next.
-	borderLeft: '10px solid var(--sky)',
+	position: 'relative',
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		width: 15,
+		height: 15,
+		left: -5,
+		top: '50%',
+		transform: 'translateY(-50%)',
+		borderRadius: '50%',
+		background: 'var(--sky)',
+		boxShadow: '0 0 0 5px var(--for-paper),0 0 0 6px var(--sky)',
+	},
+	'@supports (animation-timeline: view())': {
+		'& > :last-child': {
+			animation: `${daylight} linear both`,
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 35%',
+		},
+	},
+
 	'@media (max-width: 860px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
 const timeCss: CSSObject = {

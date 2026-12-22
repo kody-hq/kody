@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -56,7 +57,7 @@ function RoadMap(props: { circled?: boolean }) {
 	return (
 		<svg viewBox="0 0 320 190" aria-hidden="true" css={mapCss}>
 			<image
-				href="/images/for/newsletters.webp"
+				href={publicAsset('/images/for/newsletters.webp')}
 				width="320"
 				height="190"
 				preserveAspectRatio="xMidYMid slice"
@@ -224,7 +225,28 @@ const landings = [
 	['-30rem', '-2rem', '-4deg'],
 ] as const
 
+const atlasCss: CSSObject = {
+	position: 'relative',
+	isolation: 'isolate',
+	background: 'linear-gradient(125deg,var(--for-paper),var(--for-panel))',
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		inset: 0,
+		zIndex: -1,
+		background: `url("${publicAsset('/images/for/newsletters.webp')}") center / cover`,
+		opacity: 0.18,
+		maskImage: 'linear-gradient(140deg,transparent 20%,black 75%)',
+	},
+	'& h1': {
+		fontFamily: 'Georgia, serif',
+		fontWeight: 500,
+		letterSpacing: '-.05em',
+	},
+}
 const sheetCss: CSSObject = {
+	rotate: '1deg',
+	border: '1px solid #0001',
 	background: sheet,
 	color: ink,
 	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
@@ -292,7 +314,14 @@ const adCss: CSSObject = {
 	lineHeight: 1.45,
 }
 const landCss: CSSObject = {
-	animation: `${settle} .95s cubic-bezier(.2, .75, .25, 1) backwards`,
+	'@supports (animation-timeline:view())': {
+		'@media (min-width:1180px)': {
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 23%',
+			animationDelay: '0s',
+		},
+	},
+	animation: `${settle} .95s cubic-bezier(.2, .75, .25, 1) var(--landing-delay) backwards`,
 }
 
 function landing(index: number): CSSProperties {
@@ -301,7 +330,7 @@ function landing(index: number): CSSProperties {
 		'--from-x': x,
 		'--from-y': y,
 		'--from-r': turn,
-		animationDelay: `${0.35 + index * 0.24}s`,
+		'--landing-delay': `${0.35 + index * 0.24}s`,
 	} as CSSProperties
 }
 
@@ -319,12 +348,26 @@ const deskCss: CSSObject = {
 	},
 }
 const pileCss: CSSObject = {
+	'@media (min-width:1180px) and (min-height:720px)': {
+		position: 'sticky',
+		top: '15svh',
+		alignSelf: 'start',
+	},
 	position: 'relative',
 	height: 530,
 	color: ink,
 	'@media (max-width: 480px)': { height: 535 },
 }
 const scrapCss: CSSObject = {
+	transition: 'scale .25s,filter .25s, rotate .25s',
+	'@media (hover:hover)': {
+		'&:hover': {
+			zIndex: 2,
+			scale: '1.06',
+			rotate: 'calc(-1 * var(--turn))',
+			filter: 'drop-shadow(0 15px 20px #0004)',
+		},
+	},
 	position: 'absolute',
 	left: 'var(--x)',
 	top: 'var(--y)',
@@ -722,13 +765,15 @@ const archiveIndex: ReadonlyArray<{
 export function Page() {
 	return (
 		<ForPage palette={palette}>
-			<ForHero
-				slug="newsletters"
-				layout="overlap"
-				action="Start with this week’s issue"
-				lead="A reader’s email, a bus ride voice memo and a photo of a map. Send your scraps to your agent all week. By Thursday, Kody has the sources lined up, the sponsor in place and a blank space for your opening line."
-				visual={<DeskToIssue />}
-			/>
+			<div css={atlasCss}>
+				<ForHero
+					slug="newsletters"
+					layout="overlap"
+					action="Start with this week’s issue"
+					lead="A reader’s email, a bus ride voice memo and a photo of a map. Send your scraps to your agent all week. By Thursday, Kody has the sources lined up, the sponsor in place and a blank space for your opening line."
+					visual={<DeskToIssue />}
+				/>
+			</div>
 
 			<ForSection
 				tone="panel"

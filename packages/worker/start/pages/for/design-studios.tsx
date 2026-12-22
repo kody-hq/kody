@@ -300,7 +300,7 @@ function Proof() {
 	const [sorted, setSorted] = useState(false)
 	return (
 		<figure css={proofCss} data-sorted={sorted}>
-			<div css={sheetCss}>
+			<div className="proof-sheet" css={sheetCss}>
 				<svg
 					viewBox="0 0 640 790"
 					role="img"
@@ -551,6 +551,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<div css={heroFitCss}>
 				<ForHero
+					layout="tableau"
+					backdrop={{ src: '/images/for/design-studios.webp', alt: '' }}
 					slug="design-studios"
 					action="Sort your next round"
 					lead="“Make it pop.” “Can it be calmer?” Your agent gathers nine comments on one proof, sends that question back to the client and gives you two edits. Tell it how your studio runs a round and build that process on Kody."
@@ -882,6 +884,8 @@ const drawCss: CSSObject = {
 }
 
 const proofCss: CSSObject = {
+	'&[data-sorted="true"] .proof-sheet::before, &[data-sorted="true"] .proof-sheet::after':
+		{ transform: 'rotate(0deg)' },
 	display: 'grid',
 	gap: spacing.md,
 	'& .raw, & .sorted, & .pens': {
@@ -893,10 +897,29 @@ const proofCss: CSSObject = {
 	},
 }
 const sheetCss: CSSObject = {
+	transform: 'rotate(-2deg)',
+
+	isolation: 'isolate',
+	'&::before,&::after': {
+		content: '""',
+		position: 'absolute',
+		inset: '0 1%',
+		zIndex: -1,
+		background: ink.sheet,
+		boxShadow: '0 2px 9px #20180833',
+		transform: 'rotate(-4deg)',
+		transition: 'transform .65s cubic-bezier(.22,.7,.3,1)',
+	},
+	'&::after': { transform: 'rotate(3deg)' },
 	position: 'relative',
 	containerType: 'inline-size',
 	boxShadow: '0 2px 3px rgb(0 0 0 / .1), 0 34px 60px -34px rgb(0 0 0 / .5)',
-	'& > svg': { display: 'block', width: '100%', height: 'auto' },
+	'& > svg': {
+		display: 'block',
+		width: '100%',
+		height: 'auto',
+		filter: 'drop-shadow(0 4px 10px #20190233)',
+	},
 	'& .crop': {
 		fill: 'none',
 		stroke: 'oklch(0.35 0 0)',
@@ -933,13 +956,24 @@ const tapeAtCss: CSSObject = {
 	'@container (max-width: 420px)': { paddingInline: spacing.xs },
 }
 const slugCss: CSSObject = {
+	'& button[aria-pressed=false]': {
+		background: 'rgb(8 14 22 / .74)',
+		backdropFilter: 'blur(12px)',
+		color: '#fff',
+		borderColor: '#ffffff63',
+		'&:hover': { background: '#26333f', color: '#fff' },
+	},
+	padding: spacing.sm,
+	background: 'rgb(10 15 19 / .72)',
+	backdropFilter: 'blur(16px)',
+	borderRadius: '.8rem',
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',
 	justifyContent: 'space-between',
 	gap: spacing.md,
 	fontSize: '.9rem',
-	color: colors.textMuted,
+	color: '#fff',
 }
 const toggleCss: CSSObject = { display: 'flex', gap: spacing.sm }
 

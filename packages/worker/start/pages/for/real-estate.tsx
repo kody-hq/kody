@@ -78,9 +78,6 @@ function Door(props: { x: number; y: number; h: number; fill: string }) {
 	)
 }
 
-const arrive = keyframes({
-	from: { transform: 'scale(1.04)', transformOrigin: '65% 60%' },
-})
 const wag = keyframes({
 	from: { transform: 'rotate(-20deg)' },
 	to: { transform: 'rotate(20deg)' },
@@ -429,7 +426,7 @@ function Street() {
 						style={
 							{
 								'--drop': drop,
-								animationDelay: `${0.25 + i * 0.13}s`,
+								'--delay': `${0.25 + i * 0.13}s`,
 							} as CSSProperties
 						}
 					>
@@ -700,30 +697,12 @@ export function Page() {
 
 				action="Start with one buyer"
 				lead="Ned needs a four-foot fence for Biscuit. Ottoline needs a front door wide enough for an upright piano. Tell your agent once and the software you build on Kody checks the details before you book a showing."
-				visual={
-					<div
-						css={{
-							overflow: 'hidden',
-							borderRadius: '50% 50% .65rem .65rem / 22% 22% .65rem .65rem',
-						}}
-					>
-						<img
-							width="1152"
-							height="768"
-							src="/images/for/real-estate.webp"
-							alt="Biscuit at the gate of a white picket fence on moving day"
-							css={{
-								width: '100%',
-								height: 'auto',
-								aspectRatio: '1.12',
-								display: 'block',
-								objectFit: 'cover',
-								objectPosition: '56% 50%',
-								animation: `${arrive} 4s ease-out backwards`,
-							}}
-						/>
-					</div>
-				}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/real-estate.webp',
+					alt: 'Biscuit at the gate of a white picket fence on moving day',
+					position: '68% 52%',
+				}}
 			/>
 
 			<ForSection
@@ -950,7 +929,12 @@ const swing = keyframes({
 })
 const hangCss: CSSObject = {
 	transformOrigin: '50% 0',
-	animation: `${swing} 1.9s ease-in-out backwards`,
+	animation: `${swing} 1.9s ease-in-out var(--delay) backwards`,
+	'@supports (animation-timeline: view())': {
+		animationTimeline: 'view()',
+		animationRange: 'entry 0% cover 58%',
+		animationDelay: '0s',
+	},
 	paddingInline: spacing.xs,
 	filter: 'drop-shadow(0 7px 4px rgb(34 30 12 / .10))',
 	'&::before': {

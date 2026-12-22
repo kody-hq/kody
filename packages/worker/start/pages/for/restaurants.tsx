@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '../../components/button.tsx'
@@ -124,83 +125,6 @@ function TicketRail() {
 					</li>
 				))}
 			</ul>
-			<svg viewBox="0 0 1200 150" aria-hidden css={counterCss}>
-				<path d="M0 46H1200V150H0Z" className="steel" />
-				<path d="M0 46H1200V52H0Z" className="edge" />
-				<path d="M0 128H1200V150H0Z" className="lip" />
-				{/* Steak, resting */}
-				<g transform="translate(250 82)">
-					<ellipse cx="6" cy="14" rx="132" ry="28" className="shadow" />
-					<ellipse rx="128" ry="30" className="china" />
-					<ellipse cy="-2" rx="92" ry="19" className="well" />
-					<path
-						d="M-58-8C-52-24-14-28 14-24S64-14 58-4 20 8-14 7-62 4-58-8Z"
-						fill="oklch(0.36 0.06 38)"
-					/>
-					<path
-						d="M-34-20-22 5M-10-24 4 6M16-23 30 3"
-						stroke="oklch(0.22 0.03 38)"
-						strokeWidth="4"
-					/>
-					<path
-						d="M50-10C62-26 82-22 86-10S70 6 58 2Z"
-						fill="oklch(0.55 0.12 138)"
-					/>
-				</g>
-				{/* Ragu */}
-				<g transform="translate(610 82)">
-					<ellipse cx="6" cy="16" rx="104" ry="24" className="shadow" />
-					<path
-						d="M-98-8C-92 22-50 34 0 34S92 22 98-8Z"
-						fill="oklch(0.84 0.008 235)"
-					/>
-					<ellipse cy="-8" rx="98" ry="22" className="china" />
-					<ellipse cy="-8" rx="78" ry="15" fill="oklch(0.5 0.13 36)" />
-					<path
-						d="M-52-8C-40-26-14-28 2-20S40-26 52-8 20 4 0 2-46 4-52-8Z"
-						fill="oklch(0.82 0.1 82)"
-					/>
-					<path
-						d="M-40-8C-24-22 4-22 14-10M-18-2C-4-18 26-18 38-8M-30-14C-8-6 16-6 30-16"
-						fill="none"
-						stroke="oklch(0.68 0.11 75)"
-						strokeWidth="3"
-						strokeLinecap="round"
-					/>
-					<path
-						d="M-14-16C-4-28 16-26 20-18S-4-8-14-16Z"
-						fill="oklch(0.47 0.13 34)"
-					/>
-				</g>
-				<g fill="none" stroke="#fffdf1" strokeWidth="3" strokeLinecap="round">
-					{[224, 256, 600, 632].map((x, i) => (
-						<path
-							key={x}
-							d={`M${x} 51q9-9 0-18t1-17`}
-							css={{
-								opacity: 0,
-								animation: `${steam} 1.7s ease-in-out ${0.4 + i * 0.25}s 2`,
-							}}
-						/>
-					))}
-				</g>
-				{/* The spike, where finished tickets end up */}
-				<g transform="translate(980 92)">
-					<ellipse cx="4" cy="6" rx="66" ry="13" className="shadow" />
-					<ellipse rx="52" ry="11" fill="oklch(0.3 0.02 240)" />
-					<path d="M0-88V-4" stroke="oklch(0.86 0.01 235)" strokeWidth="3.5" />
-					<path d="M-58-12 48-22 60-8-46 4Z" fill="oklch(0.95 0.008 90)" />
-					<path d="M-44-24 54-20 48-8-52-12Z" fill="oklch(0.92 0.07 95)" />
-					<path d="M-54-30 40-42 54-28-42-15Z" fill="oklch(0.98 0.004 90)" />
-					<path
-						d="M-34-26 20-33M-30-21 8-26"
-						stroke={ink}
-						strokeWidth="2"
-						opacity=".6"
-					/>
-					<path d="M0-88V-35" stroke="oklch(0.86 0.01 235)" strokeWidth="3.5" />
-				</g>
-			</svg>
 		</div>
 	)
 }
@@ -589,12 +513,18 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="restaurants"
-				layout="stack"
+
 				action="Hang your first ticket"
 				lead="At 8:14 sauté calls the last halibut. The host stand gets the word, the dish comes off the website and the POS stops taking orders for it. Give your agent the rules for your kitchen and Kody keeps the rail moving."
-				visual={<TicketRail />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/restaurants.webp',
+					alt: 'The last halibut under a brass heat lamp at the pass',
+					position: '81% 65%',
+				}}
 			/>
 
+			<TicketRail />
 			<ForSection
 				tone="panel"
 				title="Romaine jumped 30% and the Caesar still says $15"
@@ -764,12 +694,14 @@ const clipIn = keyframes({
 	from: { transform: 'translateX(5rem) rotate(4deg)', opacity: 0 },
 })
 const passCss: CSSObject = {
-	overflow: 'hidden',
-	borderRadius: '.5rem',
-	background:
-		'radial-gradient(38% 60% at 21% 100%, oklch(0.62 0.13 62 / .75), transparent), radial-gradient(34% 56% at 51% 100%, oklch(0.62 0.13 62 / .65), transparent), oklch(0.26 0.018 240)',
+	background: 'linear-gradient(#090e16 0%,#090e16 56%,var(--for-panel) 56%)',
+	paddingBottom: spacing.lg,
 }
 const railCss: CSSObject = {
+	filter: 'drop-shadow(0 10px 8px rgb(0 0 0 / .18))',
+	maxWidth: layoutMaxWidths.extended,
+	marginInline: 'auto',
+
 	display: 'grid',
 	gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
 	paddingTop: spacing.md,
@@ -803,6 +735,7 @@ const railCss: CSSObject = {
 	},
 }
 const ticketCss: CSSObject = {
+	viewTimelineName: '--ticket',
 	padding: `calc(${spacing.lg} * 2) ${spacing.md} ${spacing.lg}`,
 	background: 'oklch(0.985 0.004 90)',
 	color: ink,
@@ -814,6 +747,12 @@ const ticketCss: CSSObject = {
 	mask: 'conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / 10px 100% repeat-x',
 	animation: `${clipIn} .55s cubic-bezier(.2, .9, .3, 1) backwards`,
 	animationDelay: 'calc(var(--i) * .16s + .15s)',
+	'@supports (animation-timeline: view())': {
+		animationTimeline: 'view()',
+		animationRange: 'cover 3% cover 14%',
+		animationDuration: 'auto',
+		animationDelay: '0s',
+	},
 	'&.yellow': { background: 'oklch(0.94 0.075 98)' },
 	'& .name': { fontWeight: 700, fontSize: '1.05rem', lineHeight: 1.25 },
 	'& .from': {
@@ -832,6 +771,12 @@ const ticketCss: CSSObject = {
 		borderRadius: '52% 48% 55% 45% / 60% 48% 52% 40%',
 		transform: 'rotate(-5deg)',
 		animation: `${stamp} .23s ease-out calc(1s + var(--i) * .24s) backwards`,
+		'@supports (animation-timeline: view())': {
+			animationTimeline: '--ticket',
+			animationRange: 'cover 24% cover 32%',
+			animationDuration: 'auto',
+			animationDelay: '0s',
+		},
 		color: redInk,
 		fontFamily: 'var(--font-display)',
 		fontWeight: 750,
@@ -844,23 +789,6 @@ const ticketCss: CSSObject = {
 		'& .name': { fontSize: '.95rem' },
 	},
 }
-const steam = keyframes({
-	from: { transform: 'translateY(8px)', opacity: 0 },
-	'48%': { opacity: 0.45 },
-	to: { transform: 'translateY(-12px)', opacity: 0 },
-})
-const counterCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	'& .steel': { fill: 'oklch(0.74 0.035 75)' },
-	'& .edge': { fill: 'oklch(0.9 0.03 80)' },
-	'& .lip': { fill: 'oklch(0.52 0.02 230)' },
-	'& .shadow': { fill: 'oklch(0.3 0.04 50 / .4)' },
-	'& .china': { fill: 'oklch(0.97 0.01 85)' },
-	'& .well': { fill: 'oklch(0.91 0.015 85)' },
-}
-
 const costCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.25fr)',

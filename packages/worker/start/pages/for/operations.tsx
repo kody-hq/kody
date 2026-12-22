@@ -32,7 +32,15 @@ const jot = keyframes({
 })
 const circleDecision = keyframes({ from: { strokeDashoffset: 1 } })
 
+const sketch = keyframes({ from: { strokeDashoffset: 1 } })
 const boardCss: CSSObject = {
+	viewTimelineName: '--board',
+
+	'& .marker:not(.faint) > path': {
+		strokeDasharray: 1,
+		animation: `${sketch} .5s ease-out backwards`,
+	},
+
 	display: 'block',
 	width: '100%',
 	height: 'auto',
@@ -89,6 +97,15 @@ const boardCss: CSSObject = {
 	'& .tag': {
 		offsetRotate: '0deg',
 		animation: `${ride} 18s linear infinite`,
+	},
+	'@supports (animation-timeline:view())': {
+		'& .marker:not(.faint) > path, & .ring, & .jot': {
+			animationTimeline: '--board',
+			animationRange: 'entry 15% cover 44%',
+			animationDuration: 'auto',
+			animationDelay: '0s !important',
+			animationFillMode: 'both',
+		},
 	},
 }
 
@@ -160,16 +177,56 @@ function Whiteboard() {
 			</g>
 			<g>
 				<g className="marker">
-					<path d={sketchBox(30, 30, 180, 50)} />
-					<path d="M112 82C108 104 118 122 114 146M105 137 114 149 124 135" />
-					<path d="M112 153Q166 176 208 203 160 222 117 252 78 220 31 199 82 178 121 148" />
-					<path d="M207 201C236 196 262 209 298 204M287 195 300 204 288 214" />
-					<path d={sketchBox(304, 178, 126, 53)} />
-					<path d="M117 251C122 270 112 286 117 306M108 297 117 309 127 296" />
-					<path d={sketchBox(44, 310, 146, 52)} />
-					<path d="M191 338C214 342 220 360 243 376M230 377 246 378 242 363" />
-					<path d="M431 206C492 220 482 356 398 390M412 392 395 392 404 377" />
-					<path d={sketchBox(247, 366, 145, 52)} />
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.00s' }}
+						d={sketchBox(30, 30, 180, 50)}
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.07s' }}
+						d="M112 82C108 104 118 122 114 146M105 137 114 149 124 135"
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.13s' }}
+						d="M112 153Q166 176 208 203 160 222 117 252 78 220 31 199 82 178 121 148"
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.20s' }}
+						d="M207 201C236 196 262 209 298 204M287 195 300 204 288 214"
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.26s' }}
+						d={sketchBox(304, 178, 126, 53)}
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.33s' }}
+						d="M117 251C122 270 112 286 117 306M108 297 117 309 127 296"
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.39s' }}
+						d={sketchBox(44, 310, 146, 52)}
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.46s' }}
+						d="M191 338C214 342 220 360 243 376M230 377 246 378 242 363"
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.52s' }}
+						d="M431 206C492 220 482 356 398 390M412 392 395 392 404 377"
+					/>
+					<path
+						pathLength="1"
+						style={{ animationDelay: '0.58s' }}
+						d={sketchBox(247, 366, 145, 52)}
+					/>
 				</g>
 				<g className="marker faint">
 					<path d={sketchBox(386, 28, 102, 43)} />
@@ -506,11 +563,24 @@ const knots = [
 
 const scriptBandCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
+	gridTemplateColumns: 'minmax(0,.95fr) minmax(0,1fr)',
+	alignItems: 'start',
+	'& > svg': {
+		position: 'sticky',
+		top: '5rem',
+		maxWidth: 'min(100%,68vh)',
+		marginInline: 'auto',
+	},
+	'@media (max-width: 860px)': {
+		gridTemplateColumns: 'minmax(0,1fr)',
+		'& > svg': { position: 'static', maxWidth: '30rem' },
+	},
+
 	gap: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} * 1.25))`,
 	paddingBlock: `${spacing['2xl']} calc(${spacing['2xl']} * 2)`,
 }
 const scriptHeadCss: CSSObject = {
+	gridColumn: '1/-1',
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)',
 	alignItems: 'end',
@@ -529,10 +599,9 @@ const scriptCss: CSSObject = {
 	gap: spacing.lg,
 	'& li': {
 		display: 'grid',
-		gridTemplateColumns: 'minmax(0, 2.4fr) minmax(0, 1fr)',
+		gridTemplateColumns: 'minmax(0,1fr)',
 		alignItems: 'baseline',
-		gap: `${spacing.xs} ${spacing['2xl']}`,
-		'@media (max-width: 860px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+		gap: spacing.xs,
 	},
 	'& p': {
 		fontFamily: 'var(--font-display)',
@@ -541,16 +610,11 @@ const scriptCss: CSSObject = {
 		lineHeight: 1.3,
 		letterSpacing: '-0.015em',
 	},
-	'& .exception p': {
-		color: 'var(--for-accent)',
+	'& .exception p': { color: 'var(--for-accent)' },
+	'& .exception': {
 		paddingLeft: `clamp(${spacing.md}, 5vw, calc(${spacing.xl} * 2))`,
 	},
 	'& small': { fontSize: '.98rem', lineHeight: 1.45, color: colors.textMuted },
-	'@media (max-width: 860px)': {
-		'& .exception small': {
-			paddingLeft: `clamp(${spacing.md}, 5vw, calc(${spacing.xl} * 2))`,
-		},
-	},
 }
 const runnerCss: CSSObject = { display: 'grid', gap: spacing['2xl'] }
 const pickCss: CSSObject = {
@@ -608,9 +672,15 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="operations"
+
 				action="Start with your messiest process"
-				lead="Carol signs off on anything over $5,000. She’s on vacation. Now what? Walk your agent through the red notes on the whiteboard. Kody routes the request to Neha and knows when to wait for Carol."
-				visual={<Whiteboard />}
+				lead="Carol signs off on anything over $5,000. She’s on vacation. Now what? Walk your agent through the exceptions. Kody routes the request to Neha and knows when to wait for Carol."
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/operations.webp',
+					alt: 'A red chalk circle marks a decision on a sunlit blackboard.',
+					position: '95% center',
+				}}
 			/>
 
 			<section css={[wrapCss, scriptBandCss]}>
@@ -622,6 +692,7 @@ export function Page() {
 						your agent needs to hear.
 					</p>
 				</div>
+				<Whiteboard />
 				<ol css={scriptCss}>
 					{script.map((rule) => (
 						<li

@@ -37,34 +37,6 @@ const berry = 'oklch(0.6 0.17 8)'
 const mustard = 'oklch(0.79 0.13 82)'
 const sky = 'oklch(0.77 0.07 225)'
 
-function StudioRoom() {
-	return (
-		<figure css={roomFigureCss}>
-			<div css={{ overflow: 'hidden', borderRadius: '.75rem' }}>
-				<img
-					src="/images/for/gyms-studios.webp"
-					width="1152"
-					height="1152"
-					alt="An empty red mat by the fan in a yoga class at sunset"
-					css={{
-						width: '100%',
-						display: 'block',
-						height: 'auto',
-						transformOrigin: '50% 85%',
-						animation: `${focusMat} 4.8s ease-out backwards`,
-					}}
-				/>
-			</div>
-			<figcaption css={roomCaptionCss}>
-				<p>Thursday’s draft for Coach Odalys</p>
-				<p className="note">
-					“Hey Ingrid, missed you by the fan this week. How’s everything going?”
-				</p>
-			</figcaption>
-		</figure>
-	)
-}
-
 /** Eight weeks of check-ins. Day 0 is a Monday. */
 const members = [
 	{
@@ -316,9 +288,39 @@ export function Page() {
 				slug="gyms-studios"
 				action="Find your empty spots"
 				lead="Ingrid always takes the mat by the fan. She missed Monday. Now it’s Wednesday and her spot’s empty again. Your agent on Kody catches the break in her routine and gives her coach a reason to reach out."
-				visual={<StudioRoom />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/gyms-studios.webp',
+					alt: 'An empty mat by the fan in an otherwise full yoga class',
+					position: '55% 67%',
+				}}
+				visual={
+					<figure
+						css={{
+							maxWidth: '25rem',
+							marginLeft: 'auto',
+							padding: spacing.lg,
+							borderRadius: '1.3rem 1.3rem .25rem 1.3rem',
+							background: 'rgb(25 16 27 / .7)',
+							backdropFilter: 'blur(18px)',
+							boxShadow: 'inset 0 0 0 1px #ffffff35,0 10px 35px #0003',
+							'@media (min-width:1000px)': {
+								marginTop: `calc(-2 * ${spacing['2xl']})`,
+							},
+						}}
+					>
+						<figcaption
+							css={{ fontWeight: 650, fontSize: '.86rem', color: '#ffcba8' }}
+						>
+							Thursday’s draft for Coach Odalys
+						</figcaption>
+						<p css={{ fontSize: '1.15rem', lineHeight: 1.45 }}>
+							“Hey Ingrid, missed you by the fan this week. How’s everything
+							going?”
+						</p>
+					</figure>
+				}
 			/>
-
 			<ForSection
 				tone="panel"
 				title="Ten days gone means something different for everyone"
@@ -602,26 +604,7 @@ export function Page() {
 	)
 }
 
-const focusMat = keyframes({ from: { transform: 'scale(1.035)' } })
 const glow = keyframes({ from: { opacity: 0 } })
-const roomFigureCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	maxWidth: '38rem',
-	marginInline: 'auto',
-	width: '100%',
-}
-const roomCaptionCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.xs,
-	color: colors.textMuted,
-	'& .note': {
-		fontSize: '1.15rem',
-		fontWeight: 600,
-		color: 'var(--for-accent)',
-	},
-}
-
 const rhythmsCss: CSSObject = { display: 'grid', gap: spacing.md }
 const ruleBarCss: CSSObject = {
 	display: 'flex',

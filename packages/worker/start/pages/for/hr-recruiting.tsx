@@ -195,7 +195,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="hr-recruiting"
-				layout="stack"
+				layout="panorama"
 				action="Start with your next hire"
 				lead="Anjali remembers the card on her desk and the lunch Marco planned. She never sees the nine logins, the laptop order or the payroll forms. Tell your agent how you welcome people and let Kody handle those details."
 				visual={<Desk />}
@@ -410,53 +410,71 @@ export function Page() {
 	)
 }
 
-const exposure = keyframes({ from: { opacity: 0.18 } })
+const exposure = keyframes({
+	from: { filter: 'brightness(.65)', scale: '1.08' },
+})
 const deskCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(4,minmax(0,1fr))',
-	gap: `0 ${spacing.xs}`,
-	'@media (max-width: 860px)': {
+	background: '#241e19',
+	color: '#fffaf3',
+	'@media (max-width:860px)': {
 		gridTemplateColumns: 'repeat(2,minmax(0,1fr))',
-		rowGap: spacing.xl,
 	},
 }
 const bayCss: CSSObject = {
 	display: 'grid',
-	gridRow: 'span 3',
+	gridRow: 'span 2',
 	gridTemplateRows: 'subgrid',
-	rowGap: 0,
-	'&:first-of-type img': { borderRadius: '.8rem 0 0 .8rem' },
-	'&:last-of-type img': { borderRadius: '0 .8rem .8rem 0' },
-	'@media (max-width: 860px)': {
-		'&:nth-of-type(odd) img': { borderRadius: '.8rem 0 0 .8rem' },
-		'&:nth-of-type(even) img': { borderRadius: '0 .8rem .8rem 0' },
-	},
+	isolation: 'isolate',
+	position: 'relative',
+	'& + li': { borderLeft: '1px solid #fff2' },
 }
 const bayCaptionCss: CSSObject = {
-	padding: `0 ${spacing.md} ${spacing.md} 0`,
+	gridArea: '1 / 1',
+	position: 'relative',
+	alignSelf: 'start',
+	zIndex: 1,
+	padding: `clamp(${spacing.md},2vw,${spacing.xl})`,
+	paddingBottom: `calc(${spacing['2xl']} * 2)`,
+	background: 'linear-gradient(#1a100aea 0%,#1a100ab5 48%,transparent)',
 	'& strong': {
 		fontFamily: 'var(--font-display)',
 		fontWeight: 650,
-		fontSize: '1.25rem',
+		fontSize: 'clamp(1.25rem,2vw,2.25rem)',
 		lineHeight: 1.2,
 	},
-	'& p': { fontSize: '.95rem', lineHeight: 1.4, marginTop: spacing.xs },
+	'& p': {
+		fontSize: 'clamp(.9rem,1.15vw,1.1rem)',
+		lineHeight: 1.4,
+		marginTop: spacing.xs,
+		maxWidth: '22ch',
+	},
 }
 const sceneCss: CSSObject = {
+	gridArea: '1 / 1',
+	overflow: 'hidden',
 	'& img': {
 		display: 'block',
 		width: '100%',
 		height: 'auto',
 		aspectRatio: '1 / 2',
 		objectFit: 'cover',
-		animation: `${exposure} .72s ease-out var(--wait) backwards`,
+		animation: `${exposure} 1.3s ease-out var(--wait) backwards`,
+		'@supports (animation-timeline:view())': {
+			animationTimeline: 'view()',
+			animationRange: 'entry 0% cover 46%',
+			animationDuration: 'auto',
+			animationDelay: '0s',
+		},
 	},
 }
 const behindCss: CSSObject = {
-	padding: `${spacing.md} ${spacing.md} 0 0`,
-	color: colors.textMuted,
-	fontSize: '.92rem',
+	padding: `clamp(${spacing.md},2vw,${spacing.xl})`,
+	color: '#eee1d3',
 	lineHeight: 1.5,
+	fontSize: 'clamp(.92rem,1.12vw,1.1rem)',
+	'& p': { maxWidth: '34ch' },
 }
 const waitingCss: CSSObject = { display: 'grid', gap: spacing.lg }
 const waitingHeadCss: CSSObject = {

@@ -71,15 +71,25 @@ const bookPitch = sheetHeight / bookLines.length
 const missing = bookLines.length - 1
 
 function Reconciliation() {
+	const [picked, setPicked] = useState<number | null>(null)
+	const connected = matches
+		.filter(([bank]) => bank === picked)
+		.map(([, book]) => bookLines[book][0])
 	return (
 		<figure css={recCss}>
 			<div css={sheetCss}>
 				<h2 css={sheetTitleCss}>Bank</h2>
 				<ul>
-					{bankLines.map(([name, amount]) => (
-						<li key={name} style={{ height: bankPitch }}>
-							<span>{name}</span>
-							<b>{amount}</b>
+					{bankLines.map(([name, amount], index) => (
+						<li key={name} style={{ height: bankPitch }} css={bankRowCss}>
+							<Button
+								variant="ghost"
+								aria-pressed={picked === index}
+								onClick={() => setPicked(picked === index ? null : index)}
+							>
+								<span>{name}</span>
+								<b>{amount}</b>
+							</Button>
 						</li>
 					))}
 				</ul>
@@ -98,6 +108,7 @@ function Reconciliation() {
 						return (
 							<g
 								key={book}
+								opacity={picked === null || picked === bank ? 1 : 0.17}
 								style={
 									{
 										color: red ? pad.red : 'var(--for-accent)',
@@ -123,6 +134,7 @@ function Reconciliation() {
 					{bookLines.map(([name, amount], index) => (
 						<li
 							key={name}
+							data-selected={connected.includes(name)}
 							css={index === missing ? pencilCss : undefined}
 							style={{ height: bookPitch }}
 						>
@@ -134,8 +146,12 @@ function Reconciliation() {
 				<p css={balanceCss}>199,828.73</p>
 			</div>
 			<figcaption>
-				Stripe’s payout splits into sales and fees. Northgate’s wire covers two
-				invoices. The $45 nobody booked is penciled in red for you to approve.
+				<span aria-live="polite">
+					{picked === null
+						? 'Pick a bank entry to trace it through the books.'
+						: `${bankLines[picked]?.[0]} matches ${connected.join(' and ')}.`}
+				</span>{' '}
+				The $45 in red still needs your approval.
 			</figcaption>
 		</figure>
 	)
@@ -310,6 +326,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="finance"
+				layout="stage"
 				action="Start with your bank rec"
 				lead="One wire pays two invoices. One payout hides a fee. Show your agent how you reconcile them and Kody matches each deposit as it clears. The $45 nobody booked comes to you for approval."
 				visual={<Reconciliation />}
@@ -571,7 +588,38 @@ const sheetTitleCss: CSSObject = {
 	borderBottom: `3px double ${pad.faint}`,
 	'@media (max-width: 480px)': { paddingInline: spacing.sm },
 }
+const bankRowCss: CSSObject = {
+	'&&': { padding: 0 },
+	'& button[data-button]': {
+		display: 'flex',
+		width: '100%',
+		height: '100%',
+		alignItems: 'center',
+		justifyContent: 'space-between',
+		paddingInline: spacing.md,
+		gap: 0,
+		background: 'transparent',
+		color: 'inherit',
+		font: 'inherit',
+		border: 0,
+		borderRadius: 0,
+		whiteSpace: 'normal',
+		textAlign: 'left',
+		'@media (max-width: 1180px)': {
+			flexDirection: 'column',
+			alignItems: 'stretch',
+			justifyContent: 'center',
+			paddingInline: spacing.sm,
+		},
+	},
+	'& button[data-button]:is(:hover,[aria-pressed=true])': {
+		background: 'color-mix(in oklab, var(--for-accent) 14%, transparent)',
+	},
+}
 const sheetCss: CSSObject = {
+	'& li[data-selected=true]': {
+		backgroundColor: 'color-mix(in oklab, var(--for-accent) 14%, transparent)',
+	},
 	minWidth: 0,
 	background: pad.paper,
 	color: pad.ink,
@@ -615,6 +663,7 @@ const balanceCss: CSSObject = {
 	},
 }
 const threadsCss: CSSObject = {
+	'& g': { transition: 'opacity .2s ease' },
 	display: 'grid',
 	gridTemplateRows: '2.75rem auto auto',
 	alignContent: 'start',

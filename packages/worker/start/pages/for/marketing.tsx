@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -62,69 +63,6 @@ function u(units: number) {
 
 const wide = '@media (min-width: 1100px)'
 
-const flowers = [
-	[52, 74],
-	[92, 70],
-	[132, 75],
-	[172, 71],
-	[212, 74],
-	[252, 70],
-] as const
-
-function ColdBench() {
-	return (
-		<svg viewBox="0 0 304 128" aria-hidden="true" css={benchCss}>
-			<rect width="304" height="128" fill="oklch(0.33 0.07 255)" />
-			<circle cx="254" cy="28" r="13" fill="oklch(0.93 0.04 95)" />
-			<path
-				d="M0 98 62 58 152 34 242 58 304 98"
-				fill="none"
-				stroke="oklch(0.52 0.06 250)"
-				strokeWidth="2"
-			/>
-			<path
-				d="M62 58V128M152 34V128M242 58V128M0 80H304"
-				stroke="oklch(0.45 0.06 250)"
-				strokeWidth="1.5"
-			/>
-			{flowers.map(([x, y], index) => (
-				<g key={x} transform={`translate(${x} ${y})`}>
-					<path
-						d="M0 6V26M0 18Q-10 16-12 8M0 20Q10 18 12 10"
-						fill="none"
-						stroke="oklch(0.68 0.12 150)"
-						strokeWidth="3"
-						strokeLinecap="round"
-					/>
-					{[0, 72, 144, 216, 288].map((turn) => (
-						<circle
-							key={turn}
-							cy="-7"
-							r="6.5"
-							transform={`rotate(${turn})`}
-							fill={index % 2 ? 'oklch(0.84 0.09 345)' : 'oklch(0.7 0.18 5)'}
-						/>
-					))}
-					<circle r="3.5" fill="oklch(0.93 0.12 95)" />
-					<path d="M-12 24H12L8 40H-8Z" fill="oklch(0.62 0.11 45)" />
-				</g>
-			))}
-			<rect x="24" y="112" width="256" height="7" fill="oklch(0.73 0.05 70)" />
-			<path
-				d="M42 119V128M262 119V128"
-				stroke="oklch(0.73 0.05 70)"
-				strokeWidth="6"
-			/>
-			<path
-				d="M30 24v12M24.800 27l10.400 6M35.200 27l-10.400 6M112 16v12M106.800 19l10.400 6M117.200 19l-10.400 6M196 34v12M190.800 37l10.400 6M201.200 37l-10.400 6"
-				stroke="oklch(0.95 0.02 230)"
-				strokeWidth="1.8"
-				strokeLinecap="round"
-			/>
-		</svg>
-	)
-}
-
 const briefLines: ReadonlyArray<{
 	mark?: Strand
 	side?: 'left' | 'right'
@@ -171,7 +109,14 @@ const emails = [
 	['Lapsed', 'Remember the petunias last April?'],
 ] as const
 
-const benchCss: CSSObject = { display: 'block', width: '100%' }
+const benchCss: CSSObject = {
+	display: 'block',
+	width: '100%',
+	height: 'auto',
+	aspectRatio: '304 / 128',
+	objectFit: 'cover',
+	objectPosition: 'right center',
+}
 const stockCss: CSSObject = {
 	background: sheet,
 	outline: '1px solid color-mix(in oklab, currentColor 9%, transparent)',
@@ -304,7 +249,13 @@ const wall: ReadonlyArray<{
 		place: { left: u(0), top: u(0), width: u(320) },
 		art: (
 			<div css={pageArtCss}>
-				<ColdBench />
+				<img
+					css={benchCss}
+					src={publicAsset('/images/for/marketing.webp')}
+					width={1942}
+					height={809}
+					alt=""
+				/>
 				<div>
 					<strong>One cold night. Forty flats of petunias.</strong>
 					<span>Turn on Frost Alerts</span>
@@ -613,12 +564,20 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="marketing"
-				layout="stack"
+
 				action="Hand over your next brief"
 				lead="It’s going to freeze tonight. Your customers need to move the petunias inside. Give your agent one brief and Kody puts the page, ads and emails to work. Tomorrow you’ll know which ad got growers to act."
-				visual={<BriefWall />}
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/marketing.webp',
+					alt: 'Crystals of frost catch the light on a bench of petunias at dusk.',
+					position: '83% center',
+				}}
 			/>
 
+			<ForSection title="Five lines in the brief. Five places they went.">
+				<BriefWall />
+			</ForSection>
 			<ForSection
 				tone="panel"
 				title="Monday, 4:50 p.m. Finance changes the offer."
@@ -840,7 +799,20 @@ const arrive = keyframes({
 	from: { opacity: 0, transform: 'translateY(10px)' },
 })
 
-const wallFrameCss: CSSObject = { containerType: 'inline-size' }
+const wallFrameCss: CSSObject = {
+	containerType: 'inline-size',
+	viewTimelineName: '--launch',
+	'@supports (animation-timeline: view())': {
+		'& svg path, & div > ul > li, & mark': {
+			animationTimeline: '--launch',
+			animationDelay: '0s !important',
+			animationDuration: 'auto',
+		},
+		'& mark': { animationRange: 'entry 0% cover 23%' },
+		'& svg path': { animationRange: 'entry 20% cover 34%' },
+		'& div > ul > li': { animationRange: 'entry 30% cover 44%' },
+	},
+}
 const wallCss: CSSObject = {
 	'--u': 'min(100cqw / 358, 1.15px)',
 	position: 'relative',

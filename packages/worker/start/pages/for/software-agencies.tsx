@@ -191,6 +191,8 @@ export function Page() {
 	return (
 		<ForPage palette={palette}>
 			<ForHero
+				layout="tableau"
+				backdrop={{ src: '/images/for/software-agencies.webp', alt: '' }}
 				slug="software-agencies"
 				action="Set up your first client"
 				lead="The next shop needs the same order sync. Give it a fresh set of keys. Your agent turns the first build into a reusable starting point on Kody, with separate logins and run history for each client."
@@ -202,6 +204,24 @@ export function Page() {
 							height={1296}
 							alt="Each client has a separate set of keys. Harbor Rowing’s hook holds a handover note. Three fresh blanks sit on the shelf."
 						/>
+						<div role="group" aria-label="Select a client key">
+							{(Object.keys(jobs) as Array<Job>).map((key, i) => (
+								<Button
+									variant="ghost"
+									iconOnly
+									key={key}
+									type="button"
+									aria-pressed={key === job}
+									aria-label={jobs[key].client}
+									onClick={() => setJob(key)}
+									style={{ left: `${24.6 + i * 25.5}%` }}
+								/>
+							))}
+						</div>
+						<figcaption aria-live="polite">
+							<strong>{current.client}</strong> {current.cuts[0][0]} →{' '}
+							{current.cuts[1][0]}
+						</figcaption>
 					</figure>
 				}
 			/>
@@ -401,10 +421,63 @@ const cabinetLight = keyframes({
 	to: { opacity: 0 },
 })
 const cabinetCss: CSSObject = {
+	'header:has(&)::after': {
+		content: '""',
+		position: 'absolute',
+		inset: 0,
+		zIndex: -1,
+		background:
+			'linear-gradient(118deg,#041210e6 12%, #0c241980 67%, #6643114d 85%, #082b22aa)',
+		backdropFilter: 'blur(24px)',
+	},
+	transform: 'perspective(1600px) rotateY(-6deg) rotateX(2deg)',
+
+	'& button': {
+		position: 'absolute',
+		top: '24%',
+		transform: 'translate(-50%,-50%)',
+		width: '2.5rem',
+		height: '2.5rem',
+		borderRadius: '50%',
+		cursor: 'pointer',
+		background: 'rgb(5 22 18 / .45)',
+		boxShadow: '0 0 0 1px #fffc,0 2px 8px #0005',
+		zIndex: 1,
+		'&::after': {
+			content: '""',
+			position: 'absolute',
+			inset: '34%',
+			borderRadius: '50%',
+			background: 'white',
+			transition: 'transform .25s',
+		},
+		'&:hover::after': { transform: 'scale(1.25)' },
+		'&[aria-pressed=true]::after': {
+			background: '#ffce66',
+			boxShadow: '0 0 16px 4px #f3ba4488',
+			transform: 'scale(1.5)',
+		},
+	},
+	'& figcaption': {
+		position: 'absolute',
+		bottom: '6%',
+		left: '7%',
+		right: '7%',
+		padding: spacing.sm,
+		borderRadius: '.75rem',
+		color: '#fff',
+		textAlign: 'center',
+		background: 'rgb(4 23 18 / .76)',
+		backdropFilter: 'blur(15px)',
+		boxShadow: 'inset 0 1px 1px #ffffff4d',
+		fontSize: 'clamp(.84rem,1.3vw,1rem)',
+		'& strong': { display: 'block', color: '#ffd985' },
+	},
+
 	position: 'relative',
 	overflow: 'hidden',
 	borderRadius: '1rem',
-	boxShadow: '0 25px 40px -23px rgb(0 0 0 / .48)',
+	boxShadow: '0 28px 48px -8px #000a, -10px 5px 20px #08140e88',
 	'& img': { display: 'block', width: '100%', height: 'auto' },
 	'&::after': {
 		content: '""',

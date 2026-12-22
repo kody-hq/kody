@@ -22,19 +22,6 @@ const palette: ForPalette = {
 
 /* ---------- The building, cut in half ---------- */
 
-function Tower() {
-	return (
-		<div css={towerCss}>
-			<img
-				src={publicAsset('/images/for/enterprise.webp')}
-				width={1040}
-				height={1300}
-				alt="A glass elevator connects a law library, logistics center, HR office and service garage in a four-story cutaway."
-			/>
-		</div>
-	)
-}
-
 /* ---------- Pick a floor ---------- */
 
 const clauseCss: CSSObject = {
@@ -210,6 +197,13 @@ function FloorPicker() {
 	return (
 		<div css={pickerCss}>
 			<div role="group" aria-label="Choose a floor" css={liftCss}>
+				<img
+					src={publicAsset('/images/for/enterprise.webp')}
+					alt=""
+					width={1040}
+					height={1300}
+					loading="lazy"
+				/>
 				<span
 					aria-hidden
 					css={liftCarCss}
@@ -218,7 +212,7 @@ function FloorPicker() {
 					}}
 				/>
 				{floorKeys.map((key) => (
-					<div key={key} css={stopCss}>
+					<div key={key} css={stopCss} data-active={key === floor}>
 						<Button
 							size="sm"
 							variant={key === floor ? 'primary' : 'secondary'}
@@ -227,12 +221,12 @@ function FloorPicker() {
 						>
 							{floors[key].label}
 						</Button>
-						<span>{floors[key].tool}</span>
 					</div>
 				))}
 			</div>
 			<div aria-live="polite" css={floorDetailCss}>
-				<div css={floorCopyCss}>
+				<div key={floor} css={floorCopyCss}>
+					<strong>{current.tool}</strong>
 					<h3>{current.title}</h3>
 					<p>{current.body}</p>
 				</div>
@@ -274,7 +268,12 @@ export function Page() {
 				slug="enterprise"
 				action="Start with one department"
 				lead="Legal wants a contract desk. Field service wants tomorrow’s stops on a phone. Give each team an agent to build its tool on Kody. IT controls access, data and approvals across every floor."
-				visual={<Tower />}
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/enterprise-night.webp',
+					alt: 'A single glass elevator connects four floors of an office tower at blue hour.',
+					position: '80% center',
+				}}
 			/>
 
 			<ForSection
@@ -501,35 +500,6 @@ export function Page() {
 
 /* ---------- Styles ---------- */
 
-// The elevator light pauses at each of the four departments.
-const ride = keyframes({
-	'0%': { opacity: 0, transform: 'translateY(300%)' },
-	'8%': { opacity: 1, transform: 'translateY(300%)' },
-	'28%,35%': { transform: 'translateY(200%)' },
-	'55%,62%': { transform: 'translateY(100%)' },
-	'84%': { opacity: 1, transform: 'translateY(0)' },
-	'100%': { opacity: 0 },
-})
-const towerCss: CSSObject = {
-	position: 'relative',
-	borderRadius: '1rem',
-	overflow: 'hidden',
-	'& img': { display: 'block', width: '100%', height: 'auto' },
-	'&::after': {
-		content: '""',
-		position: 'absolute',
-		left: '65%',
-		top: '12.8%',
-		height: '18.5%',
-		width: '12%',
-		opacity: 0,
-		background:
-			'radial-gradient(ellipse, oklch(.97 .16 95 / .8), transparent 70%)',
-		mixBlendMode: 'screen',
-		animation: `${ride} 4.8s cubic-bezier(.5,0,.3,1) .2s`,
-	},
-}
-
 const twoColumns = '@media (max-width: 860px)'
 const historiesCss: CSSObject = {
 	display: 'grid',
@@ -594,39 +564,74 @@ const asideCss: CSSObject = {
 
 const pickerCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 20rem) minmax(0, 1fr)',
+	gridTemplateColumns: 'minmax(0,.92fr) minmax(0,1fr)',
 	gap: `clamp(${spacing.xl}, 5vw, calc(${spacing.xl} * 2))`,
 	alignItems: 'start',
 	[twoColumns]: { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
-const stopHeight = '5.5rem'
 const liftCss: CSSObject = {
-	position: 'relative',
-	paddingLeft: `calc(${spacing['2xl']} + ${spacing.sm})`,
-	background:
-		'linear-gradient(oklch(0.82 0.155 80), oklch(0.82 0.155 80)) 0 0 / 2.5rem 100% no-repeat',
-	[twoColumns]: { '--stop': '4rem' },
+	position: 'sticky',
+	top: '6rem',
+	display: 'grid',
+	gridTemplateRows: '13% repeat(4, 18.5%) 13%',
+	'&::before': { content: '""' },
+	width: '100%',
+	maxWidth: '32rem',
+	aspectRatio: '4 / 5',
+	isolation: 'isolate',
+	paddingBlock: 0,
+	boxSizing: 'border-box',
+	borderRadius: '1rem',
+	overflow: 'hidden',
+	'& img': {
+		position: 'absolute',
+		inset: 0,
+		width: '100%',
+		height: '100%',
+		zIndex: -1,
+	},
+	[twoColumns]: {
+		position: 'relative',
+		top: 0,
+		maxWidth: '24rem',
+		justifySelf: 'center',
+	},
 }
 const liftCarCss: CSSObject = {
 	position: 'absolute',
-	left: 0,
-	top: 0,
-	width: '2.5rem',
-	height: `var(--stop, ${stopHeight})`,
-	border: '.35rem solid oklch(0.82 0.155 80)',
-	boxSizing: 'border-box',
-	background:
-		'linear-gradient(90deg, transparent 47%, oklch(0.82 0.155 80) 47% 53%, transparent 53%) oklch(0.28 0.045 255)',
-	transition: 'transform .55s cubic-bezier(.4, 0, .2, 1)',
+	left: '66%',
+	top: '13%',
+	width: '10%',
+	height: '18.5%',
+	borderRadius: '.5rem',
+	boxShadow: '0 0 22px 5px #ffa72299, inset 0 0 18px #ffe894',
+	background: 'linear-gradient(90deg, #ffb40711,#fff6b774,#ffb40711)',
+	mixBlendMode: 'screen',
+	transition: 'transform .7s cubic-bezier(.35,0,.25,1)',
 }
 const stopCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: spacing.md,
-	height: `var(--stop, ${stopHeight})`,
-	'& + &': { borderTop: '1px solid var(--for-line)' },
-	'& > span': { fontSize: '.95rem', color: colors.textMuted },
+	paddingInline: '5%',
+	background: 'linear-gradient(90deg,#02081773,transparent 68%)',
+	transition: 'background-color .5s',
+	'&[data-active=false]': { backgroundColor: '#02091e77' },
+	'& button[data-button]': {
+		color: 'white',
+		backdropFilter: 'blur(12px)',
+		background: '#0b162cbb',
+		border: '1px solid #ffffff70',
+		boxShadow: '0 4px 16px #0005',
+	},
+	'&[data-active=true] button[data-button]': {
+		color: '#1c1409',
+		background: '#ffd789',
+		borderColor: '#ffeac3',
+	},
 }
+const arrive = keyframes({
+	from: { transform: 'translateY(12px)', opacity: 0.5 },
+})
 const floorDetailCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.xl,
@@ -634,6 +639,8 @@ const floorDetailCss: CSSObject = {
 	'@media (min-width: 861px)': { minHeight: '38rem' },
 }
 const floorCopyCss: CSSObject = {
+	animation: `${arrive} .4s ease-out backwards`,
+	'& strong': { color: 'var(--for-accent)' },
 	display: 'grid',
 	gap: spacing.md,
 	maxWidth: '40rem',

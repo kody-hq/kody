@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -19,153 +19,6 @@ const palette: ForPalette = {
 	panel: ['oklch(0.938 0.026 170)', 'oklch(0.25 0.026 188)'],
 }
 const redPencil = 'light-dark(oklch(0.51 0.19 27), oklch(0.77 0.14 28))'
-
-const slipWidth = 184
-const slipHeight = 166
-const tornSlip = `M0 0H${slipWidth}V${slipHeight - 8}${Array.from(
-	{ length: 16 },
-	(_, i) =>
-		`L${slipWidth - (i + 1) * (slipWidth / 16)} ${i % 2 ? slipHeight - 8 : slipHeight}`,
-).join('')}Z`
-
-/** `from` is where the slip starts, jammed in the shoebox. */
-const slips = [
-	{
-		title: 'Valley Flour',
-		total: '$386.10',
-		filed: 'Ingredients',
-		at: [20, 10],
-		from: [92, 312, -34],
-	},
-	{
-		title: 'Pit Stop Gas',
-		total: '$61.72',
-		filed: 'Van fuel',
-		at: [228, 10],
-		from: [-78, 300, 9],
-	},
-	{
-		title: 'Lot 9 Parking',
-		total: '$9.00',
-		filed: 'Parking',
-		at: [436, 10],
-		from: [-104, 318, 38],
-	},
-	{
-		title: 'Box & Twine',
-		total: '$148.25',
-		filed: 'Packaging',
-		at: [20, 194],
-		from: [168, 158, -90],
-		photo: true,
-	},
-	{
-		title: 'Noodle Bar',
-		total: '$34.80',
-		filed: 'With whom?',
-		at: [436, 194],
-		from: [-172, 172, 17],
-	},
-] as const
-
-function Shoebox() {
-	return (
-		<svg
-			viewBox="0 0 640 610"
-			role="img"
-			aria-label="Receipts from an orange shoebox laid out in two straight rows, each with its category. One space is empty: $212.40 on April 14, already asked about."
-			css={shoeboxCss}
-		>
-			<g transform="translate(228 194)" css={gapCss}>
-				<rect
-					x="2"
-					y="2"
-					width={slipWidth - 4}
-					height={slipHeight - 6}
-					className="gap"
-				/>
-				<text x="16" y="36" className="gapTitle">
-					Apr 14
-				</text>
-				<text x="16" y="82" className="gapTotal">
-					$212.40
-				</text>
-				<text x="16" y="114" className="gapNote">
-					No receipt.
-				</text>
-				<text x="16" y="142" className="gapNote">
-					Asked today.
-				</text>
-			</g>
-			{slips.map((slip, index) => {
-				const photo = 'photo' in slip
-				return (
-					<g key={slip.title} transform={`translate(${slip.at.join(' ')})`}>
-						<g
-							css={slipCss}
-							style={
-								{
-									'--dx': `${slip.from[0]}px`,
-									'--dy': `${slip.from[1]}px`,
-									'--turn': `${slip.from[2]}deg`,
-									animationDelay: `${0.7 + index * 0.24}s`,
-								} as CSSProperties
-							}
-						>
-							{photo ? (
-								<>
-									<rect
-										width={slipWidth}
-										height={slipHeight}
-										rx="5"
-										className="desk"
-									/>
-									<path
-										d={`M0 44H${slipWidth}M0 98H${slipWidth}M0 141H${slipWidth}`}
-										className="plank"
-									/>
-								</>
-							) : null}
-							<g
-								className={photo ? 'photo' : undefined}
-								transform={
-									photo ? 'translate(16 7) rotate(-2 80 80) scale(.86 .9)' : ''
-								}
-							>
-								<path d={tornSlip} className="paper" />
-								<text x="14" y="34" className="title">
-									{slip.title}
-								</text>
-								<path
-									d="M14 51H112M146 51H170M14 64H92M146 64H170"
-									className="print"
-								/>
-								<text x="14" y="103" className="total">
-									{slip.total}
-								</text>
-								<text
-									style={{ animationDelay: `${1.54 + index * 0.24}s` }}
-									x="14"
-									y="139"
-									className={slip.filed.endsWith('?') ? 'ask' : 'filed'}
-								>
-									{slip.filed}
-								</text>
-							</g>
-						</g>
-					</g>
-				)
-			})}
-			<image
-				href="/images/for/accountants.webp"
-				x="94"
-				y="381"
-				width="452"
-				height="226"
-			/>
-		</svg>
-	)
-}
 
 const bankLines = [
 	{
@@ -323,6 +176,8 @@ const marks: ReadonlyArray<{ mark: ReactNode; title: string; body: string }> = [
 ]
 
 export function Page() {
+	const [selected, setSelected] = useState(0)
+	const current = bankLines[selected] ?? bankLines[0]
 	const [detailed, setDetailed] = useState(true)
 	return (
 		<ForPage palette={palette}>
@@ -330,31 +185,49 @@ export function Page() {
 				slug="accountants"
 				action="Start with one client"
 				lead="A shoebox of receipts, one sideways photo and a $212.40 charge nobody remembers. Put your agent to work on Kody matching each slip to the ledger and asking about missing ones while the purchase is still fresh."
-				visual={<Shoebox />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/accountants.webp',
+					alt: 'Late sun catches receipts spilling out of an orange shoebox in a bakery.',
+					position: '79% 50%',
+				}}
 			/>
 
 			<ForSection
 				title="“SQ *GDH LLC 8442.” The client doesn’t know either."
-				lead="Ask in January and you’ll get a shrug. So the question goes out by text the day the charge lands, while they can still picture the guy, and the answer goes onto the transaction in QuickBooks or Xero."
+				lead="Ask in January and you’ll get a shrug. Pick a charge to see what comes back when your agent asks by text that same afternoon."
 			>
-				<ol css={bankCss}>
-					{bankLines.map((line) => (
-						<li key={line.text}>
-							<p css={bankLineCss}>
+				<div css={bankCss}>
+					<div
+						role="group"
+						aria-label="Choose a bank transaction"
+						css={bankPickCss}
+					>
+						{bankLines.map((line, index) => (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- each bank statement row is one hit target
+							<button
+								key={line.text}
+								css={bankLineCss}
+								type="button"
+								aria-pressed={index === selected}
+								onClick={() => setSelected(index)}
+							>
 								<span>{line.date}</span>
 								<span>{line.text}</span>
-								<span>{line.amount}</span>
-							</p>
-							<div css={bankAnswerCss}>
-								<p className="said">{line.answer}</p>
-								<div>
-									<h3>{line.posted}</h3>
-									<p>{line.detail}</p>
-								</div>
+								<b>${line.amount}</b>
+							</button>
+						))}
+					</div>
+					<div aria-live="polite">
+						<div key={current.text} css={bankAnswerCss}>
+							<blockquote>{current.answer}</blockquote>
+							<div>
+								<h3>{current.posted}</h3>
+								<p>{current.detail}</p>
 							</div>
-						</li>
-					))}
-				</ol>
+						</div>
+					</div>
+				</div>
 			</ForSection>
 
 			<ForSection
@@ -546,108 +419,65 @@ export function Page() {
 	)
 }
 
-const emerge = keyframes({
-	from: {
-		transform: 'translate(var(--dx), var(--dy)) rotate(var(--turn)) scale(.86)',
-	},
-	'65%': { transform: 'translate(0, -8px) rotate(calc(var(--turn) * .06))' },
+const reply = keyframes({
+	from: { opacity: 0.3, transform: 'translateY(12px) rotate(1.5deg)' },
 })
-const slipCss: CSSObject = {
-	transformBox: 'fill-box',
-	filter:
-		'drop-shadow(1px 3px 1px rgb(0 0 0 / .09)) drop-shadow(1px 9px 8px rgb(0 0 0 / .07))',
-	transformOrigin: 'center',
-	animation: `${emerge} 1.1s cubic-bezier(.3, .1, .2, 1) backwards`,
-}
-const reveal = keyframes({ from: { opacity: 0 } })
-const gapCss: CSSObject = { animation: `${reveal} .5s 2.5s backwards` }
-/** Paper, tape and cardboard keep their own colors in both themes. */
-const shoeboxCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	overflow: 'visible',
-	'& text': { fontFamily: typography.fontFamily, fill: 'oklch(0.27 0.02 200)' },
-	'& .paper': {
-		fill: 'light-dark(oklch(.995 .003 170), oklch(.955 .009 170))',
-		stroke: 'oklch(0.3 0.03 180 / .22)',
-		strokeWidth: 1.2,
-	},
-	'& .desk': { fill: 'oklch(0.48 0.055 60)' },
-	'& .plank': { stroke: 'oklch(0.39 0.05 58)', strokeWidth: 2 },
-	'& .title': { fontSize: 24, fontWeight: 650 },
-	'& .print': {
-		stroke: 'oklch(0.72 0.015 190)',
-		strokeWidth: 3,
-		strokeDasharray: '14 3 28 3 6 3',
-	},
-	'& .total': {
-		fontSize: 31,
-		fontWeight: 700,
-		letterSpacing: '-0.02em',
-		fontVariantNumeric: 'tabular-nums',
-	},
-	'& .filed, & .ask': { animation: `${reveal} .32s ease-out backwards` },
-	'& .filed': {
-		fontSize: 24,
-		fontWeight: 550,
-		fill: 'oklch(0.44 0.09 168)',
-	},
-	'& .ask': { fontSize: 24, fontWeight: 600, fill: 'oklch(0.51 0.19 27)' },
-	// Drawn smaller inside its photo, so its type is set larger to match.
-	'& .photo .title, & .photo .filed': { fontSize: 27.5 },
-	'& .gap': {
-		fill: 'light-dark(oklch(0.92 0.09 95), oklch(0.32 0.055 95))',
-		stroke: 'light-dark(oklch(0.6 0.12 85), oklch(0.78 0.12 92))',
-		strokeWidth: 2.5,
-		strokeDasharray: '9 7',
-	},
-	'& .gapTitle, & .gapTotal, & .gapNote': { fill: colors.text },
-	'& .gapTitle': { fontSize: 24, fontWeight: 650 },
-	'& .gapTotal': { fontSize: 34, fontWeight: 700, letterSpacing: '-0.02em' },
-	'& .gapNote': { fontSize: 24 },
-}
-
 const bankCss: CSSObject = {
 	display: 'grid',
-	gap: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+	gridTemplateColumns: '1.1fr 1fr',
+	gap: spacing.xl,
+	alignItems: 'center',
+	'@media(max-width:900px)': { gridTemplateColumns: 'minmax(0,1fr)' },
+}
+const bankPickCss: CSSObject = {
+	display: 'grid',
+	borderBlock: '1px solid var(--for-line)',
+	'& button + button': { borderTop: '1px solid var(--for-line)' },
 }
 const bankLineCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: '5rem minmax(0, 1fr) auto',
+	gridTemplateColumns: 'auto 1fr auto',
+	padding: spacing.md,
 	gap: spacing.md,
-	padding: `${spacing.sm} ${spacing.md}`,
-	background: 'var(--for-panel)',
+	alignItems: 'center',
 	fontFamily: typography.fontFamilyMono,
-	fontSize: 'clamp(.95rem, 2.2vw, 1.4rem)',
-	fontVariantNumeric: 'tabular-nums',
-	'& span:first-of-type': { color: colors.textMuted },
-	'@media (max-width: 600px)': {
-		gridTemplateColumns: 'minmax(0, 1fr) auto',
-		rowGap: 0,
-		'& span:first-of-type': { gridColumn: '1 / -1' },
+	fontSize: 'clamp(.87rem,1.3vw,1.06rem)',
+	background: 'transparent',
+	color: 'inherit',
+	textAlign: 'left',
+	cursor: 'pointer',
+	border: 0,
+	transition: 'background .22s ease',
+	'&:hover': { background: 'var(--for-panel)' },
+	'&[aria-pressed=true]': {
+		background: 'var(--for-accent)',
+		color: 'var(--for-paper)',
+	},
+	'@media(max-width:520px)': {
+		gridTemplateColumns: '1fr auto',
+		gap: spacing.xs,
+		'& > span:first-of-type': { gridColumn: '1 / -1', fontSize: '.8rem' },
 	},
 }
 const bankAnswerCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: '5rem minmax(0, 1.1fr) minmax(0, 1fr)',
-	gap: spacing.md,
-	padding: `${spacing.md} ${spacing.md} 0`,
-	'& .said': {
-		gridColumn: 2,
-		paddingRight: spacing.lg,
+	gap: spacing.lg,
+	'& blockquote': {
+		animation: `${reply} .36s ease-out backwards`,
+		padding: spacing.lg,
+		borderRadius: '1.5rem 1.5rem 1.5rem .25rem',
+		background: 'var(--for-panel)',
 		fontFamily: 'var(--font-display)',
-		fontSize: 'clamp(1.25rem, 2vw, 1.5rem)',
-		lineHeight: 1.3,
+		fontSize: 'clamp(1.25rem,2vw,1.65rem)',
+		lineHeight: 1.27,
 	},
-	'& h3': { fontSize: '1.1rem', fontWeight: 650, color: 'var(--for-accent)' },
-	'& h3 + p': { color: colors.textMuted },
-	'@media (max-width: 760px)': {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		'& .said': { gridColumn: 1 },
+	'& > div': {
+		animation: `${reply} .36s .25s ease-out backwards`,
+		paddingInline: spacing.lg,
 	},
+	'& h3': { fontSize: '1.18rem', fontWeight: 650, color: 'var(--for-accent)' },
+	'& p': { color: colors.textMuted },
 }
-
 const wallCss: CSSObject = { display: 'grid', gap: spacing.xl }
 const wallSwitchCss: CSSObject = {
 	display: 'flex',

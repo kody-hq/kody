@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -272,7 +272,12 @@ function HailMap() {
 								{stage ? (
 									<g
 										css={markCss}
-										style={{ animationDelay: `${round(1 + house.x / 560)}s` }}
+										style={
+											{
+												'--delay': `${round(1 + house.x / 560)}s`,
+												'--arrival': `${round(18 + house.x / 70)}%`,
+											} as CSSProperties
+										}
 									>
 										<g className={`roof ${stage}`}>
 											<Roof shape={house.shape} />
@@ -676,26 +681,15 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="roofers"
-				layout="stack"
+
 				action="Set up for the next storm"
 				lead="Hail stops at 6:40. Your agent lays the radar track over your customer list and sends each rep a street to work, biggest hail first. Kody tracks each roof from the first knock to the last magnet sweep."
-				visual={
-					<img
-						css={{
-							display: 'block',
-							width: '100%',
-							height: 'auto',
-							borderRadius: '.75rem',
-							aspectRatio: '2.55',
-							objectFit: 'cover',
-							'@media (max-width: 760px)': { aspectRatio: '1.4' },
-						}}
-						src="/images/for/roofers.webp"
-						width="1536"
-						height="864"
-						alt="Sunlight breaking through the storm over two streets of hail-covered roofs"
-					/>
-				}
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/roofers.webp',
+					alt: 'Sunlight breaking through the storm over two streets of hail-covered roofs',
+					position: '64% 45%',
+				}}
 			/>
 
 			<ForSection title="Five weeks later on Cottonwood Drive">
@@ -895,14 +889,29 @@ const ride = keyframes({
 	to: { transform: 'translateX(95.4px)' },
 })
 
-const mapFigureCss: CSSObject = { display: 'grid', gap: spacing.lg }
+const mapFigureCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.lg,
+	viewTimelineName: '--storm',
+}
 const swathCss: CSSObject = {
 	animation: `${drift} 3.2s cubic-bezier(.2, .6, .3, 1) backwards`,
+	'@supports (animation-timeline:view())': {
+		animationTimeline: '--storm',
+		animationDuration: 'auto',
+		animationRange: 'cover 3% cover 36%',
+	},
 }
 const markCss: CSSObject = {
 	transformBox: 'fill-box',
 	transformOrigin: 'center',
-	animation: `${pop} .35s ease-out backwards`,
+	animation: `${pop} .35s ease-out var(--delay) backwards`,
+	'@supports (animation-timeline:view())': {
+		animationTimeline: '--storm',
+		animationDuration: 'auto',
+		animationDelay: '0s',
+		animationRange: 'cover var(--arrival) cover calc(var(--arrival) + 5%)',
+	},
 }
 const mapCss: CSSObject = {
 	display: 'block',

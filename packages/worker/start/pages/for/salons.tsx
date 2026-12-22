@@ -468,7 +468,12 @@ export function Page() {
 				slug="salons"
 				action="Start with your waitlist"
 				lead="Wanda cancels while your hands are covered in color. Your agent knows who wants a gloss, who’ll see Bettina and who can get here in time. Eleven minutes later Noor has the chair. Kody keeps the book."
-				visual={<AppointmentBook />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/salons.webp',
+					alt: 'Copper waves catching the last light in a salon mirror',
+					position: '71% 49%',
+				}}
 			/>
 
 			<section>
@@ -481,24 +486,25 @@ export function Page() {
 							about it for ten seconds and text one person. Explain how she
 							picks, and every cancellation gets those ten seconds.
 						</p>
+						<ul css={waitlistCss}>
+							{waitlist.map((client) => (
+								<li
+									key={client.who}
+									className={'picked' in client ? 'picked' : ''}
+								>
+									<div css={waitLockCss}>
+										<Lock shade={client.shade} />
+									</div>
+									<div>
+										<h3>{client.who}</h3>
+										<p>{client.wants}</p>
+									</div>
+									<p>{client.why}</p>
+								</li>
+							))}
+						</ul>
 					</div>
-					<ul css={waitlistCss}>
-						{waitlist.map((client) => (
-							<li
-								key={client.who}
-								className={'picked' in client ? 'picked' : ''}
-							>
-								<div css={waitLockCss}>
-									<Lock shade={client.shade} />
-								</div>
-								<div>
-									<h3>{client.who}</h3>
-									<p>{client.wants}</p>
-								</div>
-								<p>{client.why}</p>
-							</li>
-						))}
-					</ul>
+					<AppointmentBook />
 				</div>
 			</section>
 
@@ -657,8 +663,13 @@ const rootsCss: CSSObject = {
 		'linear-gradient(black calc(var(--roots) - 4%), transparent calc(var(--roots) + 5%))',
 }
 
-const bookFigureCss: CSSObject = { display: 'grid', gap: spacing.md }
+const bookFigureCss: CSSObject = {
+	'@media(min-width:901px)': { position: 'sticky', top: '6rem' },
+	display: 'grid',
+	gap: spacing.md,
+}
 const bookCss: CSSObject = {
+	viewTimelineName: '--book',
 	padding: `clamp(${spacing.sm}, 2vw, ${spacing.lg})`,
 	borderRadius: '.35rem .8rem .8rem .35rem',
 	background:
@@ -707,6 +718,12 @@ const slideIn = keyframes({
 })
 const tuckedCss: CSSObject = {
 	animation: `${slideIn} .55s ease-out 2.6s backwards`,
+	'@supports (animation-timeline: view())': {
+		animationTimeline: '--book',
+		animationRange: 'cover 36% cover 43%',
+		animationDuration: 'auto',
+		animationDelay: '0s',
+	},
 	marginLeft: '24%',
 	marginRight: spacing.xs,
 	marginBlock: spacing.xs,
@@ -717,6 +734,12 @@ const fill = keyframes({
 })
 const filledCss: CSSObject = {
 	animation: `${fill} 1.1s cubic-bezier(.3, 0, .2, 1) 1.7s backwards`,
+	'@supports (animation-timeline: view())': {
+		animationTimeline: '--book',
+		animationRange: 'cover 28% cover 39%',
+		animationDuration: 'auto',
+		animationDelay: '0s',
+	},
 	'& > p': { background: 'oklch(0.38 0.075 205)', color: 'white' },
 }
 const vanish = keyframes({
@@ -734,6 +757,12 @@ const canceledCss: CSSObject = {
 	color: colors.textMuted,
 	opacity: 0,
 	animation: `${vanish} 1.7s linear backwards`,
+	'@supports (animation-timeline: view())': {
+		animationTimeline: '--book',
+		animationRange: 'cover 12% cover 28%',
+		animationDuration: 'auto',
+		animationDelay: '0s',
+	},
 }
 const foilCss: CSSObject = {
 	marginBottom: spacing.xs,
@@ -757,7 +786,8 @@ const captionCss: CSSObject = {
 
 const pickCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'minmax(0, .8fr) minmax(0, 1.2fr)',
+	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+	alignItems: 'start',
 	gap: `${spacing.xl} clamp(${spacing.xl}, 6vw, calc(${spacing['2xl']} * 2))`,
 	paddingBlock: `clamp(${spacing['2xl']}, 8vw, calc(${spacing['2xl']} * 2))`,
 	'@media (max-width: 900px)': { gridTemplateColumns: 'minmax(0, 1fr)' },

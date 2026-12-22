@@ -1,6 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import type { ReactNode } from 'react'
+import { Button } from '../../components/button.tsx'
+import { publicAsset } from '../../public-assets.ts'
+import { useState, type ReactNode } from 'react'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	ForClose,
@@ -8,6 +10,7 @@ import {
 	ForLedger,
 	ForPage,
 	ForSection,
+	wrapCss,
 	type ForPalette,
 } from './kit.tsx'
 
@@ -63,7 +66,7 @@ function Frame(props: {
 }
 
 // The contact sheet contains four 160 × 90 frames in two rows.
-const frames = '/images/for/dry-dock-frames.webp'
+const frames = publicAsset('/images/for/dry-dock-frames.webp')
 const shots = {
 	shipwright: <image href={frames} width="320" height="180" />,
 	paint: <image href={frames} x="-160" width="320" height="180" />,
@@ -71,7 +74,7 @@ const shots = {
 	welder: <image href={frames} x="-160" y="-90" width="320" height="180" />,
 	hull: (
 		<image
-			href="/images/for/youtubers-podcasters.webp"
+			href={publicAsset('/images/for/youtubers-podcasters.webp')}
 			width="160"
 			height="90"
 		/>
@@ -130,20 +133,39 @@ function sweepDelay(at: number) {
 	return { animationDelay: `${(0.3 + at * 0.03).toFixed(2)}s` }
 }
 
+const chapters = [
+	{ time: '06:41', shot: 'host', label: 'Sponsor read' },
+	{ time: '18:40', shot: 'shipwright', label: 'The interview' },
+	{ time: '31:05', shot: 'paint', label: 'Stripping the hull' },
+	{ time: '50:12', shot: 'hull', label: 'Launch day' },
+] as const
 function CutTimeline() {
+	const [selection, setSelection] = useState<number | null>(null)
+	const chapter = chapters[selection ?? 1]!
+
 	return (
 		<figure css={benchCss}>
 			<div css={screenCss}>
-				<img
-					src="/images/for/youtubers-podcasters.webp"
-					width="1440"
-					height="810"
-					alt="Elspeth looking up at the ferry in the boat shed."
-				/>
+				<Frame shot={chapter.shot} />
 				<div css={benchBarCss}>
 					<span>Dry Dock 88, “The ferry nobody wanted”</span>
-					<span>Stopped at 52:00</span>
+					<span aria-live="polite">
+						{chapter.time} · {chapter.label}
+					</span>
 				</div>
+			</div>
+			<div css={chapterCss} role="group" aria-label="Preview a chapter">
+				{chapters.map((item, i) => (
+					<Button
+						variant="ghost"
+						type="button"
+						key={item.time}
+						aria-pressed={chapter === item}
+						onClick={() => setSelection(i)}
+					>
+						{item.time} {item.label}
+					</Button>
+				))}
 			</div>
 			<div css={tracksCss} aria-hidden>
 				<div css={rulerCss}>
@@ -189,7 +211,14 @@ function CutTimeline() {
 						))}
 					</svg>
 				</div>
-				<div css={playheadCss} />
+				<div
+					css={playheadCss}
+					style={
+						selection === null
+							? undefined
+							: { left: `${lifts[selection]!.at}%`, animation: 'none' }
+					}
+				/>
 			</div>
 			<div css={beamsCss} aria-hidden>
 				{lifts.map(({ key, at, span, card, color }) => (
@@ -390,11 +419,20 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="youtubers-podcasters"
-				layout="stack"
+				layout="landscape"
+				backdrop={{
+					src: '/images/for/youtubers-podcasters.webp',
+					alt: 'Elspeth looking up at the ferry in the boat shed.',
+					position: '18% 65%',
+				}}
 				action="Start with your last episode"
 				lead="Elspeth spent an hour telling you how she saved a ferry. Your agent finds the line that sells the episode. Kody turns the cut into clips, chapters, a sponsor check and a thank-you with her name on it."
-				visual={<CutTimeline />}
 			/>
+			<div css={suiteCss}>
+				<div css={wrapCss}>
+					<CutTimeline />
+				</div>
+			</div>
 
 			<ForSection
 				title="The sponsor bought 62 seconds and five promises"
@@ -627,24 +665,54 @@ export function Page() {
 
 const frameCss: CSSObject = { display: 'block', width: '100%', height: '100%' }
 
+const suiteCss: CSSObject = {
+	background: suite.bench,
+	paddingBottom: spacing['2xl'],
+}
+const chapterCss: CSSObject = {
+	display: 'flex',
+	flexWrap: 'wrap',
+	gap: spacing.sm,
+	marginBlock: spacing.md,
+	'& button': {
+		font: 'inherit',
+		fontSize: '.9rem',
+		fontVariantNumeric: 'tabular-nums',
+		cursor: 'pointer',
+		padding: `${spacing.sm} ${spacing.md}`,
+		borderRadius: '.4rem',
+		background: suite.track,
+		color: suite.text,
+		border: '1px solid transparent',
+	},
+	'& button:hover': { borderColor: suite.dim },
+	'& button[aria-pressed=true]': { color: suite.ink, background: suite.amber },
+}
 const screenCss: CSSObject = {
 	position: 'relative',
+	aspectRatio: '16/9',
 	overflow: 'hidden',
-	aspectRatio: '3.3',
-	marginBottom: spacing.md,
-	'@media (max-width: 680px)': { aspectRatio: '1.55' },
-	'& img': {
-		width: '100%',
-		height: '100%',
-		objectFit: 'cover',
-		objectPosition: 'center 68%',
-	},
+	width: '100%',
+	borderRadius: '.5rem',
 }
 const benchCss: CSSObject = {
-	background: suite.bench,
+	position: 'relative',
+	background: 'rgb(16 20 27 / .85)',
+	backdropFilter: 'blur(20px)',
 	color: suite.text,
-	padding: `${spacing.lg} clamp(${spacing.md}, 2.4vw, ${spacing.xl}) clamp(${spacing.md}, 2.4vw, ${spacing.xl})`,
-	borderRadius: '.75rem',
+	padding: `clamp(${spacing.md},2vw,${spacing.xl})`,
+	borderRadius: '.8rem',
+	border: '1px solid #ffffff2b',
+	marginTop: `calc(-1 * ${spacing.lg})`,
+	'@media (max-width:800px)': { marginTop: `calc(-.5 * ${spacing.lg})` },
+	'@media (min-width:920px)': {
+		display: 'grid',
+		gridTemplateColumns: '1.7fr 1fr',
+		alignItems: 'center',
+		gap: spacing.lg,
+		'& > div:nth-of-type(2)': { display: 'grid', margin: 0 },
+		'& > div:nth-of-type(n+3), & > ul': { gridColumn: '1 / -1' },
+	},
 }
 const benchBarCss: CSSObject = {
 	position: 'absolute',
@@ -715,11 +783,12 @@ const sweep = keyframes({ from: { left: '0%' } })
 const playheadCss: CSSObject = {
 	position: 'absolute',
 	insetBlock: 0,
-	left: '100%',
+	left: '35.6%',
+	transition: 'left .4s ease',
 	width: '2px',
 	marginLeft: '-2px',
 	background: suite.text,
-	animation: `${sweep} 3s linear .3s backwards`,
+	animation: `${sweep} 1.2s linear .3s backwards`,
 	'&::before': {
 		content: '""',
 		position: 'absolute',

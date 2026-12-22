@@ -26,39 +26,6 @@ const signal = 'oklch(0.94 0.13 98)'
 const handleRed = 'oklch(0.58 0.2 27)'
 
 const callIn = keyframes({ from: { transform: 'translateY(8px)', opacity: 0 } })
-function NightCall() {
-	return (
-		<figure
-			css={{ position: 'relative', overflow: 'hidden', borderRadius: '.8rem' }}
-		>
-			<img
-				src="/images/for/plumbers-hvac.webp"
-				width="1152"
-				height="1152"
-				alt="Boone arrives with his toolbox and a white service van on a rainy night"
-				css={{ width: '100%', height: 'auto', display: 'block' }}
-			/>
-			<figcaption
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					alignItems: 'center',
-					position: 'absolute',
-					bottom: spacing.md,
-					left: spacing.md,
-					padding: `${spacing.sm} ${spacing.md}`,
-					borderRadius: '.55rem',
-					color: 'white',
-					background: 'rgb(8 20 32 / .9)',
-					animation: `${callIn} .55s ease-out .9s backwards`,
-				}}
-			>
-				<b css={{ color: signal }}>2:21 a.m.</b> “Water’s off. I’m on my way.”
-			</figcaption>
-		</figure>
-	)
-}
-
 /* Triage: each kind of call is a quarter-turn valve the reader can throw. */
 
 const calls = [
@@ -239,10 +206,49 @@ export function Page() {
 			<ForHero
 				slug="plumbers-hvac"
 				action="Route your next call"
-				lead="At 2:07 the water heater lets go. By 2:21 the water’s off and Boone’s rolling with the tank size and the address. Tell your agent who’s on call and what counts as urgent. Kody runs the night shift."
-				visual={<NightCall />}
+				lead="The water heater lets go. Before Boone starts the truck, he has the address, the tank size and a photo of the hookup. Tell your agent who’s on call and what counts as urgent. Kody runs the night shift."
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/plumbers-hvac.webp',
+					alt: 'Boone arrives with his toolbox and a service van on a rainy night',
+					position: '60% 62%',
+				}}
+				visual={
+					<ol
+						css={{
+							display: 'flex',
+							flexWrap: 'wrap',
+							justifyContent: 'flex-end',
+							gap: spacing.sm,
+							'& li': {
+								padding: `${spacing.sm} ${spacing.md}`,
+								background: 'rgb(8 20 32 / .76)',
+								borderRadius: '.5rem',
+								backdropFilter: 'blur(14px)',
+								boxShadow: 'inset 0 0 0 1px #ffffff35',
+								animation: `${callIn} .55s ease-out backwards`,
+							},
+							'& li:nth-child(2)': { animationDelay: '.65s' },
+							'& li:last-child': { animationDelay: '1.3s' },
+							'& b': {
+								color: signal,
+								fontVariantNumeric: 'tabular-nums',
+								marginRight: spacing.sm,
+							},
+						}}
+					>
+						<li>
+							<b>2:07</b> “It’s flooding.”
+						</li>
+						<li>
+							<b>2:12</b> Water shut off
+						</li>
+						<li>
+							<b>2:21</b> Boone dispatched
+						</li>
+					</ol>
+				}
 			/>
-
 			<ForSection
 				title="You decide what wakes Boone up"
 				lead="Set the rules for your on-call tech. A handle in line with the pipe puts the call through. A handle across it holds the visit until morning."

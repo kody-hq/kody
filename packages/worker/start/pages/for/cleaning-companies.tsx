@@ -32,53 +32,6 @@ const appear = keyframes({
 	to: { opacity: 1, transform: 'none' },
 })
 
-function ClinicDoor() {
-	return (
-		<figure css={{ position: 'relative' }}>
-			<img
-				src="/images/for/cleaning-companies.webp"
-				alt="Ivonne unlocks the clinic at sunrise with a yellow-tagged key"
-				width="1152"
-				height="1152"
-				css={{
-					display: 'block',
-					width: '100%',
-					height: 'auto',
-					borderRadius: '.85rem',
-				}}
-			/>
-			<figcaption
-				css={{
-					position: 'absolute',
-					left: spacing.md,
-					bottom: spacing.md,
-					right: spacing.md,
-					display: 'grid',
-					gap: spacing.sm,
-					'& p': {
-						borderRadius: '1rem 1rem 1rem .2rem',
-						background: nightDeep,
-						color: pale,
-						padding: `${spacing.sm} ${spacing.md}`,
-						justifySelf: 'start',
-						animation: `${appear} .48s ease-out .4s backwards`,
-					},
-					'& p+p': {
-						background: caution,
-						color: ink,
-						justifySelf: 'end',
-						borderRadius: '1rem 1rem .2rem 1rem',
-						animationDelay: '1.3s',
-					},
-				}}
-			>
-				<p>Up sick since 3. Can’t do the clinic.</p>
-				<p>Feel better, Femi. Ivonne has key 12.</p>
-			</figcaption>
-		</figure>
-	)
-}
-
 const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] as const
 const roster = [
 	{
@@ -587,9 +540,45 @@ export function Page() {
 				slug="cleaning-companies"
 				action="Get your next shift covered"
 				lead="At 6:02 Femi calls in sick. Pell Street Dental opens at eight. Your agent checks the key log, alarm training and hours on the schedule you built with Kody. At 6:09 Ivonne says yes."
-				visual={<ClinicDoor />}
+				layout="cinema"
+				backdrop={{
+					src: '/images/for/cleaning-companies.webp',
+					alt: 'Ivonne unlocks the clinic at sunrise with a yellow-tagged key',
+					position: '57% 55%',
+				}}
+				visual={
+					<div
+						css={{
+							marginLeft: 'auto',
+							maxWidth: '24rem',
+							display: 'grid',
+							gap: spacing.sm,
+							'@media (min-width: 1000px)': {
+								marginTop: `calc(-2 * ${spacing['2xl']})`,
+							},
+							'& p': {
+								borderRadius: '1rem 1rem 1rem .2rem',
+								background: nightDeep,
+								color: pale,
+								padding: `${spacing.sm} ${spacing.md}`,
+								justifySelf: 'start',
+								animation: `${appear} .48s ease-out .4s backwards`,
+								boxShadow: '0 5px 18px #0004',
+							},
+							'& p+p': {
+								background: caution,
+								color: ink,
+								justifySelf: 'end',
+								borderRadius: '1rem 1rem .2rem 1rem',
+								animationDelay: '1.3s',
+							},
+						}}
+					>
+						<p>Up sick since 3. Can’t do the clinic.</p>
+						<p>Feel better, Femi. Ivonne has key 12.</p>
+					</div>
+				}
 			/>
-
 			<ForSection
 				tone="panel"
 				title="You can’t send just anyone into a locked building"

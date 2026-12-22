@@ -252,10 +252,12 @@ const letters = [
 
 /** The hero level: every platform is a chore between you and launch. */
 function Level() {
+	const [take, setTake] = useState(0)
 	return (
 		// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region must be reachable by keyboard
 		<div css={levelScrollCss} tabIndex={0} role="group" aria-label="Level map">
 			<svg
+				key={take}
 				viewBox="0 0 288 116"
 				role="img"
 				aria-label="A pixel-art level. A snail with a postbox for a shell crosses platforms named Friday’s build, 41 playtest notes and Store page in 5 languages, passes a beetle sitting on a crash log, and reaches a small post office marked Launch week."
@@ -293,6 +295,27 @@ function Level() {
 					<Pix art={snail} />
 				</g>
 			</svg>
+			<div
+				css={{
+					position: 'absolute',
+					right: spacing.lg,
+					'& button': {
+						background: 'rgb(8 14 22 / .74)',
+						backdropFilter: 'blur(12px)',
+						color: '#fff',
+						borderColor: '#ffffff63',
+						'&:hover': { background: '#26333f', color: '#fff' },
+					},
+					top: spacing.lg,
+					'@media (max-width: 920px), (prefers-reduced-motion:reduce)': {
+						display: 'none',
+					},
+				}}
+			>
+				<Button size="sm" variant="secondary" onClick={() => setTake(take + 1)}>
+					Replay level
+				</Button>
+			</div>
 		</div>
 	)
 }
@@ -609,7 +632,7 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="game-developers"
-				layout="stack"
+				layout="panorama"
 				action="Hand over your next playtest"
 				lead="You sat down to fix one jump. Forty-one Discord messages later, you’re still looking for the clip. Have your agent build a playtest map on Kody that pins each bug to the room, the build and the moment it happened."
 				visual={<Level />}
@@ -849,11 +872,9 @@ export function Page() {
 
 const levelScrollCss: CSSObject = {
 	overflowX: 'auto',
-	borderRadius: '12px',
-	boxShadow: '0 18px 36px -22px oklch(.18 .09 270 / .6)',
+	position: 'relative',
 	// On phones the level runs off the right edge and scrolls sideways.
 	'@media (max-width: 860px)': {
-		marginInline: `calc(${spacing.lg} * -1)`,
 		scrollbarWidth: 'none',
 	},
 }
