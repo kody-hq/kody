@@ -155,7 +155,9 @@ Code imported from a published package uses that package's hosted storage,
 including writes, and can check its mounted secrets or get opaque references to
 them, subject to the caller's permissions. `packageSecrets` has no write
 methods; [writing a package-scoped secret](#failure) uses a separate API. To use
-scratch storage, run with `--target mock`.
+scratch storage, run a declared package export with `--target mock` using
+`--invoke <export>` or `--file <path-to-export>`. A `--file` entry that is not a
+declared export has no package storage.
 
 Published packages that import `.wasm` run locally: the package graph carries
 small binaries inline. For larger binaries it issues a

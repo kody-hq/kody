@@ -51,10 +51,10 @@ Provide the user a URL like:
 
 | Param             | Description                                                                                                                                                                                                                 |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`            | Credential kind: `secret` (Key, the default), `url`, `login`, `signing`, `oauth`, or `mcp`.                                                                                                                                 |
+| `kind`            | On `/connect/credential`, preselects `secret` (Key, the default), `url`, `login`, `signing`, `oauth`, or `mcp`. The legacy `/connect/secret-set` URL ignores this parameter.                                                |
 | `kindMode`        | `hint` (default) preselects the kind but allows changes. `required` locks a specified kind.                                                                                                                                 |
 | `name`            | Prefills the credential name (for example `exampleApiKey`). The Key form requires a name to save.                                                                                                                           |
-| `provider`        | Prefills the provider slug (lowercase letters, digits, and hyphens). Use the provider declared by the package need, which defaults to the need key.                                                                         |
+| `provider`        | Prefills the provider slug (1 to 64 lowercase letters, digits, or hyphens). Use the package need's explicit provider, or its need key only if the key is a valid slug.                                                      |
 | `description`     | Prefills the human-readable description.                                                                                                                                                                                    |
 | `expiresAt`       | Prefills Kody's cutoff for sending the secret, separate from the provider token's expiration. Use UTC ISO (`2026-12-01T00:00:00.000Z`) or a `YYYY-MM-DD` date stored as midnight UTC. Omit it for a new Key with no expiry. |
 | `allowedHosts`    | Prefills the editable **Allowed hosts** field. For Keys, use comma-separated public host names or repeat the parameter.                                                                                                     |
@@ -72,13 +72,19 @@ Package needs match by provider and kind, not by the Key's name. If you leave
 if the names agree. The `forPackage` and `need` parameters identify the need for
 the approval link; they do not set the provider.
 
+If a need key is not a valid slug (for example, `OPENAI_API_KEY`), set an
+explicit provider on the need and use that slug in the link. If you cannot
+change the need, omit the invalid provider and have the user pick the Key
+explicitly.
+
 The link has no parameter for a Key's header name or format. If the service
 needs something other than the default Bearer header, save the Key first, then
 [configure its `inject` setting](./credentials.md#key).
 
-With the legacy `/connect/secret-set` URL, `allowed-host` maps to
-`allowedHosts`, and `package` and `package_id` map to `allowedPackages`.
-OAuth-specific parameters pass through to the OAuth flow.
+The legacy `/connect/secret-set` URL opens the Key form. It preserves
+`kindMode`, so `kindMode=required` locks the form to Key. To preselect a
+different kind, use `/connect/credential`. On the legacy URL, `allowed-host`
+maps to `allowedHosts`, and `package` and `package_id` map to `allowedPackages`.
 
 ## Approval policy reminders
 
