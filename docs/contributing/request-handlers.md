@@ -19,6 +19,9 @@ How to write a Worker request handler, such as the Open API routes in
   membership).
 - Read raw bodies (chunks, files) with `readRequestBodyUpTo` from
   `#worker/read-request-body-up-to.ts` so the size cap applies while streaming.
+  The reader wraps the platform's client-disconnect read error in
+  `RequestBodyClientDisconnectedError`; the Open API maps it to
+  `499 client_disconnected`. Other read errors propagate unchanged.
 
 ## Give every outbound call a deadline
 

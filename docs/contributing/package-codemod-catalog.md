@@ -148,8 +148,8 @@ engine compute facts with I/O (`computePackageAppCapabilityHostFacts`,
 `PackageCodemodContext.packageAppCapabilities`. Exact added names and per-app
 unresolved counts (computed names, `kody.mcp`, unfollowable imports,
 non-platform names, `credential.named` refusals) go to admin-only
-`owner_detail_json`, never step results. Read with
-`adminPackageAppCapabilityMigrationReport` (`runId`, optional `packageId`).
+`owner_detail_json`. Read with `adminPackageAppCapabilityMigrationReport`
+(`runId`, optional `packageId`), or in the `ownerDetail` of an operator dry run.
 
 ### `0019-detect-package-app-host-migration`
 
@@ -199,13 +199,16 @@ at zero
 [Codemod 0022](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.ts)
 rewrites supported direct requests in non-app packages. For scoped
 `credential(key).fetch` rewrites, it adds missing `kody.credentials`
-declarations and uses the `legacy-credential-placement` host fact to check
-proposed mappings and request placement against saved credentials. It also
-proposes sealed bearer handles for supported JWT signing and OAuth token
-exchange patterns. Unsupported or unverifiable uses produce manual findings. If
-adding the first needs would leave unresolved legacy uses, the transform returns
-the original files for manual review.
+declarations. The `legacy-credential-placement` host fact supplies
+[`checkLegacyCredentialPlacement`](../../packages/worker/src/package-codemods/legacy-credential-placement.ts),
+which checks the proposed mappings and the request's host and placement against
+saved credentials. It also proposes sealed bearer handles for supported JWT
+signing and OAuth token exchange patterns. Unsupported or unverifiable uses
+produce manual findings. If adding the first needs would leave unresolved legacy
+uses, the transform returns the original files for manual review
+([transform tests](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.node.test.ts)).
 
 Run `adminPackageCodemodDryRun` with this codemod ID and review the findings and
-any `items[].ownerDetail` before applying. For manual changes, see
+any `items[].ownerDetail`, such as file locations, need keys, and proposed
+request placement, before applying. For manual changes, see
 [Migrate legacy credential references](../guides/credential-migration.md).

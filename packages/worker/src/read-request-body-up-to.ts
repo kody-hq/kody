@@ -13,11 +13,10 @@ export class RequestBodyClientDisconnectedError extends Error {
 }
 
 /**
- * Reads a request body without buffering more than `maxBytes`. A declared
- * `Content-Length` over the cap is refused before reading; otherwise the
- * stream is counted as it arrives (chunked bodies included) and cancelled
- * once it passes the cap. `byteLength` on failure is the declared length or
- * the bytes counted before cancelling.
+ * Refuses a declared `Content-Length` over `maxBytes` before reading.
+ * Otherwise counts each chunk and cancels without retaining the chunk that
+ * crosses the cap. The size failure reports the declared or counted length.
+ * A client disconnect during a read throws RequestBodyClientDisconnectedError.
  */
 export async function readRequestBodyUpTo(
 	request: Request,

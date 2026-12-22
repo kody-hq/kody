@@ -52,6 +52,10 @@ retained sites or an incomplete proposed scan can also produce a warning. For an
 operator-assisted migration, see
 [codemod 0022](../contributing/package-codemod-catalog.md#0022-migrate-legacy-credentials).
 
+When the [fetch gateway](../../packages/worker/src/mcp/fetch-gateway.ts) records
+legacy placeholder use, it adds `x-kody-legacy-credential-warning` to the
+response; sandboxed execute also logs that warning.
+
 To move a package, declare each service in `kody.credentials`. Use
 `credentialMappingPropose` or the package's **Default mappings** tab to map a
 need to a credential ID. For an executor need in a direct run, set **Your
