@@ -1,7 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { adminNotionCredentialRollbackCleanupCapability } from '#mcp/capabilities/admin/admin-notion-credential-rollback-cleanup.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -217,7 +221,7 @@ test('a non-app package can restore its previous serving snapshot without inheri
 	})
 })
 
-test('the one-time Notion cleanup deletes only the abandoned auto-bind without a removal decision', () => {
+test('the one-time Notion cleanup previews and audits only the abandoned auto-bind, without an owner decision', async () => {
 	using sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const notion = '90e01fe2-016a-4963-b91c-d733fd30ef03'
@@ -239,25 +243,70 @@ test('the one-time Notion cleanup deletes only the abandoned auto-bind without a
 		VALUES ('leftover',?,?,'org',?,'["key"]','{"hosts":["api.notion.com"],"inject":{"kind":"query","param":"key"}}',?,?),
 			('owner-choice',?,?,'org','different-need','["key"]',NULL,?,?)`)
 		.run(ownerId, notion, need, now, now, ownerId, notion, now, now)
-	const cleanup = readFileSync(
-		new URL(
-			'../../../../docs/contributing/setup/10xn-notion-credential-rollback.sql',
-			import.meta.url,
-		),
-		'utf8',
-	)
+	const cleanup = (input: { dryRun?: boolean }, roles = ['admin']) =>
+		adminNotionCredentialRollbackCleanupCapability.handler(input, {
+			env: { APP_DB: createD1FromSqlite(sqlite) } as Env,
+			callerContext: createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				baseUrl: 'https://heykody.dev',
+				user: {
+					userId: personIdFromStored('operator'),
+					username: 'operator',
+					email: 'operator@example.com',
+					displayName: 'Operator',
+					roles,
+				},
+			}),
+		})
 	const mappings = () =>
 		sqlite.prepare('SELECT id FROM credential_mappings ORDER BY id').all()
-	sqlite.exec(cleanup)
+	await expect(cleanup({ dryRun: false }, ['user'])).rejects.toThrow(
+		'lacks required role "admin"',
+	)
+	await expect(cleanup({ dryRun: false })).resolves.toEqual({
+		dryRun: false,
+		mappingId: null,
+		removed: false,
+	})
 	expect(mappings()).toEqual([{ id: 'leftover' }, { id: 'owner-choice' }])
 	sqlite
 		.prepare(`INSERT INTO legacy_credential_migration_outcomes
 		(org_id,package_id,commit_sha,need_key,details_json,recorded_at)
 		VALUES (?,?,?,?,'{"outcome":"bound"}',?)`)
 		.run(ownerId, notion, abandoned, need, now)
-	sqlite.exec(cleanup)
-	sqlite.exec(cleanup)
+	await expect(cleanup({})).resolves.toEqual({
+		dryRun: true,
+		mappingId: 'leftover',
+		removed: false,
+	})
+	expect(sqlite.prepare('SELECT * FROM org_audit_outbox').all()).toEqual([])
+	expect(mappings()).toEqual([{ id: 'leftover' }, { id: 'owner-choice' }])
+	await expect(cleanup({ dryRun: false })).resolves.toEqual({
+		dryRun: false,
+		mappingId: 'leftover',
+		removed: true,
+	})
+	await expect(cleanup({ dryRun: false })).resolves.toEqual({
+		dryRun: false,
+		mappingId: null,
+		removed: false,
+	})
 	expect(mappings()).toEqual([{ id: 'owner-choice' }])
+	expect(
+		sqlite
+			.prepare(`SELECT
+		json_extract(payload_json, '$.actorUserId') AS actor,
+		json_extract(payload_json, '$.action') AS action,
+		json_extract(payload_json, '$.resourceId') AS package_id
+		FROM org_audit_outbox`)
+			.all(),
+	).toEqual([
+		{
+			actor: 'operator',
+			action: 'admin.credential_mapping.rollback_cleanup',
+			package_id: notion,
+		},
+	])
 	expect(
 		sqlite.prepare('SELECT * FROM credential_mapping_removals').all(),
 	).toEqual([])

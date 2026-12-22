@@ -629,6 +629,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminNotionCredentialRollbackCleanup',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminOauthConnectionHostsList',
 		{
 			domain: 'admin',

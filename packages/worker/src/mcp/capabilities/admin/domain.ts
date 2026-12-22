@@ -170,6 +170,7 @@ import { adminPackageAppUnknownPublisherReportCapability } from './admin-package
 import { adminUnmappableCredentialLockReportCapability } from './admin-unmappable-credential-lock-report.ts'
 import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
 import { adminCredentialMappingHistoryBackfillCapability } from './admin-credential-mapping-history-backfill.ts'
+import { adminNotionCredentialRollbackCleanupCapability } from './admin-notion-credential-rollback-cleanup.ts'
 import { adminJobOwnerEnablementBackfillCapability } from './admin-job-owner-enablement-backfill.ts'
 import { adminJobCallerContextPackageIdBackfillCapability } from './admin-job-caller-context-package-id-backfill.ts'
 import { adminJobRunObservabilityResetCapability } from './admin-job-run-observability-reset.ts'
@@ -323,6 +324,7 @@ export const adminDomain = defineDomain({
 		adminUnmappableCredentialLockReportCapability,
 		adminCredentialBackfillCapability,
 		adminCredentialMappingHistoryBackfillCapability,
+		adminNotionCredentialRollbackCleanupCapability,
 		adminJobOwnerEnablementBackfillCapability,
 		adminJobCallerContextPackageIdBackfillCapability,
 		adminJobRunObservabilityResetCapability,

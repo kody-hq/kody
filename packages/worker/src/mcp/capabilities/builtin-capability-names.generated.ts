@@ -73,6 +73,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminMemberlessTeamOrgsCleanup',
 	'adminMemoryPersonalizeCopy',
 	'adminMemoryPersonalizePurge',
+	'adminNotionCredentialRollbackCleanup',
 	'adminOauthConnectionHostsList',
 	'adminOrgCompedSeatsSet',
 	'adminOrgCreditEligibilitySet',

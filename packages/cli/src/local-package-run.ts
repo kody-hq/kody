@@ -27,11 +27,8 @@ import { bundleLocalUserModuleWithInputs } from './local-bundle.js'
 import { forwardLocalGatewayFetchStream } from './local-gateway-fetch-forward.js'
 import {
 	bundledWasmPackageModules,
-	fetchLocalPackageGraph,
-	isPackageGraphResolutionError,
 	localExecuteGatewayFetchShimModuleName,
 	resolveLocalPackageGraph,
-	synthesizePackageGraphEntry,
 	writePackageModuleFiles,
 	type LocalPackageGraph,
 } from './local-package-graph.js'
@@ -206,7 +203,6 @@ export async function runLocalPackageModule(
 			graph: packageGraph,
 			kodyId: input.packageContext.kodyId,
 			packageRoot: input.packageRoot,
-			probePublishedSelf: input.target === 'prod',
 			apiUrl: input.apiUrl,
 			token: input.token,
 			...(input.org ? { org: input.org } : {}),
@@ -426,7 +422,6 @@ export async function resolveLocalPackageBinding(input: {
 	graph: LocalPackageGraph
 	kodyId: string
 	packageRoot?: string
-	probePublishedSelf?: boolean
 	apiUrl: string
 	token: string
 	org?: string
@@ -439,10 +434,13 @@ export async function resolveLocalPackageBinding(input: {
 }): Promise<{ packageId: string; packageBinding: string } | null> {
 	const packageBindings = input.graph.packageBindings ?? {}
 	const packageIdsByImport = input.graph.packageIdsByImport ?? {}
-	const manifest = input.packageRoot
-		? await tryLoadSelfManifest(input.packageRoot)
-		: undefined
-	const packageName = manifest?.name
+	if (Object.keys(packageBindings).length === 0) return null
+
+	let packageName: string | undefined
+	if (input.packageRoot) {
+		const manifest = await tryLoadSelfManifest(input.packageRoot)
+		packageName = manifest?.name
+	}
 
 	for (const [specifier, packageId] of Object.entries(packageIdsByImport)) {
 		if (
@@ -460,43 +458,19 @@ export async function resolveLocalPackageBinding(input: {
 		}
 	}
 
-	const client = input.listClient ?? {
-		apiUrl: input.apiUrl,
-		token: input.token,
-		...(input.org ? { org: input.org } : {}),
-	}
-	const listedId =
-		Object.keys(packageBindings).length > 0
-			? await resolvePackageIdViaPackageList({
-					kodyId: input.kodyId,
-					packageName,
-					client,
-				})
-			: null
-	if (listedId) {
-		const binding = packageBindings[listedId]
-		if (typeof binding === 'string' && binding.startsWith('kpb1.')) {
-			return { packageId: listedId, packageBinding: binding }
-		}
-	}
-	if (!input.probePublishedSelf || !manifest || !manifest.name.startsWith('@'))
-		return null
-	const exportKey = Object.keys(manifest.exports).find(
-		(key) => key === '.' || (key.startsWith('./') && !key.includes('*')),
-	)
-	if (!exportKey) return null
-	const specifier = `kody:${manifest.name}${exportKey === '.' ? '' : '/' + exportKey.slice(2)}`
-	try {
-		const probe = await fetchLocalPackageGraph({
-			...client,
-			code: synthesizePackageGraphEntry([specifier]),
-		})
-		const packageId = probe.packageIdsByImport?.[specifier]
-		const packageBinding = packageId && probe.packageBindings?.[packageId]
-		if (packageId && packageBinding?.startsWith('kpb1.'))
-			return { packageId, packageBinding }
-	} catch (error) {
-		if (!isPackageGraphResolutionError(error)) throw error
+	const listedId = await resolvePackageIdViaPackageList({
+		kodyId: input.kodyId,
+		packageName,
+		client: input.listClient ?? {
+			apiUrl: input.apiUrl,
+			token: input.token,
+			...(input.org ? { org: input.org } : {}),
+		},
+	})
+	if (!listedId) return null
+	const binding = packageBindings[listedId]
+	if (typeof binding === 'string' && binding.startsWith('kpb1.')) {
+		return { packageId: listedId, packageBinding: binding }
 	}
 	return null
 }

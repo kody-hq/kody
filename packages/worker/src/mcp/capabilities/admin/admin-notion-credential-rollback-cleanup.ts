@@ -1,0 +1,102 @@
+import { z } from 'zod'
+import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
+import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { noteCredentialMappingWritesCommitted } from '#worker/credentials/credential-mappings.ts'
+import {
+	orgAuditOutboxInsertStatement,
+	planOrgAuditOutbox,
+} from '#worker/orgs/org-audit-outbox.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { adminMutationCapabilityAccess } from './admin-shared.ts'
+
+const packageId = '90e01fe2-016a-4963-b91c-d733fd30ef03'
+const needKey = 'NOTION_AD_TRACKER_API_KEY'
+const abandoned = '6519f800491f5cda79ab88da30ed934989690e9a'
+const restored = '334f493a2f5e95420d6a4cb7e8af431932c4432f'
+const eligibleMapping = `m.package_id = ?1 AND m.need_key = ?2
+	AND m.target = 'org' AND m.updated_by_user_id IS NULL
+	AND CASE WHEN json_valid(m.grandfathered_json) THEN
+		json_type(m.grandfathered_json, '$.revision') IS NULL
+		OR json_extract(m.grandfathered_json, '$.revision') = ?3 END
+	AND m.created_at = m.updated_at
+	AND EXISTS (
+		SELECT 1 FROM saved_packages p JOIN entity_sources s ON s.id = p.source_id
+		JOIN legacy_credential_migration_outcomes o ON o.org_id = m.org_id
+			AND o.package_id = m.package_id AND o.need_key = m.need_key
+		WHERE p.id = m.package_id AND p.user_id = m.org_id AND p.deleted_at IS NULL
+			AND s.user_id = p.user_id AND s.entity_id = p.id AND s.deleted_at IS NULL
+			AND s.serving_commit = ?4 AND s.previous_serving_commit = ?3
+			AND o.commit_sha = ?3 AND json_extract(o.details_json, '$.outcome') = 'bound'
+	)`
+
+export const adminNotionCredentialRollbackCleanupCapability =
+	defineDomainCapability(capabilityDomainNames.admin, {
+		...adminMutationCapabilityAccess,
+		name: 'adminNotionCredentialRollbackCleanup',
+		contextRuns: 'deny',
+		destructive: true,
+		idempotent: true,
+		description:
+			'Preview the one-time cleanup of the grandfathered 10xn Notion mapping left by its restored migration. Pass dryRun: false to remove it and audit the operator cleanup without recording an owner decision.',
+		inputSchema: z.object({ dryRun: z.boolean().default(true) }),
+		outputSchema: z.object({
+			dryRun: z.boolean(),
+			mappingId: z.string().nullable(),
+			removed: z.boolean(),
+		}),
+		async handler({ dryRun }, ctx) {
+			const actor = ctx.callerContext.user
+			if (!actor)
+				throw new McpCallerError('Cleanup requires a signed-in admin.')
+			const db = ctx.env.APP_DB
+			const mapping = await db
+				.prepare(
+					`SELECT m.id, m.org_id FROM credential_mappings m WHERE ${eligibleMapping} LIMIT 2`,
+				)
+				.bind(packageId, needKey, abandoned, restored)
+				.all<{ id: string; org_id: string }>()
+			if (mapping.results.length > 1)
+				throw new McpCallerError('The rollback mapping is ambiguous.')
+			const candidate = mapping.results[0]
+			const mappingId = candidate?.id ?? null
+			if (dryRun || !candidate) return { dryRun, mappingId, removed: false }
+			const audit = planOrgAuditOutbox(
+				{
+					actorUserId: actor.userId,
+					actorUsername: actor.username,
+					credentialKind: ctx.callerContext.request?.credential.kind ?? null,
+					credentialId: ctx.callerContext.request?.credential.id ?? null,
+				},
+				{
+					orgId: candidate.org_id,
+					action: 'admin.credential_mapping.rollback_cleanup',
+					resourceType: 'package',
+					resourceId: packageId,
+					details: { mappingId, needKey, abandoned, restored },
+				},
+			)
+			const [, queued] = await db.batch([
+				db
+					.prepare(`UPDATE credential_mappings AS m
+					SET grandfathered_json = json_set(m.grandfathered_json, '$.revision', ?3)
+					WHERE ${eligibleMapping} AND m.id = ?5 AND m.org_id = ?6`)
+					.bind(
+						packageId,
+						needKey,
+						abandoned,
+						restored,
+						candidate.id,
+						candidate.org_id,
+					),
+				orgAuditOutboxInsertStatement(db, audit, { onlyIfChanged: true }),
+				db
+					.prepare(`DELETE FROM grandfathered_mapping_rollback
+					WHERE id = ? AND org_id = ? AND package_id = ? AND revision = ?
+						AND changes() = 1`)
+					.bind(candidate.id, candidate.org_id, packageId, abandoned),
+			])
+			const removed = Number(queued?.meta.changes) === 1
+			if (removed) noteCredentialMappingWritesCommitted(db)
+			return { dryRun, mappingId, removed }
+		},
+	})
