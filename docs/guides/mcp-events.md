@@ -66,9 +66,12 @@ conversations or `chat.activity` for agent intent. Presence and activity
 timestamps are independent of the history cursor. A linked transcript and its
 recording share a `thread_id`. Call `chatStreamRead` with the notice's
 `stream_id` and part index to retrieve the content. The speaker is a claim by
-the publisher. Only future notices are delivered after verification. Use
-`chatRead` or `chatStreamRead` for earlier history. Deduplicate by `eventId` and
-resume history with `chatRead`. Obtain explicit user opt-in before acting
+the publisher. Each subscription starts with new activity, even when another
+topic already verified the same callback URL. Renewing before expiry keeps that
+start time. A new subscription after expiry starts over. Retries check the
+subscription, room permissions and bot stops again. Use `chatRead` or
+`chatStreamRead` for earlier history. Deduplicate by `eventId` and resume
+history with `chatRead`. Obtain explicit user opt-in before acting
 automatically.
 
 ## Opt a package topic into MCP

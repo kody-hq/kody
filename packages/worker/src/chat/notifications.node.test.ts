@@ -728,7 +728,7 @@ test('owner deferral and busy continuations keep DM mention limits, recheck acce
 	expect(hooks.paths()).toEqual(['alice'])
 })
 
-function webhooks(onDelivery?: () => void) {
+function webhooks(onDelivery?: () => void, failFirst = false) {
 	const requests: Array<{
 		path: string
 		headers: Headers
@@ -745,7 +745,9 @@ function webhooks(onDelivery?: () => void) {
 			}
 			requests.push({ path, headers: request.headers, body })
 			onDelivery?.()
-			return new HttpResponse(null, { status: 204 })
+			return new HttpResponse(null, {
+				status: failFirst && requests.length === 1 ? 503 : 204,
+			})
 		}),
 	])
 	return {
@@ -776,6 +778,119 @@ test('new subscriptions skip events committed before opt-in even when delivery w
 	expect(mocks.invoke).toHaveBeenCalledOnce()
 	expect(hooks.paths()).toHaveLength(1)
 })
+
+test.each([false, true])(
+	'cached verification cannot backdate an approval subscription (personal=%s)',
+	async (personal) => {
+		using harness = setup()
+		const { env, sqlite } = harness
+		if (personal) setPersonalWorkspace(sqlite)
+		using hooks = webhooks()
+		const at = Date.now()
+		const owner = webhookPrincipal(env, 'owner', { personal })
+		await subscribeMcpEvent(
+			owner,
+			webhook('shared', 'message'),
+			new Date(at - 30_000),
+		)
+		await subscribeMcpEvent(
+			owner,
+			webhook('shared', 'approval', { room_id: roomId }),
+			new Date(at - 10_000),
+		)
+		expect(hooks.verifications).toEqual(['shared'])
+		await dispatchChatNotice({
+			env,
+			...notice,
+			type: 'approval',
+			emittedAt: new Date(at - 20_000).toISOString(),
+		})
+		expect(hooks.paths()).toEqual([])
+		await dispatchChatNotice({ env, ...notice, type: 'approval', sequence: 13 })
+		expect(hooks.paths()).toEqual(['shared'])
+	},
+)
+
+test.each([false, true])(
+	'continuous approval opt-in survives callback renewal, while a lapse resets it (personal=%s)',
+	async (personal) => {
+		using harness = setup()
+		const { env, sqlite } = harness
+		if (personal) setPersonalWorkspace(sqlite)
+		using hooks = webhooks()
+		const owner = webhookPrincipal(env, 'owner', { personal })
+		const hour = 60 * 60 * 1000
+		const start = Date.now() - 25 * hour
+		const approval = webhook('shared', 'approval', { room_id: roomId })
+		for (const elapsed of [0, 12, 25])
+			await subscribeMcpEvent(
+				owner,
+				{ ...approval, ttlMs: 24 * hour },
+				new Date(start + elapsed * hour),
+			)
+		expect(hooks.verifications).toHaveLength(2)
+		const emittedAt = new Date(start + 25 * hour - 2000).toISOString()
+		await dispatchChatNotice({ env, ...notice, type: 'approval', emittedAt })
+		expect(hooks.paths()).toEqual(['shared'])
+		sqlite.exec(
+			"UPDATE mcp_event_subscriptions SET refresh_before='2000-01-01T00:00:00.000Z' WHERE event_name='chat.approval'",
+		)
+		await subscribeMcpEvent(owner, approval)
+		await dispatchChatNotice({
+			env,
+			...notice,
+			type: 'approval',
+			emittedAt,
+			sequence: 13,
+		})
+		expect(hooks.paths()).toEqual(['shared'])
+	},
+)
+
+test.each([
+	{ personal: false, change: 'stop' },
+	{ personal: true, change: 'stop' },
+	{ personal: false, change: 'revoke' },
+	{ personal: true, change: 'revoke' },
+	{ personal: false, change: 'delete' },
+	{ personal: true, change: 'unsubscribe' },
+	{ personal: false, change: 'none' },
+])(
+	'webhook retries check current access after $change (personal=$personal)',
+	async ({ personal, change }) => {
+		using harness = setup()
+		const { env, sqlite, stopped } = harness
+		if (personal) setPersonalWorkspace(sqlite)
+		const profileId = setupProfile(harness)
+		const owner = webhookPrincipal(env, 'owner', { personal, profileId })
+		const subject = await roomActorId({
+			orgId,
+			roomId,
+			userId: 'owner',
+			profileId,
+			source: 'mcp-oauth',
+			id: 'test-client',
+		})
+		using hooks = webhooks(() => {
+			if (change === 'stop') stopped.add(subject)
+			if (change === 'unsubscribe')
+				sqlite.exec('DELETE FROM mcp_event_subscriptions')
+			if (change === 'delete')
+				sqlite.exec("UPDATE chat_rooms SET deleted_at='now'")
+			if (change === 'revoke')
+				sqlite.exec(
+					"DELETE FROM grant_permissions WHERE permission='chat:events'",
+				)
+		}, true)
+		await subscribeMcpEvent(owner, webhook('retry', 'message'))
+		await dispatchChatNotice({ env, ...notice })
+		expect(hooks.paths()).toEqual(
+			change === 'none' ? ['retry', 'retry'] : ['retry'],
+		)
+		if (change === 'none')
+			expect(hooks.requests[1]!.body).toEqual(hooks.requests[0]!.body)
+	},
+)
 
 test('webhooks stop when a room is deleted between delivery batches', async () => {
 	using harness = setup()

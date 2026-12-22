@@ -65,7 +65,8 @@ type McpDelivery = {
 	>
 	sourceId: string
 	matchingArguments?: Record<string, unknown>
-	verifiedBy?: string
+	subscribedBy?: string
+	onlyId?: string
 	recipientUserIds?: Array<string>
 	canRead: (
 		request: ReturnType<typeof deriveRequestContext>,
@@ -157,7 +158,8 @@ async function* teamDeliveryChunks(
 			orgId,
 			eventName: message.topic,
 			matchingArguments: input.matchingArguments,
-			verifiedBy: input.verifiedBy,
+			subscribedBy: input.subscribedBy,
+			onlyId: input.onlyId,
 			recipientUserIds: input.recipientUserIds,
 			now: input.now ?? new Date(),
 			afterId,
@@ -225,7 +227,7 @@ async function* teamDeliveryChunks(
 					orgId,
 					eventName: message.topic,
 					matchingArguments: input.matchingArguments,
-					verifiedBy: input.verifiedBy,
+					subscribedBy: input.subscribedBy,
 					recipientUserIds: input.recipientUserIds,
 					now: input.now ?? new Date(),
 					ids,
@@ -309,7 +311,7 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 			emittedAt,
 		},
 		matchingArguments: { room_id: room.resource.id },
-		verifiedBy: emittedAt,
+		subscribedBy: emittedAt,
 		recipientUserIds: room.userIds,
 		canRead: (request) => canReceiveChatNotice(env, request, room),
 		async currentRecipients(chunk) {
@@ -332,33 +334,76 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 	})
 }
 
-async function fanOutMcpEvent(
+async function* eligibleChunks(
 	input: McpDelivery,
-): Promise<McpEventFanOutResult> {
-	const { message } = input
-	const result: McpEventFanOutResult = {
-		status: 'no_subscriptions',
-		delivered: 0,
-		failed: 0,
-		denied: 0,
-	}
+	result: McpEventFanOutResult,
+) {
 	const db = input.env.APP_DB
-	const now = input.now ?? new Date()
 	const subscriber = await getMcpEventPersonalOrgSubscriber({
 		db,
-		orgId: message.userId,
+		orgId: input.message.userId,
 	})
 	const chunks = subscriber
 		? personalDeliveryChunks({ ...input, result, subscriber })
 		: teamDeliveryChunks({ ...input, result })
-	let event: { occurrence: McpEventOccurrence; body: string } | undefined
 	for await (const candidates of chunks) {
 		const chunk = input.currentRecipients
 			? await input.currentRecipients(candidates)
 			: candidates
 		result.denied += candidates.length - (chunk?.length ?? 0)
 		if (!chunk) break
-		if (!chunk.length) continue
+		if (chunk.length) yield chunk
+	}
+}
+
+function emptyResult(): McpEventFanOutResult {
+	return { status: 'no_subscriptions', delivered: 0, failed: 0, denied: 0 }
+}
+
+/** A Chat delivery can sit in backoff while its owner presses Stop. Run
+ * the same checks for just this subscription, including the room cutoff,
+ * membership, OAuth client and profile. Use its current signing material. */
+async function retryChatDelivery(
+	input: McpDelivery,
+	previous: DeliverableMcpEventSubscription,
+	original: ReadonlyArray<string>,
+) {
+	const now = new Date()
+	for await (const chunk of eligibleChunks(
+		{ ...input, now, onlyId: previous.id },
+		emptyResult(),
+	)) {
+		const live = chunk.find(
+			(row) =>
+				row.id === previous.id &&
+				row.createdAt === previous.createdAt &&
+				row.callbackUrl === previous.callbackUrl,
+		)
+		if (!live) continue
+		// Each refresh writes fresh ciphertext. Reuse the attempt's signer
+		// only for an unchanged subscription outside a rotation window.
+		if (
+			!live.encryptedSecrets.previous &&
+			live.encryptedSecrets.current === previous.encryptedSecrets.current
+		)
+			return original
+		return await decryptMcpEventSubscriptionSigningSecrets({
+			env: input.env,
+			subscription: live,
+			now,
+		})
+	}
+	return null
+}
+
+async function fanOutMcpEvent(
+	input: McpDelivery,
+): Promise<McpEventFanOutResult> {
+	const { message } = input
+	const result = emptyResult()
+	const now = input.now ?? new Date()
+	let event: { occurrence: McpEventOccurrence; body: string } | undefined
+	for await (const chunk of eligibleChunks(input, result)) {
 		if (!event) {
 			const occurrence: McpEventOccurrence = {
 				eventId: await buildMcpEventId({
@@ -396,7 +441,8 @@ async function* personalDeliveryChunks(
 		userId: subscriptionUserId,
 		eventName: message.topic,
 		matchingArguments: input.matchingArguments,
-		verifiedBy: input.verifiedBy,
+		subscribedBy: input.subscribedBy,
+		onlyId: input.onlyId,
 		now: now ?? new Date(),
 	})
 	if (subscriptions.length === 0) {
@@ -436,6 +482,7 @@ async function* personalDeliveryChunks(
 			liveIds = await listLiveMcpEventSubscriptionIds({
 				db,
 				userId: subscriptionUserId,
+				subscribedBy: input.subscribedBy,
 				now: now ?? new Date(),
 				ids: candidates.map((subscription) => subscription.id),
 			})
@@ -457,15 +504,15 @@ async function* personalDeliveryChunks(
 	}
 }
 
-async function deliverMcpEventChunk(input: {
-	env: Env
-	message: McpDelivery['message']
-	now: Date
-	result: McpEventFanOutResult
-	chunk: Array<DeliverableMcpEventSubscription>
-	occurrence: McpEventOccurrence
-	body: string
-}) {
+async function deliverMcpEventChunk(
+	input: McpDelivery & {
+		now: Date
+		result: McpEventFanOutResult
+		chunk: Array<DeliverableMcpEventSubscription>
+		occurrence: McpEventOccurrence
+		body: string
+	},
+) {
 	const { chunk, result, occurrence, body, now, message } = input
 	const db = input.env.APP_DB
 	const settled = await Promise.allSettled(
@@ -481,7 +528,11 @@ async function deliverMcpEventChunk(input: {
 				secrets,
 				occurrence,
 				body,
+				beforeRetry: input.currentRecipients
+					? () => retryChatDelivery(input, subscription, secrets)
+					: undefined,
 			})
+			if (!delivery) return null
 			await recordMcpEventDeliveryOutcome({
 				db,
 				userId: subscription.userId,
@@ -495,21 +546,25 @@ async function deliverMcpEventChunk(input: {
 		}),
 	)
 	for (const [index, settledResult] of settled.entries()) {
-		if (settledResult.status === 'fulfilled' && settledResult.value.ok) {
-			result.delivered += 1
-			continue
-		}
+		let failure: { error: unknown; attempts?: number }
+		if (settledResult.status === 'fulfilled') {
+			const delivery = settledResult.value
+			if (!delivery) {
+				result.denied++
+				continue
+			}
+			if (delivery.ok) {
+				result.delivered++
+				continue
+			}
+			failure = { error: delivery.error, attempts: delivery.attempts }
+		} else failure = { error: settledResult.reason }
 		result.failed += 1
 		console.warn('mcp-event-delivery-failed', {
 			subscriptionId: chunk[index]?.id,
 			topic: message.topic,
 			eventId: occurrence.eventId,
-			...(settledResult.status === 'fulfilled'
-				? {
-						error: settledResult.value.ok ? null : settledResult.value.error,
-						attempts: settledResult.value.attempts,
-					}
-				: { error: settledResult.reason }),
+			...failure,
 		})
 	}
 }
