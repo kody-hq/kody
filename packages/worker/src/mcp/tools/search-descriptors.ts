@@ -51,6 +51,52 @@ function findOnboardingHost(query: string) {
 	)
 }
 
+const genericHostSetupWords = new Set([
+	'a',
+	'add',
+	'agent',
+	'an',
+	'app',
+	'as',
+	'assistant',
+	'can',
+	'cli',
+	'client',
+	'connect',
+	'connecting',
+	'connection',
+	'desktop',
+	'do',
+	'for',
+	'get',
+	'getting',
+	'help',
+	'how',
+	'i',
+	'in',
+	'install',
+	'installation',
+	'installing',
+	'mcp',
+	'me',
+	'my',
+	'on',
+	'onboard',
+	'onboarding',
+	'please',
+	'set',
+	'setup',
+	'should',
+	'started',
+	'the',
+	'to',
+	'up',
+	'using',
+	'web',
+	'with',
+	'your',
+])
+
 function isBareOnboardingQuery(query: string) {
 	const topic = query.replace(
 		/^(?:how (?:do|can|should) i|help me|please) /,
@@ -73,10 +119,16 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 	) {
 		return undefined
 	}
+	const mentionsKody = containsSearchPhrase(query, 'kody')
 	const kodyConnectionTarget =
-		/\b(?:add|connect(?:ing)?) (.+?) (?:to|into|with|in) kody\b/.exec(
-			query,
-		)?.[1]
+		mentionsKody && query.length <= 256
+			? (/\b(?:add|connect(?:ing)?|set up|setup|install(?:ing)?) (.+?) (?:to|into|with|in) kody\b/.exec(
+					query,
+				)?.[1] ??
+				/\b(?:add|connect(?:ing)?|set up|setup|install(?:ing)?) kody (?:to|with) (.+?)$/.exec(
+					query,
+				)?.[1])
+			: undefined
 	const targetHost = kodyConnectionTarget
 		? findOnboardingHost(kodyConnectionTarget)
 		: undefined
@@ -88,18 +140,24 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 		return undefined
 	}
 	const host = targetHost ?? findOnboardingHost(query)
-	if (
-		!host &&
-		!containsSearchPhrase(query, 'kody') &&
-		!isBareOnboardingQuery(query)
-	) {
+	if (!host && !mentionsKody && !isBareOnboardingQuery(query)) {
 		return undefined
 	}
 	const otherTargets = host
 		? ` ${query} `.replace(` ${host.alias} `, ' ').trim()
 		: query
 	if (
-		/\b(?:api keys?|credentials?|employees?|integrations?|kody cli|packages?|repositor(?:y|ies)|secrets?|tokens?)\b/.test(
+		host &&
+		!mentionsKody &&
+		otherTargets
+			.split(/\s+/)
+			.filter(Boolean)
+			.some((word) => !genericHostSetupWords.has(word))
+	) {
+		return undefined
+	}
+	if (
+		/\b(?:api keys?|credentials?|emails?|employees?|integrations?|jobs?|kody cli|packages?|repositor(?:y|ies)|secrets?|tokens?|webhooks?)\b/.test(
 			otherTargets,
 		) ||
 		integrationProviderNames.some((name) =>

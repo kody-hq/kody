@@ -75,6 +75,7 @@ import { adminPackagePlacementFailuresCapability } from './admin-package-placeme
 import { adminPackageArtifactEvidenceCapability } from './admin-package-artifact-evidence.ts'
 import { adminPackageJobAttributionRepairCapability } from './admin-package-job-attribution-repair.ts'
 import { adminPackageProvenanceCapability } from './admin-package-provenance.ts'
+import { adminPlatformExecutionCountsCapability } from './admin-platform-execution-counts.ts'
 import { adminPlatformOauthAppDeleteCapability } from './admin-platform-oauth-app-delete.ts'
 import { adminPlatformOauthAppListCapability } from './admin-platform-oauth-app-list.ts'
 import { adminPlatformOauthAppSaveCapability } from './admin-platform-oauth-app-save.ts'
@@ -405,5 +406,6 @@ export const adminDomain = defineDomain({
 		adminOrgRestoreCapability,
 		adminPackageAppCustomHostnameRemoveCapability,
 		adminPreviewWorkerLogsQueryCapability,
+		adminPlatformExecutionCountsCapability,
 	],
 })
