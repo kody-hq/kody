@@ -16,6 +16,11 @@ import {
 } from '@kody-internal/shared/json-safe-value.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	isDeadlineExceededError,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { isCloudflareOpaqueInternalErrorMessage } from '#worker/cloudflare-opaque-internal-error.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { z } from 'zod'
 import {
@@ -2283,6 +2288,9 @@ export function workflowStatusNeedsRefresh(
 }
 
 const missingWorkflowInstanceReconcileGraceMs = 5 * 60_000
+const opportunisticWorkflowRefreshTimeoutMs = 5_000
+const workflowRefreshLogIntervalMs = 60_000
+let lastWorkflowRefreshFallbackLogAt = -Infinity
 
 async function refreshStaleActiveWorkflowSlots(input: {
 	env: Env
@@ -2340,46 +2348,83 @@ async function refreshListedWorkflowRunStatuses(input: {
 				input.env,
 				row.bindingName,
 			)
-			let instance: WorkflowInstance
-			try {
-				instance = await workflowBinding.get(row.id)
-			} catch (error) {
-				if (isMissingWorkflowInstanceError(error)) {
-					if (input.reconcileMissingAfterMs !== undefined) {
-						const lastActivityMs = Date.parse(row.updatedAt || row.createdAt)
-						if (
-							Number.isFinite(lastActivityMs) &&
-							now.getTime() - lastActivityMs >= input.reconcileMissingAfterMs
-						) {
-							const completedAt = now.toISOString()
-							const lastError =
-								'Workflow instance is no longer present in the workflow engine.'
-							row.status = 'terminated'
-							row.updatedAt = completedAt
-							row.completedAt = completedAt
-							row.lastError = lastError
-							const payload = payloadFromWorkflowInspection(row)
-							await projectWorkflowRun({
-								env: input.env,
-								userId: input.userId,
-								id: row.id,
-								payload,
-								status: 'terminated',
-								failure: {
-									message: lastError,
-									retryHint: null,
-								},
-								now: completedAt,
-								completedAt,
-								createdAt: row.createdAt,
-							})
-						}
-					}
-					return
+			const readSummary = async (signal?: AbortSignal) => {
+				let instance: WorkflowInstance
+				try {
+					instance = await workflowBinding.get(row.id)
+				} catch (error) {
+					if (isMissingWorkflowInstanceError(error)) return null
+					throw error
 				}
-				throw error
+				signal?.throwIfAborted()
+				return readWorkflowInstanceSummary(instance)
 			}
-			const summary = await readWorkflowInstanceSummary(instance)
+			let summary: Awaited<ReturnType<typeof readSummary>>
+			try {
+				summary = input.forceRefresh
+					? await readSummary()
+					: await withDeadline(
+							{
+								label: 'workflows.refresh_status',
+								timeoutMs: opportunisticWorkflowRefreshTimeoutMs,
+							},
+							readSummary,
+						)
+			} catch (error) {
+				if (input.forceRefresh) throw error
+				const timedOut = isDeadlineExceededError(error)
+				const message = getErrorMessage(error)
+				if (
+					!timedOut &&
+					message !== 'internal error' &&
+					!isCloudflareOpaqueInternalErrorMessage(message)
+				) {
+					throw error
+				}
+				const logAt = Date.now()
+				if (
+					logAt - lastWorkflowRefreshFallbackLogAt >=
+					workflowRefreshLogIntervalMs
+				) {
+					lastWorkflowRefreshFallbackLogAt = logAt
+					console.info('workflow-status-refresh-fallback', {
+						reason: timedOut ? 'deadline' : 'engine_internal_error',
+					})
+				}
+				return
+			}
+			if (!summary) {
+				const lastActivityMs = Date.parse(row.updatedAt || row.createdAt)
+				if (
+					input.reconcileMissingAfterMs !== undefined &&
+					Number.isFinite(lastActivityMs) &&
+					now.getTime() - lastActivityMs >= input.reconcileMissingAfterMs
+				) {
+					const completedAt = now.toISOString()
+					const lastError =
+						'Workflow instance is no longer present in the workflow engine.'
+					row.status = 'terminated'
+					row.updatedAt = completedAt
+					row.completedAt = completedAt
+					row.lastError = lastError
+					const payload = payloadFromWorkflowInspection(row)
+					await projectWorkflowRun({
+						env: input.env,
+						userId: input.userId,
+						id: row.id,
+						payload,
+						status: 'terminated',
+						failure: {
+							message: lastError,
+							retryHint: null,
+						},
+						now: completedAt,
+						completedAt,
+						createdAt: row.createdAt,
+					})
+				}
+				return
+			}
 			if (!summary.status || !knownWorkflowStatuses.has(summary.status)) return
 			if (summary.status === row.status) return
 			// The engine ended a run that never wrote its own end (it threw
