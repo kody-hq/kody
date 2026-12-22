@@ -21,7 +21,7 @@ import { ProfileContent } from '../components/profile-content.tsx'
 import { renderProfileIdentity } from '../components/profile-identity.tsx'
 import { ProfileRepositorySearchInput } from '../components/profile-search-field.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 export function ProfileRoute({
 	data: savedData,
 	currentHref,
@@ -104,14 +104,15 @@ export function ProfileRoute({
 					<input type="hidden" name="dir" value={filters.dir} />
 				) : null}
 				<label css={searchFieldCss}>
-					<span css={fieldLabelCss}>Search repositories</span>
+					<span css={visuallyHiddenCss}>Search repositories</span>
 					<ProfileRepositorySearchInput
 						username={username}
 						basePath={basePath}
 						filters={filters}
 					/>
 				</label>
-				<Button type="submit" variant="primary" css={{ alignSelf: 'end' }}>
+				{/* Typing already filters; the button submits before hydration. */}
+				<Button type="submit" variant="secondary" size="sm">
 					Search
 				</Button>
 			</form>
@@ -192,13 +193,13 @@ const unavailableTitleCss = {
 
 const searchFormCss = {
 	display: 'flex',
-	gap: spacing.md,
-	alignItems: 'end',
+	gap: spacing.sm,
+	alignItems: 'center',
 	flexWrap: 'wrap' as const,
 } satisfies CSSObject
 
 const searchFieldCss = {
-	...fieldCss,
+	display: 'flex',
 	flex: '1 1 16rem',
 	minWidth: '12rem',
 } satisfies CSSObject
