@@ -7,9 +7,14 @@ import {
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ChatUploadInput } from '#universal/chat-protocol.ts'
 import type { ChatSnapshot, ChatEvent } from '#universal/kody-chat.ts'
-import { canReceiveChat, type ChatViewer, type ChatSession } from './access.ts'
+import {
+	canReceiveChat,
+	livePermissions,
+	type ChatViewer,
+	type ChatSession,
+} from './access.ts'
 import { archiveChat } from './archive.ts'
-import { ChatHistory, type RoomRead } from './history.ts'
+import { ChatHistory, visibleChatEvent, type RoomRead } from './history.ts'
 import { ChatMembers } from './participants.ts'
 import { ChatCommands, type RoomCommand, type Recipients } from './commands.ts'
 import { ChatMediaStore } from './media.ts'
@@ -200,9 +205,21 @@ export class ChatRoom extends DurableObject<Env> {
 				if (input.type !== 'subscribe' && input.type !== 'seen')
 					await this.schedule()
 				const before = this.history.head
-				const result = this.ctx.storage.transactionSync(() =>
-					commands.apply(viewer, input, recipients),
-				)
+				let presence = input.type === 'activity'
+				const result = this.ctx.storage.transactionSync(() => {
+					const receipt = commands.apply(viewer, input, recipients)
+					const event = 'event' in receipt ? receipt.event : undefined
+					if (
+						event &&
+						event.sequence > before &&
+						(event.type === 'message' || event.type === 'answer')
+					)
+						presence = this.members.clearActivity(
+							viewer.actor.id,
+							event.threadId,
+						)
+					return receipt
+				})
 				if (input.type === 'delete') {
 					this.wake()
 					this.live.close()
@@ -218,7 +235,8 @@ export class ChatRoom extends DurableObject<Env> {
 						this.live.close(id)
 						this.history.outbox.offline(id)
 					}
-					if (this.history.head !== before) this.publish(before)
+					if (presence || this.history.head !== before)
+						this.publish(before, presence)
 				}
 				return result
 			})
@@ -239,7 +257,12 @@ export class ChatRoom extends DurableObject<Env> {
 			proof.request.org.id !== viewer.orgId ||
 			!this.scope ||
 			this.purging ||
-			!(await canReceiveChat(this.env, proof, viewer.room.id))
+			!(await canReceiveChat(
+				this.env,
+				proof,
+				viewer.room.id,
+				livePermissions(viewer),
+			))
 		)
 			throw new McpCallerError('Chat access expired. Sign in again.')
 	}
@@ -259,7 +282,11 @@ export class ChatRoom extends DurableObject<Env> {
 				throw new McpCallerError('The cursor is beyond the end of this room.')
 			// An opt-in heartbeat can extend an existing lease, never join a
 			// passive reader or undo an explicit leave.
-			if (input.presence && member?.state === 'joined') {
+			if (
+				input.presence &&
+				viewer.room.actions.includes('presence') &&
+				member?.state === 'joined'
+			) {
 				await this.schedule()
 				const before = this.history.head
 				const changed = this.ctx.storage.transactionSync(() => {
@@ -275,14 +302,26 @@ export class ChatRoom extends DurableObject<Env> {
 				await this.reauthorize(viewer, proof)
 			}
 			this.members.check(viewer)
+			const page = this.history.page(input, viewer)
+			if (!viewer.room.actions.includes('read_stream')) {
+				page.events = page.events.map((event) =>
+					visibleChatEvent(viewer, event),
+				)
+				if (page.threadRoot?.type === 'media') {
+					const root = visibleChatEvent(viewer, page.threadRoot)
+					if (root.type === 'media') page.threadRoot = root
+				}
+			}
 			return {
-				...this.history.page(input, viewer),
+				...page,
 				room: viewer.room,
 				self: viewer.actor,
 				teamSlugs: [],
 				paused: this.members.state === 'paused',
 				canResume: this.members.canResume(viewer),
-				activeStreams: this.history.activeStreams(),
+				activeStreams: viewer.room.actions.includes('read_stream')
+					? this.history.activeStreams()
+					: [],
 				participants: this.members.list(
 					viewer,
 					this.live.connected(),
@@ -339,6 +378,7 @@ export class ChatRoom extends DurableObject<Env> {
 		if (!proof) return new Response('Session expired', { status: 403 })
 		const { viewer } = proof
 		await this.schedule()
+		if (!viewer.room.actions.includes('presence')) return this.live.open(proof)
 		const before = this.history.head
 		const commands = new ChatCommands(
 			this.history,
@@ -357,11 +397,18 @@ export class ChatRoom extends DurableObject<Env> {
 	}
 
 	async webSocketClose(socket: WebSocket) {
-		const id = this.ctx.getTags(socket)[0]
+		const [id, mode] = this.ctx.getTags(socket)
 		socket.close()
-		if (!id || !this.scope || this.purging || this.members.state === 'deleted')
+		if (
+			!id ||
+			mode === 'passive' ||
+			!this.scope ||
+			this.purging ||
+			this.members.state === 'deleted'
+		)
 			return
 		if (!this.live.connected().has(id) && !this.members.isLeased(id)) {
+			this.history.sql.exec('DELETE FROM activity WHERE actor=?', id)
 			await this.schedule()
 			if (
 				!this.live.connected().has(id) &&
@@ -378,6 +425,8 @@ export class ChatRoom extends DurableObject<Env> {
 
 	async upload(viewer: ChatViewer, input: ChatUploadInput) {
 		return callerResult(() => {
+			if (!viewer.room.actions.includes('upload'))
+				throw new McpCallerError('Uploads require chat:upload.')
 			const files = this.files(viewer)
 			return this.serializeMedia(async () => {
 				this.members.check(viewer, true)
@@ -388,6 +437,22 @@ export class ChatRoom extends DurableObject<Env> {
 		})
 	}
 
+	private requireDownload(viewer: ChatViewer, id: string) {
+		this.members.check(viewer)
+		if (!viewer.room.actions.includes('download'))
+			throw new McpCallerError('Downloads require chat:download.')
+		if (
+			!viewer.room.actions.includes('read_stream') &&
+			this.history.sql
+				.exec(
+					"SELECT 1 FROM events WHERE kind='media' AND json_extract(event,'$.attachment.id')=? LIMIT 1",
+					id,
+				)
+				.toArray().length
+		)
+			throw new McpCallerError('Stream attachments require chat:read_stream.')
+	}
+
 	async download(
 		viewer: ChatViewer,
 		id: string,
@@ -396,7 +461,7 @@ export class ChatRoom extends DurableObject<Env> {
 	) {
 		return callerResult(async () => {
 			const files = this.files(viewer)
-			this.members.check(viewer)
+			this.requireDownload(viewer, id)
 			return files.download(id, offset, length)
 		})
 	}
@@ -404,7 +469,7 @@ export class ChatRoom extends DurableObject<Env> {
 	async info(viewer: ChatViewer, id: string) {
 		return callerResult(() => {
 			const files = this.files(viewer)
-			this.members.check(viewer)
+			this.requireDownload(viewer, id)
 			return files.info(id)
 		})
 	}
@@ -419,6 +484,8 @@ export class ChatRoom extends DurableObject<Env> {
 		return callerResult(async () => {
 			this.files(viewer)
 			this.members.check(viewer)
+			if (!viewer.room.actions.includes('read_stream'))
+				throw new McpCallerError('Reading a stream requires chat:read_stream.')
 			const metadata = () =>
 				this.history.sql
 					.exec<{
@@ -547,11 +614,12 @@ export class ChatRoom extends DurableObject<Env> {
 				.exec<{ at: number | null }>('SELECT min(expires) at FROM tickets')
 				.one().at
 			const connected = this.live.connected()
-			let changed = false
+			const sockets = this.ctx.getWebSockets().length
+			let changed = this.members.expireActivity(now)
 			for (const { id } of this.members.expire(now)) {
 				if (!connected.has(id) && outbox.offline(id)) changed = true
 			}
-			if (changed || connected.size) this.live.broadcast([], true)
+			if (changed || sockets) this.live.broadcast([], true)
 			const media = this.bind(this.scope)
 			const before = this.history.head
 			this.ctx.storage.transactionSync(() =>
@@ -571,7 +639,7 @@ export class ChatRoom extends DurableObject<Env> {
 			const next = Math.min(
 				nextTicket ?? Infinity,
 				nextStream ?? Infinity,
-				connected.size ? now + 60_000 : Infinity,
+				sockets ? now + 60_000 : Infinity,
 				this.members.nextExpiry() ?? Infinity,
 				nextFile ?? Infinity,
 				outbox.pending() ? now + retryMs : Infinity,

@@ -17,6 +17,8 @@ import { sendWebPush } from '#worker/push/web-push.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { doSqlFromSqlite } from '#worker/test-support/do-sql-from-sqlite.ts'
+import { ChatOutbox } from './outbox.ts'
 import {
 	chatTeamSlugs,
 	deliverChatAlerts,
@@ -72,8 +74,10 @@ function setup() {
 			('team', 'org', 'chat', '${roomId}', 'team', 'web', 'author', 'now', 'now'),
 			('unrelated', 'org', 'chat', 'other-room', 'user', 'member', 'author', 'now', 'now');
 		INSERT INTO grant_permissions (grant_id, permission) VALUES
+			('external', 'chat:subscribe'), ('team', 'chat:subscribe'),
 			('external', 'chat:read'), ('team', 'chat:read'), ('unrelated', 'chat:read');
 	`)
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
 	const mentions = { env, request, roomId }
 	const alert = { env, orgId, orgSlug, roomId, sequence: 12 }
 	const subscribe = (userId: string) =>
@@ -287,7 +291,8 @@ test('browser preferences and devices gate each reason and only generic copy rea
 		{
 			title: 'Kody Chat',
 			body: 'There’s a new message for you.',
-			tag: 'chat_mention',
+			tag: expect.stringMatching(/^chat_mention:.+/),
+			action: 'reply',
 			url: `/@orbit/-/chat?room=${roomId}&focus=message-12`,
 		},
 	])
@@ -305,18 +310,193 @@ test('browser preferences and devices gate each reason and only generic copy rea
 	})
 	await notify('message')
 	expect(calls.map(([call]) => call.payload)).toEqual([
-		expect.objectContaining({ tag: 'chat_mention' }),
+		expect.objectContaining({ action: 'reply' }),
 		expect.objectContaining({
-			tag: 'chat_invite',
+			tag: expect.stringMatching(/^chat_invite:.+/),
+			action: 'invite',
 			body: 'You’ve been invited to a conversation.',
 			url: `/@orbit/-/chat?room=${roomId}`,
 		}),
 		expect.objectContaining({
-			tag: 'chat_message',
+			tag: expect.stringMatching(/^chat_message:.+/),
+			action: 'open',
 			body: 'There’s a new message in a room you follow.',
 			url: `/@orbit/-/chat?room=${roomId}&focus=message-12`,
 		}),
 	])
+})
+
+test('a threaded approval offers review only to its recorded recipient and keeps private content out of push', async () => {
+	using data = setup()
+	const { sqlite, db, env, subscribe } = data
+	const recipient = 'a'.repeat(64)
+	sqlite
+		.prepare(
+			`INSERT INTO users (stable_user_id, username, email, password_hash, experiments_opt_in)
+			 VALUES (?, 'renamed', 'renamed@example.com', 'x', 1)`,
+		)
+		.run(recipient)
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships (org_id,user_id,role,created_at) VALUES ('org',?,'admin','now')",
+		)
+		.run(recipient)
+	for (const userId of [recipient, 'guest', 'reader']) {
+		await subscribe(userId)
+		await setNotificationCategory(db, {
+			userId,
+			categoryId: 'chat',
+			enabled: true,
+		})
+	}
+	using ledger = new DatabaseSync(':memory:')
+	ledger.exec(`
+		CREATE TABLE outbox (id INTEGER PRIMARY KEY, notice TEXT);
+		CREATE TABLE questions (target INTEGER PRIMARY KEY, person TEXT);
+	`)
+	ledger.prepare('INSERT INTO questions VALUES (12, ?)').run(recipient)
+	const outbox = new ChatOutbox(doSqlFromSqlite(ledger) as SqlStorage)
+	const actor = {
+		id: 'host',
+		kind: 'human' as const,
+		name: 'Alex',
+		username: 'alex',
+		profile: null,
+		source: 'website',
+	}
+	const targeted = [recipient, 'guest']
+	outbox.post(
+		{
+			orgId,
+			userId: personIdFromStored('author'),
+			actor,
+			room: {
+				id: roomId,
+				orgSlug,
+				kind: 'room',
+				name: 'Internal launch',
+				createdAt: 'now',
+				href: '/chat',
+				canWrite: true,
+				actions: ['read', 'write', 'request_approval', 'mention'],
+				canManage: true,
+			},
+		},
+		{
+			actor,
+			type: 'message',
+			trust: 'untrusted',
+			at: new Date().toISOString(),
+			sequence: 12,
+			threadId: 4,
+			text: 'Ready to ship, @ada?',
+			question: { to: 'ada', approval: true, choices: ['Publish', 'Delay'] },
+			answer: null,
+			attachments: [],
+			clientId: null,
+			reactions: [],
+			replyTo: null,
+		},
+		targeted,
+		{ targeted, all: ['reader'] },
+	)
+	Object.assign(env, {
+		PACKAGE_EVENTS_DISPATCH_QUEUE: { send: async () => {} },
+	})
+	await outbox.flush(env)
+	const calls = vi.mocked(sendWebPush).mock.calls
+	const payload = (person: string) =>
+		calls.find(
+			([call]) =>
+				call.subscription.endpoint === `https://push.example.invalid/${person}`,
+		)?.[0].payload
+	const url = `/@orbit/-/chat?room=${roomId}&focus=thread-4-message-12`
+	expect(calls).toHaveLength(3)
+	expect(payload(recipient)).toEqual({
+		title: 'Kody Chat',
+		body: 'An approval request is ready for your review.',
+		action: 'review',
+		tag: expect.stringMatching(/^chat_mention:[a-f0-9]+$/),
+		url: `${url}&authuser=${recipient}`,
+	})
+	expect(payload('guest')).toMatchObject({ action: 'reply', url })
+	expect(payload('reader')).toMatchObject({ action: 'open', url })
+})
+
+test('a retry replaces only the same alert, even when several approvals open the same thread', async () => {
+	using data = setup()
+	const { alert, db, subscribe } = data
+	for (const userId of ['admin', 'author']) {
+		await subscribe(userId)
+		await setNotificationPreferences(db, {
+			userId,
+			source: 'settings',
+			changes: [{ channel: 'browser', kind: 'chat_mention', enabled: true }],
+		})
+	}
+	const send = (
+		sequence: number,
+		userId = 'admin',
+		room = roomId,
+		approval = true,
+	) =>
+		deliverChatAlerts({
+			...alert,
+			sequence,
+			threadId: 4,
+			roomId: room,
+			reason: 'mention',
+			recipientUserIds: [userId],
+			question: { userId, approval },
+		})
+	await send(12)
+	await send(12)
+	await send(13)
+	await send(12, 'admin', 'other-room')
+	await send(12, 'author')
+	await send(14, 'admin', roomId, false)
+	const payloads = vi
+		.mocked(sendWebPush)
+		.mock.calls.map(([call]) => call.payload as { tag: string })
+	expect(payloads).toHaveLength(6)
+	expect(payloads[0]).toEqual(payloads[1])
+	expect(new Set(payloads.map(({ tag }) => tag)).size).toBe(5)
+	expect(payloads[2]).toMatchObject({
+		action: 'review',
+		url: `/@orbit/-/chat?room=${roomId}&focus=thread-4-message-13`,
+	})
+	expect(payloads.at(-1)).toMatchObject({
+		action: 'answer',
+		body: 'There’s a question for you to answer.',
+		url: `/@orbit/-/chat?room=${roomId}&focus=thread-4-message-14`,
+	})
+})
+
+test('a guest losing subscribe can still be mentioned on demand without a queued browser wake', async () => {
+	using data = setup()
+	const { sqlite, db, subscribe, mentions, alert } = data
+	await subscribe('guest')
+	await setNotificationCategory(db, {
+		userId: 'guest',
+		categoryId: 'chat',
+		enabled: true,
+	})
+	const send = () =>
+		deliverChatAlerts({
+			...alert,
+			recipientUserIds: ['guest'],
+			reason: 'mention',
+		})
+	await send()
+	expect(sendWebPush).toHaveBeenCalledTimes(1)
+	sqlite.exec(
+		"DELETE FROM grant_permissions WHERE grant_id = 'external' AND permission='chat:subscribe'",
+	)
+	expect(await resolveChatMentions({ ...mentions, text: '@ada' })).toEqual([
+		'guest',
+	])
+	await send()
+	expect(sendWebPush).toHaveBeenCalledTimes(1)
 })
 
 test('delivery rechecks queued people, grants, the organization and the room', async () => {
@@ -338,6 +518,11 @@ test('delivery rechecks queued people, grants, the organization and the room', a
 		deliverChatAlerts({ ...alert, recipientUserIds, reason: 'mention' })
 	await notify()
 	expect(sendWebPush).toHaveBeenCalledTimes(4)
+	sqlite.exec('UPDATE users SET experiments_opt_in=0')
+	await notify()
+	expect(sendWebPush).toHaveBeenCalledTimes(4)
+	expect(await resolve()).toEqual([])
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
 	sqlite.exec(`
 		UPDATE users SET suspended_at = 'now' WHERE stable_user_id = 'admin';
 		UPDATE users SET deleting_at = 'now' WHERE stable_user_id = 'reader';
@@ -365,7 +550,7 @@ test('large teams and directories stay bounded and retain directly addressed peo
 		const id = `person-${i}`
 		sqlite
 			.prepare(
-				"INSERT INTO users (stable_user_id, username, email, password_hash) VALUES (?, ?, ?, 'x')",
+				"INSERT INTO users (stable_user_id, username, email, password_hash, experiments_opt_in) VALUES (?, ?, ?, 'x', 1)",
 			)
 			.run(id, id, `${id}@example.com`)
 		sqlite

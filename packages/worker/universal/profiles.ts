@@ -3,7 +3,10 @@
  * logic behind the Agent profiles page. The capabilities stay the authority;
  * these helpers only decide what the page offers.
  */
-import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import {
+	chatCreationPermissions,
+	chatRoomPermissions,
+} from '@kody-internal/shared/org-permissions.ts'
 
 /** Same cap as `maxProfileDepth` in `src/profiles/rules.ts`. */
 export const profileTreeMaxDepth = 5
@@ -240,7 +243,7 @@ export function subProfileBlockMessage(block: Exclude<SubProfileBlock, null>) {
 	}
 }
 
-/** Room creation returns the room, so it needs read. Other actions stay optional. */
+/** Rooms and DMs return the conversation, so creation needs read. Other actions stay optional. */
 export function profileTokenScopes(profile: ProfileItem) {
 	const selected = new Set([
 		'org:read',
@@ -248,11 +251,9 @@ export function profileTokenScopes(profile: ProfileItem) {
 		...profile.grants.flatMap((grant) => grant.permissions),
 	])
 	const choices = new Set(selected)
-	if (selected.has('chat:create')) {
+	if (chatCreationPermissions.some((permission) => selected.has(permission))) {
 		selected.add('chat:read')
-		for (const scope of permissionsForGrantPreset('chat', 'manage')) {
-			choices.add(scope)
-		}
+		for (const scope of chatRoomPermissions) choices.add(scope)
 	}
 	return { selected, choices: [...choices].sort() }
 }

@@ -21,6 +21,7 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { deliverBrowserNotification } from '#worker/push/deliver.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
+import { chatAudience } from './feature.ts'
 import {
 	canReadChatNotice,
 	loadChatNoticeRoom,
@@ -31,7 +32,7 @@ import {
 // target and named people before expanding teams.
 const maxPeople = 100
 
-function mentionTargets(text: string, questionTo?: string) {
+export function mentionTargets(text: string, questionTo?: string) {
 	const usernames = new Set<string>()
 	const teams = new Set<string>()
 	const target = normalizeHandle(questionTo).replace(/^@/, '')
@@ -131,10 +132,12 @@ async function readers(
 	org: RequestOrg,
 	room: ChatNoticeRoom,
 	candidates: Array<Person>,
+	browser = false,
 ) {
 	const distinct = new Map(
 		candidates.map((person) => [person.stable_user_id, person]),
 	)
+	const enabled = await chatAudience(env.APP_DB, org.id, [...distinct.keys()])
 	// Evaluate each person's own access, never the sender's role, scopes or
 	// profile. Don't populate the access cache for arbitrary names in a message.
 	const ids = await withoutAccessCacheWrites(() =>
@@ -142,12 +145,18 @@ async function readers(
 			[...distinct.values()].slice(0, maxPeople),
 			6,
 			async (person) => {
+				if (!enabled.has(person.stable_user_id)) return null
 				const userId = personIdFromStored(person.stable_user_id)
 				const request = deriveRequestContext({
 					user: { userId, username: person.username },
 					source: { kind: 'session' },
 					orgBinding: { org, role: person.role },
 				})
+				if (browser) {
+					const access = await computeEffectivePermissions({ env, request })
+					if (!checkPermission(access, 'chat:subscribe', room.resource).allowed)
+						return null
+				}
 				return (await canReadChatNotice(env, request, room)) ? userId : null
 			},
 		),
@@ -192,14 +201,27 @@ const chatAlerts = {
 	mention: {
 		kind: 'chat_mention',
 		body: 'There’s a new message for you.',
+		action: 'reply',
+	},
+	question: {
+		kind: 'chat_mention',
+		body: 'There’s a question for you to answer.',
+		action: 'answer',
+	},
+	approval: {
+		kind: 'chat_mention',
+		body: 'An approval request is ready for your review.',
+		action: 'review',
 	},
 	message: {
 		kind: 'chat_message',
 		body: 'There’s a new message in a room you follow.',
+		action: 'open',
 	},
 	invite: {
 		kind: 'chat_invite',
 		body: 'You’ve been invited to a conversation.',
+		action: 'invite',
 	},
 } as const
 
@@ -211,6 +233,8 @@ export async function deliverChatAlerts(input: {
 	orgSlug: string
 	roomId: string
 	sequence: number
+	threadId?: number
+	question?: { userId: string; approval: boolean }
 	recipientUserIds: Array<string>
 	reason: 'mention' | 'message' | 'invite'
 }): Promise<void> {
@@ -232,16 +256,30 @@ export async function deliverChatAlerts(input: {
 			{ id: orgId, slug: orgSlug },
 			room,
 			candidates,
+			true,
 		)
-		const focus = reason === 'invite' ? '' : `&focus=message-${input.sequence}`
-		const url = `/@${encodeURIComponent(orgSlug)}/-/chat?room=${encodeURIComponent(roomId)}${focus}`
-		await mapWithConcurrency(ids, 6, (userId) =>
-			deliverBrowserNotification(env, {
+		const { sequence, threadId, question } = input
+		const params = new URLSearchParams({ room: roomId })
+		if (reason !== 'invite')
+			params.set(
+				'focus',
+				threadId
+					? `thread-${threadId}-message-${sequence}`
+					: `message-${sequence}`,
+			)
+		const url = `/@${encodeURIComponent(orgSlug)}/-/chat?${params}`
+		await mapWithConcurrency(ids, 6, (userId) => {
+			const alert =
+				reason === 'mention' && question?.userId === userId
+					? chatAlerts[question.approval ? 'approval' : 'question']
+					: chatAlerts[reason]
+			return deliverBrowserNotification(env, {
 				userId,
 				title: 'Kody Chat',
-				...chatAlerts[reason],
+				...alert,
+				tagScope: [orgId, roomId, sequence],
 				url,
-			}),
-		)
+			})
+		})
 	})
 }

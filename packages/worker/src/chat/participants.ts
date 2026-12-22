@@ -1,4 +1,8 @@
-import type { ChatActor, ChatParticipant } from '#universal/kody-chat.ts'
+import type {
+	ChatActivity,
+	ChatActor,
+	ChatParticipant,
+} from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatViewer } from './access.ts'
 import {
@@ -81,8 +85,10 @@ export class ChatMembers {
 
 	pause(viewer: ChatViewer, active: boolean) {
 		if (
-			!viewer.room.canWrite ||
-			(viewer.actor.kind !== 'human' && !viewer.room.canManage)
+			active &&
+			(!viewer.room.actions.includes('pause') ||
+				(viewer.actor.kind !== 'human' &&
+					!viewer.room.actions.includes('moderate')))
 		)
 			throw new McpCallerError(
 				'An owner or room manager can pause communication.',
@@ -91,6 +97,7 @@ export class ChatMembers {
 		if (!active || state !== 'paused')
 			transitionRoom(state, active ? 'pause' : 'resume')
 		this.hold(viewer, roomHold, active)
+		if (active) this.sql.exec('DELETE FROM activity')
 	}
 
 	private get(id: string) {
@@ -109,9 +116,13 @@ export class ChatMembers {
 				'This bot has been stopped. Ask its owner or the room manager to allow it again.',
 			)
 		if (write) {
-			if (!viewer.room.canWrite)
-				throw new McpCallerError('You have read-only access to this room.')
-			if (member?.state === 'away')
+			// A passive website socket never rejoins. Let the next authorized
+			// human publication rejoin silently, including staged attachments.
+			if (
+				member?.state === 'away' &&
+				(viewer.actor.kind !== 'human' ||
+					viewer.room.actions.includes('presence'))
+			)
 				throw new McpCallerError(
 					'Join this room before sending another message.',
 				)
@@ -151,6 +162,51 @@ export class ChatMembers {
 			next,
 			viewer.actor.id,
 		)
+		this.sql.exec('DELETE FROM activity WHERE actor=?', viewer.actor.id)
+	}
+
+	/** A lease is scoped to one composer. A late blur from a different thread
+	 * must not clear the new one. No draft text or keystrokes are retained. */
+	clearActivity(actorId: string, threadId?: number) {
+		return (
+			this.sql.exec(
+				'DELETE FROM activity WHERE actor=? AND thread IS ?',
+				actorId,
+				threadId ?? null,
+			).rowsWritten > 0
+		)
+	}
+
+	activity(actorId: string, value: ChatActivity, now: number) {
+		const previous = this.sql
+			.exec<{ value: string }>(
+				'SELECT value FROM activity WHERE actor=? AND expires>?',
+				actorId,
+				now,
+			)
+			.toArray()[0]
+		const prior = previous
+			? (JSON.parse(previous.value) as ChatActivity)
+			: undefined
+		this.sql.exec(
+			'INSERT OR REPLACE INTO activity(actor,thread,expires,value) VALUES(?,?,?,?)',
+			actorId,
+			value.threadId ?? null,
+			Date.parse(value.expiresAt),
+			JSON.stringify(value),
+		)
+		return (
+			prior?.state !== value.state ||
+			prior.sequence !== value.sequence ||
+			prior.threadId !== value.threadId
+		)
+	}
+
+	expireActivity(now: number) {
+		return (
+			this.sql.exec('DELETE FROM activity WHERE expires<=?', now).rowsWritten >
+			0
+		)
 	}
 
 	/** Polling renews a short lease. Browser presence instead follows open sockets. */
@@ -183,7 +239,9 @@ export class ChatMembers {
 	nextExpiry() {
 		return this.sql
 			.exec<{ at: number | null }>(
-				'SELECT min(online_until) at FROM participants WHERE online_until>0',
+				`SELECT min(expires) at FROM (
+					SELECT online_until expires FROM participants WHERE online_until>0
+					UNION ALL SELECT expires FROM activity)`,
 			)
 			.one().at
 	}
@@ -191,7 +249,8 @@ export class ChatMembers {
 	private controls(viewer: ChatViewer, member: Member) {
 		return (
 			((viewer.actor.kind === 'human' && viewer.userId === member.user_id) ||
-				(viewer.room.canManage && viewer.actor.id !== member.id)) &&
+				(viewer.room.actions.includes('moderate') &&
+					viewer.actor.id !== member.id)) &&
 			(JSON.parse(member.actor) as ChatActor).kind === 'agent'
 		)
 	}
@@ -220,6 +279,7 @@ export class ChatMembers {
 			next,
 			id,
 		)
+		this.sql.exec('DELETE FROM activity WHERE actor=?', id)
 	}
 
 	noticeRecipients(ids: Array<string>, cursor: number, presence: boolean) {
@@ -275,8 +335,11 @@ export class ChatMembers {
 		connected: ReadonlySet<string>,
 		now: number,
 	): Array<ChatParticipant> {
-		const members = this.sql.exec<Member>(
-			`SELECT * FROM participants WHERE state<>'away' ORDER BY rowid`,
+		const members = this.sql.exec<Member & { activity: string | null }>(
+			`SELECT p.*, a.value AS activity FROM participants p
+			 LEFT JOIN activity a ON a.actor=p.id AND a.expires>? AND p.state='joined'
+			 WHERE p.state<>'away' ORDER BY p.rowid`,
+			now,
 		)
 		const stoppedByMe = new Set(
 			this.sql
@@ -291,10 +354,15 @@ export class ChatMembers {
 		)
 		return members.toArray().map((member) => ({
 			actor: JSON.parse(member.actor) as ChatActor,
+			...(member.activity && {
+				activity: JSON.parse(member.activity) as ChatActivity,
+			}),
 			stopped: member.state === 'stopped',
 			online:
 				member.state === 'joined' &&
-				(member.online_until > now || connected.has(member.id)),
+				(!!member.activity ||
+					member.online_until > now ||
+					connected.has(member.id)),
 			canControl:
 				this.controls(viewer, member) &&
 				(member.state !== 'stopped' || stoppedByMe.has(member.id)),

@@ -25,6 +25,7 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { chatAccess, requireActor, type ChatViewer } from './access.ts'
 import { chatRoomRpc } from './room-client.ts'
+import { requireChatEnabled } from './feature.ts'
 
 export function chatUsername(value: string) {
 	return normalizeHandle(value).replace(/^@/, '')
@@ -42,12 +43,13 @@ export async function chatPerson(db: D1Database, username: string) {
 	return id
 }
 
-/** A room invitation is a standard resource grant. Reuse the same path as
- * the access editor, and never downgrade an existing manager on re-invite. */
+/** A repeat invitation never widens a custom grant or downgrades a manager.
+ * Changing existing permissions belongs in the access editor. */
 export async function inviteChatPerson(
 	ctx: CapabilityContext,
 	viewer: ChatViewer,
 	username: string,
+	preset: Extract<ChatAction, { type: 'invite' }>['preset'] = 'contribute',
 ) {
 	if (!viewer.room.canManage || viewer.room.kind === 'direct')
 		throw new McpCallerError(
@@ -70,23 +72,18 @@ export async function inviteChatPerson(
 	const current = existing.find(
 		(g) => !g.expiresAt || g.expiresAt > new Date().toISOString(),
 	)
-	if (
-		!current ||
-		!['chat:read', 'chat:write'].every((p) => current.permissions.includes(p))
-	) {
+	if (current && !current.permissions.includes('chat:read'))
+		throw new McpCallerError(
+			'The current grant excludes reading. Update it in the access editor to invite this person.',
+		)
+	if (!current) {
 		await accessGrantCapability.handler(
 			{
 				resource_type: 'chat',
 				resource_id: viewer.room.id,
 				subject_type: 'user',
 				subject_id: invitee,
-				...(current
-					? {
-							permissions: [
-								...new Set([...current.permissions, 'chat:read', 'chat:write']),
-							],
-						}
-					: { preset: 'contribute' }),
+				preset,
 			},
 			ctx,
 		)
@@ -146,6 +143,7 @@ async function insertRoom(
 					profileId,
 					createdByUserId: userId,
 					resources: [resource],
+					chatCreationPermission: other ? 'chat:dm' : 'chat:create',
 				})
 			: [],
 	])
@@ -186,7 +184,13 @@ export async function createChatRoom(
 	const orgId = request.org.id
 	const db = env.APP_DB
 	const kind = input.kind ?? 'room'
-	await authorizeOrgWide({ env, request }, 'chat:create')
+	await Promise.all([
+		requireChatEnabled(db, request),
+		authorizeOrgWide(
+			{ env, request },
+			kind === 'direct' ? 'chat:dm' : 'chat:create',
+		),
+	])
 	if ((kind === 'direct') !== Boolean(input.username))
 		throw new McpCallerError(
 			'Provide one username for a direct conversation. Use chatInvite to share a room.',

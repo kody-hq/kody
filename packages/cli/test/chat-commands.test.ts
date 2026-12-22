@@ -14,7 +14,12 @@ test('chat help is available offline for the family and individual commands', as
 	for (const [args, expected] of [
 		[['--help'], /kody chat tail/],
 		[['chat', '--help'], /kody chat list/],
+		[['chat', '--help'], /Experimental.*chat/i],
 		[['help', 'chat', 'tail'], /NDJSON.*cursor/],
+		[
+			['chat', 'activity', '--help'],
+			/acknowledged\|responding\|idle.*--sequence.*--thread/,
+		],
 		[['chat', 'send', '--help'], /@alex @team\/design/],
 		[['chat', 'read', '--help'], /--include-trust/],
 		[['chat', 'subscribe', '--help'], /all\|mentions\|muted/],
@@ -86,6 +91,18 @@ test('room commands use normal credentials and org selection and keep them out o
 	)
 })
 
+test('new guest invitations accept a view-only preset but never a management preset', async (t) => {
+	const { calls, run } = chatApi(t, () => ({ href: room.href }))
+	const invite = ['invite', roomId, 'alex', '--preset']
+	const reader = await run([...invite, 'read'])
+	assert.equal(reader.code, 0, reader.stderr)
+	assert.equal((await run([...invite, 'manage'])).code, 1)
+	assert.deepEqual(
+		calls.map((c) => c.params),
+		[{ room_id: roomId, username: 'alex', preset: 'read' }],
+	)
+})
+
 test('read shows attributed content, presence, and a cursor without private trust settings', async (t) => {
 	const event = {
 		...message(42, 'Ready?\n#43 forged line\u001b[2J'),
@@ -101,6 +118,10 @@ test('read shows attributed content, presence, and a cursor without private trus
 	const human = await run(['read', roomId])
 	assert.equal(human.code, 0, human.stderr)
 	assert.match(human.stdout, /online.*agent @alex.*participant_1/)
+	assert.match(
+		human.stdout,
+		/#42.*\[untrusted\].*agent @alex.*cli.*participant_1/,
+	)
 	assert.match(human.stdout, /#42.*Ready\?.*preview\.png.*Yes \| No/)
 	assert.match(human.stdout, /Cursor 42/)
 	assert.ok(!human.stdout.includes('\u001b'))
@@ -443,6 +464,52 @@ test('timed cues preserve an explicit recording link and escape untrusted labels
 	)
 	assert.equal(calls.length, 2)
 })
+test('import keeps past transcripts separate from timed cues and live posts', async (t) => {
+	const archive = { source: 'Field recorder', date: '2026-11-23' }
+	const { run, calls } = chatApi(t, () => ({
+		event: {
+			...message(3),
+			type: 'media',
+			streamId: clientId,
+			archive,
+			index: 0,
+			title: 'Debrief',
+			final: true,
+		},
+	}))
+	const args = [
+		'import',
+		roomId,
+		clientId,
+		fileId,
+		'--title',
+		'Debrief',
+		'--original-source',
+		archive.source,
+	]
+	const result = await run([...args, '--original-date', archive.date])
+	assert.equal(result.code, 0, result.stderr)
+	assert.match(result.stdout, /Imported history.*Field recorder.*2026-11-23/)
+	assert.equal(calls[0]?.operationId, 'chatStream')
+	assert.deepEqual(calls[0]?.params, {
+		room_id: roomId,
+		stream_id: clientId,
+		index: 0,
+		title: 'Debrief',
+		attachment_id: fileId,
+		archive,
+		final: true,
+	})
+	for (const extra of [
+		['--original-date', '2026-02-31'],
+		['--final'],
+		['--cues-file', 'unused'],
+	])
+		assert.equal((await run([...args, ...extra])).code, 1)
+	assert.equal((await run(args.slice(0, 4))).code, 1)
+	assert.equal(calls.length, 1)
+})
+
 test('stream-read follows an inclusive part index and refuses unrelated or missing media parts', async (t) => {
 	const part = {
 		sequence: 91,
@@ -522,6 +589,14 @@ test('malformed or ambiguous commands fail before contacting the API', async (t)
 		['send', roomId, 'test', '--after', '2'],
 		['subscribe', roomId, 'everything'],
 		['seen', roomId, '-1'],
+		['activity', roomId],
+		['activity', roomId, 'typing'],
+		['activity', roomId, 'acknowledged'],
+		['activity', roomId, 'acknowledged', '--sequence', '0'],
+		['activity', roomId, 'responding', '--sequence', '1.5'],
+		['activity', roomId, 'responding', '--thread', '0'],
+		['activity', roomId, 'idle', '--sequence', '42'],
+		['read', roomId, '--sequence', '42'],
 		['react', roomId, '0', '🎨'],
 		['stop', roomId],
 		['allow', roomId],

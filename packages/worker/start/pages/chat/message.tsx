@@ -4,7 +4,11 @@ import { Badge } from '../../components/badge.tsx'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
-import type { ChatActor, ChatMessage } from '#universal/kody-chat.ts'
+import type {
+	ChatActor,
+	ChatMessage,
+	ChatRoomSummary,
+} from '#universal/kody-chat.ts'
 import {
 	colors,
 	radius,
@@ -44,7 +48,8 @@ export const Message = memo(function Message({
 	trusted,
 	time,
 	groupTime,
-	writable,
+	room,
+	paused,
 	onReply,
 	onOpen,
 	onThread,
@@ -58,7 +63,8 @@ export const Message = memo(function Message({
 	trusted: boolean
 	time: string
 	groupTime?: string
-	writable: boolean
+	room: ChatRoomSummary
+	paused: boolean
 	onReply?: (message: ChatMessage) => void
 	onThread?: (root: number) => void
 	inThread?: boolean
@@ -81,14 +87,24 @@ export const Message = memo(function Message({
 	const { actor, question, answer, sequence } = message
 	const mine = actor.id === self.id
 	const agent = actor.kind === 'agent'
-	const canAnswer =
-		writable &&
+	const canReact = !paused && room.actions.includes('react')
+	if (choosing && !canReact) setChoosing(false)
+	const canThread = !paused && room.actions.includes('thread')
+	const canReply = onReply && (inThread ? canThread : !paused && room.canWrite)
+	const canStartThread =
+		canThread && onThread && !message.threadId && !message.threadCount
+	const sameHandle =
 		question &&
-		handle(question.to).toLowerCase() === handle(self.username).toLowerCase() &&
-		(!question.approval || self.kind === 'human')
+		handle(question.to).toLowerCase() === handle(self.username).toLowerCase()
+	const addressed =
+		question && self.kind === 'human' && (message.addressedToMe ?? sameHandle)
+	const canAnswer =
+		addressed &&
+		!paused &&
+		room.actions.includes(question.approval ? 'approve' : 'answer')
 
 	function react(emoji: string) {
-		if (task.pending) return
+		if (!canReact || task.pending) return
 		const active = !message.reactions
 			.find((item) => item.emoji === emoji)
 			?.by.includes(self.id)
@@ -207,14 +223,14 @@ export const Message = memo(function Message({
 							</time>
 						</Inline>
 					)}
-					{writable ? (
+					{canReply || canStartThread || canReact ? (
 						<Inline
 							data-message-tools=""
 							css={{ flexShrink: 0 }}
 							wrap={false}
 							gap="xs"
 						>
-							{onReply ? (
+							{canReply ? (
 								<Button
 									variant="ghost"
 									size="xs"
@@ -226,7 +242,7 @@ export const Message = memo(function Message({
 									{chatIcon('reply', 16)}
 								</Button>
 							) : null}
-							{onThread && !message.threadId && !message.threadCount ? (
+							{canStartThread ? (
 								<Button
 									variant="ghost"
 									size="xs"
@@ -238,18 +254,20 @@ export const Message = memo(function Message({
 									{chatIcon('thread', 16)}
 								</Button>
 							) : null}
-							<Button
-								ref={reactionTrigger}
-								variant="ghost"
-								size="xs"
-								iconOnly
-								aria-label="Add reaction"
-								title="Add reaction"
-								aria-expanded={choosing}
-								onClick={() => setChoosing(!choosing)}
-							>
-								{chatIcon('smile', 17)}
-							</Button>
+							{canReact ? (
+								<Button
+									ref={reactionTrigger}
+									variant="ghost"
+									size="xs"
+									iconOnly
+									aria-label="Add reaction"
+									title="Add reaction"
+									aria-expanded={choosing}
+									onClick={() => setChoosing(!choosing)}
+								>
+									{chatIcon('smile', 17)}
+								</Button>
+							) : null}
 						</Inline>
 					) : null}
 				</Inline>
@@ -291,14 +309,26 @@ export const Message = memo(function Message({
 					)
 				) : null}
 				{!groupTime ? body : null}
-				{message.attachments.map((attachment) => (
-					<Attachment
-						key={attachment.id}
-						file={attachment}
-						orgSlug={session.orgSlug}
-						roomId={session.roomId}
-					/>
-				))}
+				{message.attachments.length ? (
+					<div
+						css={{
+							display: 'grid',
+							gridTemplateColumns:
+								message.attachments.length > 1 &&
+								message.attachments.every((file) =>
+									file.mediaType.startsWith('image/'),
+								)
+									? 'repeat(2, minmax(0, 1fr))'
+									: 'minmax(0, 1fr)',
+							gap: spacing.sm,
+							alignItems: 'start',
+						}}
+					>
+						{message.attachments.map((attachment) => (
+							<Attachment key={attachment.id} file={attachment} room={room} />
+						))}
+					</div>
+				) : null}
 				{question ? (
 					<Stack
 						gap="sm"
@@ -314,7 +344,7 @@ export const Message = memo(function Message({
 							{chatIcon('question')}
 							<strong>
 								{question.approval ? 'Human approval' : 'Question'} for{' '}
-								{handle(question.to)}
+								{addressed && !sameHandle ? 'you' : handle(question.to)}
 							</strong>
 						</Inline>
 						{answer ? (
@@ -359,7 +389,12 @@ export const Message = memo(function Message({
 								))}
 							</Inline>
 						)}
-						{question.approval ? (
+						{!answer && addressed && !paused && !canAnswer ? (
+							<span css={muted}>
+								Ask a room manager for permission to{' '}
+								{question.approval ? 'review approvals' : 'answer questions'}.
+							</span>
+						) : question.approval ? (
 							<span css={muted}>
 								Only a person can answer here. An answer grants no permissions.
 							</span>
@@ -376,7 +411,7 @@ export const Message = memo(function Message({
 									size="xs"
 									variant={pressed ? 'primary' : 'secondary'}
 									aria-pressed={pressed}
-									disabled={!writable || task.pending}
+									disabled={!canReact || task.pending}
 									onClick={() => react(emoji)}
 									css={{ maxWidth: '100%' }}
 								>
@@ -409,7 +444,7 @@ export const Message = memo(function Message({
 						</Button>
 					</Inline>
 				) : null}
-				{choosing && writable ? (
+				{choosing && canReact ? (
 					<Inline
 						role="group"
 						aria-label="Choose reaction"

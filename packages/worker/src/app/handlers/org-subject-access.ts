@@ -34,7 +34,11 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listGrants } from '#worker/orgs/access-writes.ts'
-import { chatGrantOptions } from '#worker/orgs/chat-grant-targets.ts'
+import {
+	chatGrantOptions,
+	filterChatGrants,
+} from '#worker/orgs/chat-grant-targets.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
 import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
@@ -52,16 +56,19 @@ type AccessSubject = {
 	role: OrgRole | null
 }
 
+type AccessViewer = { env: Env; user: AuthenticatedAppUser; org: ManagedOrg }
+
 /**
  * A person this organization's access page can describe: a member, or someone
  * outside it who already holds a live grant here. Anyone else is not a subject;
  * new people join through an invite first.
  */
 async function loadAccessSubject(
-	db: D1Database,
-	orgId: string,
+	{ env, user, org }: AccessViewer,
 	userId: string,
 ): Promise<AccessSubject | null> {
+	const db = env.APP_DB
+	const orgId = org.id
 	const row = await db
 		.prepare(
 			`SELECT u.stable_user_id AS user_id,
@@ -99,7 +106,8 @@ async function loadAccessSubject(
 		subjectType: 'user',
 		subjectId: userId,
 	})
-	return grants.length > 0 ? subject : null
+	const visible = await filterChatGrants(grants, { env, request: user.request })
+	return visible.grants.length > 0 ? subject : null
 }
 
 async function listSubjectTeamIds(
@@ -237,7 +245,7 @@ async function loadPersonAccess(input: {
 	includeOptions?: boolean
 }): Promise<OrgSubjectAccessLoaderData | null> {
 	const db = input.env.APP_DB
-	const subject = await loadAccessSubject(db, input.org.id, input.userId)
+	const subject = await loadAccessSubject(input, input.userId)
 	if (!subject) return null
 	const [canManage, teamIds, allGrants] = await Promise.all([
 		orgHasPermission(input.env, input.user, 'member:write'),
@@ -307,7 +315,7 @@ export async function loadOrgSubjectGrantOptions(input: {
 	if (!(await orgHasPermission(input.env, input.user, 'member:write')))
 		return null
 	const db = input.env.APP_DB
-	const target = await resolveGrantTarget(db, input.org, input.subject)
+	const target = await resolveGrantTarget(input, input.subject)
 	if (!target.ok) return null
 	const direct = await listGrants({ db, orgId: input.org.id, ...target })
 	return loadGrantOptions(input, direct)
@@ -315,7 +323,7 @@ export async function loadOrgSubjectGrantOptions(input: {
 
 /** Resources in this organization the viewer may share. */
 async function loadGrantOptions(
-	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
+	input: AccessViewer,
 	grants: ReadonlyArray<{ resourceType: string; resourceId: string }>,
 ): Promise<{
 	packages: Array<OrgSubjectAccessOption>
@@ -345,11 +353,15 @@ async function loadGrantOptions(
 				has_app: number | null
 			}>(),
 		loadCredentialOptions(input, access, direct),
-		chatGrantOptions(
-			db,
-			access,
-			'chat:manage_access',
-			maxChatOptions + direct.size,
+		chatEnabled(db, input.user.request).then((enabled) =>
+			enabled
+				? chatGrantOptions(
+						db,
+						access,
+						'chat:manage_access',
+						maxChatOptions + direct.size,
+					)
+				: new Map<string, string>(),
 		),
 	])
 	const packages: Array<OrgSubjectAccessOption> = []
@@ -398,7 +410,7 @@ async function loadGrantOptions(
 }
 
 async function loadCredentialOptions(
-	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
+	input: AccessViewer,
 	access: EffectivePermissions,
 	direct: ReadonlySet<string>,
 ): Promise<Array<OrgSubjectAccessOption>> {
@@ -518,7 +530,7 @@ export async function grantOrganizationSubjectAccess({
 			400,
 		)
 	}
-	const target = await resolveGrantTarget(env.APP_DB, access.org, ref)
+	const target = await resolveGrantTarget({ env, user, org: access.org }, ref)
 	if (!target.ok) {
 		return operationResult({ ok: false, error: target.error }, 400)
 	}
@@ -544,7 +556,9 @@ export async function grantOrganizationSubjectAccess({
 					resource_id: item.resourceId,
 					subject_type: target.subjectType,
 					subject_id: target.subjectId,
-					preset: item.preset,
+					...(item.preset
+						? { preset: item.preset }
+						: { permissions: item.permissions }),
 				},
 				ctx,
 			)
@@ -562,17 +576,17 @@ export async function grantOrganizationSubjectAccess({
 }
 
 async function resolveGrantTarget(
-	db: D1Database,
-	org: ManagedOrg,
+	viewer: AccessViewer,
 	ref: OrgAccessSubjectRef,
 ): Promise<
 	| { ok: true; subjectType: 'user' | 'team' | 'org'; subjectId: string }
 	| { ok: false; error: string }
 > {
+	const { org } = viewer
 	if (ref.kind === 'team') {
 		const team = org.personal
 			? null
-			: await loadAccessTeam(db, org.id, ref.teamId)
+			: await loadAccessTeam(viewer.env.APP_DB, org.id, ref.teamId)
 		return team
 			? { ok: true, subjectType: 'team', subjectId: team.id }
 			: { ok: false, error: 'Team was not found in this organization.' }
@@ -585,7 +599,7 @@ async function resolveGrantTarget(
 				}
 			: { ok: true, subjectType: 'org', subjectId: org.id }
 	}
-	const subject = await loadAccessSubject(db, org.id, ref.userId)
+	const subject = await loadAccessSubject(viewer, ref.userId)
 	if (!subject) {
 		return {
 			ok: false,

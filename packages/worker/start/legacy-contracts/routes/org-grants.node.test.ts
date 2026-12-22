@@ -1,8 +1,11 @@
 import { jsx } from 'react/jsx-runtime'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test } from 'vitest'
 import { renderStartPage } from '../../test-support/render-start-page.ts'
 import { OrgGrantsPage } from '../../pages/org-management.tsx'
 import { OrgSubjectAccessPage } from '../../pages/org-subject-access.tsx'
+import { GrantPermissionChecklist } from '../../pages/grant-permissions.tsx'
 import type { OrgGrantsLoaderData } from '#universal/loader-data.ts'
 
 function grant(
@@ -140,59 +143,89 @@ test('a viewer who cannot manage sees only teams that hold grants and no empty o
 	expect(html).not.toContain('org-grant-revoke')
 })
 
-test('the read access form lists members and teams with read-only options', async () => {
-	const html = await renderGrants({
-		ok: true,
-		teams: [],
-		memberCount: 0,
-		org: { ...org, role: 'owner' },
-		canManage: true,
-		canManageOrgWide: true,
-		grants: [],
-		people: [],
-		subjects: [],
-		orgWideRead: {
-			subjects: [
-				{
-					key: 'user:p-1',
-					kind: 'user',
-					label: '@casey',
-					reads: [],
-					creates: [],
-					manages: [],
-				},
-				{
-					key: 'team:t-1',
-					kind: 'team',
-					label: 'Support (@support)',
-					reads: ['job:read'],
-					creates: [],
-					manages: [],
-				},
-			],
-		},
-	})
-	expect(html).toContain('data-testid="org-wide-read-form"')
-	expect(html).toContain('Organization-wide read access')
-	expect(html).toContain('@casey')
-	expect(html).toContain('Support (@support)')
-	expect(html.match(/data-testid="org-wide-read-option"/g)).toHaveLength(6)
-	expect(html).toContain('data-permission="job:read"')
-	expect(html).not.toContain('data-permission="chat:read"')
-	expect(html).not.toMatch(/data-permission="[a-z_]+:(write|execute|use)"/)
-	expect(html).toContain('data-testid="org-create-access-form"')
-	expect(html.match(/data-testid="org-create-access-option"/g)).toHaveLength(4)
-	for (const permission of [
-		'chat:create',
-		'package:create',
-		'secret:create',
-		'integration:create',
-	]) {
-		expect(html).toContain(`data-permission="${permission}"`)
+test.each([true, false])(
+	'org access lists room and DM creation only for experimenters (enabled %s)',
+	async (chatEnabled) => {
+		const html = await renderGrants({
+			ok: true,
+			teams: [],
+			memberCount: 0,
+			org: { ...org, role: 'owner' },
+			canManage: true,
+			canManageOrgWide: true,
+			grants: [],
+			people: [],
+			subjects: [],
+			orgWideRead: {
+				chatEnabled,
+				subjects: [
+					{
+						key: 'user:p-1',
+						kind: 'user',
+						label: '@casey',
+						reads: [],
+						creates: [],
+						manages: [],
+					},
+					{
+						key: 'team:t-1',
+						kind: 'team',
+						label: 'Support (@support)',
+						reads: ['job:read'],
+						creates: [],
+						manages: [],
+					},
+				],
+			},
+		})
+		expect(html).toContain('data-testid="org-wide-read-form"')
+		expect(html).toContain('Organization-wide read access')
+		expect(html).toContain('@casey')
+		expect(html).toContain('Support (@support)')
+		expect(html.match(/data-testid="org-wide-read-option"/g)).toHaveLength(6)
+		expect(html).toContain('data-permission="job:read"')
+		expect(html).not.toContain('data-permission="chat:read"')
+		expect(html).not.toMatch(/data-permission="[a-z_]+:(write|execute|use)"/)
+		expect(html).toContain('data-testid="org-create-access-form"')
+		expect(html.match(/data-testid="org-create-access-option"/g)).toHaveLength(
+			chatEnabled ? 5 : 3,
+		)
+		for (const permission of ['chat:create', 'chat:dm']) {
+			expect(html.includes(`data-permission="${permission}"`)).toBe(chatEnabled)
+		}
+		for (const permission of [
+			'package:create',
+			'secret:create',
+			'integration:create',
+		]) {
+			expect(html).toContain(`data-permission="${permission}"`)
+		}
+	},
+)
+
+test('room checklists offer every room action and reflect only the current selection', () => {
+	const html = renderToStaticMarkup(
+		jsx(GrantPermissionChecklist, {
+			permissions: chatRoomPermissions,
+			selected: new Set(['chat:thread']),
+			onChange: () => {},
+		}),
+	)
+	const inputs = html.match(/<input [^>]*>/g) ?? []
+	expect(inputs).toHaveLength(chatRoomPermissions.length)
+	for (const permission of chatRoomPermissions) {
+		const checkbox = inputs.find((input) =>
+			input.includes(`value="${permission}"`),
+		)
+		expect(checkbox).toContain('type="checkbox"')
+		expect(checkbox?.includes('checked=""')).toBe(permission === 'chat:thread')
 	}
+	expect(html).toContain('Reply in threads.')
+	expect(html).not.toContain('chat:create')
+	expect(html).not.toContain('chat:dm')
 })
 
-test('a room uses one read-only choice, with separate controls for credentials', async () => {
+test('room grants distinguish Read, Use and custom access, with separate controls for credentials', async () => {
 	const html = await renderStartPage(
 		jsx(OrgSubjectAccessPage, {
 			data: {
@@ -252,9 +285,12 @@ test('a room uses one read-only choice, with separate controls for credentials',
 	expect(html).toContain('data-testid="access-add-chat-preset"')
 	expect(html).toContain('Launch')
 	expect(html).toContain('Read messages')
-	expect(html).toContain('Contribute messages and replies')
-	expect(html).toContain('Manage access and delete the room')
-	expect(html).toMatch(/value="read" selected="">Read<\/option>/)
+	expect(html).toContain('Use presence, alerts, trust, and events')
+	expect(html).toContain('Contribute messages, replies, and approvals')
+	expect(html).toContain('Manage access, moderation, imports, and deletion')
+	expect(html).toContain('Custom permissions')
+	expect(html).toContain('Customize permissions for Existing room')
+	expect(html).toMatch(/value="use" selected="">Use<\/option>/)
 })
 
 test('the read access form is hidden from viewers who cannot grant', async () => {

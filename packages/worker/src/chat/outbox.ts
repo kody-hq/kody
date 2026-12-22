@@ -43,6 +43,7 @@ export function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
 			return types
 		}
 		case 'media':
+			if (event.archive) return ['imported']
 			if (event.mediaType === chatTranscriptType)
 				return ['stream', 'transcript']
 			return /^(audio|video)\//i.test(event.mediaType ?? '')
@@ -120,6 +121,10 @@ export class ChatOutbox {
 		return true
 	}
 
+	activity(viewer: ChatViewer, now: number, threadId?: number) {
+		this.queue(viewer, now, 'activity', { threadId })
+	}
+
 	private queue(
 		viewer: ChatViewer,
 		sequence: number,
@@ -192,6 +197,18 @@ export class ChatOutbox {
 					threadId,
 				})
 		}
+		// A question can also mention other people. Only the account recorded
+		// by the room can answer, even if the original handle changes owners.
+		const question = event.type === 'message' ? event.question : null
+		const addressee =
+			question && alerts.targeted.length
+				? this.sql
+						.exec<{ person: string }>(
+							'SELECT person FROM questions WHERE target=?',
+							event.sequence,
+						)
+						.toArray()[0]?.person
+				: undefined
 		for (const [people, reason] of [
 			[alerts.targeted, event.type === 'control' ? 'invite' : 'mention'],
 			[alerts.all, 'message'],
@@ -204,6 +221,15 @@ export class ChatOutbox {
 						orgSlug: room.orgSlug,
 						roomId: room.id,
 						sequence: event.sequence,
+						threadId,
+						...(question &&
+							addressee &&
+							recipientUserIds.includes(addressee) && {
+								question: {
+									userId: addressee,
+									approval: question.approval === true,
+								},
+							}),
 						recipientUserIds,
 						reason,
 					},

@@ -1,7 +1,11 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import { grantOrganizationSubjectAccessSchema } from '#universal/org-people-mutations.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -20,8 +24,18 @@ import {
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { resolveOrgManagementAccess } from '#app/org-management-access.ts'
-import { revokeOrganizationGrants } from './org-grants.ts'
-import { loadProfileGrantOptions } from './profiles.ts'
+import {
+	grantOrganizationCreateAccess,
+	loadOrgGrantsData,
+	loadOrgWideAccessSubjects,
+	revokeOrganizationGrants,
+} from './org-grants.ts'
+import {
+	createProfileForUser,
+	createProfileTokenForUser,
+	loadProfileGrantOptions,
+	loadProfileTokens,
+} from './profiles.ts'
 import {
 	grantOrganizationSubjectAccess,
 	loadOrgSubjectAccessData,
@@ -290,6 +304,7 @@ test('an Owner gives a member several packages, an app, and a credential in one 
 test('grant and profile pickers show only shareable rooms and permissions the viewer holds', async () => {
 	const { orgId, sqlite, ids, load, grant, subjectInput, revokeMany } =
 		await setup()
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
 	sqlite
 		.prepare(
 			`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, created_at, deleted_at)
@@ -325,7 +340,7 @@ test('grant and profile pickers show only shareable rooms and permissions the vi
 			throw new Error('Expected profile grant options')
 		expect(
 			options.find((entry) => entry.resourceType === 'org')?.permissions,
-		).toContain('chat:create')
+		).toEqual(expect.arrayContaining(['chat:create', 'chat:dm']))
 		return options.filter((entry) => entry.resourceType === 'chat')
 	}
 	const room = { resourceType: 'chat', resourceId: 'room-a' } as const
@@ -336,12 +351,7 @@ test('grant and profile pickers show only shareable rooms and permissions the vi
 	expect(await profileOptions('bea')).toEqual([
 		{
 			...option,
-			permissions: [
-				'chat:read',
-				'chat:write',
-				'chat:delete',
-				'chat:manage_access',
-			],
+			permissions: chatRoomPermissions,
 		},
 	])
 	await grant('bea', 'cy', [{ ...room, preset: 'read' }])
@@ -362,7 +372,12 @@ test('grant and profile pickers show only shareable rooms and permissions the vi
 		}),
 	])
 	expect(await profileOptions('ann')).toEqual([
-		{ ...option, permissions: ['chat:read', 'chat:write'] },
+		{
+			...option,
+			permissions: chatRoomPermissions.filter((permission) =>
+				permissionsForGrantPreset('chat', 'contribute').includes(permission),
+			),
+		},
 	])
 	expect((await load('ann', 'cy'))?.grants).toContainEqual(
 		expect.objectContaining({
@@ -373,6 +388,182 @@ test('grant and profile pickers show only shareable rooms and permissions the vi
 	)
 	await revokeMany('bea', [after!.grants[0]!.id])
 	expect(await profileOptions('ann')).toEqual([])
+})
+
+test('hidden rooms cannot expose an outside collaborator through grant pickers or their access page', async () => {
+	const { ids, orgId, sqlite, subjectInput, load } = await setup()
+	const viewer = await subjectInput('bea', `user:${ids.dee}`)
+	sqlite
+		.prepare(`INSERT INTO chat_rooms
+		(org_id, id, name, kind, created_by, direct_user_id, created_at)
+		VALUES (?, 'room', 'Planning', 'room', ?, NULL, ?),
+			(?, 'direct', 'Private', 'direct', ?, ?, ?)`)
+		.run(orgId, ids.ann, now, orgId, ids.ann, ids.dee, now)
+	const add = (resourceId: string) =>
+		upsertGrant({
+			db: viewer.env.APP_DB,
+			orgId,
+			resourceType: 'chat',
+			resourceId,
+			subject: { type: 'user', id: ids.dee },
+			preset: 'read',
+			permissions: null,
+			createdByUserId: ids.ann,
+			audit: createTestOrgAuditWriter(),
+		})
+	const shown = async () => {
+		const data = await loadOrgGrantsData(viewer)
+		return [
+			data.people.some((person) => person.userId === ids.dee),
+			data.subjects.some((person) => person.userId === ids.dee),
+			Boolean(await load('bea', 'dee')),
+			Boolean(await loadOrgSubjectGrantOptions(viewer)),
+		]
+	}
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	await add('direct')
+	expect(await shown()).toEqual([false, false, false, false])
+	await add('room')
+	expect(await shown()).toEqual([true, true, true, true])
+	sqlite.exec('UPDATE users SET experiments_opt_in=0')
+	expect(await shown()).toEqual([false, false, false, false])
+})
+
+test('opting out hides both Chat creation options and saves unrelated settings without clearing them', async () => {
+	const { ids, sqlite, subjectInput, load } = await setup()
+	const subject = `user:${ids.ann}`
+	const { env, user } = await subjectInput('bea', subject)
+	const scope = {
+		orgSlug: 'work-co',
+		env,
+		user,
+		request: new Request('https://kody.test/@work-co/-/grants'),
+	}
+	const save = (permissions: Array<string>) =>
+		grantOrganizationCreateAccess({ ...scope, subject, permissions })
+	const options = () => loadOrgWideAccessSubjects(env, user)
+	const chat = ['chat:create', 'chat:dm']
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	expect((await save([...chat, 'package:create'])).data.ok).toBe(true)
+	expect(await options()).toMatchObject({
+		chatEnabled: true,
+		subjects: [{ key: subject, creates: [...chat, 'package:create'] }],
+	})
+	sqlite.exec('UPDATE users SET experiments_opt_in=0')
+	expect(await options()).toMatchObject({
+		chatEnabled: false,
+		subjects: [{ key: subject, creates: ['package:create'] }],
+	})
+	expect((await load('bea', 'ann'))?.grants).toMatchObject([
+		{ resourceType: 'org', permissions: ['package:create'] },
+	])
+	expect(JSON.stringify(await loadProfileGrantOptions(scope))).not.toContain(
+		'chat:',
+	)
+	expect((await save(['chat:dm'])).data.ok).toBe(false)
+	expect((await save(['secret:create'])).data.ok).toBe(true)
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	expect(await options()).toMatchObject({
+		chatEnabled: true,
+		subjects: [{ key: subject, creates: [...chat, 'secret:create'] }],
+	})
+})
+
+test('profile token screens hide Chat scopes and refuse new ones while Chat is disabled', async () => {
+	const { ids, sqlite, subjectInput, orgId } = await setup()
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	const { env, user } = await subjectInput('ann', `user:${ids.ann}`)
+	const scope = {
+		orgSlug: 'work-co',
+		env,
+		user,
+		request: new Request('https://kody.test/@work-co/-/profiles'),
+	}
+	const profile = await createProfileForUser({
+		...scope,
+		name: 'helper',
+		parentProfileId: null,
+		expiresAt: null,
+		grants: [
+			{ resourceType: 'org', resourceId: orgId, permissions: ['chat:dm'] },
+		],
+	})
+	if (!profile.ok || !profile.profileId) throw new Error('Expected a profile')
+	const token = {
+		...scope,
+		profileId: profile.profileId,
+		name: 'assistant',
+		lifetime: 'short' as const,
+		scopes: ['org:read', 'chat:dm', 'chat:read', 'chat:thread'],
+	}
+	expect((await createProfileTokenForUser(token)).ok).toBe(true)
+	expect(await loadProfileTokens(scope)).toMatchObject([
+		{ scopes: [...token.scopes].sort() },
+	])
+	sqlite.exec('UPDATE users SET experiments_opt_in=0')
+	expect(await loadProfileTokens(scope)).toMatchObject([
+		{ scopes: ['org:read'] },
+	])
+	expect(await createProfileTokenForUser(token)).toMatchObject({
+		ok: false,
+		error: 'feature_disabled',
+	})
+})
+
+test('the room checklist replaces user and team presets with only the selected actions', async () => {
+	const { orgId, sqlite, ids, grantTo, loadSubject } = await setup()
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	sqlite
+		.prepare(`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, created_at)
+		VALUES (?, 'room-a', 'Launch', 'room', ?, ?)`)
+		.run(orgId, ids.bea, now)
+	sqlite
+		.prepare(`INSERT INTO teams (id, org_id, slug, name, created_at, updated_at)
+		VALUES ('team-ops', ?, 'ops', 'Ops', ?, ?)`)
+		.run(orgId, now, now)
+	const resource = { resourceType: 'chat', resourceId: 'room-a' } as const
+	for (const subject of [`user:${ids.ann}`, 'team:team-ops', 'org']) {
+		await grantTo('bea', subject, [{ ...resource, preset: 'manage' }])
+		const permissions = ['chat:read', 'chat:thread', 'chat:transcribe']
+		const parsed = grantOrganizationSubjectAccessSchema.parse({
+			subject,
+			items: [{ ...resource, permissions }],
+		})
+		const result = await grantTo('bea', subject, parsed.items)
+		expect(result.data).toMatchObject({
+			ok: true,
+			results: [{ ...resource, ok: true, permissions }],
+		})
+		const access = await loadSubject('bea', subject)
+		expect(access?.grants.filter((grant) => grant.via === 'direct')).toEqual([
+			expect.objectContaining({ ...resource, preset: null, permissions }),
+		])
+	}
+})
+
+test('custom access accepts room actions only and never mixes them with presets', () => {
+	const room = { resourceType: 'chat', resourceId: 'room-a' }
+	const parse = (item: unknown) =>
+		grantOrganizationSubjectAccessSchema.safeParse({
+			subject: 'team:ops',
+			items: [item],
+		}).success
+	expect(parse({ ...room, permissions: chatRoomPermissions })).toBe(true)
+	for (const permissions of [
+		[],
+		['chat:dm'],
+		['chat:create'],
+		['package:read'],
+		['chat:unknown'],
+	]) {
+		expect(parse({ ...room, permissions })).toBe(false)
+	}
+	expect(parse({ ...room, permissions: ['chat:read'], preset: 'manage' })).toBe(
+		false,
+	)
+	expect(
+		parse({ ...room, resourceType: 'package', permissions: ['chat:read'] }),
+	).toBe(false)
 })
 
 test('an outside collaborator with a grant has a page; a stranger and an Owner do not take grants', async () => {

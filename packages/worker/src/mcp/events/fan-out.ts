@@ -10,7 +10,7 @@ import {
 	authorizePackageRead,
 } from '#worker/authorization/authorize.ts'
 import {
-	canReadChatNotice,
+	canReceiveChatNotice,
 	activeChatRecipients,
 	loadChatNoticeRoom,
 	type ChatNoticeRoom,
@@ -311,7 +311,7 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 		matchingArguments: { room_id: room.resource.id },
 		verifiedBy: emittedAt,
 		recipientUserIds: room.userIds,
-		canRead: (request) => canReadChatNotice(env, request, room),
+		canRead: (request) => canReceiveChatNotice(env, request, room),
 		async currentRecipients(chunk) {
 			const live = await loadChatNoticeRoom({
 				db: env.APP_DB,

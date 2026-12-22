@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	type ProfileItem,
 	buildProfileTree,
@@ -39,32 +40,32 @@ function profile(
 
 const jane = { userId: 'u_jane', username: 'jane', isOwner: false }
 
-test('creator tokens include read, other room actions are opt-in, and hidden rooms cannot pass to a sub-profile', () => {
-	const creation = {
-		resourceType: 'org',
-		resourceId: 'org-1',
-		label: '@work',
-		grantId: 'g-1',
-		href: null,
-		permissions: ['chat:create'],
-	}
-	const root = profile('root', null, 1, { grants: [creation] })
-	const { selected, choices } = profileTokenScopes(root)
-	expect(choices).toEqual([
-		'chat:create',
-		'chat:delete',
-		'chat:manage_access',
-		'chat:read',
-		'chat:write',
-		'org:execute',
-		'org:read',
-	])
-	expect([...selected].sort()).toEqual([
-		'chat:create',
-		'chat:read',
-		'org:execute',
-		'org:read',
-	])
+test.each(['chat:create', 'chat:dm'])(
+	'%s tokens include read and offer every other room action as opt-in',
+	(permission) => {
+		const creation = {
+			resourceType: 'org',
+			resourceId: 'org-1',
+			label: '@work',
+			grantId: 'g-1',
+			href: null,
+			permissions: [permission],
+		}
+		const root = profile('root', null, 1, { grants: [creation] })
+		const { selected, choices } = profileTokenScopes(root)
+		expect(choices).toEqual(
+			[permission, ...chatRoomPermissions, 'org:execute', 'org:read'].sort(),
+		)
+		expect([...selected].sort()).toEqual([
+			permission,
+			'chat:read',
+			'org:execute',
+			'org:read',
+		])
+	},
+)
+
+test('hidden rooms cannot pass to a sub-profile and room grants alone do not offer extra token scopes', () => {
 	const room = {
 		resourceType: 'chat',
 		resourceId: 'room-1',

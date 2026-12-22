@@ -25,6 +25,7 @@ import type { RecordingRenderer } from './transcript.tsx'
 
 export function ThreadPanel({
 	id,
+	target,
 	session,
 	snapshot,
 	onClose,
@@ -32,6 +33,7 @@ export function ThreadPanel({
 	onMissing,
 }: {
 	id: number
+	target?: number
 	session: ChatSession
 	snapshot: ChatSnapshot
 	onClose: () => void
@@ -39,31 +41,59 @@ export function ThreadPanel({
 	onMissing: (sequence: number) => void
 }) {
 	const [feed] = useState(() => new ThreadFeed(session, id))
-	const { root, messages, pending, hasMore, failed } = useSyncExternalStore(
-		feed.subscribe,
-		feed.read,
-		feed.read,
-	)
-	useResourceLifetime(() => feed.start(), [feed])
+	const { root, messages, earlier, pending, hasMore, failed } =
+		useSyncExternalStore(feed.subscribe, feed.read, feed.read)
+	useResourceLifetime(() => feed.start(target), [feed, target])
 	const composer = useRef<ComposerHandle>(null)
 	const list = useRef<HTMLDivElement>(null)
+	const content = useRef<HTMLDivElement>(null)
 	const anchor = useRef<{ height: number; top: number; first?: number } | null>(
 		null,
 	)
 	const following = useRef(true)
+	const focused = useRef<{ item: HTMLElement; top: number } | null>(null)
 	const first = messages[0]?.sequence
 	const last = messages.at(-1)?.sequence
+	const ready =
+		target &&
+		(earlier?.sequence === target ||
+			messages.some((m) => m.sequence === target))
 	const { room, self, paused } = snapshot
-	const writable = room.canWrite && !paused
 	const link = new URL(room.href, location.origin)
 	// Sign-in and account switching can only carry the path and query forward.
 	link.searchParams.set('focus', 'thread-' + id)
 
 	function end() {
+		focused.current = null
 		const node = list.current
 		if (node) node.scrollTop = node.scrollHeight
 		following.current = true
 	}
+	function reveal(item: HTMLElement) {
+		const scroller = list.current
+		if (!scroller) return
+		// The choices follow the text and attachments, including in tall posts.
+		item.scrollIntoView({
+			block: item.offsetHeight > scroller.clientHeight ? 'end' : 'center',
+		})
+		focused.current = { item, top: scroller.scrollTop }
+		following.current = false
+	}
+	// Previews and recordings often acquire their dimensions after the message.
+	// Keep the latest decision in view unless the reader scrolled back.
+	useLayoutMeasure(() => {
+		const scroller = list.current
+		const inner = content.current
+		if (!scroller || !inner) return
+		const observer = new ResizeObserver(() => {
+			if (anchor.current) return
+			if (focused.current?.item.isConnected) reveal(focused.current.item)
+			else if (following.current) end()
+		})
+		observer.observe(inner)
+		observer.observe(scroller)
+		return () => observer.disconnect()
+	}, [root?.sequence])
 	useLayoutMeasure(() => {
 		const node = list.current
 		if (!node) return
@@ -73,8 +103,15 @@ export function ThreadPanel({
 			anchor.current = null
 		} else if (following.current) end()
 	}, [first, last, root?.sequence])
+	useLayoutMeasure(() => {
+		anchor.current = null
+		focused.current = null
+		if (!target) return end()
+		if (ready) open(target)
+	}, [target, ready])
 
 	function older() {
+		focused.current = null
 		const node = list.current
 		if (first && node)
 			anchor.current = { height: node.scrollHeight, top: node.scrollTop, first }
@@ -85,7 +122,7 @@ export function ThreadPanel({
 			'#thread-message-' + sequence,
 		)
 		if (!node) return onMissing(sequence)
-		node.scrollIntoView({ block: 'center' })
+		reveal(node)
 		node.focus({ preventScroll: true })
 	}
 	function reply(item: ChatMessage) {
@@ -107,7 +144,8 @@ export function ThreadPanel({
 					hour: 'numeric',
 					minute: '2-digit',
 				})}
-				writable={writable}
+				room={room}
+				paused={paused}
 				original={
 					!original && item.replyTo
 						? messages.find((m) => m.sequence === item.replyTo)
@@ -171,12 +209,14 @@ export function ThreadPanel({
 				}}
 				onScroll={(e) => {
 					const node = e.currentTarget
+					if (focused.current?.top === node.scrollTop) return
+					focused.current = null
 					following.current =
 						node.scrollHeight - node.scrollTop - node.clientHeight < 24
 				}}
 			>
 				{root ? (
-					<>
+					<div ref={content}>
 						<div
 							css={{ paddingBlock: spacing.sm, background: colors.background }}
 						>
@@ -186,6 +226,7 @@ export function ThreadPanel({
 								<div css={{ padding: spacing.md }}>
 									{renderRecording?.(
 										root,
+										room,
 										snapshot.events.findLast(
 											(
 												event,
@@ -228,15 +269,30 @@ export function ThreadPanel({
 							) : null}
 						</Inline>
 						<div role="log" aria-label="Thread replies" aria-live="polite">
+							{earlier ? (
+								<>
+									{renderMessage(earlier)}
+									<p
+										css={{
+											...muted,
+											marginInline: spacing.md,
+											paddingBlock: spacing.sm,
+											borderTop: '1px solid ' + colors.borderSubtle,
+										}}
+									>
+										Recent replies
+									</p>
+								</>
+							) : null}
 							{messages.map((message) => renderMessage(message))}
 						</div>
-						{!messages.length && writable ? (
+						{!messages.length && room.actions.includes('thread') && !paused ? (
 							<p css={{ ...muted, padding: spacing.md }}>
 								Reply here to keep the discussion together. Everyone with access
 								to this conversation can read the thread.
 							</p>
 						) : null}
-					</>
+					</div>
 				) : pending ? (
 					<div css={{ padding: spacing.lg }}>
 						<LoadingIndicator label="Opening thread" />

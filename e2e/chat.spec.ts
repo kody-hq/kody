@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { clearAuthRateLimitsInE2eDatabase } from './d1-utils.ts'
+import {
+	clearAuthRateLimitsInE2eDatabase,
+	executeE2eD1Command,
+} from './d1-utils.ts'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 // Only simulated media. The test must never request the developer's real devices.
@@ -10,6 +14,106 @@ test.use({
 			'--use-fake-ui-for-media-stream',
 		],
 	},
+})
+
+function optIntoExperiments(email: string) {
+	executeE2eD1Command(
+		`UPDATE users SET experiments_opt_in=1 WHERE stable_user_id='${seedStableUserIdFromEmail(email)}'`,
+	)
+}
+
+test('Chat stays private until opt-in and keeps the composer and approval in view as images arrive', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'review-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.setViewportSize({ width: 1360, height: 570 })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('link', { name: /^Chat(?: Experiment)?$/ }),
+	).toHaveCount(0)
+	await expect(page.getByRole('button', { name: 'Create room' })).toHaveCount(0)
+	await page.getByRole('button', { name: 'Turn on Kody Chat' }).click()
+	await expect(
+		page.getByRole('link', { name: 'Chat Experiment' }),
+	).toBeVisible()
+	await expect(
+		page.getByRole('region', { name: 'Kody Chat' }).getByText('Experimental'),
+	).toBeVisible()
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Mobile review')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	const message = page.getByRole('textbox', { name: 'Message', exact: true })
+	await message.fill('Will this framing work with the score?')
+	await message.press('Enter')
+	await page.getByRole('button', { name: /Start a thread on / }).click()
+	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
+	await reply.pressSequentially(
+		'@' + username + ' Which portrait should we use?',
+	)
+	await expect(reply).toBeFocused()
+	await expect(reply).toHaveValue(
+		'@' + username + ' Which portrait should we use?',
+	)
+	const image = await page.evaluate(() => {
+		const canvas = document.createElement('canvas')
+		canvas.width = 80
+		canvas.height = 200
+		return canvas.toDataURL().split(',')[1]!
+	})
+	await dialog.locator('input[type=file]').setInputFiles(
+		['framed.png', 'center.png'].map((name) => ({
+			name,
+			mimeType: 'image/png',
+			buffer: Buffer.from(image, 'base64'),
+		})),
+	)
+	await dialog.getByRole('button', { name: 'Ask a question' }).click()
+	const ask = page.getByRole('dialog', { name: 'Ask a question' })
+	await ask.getByPlaceholder('@username').fill(username)
+	await ask.getByLabel('Choice 1').fill('Framed')
+	await ask.getByLabel('Choice 2').fill('Centered')
+	await ask.getByRole('checkbox', { name: /require human approval/i }).check()
+	await ask.getByRole('button', { name: 'Add question' }).click()
+	let release!: () => void
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	await page.route('**/chat-assets/**', async (route) => {
+		await gate
+		await route.continue()
+	})
+	const thread = page.getByRole('dialog', { name: 'Thread' })
+	const choice = thread.getByRole('button', { name: 'Centered' })
+	try {
+		await thread.getByRole('button', { name: 'Send reply' }).click()
+		await expect(choice).toBeInViewport()
+	} finally {
+		release()
+	}
+	const images = thread.getByRole('log').locator('img')
+	await expect(images).toHaveCount(2)
+	await expect
+		.poll(() =>
+			images.evaluateAll((nodes) =>
+				nodes.every(
+					(n) =>
+						n instanceof HTMLImageElement && n.complete && n.naturalHeight > 0,
+				),
+			),
+		)
+		.toBe(true)
+	await expect(choice).toBeInViewport({ ratio: 0.95 })
+	await expect(thread).toHaveJSProperty('scrollLeft', 0)
 })
 
 test('a partner in another workspace reviews a file, answers in real time and replays a live broadcast', async ({
@@ -29,6 +133,8 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		username: 'builder-' + suffix,
 		email: 'builder-' + suffix + '@example.com',
 	})
+	optIntoExperiments(owner.email)
+	optIntoExperiments(partner.email)
 	await login({ ...owner, mode: 'login' })
 	await page.setViewportSize({ width: 1440, height: 950 })
 	await page.goto(`/@${owner.username}/-/chat`)
@@ -73,6 +179,49 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await waitForClientHydration(mobile)
 		await expect(page.getByText('2 online', { exact: true })).toBeVisible()
 		const message = page.getByRole('textbox', { name: 'Message', exact: true })
+		// An incoming typing lease reserves its own line even on mobile.
+		// Track layout shifts with and without recent input and measure the
+		// composer directly so user-triggered shifts also fail the test.
+		const otherComposer = mobile.getByRole('textbox', {
+			name: 'Message',
+			exact: true,
+		})
+		const typing = mobile
+			.getByRole('status')
+			.filter({ hasText: owner.username + ' is typing' })
+		const composerBefore = await otherComposer.boundingBox()
+		await mobile.evaluate(() => {
+			const records: Array<PerformanceEntry> = []
+			const observer = new PerformanceObserver((list) =>
+				records.push(...list.getEntries()),
+			)
+			observer.observe({ type: 'layout-shift' })
+			Object.assign(window, {
+				typingShifts: () => {
+					observer.disconnect()
+					return records.map(
+						(r) => (r as PerformanceEntry & { value: number }).value,
+					)
+				},
+			})
+		})
+		await message.fill('draft visible only to the sender')
+		await expect(typing).toBeVisible()
+		await expect(
+			mobile.getByText('draft visible only to the sender'),
+		).toHaveCount(0)
+		expect(await otherComposer.boundingBox()).toEqual(composerBefore)
+		await message.fill('')
+		await expect(typing).toHaveCount(0)
+		expect(await otherComposer.boundingBox()).toEqual(composerBefore)
+		expect(
+			await mobile.evaluate(() =>
+				(
+					window as Window &
+						typeof globalThis & { typingShifts: () => Array<number> }
+				).typingShifts(),
+			),
+		).toEqual([])
 		await message.fill('Use the sunset colors for the new scene?')
 		await page
 			.locator('input[type=file][aria-label="Attach files"]')
@@ -135,7 +284,12 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await mobileThread
 			.getByRole('textbox', { name: 'Reply in thread' })
 			.fill('The pier is ready.')
+		const threadTyping = thread
+			.getByRole('status')
+			.filter({ hasText: partner.username + ' is typing' })
+		await expect(threadTyping).toBeVisible()
 		await mobileThread.getByRole('button', { name: 'Send reply' }).click()
+		await expect(threadTyping).toHaveCount(0)
 		await expect(thread.getByRole('log')).toContainText('The pier is ready.')
 		await mobileThread.getByRole('button', { name: 'Close thread' }).click()
 		await thread.getByRole('button', { name: 'Close thread' }).click()
@@ -236,6 +390,7 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		username,
 		email: username + '@example.com',
 	})
+	optIntoExperiments(owner.email)
 	await login({ ...owner, mode: 'login' })
 	await page.goto('/@' + username + '/-/chat')
 	await waitForClientHydration(page)
@@ -314,6 +469,7 @@ test('a browser tab stays private until confirmation and its thread survives the
 		username,
 		email: username + '@example.com',
 	})
+	optIntoExperiments(owner.email)
 	await login({ ...owner, mode: 'login' })
 	await page.goto('/@' + username + '/-/chat')
 	await waitForClientHydration(page)
@@ -447,4 +603,91 @@ test('a browser tab stays private until confirmation and its thread survives the
 		)
 		.toBeGreaterThan(0)
 	await expect(draft).toHaveValue('One more pass')
+})
+
+test('a historical transcript stays inert, loads on demand and starts a real thread', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'archive-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	optIntoExperiments(owner.email)
+	await login({ ...owner, mode: 'login' })
+	await page.setViewportSize({ width: 390, height: 760 })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Private archive')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	await page.getByRole('button', { name: 'Show participants' }).click()
+	await dialog.getByRole('button', { name: 'Import transcript' }).click()
+	const form = page.getByRole('dialog', { name: 'Import transcript' })
+	const source =
+		'Archivist: @' +
+		username +
+		' Can you approve?\nUnknown: [Lens] <b>verbatim</b>\nAlex: I use the [lens].\n'
+	const transcript =
+		source + '💡 lines of dialogue\n'.repeat(10000) + 'Last line'
+	const assets: Array<string> = []
+	page.on('request', (req) => {
+		if (req.url().includes('/chat-assets/')) assets.push(req.url())
+	})
+	const file = form.getByLabel('Transcript file')
+	await file.setInputFiles({
+		name: 'No.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.alloc(0),
+	})
+	await expect(form.getByRole('alert')).toContainText('nonempty')
+	await file.setInputFiles({
+		name: 'Lens review.md',
+		mimeType: 'text/markdown',
+		buffer: Buffer.from(transcript),
+	})
+	await expect(form.getByLabel('Conversation title')).toHaveValue('Lens review')
+	await form.getByLabel('Source', { exact: true }).fill('Field notes')
+	await form.getByLabel(/Original date/).fill('2026-02-14')
+	await form.getByRole('button', { name: 'Import conversation' }).click()
+	await expect(form).toHaveCount(0)
+	const log = page.getByRole('log')
+	await expect(log).toContainText('2026-02-14')
+	await expect(log).toContainText('Field notes')
+	await expect(log).not.toContainText('Can you approve?')
+	await expect(log.getByRole('article')).toHaveCount(0)
+	await page.reload()
+	await waitForClientHydration(page)
+	const read = log.getByRole('button', { name: 'Read transcript' })
+	await expect(read).toBeVisible()
+	expect(assets).toEqual([])
+	await read.click()
+	const reader = page.getByRole('dialog', { name: 'Lens review' })
+	const text = reader.getByRole('region', { name: 'Transcript text' })
+	await expect(text).toContainText('<b>verbatim</b>')
+	await expect(text).toContainText('Last line')
+	expect(assets).toHaveLength(1)
+	const find = reader.getByRole('searchbox')
+	await find.fill('[lens]')
+	await expect(text.locator('mark')).toHaveText('[Lens]')
+	await find.press('Enter')
+	await expect(text.locator('mark')).toHaveText('[lens]')
+	await find.fill('Last line')
+	await expect(text.locator('mark')).toBeInViewport()
+	await reader.getByRole('button', { name: 'Close' }).click()
+	await log.getByRole('button', { name: 'Start a thread' }).click()
+	const thread = page.getByRole('dialog', { name: 'Thread' })
+	await expect(thread).toContainText('Lens review')
+	const reply = thread.getByRole('textbox', { name: 'Reply in thread' })
+	await reply.fill('Following up in the present.')
+	await reply.press('Enter')
+	await expect(thread.getByRole('log')).toContainText(
+		'Following up in the present.',
+	)
+	await thread.getByRole('button', { name: 'Close thread' }).click()
+	await expect(log.getByRole('button', { name: '1 reply' })).toBeVisible()
 })

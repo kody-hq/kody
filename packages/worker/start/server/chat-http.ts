@@ -23,12 +23,13 @@ const privateHeaders = {
 async function browserRoom(
 	request: Request,
 	{ orgSlug, roomId }: z.infer<typeof roomScope>,
+	permission: 'chat:read' | 'chat:download' = 'chat:read',
 ) {
 	return withWebsiteRead(
 		{ scope: { orgSlug, requireMembership: false } },
 		async (context) => {
 			const [viewer, session] = await Promise.all([
-				chatAccess(websiteCapabilityContext(context), roomId),
+				chatAccess(websiteCapabilityContext(context), roomId, permission),
 				chatBrowserSession(request, context.user.request),
 			])
 			return {
@@ -85,6 +86,7 @@ export async function chatAssetHttp({
 		const { room, env, session, viewer } = await browserRoom(
 			request,
 			parsed.data,
+			'chat:download',
 		)
 		const id = parsed.data.attachmentId
 		const recording =
@@ -141,7 +143,15 @@ export async function chatAssetHttp({
 						recording,
 						offset,
 						length,
-						hasAccess: () => canReceiveChat(env, session, viewer.room.id),
+						hasAccess: () =>
+							canReceiveChat(
+								env,
+								session,
+								viewer.room.id,
+								viewer.room.actions.includes('read_stream')
+									? ['chat:download', 'chat:read_stream']
+									: ['chat:download'],
+							),
 					})
 		return new Response(body, { status: range ? 206 : 200, headers })
 	} catch {

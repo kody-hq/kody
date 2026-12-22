@@ -15,6 +15,7 @@ import { Inline } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
+import { parseChatFocus } from '#universal/chat-protocol.ts'
 import type {
 	ChatEvent,
 	ChatMessage,
@@ -41,6 +42,7 @@ import {
 
 export type RecordingRenderer = (
 	event: Extract<ChatEvent, { type: 'media' }>,
+	room: ChatSnapshot['room'],
 	transcript?: Extract<ChatEvent, { type: 'media' }>,
 ) => ReactNode
 type Control = Extract<ChatEvent, { type: 'control' }>
@@ -138,7 +140,8 @@ function LinkedMessage({
 					self={snapshot.self}
 					trusted={snapshot.trustedActorIds.includes(message.actor.id)}
 					time={new Date(message.at).toLocaleString()}
-					writable={snapshot.room.canWrite && !snapshot.paused}
+					room={snapshot.room}
+					paused={snapshot.paused}
 					onThread={(id) => {
 						onClose()
 						onThread(id)
@@ -200,10 +203,12 @@ export function Transcript({
 	const pinned = useRef(true)
 	const [atEnd, setAtEnd] = useState(true)
 	const [linked, setLinked] = useState<number | null>(null)
-	const [thread, setThread] = useState<number | null>(null)
-	const openThread = useCallback((id: number) => {
+	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
+		null,
+	)
+	const openThread = useCallback((id: number, target?: number) => {
 		setLinked(null)
-		setThread(id)
+		setThread({ id, target })
 	}, [])
 	const loadingAnchor = useRef<{
 		height: number
@@ -231,7 +236,7 @@ export function Transcript({
 					.read()
 					.snapshot.events.find((e) => e.sequence === sequence)
 				if (found?.type === 'message' && found.threadId)
-					return openThread(found.threadId)
+					return openThread(found.threadId, sequence)
 				setLinked(sequence)
 				return
 			}
@@ -244,12 +249,16 @@ export function Transcript({
 		[session, openThread],
 	)
 	useLayoutMeasure(() => {
-		const match = focus && /^(thread|message)-([1-9]\d*)$/.exec(focus)
-		if (!match) return
-		const sequence = Number(match[2])
-		if (!Number.isSafeInteger(sequence)) return
-		if (match[1] === 'thread') openThread(sequence)
-		else openMessage(sequence)
+		const target = focus ? parseChatFocus(focus) : undefined
+		if (target?.thread) return openThread(target.thread, target.message)
+		setThread(null)
+		setLinked(null)
+		const sequence = target?.message
+		if (!sequence) return
+		if (!thread && !linked) return openMessage(sequence)
+		// On same-room navigation the old dialog still makes the log inert.
+		const frame = requestAnimationFrame(() => openMessage(sequence))
+		return () => cancelAnimationFrame(frame)
 	}, [focus])
 
 	useLayoutMeasure(() => {
@@ -474,7 +483,8 @@ export function Transcript({
 								: event.at.slice(11, 16)
 							: undefined
 					}
-					writable={room.canWrite && !snapshot.paused}
+					room={room}
+					paused={snapshot.paused}
 					onReply={onReply}
 					onOpen={openMessage}
 					onThread={openThread}
@@ -510,6 +520,7 @@ export function Transcript({
 				>
 					{renderRecording?.(
 						event,
+						room,
 						transcriptsBySource.get(event.streamId),
 					) ?? (
 						<span css={muted}>
@@ -524,9 +535,10 @@ export function Transcript({
 
 	function threadAction(event: Extract<ChatEvent, { type: 'media' }>) {
 		const id = event.threadId
-		if (!id || (!event.threadCount && (!room.canWrite || snapshot.paused)))
-			return null
+		if (!id) return null
 		const count = latest.get(id)?.threadPosition ?? event.threadCount
+		if (!count && (snapshot.paused || !room.actions.includes('thread')))
+			return null
 		return (
 			<Button
 				variant="ghost"
@@ -623,9 +635,11 @@ export function Transcript({
 								</>
 							}
 						>
-							{room.kind === 'room'
-								? 'Share an update, ask a question, or bring an agent into the room.'
-								: 'Only the two of you and your connected agents can take part.'}
+							{room.kind === 'direct'
+								? 'Only the two of you and your connected agents can take part.'
+								: room.canWrite && !snapshot.paused
+									? 'Share an update or bring an agent into the room.'
+									: 'Messages from people and agents will appear here.'}
 						</ChatEmpty>
 					) : null}
 					{rows}
@@ -634,7 +648,7 @@ export function Transcript({
 							key={event.streamId}
 							css={{ padding: spacing.md, overflowWrap: 'anywhere' }}
 						>
-							{renderRecording?.(event) ?? (
+							{renderRecording?.(event, room) ?? (
 								<span css={muted}>
 									<bdi>{event.actor.name}</bdi> is live
 								</span>
@@ -680,8 +694,9 @@ export function Transcript({
 			    The server can render the history without the thread reader. */}
 			{!import.meta.env.SSR && thread ? (
 				<ThreadPanel
-					key={thread}
-					id={thread}
+					key={thread.id}
+					id={thread.id}
+					target={thread.target}
 					snapshot={snapshot}
 					session={session}
 					renderRecording={renderRecording}

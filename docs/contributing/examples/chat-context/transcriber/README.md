@@ -12,7 +12,8 @@ never a person.
 1. Replace `@your-org`, the example room UUID and the participant ID of 32 ones
    throughout this directory. Use the actual `actor.id` in a recording event.
    Keep [settings.ts](./settings.ts) and [package.json](./package.json) in sync.
-2. Use a dedicated profile with `chat:read` and `chat:write` for that room. Run
+2. Use a dedicated profile with `chat:read`, `chat:events`, `chat:read_stream`,
+   `chat:download` and `chat:transcribe` for that room. Run
    `kody dev check --offline`. Publish in the same workspace. Invoke `./inspect`
    with a real final notice to check source access without sending any audio.
 3. Obtain consent from the participants for recording, processing and retention.

@@ -53,6 +53,7 @@ const queueMessage = z
 			!message.media ||
 			message.topic === 'chat.media' ||
 			message.topic === 'chat.stream' ||
+			message.topic === 'chat.imported' ||
 			message.topic === 'chat.transcript',
 	)
 	.refine((message) =>
@@ -111,6 +112,7 @@ export async function dispatchChatNotice(input: {
 		media:
 			input.type === 'media' ||
 			input.type === 'stream' ||
+			input.type === 'imported' ||
 			input.type === 'transcript'
 				? input.media
 				: undefined,

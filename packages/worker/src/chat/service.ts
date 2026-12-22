@@ -3,6 +3,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import type { z } from 'zod'
+import type { ChatRoomPermission } from '@kody-internal/shared/org-permissions.ts'
 import { defaultExecutionResponseLimitBytes } from '@kody-internal/shared/execution-result-limit.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -44,13 +45,21 @@ import {
 	createChatRoom,
 	inviteChatPerson,
 } from './directory.ts'
-import { chatTeamSlugs, resolveChatMentions } from './mentions.ts'
+import {
+	chatTeamSlugs,
+	mentionTargets,
+	resolveChatMentions,
+} from './mentions.ts'
 import { chatRoomRpc } from './room-client.ts'
+import { chatEnabled, requireChatEnabled } from './feature.ts'
 
 export async function listChat(ctx: CapabilityContext, includeUnread = false) {
 	const { env, callerContext } = ctx
 	const request = requireMcpRequest(callerContext)
-	const access = await computeEffectivePermissions({ env, request })
+	const [access] = await Promise.all([
+		computeEffectivePermissions({ env, request }),
+		requireChatEnabled(env.APP_DB, request),
+	])
 	const rooms = await listChatRooms(env, request, access)
 	if (includeUnread) {
 		const { userId } = requireActor(request)
@@ -88,10 +97,29 @@ export async function loadChatWorkspace(
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
 	const { userId } = requireActor(request)
-	const access = await computeEffectivePermissions({ env: ctx.env, request })
+	const [access, enabled] = await Promise.all([
+		computeEffectivePermissions({ env: ctx.env, request }),
+		chatEnabled(ctx.env.APP_DB, request),
+	])
+	if (!enabled)
+		return {
+			enabled: false as const,
+			rooms: [],
+			canCreate: false,
+			canDirect: false,
+			snapshot: null,
+		}
 	const canCreate = checkPermission(access, 'chat:create').allowed
+	const canDirect = checkPermission(access, 'chat:dm').allowed
 	const rooms = await listChatRooms(ctx.env, request, access)
-	if (!roomId) return { rooms, canCreate, snapshot: null }
+	if (!roomId)
+		return {
+			enabled: true as const,
+			rooms,
+			canCreate,
+			canDirect,
+			snapshot: null,
+		}
 	const room = rooms.find((item) => item.id === roomId)
 	if (!room) throw new McpCallerError('Chat room unavailable.')
 	const viewer: ChatViewer = {
@@ -104,7 +132,7 @@ export async function loadChatWorkspace(
 		room_id: roomId,
 		transcript: true,
 	})
-	return { rooms, canCreate, snapshot }
+	return { enabled: true as const, rooms, canCreate, canDirect, snapshot }
 }
 
 export async function readChat(
@@ -178,7 +206,10 @@ async function readRoom(
 			},
 			() => room.read(viewer, input, proof),
 		),
-		viewer.room.kind === 'room' && !input.wait_ms && !input.before
+		viewer.room.kind === 'room' &&
+		viewer.room.actions.includes('mention_team') &&
+		!input.wait_ms &&
+		!input.before
 			? chatTeamSlugs(ctx.env, request)
 			: [],
 	])
@@ -250,7 +281,7 @@ export async function downloadChat(
 	ctx: CapabilityContext,
 	input: z.infer<typeof chatDownloadInput>,
 ) {
-	const viewer = await chatAccess(ctx, input.room_id)
+	const viewer = await chatAccess(ctx, input.room_id, 'chat:download')
 	const maxLength =
 		ctx.openApiPrincipal?.kind === 'mcp' ? mcpChunkBytes : chatChunkBytes
 	return withDeadline(
@@ -270,7 +301,7 @@ export async function readChatStream(
 	input: z.infer<typeof chatStreamReadInput>,
 	browser?: ChatSession,
 ) {
-	const viewer = await chatAccess(ctx, input.room_id)
+	const viewer = await chatAccess(ctx, input.room_id, 'chat:read_stream')
 	const proof = input.wait_ms
 		? sessionProof(ctx, input.wait_ms, browser)
 		: undefined
@@ -290,22 +321,60 @@ export async function readChatStream(
 	)
 }
 
-function requiredPermission(action: Exclude<ChatAction, { type: 'create' }>) {
+// The surface gate accepts alternatives. Here every required permission
+// must hold on this exact room, including its profile and token limits.
+function requiredPermissions(
+	action: Exclude<ChatAction, { type: 'create' }>,
+): Array<ChatRoomPermission> {
 	switch (action.type) {
 		case 'delete':
-			return 'chat:delete'
+			return ['chat:delete']
 		case 'invite':
-			return 'chat:manage_access'
+			return ['chat:manage_access']
 		case 'join':
+			// A previously allowed bot may have to rejoin without announcing itself.
+			return []
+		case 'activity':
+			return ['chat:presence', 'chat:activity']
 		case 'subscribe':
+			return action.mode === 'muted' ? [] : ['chat:subscribe']
 		case 'seen':
-			return 'chat:read'
+			return []
+		case 'upload':
+			return ['chat:upload']
+		case 'react':
+			return ['chat:react']
+		case 'answer':
+			// The room chooses answer or approve from the original question.
+			return []
+		case 'stream':
+			// The room also checks the stored stream type on an empty final part.
+			if (action.archive) return ['chat:import', 'chat:upload']
+			if (action.cues) return ['chat:transcribe']
+			return action.attachment_id ? ['chat:stream', 'chat:upload'] : []
+		case 'send': {
+			const needed: Array<ChatRoomPermission> = [
+				action.thread_id ? 'chat:thread' : 'chat:write',
+			]
+			if (action.attachments?.length) needed.push('chat:upload')
+			if (action.question)
+				needed.push(
+					action.question.approval ? 'chat:request_approval' : 'chat:ask',
+				)
+			if (action.text?.includes('@')) {
+				const { usernames, teams } = mentionTargets(action.text)
+				if (usernames.size) needed.push('chat:mention')
+				if (teams.size) needed.push('chat:mention_team')
+			}
+			return needed
+		}
 		case 'control':
-			return action.action === 'pause' || action.action === 'resume'
-				? 'chat:write'
-				: 'chat:read'
-		default:
-			return 'chat:write'
+			if (action.action === 'pause') return ['chat:pause']
+			if (action.action === 'trust') return ['chat:trust']
+			// Only the original holder can release a pause. A person can always
+			// mute, leave, withdraw trust, or stop their own agent. Controlling
+			// anyone else's agent requires chat:moderate in the room.
+			return []
 	}
 }
 
@@ -343,7 +412,7 @@ async function apply(
 	const viewer = await chatAccess(
 		ctx,
 		action.room_id,
-		requiredPermission(action),
+		requiredPermissions(action),
 	)
 	const room = chatRoomRpc(ctx.env, viewer.orgId, viewer.room.id)
 	return withDeadline(
@@ -361,7 +430,14 @@ async function apply(
 					// Keep the caller's authority and the standard grant writer here.
 					return room.command(viewer, { ...action, username }, async () => {
 						try {
-							return { invitee: await inviteChatPerson(ctx, viewer, username) }
+							return {
+								invitee: await inviteChatPerson(
+									ctx,
+									viewer,
+									username,
+									action.preset,
+								),
+							}
 						} catch (error) {
 							if (isMcpCallerError(error) && error instanceof Error)
 								return { error: error.message }

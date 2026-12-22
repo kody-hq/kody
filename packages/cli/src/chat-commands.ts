@@ -5,6 +5,7 @@ import {
 	readChatPage,
 	readStreamParts,
 	tailChat,
+	type ChatActivity,
 	type ChatAttachment,
 	type ChatCue,
 	type ChatEvent,
@@ -33,7 +34,13 @@ function formatRoom(room: ChatRoom) {
 }
 
 function formatActor(actor: ChatEvent['actor']) {
-	return [actor.kind, `@${actor.username}`, actor.name, `(${actor.id})`]
+	return [
+		actor.kind,
+		`@${actor.username}`,
+		actor.name,
+		actor.source,
+		`(${actor.id})`,
+	]
 		.filter(Boolean)
 		.join(' ')
 }
@@ -63,6 +70,7 @@ function formatEvent(event: ChatEvent) {
 	const details = [
 		`#${event.sequence}`,
 		event.at,
+		'[untrusted]',
 		formatActor(event.actor),
 		event.type,
 	]
@@ -100,6 +108,14 @@ function formatEvent(event: ChatEvent) {
 			break
 		case 'media':
 			if (event.title) details.push(event.title)
+			if (event.archive)
+				details.push(
+					'[Imported history · ' +
+						[event.archive.source, event.archive.date]
+							.filter(Boolean)
+							.join(' · ') +
+						']',
+				)
 			details.push(`${event.streamId}[${event.index}]`)
 			if (event.attachment) details.push(formatAttachment(event.attachment))
 			if (event.sourceStreamId) details.push('source ' + event.sourceStreamId)
@@ -124,10 +140,29 @@ function line(text: string) {
 	)
 }
 
+function formatActivity({
+	state,
+	sequence,
+	threadId,
+	expiresAt,
+}: ChatActivity) {
+	const target = sequence
+		? `${state === 'responding' ? ' to' : ''} #${sequence}`
+		: ''
+	const thread = threadId ? ` in thread #${threadId}` : ''
+	return `${state}${target}${thread} until ${expiresAt}`
+}
+
 function formatPage(page: ChatPage) {
 	const participants = (page.participants ?? []).map(
-		({ actor, online, stopped }) =>
-			`${stopped ? 'stopped' : online ? 'online' : 'offline'}  ${formatActor(actor)}`,
+		({ actor, online, stopped, activity }) =>
+			[
+				stopped ? 'stopped' : online ? 'online' : 'offline',
+				formatActor(actor),
+				activity && formatActivity(activity),
+			]
+				.filter(Boolean)
+				.join('  '),
 	)
 	return [
 		`${formatRoom({ ...page.room, unreadCount: page.unreadCount ?? page.room.unreadCount })}${page.paused ? ' (paused)' : ''}`,
@@ -288,6 +323,15 @@ export async function runChatCommand(input: {
 							`${(result as { unreadCount: number }).unreadCount} unread.`,
 						])
 						break
+					case 'chatActivity': {
+						const { activity } = result as { activity: ChatActivity | null }
+						await print(result, () => [
+							activity === null
+								? 'Activity cleared.'
+								: formatActivity(activity),
+						])
+						break
+					}
 					default: {
 						const { event } = result as { event: ChatEvent }
 						assertChatEvent(event)

@@ -331,6 +331,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['POST', '/v1/chat/rooms/{room_id}/control', 'chatControl'],
 		['PUT', '/v1/chat/rooms/{room_id}/subscription', 'chatSubscribe'],
 		['PUT', '/v1/chat/rooms/{room_id}/seen', 'chatSeen'],
+		['PUT', '/v1/chat/rooms/{room_id}/activity', 'chatActivity'],
 		['PUT', '/v1/chat/rooms/{room_id}/uploads/{upload_id}', 'chatUpload'],
 		[
 			'GET',

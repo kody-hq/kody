@@ -11,6 +11,8 @@ export class ChatInbox {
 	}
 
 	preference(viewer: ChatViewer): Preference {
+		if (!viewer.room.actions.includes('subscribe'))
+			return { mode: 'muted', seen: 0, since: 0 }
 		return (
 			this.sql
 				.exec<Preference>(

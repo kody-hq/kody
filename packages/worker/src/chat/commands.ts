@@ -1,6 +1,7 @@
 import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
+	ChatActivity,
 	ChatEvent,
 	ChatMessage,
 } from '#universal/kody-chat.ts'
@@ -76,18 +77,31 @@ export class ChatCommands {
 	}
 
 	join(viewer: ChatViewer) {
-		if (this.members.join(viewer)) this.control(viewer, 'join', viewer.actor.id)
+		// Every publisher is identifiable and stoppable. A profile without
+		// presence rights never emits a separate arrival or a heartbeat.
+		if (this.members.join(viewer) && viewer.room.actions.includes('presence'))
+			this.control(viewer, 'join', viewer.actor.id)
 	}
 
 	apply(viewer: ChatViewer, command: RoomCommand, recipients: Recipients = {}) {
 		this.members.check(viewer)
 		const { inbox } = this.history
 		switch (command.type) {
+			case 'activity':
+				return this.activity(viewer, command)
 			case 'subscribe':
 				return inbox.subscribe(viewer, command.mode, this.history.head)
 			case 'seen':
 				return inbox.markSeen(viewer, command.sequence, this.history.head)
 			case 'join':
+				if (
+					!viewer.room.actions.includes('presence') &&
+					!(
+						viewer.actor.kind === 'agent' &&
+						this.members.check(viewer)?.state === 'away'
+					)
+				)
+					throw new McpCallerError('Joining a room requires chat:presence.')
 				this.join(viewer)
 				return { room: viewer.room }
 			case 'create':
@@ -137,7 +151,11 @@ export class ChatCommands {
 			}
 			default:
 				this.members.check(viewer, true)
-				this.join(viewer)
+				// Record the authenticated publisher for owner controls, but never
+				// announce a synthetic arrival for a historical import.
+				if (command.type === 'stream' && command.archive)
+					this.members.join(viewer)
+				else this.join(viewer)
 				switch (command.type) {
 					case 'send':
 						return { event: this.send(viewer, command, recipients) }
@@ -149,6 +167,54 @@ export class ChatCommands {
 						return { event: this.stream(viewer, command) }
 				}
 		}
+	}
+
+	private activity(viewer: ChatViewer, command: Action<'activity'>) {
+		const { state, thread_id: threadId, sequence } = command
+		const { actor } = viewer
+		if (this.members.check(viewer, true)?.state !== 'joined')
+			throw new McpCallerError('Join this room before sharing activity.')
+		if (state === 'idle') {
+			if (sequence)
+				throw new McpCallerError('Omit sequence when clearing activity.')
+			this.members.clearActivity(actor.id, threadId)
+			return { activity: null }
+		}
+		if ((state === 'typing') !== (actor.kind === 'human'))
+			throw new McpCallerError(
+				'Typing is for people. Agents can acknowledge a message or signal a reply.',
+			)
+		if (
+			(state === 'acknowledged' && !sequence) ||
+			(state === 'typing' && sequence)
+		)
+			throw new McpCallerError(
+				'Acknowledge a message by sequence. Omit sequence when typing.',
+			)
+		if (threadId) this.history.root(threadId)
+		if (sequence) {
+			const message = this.history.message(sequence)
+			if (message.threadId !== threadId && message.sequence !== threadId)
+				throw new McpCallerError(
+					'Choose a message in this conversation or thread.',
+				)
+		}
+		const now = Date.now()
+		const ttl = { typing: 6_000, acknowledged: 30_000, responding: 60_000 }[
+			state
+		]
+		const activity: ChatActivity = {
+			state,
+			threadId,
+			sequence,
+			expiresAt: new Date(now + ttl).toISOString(),
+		}
+		const changed = this.members.activity(actor.id, activity, now)
+		// Only explicit agent intent is subscribable. Human typing, idle, and
+		// repeated heartbeats never turn into notifications or room events.
+		if (changed && state !== 'typing')
+			this.history.outbox.activity(viewer, now, threadId)
+		return { activity }
 	}
 
 	private send(
@@ -244,6 +310,11 @@ export class ChatCommands {
 		if (question.approval && viewer.actor.kind !== 'human')
 			throw new McpCallerError(
 				'Only the addressed person can approve in the Kody website.',
+			)
+		const permission = question.approval ? 'approve' : 'answer'
+		if (!viewer.room.actions.includes(permission))
+			throw new McpCallerError(
+				`This question requires chat:${permission} in this room.`,
 			)
 		if (row.answer !== null) {
 			const prior = this.history.event(row.answer)
@@ -354,7 +425,21 @@ export class ChatCommands {
 			audio_layout,
 			source_stream_id,
 			cues,
+			archive,
 		} = command
+		if (
+			archive &&
+			(index !== 0 ||
+				!id ||
+				!title ||
+				!final ||
+				cues ||
+				source_stream_id ||
+				audio_layout)
+		)
+			throw new McpCallerError(
+				'Import a titled conversation with one completed text attachment, index 0 and final true.',
+			)
 		if (index && (source_stream_id || audio_layout))
 			throw new McpCallerError(
 				'Set the source recording or audio layout on part zero only.',
@@ -377,6 +462,17 @@ export class ChatCommands {
 			throw new McpCallerError('Set the stream title on part zero only.')
 		const { sql } = this.history
 		const receipt = `media:${streamId}:${index}`
+		const requirePublisher = (mediaType: string | undefined) => {
+			const action = archive
+				? 'import'
+				: mediaType === chatTranscriptType
+					? 'transcribe'
+					: 'stream'
+			if (!interrupted && !viewer.room.actions.includes(action))
+				throw new McpCallerError(
+					`This stream requires chat:${action} in this room.`,
+				)
+		}
 		const prior = this.history.receipt(viewer.actor, receipt)
 		if (prior) {
 			if (
@@ -386,12 +482,14 @@ export class ChatCommands {
 					(prior.title !== title ||
 						prior.sourceStreamId !== source_stream_id ||
 						(!source_stream_id && prior.audioLayout !== audio_layout))) ||
+				JSON.stringify(prior.archive) !== JSON.stringify(archive) ||
 				JSON.stringify(prior.cues) !== JSON.stringify(cues) ||
 				prior.final !== final
 			)
 				throw new McpCallerError(
 					'That part of this stream was already published with different content.',
 				)
+			requirePublisher(prior.mediaType)
 			return prior
 		}
 		const stream = sql
@@ -438,6 +536,15 @@ export class ChatCommands {
 		const mediaType = cues
 			? chatTranscriptType
 			: (attachment?.mediaType ?? stream?.media_type)
+		requirePublisher(mediaType)
+		if (
+			archive &&
+			(!attachment?.bytes ||
+				!/^text\/(plain|markdown)$/i.test(attachment.mediaType))
+		)
+			throw new McpCallerError(
+				'Import a nonempty UTF-8 text/plain or text/markdown transcript.',
+			)
 		if (attachment?.mediaType.toLowerCase() === chatTranscriptType)
 			throw new McpCallerError('Use cues to publish a transcript.')
 		if (audio_layout && !/^(audio|video)\//i.test(mediaType ?? ''))
@@ -498,6 +605,7 @@ export class ChatCommands {
 				...(audioLayout && { audioLayout }),
 				...(sourceStreamId && { sourceStreamId }),
 				...(cues && { cues }),
+				...(archive && { archive }),
 				...(streamTitle && { title: streamTitle }),
 				mediaType,
 				...(interrupted ? { interrupted: true } : {}),

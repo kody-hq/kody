@@ -7,6 +7,7 @@
  * do not bump `orgs.access_epoch`.
  */
 import { grantTableForResource } from '#worker/repos/grants.ts'
+import { grantPermissionsStatement } from '#worker/orgs/grant-permissions.ts'
 import {
 	readStoredOrgPermissions,
 	type OrgPermission,
@@ -316,15 +317,7 @@ export async function insertProfile(
 					row.created_at,
 				),
 		)
-		for (const permission of new Set(grant.permissions)) {
-			statements.push(
-				db
-					.prepare(
-						`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
-					)
-					.bind(grantId, permission),
-			)
-		}
+		statements.push(grantPermissionsStatement(db, grantId, grant.permissions))
 	}
 	await db.batch(statements)
 }

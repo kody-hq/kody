@@ -95,6 +95,7 @@ const roomId = crypto.randomUUID()
 const otherRoomId = crypto.randomUUID()
 const dm = crypto.randomUUID()
 const actorId = 'public-participant'
+const subscriberPermissions = ['chat:read', 'chat:events'] as const
 const notice = {
 	orgId,
 	roomId,
@@ -142,6 +143,7 @@ function setup() {
 			)
 			.run(orgId, person, person === 'owner' ? 'owner' : 'member', now)
 	}
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
 	for (const id of [roomId, otherRoomId, dm]) {
 		sqlite
 			.prepare(`INSERT INTO chat_rooms (org_id, id, name, kind, created_by, direct_user_id, created_at)
@@ -163,28 +165,28 @@ function setup() {
 	function grant(
 		person: string,
 		id: string,
-		permission: 'chat:read' | 'chat:write' | 'package:execute',
+		permission:
+			| 'chat:read'
+			| 'chat:events'
+			| 'chat:write'
+			| 'package:execute'
+			| typeof subscriberPermissions,
 		subject = 'user',
 	) {
 		const grantId = crypto.randomUUID()
+		const permissions =
+			typeof permission === 'string' ? [permission] : permission
+		const resource = permissions[0]!.split(':')[0]!
 		sqlite
-			.prepare(`INSERT INTO ${permission.startsWith('chat:') ? 'chat_grants' : 'grants'} (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+			.prepare(`INSERT INTO ${resource === 'chat' ? 'chat_grants' : 'grants'} (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, 'owner', ?, ?)`)
-			.run(
-				grantId,
-				orgId,
-				permission.split(':')[0]!,
-				id,
-				subject,
-				person,
-				now,
-				now,
-			)
-		sqlite
-			.prepare(
-				'INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)',
-			)
-			.run(grantId, permission)
+			.run(grantId, orgId, resource, id, subject, person, now, now)
+		for (const value of permissions)
+			sqlite
+				.prepare(
+					'INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)',
+				)
+				.run(grantId, value)
 		sqlite
 			.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
 			.run(orgId)
@@ -236,12 +238,12 @@ function recipients() {
 		.sort()
 }
 
-test('only an on enablement with read on this room gets the untrusted cursor, even for a scoped owner', async () => {
+test('only an on enablement with read and events on this room gets the untrusted cursor, even for a scoped owner', async () => {
 	using harness = setup()
 	const { env, grant, enable, sqlite } = harness
-	const grantId = grant('alice', roomId, 'chat:read')
+	const grantId = grant('alice', roomId, subscriberPermissions)
 	grant('bob', roomId, 'chat:write')
-	grant('casey', otherRoomId, 'chat:read')
+	grant('casey', otherRoomId, subscriberPermissions)
 	const event = {
 		env,
 		...notice,
@@ -283,23 +285,21 @@ test('only an on enablement with read on this room gets the untrusted cursor, ev
 	expect(recipients()).toEqual(['alice'])
 })
 
-test.each(['grant', 'room'])(
+test.each(['chat:read', 'chat:events', 'room'])(
 	'a preceding handler can invalidate the next reader’s %s without editing the enablement',
 	async (change) => {
 		using harness = setup()
 		const { env, grant, enable, sqlite } = harness
 		for (const person of ['alice', 'bob']) {
-			grant(person, roomId, 'chat:read')
+			grant(person, roomId, subscriberPermissions)
 			await enable(person, 'reaction')
 		}
 		mocks.invoke.mockImplementationOnce(async () => {
 			const now = new Date().toISOString()
-			if (change === 'grant') {
+			if (change !== 'room') {
 				sqlite
-					.prepare(
-						"UPDATE chat_grants SET deleted_at = ? WHERE resource_type='chat'",
-					)
-					.run(now)
+					.prepare('DELETE FROM grant_permissions WHERE permission = ?')
+					.run(change)
 				sqlite
 					.prepare(
 						'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
@@ -312,8 +312,14 @@ test.each(['grant', 'room'])(
 			}
 			return { status: 200, body: { ok: true } }
 		})
+		const send = vi.fn<(body: unknown) => Promise<void>>(async () => {})
+		Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } })
 		await dispatchChatNotice({ env, ...notice, type: 'reaction' })
+		const queued = queuedNotice(env, send.mock.calls[0]![0])
+		await queued.deliver()
+		expect(queued.message.ack).toHaveBeenCalledOnce()
 		expect(mocks.invoke).toHaveBeenCalledOnce()
+		expect(harness.checkRoom).toHaveBeenCalledOnce()
 	},
 )
 
@@ -360,11 +366,14 @@ test('media subscriptions can wake on the first part and expose only replay coor
 	})
 })
 
-test('stream and thread handlers can select a format, terminal part and root without revealing content', async () => {
+test('read and events allow stream and thread cursors without revealing stream content', async () => {
 	using harness = setup()
-	const { env, enable } = harness
+	using hooks = webhooks()
+	const { env, enable, grant } = harness
+	grant('alice', otherRoomId, subscriberPermissions)
+	grant('alice', 'filtered', 'package:execute')
 	for (const type of ['stream', 'thread'] as const)
-		await enable('owner', type, {
+		await enable('alice', type, {
 			packageId: 'filtered',
 			instanceId: 'filtered',
 		})
@@ -391,6 +400,10 @@ test('stream and thread handlers can select a format, terminal part and root wit
 	})
 	await dispatchChatNotice({ ...update, type: 'thread', threadId: 11 })
 	expect(mocks.invoke).not.toHaveBeenCalled()
+	await subscribeMcpEvent(
+		webhookPrincipal(env, 'alice'),
+		webhook('stream', 'stream', { room_id: otherRoomId }),
+	)
 	await dispatchChatNotice({ ...update, type: 'stream', media })
 	await dispatchChatNotice({ ...update, type: 'thread', sequence: 15 })
 	const notices = mocks.invoke.mock.calls.map(([input]) => input.params)
@@ -404,6 +417,7 @@ test('stream and thread handlers can select a format, terminal part and root wit
 		},
 		{ event: 'chat.thread', thread_id: 12, sequence: 15 },
 	])
+	expect(hooks.requests.map(({ body }) => body['data'])).toEqual([notices[0]])
 	expect(JSON.stringify(notices)).not.toMatch(/Secret meeting|private/)
 })
 
@@ -412,15 +426,15 @@ test('DM notices require the queued and stored parties and exact room access, ev
 	const { env, grant, enable } = harness
 	for (const person of ['owner', 'alice', 'bob', 'casey'])
 		await enable(person, 'message')
-	grant('alice', dm, 'chat:read')
-	grant('casey', dm, 'chat:read')
+	grant('alice', dm, subscriberPermissions)
+	grant('casey', dm, subscriberPermissions)
 	const event = { ...notice, env, roomId: dm }
 	await dispatchChatNotice(event)
 	await dispatchChatNotice({ ...event, directUserIds: ['owner', 'casey'] })
 	expect(mocks.invoke).not.toHaveBeenCalled()
 	await dispatchChatNotice({ ...event, directUserIds: ['alice', 'bob'] })
 	expect(recipients()).toEqual(['alice'])
-	grant('bob', dm, 'chat:read')
+	grant('bob', dm, subscriberPermissions)
 	await dispatchChatNotice({
 		...event,
 		sequence: 13,
@@ -437,8 +451,8 @@ test('mentions narrow both room and DM recipients and never change ordinary mess
 		await enable(person, 'message')
 	}
 	for (const person of ['alice', 'bob']) {
-		grant(person, roomId, 'chat:read')
-		grant(person, dm, 'chat:read')
+		grant(person, roomId, subscriberPermissions)
+		grant(person, dm, subscriberPermissions)
 	}
 	const mention = { env, ...notice, type: 'mention' as const }
 	await dispatchChatNotice(mention)
@@ -611,7 +625,7 @@ test('owner deferral and busy continuations keep DM mention limits, recheck acce
 	const send = vi.fn<(body: unknown) => Promise<void>>(async () => {})
 	Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } })
 	for (const person of ['alice', 'bob', 'owner']) {
-		if (person !== 'owner') grant(person, dm, 'chat:read')
+		if (person !== 'owner') grant(person, dm, subscriberPermissions)
 		await enable(person, 'mention')
 		await subscribeMcpEvent(
 			webhookPrincipal(env, person),
@@ -748,7 +762,11 @@ test('webhooks stop when a room is deleted between delivery batches', async () =
 function webhookPrincipal(
 	env: Env,
 	person: string,
-	options?: { profileId?: string; personal?: boolean },
+	options?: {
+		profileId?: string
+		personal?: boolean
+		scopes?: ReadonlyArray<'chat:read' | 'chat:events'>
+	},
 ) {
 	return {
 		env,
@@ -764,6 +782,7 @@ function webhookPrincipal(
 				...(options?.personal ? { personalOrgId: orgId } : {}),
 			},
 			profileId: options?.profileId,
+			scopes: options?.scopes,
 			orgBinding: options?.personal
 				? undefined
 				: {
@@ -790,6 +809,85 @@ function webhook(
 	}
 }
 
+test('read and events must coincide on one room for discovery, subscription and delivery', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { env, enable, grant } = harness
+	grant('alice', roomId, 'chat:read')
+	grant('bob', roomId, 'chat:events')
+	grant('casey', roomId, 'chat:read')
+	grant('casey', otherRoomId, 'chat:events')
+	for (const person of ['alice', 'bob', 'casey']) {
+		await enable(person, 'message')
+		const principal = webhookPrincipal(env, person)
+		expect((await listMcpEventSources(principal)).has('chat.message')).toBe(
+			false,
+		)
+		for (const args of [{}, { room_id: roomId }]) {
+			await expect(
+				subscribeMcpEvent(principal, webhook(person, 'message', args)),
+			).rejects.toMatchObject({ code: -32011 })
+		}
+	}
+	expect(hooks.verifications).toEqual([])
+	await dispatchChatNotice({ env, ...notice })
+	expect(recipients()).toEqual([])
+	expect(harness.checkRoom).not.toHaveBeenCalled()
+	grant('alice', otherRoomId, subscriberPermissions)
+	const alice = webhookPrincipal(env, 'alice')
+	expect((await listMcpEventSources(alice)).has('chat.message')).toBe(true)
+	await subscribeMcpEvent(alice, webhook('alice', 'message'))
+	await dispatchChatNotice({ env, ...notice, sequence: 13 })
+	expect(hooks.paths()).toEqual([])
+	expect(recipients()).toEqual([])
+	await dispatchChatNotice({ env, ...notice, roomId: otherRoomId })
+	expect(hooks.paths()).toEqual(['alice'])
+	expect(recipients()).toEqual(['alice'])
+})
+
+test.each(['chat:read', 'chat:events'] as const)(
+	'an owner credential scoped to just %s cannot receive room events',
+	async (scope) => {
+		using harness = setup()
+		using hooks = webhooks()
+		const { env, enable } = harness
+		await enable('owner', 'message', {
+			enablerScopes: ['package:execute', scope],
+		})
+		const scoped = webhookPrincipal(env, 'owner', { scopes: [scope] })
+		expect((await listMcpEventSources(scoped)).has('chat.message')).toBe(false)
+		for (const args of [{}, { room_id: roomId }]) {
+			await expect(
+				subscribeMcpEvent(scoped, webhook('scoped', 'message', args)),
+			).rejects.toMatchObject({ code: -32011 })
+		}
+		expect(hooks.verifications).toEqual([])
+		await dispatchChatNotice({ env, ...notice })
+		expect(recipients()).toEqual([])
+	},
+)
+
+test('an experiment opt-out stops packages and webhooks at delivery and prevents new subscriptions', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { env, enable, sqlite } = harness
+	const principal = webhookPrincipal(env, 'owner')
+	await enable('owner', 'message')
+	await subscribeMcpEvent(principal, webhook('before', 'message'))
+	sqlite.exec('UPDATE users SET experiments_opt_in=0')
+	await dispatchChatNotice({ env, ...notice })
+	expect(mocks.invoke).not.toHaveBeenCalled()
+	expect(hooks.paths()).toEqual([])
+	expect((await listMcpEventSources(principal)).has('chat.message')).toBe(false)
+	await expect(
+		subscribeMcpEvent(principal, webhook('after', 'message')),
+	).rejects.toMatchObject({ code: -32011 })
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	await dispatchChatNotice({ env, ...notice, sequence: notice.sequence + 1 })
+	expect(mocks.invoke).toHaveBeenCalledOnce()
+	expect(hooks.paths()).toEqual(['before'])
+})
+
 test('every advertised Chat topic delivers the same cursor to an enabled package and a signed webhook', async () => {
 	using harness = setup()
 	using hooks = webhooks()
@@ -810,13 +908,15 @@ test('every advertised Chat topic delivers the same cursor to an enabled package
 				.prepare('UPDATE chat_rooms SET deleted_at = ? WHERE id = ?')
 				.run(new Date().toISOString(), roomId)
 		}
+		const timestamped = type === 'presence' || type === 'activity'
+		const sequence = timestamped ? Date.now() : notice.sequence
 		await dispatchChatNotice({
 			env,
 			...notice,
 			type,
-			sequence: type === 'presence' ? Date.now() : notice.sequence,
+			sequence,
 			media:
-				type === 'media' || type === 'stream'
+				type === 'media' || type === 'stream' || type === 'imported'
 					? {
 							stream_id: crypto.randomUUID(),
 							media_type: type === 'media' ? 'audio/webm' : 'text/plain',
@@ -826,7 +926,10 @@ test('every advertised Chat topic delivers the same cursor to an enabled package
 						}
 					: undefined,
 			threadId:
-				type === 'stream' || type === 'media' || type === 'thread'
+				type === 'stream' ||
+				type === 'media' ||
+				type === 'thread' ||
+				type === 'imported'
 					? 5
 					: undefined,
 			recipientUserIds: type === 'mention' ? ['owner'] : undefined,
@@ -837,6 +940,23 @@ test('every advertised Chat topic delivers the same cursor to an enabled package
 		const body = hooks.requests.at(-1)!.body
 		expect(body['name']).toBe(event)
 		expect(body['data']).toEqual(call.params)
+		if (type === 'imported')
+			expect(call.params).toMatchObject({
+				instructions: expect.stringMatching(/historical/),
+				stream_id: expect.any(String),
+			})
+		if (timestamped) {
+			expect(call.params).toMatchObject({
+				sequence,
+				instructions: expect.stringMatching(/timestamp/),
+			})
+			expect(harness.checkRoom).toHaveBeenLastCalledWith(
+				{ orgId, roomId },
+				expect.any(Array),
+				sequence,
+				true,
+			)
+		}
 	}
 	expect(mocks.invoke).toHaveBeenCalledTimes(topics.length)
 	expect(hooks.requests).toHaveLength(topics.length)
@@ -856,7 +976,7 @@ test('Chat webhook subscriptions authorize room filters before callback verifica
 	await expect(
 		subscribeMcpEvent(alice(), webhook('all', 'message')),
 	).rejects.toMatchObject({ code: -32011 })
-	const grantId = grant('alice', roomId, 'chat:read')
+	const grantId = grant('alice', roomId, subscriberPermissions)
 	await expect(
 		subscribeMcpEvent(
 			alice(),
@@ -907,7 +1027,7 @@ test('Chat webhook subscriptions authorize room filters before callback verifica
 		first.body['eventId'],
 	])
 	hooks.requests.length = 0
-	grant('alice', otherRoomId, 'chat:read')
+	grant('alice', otherRoomId, subscriberPermissions)
 	await dispatchChatNotice({ env, ...notice, roomId: otherRoomId })
 	expect(hooks.paths()).toEqual(['all', 'other-room'])
 	sqlite
@@ -929,9 +1049,9 @@ test('webhooks for mentions and DMs only reach addressed readers, including part
 	using hooks = webhooks()
 	const { env, grant } = harness
 	for (const person of ['owner', 'alice', 'bob', 'casey']) {
-		if (person !== 'owner') grant(person, dm, 'chat:read')
+		if (person !== 'owner') grant(person, dm, subscriberPermissions)
 		if (person === 'alice' || person === 'bob')
-			grant(person, roomId, 'chat:read')
+			grant(person, roomId, subscriberPermissions)
 		const principal = webhookPrincipal(env, person)
 		await subscribeMcpEvent(principal, webhook(person, 'mention'))
 		await subscribeMcpEvent(principal, webhook(person, 'message'))
@@ -982,11 +1102,83 @@ function setupProfile({ sqlite, grant }: ReturnType<typeof setup>) {
 		VALUES (?, ?, 'owner', 'limited', 1, 'owner', ?, ?)`)
 		.run(profileId, orgId, now, now)
 	grant(profileId, 'listener', 'package:execute', 'profile')
-	grant(profileId, roomId, 'chat:read', 'profile')
+	grant(profileId, roomId, subscriberPermissions, 'profile')
 	return profileId
 }
 
-test.each(['profile', 'client', 'expiry'])(
+test('a profile cannot combine read and events grants across rooms, even for an owner', async () => {
+	using harness = setup()
+	using hooks = webhooks()
+	const { env, enable, grant, sqlite } = harness
+	const profileId = setupProfile(harness)
+	const principal = () => webhookPrincipal(env, 'owner', { profileId })
+	await enable('owner', 'message', { enablerProfileId: profileId })
+	await subscribeMcpEvent(principal(), webhook('profile', 'message'))
+	await dispatchChatNotice({ env, ...notice })
+	expect(recipients()).toEqual(['owner'])
+	expect(hooks.paths()).toEqual(['profile'])
+	sqlite.exec("DELETE FROM grant_permissions WHERE permission = 'chat:events'")
+	grant(profileId, otherRoomId, 'chat:events', 'profile')
+	expect((await listMcpEventSources(principal())).has('chat.message')).toBe(
+		false,
+	)
+	await expect(
+		subscribeMcpEvent(principal(), webhook('profile', 'message')),
+	).rejects.toMatchObject({
+		code: -32011,
+	})
+	for (const room_id of [roomId, otherRoomId]) {
+		await expect(
+			subscribeMcpEvent(principal(), webhook('room', 'message', { room_id })),
+		).rejects.toMatchObject({ code: -32011 })
+		await dispatchChatNotice({ env, ...notice, roomId: room_id, sequence: 13 })
+	}
+	expect(recipients()).toEqual(['owner'])
+	expect(hooks.paths()).toEqual(['profile'])
+	expect(hooks.verifications).toEqual(['profile'])
+})
+
+test.each(['chat:read', 'chat:events'] as const)(
+	'team webhooks stop between batches and refuse refresh when the room loses %s',
+	async (permission) => {
+		using harness = setup()
+		const { env, grant, sqlite } = harness
+		const grantId = grant('alice', roomId, subscriberPermissions)
+		grant('alice', otherRoomId, subscriberPermissions)
+		const principal = () => webhookPrincipal(env, 'alice')
+		using hooks = webhooks(() => {
+			sqlite
+				.prepare(
+					'DELETE FROM grant_permissions WHERE grant_id = ? AND permission = ?',
+				)
+				.run(grantId, permission)
+			sqlite
+				.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+				.run(orgId)
+		})
+		const filtered = webhook('filtered', 'message', { room_id: roomId })
+		await subscribeMcpEvent(principal(), filtered)
+		for (let index = 0; index < 5; index++)
+			await subscribeMcpEvent(
+				principal(),
+				webhook('endpoint-' + index, 'message'),
+			)
+		await dispatchChatNotice({ env, ...notice })
+		expect(hooks.paths()).toHaveLength(5)
+		await expect(
+			subscribeMcpEvent(principal(), filtered),
+		).rejects.toMatchObject({
+			code: -32011,
+		})
+		hooks.requests.length = 0
+		await dispatchChatNotice({ env, ...notice, sequence: 13 })
+		expect(hooks.paths()).toEqual([])
+		await dispatchChatNotice({ env, ...notice, roomId: otherRoomId })
+		expect(hooks.paths()).toHaveLength(5)
+	},
+)
+
+test.each(['profile', 'client', 'expiry', 'chat:read', 'chat:events'])(
 	'personal callbacks recheck %s between delivery batches',
 	async (change) => {
 		using harness = setup()
@@ -1004,10 +1196,14 @@ test.each(['profile', 'client', 'expiry'])(
 				(id, user_id, client_id, label, redirect_uris_json, created_at, revoked_at)
 				SELECT 'owned', id, 'test-client', 'Test', '[]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 				FROM users WHERE stable_user_id = 'owner'`)
-			} else {
+			} else if (change === 'expiry') {
 				sqlite.exec(
 					"UPDATE mcp_event_subscriptions SET refresh_before = '2000-01-01T00:00:00.000Z'",
 				)
+			} else {
+				sqlite
+					.prepare('DELETE FROM grant_permissions WHERE permission = ?')
+					.run(change)
 			}
 		})
 		for (let index = 0; index < 6; index++)

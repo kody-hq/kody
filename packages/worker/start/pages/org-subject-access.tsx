@@ -9,6 +9,14 @@ import {
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
+import { Dialog, DialogActions } from '../components/dialog.tsx'
+import { Inline } from '../components/layout.tsx'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
+import {
+	permissionsForGrantPreset,
+	type GrantPreset,
+} from '@kody-internal/shared/grant-presets.ts'
+import { GrantPermissionChecklist } from './grant-permissions.tsx'
 import type {
 	OrgGrantRevokeResult,
 	OrgSubjectAccessGrant,
@@ -70,7 +78,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-type Preset = OrgSubjectAccessItem['preset']
+type Preset = GrantPreset
 type Message = { tone: 'info' | 'error'; text: string }
 
 const presetChoices: Record<
@@ -93,9 +101,16 @@ const presetChoices: Record<
 		{ value: 'manage', label: 'Manage: also delete and share it' },
 	],
 	chat: [
-		{ value: 'read', label: 'Read messages' },
-		{ value: 'contribute', label: 'Contribute messages and replies' },
-		{ value: 'manage', label: 'Manage access and delete the room' },
+		{ value: 'read', label: 'Read messages, streams, and attachments' },
+		{ value: 'use', label: 'Use presence, alerts, trust, and events' },
+		{
+			value: 'contribute',
+			label: 'Contribute messages, replies, and approvals',
+		},
+		{
+			value: 'manage',
+			label: 'Manage access, moderation, imports, and deletion',
+		},
 	],
 }
 
@@ -615,8 +630,7 @@ function revokeSummary(
 }
 
 /**
- * A preset grant gets a select to change it; an explicit permission list
- * stays one short line, with every permission one click away.
+ * Presets save immediately. Room managers can also edit an explicit checklist.
  */
 function GrantAccessCell({
 	grant,
@@ -633,47 +647,49 @@ function GrantAccessCell({
 }) {
 	const capture = useSubmitterScope()
 	const change = useOrgPeopleMutation(queryKey, grantOrganizationSubjectAccess)
+	const [custom, setCustom] = useState<Set<string> | null>(null)
 	const resourceType = grant.resourceType
+	function save(item: OrgSubjectAccessItem) {
+		const isCurrent = capture()
+		setMessage(null)
+		change.mutate(
+			{
+				orgSlug: data.org.slug,
+				subject: subjectKey(data.subject),
+				items: [item],
+			},
+			{
+				onSuccess: (result) => {
+					if (!isCurrent()) return
+					setMessage(summarize(result.results, labelFor))
+					if (result.results.every((entry) => entry.ok)) setCustom(null)
+				},
+				onError: (error) => {
+					if (isCurrent()) setMessage({ tone: 'error', text: error.message })
+				},
+			},
+		)
+	}
 	if (
 		grant.via === 'direct' &&
 		grant.canRevoke &&
 		data.canManage &&
 		isEditableType(resourceType)
 	) {
-		// Read and Use give the same room access. Offer it once.
-		const current =
-			resourceType === 'chat' && grant.preset === 'use' ? 'read' : grant.preset
-		return (
+		const select = (
 			<Select
 				aria-label={`Access to ${grant.resourceLabel}`}
 				data-testid="access-grant-preset"
 				value={
-					change.isPending
-						? (change.variables?.items[0]?.preset ?? '')
-						: (current ?? '')
+					(change.isPending && change.variables?.items[0]?.preset) ||
+					grant.preset ||
+					''
 				}
 				disabled={change.isPending}
 				css={selectCss}
 				onChange={(event) => {
 					const preset = event.currentTarget.value as Preset
-					const isCurrent = capture()
-					setMessage(null)
-					change.mutate(
-						{
-							orgSlug: data.org.slug,
-							subject: subjectKey(data.subject),
-							items: [{ resourceType, resourceId: grant.resourceId, preset }],
-						},
-						{
-							onSuccess: (result) => {
-								if (isCurrent()) setMessage(summarize(result.results, labelFor))
-							},
-							onError: (error) => {
-								if (isCurrent())
-									setMessage({ tone: 'error', text: error.message })
-							},
-						},
-					)
+					save({ resourceType, resourceId: grant.resourceId, preset })
 				}}
 			>
 				{grant.preset ? null : (
@@ -687,6 +703,76 @@ function GrantAccessCell({
 					</option>
 				))}
 			</Select>
+		)
+		if (resourceType !== 'chat') return select
+		const failed = change.data?.results.find((entry) => !entry.ok)
+		const error = change.error?.message ?? failed?.error
+		return (
+			<Inline>
+				{select}
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={change.isPending}
+					aria-label={`Customize permissions for ${grant.resourceLabel}`}
+					onClick={() => {
+						change.reset()
+						setCustom(new Set(grant.permissions))
+					}}
+				>
+					{grant.preset
+						? 'Customize'
+						: `Edit ${grant.permissions.length} ${grant.permissions.length === 1 ? 'permission' : 'permissions'}`}
+				</Button>
+				{custom ? (
+					<Dialog
+						open
+						size="lg"
+						title={`Permissions for ${grant.resourceLabel}`}
+						description={`Choose what ${subjectLabel(data.subject)} can do in this room. Include chat:read to open the room and see its history.`}
+						onClose={() => setCustom(null)}
+					>
+						<fieldset css={fieldsetCss} disabled={change.isPending}>
+							<legend css={fieldLabelCss}>Room permissions</legend>
+							<GrantPermissionChecklist
+								permissions={chatRoomPermissions}
+								selected={custom}
+								onChange={setCustom}
+							/>
+						</fieldset>
+						{error ? (
+							<AccountManagementMessage tone="error">
+								{error}
+							</AccountManagementMessage>
+						) : null}
+						<DialogActions>
+							<Button
+								type="button"
+								variant="secondary"
+								onClick={() => setCustom(null)}
+							>
+								Cancel
+							</Button>
+							<Button
+								type="button"
+								disabled={change.isPending || custom.size === 0}
+								onClick={() =>
+									save({
+										resourceType,
+										resourceId: grant.resourceId,
+										permissions: chatRoomPermissions.filter((permission) =>
+											custom.has(permission),
+										),
+									})
+								}
+							>
+								{change.isPending ? 'Saving…' : 'Save permissions'}
+							</Button>
+						</DialogActions>
+					</Dialog>
+				) : null}
+			</Inline>
 		)
 	}
 	const groups =
@@ -795,6 +881,7 @@ function AddAccessForm({
 	const [packagePreset, setPackagePreset] = useState<Preset>('use')
 	const [credentialPreset, setCredentialPreset] = useState<Preset>('use')
 	const [chatPreset, setChatPreset] = useState<Preset>('read')
+	const [chatCustom, setChatCustom] = useState<Set<string> | null>(null)
 	const [message, setMessage] = useState<Message | null>(null)
 	const groups = [
 		{
@@ -837,13 +924,25 @@ function AddAccessForm({
 				preset: 'use' as const,
 			})),
 		...groups.flatMap((group) =>
-			group.ids.map((resourceId) => ({
-				resourceType: group.type,
-				resourceId,
-				preset: group.preset,
-			})),
+			group.ids.map((resourceId): OrgSubjectAccessItem =>
+				group.type === 'chat' && chatCustom
+					? {
+							resourceType: 'chat',
+							resourceId,
+							permissions: chatRoomPermissions.filter((permission) =>
+								chatCustom.has(permission),
+							),
+						}
+					: {
+							resourceType: group.type,
+							resourceId,
+							preset: group.preset,
+						},
+			),
 		),
 	]
+	const canSave =
+		items.length > 0 && !(chatIds.length && chatCustom?.size === 0)
 	const toggle = (
 		set: (update: (current: Array<string>) => Array<string>) => void,
 		id: string,
@@ -859,7 +958,7 @@ function AddAccessForm({
 	return (
 		<AccountManagementPanel
 			title="Give access"
-			description={`Choose packages, credentials, and chat rooms for ${label}. You can change each grant individually.`}
+			description={`Choose which resources to share with ${label}. You can change each grant individually.`}
 		>
 			{nothingToGrant ? (
 				<p css={mutedCopyCss} data-testid="access-add-empty">
@@ -871,7 +970,7 @@ function AddAccessForm({
 					data-testid="access-add-form"
 					onSubmit={(event) => {
 						event.preventDefault()
-						if (items.length === 0) return
+						if (!canSave) return
 						const isCurrent = capture()
 						setMessage(null)
 						mutation.mutate(
@@ -928,7 +1027,7 @@ function AddAccessForm({
 						<Input
 							type="search"
 							value={filter}
-							placeholder="Search packages, credentials, and chat rooms"
+							placeholder="Search available resources"
 							data-testid="access-add-filter"
 							onChange={(event) => setFilter(event.currentTarget.value)}
 						/>
@@ -1043,20 +1142,52 @@ function AddAccessForm({
 								</div>
 								<Field label={group.accessLabel}>
 									<Select
-										value={group.preset}
+										value={
+											group.type === 'chat' && chatCustom
+												? 'custom'
+												: group.preset
+										}
 										data-testid={`access-add-${group.type}-preset`}
 										css={selectCss}
-										onChange={(event) =>
-											group.setPreset(event.currentTarget.value as Preset)
-										}
+										onChange={(event) => {
+											const value = event.currentTarget.value
+											if (group.type === 'chat') {
+												if (value === 'custom') {
+													setChatCustom(
+														new Set(
+															permissionsForGrantPreset('chat', group.preset),
+														),
+													)
+													return
+												}
+												setChatCustom(null)
+											}
+											group.setPreset(value as Preset)
+										}}
 									>
 										{presetChoices[group.type].map((choice) => (
 											<option key={choice.value} value={choice.value}>
 												{choice.label}
 											</option>
 										))}
+										{group.type === 'chat' ? (
+											<option value="custom">Custom permissions</option>
+										) : null}
 									</Select>
 								</Field>
+								{group.type === 'chat' && chatCustom ? (
+									<>
+										<span css={fieldDescriptionCss}>
+											Choose at least one permission for each selected room.
+											Include chat:read to open a room and see its history.
+										</span>
+										<GrantPermissionChecklist
+											permissions={chatRoomPermissions}
+											selected={chatCustom}
+											onChange={setChatCustom}
+										/>
+									</>
+								) : null}
 							</fieldset>
 						) : null,
 					)}
@@ -1069,7 +1200,7 @@ function AddAccessForm({
 						<Button
 							type="submit"
 							data-testid="access-add-save"
-							disabled={items.length === 0 || mutation.isPending}
+							disabled={!canSave || mutation.isPending}
 							variant="primary"
 						>
 							{renderIcon('plus', { size: '1.05rem' })}

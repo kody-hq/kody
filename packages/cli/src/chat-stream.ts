@@ -15,6 +15,7 @@ export type ChatRoom = {
 
 type Actor = {
 	id: string
+	source: string
 	kind: 'human' | 'agent'
 	username: string
 	name: string
@@ -62,6 +63,11 @@ export type ChatEvent = {
 	| {
 			type: 'media'
 			streamId: string
+			archive?: {
+				source: string
+				date?: string
+				files?: Array<{ file_id: string; revision_id: string }>
+			}
 			cues?: Array<ChatCue>
 			sourceStreamId?: string
 			audioLayout?: 'tab-mic' | 'mixed'
@@ -72,6 +78,13 @@ export type ChatEvent = {
 	  }
 )
 
+export type ChatActivity = {
+	state: 'typing' | 'acknowledged' | 'responding'
+	sequence?: number
+	threadId?: number
+	expiresAt: string
+}
+
 export type ChatPage = {
 	room: ChatRoom
 	threadRoot?: ChatEvent
@@ -81,7 +94,12 @@ export type ChatPage = {
 	paused?: boolean
 	notificationMode?: string
 	unreadCount?: number
-	participants?: Array<{ actor: Actor; online: boolean; stopped: boolean }>
+	participants?: Array<{
+		actor: Actor
+		online: boolean
+		stopped: boolean
+		activity?: ChatActivity
+	}>
 }
 
 export type ChatRead = {

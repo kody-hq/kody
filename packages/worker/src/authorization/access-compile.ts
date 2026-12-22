@@ -14,6 +14,7 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import {
+	chatCreationPermissions,
 	isOrgPermission,
 	readStoredOrgPermissions,
 	orgPermissions,
@@ -68,7 +69,7 @@ export const rolePresets: Record<OrgRole, ReadonlySet<OrgPermission>> = {
 		'team:read',
 		'search:read',
 		'profile:manage',
-		'chat:create',
+		...chatCreationPermissions,
 	]),
 	billing: new Set([
 		'org:read',
@@ -141,9 +142,9 @@ type AccessCacheRow = {
 
 /**
  * Cache rows with a different format recompile even at the current access
- * epoch. Format 6 includes chat:create for members.
+ * epoch. Format 7 includes separate room and direct creation for Members.
  */
-const compiledCacheFormat = 6
+const compiledCacheFormat = 7
 
 function parseCompiledJson(
 	json: string,

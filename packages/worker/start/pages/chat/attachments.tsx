@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { chatChunkBytes, chatUploadInput } from '#universal/chat-protocol.ts'
-import type { ChatAttachment } from '#universal/kody-chat.ts'
+import type { ChatAttachment, ChatRoomSummary } from '#universal/kody-chat.ts'
 import {
 	colors,
 	radius,
@@ -75,6 +75,20 @@ function formatSize(bytes: number) {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+// Removing a player after access changes must also stop its network activity.
+export function bindChatPlayer(node: HTMLMediaElement | null) {
+	if (!node) return
+	return () => {
+		node.pause()
+		// React can reattach the same element during a Strict Mode check.
+		queueMicrotask(() => {
+			if (node.isConnected) return
+			node.removeAttribute('src')
+			node.load()
+		})
+	}
+}
+
 function Preview({
 	src,
 	type,
@@ -109,6 +123,7 @@ function Preview({
 		return (
 			// oxlint-disable-next-line jsx-a11y/media-has-caption -- User clips have no sidecar caption file.
 			<video
+				ref={bindChatPlayer}
 				aria-label={name}
 				src={src}
 				preload="metadata"
@@ -123,6 +138,7 @@ function Preview({
 		return (
 			// oxlint-disable-next-line jsx-a11y/media-has-caption -- User clips have no sidecar caption file.
 			<audio
+				ref={bindChatPlayer}
 				aria-label={name}
 				src={src}
 				preload="none"
@@ -136,15 +152,20 @@ function Preview({
 }
 
 export function Attachment({
-	orgSlug,
-	roomId,
+	room,
 	file,
 }: {
-	orgSlug: string
-	roomId: string
+	room: ChatRoomSummary
 	file: ChatAttachment
 }) {
-	const href = `/chat-assets/${encodeURIComponent(orgSlug)}/${encodeURIComponent(roomId)}/${encodeURIComponent(file.id)}`
+	if (!room.actions.includes('download'))
+		return (
+			<Inline gap="xs" css={{ ...muted, overflowWrap: 'anywhere' }}>
+				<FileGlyph name={file.name} mediaType={file.mediaType} />
+				<bdi>{file.name}</bdi> · {formatSize(file.bytes)} · Download restricted
+			</Inline>
+		)
+	const href = `/chat-assets/${encodeURIComponent(room.orgSlug)}/${encodeURIComponent(room.id)}/${encodeURIComponent(file.id)}`
 	return (
 		<Stack gap="xs" align="start">
 			<Preview src={href} type={file.mediaType} name={file.name} />
@@ -271,7 +292,7 @@ export function ClipRecorder({
 		onActive(false)
 	}
 	async function record(video: boolean) {
-		if (current.current) return
+		if (import.meta.env.SSR || current.current) return
 		if (
 			!navigator.mediaDevices?.getUserMedia ||
 			typeof MediaRecorder === 'undefined'

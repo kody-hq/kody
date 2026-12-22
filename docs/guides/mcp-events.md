@@ -32,7 +32,8 @@ webhook support, call `chatRead` with `after` and an optional `wait_ms` of up to
 
 ## Kody Chat
 
-With `chat:read`, `events/list` includes the built-in
+With Chat enabled and both `chat:read` and `chat:events` in the same room,
+`events/list` includes the built-in
 [Chat topics](./package-subscriptions.md#kody-chat). For mentions in one room,
 send these `events/subscribe` parameters with your callback and signing secret.
 
@@ -48,8 +49,8 @@ send these `events/subscribe` parameters with your callback and signing secret.
 }
 ```
 
-Omit `arguments` to follow the topic across readable rooms in the selected
-workspace. Webhooks follow the same
+Omit `arguments` to follow the topic across rooms where you have both
+permissions in the selected workspace. Webhooks follow the same
 [workspace rules](../../packages/worker/src/mcp/events/fan-out.ts) as package
 events. They reach the personal workspace owner or current members of a team
 workspace. Kody
@@ -60,12 +61,15 @@ new activity only. Mentions reach addressed accounts only, and direct
 conversations stay between their participants. The webhook's `data` contains the
 same untrusted cursor notice a package receives. Choose `chat.stream` for all
 context parts, `chat.media` for recordings, `chat.transcript` for timed lines or
-`chat.thread` for thread messages. A linked transcript and its recording share a
-`thread_id`. Call `chatStreamRead` with the notice's `stream_id` and part index
-to retrieve the content. The speaker is a claim by the publisher. Only future
-notices are delivered after verification. Use `chatRead` or `chatStreamRead` for
-earlier history. Deduplicate by `eventId` and resume history with `chatRead`.
-Obtain explicit user opt-in before acting automatically.
+`chat.thread` for thread messages. Choose `chat.imported` for historical
+conversations or `chat.activity` for agent intent. Presence and activity
+timestamps are independent of the history cursor. A linked transcript and its
+recording share a `thread_id`. Call `chatStreamRead` with the notice's
+`stream_id` and part index to retrieve the content. The speaker is a claim by
+the publisher. Only future notices are delivered after verification. Use
+`chatRead` or `chatStreamRead` for earlier history. Deduplicate by `eventId` and
+resume history with `chatRead`. Obtain explicit user opt-in before acting
+automatically.
 
 ## Opt a package topic into MCP
 

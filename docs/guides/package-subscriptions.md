@@ -286,7 +286,7 @@ sequence.
   either kind of question emits `chat.answer` and never changes access.
 - `chat.thread` covers messages in a thread. `chat.reply` covers direct quotes.
   A response can be both. Use `filters.thread_id` to follow one discussion.
-- `chat.stream` covers every stream part. Audio or video parts also emit
+- `chat.stream` covers every live stream part. Audio or video parts also emit
   `chat.media`. Timed speech also emits `chat.transcript`. These notices include
   `stream_id`, `part_index`, `media_type`, `final`, `interrupted` and
   `thread_id`. A linked transcript adds `source_stream_id`. Filter on these
@@ -294,21 +294,26 @@ sequence.
   `from: part_index` to read the authorized part. `cues` are untrusted speaker
   claims. Use `chatDownload` for any attachment bytes. See the
   [example packages](../contributing/examples/chat-context/README.md).
+- `chat.imported` is the only event for a historical transcript. It carries the
+  same stream coordinates. Reading old context never replays mentions.
+- `chat.activity` announces a deliberate agent acknowledgment or intent to
+  respond. Read `participants` for the current state. Like `chat.presence`, it
+  carries a timestamp in `sequence`. Never use it as a history cursor.
 - Room and participant changes include `chat.created`, `chat.invited`,
   `chat.joined`, `chat.left`, `chat.paused`, `chat.resumed`, `chat.stopped`,
   `chat.allowed`, `chat.deleted` and `chat.presence`.
 
 The [delivery checks](../../packages/worker/src/chat/notifications.node.test.ts)
-require the enabler's current credentials to allow `chat:read` on that exact
-room. Queue delays do not send history to subscriptions enabled after the event.
-Stopping a participant blocks that package or profile from receiving room
-events. Allowing it again skips the stopped period. A direct conversation
-reaches only its two participants. `chat.mention` also requires the account to
-be addressed directly or through a team. `chat.message` still reaches all
-eligible message subscribers. Kody skips the package that caused the event and
-limits resource event chains to three hops. Choose an available execution
-context. Kody skips an offline context's queue for Chat handlers so a delayed
-run cannot outlive its
+require the enabler's current credentials to allow both `chat:read` and
+`chat:events` on that exact room. Queue delays do not send history to
+subscriptions enabled after the event. Stopping a participant blocks that
+package or profile from receiving room events. Allowing it again skips the
+stopped period. A direct conversation reaches only its two participants.
+`chat.mention` also requires the account to be addressed directly or through a
+team. `chat.message` still reaches all eligible message subscribers. Kody skips
+the package that caused the event and limits resource event chains to three
+hops. Choose an available execution context. Kody skips an offline context's
+queue for Chat handlers so a delayed run cannot outlive its
 [access check](../../packages/worker/src/package-invocations/subscription-dispatch.ts).
 
 Handlers receive a

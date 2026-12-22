@@ -175,6 +175,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'buildProviderBind',
 	'buildProviderList',
 	'buildProviderUnbind',
+	'chatActivity',
 	'chatAnswer',
 	'chatControl',
 	'chatCreate',

@@ -39,6 +39,7 @@ import {
 } from '#worker/orgs/billing.ts'
 import { isSeatRole } from '#worker/orgs/admin-role-rules.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
+import { grantPermissionsStatement } from './grant-permissions.ts'
 import { getOrgHandleClaim } from '#worker/orgs/org-handle-claim.ts'
 import type { OrgProfileVisibility } from '#worker/orgs/org-public-profile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -561,15 +562,7 @@ export async function planGrantUpsert(input: {
 				),
 		)
 	}
-	for (const permission of permissions) {
-		statements.push(
-			input.db
-				.prepare(
-					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
-				)
-				.bind(grantId, permission),
-		)
-	}
+	statements.push(grantPermissionsStatement(input.db, grantId, permissions))
 	statements.push(bumpAccessEpochStatement(input.db, input.orgId))
 	const event: OrgAuditOutboxEvent = {
 		orgId: input.orgId,

@@ -28,6 +28,8 @@ import {
 } from '#worker/secrets/secret-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import type { ChatRoomPermission } from '@kody-internal/shared/org-permissions.ts'
+import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { canReceiveChat, chatAccess, chatActor } from './access.ts'
@@ -53,6 +55,11 @@ async function person(prefix: string) {
 		stableUserId,
 		plan: 'free',
 	})
+	await env.APP_DB.prepare(
+		'UPDATE users SET experiments_opt_in=1 WHERE stable_user_id=?',
+	)
+		.bind(stableUserId)
+		.run()
 	return {
 		username,
 		email,
@@ -77,7 +84,10 @@ async function setup(direct = false) {
 	const partner = await person('partner')
 	const visitor = await person('visitor')
 	const org = { id: host.personalOrgId, slug: host.username }
-	function as(actor: Actor): CapabilityContext {
+	function as(
+		actor: Actor,
+		scopes?: Array<ChatRoomPermission>,
+	): CapabilityContext {
 		const user =
 			actor === 'partner' ? partner : actor === 'visitor' ? visitor : host
 		return {
@@ -85,6 +95,7 @@ async function setup(direct = false) {
 			callerContext: createMcpCallerContext({
 				baseUrl: 'https://kody.test',
 				user,
+				scopes,
 				source:
 					actor === 'bot'
 						? { kind: 'api-token', tokenId: 'test-chat-agent' }
@@ -93,6 +104,8 @@ async function setup(direct = false) {
 			}),
 		}
 	}
+	const botWith = (...scopes: Array<ChatRoomPermission>) =>
+		as('bot', ['chat:read', ...scopes])
 	const result = await writeChat(as('host'), {
 		type: 'create',
 		name: 'Lighthouse',
@@ -118,6 +131,7 @@ async function setup(direct = false) {
 		visitor,
 		org,
 		as,
+		botWith,
 		room,
 		room_id,
 		read,
@@ -126,6 +140,52 @@ async function setup(direct = false) {
 		invite,
 	}
 }
+
+test('opting out closes an existing session and blocks reads, writes and creation without deleting the room', async () => {
+	const { host, as, room_id, org } = await setup()
+	const ctx = as('host')
+	const session = {
+		sessionId: crypto.randomUUID(),
+		request: requireMcpRequest(ctx.callerContext),
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 60_000,
+	}
+	const toggle = (enabled: number) =>
+		env.APP_DB.prepare(
+			'UPDATE users SET experiments_opt_in=? WHERE stable_user_id=?',
+		)
+			.bind(enabled, host.userId)
+			.run()
+	const count = () =>
+		env.APP_DB.prepare(
+			'SELECT count(*) AS n FROM chat_rooms WHERE org_id=? AND deleted_at IS NULL',
+		)
+			.bind(org.id)
+			.first('n')
+	const before = await readChat(ctx, { room_id })
+	expect(await canReceiveChat(env, session, room_id)).toBe(true)
+	await toggle(0)
+	expect(await canReceiveChat(env, session, room_id)).toBe(false)
+	expect(await loadChatWorkspace(ctx, room_id)).toEqual({
+		enabled: false,
+		rooms: [],
+		canCreate: false,
+		canDirect: false,
+		snapshot: null,
+	})
+	const off = /experiment.*off/i
+	await expect(listChat(ctx)).rejects.toThrow(off)
+	await expect(readChat(ctx, { room_id })).rejects.toThrow(off)
+	await expect(
+		writeChat(ctx, { type: 'create', name: 'No side effects' }),
+	).rejects.toThrow(off)
+	await expect(
+		writeChat(ctx, { type: 'send', room_id, text: 'Skip' }),
+	).rejects.toThrow(off)
+	expect(await count()).toBe(1)
+	await toggle(1)
+	expect((await readChat(ctx, { room_id })).cursor).toBe(before.cursor)
+})
 
 test('an invitation grants one shared room, without a join, a trusted sender or access to other rooms', async () => {
 	const { partner, visitor, as, read, command, event, invite, room_id } =
@@ -261,6 +321,91 @@ test('package senders have separate trust, stop and subscription identities on a
 	expect(new Set([a.id, b.id, solo.id, other.id]).size).toBe(4)
 	expect((await sender('audio', 'rotated')).id).toBe(a.id)
 	expect((await sender(undefined, 'rotated')).id).toBe(solo.id)
+})
+
+test('activity is explicit, scoped to a thread and cleared by posting without moving the cursor', async () => {
+	const { as, host, command, event, read, room_id } = await setup()
+	const { sequence } = await event('host', {
+		type: 'send',
+		text: 'Is this approved?',
+	})
+	const bot = (await chatAccess(as('bot'), room_id)).actor
+	const status = async () =>
+		(await read('host')).participants.find((p) => p.actor.id === bot.id)
+			?.activity
+	const signal = { type: 'activity', state: 'acknowledged', sequence } as const
+	await expect(command('bot', signal)).rejects.toThrow(/Join/)
+	await command('bot', { type: 'join' })
+	const before = await read('bot', { presence: true })
+	expect(await status()).toBeUndefined()
+	await expect(
+		command('bot', { type: 'activity', state: 'typing' }),
+	).rejects.toThrow(/Typing/)
+	await expect(command('host', signal)).rejects.toThrow(/Typing/)
+	await expect(
+		command('bot', { type: 'activity', state: 'acknowledged' }),
+	).rejects.toThrow(/sequence/)
+	await expect(command('bot', { ...signal, sequence: 1 })).rejects.toThrow(
+		/message/,
+	)
+	const now = Date.now()
+	await command('bot', signal)
+	const acknowledged = await status()
+	expect(acknowledged).toMatchObject({ state: 'acknowledged', sequence })
+	expect(Date.parse(acknowledged!.expiresAt)).toBeGreaterThanOrEqual(
+		now + 30_000,
+	)
+	await command('bot', { ...signal, state: 'responding', thread_id: sequence })
+	await command('bot', { type: 'activity', state: 'idle' })
+	expect(await status()).toMatchObject({
+		state: 'responding',
+		threadId: sequence,
+		sequence,
+	})
+	expect((await read('host')).cursor).toBe(before.cursor)
+	const client_id = crypto.randomUUID()
+	const send = {
+		type: 'send',
+		text: 'Yes.',
+		thread_id: sequence,
+		client_id,
+	} as const
+	const reply = await event('bot', send)
+	expect(await status()).toBeUndefined()
+	await expect(
+		command('bot', { ...signal, sequence: reply.sequence }),
+	).rejects.toThrow(/thread/)
+	await command('bot', {
+		...signal,
+		sequence: reply.sequence,
+		thread_id: sequence,
+	})
+	await event('bot', send)
+	expect((await status())?.sequence).toBe(reply.sequence)
+	await command('bot', { type: 'activity', state: 'idle', thread_id: sequence })
+	expect(await status()).toBeUndefined()
+	await command('bot', signal)
+	const stub = env.CHAT_ROOM.get(
+		env.CHAT_ROOM.idFromName(`${host.personalOrgId}:chat:${room_id}:v1`),
+	)
+	await runInDurableObject(stub, async (_, { storage }) => {
+		storage.sql.exec('UPDATE activity SET expires=0')
+	})
+	expect(await status()).toBeUndefined()
+	await command('bot', signal)
+	await command('host', { type: 'activity', state: 'typing' })
+	await command('host', { type: 'control', action: 'pause' })
+	expect((await read('host')).participants.every((p) => !p.activity)).toBe(true)
+	await expect(command('bot', signal)).rejects.toThrow(/paused/)
+	await command('host', { type: 'control', action: 'resume' })
+	await command('bot', signal)
+	await command('host', {
+		type: 'control',
+		action: 'stop',
+		participant_id: bot.id,
+	})
+	expect(await status()).toBeUndefined()
+	await expect(command('bot', signal)).rejects.toThrow(/stopped/)
 })
 
 test('room stop blocks subscription delivery until release, with no backlog on allow', async () => {
@@ -422,7 +567,7 @@ test('read, proactive delivery, seen state and human approvals are independent p
 		},
 	})
 	expect((await read('host', { notifications_only: true })).events).toEqual([
-		question,
+		{ ...question, addressedToMe: true },
 	])
 	const answer = {
 		type: 'answer',
@@ -1327,7 +1472,7 @@ test('API token polls reject a revoked token even if its account still owns the 
 	expect(await canReceiveChat(env, proof, room_id)).toBe(false)
 })
 
-test.each(['room grant', 'browser session'])(
+test.each(['room grant', 'stream grant', 'browser session'])(
 	'a live browser loses its socket before delivery after revocation of the %s',
 	async (revoked) => {
 		const { invite, as, partner, org, room_id, room, event } = await setup()
@@ -1382,6 +1527,17 @@ test.each(['room grant', 'browser session'])(
 						{ ...session, sessionId: undefined },
 						room_id,
 					),
+				).toBe(false)
+			} else if (revoked === 'stream grant') {
+				await env.APP_DB.batch([
+					env.APP_DB.prepare(
+						"DELETE FROM grant_permissions WHERE grant_id IN (SELECT id FROM chat_grants WHERE org_id=? AND resource_id=? AND subject_id=? AND deleted_at IS NULL) AND permission='chat:read_stream'",
+					).bind(org.id, room_id, partner.userId),
+					bumpAccessEpochStatement(env.APP_DB, org.id),
+				])
+				expect(await canReceiveChat(env, session, room_id)).toBe(true)
+				expect(
+					await canReceiveChat(env, session, room_id, ['chat:read_stream']),
 				).toBe(false)
 			} else {
 				const grant = await env.APP_DB.prepare(
@@ -1562,4 +1718,461 @@ test('the deletion outbox keeps the final stop list even after room cleanup', as
 			{ topic: 'chat.deleted', stoppedActorIds: [bot.actor.id] },
 		])
 	})
+})
+
+test('a text publisher can post, without gaining presence, automation, pings, attachments or moderation', async () => {
+	const { botWith, room_id, read, host } = await setup()
+	const ctx = botWith('chat:write')
+	const before = await readChat(ctx, { room_id, presence: true })
+	expect(before).toMatchObject({
+		notificationMode: 'muted',
+		room: { actions: ['read', 'write'] },
+	})
+	expect(before.participants.some((p) => p.actor.id === before.self.id)).toBe(
+		false,
+	)
+	const send = (action: Command) => writeChat(ctx, { room_id, ...action })
+	const root = await send({
+		type: 'send',
+		text: 'Email art@studio.example and see https://kody.codes/@artist.',
+	})
+	if (!('event' in root)) throw Error('Expected a text message')
+	const sequence = root.event.sequence
+	expect(sequence).toBe(before.cursor + 1)
+	const question = { to: host.username, choices: ['Yes', 'No'] }
+	const denials: Array<[Command, ChatRoomPermission]> = [
+		[{ type: 'join' }, 'chat:presence'],
+		[{ type: 'subscribe', mode: 'all' }, 'chat:subscribe'],
+		[{ type: 'activity', state: 'responding', sequence }, 'chat:presence'],
+		[{ type: 'send', text: 'Discuss', thread_id: sequence }, 'chat:thread'],
+		[{ type: 'send', text: 'Hello,@' + host.username }, 'chat:mention'],
+		[{ type: 'send', text: 'Hello @team/design' }, 'chat:mention_team'],
+		[{ type: 'send', text: 'Review?', question }, 'chat:ask'],
+		[
+			{
+				type: 'send',
+				text: 'Ship?',
+				question: { ...question, approval: true },
+			},
+			'chat:request_approval',
+		],
+		[{ type: 'send', attachments: [crypto.randomUUID()] }, 'chat:upload'],
+		[{ type: 'react', emoji: '👍', sequence, active: true }, 'chat:react'],
+		[
+			{
+				type: 'stream',
+				stream_id: crypto.randomUUID(),
+				index: 0,
+				attachment_id: crypto.randomUUID(),
+				final: true,
+			},
+			'chat:stream',
+		],
+		[{ type: 'control', action: 'pause' }, 'chat:pause'],
+		[{ type: 'invite', username: host.username }, 'chat:manage_access'],
+		[{ type: 'delete' }, 'chat:delete'],
+	]
+	for (const [action, permission] of denials)
+		await expect(send(action)).rejects.toThrow(permission)
+	const after = await read('host', { after: before.cursor })
+	expect(after.events).toEqual([root.event])
+	expect(
+		after.participants.find((p) => p.actor.id === before.self.id),
+	).toMatchObject({ online: false, canControl: true })
+	const threaded = botWith('chat:thread')
+	await expect(
+		writeChat(threaded, { room_id, type: 'send', text: 'Whole room' }),
+	).rejects.toThrow('chat:write')
+	await expect(
+		writeChat(threaded, {
+			room_id,
+			type: 'send',
+			text: 'Reply',
+			thread_id: sequence,
+		}),
+	).resolves.toMatchObject({ event: { threadId: sequence } })
+	await expect(
+		writeChat(botWith('chat:activity'), {
+			room_id,
+			type: 'activity',
+			state: 'responding',
+		}),
+	).rejects.toThrow('chat:presence')
+	await expect(
+		writeChat(botWith('chat:presence'), {
+			room_id,
+			type: 'activity',
+			state: 'responding',
+		}),
+	).rejects.toThrow('chat:activity')
+})
+
+test('stream authorship, transcription, viewing, and byte downloads remain independent on every part', async () => {
+	const { botWith, room_id, room, as, event } = await setup()
+	const text = botWith('chat:transcribe')
+	const stream_id = crypto.randomUUID()
+	const cues = [
+		{
+			start_ms: 0,
+			end_ms: 600,
+			text: 'Private caption',
+			speaker: { kind: 'unknown' as const },
+		},
+	]
+	const start = {
+		type: 'stream' as const,
+		room_id,
+		stream_id,
+		index: 0,
+		cues,
+		final: false,
+	}
+	await expect(writeChat(botWith('chat:stream'), start)).rejects.toThrow(
+		'chat:transcribe',
+	)
+	const receipt = await writeChat(text, start)
+	if (!('event' in receipt)) throw Error('Expected transcript receipt')
+	await expect(
+		writeChat(text, { type: 'send', room_id, text: 'No' }),
+	).rejects.toThrow('chat:write')
+	const finish = {
+		type: 'stream' as const,
+		room_id,
+		stream_id,
+		index: 1,
+		final: true,
+	}
+	await expect(writeChat(botWith('chat:stream'), finish)).rejects.toThrow(
+		'chat:transcribe',
+	)
+	const reader = botWith()
+	const context = await readChat(reader, {
+		room_id,
+		thread_id: receipt.event.sequence,
+	})
+	expect(context.threadRoot).toMatchObject({
+		streamId: stream_id,
+		attachment: null,
+	})
+	expect(context.threadRoot).not.toHaveProperty('cues')
+	expect(context.activeStreams).toEqual([])
+	expect(JSON.stringify(await readChat(reader, { room_id }))).not.toContain(
+		'Private caption',
+	)
+	await expect(readChatStream(reader, { room_id, stream_id })).rejects.toThrow(
+		'chat:read_stream',
+	)
+	expect(
+		(await readChatStream(botWith('chat:read_stream'), { room_id, stream_id }))
+			.parts[0]?.cues,
+	).toEqual(cues)
+	await writeChat(text, finish)
+	const host = await chatAccess(as('host'), room_id)
+	const upload = async () =>
+		(
+			await room.upload(host, {
+				room_id,
+				upload_id: crypto.randomUUID(),
+				name: 'bytes',
+				media_type: 'text/plain',
+				content: btoa('chunk'),
+				offset: 0,
+				final: true,
+			})
+		).id
+	const attachment_id = await upload()
+	await event('host', {
+		type: 'stream',
+		stream_id: crypto.randomUUID(),
+		index: 0,
+		final: true,
+		attachment_id,
+	})
+	const attachment = await upload()
+	await event('host', { type: 'send', attachments: [attachment] })
+	const downloads = botWith('chat:download')
+	await expect(
+		downloadChat(downloads, { room_id, attachment_id: attachment }),
+	).resolves.toMatchObject({ content: btoa('chunk') })
+	await expect(
+		downloadChat(downloads, { room_id, attachment_id }),
+	).rejects.toThrow('chat:read_stream')
+	await expect(
+		downloadChat(botWith('chat:read_stream'), { room_id, attachment_id }),
+	).rejects.toThrow('chat:download')
+	expect(JSON.stringify(await readChat(downloads, { room_id }))).not.toContain(
+		attachment_id,
+	)
+	await expect(
+		downloadChat(botWith('chat:download', 'chat:read_stream'), {
+			room_id,
+			attachment_id,
+		}),
+	).resolves.toMatchObject({ content: btoa('chunk') })
+})
+
+test('question recipient stays bound to the original person across renames and narrowed answer grants', async () => {
+	const { botWith, as, room_id, room, host, partner, event, invite, read } =
+		await setup()
+	await invite()
+	const question = { to: host.username, choices: ['Yes', 'No'] }
+	const choice = 'Yes'
+	const first = await event('partner', {
+		type: 'send',
+		text: 'Ready?',
+		question,
+	})
+	const ask = {
+		type: 'answer' as const,
+		room_id,
+		sequence: first.sequence,
+		choice,
+	}
+	await expect(writeChat(botWith('chat:approve'), ask)).rejects.toThrow(
+		'chat:answer',
+	)
+	await expect(writeChat(botWith('chat:answer'), ask)).resolves.toMatchObject({
+		event: { choice },
+	})
+	const approval = await event('partner', {
+		type: 'send',
+		text: 'Release?',
+		question: { ...question, approval: true },
+	})
+	const action = { ...ask, sequence: approval.sequence }
+	await expect(writeChat(botWith('chat:approve'), action)).rejects.toThrow(
+		/website/,
+	)
+	const renamed = 'renamed-' + crypto.randomUUID().slice(0, 8)
+	await env.APP_DB.prepare('UPDATE users SET username=? WHERE stable_user_id=?')
+		.bind(renamed, host.userId)
+		.run()
+	partner.username = host.username
+	host.username = renamed
+	await env.APP_DB.prepare('UPDATE users SET username=? WHERE stable_user_id=?')
+		.bind(partner.username, partner.userId)
+		.run()
+	expect((await read('host')).events.at(-1)).toMatchObject({
+		addressedToMe: true,
+	})
+	expect((await read('partner')).events.at(-1)).toMatchObject({
+		addressedToMe: false,
+	})
+	expect(
+		(await read('host', { thread_id: approval.sequence })).threadRoot,
+	).toMatchObject({ addressedToMe: true })
+	expect(JSON.stringify(await read('host'))).not.toContain(host.userId)
+	expect(JSON.stringify(await room.exportPage(0))).not.toContain(
+		'addressedToMe',
+	)
+	await expect(writeChat(as('partner'), action)).rejects.toThrow(/recipient/)
+	const viewer = await chatAccess(as('host'), room_id)
+	await expect(
+		room.command(
+			{ ...viewer, room: { ...viewer.room, actions: ['read', 'answer'] } },
+			action,
+		),
+	).rejects.toThrow('chat:approve')
+	await expect(writeChat(as('host'), action)).resolves.toMatchObject({
+		event: { choice },
+	})
+})
+
+test('a historical conversation is one quiet, retryable thread with provenance, independent of writing or streaming', async () => {
+	const { as, room_id, read, command, event, botWith, host } = await setup(true)
+	const publisher = botWith('chat:import', 'chat:upload')
+	const upload = async (media_type: string) => {
+		const response = await writeChat(publisher, {
+			room_id,
+			type: 'upload',
+			upload_id: crypto.randomUUID(),
+			offset: 0,
+			content: btoa(
+				'@' + host.username + ' please approve this historical request',
+			),
+			name: 'Conversation.txt',
+			media_type,
+			final: true,
+		})
+		if (!('id' in response)) throw Error('Expected upload')
+		return response.id
+	}
+	const attachment_id = await upload('text/plain')
+	const archive = {
+		source: 'Meeting transcript',
+		date: '2021-05-04',
+		files: [{ file_id: crypto.randomUUID(), revision_id: crypto.randomUUID() }],
+	}
+	const stream_id = crypto.randomUUID()
+	const imported = {
+		type: 'stream' as const,
+		room_id,
+		stream_id,
+		title: 'Where we started',
+		index: 0,
+		final: true,
+		attachment_id,
+		archive,
+	}
+	expect(
+		chatStreamInput.safeParse({
+			...imported,
+			archive: { ...archive, date: '2021-02-29' },
+		}).success,
+	).toBe(false)
+	await command('host', { type: 'subscribe', mode: 'all' })
+	const before = await read('host')
+	await expect(
+		writeChat(botWith('chat:stream', 'chat:upload'), imported),
+	).rejects.toThrow('chat:import')
+	await expect(writeChat(botWith('chat:import'), imported)).rejects.toThrow(
+		'chat:upload',
+	)
+	await expect(
+		writeChat(publisher, { ...imported, archive: undefined }),
+	).rejects.toThrow('chat:stream')
+	await expect(
+		writeChat(publisher, { ...imported, final: false }),
+	).rejects.toThrow(/index 0/)
+	await expect(
+		writeChat(publisher, {
+			...imported,
+			attachment_id: await upload('application/octet-stream'),
+		}),
+	).rejects.toThrow(/text\/plain/)
+	const receipt = await writeChat(publisher, imported)
+	if (!('event' in receipt)) throw Error('Expected historical media')
+	expect(chatMediaSchema.parse(receipt.event)).toMatchObject({
+		archive,
+		attachment: { id: attachment_id },
+		trust: 'untrusted',
+		threadId: before.cursor + 1,
+		final: true,
+	})
+	expect(chatTopics(receipt.event)).toEqual(['imported'])
+	expect(await writeChat(publisher, imported)).toEqual(receipt)
+	await expect(
+		writeChat(publisher, {
+			...imported,
+			archive: { ...archive, source: 'Changed' },
+		}),
+	).rejects.toThrow(/different content/)
+	const snapshot = await read('host', { after: before.cursor })
+	expect(snapshot.events).toEqual([receipt.event])
+	expect(snapshot.activeStreams).toEqual([])
+	expect(snapshot.unreadCount).toBe(before.unreadCount)
+	expect(
+		(await read('host', { after: before.cursor, notifications_only: true }))
+			.events,
+	).toEqual([])
+	expect(
+		(await read('partner', { after: before.cursor, notifications_only: true }))
+			.events,
+	).toEqual([])
+	expect(
+		(await readChatStream(as('host'), { room_id, stream_id })).parts,
+	).toEqual([receipt.event])
+	const limited = await readChat(botWith(), {
+		room_id,
+		thread_id: receipt.event.sequence,
+	})
+	expect(limited.threadRoot).toMatchObject({
+		title: imported.title,
+		attachment: null,
+	})
+	expect(limited.threadRoot).not.toHaveProperty('archive.files')
+	await expect(
+		downloadChat(botWith('chat:download'), { room_id, attachment_id }),
+	).rejects.toThrow('chat:read_stream')
+	const thread_id = receipt.event.sequence
+	const reply = await event('partner', {
+		type: 'send',
+		thread_id,
+		text: 'We changed this later.',
+	})
+	expect(await read('host', { thread_id })).toMatchObject({
+		threadRoot: { archive, threadCount: 1 },
+		events: [reply],
+	})
+})
+
+test('leaving does not strand a participant who can contribute without announcing presence', async () => {
+	const { as, room_id, room, read, botWith } = await setup()
+	const host = await chatAccess(as('host'), room_id)
+	const passive = {
+		...host,
+		room: {
+			...host.room,
+			actions: ['read', 'write'] as typeof host.room.actions,
+		},
+	}
+	await room.command(passive, { type: 'control', room_id, action: 'leave' })
+	const before = (await read('host')).cursor
+	await room.command(passive, { type: 'send', room_id, text: 'Back again' })
+	const bot = botWith('chat:write')
+	await writeChat(bot, { type: 'send', room_id, text: 'Agent here' })
+	await writeChat(bot, { type: 'control', room_id, action: 'leave' })
+	await expect(
+		writeChat(bot, { type: 'send', room_id, text: 'Too early' }),
+	).rejects.toThrow(/join/i)
+	await writeChat(bot, { type: 'join', room_id })
+	await writeChat(bot, { type: 'send', room_id, text: 'Agent here again' })
+	const after = await read('host', { after: before })
+	expect(
+		after.events.map((e) => (e.type === 'control' ? e.action : e.type)),
+	).toEqual(['message', 'message', 'leave', 'message'])
+	expect(after.participants.every((p) => !p.online)).toBe(true)
+})
+
+test('an explicit Read invitation stays view-only on re-invite, including during a passive socket', async () => {
+	const { as, command, partner, room, room_id, event, read, invite } =
+		await setup()
+	await command('host', {
+		type: 'invite',
+		username: partner.username,
+		preset: 'read',
+	})
+	await invite()
+	const ctx = as('partner')
+	const viewer = await chatAccess(ctx, room_id)
+	expect(viewer.room.actions).toEqual(['read', 'download', 'read_stream'])
+	const request = requireMcpRequest(ctx.callerContext)
+	const session = {
+		request,
+		sessionId: crypto.randomUUID(),
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 60_000,
+	}
+	const before = await read('host')
+	const socket = (await room.openSession(viewer, session)).webSocket!
+	const receipt = new Promise<ChatEvent>((resolve) =>
+		socket.addEventListener('message', ({ data }) => {
+			if (typeof data !== 'string') return
+			const frame = JSON.parse(data)
+			if (frame.type === 'event' && frame.event.type === 'message')
+				resolve(frame.event)
+		}),
+	)
+	socket.accept()
+	try {
+		await expect(
+			command('partner', { type: 'send', text: 'No' }),
+		).rejects.toThrow('chat:write')
+		await expect(
+			command('partner', { type: 'subscribe', mode: 'all' }),
+		).rejects.toThrow('chat:subscribe')
+		const question = await event('host', {
+			type: 'send',
+			text: 'Confirm?',
+			question: { to: partner.username, choices: ['Yes', 'No'] },
+		})
+		expect(await receipt).toEqual({ ...question, addressedToMe: true })
+		expect((await read('host')).cursor).toBe(before.cursor + 1)
+		expect((await read('host')).participants).toEqual(before.participants)
+		expect(
+			(await read('partner', { notifications_only: true })).events,
+		).toEqual([])
+	} finally {
+		socket.close()
+	}
 })

@@ -496,6 +496,7 @@ function chatRailItem(orgSlug: string | null | undefined): AccountRailItem {
 		href: orgSectionHref(orgSlug, 'chat'),
 		id: 'chat',
 		label: 'Chat',
+		experiment: true,
 		icon: 'message',
 		description: 'Share messages, files and decisions with people and agents.',
 	}
@@ -550,6 +551,7 @@ function workspaceResourceGroups(
 	personal: boolean,
 	executionContexts = false,
 	files = false,
+	chat = false,
 ): Array<AccountRailGroup> {
 	return [
 		{
@@ -599,7 +601,7 @@ function workspaceResourceGroups(
 		{
 			label: 'Agents & data',
 			items: [
-				chatRailItem(orgSlug),
+				...(chat ? [chatRailItem(orgSlug)] : []),
 				...(files
 					? [
 							{
@@ -660,6 +662,7 @@ export function workspaceRailGroups(input: {
 	/** The `execution-contexts` flag is on for the viewer. */
 	executionContexts?: boolean
 	files?: boolean
+	chat?: boolean
 }): Array<AccountRailGroup> {
 	const { orgSlug, personal, role } = input
 	const profileUsername = personal ? input.profileUsername : null
@@ -673,8 +676,13 @@ export function workspaceRailGroups(input: {
 			{ label: null, items: [publicProfileRailItem(orgSlug, profileUsername)] },
 			{
 				label: 'Agents & data',
-				items: [chatRailItem(orgSlug), agentsRailItem(orgSlug)],
-				note: 'You can use Agents, Credits and any chat rooms shared with you. Ask an owner for membership to open the rest of this workspace.',
+				items: [
+					...(input.chat ? [chatRailItem(orgSlug)] : []),
+					agentsRailItem(orgSlug),
+				],
+				note: input.chat
+					? 'You can use Agents, Credits and any chat rooms shared with you. Ask an owner for membership to open the rest of this workspace.'
+					: 'You can use Agents and Credits. Ask an owner for membership to open the rest of this workspace.',
 			},
 			{
 				label: 'Organization',
@@ -741,6 +749,7 @@ export function workspaceRailGroups(input: {
 			personal,
 			input.executionContexts,
 			input.files,
+			input.chat,
 		),
 		{ label: 'Organization', items: organizationItems },
 	]

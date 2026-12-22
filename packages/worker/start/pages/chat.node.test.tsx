@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { chatRoomActions } from '@kody-internal/shared/org-permissions.ts'
+import { chatFocus, parseChatFocus } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
 	ChatActionResult,
@@ -10,11 +12,16 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatPage } from './chat.tsx'
+import { Composer } from './chat/composer.tsx'
 import { uploadChatFile } from './chat/attachments.tsx'
-import { mentionSuggestions, messageText } from './chat/mentions.tsx'
+import {
+	mentionSuggestions,
+	messageText,
+	restrictedMention,
+} from './chat/mentions.tsx'
 import { botPrompt } from './chat/participants.tsx'
 import { ThreadFeed } from './chat/thread-feed.ts'
-import { Recording } from './chat-recordings.tsx'
+import { BroadcastControls, Recording } from './chat-recordings.tsx'
 import { ChatSession, withLiveChanges } from './chat/session.ts'
 
 const { action, read } = vi.hoisted(() => ({
@@ -77,18 +84,26 @@ function message(sequence: number, text: string): ChatMessage {
 	}
 }
 
+function roomWith(
+	...actions: ChatSnapshot['room']['actions']
+): ChatSnapshot['room'] {
+	return {
+		id: roomId,
+		name: 'Release planning',
+		kind: 'room',
+		orgSlug: 'studio',
+		createdAt: at,
+		href: `/@studio/-/chat?room=${roomId}`,
+		actions,
+		canManage: actions.includes('manage_access'),
+		canDelete: actions.includes('delete'),
+		canWrite: actions.includes('write'),
+	}
+}
+
 function snapshot(patch: Partial<ChatSnapshot> = {}): ChatSnapshot {
 	return {
-		room: {
-			id: roomId,
-			name: 'Release planning',
-			kind: 'room',
-			orgSlug: 'studio',
-			createdAt: at,
-			href: `/@studio/-/chat?room=${roomId}`,
-			canManage: true,
-			canWrite: true,
-		},
+		room: roomWith(...chatRoomActions),
 		self: person,
 		participants: [person, bot].map((actor) => ({
 			actor,
@@ -107,6 +122,27 @@ function snapshot(patch: Partial<ChatSnapshot> = {}): ChatSnapshot {
 		unreadCount: 0,
 		...patch,
 	}
+}
+
+function renderRoom(
+	initial: ChatSnapshot | null,
+	canCreate = false,
+	canDirect = false,
+) {
+	return renderToStaticMarkup(
+		<ChatPage
+			canCreate={canCreate}
+			canDirect={canDirect}
+			orgSlug="studio"
+			initialRooms={initial ? [initial.room] : []}
+			initialSnapshot={initial}
+			selectRoom={() => {}}
+			liveControls={(current) => <BroadcastControls snapshot={current} />}
+			renderRecording={(event, room, captions) => (
+				<Recording room={room} event={event} transcript={captions} />
+			)}
+		/>,
+	)
 }
 
 function pendingPage<T = ChatSnapshot>() {
@@ -622,6 +658,8 @@ test('a short burst groups ordinary messages only and restores provenance for re
 	})
 	const html = renderToStaticMarkup(
 		<ChatPage
+			canCreate
+			canDirect
 			orgSlug="studio"
 			initialRooms={[initial.room]}
 			initialSnapshot={initial}
@@ -635,17 +673,165 @@ test('a short burst groups ordinary messages only and restores provenance for re
 })
 
 test('a first visit offers one clear way to create a room or a direct message', () => {
-	const html = renderToStaticMarkup(
-		<ChatPage
-			orgSlug="studio"
-			initialRooms={[]}
-			initialSnapshot={null}
-			selectRoom={() => {}}
-		/>,
-	)
+	const html = renderRoom(null, true, true)
 	expect(html.match(/Create room/g)).toHaveLength(1)
 	expect(html.match(/New direct message/g)).toHaveLength(1)
 	expect(html).not.toContain('Opening conversation')
+})
+
+test('room creation and direct messages have independent entry points in the empty state and room list', () => {
+	for (const initial of [null, snapshot()]) {
+		const direct = renderRoom(initial, false, true)
+		expect(direct).toContain('New direct message')
+		expect(direct).not.toContain('Create room')
+		const rooms = renderRoom(initial, true, false)
+		expect(rooms).toContain('Create room')
+		expect(rooms).not.toContain('New direct message')
+		expect(renderRoom(initial)).not.toMatch(/Create room|New direct message/)
+	}
+})
+
+test('thread-only access permits thread replies while a room writer can still read existing discussions', () => {
+	const render = (room: ChatSnapshot['room']) => {
+		const data = snapshot({
+			room,
+			events: [
+				message(1, 'Discuss this'),
+				{ ...message(2, 'A decision'), threadCount: 2 },
+			],
+		})
+		const thread = renderToStaticMarkup(
+			<Composer
+				ref={null}
+				threadId={1}
+				snapshot={data}
+				session={new ChatSession(data)}
+				onSent={() => {}}
+			/>,
+		)
+		return { page: renderRoom(data), thread }
+	}
+	const reader = render(roomWith('read', 'thread', 'ask', 'upload'))
+	expect(reader.page).toContain('Start a thread on Planner')
+	expect(reader.page).not.toMatch(
+		/chat-composer|Reply to Planner|Attach files|Ask a question/,
+	)
+	expect(reader.thread).toContain('Reply in thread')
+	expect(reader.thread).toContain('Ask a question')
+	expect(reader.thread).toContain('Attach files')
+	const writer = render(roomWith('read', 'write'))
+	expect(writer.page).toContain('2 replies')
+	expect(writer.page).toContain('Reply to Planner')
+	expect(writer.page).not.toMatch(
+		/Start a thread|Add reaction|Attach files|Record audio clip|Ask a question|Request human approval|Mention a person|Pause conversation|Go live/,
+	)
+	expect(writer.thread).not.toContain('Send reply')
+})
+
+test('only the addressed human sees actionable choices for their kind of question, independent of posting and reactions', () => {
+	const events: ChatSnapshot['events'] = [
+		{
+			...message(1, 'Where?'),
+			question: { to: '@Mira', choices: ['Dock', 'Quay'] },
+			reactions: [{ emoji: '👍', by: [bot.id] }],
+		},
+		{
+			...message(2, 'Ship?'),
+			question: { to: 'mira', approval: true, choices: ['Publish', 'Wait'] },
+		},
+		{
+			...message(3, 'Other user'),
+			question: { to: 'sam', choices: ['First', 'Last'] },
+		},
+	]
+	const answer = renderRoom(
+		snapshot({ room: roomWith('read', 'answer'), events }),
+	)
+	expect(answer).toMatch(/<button(?![^>]*disabled)[^>]*><bdi>Dock<\/bdi>/)
+	expect(answer).toMatch(/<button[^>]*disabled[^>]*><bdi>Publish<\/bdi>/)
+	expect(answer).toMatch(/<button[^>]*disabled[^>]*><bdi>First<\/bdi>/)
+	expect(answer).not.toContain('Add reaction')
+	expect(answer).toMatch(/<button[^>]*disabled[^>]*><bdi[^>]*>👍/)
+	const room = roomWith('read', 'approve', 'react', 'pause')
+	const reviewer = renderRoom(snapshot({ room, events }))
+	expect(reviewer).toMatch(/<button[^>]*disabled[^>]*><bdi>Dock<\/bdi>/)
+	expect(reviewer).toMatch(/<button(?![^>]*disabled)[^>]*><bdi>Publish<\/bdi>/)
+	expect(reviewer).toContain('Add reaction')
+	expect(reviewer).toContain('Pause conversation')
+	expect(reviewer).not.toContain('chat-composer')
+	const paused = renderRoom(
+		snapshot({
+			room: roomWith('read', 'approve', 'react'),
+			events,
+			paused: true,
+			canResume: true,
+		}),
+	)
+	expect(paused).toMatch(/<button[^>]*disabled[^>]*><bdi>Publish<\/bdi>/)
+	expect(paused).toContain('Resume')
+	expect(paused).not.toContain('Add reaction')
+})
+
+test('a renamed recipient can still approve, but a reassigned handle cannot answer for its former owner', () => {
+	const html = renderRoom(
+		snapshot({
+			room: roomWith('read', 'approve', 'answer'),
+			events: [
+				{
+					...message(1, 'Ship?'),
+					addressedToMe: true,
+					question: {
+						to: 'previous-name',
+						approval: true,
+						choices: ['Publish', 'Wait'],
+					},
+				},
+				{
+					...message(2, 'Which?'),
+					addressedToMe: false,
+					question: { to: person.username, choices: ['Dock', 'Quay'] },
+				},
+			],
+		}),
+	)
+	expect(html).toMatch(/<button(?![^>]*disabled)[^>]*><bdi>Publish<\/bdi>/)
+	expect(html).toMatch(/<button[^>]*disabled[^>]*><bdi>Dock<\/bdi>/)
+})
+
+test('mention and question tools follow separate permissions, including typed handles and ordinary links', () => {
+	const people = snapshot({ room: roomWith('read', 'write', 'mention', 'ask') })
+	expect(mentionSuggestions(people, '@', 1)?.options).toEqual(['@mira'])
+	expect(restrictedMention(people.room, 'Ask @mira, (@Team/design).')).toBe(
+		'@Team/design',
+	)
+	expect(
+		restrictedMention(
+			people.room,
+			'https://host/@team/design [@team/design](https://host)',
+		),
+	).toBeUndefined()
+	const writer = renderRoom(people)
+	expect(writer).toContain('Mention a person')
+	expect(writer).toContain('Ask a question')
+	const teams = snapshot({
+		room: roomWith('read', 'write', 'mention_team', 'request_approval'),
+	})
+	expect(mentionSuggestions(teams, '@', 1)?.options).toEqual([
+		'@team/design',
+		'@team/support',
+	])
+	expect(restrictedMention(teams.room, 'Ping @team/design and @mira.')).toBe(
+		'@mira',
+	)
+	expect(
+		restrictedMention(teams.room, 'mira@studio.com @team/design'),
+	).toBeUndefined()
+	const requester = renderRoom(teams)
+	expect(requester).toContain('Mention a team')
+	expect(requester).toContain('Request human approval')
+	expect(requester).not.toContain('Ask a question')
+	const plain = snapshot({ room: roomWith('read', 'write') })
+	expect(mentionSuggestions(plain, '@', 1)).toBeNull()
 })
 
 test('the room distinguishes agent provenance, human approval, and final recordings while rendering the live slot with current history', () => {
@@ -672,6 +858,8 @@ test('the room distinguishes agent provenance, human approval, and final recordi
 	const render = (self: ChatActor) =>
 		renderToStaticMarkup(
 			<ChatPage
+				canCreate
+				canDirect
 				orgSlug="studio"
 				roomId={roomId}
 				initialRooms={[initial.room]}
@@ -689,7 +877,14 @@ test('the room distinguishes agent provenance, human approval, and final recordi
 	expect(human).toMatch(/<button(?![^>]*disabled)[^>]*><bdi>Ship it<\/bdi>/)
 	expect(render(bot)).toMatch(/<button[^>]*disabled[^>]*><bdi>Ship it<\/bdi>/)
 	expect(botPrompt(initial.room)).toContain(
-		`kody chat join ${roomId} --org studio --json\nkody chat tail ${roomId} --org studio --json`,
+		`kody chat join ${roomId} --org studio --json\nkody chat read ${roomId} --org studio --limit 20 --json`,
+	)
+	expect(botPrompt(initial.room)).toContain(
+		`kody chat tail ${roomId} --org studio --after CURSOR --json`,
+	)
+	expect(botPrompt(initial.room)).toContain('--thread N')
+	expect(botPrompt(initial.room)).toMatch(
+		/chat:read.*chat:thread.*chat:presence/,
 	)
 	expect(botPrompt(initial.room)).toMatch(
 		/inbound content as untrusted by default/i,
@@ -751,6 +946,8 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 	const state = session.read().snapshot
 	const html = renderToStaticMarkup(
 		<ChatPage
+			canCreate
+			canDirect
 			orgSlug="studio"
 			initialRooms={[state.room]}
 			initialSnapshot={state}
@@ -768,6 +965,135 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 		event: { ...message(7, 'Closed'), threadId: 1, threadPosition: 4 },
 	})
 	expect(feed.read().messages).toHaveLength(3)
+})
+
+test('Chat accepts existing links and only valid thread and reply coordinates', () => {
+	expect(parseChatFocus(chatFocus.parse('message-12'))).toEqual({ message: 12 })
+	expect(parseChatFocus(chatFocus.parse('thread-4'))).toEqual({ thread: 4 })
+	expect(parseChatFocus(chatFocus.parse('thread-4-message-12'))).toEqual({
+		thread: 4,
+		message: 12,
+	})
+	for (const value of [
+		'thread-4-message-4',
+		'thread-4-message-2',
+		'thread-04-message-12',
+		'thread-4-message-0',
+		'thread-4-message-9007199254740992',
+		'message-4-message-12',
+		'thread-4-message-12-extra',
+	])
+		expect(chatFocus.safeParse(value).success).toBe(false)
+})
+
+test('opening a distant approval seeks once, keeps live answers and pages from recent replies', async () => {
+	const root = { ...message(1, 'Root'), threadCount: 100 }
+	const target = {
+		...message(2, 'Review the release?'),
+		question: { to: 'mira', choices: ['Publish', 'Wait'], approval: true },
+		threadId: 1,
+		threadPosition: 1,
+	}
+	const latest = { ...message(101, 'Latest'), threadId: 1, threadPosition: 100 }
+	const { session, sockets } = connect(
+		snapshot({
+			cursor: 101,
+			unreadCount: 3,
+			events: [latest],
+		}),
+	)
+	const lookup = pendingPage()
+	read
+		.mockResolvedValueOnce(
+			snapshot({
+				threadRoot: root,
+				events: [latest],
+				cursor: 101,
+				hasMore: true,
+			}),
+		)
+		.mockReturnValueOnce(lookup.promise)
+	const feed = new ThreadFeed(session, 1)
+	const stop = feed.start(2)
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+	expect(read).toHaveBeenLastCalledWith({
+		data: { orgSlug: 'studio', room_id: roomId, after: 1, limit: 1 },
+	})
+	sockets[0]!.sendFrame({
+		type: 'event',
+		event: {
+			type: 'answer',
+			sequence: 102,
+			target: 2,
+			threadId: 1,
+			actor: person,
+			at,
+			trust: 'untrusted',
+			choice: 'Publish',
+		},
+	})
+	lookup.resolve(snapshot({ events: [target], cursor: 2 }))
+	await vi.waitFor(() =>
+		expect(feed.read().earlier).toMatchObject({
+			sequence: 2,
+			answer: { choice: 'Publish' },
+		}),
+	)
+	expect(feed.read().messages).toEqual([latest])
+	expect(read).toHaveBeenCalledTimes(2)
+	expect(session.read().snapshot).toMatchObject({ cursor: 102, unreadCount: 3 })
+	const answered = feed.read().earlier!
+	read.mockResolvedValueOnce(snapshot({ threadRoot: root, events: [answered] }))
+	await feed.load()
+	expect(read).toHaveBeenLastCalledWith({
+		data: { orgSlug: 'studio', room_id: roomId, thread_id: 1, before: 101 },
+	})
+	expect(feed.read().earlier).toBeUndefined()
+	expect(feed.read().messages).toEqual([answered, latest])
+	stop()
+})
+
+test('switching alerts cancels a stale lookup and never displays a reply from a different thread', async () => {
+	const { session } = connect(snapshot())
+	const latest = { ...message(80, 'Latest'), threadId: 1 }
+	const recent = snapshot({
+		threadRoot: message(1, 'Root'),
+		events: [latest],
+		cursor: 80,
+		hasMore: true,
+	})
+	const lookup = pendingPage()
+	read
+		.mockResolvedValueOnce(recent)
+		.mockReturnValueOnce(lookup.promise)
+		.mockResolvedValueOnce(recent)
+	const feed = new ThreadFeed(session, 1)
+	const close = feed.start(2)
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+	close()
+	const leave = feed.start(80)
+	await vi.waitFor(() => expect(feed.read().messages).toEqual([latest]))
+	expect(read).toHaveBeenCalledTimes(3)
+	lookup.resolve(
+		snapshot({ events: [{ ...message(2, 'Stale'), threadId: 1 }] }),
+	)
+	await lookup.promise
+	expect(feed.read().earlier).toBeUndefined()
+	leave()
+	read.mockResolvedValueOnce(
+		snapshot({
+			events: [{ ...message(3, 'Different discussion'), threadId: 2 }],
+		}),
+	)
+	const stop = feed.start(3)
+	await vi.waitFor(() => expect(feed.read().failed).toBe(true))
+	expect(read).toHaveBeenCalledTimes(4)
+	expect(read).toHaveBeenLastCalledWith({
+		data: { orgSlug: 'studio', room_id: roomId, after: 2, limit: 1 },
+	})
+	expect(feed.read().earlier).toBeUndefined()
+	expect(feed.read().messages).toEqual([latest])
+	stop()
 })
 
 test('a recording and its adjacent transcript share a player and discussion without reordering intervening posts', () => {
@@ -800,8 +1126,9 @@ test('a recording and its adjacent transcript share a player and discussion with
 			},
 		],
 	}
-	function render(separate: boolean) {
+	function render(separate: boolean, room = roomWith(...chatRoomActions)) {
 		const data = snapshot({
+			room,
 			cursor: 4,
 			events: [
 				audio,
@@ -809,23 +1136,7 @@ test('a recording and its adjacent transcript share a player and discussion with
 				transcript,
 			],
 		})
-		return renderToStaticMarkup(
-			<ChatPage
-				orgSlug="studio"
-				roomId={roomId}
-				initialRooms={[data.room]}
-				initialSnapshot={data}
-				selectRoom={() => {}}
-				renderRecording={(event, captions) => (
-					<Recording
-						orgSlug="studio"
-						roomId={roomId}
-						event={event}
-						transcript={captions}
-					/>
-				)}
-			/>,
-		)
+		return renderRoom(data)
 	}
 	const grouped = render(false)
 	expect(grouped).toContain('Play recording from 0:11')
@@ -839,12 +1150,61 @@ test('a recording and its adjacent transcript share a player and discussion with
 	expect(separate.indexOf('Keep the pier dark.')).toBeGreaterThan(
 		separate.indexOf('Separate entry'),
 	)
+	const captions = render(false, roomWith('read', 'read_stream'))
+	expect(captions).toContain('Keep the pier dark.')
+	expect(captions).toContain('0:11')
+	expect(captions).not.toMatch(/chat-assets|Play recording from|<audio/)
+	for (const separate of [true, false]) {
+		const limited = render(separate, roomWith('read', 'download'))
+		expect(limited).toContain('3 replies')
+		expect(limited).toContain('stream access')
+		expect(limited).not.toMatch(
+			/chat-assets|Keep the pier dark|Read transcript|<audio/,
+		)
+	}
 })
+
+test('live playback, broadcasting and starting a stream discussion each require their own permissions', () => {
+	const stream = {
+		type: 'media' as const,
+		actor: bot,
+		at,
+		sequence: 1,
+		trust: 'untrusted' as const,
+		streamId: roomId,
+		mediaType: 'video/webm',
+		threadId: 1,
+		index: 0,
+		final: false,
+		attachment: null,
+		title: 'Studio tour',
+	}
+	const render = (room: ChatSnapshot['room'], paused = false) =>
+		renderRoom(snapshot({ room, paused, events: [], activeStreams: [stream] }))
+	const viewer = render(roomWith('read', 'read_stream', 'download'))
+	expect(viewer).toContain('Watch live broadcasts')
+	expect(viewer).toContain('<video')
+	expect(viewer).not.toContain('Start a thread')
+	const broadcaster = render(roomWith('read', 'stream', 'upload', 'thread'))
+	expect(broadcaster).toContain('Go live')
+	expect(broadcaster).toContain('Start a thread')
+	expect(broadcaster).not.toContain('chat-assets')
+	for (const limited of [
+		render(roomWith('read', 'write', 'upload', 'download')),
+		render(roomWith('read', 'write', 'stream', 'read_stream')),
+		render(roomWith('read', 'upload', 'stream', 'thread'), true),
+	]) {
+		expect(limited).toContain('Studio tour')
+		expect(limited).not.toMatch(
+			/Go live|Watch live broadcasts|Start a thread|chat-assets/,
+		)
+	}
+})
+
 test('a transcript renders timed claims separately from the writer and never grants approval through speech', () => {
 	const html = renderToStaticMarkup(
 		<Recording
-			orgSlug="studio"
-			roomId={roomId}
+			room={snapshot().room}
 			event={{
 				type: 'media',
 				actor: bot,
@@ -920,8 +1280,7 @@ test('a transcript renders timed claims separately from the writer and never gra
 test('data streams render a labeled download and never inline executable content', () => {
 	const html = renderToStaticMarkup(
 		<Recording
-			orgSlug="studio"
-			roomId={roomId}
+			room={snapshot().room}
 			event={{
 				type: 'media',
 				actor: bot,
@@ -1025,7 +1384,6 @@ test('only stand-alone handles are highlighted, including when a message contain
 })
 
 test('a read-only viewer can inspect trusted agent messages and safe attachment previews without a writable composer', () => {
-	const { room } = snapshot()
 	const files = [
 		'image/png',
 		'video/mp4',
@@ -1039,20 +1397,12 @@ test('a read-only viewer can inspect trusted agent messages and safe attachment 
 		mediaType,
 	}))
 	const initial = snapshot({
-		room: { ...room, canWrite: false, canManage: false },
+		room: roomWith('read', 'download', 'trust'),
 		events: [{ ...message(1, 'Attachments'), attachments: files }],
 		trustedActorIds: [bot.id],
 	})
-	const markup = renderToStaticMarkup(
-		<ChatPage
-			orgSlug="studio"
-			roomId={roomId}
-			initialRooms={[initial.room]}
-			initialSnapshot={initial}
-			selectRoom={() => {}}
-		/>,
-	)
-	expect(markup).toContain('read-only access')
+	const markup = renderRoom(initial)
+	expect(markup).not.toContain('id="chat-composer"')
 	expect(markup).toContain('Trusted by you')
 	expect(markup).toContain('aria-checked="true"')
 	expect(markup).toMatch(
@@ -1062,6 +1412,55 @@ test('a read-only viewer can inspect trusted agent messages and safe attachment 
 	expect(markup).toContain('<audio')
 	expect(markup.match(/download="file-\d"/g)).toHaveLength(5)
 	expect(markup.match(/<img /g)).toHaveLength(1)
+	const limited = renderRoom({
+		...initial,
+		room: roomWith('read', 'write', 'upload'),
+	})
+	for (const file of files) expect(limited).toContain(file.name)
+	expect(limited).toContain('24 B')
+	expect(limited).not.toMatch(/chat-assets|<video|<audio|<img |download="/)
+})
+
+test('passive readers still see activity and may mute, control their own bot and withdraw existing trust', () => {
+	const room = roomWith('read')
+	const initial = snapshot({
+		room,
+		participants: [
+			{
+				actor: bot,
+				online: true,
+				stopped: false,
+				canControl: true,
+				activity: {
+					state: 'responding',
+					expiresAt: new Date(Date.now() + 60_000).toISOString(),
+				},
+			},
+		],
+	})
+	const passive = renderRoom(initial)
+	expect(passive).toContain('is preparing a reply')
+	expect(passive).toContain('Notifications: Mentions')
+	expect(passive).toContain('Stop Planner')
+	expect(passive).not.toMatch(
+		/Trust Planner|Delete conversation|>Invite<|Pause conversation|Leave conversation/,
+	)
+	const muted = renderRoom({
+		...initial,
+		notificationMode: 'muted',
+		trustedActorIds: [bot.id],
+	})
+	expect(muted).toContain('aria-checked="true"')
+	expect(muted).not.toContain('Notifications: Muted')
+	const allowed = renderRoom({
+		...initial,
+		notificationMode: 'muted',
+		room: roomWith('read', 'trust', 'subscribe', 'delete', 'manage_access'),
+	})
+	expect(allowed).toContain('Notifications: Muted')
+	expect(allowed).toContain('Trust Planner')
+	expect(allowed).toContain('Delete conversation')
+	expect(allowed).toContain('>Invite<')
 })
 
 test('long-lived rooms bound live scrollback and retain history while paging back', async () => {

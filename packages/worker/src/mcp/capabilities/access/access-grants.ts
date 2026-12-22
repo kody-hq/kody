@@ -256,7 +256,7 @@ export const accessGrantCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: z.object({
 			resource_type: grantTargetTypeSchema.describe(
-				'package, app, job, credential, file, chat, memory, email, or org. For chat, pass a room id. Read and Use let people read messages. Contribute adds posting. Manage adds sharing and deletion. Direct conversations have fixed participants. secret or integration take a name instead of a credential id.',
+				'package, app, job, credential, file, chat, memory, email, or org. For chat, pass a shared room id. Read includes history, streams, and downloads. Use adds presence, notifications, personal trust, and automation events. Contribute adds participation and pausing. Manage adds moderation, imports, sharing, and deletion. Direct conversations have fixed participants. Grant chat:create and chat:dm on org only. secret or integration take a name instead of a credential id.',
 			),
 			resource_id: z.string().min(1),
 			subject_type: z

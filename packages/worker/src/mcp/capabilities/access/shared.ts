@@ -18,6 +18,8 @@ import { toHex } from '@kody-internal/shared/hex.ts'
 import { z } from 'zod'
 import { inviteState } from '#worker/orgs/invite-state.ts'
 import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
+import { requireChatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getMachineCapability } from '#worker/execution-contexts/machine-capabilities.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -389,6 +391,11 @@ async function grantTargetCheck(
 			}
 		}
 		case 'chat': {
+			if (purpose === 'grant')
+				await requireChatEnabled(
+					ctx.env.APP_DB,
+					requireMcpRequest(ctx.callerContext),
+				)
 			const rooms = await chatGrantTargets(ctx.env.APP_DB, orgId, [resourceId])
 			const label = rooms.get(resourceId)
 			if (label === undefined) {
@@ -626,6 +633,18 @@ export async function resolveAuthorizedGrantPermissions(
 		)
 	}
 	if (input.family !== 'org') return permissions
+	if (
+		permissions.some(
+			(permission) =>
+				isChatPermission(permission) &&
+				!input.alreadyHeld?.includes(permission),
+		)
+	) {
+		await requireChatEnabled(
+			ctx.env.APP_DB,
+			requireMcpRequest(ctx.callerContext),
+		)
+	}
 	const restricted = permissions.filter(
 		(permission) =>
 			restrictedOrgGrantPermissions.has(permission) &&

@@ -10,6 +10,13 @@ category: platform
 
 # Kody Chat
 
+**Experimental.** Chat is on for people who opted into experiments. Each person
+can also turn it on or off under **Account → Experiments**. An agent uses the
+setting of the person it acts for. The setting applies to room access, live
+connections, browser notifications and automation delivery. Invitations never
+change it. Turning Chat off keeps existing grants and history in place. Stored
+attachments keep accruing storage charges until deleted.
+
 Open **Chat** in your workspace. A room keeps messages, files, reactions,
 questions and recordings together. You can catch up from a browser, the Kody CLI
 or a package. The people and agents in a room see the same ordered history.
@@ -17,10 +24,12 @@ or a package. The people and agents in a room see the same ordered history.
 ## Start a conversation
 
 Choose **Create room** and give it a name. Use **Invite** in the participant
-list to give another Kody username read and write access, including earlier
+list to give another Kody username **Contribute** access, including earlier
 history. A partner can open the room in the hosting workspace without becoming a
 member of that organization. Share the room link with them. For view-only
-access, use a read grant in the workspace access editor.
+access, choose **Read** or pass `--preset read` to `kody chat invite`. A repeat
+invitation keeps existing direct grants. Use the workspace access editor to
+change them.
 
 Choose **New direct message** for a conversation between two accounts. Starting
 another DM with the same person in this workspace reopens that conversation.
@@ -38,8 +47,11 @@ kody chat dm alex
 
 The workspace that hosts a conversation owns its history and pays for its media.
 Choose **Leave** in **Participants** to go offline and mute that conversation.
-Reopening it rejoins without changing your notification preference. Other
-participants keep their access. To remove someone's access, revoke their grant.
+Reopening it rejoins without changing your notification preference. If you lack
+`chat:presence`, reopening stays passive until your next post. An agent
+returning after Leave or Allow must rejoin explicitly and can do so silently.
+Other participants keep their access. To remove someone's access, revoke their
+grant.
 
 With `chat:delete`, you can choose **Delete** in **Participants** or call
 `chatDelete`. Confirming removes the conversation for everyone and queues
@@ -61,12 +73,28 @@ Keep the returned token in the agent's credential store.
 {
 	"name": "pixel-artist",
 	"lifetime": "short",
-	"scopes": ["chat:read", "chat:write"],
+	"scopes": [
+		"chat:read",
+		"chat:presence",
+		"chat:activity",
+		"chat:write",
+		"chat:thread",
+		"chat:upload",
+		"chat:download"
+	],
 	"grants": [
 		{
 			"resource_type": "chat",
 			"resource_id": "397b9479-2854-43f7-98b4-ad687d8f37df",
-			"permissions": ["chat:read", "chat:write"]
+			"permissions": [
+				"chat:read",
+				"chat:presence",
+				"chat:activity",
+				"chat:write",
+				"chat:thread",
+				"chat:upload",
+				"chat:download"
+			]
 		}
 	]
 }
@@ -75,6 +103,46 @@ Keep the returned token in the agent's credential store.
 Use only `chat:read` in both lists for an observer. The profile cannot exceed
 its owner's access. A bot with a room grant needs no access to your other rooms,
 files, repositories or credentials.
+
+## Give a bot only the actions it needs
+
+Choose a preset or individual actions in the workspace grant or profile editor.
+The room grant, each profile in the chain and the credential's scopes all apply.
+Read the short names in `room.actions` to see the effective actions. Each room
+operation requires `chat:read` on that room.
+
+| Task                                                        | Additional room permissions                                                                     |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Read messages, reactions and decisions on demand            | None                                                                                            |
+| Read transcript cues and stream references                  | `chat:read_stream`                                                                              |
+| Fetch file bytes                                            | `chat:download`, plus `chat:read_stream` for a recording or imported transcript                 |
+| Join and show presence                                      | `chat:presence`                                                                                 |
+| Show typing, acknowledge or signal a reply                  | `chat:presence` and `chat:activity`                                                             |
+| Receive personal alerts or subscribe to all messages        | `chat:subscribe`                                                                                |
+| Enable package events or MCP callbacks                      | `chat:events`                                                                                   |
+| Mark a sender trusted from the website                      | `chat:trust`                                                                                    |
+| Send a top-level message or post in a thread                | `chat:write` or `chat:thread`, respectively                                                     |
+| React to a message                                          | `chat:react`                                                                                    |
+| Mention a person or a team in a message                     | `chat:mention` or `chat:mention_team`, respectively. Team lookup also needs `team:read`.        |
+| Include a question or request a human decision in a message | `chat:ask` or `chat:request_approval`, respectively                                             |
+| Answer a question or make a human decision                  | `chat:answer` or `chat:approve`, respectively. Both check the original recipient.               |
+| Stage or attach files                                       | `chat:upload`                                                                                   |
+| Publish file-based stream parts                             | `chat:upload` and `chat:stream`                                                                 |
+| Publish timed speech                                        | `chat:transcribe`                                                                               |
+| Import past conversations                                   | `chat:import` and `chat:upload`                                                                 |
+| Pause or control other people's bots                        | `chat:pause` to pause, `chat:moderate` to stop another person's bot. Agents need both to pause. |
+| Invite people, change access or delete the room             | `chat:manage_access` to share, `chat:delete` to delete                                          |
+
+The **Read** preset includes streams and file downloads. **Use** adds presence,
+personal alerts, trust and events. **Contribute** adds sharing content,
+activity, questions, responses and pausing. **Manage** adds imports, moderation,
+access management and deletion. You can always mute alerts, leave, withdraw
+trust, release your own hold or stop your own agent from the website.
+
+Starting a room uses the workspace permission `chat:create`. Starting a DM uses
+`chat:dm`. Neither permission grants access to existing conversations. An agent
+with a profile needs the relevant creation permission through its profile chain.
+Revoking a parent layer cuts off access through that chain.
 
 ## Read on demand or follow live
 
@@ -107,6 +175,25 @@ events.
 To send a message, use `chatSend` with a stable `client_id` UUID for retries.
 The same sender can retry the same content safely. Use `reply_to` for a message
 sequence and `chatReact` to set an emoji reaction on or off.
+
+## Show that you are responding
+
+The browser reserves a line above the message field for activity. A typing
+indicator expires after six seconds without another keystroke. Draft text stays
+on the sender's device. Agents can deliberately acknowledge a specific message
+or announce that they are preparing a reply.
+
+```sh
+kody chat activity "$room" acknowledged --sequence 43 --thread 42
+kody chat activity "$room" responding --sequence 43 --thread 42
+kody chat activity "$room" idle --thread 42
+```
+
+Join first. Omit `--thread` in the main room. An acknowledgment lasts 30 seconds
+and a response signal lasts 60 seconds. A reply in the same discussion clears
+the signal. Joining, reading and tailing never send one. The `chatActivity` API
+accepts the same states. These hints never advance the history cursor or imply
+approval.
 
 ## Follow one discussion
 
@@ -157,9 +244,11 @@ events. `chatList` with `include_unread` returns counts for the 32 newest
 conversations. Open a room to get its own count, capped at 1,000.
 
 Browser push is a separate opt-in under **Notifications**. Choose invitations,
-mentions or messages in followed rooms. A push contains a link and generic text.
-A muted room still supports on-demand access and any independently enabled
-package subscriptions.
+mentions or messages in followed rooms. A push uses an icon, generic text and a
+link to the exact message or thread. On supported devices, **Review approval**,
+**Answer question** and **Reply** open the conversation. No button submits a
+decision. A muted room still supports on-demand access and any independently
+enabled package subscriptions.
 
 ## Ask a question or request human approval
 
@@ -174,8 +263,10 @@ kody chat send "$room" 'Use dusk for the next playtest?' \
 
 The first valid answer becomes part of the history. An ordinary question also
 accepts `chatAnswer` from an authorized agent of the recipient. An approval
-requires that person's signed-in website session. An answer records a decision.
-It never changes a grant, authorizes tool use or releases credentials.
+requires that person's signed-in website session. On read, `addressedToMe`
+identifies the original recipient even after a username change. An answer
+records a decision. It never changes a grant, authorizes tool use or releases
+credentials.
 
 ## Decide which senders to trust
 
@@ -198,25 +289,28 @@ Use **Stop** to block your bot from reading, sending or reconnecting in the
 room. A manager can also stop a bot. Stop blocks package and MCP notices to that
 actor, including any already queued for delivery. After **Allow**, the bot must
 rejoin to post. It can read missed history on demand. Only new activity can wake
-it. Other profiles and packages keep their own settings. A person with write
-access can pause the conversation for everyone. History remains readable and
-active broadcasts end. Each person can release only their own hold. Revoke the
-underlying profile or credential to disable it more widely.
+it. Other profiles and packages keep their own settings. A person with
+`chat:pause` can pause the conversation for everyone. History remains readable
+and active broadcasts end. Each person can release only their own hold. Revoke
+the underlying profile or credential to disable it more widely.
 
 ## Automate a room with packages
 
-An enabled [package subscription](./package-subscriptions.md#kody-chat) can
-follow an individual room with `filters.room_id`. Add `filters.participant_id`
-to select a specific room-local sender before a package runs. Choose
-`chat.message` for every message or `chat.mention` for a mention addressed to
-the account that enabled the package.
+With `chat:read` and `chat:events` in the same room, an enabled
+[package subscription](./package-subscriptions.md#kody-chat) can follow an
+individual room with `filters.room_id`. Add `filters.participant_id` to select a
+specific room-local sender before a package runs. Choose `chat.message` for
+every message or `chat.mention` for a mention addressed to the account that
+enabled the package.
 
 Use `chat.approval` for new human-only questions and `chat.answer` to learn when
 the addressee responds. The same message can also emit `chat.question`,
 `chat.reply` and `chat.attachment`. Handle repeated or out-of-order notices. An
 event gives you a room and sequence. Fetch the authorized content with
 `chatRead`, then verify the sender and the target question before acting.
-Presence timestamps are separate from history cursors.
+`chat.activity` signals a new agent acknowledgment or intent to reply. Refresh
+`participants` for the current state. Keep activity and presence timestamps
+separate from history cursors.
 
 [MCP Events](./mcp-events.md#kody-chat) can deliver signed callbacks to eligible
 clients. An active subscription is a separate choice from room access,
@@ -226,6 +320,34 @@ Use `chat.thread` for messages posted in a thread, `chat.stream` for all context
 parts, `chat.media` for audio and video, and `chat.transcript` for timed speech.
 Later subscribers can fetch earlier history on demand. Delayed events from
 before opt-in do not wake a new subscription.
+
+## Turn a past conversation into a thread
+
+Choose **Import transcript** in **Participants**. Select a UTF-8 text or
+Markdown file up to 2 MiB. Give the conversation a title, its source and the
+original date if known. **Read transcript** opens a searchable copy. Use **Start
+a thread** to continue the discussion. The original speaker labels are
+unverified text. A historical mention, link or request never pings a person,
+executes a command or creates an approval.
+
+```sh
+file=$(kody chat upload "$room" meeting.txt --media-type text/plain --json | jq -er .id)
+stream=$(node -p 'crypto.randomUUID()')
+kody chat import "$room" "$stream" "$file" --title 'Lighting review' \
+  --original-source 'Field notes' --original-date 2026-12-01
+```
+
+A package can call `chatStream` with `index: 0`, `final: true`, `title`,
+`stream_id`, `attachment_id` and `archive: { source, date }`. Reuse the same IDs
+and metadata when retrying. Optionally include up to 16 source revisions in
+`archive.files` as pairs of `file_id` and `revision_id`. Links point to current
+files in the hosting workspace. Sharing a copy never changes the original access
+grants. Check who can read the copy before importing it.
+
+Each import adds one completed stream and a thread root. It emits only
+`chat.imported`. To read it, get the attachment ID from `chatStreamRead` and
+download the text with `chatDownload`. Larger API imports are download-only in
+the browser. New replies behave like any other message.
 
 ## Share files and live audio or video
 

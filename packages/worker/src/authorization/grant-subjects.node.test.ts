@@ -89,9 +89,9 @@ const handWrittenSubjectMatches: Record<
 			'Compares exact source and destination grant identities and locates the creator grant for backfill.',
 	},
 	'profiles/creator-grants.ts': {
-		count: 1,
+		count: 2,
 		reason:
-			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
+			'Profile subject identity (ADR 0092): checks the exact creator profile and the org grant of every profile in a new Chat conversation’s creation chain.',
 	},
 	'org-transfer/snapshot.ts': {
 		count: 2,

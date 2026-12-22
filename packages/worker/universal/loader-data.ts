@@ -25,6 +25,7 @@ import type {
 } from '#universal/community-public-types.ts'
 import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import type { OrgSubjectAccessItem } from './org-people-mutations.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type { AdminFeatureFlag } from '#universal/feature-flags/types.ts'
@@ -1702,6 +1703,7 @@ export type OrgGrantsLoaderData = {
 	 * or the organization is personal.
 	 */
 	orgWideRead: {
+		chatEnabled: boolean
 		subjects: Array<OrgWideReadSubjectView>
 	} | null
 	/** Non-owner members and outside collaborators, when the viewer can manage. */
@@ -1784,11 +1786,8 @@ export type OrgGrantRevokeResult = { grantId: string } & (
 	| { ok: false; error: string }
 )
 
-export type OrgSubjectAccessWriteResult = {
-	resourceType: 'package' | 'app' | 'credential' | 'chat'
-	resourceId: string
-	preset: 'read' | 'use' | 'contribute' | 'manage'
-} & ({ ok: true; warnings: Array<string> } | { ok: false; error: string })
+export type OrgSubjectAccessWriteResult = OrgSubjectAccessItem &
+	({ ok: true; warnings: Array<string> } | { ok: false; error: string })
 
 /** Someone the Grants page can open an access page for. */
 export type OrgGrantPersonView = {

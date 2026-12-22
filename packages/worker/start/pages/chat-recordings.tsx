@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type { ChatEvent, ChatSnapshot } from '#universal/kody-chat.ts'
 import {
@@ -17,7 +17,9 @@ import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
+import { ArchivedConversation } from './chat/archive.tsx'
 import { Captions } from './chat/captions.tsx'
+import { bindChatPlayer } from './chat/attachments.tsx'
 import { ChatBroadcast, type BroadcastSource } from './chat/broadcast.ts'
 import {
 	chatIcon,
@@ -32,16 +34,23 @@ type MediaEvent = Extract<ChatEvent, { type: 'media' }>
 export function Recording({
 	event,
 	transcript,
-	orgSlug,
-	roomId,
+	room,
 }: {
 	event: MediaEvent
 	transcript?: MediaEvent
-	orgSlug: string
-	roomId: string
+	room: ChatSnapshot['room']
 }) {
+	const { orgSlug, id: roomId } = room
 	const [failed, setFailed] = useState(false)
 	const player = useRef<HTMLMediaElement | null>(null)
+	const bindPlayer = useCallback((node: HTMLMediaElement | null) => {
+		player.current = node
+		const release = bindChatPlayer(node)
+		return () => {
+			player.current = null
+			release?.()
+		}
+	}, [])
 	const [playError, setPlayError] = useState(false)
 	async function playFrom(ms?: number) {
 		const media = player.current
@@ -59,13 +68,17 @@ export function Recording({
 			setPlayError(true)
 		}
 	}
-	const url = `/chat-assets/${encodeURIComponent(orgSlug)}/${roomId}/${event.streamId}?stream=1`
 	const type = (
 		event.mediaType ??
 		event.attachment?.mediaType ??
 		'application/octet-stream'
 	).toLowerCase()
-	if (type === chatTranscriptType)
+	const canRead = room.actions.includes('read_stream')
+	if (event.archive)
+		return (
+			<ArchivedConversation key={event.streamId} event={event} room={room} />
+		)
+	if (canRead && type === chatTranscriptType)
 		return (
 			<Captions
 				key={event.streamId}
@@ -76,12 +89,12 @@ export function Recording({
 		)
 	const video = type.startsWith('video/')
 	const playable = video || type.startsWith('audio/')
+	const canDownload = canRead && room.actions.includes('download')
+	const url = `/chat-assets/${encodeURIComponent(orgSlug)}/${roomId}/${event.streamId}?stream=1`
 	const label = `${event.actor.name}’s ${video ? 'video' : 'audio'} ${event.final ? 'recording' : 'broadcast'}`
 	const props = {
 		src: url,
-		ref: (node: HTMLMediaElement | null) => {
-			player.current = node
-		},
+		ref: bindPlayer,
 		'aria-label': label,
 		controls: true,
 		hidden: failed,
@@ -111,12 +124,14 @@ export function Recording({
 							? 'Interrupted'
 							: playable
 								? 'Recording'
-								: 'Context stream'}
+								: type === chatTranscriptType
+									? 'Transcript'
+									: 'Context stream'}
 				</span>
 				{event.audioLayout === 'tab-mic' ? (
 					<span css={muted}>Tab + microphone</span>
 				) : null}
-				{event.final ? (
+				{canDownload && event.final ? (
 					<Button
 						variant="ghost"
 						iconOnly
@@ -129,7 +144,11 @@ export function Recording({
 					</Button>
 				) : null}
 			</Inline>
-			{!playable ? (
+			{!canDownload ? (
+				<span css={muted}>
+					Ask a room manager for {canRead ? 'download' : 'stream'} access.
+				</span>
+			) : !playable ? (
 				<Inline gap="sm" css={muted}>
 					<bdi>{type}</bdi>
 					<span>
@@ -157,7 +176,7 @@ export function Recording({
 				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
 				<audio {...props} css={{ width: 'min(100%,28rem)' }} />
 			)}
-			{failed ? (
+			{canDownload && failed ? (
 				<Inline gap="sm" css={muted}>
 					<span role="status">
 						Couldn’t load this recording. If your session expired, sign in
@@ -168,16 +187,16 @@ export function Recording({
 					</Button>
 				</Inline>
 			) : null}
-			{transcript && transcript.sourceStreamId === event.streamId ? (
+			{canRead && transcript && transcript.sourceStreamId === event.streamId ? (
 				<Captions
 					key={transcript.streamId}
 					orgSlug={orgSlug}
 					roomId={roomId}
 					event={transcript}
-					playFrom={failed ? undefined : playFrom}
+					playFrom={canDownload && playable && !failed ? playFrom : undefined}
 				/>
 			) : null}
-			{playError && !failed ? (
+			{canDownload && playError && !failed ? (
 				<ChatError message="Couldn’t jump to that time. Try the recording controls." />
 			) : null}
 		</Stack>
@@ -186,6 +205,10 @@ export function Recording({
 
 export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 	const { room, paused } = snapshot
+	const canBroadcast =
+		!paused &&
+		room.actions.includes('stream') &&
+		room.actions.includes('upload')
 	const current = useRef<ChatBroadcast | null>(null)
 	const [dialog, setDialog] = useState(false)
 	const [kind, setKind] = useState<BroadcastSource>('audio')
@@ -196,9 +219,14 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 	const [error, setError] = useState('')
 	const [source, setSource] = useState<MediaStream>()
 	const [broadcastId, setBroadcastId] = useState<string>()
-	const streams = (snapshot.activeStreams ?? []).filter(
-		(part) => part.streamId !== broadcastId,
-	)
+	const streams = room.actions.includes('read_stream')
+		? (snapshot.activeStreams ?? []).filter(
+				(part) =>
+					part.streamId !== broadcastId &&
+					(part.mediaType === chatTranscriptType ||
+						room.actions.includes('download')),
+			)
+		: []
 
 	function cancel() {
 		current.current?.dispose()
@@ -216,8 +244,11 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		[],
 	)
 	useExternalInstanceSync(() => {
-		if (paused || !room.canWrite) cancel()
-	}, [paused, room.canWrite])
+		if (!canBroadcast) {
+			cancel()
+			setError('')
+		}
+	}, [canBroadcast])
 
 	function close() {
 		if (state === 'requesting' || state === 'preview') cancel()
@@ -225,7 +256,12 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 	}
 
 	async function start(next: BroadcastSource) {
-		if (import.meta.env.SSR || (current.current && state !== 'preview')) return
+		if (
+			import.meta.env.SSR ||
+			!canBroadcast ||
+			(current.current && state !== 'preview')
+		)
+			return
 		const preview = next === 'tab' && state !== 'preview'
 		setError('')
 		setKind(next)
@@ -267,8 +303,15 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		current.current?.stop()
 	}
 	const working = state === 'requesting' || state === 'finishing'
-	const label = streams.length ? 'Watch live broadcasts' : 'Go live'
-	if ((paused || !room.canWrite) && !streams.length && !error) return null
+	const label = !streams.length
+		? 'Go live'
+		: streams.every((part) => part.mediaType === chatTranscriptType)
+			? 'Read live transcripts'
+			: 'Watch live broadcasts'
+	if (!canBroadcast && !streams.length) {
+		if (dialog) setDialog(false)
+		return null
+	}
 	return (
 		<>
 			{state === 'live' || state === 'finishing' ? (
@@ -315,12 +358,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 							<ChatError message={error} dismiss={() => setError('')} />
 						) : null}
 						{streams.map((event) => (
-							<Recording
-								key={event.streamId}
-								event={event}
-								orgSlug={room.orgSlug}
-								roomId={room.id}
-							/>
+							<Recording key={event.streamId} event={event} room={room} />
 						))}
 						{(state === 'preview' || state === 'live') &&
 						source?.getVideoTracks().length ? (
@@ -376,12 +414,10 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								You can close this panel and keep chatting.
 							</p>
 						) : null}
-						{(state === 'idle' || state === 'preview') &&
-						room.canWrite &&
-						!paused ? (
+						{(state === 'idle' || state === 'preview') && canBroadcast ? (
 							<p css={muted}>
 								Get everyone’s consent before recording. People and agents with
-								access to{' '}
+								playback access to{' '}
 								<strong>
 									<bdi>{room.name}</bdi>
 								</strong>{' '}
@@ -403,7 +439,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								? 'Cancel'
 								: 'Close'}
 						</Button>
-						{state === 'preview' ? (
+						{state === 'preview' && canBroadcast ? (
 							<Button onClick={() => void start('tab')}>Start sharing</Button>
 						) : null}
 						{state === 'live' ? (
@@ -411,7 +447,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								End broadcast
 							</Button>
 						) : null}
-						{state === 'idle' && room.canWrite && !paused ? (
+						{state === 'idle' && canBroadcast ? (
 							<>
 								{!import.meta.env.SSR &&
 								typeof navigator.mediaDevices?.getDisplayMedia ===

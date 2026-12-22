@@ -29,7 +29,8 @@ export function ConversationList({
 	orgSlug,
 	rooms,
 	roomId,
-	canCreate = true,
+	canCreate,
+	canDirect,
 	onRefresh,
 	onCreate,
 	onSelect,
@@ -38,7 +39,8 @@ export function ConversationList({
 	orgSlug: string
 	rooms: Array<ChatRoomSummary>
 	roomId?: string
-	canCreate?: boolean
+	canCreate: boolean
+	canDirect: boolean
 	onRefresh: (rooms: Array<ChatRoomSummary>) => void
 	onCreate: (kind: Kind) => void
 	onSelect: (id: string) => void
@@ -58,11 +60,12 @@ export function ConversationList({
 			}}
 		>
 			<Inline justify="between" wrap={false} css={chatHeader}>
-				<Inline>
+				<Inline gap="sm" wrap={false}>
 					<span css={{ display: 'flex', color: colors.primaryText }}>
 						{renderIcon('message', { size: '1.15rem' })}
 					</span>
 					<h2 css={heading}>Chat</h2>
+					<Badge tone="warning">Experimental</Badge>
 				</Inline>
 				<Inline gap="xs" wrap={false}>
 					<Button
@@ -137,7 +140,7 @@ export function ConversationList({
 								>
 									{direct ? 'Direct messages' : 'Rooms'}
 								</h3>
-								{canCreate ? (
+								{(direct ? canDirect : canCreate) ? (
 									<Button
 										variant="ghost"
 										size="xs"

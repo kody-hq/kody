@@ -1,4 +1,6 @@
 import { orgRoles } from '@kody-internal/shared/request-context.ts'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
+import { grantPresets } from '@kody-internal/shared/grant-presets.ts'
 import { z } from 'zod'
 /** Role change on Members. Admin is selectable; only an Owner may assign Owner. */
 export const setOrganizationMemberRoleSchema = z.object({
@@ -50,11 +52,23 @@ export const grantOrganizationReadAccessSchema = z.object({
 	permissions: z.array(z.string()).max(20),
 })
 
-const orgSubjectAccessItemSchema = z.object({
-	resourceType: z.enum(['package', 'app', 'credential', 'chat']),
-	resourceId: z.string().trim().min(1),
-	preset: z.enum(['read', 'use', 'contribute', 'manage']),
-})
+const orgSubjectAccessItemSchema = z.union([
+	z.object({
+		resourceType: z.enum(['package', 'app', 'credential', 'chat']),
+		resourceId: z.string().trim().min(1),
+		preset: z.enum(grantPresets),
+		permissions: z.never().optional(),
+	}),
+	z.object({
+		resourceType: z.literal('chat'),
+		resourceId: z.string().trim().min(1),
+		preset: z.never().optional(),
+		permissions: z
+			.array(z.enum(chatRoomPermissions))
+			.min(1)
+			.max(chatRoomPermissions.length),
+	}),
+])
 export type OrgSubjectAccessItem = z.infer<typeof orgSubjectAccessItemSchema>
 /**
  * `subject` is `user:<id>`, `team:<id>`, or `org` (everyone in the

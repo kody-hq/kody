@@ -1,8 +1,13 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ChatEvent, ChatFrame } from '#universal/kody-chat.ts'
-import { canReceiveChat, type ChatViewer, type ChatSession } from './access.ts'
-import type { ChatHistory } from './history.ts'
+import {
+	canReceiveChat,
+	livePermissions,
+	type ChatViewer,
+	type ChatSession,
+} from './access.ts'
+import { visibleChatEvent, type ChatHistory } from './history.ts'
 import type { ChatMembers } from './participants.ts'
 
 type Proof = { viewer: ChatViewer; session: ChatSession }
@@ -45,7 +50,12 @@ export class ChatLive {
 	}
 
 	connected() {
-		return new Set(this.sockets().map((socket) => this.ctx.getTags(socket)[0]!))
+		return new Set(
+			this.sockets().flatMap((socket) => {
+				const [actor, present] = this.ctx.getTags(socket)
+				return actor && present === 'present' ? [actor] : []
+			}),
+		)
 	}
 
 	issue(proof: Proof) {
@@ -81,7 +91,15 @@ export class ChatLive {
 			.toArray()[0]
 		if (!row || row.expires <= Date.now()) return
 		const proof = JSON.parse(row.proof) as Proof
-		if (!(await canReceiveChat(this.env, proof.session, proof.viewer.room.id)))
+		if (
+			!proof.viewer.room.actions ||
+			!(await canReceiveChat(
+				this.env,
+				proof.session,
+				proof.viewer.room.id,
+				livePermissions(proof.viewer),
+			))
+		)
 			return
 		this.members.check(proof.viewer)
 		return proof
@@ -89,13 +107,28 @@ export class ChatLive {
 
 	open(proof: Proof) {
 		const { 0: client, 1: server } = new WebSocketPair()
-		this.ctx.acceptWebSocket(server, [proof.viewer.actor.id])
+		this.ctx.acceptWebSocket(server, [
+			proof.viewer.actor.id,
+			proof.viewer.room.actions.includes('presence') ? 'present' : 'passive',
+		])
 		// Hibernatable socket attachments have a 2 KiB limit. Room display
 		// strings and audit context are unnecessary for a permission recheck.
 		const { userId, orgId, actor, room } = proof.viewer
 		server.serializeAttachment({
 			session: proof.session,
-			viewer: { userId, orgId, actor, room: { ...room, name: '', href: '' } },
+			viewer: {
+				userId,
+				orgId,
+				actor,
+				room: {
+					...room,
+					name: '',
+					href: '',
+					actions: room.actions.filter(
+						(a) => a === 'read_stream' || a === 'presence' || a === 'moderate',
+					),
+				},
+			},
 		} satisfies Proof)
 		send(server, { type: 'sync', cursor: this.history.head })
 		return new Response(null, { status: 101, webSocket: client })
@@ -133,6 +166,7 @@ export class ChatLive {
 			const cursor = this.syncThrough
 			this.syncThrough = 0
 			const events = this.pending.splice(0)
+			const recipients = this.history.questionTargets(events)
 			const presence = this.updatePresence
 			this.updatePresence = false
 			const connected = this.connected()
@@ -140,7 +174,15 @@ export class ChatLive {
 				this.sockets().map(async (socket) => {
 					try {
 						const { viewer, session } = socket.deserializeAttachment() as Proof
-						if (!(await canReceiveChat(this.env, session, viewer.room.id))) {
+						if (
+							!viewer.room.actions ||
+							!(await canReceiveChat(
+								this.env,
+								session,
+								viewer.room.id,
+								livePermissions(viewer),
+							))
+						) {
 							socket.close(4003, 'Chat access expired')
 							return
 						}
@@ -151,7 +193,17 @@ export class ChatLive {
 							return
 						this.members.check(viewer)
 						if (cursor) send(socket, { type: 'sync', cursor })
-						for (const event of events) send(socket, { type: 'event', event })
+						for (const event of events) {
+							const data =
+								event.type === 'message' && event.question
+									? {
+											...event,
+											addressedToMe:
+												recipients.get(event.sequence) === viewer.userId,
+										}
+									: visibleChatEvent(viewer, event)
+							send(socket, { type: 'event', event: data })
+						}
 						if (presence)
 							send(socket, {
 								type: 'presence',

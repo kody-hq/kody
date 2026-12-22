@@ -9,6 +9,7 @@
  * Permission-read errors propagate instead of being recorded as access loss.
  */
 import {
+	isResourceCreationPermission,
 	isOrgPermission,
 	isOrgGrantResourceType,
 	orgPermissions,
@@ -147,10 +148,10 @@ export function enablerCanSee(
 	const families: ReadonlyArray<string> =
 		resource.type === 'credential' ? ['secret', 'integration'] : [resource.type]
 	return orgPermissions.some((permission) => {
-		const [family, action] = permission.split(':')
+		const [family] = permission.split(':')
 		return (
 			families.includes(family ?? '') &&
-			action !== 'create' &&
+			!isResourceCreationPermission(permission) &&
 			checkPermission(access, permission, resource).allowed
 		)
 	})

@@ -1,6 +1,7 @@
-import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { GrantView } from '#worker/orgs/access-writes.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
 import {
 	computeEffectivePermissions,
 	resourceListScope,
@@ -37,16 +38,38 @@ export async function visibleChatGrantLabels(
 	viewer: GrantViewer,
 	ids: ReadonlyArray<string>,
 ) {
-	if (!ids.length) return new Map<string, string>()
+	if (!ids.length || !(await chatEnabled(viewer.env.APP_DB, viewer.request)))
+		return new Map<string, string>()
+	return labelsForEnabledViewer(viewer, ids)
+}
+
+async function labelsForEnabledViewer(
+	viewer: GrantViewer,
+	ids: ReadonlyArray<string>,
+) {
 	const access = await computeEffectivePermissions(viewer)
-	const visible = resourceVisibility(
-		access,
-		'chat',
-		permissionsForGrantPreset('chat', 'manage'),
-	)
+	// A single action like reacting does not grant access to room metadata.
+	const visible = resourceVisibility(access, 'chat', [
+		'chat:read',
+		'chat:manage_access',
+	])
 	return chatGrantTargets(viewer.env.APP_DB, access.orgId, [
 		...new Set(ids.filter(visible)),
 	])
+}
+
+/** A mixed org grant keeps the non-Chat permissions that the viewer can edit. */
+export function grantsWithoutChat<
+	T extends Pick<GrantView, 'resourceType' | 'permissions'>,
+>(grants: ReadonlyArray<T>): Array<T> {
+	return grants.flatMap((grant) => {
+		if (grant.resourceType === 'chat') return []
+		if (!grant.permissions.some(isChatPermission)) return [grant]
+		const permissions = grant.permissions.filter(
+			(permission) => !isChatPermission(permission),
+		)
+		return permissions.length ? [{ ...grant, permissions }] : []
+	})
 }
 
 /** Grant lists must not expose room ids, names, or participants through member:read. */
@@ -57,8 +80,18 @@ export async function filterChatGrants(
 	const ids = grants
 		.filter((grant) => grant.resourceType === 'chat')
 		.map((grant) => grant.resourceId)
-	const rooms = viewer
-		? await visibleChatGrantLabels(viewer, ids)
+	if (
+		!ids.length &&
+		!grants.some((grant) => grant.permissions.some(isChatPermission))
+	)
+		return { rooms: new Map<string, string>(), grants: [...grants] }
+	if (!viewer || !(await chatEnabled(viewer.env.APP_DB, viewer.request)))
+		return {
+			rooms: new Map<string, string>(),
+			grants: grantsWithoutChat(grants),
+		}
+	const rooms = ids.length
+		? await labelsForEnabledViewer(viewer, ids)
 		: new Map<string, string>()
 	return {
 		rooms,

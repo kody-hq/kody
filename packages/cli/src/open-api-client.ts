@@ -820,6 +820,7 @@ async function readJson(response: Response): Promise<unknown> {
 type ErrorBody = {
 	code: string | null
 	message: string
+	featureFlag: string | null
 	reason: string | null
 	runId: string | null
 	idempotencyKey: string | null
@@ -828,7 +829,12 @@ type ErrorBody = {
 function readErrorBody(body: unknown): ErrorBody | null {
 	if (!isRecord(body) || body.error == null) return null
 	const { error } = body
-	const none = { reason: null, runId: null, idempotencyKey: null }
+	const none = {
+		featureFlag: null,
+		reason: null,
+		runId: null,
+		idempotencyKey: null,
+	}
 	if (typeof error === 'string') {
 		return { code: null, message: error, ...none }
 	}
@@ -844,6 +850,7 @@ function readErrorBody(body: unknown): ErrorBody | null {
 		return {
 			code,
 			message,
+			featureFlag: text(details.feature_flag),
 			reason: text(details.reason),
 			runId: text(details.run_id),
 			idempotencyKey: text(details.idempotency_key),
@@ -890,6 +897,16 @@ function describeOpenApiFailure(
 	}
 	if (code === 'feature_disabled') {
 		return new OpenApiError(`Kody returned feature_disabled.${detail}`, meta)
+	}
+	if (
+		status === 404 &&
+		code === 'feature_unavailable' &&
+		failure?.featureFlag === 'kody-chat'
+	) {
+		return new OpenApiError(
+			'Kody Chat is unavailable for this account. Ask the account owner to check Kody Chat in Account → Experiments (/account/experiments). Do not enable the experiment on your own.',
+			meta,
+		)
 	}
 	const message =
 		failure?.message ??

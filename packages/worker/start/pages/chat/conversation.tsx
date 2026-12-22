@@ -37,6 +37,7 @@ import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../../lib/primitives.ts'
+import { ImportTranscript } from './import-transcript.tsx'
 import { Composer, type ComposerHandle } from './composer.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import {
@@ -75,13 +76,19 @@ const preferences = [
 
 function NotificationPicker({
 	mode,
+	canSubscribe,
 	disabled,
 	onChange,
 }: {
 	mode: ChatNotificationMode
+	canSubscribe: boolean
 	disabled: boolean
 	onChange: (mode: ChatNotificationMode) => void
 }) {
+	if (!canSubscribe && mode === 'muted') return null
+	const options = canSubscribe
+		? preferences
+		: preferences.filter((item) => item.mode === 'muted')
 	const label = preferences.find((item) => item.mode === mode)?.label
 	return (
 		<Menu>
@@ -103,11 +110,11 @@ function NotificationPicker({
 					<MenuRadioGroup
 						value={mode}
 						onValueChange={(value) => {
-							const next = preferences.find((item) => item.mode === value)
+							const next = options.find((item) => item.mode === value)
 							if (next && next.mode !== mode) onChange(next.mode)
 						}}
 					>
-						{preferences.map((item) => (
+						{options.map((item) => (
 							<MenuRadioItem
 								key={item.mode}
 								value={item.mode}
@@ -124,7 +131,9 @@ function NotificationPicker({
 											maxWidth: '24ch',
 										}}
 									>
-										{item.detail}
+										{canSubscribe
+											? item.detail
+											: 'You’ll need permission to turn alerts back on.'}
 									</span>
 								</Stack>
 								<MenuRadioItemIndicator>
@@ -141,6 +150,7 @@ function NotificationPicker({
 
 export function Conversation({
 	initial,
+	listedActions,
 	focus,
 	onShowRooms,
 	onExit,
@@ -149,6 +159,7 @@ export function Conversation({
 	renderRecording,
 }: {
 	initial: ChatSnapshot
+	listedActions?: string
 	focus?: string
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
@@ -164,7 +175,7 @@ export function Conversation({
 	)
 	const [panel, setPanel] = useState(true)
 	const [activeDialog, setDialog] = useState<
-		'participants' | 'invite' | 'bot' | 'leave' | 'delete' | null
+		'participants' | 'invite' | 'bot' | 'leave' | 'delete' | 'import' | null
 	>(null)
 	const dialog = import.meta.env.SSR ? null : activeDialog
 	const [dropping, setDropping] = useState(false)
@@ -173,6 +184,19 @@ export function Conversation({
 	const scrollEnd = useRef<() => void>(null)
 	const task = useChatTask()
 	const { room, participants, paused, canResume, unreadCount } = snapshot
+	const canLeave = participants.some(
+		({ actor, stopped }) => actor.id === snapshot.self.id && !stopped,
+	)
+	if (
+		(dialog === 'invite' && !room.canManage) ||
+		(dialog === 'import' &&
+			(paused ||
+				!room.actions.includes('import') ||
+				!room.actions.includes('upload'))) ||
+		(dialog === 'leave' && !canLeave) ||
+		(dialog === 'delete' && !room.canDelete)
+	)
+		setDialog(null)
 	const empty =
 		!snapshot.activeStreams?.length &&
 		!snapshot.hasMore &&
@@ -185,6 +209,7 @@ export function Conversation({
 	const onInvite = () => setDialog('invite')
 	const [promptCopied, setPromptCopied] = useState(false)
 	const onBot = () => {
+		if (import.meta.env.SSR) return
 		setPromptCopied(false)
 		setDialog('bot')
 		// Clipboard permission is tied to the click. The dialog also lets people
@@ -200,6 +225,7 @@ export function Conversation({
 		session,
 		onInvite,
 		onBot,
+		canLeave,
 		live,
 		onExit: setDialog,
 	}
@@ -221,6 +247,14 @@ export function Conversation({
 	)
 	const roomId = room.id
 	useResourceLifetime(() => session.start(), [session])
+	// A directory refresh can discover new grants even in a quiet room.
+	// Reopen the socket with current permissions without remounting drafts.
+	const lastActions = useRef(listedActions)
+	useExternalInstanceSync(() => {
+		if (lastActions.current === listedActions) return
+		lastActions.current = listedActions
+		session.reconnect()
+	}, [session, listedActions])
 	useExternalInstanceSync(() => {
 		onUnread(roomId, unreadCount)
 	}, [roomId, unreadCount, onUnread])
@@ -233,7 +267,7 @@ export function Conversation({
 				action: paused ? 'resume' : 'pause',
 			}),
 		)
-	const canDrop = room.canWrite && !paused
+	const canDrop = room.canWrite && room.actions.includes('upload') && !paused
 	if (connection === 'ended')
 		return (
 			<Stack align="center" css={{ margin: 'auto', padding: spacing.md }}>
@@ -353,7 +387,7 @@ export function Conversation({
 						</Inline>
 					</Stack>
 					{liveControls?.(snapshot)}
-					{room.canWrite && !paused ? (
+					{room.actions.includes('pause') && !paused ? (
 						<Button
 							variant="ghost"
 							iconOnly
@@ -367,6 +401,7 @@ export function Conversation({
 					) : null}
 					<NotificationPicker
 						mode={snapshot.notificationMode}
+						canSubscribe={room.actions.includes('subscribe')}
 						disabled={task.pending}
 						onChange={(mode) =>
 							void task.run(() =>
@@ -452,7 +487,7 @@ export function Conversation({
 					session={session}
 					onSent={() => scrollEnd.current?.()}
 				/>
-				{dropping ? (
+				{dropping && canDrop ? (
 					<div
 						role="status"
 						css={{
@@ -513,7 +548,9 @@ export function Conversation({
 					description={
 						deleting
 							? 'This permanently deletes the conversation, files and recordings for everyone. You can’t undo it.'
-							: 'You’ll go offline and mute alerts. People and agents with access can still read the history. Open this conversation again to rejoin.'
+							: room.actions.includes('presence')
+								? 'You’ll go offline and mute alerts. People and agents with access can still read the history. Open this conversation again to rejoin.'
+								: 'Leaving mutes alerts. You can still read the history. If you post again, you’ll rejoin without an announcement.'
 					}
 					onClose={() => {
 						if (exit.pending) return
@@ -547,6 +584,17 @@ export function Conversation({
 						</Button>
 					</DialogActions>
 				</Dialog>
+			) : null}
+			{dialog === 'import' ? (
+				<ImportTranscript
+					room={room}
+					session={session}
+					close={close}
+					onImported={() => {
+						close()
+						scrollEnd.current?.()
+					}}
+				/>
 			) : null}
 			{dialog === 'invite' ? (
 				<InviteDialog session={session} onClose={close} />

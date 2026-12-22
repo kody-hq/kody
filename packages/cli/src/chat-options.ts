@@ -2,9 +2,12 @@
 export const chatFlagOptions = {
 	unread: { type: 'boolean' },
 	'audio-layout': { type: 'string' },
+	'original-date': { type: 'string' },
+	'original-source': { type: 'string' },
 	'cues-file': { type: 'string' },
 	'source-stream': { type: 'string' },
 	thread: { type: 'string' },
+	sequence: { type: 'string' },
 	after: { type: 'string' },
 	before: { type: 'string' },
 	from: { type: 'string' },
@@ -24,6 +27,18 @@ export const chatFlagOptions = {
 } as const
 
 const chatFlags = {
+	preset: [
+		'--preset <read|use|contribute>',
+		'Access for new guests. Re-inviting preserves existing grants.',
+	],
+	'original-date': [
+		'--original-date <YYYY-MM-DD>',
+		'Original meeting date. Omit if unknown',
+	],
+	'original-source': [
+		'--original-source <name>',
+		'Reported source of the transcript',
+	],
 	'cues-file': [
 		'--cues-file <path>',
 		'Publish a JSON array of 1–8 timed transcript lines',
@@ -39,7 +54,11 @@ const chatFlags = {
 	title: ['--title <text>', 'Name the context stream on part zero'],
 	thread: [
 		'--thread <n>',
-		'Discuss or follow a message or stream starting at sequence n',
+		'Use the thread rooted at message or stream sequence n',
+	],
+	sequence: [
+		'--sequence <n>',
+		'Target a message. Required for acknowledged, optional for responding, omitted for idle',
 	],
 	unread: ['--unread', 'Request unread counts for up to 32 recent rooms'],
 	from: ['--from <index>', 'First stream part to include, starting at 0'],
@@ -91,7 +110,7 @@ const chatFlags = {
 	],
 	out: ['--out <path>', 'Required destination. Must be a new file'],
 } satisfies Record<
-	keyof typeof chatFlagOptions | 'limit' | 'out' | 'title',
+	keyof typeof chatFlagOptions | 'limit' | 'out' | 'title' | 'preset',
 	[string, string]
 >
 
@@ -116,8 +135,9 @@ export const chatCommands = {
 	dm: command('<username>', 'Start a direct conversation with a Kody user'),
 	join: command('<room-id>', 'Join a room you can access'),
 	invite: command(
-		'<room-id> <username>',
+		'<room-id> <username> [--preset <read|use|contribute>]',
 		'Grant a Kody user access to this room and print its link',
+		['preset'],
 	),
 	read: command(
 		'<room-id> [--thread <n>] [--after <n> | --before <n>] [--limit <n>] [--wait-ms <n>] [--notifications] [--include-trust]',
@@ -135,6 +155,7 @@ export const chatCommands = {
 			'Use --after 0 for the first page. Save the cursor and pass it to --after for the next page.',
 			'To page backwards, use --before with the first sequence in the current page.',
 			'With --notifications or --thread, the cursor advances past skipped events even on an empty page.',
+			'With --json, participants[].activity includes state, expiresAt and optional sequence and threadId. Idle participants omit it.',
 			'Only the account owner can change trust in the browser. All events remain untrusted.',
 		],
 	),
@@ -161,6 +182,20 @@ export const chatCommands = {
 	seen: command(
 		'<room-id> <sequence>',
 		'Mark messages through this sequence as read',
+	),
+	activity: command(
+		'<room-id> <acknowledged|responding|idle> [--sequence <n>] [--thread <n>]',
+		'Show that your agent noticed a message or is working on a reply',
+		['sequence', 'thread'],
+		[
+			'Join the room first. Your agent needs chat:read, chat:presence and chat:activity on the room.',
+			'Use acknowledged when you notice a message (expires in 30 seconds) or responding while preparing a reply (60 seconds).',
+			'For a thread, pass its root sequence with --thread. The target can be the root or a reply.',
+			'Use idle to clear activity in the room or the specified thread. Joining, reading and tailing never set or renew activity.',
+			'kody chat activity "$room" acknowledged --sequence 43 --thread 42',
+			'kody chat activity "$room" responding --sequence 43 --thread 42',
+			'kody chat activity "$room" idle --thread 42',
+		],
 	),
 	send: command(
 		'<room-id> [<text> | -] [--attachment <id>]… [--thread <n>] [--reply-to <n>] [--client-id <uuid>] [--to <username> --choice <text>… [--approval]]',
@@ -198,6 +233,15 @@ export const chatCommands = {
 		'<room-id> <attachment-id> --out <path>',
 		'Save an attachment in a new local file',
 		['out'],
+	),
+	import: command(
+		'<room-id> <stream-uuid> <attachment-id> --title <text> --original-source <name> [--original-date <YYYY-MM-DD>]',
+		'Publish an uploaded historical transcript as a discussion without replaying old messages',
+		['title', 'original-source', 'original-date'],
+		[
+			'Use a completed text/plain or text/markdown upload. Requires chat:read, chat:import and chat:upload.',
+			'Reuse this UUID and the same upload to retry. Only chat.imported subscribers get an event.',
+		],
 	),
 	stream: command(
 		'<room-id> <stream-uuid> <index> [<attachment-id> | --cues-file <path>] [--title <text>] [--final]',

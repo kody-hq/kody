@@ -5,6 +5,7 @@ import {
 	isOrgWideReadPermission,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
+	isResourceCreationPermission,
 	orgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
@@ -490,16 +491,24 @@ function canNameResource(
 	deniedPermission: OrgPermission,
 ) {
 	if (resource.orgId !== access.orgId) return false
+	// Room metadata follows the same read/sharing check as the grant list,
+	// including the acting profile and credential on an Owner's request.
+	if (resource.type === 'chat') {
+		return (
+			allowsPermission(access, 'chat:read', resource) ||
+			allowsPermission(access, 'chat:manage_access', resource)
+		)
+	}
 	if (hasOwnerAuthority(access)) return true
 	const family =
 		resource.type === 'credential'
 			? deniedPermission.split(':')[0]
 			: resource.type
 	return orgPermissions.some((permission) => {
-		const [permissionFamily, action] = permission.split(':')
+		const [permissionFamily] = permission.split(':')
 		return (
 			permissionFamily === family &&
-			action !== 'create' &&
+			!isResourceCreationPermission(permission) &&
 			holdsPermission(access, permission, resource)
 		)
 	})
@@ -744,6 +753,16 @@ function denialMessage(
 			throw new Error(`Unhandled denial code: ${String(exhaustive)}`)
 		}
 	}
+}
+
+/** Same authority as checkPermission, without constructing an error for every
+ * unavailable action in a directory or a capability picker. */
+export function allowsPermission(
+	access: EffectivePermissions,
+	permission: OrgPermission,
+	resource?: OrgResource,
+) {
+	return denialCode(access, permission, resource) === null
 }
 
 /**

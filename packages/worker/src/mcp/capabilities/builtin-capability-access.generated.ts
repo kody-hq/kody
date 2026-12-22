@@ -1480,22 +1480,159 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		'buildProviderUnbind',
 		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
 	],
-	['chatAnswer', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatControl', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatCreate', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatDelete', { domain: 'chat', readOnly: false, contextRuns: 'deny' }],
-	['chatDownload', { domain: 'chat', readOnly: true, contextRuns: 'allow' }],
-	['chatInvite', { domain: 'chat', readOnly: false, contextRuns: 'deny' }],
-	['chatJoin', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatList', { domain: 'chat', readOnly: true, contextRuns: 'allow' }],
-	['chatReact', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatRead', { domain: 'chat', readOnly: true, contextRuns: 'allow' }],
-	['chatSeen', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatSend', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatStream', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatStreamRead', { domain: 'chat', readOnly: true, contextRuns: 'allow' }],
-	['chatSubscribe', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
-	['chatUpload', { domain: 'chat', readOnly: false, contextRuns: 'allow' }],
+	[
+		'chatActivity',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatAnswer',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatControl',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatCreate',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatDelete',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'deny',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatDownload',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatInvite',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'deny',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatJoin',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatList',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatReact',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatRead',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatSeen',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatSend',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatStream',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatStreamRead',
+		{
+			domain: 'chat',
+			readOnly: true,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatSubscribe',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
+	[
+		'chatUpload',
+		{
+			domain: 'chat',
+			readOnly: false,
+			contextRuns: 'allow',
+			featureFlag: 'kody-chat',
+		},
+	],
 	[
 		'cliCredentialBootstrap',
 		{ domain: 'meta', readOnly: false, contextRuns: 'deny' },

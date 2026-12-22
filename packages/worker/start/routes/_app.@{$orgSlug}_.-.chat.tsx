@@ -3,7 +3,7 @@ import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
-import { ChatPage } from '../pages/chat.tsx'
+import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
 const badgeQuery = createPageQuery('listChat', listChat, {
@@ -51,11 +51,23 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
 
 function Page() {
 	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	const { orgSlug, roomId, focus } = pageQueryInput
-	const navigate = Route.useNavigate()
 	const { data, dataUpdatedAt } = usePageQuery(
 		pageQuery(actorKey, pageQueryInput),
 	)
+	if (!data.enabled) return <ChatExperiment />
+	return <EnabledChat data={data} dataUpdatedAt={dataUpdatedAt} />
+}
+
+function EnabledChat({
+	data,
+	dataUpdatedAt,
+}: {
+	data: Awaited<ReturnType<typeof loadChatPage>>
+	dataUpdatedAt: number
+}) {
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const { orgSlug, roomId, focus } = pageQueryInput
+	const navigate = Route.useNavigate()
 	// Badge fan-out never blocks history, the composer or the initial render.
 	const directory = usePageQuery({
 		...badgeQuery(actorKey, { orgSlug }),
@@ -75,21 +87,15 @@ function Page() {
 					: data.rooms
 			}
 			canCreate={data.canCreate}
+			canDirect={data.canDirect}
 			initialSnapshot={data.snapshot}
 			selectRoom={(room) =>
 				void navigate({ search: { room }, resetScroll: false })
 			}
 			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
-			renderRecording={(event, transcript) =>
-				roomId ? (
-					<Recording
-						orgSlug={orgSlug}
-						roomId={roomId}
-						event={event}
-						transcript={transcript}
-					/>
-				) : null
-			}
+			renderRecording={(event, room, transcript) => (
+				<Recording room={room} event={event} transcript={transcript} />
+			)}
 		/>
 	)
 }

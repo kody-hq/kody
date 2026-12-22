@@ -5,10 +5,7 @@ import type { ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, radius } from '#universal/styles/tokens.ts'
 import { handle } from './shared.tsx'
 
-export function messageText(text: string) {
-	if (!text.includes('@')) return text
-	const output: Array<ReactNode> = []
-	let start = 0
+function* mentionsIn(text: string) {
 	// Use the same boundaries as chat delivery. URLs, markdown links and email
 	// addresses stay ordinary text, even when they contain a known handle.
 	const plain = text.replace(
@@ -21,10 +18,35 @@ export function messageText(text: string) {
 		const mention = match[1]
 		if (!mention || !match[2] || !isValidHandle(match[2])) continue
 		const end = match.index + match[0].length
+		yield { mention, end }
+	}
+}
+
+export function restrictedMention(room: ChatSnapshot['room'], text: string) {
+	if (
+		!text.includes('@') ||
+		(room.actions.includes('mention') && room.actions.includes('mention_team'))
+	)
+		return
+	for (const { mention } of mentionsIn(text)) {
+		if (
+			!room.actions.includes(
+				/^@team\//i.test(mention) ? 'mention_team' : 'mention',
+			)
+		)
+			return mention
+	}
+}
+
+export function messageText(text: string) {
+	if (!text.includes('@')) return text
+	const output: Array<ReactNode> = []
+	let start = 0
+	for (const { mention, end } of mentionsIn(text)) {
 		output.push(text.slice(start, end - mention.length))
 		output.push(
 			<span
-				key={match.index}
+				key={end}
 				css={{
 					background: colors.primarySoft,
 					color: colors.primaryText,
@@ -43,7 +65,7 @@ export function messageText(text: string) {
 }
 
 export function mentionSuggestions(
-	snapshot: Pick<ChatSnapshot, 'participants' | 'teamSlugs'>,
+	snapshot: Pick<ChatSnapshot, 'room' | 'participants' | 'teamSlugs'>,
 	text: string,
 	caret: number | null,
 ) {
@@ -54,13 +76,13 @@ export function mentionSuggestions(
 	if (!match?.[1]) return null
 	const query = match[1].toLowerCase()
 	const start = caret - query.length
-	const people = new Set(
-		snapshot.participants.map(({ actor }) => handle(actor.username)),
-	)
+	const people = snapshot.room.actions.includes('mention')
+		? new Set(snapshot.participants.map(({ actor }) => handle(actor.username)))
+		: []
 	const matches = (option: string) => option.toLowerCase().startsWith(query)
-	const teams = snapshot.teamSlugs
-		.map((slug) => `@team/${slug}`)
-		.filter(matches)
+	const teams = snapshot.room.actions.includes('mention_team')
+		? snapshot.teamSlugs.map((slug) => `@team/${slug}`).filter(matches)
+		: []
 	// Keep the team syntax discoverable even in a room with many people.
 	const options = [
 		...[...people].filter(matches).slice(0, teams.length ? 7 : 8),

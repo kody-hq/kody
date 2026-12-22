@@ -61,6 +61,7 @@ const operations = [
 	'chatDownload',
 	'chatSubscribe',
 	'chatSeen',
+	'chatActivity',
 ]
 
 type Call = {

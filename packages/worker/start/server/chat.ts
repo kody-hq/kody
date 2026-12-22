@@ -23,6 +23,7 @@ const operations = {
 	control: 'chatControl',
 	subscribe: 'chatSubscribe',
 	seen: 'chatSeen',
+	activity: 'chatActivity',
 	upload: 'chatUpload',
 	stream: 'chatStream',
 	delete: 'chatDelete',

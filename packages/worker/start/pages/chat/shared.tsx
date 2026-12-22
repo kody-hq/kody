@@ -204,6 +204,11 @@ export function ChatEmpty({
 				{icon}
 			</span>
 			<Stack gap="sm">
+				{pageTitle ? (
+					<span css={{ ...muted, color: colors.warningText }}>
+						Experimental
+					</span>
+				) : null}
 				<Heading
 					css={{
 						...heading,

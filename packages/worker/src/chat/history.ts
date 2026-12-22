@@ -23,6 +23,21 @@ type Stored = { event: string }
 const maxPageBytes = 512 * 1024
 const encoder = new TextEncoder()
 
+/** A normal room reader can see that a meeting exists and discuss it. Only
+ * stream readers get captions and part references on any transport. */
+export function visibleChatEvent(
+	viewer: ChatViewer,
+	event: ChatEvent,
+): ChatEvent {
+	if (event.type !== 'media' || viewer.room.actions?.includes('read_stream'))
+		return event
+	const summary = { ...event, attachment: null }
+	delete summary.cues
+	if (event.archive)
+		summary.archive = { date: event.archive.date, source: event.archive.source }
+	return summary
+}
+
 /** One SQLite transaction commits the event, its projections and the delivery intent. */
 export class ChatHistory {
 	readonly sql: SqlStorage
@@ -42,7 +57,7 @@ export class ChatHistory {
 			.one().n
 	}
 
-	private hydrate(events: Array<ChatEvent>) {
+	private hydrate(events: Array<ChatEvent>, viewer?: ChatViewer) {
 		const roots = new Map<
 			number,
 			Array<ChatMessage | Extract<ChatEvent, { type: 'media' }>>
@@ -78,12 +93,19 @@ export class ChatHistory {
 		)
 		if (!messages.size) return
 		const targets = JSON.stringify([...messages.keys()])
-		for (const { event } of this.sql.exec<Stored>(
-			`SELECT e.event FROM questions q JOIN events e ON e.sequence=q.answer
+		for (const row of this.sql.exec<{
+			target: number
+			person: string
+			event: string | null
+		}>(
+			`SELECT q.target,q.person,e.event FROM questions q LEFT JOIN events e ON e.sequence=q.answer
 			 WHERE q.target IN (SELECT value FROM json_each(?))`,
 			targets,
 		)) {
-			const { target, actor, at, choice } = JSON.parse(event) as Answer
+			if (viewer)
+				messages.get(row.target)!.addressedToMe = row.person === viewer.userId
+			if (!row.event) continue
+			const { target, actor, at, choice } = JSON.parse(row.event) as Answer
 			messages.get(target)!.answer = { actor, at, choice }
 		}
 		for (const { target, emoji, actor } of this.sql.exec<{
@@ -102,7 +124,7 @@ export class ChatHistory {
 		}
 	}
 
-	private root(sequence: number) {
+	root(sequence: number) {
 		const event = this.event(sequence)
 		if (event.type === 'message' && !event.threadId) return event
 		if (event.type === 'media' && !event.sourceStreamId && event.index === 0)
@@ -124,7 +146,7 @@ export class ChatHistory {
 			.one().replies
 	}
 
-	private readRoot(sequence: number) {
+	private readRoot(sequence: number, viewer?: ChatViewer) {
 		const root = this.root(sequence)
 		let event = root
 		if (root.type === 'media') {
@@ -138,7 +160,7 @@ export class ChatHistory {
 			event = JSON.parse(row.event) as typeof root
 			event.threadId = sequence
 		}
-		this.hydrate([event])
+		this.hydrate([event], viewer)
 		return event
 	}
 
@@ -159,7 +181,7 @@ export class ChatHistory {
 		const filter =
 			input.notifications_only && viewer ? this.inbox.filter(viewer) : null
 		const root = input.thread_id
-		const threadRoot = root ? this.readRoot(root) : undefined
+		const threadRoot = root ? this.readRoot(root, viewer) : undefined
 		const transcript = input.transcript && !forward && !filter
 		const boundary = after ?? before ?? Number.MAX_SAFE_INTEGER
 		// Keep the main feed indexed even if a meeting generates thousands of
@@ -203,7 +225,7 @@ export class ChatHistory {
 			events.push(JSON.parse(event) as ChatEvent)
 		}
 		if (!forward) events.reverse()
-		this.hydrate(events)
+		this.hydrate(events, viewer)
 		const last = events.at(-1)?.sequence
 		return {
 			events,
@@ -215,6 +237,21 @@ export class ChatHistory {
 					? this.head
 					: (last ?? after ?? 0),
 		}
+	}
+
+	/** Resolve once per broadcast batch. Keep stable account IDs inside the room. */
+	questionTargets(events: Array<ChatEvent>) {
+		const targets = events
+			.filter((e) => e.type === 'message' && e.question)
+			.map((e) => e.sequence)
+		const recipients = new Map<number, string>()
+		if (targets.length)
+			for (const row of this.sql.exec<{ target: number; person: string }>(
+				'SELECT target,person FROM questions WHERE target IN (SELECT value FROM json_each(?))',
+				JSON.stringify(targets),
+			))
+				recipients.set(row.target, row.person)
+		return recipients
 	}
 
 	activeStreams() {

@@ -1,12 +1,51 @@
 import { expect, test, vi } from 'vitest'
+import { callerFeatureFlagEvaluationTtlMs } from '#mcp/capabilities/access-control.ts'
 import {
 	apiTokenLifetimeAliases,
 	mintApiToken,
 } from '#worker/api-tokens/service.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 
+test('Open API callers can distinguish a disabled experiment from a missing room or grant', async () => {
+	const { sqlite, call, mint } = await createOpenApiTestHarness()
+	const token = await mint(['chat:read'])
+	const list = () => call('GET', '/v1/chat/rooms', { token })
+	const disabled = {
+		status: 404,
+		body: {
+			error: {
+				code: 'feature_unavailable',
+				details: { feature_flag: 'kody-chat' },
+			},
+		},
+	}
+	expect(await list()).toMatchObject(disabled)
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	// Discovery caches the enabled menu for a short time. An opt-out must
+	// immediately prevent the operation even on an already-enabled caller.
+	const afterDiscovery = Date.now() + callerFeatureFlagEvaluationTtlMs + 1
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(afterDiscovery)
+	try {
+		expect(await list()).toMatchObject({ status: 200, body: { rooms: [] } })
+		sqlite.exec('UPDATE users SET experiments_opt_in=0')
+		expect(await list()).toMatchObject({
+			status: 403,
+			body: {
+				error: {
+					code: 'feature_disabled',
+					message: expect.stringContaining('/account/experiments'),
+				},
+			},
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('a room-scoped token batches its identity and membership and still checks grants on every request', async () => {
 	const { userId, db, sqlite, call } = await createOpenApiTestHarness()
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
 	const room = crypto.randomUUID()
 	const hidden = crypto.randomUUID()
 	const profile = 'prf_playtest'

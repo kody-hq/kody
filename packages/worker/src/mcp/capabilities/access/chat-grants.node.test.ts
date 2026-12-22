@@ -2,13 +2,20 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { z } from 'zod'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	chatRoomPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { profileCreateCapability } from '#mcp/capabilities/profiles/capabilities.ts'
+import {
+	profileCreateCapability,
+	profileListCapability,
+} from '#mcp/capabilities/profiles/capabilities.ts'
 import { normalizeApiTokenScopes } from '#worker/api-tokens/scopes.ts'
 import {
 	authorize,
@@ -17,6 +24,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
+import { planProfileCreatorGrants } from '#worker/profiles/creator-grants.ts'
 import { createChatRoom } from '#worker/chat/directory.ts'
 import {
 	countPendingInvitesForPerson,
@@ -84,6 +92,8 @@ function setup() {
 			('org-harbor', 'deleted', 'Past', 'room', 'owner', NULL, '2026-01-01', '2026-03-01'),
 			('org-elsewhere', 'foreign', 'Foreign', 'room', 'visitor', NULL, '2026-01-01', NULL);
 	`)
+	sqlite.exec(`INSERT INTO users (username,email,password_hash,stable_user_id,experiments_opt_in)
+		SELECT user_id, user_id || '@example.com', 'unused', user_id, 1 FROM org_memberships`)
 	function as(
 		person: Person,
 		options: {
@@ -119,13 +129,14 @@ function setup() {
 	return { as, db, env, sqlite }
 }
 
-test('a member with a pre-chat cache creates a room as a profile and gains manage only there', async () => {
+test('a member with a pre-DM cache creates a room as a profile and gains manage only there', async () => {
 	const { as, env, sqlite } = setup()
 	sqlite.exec(`
 		INSERT INTO access_cache (org_id, user_id, epoch, compiled_json, computed_at)
-		VALUES ('org-harbor', 'alex', 0, '{"format":5,"isOwner":false,"orgPermissions":["org:read","profile:manage"],"resourcePermissions":{}}', '2026-01-01');
+		VALUES ('org-harbor', 'alex', 0, '{"format":6,"isOwner":false,"orgPermissions":["org:read","profile:manage","chat:create"],"resourcePermissions":{}}', '2026-01-01');
 	`)
 	await authorizeOrgWide(as('alex'), 'chat:create')
+	await authorizeOrgWide(as('alex'), 'chat:dm')
 	await expect(authorize(as('alex'), 'chat:read', room)).rejects.toMatchObject({
 		code: 'missing_permission',
 	})
@@ -144,6 +155,9 @@ test('a member with a pre-chat cache creates a room as a profile and gains manag
 	)
 	const { id: profileId } = z.object({ id: z.string() }).parse(profile)
 	const creator = as('alex', { profileId })
+	await expect(authorizeOrgWide(creator, 'chat:dm')).rejects.toMatchObject({
+		code: 'profile_grant',
+	})
 	// Creation authorizes first, then returns the new room on this same request.
 	const created = await runWithRequestContext(
 		new Request('https://kody.test/api', { method: 'POST' }),
@@ -167,12 +181,7 @@ test('a member with a pre-chat cache creates a room as a profile and gains manag
 		}),
 	).toEqual({ granted: 0 })
 	for (const actor of [as('alex'), as('alex', { profileId })]) {
-		for (const permission of [
-			'chat:read',
-			'chat:write',
-			'chat:manage_access',
-			'chat:delete',
-		] as const) {
+		for (const permission of chatRoomPermissions) {
 			await authorize(actor, permission, created)
 		}
 		expect(await loadResourceListScope(actor, 'chat:read', 'chat')).toEqual({
@@ -200,13 +209,149 @@ test('a member with a pre-chat cache creates a room as a profile and gains manag
 	await expect(
 		accessListCapability.handler({ resource_type: 'chat' }, as('drew')),
 	).resolves.toEqual({ grants: [] })
+	const allMembers = (scopes: Array<OrgPermission>) =>
+		profileListCapability.handler(
+			{ all_members: true },
+			as('owner', { scopes }),
+		)
+	expect(JSON.stringify(await allMembers(['profile:manage']))).not.toContain(
+		created.id,
+	)
+	expect(
+		JSON.stringify(await allMembers(['profile:manage', 'chat:read'])),
+	).toContain(created.id)
 })
+
+test.each(['chat:create', 'chat:dm'] as const)(
+	'%s grants each creator profile access only to the new conversation and respects later parent changes',
+	async (permission) => {
+		const { as, sqlite, db } = setup()
+		const profile = async (name: string, parent_profile_id?: string) => {
+			const created = await profileCreateCapability.handler(
+				{
+					name,
+					parent_profile_id,
+					grants: [
+						{
+							resource_type: 'org',
+							resource_id: org.id,
+							permissions: [permission],
+						},
+					],
+				},
+				as('alex'),
+			)
+			return z.object({ id: z.string() }).parse(created).id
+		}
+		const parent = await profile('parent')
+		const child = await profile('child', parent)
+		for (const resourceId of ['room-a', 'deleted', 'private']) {
+			expect(
+				await planProfileCreatorGrants({
+					db,
+					orgId: org.id,
+					profileId: child,
+					createdByUserId: 'alex',
+					chatCreationPermission: permission,
+					resources: [{ resourceType: 'chat', resourceId }],
+				}),
+			).toEqual([])
+		}
+		const actor = () => as('alex', { profileId: child, profileChain: [child] })
+		const shared = { type: 'create', name: 'Check-in' } as const
+		const direct = { ...shared, kind: 'direct', username: 'drew' } as const
+		const isDirect = permission === 'chat:dm'
+		const action = isDirect ? direct : shared
+		await expect(
+			createChatRoom(actor(), isDirect ? shared : direct),
+		).rejects.toMatchObject({ code: 'profile_grant' })
+		// Even if the request already cached authorization, a parent that
+		// loses its creation grant cannot participate in a new creator batch.
+		const stale = actor()
+		await authorizeOrgWide(stale, permission)
+		const updateParent = (permissions: Array<OrgPermission>) =>
+			accessGrantCapability.handler(
+				{
+					resource_type: 'org',
+					resource_id: org.id,
+					subject_type: 'profile',
+					subject_id: parent,
+					permissions,
+				},
+				as('alex'),
+			)
+		await updateParent(['org:read'])
+		await expect(createChatRoom(stale, action)).rejects.toThrow(
+			/creating profile/,
+		)
+		expect(
+			sqlite.prepare('SELECT COUNT(*) AS n FROM chat_grants').get(),
+		).toEqual({ n: 0 })
+		await updateParent([permission])
+		const { room: created } = await createChatRoom(actor(), action)
+		const resource = { ...room, id: created.id }
+		for (const profileId of [parent, child]) {
+			const caller = as('alex', { profileId })
+			for (const action of chatRoomPermissions) {
+				await authorize(caller, action, resource)
+			}
+			expect(await loadResourceListScope(caller, 'chat:read', 'chat')).toEqual({
+				kind: 'granted',
+				ids: new Set([created.id]),
+			})
+		}
+		const token = as('alex', { profileId: child, scopes: ['chat:read'] })
+		await authorize(token, 'chat:read', resource)
+		await expect(
+			authorize(token, 'chat:react', resource),
+		).rejects.toMatchObject({
+			code: 'credential_scope',
+		})
+		if (isDirect) {
+			// A DM can't be shared through accessGrant. A profile owner can
+			// still revoke its creator grant, and retries must not restore it.
+			const grant = sqlite
+				.prepare(
+					"SELECT id FROM chat_grants WHERE subject_type='profile' AND subject_id=? AND resource_id=? AND deleted_at IS NULL",
+				)
+				.get(parent, created.id)
+			await accessRevokeCapability.handler(
+				{ grant_id: z.string().parse(grant?.id) },
+				as('alex'),
+			)
+			await expect(createChatRoom(actor(), direct)).rejects.toMatchObject({
+				code: 'profile_grant',
+			})
+			await expect(
+				authorize(actor(), 'chat:read', resource),
+			).rejects.toMatchObject({
+				code: 'profile_grant',
+			})
+		} else {
+			await accessGrantCapability.handler(
+				{
+					resource_type: 'chat',
+					resource_id: created.id,
+					subject_type: 'profile',
+					subject_id: parent,
+					permissions: ['chat:read', 'chat:react'],
+				},
+				as('alex'),
+			)
+			await authorize(actor(), 'chat:read', resource)
+			await authorize(actor(), 'chat:react', resource)
+			await expect(
+				authorize(actor(), 'chat:thread', resource),
+			).rejects.toMatchObject({
+				code: 'profile_grant',
+			})
+		}
+	},
+)
 
 test('a failed DM grant rolls back the pair, creator grants and audit intents before retry', async () => {
 	const { as, sqlite } = setup()
 	sqlite.exec(`
-		INSERT INTO users (username,email,password_hash,stable_user_id)
-		VALUES ('drew','drew@example.com','unused','drew');
 		CREATE TRIGGER fail_peer BEFORE INSERT ON chat_grants
 		WHEN NEW.resource_type='chat' AND NEW.subject_id='drew'
 		BEGIN SELECT RAISE(ABORT,'peer grant failed'); END;
@@ -218,13 +363,18 @@ test('a failed DM grant rolls back the pair, creator grants and audit intents be
 				{
 					resource_type: 'org',
 					resource_id: org.id,
-					permissions: ['chat:create'],
+					permissions: ['chat:dm'],
 				},
 			],
 		},
 		as('alex'),
 	)
 	const { id: profileId } = z.object({ id: z.string() }).parse(profile)
+	await expect(
+		authorizeOrgWide(as('alex', { profileId }), 'chat:create'),
+	).rejects.toMatchObject({
+		code: 'profile_grant',
+	})
 	const start = () =>
 		createChatRoom(as('alex', { profileId }), {
 			type: 'create',
@@ -243,6 +393,17 @@ test('a failed DM grant rolls back the pair, creator grants and audit intents be
 	expect(snapshot()).toEqual(before)
 	sqlite.exec('DROP TRIGGER fail_peer')
 	const direct = (await start()).room
+	for (const permission of chatRoomPermissions) {
+		await authorize(as('alex', { profileId }), permission, {
+			...room,
+			id: direct.id,
+		})
+	}
+	const allMembers = await profileListCapability.handler(
+		{ all_members: true },
+		as('owner'),
+	)
+	expect(JSON.stringify(allMembers)).not.toContain(direct.id)
 	expect((await start()).room.id).toBe(direct.id)
 	const parties = () =>
 		sqlite
@@ -263,8 +424,6 @@ test('a failed DM grant rolls back the pair, creator grants and audit intents be
 
 test('starting the same DM from both accounts commits exactly one pair and no orphan grants', async () => {
 	const { as, sqlite } = setup()
-	sqlite.exec(`INSERT INTO users (username,email,password_hash,stable_user_id) VALUES
-	 ('alex','alex@example.com','unused','alex'), ('drew','drew@example.com','unused','drew')`)
 	const start = (person: 'alex' | 'drew', username: string) =>
 		createChatRoom(as(person), {
 			type: 'create',
@@ -398,6 +557,130 @@ test('everyone grants apply only to the selected room and never to outside colla
 	})
 })
 
+test('a standalone action does not reveal the room or its other grants', async () => {
+	const { as } = setup()
+	for (const [subject_id, permission] of [
+		['alex', 'chat:react'],
+		['drew', 'chat:read'],
+	] as const) {
+		await accessGrantCapability.handler(
+			{
+				...target,
+				subject_type: 'user',
+				subject_id,
+				permissions: [permission],
+			},
+			as('owner'),
+		)
+	}
+	await authorize(as('alex'), 'chat:react', room)
+	await expect(authorize(as('alex'), 'chat:read', room)).rejects.toMatchObject({
+		code: 'missing_permission',
+	})
+	await expect(
+		accessListCapability.handler(target, as('alex')),
+	).resolves.toEqual({
+		grants: [],
+	})
+	await expect(
+		accessListCapability.handler(
+			target,
+			as('owner', { scopes: ['member:read', 'chat:react'] }),
+		),
+	).resolves.toEqual({ grants: [] })
+	expect(
+		(await accessListCapability.handler(target, as('drew'))).grants,
+	).toHaveLength(2)
+})
+
+test('opting out hides room grants and Chat org permissions and rejects new grants', async () => {
+	const { as, sqlite } = setup()
+	const orgTarget = { resource_type: 'org', resource_id: org.id } as const
+	const subject = { subject_type: 'user', subject_id: 'drew' } as const
+	await accessGrantCapability.handler(
+		{ ...orgTarget, ...subject, permissions: ['package:create', 'chat:dm'] },
+		as('owner'),
+	)
+	await accessGrantCapability.handler(
+		{ ...target, ...subject, preset: 'use' },
+		as('owner'),
+	)
+	const created = await profileCreateCapability.handler(
+		{
+			name: 'assistant',
+			grants: [
+				{ ...orgTarget, permissions: ['org:read', 'chat:create'] },
+				{ ...target, permissions: ['chat:read', 'chat:thread'] },
+			],
+		},
+		as('owner'),
+	)
+	const profile = {
+		subject_type: 'profile',
+		subject_id: z.object({ id: z.string() }).parse(created).id,
+	} as const
+	sqlite.exec("UPDATE users SET experiments_opt_in=0 WHERE username='owner'")
+	await expect(
+		accessListCapability.handler({}, as('owner')),
+	).resolves.toMatchObject({
+		grants: [{ ...orgTarget, permissions: ['package:create'] }],
+	})
+	await expect(
+		profileListCapability.handler({}, as('owner')),
+	).resolves.toMatchObject({
+		profiles: [
+			{ grants: [{ resourceType: 'org', permissions: ['org:read'] }] },
+		],
+	})
+	await expect(
+		accessListCapability.handler(profile, as('owner')),
+	).resolves.toMatchObject({
+		grants: [{ ...orgTarget, permissions: ['org:read'] }],
+	})
+	for (const grant of [
+		{ ...orgTarget, ...subject, permissions: ['chat:create'] },
+		{ ...target, ...subject, permissions: ['chat:thread'] },
+		{ ...target, ...profile, permissions: ['chat:read'] },
+	]) {
+		await expect(
+			accessGrantCapability.handler(grant, as('owner')),
+		).rejects.toMatchObject({
+			code: 'feature_disabled',
+		})
+	}
+	await expect(
+		accessGrantCapability.handler(
+			{ ...orgTarget, ...profile, permissions: ['chat:dm'] },
+			as('owner'),
+		),
+	).rejects.toMatchObject({ code: 'not_allowed' })
+	await expect(
+		profileCreateCapability.handler(
+			{ name: 'new', grants: [{ ...orgTarget, permissions: ['chat:dm'] }] },
+			as('owner'),
+		),
+	).rejects.toMatchObject({ code: 'not_allowed' })
+	const changed = await accessGrantCapability.handler(
+		{ ...orgTarget, ...profile, permissions: ['team:read'] },
+		as('owner'),
+	)
+	expect(changed.grant.permissions).toEqual(['team:read'])
+	sqlite.exec("UPDATE users SET experiments_opt_in=1 WHERE username='owner'")
+	const listed = await accessListCapability.handler(profile, as('owner'))
+	expect(listed.grants).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				...target,
+				permissions: ['chat:read', 'chat:thread'],
+			}),
+			expect.objectContaining({
+				...orgTarget,
+				permissions: ['chat:create', 'team:read'],
+			}),
+		]),
+	)
+})
+
 test('a profile can narrow access to one room, and loses it when the person loses it', async () => {
 	const { as } = setup()
 	const { grant } = await accessGrantCapability.handler(
@@ -409,7 +692,9 @@ test('a profile can narrow access to one room, and loses it when the person lose
 		},
 		as('owner'),
 	)
-	expect(grant.permissions).toEqual(['chat:read', 'chat:write'])
+	expect(grant.permissions).toEqual(
+		[...permissionsForGrantPreset('chat', 'contribute')].sort(),
+	)
 	const profile = await profileCreateCapability.handler(
 		{ name: 'reader' },
 		as('drew'),
@@ -634,6 +919,39 @@ test('grant targets and profile snapshots exclude direct, deleted, and foreign r
 	).rejects.toMatchObject({ code: 'profile_grant_not_allowed' })
 })
 
+test('a custom room invite checks both accounts at acceptance and grants exactly the requested actions', async () => {
+	const { as, sqlite } = setup()
+	const { token } = await inviteCreateCapability.handler(
+		{
+			...target,
+			kind: 'grant',
+			username: 'visitor',
+			permissions: ['chat:read', 'chat:thread'],
+		},
+		as('owner'),
+	)
+	const accept = () =>
+		inviteAcceptCapability.handler({ token }, as('visitor', { home: true }))
+	sqlite.exec("UPDATE users SET experiments_opt_in=0 WHERE username='visitor'")
+	await expect(accept()).rejects.toThrow(/experiment that is off/)
+	sqlite.exec("UPDATE users SET experiments_opt_in=(username <> 'owner')")
+	await expect(accept()).rejects.toThrow(/can no longer grant/)
+	await expect(
+		authorize(as('visitor'), 'chat:read', room),
+	).rejects.toMatchObject({
+		code: 'missing_permission',
+	})
+	sqlite.exec('UPDATE users SET experiments_opt_in=1')
+	await accept()
+	await authorize(as('visitor'), 'chat:read', room)
+	await authorize(as('visitor'), 'chat:thread', room)
+	await expect(
+		authorize(as('visitor'), 'chat:write', room),
+	).rejects.toMatchObject({
+		code: 'missing_permission',
+	})
+})
+
 test('invite acceptance rechecks the room and current sharing authority before writing a grant', async () => {
 	const { as, sqlite, db } = setup()
 	const invitation = {
@@ -682,7 +1000,7 @@ test('invite acceptance rechecks the room and current sharing authority before w
 
 test('the chat migration retains existing grants and the package mirror and deletion triggers', () => {
 	const db = new DatabaseSync(':memory:')
-	const before = '0492-chat.sql'
+	const before = '0494-chat.sql'
 	applyAllMigrations(db, migrations, { before })
 	db.exec(`
 		INSERT INTO grants (rowid, id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at, backfill_source, deleted_at, origin, expires_at, allow_unmappable_credential_changes)

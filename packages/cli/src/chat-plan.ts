@@ -22,6 +22,7 @@ type ChatOperation =
 	| 'chatStream'
 	| 'chatSubscribe'
 	| 'chatSeen'
+	| 'chatActivity'
 
 export type ChatPlan =
 	| { operation: ChatOperation; params: Record<string, unknown> }
@@ -217,9 +218,18 @@ export async function parseChatCommand(
 			return { operation: 'chatJoin', params: room }
 		case 'invite':
 			checkArgs(2)
+			if (
+				values.preset !== undefined &&
+				!['read', 'use', 'contribute'].includes(String(values.preset))
+			)
+				throw new Error('Choose --preset read, use, or contribute.')
 			return {
 				operation: 'chatInvite',
-				params: { ...room, username: username(second) },
+				params: {
+					...room,
+					username: username(second),
+					...(values.preset !== undefined && { preset: values.preset }),
+				},
 			}
 		case 'subscribe':
 			checkArgs(2)
@@ -234,6 +244,29 @@ export async function parseChatCommand(
 				operation: 'chatSeen',
 				params: { ...room, sequence: integer(second, 'sequence', 0) },
 			}
+		case 'activity': {
+			checkArgs(2)
+			if (!['acknowledged', 'responding', 'idle'].includes(second))
+				throw new Error(
+					'Choose acknowledged, responding, or idle. Typing is web-only.',
+				)
+			if (second === 'acknowledged' && values.sequence === undefined)
+				throw new Error('acknowledged requires --sequence <n> for the message.')
+			if (second === 'idle' && values.sequence !== undefined)
+				throw new Error(
+					'Omit --sequence for idle. Use --thread <n> to clear a thread.',
+				)
+			return {
+				operation: 'chatActivity',
+				params: {
+					...room,
+					state: second,
+					...(values.sequence === undefined
+						? {}
+						: { sequence: integer(values.sequence, '--sequence') }),
+				},
+			}
+		}
 		case 'read':
 		case 'tail': {
 			checkArgs(1)
@@ -398,6 +431,40 @@ export async function parseChatCommand(
 					...(limit === undefined ? {} : { limit }),
 				},
 			}
+		case 'import': {
+			checkArgs(3)
+			const title = String(values.title ?? '').trim()
+			const source = String(values['original-source'] ?? '').trim()
+			const date =
+				values['original-date'] === undefined
+					? undefined
+					: String(values['original-date'])
+			if (!title || title.length > 120 || !source || source.length > 64)
+				throw new Error(
+					'Set --title (1–120 characters) and --original-source (1–64 characters).',
+				)
+			if (
+				date !== undefined &&
+				(!/^\d{4}-\d\d-\d\d$/.test(date) ||
+					!Number.isFinite(Date.parse(date)) ||
+					new Date(date).toISOString().slice(0, 10) !== date)
+			)
+				throw new Error(
+					'Give a valid --original-date in YYYY-MM-DD format or omit it.',
+				)
+			return {
+				operation: 'chatStream',
+				params: {
+					...room,
+					stream_id: uuid(second, 'stream ID'),
+					index: 0,
+					final: true,
+					title,
+					archive: { source, ...(date && { date }) },
+					attachment_id: uuid(third, 'attachment ID'),
+				},
+			}
+		}
 		case 'stream': {
 			const file = values['cues-file']
 			checkArgs(values.final || file ? 3 : 4, 4)

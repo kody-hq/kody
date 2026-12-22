@@ -13,10 +13,12 @@ receiver stores untrusted context and chooses how to present it.
    room. Both [settings.ts](./settings.ts) and [package.json](./package.json)
    must select the same sender. Remove either subscription if you only want
    messages or only streams.
-2. Use a dedicated receiving profile with `chat:read` for this room. Run
-   `kody dev check --offline`. Publish in the room’s workspace. Call `./inspect`
-   with an actual notice to verify read access and sender selection before
-   turning anything on. It returns metadata and sends nothing.
+2. Use a dedicated receiving profile with `chat:read` and `chat:events` for this
+   room. Add `chat:read_stream` to read cues or stream references and
+   `chat:download` to fetch bytes. Run `kody dev check --offline`. Publish in
+   the room’s workspace. Call `./inspect` with an actual notice to verify read
+   access and sender selection before turning anything on. It returns metadata
+   and sends nothing.
 3. Map `agent` to a URL credential for your own private HTTPS context inbox.
    Confirm the people in the room agree to forward this data there. Explicitly
    enable each selected subscription. A room invite alone never turns it on.

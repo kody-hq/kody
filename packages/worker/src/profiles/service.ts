@@ -13,7 +13,13 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { ProfileError } from './errors.ts'
 import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
-import { chatGrantTargets } from '#worker/orgs/chat-grant-targets.ts'
+import {
+	chatGrantTargets,
+	grantsWithoutChat,
+} from '#worker/orgs/chat-grant-targets.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
+import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { grantResourceToProfile, removeProfileGrant } from './package-grants.ts'
 import {
@@ -158,6 +164,67 @@ function view(
 		chain: chain.map((entry) => ({ id: entry.id, name: entry.name })),
 		grants: [...grants],
 	}
+}
+
+/** Keep the stored snapshot intact. Only the returned grant list is filtered. */
+async function visibleProfileGrants(
+	caller: ProfilesCaller,
+	rows: ReadonlyArray<ProfileRow>,
+) {
+	const snapshots = await loadProfileGrants(caller.env.APP_DB, {
+		orgId: null,
+		profileIds: rows.map((row) => row.id),
+	})
+	const grants = [...snapshots.values()].flat()
+	if (
+		!grants.some(
+			(grant) =>
+				grant.resourceType === 'chat' ||
+				grant.permissions.some(isChatPermission),
+		)
+	)
+		return snapshots
+	if (!(await chatEnabled(caller.env.APP_DB, caller.request))) {
+		for (const [id, snapshot] of snapshots)
+			snapshots.set(id, grantsWithoutChat(snapshot))
+		return snapshots
+	}
+	const others = rows.filter(
+		(row) => row.acting_user_id !== caller.actor.userId,
+	)
+	if (!others.length) return snapshots
+	// An Owner's all-members view must never reveal another person's DMs
+	// or a room outside the credential's scopes.
+	const ids = new Set(
+		grants
+			.filter((grant) => grant.resourceType === 'chat')
+			.map((grant) => grant.resourceId),
+	)
+	const shared = await chatGrantTargets(
+		caller.env.APP_DB,
+		caller.orgId,
+		[...ids].filter(
+			(id) =>
+				caller.holds('chat', id, 'chat:read') ||
+				caller.holds('chat', id, 'chat:manage_access'),
+		),
+	)
+	for (const row of others) {
+		const visible = (snapshots.get(row.id) ?? []).filter(
+			(grant) => grant.resourceType !== 'chat' || shared.has(grant.resourceId),
+		)
+		snapshots.set(row.id, visible)
+	}
+	return snapshots
+}
+
+async function requireProfileChat(caller: ProfilesCaller) {
+	if (await chatEnabled(caller.env.APP_DB, caller.request)) return
+	throw new ProfileError({
+		status: 403,
+		code: 'not_allowed',
+		message: experimentOffMessage('chat'),
+	})
 }
 
 function notFound(): never {
@@ -430,6 +497,8 @@ export async function createProfile(
 	// An Owner's implicit permissions alone cannot make a direct, deleted, or
 	// foreign room a valid profile target. Check the initial snapshot in bulk.
 	const rooms = grants.filter((grant) => grant.resourceType === 'chat')
+	if (grants.some((grant) => grant.permissions.some(isChatPermission)))
+		await requireProfileChat(caller)
 	if (rooms.length) {
 		const targets = await chatGrantTargets(
 			db,
@@ -487,10 +556,7 @@ export async function getProfile(
 	profileId: string,
 ): Promise<ProfileView> {
 	const chain = await loadAuthorizedChain(caller, profileId, 'read')
-	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: null,
-		profileIds: [profileId],
-	})
+	const grants = await visibleProfileGrants(caller, [chain.at(-1)!])
 	return view(chain, grants.get(profileId) ?? [], new Date().toISOString())
 }
 
@@ -536,10 +602,10 @@ export async function listProfiles(
 						action: 'read',
 					}),
 		)
-	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: null,
-		profileIds: visible.map((chain) => chain.at(-1)!.id),
-	})
+	const grants = await visibleProfileGrants(
+		caller,
+		visible.map((chain) => chain.at(-1)!),
+	)
 	const now = new Date().toISOString()
 	return visible.map((chain) =>
 		view(chain, grants.get(chain.at(-1)!.id) ?? [], now),
@@ -631,10 +697,7 @@ export async function revokeProfile(
 		orgId: caller.orgId,
 		profileId: input.profileId,
 	})
-	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: null,
-		profileIds: [input.profileId],
-	})
+	const grants = await visibleProfileGrants(caller, [chain.at(-1)!])
 	return view(
 		refreshed.length ? refreshed : chain,
 		grants.get(input.profileId) ?? [],
@@ -658,15 +721,42 @@ export async function grantToProfile(
 ): Promise<{ grantId: string; profile: ProfileView }> {
 	const chain = await loadAuthorizedChain(caller, input.profileId, 'edit')
 	const ancestors = chain.slice(0, -1)
+	// Room targets pass through grantTargetFamily. An org grant has no room
+	// target. Do not let an edit to its visible checkboxes clear hidden ones.
+	const editingOrg = input.grant.resourceType === 'org'
+	if (editingOrg && input.grant.permissions.some(isChatPermission))
+		await requireProfileChat(caller)
 	const [grantsByProfile, sharedApps] = await Promise.all([
 		loadProfileGrants(caller.env.APP_DB, {
 			orgId: null,
-			profileIds: ancestors.map((row) => row.id),
+			profileIds: (editingOrg ? chain : ancestors).map((row) => row.id),
 		}),
 		loadSharedAppGrantTargets(caller, [input.grant]),
 	])
+	let grant = input.grant
+	const previous = editingOrg
+		? grantsByProfile
+				.get(input.profileId)
+				?.find(
+					(entry) =>
+						entry.resourceType === 'org' && entry.resourceId === caller.orgId,
+				)
+		: null
+	if (
+		previous?.permissions.some(isChatPermission) &&
+		!grant.permissions.some(isChatPermission) &&
+		!(await chatEnabled(caller.env.APP_DB, caller.request))
+	) {
+		grant = {
+			...grant,
+			permissions: [
+				...grant.permissions,
+				...previous.permissions.filter(isChatPermission),
+			],
+		}
+	}
 	const refusal = checkProfileGrants({
-		grants: [input.grant],
+		grants: [grant],
 		parentGrants: ancestors.length
 			? chainGrantCap(ancestors, grantsByProfile)
 			: null,
@@ -687,7 +777,7 @@ export async function grantToProfile(
 			)?.orgId,
 		},
 		preset: input.preset,
-		permissions: input.grant.permissions,
+		permissions: grant.permissions,
 		ifParentLacks: 'Give the parent profile access first.',
 	})
 	return { grantId, profile: await getProfile(caller, input.profileId) }

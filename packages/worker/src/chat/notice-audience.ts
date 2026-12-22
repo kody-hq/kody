@@ -7,6 +7,9 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
+	listScopeIncludes,
+	resourceListScope,
+	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
@@ -15,6 +18,7 @@ import {
 } from '#worker/soft-delete/live-sql.ts'
 
 import { roomActorId } from './actor-id.ts'
+import { chatAudience } from './feature.ts'
 import { chatRoomRpc } from './room-client.ts'
 
 export type ChatNoticeRoom = {
@@ -75,6 +79,13 @@ export async function activeChatRecipients<
 ) {
 	if (!recipients.length) return []
 	const { orgId, id: roomId } = room.resource
+	const enabled = await chatAudience(
+		env.APP_DB,
+		orgId,
+		recipients.map((r) => r.userId),
+	)
+	recipients = recipients.filter(({ userId }) => enabled.has(userId))
+	if (!recipients.length) return []
 	const actors = await Promise.all(
 		recipients.map((recipient) =>
 			roomActorId({
@@ -102,21 +113,59 @@ export async function activeChatRecipients<
 				chatRoomRpc(env, orgId, roomId).noticeRecipients(
 					actors,
 					notice.sequence,
-					notice.event === 'chat.presence',
+					notice.event === 'chat.presence' || notice.event === 'chat.activity',
 				),
 		),
 	)
 	return recipients.filter((_, index) => active.has(actors[index]!))
 }
 
-/** The OAuth principal must be able to make the corresponding room read. */
+function isNoticeRecipient(request: RequestContext, room: ChatNoticeRoom) {
+	return (
+		!!request.actor &&
+		(!room.userIds || room.userIds.includes(request.actor.userId))
+	)
+}
+
+/** Ordinary mentions only require the corresponding room read. */
 export async function canReadChatNotice(
 	env: Env,
 	request: RequestContext,
 	room: ChatNoticeRoom,
 ) {
-	if (!request.actor) return false
-	if (room.userIds && !room.userIds.includes(request.actor.userId)) return false
+	if (!isNoticeRecipient(request, room)) return false
 	const access = await computeEffectivePermissions({ env, request })
 	return checkPermission(access, 'chat:read', room.resource).allowed
+}
+
+/** Discovery and unfiltered subscriptions must still have a room in common.
+ * Two independent surface checks could match grants on different rooms. */
+export function canSubscribeToChatNotices(access: EffectivePermissions) {
+	const read = resourceListScope(access, 'chat:read', 'chat')
+	const events = resourceListScope(access, 'chat:events', 'chat')
+	if (read.kind === 'all') return events.kind === 'all' || events.ids.size > 0
+	for (const id of read.ids) {
+		if (listScopeIncludes(events, id)) return true
+	}
+	return false
+}
+
+export function hasChatSubscriberAccess(
+	access: EffectivePermissions,
+	room: ChatNoticeRoom,
+) {
+	return (
+		checkPermission(access, 'chat:read', room.resource).allowed &&
+		checkPermission(access, 'chat:events', room.resource).allowed
+	)
+}
+
+export async function canReceiveChatNotice(
+	env: Env,
+	request: RequestContext,
+	room: ChatNoticeRoom,
+) {
+	if (!isNoticeRecipient(request, room)) return false
+	const access = await computeEffectivePermissions({ env, request })
+	return hasChatSubscriberAccess(access, room)
 }

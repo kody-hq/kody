@@ -2,7 +2,11 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 
 export type OrgCreatePermission = Extract<
 	OrgPermission,
-	'package:create' | 'secret:create' | 'integration:create' | 'chat:create'
+	| 'package:create'
+	| 'secret:create'
+	| 'integration:create'
+	| 'chat:create'
+	| 'chat:dm'
 >
 
 /** Labels for the create permissions an organization grant may carry. */
@@ -31,7 +35,13 @@ export const orgCreateAccessOptions: ReadonlyArray<{
 	{
 		permission: 'chat:create',
 		label: 'Chat rooms',
-		description: 'Create rooms. Members already have this permission.',
+		description: 'Create shared rooms. Members already have this permission.',
+	},
+	{
+		permission: 'chat:dm',
+		label: 'Direct conversations',
+		description:
+			'Start direct conversations. Members already have this permission.',
 	},
 ]
 

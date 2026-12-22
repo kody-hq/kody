@@ -9,6 +9,8 @@ import { Inline, Stack, inlineCss, stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
+import { useShellData } from '../routes/__root.tsx'
+import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
@@ -320,6 +322,7 @@ export function AccountNotificationsPage({
 	currentHref: string
 }) {
 	const [settings, setSettings] = useState(payload.settings)
+	const showChat = isFeatureFlagEnabled(useShellData().session, 'kody-chat')
 	const [devices, setDevices] = useState(payload.devices)
 	const [syncedPayload, setSyncedPayload] = useState(payload)
 	if (syncedPayload !== payload) {
@@ -501,6 +504,7 @@ export function AccountNotificationsPage({
 					</AccountManagementMessage>
 				) : null}
 				{notificationCategories.map((category) => {
+					if (category.id === 'chat' && !showChat) return null
 					const state = categoryState(category, settings)
 					const masterLabel = `All optional notifications in ${category.title}`
 					return (

@@ -3,9 +3,14 @@ import type {
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import {
+	chatRoomActions,
+	type ChatRoomPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import type { ChatActor, ChatRoomSummary } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
+	allowsPermission,
 	authorize,
 	checkPermission,
 	computeEffectivePermissions,
@@ -27,6 +32,7 @@ import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 
 import { roomActorId } from './actor-id.ts'
+import { chatEnabled, requireChatEnabled } from './feature.ts'
 
 export type RoomRow = {
 	id: string
@@ -53,6 +59,13 @@ export type ChatSession = {
 	/** Revocation identifiers only. Never retain a signed cookie or bearer. */
 	sessionId?: string
 	oauthGrantId?: string
+}
+/** These grants can expose additional data or advertise presence while a
+ * socket or poll is open. Recheck them before using a previous decision. */
+export function livePermissions(viewer: ChatViewer) {
+	return (['presence', 'read_stream', 'subscribe', 'moderate'] as const)
+		.filter((action) => viewer.room.actions?.includes(action))
+		.map((action): ChatRoomPermission => `chat:${action}`)
 }
 function chatResource(orgId: OwnerId, id: string) {
 	return { type: 'chat' as const, id, orgId }
@@ -83,7 +96,12 @@ function roomSummary(
 	const parties = participants(row)
 	if (parties && !parties.includes(userId)) return null
 	const resource = chatResource(request.org.id, row.id)
-	if (!checkPermission(access, 'chat:read', resource).allowed) return null
+	if (!allowsPermission(access, 'chat:read', resource)) return null
+	const actions = chatRoomActions.filter(
+		(action) =>
+			!(action === 'manage_access' && row.kind === 'direct') &&
+			allowsPermission(access, `chat:${action}`, resource),
+	)
 	return {
 		id: row.id,
 		name: row.name,
@@ -91,11 +109,10 @@ function roomSummary(
 		createdAt: row.created_at,
 		orgSlug: slug,
 		href: `/@${encodeURIComponent(slug)}/-/chat?room=${encodeURIComponent(row.id)}`,
-		canWrite: checkPermission(access, 'chat:write', resource).allowed,
-		canDelete: checkPermission(access, 'chat:delete', resource).allowed,
-		canManage:
-			row.kind === 'room' &&
-			checkPermission(access, 'chat:manage_access', resource).allowed,
+		actions,
+		canWrite: actions.includes('write'),
+		canDelete: actions.includes('delete'),
+		canManage: actions.includes('manage_access'),
 	}
 }
 
@@ -186,10 +203,8 @@ export async function chatAccess(
 	ctx: CapabilityContext,
 	roomId: string,
 	permission:
-		| 'chat:read'
-		| 'chat:write'
-		| 'chat:manage_access'
-		| 'chat:delete' = 'chat:read',
+		| ChatRoomPermission
+		| ReadonlyArray<ChatRoomPermission> = 'chat:read',
 ): Promise<ChatViewer> {
 	const request = requireMcpRequest(ctx.callerContext)
 	const { userId } = requireActor(request)
@@ -197,13 +212,21 @@ export async function chatAccess(
 	const resource = chatResource(orgId, roomId)
 	const { env } = ctx
 	const [, access, row] = await Promise.all([
-		authorize({ env, request }, permission, resource),
+		authorize({ env, request }, 'chat:read', resource),
 		computeEffectivePermissions({ env, request }),
 		env.APP_DB.prepare(`SELECT ${roomColumns}
 		 FROM chat_rooms r WHERE org_id=? AND id=? AND deleted_at IS NULL`)
 			.bind(userId, orgId, roomId)
 			.first<RoomRow>(),
+		requireChatEnabled(env.APP_DB, request),
 	])
+	for (const needed of typeof permission === 'string'
+		? [permission]
+		: permission) {
+		if (needed === 'chat:read') continue
+		const decision = checkPermission(access, needed, resource)
+		if (!decision.allowed) throw decision.error
+	}
 	const room = row && roomSummary(request, access, row)
 	if (!row || !room)
 		throw new McpCallerError(
@@ -246,11 +269,21 @@ async function canContinuePolling(
 }
 
 /** A socket or a waiting cursor must not retain the role, grant or credential that opened it. */
-export function canReceiveChat(env: Env, session: ChatSession, roomId: string) {
-	return runOnD1Primary(() => checkDelivery(env, session, roomId))
+export function canReceiveChat(
+	env: Env,
+	session: ChatSession,
+	roomId: string,
+	required: ReadonlyArray<ChatRoomPermission> = [],
+) {
+	return runOnD1Primary(() => checkDelivery(env, session, roomId, required))
 }
 
-async function checkDelivery(env: Env, session: ChatSession, roomId: string) {
+async function checkDelivery(
+	env: Env,
+	session: ChatSession,
+	roomId: string,
+	required: ReadonlyArray<ChatRoomPermission>,
+) {
 	const { request, issuedAt, expiresAt } = session
 	if (
 		!request.actor ||
@@ -263,7 +296,7 @@ async function checkDelivery(env: Env, session: ChatSession, roomId: string) {
 	const { userId } = request.actor
 	const { credential } = request
 	const oauth = credential.kind === 'mcp-oauth' || credential.kind === 'cli'
-	const [binding, person, valid] = await Promise.all([
+	const [binding, person, valid, enabled] = await Promise.all([
 		loadLiveOrgBindingForOrg(env.APP_DB, userId, request.org.id),
 		env.APP_DB.prepare(`SELECT u.password_changed_at FROM users u
 			JOIN chat_rooms r ON r.org_id=? AND r.id=? AND r.deleted_at IS NULL
@@ -280,8 +313,10 @@ async function checkDelivery(env: Env, session: ChatSession, roomId: string) {
 			)
 			.first<{ password_changed_at: string | null }>(),
 		canContinuePolling(env, session, userId),
+		chatEnabled(env.APP_DB, request),
 	])
 	if (
+		!enabled ||
 		!valid ||
 		!binding ||
 		!person ||
@@ -298,9 +333,11 @@ async function checkDelivery(env: Env, session: ChatSession, roomId: string) {
 			membership: binding.role ? { role: binding.role } : null,
 		},
 	})
-	return checkPermission(
-		access,
-		'chat:read',
-		chatResource(request.org.id, roomId),
-	).allowed
+	const resource = chatResource(request.org.id, roomId)
+	return (
+		checkPermission(access, 'chat:read', resource).allowed &&
+		required.every(
+			(permission) => checkPermission(access, permission, resource).allowed,
+		)
+	)
 }

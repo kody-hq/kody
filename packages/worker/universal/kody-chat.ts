@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chatRoomActions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	chatChunkBytes,
 	chatRoomInput,
@@ -24,7 +25,15 @@ export const chatCreateInput = z.object({
 		.optional()
 		.describe('The other Kody user for a direct conversation.'),
 })
-export const chatInviteInput = chatRoomInput.extend({ username })
+export const chatInviteInput = chatRoomInput.extend({
+	username,
+	preset: z
+		.enum(['read', 'use', 'contribute'])
+		.optional()
+		.describe(
+			'Access for a new grant. Defaults to contribute. An existing direct grant keeps its permissions and expiration.',
+		),
+})
 export const chatNotificationMode = z.enum(['mentions', 'all', 'muted'])
 export type ChatNotificationMode = z.infer<typeof chatNotificationMode>
 export const chatSubscribeInput = chatRoomInput.extend({
@@ -36,6 +45,21 @@ const thread = sequence
 	.describe(
 		'The room sequence of a top-level message or the first part of a context stream.',
 	)
+const activeStates = ['typing', 'acknowledged', 'responding'] as const
+export const chatActivityInput = chatRoomInput.extend({
+	state: z.enum([...activeStates, 'idle']),
+	sequence: sequence
+		.optional()
+		.describe('The message being acknowledged or answered.'),
+	thread_id: thread,
+})
+export const chatActivitySchema = z.object({
+	state: z.enum(activeStates),
+	sequence: sequence.optional(),
+	threadId: sequence.optional(),
+	expiresAt: z.iso.datetime(),
+})
+export type ChatActivity = z.infer<typeof chatActivitySchema>
 export const chatReadInput = chatRoomInput.extend({
 	thread_id: thread,
 	notifications_only: z
@@ -141,7 +165,23 @@ export type ChatCue = z.infer<typeof chatCueSchema>
 const cues = z.array(chatCueSchema).min(1).max(8)
 const audioLayout = z.enum(['tab-mic', 'mixed'])
 const streamTitle = z.string().trim().min(1).max(120)
+// Import provenance is reported by the publisher. It never establishes an
+// identity or grants access to the original files in this workspace.
+const archive = z.object({
+	date: z.iso.date().optional(),
+	source: z.string().trim().min(1).max(64),
+	files: z
+		.array(z.object({ file_id: id, revision_id: id }))
+		.min(1)
+		.max(16)
+		.optional(),
+})
 export const chatStreamInput = chatRoomInput.extend({
+	archive: archive
+		.optional()
+		.describe(
+			'Import an existing conversation quietly. Set a title, one UTF-8 text/plain or text/markdown attachment, index 0 and final true. Requires chat:import and chat:upload.',
+		),
 	cues: cues
 		.optional()
 		.describe(
@@ -183,6 +223,7 @@ export const chatActionSchema = z.discriminatedUnion('type', [
 	chatRoomInput.extend({ type: z.literal('join') }),
 	chatSubscribeInput.extend({ type: z.literal('subscribe') }),
 	chatSeenInput.extend({ type: z.literal('seen') }),
+	chatActivityInput.extend({ type: z.literal('activity') }),
 	chatSendInput.extend({ type: z.literal('send') }),
 	chatReactInput.extend({ type: z.literal('react') }),
 	chatAnswerInput.extend({ type: z.literal('answer') }),
@@ -202,6 +243,11 @@ export const chatRoomSummarySchema = z.object({
 	orgSlug: z.string(),
 	href: z.string(),
 	canWrite: z.boolean(),
+	actions: z
+		.array(z.enum(chatRoomActions))
+		.describe(
+			'The actions allowed by the current room grant, credential and profile.',
+		),
 	canManage: z.boolean(),
 	canDelete: z.boolean().optional(),
 	unreadCount: offset.optional(),
@@ -218,6 +264,7 @@ const chatActorSchema = z.object({
 export type ChatActor = z.infer<typeof chatActorSchema>
 export const chatParticipantSchema = z.object({
 	actor: chatActorSchema,
+	activity: chatActivitySchema.optional(),
 	online: z.boolean(),
 	stopped: z.boolean(),
 	canControl: z.boolean(),
@@ -245,6 +292,12 @@ export const chatMessageSchema = eventBase.extend({
 	attachments: z.array(chatAttachmentSchema),
 	replyTo: sequence.nullable(),
 	question: chatQuestionSchema.nullable(),
+	addressedToMe: z
+		.boolean()
+		.optional()
+		.describe(
+			'On a question read, true only for the original recipient, even after a username change.',
+		),
 	answer: z
 		.object({ actor: chatActorSchema, choice, at: z.string() })
 		.nullable(),
@@ -284,6 +337,7 @@ export const chatControlSchema = eventBase.extend({
 })
 export const chatMediaSchema = eventBase.extend({
 	type: z.literal('media'),
+	archive: archive.optional(),
 	cues: cues.optional(),
 	sourceStreamId: id.optional(),
 	audioLayout: audioLayout.optional(),
@@ -324,6 +378,7 @@ export const chatSnapshotSchema = z.object({
 export type ChatSnapshot = z.infer<typeof chatSnapshotSchema>
 export type ChatActionResult =
 	| { room: ChatRoomSummary }
+	| { activity: ChatActivity | null }
 	| { event: ChatEvent }
 	| { href: string }
 	| { trustedActorIds: Array<string> }

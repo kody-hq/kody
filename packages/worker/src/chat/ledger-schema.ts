@@ -19,6 +19,9 @@ export function initializeChatLedger(sql: SqlStorage) {
 		CREATE TABLE IF NOT EXISTS notice_cutoffs (
 			actor TEXT PRIMARY KEY, sequence INTEGER NOT NULL, presence_ms INTEGER NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS activity (
+			actor TEXT PRIMARY KEY, thread INTEGER, expires INTEGER NOT NULL, value TEXT NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS holds (
 			subject TEXT NOT NULL, person TEXT NOT NULL, actor TEXT NOT NULL,
 			PRIMARY KEY (subject,person)
@@ -31,6 +34,7 @@ export function initializeChatLedger(sql: SqlStorage) {
 			event TEXT NOT NULL, receipt TEXT, UNIQUE (author,receipt)
 		);
 		CREATE INDEX IF NOT EXISTS main_transcript ON events(sequence) WHERE ${transcriptFilter};
+		CREATE INDEX IF NOT EXISTS stream_attachment ON events(json_extract(event,'$.attachment.id')) WHERE kind='media';
  CREATE INDEX IF NOT EXISTS thread_events ON events(json_extract(event,'$.threadId'),sequence) WHERE ${threadFilter};
  CREATE TABLE IF NOT EXISTS threads (
  root INTEGER PRIMARY KEY, replies INTEGER NOT NULL, latest INTEGER NOT NULL UNIQUE

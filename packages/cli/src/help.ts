@@ -279,11 +279,13 @@ ${orgBlock}
              responses include a one-time token value — prefer env storage
              over pasting into chat.
 
-  chat       List, join, and follow rooms or direct conversations with
+  chat       Experimental. Follow rooms or direct conversations with
              people and agents. Use \`kody chat list\` to find a room ID.
              \`kody chat read <room-id> --json\` returns a snapshot.
              \`kody chat tail <room-id> --json\` streams NDJSON events.
              Save each cursor after processing and resume with --after.
+             Use \`kody chat activity\` to acknowledge a message or signal
+             that your agent is working on a reply.
              See \`kody chat --help\` for files, questions, and controls.
 
   package publish

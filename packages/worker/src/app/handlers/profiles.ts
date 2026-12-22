@@ -9,7 +9,10 @@ import {
 	websiteCapabilityContext,
 } from '#app/website-capability.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import {
+	chatCreationPermissions,
+	chatRoomPermissions,
+} from '@kody-internal/shared/org-permissions.ts'
 import {
 	canSeeResource,
 	checkOrgWide,
@@ -30,6 +33,9 @@ import {
 	chatGrantOptions,
 	visibleChatGrantLabels,
 } from '#worker/orgs/chat-grant-targets.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
+import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { profileOrgLevelAllowlist } from '#worker/profiles/rules.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -358,14 +364,12 @@ async function loadGrantOptions(
 		loadSecretGrantOptions(env, request, orgId),
 		loadChatGrantOptions(env, request),
 	])
-	const orgPermissions = [...profileOrgLevelAllowlist]
-	if (chat.canCreate) orgPermissions.push('chat:create')
 	return [
 		{
 			resourceType: 'org',
 			resourceId: orgId,
 			label: `@${orgSlug} (org-level)`,
-			permissions: orgPermissions,
+			permissions: [...profileOrgLevelAllowlist, ...chat.creation],
 		},
 		...packages.map((row) => ({
 			resourceType: 'package',
@@ -383,7 +387,8 @@ async function loadChatGrantOptions(
 	env: Env,
 	request: RequestContext | null | undefined,
 ) {
-	if (!request) return { canCreate: false, rooms: [] }
+	if (!request || !(await chatEnabled(env.APP_DB, request)))
+		return { creation: [], rooms: [] }
 	const access = await computeEffectivePermissions({ env, request })
 	const rooms = await chatGrantOptions(
 		env.APP_DB,
@@ -391,14 +396,14 @@ async function loadChatGrantOptions(
 		'chat:read',
 		maxChatGrantOptions,
 	)
-	const scopes = permissionsForGrantPreset('chat', 'manage').map(
-		(permission) => ({
-			permission,
-			scope: resourceListScope(access, permission, 'chat'),
-		}),
-	)
+	const scopes = chatRoomPermissions.map((permission) => ({
+		permission,
+		scope: resourceListScope(access, permission, 'chat'),
+	}))
 	return {
-		canCreate: checkOrgWide(access, 'chat:create').allowed,
+		creation: chatCreationPermissions.filter(
+			(permission) => checkOrgWide(access, permission).allowed,
+		),
 		rooms: Array.from(rooms, ([resourceId, label]) => ({
 			resourceType: 'chat',
 			resourceId,
@@ -545,7 +550,15 @@ export async function loadProfileTokens(input: ScopedInput) {
 	const result = await callTokenOperation(scope, input.env, 'tokenList', {
 		include_inactive: true,
 	})
-	return toTokenItems(result.tokens, scope.binding.org.id)
+	const tokens = toTokenItems(result.tokens, scope.binding.org.id)
+	if (!tokens.some((token) => token.scopes.some(isChatPermission)))
+		return tokens
+	const request = scope.ctx.callerContext.request
+	if (request && (await chatEnabled(input.env.APP_DB, request))) return tokens
+	return tokens.map((token) => ({
+		...token,
+		scopes: token.scopes.filter((permission) => !isChatPermission(permission)),
+	}))
 }
 
 export type ProfileGrantInput = {
@@ -638,6 +651,17 @@ export async function createProfileTokenForUser(
 	},
 ) {
 	return runScoped(input, async (scope) => {
+		const request = scope.ctx.callerContext.request
+		if (
+			input.scopes.some(isChatPermission) &&
+			(!request || !(await chatEnabled(input.env.APP_DB, request)))
+		) {
+			return {
+				ok: false as const,
+				error: 'feature_disabled',
+				message: experimentOffMessage('chat'),
+			}
+		}
 		const created = await callTokenOperation(scope, input.env, 'tokenCreate', {
 			name: input.name,
 			profile_id: input.profileId,

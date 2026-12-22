@@ -1,6 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { useCallback, useState, type ReactNode } from 'react'
 import { Button } from '../components/button.tsx'
+import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
+import { TextLink } from '../components/text-link.tsx'
+import { routes } from '#universal/routes.ts'
 import { Dialog } from '../components/dialog.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
@@ -11,7 +14,6 @@ import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
-import { performChatAction } from './chat/session.ts'
 import {
 	ChatEmpty,
 	ChatError,
@@ -20,11 +22,39 @@ import {
 } from './chat/shared.tsx'
 import type { RecordingRenderer } from './chat/transcript.tsx'
 
+export function ChatExperiment() {
+	return (
+		<Stack
+			gap="md"
+			css={{ maxWidth: '34rem', margin: 'auto', padding: spacing.xl }}
+		>
+			<span css={{ color: colors.warningText }}>Experimental</span>
+			<h1 css={{ margin: 0 }}>Kody Chat</h1>
+			<p css={{ margin: 0 }}>
+				Chat with people and agents, share files and follow live conversations.
+				Turning on Chat lets you open rooms you have access to. It won’t invite
+				an agent or turn on alerts.
+			</p>
+			<ExperimentOptIn experiment="chat">Turn on Kody Chat</ExperimentOptIn>
+			<p css={{ margin: 0 }}>
+				Read the{' '}
+				<TextLink href={routes.docDetail.href({ slug: 'chat' })}>
+					Chat guide
+				</TextLink>{' '}
+				or manage your{' '}
+				<TextLink href={routes.accountExperiments.href()}>Experiments</TextLink>
+				.
+			</p>
+		</Stack>
+	)
+}
+
 type ChatPageProps = {
 	orgSlug: string
 	roomId?: string
 	focus?: string
-	canCreate?: boolean
+	canCreate: boolean
+	canDirect: boolean
 	initialRooms: Array<ChatRoomSummary>
 	initialSnapshot: ChatSnapshot | null
 	selectRoom: (roomId: string | undefined) => void
@@ -40,7 +70,8 @@ function ChatWorkspace({
 	orgSlug,
 	roomId,
 	focus,
-	canCreate = true,
+	canCreate,
+	canDirect,
 	initialRooms,
 	initialSnapshot,
 	selectRoom,
@@ -50,6 +81,8 @@ function ChatWorkspace({
 	const [listing, setListing] = useState({ initialRooms, rooms: initialRooms })
 	const [showRooms, setShowRooms] = useState(false)
 	const [creating, setCreating] = useState<ChatRoomSummary['kind'] | null>(null)
+	if (creating && !(creating === 'direct' ? canDirect : canCreate))
+		setCreating(null)
 	if (initialRooms !== listing.initialRooms)
 		setListing({ initialRooms, rooms: initialRooms })
 	const room = roomId ?? initialSnapshot?.room.id
@@ -76,6 +109,7 @@ function ChatWorkspace({
 	}, [])
 	const navigation = {
 		canCreate,
+		canDirect,
 		orgSlug,
 		rooms: listing.rooms,
 		roomId: room,
@@ -138,6 +172,9 @@ function ChatWorkspace({
 					key={room}
 					orgSlug={orgSlug}
 					roomId={room}
+					listedActions={listing.rooms
+						.find((item) => item.id === room && item.orgSlug === orgSlug)
+						?.actions.join()}
 					focus={focus}
 					snapshot={snapshot}
 					onShowRooms={showConversations}
@@ -173,17 +210,21 @@ function ChatWorkspace({
 						}
 						icon={renderIcon('message', { size: '1.8rem' })}
 						actions={
-							!hasRooms && canCreate ? (
+							!hasRooms && (canCreate || canDirect) ? (
 								<>
-									<Button onClick={() => setCreating('room')}>
-										{renderIcon('plus')}Create room
-									</Button>
-									<Button
-										variant="secondary"
-										onClick={() => setCreating('direct')}
-									>
-										New direct message
-									</Button>
+									{canCreate ? (
+										<Button onClick={() => setCreating('room')}>
+											{renderIcon('plus')}Create room
+										</Button>
+									) : null}
+									{canDirect ? (
+										<Button
+											variant={canCreate ? 'secondary' : 'primary'}
+											onClick={() => setCreating('direct')}
+										>
+											New direct message
+										</Button>
+									) : null}
 								</>
 							) : null
 						}
@@ -191,8 +232,10 @@ function ChatWorkspace({
 						{hasRooms
 							? 'Choose a room or a direct message to see the latest updates.'
 							: canCreate
-								? 'Create a room for shared work, or start a direct message with another Kody user.'
-								: 'When someone shares a room with you, it will appear here.'}
+								? 'Create a shared space for people and agents.'
+								: canDirect
+									? 'Start a conversation with another Kody user.'
+									: 'When someone shares a room with you, it will appear here.'}
 					</ChatEmpty>
 				</div>
 			)}
@@ -241,6 +284,7 @@ function Room({
 }: {
 	orgSlug: string
 	roomId: string
+	listedActions?: string
 	snapshot: ChatSnapshot | null
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
@@ -275,7 +319,7 @@ function Room({
 					<ChatError
 						message={
 							task.error ??
-							'Couldn’t open the room. Check the invitation or try joining again.'
+							'Couldn’t open the room. Check the invitation or try again.'
 						}
 					/>
 					<Inline>
@@ -284,20 +328,16 @@ function Room({
 						</Button>
 						<Button
 							pending={task.pending}
-							pendingLabel="Joining…"
+							pendingLabel="Opening…"
 							onClick={() =>
 								void task.run(async () => {
-									await performChatAction(orgSlug, {
-										type: 'join',
-										room_id: roomId,
-									})
 									setLoaded(
 										await readChat({ data: { orgSlug, room_id: roomId } }),
 									)
 								})
 							}
 						>
-							Join room
+							Try again
 						</Button>
 					</Inline>
 				</>

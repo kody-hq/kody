@@ -85,6 +85,7 @@ try {
 	const boot = createLocalKodyUpstream({ manifest, kody })
 	const call = boot.call
 	assert.ok(['localhost', '127.0.0.1'].includes(new URL(kody.origin).hostname))
+	await call('experimentSet', { experiment: 'chat', enabled: true })
 	await call('secretSet', {
 		scope: 'user',
 		kind: 'url',

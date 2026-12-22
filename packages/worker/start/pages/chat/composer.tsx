@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
@@ -21,7 +21,12 @@ import {
 	uploadChatFile,
 	type LocalFile,
 } from './attachments.tsx'
-import { mentionSuggestions, messageText } from './mentions.tsx'
+import {
+	mentionSuggestions,
+	messageText,
+	restrictedMention,
+} from './mentions.tsx'
+import { ActivityLine, typingSignal } from './activity.tsx'
 import type { ChatSession } from './session.ts'
 import {
 	ChatError,
@@ -34,6 +39,15 @@ import {
 } from './shared.tsx'
 
 type Question = NonNullable<ChatMessage['question']>
+
+function canType({ room, self, paused }: ChatSnapshot) {
+	return (
+		!paused &&
+		self.kind === 'human' &&
+		room.actions.includes('presence') &&
+		room.actions.includes('activity')
+	)
+}
 
 function QuestionDialog({
 	initial,
@@ -51,14 +65,18 @@ function QuestionDialog({
 	)
 	const [to, setTo] = useState(initial?.to ?? '')
 	const [options, setOptions] = useState(initial?.choices ?? ['', ''])
-	const [approval, setApproval] = useState(initial?.approval ?? false)
+	const canAsk = snapshot.room.actions.includes('ask')
+	const canRequest = snapshot.room.actions.includes('request_approval')
+	const [requireApproval, setApproval] = useState(initial?.approval ?? !canAsk)
+	const approval = !canAsk || requireApproval
+	const blocked = approval && !canRequest
 	const choices = options.map((item) => item.trim())
 	const repeated =
 		new Set(choices.filter(Boolean)).size < choices.filter(Boolean).length
 	return (
 		<Dialog
 			open
-			title="Ask a question"
+			title={canAsk ? 'Ask a question' : 'Request human approval'}
 			onClose={onClose}
 			description="Type your question in the message and give the recipient answers to choose from."
 		>
@@ -68,6 +86,7 @@ function QuestionDialog({
 					event.preventDefault()
 					// Portal form submissions otherwise bubble to the send handler.
 					event.stopPropagation()
+					if (blocked) return
 					onSave({ to: to.trim().replace(/^@/, ''), choices, approval })
 				}}
 			>
@@ -140,22 +159,34 @@ function QuestionDialog({
 						</Inline>
 					) : null}
 				</Stack>
-				<label css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}>
-					<Checkbox
-						checked={approval}
-						onChange={(event) => setApproval(event.currentTarget.checked)}
-					/>
-					Require human approval in the browser
-				</label>
+				{canRequest || blocked ? (
+					<label
+						css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+					>
+						<Checkbox
+							checked={approval}
+							disabled={!canAsk}
+							onChange={(event) => setApproval(event.currentTarget.checked)}
+						/>
+						Require human approval in the browser
+					</label>
+				) : null}
+				{blocked ? (
+					<span role="status" css={muted}>
+						Approval access changed. Uncheck approval to ask a regular question.
+					</span>
+				) : null}
 				<DialogActions>
 					<Button type="button" variant="secondary" onClick={onClose}>
 						Cancel
 					</Button>
 					<Button
 						type="submit"
-						disabled={!to.trim() || repeated || choices.some((item) => !item)}
+						disabled={
+							blocked || !to.trim() || repeated || choices.some((item) => !item)
+						}
 					>
-						{initial ? 'Save choices' : 'Add question'}
+						{initial ? 'Save choices' : canAsk ? 'Add question' : 'Add request'}
 					</Button>
 				</DialogActions>
 			</form>
@@ -197,27 +228,76 @@ export function Composer({
 	const clientId = useRef<string | null>(null)
 	const offsets = useRef(new Map<string, number>())
 	const task = useChatTask()
-	const locked = snapshot.paused || !snapshot.room.canWrite
+	const { room } = snapshot
+	const canCompose = threadId ? room.actions.includes('thread') : room.canWrite
+	const canUpload = room.actions.includes('upload')
+	const canAsk = room.actions.includes('ask')
+	const canRequest = room.actions.includes('request_approval')
+	const questionLabel = canAsk ? 'Ask a question' : 'Request human approval'
+	const canMention = room.actions.includes('mention')
+	const canMentionTeam = room.actions.includes('mention_team')
+	const mentionLabel = canMention
+		? canMentionTeam
+			? 'Mention a person or team'
+			: 'Mention a person'
+		: 'Mention a team'
+	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
 	const pending = session.pendingText(threadId)
+	const blockedMention = restrictedMention(room, text)
+	const blockedQuestion = question && !(question.approval ? canRequest : canAsk)
+	// Keep the draft intact if access changes, especially an approval request.
+	const restriction =
+		files.length && !canUpload
+			? 'File uploads are restricted. Remove the attachments to send.'
+			: blockedQuestion
+				? 'You no longer have permission to send this question. Remove it to continue.'
+				: blockedMention
+					? `You can’t notify ${blockedMention} here. Remove the @ to send as plain text.`
+					: null
+	const allowed = !locked && !restriction
+	if (recording && (locked || !canUpload)) setRecording(false)
+	if (editingQuestion && (locked || blockedQuestion || !(canAsk || canRequest)))
+		setEditingQuestion(false)
 	const canSend =
-		!busy &&
+		allowed &&
+		!task.pending &&
 		!pending &&
 		!recording &&
 		(!!text.trim() || (files.length > 0 && !question))
-	const mentions = mentionSuggestions(snapshot, text, caret)
+	const mentions =
+		import.meta.env.SSR || busy
+			? null
+			: mentionSuggestions(snapshot, text, caret)
 	const selected = mentions ? choice % mentions.options.length : 0
-	const room = snapshot.room
+	const signal = !import.meta.env.SSR && canCompose && canType(snapshot)
+	const typing = useMemo(
+		() => (signal ? typingSignal(session, threadId) : undefined),
+		[session, threadId, signal],
+	)
 
-	useResourceLifetime(() => () => sending.current?.abort(), [])
+	useResourceLifetime(
+		() => () => {
+			const { snapshot, connection } = session.read()
+			if (connection !== 'ended' && canType(snapshot)) typing?.(false)
+		},
+		[typing, session],
+	)
+	useResourceLifetime(
+		() => () => {
+			if (allowed) sending.current?.abort()
+		},
+		[allowed],
+	)
 	useLayoutMeasure(() => {
 		const node = input.current
 		if (!node) return
 		node.style.height = 'auto'
 		node.style.height = `${node.scrollHeight + 2}px`
-	}, [text])
+	}, [text, canCompose])
 
 	function change(value: string, position: number | null = null) {
+		typing?.(!busy && !!value.trim())
 		clientId.current = null
 		setText(value)
 		setCaret(position)
@@ -238,7 +318,7 @@ export function Composer({
 		})
 	}
 	function attach(incoming: Array<File>) {
-		if (busy || recording || !incoming.length) return
+		if (!canUpload || busy || recording || !incoming.length) return
 		if (files.length + incoming.length > 8) {
 			task.setError('Attach up to eight files per message.')
 			return
@@ -270,7 +350,8 @@ export function Composer({
 	}))
 
 	function send() {
-		if (!canSend || sending.current) return
+		if (import.meta.env.SSR || !canSend || sending.current) return
+		typing?.(false)
 		if (files.length || question) return void task.run(sendWithDetails)
 		task.setError(null)
 		void session.sendText(
@@ -338,11 +419,19 @@ export function Composer({
 		}
 	}
 
-	if (!room.canWrite)
+	if (!canCompose)
 		return (
-			<p css={{ ...muted, textAlign: 'center', padding: spacing.md }}>
-				You have read-only access to this conversation.
-			</p>
+			<Stack
+				gap="sm"
+				css={{ ...muted, textAlign: 'center', padding: spacing.md }}
+			>
+				<ActivityLine snapshot={snapshot} threadId={threadId} />
+				{threadId
+					? 'You can read this thread. Replying requires thread access.'
+					: room.actions.includes('thread')
+						? 'Open a thread to reply to a message.'
+						: 'You can read messages here. Posting requires write access.'}
+			</Stack>
 		)
 	return (
 		<form
@@ -362,6 +451,7 @@ export function Composer({
 				},
 			}}
 		>
+			<ActivityLine snapshot={snapshot} threadId={threadId} />
 			{!import.meta.env.SSR && pending ? (
 				<Stack gap="xs" role={pending.error ? 'alert' : 'status'}>
 					<Inline gap="sm" css={muted}>
@@ -378,7 +468,7 @@ export function Composer({
 									type="button"
 									size="xs"
 									variant="secondary"
-									disabled={locked}
+									disabled={locked || !!restrictedMention(room, pending.text)}
 									onClick={() => void session.sendText(pending, threadId)}
 								>
 									Retry
@@ -417,6 +507,11 @@ export function Composer({
 			{task.error ? (
 				<ChatError message={task.error} dismiss={() => task.setError(null)} />
 			) : null}
+			{restriction ? (
+				<span role="status" css={muted}>
+					{restriction}
+				</span>
+			) : null}
 			{reply ? (
 				<Inline wrap={false} css={{ ...muted, paddingInline: spacing.sm }}>
 					{chatIcon('reply', 15)}
@@ -449,15 +544,17 @@ export function Composer({
 						{question.approval ? 'Approval' : 'Question'} for{' '}
 						{handle(question.to)} · {question.choices.join(' / ')}
 					</span>
-					<Button
-						type="button"
-						variant="secondary"
-						size="xs"
-						disabled={busy}
-						onClick={() => setEditingQuestion(true)}
-					>
-						Edit
-					</Button>
+					{!blockedQuestion ? (
+						<Button
+							type="button"
+							variant="secondary"
+							size="xs"
+							disabled={busy}
+							onClick={() => setEditingQuestion(true)}
+						>
+							Edit
+						</Button>
+					) : null}
 					<Button
 						type="button"
 						variant="ghost"
@@ -539,12 +636,15 @@ export function Composer({
 					))}
 				</Inline>
 			) : null}
+			{/* Keep focus and the live recorder mounted when Redact inserts
+			    suggestions, reply context, or upload status ahead of them. */}
 			<Textarea
+				key="message"
 				ref={input}
 				id={`${prefix}-composer`}
 				aria-label={threadId ? 'Reply in thread' : 'Message'}
 				autoComplete="off"
-				aria-autocomplete="list"
+				aria-autocomplete={canMention || canMentionTeam ? 'list' : undefined}
 				aria-controls={mentions ? `${prefix}-mentions` : undefined}
 				aria-activedescendant={
 					mentions ? `${prefix}-mention-${selected}` : undefined
@@ -562,6 +662,7 @@ export function Composer({
 				}
 				value={text}
 				readOnly={busy}
+				onBlur={() => typing?.(false)}
 				aria-describedby={`${prefix}-compose-help`}
 				onChange={(event) =>
 					change(event.currentTarget.value, event.currentTarget.selectionStart)
@@ -575,7 +676,7 @@ export function Composer({
 					)
 				}
 				onPaste={(event) => {
-					if (event.clipboardData.files.length) {
+					if (canUpload && event.clipboardData.files.length) {
 						event.preventDefault()
 						attach(Array.from(event.clipboardData.files))
 					}
@@ -637,70 +738,87 @@ export function Composer({
 					'--control-padding-x': spacing.md,
 				}}
 			/>
-			<input
-				type="file"
-				hidden
-				multiple
-				ref={picker}
-				aria-label="Attach files"
-				onChange={(event) => {
-					attach(Array.from(event.currentTarget.files ?? []))
-					event.currentTarget.value = ''
-				}}
-			/>
-			<Inline justify="between" gap="xs" wrap={recording}>
+			{canUpload ? (
+				<input
+					type="file"
+					key="files"
+					hidden
+					multiple
+					ref={picker}
+					aria-label="Attach files"
+					onChange={(event) => {
+						attach(Array.from(event.currentTarget.files ?? []))
+						event.currentTarget.value = ''
+					}}
+				/>
+			) : null}
+			<Inline key="actions" justify="between" gap="xs" wrap={recording}>
 				<Inline gap="xs" wrap={recording}>
 					{!recording ? (
 						<>
-							<Button
-								type="button"
-								iconOnly
-								variant="ghost"
-								aria-label="Attach files"
-								title="Attach files"
-								disabled={busy || files.length >= 8}
-								onClick={() => picker.current?.click()}
-							>
-								{chatIcon('paperclip')}
-							</Button>
-							<Button
-								type="button"
-								iconOnly
-								variant="ghost"
-								aria-label="Mention a person or team"
-								title="Mention @username or @team/slug"
-								disabled={busy}
-								onClick={() => {
-									const start = input.current?.selectionStart ?? text.length
-									insert(
-										start && !/\s/.test(text[start - 1]!) ? ' @' : '@',
-										start,
-										input.current?.selectionEnd ?? start,
-									)
-								}}
-							>
-								<span css={{ fontSize: '1.05rem' }}>@</span>
-							</Button>
-							<Button
-								type="button"
-								iconOnly
-								variant="ghost"
-								aria-label="Ask a question"
-								title="Ask a question"
-								disabled={busy}
-								onClick={() => setEditingQuestion(true)}
-							>
-								{chatIcon('question')}
-							</Button>
+							{canUpload ? (
+								<Button
+									type="button"
+									iconOnly
+									variant="ghost"
+									aria-label="Attach files"
+									title="Attach files"
+									disabled={busy || files.length >= 8}
+									onClick={() => picker.current?.click()}
+								>
+									{chatIcon('paperclip')}
+								</Button>
+							) : null}
+							{canMention || canMentionTeam ? (
+								<Button
+									type="button"
+									iconOnly
+									variant="ghost"
+									aria-label={mentionLabel}
+									title={
+										canMention && canMentionTeam
+											? 'Mention @username or @team/slug'
+											: mentionLabel
+									}
+									disabled={busy}
+									onClick={() => {
+										const start = input.current?.selectionStart ?? text.length
+										insert(
+											(start && !/\s/.test(text[start - 1]!) ? ' ' : '') +
+												(canMention ? '@' : '@team/'),
+											start,
+											input.current?.selectionEnd ?? start,
+										)
+									}}
+								>
+									<span css={{ fontSize: '1.05rem' }}>@</span>
+								</Button>
+							) : null}
+							{(canAsk || canRequest) && !blockedQuestion ? (
+								<Button
+									type="button"
+									iconOnly
+									variant="ghost"
+									aria-label={questionLabel}
+									title={questionLabel}
+									disabled={busy}
+									onClick={() => setEditingQuestion(true)}
+								>
+									{chatIcon('question')}
+								</Button>
+							) : null}
 						</>
 					) : null}
-					<ClipRecorder
-						disabled={busy || files.length >= 8}
-						active={recording}
-						onActive={setRecording}
-						onClip={(file) => attach([file])}
-						onError={task.setError}
-					/>
+					{canUpload && !locked ? (
+						<ClipRecorder
+							key="recorder"
+							disabled={busy || files.length >= 8}
+							active={recording}
+							onActive={setRecording}
+							onClip={(file) => attach([file])}
+							onError={task.setError}
+						/>
+					) : null}
 				</Inline>
 				<span
 					id={`${prefix}-compose-help`}

@@ -9,13 +9,14 @@ import {
 	type ManagedOrg,
 } from '#app/org-management-access.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import {
 	authorizeGrantRevoke,
 	authorizeGrantTarget,
 	resolveAuthorizedGrantPermissions,
 } from '#mcp/capabilities/access/shared.ts'
 import type {
-	OrgGrantPersonView,
 	OrgGrantRevokeResult,
 	OrgGrantSubjectView,
 	OrgGrantsLoaderData,
@@ -51,10 +52,7 @@ import {
 	orgWideManagePermissions,
 	orgWideReadPermissions,
 } from '@kody-internal/shared/grant-presets.ts'
-import {
-	isOrgCreatePermission,
-	orgCreateAccessOptions,
-} from '#universal/org-create-access.ts'
+import { isOrgCreatePermission } from '#universal/org-create-access.ts'
 import {
 	isOrgPermission,
 	type OrgPermission,
@@ -123,6 +121,11 @@ export async function loadOrgGrantsData(input: {
 			request: input.user.request,
 		},
 	)
+	const subjects = await listGrantSubjects(input.env.APP_DB, {
+		orgId: input.org.id,
+		grants,
+		includeEveryone: canManage && !input.org.personal,
+	})
 	return {
 		ok: true,
 		org: input.org,
@@ -137,13 +140,7 @@ export async function loadOrgGrantsData(input: {
 			),
 		orgWideRead:
 			canManage && !input.org.personal && input.includeOrgWideAccess !== false
-				? {
-						subjects: await listOrgWideReadSubjects(
-							input.env.APP_DB,
-							input.org.id,
-							grants,
-						),
-					}
+				? await loadOrgWideAccessSubjects(input.env, input.user, grants)
 				: null,
 		grants: await Promise.all(
 			grants.map(async (grant) => ({
@@ -153,13 +150,11 @@ export async function loadOrgGrantsData(input: {
 		),
 		people:
 			canManage && !input.org.personal
-				? await listGrantPeople(input.env.APP_DB, input.org.id)
+				? subjects
+						.filter((person) => !roleHasFullAccess(person.role))
+						.map(({ userId, label, kind }) => ({ userId, label, kind }))
 				: [],
-		subjects: await listGrantSubjects(input.env.APP_DB, {
-			orgId: input.org.id,
-			grants,
-			includeEveryone: canManage && !input.org.personal,
-		}),
+		subjects,
 		teams: await listGrantTeams(input.env.APP_DB, {
 			orgId: input.org.id,
 			grants,
@@ -241,7 +236,8 @@ async function listGrantSubjects(
 		})
 	}
 	for (const person of outside) {
-		if (subjects.has(person.userId)) continue
+		// A private or hidden room may be their only connection to this org.
+		if (subjects.has(person.userId) || !granted.has(person.userId)) continue
 		subjects.set(person.userId, {
 			userId: person.userId,
 			label: memberLabel(person),
@@ -261,31 +257,6 @@ async function listGrantSubjects(
 	return [...subjects.values()].filter(
 		(subject) => input.includeEveryone || granted.has(subject.userId),
 	)
-}
-
-/** Non-owner members, then outside collaborators, for "Give someone access". */
-async function listGrantPeople(
-	db: D1Database,
-	orgId: string,
-): Promise<Array<OrgGrantPersonView>> {
-	const [members, outside] = await Promise.all([
-		listOrgMembers(db, orgId),
-		listOutsideCollaborators(db, orgId),
-	])
-	return [
-		...members
-			.filter((member) => !roleHasFullAccess(member.role))
-			.map((member) => ({
-				userId: member.userId,
-				label: memberLabel(member),
-				kind: 'member' as const,
-			})),
-		...outside.map((person) => ({
-			userId: person.userId,
-			label: memberLabel(person),
-			kind: 'collaborator' as const,
-		})),
-	]
 }
 
 export async function revokeOrganizationGrant({
@@ -449,15 +420,47 @@ function memberLabel(member: {
  * Members other than Owners and Admins, and teams, with their direct org-wide
  * read, create, and manage grants.
  */
-export async function loadOrgWideAccessSubjects(env: Env, orgId: string) {
-	const grants = await listOrgGrantsForView(env.APP_DB, orgId)
-	return { subjects: await listOrgWideReadSubjects(env.APP_DB, orgId, grants) }
+export async function loadOrgWideAccessSubjects(
+	env: Env,
+	user: AuthenticatedAppUser,
+	listed?: ReadonlyArray<ListedOrgGrant>,
+) {
+	const orgId = user.request.org.id
+	const [grants, showChat] = await Promise.all([
+		listed ??
+			listGrants({
+				db: env.APP_DB,
+				orgId,
+				resourceType: 'org',
+				resourceId: orgId,
+			}),
+		chatEnabled(env.APP_DB, user.request),
+	])
+	return {
+		chatEnabled: showChat,
+		subjects: await listOrgWideReadSubjects(
+			env.APP_DB,
+			orgId,
+			grants,
+			showChat,
+		),
+	}
 }
 
 async function listOrgWideReadSubjects(
 	db: D1Database,
 	orgId: string,
-	grants: ReadonlyArray<ListedOrgGrant>,
+	grants: ReadonlyArray<
+		Pick<
+			ListedOrgGrant,
+			| 'resourceType'
+			| 'resourceId'
+			| 'subjectType'
+			| 'subjectId'
+			| 'permissions'
+		>
+	>,
+	showChat: boolean,
 ): Promise<Array<OrgWideReadSubjectView>> {
 	const readsBySubject = new Map<string, Array<string>>()
 	const createsBySubject = new Map<string, Array<string>>()
@@ -471,7 +474,11 @@ async function listOrgWideReadSubjects(
 		])
 		createsBySubject.set(key, [
 			...(createsBySubject.get(key) ?? []),
-			...grant.permissions.filter(isOrgCreatePermission),
+			...grant.permissions.filter(
+				(permission) =>
+					isOrgCreatePermission(permission) &&
+					(showChat || !isChatPermission(permission)),
+			),
 		])
 		managesBySubject.set(key, [
 			...(managesBySubject.get(key) ?? []),
@@ -551,7 +558,7 @@ const organizationAccessKinds = {
 	},
 	create: {
 		allows: isOrgCreatePermission,
-		onlyError: `Only create access can be granted here: ${orgCreateAccessOptions.map((option) => option.permission).join(', ')}.`,
+		onlyError: 'Only create access can be granted here.',
 		personalError:
 			'A personal organization has no members to grant create access to.',
 		emptyError: 'Pick at least one kind of create access.',
@@ -671,12 +678,20 @@ async function setOrganizationAccess(
 		subjectType: subject.type,
 		subjectId: subject.id,
 	})
+	// Saving unrelated creation settings must preserve a hidden Chat grant.
+	const preserveChat =
+		kind === 'create' &&
+		!chosen.some(isChatPermission) &&
+		existing.some((grant) => grant.permissions.some(isChatPermission)) &&
+		!(await chatEnabled(env.APP_DB, user.request))
 	const keptFrom = (grants: typeof existing) =>
 		grants
 			.flatMap((grant) => grant.permissions)
 			.filter(
 				(permission): permission is OrgPermission =>
-					isOrgPermission(permission) && !config.allows(permission),
+					isOrgPermission(permission) &&
+					(!config.allows(permission) ||
+						(preserveChat && isChatPermission(permission))),
 			)
 	const kept = keptFrom(existing)
 	// Saving clears a past expiry, so only a live grant's permissions skip the authority check.

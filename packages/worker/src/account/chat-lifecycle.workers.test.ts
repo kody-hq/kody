@@ -48,6 +48,7 @@ test('account export reads published room history and media without exposing or 
 			orgSlug: username,
 			href: '/@' + username + '/-/chat?room=' + roomId,
 			canWrite: true,
+			actions: ['read', 'write', 'upload', 'download'],
 			canManage: true,
 		},
 		actor: {

@@ -1,4 +1,9 @@
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
+import {
+	experimentOffMessage,
+	selfServeExperiments,
+} from '#universal/feature-flags/experiments.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import {
@@ -439,6 +444,15 @@ export async function assertCallerCanAccessCapability(
 		email: callerContext.user?.email,
 		path: capability.name,
 	})
+	if (denial.reason === 'feature_flag') {
+		const experiment = selfServeExperiments.find(
+			({ flagKey }) => flagKey === capability.featureFlag,
+		)
+		if (experiment)
+			throw new McpCallerError(experimentOffMessage(experiment.id), {
+				code: 'feature_disabled',
+			})
+	}
 	throw new Error(denial.message)
 }
 

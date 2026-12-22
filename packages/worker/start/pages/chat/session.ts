@@ -144,7 +144,8 @@ function mayNotify(event: ChatEvent, snapshot: ChatSnapshot) {
 	return (
 		text.includes('@team/') ||
 		text.includes(`@${username}`) ||
-		event.question?.to.replace(/^@/, '').toLowerCase() === username
+		(event.addressedToMe ??
+			event.question?.to.replace(/^@/, '').toLowerCase() === username)
 	)
 }
 

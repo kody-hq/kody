@@ -9,10 +9,11 @@ People can discuss the stream from its first part.
 ## Setup
 
 1. Replace `@your-org` in this directory. Set the destination room in
-   [settings.ts](./settings.ts). Give the producer a profile with `chat:read`
-   and `chat:write` restricted to that room. Check who can read the history
-   before collecting anything. Get the participants’ consent and agree on
-   retention.
+   [settings.ts](./settings.ts). Give the producer a profile with `chat:read`,
+   `chat:upload` and `chat:stream` restricted to that room. Give a transcript
+   producer `chat:read` and `chat:transcribe`. A package handling both formats
+   needs all four. Check who can read the history before collecting anything.
+   Get the participants’ consent and agree on retention.
 2. Run `kody dev check --offline`. Publish the package in the room’s workspace.
    Try `./append` on synthetic text. Keep the returned `participant_id` for the
    receiving package. A different account or profile can have a different ID.

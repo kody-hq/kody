@@ -6,15 +6,14 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { chatRoomInput } from '#universal/chat-protocol.ts'
+import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import {
-	checkPermission,
-	computeEffectivePermissions,
-} from '#worker/authorization/authorize.ts'
-import {
-	canReadChatNotice,
+	canReceiveChatNotice,
+	canSubscribeToChatNotices,
 	loadChatNoticeRoom,
 } from '#worker/chat/notice-audience.ts'
 import { chatNoticeTopics } from '#worker/chat/notifications.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	mcpEventCallbackVerificationTtlMs,
@@ -149,18 +148,18 @@ async function canSubscribe(
 			)
 		}
 		const { request } = callerContext
-		if (!request) return false
+		if (!request || !(await chatEnabled(env.APP_DB, request))) return false
 		const roomId = parsed.data.room_id
 		if (!roomId) {
 			const access = await computeEffectivePermissions({ env, request })
-			return checkPermission(access, 'chat:read').allowed
+			return canSubscribeToChatNotices(access)
 		}
 		const room = await loadChatNoticeRoom({
 			db: env.APP_DB,
 			orgId: request.org.id,
 			roomId,
 		})
-		return room !== null && (await canReadChatNotice(env, request, room))
+		return room !== null && (await canReceiveChatNotice(env, request, room))
 	}
 	if (Object.keys(args).length > 0) {
 		throw invalidParams(
