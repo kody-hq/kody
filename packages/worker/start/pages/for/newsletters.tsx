@@ -43,63 +43,27 @@ const mapCss: CSSObject = {
 	display: 'block',
 	width: '100%',
 	height: 'auto',
-	'& .land': { fill: 'oklch(0.91 0.04 135)' },
-	'& .contour': {
-		fill: 'none',
-		stroke: 'oklch(0.72 0.06 130)',
-		strokeWidth: 1.5,
-	},
-	'& .river': {
-		fill: 'none',
-		stroke: 'oklch(0.7 0.09 235)',
-		strokeWidth: 7,
-		strokeLinecap: 'round',
-	},
-	'& .roadEdge': {
-		fill: 'none',
-		stroke: 'oklch(0.55 0.05 50)',
-		strokeWidth: 8,
-	},
-	'& .road': { fill: 'none', stroke: 'oklch(0.97 0.03 90)', strokeWidth: 5 },
 	'& .pen': {
 		fill: 'none',
 		stroke: pen,
 		strokeWidth: 4,
 		strokeLinecap: 'round',
 	},
-	'& text': { fill: ink, fontSize: 23, fontWeight: 650 },
 }
 
 /** A crossroads in the Catskills, with a town that was made up. */
 function RoadMap(props: { circled?: boolean }) {
 	return (
 		<svg viewBox="0 0 320 190" aria-hidden="true" css={mapCss}>
-			<rect width="320" height="190" className="land" />
-			<path
-				d="M-10 46C40 8 92 20 104 52S58 104-10 96M-10 66C26 38 66 40 74 58S40 82-10 80M208-10C200 28 238 56 282 46S330 20 330 6M236-10C234 14 256 30 280 24S304 4 304-10M214 200C214 158 262 136 330 148M244 200C250 176 286 162 330 170"
-				className="contour"
+			<image
+				href="/images/for/newsletters.webp"
+				width="320"
+				height="190"
+				preserveAspectRatio="xMidYMid slice"
 			/>
-			<path
-				d="M-10 142C44 122 70 164 122 150S192 190 224 200"
-				className="river"
-			/>
-			<path
-				d="M-10 118C70 106 112 98 156 94S262 88 330 104"
-				className="roadEdge"
-			/>
-			<path
-				d="M176-10C166 34 150 64 156 94S170 158 162 200"
-				className="roadEdge"
-			/>
-			<path d="M-10 118C70 106 112 98 156 94S262 88 330 104" className="road" />
-			<path d="M176-10C166 34 150 64 156 94S170 158 162 200" className="road" />
-			<circle cx="156" cy="94" r="6" fill={ink} />
-			<text x="170" y="80">
-				Agloe
-			</text>
 			{props.circled ? (
 				<path
-					d="M226 44C172 34 126 56 128 88S182 124 226 112 272 58 196 42"
+					d="M210 63C178 52 135 71 137 97S185 124 213 108 227 63 190 61"
 					className="pen"
 				/>
 			) : null}
@@ -277,10 +241,11 @@ const mastheadCss: CSSObject = {
 	justifyContent: 'space-between',
 	gap: `0 ${spacing.md}`,
 	paddingBottom: spacing.sm,
-	borderBottom: `3px solid ${ink}`,
+	borderBottom: `4px double ${ink}`,
 	fontSize: '.88rem',
 	'& strong': {
-		fontFamily: 'var(--font-display)',
+		fontFamily: 'Georgia, serif',
+		fontStyle: 'italic',
 		fontSize: 'clamp(1.8rem, 3.4vw, 2.5rem)',
 		fontWeight: 760,
 		letterSpacing: '-0.045em',
@@ -306,7 +271,7 @@ const cursorCss: CSSObject = {
 		marginLeft: spacing.xs,
 		verticalAlign: 'text-bottom',
 		background: pen,
-		animation: `${blink} 1.1s linear infinite`,
+		animation: `${blink} 1.1s linear 4`,
 	},
 }
 const columnsCss: CSSObject = {
@@ -759,9 +724,9 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="newsletters"
-				layout="stack"
+				layout="overlap"
 				action="Start with this week’s issue"
-				lead="Text it links, photos and half-thoughts all week. Kody gives your agent what it needs to build the desk behind your newsletter, so by Thursday the sources are read, the sponsor is placed and the only thing missing is you."
+				lead="A reader’s email, a bus ride voice memo and a photo of a map. Send your scraps to your agent all week. By Thursday, Kody has the sources lined up, the sponsor in place and a blank space for your opening line."
 				visual={<DeskToIssue />}
 			/>
 

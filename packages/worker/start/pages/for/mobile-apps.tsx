@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -18,27 +19,22 @@ const palette: ForPalette = {
 	panel: ['oklch(0.945 0.018 250)', 'oklch(0.24 0.034 264)'],
 }
 
-/**
- * One release at two doors. The sliding door opens a notch a day on Apple's
- * schedule; the shutter goes up as far as you pull it.
- */
+/** A single build, progressing through two independent store rollouts. */
 const steps = {
 	submitted: {
 		label: 'Submitted',
-		apple: { status: 'In review', version: '4.2.0', open: 0, lit: [] },
-		play: { status: 'In review', version: '4.2.0', open: 0, lit: [] },
+		apple: { status: 'In review', version: '4.2.0' },
+		play: { status: 'In review', version: '4.2.0' },
 		held: false,
 		title: 'Same build, two queues.',
 		body: 'Notes, screenshots and the reviewer’s demo login went to both stores. You’ll get a text if either one asks a question.',
 	},
 	rolling: {
 		label: 'Day one',
-		apple: { status: 'Day 1: 1%', version: '4.2.0', open: 1 / 7, lit: [21] },
+		apple: { status: 'Live at 1%', version: '4.2.0' },
 		play: {
-			status: 'You set 5%',
+			status: 'Live at 5%',
 			version: '4.2.0',
-			open: 0.26,
-			lit: [29, 31],
 		},
 		held: false,
 		title: 'Apple opens a notch a day. Google waits for you.',
@@ -49,27 +45,21 @@ const steps = {
 		apple: {
 			status: 'Paused at 5%',
 			version: '4.2.0',
-			open: 3 / 7,
-			lit: [14, 22],
 		},
 		play: {
 			status: 'Halted at 20%',
 			version: '4.2.0',
-			open: 0.46,
-			lit: [22, 24, 28, 30, 31, 25],
 		},
 		held: true,
 		title: 'Held at both doors, 11:52 p.m.',
-		body: 'The home screen widget started crashing on 4.2.0. Both rollouts stopped by the rule you wrote, and the stack trace is in your texts with the commit that did it.',
+		body: 'The home screen widget started crashing on 4.2.0. Your rule stopped both rollouts. Check your texts for the stack trace and the likely commit.',
 	},
 	fixed: {
 		label: 'Fix shipped',
-		apple: { status: '4.2.1 in review', version: '4.2.1', open: 0, lit: [] },
+		apple: { status: 'In review', version: '4.2.1' },
 		play: {
-			status: '4.2.1 at 20%',
+			status: 'Live at 20%',
 			version: '4.2.1',
-			open: 0.46,
-			lit: [22, 24, 28, 30, 31, 25],
 		},
 		held: false,
 		title: 'One door is open. The other is still reading.',
@@ -78,255 +68,27 @@ const steps = {
 } as const
 type Step = keyof typeof steps
 
-const floor = 440
-const lintel = 134
-const doorWidth = 250
-const doorHeight = floor - lintel
-
-function Shelves(props: {
-	x: number
-	lit: ReadonlyArray<number>
-	broken: boolean
-}) {
-	return (
-		<g transform={`translate(${props.x} ${lintel})`}>
-			<rect width={doorWidth} height={doorHeight} className="inside" />
-			{Array.from({ length: 5 }, (_, row) => (
-				<path key={row} d={`M5 ${row * 60 + 56}H245`} className="shelf" />
-			))}
-			{Array.from({ length: 35 }, (_, i) => {
-				const lit = props.lit.includes(i)
-				const x = (i % 7) * 34 + 12
-				const y = Math.floor(i / 7) * 60 + 14
-				return (
-					<g key={i} transform={`translate(${x} ${y})`}>
-						<rect
-							width="22"
-							height="40"
-							rx="4"
-							className={lit ? 'updated' : 'handset'}
-						/>
-						{lit && props.broken ? (
-							<path d="M6 14 16 26M16 14 6 26" className="cross" />
-						) : null}
-					</g>
-				)
-			})}
-		</g>
-	)
-}
-
-/** The release itself: a phone with legs and somewhere to be. */
-function Release(props: {
-	x: number
-	version: string
-	broken: boolean
-	from: number
-}) {
-	return (
-		<g transform={`translate(${props.x} 0)`}>
-			<g
-				css={arriveCss}
-				style={{ '--from': `${props.from}px` } as CSSProperties}
-			>
-				<ellipse cx="0" cy="514" rx="50" ry="7" className="shade" />
-				<path d="M-17 472V508H-29M17 472V508H5" className="leg" />
-				<rect
-					x="-46"
-					y="326"
-					width="92"
-					height="152"
-					rx="17"
-					className="phone"
-				/>
-				<rect
-					x="-38"
-					y="335"
-					width="76"
-					height="134"
-					rx="10"
-					className="screen"
-				/>
-				{props.broken ? (
-					<path
-						d="M-22 368 -10 380M-10 368-22 380M10 368 22 380M22 368 10 380M-12 402Q0 390 12 402"
-						className="face"
-					/>
-				) : (
-					<path
-						d="M-16 368V378M16 368V378M-13 393Q0 406 13 393"
-						className="face"
-					/>
-				)}
-				<text x="0" y="446" className="version">
-					{props.version}
-				</text>
-			</g>
-		</g>
-	)
-}
-
-function Barrier(props: { x: number; length: number; held: boolean }) {
-	return (
-		<g
-			transform={`translate(${props.x} 392)`}
-			className="barrier"
-			style={{ opacity: props.held ? 1 : 0 }}
-		>
-			<g
-				className="pole"
-				style={{ transform: `rotate(${props.held ? 0 : -70}deg)` }}
-			>
-				<rect width={props.length} height="17" rx="3" className="poleBase" />
-				{Array.from({ length: Math.floor(props.length / 36) }, (_, i) => (
-					<path
-						key={i}
-						d={`M${i * 36 + 14} 0h16l-9 17h-16z`}
-						className="poleStripe"
-					/>
-				))}
-			</g>
-		</g>
-	)
-}
-
 function Doors(props: { step: Step }) {
 	const { apple, play, held } = steps[props.step]
 	return (
-		<svg
-			viewBox="0 0 680 540"
-			role="img"
-			aria-label={`Two shop doors with the same release waiting outside each. App Store: ${apple.status}. Google Play: ${play.status}.`}
-			css={doorsCss}
-		>
-			<defs>
-				<clipPath id="ma-left">
-					<rect x="40" y={lintel} width={doorWidth} height={doorHeight} />
-				</clipPath>
-				<clipPath id="ma-right">
-					<rect x="390" y={lintel} width={doorWidth} height={doorHeight} />
-				</clipPath>
-			</defs>
-			<rect width="680" height="470" rx="14" className="wall" />
-			<path
-				d="M0 60H680M0 412H40M290 412H390M640 412H680M0 236H40M290 236H390M640 236H680M0 324H40M290 324H390M640 324H680M0 148H40M290 148H390M640 148H680M340 60V148M316 148V236M364 236V324M328 324V412"
-				className="mortar"
+		<figure css={doorsCss}>
+			<img
+				src={publicAsset('/images/for/mobile-apps.webp')}
+				width={1080}
+				height={720}
+				alt="The App Store and Google Play, side by side on a rainy night."
 			/>
-			<path
-				d={`M0 ${floor}H680V526Q680 540 666 540H14Q0 540 0 526Z`}
-				className="pavement"
-			/>
-			<path
-				d="M0 480H680M120 440 84 540M340 440V540M560 440 596 540"
-				className="slab"
-			/>
-
-			<rect x="28" y="122" width="274" height="318" className="frame" />
-			<rect x="378" y="122" width="274" height="318" className="frame" />
-			<Shelves x={40} lit={apple.lit} broken={held} />
-			<Shelves x={390} lit={play.lit} broken={held} />
-
-			<g clipPath="url(#ma-left)">
-				<g
-					className="slide"
-					style={{
-						transform: `translateX(${Math.round(apple.open * doorWidth)}px)`,
-					}}
-				>
-					<rect x="40" y={lintel} width="250" height="306" className="leaf" />
-					<rect x="56" y="150" width="218" height="274" className="glass" />
-					<path d="M80 424 216 150H258L122 424Z" className="glare" />
-					<rect x="60" y="256" width="10" height="66" rx="5" className="pull" />
-				</g>
-			</g>
-			<path
-				d={Array.from(
-					{ length: 8 },
-					(_, i) => `M${40 + (i * doorWidth) / 7} 440v${i % 7 ? 9 : 15}`,
-				).join('')}
-				className="notch"
-			/>
-
-			<g clipPath="url(#ma-right)">
-				<g
-					className="slide"
-					style={{
-						transform: `translateY(${-Math.round(play.open * doorHeight)}px)`,
-					}}
-				>
-					<rect
-						x="390"
-						y={lintel}
-						width="250"
-						height="306"
-						className="shutter"
-					/>
-					<path
-						d={Array.from(
-							{ length: 16 },
-							(_, i) => `M390 ${lintel + 19 * (i + 1)}H640`,
-						).join('')}
-						className="slat"
-					/>
-					<rect x="390" y="426" width="250" height="14" className="lip" />
-					<rect x="490" y="408" width="50" height="9" rx="4" className="pull" />
-				</g>
-			</g>
-
-			<Barrier x={40} length={108} held={held} />
-			<Barrier x={390} length={156} held={held} />
-
-			<Sign x={28} name="App Store" status={apple.status} held={held} />
-			<Sign x={378} name="Google Play" status={play.status} held={held} />
-
-			{/* One desk between the two doors, wired to both. */}
-			<path
-				d="M322 432C300 470 306 300 303 262M358 432C380 470 374 300 377 262"
-				className="cable"
-			/>
-			<rect x="297" y="244" width="11" height="24" rx="3" className="box" />
-			<rect x="372" y="244" width="11" height="24" rx="3" className="box" />
-			<ellipse cx="340" cy="512" rx="52" ry="7" className="shade" />
-			<path d="M304 440H376L370 510H310Z" className="crate" />
-			<path d="M306 463H374M308 487H372" className="crateLine" />
-			<rect x="308" y="386" width="64" height="44" rx="5" className="laptop" />
-			<rect
-				x="313"
-				y="391"
-				width="54"
-				height="34"
-				rx="2"
-				className="laptopGlow"
-			/>
-			<path d="M320 400h20M326 408h28M326 416h16" className="code" />
-			<path d="M299 430H381L376 440H304Z" className="laptop" />
-
-			<Release x={222} version={apple.version} broken={held} from={-300} />
-			<Release x={596} version={play.version} broken={held} from={150} />
-		</svg>
-	)
-}
-
-function Sign(props: {
-	x: number
-	name: string
-	status: string
-	held: boolean
-}) {
-	return (
-		<g transform={`translate(${props.x} 22)`}>
-			<rect width="274" height="92" rx="6" className="sign" />
-			<text x="137" y="36" className="signName">
-				{props.name}
-			</text>
-			<text
-				x="137"
-				y="73"
-				className={props.held ? 'signStatus stopped' : 'signStatus'}
-			>
-				{props.status}
-			</text>
-		</g>
+			<figcaption key={props.step} data-held={held} aria-live="polite">
+				{[apple, play].map((release, index) => (
+					<div key={index === 0 ? 'apple' : 'play'}>
+						<span>
+							{index === 0 ? 'iOS' : 'Android'} {release.version}
+						</span>
+						<strong>{release.status}</strong>
+					</div>
+				))}
+			</figcaption>
+		</figure>
 	)
 }
 
@@ -492,7 +254,7 @@ export function Page() {
 			<ForHero
 				slug="mobile-apps"
 				action="Bring your next release"
-				lead="You wrote one app and got two consoles, two review queues and two rollout clocks. Tell your agent how you like to ship. Kody runs the software that watches both doors, answers your reviews and shuts a bad build down before most people get it."
+				lead="Your widget starts crashing at 11:52 p.m. You’re asleep. Give your agent a rollout rule on Kody and it can stop both stores, text you the trace and hold the replies until each fix goes live."
 				visual={<HeroDoors />}
 			/>
 
@@ -725,20 +487,12 @@ export function Page() {
 	)
 }
 
-const arrive = keyframes({
-	'0%': { transform: 'translate(var(--from), 0)' },
-	'20%': { transform: 'translate(calc(var(--from) * .8), -9px)' },
-	'40%': { transform: 'translate(calc(var(--from) * .6), 0)' },
-	'60%': { transform: 'translate(calc(var(--from) * .4), -9px)' },
-	'80%': { transform: 'translate(calc(var(--from) * .2), 0)' },
-	'90%': { transform: 'translate(calc(var(--from) * .1), -7px)' },
-	'100%': { transform: 'translate(0, 0)' },
+const change = keyframes({
+	from: { opacity: 0.35, transform: 'translateY(5px)' },
 })
-const arriveCss: CSSObject = { animation: `${arrive} 1.5s ease-out backwards` }
-
 const ink = 'oklch(0.25 0.05 264)'
 const coral = 'oklch(0.68 0.19 32)'
-const red = 'oklch(0.55 0.2 27)'
+
 const line = (stroke: string, strokeWidth: number): CSSObject => ({
 	fill: 'none',
 	stroke,
@@ -747,65 +501,36 @@ const line = (stroke: string, strokeWidth: number): CSSObject => ({
 	strokeLinejoin: 'round',
 })
 const doorsCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	'& .wall': { fill: 'oklch(0.85 0.125 88)' },
-	'& .mortar': line('oklch(0.79 0.125 84)', 3),
-	'& .pavement': { fill: 'oklch(0.8 0.018 255)' },
-	'& .slab': line('oklch(0.73 0.02 255)', 3),
-	'& .frame': { fill: ink },
-	'& .inside': { fill: 'oklch(0.95 0.05 92)' },
-	'& .shelf': line('oklch(0.78 0.07 80)', 5),
-	'& .handset': { fill: 'oklch(0.62 0.04 260)' },
-	'& .updated': { fill: coral },
-	'& .cross': line('#fff', 3),
-	'& .slide': { transition: 'transform .7s cubic-bezier(.4, 0, .2, 1)' },
-	'& .leaf': { fill: 'oklch(0.47 0.15 262)' },
-	'& .glass': { fill: 'oklch(0.66 0.1 250)' },
-	'& .glare': { fill: 'oklch(0.75 0.08 245)' },
-	'& .pull': { fill: 'oklch(0.97 0.01 90)' },
-	'& .notch': line(ink, 4),
-	'& .shutter': { fill: 'oklch(0.6 0.11 172)' },
-	'& .slat': line('oklch(0.5 0.1 174)', 3),
-	'& .lip': { fill: 'oklch(0.4 0.08 176)' },
-	'& .barrier': { transition: 'opacity .3s ease' },
-	'& .pole': { transition: 'transform .5s cubic-bezier(.3, 0, .2, 1)' },
-	'& .poleBase': { fill: '#fff', stroke: ink, strokeWidth: 2 },
-	'& .poleStripe': { fill: red },
-	'& .sign': { fill: ink },
-	'& .signName, & .signStatus, & .version': {
-		textAnchor: 'middle',
-		fontFamily: 'var(--font-display)',
+	background: 'oklch(.185 .021 242)',
+	borderRadius: '1rem',
+	overflow: 'hidden',
+	color: 'oklch(.91 .02 235)',
+	'& img': { display: 'block', width: '100%', height: 'auto' },
+	'& figcaption': {
+		position: 'relative',
+		display: 'grid',
+		gridTemplateColumns: '1fr 1fr',
+		paddingBlock: spacing.md,
+		textAlign: 'center',
+		'& div + div': { borderLeft: '1px solid rgb(255 255 255 / .15)' },
+		'& span': { fontSize: '.9rem', fontVariantNumeric: 'tabular-nums' },
+		'& strong': {
+			display: 'block',
+			fontFamily: 'var(--font-display)',
+			fontSize: 'clamp(1.1rem,1.8vw,1.4rem)',
+			fontWeight: 650,
+			color: 'oklch(.84 .115 160)',
+			animation: `${change} .35s ease-out backwards`,
+		},
+		'&[data-held=true] strong': { color: 'oklch(.82 .125 42)' },
 	},
-	'& .signName': {
-		fontSize: 27,
-		fontWeight: 550,
-		fill: 'oklch(0.88 0.02 255)',
-	},
-	'& .signStatus': {
-		fontSize: 34,
-		fontWeight: 700,
-		letterSpacing: '-.02em',
-		fill: 'oklch(0.88 0.13 90)',
-	},
-	'& .stopped': { fill: 'oklch(0.8 0.13 35)' },
-	'& .shade': { fill: 'oklch(0.25 0.05 264 / .2)' },
-	'& .leg': line(ink, 9),
-	'& .phone': { fill: ink },
-	'& .screen': { fill: coral },
-	'& .face': line(ink, 5),
-	'& .version': { fontSize: 26, fontWeight: 750, fill: ink },
-	'& .cable': line(ink, 4),
-	'& .box': { fill: 'oklch(0.97 0.01 90)', stroke: ink, strokeWidth: 3 },
-	'& .crate': { fill: 'oklch(0.62 0.09 60)' },
-	'& .crateLine': line('oklch(0.5 0.08 55)', 4),
-	'& .laptop': { fill: ink },
-	'& .laptopGlow': { fill: 'oklch(0.36 0.07 264)' },
-	'& .code': line('oklch(0.86 0.12 88)', 3),
 }
 const heroVisualCss: CSSObject = { display: 'grid', gap: spacing.md }
 const stepsCss: CSSObject = {
+	'@media (max-width: 470px)': {
+		display: 'grid',
+		gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+	},
 	display: 'flex',
 	flexWrap: 'wrap',
 	gap: spacing.sm,

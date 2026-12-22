@@ -131,6 +131,12 @@ function YardPlan(props: { season: Season; title: string; mowing?: boolean }) {
 			/>
 			<path d="M352 0H430V146H352Z" className="stone" />
 			<path d="M228 146H486V304H228Z" className="roof" />
+			<path d="M228 146H486L408 225H306Z" fill="white" opacity=".1" />
+			<path d="M486 146V304L408 225Z" fill="black" opacity=".16" />
+			<path
+				d="M486 146L498 160V318H430V304H486ZM228 304H270V318H240Z"
+				className="shade"
+			/>
 			<path
 				d="M228 146 306 225 228 304M486 146 408 225 486 304M306 225H408"
 				className="ridge"
@@ -140,6 +146,31 @@ function YardPlan(props: { season: Season; title: string; mowing?: boolean }) {
 				d="M310 304V386M350 304V386M390 304V386M270 345H430"
 				className="joint"
 			/>
+			<g fill="var(--tree)">
+				{[
+					[28, 214],
+					[78, 228],
+					[126, 254],
+					[140, 304],
+					[143, 359],
+					[158, 410],
+					[614, 280],
+					[590, 440],
+					[626, 410],
+				].map(([x, y]) => (
+					<g key={x} transform={`translate(${x} ${y})`}>
+						<circle r="20" cx="4" cy="5" className="shade" />
+						<circle r="20" />
+						<circle r="13" cx="-4" cy="-4" fill="white" opacity=".14" />
+						{props.season === 'spring' || props.season === 'summer' ? (
+							<path
+								d="M-8-7h6v6h-6ZM5 4h6v6H5ZM-9 7h4v4h-4Z"
+								fill="oklch(.94 .12 90)"
+							/>
+						) : null}
+					</g>
+				))}
+			</g>
 			{trees.map(([x, y, r]) => (
 				<g key={`${x}-${y}`} transform={`translate(${x} ${y})`}>
 					<circle cx="7" cy="9" r={r} className="shade" />
@@ -222,7 +253,7 @@ const day = [
 		time: '5:10 a.m.',
 		sky: 'oklch(0.52 0.05 265)',
 		title: 'Rain until noon. The route already moved.',
-		body: 'Mowing slides to Thursday. The paver job stays, because pavers don’t mind the wet. Six customers have a note about their new day before they’ve found their slippers.',
+		body: 'Mowing slides to Thursday. The pallet delivery for the Baker patio stays on the route. Six customers have a note about their new day before they’ve found their slippers.',
 		artifact: (
 			<ul css={routeCss}>
 				<li>
@@ -234,7 +265,7 @@ const day = [
 					<b>Thu 9:15</b>
 				</li>
 				<li className="same">
-					<span>Baker patio, pavers</span>
+					<span>Baker patio delivery</span>
 					<b>Today 7:30</b>
 				</li>
 			</ul>
@@ -302,19 +333,29 @@ export function Page() {
 			<ForHero
 				slug="landscapers"
 				action="Start with your next quote"
-				lead="Say what you saw on the walkthrough. Kody gives your agent everything it needs to build the software your company runs on, so quotes, crews, rain days and invoices happen while you’re still in the truck."
+				lead="“Eleven junipers out, sod in back. Gate’s too narrow for the loader.” By the time you reach the truck, your agent has a QuickBooks estimate ready, wheelbarrow time included. Kody runs the software behind it."
 				visual={
-					<YardPlan
-						season="summer"
-						mowing
-						title="A yard seen from above, with fresh mowing stripes around a house, patio and trees"
-					/>
+					<div css={{ borderRadius: '.8rem', overflow: 'hidden' }}>
+						<img
+							src="/images/for/landscapers.webp"
+							width="1152"
+							height="1152"
+							alt="A red wheelbarrow parked beside the narrow garden gate, with fresh mowing stripes in the late afternoon sun"
+							css={{
+								display: 'block',
+								width: '100%',
+								height: 'auto',
+								transformOrigin: '20% 90%',
+								animation: `${pullBack} 4.5s cubic-bezier(.2,.55,.3,1) backwards`,
+							}}
+						/>
+					</div>
 				}
 			/>
 
 			<ForSection
 				title="One wet Tuesday"
-				lead="No crew app to roll out. No office manager to hire first. You run the job and the software keeps up."
+				lead="It’s still dark when the rain starts. By the time the crew shows up, everyone knows which trailer to hitch."
 			>
 				<ol css={dayCss}>
 					{day.map((moment) => (
@@ -362,6 +403,7 @@ export function Page() {
 					</div>
 					<YardPlan
 						season={season}
+						mowing={season === 'summer'}
 						title={`The same yard in ${current.label.toLowerCase()}`}
 					/>
 				</div>
@@ -434,6 +476,7 @@ export function Page() {
 	)
 }
 
+const pullBack = keyframes({ from: { transform: 'scale(1.045)' } })
 const mow = keyframes({ from: { transform: 'scaleY(0)' } })
 const mowCss: CSSObject = {
 	transformBox: 'fill-box',
@@ -443,6 +486,7 @@ const planCss: CSSObject = {
 	display: 'block',
 	width: '100%',
 	height: 'auto',
+	borderRadius: '2.2% / 3%',
 	'& *': { transition: 'fill .5s ease' },
 	'& .lawn': { fill: 'var(--lawn)' },
 	'& .stripe': { fill: 'var(--stripe)' },

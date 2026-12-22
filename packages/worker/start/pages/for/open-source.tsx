@@ -110,6 +110,10 @@ function Tide() {
 						d="M0 0H1200V50C1090 90 1010 78 900 52S700 26 590 58 380 92 250 66 90 40 0 68Z"
 					/>
 					<path
+						className="foam"
+						d="M105 82q58 9 123-6M278 68q43-9 110-5M685 46q71-14 172 9M937 74q82 18 146 10"
+					/>
+					<path
 						className="deep"
 						d="M0-20H1200V32C1090 70 1010 60 900 36S700 10 590 40 380 74 250 48 90 24 0 50Z"
 					/>
@@ -264,7 +268,7 @@ function Converging() {
 				))}
 			</svg>
 			<div css={docCss}>
-				<p className="file">docs/install.md</p>
+				<p className="file">Installation guide</p>
 				<h3>Using this from CommonJS</h3>
 				<p>
 					Version 4 ships as ES modules. On Node 22.12 and later, a plain
@@ -328,13 +332,13 @@ export function Page() {
 				slug="open-source"
 				layout="stack"
 				action="Start with your oldest issues"
-				lead="Tell your agent how you run your project. It builds the triage, the reproductions and the release chores around your rules, and Kody keeps them running. You open the repo to a short list and an editor."
+				lead="Of the 214 issues that piled up while you were away, three need a maintainer’s call. Teach your agent your project’s rules once. Kody keeps it sorting duplicates, testing reports and drafting replies between releases."
 				visual={<Tide />}
 			/>
 
 			<ForSection
 				title="“Broken after the update, please fix ASAP”"
-				lead="No version, no stack trace, no code. You know the next hour by heart: ask, wait, guess, build a sandbox, find out it was their proxy. This time it’s a branch with a failing test by the time you look."
+				lead="No version, no stack trace, no code. Usually you’d spend the next hour asking questions and building a sandbox. This time you open a branch with a failing test."
 			>
 				<div css={reproCss}>
 					<div css={reproCopyCss}>
@@ -491,6 +495,10 @@ const washIn = keyframes({
 	},
 })
 const recede = keyframes({ from: { transform: 'translateY(0)' } })
+const backwash = keyframes({
+	from: { transform: 'translateY(-8px)', opacity: 0 },
+	'60%': { transform: 'translateY(6px)', opacity: 1 },
+})
 const surface = keyframes({ from: { opacity: 0 } })
 
 const beachCss: CSSObject = {
@@ -519,7 +527,8 @@ const beachCss: CSSObject = {
 const waterCss: CSSObject = {
 	position: 'absolute',
 	inset: 0,
-	background: 'oklch(0.39 0.07 222)',
+	background:
+		'linear-gradient(0deg, oklch(.39 .07 222), oklch(.28 .065 235) 12rem)',
 	transform: 'translateY(calc(-100% + 8.5rem))',
 	transition: 'transform 1.5s cubic-bezier(.45, 0, .2, 1)',
 	animation: `${recede} 1.9s cubic-bezier(.45, 0, .2, 1) .3s backwards`,
@@ -532,6 +541,14 @@ const waterCss: CSSObject = {
 		height: 'clamp(2rem, 6cqw, 4.5rem)',
 	},
 	'& .deep': { fill: 'oklch(0.39 0.07 222)' },
+	'& .foam': {
+		fill: 'none',
+		stroke: 'light-dark(oklch(0.99 0.01 205), oklch(0.72 0.05 215))',
+		strokeWidth: 3,
+		strokeLinecap: 'round',
+		opacity: 0.7,
+		animation: `${backwash} 1.25s 1.45s backwards`,
+	},
 	'& .wash': { fill: 'light-dark(oklch(0.97 0.01 205), oklch(0.62 0.05 215))' },
 	'@container (max-width: 640px)': {
 		transform: 'translateY(calc(-100% + 11rem))',
@@ -608,8 +625,8 @@ const yoursCss: CSSObject = {
 	'& li': {
 		padding: `${spacing.md} ${spacing.lg}`,
 		borderRadius: '6px',
-		background: 'oklch(0.995 0.003 210)',
-		color: 'oklch(0.27 0.03 230)',
+		background: 'light-dark(oklch(0.995 0.003 210), oklch(.21 .028 225))',
+		color: 'var(--ink)',
 		boxShadow: '0 10px 22px -12px oklch(0.2 0.03 230 / .6)',
 		fontSize: '.95rem',
 		lineHeight: 1.45,
@@ -617,7 +634,10 @@ const yoursCss: CSSObject = {
 	'& li:nth-of-type(1)': { transform: 'rotate(-.8deg)' },
 	'& li:nth-of-type(2)': { transform: 'translateY(.5rem) rotate(.5deg)' },
 	'& li:nth-of-type(3)': { transform: 'rotate(1.1deg)' },
-	'& .ref': { color: 'oklch(0.5 0.13 42)', fontWeight: 650 },
+	'& .ref': {
+		color: 'light-dark(oklch(0.5 0.13 42), oklch(.8 .107 45))',
+		fontWeight: 650,
+	},
 	'& h2': {
 		fontSize: '1.2rem',
 		fontWeight: 680,

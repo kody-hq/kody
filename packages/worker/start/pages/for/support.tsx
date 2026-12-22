@@ -20,16 +20,16 @@ const palette: ForPalette = {
 
 /** Carbon-copy paper. Each layer of the story keeps its color down the page. */
 const copies = {
-	contacts: 'oklch(0.89 0.055 5)',
-	order: 'oklch(0.93 0.085 98)',
-	bug: 'oklch(0.89 0.05 235)',
-	rule: 'oklch(0.9 0.07 150)',
+	contacts: 'light-dark(oklch(0.89 0.055 5),oklch(.35 .085 5))',
+	order: 'light-dark(oklch(0.93 0.085 98),oklch(.36 .07 90))',
+	bug: 'light-dark(oklch(0.89 0.05 235),oklch(.35 .075 235))',
+	rule: 'light-dark(oklch(0.9 0.07 150),oklch(.345 .075 155))',
 } as const
 type Layer = keyof typeof copies
 
-const ink = 'oklch(0.25 0.04 268)'
-const inkSoft = 'oklch(0.42 0.035 268)'
-const sheetWhite = 'oklch(0.992 0.003 265)'
+const ink = 'light-dark(oklch(0.25 0.04 268),oklch(.97 .008 265))'
+const inkSoft = 'light-dark(oklch(0.42 0.035 268),oklch(.86 .02 260))'
+const paper = 'light-dark(oklch(0.992 0.003 265),oklch(.265 .028 265))'
 
 function copyStyle(layer: Layer) {
 	return { '--copy': copies[layer] } as CSSProperties
@@ -291,14 +291,14 @@ export function Page() {
 				slug="support"
 				layout="stack"
 				action="Unfold your next ticket"
-				lead="The angry message lands with its whole history attached: what they ordered, who they’ve already talked to, the bug that caused it and the refund rule that covers it. Describe how your queue really works, and your agent builds that on Kody around the helpdesk you have."
+				lead="Dana paused her coffee subscription. You charged her anyway. Three people have already tried to help. Give your agent access to the order, the bug report and your refund policy through Kody. The next reply can put this right."
 				visual={<Dossier />}
 			/>
 
 			<ForSection
 				tone="panel"
 				title="Dana has already read the pausing article. Twice."
-				lead="A macro only knows which tag you clicked. This draft was written from the four sheets around Dana’s ticket. Fold one shut and see which line goes back to sounding like nobody read the thread."
+				lead="Fold away the order, a past conversation, the bug report or the refund rule. Watch what Dana loses from her reply."
 			>
 				<ReplySheet />
 			</ForSection>
@@ -455,6 +455,7 @@ export function Page() {
 }
 
 // One keyframe for every hinge, so crossing the breakpoint never replays it.
+const underline = keyframes({ from: { backgroundSize: '0% 100%' } })
 const unfold = keyframes({
 	from: { transform: 'perspective(1500px) var(--folded)', opacity: 0 },
 })
@@ -507,7 +508,7 @@ const crease = 'oklch(0.25 0.05 268 / .2), transparent 2.6rem'
 const leftFlapCss: CSSObject = {
 	'--folded': 'rotateY(82deg)',
 	transformOrigin: '100% 50%',
-	transform: 'perspective(1500px) rotateY(9deg)',
+
 	backgroundImage: `linear-gradient(to left, ${crease})`,
 	animation: `${unfold} .8s cubic-bezier(.2, .75, .25, 1) backwards`,
 	[narrow]: flapCss[narrow] as CSSObject,
@@ -515,7 +516,7 @@ const leftFlapCss: CSSObject = {
 const rightFlapCss: CSSObject = {
 	'--folded': 'rotateY(-82deg)',
 	transformOrigin: '0 50%',
-	transform: 'perspective(1500px) rotateY(-9deg)',
+
 	backgroundImage: `linear-gradient(to right, ${crease})`,
 	animation: `${unfold} .8s cubic-bezier(.2, .75, .25, 1) backwards`,
 	[narrow]: flapCss[narrow] as CSSObject,
@@ -547,7 +548,7 @@ const ticketCss: CSSObject = {
 	alignContent: 'start',
 	gap: spacing.md,
 	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	background: sheetWhite,
+	background: paper,
 	boxShadow: '0 22px 30px -18px oklch(0.2 0.05 268 / .5)',
 	'& .subject': { fontWeight: 650 },
 	'& .message': {
@@ -560,7 +561,12 @@ const ticketCss: CSSObject = {
 	'& mark': {
 		padding: `0 ${spacing.xs}`,
 		color: ink,
-		background: 'var(--copy)',
+		background:
+			'linear-gradient(var(--copy),var(--copy)) left center / 100% 100% no-repeat',
+		animation: `${underline} .42s ease-out .24s backwards`,
+		'&:nth-of-type(2)': { animationDelay: '.74s' },
+		'&:nth-of-type(3)': { animationDelay: '1.24s' },
+		'&:nth-of-type(4)': { animationDelay: '1.74s' },
 		boxDecorationBreak: 'clone',
 		WebkitBoxDecorationBreak: 'clone',
 	},
@@ -571,7 +577,7 @@ const ticketHeadCss: CSSObject = {
 	justifyContent: 'space-between',
 	gap: `0 ${spacing.md}`,
 	paddingBottom: spacing.md,
-	borderBottom: '1px solid oklch(0.25 0.04 268 / .18)',
+	borderBottom: '1px solid var(--for-line)',
 	fontSize: '.95rem',
 	color: inkSoft,
 }
@@ -672,7 +678,7 @@ const articleCss: CSSObject = {
 	gap: spacing.lg,
 	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
 	color: ink,
-	background: sheetWhite,
+	background: paper,
 	fontSize: '1.12rem',
 	lineHeight: 1.7,
 	boxShadow: '0 18px 30px -22px oklch(0.2 0.05 268 / .5)',
@@ -683,7 +689,10 @@ const articleCss: CSSObject = {
 		fontWeight: 650,
 		lineHeight: 1.15,
 	},
-	'& del': { color: 'oklch(0.48 0.17 20)', textDecorationThickness: '2px' },
+	'& del': {
+		color: 'light-dark(oklch(0.48 0.17 20),oklch(.79 .125 20))',
+		textDecorationThickness: '2px',
+	},
 	'& ins': {
 		padding: `0 ${spacing.xs}`,
 		textDecoration: 'none',

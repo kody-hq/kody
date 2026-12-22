@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -21,175 +22,6 @@ const palette: ForPalette = {
 
 const ink = 'oklch(0.27 0.035 220)'
 const signal = 'oklch(0.68 0.19 38)'
-
-/** Rounded to one decimal so server and client draw the same teeth. */
-function gearPath(radius: number, teeth: number) {
-	const points: Array<string> = []
-	for (let tooth = 0; tooth < teeth; tooth++) {
-		for (const [offset, r] of [
-			[0, radius - 5],
-			[0.22, radius - 5],
-			[0.34, radius + 5],
-			[0.66, radius + 5],
-			[0.78, radius - 5],
-		] as const) {
-			const angle = ((tooth + offset) / teeth) * Math.PI * 2
-			points.push(
-				`${(Math.cos(angle) * r).toFixed(1)} ${(Math.sin(angle) * r).toFixed(1)}`,
-			)
-		}
-	}
-	return `M${points.join('L')}Z`
-}
-
-/** Page 34 of a deck, given a body, a plotter arm and gears. */
-function SlideMachine() {
-	return (
-		<svg
-			viewBox="0 0 760 650"
-			role="img"
-			aria-label="A two-by-two matrix slide from a consulting deck, rebuilt as a machine. A plotter arm moves one item into the Start here corner, gears turn behind a window, and a printed ticket gives Maren her Monday job."
-			css={machineCss}
-		>
-			<rect y="478" width="760" height="172" rx="16" className="table" />
-			<g transform="rotate(-8 330 260)" className="sheet">
-				<rect x="34" y="62" width="560" height="380" />
-				<path d="M62 100H300M62 124H240" />
-			</g>
-			<g transform="rotate(-4 330 260)" className="sheet">
-				<rect x="50" y="62" width="560" height="380" />
-				<path d="M78 90H350" />
-			</g>
-
-			<path d="M100 470H156V500H100ZM566 470H622V500H566Z" fill={ink} />
-			<path d="M70 80 104 56H674L640 80Z" fill="oklch(0.6 0.085 200)" />
-			<path d="M640 80 674 56V456L640 480Z" fill="oklch(0.36 0.07 205)" />
-			<path
-				d="M658 262H704V356"
-				fill="none"
-				stroke={ink}
-				strokeWidth="26"
-				strokeLinejoin="round"
-			/>
-			<path
-				d="M658 262H704V356"
-				fill="none"
-				stroke="oklch(0.78 0.02 210)"
-				strokeWidth="14"
-				strokeLinejoin="round"
-			/>
-			<rect x="686" y="340" width="62" height="34" rx="17" fill={signal} />
-
-			<rect
-				x="70"
-				y="80"
-				width="570"
-				height="400"
-				fill="oklch(0.44 0.085 202)"
-			/>
-			<rect
-				x="84"
-				y="94"
-				width="542"
-				height="372"
-				fill="oklch(0.99 0.004 200)"
-			/>
-			<text x="110" y="138" className="title">
-				Fix reordering before routes
-			</text>
-
-			<path d="M112 164H360V290H112Z" fill="oklch(0.92 0.055 60)" />
-			<path
-				d="M360 164H604V290H360ZM112 290H360V416H112Z"
-				fill="oklch(0.95 0.012 200)"
-			/>
-			<path
-				d="M360 164V416M112 290H604"
-				stroke="oklch(0.55 0.04 215)"
-				strokeWidth="3"
-			/>
-			<g fill="oklch(0.62 0.05 210)">
-				<circle cx="412" cy="204" r="12" />
-				<circle cx="566" cy="252" r="12" />
-				<circle cx="180" cy="326" r="12" />
-				<circle cx="246" cy="350" r="12" />
-			</g>
-			<text x="126" y="272" className="label">
-				Start here
-			</text>
-			<text x="126" y="398" className="label">
-				Fit in
-			</text>
-			<text x="446" y="214" className="label">
-				Plan
-			</text>
-
-			<rect x="378" y="306" width="212" height="96" rx="10" fill={ink} />
-			<g transform="translate(426 356)">
-				<g css={gearCss}>
-					<path d={gearPath(31, 12)} fill={signal} />
-					<circle r="10" fill={ink} />
-				</g>
-			</g>
-			<g transform="translate(485 344)">
-				<g css={gearBackCss}>
-					<path d={gearPath(22, 9)} fill="oklch(0.8 0.06 195)" />
-					<circle r="7" fill={ink} />
-				</g>
-			</g>
-			<g transform="translate(544 359)">
-				<g css={gearCss}>
-					<path d={gearPath(29, 11)} fill="oklch(0.86 0.12 85)" />
-					<circle r="9" fill={ink} />
-				</g>
-			</g>
-
-			<path
-				d="M104 164H612M104 416H612"
-				stroke={ink}
-				strokeWidth="8"
-				strokeLinecap="round"
-			/>
-			<g css={gantryCss}>
-				<path d="M310 156V424" stroke={ink} strokeWidth="12" />
-				<path d="M310 156V424" stroke="oklch(0.78 0.02 210)" strokeWidth="5" />
-				<path d="M290 152H330V176H290ZM290 404H330V428H290Z" fill={ink} />
-				<g css={carriageCss}>
-					<rect x="280" y="184" width="60" height="50" rx="8" fill={ink} />
-					<circle cx="310" cy="209" r="18" fill={signal} />
-				</g>
-			</g>
-			<text x="580" y="454" className="folio">
-				34
-			</text>
-
-			<path
-				d="M140 446H452"
-				stroke={ink}
-				strokeWidth="12"
-				strokeLinecap="round"
-			/>
-			<svg x="150" y="446" width="292" height="190">
-				<g css={ticketCss}>
-					<path
-						d="M0 0H292V164L274 176 256 164 238 176 220 164 201 176 183 164 165 176 146 164 128 176 110 164 91 176 73 164 55 176 37 164 18 176 0 164Z"
-						fill="oklch(0.97 0.035 90)"
-					/>
-					<path d="M0 0H292V12H0Z" fill="oklch(0.27 0.035 220 / .18)" />
-					<text x="22" y="56" className="ticket">
-						Maren, for Monday
-					</text>
-					<text x="22" y="98" className="job">
-						Aisle 9: reorder at
-					</text>
-					<text x="22" y="136" className="job">
-						40 cases, was 65
-					</text>
-				</g>
-			</svg>
-		</svg>
-	)
-}
 
 /** `x` is effort and `y` is value, both out of 100. */
 const initiatives = [
@@ -369,13 +201,22 @@ export function Page() {
 			<ForHero
 				slug="consultants"
 				action="Turn a framework into a tool"
-				lead="Your recommendation was right. Then you rolled off, diesel went up, and page 34 stayed exactly as you left it. Tell your agent how your framework thinks, and Kody runs it as a working tool your client can use on a Monday morning."
-				visual={<SlideMachine />}
+				lead="You rolled off the project. Diesel went up. Page 34 stayed exactly as you left it. Have your agent turn that slide into a tool on Kody that recalculates priorities and hands out Monday’s work."
+				visual={
+					<div css={machineCss}>
+						<img
+							src={publicAsset('/images/for/consultants.webp')}
+							width={1080}
+							height={1080}
+							alt="A brass plotter turns the priority matrix on slide 34 into Maren’s Monday ticket. Reorder at 40 cases instead of 65."
+						/>
+					</div>
+				}
 			/>
 
 			<ForSection
 				tone="panel"
-				title="It’s month six. The matrix still has opinions."
+				title="Six months later, fuel costs jump again"
 				lead="A food wholesaler paid you to decide what to fix first. This is the 2x2 you left them. Change what’s going on at the client and watch the order change with it."
 			>
 				<LiveMatrix />
@@ -554,44 +395,19 @@ export function Page() {
 	)
 }
 
-const slideIn = keyframes({ from: { transform: 'translateX(225px)' } })
-const settle = keyframes({ from: { transform: 'translateY(60px)' } })
-const turn = keyframes({ from: { transform: 'rotate(300deg)' } })
-const turnBack = keyframes({ from: { transform: 'rotate(-420deg)' } })
-const feed = keyframes({ from: { transform: 'translateY(-180px)' } })
 const ease = 'cubic-bezier(.5, 0, .2, 1)'
-const gantryCss: CSSObject = {
-	animation: `${slideIn} 1.7s ${ease} .4s backwards`,
-}
-const carriageCss: CSSObject = {
-	animation: `${settle} 1s ${ease} 1.3s backwards`,
-}
-const gearCss: CSSObject = { animation: `${turn} 2.9s ${ease} .4s backwards` }
-const gearBackCss: CSSObject = {
-	animation: `${turnBack} 2.9s ${ease} .4s backwards`,
-}
-const ticketCss: CSSObject = {
-	animation: `${feed} 1.1s ${ease} 2.3s backwards`,
-}
+const focus = keyframes({ from: { transform: 'scale(1.055)' } })
 const machineCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	'& .table': {
-		fill: 'light-dark(oklch(0.87 0.045 195), oklch(0.33 0.05 205))',
+	overflow: 'hidden',
+	borderRadius: '1rem',
+	boxShadow: '0 24px 40px -24px rgb(0 0 0 / .44)',
+	'& img': {
+		display: 'block',
+		width: '100%',
+		height: 'auto',
+		transformOrigin: '50% 70%',
+		animation: `${focus} 3.5s cubic-bezier(.2,.7,.2,1) backwards`,
 	},
-	'& .sheet rect': {
-		fill: 'light-dark(oklch(0.995 0.002 200), oklch(0.78 0.015 210))',
-		stroke: 'oklch(0.6 0.03 210 / .5)',
-		strokeWidth: 2,
-	},
-	'& .sheet path': { stroke: 'oklch(0.7 0.03 210)', strokeWidth: 8 },
-	'& text': { fontFamily: 'var(--font-display)', fill: ink },
-	'& .title': { fontSize: 32, fontWeight: 700, letterSpacing: '-0.02em' },
-	'& .label': { fontSize: 28, fontWeight: 600 },
-	'& .folio': { fontSize: 28, fill: 'oklch(0.48 0.03 215)' },
-	'& .ticket': { fontSize: 29, fontWeight: 700 },
-	'& .job': { fontSize: 28 },
 }
 
 const liveCss: CSSObject = {

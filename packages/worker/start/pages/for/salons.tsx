@@ -467,7 +467,7 @@ export function Page() {
 			<ForHero
 				slug="salons"
 				action="Start with your waitlist"
-				lead="You’ve got gloves on and a timer going. Tell your agent how your salon books, mixes, rebooks and pays people, and Kody runs the software it builds. Clients keep texting the number they always have."
+				lead="Wanda cancels while your hands are covered in color. Your agent knows who wants a gloss, who’ll see Bettina and who can get here in time. Eleven minutes later Noor has the chair. Kody keeps the book."
 				visual={<AppointmentBook />}
 			/>
 
@@ -659,6 +659,13 @@ const rootsCss: CSSObject = {
 
 const bookFigureCss: CSSObject = { display: 'grid', gap: spacing.md }
 const bookCss: CSSObject = {
+	padding: `clamp(${spacing.sm}, 2vw, ${spacing.lg})`,
+	borderRadius: '.35rem .8rem .8rem .35rem',
+	background:
+		'linear-gradient(90deg, rgb(0 0 0 / .07), transparent 6%), light-dark(#fffdf8,#24282a)',
+
+	boxShadow:
+		'inset 4px 0 var(--for-accent),0 2px 0 var(--for-line),0 4px 0 var(--for-panel),0 5px 0 var(--for-line),0 14px 28px -15px rgb(0 0 0 / .4)',
 	display: 'grid',
 	gridTemplateColumns: '1.5rem repeat(3, minmax(0, 1fr))',
 	gridTemplateRows: 'auto repeat(20, 1.75rem)',
@@ -695,7 +702,11 @@ const bookingCss: CSSObject = {
 	},
 	'& b': { fontWeight: 700 },
 }
+const slideIn = keyframes({
+	from: { opacity: 0, transform: 'translateX(12px)' },
+})
 const tuckedCss: CSSObject = {
+	animation: `${slideIn} .55s ease-out 2.6s backwards`,
 	marginLeft: '24%',
 	marginRight: spacing.xs,
 	marginBlock: spacing.xs,
@@ -708,7 +719,10 @@ const filledCss: CSSObject = {
 	animation: `${fill} 1.1s cubic-bezier(.3, 0, .2, 1) 1.7s backwards`,
 	'& > p': { background: 'oklch(0.38 0.075 205)', color: 'white' },
 }
-const vanish = keyframes({ '0%, 85%': { opacity: 1 }, to: { opacity: 0 } })
+const vanish = keyframes({
+	'0%, 78%': { opacity: 1 },
+	to: { opacity: 0, transform: 'translateX(-10px)' },
+})
 const canceledCss: CSSObject = {
 	display: 'grid',
 	alignContent: 'center',
@@ -719,7 +733,7 @@ const canceledCss: CSSObject = {
 	textAlign: 'center',
 	color: colors.textMuted,
 	opacity: 0,
-	animation: `${vanish} 2.6s linear backwards`,
+	animation: `${vanish} 1.7s linear backwards`,
 }
 const foilCss: CSSObject = {
 	marginBottom: spacing.xs,

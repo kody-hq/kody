@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -20,238 +21,10 @@ const palette: ForPalette = {
 }
 
 /** Enamel, brass and paper keep their own colors in both themes. */
-const enamel = 'oklch(0.4 0.065 190)'
 const enamelDeep = 'oklch(0.29 0.045 192)'
 const ink = 'oklch(0.24 0.025 200)'
 const card = 'oklch(0.975 0.014 95)'
-const metals = {
-	brass: ['oklch(0.8 0.115 88)', 'oklch(0.55 0.09 78)'],
-	steel: ['oklch(0.83 0.012 220)', 'oklch(0.5 0.018 225)'],
-	bronze: ['oklch(0.66 0.085 62)', 'oklch(0.42 0.06 55)'],
-} as const
-type Metal = keyof typeof metals
-
-type HungKey = {
-	metal: Metal
-	bow: 'round' | 'hex' | 'square'
-	/** Bit depths along the blade, bow end first. */
-	bits: ReadonlyArray<number>
-	angle: number
-}
-
-const hooks: ReadonlyArray<{
-	client: string
-	tag: string
-	tagAngle: number
-	keys: ReadonlyArray<HungKey>
-}> = [
-	{
-		client: 'Pell & Sons',
-		tag: 'oklch(0.62 0.19 28)',
-		tagAngle: 42,
-		keys: [
-			{ metal: 'steel', bow: 'hex', bits: [4, 8, 3, 7], angle: -24 },
-			{ metal: 'brass', bow: 'round', bits: [7, 3, 8, 5], angle: 6 },
-		],
-	},
-	{
-		client: 'Tilda Goods',
-		tag: 'oklch(0.8 0.15 88)',
-		tagAngle: -46,
-		keys: [
-			{ metal: 'bronze', bow: 'square', bits: [3, 6, 8], angle: 34 },
-			{ metal: 'steel', bow: 'round', bits: [8, 4, 6, 3], angle: 12 },
-			{ metal: 'brass', bow: 'hex', bits: [5, 8, 4, 7], angle: -13 },
-		],
-	},
-	{
-		client: 'Olmo Foods',
-		tag: 'oklch(0.63 0.13 245)',
-		tagAngle: 36,
-		keys: [
-			{ metal: 'brass', bow: 'square', bits: [6, 3, 7, 4], angle: -16 },
-			{ metal: 'steel', bow: 'round', bits: [3, 7, 5], angle: 8 },
-		],
-	},
-	{
-		client: 'Castle Rentals',
-		tag: 'oklch(0.68 0.14 150)',
-		tagAngle: -38,
-		keys: [
-			{ metal: 'steel', bow: 'square', bits: [7, 4, 8, 3], angle: 24 },
-			{ metal: 'bronze', bow: 'round', bits: [4, 7, 3, 8], angle: -4 },
-		],
-	},
-	{
-		client: 'Fern Clinic',
-		tag: 'oklch(0.7 0.13 330)',
-		tagAngle: 48,
-		keys: [
-			{ metal: 'brass', bow: 'round', bits: [8, 5, 3, 6], angle: -30 },
-			{ metal: 'bronze', bow: 'hex', bits: [3, 8, 6], angle: 20 },
-			{ metal: 'steel', bow: 'hex', bits: [6, 4, 8, 5], angle: -5 },
-		],
-	},
-]
-
-const blanks = ['Order sync', 'Uptime watch', 'Month-end letter'] as const
-
-const ring = { x: 80, y: 40, r: 23 }
-
-function bladePath(bits: ReadonlyArray<number>) {
-	const step = 44 / bits.length
-	const teeth = bits
-		.map((depth, i) => {
-			const y = 36 + i * step
-			return `L6 ${y}L${6 - depth} ${y + step * 0.35}V${y + step * 0.65}L6 ${y + step}`
-		})
-		.join('')
-	return `M-6 26H6${teeth}L0 88L-6 82Z`
-}
-
-function HangingKey(props: { hung: HungKey }) {
-	const { metal, bow, bits, angle } = props.hung
-	const [fill, edge] = metals[metal]
-	const rad = (angle * Math.PI) / 180
-	const x = (ring.x - Math.sin(rad) * ring.r).toFixed(2)
-	const y = (ring.y + Math.cos(rad) * ring.r).toFixed(2)
-	const paint = { fill, stroke: edge, strokeWidth: 1.6 }
-	return (
-		<g transform={`translate(${x} ${y}) rotate(${angle}) scale(.98)`}>
-			<path d={bladePath(bits)} {...paint} strokeLinejoin="round" />
-			<path d="M-2 32V78" stroke={edge} strokeWidth="1.4" opacity=".7" />
-			{bow === 'round' ? <circle cy="13" r="17" {...paint} /> : null}
-			{bow === 'hex' ? (
-				<path d="M-9 -4H9L18 13L9 30H-9L-18 13Z" {...paint} />
-			) : null}
-			{bow === 'square' ? (
-				<rect x="-15" y="-4" width="30" height="33" rx="6" {...paint} />
-			) : null}
-			<circle r="4.4" cy="3" fill={enamelDeep} />
-		</g>
-	)
-}
-
-function KeyRing(props: { hook: (typeof hooks)[number]; index: number }) {
-	const { hook } = props
-	const rad = (hook.tagAngle * Math.PI) / 180
-	const x = ring.x - Math.sin(rad) * ring.r
-	const y = ring.y + Math.cos(rad) * ring.r
-	return (
-		<svg viewBox="0 0 160 166" aria-hidden="true" css={ringSvgCss}>
-			<g css={swingCss} style={{ animationDelay: `${props.index * 0.11}s` }}>
-				<circle
-					cx={ring.x}
-					cy={ring.y}
-					r={ring.r}
-					fill="none"
-					stroke="oklch(0.45 0.015 220)"
-					strokeWidth="4"
-				/>
-				<g
-					transform={`translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${hook.tagAngle})`}
-				>
-					<rect x="-14" y="-6" width="28" height="56" rx="7" fill={hook.tag} />
-					<rect x="-9" y="13" width="18" height="29" rx="2" fill={card} />
-					<path
-						d="M-5 20H5M-5 26H5M-5 32H1"
-						stroke={ink}
-						strokeWidth="1.8"
-						opacity=".6"
-					/>
-					<circle r="4" cy="3" fill={enamelDeep} />
-				</g>
-				{hook.keys.map((hung) => (
-					<HangingKey key={hung.angle} hung={hung} />
-				))}
-				<path
-					d={`M${ring.x - 12} ${ring.y + 19.6}A${ring.r} ${ring.r} 0 0 0 ${ring.x + 12} ${ring.y + 19.6}`}
-					fill="none"
-					stroke="oklch(0.6 0.015 220)"
-					strokeWidth="4"
-				/>
-			</g>
-			<HookPeg />
-		</svg>
-	)
-}
-
-function HookPeg() {
-	return (
-		<g>
-			<circle cx="80" cy="7" r="6" fill="oklch(0.55 0.02 220)" />
-			<path
-				d="M80 7V19Q80 26 88 22"
-				fill="none"
-				stroke="oklch(0.55 0.02 220)"
-				strokeWidth="5"
-				strokeLinecap="round"
-			/>
-		</g>
-	)
-}
-
-function KeyCabinet() {
-	return (
-		<figure css={cabinetCss}>
-			<div css={cabinetBackCss}>
-				<ul css={hooksCss}>
-					{hooks.map((hook, index) => (
-						<li key={hook.client}>
-							<p css={plateCss}>{hook.client}</p>
-							<KeyRing hook={hook} index={index} />
-						</li>
-					))}
-					<li>
-						<p css={plateCss}>Harbor Rowing</p>
-						<svg viewBox="0 0 160 40" aria-hidden="true" css={ringSvgCss}>
-							<HookPeg />
-							<path
-								d="M80 25L60 40M84 25L104 40"
-								stroke="oklch(0.5 0.03 90)"
-								strokeWidth="1.6"
-							/>
-						</svg>
-						<p css={slipCss}>Handed over 12 June. Signed, Solveig</p>
-					</li>
-				</ul>
-				<div css={shelfCss}>
-					<p css={shelfTitleCss}>Your blanks</p>
-					<ul css={blanksCss}>
-						{blanks.map((name) => (
-							<li key={name}>
-								<svg viewBox="0 0 150 46" aria-hidden="true">
-									<path
-										d="M44 14H138L147 23L138 32H44Z"
-										fill={metals.brass[0]}
-										stroke={metals.brass[1]}
-										strokeWidth="1.6"
-									/>
-									<path
-										d="M50 25H134"
-										stroke={metals.brass[1]}
-										strokeWidth="2"
-										opacity=".7"
-									/>
-									<circle
-										cx="26"
-										cy="23"
-										r="21"
-										fill={metals.brass[0]}
-										stroke={metals.brass[1]}
-										strokeWidth="1.6"
-									/>
-									<circle cx="14" cy="23" r="5" fill={enamelDeep} />
-								</svg>
-								<span>{name}</span>
-							</li>
-						))}
-					</ul>
-				</div>
-			</div>
-		</figure>
-	)
-}
+const brass = ['oklch(0.8 0.115 88)', 'oklch(0.55 0.09 78)'] as const
 
 const loginsDoc = [
 	{
@@ -332,12 +105,8 @@ function CutKey(props: { job: Job }) {
 			aria-label={`The order sync key with five cuts made for ${client}`}
 			css={cutKeySvgCss}
 		>
-			<path
-				d="M176 44H957L998 95L957 146H176Z"
-				fill={metals.brass[0]}
-				stroke="none"
-			/>
-			<path d="M196 118H948" stroke={metals.brass[1]} strokeWidth="7" />
+			<path d="M176 44H957L998 95L957 146H176Z" fill={brass[0]} stroke="none" />
+			<path d="M196 118H948" stroke={brass[1]} strokeWidth="7" />
 			<path
 				d="M196 127H944"
 				stroke="oklch(0.9 0.08 92)"
@@ -352,27 +121,20 @@ function CutKey(props: { job: Job }) {
 					style={{ transform: `translateY(${depth + 6}px)` }}
 				/>
 			))}
-			<rect
-				x="160"
-				y="32"
-				width="30"
-				height="126"
-				rx="5"
-				fill={metals.brass[1]}
-			/>
-			<circle cx="92" cy="95" r="88" fill={metals.brass[0]} />
+			<rect x="160" y="32" width="30" height="126" rx="5" fill={brass[1]} />
+			<circle cx="92" cy="95" r="88" fill={brass[0]} />
 			<circle
 				cx="92"
 				cy="95"
 				r="72"
 				fill="none"
-				stroke={metals.brass[1]}
+				stroke={brass[1]}
 				strokeWidth="4"
 			/>
 			<circle cx="46" cy="95" r="15" className="hole" />
 			<path
 				d="M84 70H132M84 88H132M84 106H118"
-				stroke={metals.brass[1]}
+				stroke={brass[1]}
 				strokeWidth="7"
 				strokeLinecap="round"
 			/>
@@ -431,8 +193,17 @@ export function Page() {
 			<ForHero
 				slug="software-agencies"
 				action="Set up your first client"
-				lead="Sign a client and they get their own hook, with their logins, their automations and a record of everything that ran. Tell your agent what the job needs and Kody keeps it running. What you’d want again goes on the shelf, ready to cut for the next one."
-				visual={<KeyCabinet />}
+				lead="The next shop needs the same order sync. Give it a fresh set of keys. Your agent turns the first build into a reusable starting point on Kody, with separate logins and run history for each client."
+				visual={
+					<figure css={cabinetCss}>
+						<img
+							src={publicAsset('/images/for/software-agencies.webp')}
+							width={1080}
+							height={1296}
+							alt="Each client has a separate set of keys. Harbor Rowing’s hook holds a handover note. Three fresh blanks sit on the shelf."
+						/>
+					</figure>
+				}
 			/>
 
 			<ForSection title="You already know which doc this is">
@@ -625,109 +396,27 @@ export function Page() {
 	)
 }
 
-const swing = keyframes({
-	'0%': { transform: 'rotate(13deg)' },
-	'30%': { transform: 'rotate(-8deg)' },
-	'55%': { transform: 'rotate(4.5deg)' },
-	'78%': { transform: 'rotate(-2deg)' },
-	'100%': { transform: 'rotate(0deg)' },
+const cabinetLight = keyframes({
+	from: { opacity: 0.42 },
+	to: { opacity: 0 },
 })
-const swingCss: CSSObject = {
-	transformOrigin: '80px 20px',
-	animation: `${swing} 2.4s ease-in-out backwards`,
-}
-const ringSvgCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	maxWidth: '11rem',
-	marginInline: 'auto',
-	overflow: 'visible',
-}
 const cabinetCss: CSSObject = {
 	position: 'relative',
-	marginRight: `clamp(${spacing.md}, 4vw, ${spacing['2xl']})`,
-	padding: `clamp(${spacing.sm}, 1.6vw, ${spacing.md})`,
-	borderRadius: '.6rem 0 0 .6rem',
-	background: enamel,
-	boxShadow: `inset 0 0 0 2px ${enamelDeep}, 0 28px 50px -30px rgb(0 0 0 / .55)`,
-	color: ink,
-	// The door, swung open toward you.
-	'&::before': {
-		content: '""',
-		position: 'absolute',
-		insetBlock: '-.9rem',
-		left: '100%',
-		width: `clamp(${spacing.md}, 4vw, ${spacing['2xl']})`,
-		background: `linear-gradient(90deg, ${enamelDeep}, oklch(0.47 0.07 190))`,
-		clipPath: 'polygon(0 .9rem, 100% 0, 100% 100%, 0 calc(100% - .9rem))',
-	},
+	overflow: 'hidden',
+	borderRadius: '1rem',
+	boxShadow: '0 25px 40px -23px rgb(0 0 0 / .48)',
+	'& img': { display: 'block', width: '100%', height: 'auto' },
 	'&::after': {
 		content: '""',
 		position: 'absolute',
-		left: 'calc(100% + clamp(.45rem, 2.4vw, 1.7rem))',
-		top: '48%',
-		width: '.42rem',
-		height: '1.5rem',
-		borderRadius: '50%',
-		background: metals.brass[0],
+		inset: 0,
+		pointerEvents: 'none',
+		background:
+			'linear-gradient(135deg, transparent 10%, oklch(.1 .03 178) 80%)',
+		opacity: 0,
+		animation: `${cabinetLight} 1.8s .2s ease-out backwards`,
 	},
 }
-const cabinetBackCss: CSSObject = {
-	background: 'oklch(0.87 0.03 180)',
-	boxShadow: 'inset 0 10px 18px -8px rgb(0 0 0 / .45)',
-	borderRadius: '.2rem',
-}
-const hooksCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-	gap: `${spacing.lg} clamp(${spacing.sm}, 2vw, ${spacing.lg})`,
-	padding: `${spacing.lg} clamp(${spacing.sm}, 2vw, ${spacing.lg}) ${spacing.md}`,
-}
-const plateCss: CSSObject = {
-	display: 'grid',
-	placeItems: 'center',
-	minHeight: '2.4rem',
-	marginBottom: spacing.sm,
-	paddingInline: spacing.xs,
-	background: card,
-	border: `2px solid ${metals.brass[1]}`,
-	borderRadius: '.2rem',
-	fontSize: 'clamp(.82rem, 1.2vw, .95rem)',
-	fontWeight: 650,
-	lineHeight: 1.1,
-	textAlign: 'center',
-}
-const slipCss: CSSObject = {
-	width: 'min(8.5rem, 100%)',
-	marginInline: 'auto',
-	padding: spacing.sm,
-	boxSizing: 'border-box',
-	background: card,
-	boxShadow: '0 4px 8px -4px rgb(0 0 0 / .4)',
-	fontSize: '.84rem',
-	lineHeight: 1.3,
-	rotate: '-3deg',
-}
-const shelfCss: CSSObject = {
-	padding: `${spacing.md} clamp(${spacing.sm}, 2vw, ${spacing.lg}) ${spacing.lg}`,
-	borderTop: `.6rem solid ${enamel}`,
-	background: 'oklch(0.81 0.035 182)',
-}
-const shelfTitleCss: CSSObject = {
-	marginBottom: spacing.sm,
-	fontSize: '.95rem',
-	fontWeight: 650,
-}
-const blanksCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-	gap: `clamp(${spacing.sm}, 2vw, ${spacing.lg})`,
-	fontSize: '.88rem',
-	lineHeight: 1.25,
-	'& li': { display: 'grid', gap: spacing.xs, alignContent: 'start' },
-	'& svg': { display: 'block', width: '100%', maxWidth: '9rem' },
-}
-
 const docGridCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)',
@@ -922,7 +611,7 @@ const signOutCss: CSSObject = {
 		marginInline: `calc(-1 * clamp(${spacing.lg}, 3vw, ${spacing.xl}))`,
 		marginBottom: `calc(-1 * ${spacing.md})`,
 		paddingInline: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-		background: metals.brass[0],
+		background: brass[0],
 		'& p': { color: ink },
 	},
 }

@@ -25,7 +25,14 @@ const ink = 'oklch(0.27 0.045 258)'
 const manila = 'oklch(0.86 0.062 86)'
 
 const unroll = keyframes({ from: { clipPath: 'inset(0 0 100% 0)' } })
+const check = keyframes({ from: { strokeDashoffset: 1 } })
 const folderCss: CSSObject = {
+	filter:
+		'drop-shadow(1px 5px 4px rgb(0 0 0 / .08)) drop-shadow(5px 17px 15px rgb(0 0 0 / .13))',
+	'& .check': {
+		strokeDasharray: 1,
+		animation: `${check} .36s ease-out backwards`,
+	},
 	display: 'block',
 	width: '100%',
 	maxWidth: '33rem',
@@ -95,7 +102,27 @@ function MatterFolder() {
 				fill="oklch(0.2 0.03 60 / .22)"
 				transform="translate(5 9)"
 			/>
-			<rect x="14" y="112" width="452" height="430" rx="9" fill={manila} />
+			<defs>
+				<linearGradient id="case-stock" x2=".4" y2="1">
+					<stop style={{ stopColor: 'oklch(.91 .048 90)' }} />
+					<stop offset=".7" style={{ stopColor: manila }} />
+					<stop offset="1" style={{ stopColor: 'oklch(.81 .07 79)' }} />
+				</linearGradient>
+			</defs>
+			<rect
+				x="14"
+				y="112"
+				width="452"
+				height="430"
+				rx="9"
+				fill="url(#case-stock)"
+			/>
+			<path
+				d="M20 114H458M22 523H458M22 531H458"
+				stroke="white"
+				strokeOpacity=".4"
+				strokeWidth="1.5"
+			/>
 			<path
 				d="M22 522H458M22 530H458"
 				stroke="oklch(0.74 0.068 80)"
@@ -125,6 +152,9 @@ function MatterFolder() {
 					<g key={title} transform={`translate(38 ${274 + index * 50})`}>
 						<path
 							d={index < 2 ? 'M2-6 9 2 22-15' : 'M3-6H21'}
+							className="check"
+							pathLength={1}
+							style={{ animationDelay: `${0.55 + index * 0.4}s` }}
 							fill="none"
 							stroke={tape}
 							strokeWidth="3.5"
@@ -150,6 +180,13 @@ function MatterFolder() {
 				<path d="M308 112H444V602L376 578 308 602Z" fill={tape} />
 				<path d="M430 112H444V602L430 597Z" fill={tapeDark} opacity=".55" />
 				<path d="M308 112H444V120H308Z" fill={tapeDark} />
+				<path
+					d="M436 121V591L376 570L317 591"
+					fill="none"
+					stroke="white"
+					strokeOpacity=".42"
+					strokeDasharray="3 3"
+				/>
 				{Array.from({ length: 23 }, (_, day) => (
 					<path
 						key={day}
@@ -447,13 +484,13 @@ export function Page() {
 			<ForHero
 				slug="law-firms"
 				action="Open your first matter"
-				lead="Tell your agent how a matter moves through your office. With Kody it builds the software that answers the inquiry, runs the names, counts the days, fills your forms and drafts the time entries. You read it, fix it and sign it."
+				lead="Your draft is due Friday. Day 21 falls on a holiday. Give your agent the firm’s calendar rules and it builds a timeline on Kody from the date of service, ready for you to check."
 				visual={<MatterFolder />}
 			/>
 
 			<ForSection
 				title="She called about a divorce while you were arguing a motion"
-				lead="Voicemail would have held her until five, and by then she’d have called the next firm on the list. Here she gets a kind answer, the other side’s name gets asked for before the whole story comes out, and every name is run before you ring back."
+				lead="She needs a call back after three, on her cell. Your agent asks for names before details and flags two possible conflicts for you to review between hearings."
 			>
 				<div css={intakeCss}>
 					<figure css={slipCss}>

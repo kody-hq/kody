@@ -61,7 +61,7 @@ export const forAudiences = [
 		name: 'Enterprise',
 		category: 'companies',
 		menu: 'Every department builds. You keep control.',
-		headline: 'Every team gets its own software. You keep the keys.',
+		headline: 'Every team builds. You keep the keys.',
 		description:
 			'Enterprises let every department build the software it needs with AI agents, while access, credentials and approvals stay in one place on Kody.',
 	},
@@ -277,7 +277,7 @@ export const forAudiences = [
 		name: 'General contractors',
 		category: 'trades',
 		menu: 'Every sub, permit and change order.',
-		headline: 'Build the house. Not the binder.',
+		headline: 'The plans changed. So did the bid.',
 		description:
 			'General contractors get change orders, daily logs, sub coordination, permits and draw requests assembled from what already gets said on site.',
 	},
@@ -295,7 +295,7 @@ export const forAudiences = [
 		name: 'Electricians',
 		category: 'trades',
 		menu: 'Panel to permit to paid.',
-		headline: 'Pull wire, not paperwork.',
+		headline: 'The panel is labeled. So is the bill.',
 		description:
 			'Electricians get load calculations, permit packets, inspection scheduling, material lists and invoices prepared from what they see on site.',
 	},
@@ -394,7 +394,7 @@ export const forAudiences = [
 		name: 'YouTubers and podcasters',
 		category: 'creators',
 		menu: 'One recording, everywhere it belongs.',
-		headline: 'Hit stop. The rest is already moving.',
+		headline: 'An hour of tape. One perfect line.',
 		description:
 			'YouTubers and podcasters get clips, show notes, sponsor tracking, guest booking and publishing handled from the moment recording ends.',
 	},
@@ -403,7 +403,7 @@ export const forAudiences = [
 		name: 'Newsletter writers',
 		category: 'creators',
 		menu: 'From saved links to sent.',
-		headline: 'You write. It finds everything else.',
+		headline: 'A week of scraps. One good story.',
 		description:
 			'Newsletter writers get research, link collection, sponsor booking, growth reporting and archives built around their own voice and schedule.',
 	},
@@ -412,7 +412,7 @@ export const forAudiences = [
 		name: 'Course creators',
 		category: 'creators',
 		menu: 'Students who actually finish.',
-		headline: 'Build the course. Keep the margin.',
+		headline: 'Where did the class get stuck?',
 		description:
 			'Course creators replace course platforms with their own lessons, cohorts, feedback, certificates and student check-ins built by agents on Kody.',
 	},
@@ -421,7 +421,7 @@ export const forAudiences = [
 		name: 'Musicians',
 		category: 'creators',
 		menu: 'Shows, splits and releases, tracked.',
-		headline: 'Play the show. Someone settled up.',
+		headline: 'Get paid for all 141 tickets.',
 		description:
 			'Musicians and bands get gig booking, settlements, release plans, split sheets, setlists and fan lists run by software made for them.',
 	},
@@ -439,7 +439,7 @@ export const forAudiences = [
 		name: 'Researchers',
 		category: 'creators',
 		menu: 'Literature, data and grants, organized.',
-		headline: 'More discovery. Less drudgery.',
+		headline: 'Where did that dot come from?',
 		description:
 			'Researchers get literature watches, data pipelines, lab inventory, reproducible analysis and grant reporting built around their own questions.',
 	},

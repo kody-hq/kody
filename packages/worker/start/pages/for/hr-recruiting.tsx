@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -18,244 +19,42 @@ const palette: ForPalette = {
 	panel: ['oklch(0.94 0.055 95)', 'oklch(0.27 0.028 85)'],
 }
 
-/** The same desk, four times. Things she uses on top, paperwork in the drawer. */
+/** The same desk, four times. Each caption pairs a memory with the work behind it. */
 const deskStages = [
 	{
 		when: 'First morning',
 		scene: 'The laptop works and there’s a card.',
-		drawer: 'Nine logins, payroll details, the laptop order',
+		behind: 'Nine logins, payroll details, the laptop order',
 	},
 	{
 		when: 'Week two',
 		scene: 'She has a mug, and people to ask.',
-		drawer: 'Benefits choices, handbook sign-off, five intros booked',
+		behind: 'Benefits choices, handbook sign-off, five intros booked',
 	},
 	{
 		when: 'Day 45',
 		scene: 'Lunch with the team made the wall.',
-		drawer: 'A check-in with Marco, one long weekend approved',
+		behind: 'A check-in with Marco, one long weekend approved',
 	},
 	{
 		when: 'Day 90',
 		scene: 'Two mugs. Her first review is a chat.',
-		drawer: 'Notes from three months, gathered for Marco to read',
+		behind: 'Notes from three months, gathered for Marco to read',
 	},
 ] as const
 
-function Laptop() {
-	return (
-		<g>
-			<rect x="104" y="172" width="122" height="82" rx="6" fill={ink} />
-			<rect x="110" y="178" width="110" height="69" rx="2" fill={screen} />
-			<circle cx="138" cy="205" r="9" fill="oklch(0.62 0.09 45)" />
-			<path d="M122 236c0-14 7-20 16-20s16 6 16 20Z" fill={berry} />
-			<circle cx="190" cy="205" r="9" fill="oklch(0.8 0.07 65)" />
-			<path d="M174 236c0-14 7-20 16-20s16 6 16 20Z" fill={teal} />
-			<path d="M92 254H238L232 262H98Z" fill="oklch(0.78 0.012 250)" />
-		</g>
-	)
-}
-
-function Badge() {
-	return (
-		<g>
-			<path
-				d="M272 34 256 78 272 100 288 78Z"
-				fill="none"
-				stroke={berry}
-				strokeWidth="5"
-				strokeLinejoin="round"
-			/>
-			<circle cx="272" cy="33" r="6" fill={ink} />
-			<rect x="248" y="100" width="48" height="62" rx="6" fill={white} />
-			<rect x="264" y="105" width="16" height="4" rx="2" fill={ink} />
-			<circle cx="272" cy="126" r="8" fill="oklch(0.62 0.09 45)" />
-			<path d="M258 148c0-10 6-15 14-15s14 5 14 15Z" fill={berry} />
-			<rect x="256" y="152" width="32" height="4" rx="2" fill={line} />
-		</g>
-	)
-}
-
-function WelcomeCard(props: { pinned?: boolean }) {
-	return (
-		<g
-			transform={
-				props.pinned ? 'translate(18 22) rotate(-4 38 32)' : 'translate(14 198)'
-			}
-		>
-			{props.pinned ? null : <path d="M72 0 84 64H76Z" fill={line} />}
-			<rect width="76" height="64" rx="2" fill={white} />
-			<text x="38" y="28" css={cardTextCss}>
-				Hello,
-			</text>
-			<text x="38" y="50" css={cardTextCss}>
-				Anjali!
-			</text>
-			{props.pinned ? <circle cx="38" cy="5" r="4" fill={berry} /> : null}
-		</g>
-	)
-}
-
-function Mug(props: { x: number; fill: string }) {
-	return (
-		<g transform={`translate(${props.x} 226)`}>
-			<path
-				d="M26 9h5a8 8 0 0 1 0 17h-5"
-				fill="none"
-				stroke={props.fill}
-				strokeWidth="5"
-			/>
-			<path d="M0 0H28V30a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6Z" fill={props.fill} />
-			<path
-				d="M9-7c-5-6 4-8 0-15M19-7c-5-6 4-8 0-15"
-				fill="none"
-				stroke={white}
-				strokeWidth="3"
-				strokeLinecap="round"
-			/>
-		</g>
-	)
-}
-
-const leafSets = [
-	[
-		[-38, 26],
-		[34, 26],
-	],
-	[
-		[-52, 40],
-		[48, 42],
-		[-16, 52],
-		[16, 56],
-	],
-	[
-		[-68, 52],
-		[62, 54],
-		[-38, 70],
-		[36, 74],
-		[-12, 88],
-		[14, 82],
-	],
-] as const
-
-function Plant(props: { size: 0 | 1 | 2 }) {
-	return (
-		<g transform="translate(50 228)">
-			{leafSets[props.size].map(([turn, length], i) => (
-				<path
-					key={turn}
-					transform={`rotate(${turn})`}
-					d={`M0 6C${-length * 0.26} ${-length * 0.35} ${-length * 0.18} ${-length * 0.8} 0 ${-length}C${length * 0.18} ${-length * 0.8} ${length * 0.26} ${-length * 0.35} 0 6Z`}
-					fill={i % 2 ? 'oklch(0.58 0.11 150)' : 'oklch(0.49 0.1 152)'}
-				/>
-			))}
-			<path d="M-19 0H19L14 34H-14Z" fill={teal} />
-			<rect x="-22" y="-3" width="44" height="9" rx="2" fill={tealDark} />
-		</g>
-	)
-}
-
-function Polaroid(props: { x: number; y: number; turn: number; solo?: true }) {
-	return (
-		<g transform={`translate(${props.x} ${props.y}) rotate(${props.turn})`}>
-			<rect width="64" height="70" rx="1" fill={white} />
-			<rect x="5" y="5" width="54" height="48" fill="oklch(0.8 0.07 225)" />
-			{props.solo ? (
-				<g>
-					<path d="M5 53V38L22 24 36 38 46 30 59 42V53Z" fill={tealDark} />
-					<circle cx="47" cy="17" r="6" fill="oklch(0.9 0.13 95)" />
-				</g>
-			) : (
-				<g>
-					{(
-						[
-							[15, 28, berry, 'oklch(0.8 0.07 65)'],
-							[32, 23, tealDark, 'oklch(0.52 0.07 45)'],
-							[49, 28, 'oklch(0.72 0.14 65)', 'oklch(0.62 0.09 45)'],
-						] as const
-					).map(([x, y, shirt, skin]) => (
-						<g key={x}>
-							<path d={`M${x - 9} 53V${y + 14}q0-7 9-7t9 7V53Z`} fill={shirt} />
-							<circle cx={x} cy={y} r="6.5" fill={skin} />
-						</g>
-					))}
-				</g>
-			)}
-		</g>
-	)
-}
-
-function Stickies() {
-	return (
-		<g>
-			<g transform="translate(118 62) rotate(-3)">
-				<rect width="42" height="42" fill="oklch(0.86 0.11 5)" />
-				<path
-					d="M8 13H32M8 22H27M8 31H30"
-					stroke={ink}
-					strokeWidth="2.5"
-					strokeLinecap="round"
-				/>
-			</g>
-			<g transform="translate(170 70) rotate(4)">
-				<rect width="42" height="42" fill="oklch(0.86 0.08 190)" />
-				<path
-					d="M8 13H28M8 22H33"
-					stroke={ink}
-					strokeWidth="2.5"
-					strokeLinecap="round"
-				/>
-			</g>
-		</g>
-	)
-}
-
+// One painted strip. Crop from the same image so the four shots can also wrap into two rows.
 function DeskScene(props: { stage: number }) {
-	const { stage } = props
 	return (
-		<svg viewBox="0 0 320 276" aria-hidden="true" css={sceneCss}>
-			<path
-				d={`M${40 + stage * 26} 0h92l-70 276h-92Z`}
-				fill="oklch(1 0 0 / .16)"
+		<div css={sceneCss}>
+			<img
+				src={publicAsset('/images/for/hr-recruiting.webp')}
+				alt=""
+				width={1760}
+				height={880}
+				style={{ objectPosition: `${(props.stage * 100) / 3}% center` }}
 			/>
-			<g className="thing">
-				<Badge />
-			</g>
-			<g className="thing">
-				<Laptop />
-			</g>
-			<g className="thing">
-				<WelcomeCard pinned={stage > 0} />
-			</g>
-			{stage > 0 ? (
-				<g className="thing">
-					<Mug x={stage > 2 ? 272 : 256} fill={berry} />
-				</g>
-			) : null}
-			{stage > 0 ? (
-				<g className="thing">
-					<Plant size={(stage - 1) as 0 | 1 | 2} />
-				</g>
-			) : null}
-			{stage === 1 ? (
-				<g className="thing">
-					<Stickies />
-				</g>
-			) : null}
-			{stage > 1 ? (
-				<g className="thing">
-					<Polaroid x={112} y={30} turn={-3} />
-				</g>
-			) : null}
-			{stage > 2 ? (
-				<g className="thing">
-					<Polaroid x={184} y={44} turn={5} solo />
-					<Mug x={229} fill={tealDark} />
-				</g>
-			) : null}
-			<rect y="262" width="320" height="14" fill={wood} />
-			<rect y="272" width="320" height="4" fill={woodDark} />
-		</svg>
+		</div>
 	)
 }
 
@@ -269,16 +68,15 @@ function Desk() {
 				<li
 					key={stage.when}
 					css={bayCss}
-					style={{ '--wait': `${index * 0.55}s` } as CSSProperties}
+					style={{ '--wait': `${index * 0.24}s` } as CSSProperties}
 				>
 					<div css={bayCaptionCss}>
 						<strong>{stage.when}</strong>
 						<p>{stage.scene}</p>
 					</div>
 					<DeskScene stage={index} />
-					<div css={drawerCss}>
-						<p>{stage.drawer}</p>
-						<span aria-hidden="true" />
+					<div css={behindCss}>
+						<p>{stage.behind}</p>
 					</div>
 				</li>
 			))}
@@ -399,13 +197,13 @@ export function Page() {
 				slug="hr-recruiting"
 				layout="stack"
 				action="Start with your next hire"
-				lead="Nobody remembers a well-run checklist. They remember that the laptop worked, someone knew their name and lunch was on the calendar. Tell your agent how you welcome people, and Kody runs the paperwork underneath."
+				lead="Anjali remembers the card on her desk and the lunch Marco planned. She never sees the nine logins, the laptop order or the payroll forms. Tell your agent how you welcome people and let Kody handle those details."
 				visual={<Desk />}
 			/>
 
 			<ForSection
 				title="Six days is a long time to hear nothing"
-				lead="Candidates rarely go quiet on you first. They’re waiting on a scorecard that’s waiting on a hiring manager who’s in back-to-backs. Now the notes get asked for while the interview is fresh, and every candidate hears where they stand."
+				lead="Tobias is waiting on a scorecard. The interviewer has six meetings in a row. Your agent catches her between calls for a quick note, and Tobias gets an answer today."
 			>
 				<div css={waitingCss}>
 					<p css={waitingHeadCss}>Who’s waiting on us, Monday morning</p>
@@ -518,11 +316,7 @@ export function Page() {
 								</div>
 							))}
 						</dl>
-						<p css={marcoCss}>
-							What do you want Anjali to hear from you?
-							<span aria-hidden="true" />
-							<span aria-hidden="true" />
-						</p>
+						<p css={marcoCss}>What do you want Anjali to hear from you?</p>
 					</div>
 					<div css={reviewCopyCss}>
 						<div>
@@ -616,66 +410,54 @@ export function Page() {
 	)
 }
 
-const settle = keyframes({
-	from: { opacity: 0, transform: 'translateY(-22px)' },
-})
+const exposure = keyframes({ from: { opacity: 0.18 } })
 const deskCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-	borderRadius: '10px',
-	overflow: 'hidden',
+	gridTemplateColumns: 'repeat(4,minmax(0,1fr))',
+	gap: `0 ${spacing.xs}`,
 	'@media (max-width: 860px)': {
-		gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+		gridTemplateColumns: 'repeat(2,minmax(0,1fr))',
+		rowGap: spacing.xl,
 	},
 }
 const bayCss: CSSObject = {
 	display: 'grid',
 	gridRow: 'span 3',
 	gridTemplateRows: 'subgrid',
-	background: 'light-dark(oklch(0.9 0.09 92), oklch(0.36 0.045 85))',
-	'& .thing': {
-		animation: `${settle} .5s cubic-bezier(.2, .8, .3, 1) backwards`,
-		animationDelay: 'var(--wait)',
+	rowGap: 0,
+	'&:first-of-type img': { borderRadius: '.8rem 0 0 .8rem' },
+	'&:last-of-type img': { borderRadius: '0 .8rem .8rem 0' },
+	'@media (max-width: 860px)': {
+		'&:nth-of-type(odd) img': { borderRadius: '.8rem 0 0 .8rem' },
+		'&:nth-of-type(even) img': { borderRadius: '0 .8rem .8rem 0' },
 	},
 }
 const bayCaptionCss: CSSObject = {
-	padding: `${spacing.lg} ${spacing.lg} ${spacing.sm}`,
+	padding: `0 ${spacing.md} ${spacing.md} 0`,
 	'& strong': {
 		fontFamily: 'var(--font-display)',
+		fontWeight: 650,
 		fontSize: '1.25rem',
 		lineHeight: 1.2,
 	},
 	'& p': { fontSize: '.95rem', lineHeight: 1.4, marginTop: spacing.xs },
-	'@media (max-width: 860px)': { padding: spacing.md },
 }
-const sceneCss: CSSObject = { display: 'block', width: '100%', height: 'auto' }
-const drawerCss: CSSObject = {
-	display: 'grid',
-	alignContent: 'space-between',
-	justifyItems: 'center',
-	gap: spacing.md,
-	padding: spacing.md,
-	background: 'oklch(0.56 0.075 55)',
-	boxShadow: 'inset 0 0 0 1px oklch(0.4 0.06 50)',
-	'& p': {
-		alignSelf: 'stretch',
+const sceneCss: CSSObject = {
+	'& img': {
+		display: 'block',
 		width: '100%',
-		boxSizing: 'border-box',
-		padding: spacing.sm,
-		fontSize: '.88rem',
-		lineHeight: 1.4,
-		textAlign: 'center',
-		background: 'oklch(0.97 0.012 90)',
-		color: 'oklch(0.28 0.03 40)',
-	},
-	'& span': {
-		width: '4.5rem',
-		height: '.6rem',
-		borderRadius: '0 0 .6rem .6rem',
-		background: 'oklch(0.33 0.05 45)',
+		height: 'auto',
+		aspectRatio: '1 / 2',
+		objectFit: 'cover',
+		animation: `${exposure} .72s ease-out var(--wait) backwards`,
 	},
 }
-
+const behindCss: CSSObject = {
+	padding: `${spacing.md} ${spacing.md} 0 0`,
+	color: colors.textMuted,
+	fontSize: '.92rem',
+	lineHeight: 1.5,
+}
 const waitingCss: CSSObject = { display: 'grid', gap: spacing.lg }
 const waitingHeadCss: CSSObject = {
 	fontWeight: 650,
@@ -814,19 +596,3 @@ const reviewCopyCss: CSSObject = {
 	'& h3': { fontSize: '1.3rem', fontWeight: 650, lineHeight: 1.25 },
 	'& p': { marginTop: spacing.xs, color: colors.textMuted },
 }
-const cardTextCss: CSSObject = {
-	fontFamily: 'var(--font-display)',
-	fontSize: 21,
-	textAnchor: 'middle',
-	fontWeight: 700,
-	fill: 'oklch(0.47 0.15 8)',
-}
-const ink = 'oklch(0.3 0.03 340)'
-const white = 'oklch(0.99 0.004 90)'
-const line = 'oklch(0.82 0.015 80)'
-const screen = 'oklch(0.93 0.03 225)'
-const berry = 'oklch(0.54 0.16 8)'
-const teal = 'oklch(0.62 0.08 200)'
-const tealDark = 'oklch(0.46 0.07 205)'
-const wood = 'oklch(0.66 0.085 58)'
-const woodDark = 'oklch(0.45 0.065 50)'

@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type CSSProperties } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -18,115 +19,16 @@ const palette: ForPalette = {
 	panel: ['oklch(0.935 0.02 232)', 'oklch(0.245 0.034 255)'],
 }
 
-/** Everything lit from inside a shop shares these two colors. */
-const lamp = 'oklch(0.86 0.13 82)'
 const ink = 'oklch(0.27 0.035 50)'
 
 type Shop = {
 	key: string
-	/** Painted on the fascia. */
 	sign: string
 	trade: string
 	rule: string
-	wall: string
-	paint: string
-	upper: ReactNode
-	goods: ReactNode
-	awning?: readonly [string, string]
-	/** Door on the left. */
-	flip?: boolean
 	reply: string
 	quietly: ReadonlyArray<string>
 }
-
-/** An upstairs window; some neighbors are home. */
-function Sash(props: {
-	x: number
-	y: number
-	w?: number
-	h?: number
-	lit?: boolean
-}) {
-	const { x, y, w = 30, h = 46 } = props
-	return (
-		<g>
-			<rect
-				x={x - 4}
-				y={y + h}
-				width={w + 8}
-				height="5"
-				fill="oklch(0.8 0.02 80)"
-			/>
-			<rect x={x} y={y} width={w} height={h} fill="oklch(0.3 0.04 255)" />
-			{props.lit ? (
-				<rect
-					x={x}
-					y={y}
-					width={w}
-					height={h}
-					fill={lamp}
-					className="glow"
-					opacity=".9"
-				/>
-			) : null}
-			<path
-				d={`M${x} ${y + h / 2}h${w}M${x + w / 2} ${y}v${h}`}
-				stroke="oklch(0.8 0.02 80)"
-				strokeWidth="2.5"
-			/>
-			<rect
-				x={x}
-				y={y}
-				width={w}
-				height={h}
-				fill="none"
-				stroke="oklch(0.8 0.02 80)"
-				strokeWidth="3"
-			/>
-		</g>
-	)
-}
-
-function Loaf(props: { x: number; y: number; dark?: boolean }) {
-	return (
-		<g transform={`translate(${props.x} ${props.y})`}>
-			<path
-				d="M0 0C-3-17 6-21 14-21S31-17 28 0Z"
-				fill={props.dark ? 'oklch(0.4 0.07 50)' : 'oklch(0.58 0.11 58)'}
-			/>
-			<path
-				d="M7-6 11-15M14-6 18-15M21-6 24-13"
-				stroke="oklch(0.86 0.07 78)"
-				strokeWidth="2"
-				strokeLinecap="round"
-			/>
-		</g>
-	)
-}
-
-function Boot(props: { x: number; y: number; color: string }) {
-	return (
-		<g transform={`translate(${props.x} ${props.y})`}>
-			<path
-				d="M2-30H15V-15C17-11 28-12 29-4H2Z"
-				fill={props.color}
-				strokeLinejoin="round"
-			/>
-			<path d="M1-4H30V0H12L11-1.5V0H1Z" fill={ink} />
-			<path
-				d="M12-25H16M12-20H16M13-15H18"
-				stroke="oklch(0.9 0.04 80)"
-				strokeWidth="1.6"
-			/>
-		</g>
-	)
-}
-
-const flowerColors = [
-	'oklch(0.62 0.17 15)',
-	'oklch(0.96 0.03 90)',
-	'oklch(0.55 0.13 300)',
-] as const
 
 const shops: ReadonlyArray<Shop> = [
 	{
@@ -134,67 +36,6 @@ const shops: ReadonlyArray<Shop> = [
 		sign: 'Pell Framing',
 		trade: 'The framer',
 		rule: 'No prices over the phone. Bring it in.',
-		wall: 'oklch(0.44 0.07 38)',
-		paint: 'oklch(0.33 0.05 160)',
-		upper: (
-			<>
-				<path d="M0 62H200V184H0Z" fill="oklch(0.44 0.07 38)" />
-				<path d="M0 54H200V66H0Z" fill="oklch(0.76 0.03 75)" />
-				<path
-					d="M10 66v7M30 66v7M50 66v7M70 66v7M90 66v7M110 66v7M130 66v7M150 66v7M170 66v7M190 66v7"
-					stroke="oklch(0.76 0.03 75)"
-					strokeWidth="6"
-				/>
-				<Sash x={34} y={102} />
-				<Sash x={85} y={102} lit />
-				<Sash x={136} y={102} />
-			</>
-		),
-		goods: (
-			<g fill="none">
-				<path d="M42 222V230M88 222V234M120 222V240" stroke={ink} />
-				<rect
-					x="22"
-					y="231"
-					width="40"
-					height="52"
-					fill="oklch(0.93 0.02 90)"
-					stroke="oklch(0.36 0.07 45)"
-					strokeWidth="6"
-				/>
-				<path
-					d="M29 271 40 255 48 264 55 257V275H29Z"
-					fill="oklch(0.5 0.08 200)"
-				/>
-				<rect
-					x="75"
-					y="236"
-					width="26"
-					height="26"
-					fill="oklch(0.72 0.11 30)"
-					stroke={ink}
-					strokeWidth="4"
-				/>
-				<circle cx="120" cy="254" r="11" fill="oklch(0.92 0.02 220)" />
-				<circle
-					cx="120"
-					cy="254"
-					r="12"
-					stroke="oklch(0.5 0.1 70)"
-					strokeWidth="4"
-				/>
-				<rect
-					x="78"
-					y="277"
-					width="50"
-					height="37"
-					stroke="oklch(0.42 0.08 60)"
-					strokeWidth="5"
-				/>
-				<rect x="86" y="285" width="34" height="21" stroke={ink} />
-				<path d="M24 316V296H66M66 296V316M24 303H66" stroke={ink} />
-			</g>
-		),
 		reply:
 			'We’d love to see it. We only price with the piece on the table, because the glass and the mat change everything. Thursday after two is quiet. Shall I keep you fifteen minutes?',
 		quietly: [
@@ -208,47 +49,6 @@ const shops: ReadonlyArray<Shop> = [
 		sign: 'Tully’s Bread',
 		trade: 'The baker',
 		rule: 'One rye stays behind the counter for Mr. Okafor until noon.',
-		wall: 'oklch(0.74 0.05 75)',
-		paint: 'oklch(0.4 0.1 25)',
-		awning: ['oklch(0.93 0.02 80)', 'oklch(0.55 0.14 28)'],
-		flip: true,
-		upper: (
-			<>
-				<path d="M148 28H170V74H148Z" fill="oklch(0.42 0.06 35)" />
-				<path d="M0 184V104L100 38 200 104V184Z" fill="oklch(0.74 0.05 75)" />
-				<path
-					d="M-4 108 100 39 204 108"
-					fill="none"
-					stroke="oklch(0.34 0.03 255)"
-					strokeWidth="9"
-				/>
-				<circle
-					cx="100"
-					cy="82"
-					r="11"
-					fill="oklch(0.3 0.04 255)"
-					stroke="oklch(0.9 0.02 80)"
-					strokeWidth="3"
-				/>
-				<Sash x={50} y={117} lit />
-				<Sash x={120} y={117} />
-			</>
-		),
-		goods: (
-			<g>
-				<path d="M12 270H136M12 308H136" stroke={ink} strokeWidth="4" />
-				<Loaf x={20} y={268} />
-				<Loaf x={56} y={268} />
-				<Loaf x={92} y={268} />
-				<Loaf x={20} y={306} />
-				<Loaf x={98} y={306} dark />
-				<path d="M58 306V288H82V306Z" fill="oklch(0.94 0.03 85)" />
-				<path d="M58 288 62 284H78L82 288" fill="oklch(0.84 0.05 80)" />
-				<path d="M112 287V278" stroke={ink} strokeWidth="1.5" />
-				<path d="M103 266H123V280H103Z" fill="oklch(0.97 0.01 90)" />
-				<path d="M106 271H120M106 275H115" stroke={ink} strokeWidth="1.5" />
-			</g>
-		),
 		reply:
 			'$7 a loaf, and Saturday’s fine as long as you tell me by Thursday at eight. I mix on Friday, and once it’s mixed it’s mixed.',
 		quietly: [
@@ -262,40 +62,6 @@ const shops: ReadonlyArray<Shop> = [
 		sign: 'Heel & Welt',
 		trade: 'The cobbler',
 		rule: 'If we can’t save them, you don’t pay for the bad news.',
-		wall: 'oklch(0.5 0.03 235)',
-		paint: 'oklch(0.3 0.04 250)',
-		upper: (
-			<>
-				<path
-					d="M136 28A17 17 0 1 0 154 46A14 14 0 0 1 136 28Z"
-					fill="oklch(0.95 0.03 90)"
-				/>
-				<path d="M0 118H200V184H0Z" fill="oklch(0.5 0.03 235)" />
-				<path d="M0 112H200V122H0Z" fill="oklch(0.36 0.03 245)" />
-				<Sash x={28} y={134} w={44} h={34} lit />
-				<path
-					d="M150 132V126M190 126H146"
-					stroke={ink}
-					strokeWidth="3"
-					fill="none"
-				/>
-				<path
-					d="M154 129H171V149C174 155 190 153 191 164H154Z"
-					fill="oklch(0.78 0.11 75)"
-				/>
-				<path d="M153 164H192V170H168L166 167V170H153Z" fill={ink} />
-			</>
-		),
-		goods: (
-			<g>
-				<path d="M12 264H136M12 308H136" stroke={ink} strokeWidth="4" />
-				<Boot x={18} y={262} color="oklch(0.42 0.09 40)" />
-				<Boot x={56} y={262} color="oklch(0.34 0.03 250)" />
-				<Boot x={96} y={262} color="oklch(0.55 0.11 55)" />
-				<Boot x={30} y={306} color="oklch(0.5 0.13 25)" />
-				<Boot x={82} y={306} color="oklch(0.44 0.07 140)" />
-			</g>
-		),
 		reply:
 			'New heels are $28. Saturday’s full and Tuesday isn’t. If they’re for a wedding or an interview, say so and I’ll stay late.',
 		quietly: [
@@ -309,40 +75,6 @@ const shops: ReadonlyArray<Shop> = [
 		sign: 'Spoke Lane',
 		trade: 'The bike shop',
 		rule: 'Kids’ bikes go to the front of the line.',
-		wall: 'oklch(0.62 0.07 45)',
-		paint: 'oklch(0.42 0.09 235)',
-		upper: (
-			<>
-				<path d="M8 88 24 32H176L192 88Z" fill="oklch(0.36 0.03 255)" />
-				<path d="M0 86H200V184H0Z" fill="oklch(0.62 0.07 45)" />
-				<path d="M0 82H200V91H0Z" fill="oklch(0.82 0.03 75)" />
-				<path d="M44 76V54L57 44 70 54V76Z" fill="oklch(0.82 0.03 75)" />
-				<path d="M50 76V57H64V76Z" fill={lamp} className="glow" />
-				<path d="M130 76V54L143 44 156 54V76Z" fill="oklch(0.82 0.03 75)" />
-				<path d="M136 76V57H150V76Z" fill="oklch(0.3 0.04 255)" />
-				<Sash x={26} y={108} w={26} />
-				<Sash x={87} y={108} w={26} />
-				<Sash x={148} y={108} w={26} lit />
-			</>
-		),
-		goods: (
-			<g fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round">
-				<circle cx="44" cy="286" r="22" />
-				<circle cx="104" cy="286" r="22" />
-				<path
-					d="M44 264V308M22 286H66M28 270 60 302M60 270 28 302M104 264V308M82 286H126M88 270 120 302M120 270 88 302"
-					strokeWidth=".8"
-				/>
-				<path
-					d="M44 286 58 252 72 286ZM58 252H94L72 286M91 244 104 286"
-					stroke="oklch(0.5 0.16 28)"
-					strokeWidth="4.5"
-					strokeLinejoin="round"
-				/>
-				<path d="M58 252 55 244M48 243H63M91 244 98 239M98 239H106" />
-				<circle cx="72" cy="286" r="5" fill={ink} />
-			</g>
-		),
 		reply:
 			'A tune-up is $65. If it’s a kid’s bike, yes, it’ll be ready Friday after school. If it’s yours, the first free stand is Tuesday.',
 		quietly: [
@@ -356,53 +88,6 @@ const shops: ReadonlyArray<Shop> = [
 		sign: 'Marsh & Webb',
 		trade: 'The upholsterer',
 		rule: 'Bring your own fabric. Bring one yard more than you think.',
-		wall: 'oklch(0.42 0.05 165)',
-		paint: 'oklch(0.72 0.1 78)',
-		flip: true,
-		upper: (
-			<>
-				<path
-					d="M0 92H36V74H70V56H130V74H164V92H200V184H0Z"
-					fill="oklch(0.42 0.05 165)"
-				/>
-				<path
-					d="M0 92H36V74H70V56H130V74H164V92H200"
-					fill="none"
-					stroke="oklch(0.8 0.04 85)"
-					strokeWidth="6"
-				/>
-				<Sash x={38} y={112} lit />
-				<Sash x={132} y={112} lit />
-				<rect x="86" y="78" width="28" height="28" fill="oklch(0.8 0.04 85)" />
-				<path d="M93 92 100 85 107 92 100 99Z" fill="oklch(0.42 0.05 165)" />
-			</>
-		),
-		goods: (
-			<g>
-				<path
-					d="M42 298V256C42 238 104 238 104 256V298Z"
-					fill="oklch(0.5 0.13 22)"
-				/>
-				<path
-					d="M30 304V278C30 266 48 266 48 278V286H98V278C98 266 116 266 116 278V304Z"
-					fill="oklch(0.6 0.14 25)"
-				/>
-				<path
-					d="M48 286C60 281 86 281 98 286V294H48Z"
-					fill="oklch(0.68 0.13 28)"
-				/>
-				<path d="M36 304V314M110 304V314" stroke={ink} strokeWidth="5" />
-				<g fill={ink}>
-					<circle cx="60" cy="258" r="2" />
-					<circle cx="73" cy="258" r="2" />
-					<circle cx="86" cy="258" r="2" />
-					<circle cx="66" cy="269" r="2" />
-					<circle cx="80" cy="269" r="2" />
-				</g>
-				<path d="M18 314V238H26V314Z" fill="oklch(0.46 0.09 235)" />
-				<path d="M122 314V230H131V314Z" fill="oklch(0.5 0.09 145)" />
-			</g>
-		),
 		reply:
 			'I won’t make Saturday, and I’d rather say so now. Dining seats are about $90 each and I’m three weeks out. Send me a photo of the underside and I’ll firm that up.',
 		quietly: [
@@ -416,46 +101,6 @@ const shops: ReadonlyArray<Shop> = [
 		sign: 'Fern & Daughter',
 		trade: 'The florist',
 		rule: 'You pick the colors. We pick the flowers.',
-		wall: 'oklch(0.82 0.03 85)',
-		paint: 'oklch(0.36 0.06 150)',
-		awning: ['oklch(0.92 0.02 110)', 'oklch(0.48 0.09 150)'],
-		upper: (
-			<>
-				<path d="M0 108 22 58H178L200 108Z" fill="oklch(0.42 0.05 30)" />
-				<path d="M0 106H200V184H0Z" fill="oklch(0.82 0.03 85)" />
-				<path d="M78 106V74L100 56 122 74V106Z" fill="oklch(0.9 0.02 85)" />
-				<path d="M90 100V78H110V100Z" fill={lamp} className="glow" />
-				<Sash x={38} y={124} h={40} />
-				<Sash x={130} y={124} h={40} lit />
-				<g fill="oklch(0.45 0.09 145)">
-					<path d="M0 184V112C10 118 7 130 14 138S10 158 18 166 16 180 22 184Z" />
-					<circle cx="13" cy="128" r="6" />
-					<circle cx="18" cy="152" r="6" />
-					<circle cx="22" cy="172" r="6" />
-				</g>
-			</>
-		),
-		goods: (
-			<g>
-				{[30, 74, 118].map((x, i) => (
-					<g key={x} transform={`translate(${x} ${i === 1 ? 312 : 314})`}>
-						<path
-							d="M-2-24-9-50M0-24V-58M2-24 9-48M0-24-4-44"
-							stroke="oklch(0.42 0.09 145)"
-							strokeWidth="2.5"
-						/>
-						<g fill={flowerColors[i]} stroke="oklch(0.27 0.035 50 / .3)">
-							<circle cx="-10" cy="-52" r="7" />
-							<circle cx="1" cy="-61" r="7.5" />
-							<circle cx="10" cy="-49" r="7" />
-							<circle cx="-2" cy="-44" r="6" />
-						</g>
-						<path d="M-13-28H13L9 0H-9Z" fill="oklch(0.5 0.03 235)" />
-						<path d="M-13-28H13V-24H-12Z" fill="oklch(0.68 0.03 235)" />
-					</g>
-				))}
-			</g>
-		),
 		reply:
 			'From $55, and yes. Tell me the colors and who it’s for. I choose the stems on Saturday morning from whatever came in looking best.',
 		quietly: [
@@ -466,100 +111,17 @@ const shops: ReadonlyArray<Shop> = [
 	},
 ]
 
-function Shopfront(props: { shop: Shop; label?: string }) {
-	const { shop } = props
-	const flip = shop.flip ? 'translate(200 0) scale(-1 1)' : undefined
+// Each shop occupies one sixth of the same continuous street scene.
+function Shopfront(props: { index: number; label?: string }) {
 	return (
-		<svg
-			viewBox="0 0 200 340"
+		<img
+			src={publicAsset('/images/for/small-business.webp')}
+			width={2172}
+			height={724}
+			alt={props.label ?? ''}
 			css={shopfrontCss}
-			{...(props.label
-				? { role: 'img', 'aria-label': props.label }
-				: { 'aria-hidden': true })}
-		>
-			<g fill="oklch(0.95 0.03 90)">
-				<circle cx="26" cy="22" r="1.5" />
-				<circle cx="92" cy="14" r="1.1" />
-				<circle cx="178" cy="26" r="1.3" />
-			</g>
-			{shop.upper}
-			<rect y="184" width="200" height="156" fill={shop.paint} />
-			<g transform={flip}>
-				<rect
-					x="12"
-					y="222"
-					width="124"
-					height="94"
-					fill="oklch(0.3 0.04 255)"
-				/>
-				<rect
-					x="150"
-					y="222"
-					width="38"
-					height="118"
-					fill="oklch(0 0 0 / .22)"
-				/>
-				<rect
-					x="156"
-					y="230"
-					width="26"
-					height="66"
-					fill="oklch(0.3 0.04 255)"
-				/>
-				<g className="glow">
-					<rect x="12" y="222" width="124" height="94" fill={lamp} />
-					<path
-						d="M74 222 122 316H26Z"
-						fill="oklch(0.95 0.08 90)"
-						opacity=".55"
-					/>
-					<rect x="156" y="230" width="26" height="66" fill={lamp} />
-				</g>
-				{shop.goods}
-				<rect
-					x="12"
-					y="222"
-					width="124"
-					height="94"
-					fill="none"
-					stroke="oklch(0 0 0 / .35)"
-					strokeWidth="3"
-				/>
-				<circle cx="154" cy="306" r="2.5" fill="oklch(0.82 0.1 82)" />
-				<path
-					d="M163 247H175V256H163ZM163 247 169 241 175 247"
-					fill="oklch(0.97 0.01 90)"
-					stroke={ink}
-				/>
-			</g>
-			{shop.awning ? (
-				<g>
-					{Array.from({ length: 10 }, (_, i) => (
-						<path
-							key={i}
-							d={`M${i * 20} 211H${i * 20 + 20}V226A10 7 0 0 1 ${i * 20} 226Z`}
-							fill={shop.awning?.[i % 2]}
-						/>
-					))}
-				</g>
-			) : null}
-			<rect
-				y="184"
-				width="200"
-				height="28"
-				fill={shop.paint}
-				stroke="oklch(0 0 0 / .25)"
-			/>
-			<text
-				x="100"
-				y="204.5"
-				css={signTextCss}
-				fill={shop.key === 'upholsterer' ? ink : 'oklch(0.96 0.03 88)'}
-			>
-				{shop.sign}
-			</text>
-			<path d="M0 337H200V340H0Z" fill="oklch(0 0 0 / .35)" />
-		</svg>
+			style={{ objectPosition: `${props.index * 20}% center` }}
+		/>
 	)
 }
 
@@ -568,7 +130,7 @@ function Street() {
 		<ul css={streetCss}>
 			{shops.map((shop, i) => (
 				<li key={shop.key} style={{ '--i': String(i) } as CSSProperties}>
-					<Shopfront shop={shop} />
+					<Shopfront index={i} />
 					<div css={pavementCss}>
 						<h2>{shop.trade}</h2>
 						<p>{shop.rule}</p>
@@ -655,7 +217,7 @@ export function Page() {
 				slug="small-business"
 				layout="stack"
 				action="Start with your oddest rule"
-				lead="You have rules no software company would think to ask about, and your regulars come back because of them. Tell your agent how your place works. Kody runs the quoting, booking, reminders and reordering by your rules, behind the counter and out of your way."
+				lead="The last loaf of rye is Mr. Okafor’s until noon. No booking app would think to ask about that. Tell your agent once and Kody keeps it off the order form every morning."
 				visual={<Street />}
 			/>
 
@@ -691,7 +253,7 @@ export function Page() {
 					<div css={cornerCss}>
 						<Shopfront
 							key={shop?.key}
-							shop={shop as Shop}
+							index={open}
 							label={`${shop?.sign}, lit up at dusk`}
 						/>
 					</div>
@@ -853,23 +415,14 @@ export function Page() {
 	)
 }
 
-const lightUp = keyframes({ from: { opacity: 0 } })
+const lightUp = keyframes({ from: { filter: 'brightness(.42) saturate(.6)' } })
 const shopfrontCss: CSSObject = {
 	display: 'block',
 	width: '100%',
 	height: 'auto',
-	background:
-		'linear-gradient(oklch(0.38 0.08 262), oklch(0.56 0.075 245) 20%, oklch(0.8 0.085 62) 40%)',
-	'& .glow': {
-		animation: `${lightUp} .5s ease-out backwards`,
-		animationDelay: 'calc(var(--i, 0) * .38s + .3s)',
-	},
-}
-const signTextCss: CSSObject = {
-	fontFamily: 'var(--font-display)',
-	fontSize: 18,
-	textAnchor: 'middle',
-	fontWeight: 650,
+	aspectRatio: '1 / 2',
+	objectFit: 'cover',
+	animation: `${lightUp} .82s ease-out calc(var(--i,0) * .16s) backwards`,
 }
 const streetCss: CSSObject = {
 	display: 'grid',
@@ -1048,7 +601,7 @@ const questionCss: CSSObject = {
 const cornerCss: CSSObject = {
 	overflow: 'hidden',
 	borderRadius: '.75rem',
-	'@media (max-width: 820px)': { maxWidth: '13rem' },
+	'@media (max-width: 820px)': { maxWidth: '10rem' },
 }
 const answerCss: CSSObject = { display: 'grid', gap: spacing.lg }
 const askedCss: CSSObject = {

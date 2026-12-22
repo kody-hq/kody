@@ -43,7 +43,7 @@ const call: ReadonlyArray<{
 	},
 	{
 		time: '04:10',
-		heard: '“We can’t sign anything new until April.”',
+		heard: '“April 10 is the first day we can sign.”',
 		became: 'Close date moves to April 10',
 		detail: 'It was March 27, because March 27 was a Friday.',
 		turns: [
@@ -67,7 +67,7 @@ const call: ReadonlyArray<{
 	},
 	{
 		time: '19:05',
-		heard: '“Rukmini in security will have opinions.”',
+		heard: '“Rukmini checks security before Martin signs.”',
 		became: 'Rukmini joins the deal',
 		detail: 'Your last set of security answers is ready for her.',
 		turns: [
@@ -353,7 +353,7 @@ export function Page() {
 				slug="sales"
 				layout="stack"
 				action="Start with your next call"
-				lead="Your buyer tells you the close date, the budget and who else gets a vote. Kody gives your agent what it needs to catch all of it, update the CRM and get the next email ready while you’re walking to lunch."
+				lead="When Thea says she can sign up to forty thousand, you keep listening. Your agent updates the CRM and drafts two proposals on Kody. One Thea can sign, one she can take to Martin."
 				visual={<CallRecording />}
 			/>
 
@@ -400,7 +400,7 @@ export function Page() {
 
 			<ForSection
 				title="Then Thea goes quiet for eleven days"
-				lead="Proposal sent, two follow-ups, nothing back. Most silent deals get “circling back” until somebody gives up. Yours gets watched for a reason to write that Thea would care about."
+				lead="Two follow-ups, nothing back. Before you send a third, your agent spots a reason Thea might actually want to hear from you."
 			>
 				<div css={quietCss}>
 					<div css={quietChartCss}>
@@ -531,7 +531,15 @@ export function Page() {
 const narrowCall = '@media (max-width: 1000px)'
 const narrow = '@media (max-width: 860px)'
 
-const speak = keyframes({ from: { opacity: 0, scale: '0.05' } })
+const speak = keyframes({
+	from: { opacity: 0, scale: '0.05' },
+	'65%': { scale: '1.08' },
+})
+const listen = keyframes({
+	from: { opacity: 0 },
+	'15%, 60%': { opacity: 1 },
+	to: { opacity: 0 },
+})
 const land = keyframes({ from: { opacity: 0, translate: '0 8px' } })
 const drop = keyframes({ from: { opacity: 0, translate: '0 -18px' } })
 
@@ -611,6 +619,19 @@ const waveCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	height: 232,
+	position: 'relative',
+	background:
+		'linear-gradient(var(--for-line),var(--for-line)) center / 100% 1px no-repeat',
+	'&::after': {
+		content: '""',
+		position: 'absolute',
+		inset: 0,
+		borderLeft: '2px solid var(--for-accent)',
+		opacity: 0,
+		background:
+			'linear-gradient(to right, color-mix(in oklab, var(--for-accent) 8%, transparent), transparent 80%)',
+		animation: `${listen} .85s ease-in-out var(--delay) backwards`,
+	},
 	'& i': {
 		flex: '1 1 0',
 		marginInline: '1px',
@@ -627,6 +648,12 @@ const waveCss: CSSObject = {
 		gridColumn: 1,
 		gridRow: '1 / span 2',
 		flexDirection: 'column',
+		backgroundSize: '1px 100%',
+		'&::after': {
+			borderLeft: 0,
+			borderTop: '2px solid var(--for-accent)',
+			background: 'none',
+		},
 		height: 'auto',
 		'& i': {
 			marginInline: 0,

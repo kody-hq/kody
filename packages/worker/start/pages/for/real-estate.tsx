@@ -28,6 +28,7 @@ function Pane(props: { x: number; y: number; w: number; h: number }) {
 	const { x, y, w, h } = props
 	return (
 		<g>
+			<rect x={x + 3} y={y + 4} width={w} height={h} fill={ink} opacity=".2" />
 			<rect x={x} y={y} width={w} height={h} fill={trim} />
 			<rect
 				x={x + 3}
@@ -35,6 +36,11 @@ function Pane(props: { x: number; y: number; w: number; h: number }) {
 				width={w - 6}
 				height={h - 6}
 				className="glass"
+			/>
+			<path
+				d={`M${x + 3} ${y + 3}h${w - 6}L${x + 3} ${y + h - 7}Z`}
+				fill="white"
+				opacity=".18"
 			/>
 			<path
 				d={`M${x + w / 2} ${y}V${y + h}M${x} ${y + h / 2}H${x + w}`}
@@ -72,11 +78,22 @@ function Door(props: { x: number; y: number; h: number; fill: string }) {
 	)
 }
 
+const arrive = keyframes({
+	from: { transform: 'scale(1.04)', transformOrigin: '65% 60%' },
+})
+const wag = keyframes({
+	from: { transform: 'rotate(-20deg)' },
+	to: { transform: 'rotate(20deg)' },
+})
 function Dog() {
 	return (
 		<g>
 			<path
 				d="M11 40C2 40-3 33-1 25"
+				css={{
+					transformOrigin: '11px 40px',
+					animation: `${wag} .22s ease-in-out .8s 10 alternate`,
+				}}
 				fill="none"
 				stroke={coat}
 				strokeWidth="5"
@@ -334,7 +351,17 @@ function BeeHouse() {
 function Lot(props: { children: ReactNode; string?: boolean }) {
 	return (
 		<svg viewBox="0 0 200 250" aria-hidden css={lotCss}>
-			{props.children}
+			<path
+				d="M0 193Q36 180 75 185T200 193V220H0Z"
+				fill="light-dark(#a2c99a,#324f46)"
+			/>
+			<path
+				d="M0 208Q54 218 100 202T200 208V220H0Z"
+				fill="light-dark(#7ca978,#284136)"
+			/>
+			<g css={{ filter: 'drop-shadow(5px 4px 0 rgb(13 46 39 / .14))' }}>
+				{props.children}
+			</g>
 			<path d="M0 220H200V250H0Z" className="walk" />
 			<path d="M0 220H200M66 220V250M133 220V250" className="seam" />
 			{props.string ? (
@@ -670,12 +697,41 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="real-estate"
-				layout="stack"
+
 				action="Start with one buyer"
-				lead="You remember the dog’s name and the piano. Kody gives your agent what it needs to build software that remembers too, then chases the feedback, watches the deadlines and keeps you in touch after the keys change hands."
-				visual={<Street />}
+				lead="Ned needs a four-foot fence for Biscuit. Ottoline needs a front door wide enough for an upright piano. Tell your agent once and the software you build on Kody checks the details before you book a showing."
+				visual={
+					<div
+						css={{
+							overflow: 'hidden',
+							borderRadius: '50% 50% .65rem .65rem / 22% 22% .65rem .65rem',
+						}}
+					>
+						<img
+							width="1152"
+							height="768"
+							src="/images/for/real-estate.webp"
+							alt="Biscuit at the gate of a white picket fence on moving day"
+							css={{
+								width: '100%',
+								height: 'auto',
+								aspectRatio: '1.12',
+								display: 'block',
+								objectFit: 'cover',
+								objectPosition: '56% 50%',
+								animation: `${arrive} 4s ease-out backwards`,
+							}}
+						/>
+					</div>
+				}
 			/>
 
+			<ForSection
+				tone="panel"
+				title="Six buyers, six different reasons to skip a showing"
+			>
+				<Street />
+			</ForSection>
 			<ForSection
 				title="Walk the house once, talking"
 				lead="You already say everything a listing needs on the way from the front door to the basement. Say it to your phone and the prep packet gets built from it, sorted by who has to do something."
@@ -896,6 +952,7 @@ const hangCss: CSSObject = {
 	transformOrigin: '50% 0',
 	animation: `${swing} 1.9s ease-in-out backwards`,
 	paddingInline: spacing.xs,
+	filter: 'drop-shadow(0 7px 4px rgb(34 30 12 / .10))',
 	'&::before': {
 		content: '""',
 		display: 'block',
@@ -913,7 +970,7 @@ const tagCss: CSSObject = {
 	marginTop: `calc(${spacing.sm} * -1)`,
 	padding: `${spacing.lg} ${spacing.md} ${spacing.md}`,
 	clipPath: 'polygon(16% 0, 84% 0, 100% 1.4rem, 100% 100%, 0 100%, 0 1.4rem)',
-	background: 'oklch(0.89 0.1 90)',
+	background: 'linear-gradient(112deg, #f8e6b9, #f2d58e 60%, #dfb968)',
 	color: ink,
 	fontSize: '.9rem',
 	lineHeight: 1.4,
@@ -926,6 +983,7 @@ const tagCss: CSSObject = {
 		height: 8,
 		borderRadius: '50%',
 		background: ink,
+		boxShadow: '0 0 0 3px #b78d44, 0 0 0 4px #fff1cc',
 	},
 	'& strong': { display: 'block', fontSize: '1rem', lineHeight: 1.25 },
 	'& p': { marginTop: spacing.xs },

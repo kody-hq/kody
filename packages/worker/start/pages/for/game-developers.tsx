@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -198,9 +199,6 @@ function hills(width: number, base: number, height: number, seed: number) {
 	}).join('')
 }
 
-const cloudPath =
-	'M6 0h10v2h6v2h6v2h4v3H0V6h2V4h4zM40 8h8v2h6v3H34v-3h6z' as const
-
 const grassPath = (x: number, y: number, w: number) =>
 	`M${x} ${y}h${w}v3h-${w}z` +
 	Array.from({ length: Math.floor(w / 6) }, (_, i) =>
@@ -219,10 +217,20 @@ function Ground(props: {
 	const { x, y, w, h } = props
 	return (
 		<g>
-			<rect x={x} y={y} width={w} height={h} fill={ink.u} />
+			<rect x={x} y={y} width={w} height={h} fill="oklch(.3 .054 313)" />
+			<path d={`M${x} ${y + 2}h${w}v3h-${w}z`} fill="oklch(.23 .045 293)" />
+			{h > 16 ? (
+				<path
+					d={Array.from({ length: Math.floor(w / 7) }, (_, i) => {
+						const left = x + i * 7
+						return `M${left} ${y + 14 + (i % 3)}h4v1h-4zM${left + 3} ${y + 20 - (i % 2)}h2v2h-2z`
+					}).join('')}
+					fill="oklch(.39 .063 304)"
+				/>
+			) : null}
 			<path
 				d={`M${x + 5} ${y + h - 3}h4v1h-4zM${x + w - 9} ${y + 7}h3v1h-3zM${x + w - 12} ${y + h - 2}h5v1h-5z`}
-				fill={ink.t}
+				fill="oklch(.43 .067 312)"
 			/>
 			<path d={grassPath(x, y, w)} className="grass" />
 			<rect x={x} y={y} width={w} height="1" className="blade" />
@@ -236,10 +244,10 @@ function Ground(props: {
 }
 
 const letters = [
-	[86, 41],
-	[98, 33],
-	[162, 34],
-	[176, 42],
+	[86, 41, '1.65s'],
+	[98, 33, '1.78s'],
+	[162, 34, '2.56s'],
+	[176, 42, '2.67s'],
 ] as const
 
 /** The hero level: every platform is a chore between you and launch. */
@@ -253,18 +261,17 @@ function Level() {
 				aria-label="A pixel-art level. A snail with a postbox for a shell crosses platforms named Friday’s build, 41 playtest notes and Store page in 5 languages, passes a beetle sitting on a crash log, and reaches a small post office marked Launch week."
 				css={levelCss}
 			>
-				<rect width="288" height="116" className="sky" />
-				<rect y="52" width="288" height="64" className="skyLow" />
-				<path d={disc(42, 24, 11)} className="sun" />
-				<path d={cloudPath} className="cloud" transform="translate(84 10)" />
-				<path d={cloudPath} className="cloud" transform="translate(206 16)" />
-				<path d={hills(288, 104, 22, 1)} className="hillFar" />
-				<path d={hills(288, 108, 12, 4)} className="hillNear" />
-				<rect y="103" width="288" height="13" className="water" />
-				<path
-					d="M76 106h9v1h-9zM90 110h7v1h-7zM196 106h8v1h-8zM205 111h10v1h-10z"
-					className="ripple"
+				<image
+					href={publicAsset('/images/for/game-developers.webp')}
+					width="288"
+					height="116"
 				/>
+				<g css={glimmerCss}>
+					<path
+						d="M69 14h3v1h-3zM70 13h1v3h-1zM182 22h3v1h-3zM183 21h1v3h-1zM231 12h3v1h-3zM232 11h1v3h-1z"
+						fill={ink.w}
+					/>
+				</g>
 				<path
 					d="M14 84h1v8h-1zM17 80h1v12h-1zM16 76h3v5h-3zM11 87h1v5h-1zM180 83h1v9h-1zM179 79h3v5h-3zM184 86h1v6h-1z"
 					className="reed"
@@ -273,12 +280,14 @@ function Level() {
 				<Ground x={104} y={92} w={86} h={24} label="Crash in the drain room" />
 				<Ground x={222} y={92} w={66} h={24} label="Launch week" />
 				<Ground x={34} y={64} w={52} h={14} label="Friday’s build" />
-				<Ground x={98} y={49} w={62} h={14} label="41 playtest notes" />
-				<Ground x={166} y={61} w={78} h={14} label="Store page, 5 languages" />
+				<Ground x={94} y={49} w={62} h={14} label="41 playtest notes" />
+				<Ground x={162} y={61} w={64} h={14} label="Store page, 5 languages" />
 				<Pix art={beetle} x={141} y={80} />
 				<Pix art={postOffice} x={252} y={61} />
-				{letters.map(([x, y]) => (
-					<Pix key={x} art={letter} x={x} y={y} />
+				{letters.map(([x, y, delay]) => (
+					<g key={x} css={letterCss} style={{ animationDelay: delay }}>
+						<Pix art={letter} x={x} y={y} />
+					</g>
 				))}
 				<g css={runnerCss}>
 					<Pix art={snail} />
@@ -602,13 +611,13 @@ export function Page() {
 				slug="game-developers"
 				layout="stack"
 				action="Hand over your next playtest"
-				lead="You sat down to fix one jump. Then the export failed, Discord filled up with clips and the store page needed German. Describe how you want all that handled, and your agent builds the software for it on Kody, around your game."
+				lead="You sat down to fix one jump. Forty-one Discord messages later, you’re still looking for the clip. Have your agent build a playtest map on Kody that pins each bug to the room, the build and the moment it happened."
 				visual={<Level />}
 			/>
 
 			<ForSection
 				tone="panel"
-				title="Forty-one messages about the drain room, and one ceiling bug"
+				title="One snail stuck to the ceiling"
 				lead="Say your game is Slow Post, about a snail who delivers the mail. Testers tell you how it felt, and you need the room, the build and the steps. Your software sorts the channel as messages land and draws you the map."
 			>
 				<div css={roomLayoutCss}>
@@ -840,6 +849,8 @@ export function Page() {
 
 const levelScrollCss: CSSObject = {
 	overflowX: 'auto',
+	borderRadius: '12px',
+	boxShadow: '0 18px 36px -22px oklch(.18 .09 270 / .6)',
 	// On phones the level runs off the right edge and scrolls sideways.
 	'@media (max-width: 860px)': {
 		marginInline: `calc(${spacing.lg} * -1)`,
@@ -852,26 +863,11 @@ const levelCss: CSSObject = {
 	minWidth: '920px',
 	height: 'auto',
 	shapeRendering: 'crispEdges',
-	'& .sky': { fill: 'light-dark(oklch(0.87 0.06 215), oklch(0.27 0.06 265))' },
-	'& .skyLow': {
-		fill: 'light-dark(oklch(0.91 0.05 205), oklch(0.32 0.065 260))',
-	},
-	'& .sun': { fill: 'light-dark(oklch(0.92 0.13 95), oklch(0.93 0.04 95))' },
-	'& .cloud': { fill: 'light-dark(oklch(0.98 0.01 215), oklch(0.4 0.06 262))' },
-	'& .hillFar': {
-		fill: 'light-dark(oklch(0.78 0.07 190), oklch(0.36 0.06 235))',
-	},
-	'& .hillNear': {
-		fill: 'light-dark(oklch(0.69 0.09 175), oklch(0.3 0.055 215))',
-	},
-	'& .water': { fill: 'light-dark(oklch(0.62 0.1 225), oklch(0.42 0.09 245))' },
-	'& .ripple': {
-		fill: 'light-dark(oklch(0.85 0.06 215), oklch(0.62 0.09 235))',
-	},
+	background: 'oklch(.3 .11 265)',
 	'& .reed': { fill: 'light-dark(oklch(0.45 0.09 150), oklch(0.5 0.08 160))' },
-	'& .grass': { fill: 'light-dark(oklch(0.6 0.14 145), oklch(0.52 0.12 155))' },
+	'& .grass': { fill: 'oklch(.5 .092 186)' },
 	'& .blade': {
-		fill: 'light-dark(oklch(0.78 0.15 135), oklch(0.68 0.13 150))',
+		fill: 'oklch(.8 .115 160)',
 	},
 	'& .label': {
 		fill: 'oklch(0.97 0.02 90)',
@@ -890,9 +886,27 @@ const run = keyframes({
 	'42%, 50%': { transform: 'translate(114px, 31px)' },
 	'58%': { transform: 'translate(152px, 20px)' },
 	'64%, 74%': { transform: 'translate(190px, 43px)' },
-	'84%': { transform: 'translate(216px, 38px)' },
+	'84%': { transform: 'translate(227px, 32px)' },
 	'92%': { transform: 'translate(227px, 74px)' },
 })
+// The mail pops up in pairs as the snail clears each gap.
+const pickup = keyframes({
+	'45%': { transform: 'translateY(-9px)' },
+	'75%': { transform: 'translateY(-7px)' },
+})
+const letterCss: CSSObject = {
+	'@media (min-width: 861px)': {
+		animation: `${pickup} .5s steps(4) backwards`,
+	},
+}
+const glimmer = keyframes({
+	'0%, 100%': { opacity: 0.2 },
+	'45%': { opacity: 1 },
+})
+const glimmerCss: CSSObject = {
+	opacity: 0.2,
+	animation: `${glimmer} 2.1s steps(5) 2`,
+}
 const runnerCss: CSSObject = {
 	transform: 'translate(227px, 74px)',
 	animation: `${run} 3.8s .4s linear backwards`,

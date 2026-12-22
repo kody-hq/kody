@@ -26,7 +26,11 @@ const ride = keyframes({
 	'93%': { opacity: 1 },
 	'100%': { offsetDistance: '100%', opacity: 0 },
 })
-const jot = keyframes({ from: { opacity: 0 } })
+const jot = keyframes({
+	from: { clipPath: 'inset(-8px 100% -8px -8px)' },
+	to: { clipPath: 'inset(-8px)' },
+})
+const circleDecision = keyframes({ from: { strokeDashoffset: 1 } })
 
 const boardCss: CSSObject = {
 	display: 'block',
@@ -38,7 +42,9 @@ const boardCss: CSSObject = {
 		fill: 'light-dark(oklch(0.995 0.002 215), oklch(0.29 0.028 180))',
 		stroke: 'light-dark(oklch(0.8 0.012 220), oklch(0.46 0.03 70))',
 		strokeWidth: 5,
+		filter: 'drop-shadow(0px 7px 6px rgb(0 0 0 / .1))',
 	},
+
 	'& .tray': {
 		fill: 'light-dark(oklch(0.8 0.012 220), oklch(0.46 0.03 70))',
 	},
@@ -59,6 +65,10 @@ const boardCss: CSSObject = {
 	},
 	'& .redText text, & text.redText': { fill: 'var(--for-accent)' },
 	'& .jot': { animation: `${jot} .5s ease-out backwards` },
+	'& .ring': {
+		strokeDasharray: 1,
+		animation: `${circleDecision} .62s ease-out 1.5s backwards`,
+	},
 	'& .track': {
 		fill: 'none',
 		stroke: 'var(--for-accent)',
@@ -100,7 +110,7 @@ const exceptions = [
 		rotate: -2,
 	},
 	{ at: [48, 440], lines: ['no W-9? start over'], rotate: 2 },
-	{ at: [374, 445], lines: ['Acme: net 45,', 'don’t ask'], rotate: -3 },
+	{ at: [374, 440], lines: ['Acme: net 45,', 'don’t ask'], rotate: -3 },
 ] as const
 
 /** Marker lettering: each character leans and drifts a little, always the same. */
@@ -136,6 +146,18 @@ function Whiteboard() {
 			<rect className="board" x="4" y="4" width="512" height="474" rx="9" />
 			<rect className="tray" x="330" y="478" width="150" height="9" rx="2" />
 
+			<g aria-hidden="true" transform="translate(-12 0)">
+				<rect x="347" y="466" width="76" height="11" rx="3" fill="var(--ink)" />
+				<rect x="354" y="467" width="54" height="9" rx="1" fill="white" />
+				<rect
+					x="411"
+					y="466"
+					width="12"
+					height="11"
+					rx="2"
+					fill="var(--for-accent)"
+				/>
+			</g>
 			<g>
 				<g className="marker">
 					<path d={sketchBox(30, 30, 180, 50)} />
@@ -159,9 +181,9 @@ function Whiteboard() {
 					style={{ animationDelay: '.3s' }}
 				/>
 				<path
-					className="marker red jot"
+					className="marker red ring"
+					pathLength="1"
 					d="M290 204C288 164 442 160 446 204S300 256 289 212C286 182 380 164 420 174"
-					style={{ animationDelay: '1.5s' }}
 				/>
 				<path
 					className="marker red jot"
@@ -587,7 +609,7 @@ export function Page() {
 			<ForHero
 				slug="operations"
 				action="Start with your messiest process"
-				lead="You already know how it works, red marker and all. Explain it to your agent the way you’d explain it to a new hire, and Kody runs it. Requests move, the right person gets asked, and you stop being the one who remembers."
+				lead="Carol signs off on anything over $5,000. She’s on vacation. Now what? Walk your agent through the red notes on the whiteboard. Kody routes the request to Neha and knows when to wait for Carol."
 				visual={<Whiteboard />}
 			/>
 
@@ -595,10 +617,9 @@ export function Page() {
 				<div css={scriptHeadCss}>
 					<h2>The exceptions are the process</h2>
 					<p>
-						Anyone can automate “request, approve, order.” Workflow builders
-						charge you a new branch for every “unless,” so the unlesses stay in
-						your head. Here, each one is a sentence, and the sentences are what
-						runs.
+						The handbook says “request, approve, order.” The rest is scattered
+						across a meeting, a text and the margins of the board. Here’s what
+						your agent needs to hear.
 					</p>
 				</div>
 				<ol css={scriptCss}>

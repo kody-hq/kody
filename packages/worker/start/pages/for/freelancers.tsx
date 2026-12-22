@@ -22,7 +22,7 @@ const ink = 'oklch(0.25 0.035 272)'
 const softInk = 'oklch(0.45 0.03 272)'
 const pencil = 'oklch(0.45 0.18 268)'
 const sheet = {
-	white: 'oklch(0.99 0.004 270)',
+	white: 'light-dark(oklch(.99 .004 270), oklch(.937 .014 267))',
 	canary: 'oklch(0.93 0.095 98)',
 	pink: 'oklch(0.86 0.075 358)',
 }
@@ -99,7 +99,12 @@ function Chore(props: { order: number; children: ReactNode }) {
 					{props.children}
 				</s>
 			</span>
-			<span className="handled">handled</span>
+			<span
+				className="handled"
+				style={{ animationDelay: `${1 + props.order * 0.5}s` }}
+			>
+				handled
+			</span>
 		</p>
 	)
 }
@@ -428,7 +433,7 @@ export function Page() {
 			<ForHero
 				slug="freelancers"
 				action="Send your next invoice"
-				lead="Every invoice has a second one hiding inside it, made of proposals, awkward emails and half-remembered hours nobody pays you for. Tell Kody how you like that part done, and your agent builds the software that does it."
+				lead="The seventh tea tin took an afternoon to draw. Collecting the extra $800 could take all month. Show your agent how you price extras and let Kody handle the quote, the invoice and the follow-up."
 				visual={<Invoice />}
 			/>
 
@@ -587,6 +592,10 @@ export function Page() {
 
 const strike = keyframes({ from: { backgroundSize: '0% 2px' } })
 
+const stamp = keyframes({
+	from: { opacity: 0, transform: 'scale(1.16) rotate(-5deg)' },
+	'65%': { opacity: 1, transform: 'scale(.94)' },
+})
 const padCss: CSSObject = {
 	position: 'relative',
 	maxWidth: '35rem',
@@ -608,7 +617,15 @@ const invoiceCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.lg,
 	padding: `clamp(${spacing.lg}, 4vw, calc(${spacing.xl} * 1.25))`,
-	background: sheet.white,
+	background: `linear-gradient(175deg, transparent 74%, oklch(.95 .015 270 / .63)), ${sheet.white}`,
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		inset: '10px 0 auto',
+		height: '1px',
+		background:
+			'repeating-linear-gradient(90deg, rgb(20 36 56 / .26) 0 3px, transparent 3px 7px)',
+	},
 	color: ink,
 	boxShadow: '0 1px 2px rgb(0 0 0 / .14), 0 24px 40px -28px rgb(0 0 0 / .5)',
 }
@@ -664,7 +681,21 @@ const choreCss: CSSObject = {
 		backgroundSize: '100% 1.5px',
 		animation: `${strike} .45s ease-out backwards`,
 	},
-	'& .handled': { fontWeight: 600 },
+	'& .handled': {
+		fontWeight: 650,
+		animation: `${stamp} .27s ease-out backwards`,
+		whiteSpace: 'nowrap',
+		'&::before': {
+			content: '""',
+			display: 'inline-block',
+			width: '.7em',
+			height: '.36em',
+			borderLeft: '2px solid',
+			borderBottom: '2px solid',
+			transform: 'translateY(-.2em) rotate(-45deg)',
+			marginRight: spacing.xs,
+		},
+	},
 }
 const totalCss: CSSObject = {
 	display: 'flex',

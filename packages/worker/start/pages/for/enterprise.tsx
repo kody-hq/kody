@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -21,285 +22,16 @@ const palette: ForPalette = {
 
 /* ---------- The building, cut in half ---------- */
 
-const floorHeight = 128
-const roofLine = 92
-const floorTop = (index: number) => roofLine + index * floorHeight
-
-/** Feet at the origin, so people stand on whatever they are placed on. */
-function Person(props: {
-	x: number
-	y: number
-	shirt: string
-	flip?: boolean
-}) {
-	return (
-		<g
-			transform={`translate(${props.x} ${props.y}) scale(${props.flip ? -1 : 1} 1)`}
-		>
-			<path d="M-6 0V-26H7V0H2V-20H-1V0Z" className="trouser" />
-			<path d="M-8-24V-41Q-8-49 0-49T8-41V-24Z" fill={props.shirt} />
-			<path d="M4-43 19-34" stroke={props.shirt} className="arm" />
-			<circle cy="-57" r="7" className="skin" />
-			<path d="M-7-57A7 7 0 0 1 6-61Q1-59-3-59L-5-53Z" className="hair" />
-		</g>
-	)
-}
-
-const bookColors = ['#b9483a', '#2f5d8c', '#d9a441', '#3e7a66', '#7a4d6e']
-
-function LegalFloor() {
-	return (
-		<>
-			{[0, 1, 2].map((shelf) => (
-				<g key={shelf}>
-					{Array.from({ length: 9 }, (_, i) => (
-						<rect
-							key={i}
-							x={254 + i * 8}
-							y={22 + shelf * 32 + ((i * 5 + shelf * 3) % 4) * 2}
-							width="6.5"
-							height={24 - ((i * 5 + shelf * 3) % 4) * 2}
-							fill={bookColors[(i * 2 + shelf) % 5]}
-						/>
-					))}
-					<rect
-						x="250"
-						y={46 + shelf * 32}
-						width="78"
-						height="4"
-						className="wood"
-					/>
-				</g>
-			))}
-			<rect x="248" y="14" width="4" height="104" className="wood" />
-			<rect x="326" y="14" width="4" height="104" className="wood" />
-			{/* One contract, too long for the desk */}
-			<rect x="96" y="76" width="122" height="6" className="wood" />
-			<path d="M202 82V118M112 82V118" className="leg" />
-			<path d="M128 73H190V76H128Z" className="page" />
-			<path
-				d="M96 73H130V76H96V108Q96 115 88 115H50V111H86Q91 111 91 106V78Q91 73 96 73Z"
-				className="page"
-			/>
-			<path d="M54 113H62M66 113H80" className="redline" />
-			<path d="M93.500 82V88M93.500 92V104" className="redline" />
-			<path d="M200 76V58L188 50" className="lamp" />
-			<path d="M180 54 190 44 196 52Z" className="gold" />
-			<Person x={232} y={118} shirt="#2f5d8c" flip />
-		</>
-	)
-}
-
-const containers = [
-	[196, 92, '#b9483a'],
-	[264, 92, '#2f7a78'],
-	[196, 66, '#d9a441'],
-	[264, 66, '#2f5d8c'],
-	[264, 40, '#b9483a'],
-] as const
-
-function SupplyFloor() {
-	return (
-		<>
-			{/* Route map on the wall */}
-			<rect x="46" y="40" width="104" height="52" rx="2" className="map" />
-			<path d="M46 40H66Q76 50 64 60T58 92H46Z" className="land" />
-			<path d="M150 40H128Q118 52 130 62T134 92H150Z" className="land" />
-			<path d="M66 72Q96 40 126 66" className="route" />
-			<circle cx="66" cy="72" r="3.500" className="pin" />
-			<circle cx="126" cy="66" r="3.500" className="pin" />
-			<path d="M88 58H104L101 64H91ZM94 58V53H99V58Z" className="ship" />
-			{containers.map(([x, y, fill]) => (
-				<g key={`${x}-${y}`}>
-					<rect x={x} y={y} width="65" height="25" rx="1" fill={fill} />
-					<path
-						d={`M${x + 9} ${y + 4}V${y + 21}M${x + 18} ${y + 4}V${y + 21}M${x + 27} ${y + 4}V${y + 21}M${x + 36} ${y + 4}V${y + 21}M${x + 45} ${y + 4}V${y + 21}M${x + 55} ${y + 4}V${y + 21}`}
-						className="rib"
-					/>
-				</g>
-			))}
-			<Person x={168} y={118} shirt="#d0682f" />
-			<rect x="184" y="78" width="4" height="15" rx="1" className="dark" />
-		</>
-	)
-}
-
-function PeopleFloor() {
-	return (
-		<>
-			{/* Badges waiting on their hooks */}
-			<path d="M52 48H116" className="rail" />
-			{[62, 84, 106].map((x, i) => (
-				<g key={x}>
-					<path d={`M${x} 48V58`} className="rail" />
-					<rect
-						x={x - 7}
-						y="58"
-						width="14"
-						height="19"
-						rx="2"
-						className="page"
-					/>
-					<circle cx={x} cy="65" r="3" fill={bookColors[i]} />
-					<path d={`M${x - 4} 72H${x + 4}`} className="rail" />
-				</g>
-			))}
-			<Person x={142} y={118} shirt="#3e7a66" />
-			<Person x={184} y={118} shirt="#b9483a" flip />
-			{/* Day-one desk */}
-			<rect x="214" y="80" width="112" height="6" className="wood" />
-			<path d="M222 86V118M318 86V118" className="leg" />
-			<path d="M230 80H264L260 58H226Z" className="dark" />
-			<path d="M232 61H256L258.500 76H234Z" className="screen" />
-			<path d="M280 80V64H308V80Z" className="gold" />
-			<path d="M294 64V80M280 70H308" className="ribbon" />
-			<path d="M294 64Q284 52 286 62T294 64 302 62 294 64" className="ribbon" />
-			<path d="M52 118 55 100H73L76 118Z" fill="#b9693a" />
-			<path
-				d="M64 100Q46 96 50 82 64 86 64 100 66 80 80 82 82 96 64 100Z"
-				className="leaf"
-			/>
-		</>
-	)
-}
-
-function FieldFloor() {
-	return (
-		<>
-			<rect x="38" y="36" width="96" height="82" className="door" />
-			<path d="M38 48H134M38 60H134M38 72H134" className="slat" />
-			<rect x="38" y="74" width="96" height="44" className="outside" />
-			{/* Van, loaded */}
-			<path d="M170 48H300" className="ladder" />
-			<path
-				d="M170 42H300M184 42V48M202 42V48M220 42V48M238 42V48M256 42V48M274 42V48M290 42V48"
-				className="ladder"
-			/>
-			<path d="M190 48V56M272 48V56" className="ladder" />
-			<path
-				d="M154 106V84L172 80 184 58Q186 55 190 55H314Q320 55 320 61V106Z"
-				className="van"
-			/>
-			<path d="M178 80 189 62H210V80Z" className="screen" />
-			<path d="M154 92H320" className="stripe" />
-			<circle cx="186" cy="106" r="12" className="tire" />
-			<circle cx="186" cy="106" r="5" className="hub" />
-			<circle cx="288" cy="106" r="12" className="tire" />
-			<circle cx="288" cy="106" r="5" className="hub" />
-			<path d="M154 88H160V94H154Z" className="gold" />
-			<Person x={112} y={118} shirt="#d9a441" />
-			<path d="M124 106H146V118H124ZM130 106V101H140V106" className="toolbox" />
-		</>
-	)
-}
-
-const towerFloors: ReadonlyArray<{
-	name: string
-	core: string
-	room: ReactNode
-}> = [
-	{ name: 'Legal', core: 'Access', room: <LegalFloor /> },
-	{ name: 'Supply chain', core: 'Credentials', room: <SupplyFloor /> },
-	{ name: 'HR', core: 'Approvals', room: <PeopleFloor /> },
-	{ name: 'Field service', core: 'Activity', room: <FieldFloor /> },
-]
-
-const foundations = [
-	['SAP', 28, 60],
-	['Workday', 96, 102],
-	['Salesforce', 206, 124],
-	['Okta', 430, 98],
-] as const
-
 function Tower() {
-	const ground = floorTop(4)
 	return (
-		<svg
-			viewBox="0 0 560 724"
-			role="img"
-			aria-label="An office tower cut open. Legal, supply chain, HR and field service each have their own floor. One shaft carries access, credentials, approvals and activity through all of them, down to SAP, Workday, Salesforce and Okta in the foundations."
-			css={towerCss}
-		>
-			{/* Roof plant and lift motor room */}
-			<path d="M330 88V44H430V88Z" className="mass" />
-			<path d="M340 88V54H420V88Z" className="shaft" />
-			<circle cx="395" cy="70" r="11" className="wheel" />
-			<path d="M60 88V62H128V88ZM70 70H118M70 78H118" className="plant" />
-			<path d="M170 88V50M170 50 158 88M170 50 182 88" className="mast" />
-			<circle cx="170" cy="46" r="4" className="gold" />
-			<path d="M0 612H560V724H0Z" className="earth" />
-			<rect x="16" y="84" width="528" height="532" className="mass" />
-			{towerFloors.map((floor, index) => (
-				<g key={floor.name} transform={`translate(0 ${floorTop(index)})`}>
-					<rect
-						x="26"
-						width="306"
-						height="118"
-						className={`room room${index}`}
-					/>
-					{floor.room}
-					<text x="38" y="26" className="name">
-						{floor.name}
-					</text>
-					{/* Stairs, one flight per floor */}
-					<rect x="428" width="106" height="118" className="stairwell" />
-					<rect x="518" y="14" width="16" height="74" className="screen" />
-					<path
-						d="M436 118V108H446V98H456V88H466V78H476V68H486V58H496V48H506V38H516"
-						className="stairs"
-					/>
-					<path d="M440 82 512 10" className="handrail" />
-				</g>
-			))}
-			{/* Foundations: the systems that stay */}
-			<rect x="16" y="612" width="528" height="96" className="mass" />
-			{foundations.map(([name, x, width]) => (
-				<g key={name}>
-					<rect
-						x={x}
-						y="634"
-						width={width}
-						height="54"
-						rx="4"
-						className="tank"
-					/>
-					<text x={x + width / 2} y="668" className="tankName">
-						{name}
-					</text>
-				</g>
-			))}
-			{/* The core, top to bottom */}
-			<rect x="340" y={roofLine} width="80" height="606" className="shaft" />
-			<path d="M395 81V690" className="cable" />
-			{towerFloors.map((floor, index) => (
-				<text
-					key={floor.core}
-					transform={`translate(361 ${floorTop(index) + 59}) rotate(-90)`}
-					className="coreName"
-				>
-					{floor.core}
-				</text>
-			))}
-			<g css={carCss}>
-				<rect
-					x="374"
-					y={roofLine + 34}
-					width="42"
-					height="84"
-					rx="2"
-					className="car"
-				/>
-				<circle cx="395" cy={roofLine + 62} r="9" className="key" />
-				<path
-					d={`M395 ${roofLine + 71}V${roofLine + 98}M395 ${roofLine + 88}H403M395 ${roofLine + 96}H405`}
-					className="key"
-				/>
-			</g>
-			<path
-				d={`M0 ${ground + 8}H16M544 ${ground + 8}H560`}
-				className="groundLine"
+		<div css={towerCss}>
+			<img
+				src={publicAsset('/images/for/enterprise.webp')}
+				width={1040}
+				height={1300}
+				alt="A glass elevator connects a law library, logistics center, HR office and service garage in a four-story cutaway."
 			/>
-		</svg>
+		</div>
 	)
 }
 
@@ -541,7 +273,7 @@ export function Page() {
 			<ForHero
 				slug="enterprise"
 				action="Start with one department"
-				lead="Legal, HR, supply chain and field service all have a tool they’ve wanted for years. With Kody they describe it to their agent and use it that day. IT decides who gets in, what each tool can touch, and which steps wait for a signature."
+				lead="Legal wants a contract desk. Field service wants tomorrow’s stops on a phone. Give each team an agent to build its tool on Kody. IT controls access, data and approvals across every floor."
 				visual={<Tower />}
 			/>
 
@@ -769,107 +501,32 @@ export function Page() {
 
 /* ---------- Styles ---------- */
 
+// The elevator light pauses at each of the four departments.
 const ride = keyframes({
-	'0%, 8%': { transform: `translateY(${floorHeight * 3}px)` },
-	'26%, 36%': { transform: `translateY(${floorHeight * 2}px)` },
-	'54%, 64%': { transform: `translateY(${floorHeight}px)` },
-	'88%, 100%': { transform: 'translateY(0)' },
+	'0%': { opacity: 0, transform: 'translateY(300%)' },
+	'8%': { opacity: 1, transform: 'translateY(300%)' },
+	'28%,35%': { transform: 'translateY(200%)' },
+	'55%,62%': { transform: 'translateY(100%)' },
+	'84%': { opacity: 1, transform: 'translateY(0)' },
+	'100%': { opacity: 0 },
 })
-const carCss: CSSObject = {
-	animation: `${ride} 7s cubic-bezier(.5, 0, .3, 1) .4s backwards`,
-}
 const towerCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	maxWidth: '38rem',
-	height: 'auto',
-	marginInline: 'auto',
-	'& text': { fontFamily: 'var(--font-display)', fontWeight: 650 },
-	'& .mass': { fill: 'light-dark(oklch(0.3 0.045 255), oklch(0.44 0.05 255))' },
-	'& .earth': {
-		fill: 'light-dark(oklch(0.86 0.02 245), oklch(0.27 0.035 255))',
-	},
-	'& .groundLine': {
-		stroke: 'light-dark(oklch(0.3 0.045 255), oklch(0.44 0.05 255))',
-		strokeWidth: 8,
-	},
-	'& .room': { fill: 'oklch(0.95 0.025 85)' },
-	'& .room1': { fill: 'oklch(0.92 0.03 225)' },
-	'& .room2': { fill: 'oklch(0.94 0.03 60)' },
-	'& .room3': { fill: 'oklch(0.89 0.015 250)' },
-	'& .name': { fill: 'oklch(0.26 0.045 255)', fontSize: 23 },
-	'& .stairwell': { fill: 'oklch(0.86 0.012 245)' },
-	'& .stairs': { fill: 'none', stroke: 'oklch(0.45 0.04 255)', strokeWidth: 4 },
-	'& .handrail': { stroke: 'oklch(0.6 0.03 255)', strokeWidth: 2 },
-	'& .shaft': { fill: 'oklch(0.82 0.155 80)' },
-	'& .cable': { stroke: 'oklch(0.42 0.07 70)', strokeWidth: 2 },
-	'& .wheel': { fill: 'none', stroke: 'oklch(0.36 0.06 70)', strokeWidth: 4 },
-	'& .coreName': {
-		fill: 'oklch(0.26 0.05 60)',
-		fontSize: 21,
-		textAnchor: 'middle',
-	},
-	'& .car': { fill: 'oklch(0.28 0.045 255)' },
-	'& .key': {
-		fill: 'none',
-		stroke: 'oklch(0.87 0.14 85)',
-		strokeWidth: 4,
-		strokeLinecap: 'round',
-	},
-	'& .plant': {
-		fill: 'oklch(0.72 0.02 250)',
-		stroke: 'oklch(0.45 0.04 255)',
-		strokeWidth: 2.5,
-	},
-	'& .mast': {
-		fill: 'none',
-		stroke: 'light-dark(oklch(0.45 0.04 255), oklch(0.7 0.03 255))',
-		strokeWidth: 2.5,
-	},
-	'& .tank': { fill: 'oklch(0.78 0.03 245)' },
-	'& .tankName': {
-		fill: 'oklch(0.24 0.045 255)',
-		fontSize: 21,
-		textAnchor: 'middle',
-	},
-	'& .trouser': { fill: 'oklch(0.32 0.03 260)' },
-	'& .arm': { strokeWidth: 6, strokeLinecap: 'round' },
-	'& .skin': { fill: 'oklch(0.72 0.075 55)' },
-	'& .hair': { fill: 'oklch(0.28 0.03 40)' },
-	'& .wood': { fill: 'oklch(0.52 0.07 55)' },
-	'& .leg': { stroke: 'oklch(0.44 0.06 55)', strokeWidth: 4 },
-	'& .page': { fill: 'white', stroke: 'oklch(0.55 0.03 255)', strokeWidth: 1 },
-	'& .redline': { stroke: 'oklch(0.56 0.2 27)', strokeWidth: 2 },
-	'& .lamp': { fill: 'none', stroke: 'oklch(0.35 0.03 255)', strokeWidth: 3 },
-	'& .gold': { fill: 'oklch(0.79 0.15 78)' },
-	'& .map': { fill: 'oklch(0.8 0.055 230)' },
-	'& .land': { fill: 'oklch(0.83 0.07 130)' },
-	'& .route': {
-		fill: 'none',
-		stroke: 'oklch(0.32 0.06 255)',
-		strokeWidth: 2,
-		strokeDasharray: '4 4',
-	},
-	'& .pin': { fill: 'oklch(0.56 0.2 27)' },
-	'& .ship': { fill: 'oklch(0.3 0.05 255)' },
-	'& .rib': { stroke: 'rgb(0 0 0 / .22)', strokeWidth: 2 },
-	'& .dark': { fill: 'oklch(0.3 0.03 255)' },
-	'& .screen': { fill: 'oklch(0.85 0.06 225)' },
-	'& .rail': { stroke: 'oklch(0.5 0.03 255)', strokeWidth: 2 },
-	'& .ribbon': { fill: 'none', stroke: 'oklch(0.5 0.16 27)', strokeWidth: 2.5 },
-	'& .leaf': { fill: 'oklch(0.55 0.11 150)' },
-	'& .door': { fill: 'oklch(0.75 0.02 250)' },
-	'& .slat': { stroke: 'oklch(0.58 0.02 250)', strokeWidth: 2 },
-	'& .outside': { fill: 'oklch(0.9 0.06 220)' },
-	'& .ladder': { stroke: 'oklch(0.55 0.13 60)', strokeWidth: 2.5 },
-	'& .van': { fill: 'white', stroke: 'oklch(0.4 0.04 255)', strokeWidth: 2 },
-	'& .stripe': { stroke: 'oklch(0.55 0.13 252)', strokeWidth: 5 },
-	'& .tire': { fill: 'oklch(0.28 0.02 255)' },
-	'& .hub': { fill: 'oklch(0.75 0.01 250)' },
-	'& .toolbox': {
-		fill: 'oklch(0.56 0.18 27)',
-		stroke: 'oklch(0.4 0.13 27)',
-		strokeWidth: 2,
+	position: 'relative',
+	borderRadius: '1rem',
+	overflow: 'hidden',
+	'& img': { display: 'block', width: '100%', height: 'auto' },
+	'&::after': {
+		content: '""',
+		position: 'absolute',
+		left: '65%',
+		top: '12.8%',
+		height: '18.5%',
+		width: '12%',
+		opacity: 0,
+		background:
+			'radial-gradient(ellipse, oklch(.97 .16 95 / .8), transparent 70%)',
+		mixBlendMode: 'screen',
+		animation: `${ride} 4.8s cubic-bezier(.5,0,.3,1) .2s`,
 	},
 }
 

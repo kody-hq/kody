@@ -140,7 +140,7 @@ function DotPlot({ selected }: { selected: Fish }) {
 					))}
 				</g>
 			))}
-			<circle cx={x} cy={y} r="12" className="ring" />
+			<circle key={selected.id} cx={x} cy={y} r="12" className="ring" />
 		</svg>
 	)
 }
@@ -242,7 +242,7 @@ function TracedFigure() {
 				</div>
 				<div css={traceSideCss}>
 					<div css={finSeatCss}>
-						<FinImage mm={value} id={selected.id} />
+						<FinImage key={selected.id} mm={value} id={selected.id} />
 					</div>
 					<dl css={traceCss} aria-live="polite">
 						<div>
@@ -507,9 +507,9 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="researchers"
-				layout="stack"
+				layout="overlap"
 				action="Trace your first figure"
-				lead="Point at any dot in your paper and get the fish, the image, the row and the script behind it. Tell your agent how your lab works, and Kody runs the software that keeps track of samples, papers, protocols and funder reports between experiments."
+				lead="One dot sits way above the others. Trace it back to fish 19, the original image and the night the tank heater failed. Your agent builds the links on Kody as you work, so they’re still there when a reviewer asks."
 				visual={<TracedFigure />}
 			/>
 
@@ -725,6 +725,7 @@ const slate = 'light-dark(oklch(0.48 0.07 240), oklch(0.78 0.08 235))'
 const magenta = 'var(--for-accent)'
 const narrow = '@media (max-width: 860px)'
 
+const focusDot = keyframes({ from: { transform: 'scale(2.4)', opacity: 0 } })
 const plotCss: CSSObject = {
 	display: 'block',
 	width: '100%',
@@ -741,7 +742,14 @@ const plotCss: CSSObject = {
 	'& .g2': { color: green },
 	'& [class^="g"] circle': { fill: 'currentColor', fillOpacity: 0.72 },
 	'& .mean': { stroke: 'currentColor', strokeWidth: 3 },
-	'& .ring': { fill: 'none', stroke: colors.text, strokeWidth: 2 },
+	'& .ring': {
+		transformBox: 'fill-box',
+		transformOrigin: 'center',
+		animation: `${focusDot} .42s ease-out`,
+		fill: 'none',
+		stroke: colors.text,
+		strokeWidth: 2,
+	},
 	'& .leader': {
 		fill: 'none',
 		stroke: colors.text,
@@ -803,6 +811,10 @@ const traceSideCss: CSSObject = {
 }
 // With room to spare, the micrograph rises beside the headline.
 const finSeatCss: CSSObject = {
+	'& svg': {
+		borderRadius: '.4rem',
+		boxShadow: '0 14px 36px -16px rgb(0 16 10 / .55)',
+	},
 	position: 'relative',
 	[wide]: {
 		marginTop: `calc(${spacing['2xl']} * -9.5)`,
@@ -851,6 +863,7 @@ const finCss: CSSObject = {
 		stroke: 'oklch(0.8 0.17 150)',
 		strokeWidth: 3.4,
 		strokeDasharray: '9 1.6',
+		filter: 'drop-shadow(0 0 3px #44ff9377)',
 	},
 	'& .newMembrane': { fill: 'oklch(0.65 0.22 350 / .2)' },
 	'& .newRay': {
@@ -858,6 +871,7 @@ const finCss: CSSObject = {
 		stroke: 'oklch(0.76 0.18 350)',
 		strokeWidth: 2,
 		strokeDasharray: '7 1.4',
+		filter: 'drop-shadow(0 0 3px #ff409b99)',
 	},
 	'& .regrowth': {
 		transformOrigin: `${planeX}px 165px`,

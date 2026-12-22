@@ -460,11 +460,14 @@ function ExplodedPage() {
 	const right = project([320, 0])
 	return (
 		<svg
-			viewBox="22 4 566 712"
+			viewBox="22 0 566 750"
 			role="img"
 			aria-label="A kettle’s product page lying flat, with eleven app widgets lifted off it like an exploded parts drawing: a countdown, a spin-to-win wheel, wishlist, upsell, reviews, restock alerts, bundles, tabs, returns, loyalty and chat"
 			css={explodedCss}
 		>
+			<g transform={plane(-25)} fill="black" opacity=".12">
+				<rect width="320" height="496" />
+			</g>
 			<path
 				d={`M${left.join(' ')} ${front.join(' ')} ${right.join(' ')}v16L${front[0]} ${front[1] + 16} ${left[0]} ${left[1] + 16}Z`}
 				fill="oklch(0.66 0.07 70)"
@@ -492,7 +495,7 @@ function ExplodedPage() {
 					style={
 						{
 							'--lift': `${app.lift}px`,
-							animationDelay: `${0.5 + (10 - i) * 0.07}s`,
+							animationDelay: `${0.35 + (storeApps.length - i - 1) * 0.08}s`,
 						} as CSSProperties
 					}
 				>
@@ -677,7 +680,7 @@ export function Page() {
 			<ForHero
 				slug="online-stores"
 				action="Replace your first app"
-				lead="You installed each one for a single feature. Now your product page has five fonts and three pop-ups, and the app bill climbs with your order count. Tell your agent how your shop handles reviews, returns and restocks, and Kody runs your version. Shopify stays put."
+				lead="You wanted a back-in-stock email. Then a wishlist. Now the kettle on your product page is buried under widgets. Your agent can rebuild the pieces you want on Kody and leave checkout with Shopify."
 				visual={<ExplodedPage />}
 			/>
 
@@ -888,10 +891,15 @@ export function Page() {
 	)
 }
 
-const settle = keyframes({ from: { transform: 'translateY(var(--lift))' } })
+const settle = keyframes({
+	from: { transform: 'translateY(var(--lift))' },
+	'80%': { transform: 'translateY(-3px)' },
+})
 const appear = keyframes({ from: { opacity: 0 } })
 
 const liftCss: CSSObject = {
+	filter:
+		'drop-shadow(0 3px 0 rgb(35 30 20 / .18)) drop-shadow(0 9px 5px rgb(30 18 10 / .10))',
 	animation: `${settle} 1.1s cubic-bezier(.2, .9, .25, 1) backwards`,
 }
 const explodedCss: CSSObject = {
@@ -899,6 +907,8 @@ const explodedCss: CSSObject = {
 	width: '100%',
 	height: 'auto',
 	fontFamily: 'var(--font-display)',
+	background:
+		'radial-gradient(ellipse 62% 45% at 51% 61%,light-dark(#efe7d8,#30271e),transparent)',
 	'& .drop': {
 		animation: `${appear} .6s ease 1.5s backwards`,
 		'& path': {

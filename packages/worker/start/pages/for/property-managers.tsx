@@ -21,446 +21,26 @@ const palette: ForPalette = {
 
 /** Night scene and hallway colors stay fixed so the drawings read in any theme. */
 const ink = {
-	sky: 'oklch(0.27 0.06 262)',
 	skyLow: 'oklch(0.37 0.07 255)',
-	brick: 'oklch(0.44 0.075 32)',
-	brickLine: 'oklch(0.37 0.065 32)',
 	slab: 'oklch(0.68 0.02 70)',
-	room: 'oklch(0.33 0.045 258)',
-	roomAlt: 'oklch(0.36 0.04 245)',
-	shape: 'oklch(0.45 0.045 255)',
-	shapeLight: 'oklch(0.56 0.045 250)',
 	lit: 'oklch(0.89 0.09 88)',
 	litDeep: 'oklch(0.79 0.1 80)',
 	wood: 'oklch(0.55 0.08 60)',
 	woodDark: 'oklch(0.4 0.06 55)',
 	cream: 'oklch(0.95 0.025 90)',
-	water: 'oklch(0.7 0.12 230)',
-	copper: 'oklch(0.76 0.13 58)',
 	dark: 'oklch(0.23 0.03 260)',
-	skin: 'oklch(0.64 0.08 52)',
 	coral: 'oklch(0.63 0.15 30)',
 }
 
-const drip = keyframes({
-	'0%': { transform: 'translateY(0)', opacity: 1 },
-	'70%': { transform: 'translateY(22px)', opacity: 1 },
-	'100%': { transform: 'translateY(22px)', opacity: 0 },
+const handoff = keyframes({
+	from: { opacity: 0.3, transform: 'translateY(5px)' },
 })
-const fill = keyframes({ from: { strokeDashoffset: 1 } })
-const dripCss: CSSObject = {
-	animation: `${drip} 1.5s ease-in 3 backwards`,
-}
-const pipeCss: CSSObject = {
-	fill: 'none',
-	stroke: ink.copper,
-	strokeWidth: 6,
-	strokeLinejoin: 'round',
-	strokeLinecap: 'round',
-	strokeDasharray: 1,
-	animation: `${fill} 1.6s cubic-bezier(.4, 0, .2, 1) backwards`,
-}
-const pipeBackCss: CSSObject = {
-	fill: 'none',
-	stroke: ink.dark,
-	strokeWidth: 11,
-	strokeLinejoin: 'round',
-	strokeLinecap: 'round',
-}
-const sceneCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	borderRadius: '.75rem',
-	'& text': {
-		fontFamily: 'var(--font-display)',
-		fontWeight: 650,
-		fontSize: 19,
-		'@media (max-width: 600px)': { fontSize: 26 },
-	},
-}
-
-function Room(props: {
-	col: 0 | 1 | 2
-	floor: 1 | 2 | 3 | 4
-	wall?: string
-	children: ReactNode
-}) {
-	return (
-		<g
-			transform={`translate(${162 + props.col * 153} ${72 + (4 - props.floor) * 113})`}
-		>
-			<rect width="146" height="104" fill={props.wall ?? ink.room} />
-			{props.children}
-		</g>
-	)
-}
-
-/** Someone asleep, seen from the side. */
-function Bed(props: { x: number; blanket: string }) {
-	return (
-		<g transform={`translate(${props.x} 0)`}>
-			<path d="M0 62h5v42H0zM88 82h5v22h-5z" fill={ink.dark} />
-			<rect x="5" y="86" width="83" height="10" fill={ink.shapeLight} />
-			<rect x="8" y="77" width="24" height="10" rx="5" fill={ink.cream} />
-			<circle cx="24" cy="75" r="7" fill={ink.dark} />
-			<path
-				d="M29 87c3-17 17-18 26-14 9 3 14 0 21 3 8 3 12 6 12 11v5H29z"
-				fill={props.blanket}
-			/>
-		</g>
-	)
-}
-
-function NightWindow(props: { x: number; y: number }) {
-	return (
-		<g transform={`translate(${props.x} ${props.y})`}>
-			<rect width="34" height="38" fill={ink.skyLow} />
-			<path
-				d="M17 0v38M0 19h34"
-				stroke={ink.shapeLight}
-				strokeWidth="2.5"
-				fill="none"
-			/>
-			<rect
-				width="34"
-				height="38"
-				fill="none"
-				stroke={ink.shapeLight}
-				strokeWidth="3"
-			/>
-		</g>
-	)
-}
-
-/** Eleven at night: one lit kitchen, and copper lines to everyone involved. */
-function Building() {
-	return (
-		<svg
-			viewBox="0 0 640 620"
-			role="img"
-			aria-label="An apartment building cut open at night. Water is leaking under the sink in unit 3B. Copper pipes run from that kitchen to the plumber’s van, the owner’s house and the ledger in the office, while the neighbors sleep."
-			css={sceneCss}
-		>
-			<rect width="640" height="620" fill={ink.sky} />
-			<circle cx="72" cy="78" r="25" fill={ink.cream} />
-			<circle cx="83" cy="70" r="22" fill={ink.sky} />
-			<path
-				d="M32 168h3M122 34h3M120 142h3M612 26h3M136 236h2"
-				stroke={ink.cream}
-				strokeWidth="3"
-				strokeLinecap="round"
-			/>
-			<path
-				d="M0 356C38 332 92 330 160 356V540H0Z"
-				fill="oklch(0.32 0.05 235)"
-			/>
-
-			{/* Owner's house on the hill */}
-			<path
-				d="M34 292h64v52H34z"
-				fill={ink.shape}
-				stroke={ink.dark}
-				strokeWidth="2"
-			/>
-			<path d="M26 294 66 260l40 34z" fill={ink.dark} />
-			<path d="M44 304h15v15H44z" fill={ink.skyLow} />
-			<path d="M72 310h14v34H72z" fill={ink.woodDark} />
-			<text x="28" y="246" fill={ink.cream}>
-				Owner
-			</text>
-
-			{/* Shell */}
-			<path d="M146 58h480v480H146z" fill={ink.brick} />
-			<path
-				d="M146 58h480M150 172h8M150 188h8M150 280h8M150 296h8M150 404h8M150 420h8M618 120h6M618 136h6M618 250h6M618 266h6M618 370h6M618 480h6"
-				stroke={ink.brickLine}
-				strokeWidth="4"
-			/>
-			<path d="M138 48h496v14H138z" fill={ink.slab} />
-			<path d="M540 20h26v28h-26zM535 14h36v8h-36z" fill={ink.brickLine} />
-			{[1, 2, 3].map((n) => (
-				<rect
-					key={n}
-					x="154"
-					y={63 + n * 113}
-					width="466"
-					height="9"
-					fill={ink.slab}
-				/>
-			))}
-
-			<Room col={0} floor={4}>
-				<NightWindow x={96} y={18} />
-				<Bed x={18} blanket={ink.shapeLight} />
-			</Room>
-			<Room col={1} floor={4} wall="oklch(0.42 0.06 235)">
-				<path d="M4 104 24 50 104 26v78z" fill="oklch(0.52 0.07 225)" />
-				<path d="M8 84h28v20H8z" fill={ink.dark} />
-				<path d="M10 52h5v31h-5z" fill="oklch(0.86 0.06 215)" />
-				<circle cx="96" cy="62" r="8" fill={ink.dark} />
-				<circle cx="118" cy="65" r="7.5" fill={ink.dark} />
-				<path
-					d="M82 104V78q0-7 7-7h38q7 0 7 7v26zM76 88h64v16H76z"
-					fill={ink.shape}
-				/>
-			</Room>
-			<Room col={2} floor={4} wall={ink.roomAlt}>
-				<path
-					d="M18 16h58v42q-8 5-14 0t-15 2-15-4-14 2z"
-					fill={ink.shapeLight}
-				/>
-				<path
-					d="m92 104 16-76h6l16 76M97 84h29M101 66h21M104 48h14"
-					stroke={ink.litDeep}
-					strokeWidth="4"
-					fill="none"
-				/>
-				<path d="M44 88h22l-3 16H47z" fill={ink.cream} />
-				<path d="M44 88q11-13 22 0" stroke={ink.cream} fill="none" />
-			</Room>
-
-			<Room col={0} floor={3}>
-				<NightWindow x={18} y={24} />
-				<path
-					d="M27 62V51q-6-7-3-14l5 4h6l5-4q3 7-2 13 7 5 5 12z"
-					fill={ink.dark}
-				/>
-				<path d="M14 62h42v5H14z" fill={ink.shapeLight} />
-				<path
-					d="M82 104V66q0-8 8-8h24q8 0 8 8v38zM76 80h12v24H76zM116 80h12v24h-12z"
-					fill={ink.shape}
-				/>
-			</Room>
-			<Kitchen />
-			<Room col={2} floor={3}>
-				<path
-					d="M72 12v16M52 34q20-12 40 0M52 34v9M72 28v14M92 34v9"
-					stroke={ink.shapeLight}
-					strokeWidth="2.5"
-					fill="none"
-				/>
-				<path
-					d="M50 46h6M69 45h6M89 46h6"
-					stroke={ink.litDeep}
-					strokeWidth="6"
-					strokeLinecap="round"
-				/>
-				<path
-					d="M36 66v38M108 66v38M36 70h72M36 94h72M48 70v24M60 70v24M72 70v24M84 70v24M96 70v24"
-					stroke={ink.shapeLight}
-					strokeWidth="3.5"
-					fill="none"
-				/>
-			</Room>
-
-			<Room col={0} floor={2} wall={ink.roomAlt}>
-				<path d="M58 104 78 44h22l20 60z" fill={ink.litDeep} opacity=".28" />
-				<path d="M78 44h22l-5-17H83z" fill={ink.lit} />
-				<path d="M89 44v60M80 103h18" stroke={ink.dark} strokeWidth="3" />
-				<path
-					d="M22 104V62q0-8 8-8h12q8 0 8 8v18h22v24z"
-					fill="oklch(0.5 0.09 155)"
-				/>
-				<circle cx="50" cy="52" r="8" fill={ink.skin} />
-				<path
-					d="M44 62h13l8 18h12v20h-7V88H48z"
-					fill={ink.coral}
-					stroke={ink.coral}
-					strokeWidth="3"
-					strokeLinejoin="round"
-				/>
-				<path d="m62 66 11-5v13l-11 4z" fill={ink.cream} />
-			</Room>
-			<Room col={1} floor={2}>
-				<NightWindow x={14} y={16} />
-				<Bed x={40} blanket="oklch(0.5 0.08 165)" />
-			</Room>
-			<Room col={2} floor={2} wall={ink.roomAlt}>
-				<g fill="none" stroke={ink.shapeLight} strokeWidth="3.5">
-					<circle cx="40" cy="44" r="17" />
-					<circle cx="92" cy="44" r="17" />
-					<path d="m40 44 14-22h26l12 22M54 22l12 22 14-22M40 44h26M50 16h9M80 22l-3-8h9" />
-				</g>
-				<path d="M20 78h38v26H20zM62 84h30v20H62z" fill={ink.wood} />
-				<path d="M36 78h6v26h-6zM74 84h6v20h-6z" fill={ink.litDeep} />
-			</Room>
-
-			<Room col={0} floor={1}>
-				{[16, 72].map((x) => (
-					<g key={x} transform={`translate(${x} 48)`}>
-						<rect width="50" height="56" rx="3" fill={ink.shapeLight} />
-						<circle
-							cx="25"
-							cy="32"
-							r="15"
-							fill={ink.dark}
-							stroke={ink.cream}
-							strokeWidth="3"
-						/>
-						<path d="M6 8h16M38 8h6" stroke={ink.cream} strokeWidth="3" />
-					</g>
-				))}
-				<path d="M20 24h100" stroke={ink.shapeLight} strokeWidth="3" />
-			</Room>
-			<Room col={1} floor={1} wall="oklch(0.62 0.07 80)">
-				<path
-					d="M20 28h46v76H20z"
-					fill={ink.sky}
-					stroke={ink.woodDark}
-					strokeWidth="5"
-				/>
-				<path
-					d="M43 28v76M38 64v12M48 64v12"
-					stroke={ink.woodDark}
-					strokeWidth="4"
-				/>
-				<path d="M84 32h48v44H84z" fill={ink.slab} />
-				<path
-					d="M84 47h48M84 62h48M96 32v44M108 32v44M120 32v44"
-					stroke={ink.woodDark}
-					strokeWidth="2"
-				/>
-			</Room>
-			<Room col={2} floor={1} wall="oklch(0.5 0.06 235)">
-				<text x="12" y="28" fill={ink.cream}>
-					Ledger
-				</text>
-				<path
-					d="M10 74h126v7H10zM18 81h6v23h-6zM122 81h6v23h-6z"
-					fill={ink.woodDark}
-				/>
-				<path
-					d="M74 71q-15-8-30-2V47q15-5 30 3 15-8 30-3v22q-15-6-30 2z"
-					fill={ink.cream}
-					stroke={ink.woodDark}
-					strokeWidth="2"
-				/>
-				<path
-					d="M74 50v21M50 54q9-2 18 2M50 61q9-2 18 2M80 56q9-4 18-2M80 63q9-4 18-2"
-					stroke={ink.woodDark}
-					strokeWidth="2"
-					fill="none"
-				/>
-			</Room>
-
-			{/* Street and van */}
-			<path d="M0 538h640v82H0z" fill={ink.dark} />
-			<path d="M0 538h640v9H0z" fill={ink.slab} />
-			<path
-				d="M250 592h40M330 592h40M410 592h40M490 592h40M570 592h40"
-				stroke={ink.shapeLight}
-				strokeWidth="4"
-			/>
-			<path d="m186 566 104 14v18l-104-8z" fill={ink.lit} opacity=".3" />
-			<path
-				d="M22 592V522q0-8 8-8h94q6 0 10 5l24 28 26 8q8 3 8 11v26z"
-				fill={ink.cream}
-			/>
-			<path d="M118 526h7l19 22h-26z" fill={ink.skyLow} />
-			<path d="M182 562h9v11h-9z" fill={ink.lit} />
-			<path d="M22 578h170v14H22z" fill={ink.coral} />
-			<circle
-				cx="58"
-				cy="594"
-				r="15"
-				fill={ink.dark}
-				stroke={ink.slab}
-				strokeWidth="5"
-			/>
-			<circle
-				cx="154"
-				cy="594"
-				r="15"
-				fill={ink.dark}
-				stroke={ink.slab}
-				strokeWidth="5"
-			/>
-			<text x="30" y="571" fill={ink.dark}>
-				Plumber
-			</text>
-
-			{/* The lines */}
-			{[
-				'M400 292V293H311V293H124V326H100',
-				'M400 292V293H311V500H70V512',
-				'M400 292V293H461V452H542V452H542V466',
-			].map((d, i) => (
-				<g key={d}>
-					<path d={d} css={pipeBackCss} />
-					<path
-						d={d}
-						pathLength={1}
-						css={pipeCss}
-						style={{ animationDelay: `${0.5 + i * 0.35}s` }}
-					/>
-				</g>
-			))}
-		</svg>
-	)
-}
-
-function Kitchen() {
-	return (
-		<Room col={1} floor={3} wall={ink.lit}>
-			<path
-				d="M70 8h68v26H70zM104 8v26"
-				fill={ink.litDeep}
-				stroke={ink.wood}
-				strokeWidth="2"
-			/>
-			<path
-				d="M58 58h84v7H58z"
-				fill={ink.cream}
-				stroke={ink.wood}
-				strokeWidth="1.5"
-			/>
-			<path d="M64 65h74v35H64z" fill={ink.woodDark} />
-			<path d="M118 65h20v35h-20z" fill={ink.wood} />
-			<path d="m64 65-12 5v34l12-4z" fill={ink.wood} />
-			<path
-				d="M92 58V45q0-8 8-8t8 8v3"
-				fill="none"
-				stroke={ink.shape}
-				strokeWidth="4.5"
-				strokeLinecap="round"
-			/>
-			<path
-				d="M90 65v9q0 7 7 7t7-7h9"
-				fill="none"
-				stroke={ink.slab}
-				strokeWidth="5"
-			/>
-			<path d="M52 101q22-6 52-3 17 1 17 6H40q2-3 12-3z" fill={ink.water} />
-			<path d="M97 80q-5 7 0 8 5-1 0-8z" fill={ink.water} css={dripCss} />
-			{/* Juno, taking the photo */}
-			<path d="M22 72h7l1 32h-8zM32 72h7l1 32h-8z" fill={ink.dark} />
-			<path d="M20 47q0-8 8-8h6q8 0 8 8v28H20z" fill={ink.coral} />
-			<path
-				d="M36 47 48 56l8-8"
-				fill="none"
-				stroke={ink.coral}
-				strokeWidth="6"
-				strokeLinejoin="round"
-				strokeLinecap="round"
-			/>
-			<circle cx="32" cy="29" r="9" fill={ink.skin} />
-			<path d="M22 34q-3-16 10-16 9 0 9 8-7-1-10-4-1 8-4 13z" fill={ink.dark} />
-			<rect
-				x="54"
-				y="37"
-				width="7"
-				height="13"
-				rx="1.5"
-				fill={ink.dark}
-				transform="rotate(12 57 43)"
-			/>
-		</Room>
-	)
-}
-
 const heroVisualCss: CSSObject = { display: 'grid', gap: spacing.lg }
 const crewCss: CSSObject = {
+	'& > div': { animation: `${handoff} .45s ease-out backwards` },
+	'& > div:nth-child(2)': { animationDelay: '.18s' },
+	'& > div:nth-child(3)': { animationDelay: '.36s' },
+	'& > div:nth-child(4)': { animationDelay: '.54s' },
 	display: 'grid',
 	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 	gap: `${spacing.md} ${spacing.xl}`,
@@ -472,7 +52,18 @@ const crewCss: CSSObject = {
 
 const heroVisual = (
 	<div css={heroVisualCss}>
-		<Building />
+		<img
+			src="/images/for/property-managers.webp"
+			width="1080"
+			height="1080"
+			alt="In a sleeping apartment building, Juno checks the kitchen sink as a plumber pulls up outside."
+			css={{
+				display: 'block',
+				width: '100%',
+				height: 'auto',
+				borderRadius: '.75rem',
+			}}
+		/>
 		<dl css={crewCss}>
 			<div>
 				<dt>Juno, 3B</dt>
@@ -1128,7 +719,7 @@ export function Page() {
 			<ForHero
 				slug="property-managers"
 				action="Hand off your after-hours calls"
-				lead="You already know what you’d do about water under a sink at 11 p.m. Get the valve shut, send Radu, stay under the owner’s limit. Tell your agent once. It builds the software, and Kody runs it for every door you manage."
+				lead="It’s 11 p.m. Water’s pooling under the sink in 3B. Juno needs the shutoff, Radu needs the gate code and the owner has a $400 limit. Teach your agent the drill once. Kody runs it for every door you manage."
 				visual={heroVisual}
 			/>
 

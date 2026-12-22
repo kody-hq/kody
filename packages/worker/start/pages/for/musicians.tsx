@@ -13,15 +13,15 @@ import {
 } from './kit.tsx'
 
 const palette: ForPalette = {
-	accent: ['oklch(0.43 0.17 268)', 'oklch(0.85 0.15 88)'],
+	accent: ['oklch(0.48 0.18 32)', 'oklch(0.85 0.15 88)'],
 	paper: ['oklch(0.98 0.006 260)', 'oklch(0.19 0.028 272)'],
 	panel: ['oklch(0.925 0.085 92)', 'oklch(0.255 0.042 272)'],
 }
 
 /** Three screen-print inks and the stock they land on. Same in both themes. */
 const ink = {
-	night: 'oklch(0.25 0.07 272)',
-	gold: 'oklch(0.84 0.16 86)',
+	night: '#07182f',
+	gold: '#ffc990',
 	pink: 'oklch(0.64 0.22 14)',
 	bone: 'oklch(0.96 0.03 95)',
 }
@@ -33,129 +33,18 @@ const dates = [
 	['Sun 4', 'Madison', false],
 ] as const
 
-const geese = [
-	[352, 362, 1],
-	[262, 344, 0.8],
-	[276, 410, 0.74],
-	[176, 330, 0.62],
-	[200, 446, 0.58],
-] as const
-
-const pines = [
-	[22, 96],
-	[66, 70],
-	[104, 84],
-	[146, 52],
-	[446, 48],
-	[486, 80],
-	[532, 66],
-	[574, 100],
-] as const
-
-/** A tour poster: the highway is a guitar neck, the sun is a record. */
 function TourPoster() {
 	return (
 		<svg
-			viewBox="0 0 600 900"
+			viewBox="0 0 600 924"
 			role="img"
-			aria-label="Screen-printed tour poster for a made-up band called Heavy Geese. Geese cross a record-shaped sun while a van drives up a highway shaped like a guitar neck. Thunder Bay and Duluth are stamped paid; Eau Claire and Madison are still to come."
+			aria-label="Heavy Geese tour poster. Thunder Bay and Duluth paid up, Eau Claire tomorrow, Madison advanced."
 			css={posterCss}
 		>
-			<rect width="600" height="900" fill={ink.gold} />
-			<circle cx="300" cy="420" r="196" fill={ink.pink} />
-			{[178, 163, 148, 133, 118, 103].map((r) => (
-				<circle
-					key={r}
-					cx="300"
-					cy="420"
-					r={r}
-					fill="none"
-					stroke={ink.night}
-					strokeOpacity=".5"
-					strokeWidth="2"
-				/>
-			))}
-			<text x="26" y="150" textLength="548" lengthAdjust="spacingAndGlyphs">
-				HEAVY
-			</text>
-			<text x="26" y="284" textLength="548" lengthAdjust="spacingAndGlyphs">
-				GEESE
-			</text>
-			{geese.map(([x, y, scale]) => (
-				<g
-					key={x}
-					transform={`translate(${x} ${y}) scale(${scale})`}
-					fill={ink.night}
-				>
-					<path d="M112 14 96 9C91 5 84 7 82 13 76 22 66 27 54 29 40 29 24 34 6 33L-6 39 8 43C28 52 54 50 68 41 80 34 88 25 94 18Z" />
-					<path d="M64 33C60 14 44-8 14-22 18-8 22 0 24 6L16 5C22 14 26 24 36 36Z" />
-					<path d="M70 33C78 16 78-4 66-26 60-14 54-4 52 6Z" />
-				</g>
-			))}
-			<path
-				d="M0 498C70 476 130 486 200 504 260 512 340 512 400 502 470 482 530 478 600 496V730H0Z"
-				fill={ink.night}
-			/>
-			{pines.map(([x, h]) => (
-				<path
-					key={x}
-					transform={`translate(${x} 512)`}
-					d={`M0 ${-h}L${h * 0.2} ${-h * 0.62}H${h * 0.1}L${h * 0.28} ${-h * 0.3}H${h * 0.14}L${h * 0.36} 0H${-h * 0.36}L${-h * 0.14} ${-h * 0.3}H${-h * 0.28}L${-h * 0.1} ${-h * 0.62}H${-h * 0.2}Z`}
-					fill={ink.night}
-				/>
-			))}
-			<path d="M284 506H316L560 730H40Z" fill={ink.pink} />
-			{[512, 522, 537, 559, 592, 644, 716].map((y, i) => {
-				const half = 16 + ((y - 506) / 224) * 244
-				return (
-					<path
-						key={y}
-						d={`M${300 - half} ${y}H${300 + half}`}
-						stroke={ink.gold}
-						strokeWidth={1.5 + i * 1.1}
-					/>
-				)
-			})}
-
-			<ellipse cx="214" cy="680" rx="25" ry="12" fill={ink.bone} />
-			<ellipse cx="386" cy="680" rx="25" ry="12" fill={ink.bone} />
-			{[-1, -0.6, -0.2, 0.2, 0.6, 1].map((lane, i) => (
-				<path
-					key={lane}
-					d={`M${300 + lane * 13} 506L${300 + lane * 222} 730`}
-					stroke={ink.bone}
-					strokeWidth={4.6 - i * 0.6}
-				/>
-			))}
-			{/* The van, from behind, with the gear on the roof. */}
-			<g transform="translate(300 545) scale(.8)">
-				<ellipse cx="0" cy="98" rx="66" ry="9" fill={ink.night} />
-				<path d="M-46 82h20v18h-20zM26 82h20v18H26z" fill={ink.night} />
-				<path d="M-42-22h40v22h-40z" fill={ink.gold} />
-				<path d="M-42-11h40M-22-22v22" stroke={ink.night} strokeWidth="3" />
-				<circle
-					cx="22"
-					cy="-16"
-					r="17"
-					fill={ink.bone}
-					stroke={ink.night}
-					strokeWidth="5"
-				/>
-				<path
-					d="M-42 0H42C50 0 54 6 55 16L58 86H-58L-55 16C-54 6-50 0-42 0Z"
-					fill={ink.bone}
-					stroke={ink.night}
-					strokeWidth="5"
-				/>
-				<path d="M-42 13h38v26h-41zM4 13h38l3 26H4z" fill={ink.night} />
-				<path d="M0 2V84" stroke={ink.night} strokeWidth="4" />
-				<path d="M-53 50h11v20h-12zM42 50h11l1 20H42z" fill={ink.pink} />
-				<path d="M-22 58h44v16h-44z" fill={ink.gold} />
-				<path d="M-62 80H62v9H-62z" fill={ink.night} />
-			</g>
-			<rect y="726" width="600" height="174" fill={ink.night} />
+			<image href="/images/for/musicians.webp" width="600" height="750" />
+			<rect y="749" width="600" height="175" fill={ink.night} />
 			{dates.map(([day, town, paid], i) => (
-				<g key={town} transform={`translate(0 ${764 + i * 36})`}>
+				<g key={town} transform={`translate(0 ${787 + i * 36})`}>
 					<text x="28" className="date" fill={ink.gold}>
 						{day}
 					</text>
@@ -378,7 +267,7 @@ export function Page() {
 			<ForHero
 				slug="musicians"
 				action="Bring your next show"
-				lead="Your clicker says 141, the bar’s sheet says 129, and the van leaves at nine. Kody gives your agent what it needs to build the software your band runs on, so deals, day sheets, merch and splits get handled while you’re coiling cables."
+				lead="You counted 141 at the door. The bar counted 129. Send your agent the deal memo and a photo of the sheet. Kody runs the numbers while you pack the van, right down to what those twelve tickets are worth."
 				visual={<TourPoster />}
 			/>
 
@@ -573,14 +462,14 @@ const stampCss: CSSObject = {
 const posterCss: CSSObject = {
 	display: 'block',
 	width: '100%',
-	maxWidth: '31rem',
+	maxWidth: 'min(29rem, 51svh)',
 	height: 'auto',
 	marginInline: 'auto',
 	rotate: '1.2deg',
 	boxShadow: '0 2px 3px rgb(0 0 0 / .2), 0 26px 44px -24px rgb(0 0 0 / .55)',
 	fontFamily: 'var(--font-display)',
 	fontWeight: 800,
-	fontSize: 178,
+
 	fill: ink.night,
 	'& .date': { fontSize: 26, fontWeight: 650 },
 	'& .paid': { fontSize: 24, fontWeight: 750, fill: ink.night },

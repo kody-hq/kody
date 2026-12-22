@@ -44,7 +44,7 @@ function wavePath(samples: number, height: number, seed = 0) {
 	}).join('')
 }
 
-/** Drawn frames from one episode of a show about old boats. */
+/** Frames from one episode of a show about old boats. */
 function Frame(props: {
 	shot: 'hull' | 'shipwright' | 'host' | 'welder' | 'paint'
 	children?: ReactNode
@@ -62,195 +62,21 @@ function Frame(props: {
 	)
 }
 
-const mic = (
-	<g>
-		<path
-			d="M160 78 126 62"
-			stroke="oklch(0.2 0.01 250)"
-			strokeWidth="3"
-			fill="none"
-		/>
-		<rect
-			x="105"
-			y="50"
-			width="25"
-			height="12"
-			rx="5"
-			transform="rotate(24 117 56)"
-			fill="oklch(0.26 0.01 250)"
-		/>
-		<path
-			d="M107 48 104 58"
-			stroke="oklch(0.6 0.01 250)"
-			strokeWidth="1.5"
-			fill="none"
-		/>
-	</g>
-)
-
+// The contact sheet contains four 160 × 90 frames in two rows.
+const frames = '/images/for/dry-dock-frames.webp'
 const shots = {
+	shipwright: <image href={frames} width="320" height="180" />,
+	paint: <image href={frames} x="-160" width="320" height="180" />,
+	host: <image href={frames} y="-90" width="320" height="180" />,
+	welder: <image href={frames} x="-160" y="-90" width="320" height="180" />,
 	hull: (
-		<>
-			<rect width="160" height="90" fill="oklch(0.77 0.055 225)" />
-			<path d="M0 20 34 6 68 20V72H0Z" fill="oklch(0.55 0.05 235)" />
-			<path d="M8 28H56V72H8Z" fill="oklch(0.33 0.035 240)" />
-			<rect y="70" width="160" height="20" fill="oklch(0.62 0.025 80)" />
-			<path
-				d="M42 36H146L134 66Q130 71 122 71H72Q58 70 42 36Z"
-				fill="oklch(0.55 0.15 32)"
-			/>
-			<path d="M42 36H146L143.5 43H45.5Z" fill="oklch(0.93 0.02 85)" />
-			<path
-				d="M50 52H140M58 61H136"
-				stroke="oklch(0.43 0.12 32)"
-				strokeWidth="1.2"
-				fill="none"
-			/>
-			<path d="M78 20H126V36H74Z" fill="oklch(0.95 0.015 85)" />
-			<path
-				d="M82 24H91V31H80.500ZM95 24H105V31H95ZM109 24H119V31H109Z"
-				fill="oklch(0.35 0.04 235)"
-			/>
-			<path d="M100 8H110V20H98Z" fill="oklch(0.55 0.15 32)" />
-			<path
-				d="M66 64 58 82M96 71V82M126 69 134 82M52 82H64M90 82H102M128 82H140"
-				stroke="oklch(0.36 0.04 65)"
-				strokeWidth="3.5"
-				fill="none"
-			/>
-		</>
+		<image
+			href="/images/for/youtubers-podcasters.webp"
+			width="160"
+			height="90"
+		/>
 	),
-	shipwright: (
-		<>
-			<rect width="160" height="90" fill="oklch(0.6 0.075 60)" />
-			<path
-				d="M0 18H160M0 40H160M0 62H160"
-				stroke="oklch(0.5 0.07 55)"
-				strokeWidth="1.5"
-			/>
-			<path
-				d="M34 90C36 70 52 64 68 62H86C104 64 118 72 120 90Z"
-				fill="oklch(0.43 0.07 240)"
-			/>
-			<path d="M68 50H86V64Q77 72 68 64Z" fill="oklch(0.68 0.07 52)" />
-			<path d="M59 34Q59 60 77 60T95 34V26H59Z" fill="oklch(0.77 0.075 55)" />
-			<path
-				d="M58 42Q52 58 60 66 66 58 62 34ZM96 42Q102 58 94 66 88 58 92 34Z"
-				fill="oklch(0.78 0.02 80)"
-			/>
-			<path
-				d="M56 32Q54 10 77 9T98 32Q77 26 56 32Z"
-				fill="oklch(0.78 0.14 75)"
-			/>
-			<path d="M55 29Q77 22 99 29V35Q77 28 55 35Z" fill="oklch(0.68 0.14 68)" />
-			<path
-				d="M67 41H71M82 41H86M71 51Q77 55 83 51"
-				stroke="oklch(0.3 0.04 40)"
-				strokeWidth="2"
-				strokeLinecap="round"
-				fill="none"
-			/>
-			{mic}
-		</>
-	),
-	host: (
-		<>
-			<rect width="160" height="90" fill="oklch(0.42 0.05 205)" />
-			<rect x="10" y="12" width="34" height="24" fill="oklch(0.55 0.05 205)" />
-			<path d="M14 32 24 20 31 28 35 24 40 32Z" fill="oklch(0.74 0.05 200)" />
-			<path
-				d="M34 90C36 70 52 65 68 62H86C104 65 118 72 120 90Z"
-				fill="oklch(0.72 0.11 35)"
-			/>
-			<path d="M69 50H86V63Q77 70 69 63Z" fill="oklch(0.45 0.06 45)" />
-			<path
-				d="M60 30Q60 59 77 59T94 30Q94 16 77 16T60 30Z"
-				fill="oklch(0.53 0.07 48)"
-			/>
-			<path
-				d="M58 32Q56 10 77 10T96 32Q92 22 77 22T58 32Z"
-				fill="oklch(0.23 0.02 40)"
-			/>
-			<path
-				d="M57 36Q54 7 77 7T97 36"
-				stroke="oklch(0.88 0.01 90)"
-				strokeWidth="3"
-				fill="none"
-			/>
-			<rect
-				x="52"
-				y="32"
-				width="9"
-				height="16"
-				rx="4"
-				fill="oklch(0.88 0.01 90)"
-			/>
-			<rect
-				x="93"
-				y="32"
-				width="9"
-				height="16"
-				rx="4"
-				fill="oklch(0.88 0.01 90)"
-			/>
-			<path
-				d="M67 37H71M82 37H86M71 48Q77 52 83 48"
-				stroke="oklch(0.22 0.03 40)"
-				strokeWidth="2"
-				strokeLinecap="round"
-				fill="none"
-			/>
-			{mic}
-		</>
-	),
-	welder: (
-		<>
-			<rect width="160" height="90" fill="oklch(0.34 0.04 265)" />
-			<path d="M0 74H160V90H0Z" fill="oklch(0.27 0.03 265)" />
-			<path
-				d="M26 90C30 68 48 62 62 60H84C102 63 112 74 114 90Z"
-				fill="oklch(0.6 0.07 95)"
-			/>
-			<path
-				d="M50 14Q73 4 96 14V46Q90 62 73 64 56 62 50 46Z"
-				fill="oklch(0.24 0.012 260)"
-			/>
-			<rect
-				x="57"
-				y="26"
-				width="32"
-				height="13"
-				rx="2"
-				fill="oklch(0.72 0.12 155)"
-			/>
-			<path
-				d="M130 74 142 52M130 74 154 62M130 74 124 50M130 74 156 76"
-				stroke="oklch(0.9 0.13 88)"
-				strokeWidth="2"
-				strokeLinecap="round"
-			/>
-			<circle cx="130" cy="74" r="5" fill="oklch(0.98 0.04 95)" />
-		</>
-	),
-	paint: (
-		<>
-			<rect width="160" height="90" fill="oklch(0.55 0.15 32)" />
-			<path
-				d="M0 22H160M0 46H160M0 70H160"
-				stroke="oklch(0.42 0.12 32)"
-				strokeWidth="2"
-			/>
-			<path
-				d="M0 0H52L46 12 58 20 50 34 34 30 26 44 10 38 0 48ZM160 90H96L104 76 92 66 110 56 122 62 134 44 148 50 160 36Z"
-				fill="oklch(0.93 0.02 85)"
-			/>
-			<path
-				d="M58 20 50 34 64 30ZM34 30 26 44 40 40ZM92 66 110 56 98 52ZM122 62 134 44 120 48Z"
-				fill="oklch(0.8 0.03 80)"
-			/>
-		</>
-	),
-} as const
+}
 
 /** `at` and `span` are percentages of a 52-minute cut. */
 const lifts = [
@@ -288,10 +114,10 @@ const cuts = [
 	{ width: 5, shot: 'paint', name: 'Cold open' },
 	{ width: 7.6, shot: 'host', name: 'Intro' },
 	{ width: 2.4, lift: 0 },
-	{ width: 20.6, shot: 'shipwright', name: 'Elspeth, wide' },
+	{ width: 20.6, shot: 'hull', name: 'Elspeth, wide' },
 	{ width: 2, lift: 1 },
 	{ width: 11, shot: 'hull', name: 'Shed b-roll' },
-	{ width: 11, shot: 'host', name: 'Two-shot' },
+	{ width: 11, shot: 'paint', name: 'Hull detail' },
 	{ width: 1.6, lift: 2 },
 	{ width: 22.8, shot: 'shipwright', name: 'Elspeth, tight' },
 	{ width: 12.4, shot: 'hull', name: 'Launch day' },
@@ -307,9 +133,17 @@ function sweepDelay(at: number) {
 function CutTimeline() {
 	return (
 		<figure css={benchCss}>
-			<div css={benchBarCss}>
-				<span>Dry Dock 88, “The ferry nobody wanted”</span>
-				<span>Stopped at 52:00</span>
+			<div css={screenCss}>
+				<img
+					src="/images/for/youtubers-podcasters.webp"
+					width="1440"
+					height="810"
+					alt="Elspeth looking up at the ferry in the boat shed."
+				/>
+				<div css={benchBarCss}>
+					<span>Dry Dock 88, “The ferry nobody wanted”</span>
+					<span>Stopped at 52:00</span>
+				</div>
 			</div>
 			<div css={tracksCss} aria-hidden>
 				<div css={rulerCss}>
@@ -332,7 +166,7 @@ function CutTimeline() {
 									<div css={cutThumbCss}>
 										<Frame shot={cut.shot} />
 									</div>
-									<span>{cut.name}</span>
+									{cut.width >= 10 ? <span>{cut.name}</span> : null}
 								</>
 							) : null}
 						</div>
@@ -558,7 +392,7 @@ export function Page() {
 				slug="youtubers-podcasters"
 				layout="stack"
 				action="Start with your last episode"
-				lead="Your agent builds the software behind your show and Kody runs it. It finds the minute worth clipping, checks the ad read against the brief, writes chapters that match the cut, and thanks your guest before you’ve wound up the cables."
+				lead="Elspeth spent an hour telling you how she saved a ferry. Your agent finds the line that sells the episode. Kody turns the cut into clips, chapters, a sponsor check and a thank-you with her name on it."
 				visual={<CutTimeline />}
 			/>
 
@@ -793,6 +627,19 @@ export function Page() {
 
 const frameCss: CSSObject = { display: 'block', width: '100%', height: '100%' }
 
+const screenCss: CSSObject = {
+	position: 'relative',
+	overflow: 'hidden',
+	aspectRatio: '3.3',
+	marginBottom: spacing.md,
+	'@media (max-width: 680px)': { aspectRatio: '1.55' },
+	'& img': {
+		width: '100%',
+		height: '100%',
+		objectFit: 'cover',
+		objectPosition: 'center 68%',
+	},
+}
 const benchCss: CSSObject = {
 	background: suite.bench,
 	color: suite.text,
@@ -800,14 +647,17 @@ const benchCss: CSSObject = {
 	borderRadius: '.75rem',
 }
 const benchBarCss: CSSObject = {
+	position: 'absolute',
+	inset: 'auto 0 0',
+	padding: `${spacing['2xl']} ${spacing.md} ${spacing.md}`,
+	background: 'linear-gradient(transparent, rgb(0 0 0 / .92))',
 	display: 'flex',
 	flexWrap: 'wrap',
 	justifyContent: 'space-between',
 	gap: `${spacing.xs} ${spacing.lg}`,
-	paddingBottom: spacing.md,
 	fontSize: '.95rem',
 	fontWeight: 600,
-	'& span + span': { color: suite.dim, fontWeight: 500 },
+	'& span + span': { color: suite.text, fontWeight: 500 },
 }
 const tracksCss: CSSObject = {
 	position: 'relative',
@@ -832,6 +682,7 @@ const videoTrackCss: CSSObject = {
 	'@media (max-width: 760px)': { height: '2.75rem' },
 }
 const cutCss: CSSObject = {
+	position: 'relative',
 	display: 'flex',
 	alignItems: 'start',
 	boxSizing: 'border-box',
@@ -839,6 +690,10 @@ const cutCss: CSSObject = {
 	overflow: 'hidden',
 	borderRight: `2px solid ${suite.bench}`,
 	'& > span': {
+		position: 'absolute',
+		bottom: 0,
+		left: 0,
+		background: 'rgb(5 9 15 / .8)',
 		padding: `${spacing.xs} ${spacing.sm}`,
 		fontSize: '.8125rem',
 		lineHeight: 1.3,
@@ -846,10 +701,9 @@ const cutCss: CSSObject = {
 	'@media (max-width: 1100px)': { '& > span': { display: 'none' } },
 }
 const cutThumbCss: CSSObject = {
-	flex: '0 1 6rem',
+	flex: '1 1 100%',
 	height: '100%',
 	minWidth: 0,
-	'@media (max-width: 1100px)': { flex: '1 1 100%' },
 }
 const audioTrackCss: CSSObject = {
 	height: '4rem',

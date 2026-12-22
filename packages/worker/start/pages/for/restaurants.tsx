@@ -172,6 +172,18 @@ function TicketRail() {
 						fill="oklch(0.47 0.13 34)"
 					/>
 				</g>
+				<g fill="none" stroke="#fffdf1" strokeWidth="3" strokeLinecap="round">
+					{[224, 256, 600, 632].map((x, i) => (
+						<path
+							key={x}
+							d={`M${x} 51q9-9 0-18t1-17`}
+							css={{
+								opacity: 0,
+								animation: `${steam} 1.7s ease-in-out ${0.4 + i * 0.25}s 2`,
+							}}
+						/>
+					))}
+				</g>
 				{/* The spike, where finished tickets end up */}
 				<g transform="translate(980 92)">
 					<ellipse cx="4" cy="6" rx="66" ry="13" className="shadow" />
@@ -579,7 +591,7 @@ export function Page() {
 				slug="restaurants"
 				layout="stack"
 				action="Hang your first ticket"
-				lead="Service runs on a rail because everyone can see what’s next. The office side runs on you, in the dry store, at midnight. Kody gives your agent what it needs to build software for that half, so ordering, swaps, invoices and reviews get worked like tickets."
+				lead="At 8:14 sauté calls the last halibut. The host stand gets the word, the dish comes off the website and the POS stops taking orders for it. Give your agent the rules for your kitchen and Kody keeps the rail moving."
 				visual={<TicketRail />}
 			/>
 
@@ -623,7 +635,7 @@ export function Page() {
 
 			<ForSection
 				title="Your grill cook’s phone is off and there are 142 on the books"
-				lead="You could scroll your contacts with one hand and portion bavette with the other. Or the line gets re-taped by something that knows who’s trained where, who’s near overtime, and who you’ve leaned on too much this month."
+				lead="Before your agent asks anyone to cover, it checks who knows the station, who’s close to overtime and who covered the last three Saturdays."
 			>
 				<div css={noShowCss}>
 					<TheLine />
@@ -744,6 +756,10 @@ export function Page() {
 	)
 }
 
+const stamp = keyframes({
+	from: { opacity: 0, transform: 'scale(1.45) rotate(-11deg)' },
+	'68%': { opacity: 1, transform: 'scale(.94) rotate(-5deg)' },
+})
 const clipIn = keyframes({
 	from: { transform: 'translateX(5rem) rotate(4deg)', opacity: 0 },
 })
@@ -762,6 +778,7 @@ const railCss: CSSObject = {
 		position: 'relative',
 		paddingInline: spacing.sm,
 		paddingBottom: spacing.sm,
+		'& > div': { boxShadow: 'inset 0 45px 48px -42px rgb(45 32 10 / .38)' },
 	},
 	'& > li::before': {
 		content: '""',
@@ -814,6 +831,7 @@ const ticketCss: CSSObject = {
 		border: `3px solid ${redInk}`,
 		borderRadius: '52% 48% 55% 45% / 60% 48% 52% 40%',
 		transform: 'rotate(-5deg)',
+		animation: `${stamp} .23s ease-out calc(1s + var(--i) * .24s) backwards`,
 		color: redInk,
 		fontFamily: 'var(--font-display)',
 		fontWeight: 750,
@@ -826,6 +844,11 @@ const ticketCss: CSSObject = {
 		'& .name': { fontSize: '.95rem' },
 	},
 }
+const steam = keyframes({
+	from: { transform: 'translateY(8px)', opacity: 0 },
+	'48%': { opacity: 0.45 },
+	to: { transform: 'translateY(-12px)', opacity: 0 },
+})
 const counterCss: CSSObject = {
 	display: 'block',
 	width: '100%',

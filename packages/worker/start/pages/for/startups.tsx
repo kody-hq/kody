@@ -59,7 +59,7 @@ function Outline(props: { variant: number }) {
 			aria-hidden="true"
 			css={outlineCss}
 		>
-			<path d={outlines[props.variant % outlines.length]} />
+			<path pathLength="1" d={outlines[props.variant % outlines.length]} />
 		</svg>
 	)
 }
@@ -131,7 +131,7 @@ const founders = [
 	},
 	{
 		name: 'Theo',
-		role: 'CTO, support, the wifi',
+		role: 'CTO, support, the Wi-Fi',
 		face: <Face variant={1} size={52} glasses beard />,
 		seats: [
 			{ job: 'Onboarding', now: 'Fernbank’s import failed, fix is in GitHub' },
@@ -456,13 +456,13 @@ export function Page() {
 			<ForHero
 				slug="startups"
 				action="Fill your first seat"
-				lead="You’re two founders doing nine jobs. Tell your agent how you’d want each one done, and it builds the software on Kody to do it. You keep the seed round, and the jobs that need you."
+				lead="Maya owes fourteen investors an update. Theo has five bug reports and one customer who can’t get started. They tell their agents how to handle each job once. Kody runs the next shift."
 				visual={<FounderChart />}
 			/>
 
 			<ForSection
 				title="The investor update, minus the Sunday night"
-				lead="Six tabs, a runway formula nobody trusts, and it goes out nine days late. Now a draft shows up on the first of the month with the numbers already explained."
+				lead="On the first of the month, Maya opens a draft with the numbers checked and the bad news still in it. The yellow part is hers."
 			>
 				<div css={letterCss}>
 					<p css={letterHeadCss}>
@@ -585,12 +585,20 @@ const appear = keyframes({
 const drop = keyframes({ from: { clipPath: 'inset(0 0 100% 0)' } })
 const pop = keyframes({ from: { opacity: 0, transform: 'scale(.3)' } })
 
-const chartCss: CSSObject = { display: 'grid', gap: spacing.lg }
+const chartCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.lg,
+	paddingTop: spacing.sm,
+	'& > div > div:nth-of-type(even) > div::after': { transform: 'rotate(4deg)' },
+}
 const chartColumnsCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 	gap: `clamp(${spacing.md}, 3vw, ${spacing.xl})`,
 }
+const markSeat = keyframes({
+	from: { strokeDashoffset: 1 },
+})
 const founderCss: CSSObject = {
 	...personOutline,
 	position: 'relative',
@@ -598,7 +606,20 @@ const founderCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.md,
 	padding: spacing.md,
-	background: person,
+	background: `linear-gradient(170deg, oklch(1 0 0 / .25),transparent 70%,oklch(.64 .1 85 / .1)),${person}`,
+	boxShadow: '1px 3px 1px rgb(0 0 0 / .12), 0 12px 14px -10px rgb(0 0 0 / .26)',
+	'&::after': {
+		content: '""',
+		position: 'absolute',
+		top: '-.5rem',
+		left: '38%',
+		width: '26%',
+		height: '1rem',
+		transform: 'rotate(-4deg)',
+		background: 'oklch(.94 .035 95 / .72)',
+		borderInline: '1px dashed oklch(.7 .05 95 / .4)',
+	},
+
 	color: ink,
 	lineHeight: 1.3,
 	fontSize: '.92rem',
@@ -633,6 +654,11 @@ const elbowCss: CSSObject = {
 	animationDelay: 'var(--delay)',
 }
 const seatBoxCss: CSSObject = {
+	background: 'color-mix(in oklab, var(--for-accent) 3%, var(--for-paper))',
+	'& > svg path': {
+		strokeDasharray: 1,
+		animation: `${markSeat} .55s ease-in-out calc(var(--delay) + .2s) backwards`,
+	},
 	position: 'relative',
 	display: 'grid',
 	alignContent: 'center',

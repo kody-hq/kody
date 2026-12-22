@@ -19,17 +19,32 @@ const palette: ForPalette = {
 }
 
 /** Printed things keep their own ink and stock in both themes. */
-const ink = 'oklch(0.25 0.03 260)'
-const softInk = 'oklch(0.46 0.03 260)'
-const sheet = 'oklch(0.995 0.002 225)'
+const ink = 'light-dark(oklch(0.25 0.03 260),oklch(.97 .008 250))'
+const softInk = 'light-dark(oklch(0.46 0.03 260),oklch(.82 .025 250))'
+const sheet = 'light-dark(oklch(0.995 0.002 225),oklch(.285 .027 245))'
 
 /** Highlighter color, and the darker thread tied to it. */
 const strands = {
-	pink: { mark: 'oklch(0.87 0.1 5)', thread: 'oklch(0.62 0.2 8)' },
-	yellow: { mark: 'oklch(0.92 0.14 98)', thread: 'oklch(0.76 0.16 85)' },
-	green: { mark: 'oklch(0.89 0.12 150)', thread: 'oklch(0.63 0.15 152)' },
-	blue: { mark: 'oklch(0.87 0.08 235)', thread: 'oklch(0.61 0.14 245)' },
-	orange: { mark: 'oklch(0.87 0.1 60)', thread: 'oklch(0.67 0.17 48)' },
+	pink: {
+		mark: 'light-dark(oklch(0.87 0.1 5),oklch(.4 .125 5))',
+		thread: 'oklch(0.62 0.2 8)',
+	},
+	yellow: {
+		mark: 'light-dark(oklch(0.92 0.14 98),oklch(.40 .08 95))',
+		thread: 'oklch(0.76 0.16 85)',
+	},
+	green: {
+		mark: 'light-dark(oklch(0.89 0.12 150),oklch(.385 .085 150))',
+		thread: 'oklch(0.63 0.15 152)',
+	},
+	blue: {
+		mark: 'light-dark(oklch(0.87 0.08 235),oklch(.4 .105 235))',
+		thread: 'oklch(0.61 0.14 245)',
+	},
+	orange: {
+		mark: 'light-dark(oklch(0.87 0.1 60),oklch(.4 .11 60))',
+		thread: 'oklch(0.67 0.17 48)',
+	},
 } as const
 type Strand = keyof typeof strands
 
@@ -159,6 +174,7 @@ const emails = [
 const benchCss: CSSObject = { display: 'block', width: '100%' }
 const stockCss: CSSObject = {
 	background: sheet,
+	outline: '1px solid color-mix(in oklab, currentColor 9%, transparent)',
 	color: ink,
 	boxShadow: '0 1px 2px rgb(0 0 0 / .14), 0 14px 26px -18px rgb(0 0 0 / .5)',
 }
@@ -229,7 +245,7 @@ const adsCss: CSSObject = {
 		flexDirection: 'column',
 		justifyContent: 'space-between',
 		background: 'oklch(0.92 0.14 98)',
-		color: ink,
+		color: 'oklch(.25 .03 260)',
 		fontSize: u(20),
 	},
 	'& .square small': { fontSize: u(14), fontWeight: 600 },
@@ -247,6 +263,7 @@ const sheetArtCss: CSSObject = {
 	},
 	'& p': { color: softInk },
 }
+const countStore = keyframes({ from: { scale: '.35', opacity: 0.15 } })
 const reportCss: CSSObject = {
 	...stockCss,
 	display: 'grid',
@@ -263,8 +280,15 @@ const reportCss: CSSObject = {
 		gridTemplateColumns: 'repeat(20, minmax(0, 1fr))',
 		gap: u(4),
 	},
-	'& i': { aspectRatio: '1', borderRadius: '50%', background: '#d9dee6' },
-	'& .on': { background: 'var(--thread)' },
+	'& i': {
+		aspectRatio: '1',
+		borderRadius: '50%',
+		background: 'light-dark(#d9dee6,#435166)',
+	},
+	'& .on': {
+		background: 'var(--thread)',
+		animation: `${countStore} .3s ease-out backwards`,
+	},
 }
 
 const wall: ReadonlyArray<{
@@ -344,7 +368,11 @@ const wall: ReadonlyArray<{
 				<strong>23 of 40 stores, one day in</strong>
 				<div aria-hidden="true">
 					{Array.from({ length: 40 }, (_, index) => (
-						<i key={index} className={index < 23 ? 'on' : undefined} />
+						<i
+							key={index}
+							style={{ animationDelay: `${2.14 + index * 0.034}s` }}
+							className={index < 23 ? 'on' : undefined}
+						/>
 					))}
 				</div>
 				<p>
@@ -356,19 +384,23 @@ const wall: ReadonlyArray<{
 	},
 ]
 
+// A highlight leads its thread, then the corresponding piece of the launch lands.
+function strandDelay(strand: Strand) {
+	return wall.findIndex((asset) => asset.strand === strand) * 0.26
+}
 function BriefWall() {
 	return (
 		<div css={wallFrameCss}>
 			<div css={wallCss}>
 				<svg viewBox="0 0 1200 664" aria-hidden="true" css={threadsCss}>
-					{threads.map((thread, index) => (
+					{threads.map((thread) => (
 						<path
 							key={thread.strand}
 							d={thread.d}
 							pathLength="1"
 							style={{
 								stroke: strands[thread.strand].thread,
-								animationDelay: `${0.25 + index * 0.18}s`,
+								animationDelay: `${strandDelay(thread.strand) + 0.25}s`,
 							}}
 						/>
 					))}
@@ -381,7 +413,14 @@ function BriefWall() {
 							key={line.text}
 							className={line.side}
 							css={briefLineCss}
-							style={line.mark ? strandVars(line.mark) : undefined}
+							style={
+								line.mark
+									? {
+											...strandVars(line.mark),
+											animationDelay: `${strandDelay(line.mark)}s`,
+										}
+									: undefined
+							}
 						>
 							{line.mark ? <mark>{line.text}</mark> : line.text}
 							{line.rest ? <span>{line.rest}</span> : null}
@@ -396,7 +435,7 @@ function BriefWall() {
 							style={
 								{
 									...strandVars(asset.strand),
-									'--delay': `${0.7 + index * 0.14}s`,
+									'--delay': `${strandDelay(asset.strand) + 0.9}s`,
 								} as CSSProperties
 							}
 						>
@@ -576,7 +615,7 @@ export function Page() {
 				slug="marketing"
 				layout="stack"
 				action="Hand over your next brief"
-				lead="You write the paragraph. Your agent builds the page, the emails, the ads, the one-pager and the tracking from it, in your voice and your tools. The next morning, a report tells you which line did the work."
+				lead="It’s going to freeze tonight. Your customers need to move the petunias inside. Give your agent one brief and Kody puts the page, ads and emails to work. Tomorrow you’ll know which ad got growers to act."
 				visual={<BriefWall />}
 			/>
 
@@ -792,6 +831,7 @@ export function Page() {
 	)
 }
 
+const tint = keyframes({ from: { backgroundSize: '0% 100%' } })
 const draw = keyframes({
 	from: { strokeDashoffset: 1 },
 	to: { strokeDashoffset: 0 },
@@ -863,7 +903,10 @@ const briefLineCss: CSSObject = {
 	'& mark': {
 		padding: `${u(2)} ${u(4)}`,
 		marginInline: u(-4),
-		background: 'var(--mark)',
+		background:
+			'linear-gradient(var(--mark),var(--mark)) left center / 100% 100% no-repeat',
+		animation: `${tint} .36s ease-out backwards`,
+		animationDelay: 'inherit',
 		color: ink,
 		lineHeight: 1.35,
 	},
@@ -880,7 +923,8 @@ const briefLineCss: CSSObject = {
 			left: u(-28),
 			width: u(24),
 		},
-		'&.right::after': { flex: 1, marginLeft: u(-2), marginRight: u(-28) },
+		'&.right': { marginRight: u(-28) },
+		'&.right::after': { flex: 1, marginLeft: u(-2) },
 	},
 }
 const assetsCss: CSSObject = {
@@ -961,7 +1005,7 @@ const placesCss: CSSObject = {
 		alignItems: 'baseline',
 		paddingBlock: spacing.md,
 	},
-	'& > div + div': { borderTop: '1px solid oklch(0.9 0.01 240)' },
+	'& > div + div': { borderTop: '1px solid var(--for-line)' },
 	'& dt': { fontSize: '.92rem', color: softInk },
 	'& dd': { fontWeight: 600 },
 	'& mark': {
@@ -1073,7 +1117,7 @@ const voiceCss: CSSObject = {
 	alignItems: 'center',
 	'@media (max-width: 860px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
-const redPen = 'oklch(0.52 0.21 20)'
+const redPen = 'light-dark(oklch(0.52 0.21 20),oklch(.8 .125 20))'
 const proofCss: CSSObject = {
 	...stockCss,
 	padding: `clamp(${spacing.lg}, 5vw, calc(${spacing.xl} * 2))`,

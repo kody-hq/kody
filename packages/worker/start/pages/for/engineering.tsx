@@ -96,7 +96,7 @@ function WideGraph() {
 					{branch.dots.map((x) => (
 						<circle key={x} cx={x} cy={branch.y} r="8" className="dot" />
 					))}
-					<circle cx={branch.to} cy="200" r="9" className="dot" />
+					<circle cx={branch.to} cy="200" r="10" className="merge" />
 					<text
 						x={branch.from + 86}
 						y={branch.y < 200 ? 44 : 346}
@@ -156,6 +156,7 @@ function TallGraph() {
 						<text x="88" y={top + 69}>
 							{branch.detail}
 						</text>
+						<circle cx="20" cy={top + 106} r="8" className="merge" />
 						<circle cx="20" cy={top + 128} r="16" className="person" />
 						<text x="20" y={top + 133} className="initials">
 							{people[index]?.who}
@@ -591,7 +592,7 @@ export function Page() {
 				slug="engineering"
 				layout="stack"
 				action="Hand off your first chore"
-				lead="Dependency bumps, the flaky test, release notes, the on-call handoff. Describe each one to your agent and it builds the software that does it. Kody keeps that software running, and your team keeps main."
+				lead="That coupon test everyone reruns? It fails at 5 p.m. in Denver, right when the date changes in UTC. Put your agent on CI duty with Kody and wake up to a pull request with the failing runs and the fix."
 				visual={
 					<div css={historyCss}>
 						<WideGraph />
@@ -602,7 +603,7 @@ export function Page() {
 
 			<ForSection
 				tone="panel"
-				title="One week of git log, minus the week it usually costs"
+				title="Four branches your team didn’t have to start"
 				lead="These are the jobs that never make sprint planning and still eat the sprint. Each one shows up as a branch with the work done and the evidence attached."
 			>
 				<ol css={spineCss}>
@@ -711,13 +712,18 @@ export function Page() {
 	)
 }
 
-const unfold = keyframes({
-	from: { clipPath: 'inset(0 100% 100% 0)' },
-	to: { clipPath: 'inset(0 0 0 0)' },
+const across = keyframes({
+	from: { clipPath: 'inset(-6px 100% -6px -6px)' },
+	to: { clipPath: 'inset(-6px)' },
 })
-// Animates the wrapper, so swapping graphs at a breakpoint never replays it.
+const down = keyframes({
+	from: { clipPath: 'inset(-6px -6px 100% -6px)' },
+	to: { clipPath: 'inset(-6px)' },
+})
+// Follow the direction of the commit history in each layout.
 const historyCss: CSSObject = {
-	animation: `${unfold} 2s cubic-bezier(.45, 0, .25, 1) backwards`,
+	animation: `${across} 1.85s cubic-bezier(.23, .5, .4, 1) backwards`,
+	'@media (max-width: 900px)': { animationName: `${down}` },
 }
 const graphCss: CSSObject = {
 	width: '100%',
@@ -746,6 +752,11 @@ const graphCss: CSSObject = {
 		fill: 'var(--for-paper)',
 		stroke: 'var(--lane)',
 		strokeWidth: 5,
+	},
+	'& .merge': {
+		fill: 'var(--lane)',
+		stroke: 'var(--for-paper)',
+		strokeWidth: 3,
 	},
 	'& .person': { fill: colors.text },
 }

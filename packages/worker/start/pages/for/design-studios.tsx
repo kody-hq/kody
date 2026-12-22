@@ -21,7 +21,7 @@ const palette: ForPalette = {
 
 /** Printed ink. These stay the same in both themes, as ink does. */
 const ink = {
-	sheet: 'oklch(0.992 0.002 200)',
+	sheet: 'light-dark(oklch(.992 .002 200), oklch(.956 .006 200))',
 	spruce: 'oklch(0.31 0.06 185)',
 	lilac: 'oklch(0.86 0.062 305)',
 	citron: 'oklch(0.91 0.18 108)',
@@ -269,11 +269,14 @@ function Tape(props: {
 			css={[tapeCss, props.at ? tapeAtCss : undefined]}
 			style={{
 				color: props.pen === 'done' ? ink.mist : ink[props.pen],
-				background: props.pen === 'done' ? ink.spruce : ink.sheet,
+				backgroundColor: props.pen === 'done' ? ink.spruce : ink.sheet,
 				rotate: `${props.tilt ?? 0}deg`,
 				left: props.at ? `${props.at[0]}%` : undefined,
 				top: props.at ? `${props.at[1]}%` : undefined,
-				animationDelay: `${0.35 + (props.order ?? 0) * 0.22}s`,
+				animationDelay:
+					props.pen === 'done'
+						? undefined
+						: `${0.35 + (props.order ?? 0) * 0.22}s`,
 			}}
 		>
 			{props.children}
@@ -311,7 +314,7 @@ function Proof() {
 						width={420}
 						height={594}
 						gates={sorted ? '5:30' : '6:00'}
-						logo={sorted ? [328, 572, 1.18] : [334, 571, 0.92]}
+						logo={sorted ? [328, 572, 1.058] : [334, 571, 0.92]}
 					/>
 					<path
 						d="M110 40V74M530 40V74M110 696V730M530 696V730M62 88H96M62 682H96M544 88H578M544 682H578"
@@ -550,7 +553,7 @@ export function Page() {
 				<ForHero
 					slug="design-studios"
 					action="Sort your next round"
-					lead="Three people marked up the poster and two of them disagree. Tell your agent how your studio runs a round, and Kody runs the software that gathers the notes, settles the duplicates, chases the approval and prices the extras."
+					lead="“Make it pop.” “Can it be calmer?” Your agent gathers nine comments on one proof, sends that question back to the client and gives you two edits. Tell it how your studio runs a round and build that process on Kody."
 					visual={<Proof />}
 				/>
 			</div>
@@ -871,7 +874,8 @@ const draw = keyframes({
 	to: { opacity: 1, strokeDasharray: 1, strokeDashoffset: 0 },
 })
 const stick = keyframes({
-	from: { opacity: 0, transform: 'scale(1.25)' },
+	from: { opacity: 0, transform: 'scale(1.14) translateY(-6px)' },
+	'70%': { opacity: 1, transform: 'scale(.985)' },
 })
 const drawCss: CSSObject = {
 	animation: `${draw} .6s cubic-bezier(.4, 0, .3, 1) backwards`,
@@ -914,12 +918,18 @@ const tapeCss: CSSObject = {
 	fontSize: '1.05rem',
 	lineHeight: 1.6,
 	whiteSpace: 'nowrap',
-	boxShadow: '0 1px 3px rgb(0 0 0 / .28)',
+	boxShadow: '0 1px 2px rgb(0 0 0 / .16), 1px 5px 7px -4px rgb(0 0 0 / .34)',
+	backgroundImage:
+		'linear-gradient(105deg, rgb(0 0 0 / .04), transparent 18% 90%, rgb(0 0 0 / .045))',
 }
 const tapeAtCss: CSSObject = {
 	position: 'absolute',
 	fontSize: 'clamp(13px, 3.1cqi, 18px)',
-	animation: `${stick} .25s ease-out backwards`,
+	animation: `${stick} .32s ease-out backwards`,
+	'.sorted &': { animation: 'none' },
+	'[data-sorted="true"] .sorted &': {
+		animation: `${stick} .35s .16s ease-out backwards`,
+	},
 	'@container (max-width: 420px)': { paddingInline: spacing.xs },
 }
 const slugCss: CSSObject = {

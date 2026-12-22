@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import type { CSSObject } from '@emotion/react'
+import { keyframes, type CSSObject } from '@emotion/react'
 import type { CSSProperties, ReactNode } from 'react'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
@@ -73,21 +73,29 @@ export function ForHero(props: {
 	action: string
 	/** The page's signature visual. */
 	visual: ReactNode
-	/** `split` sets copy beside the visual; `stack` puts it above, full width. */
-	layout?: 'split' | 'stack'
+	/** Overlapping illustrations use the space to the right of the title. */
+	layout?: 'split' | 'stack' | 'overlap'
 }) {
 	const audience = audienceFor(props.slug)
-	const split = props.layout !== 'stack'
+	const split = (props.layout ?? 'split') === 'split'
 	return (
 		<header css={[wrapCss, heroCss, split ? heroSplitCss : heroStackCss]}>
-			<div css={heroCopyCss}>
-				<p css={eyebrowCss}>Kody for {audience.name}</p>
+			<div
+				css={[
+					heroCopyCss,
+					props.layout === 'stack' && wideIntroCss,
+					props.layout === 'overlap' && overlapIntroCss,
+				]}
+			>
+				<p css={audienceCss}>Kody for {audience.name}</p>
 				<h1 css={heroTitleCss}>{audience.headline}</h1>
-				<p css={heroLeadCss}>{props.lead}</p>
-				<div css={actionsCss}>
-					<Button size="lg" href={onboardingHref(props.slug)}>
-						{props.action}
-					</Button>
+				<div css={heroIntroCss}>
+					<p css={heroLeadCss}>{props.lead}</p>
+					<div css={actionsCss}>
+						<Button size="lg" href={onboardingHref(props.slug)}>
+							{props.action}
+						</Button>
+					</div>
 				</div>
 			</div>
 			<div css={heroVisualCss}>{props.visual}</div>
@@ -159,7 +167,7 @@ export function ForLedger(props: {
 				<p>{props.keepNote}</p>
 			</div>
 			<p css={sourcesCss}>
-				Published prices checked December 2026:{' '}
+				Prices checked in December 2026.{' '}
 				{props.sources.map((source, index) => (
 					<span key={source.href}>
 						{index > 0 ? ', ' : null}
@@ -168,7 +176,7 @@ export function ForLedger(props: {
 						</a>
 					</span>
 				))}
-				. Product names belong to their owners.
+				.
 			</p>
 		</div>
 	)
@@ -252,10 +260,14 @@ export const wrapCss: CSSObject = {
 	width: '100%',
 }
 
+const rise = keyframes({
+	from: { transform: 'translateY(12px)', opacity: 0.65 },
+})
 const heroCss: CSSObject = {
 	display: 'grid',
 	gap: `clamp(${spacing.xl}, 5vw, calc(${spacing.xl} * 2))`,
-	paddingBlock: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} * 2))`,
+	paddingTop: `clamp(${spacing.xl}, 5vw, calc(${spacing.xl} * 2.5))`,
+	paddingBottom: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} * 2))`,
 }
 const heroSplitCss: CSSObject = {
 	alignItems: 'center',
@@ -269,17 +281,39 @@ const heroCopyCss: CSSObject = {
 	justifyItems: 'start',
 	maxWidth: '44rem',
 }
-const heroVisualCss: CSSObject = { minWidth: 0 }
-const eyebrowCss: CSSObject = {
+const overlapIntroCss: CSSObject = {
+	'@media (min-width: 1180px)': { maxWidth: '49%' },
+}
+const wideIntroCss: CSSObject = {
+	'@media (min-width: 960px)': {
+		maxWidth: 'none',
+		gridTemplateColumns: 'minmax(0, 1.18fr) minmax(0, 1fr)',
+		columnGap: '6%',
+		alignContent: 'center',
+		'& > div': { gridArea: '1 / 2 / 3 / 3', alignSelf: 'center' },
+		'& > p': { alignSelf: 'end' },
+	},
+}
+const heroIntroCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.lg,
+	animation: `${rise} .55s cubic-bezier(.2,.7,.2,1) backwards`,
+}
+const heroVisualCss: CSSObject = {
+	minWidth: 0,
+	animation: `${rise} .65s cubic-bezier(.2,.7,.2,1) backwards`,
+}
+const audienceCss: CSSObject = {
 	fontWeight: 600,
 	fontSize: '.95rem',
 	color: 'var(--for-accent)',
 }
 const heroTitleCss: CSSObject = {
-	fontSize: 'clamp(2.6rem, 6vw, 4.6rem)',
+	fontSize: 'clamp(2.35rem, 5.6vw, 4.45rem)',
+	overflowWrap: 'anywhere',
 	fontWeight: 720,
 	lineHeight: 1,
-	letterSpacing: '-0.035em',
+	letterSpacing: '-0.025em',
 }
 const heroLeadCss: CSSObject = {
 	fontSize: 'clamp(1.1rem, 1.6vw, 1.25rem)',
@@ -288,6 +322,18 @@ const heroLeadCss: CSSObject = {
 	color: colors.textMuted,
 }
 const actionsCss: CSSObject = {
+	'& > [data-button]:first-child': {
+		background: 'var(--for-accent)',
+		borderColor: 'transparent',
+		color: 'var(--for-paper)',
+		transition: 'box-shadow .2s, translate .2s',
+		'&:hover': {
+			translate: '0 -2px',
+			boxShadow:
+				'0 5px 14px color-mix(in oklab, var(--for-accent) 20%, transparent)',
+		},
+		'&:active': { translate: 'none', boxShadow: 'none' },
+	},
 	display: 'flex',
 	flexWrap: 'wrap',
 	gap: spacing.md,
@@ -335,7 +381,22 @@ const ledgerPriceCss: CSSObject = {
 	color: colors.textMuted,
 }
 const ledgerJobCss: CSSObject = { color: colors.textMuted }
-const ledgerInsteadCss: CSSObject = { fontWeight: 550 }
+const ledgerInsteadCss: CSSObject = {
+	position: 'relative',
+	paddingLeft: spacing.xl,
+	fontWeight: 550,
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		left: 0,
+		top: '.45em',
+		width: '1.1em',
+		height: '.7em',
+		background: 'var(--for-accent)',
+		clipPath:
+			'polygon(0 42%, 78% 42%, 55% 10%, 63% 0, 100% 50%, 63% 100%, 55% 90%, 78% 58%, 0 58%)',
+	},
+}
 const keepCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.md,
@@ -354,13 +415,19 @@ const sourcesCss: CSSObject = {
 	color: colors.textMuted,
 	'& a': { color: 'inherit' },
 }
-const closeCss: CSSObject = { gap: spacing.xl }
+const closeCss: CSSObject = {
+	gap: spacing.xl,
+	'@media (min-width: 1000px)': {
+		gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
+		columnGap: '6%',
+		'& > h2': { gridRow: '1 / 3' },
+		'& > nav': { gridColumn: '1 / -1', marginTop: spacing.lg },
+	},
+}
 const promptCss: CSSObject = {
 	maxWidth: '46rem',
-	fontSize: 'clamp(1.15rem, 2vw, 1.45rem)',
+	fontSize: 'clamp(1.1rem, 1.5vw, 1.3rem)',
 	lineHeight: 1.5,
-	paddingLeft: spacing.lg,
-	borderLeft: '3px solid var(--for-accent)',
 }
 const relatedCss: CSSObject = {
 	display: 'flex',

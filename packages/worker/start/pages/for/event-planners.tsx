@@ -228,13 +228,47 @@ function Scene(props: { scenario: Scenario }) {
 	const guests = scenarios[props.scenario].guests
 	return (
 		<div css={sceneCss} aria-hidden>
-			<div css={cloudCss} style={{ opacity: raining ? 1 : 0 }}>
+			<div
+				css={cloudCss}
+				data-raining={raining}
+				style={{ opacity: raining ? 1 : 0 }}
+			>
 				{rainDrops.map(([left, top]) => (
-					<i key={left} style={{ left: `${left}%`, top: `${top}%` }} />
+					<i
+						key={left}
+						style={{
+							left: `${left}%`,
+							top: `${top}%`,
+							animationDelay: `-${top * 0.032}s`,
+						}}
+					/>
 				))}
 			</div>
+			<svg
+				viewBox="0 0 1000 200"
+				preserveAspectRatio="none"
+				css={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+			>
+				<path
+					d="M814 32h3M889 13h3M954 50h3M873 53h3M966 19h3M916 69h3M849 69h3"
+					stroke="#fff3db"
+					strokeWidth="2.5"
+					strokeLinecap="round"
+					opacity=".75"
+				/>
+				<path
+					d="M270 82Q308 78 352 76T428 84Q348 87 270 82ZM462 55Q540 38 624 55Q564 59 462 55ZM603 94Q665 85 692 95Q640 98 603 94Z"
+					fill="#fff8dc"
+					opacity=".48"
+				/>
+			</svg>
 			<div css={sunCss} style={{ left: percent(sunset) }} />
 			<svg viewBox="0 0 1000 80" preserveAspectRatio="none" css={hillsCss}>
+				<path
+					d="M0 25L57 10L98 21L200 4L340 24L490 34L670 21L722 32L850 8L886 14L932 1L1000 12V80H0Z"
+					fill="#544967"
+					opacity=".37"
+				/>
 				<path
 					d="M0 34C120 8 230 12 350 30S610 50 730 34 900 4 1000 22V80H0Z"
 					className="far"
@@ -366,7 +400,10 @@ function Scene(props: { scenario: Scenario }) {
 					strokeWidth="1.6"
 				/>
 				{bulbs.map(([cx, cy]) => (
-					<circle key={cx} cx={cx} cy={cy} r="4" fill="oklch(0.9 0.14 88)" />
+					<g key={cx}>
+						<circle cx={cx} cy={cy} r="10" fill="#ffbe5e" opacity=".22" />
+						<circle cx={cx} cy={cy} r="4" fill="#fff6c8" />
+					</g>
 				))}
 				<g fill="oklch(0.95 0.015 85)">
 					<circle cx="49" cy="54" r="5" />
@@ -677,7 +714,7 @@ export function Page() {
 				slug="event-planners"
 				layout="stack"
 				action="Start with your next Saturday"
-				lead="You make the call from the lawn with one text. Your agent, with Kody behind it, works out what slips, what can’t, and tells each vendor the one line that concerns them. You can keep your eyes on the aisle."
+				lead="The shuttle’s running twenty minutes late. Sunset won’t budge. One text from the lawn and your agent on Kody trims cocktail hour, moves the toasts and keeps the photographer on the hill for golden hour."
 				visual={<RunOfShow />}
 			/>
 
@@ -901,11 +938,24 @@ const dateCss: CSSObject = {
 const sceneCss: CSSObject = {
 	position: 'relative',
 	height: 'clamp(118px, 17vw, 208px)',
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		inset: 0,
+		background:
+			'radial-gradient(ellipse at 72% 78%, #ffedbf 0%, transparent 30%), linear-gradient(0deg, #ffb78759, transparent 70%)',
+	},
 	overflow: 'hidden',
 	background:
 		'linear-gradient(90deg, oklch(0.83 0.07 235) 0%, oklch(0.88 0.05 225) 32%, oklch(0.9 0.07 85) 56%, oklch(0.78 0.13 50) 74%, oklch(0.5 0.12 345) 85%, oklch(0.3 0.08 295) 100%)',
 }
+const shower = keyframes({
+	from: { transform: 'translateY(-42px)', opacity: 0 },
+	'25%,75%': { opacity: 1 },
+	to: { transform: 'translateY(56px)', opacity: 0 },
+})
 const cloudCss: CSSObject = {
+	'&[data-raining="true"] i': { animation: `${shower} .8s linear 5` },
 	position: 'absolute',
 	inset: 0,
 	width: '66%',

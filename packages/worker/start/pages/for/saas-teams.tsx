@@ -208,8 +208,8 @@ function HousePlan() {
 				</div>
 			</div>
 			<figcaption css={captionCss}>
-				Count the corridors and you’ve counted the vendors. Most of them left a
-				script tag in your bundle, too.
+				Eleven vendors around one product. Six of them load a script on every
+				page.
 			</figcaption>
 		</figure>
 	)
@@ -263,14 +263,33 @@ function TeamTable() {
 						rx="2"
 						className="keys"
 					/>
+					<path
+						d="M-13-7H13M-13-4H13M-6-1H6"
+						stroke={wall}
+						strokeOpacity=".45"
+						strokeWidth="1.6"
+						strokeDasharray="2.5 1"
+					/>
 					<path d="M-17 5H17L19 13H-19Z" className="screen" />
 				</g>
 			))}
 			<g transform="translate(70 122)">
+				<circle cx="-7" r="3" fill="none" stroke="white" strokeWidth="2" />
 				<circle r="7" className="mug" />
 				<circle r="4.5" className="coffee" />
 			</g>
 			<path d="M176 112 194 108 198 126 180 130Z" className="sheet" />
+			<path
+				d="M180 116l11-2m-10 5 11-2m-10 5 5-1"
+				stroke={hall}
+				strokeWidth="1"
+			/>
+			<path
+				d="M163 109l6 13"
+				stroke={wall}
+				strokeWidth="2"
+				strokeLinecap="round"
+			/>
 			<g transform="translate(226 176)">
 				<circle r="12" className="pot" />
 				<path
@@ -444,8 +463,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="saas-teams"
-				action="Clear out one corridor"
-				lead="Customers pay for one room, and your roadmap keeps losing weeks to the hallways around it. Describe the admin panel, the churn alert or the changelog you want. Your agent builds it around your product, and Kody runs it."
+				action="Build a trial extension tool"
+				lead="A customer needs another week on their trial. Does that really take an engineer? Have your agent build the controls support needs on Kody, with your limits and an audit trail."
 				visual={<HousePlan />}
 			/>
 
@@ -608,7 +627,7 @@ export function Page() {
 }
 
 const lightUp = keyframes({ from: { opacity: 0 } })
-const swing = keyframes({ from: { opacity: 0 } })
+const swing = keyframes({ from: { scale: 'var(--closed)' } })
 const grow = keyframes({ from: { transform: 'scaleY(0)' } })
 
 const figureCss: CSSObject = { display: 'grid', gap: spacing.md }
@@ -636,6 +655,8 @@ const planCss: CSSObject = {
 	padding: spacing.sm,
 	height: 'clamp(30rem, 48vw, 37rem)',
 	background: wall,
+	boxShadow:
+		'0 2px 0 oklch(.48 .025 230), 0 7px 0 oklch(.22 .032 230), 0 26px 35px -18px rgb(0 0 0 / .45)',
 	'@media (max-width: 560px)': {
 		'--wall': '5px',
 		'--hall': '34px',
@@ -652,6 +673,7 @@ const corridorCss: CSSObject = {
 	padding: `0 ${spacing.md}`,
 	minWidth: 0,
 	background: hall,
+	boxShadow: 'inset 3px 4px 7px rgb(0 0 0 / .27)',
 	color: hallInk,
 	fontSize: '.92rem',
 	fontWeight: 550,
@@ -714,8 +736,11 @@ const lightCss: CSSObject = {
 const doorCss: CSSObject = {
 	position: 'absolute',
 	background: lamp,
-	animation: `${swing} .4s ease-out var(--delay) backwards`,
+	animation: `${swing} .42s cubic-bezier(.2,.8,.3,1) var(--delay) backwards`,
+	boxShadow: '0 0 9px oklch(0.86 0.12 80 / .52)',
+	'--closed': '1 0',
 	'&[data-door="top"], &[data-door="bottom"]': {
+		'--closed': '0 1',
 		left: 'var(--at)',
 		width: 28,
 		height: 'var(--wall)',
@@ -740,8 +765,9 @@ const roomCss: CSSObject = {
 	padding: `clamp(${spacing.md}, 2vw, ${spacing.lg})`,
 	minWidth: 0,
 	color: roomInk,
+	boxShadow: 'inset 4px 8px 14px oklch(.4 .08 60 / .24)',
 	background:
-		'radial-gradient(circle at 50% 58%, oklch(0.985 0.035 92), oklch(0.91 0.075 86))',
+		'repeating-linear-gradient(90deg, transparent 0 15px, rgb(95 51 10 / .055) 15px 16px), radial-gradient(circle at 50% 58%, oklch(0.985 0.035 92), oklch(0.91 0.075 86))',
 	'& strong': {
 		display: 'block',
 		fontFamily: 'var(--font-display)',

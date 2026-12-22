@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties } from 'react'
 import { Checkbox } from '../../components/choice-controls.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -21,232 +21,41 @@ const palette: ForPalette = {
 const copper = 'oklch(0.66 0.115 50)'
 const copperDark = 'oklch(0.43 0.085 45)'
 const copperLight = 'oklch(0.82 0.085 62)'
-const water = 'oklch(0.8 0.12 215)'
 /** The customer’s call, lit up inside the pipe. */
 const signal = 'oklch(0.94 0.13 98)'
 const handleRed = 'oklch(0.58 0.2 27)'
 
-/* Hero: one call, plumbed through the caller's house and out to the curb. */
-
-const callRoute = 'M206 340H222V446H392V548H500V462H630V524'
-/** Copper elbows, one per bend in the route. */
-const elbows =
-	'M208 340H222V356M222 430V446H238M376 446H392V462M392 532V548H408M484 548H500V532M500 478V462H516M614 462H630V478'
-
-function HangTag(props: {
-	x: number
-	y: number
-	width: number
-	lines: ReadonlyArray<string>
-	delay: number
-	children?: ReactNode
-}) {
-	const height = props.lines.length * 28 + 16
+const callIn = keyframes({ from: { transform: 'translateY(8px)', opacity: 0 } })
+function NightCall() {
 	return (
-		<g css={tagInCss} style={{ animationDelay: `${props.delay}s` }}>
-			{props.children}
-			<rect
-				x={props.x}
-				y={props.y}
-				width={props.width}
-				height={height}
-				rx="5"
-				className="tag"
-			/>
-			{props.lines.map((line, i) => (
-				<text
-					key={line}
-					x={props.x + props.width / 2}
-					y={props.y + 30 + i * 28}
-					className={i === 0 ? 'tagLead' : 'tagText'}
-				>
-					{line}
-				</text>
-			))}
-		</g>
-	)
-}
-
-function HouseCutaway() {
-	return (
-		<svg
-			viewBox="0 0 680 640"
-			role="img"
-			aria-label="A house at night, cut open to show its pipes and ducts. A woman in the kitchen calls at 2:07 a.m. about a flooding basement. A copper pipe carries her call to the main shutoff, out under the lawn to Boone’s van rolling at 2:21, and on to a water meter at the curb marked paid, $2,380."
-			css={houseCss}
+		<figure
+			css={{ position: 'relative', overflow: 'hidden', borderRadius: '.8rem' }}
 		>
-			<rect width="680" height="640" rx="14" className="night" />
-			<circle cx="600" cy="92" r="30" className="moon" />
-			<path
-				d="M508 60h3M556 150h3M642 178h3M36 58h3M112 34h3M470 128h3M20 214h3M432 44h3"
-				className="stars"
+			<img
+				src="/images/for/plumbers-hvac.webp"
+				width="1152"
+				height="1152"
+				alt="Boone arrives with his toolbox and a white service van on a rainy night"
+				css={{ width: '100%', height: 'auto', display: 'block' }}
 			/>
-			<path
-				d="M0 420H680V626Q680 640 666 640H14Q0 640 0 626Z"
-				className="soil"
-			/>
-			<path
-				d="M20 500h16M34 566h12M22 616h14M470 612h14M656 500h10M560 512h12M640 616h12M530 498h9"
-				className="stones"
-			/>
-			<path d="M0 420H680" className="turf" />
-			<path d="M448 420H680" className="drive" />
-
-			{/* Shell */}
-			<path d="M76 140V104H92V130" className="pvcCap" />
-			<path d="M22 176 243 36 464 176Z" className="roof" />
-			<path d="M74 168 243 60 412 168Z" className="attic" />
-			<rect x="50" y="168" width="386" height="424" className="wall" />
-			<rect x="62" y="178" width="362" height="112" className="upstairs" />
-			<rect x="62" y="300" width="362" height="118" className="kitchen" />
-			<rect x="62" y="430" width="362" height="152" className="basement" />
-			<path d="M238 178V290" className="partition" />
-
-			{/* Attic air handler and duct runs */}
-			<path d="M108 158H378" className="joist" />
-			<path d="M206 134H142V178M280 134H346V178" className="ductEdge" />
-			<path d="M206 134H142V178M280 134H346V178" className="duct" />
-			<path
-				d="M194 125v18M180 125v18M166 125v18M133 152h18M133 164h18M292 125v18M306 125v18M320 125v18M337 152h18M337 164h18"
-				className="ductRib"
-			/>
-			<rect x="204" y="106" width="78" height="50" rx="3" className="steel" />
-			<path
-				d="M218 118h28M218 126h28M218 134h28M218 142h28"
-				className="louver"
-			/>
-			<circle cx="264" cy="131" r="9" className="louver" />
-
-			{/* Bedroom, bathroom */}
-			<path d="M102 236V288M102 262H222V288" className="bedFrame" />
-			<path d="M106 262V246Q160 232 218 250V268H106Z" className="blanket" />
-			<rect x="108" y="238" width="30" height="13" rx="6" className="pillow" />
-			<path
-				d="M330 246H414V262Q414 282 396 282H350Q330 282 330 262Z"
-				className="porcelain"
-			/>
-			<path d="M408 246V200H388V208" className="chrome" />
-			<path d="M380 210H396" className="chrome" />
-			<path d="M272 232H292V258H272Z" className="porcelain" />
-			<path
-				d="M270 258H306Q304 274 292 276V288H276V274Z"
-				className="porcelain"
-			/>
-
-			{/* Hot, cold and drain lines */}
-			<path d="M84 130V566H0" className="pvc" />
-			<path d="M84 284H352" className="pvcThin" />
-			<path d="M134 462V438H110V366" className="hot" />
-			<path d="M158 462V446H122V366" className="cold" />
-
-			{/* Kitchen */}
-			<path d="M96 370H156V418H96Z" className="cabinet" />
-			<path d="M92 364H160V371H92Z" className="counter" />
-			<path d="M126 371V418M116 392v8M136 392v8" className="cabinetLine" />
-			<path d="M116 364V346Q116 338 124 338T132 346V350" className="chrome" />
-			<path d="M96 306H156V332H96Z" className="cabinet" />
-			<path d="M126 306V332" className="cabinetLine" />
-
-			{/* Caller, in a bathrobe */}
-			<path d="M176 402V416H186M194 402V416H204" className="leg" />
-			<path
-				d="M172 358Q174 346 187 346T202 358L207 404H167Z"
-				className="robe"
-			/>
-			<path d="M180 348 187 362 194 348" className="lapel" />
-			<path d="M170 379H204" className="sash" />
-			<circle cx="187" cy="332" r="12" className="skin" />
-			<path
-				d="M174 336Q170 316 187 316T200 328Q190 330 184 325 180 332 180 342Z"
-				className="hair"
-			/>
-			<path d="M197 356Q216 360 203 339" className="sleeve" />
-			<rect x="198" y="325" width="7" height="17" rx="2" className="phone" />
-
-			{/* The water heater that let go */}
-			<path
-				d="M118 580V470Q118 460 128 460H164Q174 460 174 470V580Z"
-				className="tank"
-			/>
-			<path d="M118 484H174M118 556H174" className="tankBand" />
-			<rect x="136" y="560" width="20" height="12" rx="2" className="burner" />
-			<path d="M173 530Q186 538 184 556T190 578" className="leak" />
-			<path
-				d="M96 582Q104 573 128 575T186 572 246 575 300 572 344 582Z"
-				className="puddle"
-			/>
-
-			{/* The call itself */}
-			<path d={callRoute} className="pipeEdge" />
-			<path d={callRoute} className="pipe" />
-			<path d={elbows} className="elbow" />
-			<path d={callRoute} pathLength="1" className="flow" css={flowCss} />
-
-			{/* Main shutoff, handle across the pipe */}
-			<rect x="380" y="488" width="24" height="24" rx="4" className="brass" />
-			<path d="M366 500H418" className="lever" />
-			<circle cx="392" cy="500" r="5" className="bolt" />
-
-			{/* Van */}
-			<path d="M480 396 448 412V420H480Z" className="beam" />
-			<path d="M536 322H650M548 322V332M636 322V332" className="rack" />
-			<rect x="542" y="308" width="102" height="10" rx="5" className="tube" />
-			<path
-				d="M478 408V380Q479 370 491 367L514 340Q519 332 530 332H648Q656 332 656 340V408Z"
-				className="van"
-			/>
-			<path d="M500 366 518 345Q521 341 527 341H540V366Z" className="glass" />
-			<path d="M548 338V404M548 386H656" className="vanLine" />
-			<path d="M568 372V356H594V348H626V364" className="vanMark" />
-			<path d="M478 384H486V392H478Z" className="lamp" />
-			<circle cx="512" cy="408" r="16" className="tire" />
-			<circle cx="512" cy="408" r="6" className="hub" />
-			<circle cx="624" cy="408" r="16" className="tire" />
-			<circle cx="624" cy="408" r="6" className="hub" />
-
-			{/* Curb meter */}
-			<circle cx="630" cy="560" r="38" className="brass" />
-			<circle cx="630" cy="560" r="29" className="dial" />
-			<path
-				d="M630 535v7M630 578v7M605 560h7M648 560h7M612 542l5 5M648 542l-5 5"
-				className="tick"
-			/>
-			<path
-				d="M617 561 627 571 645 549"
-				className="check"
-				css={tagInCss}
-				style={{ animationDelay: '3.1s' }}
-			/>
-
-			<HangTag
-				x={236}
-				y={312}
-				width={182}
-				delay={0.2}
-				lines={['2:07 a.m.', '“It’s flooding.”']}
-			/>
-			<HangTag
-				x={222}
-				y={478}
-				width={138}
-				delay={1.3}
-				lines={['Water’s off']}
-			/>
-			<HangTag
-				x={460}
-				y={222}
-				width={206}
-				delay={2.4}
-				lines={['Boone’s on call', 'Rolling at 2:21']}
-			/>
-			<HangTag
-				x={436}
-				y={580}
-				width={150}
-				delay={3.2}
-				lines={['Paid $2,380']}
-			/>
-		</svg>
+			<figcaption
+				css={{
+					display: 'flex',
+					gap: spacing.sm,
+					alignItems: 'center',
+					position: 'absolute',
+					bottom: spacing.md,
+					left: spacing.md,
+					padding: `${spacing.sm} ${spacing.md}`,
+					borderRadius: '.55rem',
+					color: 'white',
+					background: 'rgb(8 20 32 / .9)',
+					animation: `${callIn} .55s ease-out .9s backwards`,
+				}}
+			>
+				<b css={{ color: signal }}>2:21 a.m.</b> “Water’s off. I’m on my way.”
+			</figcaption>
+		</figure>
 	)
 }
 
@@ -430,13 +239,13 @@ export function Page() {
 			<ForHero
 				slug="plumbers-hvac"
 				action="Route your next call"
-				lead="Tell your agent which calls are worth getting out of bed for. Kody runs the software it builds, so a real emergency reaches the right truck, the drip waits for Thursday, and the paperwork closes itself out behind you."
-				visual={<HouseCutaway />}
+				lead="At 2:07 the water heater lets go. By 2:21 the water’s off and Boone’s rolling with the tank size and the address. Tell your agent who’s on call and what counts as urgent. Kody runs the night shift."
+				visual={<NightCall />}
 			/>
 
 			<ForSection
 				title="You decide what wakes Boone up"
-				lead="Everybody who calls at night says it’s an emergency. You know better, and your rules can too. Turn a handle in line with the pipe and that call goes through. Turn it across and it holds until morning."
+				lead="Set the rules for your on-call tech. A handle in line with the pipe puts the call through. A handle across it holds the visit until morning."
 			>
 				<div>
 					<ul css={manifoldCss}>
@@ -690,142 +499,6 @@ export function Page() {
 			/>
 		</ForPage>
 	)
-}
-
-const fill = keyframes({ from: { strokeDashoffset: 1 } })
-const flowCss: CSSObject = {
-	animation: `${fill} 3.2s cubic-bezier(.45, .05, .55, .95) .3s backwards`,
-}
-const appear = keyframes({
-	from: { opacity: 0, transform: 'translateY(8px)' },
-})
-const tagInCss: CSSObject = {
-	animation: `${appear} .45s ease-out backwards`,
-}
-const houseCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	'& :where(path)': { fill: 'none', strokeLinejoin: 'round' },
-	'& .night': { fill: 'oklch(0.29 0.055 250)' },
-	'& .moon': { fill: 'oklch(0.93 0.04 95)' },
-	'& .stars': {
-		stroke: 'oklch(0.85 0.03 240)',
-		strokeWidth: 3,
-		strokeLinecap: 'round',
-	},
-	'& .soil': { fill: 'oklch(0.37 0.03 65)' },
-	'& .stones': {
-		stroke: 'oklch(0.46 0.03 65)',
-		strokeWidth: 6,
-		strokeLinecap: 'round',
-	},
-	'& .turf': { stroke: 'oklch(0.5 0.08 150)', strokeWidth: 7 },
-	'& .drive': { stroke: 'oklch(0.62 0.01 240)', strokeWidth: 7 },
-	'& .roof': { fill: 'oklch(0.42 0.035 255)' },
-	'& .attic': { fill: 'oklch(0.56 0.045 70)' },
-	'& .wall': { fill: 'oklch(0.86 0.015 80)' },
-	'& .upstairs': { fill: 'oklch(0.44 0.05 250)' },
-	'& .kitchen': { fill: 'oklch(0.87 0.075 85)' },
-	'& .basement': { fill: 'oklch(0.55 0.03 230)' },
-	'& .partition': { stroke: 'oklch(0.86 0.015 80)', strokeWidth: 8 },
-	'& .joist': { stroke: 'oklch(0.44 0.04 65)', strokeWidth: 4 },
-	'& .ductEdge': { stroke: 'oklch(0.45 0.015 240)', strokeWidth: 24 },
-	'& .duct': { stroke: 'oklch(0.8 0.012 240)', strokeWidth: 19 },
-	'& .ductRib': { stroke: 'oklch(0.62 0.015 240)', strokeWidth: 2 },
-	'& .steel': {
-		fill: 'oklch(0.74 0.015 240)',
-		stroke: 'oklch(0.45 0.015 240)',
-		strokeWidth: 2.5,
-	},
-	'& .louver': {
-		fill: 'none',
-		stroke: 'oklch(0.48 0.015 240)',
-		strokeWidth: 2.5,
-	},
-	'& .bedFrame': { stroke: 'oklch(0.66 0.06 60)', strokeWidth: 6 },
-	'& .blanket': { fill: 'oklch(0.6 0.08 245)' },
-	'& .pillow': { fill: 'oklch(0.86 0.015 240)' },
-	'& .porcelain': { fill: 'oklch(0.9 0.01 230)' },
-	'& .chrome': {
-		stroke: 'oklch(0.72 0.015 240)',
-		strokeWidth: 4,
-		strokeLinecap: 'round',
-	},
-	'& .pvc': { stroke: 'oklch(0.95 0.005 240)', strokeWidth: 12 },
-	'& .pvcCap': { fill: 'oklch(0.95 0.005 240)' },
-	'& .pvcThin': { stroke: 'oklch(0.95 0.005 240)', strokeWidth: 7 },
-	'& .hot': { stroke: 'oklch(0.58 0.2 27)', strokeWidth: 6 },
-	'& .cold': { stroke: 'oklch(0.5 0.15 255)', strokeWidth: 6 },
-	'& .cabinet': { fill: 'oklch(0.52 0.06 200)' },
-	'& .cabinetLine': { stroke: 'oklch(0.38 0.05 200)', strokeWidth: 2.5 },
-	'& .counter': { fill: 'oklch(0.96 0.01 80)' },
-	'& .leg': { stroke: 'oklch(0.62 0.075 50)', strokeWidth: 7 },
-	'& .robe': { fill: 'oklch(0.56 0.13 15)' },
-	'& .lapel': { stroke: 'oklch(0.88 0.04 40)', strokeWidth: 3 },
-	'& .sash': { stroke: 'oklch(0.42 0.11 15)', strokeWidth: 5 },
-	'& .sleeve': {
-		stroke: 'oklch(0.49 0.12 15)',
-		strokeWidth: 9,
-		strokeLinecap: 'round',
-	},
-	'& .skin': { fill: 'oklch(0.7 0.08 55)' },
-	'& .hair': { fill: 'oklch(0.3 0.03 50)' },
-	'& .phone': { fill: 'oklch(0.22 0.02 250)' },
-	'& .tank': {
-		fill: 'oklch(0.9 0.01 90)',
-		stroke: 'oklch(0.4 0.02 240)',
-		strokeWidth: 2.5,
-	},
-	'& .tankBand': { stroke: 'oklch(0.72 0.015 240)', strokeWidth: 2.5 },
-	'& .burner': { fill: 'oklch(0.32 0.02 250)' },
-	'& .leak': { stroke: water, strokeWidth: 6, strokeLinecap: 'round' },
-	'& .puddle': { fill: water },
-	'& .pipeEdge': { stroke: copperDark, strokeWidth: 18 },
-	'& .pipe': { stroke: copper, strokeWidth: 13 },
-	'& .elbow': { stroke: copperLight, strokeWidth: 19 },
-	'& .flow': {
-		stroke: signal,
-		strokeWidth: 6,
-		strokeDasharray: 1,
-		strokeLinecap: 'butt',
-	},
-	'& .brass': {
-		fill: 'oklch(0.76 0.105 88)',
-		stroke: 'oklch(0.45 0.075 75)',
-		strokeWidth: 2.5,
-	},
-	'& .lever': { stroke: handleRed, strokeWidth: 11, strokeLinecap: 'round' },
-	'& .bolt': { fill: 'oklch(0.92 0.01 240)' },
-	'& .beam': { fill: 'oklch(0.93 0.1 95 / .55)' },
-	'& .rack': { stroke: 'oklch(0.75 0.015 240)', strokeWidth: 4 },
-	'& .tube': { fill: 'oklch(0.93 0.008 240)' },
-	'& .van': { fill: 'oklch(0.95 0.008 230)' },
-	'& .glass': { fill: 'oklch(0.42 0.05 240)' },
-	'& .vanLine': { stroke: 'oklch(0.76 0.015 240)', strokeWidth: 2.5 },
-	'& .vanMark': { stroke: copper, strokeWidth: 7 },
-	'& .lamp': { fill: 'oklch(0.9 0.14 92)' },
-	'& .tire': { fill: 'oklch(0.2 0.012 250)' },
-	'& .hub': { fill: 'oklch(0.78 0.01 240)' },
-	'& .dial': { fill: 'oklch(0.98 0.005 230)' },
-	'& .tick': { stroke: 'oklch(0.45 0.02 240)', strokeWidth: 2.5 },
-	'& .check': {
-		stroke: 'oklch(0.52 0.14 150)',
-		strokeWidth: 7,
-		strokeLinecap: 'round',
-	},
-	'& .tag': {
-		fill: 'oklch(0.985 0.006 230)',
-		stroke: 'oklch(0.25 0.03 250)',
-		strokeWidth: 2,
-	},
-	'& text': {
-		textAnchor: 'middle',
-		fontSize: 21,
-		fill: 'oklch(0.25 0.03 250)',
-		'@media (max-width: 560px)': { fontSize: 25 },
-	},
-	'& .tagLead': { fontWeight: 700 },
 }
 
 const manifoldCss: CSSObject = { display: 'grid' }

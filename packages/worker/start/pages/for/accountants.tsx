@@ -76,9 +76,6 @@ function Shoebox() {
 			aria-label="Receipts from an orange shoebox laid out in two straight rows, each with its category. One space is empty: $212.40 on April 14, already asked about."
 			css={shoeboxCss}
 		>
-			<ellipse cx="318" cy="594" rx="262" ry="13" className="ground" />
-			<path d="M146 402H494L524 450H116Z" className="inside" />
-			<path d="M146 402H494L499 411H141Z" className="rim" />
 			<g transform="translate(228 194)" css={gapCss}>
 				<rect
 					x="2"
@@ -147,6 +144,7 @@ function Shoebox() {
 									{slip.total}
 								</text>
 								<text
+									style={{ animationDelay: `${1.54 + index * 0.24}s` }}
 									x="14"
 									y="139"
 									className={slip.filed.endsWith('?') ? 'ask' : 'filed'}
@@ -158,22 +156,13 @@ function Shoebox() {
 					</g>
 				)
 			})}
-			{/* What was left at the bottom of the box. */}
-			<g className="wrapper" transform="translate(178 412) rotate(-13)">
-				<path d="M0 0 9 4 18 0 27 4 36 0 45 4 54 0V46H0Z" />
-				<path d="M0 14H54M0 24H54" />
-			</g>
-			<path d="M116 450H524L510 594H130Z" className="front" />
-			<path d="M116 450H524L522 470H118Z" className="lip" />
-			<g transform="rotate(-2 320 530)">
-				<path
-					d="M184 500 456 498 452 513 457 528 453 554 186 556 190 541 184 524Z"
-					className="tape"
-				/>
-				<text x="320" y="538" className="marker">
-					RECEIPTS (mostly)
-				</text>
-			</g>
+			<image
+				href="/images/for/accountants.webp"
+				x="94"
+				y="381"
+				width="452"
+				height="226"
+			/>
 		</svg>
 	)
 }
@@ -340,7 +329,7 @@ export function Page() {
 			<ForHero
 				slug="accountants"
 				action="Start with one client"
-				lead="Your clients answer texts, lose receipts and photograph everything sideways. Tell your agent how your firm runs and Kody keeps the software behind it working: it asks, matches, files and reminds, and your ledger stays right where it is."
+				lead="A shoebox of receipts, one sideways photo and a $212.40 charge nobody remembers. Put your agent to work on Kody matching each slip to the ledger and asking about missing ones while the purchase is still fresh."
 				visual={<Shoebox />}
 			/>
 
@@ -565,6 +554,8 @@ const emerge = keyframes({
 })
 const slipCss: CSSObject = {
 	transformBox: 'fill-box',
+	filter:
+		'drop-shadow(1px 3px 1px rgb(0 0 0 / .09)) drop-shadow(1px 9px 8px rgb(0 0 0 / .07))',
 	transformOrigin: 'center',
 	animation: `${emerge} 1.1s cubic-bezier(.3, .1, .2, 1) backwards`,
 }
@@ -577,33 +568,26 @@ const shoeboxCss: CSSObject = {
 	height: 'auto',
 	overflow: 'visible',
 	'& text': { fontFamily: typography.fontFamily, fill: 'oklch(0.27 0.02 200)' },
-	'& .ground': { fill: 'oklch(0.2 0.03 190 / .16)' },
-	'& .inside': { fill: 'oklch(0.4 0.075 45)' },
-	'& .rim': { fill: 'oklch(0.55 0.11 45)' },
-	'& .front': { fill: 'oklch(0.7 0.165 48)' },
-	'& .lip': { fill: 'oklch(0.63 0.16 45)' },
-	'& .tape': { fill: 'oklch(0.94 0.03 95)' },
-	'& .marker': {
-		textAnchor: 'middle',
-		fontFamily: 'var(--font-display)',
-		fontSize: 26,
-		fontWeight: 700,
-	},
 	'& .paper': {
-		fill: 'oklch(0.995 0.003 170)',
+		fill: 'light-dark(oklch(.995 .003 170), oklch(.955 .009 170))',
 		stroke: 'oklch(0.3 0.03 180 / .22)',
 		strokeWidth: 1.2,
 	},
 	'& .desk': { fill: 'oklch(0.48 0.055 60)' },
 	'& .plank': { stroke: 'oklch(0.39 0.05 58)', strokeWidth: 2 },
 	'& .title': { fontSize: 24, fontWeight: 650 },
-	'& .print': { stroke: 'oklch(0.76 0.015 190)', strokeWidth: 4 },
+	'& .print': {
+		stroke: 'oklch(0.72 0.015 190)',
+		strokeWidth: 3,
+		strokeDasharray: '14 3 28 3 6 3',
+	},
 	'& .total': {
 		fontSize: 31,
 		fontWeight: 700,
 		letterSpacing: '-0.02em',
 		fontVariantNumeric: 'tabular-nums',
 	},
+	'& .filed, & .ask': { animation: `${reveal} .32s ease-out backwards` },
 	'& .filed': {
 		fontSize: 24,
 		fontWeight: 550,
@@ -622,11 +606,6 @@ const shoeboxCss: CSSObject = {
 	'& .gapTitle': { fontSize: 24, fontWeight: 650 },
 	'& .gapTotal': { fontSize: 34, fontWeight: 700, letterSpacing: '-0.02em' },
 	'& .gapNote': { fontSize: 24 },
-	'& .wrapper path': {
-		fill: 'oklch(0.85 0.05 200)',
-		stroke: 'oklch(0.6 0.07 200)',
-		strokeWidth: 2,
-	},
 }
 
 const bankCss: CSSObject = {

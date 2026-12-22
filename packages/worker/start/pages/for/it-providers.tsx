@@ -279,7 +279,7 @@ function Van() {
 	const body = box(x, y, 4, 18, 38, 21)
 	const cab = box(x, y - 11, 4, 18, 11, 13)
 	return (
-		<g>
+		<g css={vanCss}>
 			<path
 				d={shape(
 					[x + 2, y - 11],
@@ -290,11 +290,32 @@ function Van() {
 				fill={night.lit}
 				opacity=".3"
 			/>
+			<path
+				d={shape(
+					[x - 3, y - 10],
+					[x + 23, y - 10],
+					[x + 23, y + 41],
+					[x - 3, y + 41],
+				)}
+				fill="black"
+				opacity=".38"
+			/>
 			{[cab, body].map((part, index) => (
 				<g key={index}>
 					<path d={part.left} fill="oklch(0.78 0.02 285)" />
 					<path d={part.right} fill="oklch(0.66 0.03 285)" />
 					<path d={part.top} fill="oklch(0.93 0.01 285)" />
+					{index === 0 ? (
+						<path
+							d={shape(
+								[x + 2, y - 10, 17],
+								[x + 16, y - 10, 17],
+								[x + 16, y - 4, 17],
+								[x + 2, y - 4, 17],
+							)}
+							fill={night.right}
+						/>
+					) : null}
 				</g>
 			))}
 		</g>
@@ -335,6 +356,16 @@ function NightTown() {
 				aria-label="A town at night seen from above. Six client offices have their lights on. One, Pellworth Dental, is dark, and a van is pulling up beside it."
 			>
 				<defs>
+					<radialGradient id="it-vignette" cx="53%" cy="45%" r="64%">
+						<stop
+							offset=".36"
+							style={{ stopColor: night.ground, stopOpacity: 0 }}
+						/>
+						<stop
+							offset="1"
+							style={{ stopColor: night.ground, stopOpacity: 0.67 }}
+						/>
+					</radialGradient>
 					<radialGradient id="it-lamplight">
 						<stop
 							offset="0"
@@ -400,6 +431,7 @@ function NightTown() {
 						</g>
 					)
 				})}
+				<rect width="1440" height="620" fill="url(#it-vignette)" />
 				<g className="names">
 					{clients.map((client) => {
 						const at = label(client)
@@ -627,13 +659,18 @@ function Fleet() {
 	)
 }
 
+// Follow the isometric street toward the failed switch after the alerts converge.
+const pullUp = keyframes({ from: { transform: 'translate(-78px, 45px)' } })
+const vanCss: CSSObject = {
+	animation: `${pullUp} 1.55s 2.1s cubic-bezier(.15,.5,.2,1) backwards`,
+}
 const flicker = keyframes({
 	'0%, 6%, 9%, 30%, 32%, 71%, 75%, 100%': { opacity: 0 },
 	'7%, 8%, 31%, 73%': { opacity: 0.75 },
 })
 const flickerCss: CSSObject = {
 	opacity: 0,
-	animation: `${flicker} 5s steps(1) infinite`,
+	animation: `${flicker} 3s steps(1) backwards`,
 }
 const gather = keyframes({
 	from: { transform: 'translate(var(--dx), var(--dy))', opacity: 1 },
@@ -865,7 +902,7 @@ export function Page() {
 				slug="it-providers"
 				layout="stack"
 				action="Start with your noisiest client"
-				lead="Tell your agent how you’d work an outage, take over a network or run a client review. Kody turns that into software that watches every site you look after and brings you the problem, the cause and the part you need."
+				lead="Thirty-eight alerts from one dental office. Your tech needs one ticket, the right spare switch and a head start on the morning traffic. Teach your agent how you trace an outage and run that check across every client on Kody."
 				visual={<NightTown />}
 			/>
 

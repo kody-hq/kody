@@ -20,247 +20,62 @@ const palette: ForPalette = {
 }
 
 /** Fixed illustration inks, the same in both themes. */
-const night = 'oklch(0.27 0.045 238)'
 const nightDeep = 'oklch(0.21 0.038 240)'
 const wall = 'oklch(0.86 0.022 220)'
 const lit = 'oklch(0.94 0.085 98)'
-const brass = 'oklch(0.8 0.115 88)'
 const ink = 'oklch(0.24 0.035 240)'
 const caution = 'oklch(0.87 0.17 95)'
 const pale = 'oklch(0.96 0.01 220)'
 
-const swing = keyframes({
-	'0%': { transform: 'rotate(0)' },
-	'20%': { transform: 'rotate(9deg)' },
-	'45%': { transform: 'rotate(-6deg)' },
-	'70%': { transform: 'rotate(3deg)' },
-	'100%': { transform: 'rotate(0)' },
-})
-const lightUp = keyframes({
-	from: { fill: 'oklch(0.32 0.045 238)' },
-	to: { fill: lit },
-})
-const openUp = keyframes({
-	from: { stroke: 'oklch(0.32 0.045 238)' },
-	to: { stroke: lit },
-})
 const appear = keyframes({
 	from: { opacity: 0, transform: 'translateY(10px)' },
 	to: { opacity: 1, transform: 'none' },
 })
 
-const planCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	fontFamily: 'inherit',
-	'& text': { fontSize: 25, fontWeight: 600 },
-	'& .room': { fill: lit, animation: `${lightUp} .5s ease-out backwards` },
-	'& .walls': { fill: 'none', stroke: wall, strokeWidth: 9 },
-	'& .gap': {
-		stroke: lit,
-		strokeWidth: 11,
-		animation: `${openUp} .5s ease-out 1.4s backwards`,
-	},
-	'& .leaf': { fill: 'none', stroke: 'oklch(0.55 0.04 230)', strokeWidth: 2.5 },
-	'& .furn': {
-		fill: 'oklch(0.72 0.065 205)',
-		stroke: 'oklch(0.4 0.05 225)',
-		strokeWidth: 2.5,
-		strokeLinejoin: 'round',
-	},
-	'& .soft': {
-		fill: 'oklch(0.985 0.015 100)',
-		stroke: 'oklch(0.4 0.05 225)',
-		strokeWidth: 2.5,
-	},
-	'& .plant': { fill: 'oklch(0.55 0.11 150)' },
-	'& .label': { fill: ink, textAnchor: 'middle' },
-	'& .keys': {
-		transformOrigin: '515px 0',
-		animation: `${swing} 2.4s ease-in-out .5s backwards`,
-	},
-	'& .in': { animation: `${appear} .45s ease-out .2s backwards` },
-	'& .out': { animation: `${appear} .45s ease-out .9s backwards` },
-}
-
-/** x, y, width, height, in the order Ivonne reaches them. */
-const rooms = [
-	[468, 502, 142, 178],
-	[30, 442, 580, 60],
-	[30, 272, 140, 170],
-	[170, 272, 140, 170],
-	[310, 272, 140, 170],
-	[450, 272, 160, 170],
-	[362, 502, 106, 178],
-	[218, 502, 144, 178],
-	[30, 502, 188, 178],
-] as const
-
-function HangingKey(props: { turn: number; cap: string; number?: string }) {
+function ClinicDoor() {
 	return (
-		<g
-			transform={`translate(515 59) rotate(${props.turn}) scale(${props.number ? 1 : 0.8}) translate(0 29)`}
-		>
-			<path
-				d="M-7 48H7V136L0 145-7 136V126H-15V114H-7V104H-13V92H-7Z"
-				fill={brass}
-				stroke={nightDeep}
-				strokeWidth="2"
+		<figure css={{ position: 'relative' }}>
+			<img
+				src="/images/for/cleaning-companies.webp"
+				alt="Ivonne unlocks the clinic at sunrise with a yellow-tagged key"
+				width="1152"
+				height="1152"
+				css={{
+					display: 'block',
+					width: '100%',
+					height: 'auto',
+					borderRadius: '.85rem',
+				}}
 			/>
-			<path
-				d="M0-8C22-8 31 7 31 25S20 58 0 58-31 43-31 25-22-8 0-8Z"
-				fill={props.cap}
-				stroke={nightDeep}
-				strokeWidth="2.5"
-			/>
-			<circle cy="3" r="5" fill={nightDeep} />
-			<text y="42" className="label">
-				{props.number}
-			</text>
-		</g>
-	)
-}
-
-function DentalChair(props: { x: number }) {
-	return (
-		<g transform={`translate(${props.x} 296)`}>
-			<path
-				d="M36 10C52 2 62 18 48 30"
-				fill="none"
-				stroke={ink}
-				strokeWidth="3"
-			/>
-			<circle cx="50" cy="32" r="8" className="soft" />
-			<rect x="-15" y="0" width="30" height="86" rx="15" className="furn" />
-			<rect x="-10" y="5" width="20" height="20" rx="9" className="soft" />
-			<path d="M-24 34V62M24 34V62" stroke={ink} strokeWidth="5" />
-			<circle cx="-38" cy="24" r="11" className="furn" />
-		</g>
-	)
-}
-
-function ClinicPlan() {
-	return (
-		<svg
-			viewBox="0 0 640 706"
-			role="img"
-			aria-label="Femi texts at 6:02 that he is sick. By 6:09 Ivonne has the clinic, key 12 and the alarm code, and every room on the dental clinic’s floor plan is lit."
-			css={planCss}
-		>
-			<rect width="640" height="706" rx="20" fill={night} />
-			<g className="in">
-				<path
-					d="M42 28H352A16 16 0 0 1 368 44V94A16 16 0 0 1 352 110H46L26 124V44A16 16 0 0 1 42 28Z"
-					fill="oklch(0.38 0.045 235)"
-				/>
-				<text x="46" y="62" fill={pale}>
-					Up sick since 3. Can’t
-				</text>
-				<text x="46" y="94" fill={pale}>
-					do the clinic, sorry
-				</text>
-			</g>
-			<g className="out">
-				<path
-					d="M42 138H354A16 16 0 0 1 370 154V234L350 220H42A16 16 0 0 1 26 204V154A16 16 0 0 1 42 138Z"
-					fill={caution}
-				/>
-				<text x="46" y="172" fill={ink}>
-					Feel better, Femi. Ivonne
-				</text>
-				<text x="46" y="204" fill={ink}>
-					has key 12 and is going
-				</text>
-			</g>
-			<g className="keys">
-				<path d="M515 0V26" stroke={wall} strokeWidth="5" />
-				<HangingKey turn={-52} cap="oklch(0.75 0.1 215)" />
-				<HangingKey turn={52} cap="oklch(0.78 0.1 35)" />
-				<HangingKey turn={0} cap={caution} number="12" />
-				<circle
-					cx="515"
-					cy="59"
-					r="33"
-					fill="none"
-					stroke={wall}
-					strokeWidth="6"
-				/>
-			</g>
-			{rooms.map(([x, y, width, height], index) => (
-				<rect
-					key={`${x}-${y}`}
-					className="room"
-					x={x}
-					y={y}
-					width={width}
-					height={height}
-					style={{ animationDelay: `${1.4 + index * 0.22}s` }}
-				/>
-			))}
-			<path
-				className="walls"
-				d="M30 272H610V680H30ZM30 442H610M30 502H610M170 272V442M310 272V442M450 272V442M218 502V680M362 502V680M468 502V680"
-			/>
-			<path
-				className="gap"
-				d="M118 442H158M258 442H298M398 442H438M470 442H510M150 502H196M238 502H278M392 502H432M484 502H524M560 680H598M66 680H126"
-			/>
-			<path
-				className="leaf"
-				d="M118 442V402A40 40 0 0 1 158 442M258 442V402A40 40 0 0 1 298 442M398 442V402A40 40 0 0 1 438 442M510 442V402A40 40 0 0 0 470 442M392 502V542A40 40 0 0 0 432 502M484 502V542A40 40 0 0 0 524 502"
-			/>
-			<DentalChair x={92} />
-			<DentalChair x={232} />
-			<DentalChair x={372} />
-			<rect x="546" y="288" width="48" height="70" rx="6" className="furn" />
-			<rect x="556" y="300" width="28" height="28" rx="4" className="soft" />
-			<rect x="470" y="296" width="42" height="52" rx="10" className="soft" />
-			<text className="label" x="68" y="428">
-				1
-			</text>
-			<text className="label" x="208" y="428">
-				2
-			</text>
-			<text className="label" x="348" y="428">
-				3
-			</text>
-			<text className="label" x="556" y="428">
-				X-ray
-			</text>
-			{[0, 1, 2].map((seat) => (
-				<rect
-					key={seat}
-					x="42"
-					y={530 + seat * 36}
-					width="30"
-					height="30"
-					rx="7"
-					className="furn"
-				/>
-			))}
-			<circle cx="128" cy="572" r="27" className="soft" />
-			<circle cx="190" cy="652" r="15" className="plant" />
-			<text className="label" x="118" y="664">
-				Waiting
-			</text>
-			<path d="M240 556H340V622H312V584H240Z" className="furn" />
-			<circle cx="276" cy="608" r="13" className="soft" />
-			<text className="label" x="290" y="664">
-				Desk
-			</text>
-			<rect x="376" y="578" width="24" height="12" className="soft" />
-			<ellipse cx="388" cy="606" rx="13" ry="17" className="soft" />
-			<rect x="424" y="576" width="30" height="24" rx="7" className="soft" />
-			<text className="label" x="415" y="664">
-				WC
-			</text>
-			<path d="M596 516V622H572V540H540V516Z" className="furn" />
-			<rect x="550" y="521" width="20" height="13" rx="4" className="soft" />
-			<text className="label" x="524" y="664">
-				Lab
-			</text>
-		</svg>
+			<figcaption
+				css={{
+					position: 'absolute',
+					left: spacing.md,
+					bottom: spacing.md,
+					right: spacing.md,
+					display: 'grid',
+					gap: spacing.sm,
+					'& p': {
+						borderRadius: '1rem 1rem 1rem .2rem',
+						background: nightDeep,
+						color: pale,
+						padding: `${spacing.sm} ${spacing.md}`,
+						justifySelf: 'start',
+						animation: `${appear} .48s ease-out .4s backwards`,
+					},
+					'& p+p': {
+						background: caution,
+						color: ink,
+						justifySelf: 'end',
+						borderRadius: '1rem 1rem .2rem 1rem',
+						animationDelay: '1.3s',
+					},
+				}}
+			>
+				<p>Up sick since 3. Can’t do the clinic.</p>
+				<p>Feel better, Femi. Ivonne has key 12.</p>
+			</figcaption>
+		</figure>
 	)
 }
 
@@ -771,14 +586,14 @@ export function Page() {
 			<ForHero
 				slug="cleaning-companies"
 				action="Get your next shift covered"
-				lead="A dental clinic opens at eight and the person with the key is on the bathroom floor. Your agent builds software on Kody that knows who else has a key, who knows the alarm and who’s under 40 hours. It gets a yes before you’ve found your glasses."
-				visual={<ClinicPlan />}
+				lead="At 6:02 Femi calls in sick. Pell Street Dental opens at eight. Your agent checks the key log, alarm training and hours on the schedule you built with Kody. At 6:09 Ivonne says yes."
+				visual={<ClinicDoor />}
 			/>
 
 			<ForSection
 				tone="panel"
 				title="You can’t send just anyone into a locked building"
-				lead="Half your crew might be free tonight. The list gets short once you count keys, alarm training and which client asked for whom. Pick a text and watch who gets the shift."
+				lead="Try a different callout. Someone can have the hours and still be the wrong person to send."
 			>
 				<div css={coverCss}>
 					<Roster gap={gap} />

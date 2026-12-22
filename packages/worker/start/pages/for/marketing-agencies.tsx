@@ -140,7 +140,7 @@ function DeckCard(props: { deck: Deck; index: number; children?: ReactNode }) {
 					'--art': deck.art,
 					'--tilt': `${fromCenter * 1.15}deg`,
 					'--drop': `${fromCenter * fromCenter * 1.5}px`,
-					animationDelay: `${index * 0.07}s`,
+					animationDelay: index === 5 ? '.35s, 1.4s' : `${index * 0.07}s`,
 				} as CSSProperties
 			}
 		>
@@ -175,7 +175,20 @@ function DeckFan() {
 								<div css={coverCss}>
 									<span>November</span>
 									<strong>Cost per lead, up 38%</strong>
-									<em>You know why. Two lines?</em>
+									<svg viewBox="0 0 120 40" aria-hidden="true">
+										<path
+											d="M1 30L19 32 36 27 55 29 76 22 94 24 116 5V40H1Z"
+											fill="oklch(.9 .04 25)"
+										/>
+										<path
+											d="M1 30L19 32 36 27 55 29 76 22 94 24 116 5"
+											stroke="currentColor"
+											strokeWidth="2.5"
+											fill="none"
+										/>
+										<circle cx="116" cy="5" r="4" fill="oklch(.55 .22 25)" />
+									</svg>
+									<em>What changed?</em>
 								</div>
 							) : null}
 						</DeckCard>
@@ -196,9 +209,9 @@ function DeckFan() {
 				</ul>
 			</div>
 			<figcaption css={fanNoteCss}>
-				<strong>Friday, 9:05 a.m.</strong> Eleven reports are drafted in their
-				own templates. Juno Lighting is standing up because its numbers moved
-				and only you were on that call.
+				<strong>Friday, 9:05 a.m.</strong> Juno cut its service area in half
+				mid-month. You were on that call. Two lines from you and the last report
+				is ready.
 			</figcaption>
 		</figure>
 	)
@@ -464,7 +477,7 @@ export function Page() {
 				slug="marketing-agencies"
 				layout="stack"
 				action="Start with one client’s report"
-				lead="Every client wants a different deck, and every one is due this week. Tell your agent how each account likes its month explained. Kody pulls the numbers, writes the draft in your template, and leaves you the part clients pay for."
+				lead="Eleven reports are ready. On the twelfth, cost per lead jumped 38%. Your agent builds each deck on Kody from the client’s own numbers and template, then asks you the one question the charts can’t answer."
 				visual={<DeckFan />}
 			/>
 
@@ -717,6 +730,10 @@ export function Page() {
 const deal = keyframes({
 	from: { opacity: 0, transform: 'translate(-90px, 40px) rotate(-14deg)' },
 })
+const flagReport = keyframes({
+	from: { translate: '0 30px' },
+	'75%': { translate: '0 -3px' },
+})
 const fanFigureCss: CSSObject = { display: 'grid', gap: spacing.xl }
 const fanCss: CSSObject = {
 	'--card': '192px',
@@ -760,6 +777,9 @@ const deckCss: CSSObject = {
 	// The report that needs a person stands above the rest of the hand.
 	'ul:first-of-type > &:last-of-type': {
 		transform: 'translateY(-26px) rotate(2deg)',
+		animation: `${deal} .6s cubic-bezier(.2, .8, .3, 1) backwards, ${flagReport} .55s ease-out backwards`,
+		boxShadow:
+			'-7px 8px 16px -6px oklch(0.2 0.04 240 / .45), 0 22px 32px -16px oklch(0.2 0.04 240 / .4)',
 		marginRight: spacing.md,
 	},
 	'@media (max-width: 900px)': {

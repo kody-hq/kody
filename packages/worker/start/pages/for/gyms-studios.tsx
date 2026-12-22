@@ -15,33 +15,9 @@ import {
 
 const palette: ForPalette = {
 	accent: ['oklch(0.48 0.17 8)', 'oklch(0.8 0.13 5)'],
-	paper: ['oklch(0.977 0.008 215)', 'oklch(0.195 0.022 225)'],
-	panel: ['oklch(0.93 0.022 215)', 'oklch(0.245 0.03 225)'],
+	paper: ['oklch(0.977 0.012 76)', 'oklch(0.195 0.022 225)'],
+	panel: ['oklch(0.93 0.028 68)', 'oklch(0.245 0.03 225)'],
 }
-
-/** People on their backs, seen from the ceiling. Origin is the mat's center. */
-const poses = {
-	rest: {
-		legs: 'M-7 8L-12 56M7 8L12 56',
-		feet: 'M-12 56L-15 63M12 56L15 63',
-		arms: 'M-15 -29Q-28 -10 -29 14M15 -29Q28 -10 29 14',
-	},
-	cactus: {
-		legs: 'M-7 8L-8 56M7 8L14 54',
-		feet: 'M-8 56L-9 63M14 54L18 61',
-		arms: 'M-15 -29L-34 -31L-31 -54M15 -29L34 -31L31 -54',
-	},
-	butterfly: {
-		legs: 'M-7 10L-31 28L-6 45M7 10L31 28L6 45',
-		feet: 'M-6 45L-2 50M6 45L2 50',
-		arms: 'M-15 -28L-27 -9L-7 0M15 -28L27 -9L7 0',
-	},
-	twist: {
-		legs: 'M-5 11L23 25L5 47M6 7L32 15L18 40',
-		feet: 'M5 47L0 52M18 40L13 46',
-		arms: 'M-15 -29L-39 -31M15 -29L39 -31',
-	},
-} as const
 
 const skins = {
 	deep: 'oklch(0.42 0.06 48)',
@@ -55,348 +31,34 @@ const hairs = {
 	red: 'oklch(0.55 0.12 45)',
 	gray: 'oklch(0.75 0.01 250)',
 } as const
-const mats = {
-	teal: 'oklch(0.52 0.085 205)',
-	plum: 'oklch(0.42 0.09 345)',
-	navy: 'oklch(0.36 0.06 255)',
-	moss: 'oklch(0.56 0.075 135)',
-} as const
-
-type Person = {
-	pose: keyof typeof poses
-	skin: keyof typeof skins
-	hair: keyof typeof hairs
-	mat: keyof typeof mats
-	shirt: string
-	pants: string
-	bun?: boolean
-}
-
-function Lying({ person }: { person: Person }) {
-	const pose = poses[person.pose]
-	const skin = skins[person.skin]
-	const hair = hairs[person.hair]
-	return (
-		<g strokeLinecap="round" strokeLinejoin="round" fill="none">
-			<path d={pose.feet} stroke={skin} strokeWidth="8" />
-			<path d={pose.legs} stroke={person.pants} strokeWidth="13" />
-			<path
-				d="M-16 -35Q0 -40 16 -35Q19 -31 14 -14Q12 0 14 12Q0 17 -14 12Q-12 0 -14 -14Q-19 -31 -16 -35Z"
-				fill={person.shirt}
-			/>
-			<path d={pose.arms} stroke={skin} strokeWidth="7.5" />
-			<path d="M0 -44V-35" stroke={skin} strokeWidth="8" />
-			{person.bun ? <circle cy="-69" r="6" fill={hair} /> : null}
-			<circle cy="-53" r="12.5" fill={hair} />
-			<ellipse cy="-49.5" rx="8.6" ry="9.2" fill={skin} />
-		</g>
-	)
-}
-
 const white = 'oklch(0.95 0.01 230)'
-const ink = 'oklch(0.27 0.03 255)'
+
 const berry = 'oklch(0.6 0.17 8)'
 const mustard = 'oklch(0.79 0.13 82)'
 const sky = 'oklch(0.77 0.07 225)'
 
-/** Three rows of four, front to back. The back left spot is Ingrid's. */
-const room: ReadonlyArray<Person> = [
-	{
-		pose: 'rest',
-		skin: 'tan',
-		hair: 'black',
-		mat: 'navy',
-		shirt: mustard,
-		pants: sky,
-		bun: true,
-	},
-	{
-		pose: 'butterfly',
-		skin: 'fair',
-		hair: 'red',
-		mat: 'teal',
-		shirt: white,
-		pants: ink,
-	},
-	{
-		pose: 'cactus',
-		skin: 'deep',
-		hair: 'black',
-		mat: 'plum',
-		shirt: sky,
-		pants: white,
-	},
-	{
-		pose: 'rest',
-		skin: 'fair',
-		hair: 'gray',
-		mat: 'moss',
-		shirt: ink,
-		pants: ink,
-	},
-	{
-		pose: 'twist',
-		skin: 'brown',
-		hair: 'black',
-		mat: 'teal',
-		shirt: berry,
-		pants: ink,
-		bun: true,
-	},
-	{
-		pose: 'rest',
-		skin: 'deep',
-		hair: 'black',
-		mat: 'moss',
-		shirt: white,
-		pants: berry,
-	},
-	{
-		pose: 'cactus',
-		skin: 'tan',
-		hair: 'brown',
-		mat: 'navy',
-		shirt: berry,
-		pants: sky,
-		bun: true,
-	},
-	{
-		pose: 'butterfly',
-		skin: 'brown',
-		hair: 'black',
-		mat: 'plum',
-		shirt: mustard,
-		pants: sky,
-	},
-	{
-		pose: 'rest',
-		skin: 'fair',
-		hair: 'brown',
-		mat: 'plum',
-		shirt: sky,
-		pants: ink,
-		bun: true,
-	},
-	{
-		pose: 'cactus',
-		skin: 'brown',
-		hair: 'gray',
-		mat: 'navy',
-		shirt: white,
-		pants: mustard,
-	},
-	{
-		pose: 'twist',
-		skin: 'fair',
-		hair: 'red',
-		mat: 'teal',
-		shirt: ink,
-		pants: mustard,
-	},
-	{
-		pose: 'rest',
-		skin: 'deep',
-		hair: 'black',
-		mat: 'moss',
-		shirt: berry,
-		pants: ink,
-		bun: true,
-	},
-]
-const ingridIndex = 8
-
-function matCenter(index: number) {
-	return { x: 144 + (index % 4) * 120, y: 236 + Math.floor(index / 4) * 172 }
-}
-
-const planks = Array.from({ length: 16 }, (_, i) => i)
-
 function StudioRoom() {
-	const spot = matCenter(ingridIndex)
 	return (
 		<figure css={roomFigureCss}>
-			<svg
-				viewBox="0 0 640 684"
-				role="img"
-				aria-label="A studio floor seen from the ceiling. Eleven people lie on their mats around the room. The spot at the back left, next to the fan, is empty and marked as Ingrid’s."
-				css={roomCss}
-			>
-				<rect width="640" height="684" rx="10" fill="oklch(0.3 0.03 235)" />
-				<rect
-					x="12"
-					y="12"
-					width="616"
-					height="660"
-					fill="oklch(0.85 0.05 78)"
+			<div css={{ overflow: 'hidden', borderRadius: '.75rem' }}>
+				<img
+					src="/images/for/gyms-studios.webp"
+					width="1152"
+					height="1152"
+					alt="An empty red mat by the fan in a yoga class at sunset"
+					css={{
+						width: '100%',
+						display: 'block',
+						height: 'auto',
+						transformOrigin: '50% 85%',
+						animation: `${focusMat} 4.8s ease-out backwards`,
+					}}
 				/>
-				{planks.map((i) => (
-					<g key={i}>
-						<rect
-							x={12 + i * 38.5}
-							y="12"
-							width="38.5"
-							height="660"
-							fill={
-								i % 3 === 0
-									? 'oklch(0.83 0.055 76)'
-									: i % 3 === 1
-										? 'oklch(0.87 0.046 80)'
-										: 'oklch(0.85 0.05 78)'
-							}
-						/>
-						<path
-							d={`M${12 + i * 38.5} ${80 + ((i * 173) % 260)}h38.5M${12 + i * 38.5} ${390 + ((i * 97) % 240)}h38.5`}
-							stroke="oklch(0.72 0.055 72)"
-							strokeWidth="1.2"
-						/>
-					</g>
-				))}
-				{/* Mirror wall */}
-				<rect
-					x="70"
-					y="12"
-					width="500"
-					height="11"
-					fill="oklch(0.9 0.03 220)"
-				/>
-				<path
-					d="M195 12v11M320 12v11M445 12v11"
-					stroke="oklch(0.55 0.04 230)"
-					strokeWidth="2"
-				/>
-				{/* The teacher, seated and facing the room */}
-				<rect
-					x="250"
-					y="44"
-					width="140"
-					height="78"
-					rx="5"
-					fill="oklch(0.62 0.13 8)"
-				/>
-				<g fill="none" strokeLinecap="round" strokeLinejoin="round">
-					<path
-						d="M308 84L284 100L322 108M332 84L356 100L318 110"
-						stroke={ink}
-						strokeWidth="15"
-					/>
-					<rect x="294" y="66" width="52" height="25" rx="12.5" fill={white} />
-					<path
-						d="M299 80L285 97M341 80L355 97"
-						stroke={skins.brown}
-						strokeWidth="8"
-					/>
-					<circle cx="320" cy="75" r="13.5" fill={hairs.black} />
-					<circle cx="320" cy="64" r="6.5" fill={hairs.black} />
-				</g>
-				{/* Speaker, blocks and bolsters */}
-				<rect x="34" y="34" width="44" height="34" rx="4" fill={ink} />
-				<circle cx="56" cy="51" r="10" fill="oklch(0.45 0.03 255)" />
-				<g>
-					<rect
-						x="592"
-						y="180"
-						width="36"
-						height="300"
-						fill="oklch(0.6 0.06 62)"
-					/>
-					{[0, 1, 2, 3, 4, 5, 6].map((i) => (
-						<rect
-							key={i}
-							x="598"
-							y={188 + i * 41}
-							width="25"
-							height="33"
-							rx={i > 4 ? 12 : 2}
-							fill={[sky, sky, berry, sky, berry, mustard, mustard][i]}
-						/>
-					))}
-				</g>
-				{/* Door, with everyone's shoes */}
-				<rect
-					x="540"
-					y="670"
-					width="76"
-					height="14"
-					fill="oklch(0.85 0.05 78)"
-				/>
-				<g fill={ink}>
-					<ellipse cx="604" cy="600" rx="5" ry="11" />
-					<ellipse cx="617" cy="600" rx="5" ry="11" />
-					<ellipse cx="605" cy="628" rx="5" ry="11" fill={berry} />
-					<ellipse cx="618" cy="630" rx="5" ry="11" fill={berry} />
-				</g>
-				{room.map((person, index) => {
-					const { x, y } = matCenter(index)
-					const isIngrid = index === ingridIndex
-					return (
-						<g key={index} css={isIngrid ? leavingCss : undefined}>
-							<rect
-								x={x - 45}
-								y={y - 77}
-								width="96"
-								height="160"
-								rx="4"
-								fill="oklch(0.4 0.05 60 / .28)"
-							/>
-							<rect
-								x={x - 48}
-								y={y - 80}
-								width="96"
-								height="160"
-								rx="4"
-								fill={mats[person.mat]}
-							/>
-							<g transform={`translate(${x} ${y + 4})`}>
-								<Lying person={person} />
-							</g>
-						</g>
-					)
-				})}
-				<g transform={`translate(${spot.x} ${spot.y})`}>
-					<rect
-						x="-48"
-						y="-80"
-						width="96"
-						height="160"
-						rx="4"
-						fill="oklch(0.93 0.035 82 / .8)"
-						stroke="oklch(0.48 0.17 8)"
-						strokeWidth="3"
-						strokeDasharray="9 7"
-					/>
-					<g css={arrivingCss}>
-						<text css={spotTextCss} y="8">
-							Ingrid
-						</text>
-					</g>
-				</g>
-				{/* The fan she likes */}
-				<g transform="translate(52 616)">
-					<circle
-						r="29"
-						fill="oklch(0.95 0.008 230)"
-						stroke={ink}
-						strokeWidth="4"
-					/>
-					<g css={fanCss} fill="oklch(0.62 0.05 230)">
-						{[0, 120, 240].map((turn) => (
-							<path
-								key={turn}
-								transform={`rotate(${turn})`}
-								d="M0 0C-12 -6 -13 -20 -2 -23C8 -23 9 -10 0 0Z"
-							/>
-						))}
-					</g>
-					<circle r="5" fill={ink} />
-				</g>
-			</svg>
+			</div>
 			<figcaption css={roomCaptionCss}>
-				<p>
-					Wednesday flow, 6 p.m. Back left, by the fan. She missed Monday too,
-					so on Thursday morning Odalys gets a nudge and a draft:
-				</p>
+				<p>Thursday’s draft for Coach Odalys</p>
 				<p className="note">
-					“Your fan has been blowing on nobody. Everything okay?”
+					“Hey Ingrid, missed you by the fan this week. How’s everything going?”
 				</p>
 			</figcaption>
 		</figure>
@@ -653,7 +315,7 @@ export function Page() {
 			<ForHero
 				slug="gyms-studios"
 				action="Find your empty spots"
-				lead="You know whose spot that is. You just can’t watch forty classes a week. Tell your agent how your studio works, and Kody runs the software that keeps count, fills the bikes, covers the sick days and tells the right coach when a regular goes quiet."
+				lead="Ingrid always takes the mat by the fan. She missed Monday. Now it’s Wednesday and her spot’s empty again. Your agent on Kody catches the break in her routine and gives her coach a reason to reach out."
 				visual={<StudioRoom />}
 			/>
 
@@ -940,29 +602,8 @@ export function Page() {
 	)
 }
 
-const leave = keyframes({
-	'0%, 45%': { opacity: 1 },
-	'100%': { opacity: 0 },
-})
-const appear = keyframes({ '0%, 80%': { opacity: 0 }, '100%': { opacity: 1 } })
-const spin = keyframes({ to: { transform: 'rotate(1080deg)' } })
+const focusMat = keyframes({ from: { transform: 'scale(1.035)' } })
 const glow = keyframes({ from: { opacity: 0 } })
-
-const leavingCss: CSSObject = {
-	opacity: 0,
-	animation: `${leave} 2.6s ease-in-out backwards`,
-}
-const arrivingCss: CSSObject = {
-	animation: `${appear} 3s ease-out backwards`,
-}
-const fanCss: CSSObject = { animation: `${spin} 5s ease-out` }
-const spotTextCss: CSSObject = {
-	fill: 'oklch(0.42 0.16 8)',
-	fontFamily: 'var(--font-display)',
-	fontSize: 25,
-	fontWeight: 700,
-	textAnchor: 'middle',
-}
 const roomFigureCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.md,
@@ -970,7 +611,6 @@ const roomFigureCss: CSSObject = {
 	marginInline: 'auto',
 	width: '100%',
 }
-const roomCss: CSSObject = { display: 'block', width: '100%', height: 'auto' }
 const roomCaptionCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.xs,

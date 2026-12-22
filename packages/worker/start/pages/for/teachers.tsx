@@ -22,7 +22,7 @@ const palette: ForPalette = {
 
 /* ---------- Hero: Monday's plan, with the kids in the margin ---------- */
 
-const wipe = keyframes({ from: { clipPath: 'inset(-20% 100% -20% 0)' } })
+const write = keyframes({ from: { strokeDashoffset: 1 } })
 const settle = keyframes({
 	from: { opacity: 0, transform: 'translateY(6px)' },
 })
@@ -36,10 +36,11 @@ const penCss: CSSObject = {
 		position: 'absolute',
 		overflow: 'visible',
 		pointerEvents: 'none',
-		animation: `${wipe} .5s ease-out backwards`,
-		animationDelay: 'var(--at)',
 	},
 	'& path': {
+		strokeDasharray: 1,
+		animation: `${write} .42s ease-out backwards`,
+		animationDelay: 'var(--at)',
 		fill: 'none',
 		stroke: 'var(--for-accent)',
 		strokeWidth: 2,
@@ -66,6 +67,7 @@ function Pen(props: { mark: 'ring' | 'line'; children: ReactNode }) {
 				aria-hidden="true"
 			>
 				<path
+					pathLength="1"
 					d={
 						props.mark === 'ring'
 							? 'M70 3C38 -1 3 5 2 20S34 39 60 37 99 30 98 18 72 2 44 5'
@@ -125,6 +127,20 @@ const lesson = [
 ] as const
 
 const sheetCss: CSSObject = {
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		top: '-1rem',
+		right: '14%',
+		width: '5.4rem',
+		height: '1.9rem',
+		rotate: '5deg',
+		background:
+			'repeating-linear-gradient(115deg, #dcb85e88 0 3px, #e9ca7799 3px 6px)',
+		clipPath:
+			'polygon(0 0,100% 0,98% 18%,100% 39%,98% 67%,100% 100%,0 100%,2% 77%,0 58%,2% 30%)',
+	},
+	'@media (min-width: 960px)': { rotate: '1deg' },
 	position: 'relative',
 	padding: `${spacing.lg} ${spacing.lg} ${spacing.lg} calc(${spacing.xl} + ${spacing.md})`,
 	borderRadius: '4px',
@@ -192,7 +208,7 @@ const noteCss: CSSObject = {
 	lineHeight: 1.45,
 	'& > p': {
 		animation: `${settle} .45s ease-out backwards`,
-		animationDelay: 'var(--at)',
+		animationDelay: 'calc(var(--at) + .22s)',
 	},
 	'& b': { fontWeight: 720 },
 	'& > svg': {
@@ -814,7 +830,7 @@ export function Page() {
 			<ForHero
 				slug="teachers"
 				action="Start with Monday’s lesson"
-				lead="You write one lesson, then you rewrite it for the kids who are actually in the room. Tell your agent about them the way you’d tell the teacher next door. Kody runs the software it builds, so the versions, the folders and the notes home are ready before you are."
+				lead="Monday’s lesson is fractions. Noor needs shorter sentences. Casimir needs a tougher problem. Tell your agent once, and Kody gets the right version into each folder while you’re still enjoying Sunday."
 				visual={<LessonPlan />}
 			/>
 

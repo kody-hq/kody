@@ -258,9 +258,14 @@ function HailMap() {
 								/>
 							) : null}
 							<g
-								className={dim ? 'house dim' : 'house'}
+								className={
+									dim ? 'house dim' : selected ? 'house match' : 'house'
+								}
 								transform={`rotate(${house.turn})`}
 							>
+								<g transform="translate(4 6)" fill="black" opacity=".15">
+									<Roof shape={house.shape} />
+								</g>
 								<g className={`roof old${house.shade}`}>
 									<Roof shape={house.shape} />
 								</g>
@@ -297,7 +302,7 @@ function HailMap() {
 				<p aria-live="polite">
 					{selected
 						? stages[selected].note
-						: 'Two of your streets, five weeks after the hail. Red is where the biggest stones fell. Tap a stage to find its roofs.'}
+						: 'Red marks the biggest hail. Pick a stage to see which roofs need a visit.'}
 				</p>
 			</figcaption>
 		</figure>
@@ -673,10 +678,29 @@ export function Page() {
 				slug="roofers"
 				layout="stack"
 				action="Set up for the next storm"
-				lead="Hail quits at 6:40. Before the gutters stop running, every past customer under the swath is on a knock list and each rep has a street. Tell your agent how you work a storm, and Kody runs the software that does it your way."
-				visual={<HailMap />}
+				lead="Hail stops at 6:40. Your agent lays the radar track over your customer list and sends each rep a street to work, biggest hail first. Kody tracks each roof from the first knock to the last magnet sweep."
+				visual={
+					<img
+						css={{
+							display: 'block',
+							width: '100%',
+							height: 'auto',
+							borderRadius: '.75rem',
+							aspectRatio: '2.55',
+							objectFit: 'cover',
+							'@media (max-width: 760px)': { aspectRatio: '1.4' },
+						}}
+						src="/images/for/roofers.webp"
+						width="1536"
+						height="864"
+						alt="Sunlight breaking through the storm over two streets of hail-covered roofs"
+					/>
+				}
 			/>
 
+			<ForSection title="Five weeks later on Cottonwood Drive">
+				<HailMap />
+			</ForSection>
 			<ForSection
 				tone="panel"
 				title="You already wrote the report in chalk"
@@ -714,7 +738,7 @@ export function Page() {
 
 			<ForSection
 				title="The scope covers shingles. You’re building a whole roof."
-				lead="Your agent reads the carrier’s scope against your measurements and photos, line by line, and drafts the supplement. You check it and send it. The carrier decides, and your draft gives them something to look at."
+				lead="Your agent reads the carrier’s scope against your measurements and photos, line by line, and drafts the supplement. You check it and send it. Every disputed line points back to a photo or a measurement."
 			>
 				<ol css={layersCss}>
 					{layers.map((layer, index) => (
@@ -915,6 +939,12 @@ const mapCss: CSSObject = {
 	'& .hail3': { fill: 'oklch(0.6 0.22 18 / .72)' },
 	'& .house': { transition: 'opacity .25s ease' },
 	'& .dim': { opacity: 0.22 },
+	'& .match > g:last-child': { scale: '1.17' },
+	'& .house > g:last-child': {
+		transformOrigin: 'center',
+		transformBox: 'fill-box',
+		transition: 'scale .28s cubic-bezier(.25,.9,.35,1.3)',
+	},
 	'& .roof': { stroke: 'oklch(0.25 0.01 240 / .45)', strokeWidth: 1 },
 	'& .old0': { fill: 'oklch(0.62 0.02 60)' },
 	'& .old1': { fill: 'oklch(0.57 0.012 240)' },

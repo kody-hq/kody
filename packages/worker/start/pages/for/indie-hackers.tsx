@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -31,158 +32,103 @@ const stock = {
 	red: 'oklch(0.56 0.2 15)',
 } as const
 
-const drawerCards = [
-	{
-		domain: 'soupclock.com',
-		fill: stock.mint,
-		top: 202,
-		width: 384,
-		tab: [0, 196],
-		note: null,
-	},
-	{
-		domain: 'plantparole.com',
-		fill: stock.orange,
-		top: 256,
-		width: 410,
-		tab: [22, 208],
-		note: null,
-	},
-	{
-		domain: 'kitedating.com',
-		fill: stock.blue,
-		top: 310,
-		width: 438,
-		tab: [6, 198],
-		note: null,
-	},
-	{
-		domain: 'gamenightjury.com',
-		fill: stock.pink,
-		top: 366,
-		width: 468,
-		tab: [14, 242],
-		note: 'bought 2:14 a.m.',
-	},
-	{
-		domain: 'zineroulette.com',
-		fill: stock.white,
-		top: 424,
-		width: 498,
-		tab: [266, 218],
-		note: 'bought on a bus',
-	},
-] as const
-
-function DrawerCard(props: { card: (typeof drawerCards)[number] }) {
-	const { card } = props
-	const x = 300 - card.width / 2
-	const [tabX, tabWidth] = card.tab
-	return (
-		<g>
-			<path
-				d={`M${x} ${card.top}H${x + tabX}V${card.top - 26}q0-10 10-10h${tabWidth - 20}q10 0 10 10V${card.top}H${x + card.width}V500H${x}Z`}
-				fill={card.fill}
-				className="edge"
-			/>
-			<text x={x + tabX + 15} y={card.top - 9} className="domain">
-				{card.domain}
-			</text>
-			{card.note ? (
-				<text x={x + 40} y={card.top + 32} className="note">
-					{card.note}
-				</text>
-			) : null}
-		</g>
-	)
-}
-
 /** A filing drawer of midnight domains, with one card up and live. */
 function DomainDrawer() {
 	return (
 		<svg
-			viewBox="0 0 600 640"
+			viewBox="0 0 600 600"
 			role="img"
 			aria-label="An open filing drawer labelled Someday, full of cards named after domains. One card, whohasaladder.com, has risen out of it as a working site for borrowing a neighbor’s ladder. The drawer above is labelled Shipped."
 			css={drawerCss}
 		>
-			<path d="M66 10H534V300H66Z" className="cabinet" />
-			<path d="M92 34H508V150H92Z" className="closed" />
-			<path d="M118 58H262V102H118Z" className="label" />
-			<text
-				x="190"
-				y="88"
-				style={{ textAnchor: 'middle' }}
-				className="labelText"
-			>
-				Shipped
-			</text>
-			<path d="M136 122H244" className="pull" />
-			<path d="M92 176H508V300H92Z" className="hollow" />
-			<path d="M104 210H496L566 480H34Z" className="hollow" />
-			{drawerCards.slice(0, 3).map((card) => (
-				<DrawerCard key={card.domain} card={card} />
-			))}
-			<g transform="translate(26 0) rotate(4 440 200)">
-				<g css={riseCss}>
-					<path
-						d="M316 66V38q0-10 10-10h222q10 0 10 10V66H564V396H316Z"
-						fill={stock.yellow}
-						className="edge"
-					/>
-					<text x="332" y="55" className="domain">
-						whohasaladder.com
-					</text>
-					<path d="M330 78H550V190H330Z" fill="oklch(0.72 0.1 232)" />
-					<circle cx="530" cy="104" r="12" fill={stock.yellow} />
-					<path d="M330 190V150L366 118 402 150V190Z" fill={stock.white} />
-					<path d="M324 154 366 114 408 154" className="eave" />
-					<path d="M438 190V138L486 100 534 138V190Z" fill={stock.pink} />
-					<path d="M430 143 486 97 542 143" className="eave" />
-					<path d="M474 190V160H498V190Z" fill={stock.red} />
-					<path d="M356 190V166H376V190Z" fill={stock.ink} />
-					<path
-						d="M408 190 452 112M424 190 468 112M414 179h16M421 167h16M428 154h16M435 142h16M443 129h16"
-						className="ladder"
-					/>
-					<text x="332" y="224" className="title">
-						Ladder, 24 ft
-					</text>
-					<text x="332" y="252" className="small">
-						Zadie’s, no. 12
-					</text>
-					<path
-						d="M340 270H450q10 0 10 10v26q0 10-10 10H340q-10 0-10-10V280q0-10 10-10Z"
-						fill={stock.ink}
-					/>
-					<text
-						x="395"
-						y="300"
-						className="small"
-						style={{ textAnchor: 'middle', fill: stock.white, fontWeight: 650 }}
-					>
-						Borrow it
-					</text>
-					<text x="332" y="346" className="small">
-						Live since Sunday
-					</text>
+			<image
+				href={publicAsset('/images/for/indie-hackers.webp')}
+				width="600"
+				height="600"
+			/>
+			<defs>
+				<clipPath id="domain-drawer">
+					<path d="M0 0H600V410H0Z" />
+				</clipPath>
+				<linearGradient id="domain-stock" x2=".25" y2="1">
+					<stop style={{ stopColor: 'oklch(.945 .098 89)' }} />
+					<stop offset=".75" style={{ stopColor: 'oklch(.89 .12 90)' }} />
+					<stop offset="1" style={{ stopColor: 'oklch(.78 .106 79)' }} />
+				</linearGradient>
+			</defs>
+			<g clipPath="url(#domain-drawer)">
+				<g transform="translate(10 10) rotate(5 440 200)">
+					<g css={riseCss}>
+						<path
+							d="M316 66V38q0-10 10-10h222q10 0 10 10V66H564V396H316Z"
+							fill="url(#domain-stock)"
+							className="edge"
+						/>
+						<text x="332" y="55" className="domain">
+							whohasaladder.com
+						</text>
+						<path d="M330 78H550V190H330Z" fill="oklch(0.72 0.1 232)" />
+						<circle cx="530" cy="104" r="12" fill={stock.yellow} />
+						<path
+							d="M337 108Q340 101 348 102Q357 87 369 100Q380 99 385 108Z"
+							fill={stock.white}
+						/>
+						<path
+							d="M330 170Q351 154 372 167Q401 131 419 164Q432 157 437 171Q462 156 482 169Q513 152 550 168V190H330Z"
+							fill="oklch(.53 .08 176)"
+						/>
+						<path
+							d="M342 137V122H352V135M508 117V103H518V129"
+							fill={stock.ink}
+						/>
+						<path d="M330 190V150L366 118 402 150V190Z" fill={stock.white} />
+						<path d="M324 154 366 114 408 154" className="eave" />
+						<path d="M438 190V138L486 100 534 138V190Z" fill={stock.pink} />
+						<path d="M430 143 486 97 542 143" className="eave" />
+						<path d="M474 190V160H498V190Z" fill={stock.red} />
+						<path d="M356 190V166H376V190Z" fill={stock.ink} />
+						<path
+							d="M342 153h10v10h-10zM380 153h10v10h-10zM453 144h14v14h-14zM505 144h14v14h-14z"
+							fill={stock.ink}
+						/>
+						<circle cx="486" cy="128" r="8" fill={stock.white} />
+						<path
+							d="M486 120V136M478 128H494"
+							stroke={stock.red}
+							strokeWidth="2"
+						/>
+						<path
+							d="M408 190 452 112M424 190 468 112M414 179h16M421 167h16M428 154h16M435 142h16M443 129h16"
+							className="ladder"
+						/>
+						<text x="332" y="224" className="title">
+							Ladder, 24 ft
+						</text>
+						<text x="332" y="252" className="small">
+							Zadie’s, no. 12
+						</text>
+						<path
+							d="M340 270H450q10 0 10 10v26q0 10-10 10H340q-10 0-10-10V280q0-10 10-10Z"
+							fill={stock.ink}
+						/>
+						<text
+							x="395"
+							y="300"
+							className="small"
+							style={{
+								textAnchor: 'middle',
+								fill: stock.white,
+								fontWeight: 650,
+							}}
+						>
+							Borrow it
+						</text>
+						<text x="332" y="346" className="small">
+							Live since Sunday
+						</text>
+					</g>
 				</g>
 			</g>
-			{drawerCards.slice(3).map((card) => (
-				<DrawerCard key={card.domain} card={card} />
-			))}
-			<path d="M18 474H582L574 632H26Z" className="front" />
-			<path d="M18 474H582L581 486H19Z" className="lip" />
-			<path d="M204 506H396V556H204Z" className="label" />
-			<text
-				x="300"
-				y="540"
-				style={{ textAnchor: 'middle' }}
-				className="labelText"
-			>
-				Someday
-			</text>
-			<path d="M226 588H374" className="pull" />
 		</svg>
 	)
 }
@@ -485,33 +431,14 @@ const drawerCss: CSSObject = {
 	marginInline: 'auto',
 	fontFamily: typography.fontFamily,
 	'& text': { fill: stock.ink },
-	'& .domain': { fontSize: 23, fontWeight: 650 },
-	'& .note': { fontSize: 23, fill: stock.soft },
+	borderRadius: '1rem',
+	boxShadow: '0 24px 38px -24px rgb(0 0 0 / .44)',
+	'& .domain': { fontSize: 22, fontWeight: 650 },
+
 	'& .title': { fontSize: 28, fontWeight: 760 },
 	'& .small': { fontSize: 23 },
-	'& .labelText': { fontSize: 25, fontWeight: 650 },
+
 	'& .edge': { stroke: 'oklch(0.27 0.04 240 / .28)', strokeWidth: 1.5 },
-	'& .cabinet': {
-		fill: 'light-dark(oklch(0.5 0.075 225), oklch(0.42 0.065 228))',
-	},
-	'& .closed': {
-		fill: 'light-dark(oklch(0.57 0.08 222), oklch(0.49 0.07 226))',
-	},
-	'& .hollow': { fill: 'oklch(0.26 0.04 235)' },
-	'& .front': {
-		fill: 'light-dark(oklch(0.6 0.085 222), oklch(0.53 0.075 226))',
-	},
-	'& .lip': { fill: 'light-dark(oklch(0.7 0.075 220), oklch(0.63 0.07 224))' },
-	'& .label': {
-		fill: stock.white,
-		stroke: 'oklch(0.36 0.05 232)',
-		strokeWidth: 5,
-	},
-	'& .pull': {
-		stroke: 'oklch(0.36 0.05 232)',
-		strokeWidth: 13,
-		strokeLinecap: 'round',
-	},
 	'& .eave': {
 		fill: 'none',
 		stroke: stock.ink,
@@ -521,9 +448,14 @@ const drawerCss: CSSObject = {
 	},
 	'& .ladder': { fill: 'none', stroke: stock.yellow, strokeWidth: 4 },
 }
-const rise = keyframes({ from: { transform: 'translateY(270px)' } })
+const rise = keyframes({
+	from: { transform: 'translateY(388px) rotate(-4deg)' },
+	'72%': { transform: 'translateY(-7px) rotate(1deg)' },
+})
 const riseCss: CSSObject = {
-	animation: `${rise} 1.3s cubic-bezier(.2, .9, .25, 1) .35s backwards`,
+	transformOrigin: '440px 380px',
+	filter: 'drop-shadow(-7px 9px 7px oklch(0.2 0.04 240 / .38))',
+	animation: `${rise} 1.25s cubic-bezier(.25, .7, .3, 1) .35s backwards`,
 }
 
 const sceneCss: CSSObject = {
@@ -716,8 +648,8 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="indie-hackers"
-				action="Pull one out of the drawer"
-				lead="You own nine domains and zero launches. Tell your agent what one of them was supposed to be, and Kody gives it accounts, saved data, email, scheduled jobs and that domain, so it’s live while you still like it."
+				action="Launch a side project"
+				lead="You bought whohasaladder.com at 2 a.m. By Sunday, a neighbor could be borrowing Zadie’s ladder. Tell your agent the idea and put it live on Kody with sign-in, saved listings and email."
 				visual={<DomainDrawer />}
 			/>
 

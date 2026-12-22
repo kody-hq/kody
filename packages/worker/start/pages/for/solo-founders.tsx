@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { keyframes, type CSSObject } from '@emotion/react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
 import {
 	layoutMaxWidths,
@@ -26,179 +27,18 @@ const palette: ForPalette = {
 /** Lamp-lit wall and the shadows on it, shared by the hero and the week. */
 const wall = 'light-dark(oklch(0.86 0.15 88), oklch(0.72 0.13 82))'
 const shadeNear = 'light-dark(oklch(0.6 0.125 68), oklch(0.43 0.09 66))'
-const shadeFar = 'light-dark(oklch(0.71 0.135 74), oklch(0.55 0.105 72))'
 const night = 'oklch(0.27 0.075 264)'
-
-/** `x` and `y` place the head on the wall. Props are drawn around a head at 0,-384. */
-const shadows: ReadonlyArray<{
-	job: string
-	x: number
-	y: number
-	far?: boolean
-	prop: ReactNode
-}> = [
-	{
-		job: 'marketing',
-		x: 158,
-		y: 352,
-		far: true,
-		prop: (
-			<>
-				<path className="limb" d="M-58-268-112-262-88-338" />
-				<path d="M-34-366-62-352-128-352-128-446-50-388Z" />
-				<ellipse cx="-128" cy="-399" rx="13" ry="50" />
-			</>
-		),
-	},
-	{
-		job: 'books',
-		x: 742,
-		y: 352,
-		far: true,
-		prop: (
-			<>
-				<path className="limb" d="M58-268 116-290 122-372" />
-				<path d="M92-398H158V-196L147-206 136-196 125-206 114-196 103-206 92-196Z" />
-				<path
-					className="cut"
-					d="M106-352H144M106-330H132M106-308H144M106-286H128M106-250H144"
-				/>
-			</>
-		),
-	},
-	{
-		job: 'sales',
-		x: 292,
-		y: 206,
-		prop: (
-			<>
-				<path className="limb" d="M-58-268-120-290-66-366" />
-				<path d="M-66-434C-46-446-34-430-42-416-54-402-56-380-48-360-40-342-58-330-74-340-96-364-94-412-66-434Z" />
-			</>
-		),
-	},
-	{
-		job: 'support',
-		x: 608,
-		y: 206,
-		prop: (
-			<>
-				<path className="limb" d="M58-268 118-286 124-372" />
-				<path
-					className="finger"
-					d="M112-384 102-412M122-386 119-422M132-384 137-418M138-376 152-402"
-				/>
-				<rect x="-58" y="-406" width="24" height="46" rx="11" />
-				<rect x="34" y="-406" width="24" height="46" rx="11" />
-				<path className="wire" d="M-46-396C-46-456 46-456 46-396" />
-				<path className="wire" d="M-50-364C-54-330-34-322-14-324" />
-			</>
-		),
-	},
-	{
-		job: 'operations',
-		x: 450,
-		y: 112,
-		prop: (
-			<>
-				<path className="limb" d="M58-268 108-302 86-374" />
-				<path d="M76-352 76-436C56-446 52-472 66-488L76-466H94L104-488C118-472 114-446 94-436V-352Z" />
-			</>
-		),
-	},
-]
 
 function Founder() {
 	return (
-		<svg
-			viewBox="0 0 900 700"
-			role="img"
-			aria-label="One founder working at a laptop. The light throws five shadows of her on the wall, and each is doing a different job: a megaphone, a phone, a wrench, a headset and a long receipt."
-			css={sceneCss}
-		>
-			<rect width="900" height="700" className="wall" />
-			{shadows.map((shadow, index) => (
-				<g
-					key={shadow.job}
-					className={shadow.far ? 'far' : 'near'}
-					css={shadowCss}
-					style={{ animationDelay: `${0.15 + index * 0.11}s` }}
-				>
-					<path
-						d={`M${shadow.x - 63} ${shadow.y + 98}H${shadow.x + 63}L486 650H414Z`}
-					/>
-					<g transform={`translate(${shadow.x} ${shadow.y + 326}) scale(.85)`}>
-						<path d="M-74-254C-82-292-54-308-20-314V-345H20V-314C54-308 82-292 74-254Z" />
-						<ellipse cy="-384" rx="41" ry="48" />
-						<circle cy="-443" r="21" />
-						{shadow.prop}
-					</g>
-				</g>
-			))}
-
-			<path d="M0 610H900V700H0Z" fill="oklch(0.38 0.09 262)" />
-			<path d="M0 610H900V622H0Z" fill="oklch(0.5 0.11 262)" />
-
-			<g transform="translate(50 0)">
-				<circle cx="400" cy="350" r="21" fill="oklch(0.25 0.03 40)" />
-				<path
-					d="M352 440C340 380 362 358 400 358S460 380 448 440L438 462H362Z"
-					fill="oklch(0.25 0.03 40)"
-				/>
-				<path d="M384 440H416V490H384Z" fill="oklch(0.62 0.085 50)" />
-				<path
-					d="M302 610C298 530 316 492 378 478 390 494 410 494 422 478 484 492 502 530 498 610Z"
-					fill="oklch(0.46 0.17 262)"
-				/>
-				<path
-					d="M378 478C390 494 410 494 422 478L430 482C416 506 384 506 370 482Z"
-					fill="oklch(0.38 0.15 262)"
-				/>
-				<path
-					d="M362 404C364 386 382 380 400 380S436 386 438 404C442 446 422 464 400 464S358 446 362 404Z"
-					fill="oklch(0.72 0.09 54)"
-				/>
-				<path
-					d="M360 416C362 388 376 372 404 372 428 372 440 392 440 416 426 410 414 402 408 390 398 404 380 412 360 416Z"
-					fill="oklch(0.25 0.03 40)"
-				/>
-				<path
-					d="M380 424Q385 428 390 424M410 424Q415 428 420 424M391 445Q401 453 411 445"
-					fill="none"
-					stroke="oklch(0.3 0.04 40)"
-					strokeWidth="3.4"
-					strokeLinecap="round"
-				/>
-
-				<path
-					d="M312 516H488Q498 516 499 526L506 612H294L301 526Q302 516 312 516Z"
-					fill="oklch(0.9 0.012 255)"
-				/>
-				<path
-					d="M284 610H516V618Q516 622 510 622H290Q284 622 284 618Z"
-					fill="oklch(0.76 0.02 255)"
-				/>
-				<circle cx="400" cy="564" r="9" fill="oklch(0.76 0.02 255)" />
-
-				<path
-					d="M578 564H624V600Q624 611 613 611H589Q578 611 578 600Z"
-					fill="oklch(0.97 0.005 250)"
-				/>
-				<path
-					d="M624 574H632Q640 574 640 582T632 593H624"
-					fill="none"
-					stroke="oklch(0.97 0.005 250)"
-					strokeWidth="6"
-				/>
-				<path d="M136 594H252V611H136Z" fill="oklch(0.94 0.01 250)" />
-				<path d="M146 578H244V594H146Z" fill="oklch(0.6 0.17 28)" />
-				<path
-					d="M150 599H252M150 605H252"
-					stroke="oklch(0.75 0.02 250)"
-					strokeWidth="2"
-				/>
-			</g>
-		</svg>
+		<div css={sceneCss}>
+			<img
+				src={publicAsset('/images/for/solo-founders.webp')}
+				width={1280}
+				height={1024}
+				alt="A founder works at her laptop. Four shadows on the wall behind her take calls, keep the books, promote the business and handle support."
+			/>
+		</div>
 	)
 }
 
@@ -430,7 +270,7 @@ export function Page() {
 			<ForHero
 				slug="solo-founders"
 				action="Hand over your first hat"
-				lead="You close the deal, fix the bug, answer the ticket and chase the card. Tell your agent how you’d do each one. Kody gives it the memory, the logins and the software to keep doing it your way, so your day goes to the work that needs you."
+				lead="You’re halfway through a bug fix when a sale lands, a card fails and a customer asks for help. Teach your agent how you’d handle each one. Kody keeps it working while you finish the fix."
 				visual={<Founder />}
 			/>
 
@@ -541,30 +381,18 @@ export function Page() {
 	)
 }
 
-const fanOut = keyframes({
-	from: { transform: 'scale(.45)' },
-})
-const shadowCss: CSSObject = {
-	transformOrigin: '450px 640px',
-	animation: `${fanOut} 1.1s cubic-bezier(.2, .8, .25, 1) backwards`,
-}
+const pullBack = keyframes({ from: { transform: 'scale(1.055)' } })
 const sceneCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	height: 'auto',
-	borderRadius: 14,
-	'& .wall': { fill: wall },
-	'& .near': { fill: shadeNear, stroke: shadeNear, strokeWidth: 0 },
-	'& .far': { fill: shadeFar, stroke: shadeFar, strokeWidth: 0 },
-	'& .limb, & .finger, & .wire, & .cut': {
-		fill: 'none',
-		strokeLinecap: 'round',
-		strokeLinejoin: 'round',
+	overflow: 'hidden',
+	borderRadius: '1rem',
+	background: night,
+	'& img': {
+		display: 'block',
+		width: '100%',
+		height: 'auto',
+		transformOrigin: '50% 67%',
+		animation: `${pullBack} 3.8s cubic-bezier(.17,.52,.32,1) backwards`,
 	},
-	'& .limb': { strokeWidth: 34 },
-	'& .finger': { strokeWidth: 10 },
-	'& .wire': { strokeWidth: 9 },
-	'& .cut': { stroke: wall, strokeWidth: 6 },
 }
 
 const morningCss: CSSObject = { display: 'grid', gap: spacing.md }

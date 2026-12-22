@@ -133,14 +133,6 @@ function Trail(props: { split: boolean }) {
 			css={trailCss}
 			data-split={props.split}
 		>
-			<path
-				className="far"
-				d="M-700 400-420 250-300 310-60 170 90 290 210 236 380 330 560 150 690 250 830 60 960 150 1090 40 1290 170 1450 80 1700 190 2000 110V540H-700Z"
-			/>
-			<path
-				className="near"
-				d="M-700 440-460 370-220 410 40 340 240 400 420 330 640 260 800 160 940 200 1160 90 1360 150 1600 70 2000 130V540H-700Z"
-			/>
 			{pines.map(([x, scale]) => (
 				<path
 					key={x}
@@ -220,6 +212,7 @@ function Trail(props: { split: boolean }) {
 							}
 						>
 							<path d="M-1-15-6 0M1-15 6 0" className="legs" />
+							<ellipse cy="1" rx="10" ry="2" fill="rgba(8,19,30,.36)" />
 							<rect
 								x="-13"
 								y="-34"
@@ -237,6 +230,8 @@ function Trail(props: { split: boolean }) {
 								style={{ fill: student.coat }}
 							/>
 							<circle cx="1" cy="-44" r="6.5" className="head" />
+							<path d="M-6-45a7 7 0 0 1 14 0h3v2H-6Z" fill={student.coat} />
+							<path d="M-3-32L3-23L8-26" className="legs" />
 						</g>
 					</g>
 				)
@@ -255,7 +250,7 @@ function HeroTrail() {
 					<p aria-live="polite">
 						{split
 							? 'Same 52 minutes, cut where you’d stop to sharpen a pencil. Each part ends with a line to draw, and everyone who stalled gets a note saying which part is theirs.'
-							: 'Fourteen people enrolled. Nine are parked under lesson 4, a 52-minute video with the homework tacked on the end. One is already walking back.'}
+							: 'The assignment comes at the end of a 52-minute video. What happens if you move the first pencil mark up to minute fourteen?'}
 					</p>
 					<Button size="lg" onClick={() => setSplit(!split)}>
 						{split ? 'Put the wall back' : 'Split lesson 4'}
@@ -478,12 +473,12 @@ export function Page() {
 				slug="course-creators"
 				layout="stack"
 				action="Find your lesson 4"
-				lead="You could probably name the lesson that loses people. Tell your agent how you teach, and Kody runs the school around you: lessons, cohorts, homework notes, and a word with the student who went quiet in week two."
+				lead="Nine students made it to lesson four. None turned in the skirt pattern. Ask your agent where they stopped, then let Kody deliver three shorter lessons and a different first step for each student."
 				visual={<HeroTrail />}
 			/>
 
 			<ForSection
-				title="They went quiet for different reasons, so they hear different things"
+				title="Four students, four different ways back in"
 				lead="A “we miss you!” email to everyone under 50% treats these four people as one person. Your version looks at where the footprints stop and writes what you’d write, if you had the afternoon."
 			>
 				<ul css={quietCss}>
@@ -622,6 +617,16 @@ export function Page() {
 }
 
 const sceneCss: CSSObject = {
+	position: 'relative',
+	isolation: 'isolate',
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		inset: '0 0 18%',
+		zIndex: -1,
+		background:
+			'linear-gradient(var(--for-paper), transparent 28%), linear-gradient(light-dark(transparent, rgb(12 24 50 / .52)), light-dark(transparent, rgb(10 26 52 / .72))), url(/images/for/course-creators.webp) center bottom / cover',
+	},
 	width: '100vw',
 	marginInline: 'calc(50% - 50vw)',
 	// Lets the ground run into the next band instead of ending on the hero's padding.
@@ -646,12 +651,6 @@ const trailCss: CSSObject = {
 	'& text': { fontFamily: 'inherit', fontSize: 17, fill: chalk },
 	'& .steps text, & .signText': { textAnchor: 'middle' },
 	'& .strong': { fontWeight: 700, fontSize: 20 },
-	'& .far': {
-		fill: 'light-dark(oklch(0.89 0.035 230), oklch(0.27 0.045 258))',
-	},
-	'& .near': {
-		fill: 'light-dark(oklch(0.79 0.055 235), oklch(0.33 0.055 255))',
-	},
 	'& .pine': { fill: 'light-dark(oklch(0.45 0.07 215), oklch(0.23 0.04 235))' },
 	'& .rock': { fill: rock },
 	'& .path': {

@@ -311,7 +311,7 @@ export function Page() {
 			<ForHero
 				slug="finance"
 				action="Start with your bank rec"
-				lead="Describe your close the way you’d explain it to a new senior accountant. Your agent builds the software on Kody: it matches as cash moves, asks for the missing receipt, drafts the accrual, and leaves you the judgment calls."
+				lead="One wire pays two invoices. One payout hides a fee. Show your agent how you reconcile them and Kody matches each deposit as it clears. The $45 nobody booked comes to you for approval."
 				visual={<Reconciliation />}
 			/>
 
@@ -332,11 +332,10 @@ export function Page() {
 							sent is wrong by $14,600.
 						</p>
 						<p>
-							Yours goes looking. It reads the open POs, spots a vendor that has
-							billed every month since June and hasn’t billed this one, and asks
-							the person who’d know. Shira answers from her phone. The entry is
-							waiting with her answer attached, and it reverses itself on the
-							1st.
+							Your agent checks open POs, spots a vendor that has billed every
+							month since June and hasn’t billed this one, and asks the person
+							who’d know. Shira answers from her phone. The entry is waiting
+							with her answer attached, and it reverses itself on the 1st.
 						</p>
 						<p css={sayCss}>
 							“If a regular vendor goes quiet by the 24th, ask the budget owner.
@@ -545,6 +544,7 @@ export function Page() {
 }
 
 const drawThread = keyframes({ from: { strokeDashoffset: 1 } })
+const tie = keyframes({ from: { opacity: 0, transform: 'translateY(-4px)' } })
 const dotIn = keyframes({ from: { opacity: 0 } })
 const pencilIn = keyframes({
 	from: { opacity: 0, transform: 'translateX(-8px)' },
@@ -607,7 +607,8 @@ const balanceCss: CSSObject = {
 	justifyContent: 'flex-end',
 	paddingInline: spacing.md,
 	fontWeight: 700,
-	borderTop: `1px solid ${pad.faint}`,
+	borderTop: `3px double ${pad.faint}`,
+	boxSizing: 'border-box',
 	'@media (max-width: 480px)': {
 		paddingInline: spacing.sm,
 		fontSize: '.9rem',
@@ -628,9 +629,11 @@ const threadsCss: CSSObject = {
 	'& circle': {
 		fill: 'currentColor',
 		animation: `${dotIn} .2s linear var(--wait) backwards`,
+		'&:last-of-type': { animationDelay: 'calc(var(--wait) + .46s)' },
 	},
 	'& p': {
 		gridRow: 3,
+		animation: `${tie} .38s ease-out 2.96s backwards`,
 		justifyContent: 'center',
 		padding: 0,
 		border: 0,

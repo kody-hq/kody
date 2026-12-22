@@ -124,8 +124,7 @@ function BreakerPanel() {
 				</ul>
 			</div>
 			<figcaption css={captionCss}>
-				Flip a breaker to see who does it otherwise. Flip the main if you’re
-				feeling nostalgic.
+				Flip one breaker to take a job back, or the main to take them all.
 			</figcaption>
 		</figure>
 	)
@@ -297,7 +296,7 @@ export function Page() {
 			<ForHero
 				slug="electricians"
 				action="Start with your next charger quote"
-				lead="Text a photo of the panel and say what the customer wants. Kody runs the software behind it: the load calc, the packet your city likes, the pickup at the supply house and the bill. You check the numbers, because it’s your license."
+				lead="A 48 amp charger, 28 feet from the panel. Send your agent the photos and Kody puts the load calculation, quote and permit packet in front of you before you leave the driveway. You check the numbers and sign."
 				visual={<BreakerPanel />}
 			/>
 
@@ -576,16 +575,31 @@ const conduitsCss: CSSObject = {
 	},
 }
 const panelCss: CSSObject = {
+	'--panel-off': 'light-dark(#d0d4d7, #2b343d)',
+	'--panel-metal': 'light-dark(#c2c7cd, #48525c)',
+	'--panel-shade': 'light-dark(#a1a8ae, #343e49)',
 	position: 'relative',
 	display: 'grid',
 	gap: spacing.md,
 	padding: `${spacing.lg} clamp(${spacing.sm}, 2vw, ${spacing.lg})`,
-	background: 'oklch(0.74 0.009 240)',
-	color: ink,
+	background:
+		'linear-gradient(120deg, var(--panel-metal), var(--panel-shade) 45%, var(--panel-metal))',
+	'&::before, &::after': {
+		content: '""',
+		position: 'absolute',
+		left: '.6rem',
+		right: '.6rem',
+		height: '.55rem',
+		background:
+			'radial-gradient(circle, #41474a 16%, #e1e5e6 20%, #767e82 56%, #424749 66%, transparent 69%) left center / .55rem .55rem no-repeat, radial-gradient(circle, #41474a 16%, #e1e5e6 20%, #767e82 56%, #424749 66%, transparent 69%) right center / .55rem .55rem no-repeat',
+	},
+	'&::before': { top: '.53rem' },
+	'&::after': { bottom: '.53rem' },
+	color: `light-dark(${ink}, #f1f5f7)`,
 	border: '1px solid oklch(0.58 0.012 240)',
 	borderRadius: '6px',
 	boxShadow:
-		'inset 0 0 0 6px oklch(0.8 0.008 240), 0 24px 40px -28px rgb(0 0 0 / .6)',
+		'inset 0 0 0 6px var(--panel-metal), 0 24px 40px -28px rgb(0 0 0 / .6)',
 	'& input': {
 		position: 'absolute',
 		width: '1px',
@@ -602,7 +616,7 @@ const panelCss: CSSObject = {
 		'& .off': { visibility: 'visible' },
 	},
 	'&:has(.main:not(:checked)) .strip': {
-		background: 'oklch(0.84 0.006 240)',
+		background: 'var(--panel-off)',
 		'& .on': { visibility: 'hidden' },
 		'& .off': { visibility: 'visible' },
 	},
@@ -624,7 +638,10 @@ const panelCss: CSSObject = {
 		borderRadius: '2px',
 		background: 'oklch(0.12 0.005 250)',
 	},
-	'& input:checked + .breaker::before': { background: 'oklch(0.68 0.17 145)' },
+	'& input:checked + .breaker::before': {
+		background: 'linear-gradient(0deg,#379143,#70ca70)',
+		boxShadow: 'inset 0 1px 4px rgb(0 0 0 / .5)',
+	},
 	'&:has(.main:not(:checked)) .circuit + .breaker::before': {
 		background: 'oklch(0.12 0.005 250)',
 	},
@@ -636,10 +653,11 @@ const panelCss: CSSObject = {
 		height: '1.5rem',
 		borderRadius: '2px',
 		background:
-			'linear-gradient(90deg, oklch(0.52 0.01 250), oklch(0.38 0.01 250) 45%, oklch(0.46 0.01 250))',
+			'repeating-linear-gradient(90deg, transparent 0 3px, rgb(0 0 0 / .22) 3px 4px), linear-gradient(90deg, oklch(0.52 0.01 250), oklch(0.38 0.01 250) 45%, oklch(0.46 0.01 250))',
 		boxShadow: '0 1px 3px rgb(0 0 0 / .6)',
-		transition: 'transform .13s cubic-bezier(.5, 0, .2, 1.5)',
+		transition: 'transform .13s cubic-bezier(.5, 0, .2, 1.5), filter .12s',
 	},
+	'& label:hover .breaker > i': { filter: 'brightness(1.32)' },
 	'& input:focus-visible + .breaker': {
 		outline: '3px solid oklch(0.45 0.18 255)',
 		outlineOffset: '2px',
@@ -694,14 +712,14 @@ const circuitsCss: CSSObject = {
 		alignContent: 'center',
 		gap: '2px',
 		padding: `${spacing.sm} ${spacing.md}`,
-		background: 'oklch(0.975 0.004 95)',
+		background: 'light-dark(oklch(0.975 0.004 95), #20282f)',
 		fontSize: '.875rem',
 		lineHeight: 1.3,
 		transition: 'background .15s',
 	},
-	'& input:not(:checked) ~ .strip': { background: 'oklch(0.84 0.006 240)' },
+	'& input:not(:checked) ~ .strip': { background: 'var(--panel-off)' },
 	'& .strip b': { fontSize: '.98rem' },
-	'& .num': { color: 'oklch(0.43 0.13 255)' },
+	'& .num': { color: 'var(--for-accent)' },
 	'@media (max-width: 520px)': {
 		'& .left': { gridTemplateColumns: 'minmax(0, 1fr) 3.3rem' },
 		'& .right': { gridTemplateColumns: '3.3rem minmax(0, 1fr)' },

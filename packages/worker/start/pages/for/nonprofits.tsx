@@ -132,16 +132,80 @@ function Drawing(props: { tall?: boolean }) {
 		>
 			{props.tall ? null : (
 				<g>
-					<path d="M1028 -392H1152V-186H1028Z" fill={sun} />
+					<defs>
+						<linearGradient id="bobbin">
+							<stop
+								offset="0"
+								style={{ stopColor: 'oklch(.3 .08 25)', stopOpacity: 0.4 }}
+							/>
+							<stop
+								offset=".32"
+								style={{ stopColor: 'white', stopOpacity: 0.16 }}
+							/>
+							<stop
+								offset=".58"
+								style={{ stopColor: 'white', stopOpacity: 0 }}
+							/>
+							<stop
+								offset="1"
+								style={{ stopColor: 'oklch(.25 .09 20)', stopOpacity: 0.48 }}
+							/>
+						</linearGradient>
+					</defs>
+					<ellipse
+						cx="1090"
+						cy="-144"
+						rx="96"
+						ry="12"
+						fill="currentColor"
+						opacity=".08"
+					/>
+					<rect x="1028" y="-392" width="124" height="206" fill={sun} />
+					<rect
+						x="1028"
+						y="-392"
+						width="124"
+						height="206"
+						fill="url(#bobbin)"
+					/>
 					<path
-						d="M998 -418Q998 -426 1006 -426H1174Q1182 -426 1182 -418V-392H998ZM998 -186H1182V-160Q1182 -152 1174 -152H1006Q998 -152 998 -160Z"
+						d="M1028 -388H1152V-190H1028Z"
+						fill="var(--for-accent)"
+						opacity=".24"
+					/>
+					{winding.map((y) => (
+						<path
+							key={y}
+							d={`M1028 ${y}q62 8 124 0m-124 5q62 8 124 0`}
+							stroke="var(--for-accent)"
+							strokeWidth="2"
+							opacity=".32"
+							fill="none"
+						/>
+					))}
+					<ellipse cx="1090" cy="-419" rx="92" ry="15" fill={sky} />
+					<ellipse cx="1090" cy="-419" rx="22" ry="6" fill="var(--for-paper)" />
+					<path
+						d="M1028 -392H1152V-378L1028 -385ZM1028 -195L1152 -202V-186H1028Z"
+						fill="oklch(.32 .08 65 / .12)"
+					/>
+					<path
+						d="M998 -418Q1090 -390 1182 -418V-392Q1090 -374 998 -392ZM998 -186Q1090 -168 1182 -186V-160Q1090 -137 998 -160Z"
 						fill={sky}
+					/>
+					<path
+						d="M998 -418Q1090 -390 1182 -418V-392Q1090 -374 998 -392ZM998 -186Q1090 -168 1182 -186V-160Q1090 -137 998 -160Z"
+						fill="url(#bobbin)"
 					/>
 				</g>
 			)}
 			{spots.map(([x, y], index) => (
 				<g key={x}>
 					<path
+						css={paperCss}
+						style={{
+							animationDelay: `${(props.tall ? 0.3 : 1.33) + index * 0.65}s`,
+						}}
 						d={blocks[index]}
 						transform={`translate(${x} ${y}) scale(${scale})`}
 						fill={index % 2 ? sky : sun}
@@ -293,9 +357,9 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="nonprofits"
-				layout="stack"
+				layout="overlap"
 				action="Start with your next thank-you"
-				lead="Tell your agent how gifts, volunteers and grants work at your place. Kody runs the software it builds, so every dollar can be followed to a Saturday, and every donor hears what their Saturday looked like."
+				lead="Ruth gave $120 on Tuesday. By Saturday it had packed four boxes at the pantry. Tell your agent how you track gifts and shifts, and Kody turns a photo of the packing list into a thank-you only Ruth could get."
 				visual={
 					<div css={visualCss}>
 						<Drawing />
@@ -307,7 +371,7 @@ export function Page() {
 			<Threaded side="right">
 				<ForSection
 					title="The letter Ruth gets on Monday"
-					lead="You know why thank-yous take three weeks. The gifts get exported on Friday, the mail merge says “Dear Friend,” and the stack waits on a desk until the board chair comes in to sign it. This one was ready as soon as there was something to tell her."
+					lead="The old mail merge called her “Dear Friend.” This draft knows she’s been giving for six Decembers. Elena can check where every line came from before she signs."
 				>
 					<div css={letterCss}>
 						{letterLines.map((line) => (
@@ -539,6 +603,8 @@ export function Page() {
 
 const sectionPad = `clamp(${spacing['2xl']}, 8vw, calc(${spacing['2xl']} * 2))`
 
+const layPaper = keyframes({ from: { opacity: 0, translate: '0 9px' } })
+const paperCss: CSSObject = { animation: `${layPaper} .46s ease-out backwards` }
 const draw = keyframes({
 	from: { strokeDasharray: 1, strokeDashoffset: 1 },
 	to: { strokeDasharray: 1, strokeDashoffset: 0 },

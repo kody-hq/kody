@@ -132,7 +132,7 @@ function Lineage(props: { graph: Graph; className: string }) {
 			))}
 
 			<g transform={`translate(${findX} ${findY})`} className="late finding">
-				<path d="M0 0H364V160H0Z" className="slip" />
+				<rect width="364" height="160" rx="9" className="slip" />
 				<text x="18" y="31" className="strong bad">
 					No rows since Sunday, 11:40 p.m.
 				</text>
@@ -149,15 +149,21 @@ function Lineage(props: { graph: Graph; className: string }) {
 				</text>
 			</g>
 
-			<path d={graph.back} className="late back" />
+			<path d={graph.back} pathLength={1} className="back" />
 
 			<g transform={`translate(${answerX} ${answerY})`} className="late answer">
-				<path d="M0 0H232V212H0Z" className="slip" />
+				<rect width="232" height="212" rx="9" className="slip" />
+				<path
+					d="M4 10V202"
+					stroke="var(--for-accent)"
+					strokeWidth="4"
+					strokeLinecap="round"
+				/>
 				<text x="18" y="34" className="strong">
 					Signups didn’t dip.
 				</text>
 				<text x="18" y="56" className="strong">
-					We lost the iPhones.
+					We missed iPhones.
 				</text>
 				<text x="18" y="92">
 					Reported
@@ -420,9 +426,9 @@ export function Page() {
 		<ForPage palette={palette}>
 			<ForHero
 				slug="data-teams"
-				layout="stack"
-				action="Hand over your next question"
-				lead="Noemi won’t check the dashboard. She’ll ask you. With Kody, your agent builds the software that takes her question, walks the lineage, finds what broke, and brings back a number with its SQL attached."
+				layout="overlap"
+				action="Trace a missing metric"
+				lead="“Why did signups dip?” Noemi asks in Slack. Your agent follows the number back through dbt to a renamed iPhone event. Build that check once on Kody and the next answer comes with the SQL."
 				visual={
 					<>
 						<Lineage graph={wide} className="wide" />
@@ -690,7 +696,11 @@ const lineageCss: CSSObject = {
 		strokeWidth: 1.5,
 	},
 	'& .idle .code': { fill: colors.textMuted },
-	'& .traced .node': { stroke: 'var(--for-accent)', strokeWidth: 2 },
+	'& .traced .node': {
+		stroke: 'var(--for-accent)',
+		strokeWidth: 2,
+		fill: 'color-mix(in oklab, var(--for-accent) 10%, var(--for-paper))',
+	},
 	'& .broken .node': {
 		stroke: 'var(--bad)',
 		strokeWidth: 3,
@@ -719,9 +729,14 @@ const lineageCss: CSSObject = {
 		fill: 'none',
 		stroke: 'var(--for-accent)',
 		strokeWidth: 4,
-		animationDelay: '3s',
+		strokeDasharray: 1,
+		animation: `${draw} .38s 2.85s ease-out backwards`,
 	},
 	'& .answer': { animationDelay: '3.2s' },
+	'& .finding, & .answer, & .note': {
+		filter:
+			'drop-shadow(0 3px 2px rgb(0 0 0 / .09)) drop-shadow(1px 8px 9px rgb(0 0 0 / .08))',
+	},
 	'& .slip': {
 		fill: colors.surface,
 		stroke: 'var(--for-line)',

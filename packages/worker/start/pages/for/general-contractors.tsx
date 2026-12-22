@@ -250,6 +250,16 @@ function HouseSection(props: { stage: number }) {
 				</g>
 			)}
 
+			{!finished && stage > 0 ? (
+				<g stroke="var(--for-accent)" fill="none" strokeWidth="2">
+					<path d="M140 33V14M620 33V14M140 23H620M133 30L147 16M613 30L627 16" />
+					<path
+						d="M140 37V156M620 37V156"
+						opacity=".45"
+						strokeDasharray="5 6"
+					/>
+				</g>
+			) : null}
 			{/* Footings and slab */}
 			<g css={riseCss} className="concrete">
 				{[118, 340, 562].map((x) => (
@@ -505,7 +515,7 @@ function JobSite() {
 										style={
 											{
 												background: forms[form],
-												animationDelay: `${index * 0.09}s`,
+												animationDelay: `${stageIndex * 0.18 + index * 0.05}s`,
 												'--shift': `${((stageIndex * 5 + index * 7) % 4) * 4 - 6}px`,
 											} as CSSProperties
 										}
@@ -638,14 +648,14 @@ export function Page() {
 				slug="general-contractors"
 				layout="stack"
 				action="Start with your next change order"
-				lead="You run the job by phone, by text and by walking it. Kody lets your agent turn what gets said on site into signed change orders, new dates for your subs and the draw packet your bank wants."
+				lead="The owner wants the pantry door two feet over. Reggie’s holding the tape. Text your agent the price and Kody gets the change order to her phone while you’re both still standing there."
 				visual={<JobSite />}
 			/>
 
 			<ForSection
 				tone="panel"
 				title="She moved the pantry door while you were on the phone"
-				lead="The framer nodded, so everybody thinks it’s handled. Then the final bill comes and nobody remembers agreeing to it. Text your agent one line from the driveway and the whole chain hears about it."
+				lead="Moving the opening means moving a switch, too. Here’s what happens between Reggie’s quote and the day the electrician shows up."
 			>
 				<div css={pantryCss}>
 					<PantryPlan />
@@ -846,7 +856,11 @@ const riseCss: CSSObject = {
 	animation: `${rise} .55s cubic-bezier(.2, .8, .3, 1) backwards`,
 }
 const land = keyframes({
-	from: { opacity: 0, transform: 'translate(var(--shift), -60px)' },
+	from: {
+		opacity: 0,
+		transform: 'translate(var(--shift), -46px) rotate(-3deg)',
+	},
+	'76%': { opacity: 1, transform: 'translate(var(--shift), 2px)' },
 })
 
 const stacked = '@media (max-width: 900px)'
@@ -857,7 +871,14 @@ const tabsCss: CSSObject = {
 	flexWrap: 'wrap',
 	gap: spacing.sm,
 }
-const sceneFrameCss: CSSObject = { containerType: 'inline-size' }
+const sceneFrameCss: CSSObject = {
+	containerType: 'inline-size',
+	borderRadius: '.4rem',
+	overflow: 'hidden',
+	'--grid-line': 'light-dark(rgb(27 70 104 / .095),rgb(125 188 245 / .11))',
+	background:
+		'linear-gradient(90deg,var(--grid-line) 1px,transparent 1px) center / 24px 24px,linear-gradient(0deg,var(--grid-line) 1px,transparent 1px) center / 24px 24px,light-dark(#e4edf3,#10273a)',
+}
 // The drawing is 760 wide with grade 100 above its bottom edge, so soil and
 // paper line up with it at any width.
 const sceneCss: CSSObject = {
@@ -893,7 +914,11 @@ const houseCss: CSSObject = {
 	},
 	'& .stake': { stroke: 'oklch(0.7 0.08 75)', strokeWidth: 6 },
 	'& .line': { stroke: 'oklch(0.65 0.25 0)', strokeWidth: 2 },
-	'& .lumber': { fill: 'oklch(0.83 0.075 80)' },
+	'& .lumber': {
+		fill: 'oklch(0.83 0.075 80)',
+		stroke: 'rgb(80 43 17 / .35)',
+		strokeWidth: 1,
+	},
 	'& .header': { fill: 'oklch(0.73 0.09 72)' },
 	'& .joist': { fill: 'oklch(0.88 0.05 82)' },
 	'& .post': { fill: 'oklch(0.7 0.08 75)' },
