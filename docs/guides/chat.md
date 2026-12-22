@@ -263,7 +263,8 @@ decisions that only the addressed person should make.
 When you choose a participant, the browser remembers their room ID with your
 draft. For the same check in an agent, pass the participant's `actor.id` from
 `chatRead` as `question.participant_id` or `--to-participant`. Sending fails if
-someone else has taken that username. Retrying a successful send with the same
+someone else has taken that username. With a username alone, a new question goes
+to whoever currently holds that name. Retrying a successful send with the same
 `client_id` still returns the original message.
 
 ```sh

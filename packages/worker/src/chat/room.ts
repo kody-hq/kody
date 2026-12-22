@@ -45,7 +45,6 @@ export class ChatRoom extends DurableObject<Env> {
 	private scope?: Scope
 	private mediaQueue: Promise<unknown> = Promise.resolve()
 	private accessQueue: Promise<unknown> = Promise.resolve()
-	private lastHold = 0
 	private checkingHolds?: Promise<void>
 	private delivering?: Promise<void>
 	private purging?: Promise<void>
@@ -117,13 +116,21 @@ export class ChatRoom extends DurableObject<Env> {
 		return (this.checkingHolds ??= this.serializeAccess(async () => {
 			if (!this.scope || this.purging || this.members.state === 'deleted')
 				return
-			const batch = this.members.holdBatch(this.lastHold)
-			if (!batch.length) {
-				this.lastHold = 0
-				return
-			}
-			const recovery = await orphanedChatHolds(this.env, this.scope, batch)
-			if (recovery) {
+			// A stop for another actor can precede the hold blocking this request.
+			// Walk every page, checking a person with many live stops just once.
+			const retained = new Set<string>()
+			let after = 0
+			for (;;) {
+				const page = this.members.holdBatch(after)
+				const last = page.at(-1)
+				if (!last) return
+				after = last.id
+				const batch = page.filter((row) => !retained.has(row.person))
+				if (!batch.length) continue
+				const recovery = await orphanedChatHolds(this.env, this.scope, batch)
+				for (const row of batch)
+					if (!recovery?.ids.includes(row.id)) retained.add(row.person)
+				if (!recovery) continue
 				await this.schedule()
 				const before = this.history.head
 				const commands = new ChatCommands(
@@ -136,7 +143,6 @@ export class ChatRoom extends DurableObject<Env> {
 				)
 				if (before !== this.history.head) this.publish(before)
 			}
-			this.lastHold = batch.length === 16 ? batch.at(-1)!.id : 0
 		})
 			.catch((error) => reportHandledError('chat-hold-recovery', error))
 			.finally(() => {

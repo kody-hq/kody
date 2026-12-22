@@ -755,6 +755,36 @@ test('rooms recover from a deleted holder before the next post and emit an attri
 	])
 })
 
+test('the first post recovers a deleted holder beyond a full page of live stops', async () => {
+	const { room, room_id, as, invite, command, event, read, partner } =
+		await setup()
+	await invite()
+	const bot = await chatAccess(as('bot'), room_id)
+	for (let i = 0; i < 16; i++) {
+		const id = crypto.randomUUID().replaceAll('-', '')
+		await room.command(
+			{ ...bot, actor: { ...bot.actor, id } },
+			{ type: 'join', room_id },
+		)
+		await command('host', {
+			type: 'control',
+			action: 'stop',
+			participant_id: id,
+		})
+	}
+	const pause = await event('partner', { type: 'control', action: 'pause' })
+	await env.APP_DB.prepare('DELETE FROM users WHERE stable_user_id=?')
+		.bind(partner.userId)
+		.run()
+	await command('host', { type: 'send', text: 'Back in the room' })
+	const snapshot = await read('host', { after: pause.sequence })
+	expect(snapshot.participants.filter((p) => p.stopped)).toHaveLength(16)
+	expect(snapshot.events).toMatchObject([
+		{ type: 'control', action: 'resume', actor: { source: 'system' } },
+		{ type: 'message', text: 'Back in the room' },
+	])
+})
+
 test('a former moderator can lift only their own bot stop and a revoked moderator leaves no orphan stop or backlog', async () => {
 	const { invite, command, as, room, room_id, org, read, partner } =
 		await setup()
@@ -2201,6 +2231,45 @@ test.each(['join', 'send'] as const)(
 		).resolves.toMatchObject({ event: { choice: 'Yes' } })
 	},
 )
+
+test('a stale roster cannot override a current username or redirect a pinned approval', async () => {
+	const { partner, visitor, command, invite, event, read } = await setup()
+	await invite()
+	await command('host', { type: 'invite', username: visitor.username })
+	const prior = await event('partner', { type: 'send', text: 'Here' })
+	visitor.username = partner.username
+	partner.username = 'now-' + crypto.randomUUID().slice(0, 8)
+	for (const user of [partner, visitor])
+		await env.APP_DB.prepare(
+			'UPDATE users SET username=? WHERE stable_user_id=?',
+		)
+			.bind(user.username, user.userId)
+			.run()
+	const ask = {
+		type: 'send' as const,
+		text: 'Ship it?',
+		question: { to: visitor.username, choices: ['Yes', 'No'], approval: true },
+	}
+	await expect(
+		event('host', {
+			...ask,
+			question: { ...ask.question, participant_id: prior.actor.id },
+		}),
+	).rejects.toThrow(/selected participant/)
+	const posted = await event('host', ask)
+	expect((await read('visitor')).events.at(-1)).toMatchObject({
+		addressedToMe: true,
+	})
+	const answer = {
+		type: 'answer' as const,
+		sequence: posted.sequence,
+		choice: 'Yes',
+	}
+	await expect(command('partner', answer)).rejects.toThrow(/recipient/)
+	await expect(command('visitor', answer)).resolves.toMatchObject({
+		event: { choice: 'Yes' },
+	})
+})
 
 test('question recipient stays bound to the original person across renames and narrowed answer grants', async () => {
 	const { botWith, as, room_id, room, host, partner, event, invite, read } =

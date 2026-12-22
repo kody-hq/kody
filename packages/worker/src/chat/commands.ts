@@ -285,10 +285,9 @@ export class ChatCommands {
 				'Include a question, an addressee and distinct choices.',
 			)
 		const receipt = clientId ? `message:${clientId}` : undefined
-		if (question)
+		if (question?.participant_id)
 			this.members.verifyRecipient(
 				question.participant_id,
-				question.to,
 				recipients.questionTo!,
 			)
 		if (replyTo && this.history.message(replyTo).threadId !== threadId)

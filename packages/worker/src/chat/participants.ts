@@ -42,7 +42,7 @@ export class ChatMembers {
 		)
 	}
 
-	// Recheck a bounded slice. Ordinary writes only need this when blocked.
+	// Ordinary writes only need recovery when blocked.
 	hasHolds(actor?: string) {
 		return actor
 			? this.held(roomHold) || this.held(actor)
@@ -213,19 +213,10 @@ export class ChatMembers {
 		return joining ? 'joined' : 'refreshed'
 	}
 
-	verifyRecipient(id: string | undefined, username: string, person: string) {
-		if (
-			id
-				? this.get(id)?.user_id !== person
-				: this.sql
-						.exec(
-							`SELECT 1 FROM participants WHERE state<>'away' AND user_id<>?
-			 AND json_extract(actor,'$.username')=? LIMIT 1`,
-							person,
-							username,
-						)
-						.toArray().length > 0
-		)
+	// The account directory resolves current handles. Roster names are
+	// snapshots, so only a selection by stable participant ID adds a check.
+	verifyRecipient(id: string, person: string) {
+		if (this.get(id)?.user_id !== person)
 			throw new McpCallerError(
 				'That username no longer matches the selected participant. Refresh the room and choose the recipient again.',
 			)
