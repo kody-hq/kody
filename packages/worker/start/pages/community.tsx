@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { tokenami, tokenamiProps } from '../components/tokenami.ts'
 import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { parseCommunityListingCategory } from '#universal/community-categories.ts'
@@ -45,14 +46,15 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 		pickerError,
 	} = useCommunityInstallOrg(actorKey != null, installOrgOpen)
 	return (
-		<section css={communityPageCss}>
-			<header css={communityHeadCss}>
+		<section {...tokenami(communityPageCss)}>
+			<header {...tokenami(communityHeadCss)}>
 				<div>
-					<div css={communityTitleRowCss}>
+					<div {...tokenami(communityTitleRowCss)}>
 						<h1
 							data-rise
-							style={{ '--rise': '0' } as CSSProperties}
-							css={headTitleCss}
+							{...tokenamiProps(headTitleCss, {
+								style: { '--rise': '0' } as CSSProperties,
+							})}
 						>
 							Take what others
 							<br />
@@ -62,8 +64,9 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 					</div>
 					<p
 						data-rise
-						style={{ '--rise': '1' } as CSSProperties}
-						css={headSubCss}
+						{...tokenamiProps(headSubCss, {
+							style: { '--rise': '1' } as CSSProperties,
+						})}
 					>
 						Browse packages shared by Kody users. Fork with your agent and adapt
 						them to your goals.
@@ -71,7 +74,6 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 					<form
 						data-rise
 						data-focus-container
-						style={{ '--rise': '2' } as CSSProperties}
 						role="search"
 						method="get"
 						action={routes.community.href()}
@@ -83,7 +85,9 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 								if (typeof value === 'string') query.append(key, value)
 							void navigate({ to: `/community?${query}`, resetScroll: false })
 						}}
-						css={searchPillCss}
+						{...tokenamiProps(searchPillCss, {
+							style: { '--rise': '2' } as CSSProperties,
+						})}
 					>
 						<label htmlFor="pkg-q" css={visuallyHiddenCss}>
 							Search public packages
@@ -96,7 +100,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 							value={draft}
 							onChange={(event) => setDraft(event.currentTarget.value)}
 							placeholder="Search by name, description, or tags"
-							css={searchInputCss}
+							{...tokenami(searchInputCss)}
 						/>
 						{sort === 'newest' ? (
 							<input type="hidden" name="sort" value="newest" />
@@ -114,8 +118,9 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 					{actorKey != null ? (
 						<div
 							data-rise
-							style={{ '--rise': '3' } as CSSProperties}
-							css={installOrgRowCss}
+							{...tokenamiProps(installOrgRowCss, {
+								style: { '--rise': '3' } as CSSProperties,
+							})}
 						>
 							<Button
 								type="button"
@@ -143,18 +148,19 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 				</div>
 				<img
 					data-rise
-					style={{ '--rise': '2' } as CSSProperties}
 					{...landingArtAttrs('kody-community-packages')}
 					width={480}
 					height={480}
 					alt="Kody handing a wrapped package across a counter of neatly sorted parcels"
-					css={communityArtCss}
+					{...tokenamiProps(communityArtCss, {
+						style: { '--rise': '2' } as CSSProperties,
+					})}
 				/>
 			</header>
 
 			<CommunityListingsContent {...data} />
 
-			<div css={communityCloseCss}>
+			<div {...tokenami(communityCloseCss)}>
 				<p>
 					Built something useful? Ask your agent to publish it back. Every fork
 					keeps its own history, and ratings come only from people who actually
@@ -169,121 +175,108 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 }
 
 const installOrgRowCss = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	gap: spacing.sm,
-	marginTop: spacing.md,
-} satisfies CSSObject
+	'--display': 'flex',
+	'--flex-wrap': 'wrap',
+	'--align-items': 'center',
+	'--gap': 'var(--spacing_sm)',
+	'--margin-top': 'var(--spacing_md)',
+} as const
 
 /* The route owns its gutters — the app shell leaves redesigned marketing
    paths unpadded. */
 const communityPageCss = {
-	maxWidth: layoutMaxWidths.extended,
-	marginInline: 'auto',
-	width: '100%',
-	boxSizing: 'border-box' as const,
-	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
-} satisfies CSSObject
+	'--max-width': layoutMaxWidths.extended,
+	'--margin-inline': 'auto',
+	'--width': '100%',
+	'--box-sizing': 'border-box',
+	'--padding': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
+} as const
 
 /* Split head: browse pages earn Kody at their side, not overhead. The
    shirt-pattern whisper drifts toward the mascot. */
 const communityHeadCss = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) clamp(150px, 22vw, 230px)',
-	gap: `clamp(${spacing.lg}, 4vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
-	alignItems: 'center',
-	position: 'relative' as const,
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) clamp(150px, 22vw, 230px)',
+	'--gap': `clamp(${spacing.lg}, 4vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
+	'--align-items': 'center',
+	'--position': 'relative',
 	// See `pageHeadCss`: the fabric is a backdrop, so it paints under the head.
-	isolation: 'isolate' as const,
-	'&::before': {
-		content: '""',
-		position: 'absolute' as const,
-		zIndex: -1,
-		inset: '-55% -14% -35%',
-		background: `radial-gradient(ellipse 40% 65% at 82% 45%, oklch(from ${colors.text} l c h / 0.055), transparent 72%)`,
-		maskImage: 'var(--kody-pattern)',
-		maskPosition: 'center',
-		maskSize: '340px',
-		maskRepeat: 'repeat',
-		WebkitMaskImage: 'var(--kody-pattern)',
-		WebkitMaskPosition: 'center',
-		WebkitMaskSize: '340px',
-		WebkitMaskRepeat: 'repeat',
-		pointerEvents: 'none' as const,
-	},
-	'@media (max-width: 720px)': {
-		gridTemplateColumns: '1fr',
-		textAlign: 'center' as const,
-	},
-} satisfies CSSObject
+	'--isolation': 'isolate',
+	'--before_content': '""',
+	'--before_position': 'absolute',
+	'--before_z-index': '-1',
+	'--before_inset': '-55% -14% -35%',
+	'--before_background': `radial-gradient(ellipse 40% 65% at 82% 45%, oklch(from ${colors.text} l c h / 0.055), transparent 72%)`,
+	'--before_mask-image': 'var(--kody-pattern)',
+	'--before_mask-position': 'center',
+	'--before_mask-size': '340px',
+	'--before_mask-repeat': 'repeat',
+	'--before_-webkit-mask-image': 'var(--kody-pattern)',
+	'--before_-webkit-mask-position': 'center',
+	'--before_-webkit-mask-size': '340px',
+	'--before_-webkit-mask-repeat': 'repeat',
+	'--before_pointer-events': 'none',
+	'--community_grid-template-columns': '1fr',
+	'--community_text-align': 'center',
+} as const
 
 const communityTitleRowCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	minWidth: 0,
-	'@media (max-width: 720px)': {
-		justifyContent: 'center',
-	},
-} satisfies CSSObject
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--spacing_xs)',
+	'--min-width': '0',
+	'--community_justify-content': 'center',
+} as const
 
 const headTitleCss = {
-	margin: 0,
-	fontSize: 'clamp(2.4rem, 5vw, 3.4rem)',
-	fontWeight: 760,
-	letterSpacing: '-0.028em',
-	lineHeight: 1.04,
-	'& em': {
-		fontStyle: 'normal',
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
+	'--margin': '0',
+	'--font-size': 'clamp(2.4rem, 5vw, 3.4rem)',
+	'--font-weight': '760',
+	'--letter-spacing': '-0.028em',
+	'--line-height': '1.04',
+	'--emphasis_font-style': 'normal',
+	'--emphasis_color': 'var(--color_primaryText)',
+} as const
 
 const headSubCss = {
-	margin: `${spacing.md} 0 0`,
-	color: colors.textMuted,
-	fontSize: '1.08rem',
-	maxWidth: '46ch',
-	textWrap: 'balance' as const,
-	'@media (max-width: 720px)': {
-		marginInline: 'auto',
-	},
-} satisfies CSSObject
+	'--margin': `${spacing.md} 0 0`,
+	'--color': 'var(--color_textMuted)',
+	'--font-size': '1.08rem',
+	'--max-width': '46ch',
+	'--text-wrap': 'balance',
+	'--community_margin-inline': 'auto',
+} as const
 
 /* Search: connected-pill grammar, one field + one verb. */
 const searchPillCss = {
-	marginTop: spacing.xl,
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) auto',
-	alignItems: 'stretch',
-	width: 'min(100%, 34rem)',
-	backgroundColor: colors.surface,
-	border: `1.5px solid ${colors.border}`,
-	borderRadius: '999px',
-	padding: spacing.xs,
-	transition: `border-color 160ms ${transitions.easeOut}, box-shadow 160ms ${transitions.easeOut}`,
-	'&:focus-within': {
-		borderColor: colors.primary,
-		boxShadow: `0 0 0 3px oklch(from ${colors.primary} l c h / 0.25)`,
-	},
-	'@media (max-width: 720px)': {
-		marginInline: 'auto',
-	},
-} satisfies CSSObject
+	'--margin-top': 'var(--spacing_xl)',
+	'--display': 'grid',
+	'--grid-template-columns': 'minmax(0, 1fr) auto',
+	'--align-items': 'stretch',
+	'--width': 'min(100%, 34rem)',
+	'--background-color': 'var(--color_surface)',
+	'--border': `1.5px solid ${colors.border}`,
+	'--border-radius': '999px',
+	'--padding': 'var(--spacing_xs)',
+	'--transition': `border-color 160ms ${transitions.easeOut}, box-shadow 160ms ${transitions.easeOut}`,
+	'--focus-within_border-color': 'var(--color_primary)',
+	'--focus-within_box-shadow': `0 0 0 3px oklch(from ${colors.primary} l c h / 0.25)`,
+	'--community_margin-inline': 'auto',
+} as const
 
 const searchInputCss = {
-	font: `400 1rem/1.2 ${typography.fontFamilyBody}`,
-	color: colors.text,
-	backgroundColor: 'transparent',
-	border: 'none',
-	borderRadius: '999px',
-	padding: `${spacing.sm} ${spacing.md}`,
-	minWidth: 0,
-	'&::placeholder': { color: colors.textMuted, opacity: 1 },
-	'&:focus': { outline: 'none' },
-	'&::-webkit-search-cancel-button': { WebkitAppearance: 'none' },
-} satisfies CSSObject
+	'--font': `400 1rem/1.2 ${typography.fontFamilyBody}`,
+	'--color': 'var(--color_text)',
+	'--background-color': 'transparent',
+	'--border': 'none',
+	'--border-radius': '999px',
+	'--padding': `${spacing.sm} ${spacing.md}`,
+	'--min-width': '0',
+	'--placeholder_color': 'var(--color_textMuted)',
+	'--placeholder_opacity': '1',
+	'--focus_outline': 'none',
+	'--search-cancel_-webkit-appearance': 'none',
+} as const
 
 /*
  * Touch pointers grow the button to the coarse height, so its squircle corners
@@ -300,29 +293,25 @@ const searchButtonCss = {
 } satisfies CSSObject
 
 const communityArtCss = {
-	width: '100%',
-	height: 'auto',
-	'@media (max-width: 720px)': {
-		width: 'min(52%, 210px)',
-		marginInline: 'auto',
-		order: -1,
-	},
-} satisfies CSSObject
+	'--width': '100%',
+	'--height': 'auto',
+	'--community_width': 'min(52%, 210px)',
+	'--community_margin-inline': 'auto',
+	'--community_order': '-1',
+} as const
 
 /* Publish close: the community runs on forks coming back. */
 const communityCloseCss = {
-	marginTop: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
-	paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
-	borderTop: `1px solid ${colors.border}`,
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.md,
-	flexWrap: 'wrap' as const,
-	'& > p': {
-		flex: 1,
-		minWidth: 0,
-		margin: 0,
-		color: colors.textMuted,
-		fontSize: '0.98rem',
-	},
-} satisfies CSSObject
+	'--margin-top': `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
+	'--padding-top': `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+	'--border-top': `1px solid ${colors.border}`,
+	'--display': 'flex',
+	'--align-items': 'center',
+	'--gap': 'var(--spacing_md)',
+	'--flex-wrap': 'wrap',
+	'--child-paragraph_flex': '1',
+	'--child-paragraph_min-width': '0',
+	'--child-paragraph_margin': '0',
+	'--child-paragraph_color': 'var(--color_textMuted)',
+	'--child-paragraph_font-size': '0.98rem',
+} as const

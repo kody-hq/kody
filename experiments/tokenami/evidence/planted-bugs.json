@@ -1,0 +1,202 @@
+[
+	{
+		"id": "01",
+		"system": "emotion",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.22 0.012 260)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "01",
+		"system": "tokenami",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.22 0.012 260)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "02",
+		"system": "emotion",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(1 0 0)",
+		"actual": "rgba(0, 0, 0, 0)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "02",
+		"system": "tokenami",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(1 0 0)",
+		"actual": "rgba(0, 0, 0, 0)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "03",
+		"system": "emotion",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "16px",
+		"actual": "0px",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "03",
+		"system": "tokenami",
+		"tsc": false,
+		"tokenamiCheck": true,
+		"oxlint": false,
+		"expected": "16px",
+		"actual": "0px",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "04",
+		"system": "emotion",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.54 0.18 145)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "04",
+		"system": "tokenami",
+		"tsc": false,
+		"tokenamiCheck": true,
+		"oxlint": false,
+		"expected": "oklch(0.54 0.18 145)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "05",
+		"system": "emotion",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "flex",
+		"actual": "block",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "05",
+		"system": "tokenami",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "flex",
+		"actual": "inline",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "06",
+		"system": "emotion",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "8px",
+		"actual": "8px",
+		"runtimeMismatch": false
+	},
+	{
+		"id": "06",
+		"system": "tokenami",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "8px",
+		"actual": "8px",
+		"runtimeMismatch": false
+	},
+	{
+		"id": "07",
+		"system": "emotion",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.54 0.18 145)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "07",
+		"system": "tokenami",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.54 0.18 145)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "08",
+		"system": "emotion",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.54 0.18 145)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "08",
+		"system": "tokenami",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(0.54 0.18 145)",
+		"actual": "rgb(128, 0, 128)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "09",
+		"system": "emotion",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(1 0 0)",
+		"actual": "rgba(0, 0, 0, 0)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "09",
+		"system": "tokenami",
+		"tsc": true,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "oklch(1 0 0)",
+		"actual": "rgba(0, 0, 0, 0)",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "10",
+		"system": "emotion",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "8px",
+		"actual": "0px",
+		"runtimeMismatch": true
+	},
+	{
+		"id": "10",
+		"system": "tokenami",
+		"tsc": false,
+		"tokenamiCheck": false,
+		"oxlint": false,
+		"expected": "8px",
+		"actual": "0px",
+		"runtimeMismatch": true
+	}
+]

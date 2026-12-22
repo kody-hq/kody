@@ -32,7 +32,9 @@ test.each(['loading', 'error', 'ready', 'slow'] as const)(
 		expect(html).toContain('data-sitekey="site-key"')
 		const submit = html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]
 		expect(submit).toBeDefined()
-		expect(submit?.includes('disabled')).toBe(turnstileStatus !== 'ready')
+		expect(/\sdisabled(?:=""|(?=[\s>]))/.test(submit ?? '')).toBe(
+			turnstileStatus !== 'ready',
+		)
 		expect(html.includes('Retry human check')).toBe(
 			turnstileStatus === 'error' || turnstileStatus === 'slow',
 		)

@@ -1,0 +1,29 @@
+{
+	"times": [36.819018019999994, 33.38970900500001, 36.479320496],
+	"medianSeconds": 36.479320496,
+	"css": {
+		"count": 11,
+		"raw": 496701,
+		"gzip": 95846
+	},
+	"clientJs": {
+		"count": 1238,
+		"raw": 26149369,
+		"gzip": 7272043
+	},
+	"workerJsAndWasm": {
+		"count": 2295,
+		"raw": 55287524,
+		"gzip": 15427525
+	},
+	"emotionContainingChunks": {
+		"count": 2,
+		"raw": 20652,
+		"gzip": 8376
+	},
+	"tokenamiContainingChunks": {
+		"count": 1,
+		"raw": 13031,
+		"gzip": 4696
+	}
+}

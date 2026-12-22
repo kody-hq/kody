@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
+import { squircleStyles } from './tokenami-primitives.ts'
+import { tokenamiProps } from './tokenami.ts'
 import {
 	Children,
 	isValidElement,
@@ -10,8 +11,7 @@ import {
 	type ComponentProps,
 	type ReactNode,
 } from 'react'
-import type { CSSObject } from '@emotion/react'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors } from '#universal/styles/tokens.ts'
 type TabsSize = 'md' | 'lg'
 /**
  * `segmented` is a pill track for switching views of one thing;
@@ -93,10 +93,13 @@ export function Tabs({
 			<div
 				{...props}
 				id={id}
-				css={[
-					tabsRootCss,
-					variant === 'segmented' ? sizeStyles[size] : underlineRootCss,
-				]}
+				{...tokenamiProps(
+					{
+						...tabsRootStyles,
+						...(variant === 'segmented' ? sizeStyles[size] : { '--gap': '0' }),
+					},
+					props,
+				)}
 			>
 				{children}
 			</div>
@@ -120,7 +123,10 @@ export function TabList({
 			role="tablist"
 			tabIndex={-1}
 			aria-disabled={context.disabled || undefined}
-			css={context.variant === 'segmented' ? tabsListCss : underlineListCss}
+			{...tokenamiProps(
+				context.variant === 'segmented' ? tabsListStyles : underlineListStyles,
+				props,
+			)}
 			onKeyDown={(event) => {
 				onKeyDown?.(event)
 				if (event.defaultPrevented || context.disabled) return
@@ -167,7 +173,12 @@ export function Tab({
 			disabled={disabled || context.disabled}
 			tabIndex={selected ? 0 : -1}
 			data-state={selected ? 'active' : 'inactive'}
-			css={context.variant === 'segmented' ? tabsTabCss : underlineTabCss}
+			{...tokenamiProps(
+				context.variant === 'segmented' ? tabsTabStyles : underlineTabStyles,
+				context.variant === 'segmented'
+					? props
+					: { ...props, style: { font: 'inherit', ...props.style } },
+			)}
 			onClick={(event) => {
 				onClick?.(event)
 				if (!event.defaultPrevented) context.select(name)
@@ -188,7 +199,12 @@ export function TabPanel({
 			aria-labelledby={context.id + '-tab-' + name}
 			hidden={context.active !== name}
 			tabIndex={0}
-			css={context.variant === 'segmented' ? tabsPanelCss : underlinePanelCss}
+			{...tokenamiProps(
+				context.variant === 'segmented'
+					? tabsPanelStyles
+					: underlinePanelStyles,
+				props,
+			)}
 		/>
 	)
 }
@@ -197,181 +213,156 @@ const tabSliderBackground =
 const tabSliderShadow =
 	'0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.12)), 0 1px 1px -0.5px rgba(0, 0, 0, 0.12), 0 2px 2px -1px rgba(0, 0, 0, 0.12), 0 4px 4px -2px rgba(0, 0, 0, 0.12), inset 0 0 2px 1px light-dark(#FFFFFF, rgba(255, 255, 255, 0.08))'
 
-const tabsRootCss: CSSObject = {
-	'--rmx-tabs-height': '32px',
-	'--rmx-tabs-track-padding': '2px',
-	'--rmx-tabs-tab-padding-inline': '12px',
-	'--rmx-tabs-tab-shadow': '0 0 0 0 rgba(0, 0, 0, 0)',
-	'--rmx-tabs-tab-font-size': '12px',
-	'--rmx-tabs-tab-line-height': '17px',
-	'--rmx-tabs-gap': '12px',
-	boxSizing: 'border-box',
-	display: 'grid',
-	gap: 'var(--rmx-tabs-gap)',
-	minWidth: 0,
-}
+const tabsRootStyles = {
+	'---rmx-tabs-height': '32px',
+	'---rmx-tabs-track-padding': '2px',
+	'---rmx-tabs-tab-padding-inline': '12px',
+	'---rmx-tabs-tab-shadow': '0 0 0 0 rgba(0, 0, 0, 0)',
+	'---rmx-tabs-tab-font-size': '12px',
+	'---rmx-tabs-tab-line-height': '17px',
+	'---rmx-tabs-gap': '12px',
+	'--box-sizing': 'border-box',
+	'--display': 'grid',
+	'--gap': 'var(---rmx-tabs-gap)',
+	'--min-width': '0',
+} as const
 
-const tabsListCss: CSSObject = {
-	boxSizing: 'border-box',
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: '2px',
-	width: 'max-content',
-	maxWidth: '100%',
-	minHeight: 'var(--rmx-tabs-height)',
-	padding: 'var(--rmx-tabs-track-padding)',
-	border: 0,
-	...getSquircleCss('md'),
-	background:
+const tabsListStyles = {
+	'--box-sizing': 'border-box',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': '2px',
+	'--width': 'max-content',
+	'--max-width': '100%',
+	'--min-height': 'var(---rmx-tabs-height)',
+	'--padding': 'var(---rmx-tabs-track-padding)',
+	'--border': '0',
+	...squircleStyles('md'),
+	'--background':
 		'linear-gradient(180deg, light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08)) 0%, rgba(0, 0, 0, 0) 100%), light-dark(#EBEBEB, #2c2c2c)',
-	boxShadow:
+	'--box-shadow':
 		'inset 0 0 4px 1px rgba(0, 0, 0, 0.08), inset 0 1px 1px rgba(0, 0, 0, 0.02), inset 0 2px 2px rgba(0, 0, 0, 0.02)',
-	overflowX: 'auto',
-	scrollbarWidth: 'none',
-	'&::-webkit-scrollbar': {
-		display: 'none',
-	},
-	'&[aria-disabled="true"]': {
-		opacity: 0.55,
-	},
-}
+	'--overflow-x': 'auto',
+	'--scrollbar-width': 'none',
+	'--scrollbar_display': 'none',
+	'--disabled_opacity': '0.55',
+} as const
 
-const tabsTabCss: CSSObject = {
-	'--rmx-tabs-tab-focus-shadow':
-		'0 0 0 1px light-dark(#3573F6, #6eaaff), var(--rmx-tabs-tab-shadow), 0 0 0 4px light-dark(rgba(53, 115, 246, 0.1), rgba(110, 170, 255, 0.18)), 0 6px 32px 4px light-dark(rgba(53, 115, 246, 0.08), rgba(110, 170, 255, 0.14)), inset 0 0 8px 1px light-dark(rgba(53, 115, 246, 0.05), rgba(110, 170, 255, 0.1))',
-	appearance: 'none',
-	margin: 0,
-	boxSizing: 'border-box',
-	position: 'relative',
-	cursor: 'pointer',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flexDirection: 'row',
-	gap: spacing.xs,
-	width: 'max-content',
-	maxWidth: '100%',
-	minWidth: 0,
-	height: 'calc(var(--rmx-tabs-height) - (var(--rmx-tabs-track-padding) * 2))',
-	minHeight:
-		'calc(var(--rmx-tabs-height) - (var(--rmx-tabs-track-padding) * 2))',
-	paddingBlock: 0,
-	paddingInline: 'var(--rmx-tabs-tab-padding-inline)',
-	border: 0,
-	...getSquircleCss('xs'),
-	background: 'transparent',
-	boxShadow: 'var(--rmx-tabs-tab-shadow)',
-	color: 'light-dark(#595959, #b3b3b3)',
-	fontFamily: '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
-	fontStyle: 'normal',
-	fontWeight: 500,
-	fontSize: 'var(--rmx-tabs-tab-font-size)',
-	lineHeight: 'var(--rmx-tabs-tab-line-height)',
-	fontFeatureSettings: '"ss01" on, "cv01" on',
-	letterSpacing: 0,
-	textAlign: 'center',
-	textDecoration: 'none',
-	textShadow: 'none',
-	userSelect: 'none',
-	WebkitUserSelect: 'none',
-	verticalAlign: 'top',
-	whiteSpace: 'nowrap',
-	'&[data-state="inactive"]:hover:not(:disabled):not([aria-disabled="true"])': {
-		background: 'light-dark(rgba(16, 16, 16, 0.05), rgba(236, 236, 236, 0.1))',
-		color: 'light-dark(#101010, #ececec)',
-	},
-	'&[data-state="inactive"]:active:not(:disabled):not([aria-disabled="true"])':
-		{
-			background:
-				'light-dark(rgba(16, 16, 16, 0.08), rgba(236, 236, 236, 0.14))',
-			color: 'light-dark(#101010, #ececec)',
-		},
-	'&[data-state="active"]': {
-		background: tabSliderBackground,
-		'--rmx-tabs-tab-shadow': tabSliderShadow,
-		color: 'light-dark(#101010, #ececec)',
-		textShadow: '0 1px 0 light-dark(#FFFFFF, rgb(0 0 0 / 0.35))',
-	},
-	'&[data-state="active"]:hover:not(:disabled):not([aria-disabled="true"])': {
-		background: tabSliderBackground,
-	},
-	'&[data-state="active"]:active:not(:disabled):not([aria-disabled="true"])': {
-		background: tabSliderBackground,
-	},
-	'&:disabled, &[aria-disabled="true"]': {
-		cursor: 'not-allowed',
-		opacity: 0.55,
-	},
-	'&:focus-visible': {
-		outline: 0,
-		boxShadow: 'var(--rmx-tabs-tab-focus-shadow)',
-	},
-}
+const tabsTabStyles = {
+	'---rmx-tabs-tab-focus-shadow':
+		'0 0 0 1px light-dark(#3573F6, #6eaaff), var(--selected_box-shadow, var(---rmx-tabs-tab-shadow)), 0 0 0 4px light-dark(rgba(53, 115, 246, 0.1), rgba(110, 170, 255, 0.18)), 0 6px 32px 4px light-dark(rgba(53, 115, 246, 0.08), rgba(110, 170, 255, 0.14)), inset 0 0 8px 1px light-dark(rgba(53, 115, 246, 0.05), rgba(110, 170, 255, 0.1))',
+	'--appearance': 'none',
+	'--margin': '0',
+	'--box-sizing': 'border-box',
+	'--position': 'relative',
+	'--cursor': 'pointer',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--justify-content': 'center',
+	'--flex-direction': 'row',
+	'--gap': 'var(--spacing_xs)',
+	'--width': 'max-content',
+	'--max-width': '100%',
+	'--min-width': '0',
+	'--height':
+		'calc(var(---rmx-tabs-height) - (var(---rmx-tabs-track-padding) * 2))',
+	'--min-height':
+		'calc(var(---rmx-tabs-height) - (var(---rmx-tabs-track-padding) * 2))',
+	'--padding-block': '0',
+	'--padding-inline': 'var(---rmx-tabs-tab-padding-inline)',
+	'--border': '0',
+	...squircleStyles('xs'),
+	'--background': 'transparent',
+	'--box-shadow': 'var(---rmx-tabs-tab-shadow)',
+	'--color': 'light-dark(#595959, #b3b3b3)',
+	'--font-family':
+		'"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
+	'--font-style': 'normal',
+	'--font-weight': '500',
+	'--font-size': 'var(---rmx-tabs-tab-font-size)',
+	'--line-height': 'var(---rmx-tabs-tab-line-height)',
+	'--font-feature-settings': '"ss01" on, "cv01" on',
+	'--letter-spacing': '0',
+	'--text-align': 'center',
+	'--text-decoration': 'none',
+	'--text-shadow': 'none',
+	'--user-select': 'none',
+	'---webkit-user-select': 'none',
+	'--vertical-align': 'top',
+	'--white-space': 'nowrap',
+	'--tab-hover_background':
+		'light-dark(rgba(16, 16, 16, 0.05), rgba(236, 236, 236, 0.1))',
+	'--tab-hover_color': 'light-dark(#101010, #ececec)',
+	'--tab-active_background':
+		'light-dark(rgba(16, 16, 16, 0.08), rgba(236, 236, 236, 0.14))',
+	'--tab-active_color': 'light-dark(#101010, #ececec)',
+	'--selected_background': tabSliderBackground,
+	'--selected_box-shadow': tabSliderShadow,
+	'--selected_color': 'light-dark(#101010, #ececec)',
+	'--selected_text-shadow': '0 1px 0 light-dark(#FFFFFF, rgb(0 0 0 / 0.35))',
+	'--disabled_cursor': 'not-allowed',
+	'--disabled_opacity': '0.55',
+	'--focus-visible_outline': '0',
+	'--focus-visible_box-shadow': 'var(---rmx-tabs-tab-focus-shadow)',
+} as const
 
-const tabsPanelCss: CSSObject = {
-	minWidth: 0,
-	color: 'light-dark(#101010, #ececec)',
-	fontFamily: '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
-	fontSize: '13px',
-	lineHeight: '20px',
-	letterSpacing: 0,
-	'&[hidden]': {
-		display: 'none',
-	},
-}
+const tabsPanelStyles = {
+	'--min-width': '0',
+	'--color': 'light-dark(#101010, #ececec)',
+	'--font-family':
+		'"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
+	'--font-size': '13px',
+	'--line-height': '20px',
+	'--letter-spacing': '0',
+	'--hidden_display': 'none',
+} as const
 
 const sizeStyles = {
 	md: {},
 	lg: {
-		'--rmx-tabs-height': '36px',
-		'--rmx-tabs-tab-padding-inline': '14px',
-		'--rmx-tabs-tab-font-size': '13px',
-		'--rmx-tabs-tab-line-height': '20px',
-		'--rmx-tabs-gap': '14px',
+		'---rmx-tabs-height': '36px',
+		'---rmx-tabs-tab-padding-inline': '14px',
+		'---rmx-tabs-tab-font-size': '13px',
+		'---rmx-tabs-tab-line-height': '20px',
+		'---rmx-tabs-gap': '14px',
 	},
-} as const satisfies Record<TabsSize, CSSObject>
+} as const satisfies Record<TabsSize, object>
 
-const underlineRootCss: CSSObject = { gap: 0 }
+const underlineListStyles = {
+	'--display': 'flex',
+	'--gap': 'var(--spacing_lg)',
+	'--min-width': '0',
+	'--border-bottom': `1px solid ${colors.border}`,
+	'--overflow-x': 'auto',
+	'--scrollbar-width': 'none',
+	'--disabled_opacity': '0.55',
+} as const
 
-const underlineListCss: CSSObject = {
-	display: 'flex',
-	gap: spacing.lg,
-	minWidth: 0,
-	borderBottom: `1px solid ${colors.border}`,
-	overflowX: 'auto',
-	scrollbarWidth: 'none',
-	'&[aria-disabled="true"]': { opacity: 0.55 },
-}
+const underlineTabStyles = {
+	'--appearance': 'none',
+	'--display': 'inline-flex',
+	'--align-items': 'center',
+	'--gap': 'var(--spacing_sm)',
+	'--min-height': '32px',
+	'--margin': '0',
+	'--padding': 'var(--spacing_md) 0',
+	'--border': '0',
+	'--border-bottom': '2px solid transparent',
+	'--border-radius': '0',
+	'--background': 'transparent',
+	'--color': 'var(--color_textMuted)',
+	'--white-space': 'nowrap',
+	'--cursor': 'pointer',
+	'--coarse-primary_min-height': '40px',
+	'--selected_border-bottom-color': 'var(--color_primary)',
+	'--selected_color': 'var(--color_text)',
+	'--native-disabled_cursor': 'not-allowed',
+	'--native-disabled_opacity': '0.55',
+	'--focus-visible_outline': `2px solid ${colors.primary}`,
+	'--focus-visible_outline-offset': '2px',
+} as const
 
-const underlineTabCss: CSSObject = {
-	appearance: 'none',
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	minHeight: 32,
-	margin: 0,
-	padding: `${spacing.md} 0`,
-	border: 0,
-	borderBottom: '2px solid transparent',
-	borderRadius: 0,
-	background: 'transparent',
-	color: colors.textMuted,
-	font: 'inherit',
-	whiteSpace: 'nowrap',
-	cursor: 'pointer',
-	'@media (pointer: coarse)': { minHeight: 40 },
-	'&[data-state="active"]': {
-		borderBottomColor: colors.primary,
-		color: colors.text,
-	},
-	'&:disabled': { cursor: 'not-allowed', opacity: 0.55 },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
-}
-
-const underlinePanelCss: CSSObject = {
-	minWidth: 0,
-	'&[hidden]': { display: 'none' },
-}
+const underlinePanelStyles = {
+	'--min-width': '0',
+	'--hidden_display': 'none',
+} as const

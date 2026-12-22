@@ -1,0 +1,153 @@
+{
+	"ssr": {
+		"login": {
+			"status": 200,
+			"bytes": 76566,
+			"emotionTags": 53,
+			"hoistScript": true,
+			"tokenamiStylesheet": false
+		},
+		"pricing": {
+			"status": 200,
+			"bytes": 79587,
+			"emotionTags": 55,
+			"hoistScript": true,
+			"tokenamiStylesheet": false
+		},
+		"community": {
+			"status": 200,
+			"bytes": 78640,
+			"emotionTags": 54,
+			"hoistScript": true,
+			"tokenamiStylesheet": false
+		}
+	},
+	"hydration": {
+		"login-light-390": {
+			"cls": 0,
+			"headEmotion": 52,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"pricing-light-390": {
+			"cls": 0,
+			"headEmotion": 55,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"community-light-390": {
+			"cls": 0,
+			"headEmotion": 54,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"login-light-800": {
+			"cls": 0,
+			"headEmotion": 52,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"pricing-light-800": {
+			"cls": 0,
+			"headEmotion": 55,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"community-light-800": {
+			"cls": 0,
+			"headEmotion": 54,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"login-light-1280": {
+			"cls": 0,
+			"headEmotion": 52,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"pricing-light-1280": {
+			"cls": 0,
+			"headEmotion": 55,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"community-light-1280": {
+			"cls": 0,
+			"headEmotion": 54,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"login-dark-390": {
+			"cls": 0,
+			"headEmotion": 52,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"pricing-dark-390": {
+			"cls": 0,
+			"headEmotion": 55,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"community-dark-390": {
+			"cls": 0,
+			"headEmotion": 54,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"login-dark-800": {
+			"cls": 0,
+			"headEmotion": 52,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"pricing-dark-800": {
+			"cls": 0,
+			"headEmotion": 55,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"community-dark-800": {
+			"cls": 0,
+			"headEmotion": 54,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"login-dark-1280": {
+			"cls": 0,
+			"headEmotion": 52,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"pricing-dark-1280": {
+			"cls": 0,
+			"headEmotion": 55,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		},
+		"community-dark-1280": {
+			"cls": 0,
+			"headEmotion": 54,
+			"bodyEmotion": 0,
+			"tokenamiCss": false,
+			"errors": []
+		}
+	}
+}
