@@ -75,9 +75,15 @@ VALUES
 		const summary = row.locator('summary')
 		await expect(summary).toContainText('Sample package')
 		const section = page.locator('#where-it-went')
-		const pageWidth = () =>
-			page.evaluate(() => document.documentElement.scrollWidth)
-		const collapsedWidth = await pageWidth()
+		const pageWidths = () =>
+			page.evaluate(() => {
+				const { scrollWidth, clientWidth } = document.documentElement
+				return { scrollWidth, clientWidth }
+			})
+		const collapsedWidths = await pageWidths()
+		expect(collapsedWidths.scrollWidth).toBeLessThanOrEqual(
+			collapsedWidths.clientWidth,
+		)
 		const collapsed = await summary.boundingBox()
 		await summary.click()
 		const split = row.locator('[data-where-it-went-split]')
@@ -89,7 +95,11 @@ VALUES
 		expect(expanded?.x).toBe(collapsed?.x)
 		expect(expanded?.width).toBe(collapsed?.width)
 		expect(expanded?.height).toBe(collapsed?.height)
-		expect(await pageWidth()).toBe(collapsedWidth)
+		const expandedWidths = await pageWidths()
+		expect(expandedWidths.scrollWidth).toBeLessThanOrEqual(
+			expandedWidths.clientWidth,
+		)
+		expect(expandedWidths.scrollWidth).toBe(collapsedWidths.scrollWidth)
 		expect(
 			await section.evaluate(
 				(element) => element.scrollWidth - element.clientWidth,

@@ -227,6 +227,45 @@ test('usageByPackageGet ranks packages and reports all meter units inside the in
 	expect(sliced.rows).toEqual([result.rows[1]])
 })
 
+test.each([
+	{ meter: 'rows read', betaRows: 400, betaCpu: 100 },
+	{ meter: 'CPU time', betaRows: 300, betaCpu: 500 },
+])(
+	'usageByPackageGet breaks included-usage ties by $meter',
+	async ({ betaRows, betaCpu }) => {
+		const { env, stableUserId, sqlite } = createAttributionEnv()
+		const day = `${utcMonthKey(new Date())}-01`
+		for (const { packageId, rows, cpu } of [
+			{ packageId: 'pkg-alpha', rows: 300, cpu: 250 },
+			{ packageId: 'pkg-beta', rows: betaRows, cpu: betaCpu },
+		]) {
+			for (const [meter, units] of [
+				['unique_worker_days', 10],
+				['durable_object_rows_read', rows],
+				['customer_code_cpu_ms', cpu],
+			] as const) {
+				seedAttributionUnits({
+					sqlite,
+					stableUserId,
+					day,
+					packageId,
+					meter,
+					units,
+				})
+			}
+		}
+
+		const result = await usageByPackageGetCapability.handler(
+			{},
+			{ env, callerContext: callerContext(stableUserId) },
+		)
+		expect(result.rows).toMatchObject([
+			{ packageId: 'pkg-beta', creditsMicroUsd: 0 },
+			{ packageId: 'pkg-alpha', creditsMicroUsd: 0 },
+		])
+	},
+)
+
 test('usageByPackageGet includes combined anonymous and named visitor spend', async () => {
 	const now = new Date()
 	const day = utcDayKey(now)
