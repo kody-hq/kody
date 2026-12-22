@@ -302,7 +302,7 @@ export function SkillsPage({
 			<AccountPageHeader
 				entity="skills"
 				title="Skills"
-				description="Agent Skills your packages publish, and how often connected agents read them."
+				description="Agent Skills your packages publish, and how often they are read."
 				currentHref={currentHref}
 			/>
 			<div css={{ display: 'grid', gap: spacing.md }}>
