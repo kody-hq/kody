@@ -63,4 +63,21 @@ test('binding policy versions backfill conservatively and ignore token and value
 			expect(Date.parse(stamp(table))).toBeGreaterThan(Date.parse(before))
 		}
 	}
+
+	for (const [table, id] of [
+		['secret_entries', 'key'],
+		['user_integrations', 'oauth'],
+	]) {
+		for (const edit of [
+			`INSERT INTO credential_fill_placement_opt_ins
+			 (credential_id, query, source, updated_at)
+			 VALUES ('${id}', 1, 'owner', '${updated}')`,
+			`UPDATE credential_fill_placement_opt_ins SET body = 1 WHERE credential_id = '${id}'`,
+			`DELETE FROM credential_fill_placement_opt_ins WHERE credential_id = '${id}'`,
+		]) {
+			const before = stamp(table)
+			db.exec(edit)
+			expect(Date.parse(stamp(table))).toBeGreaterThan(Date.parse(before))
+		}
+	}
 })

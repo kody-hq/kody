@@ -64,6 +64,9 @@ BEGIN
 	UPDATE secret_entries SET policy_changed_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 		COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', policy_changed_at, '+0.001 seconds'), ''))
 	WHERE id = NEW.credential_id;
+	UPDATE user_integrations SET policy_changed_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+		COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', policy_changed_at, '+0.001 seconds'), ''))
+	WHERE id = NEW.credential_id;
 END;
 
 CREATE TRIGGER credential_fill_placement_policy_update
@@ -73,12 +76,18 @@ BEGIN
 	UPDATE secret_entries SET policy_changed_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 		COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', policy_changed_at, '+0.001 seconds'), ''))
 	WHERE id = NEW.credential_id;
+	UPDATE user_integrations SET policy_changed_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+		COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', policy_changed_at, '+0.001 seconds'), ''))
+	WHERE id = NEW.credential_id;
 END;
 
 CREATE TRIGGER credential_fill_placement_policy_delete
 AFTER DELETE ON credential_fill_placement_opt_ins
 BEGIN
 	UPDATE secret_entries SET policy_changed_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+		COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', policy_changed_at, '+0.001 seconds'), ''))
+	WHERE id = OLD.credential_id;
+	UPDATE user_integrations SET policy_changed_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 		COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', policy_changed_at, '+0.001 seconds'), ''))
 	WHERE id = OLD.credential_id;
 END;
