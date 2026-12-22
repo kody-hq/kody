@@ -62,6 +62,12 @@ secrets qualify. Each use constructs a separate object. The manifest tests
 compare the result with the original schemas and check object independence.
 Startup entry and CPU limits stay the same.
 
+With main at `a32eb6672`, a batch of small UI changes brought origin to
+38_152_991 bytes, 2_991 over the ceiling. The server output had also kept every
+`@__PURE__` hint, which nothing reads after tree shaking. Dropping them brought
+the same tree to 37_691_555 bytes across 2,072 modules, about 458 KB of room
+under the unchanged ceiling. License comments stay.
+
 On the combined branch the homepage initially preloaded 602,531 gzip bytes. The
 route and platform now load only the shared Chat protocol on startup. Chat
 constructs its full capability schemas on demand and initializes the emoji
