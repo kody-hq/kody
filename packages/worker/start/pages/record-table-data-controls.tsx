@@ -79,14 +79,13 @@ export function RecordTableDataControls({
 						render={
 							<Button
 								variant={iconOnly ? 'ghost' : 'secondary'}
-								size="xs"
+								size={iconOnly ? 'xs' : 'sm'}
 								iconOnly={iconOnly}
 								css={{
 									marginLeft: options.exportName ? undefined : 'auto',
-									'@media (any-pointer: coarse)': {
-										minHeight: 28,
-										minWidth: 28,
-									},
+									'@media (any-pointer: coarse)': iconOnly
+										? { minHeight: 28, minWidth: 28 }
+										: undefined,
 								}}
 							/>
 						}
@@ -178,7 +177,7 @@ function RecordTableExportButton({
 		<Button
 			type="button"
 			variant={iconOnly ? 'ghost' : 'secondary'}
-			size="xs"
+			size={iconOnly ? 'xs' : 'sm'}
 			iconOnly={iconOnly}
 			aria-label="Export CSV"
 			aria-busy={exporting ? 'true' : undefined}
@@ -218,13 +217,19 @@ const recordTablePageSizes = [10, 25, 50, 100]
 export function RecordTablePagination({
 	model,
 	hideWhenShort,
+	hideWhenEmpty,
 }: {
 	model: Model
 	/** For a table that owns its paging: a list this short never pages. */
 	hideWhenShort: boolean
+	/** No page toolbar above the grid: an empty list shows no pager. */
+	hideWhenEmpty: boolean
 }) {
 	const { pageIndex, pageSize } = model.state.pagination
 	const total = model.getRowCount()
+	// An empty first page has nothing to page through, unless a page's own
+	// search sits above it: then the pager stays put like the other controls.
+	if (hideWhenEmpty && pageIndex === 0 && total === 0) return null
 	if (
 		hideWhenShort &&
 		pageIndex === 0 &&

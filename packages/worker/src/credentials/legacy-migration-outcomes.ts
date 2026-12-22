@@ -15,6 +15,7 @@ const legacyMigrationRefusalSchema = z.enum([
 	'ambiguous_credential',
 	'policy_audit_changed',
 	'audit_unavailable',
+	'history_incomplete',
 	'unsupported_need',
 	'existing_mapping',
 	'no_compatible_credential',

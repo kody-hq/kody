@@ -653,7 +653,9 @@ export function ConnectCredentialRoute({
 		<AccountManagementShell layout="form">
 			<section css={stackedPageCss} data-testid="connect-credential">
 				<header css={pageHeaderCss}>
-					<span css={pageEyebrowCss}>Add a credential</span>
+					{query.kind ? (
+						<span css={pageEyebrowCss}>Add a credential</span>
+					) : null}
 					<h1 css={pageTitleCss}>
 						{query.kind
 							? credentialCreateTitle(query.kind)
@@ -681,7 +683,7 @@ export function ConnectCredentialRoute({
 						action="Creating in"
 						slug={orgSlug}
 						personal={!data?.teamOrg}
-						detail="This credential will belong to this workspace and run as it. Credentials cannot be moved between workspaces. Reconnect under the right one instead. Local compute is separate from which workspace owns the credential."
+						detail="This credential will belong to this workspace and run as it. It can’t be moved to another workspace later, so switch first if this is the wrong one."
 					/>
 				) : null}
 

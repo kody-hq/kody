@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { backfillCredentialMappingHistory } from '#worker/credentials/credential-mapping-history-backfill.ts'
 import {
 	planServingLegacyMigrationApprovals,
 	servingLegacyMigrationPublishFields,
@@ -47,10 +48,12 @@ test.each([
 ] as const)(
 	'operator preview and serving audit distinguish OAuth proof outcomes ($result, platform=$platform)',
 	async ({ age, result, served, reason, platform }) => {
-		const { appDb: db, db: audit } = createTestOrgAuditWriter()
+		const { appDb: db } = createTestOrgAuditWriter()
 		const env = {
 			APP_DB: db,
-			AUDIT_DB: audit,
+			get AUDIT_DB(): D1Database {
+				throw new Error('Preview must not access AUDIT_DB')
+			},
 			BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 		} as Env
 		const actorId = personIdFromStored('actor-1')
@@ -146,7 +149,26 @@ test.each([
 				},
 			)
 		const report = await runPreview(files)
-		expect(report).toEqual({
+		if (result === 'eligible') {
+			expect(report).toEqual({
+				baseline_commit: 'before',
+				outcomes: [
+					{
+						needKey: 'mail',
+						outcome: 'approval_required',
+						reason: 'history_incomplete',
+					},
+				],
+			})
+		}
+		await db
+			.prepare(
+				`INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, complete_at)
+			VALUES (?, ?, ?)`,
+			)
+			.bind(orgId, now, now)
+			.run()
+		expect(await runPreview(files)).toEqual({
 			baseline_commit: 'before',
 			outcomes: [{ needKey: 'mail', outcome: result, reason }],
 		})
@@ -198,10 +220,14 @@ test.each([
 	},
 )
 
-test('publish diagnostics use the newest audit event for each need across both stores', async () => {
+test('publish diagnostics preserve the newest event per need after outbox delivery', async () => {
 	const writer = createTestOrgAuditWriter()
-	const env = { APP_DB: writer.appDb, AUDIT_DB: writer.db } as Env
+	const env = { APP_DB: writer.appDb } as Env
 	const orgId = ownerIdFromStored('org-1')
+	await writer.appDb
+		.prepare(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES ('org-1', 'org-1', '2020-01-01', '2020-01-01')`)
+		.run()
 	const packageId = 'package-1'
 	const commit = 'after'
 	for (const [needKey, delivery, day] of [
@@ -224,11 +250,27 @@ test('publish diagnostics use the newest audit event for each need across both s
 			},
 		})
 		plan.payload.createdAt = `2020-01-${day}T00:00:00.000Z`
-		if (delivery === 'pending') {
-			await orgAuditOutboxInsertStatement(writer.appDb, plan).run()
-		} else {
+		if (needKey === 'delivered-newest' && newest) {
 			await deliverOrgAuditOutboxPayload(writer.db, plan.payload)
+			continue
 		}
+		await orgAuditOutboxInsertStatement(writer.appDb, plan).run()
+		if (delivery === 'delivered') {
+			await deliverOrgAuditOutboxPayload(writer.db, plan.payload)
+			await writer.appDb
+				.prepare('DELETE FROM org_audit_outbox WHERE id = ?')
+				.bind(plan.outboxId)
+				.run()
+		}
+	}
+	const backfillEnv = { ...env, AUDIT_DB: writer.db }
+	for (let i = 0; i < 3; i++) {
+		await writer.appDb
+			.prepare(
+				"UPDATE credential_mapping_history_coverage SET next_batch_at = ''",
+			)
+			.run()
+		await backfillCredentialMappingHistory(backfillEnv, orgId)
 	}
 	const fields = await servingLegacyMigrationPublishFields({
 		env,

@@ -25,6 +25,7 @@ export function ProfileRepositorySearchInput({
 	}
 	return (
 		<Input
+			size="sm"
 			type="text"
 			role="searchbox"
 			inputMode="search"

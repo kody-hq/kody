@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Table } from '../components/table.tsx'
+import { accountDisclosureCss } from './account-management-components.tsx'
 import type {
 	SkillReadChannel,
 	SkillMetrics,
@@ -261,7 +262,8 @@ export function SkillMetricsPanel({
 					gap: spacing.lg,
 				}}
 			>
-				{!compact ? (
+				{/* An empty chart only repeats the "no reads" line beside it. */}
+				{!compact && metrics.topSkills.length > 0 ? (
 					<div css={{ minWidth: 0 }}>
 						<h3
 							css={{
@@ -376,8 +378,8 @@ export function SkillMetricsPanel({
 						not confirmed execution. Cached and offline reads aren't visible.
 					</p>
 					{metrics.recentReads.length > 0 ? (
-						<details>
-							<summary css={{ cursor: 'pointer' }}>Recent reads</summary>
+						<details css={accountDisclosureCss}>
+							<summary>Recent reads</summary>
 							<div css={{ overflowX: 'auto' }}>
 								<Table
 									css={{

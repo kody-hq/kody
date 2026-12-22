@@ -21,6 +21,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
+	disclosureCss,
 	fieldLabelCss,
 	hoverMq,
 	layoutMaxWidths,
@@ -99,35 +100,14 @@ const accountSectionLedeCss: CSSObject = {
 export const accountActionsCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
+	// A text link beside a button sits on the button's center line, not its top.
+	alignItems: 'center',
 	gap: spacing.sm,
 }
 
 /** `.account-more` — quiet green disclosure ("Change email"). */
-export const accountDisclosureCss: CSSObject = {
-	'& > summary': {
-		cursor: 'pointer',
-		fontWeight: 600,
-		color: colors.primaryText,
-		width: 'fit-content',
-		minHeight: '44px',
-		boxSizing: 'border-box' as const,
-		paddingBlock: spacing.sm,
-		transition: `color ${transitions.fast}`,
-	},
-	[hoverMq]: {
-		'& > summary:hover': { color: colors.text },
-	},
-	'&[open] > summary': { marginBottom: spacing.sm },
-	'& > :not(summary)': {
-		'@media (prefers-reduced-motion: no-preference)': {
-			transition: `opacity 200ms ${transitions.easeOut}, translate 200ms ${transitions.easeOut}`,
-		},
-		'@starting-style': {
-			opacity: 0,
-			translate: '0 4px',
-		},
-	},
-}
+/** Kept for existing `details`; new code renders `Disclosure`. */
+export const accountDisclosureCss: CSSObject = disclosureCss
 
 type AccountManagementSlot = ReactNode
 

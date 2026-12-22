@@ -856,6 +856,9 @@ const independentGridCss = {
 	gap: spacing.lg,
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
 	alignItems: 'stretch',
+	// Cards match heights; their rows must not share the spare space, or the
+	// shorter card's Now box grows.
+	'& > *': { alignContent: 'start' },
 	[mq.mobile]: { gap: spacing.md },
 } satisfies CSSObject
 
