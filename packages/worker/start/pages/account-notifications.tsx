@@ -68,6 +68,24 @@ const mobileStack: CSSObject = {
 	[mq.tablet]: stackCss('sm'),
 }
 
+// Channels sit side by side on narrow screens, label over switch, so each
+// kind takes one short row instead of four stacked ones.
+const mobileChannelsCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+	gap: spacing.sm,
+	listStyle: 'none',
+	margin: 0,
+	padding: 0,
+}
+
+const mobileChannelCss: CSSObject = {
+	display: 'grid',
+	justifyItems: 'start',
+	gap: spacing.xs,
+	minHeight: '2.75rem',
+}
+
 const rowCss: CSSObject = {
 	padding: `${spacing.sm} 0`,
 	borderTop: `1px solid ${colors.borderSubtle}`,
@@ -244,20 +262,17 @@ function KindRow(props: {
 			</div>
 			<div css={mobileStack}>
 				<KindLabel kind={props.kind} idSuffix="mobile" />
-				<ul
-					css={{ ...stackCss('xs'), listStyle: 'none', margin: 0, padding: 0 }}
-				>
+				<ul css={mobileChannelsCss}>
 					{notificationChannels
 						.filter((channel) => props.cells[channel] !== 'na')
 						.map((channel) => (
-							<li
-								key={channel}
-								css={{
-									...inlineCss('sm', 'center', 'between', false),
-									minHeight: '2.75rem',
-								}}
-							>
-								<span css={{ color: colors.textMuted }}>
+							<li key={channel} css={mobileChannelCss}>
+								<span
+									css={{
+										color: colors.textMuted,
+										fontSize: typography.fontSize.xs,
+									}}
+								>
 									{notificationChannelDetails[channel].label}
 								</span>
 								<ChannelCell
