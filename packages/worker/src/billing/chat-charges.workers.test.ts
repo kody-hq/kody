@@ -4,11 +4,14 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { writeOrgCreditEligibility } from '#worker/admin/org-billing-mutations.ts'
+import { maybeRewardHeldReferralAfterEmailVerified } from '#worker/entitlements/referral-program.ts'
+import { evaluateSecondAgentStandardGift } from '#worker/entitlements/second-agent-standard-gift.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import type { UserMeter } from '#worker/entitlements/user-meter-do.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { runCreditDebits } from './credit-debits.ts'
+import { reconcileSignupWelcomeCreditsIfPending } from './signup-welcome-credits.ts'
 import {
 	applyCreditPayment,
 	listCreditLedgerEntries,
@@ -163,14 +166,35 @@ test('successful reads accumulate below one microdollar and an empty wallet neve
 test('settling last month can exhaust a wallet before this month is processed', async () => {
 	const { db, userId, set, balance, ledger } = await createOrg(100)
 	await set('one', 1, gb, gb, 30)
+	await db
+		.prepare(`INSERT INTO usage_rollups (user_id, metric, month, event_count)
+		VALUES (?, 'dynamic_worker_day', '2026-12', 2001)`)
+		.bind(userId)
+		.run()
 	const first = new Date('2026-12-01T01:00:00Z')
-	await runCreditDebits({ env, now: first })
+	const sweeps = await Promise.all([
+		runCreditDebits({ env, now: first }),
+		runCreditDebits({ env, now: first }),
+	])
 	// Like compute, one funded interval can take a balance below zero.
-	// The December peak in this very same sweep is already unfunded.
+	// Both December compute and Chat in this very same sweep are unfunded.
+	expect(sweeps.map((run) => run.failed)).toEqual([0, 0])
+	expect(sweeps.reduce((sum, run) => sum + run.debitedMicroUsd, 0)).toBe(529)
 	expect(await ledger()).toMatchObject([
 		{ month: '2026-11', amountMicroUsd: -529 },
 	])
 	expect(await balance()).toBe(-429)
+	expect(
+		await db
+			.prepare(`SELECT meter, accounted_units FROM credit_debit_progress
+		WHERE user_id = ? AND month = '2026-12' ORDER BY meter`)
+			.bind(userId)
+			.all()
+			.then((result) => result.results),
+	).toEqual([
+		{ meter: 'chat_r2', accounted_units: 525 },
+		{ meter: 'unique_worker_days', accounted_units: 1 },
+	])
 	await applyCreditPayment({
 		db,
 		env,
@@ -184,6 +208,98 @@ test('settling last month can exhaust a wallet before this month is processed', 
 	expect(await balance()).toBe(999_571)
 	await runCreditDebits({ env, now: new Date('2026-12-02T01:00:00Z') })
 	expect(await balance()).toBe(999_046)
+})
+
+test('a delayed signup grant cannot back-charge stored media from an empty wallet', async () => {
+	const { db, userId, set, balance, ledger } = await createOrg(0)
+	await set('one', 1, gb, gb)
+	await db
+		.prepare('UPDATE orgs SET signup_welcome_credits_pending = 1 WHERE id = ?')
+		.bind(userId)
+		.run()
+	const now = november(4)
+	const grant = await reconcileSignupWelcomeCreditsIfPending({
+		db,
+		env,
+		userId,
+		now,
+	})
+	expect(grant?.applied).toBe(true)
+	await runCreditDebits({ env, now })
+	expect(await balance()).toBe(grant?.balanceMicroUsd)
+	expect(await ledger()).toEqual([])
+	await runCreditDebits({ env, now: november(5) })
+	expect(await ledger()).toMatchObject([
+		{ meter: 'chat_r2', amountMicroUsd: -525 },
+	])
+})
+
+async function seedOverlayAccount(username: string) {
+	const account = await createOrg(1_000_000)
+	const { db, userId, set } = account
+	await db.batch([
+		db.prepare(`UPDATE orgs SET plan = 'free' WHERE id = ?`).bind(userId),
+		db
+			.prepare(`INSERT INTO users (username, email, password_hash, stable_user_id, email_verified_at)
+			 VALUES (?, ?, 'unused', ?, ?)`)
+			.bind(
+				username,
+				`${username}@example.com`,
+				userId,
+				november(1).toISOString(),
+			),
+	])
+	await set('one', 1, gb, gb)
+	return account
+}
+
+test('an admin-eligible gift only bills Chat for the period with an unlocked wallet', async () => {
+	const { db, userId, balance } = await seedOverlayAccount('giftee')
+	const now = november(4)
+	await runCreditDebits({ env, now: november(2) })
+	expect(
+		(
+			await evaluateSecondAgentStandardGift({
+				db,
+				env,
+				stableUserId: userId,
+				ecosystemCount: 2,
+				now,
+			})
+		).outcome,
+	).toBe('granted')
+	await runCreditDebits({ env, now })
+	expect(await balance()).toBe(1_000_000)
+	await runCreditDebits({ env, now: november(5) })
+	expect(await balance()).toBe(999_475)
+})
+
+test('a held referral protects both wallets and preserves later Chat spending on retry', async () => {
+	const one = await seedOverlayAccount('sender')
+	const two = await seedOverlayAccount('recipient')
+	const db = one.db
+	await db
+		.prepare(`INSERT INTO referrals (referrer_org_id, referee_stable_user_id, created_at, held_invoice_id)
+		VALUES (?, ?, ?, 'invoice-1')`)
+		.bind(one.userId, two.userId, november(2).toISOString())
+		.run()
+	const reward = (now: Date) =>
+		maybeRewardHeldReferralAfterEmailVerified({
+			db,
+			env,
+			stableUserId: two.userId,
+			now,
+		})
+	expect((await reward(november(4))).outcome).toBe('rewarded')
+	await runCreditDebits({ env, now: november(4) })
+	expect(await Promise.all([one.balance(), two.balance()])).toEqual([
+		1_000_000, 1_000_000,
+	])
+	expect((await reward(november(5))).outcome).toBe('ignored')
+	await runCreditDebits({ env, now: november(5) })
+	expect(await Promise.all([one.balance(), two.balance()])).toEqual([
+		999_475, 999_475,
+	])
 })
 
 test('a wallet on an ineligible plan keeps its credits and never pays for storage before eligibility', async () => {

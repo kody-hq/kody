@@ -481,6 +481,7 @@ async function finishWebauthnAuthentication({
 		stableUserId,
 	})
 	await reconcileSignupWelcomeCreditsIfPending({
+		env,
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(userRecord),
 	})

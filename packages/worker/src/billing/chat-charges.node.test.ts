@@ -3,6 +3,10 @@ import { expect, onTestFinished, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { describeOrgCreditsLedgerEntry } from '#app/org-credits-data.ts'
 import { loadAccountUsageCredits } from '#app/account-credits-data.ts'
+import {
+	userEntitlementColumnsSql,
+	type UserEntitlementRow,
+} from '#worker/entitlements/service.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { settleCreditDebitMonth } from './credit-debits.ts'
 import {
@@ -22,6 +26,8 @@ test('a failed Chat ledger write rolls back compute, Chat progress and the balan
 	const month = '2026-12'
 	const now = new Date('2026-12-19T06:00:00Z')
 	sqlite.exec(`
+		INSERT INTO orgs (id, slug, plan, admin_credits_eligible, created_at, updated_at)
+		VALUES ('team', 'team', 'pro', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 		INSERT INTO credit_wallets (user_id, balance_micro_usd, created_at, updated_at)
 		VALUES ('team', 5000, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 		INSERT INTO usage_rollups (user_id, metric, month, event_count)
@@ -29,9 +35,15 @@ test('a failed Chat ledger write rolls back compute, Chat progress and the balan
 		CREATE TRIGGER fail_chat BEFORE INSERT ON credit_ledger_entries
 		WHEN NEW.meter = 'chat_r2' BEGIN SELECT RAISE(ABORT, 'unavailable ledger'); END;
 	`)
+	const row = sqlite
+		.prepare(
+			`SELECT ${userEntitlementColumnsSql()} FROM orgs WHERE id = 'team' AND deleted_at IS NULL`,
+		)
+		.get() as UserEntitlementRow
 	const settle = (cost: number) =>
 		settleCreditDebitMonth({
 			db,
+			row,
 			env: { APP_DB: db } as Env,
 			userId,
 			month,
@@ -76,6 +88,22 @@ test('a failed Chat ledger write rolls back compute, Chat progress and the balan
 	expect((await settle(1100)).debitedMicroUsd).toBe(0)
 	expect(await balance()).toBe(0)
 	expect(await ledger()).toHaveLength(4)
+	// A positive balance alone is insufficient if the org ceased to be
+	// eligible after the sweep captured its plan and read UserMeter.
+	sqlite.exec(`
+		UPDATE credit_wallets SET balance_micro_usd = 5000;
+		UPDATE orgs SET admin_credits_eligible = 0;
+		UPDATE usage_rollups SET event_count = 2002;
+	`)
+	expect(await settle(1200)).toMatchObject({
+		debitedMicroUsd: 0,
+		forgivenUnits: { unique_worker_days: 1 },
+	})
+	expect(await balance()).toBe(5000)
+	expect(await ledger()).toHaveLength(4)
+	sqlite.exec('UPDATE orgs SET admin_credits_eligible = 1')
+	expect((await settle(1200)).debitedMicroUsd).toBe(0)
+	expect((await settle(1201)).debitedMicroUsd).toBe(1)
 })
 
 test('the Credits subtotal counts the full month of Chat and separates refills and compute', async () => {

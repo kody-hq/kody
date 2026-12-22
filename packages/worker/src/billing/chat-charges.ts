@@ -4,6 +4,8 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { chatDebitMeter } from '#universal/chat-pricing.ts'
+import type { UserEntitlementRow } from '#worker/entitlements/service.ts'
+import { debitFundedWallet } from './credit-debit-statement.ts'
 import {
 	userMeterRpc,
 	type UserMeterEnv,
@@ -65,6 +67,7 @@ export function chatProgressStatement(input: ChatProgress, from?: number) {
  */
 export function appendChatDebit(
 	input: ChatProgress & {
+		row: UserEntitlementRow
 		statements: Array<D1PreparedStatement>
 		from: number
 		charge: boolean
@@ -76,13 +79,7 @@ export function appendChatDebit(
 	if (!input.charge) return null
 	const nowIso = input.now.toISOString()
 	input.statements.push(
-		input.db
-			.prepare(
-				`UPDATE credit_wallets
-			 SET balance_micro_usd = balance_micro_usd - ?, updated_at = ?
-			 WHERE changes() = 1 AND user_id = ? AND balance_micro_usd > 0`,
-			)
-			.bind(delta, nowIso, input.userId),
+		debitFundedWallet({ ...input, amount: delta, afterProgress: true }),
 		input.db
 			.prepare(
 				`INSERT INTO credit_ledger_entries

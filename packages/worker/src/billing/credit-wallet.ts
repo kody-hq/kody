@@ -31,7 +31,9 @@ import {
 import type { UserEntitlement } from '#universal/plans.ts'
 import {
 	getUserEntitlement,
+	resolveUserPlanFromRow,
 	resolveUserEntitlementFromRow,
+	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
@@ -196,8 +198,35 @@ export async function forgiveUnchargedCreditUsage(input: {
 	await input.db.batch(statements)
 }
 
+/** A temporary Pro overlay can also activate a previously approved wallet.
+ * Capture both months before the gift or referral becomes visible to a sweep.
+ * Extensions of an active overlay must leave billable usage alone. */
+export async function forgiveCreditUsageBeforeProOverlay(input: {
+	db: D1Database
+	env?: UserMeterEnv
+	userId: string
+	now: Date
+}) {
+	const row = await input.db
+		.prepare(
+			`SELECT ${userEntitlementColumnsSql()} FROM orgs
+			 WHERE id = ? AND deleted_at IS NULL AND deleting_at IS NULL
+			   AND (admin_credits_eligible = 1 OR stripe_credits_eligible = 1)`,
+		)
+		.bind(input.userId)
+		.first<UserEntitlementRow>()
+	if (!row || resolveUserPlanFromRow(row, input.now).plan !== 'free') return
+	// Only Free can be raised to Pro by a new overlay. Its billing baseline
+	// is the same as a Pro grant with the existing eligibility and ladder.
+	await forgiveCreditUsageBeforeUnlock({
+		...input,
+		current: row,
+		next: { ...row, plan: 'pro' },
+	})
+}
+
 /**
- * Call before a `users` write that may unlock the wallet (admin eligibility or
+ * Call before an org write that may unlock the wallet (admin eligibility or
  * a manual plan change), with the row before and after that write. When the
  * wallet goes from `none` to eligible, forgive usage above the unlocked
  * include so the unlock never charges for the locked period. Running first

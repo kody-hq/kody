@@ -15,6 +15,8 @@ import {
 	type SecondAgentStandardGiftState,
 } from '#universal/second-agent-standard-gift.ts'
 import { updateOrgBillingColumns } from '#worker/orgs/org-billing-columns.ts'
+import type { UserMeterEnv } from './user-meter-client.ts'
+import { forgiveCreditUsageBeforeProOverlay } from '#worker/billing/credit-wallet.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
 
@@ -67,6 +69,7 @@ type GiftUserRow = {
  * `/onboarding.json` does not hide an already-granted gift.
  */
 export async function maybeEvaluateSecondAgentStandardGift(input: {
+	env?: UserMeterEnv
 	db?: D1Database
 	stableUserId: string
 	ecosystemCount: number
@@ -79,6 +82,7 @@ export async function maybeEvaluateSecondAgentStandardGift(input: {
 	try {
 		if (!input.listingFailed && hasSecondAgentEcosystem(input.ecosystemCount)) {
 			await evaluateSecondAgentStandardGift({
+				env: input.env,
 				db: input.db,
 				stableUserId: input.stableUserId,
 				ecosystemCount: input.ecosystemCount,
@@ -132,6 +136,7 @@ export async function loadSecondAgentStandardGift(
  * expires_at or queue another invoice credit.
  */
 export async function evaluateSecondAgentStandardGift(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	stableUserId: string
 	ecosystemCount: number
@@ -179,6 +184,14 @@ export async function evaluateSecondAgentStandardGift(input: {
 	const invoiceCreditRequestedAt =
 		write.kind === 'invoice_credit' ? grantedAt : null
 	const updatedAt = utcSqliteTimestamp(now)
+	if (write.kind === 'overlay') {
+		await forgiveCreditUsageBeforeProOverlay({
+			db: input.db,
+			env: input.env,
+			userId: orgId,
+			now,
+		})
+	}
 	const updated = await updateOrgBillingColumns({
 		db: input.db,
 		orgId,

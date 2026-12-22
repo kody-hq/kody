@@ -63,6 +63,7 @@ import { runCreditAutoRefill } from './credit-auto-refill.ts'
 import { sendCreditLowBalanceEmail } from '#app/user-account-emails.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 import { creditDebitMonths } from './credit-wallet.ts'
+import { debitFundedWallet } from './credit-debit-statement.ts'
 import { appendChatDebit, loadChatCharges } from './chat-charges.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -326,6 +327,7 @@ async function debitOneWallet(input: {
 			db,
 			env: input.env,
 			userId,
+			row: input.row,
 			entitlement,
 			month,
 			chatCharges,
@@ -388,6 +390,7 @@ export async function settleCreditDebitMonth(input: {
 	db: D1Database
 	env: Env
 	userId: OwnerId
+	row: UserEntitlementRow
 	entitlement: UserEntitlement
 	month: string
 	/** Reuse the same UserMeter snapshot across both months of a sweep. */
@@ -444,6 +447,7 @@ export async function settleCreditDebitMonth(input: {
 	}
 	const nowIso = input.now.toISOString()
 	const statements: Array<D1PreparedStatement> = []
+	const computeLedger: Array<D1PreparedStatement> = []
 	const forgivenUnits: Record<CreditDebitMeter, number> = {
 		unique_worker_days: 0,
 		durable_object_rows_read: 0,
@@ -460,12 +464,12 @@ export async function settleCreditDebitMonth(input: {
 				creditDebitCostMicroUsd(meter, from)
 			if (cost > 0) {
 				debitedMicroUsd += cost
-				statements.push(
+				computeLedger.push(
 					input.db
 						.prepare(
 							`INSERT INTO credit_ledger_entries
 								(id, user_id, kind, amount_micro_usd, meter, month, units, created_at)
-							 VALUES (?, ?, 'debit', ?, ?, ?, ?, ?)`,
+							 SELECT ?, ?, 'debit', ?, ?, ?, ?, ? WHERE changes() = 1`,
 						)
 						.bind(
 							`debit:${input.userId}:${input.month}:${meter}:${from}`,
@@ -478,9 +482,8 @@ export async function settleCreditDebitMonth(input: {
 						),
 				)
 			}
-		} else {
-			forgivenUnits[meter] = next - from
 		}
+		if (!charge) forgivenUnits[meter] = next - from
 		statements.push(
 			input.db
 				.prepare(
@@ -495,19 +498,22 @@ export async function settleCreditDebitMonth(input: {
 		)
 	}
 	if (debitedMicroUsd > 0) {
-		statements.push(
-			input.db
-				.prepare(
-					`UPDATE credit_wallets
-					 SET balance_micro_usd = balance_micro_usd - ?, updated_at = ?
-					 WHERE user_id = ?`,
-				)
-				.bind(debitedMicroUsd, nowIso, input.userId),
+		// Charge all compute meters together. Each one-row ledger insert
+		// propagates the preceding statement's changes() through the batch.
+		// Progress advances even if an earlier debit exhausted the wallet.
+		statements.unshift(
+			debitFundedWallet({
+				...input,
+				amount: debitedMicroUsd,
+				afterProgress: false,
+			}),
+			...computeLedger,
 		)
 	}
 	const chatDebit = appendChatDebit({
 		db: input.db,
 		userId: input.userId,
+		row: input.row,
 		month: input.month,
 		now: input.now,
 		statements,
@@ -515,11 +521,22 @@ export async function settleCreditDebitMonth(input: {
 		from: accounted.get(chatDebitMeter) ?? 0,
 		next: chatMicroUsd,
 	})
-	let settledDebitedMicroUsd = debitedMicroUsd
+	let settledDebitedMicroUsd = 0
 	let batchCommitted = true
 	if (statements.length > 0) {
 		try {
 			const results = await input.db.batch(statements)
+			if (debitedMicroUsd > 0) {
+				if (results[0]?.meta.changes === 1)
+					settledDebitedMicroUsd = debitedMicroUsd
+				else
+					for (const meter of creditDebitMeters) {
+						forgivenUnits[meter] = Math.max(
+							0,
+							billable[meter] - (accounted.get(meter) ?? 0),
+						)
+					}
+			}
 			if (chatDebit && results[chatDebit.ledgerIndex]?.meta.changes === 1) {
 				settledDebitedMicroUsd += chatDebit.delta
 			}
