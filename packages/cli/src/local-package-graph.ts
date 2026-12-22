@@ -928,7 +928,7 @@ function rewritePackageBindingsLiteral(
 	)
 }
 
-function isPackageGraphResolutionError(error: unknown): boolean {
+export function isPackageGraphResolutionError(error: unknown): boolean {
 	if (!(error instanceof LocalPackageGraphError)) return false
 	// The export is published but its graph cannot be served: say so instead
 	// of running without its bindings.

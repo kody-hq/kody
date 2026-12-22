@@ -125,7 +125,6 @@ export async function evaluateLegacyMigration(input: {
 										env.APP_DB,
 										source,
 										proof,
-										evidence.servingCommit,
 									)
 								) {
 									refusals.set(needKey, 'owner_decision')
@@ -189,13 +188,14 @@ const pendingMappingDecision = `SELECT 1 FROM org_audit_outbox
 		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.action') END
 			= 'credential.mapping.update'
 		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.resourceId') END = ?1
+		AND CASE WHEN json_valid(payload_json) THEN
+			CASE WHEN json_valid(json_extract(payload_json, '$.detailsJson'))
+				THEN json_extract(json_extract(payload_json, '$.detailsJson'), '$.reason') END END
+			IS NOT 'legacy_migration_grandfathered'
 		AND coalesce(CASE WHEN json_valid(payload_json) THEN
 			CASE WHEN json_valid(json_extract(payload_json, '$.detailsJson'))
 				THEN json_extract(json_extract(payload_json, '$.detailsJson'), '$.needKey') END END, '')
 			IN ('', ?6, ?15)`
-const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_approvals a
-	WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
-		AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0`
 const denialClaim = `WITH proposals AS MATERIALIZED (
 		SELECT id FROM credential_mapping_proposals
 		WHERE org_id = ?2 AND package_id = ?1 LIMIT 65
@@ -228,12 +228,11 @@ async function hasLegacyMigrationOwnerDecision(
 		legacyMapped: boolean
 		credentialId: string
 	},
-	servingCommit: string,
 ) {
 	const row = await db
 		.prepare(
 			`SELECT EXISTS (${removalDecision}) OR EXISTS (${mappingDecision})
-			OR EXISTS (${pendingMappingDecision}) OR EXISTS (${pendingApprovalDecision})
+			OR EXISTS (${pendingMappingDecision})
 			OR EXISTS (${denialClaim}) AS blocked`,
 		)
 		.bind(
@@ -250,7 +249,7 @@ async function hasLegacyMigrationOwnerDecision(
 			null,
 			null,
 			null,
-			servingCommit,
+			null,
 			legacyNeed,
 			legacyMapped ? 1 : 0,
 		)
@@ -275,6 +274,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 	const rollback = await findExactServingRollback({
 		env,
 		source: nextSource,
+		nextCommit: commit,
 		files: next.files,
 	})
 	if (rollback.kind === 'unavailable') {
@@ -310,7 +310,26 @@ export async function planServingLegacyMigrationApprovals(input: {
 				from,
 				needKeys === null ? null : JSON.stringify(needKeys),
 			)
-	if (rollback.kind === 'match') return [copyPending(rollback.commit, null)]
+	if (rollback.kind === 'match')
+		return [
+			copyPending(rollback.commit, null),
+			db
+				.prepare(
+					`DELETE FROM grandfathered_mapping_rollback
+					WHERE package_id = ?1 AND org_id = ?2 AND revision = ?5
+						AND ${guarded} AND EXISTS (
+							SELECT 1 FROM entity_sources WHERE id = ?3 AND previous_serving_commit = ?5
+								AND deleted_at IS NULL
+						)`,
+				)
+				.bind(
+					source.entity_id,
+					source.user_id,
+					source.id,
+					commit,
+					source.serving_commit,
+				),
+		]
 	const evaluated = await evaluateLegacyMigration({ ...input, candidate: next })
 	if (!evaluated) return []
 	const { evidence, proofs, outcomes } = evaluated
@@ -412,7 +431,6 @@ export async function planServingLegacyMigrationApprovals(input: {
 						))
 						AND (?16 <> 0 OR NOT EXISTS (SELECT 1 FROM credential_mappings
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15))
-						AND NOT EXISTS (${pendingApprovalDecision})
 						AND NOT EXISTS (${denialClaim})
 						AND EXISTS (SELECT 1 FROM credentials
 							WHERE id = ?10 AND org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL)
@@ -430,13 +448,13 @@ export async function planServingLegacyMigrationApprovals(input: {
 							mappingIds.get(needKey)!,
 							needKey,
 							JSON.stringify([credentialId]),
-							JSON.stringify(restriction),
+							JSON.stringify({ ...restriction, revision: commit }),
 							audit.payload.createdAt,
 							credentialId,
 							credentialName,
 							kind === 'oauth' ? 'integration' : 'secret',
 							credentialWriteFence,
-							evidence.servingCommit,
+							null,
 							legacyNeed,
 							legacyMapped ? 1 : 0,
 							baselineAt,

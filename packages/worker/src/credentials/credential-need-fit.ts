@@ -115,3 +115,17 @@ export function mappedCredentialFitsNeed(
 ): boolean {
 	return mappedCredentialFits(credential, needTarget(need.key, need))
 }
+
+export function grandfatheredCredentialFitsNeed(
+	credential: Pick<UsableCredential, 'kind' | 'provider' | 'name'>,
+	need: SavedCredentialNeed,
+): boolean {
+	return (
+		credential.kind === need.kind &&
+		(credential.provider === need.provider ||
+			(credential.kind === 'secret' &&
+				credential.provider === null &&
+				credential.name === need.key &&
+				need.provider === need.key))
+	)
+}

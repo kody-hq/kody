@@ -18,7 +18,16 @@ import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
+import {
+	writePublishedCredentialNeeds,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	advanceEntitySourceServingCommit,
+	readEntitySourceById,
+} from '#worker/repo/entity-sources.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import { credentialClientHeaderName } from './credential-client-header.ts'
 import {
@@ -45,6 +54,10 @@ import {
 } from './credential-mappings.ts'
 import * as needsClosure from './credential-needs-closure.ts'
 import type { CredentialNeed, SavedCredentialNeed } from './credential-needs.ts'
+import {
+	planServingLegacyMigrationApprovals,
+	servingLegacyMigrationPublishFields,
+} from './legacy-migration-approvals.ts'
 import {
 	buildWebhookTimestampBodyPayload,
 	buildWebhookUrlFormSortedPayload,
@@ -531,6 +544,135 @@ test('a grandfathered mapping permits only the proven host and injection, not HM
 	await expect(apply('api.resend.com')).rejects.toMatchObject({
 		body: { code: 'host_not_allowed' },
 	})
+})
+
+test('a legacy providerless Key proof writes a mapping usable by credential fetch', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme/test',
+	})
+	const sourceId = `source-${packageId}`
+	t.env.BUNDLE_ARTIFACTS_KV = createMemoryKvNamespace().kv
+	const key = 'legacyMail'
+	const credentialId = await t.storeKey({ name: key, provider: null })
+	await t.db.batch([
+		t.db
+			.prepare(
+				'UPDATE secret_entries SET created_at=?, policy_changed_at=? WHERE id=?',
+			)
+			.bind(now, now, credentialId),
+		t.db
+			.prepare(
+				'INSERT INTO credential_mapping_history_coverage (org_id,cutoff_at,complete_at) VALUES (?,?,?)',
+			)
+			.bind(t.acmeId, now, now),
+		t.db
+			.prepare(`INSERT INTO entity_sources
+			(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,manifest_path,source_root,created_at,updated_at)
+			VALUES (?,?,'package',?,'repo-test','before','before','package.json','/',?,?)`)
+			.bind(sourceId, t.acmeId, packageId, now, now),
+	])
+	const source = (await readEntitySourceById(t.db, sourceId))!
+	const manifest = JSON.stringify({
+		name: '@acme/test',
+		kody: {
+			description: 'Test',
+			credentials: { [key]: { kind: 'secret', description: 'Mail' } },
+		},
+	})
+	for (const [commit, code] of [
+		[
+			'before',
+			'export const run = () => fetch("https://api.resend.com", { headers: { Authorization: "Bearer {{secret:legacyMail}}" } })',
+		],
+		[
+			'after',
+			'import { credential } from "kody:runtime"; export const run = async () => (await credential("legacyMail")).fetch("https://api.resend.com")',
+		],
+	] as const) {
+		await writePublishedSourceSnapshot({
+			env: t.env,
+			source: { ...source, published_commit: commit },
+			files: { 'package.json': manifest, 'index.ts': code },
+		})
+	}
+	await t.db
+		.prepare("UPDATE entity_sources SET published_commit='after' WHERE id=?")
+		.bind(sourceId)
+		.run()
+	await writePublishedCredentialNeeds({
+		env: t.env,
+		sourceId,
+		userId: t.acmeId,
+		publishedCommit: 'after',
+		needs: [
+			{
+				key,
+				provider: key,
+				kind: 'secret',
+				description: 'Mail',
+				multiple: false,
+			},
+		],
+	})
+	const statements = await planServingLegacyMigrationApprovals({
+		env: t.env,
+		source: { ...source, published_commit: 'after' },
+		commit: 'after',
+	})
+	await expect(
+		advanceEntitySourceServingCommit(
+			t.db,
+			{
+				id: sourceId,
+				userId: t.acmeId,
+				commit: 'after',
+				expectedServingCommit: 'before',
+			},
+			[],
+			statements,
+		),
+	).resolves.toBe(true)
+	await expect(
+		servingLegacyMigrationPublishFields({
+			env: t.env,
+			orgId: t.acmeId,
+			packageId,
+			commit: 'after',
+		}),
+	).resolves.toEqual({
+		legacy_credential_migration: [
+			{ needKey: key, outcome: 'bound', reason: null },
+		],
+	})
+
+	const request = t.requestAs('bea', 'owner')
+	const ctx = t.contextFor({ request, packageId })
+	const { handle } = await openCredentialClient(ctx, { key })
+	const fetch = vi.fn(async (outbound: Request) => {
+		expect(outbound.headers.get('authorization')).toBe(`Bearer ${resendKey}`)
+		return new Response(null, { status: 204 })
+	})
+	const response = await executeGatewayFetch({
+		env: t.env,
+		props: {
+			baseUrl: 'https://example.com',
+			userId: t.acmeId,
+			email: null,
+			request,
+			storageContext: null,
+			boundPackageId: packageId,
+			grantedSecretAuthorityPackageIds: [packageId],
+			credentialClientBinding: ctx.binding,
+		},
+		request: new Request('https://api.resend.com/emails', {
+			headers: { [credentialClientHeaderName]: handle },
+		}),
+		globalFetch: fetch as unknown as typeof globalThis.fetch,
+	})
+	expect(response.status).toBe(204)
+	expect(fetch).toHaveBeenCalledOnce()
 })
 
 test('a handle is refused when forged, expired, or used by another actor', async () => {

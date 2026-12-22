@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -12,6 +13,7 @@ import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-
 import {
 	loadLegacyMigrationApprovalKeys,
 	planServingLegacyMigrationApprovals,
+	servingLegacyMigrationPublishFields,
 } from './legacy-migration-approvals.ts'
 import { checkLegacyPlaceholderPublish } from './legacy-placeholder-publish-gate.ts'
 
@@ -117,15 +119,37 @@ test('a non-app package can restore its previous serving snapshot without inheri
 			VALUES (?, ?, ?, 'commit-a', 'other', 'earlier')`)
 		.bind(ownerId, packageId, sourceId)
 		.run()
-	await publish('commit-b')
-	await write('commit-b', {
+	const migrated = {
 		...original,
 		'index.ts':
 			'import { credential } from "kody:runtime"; export const run = async () => (await credential("mail")).fetch("https://mail.example")',
-	})
+	}
+	await publish('commit-b')
+	await write('commit-b', migrated)
 	expect(previousServingCommit()).toBeNull()
 	await expect(advance('commit-b', unreadableHistory)).resolves.toBe(true)
 	await expect(pending()).resolves.toEqual(new Set(['mail', 'other']))
+	await db
+		.prepare(`INSERT INTO credential_mappings
+			(id, org_id, package_id, target, need_key, credential_ids_json, grandfathered_json, created_at, updated_at)
+			VALUES ('abandoned', ?, ?, 'org', 'mail', '["key"]', '{"revision":"commit-b"}', ?, ?),
+				('other-revision', ?, ?, 'org', 'other', '["key"]', '{"revision":"commit-a"}', ?, ?),
+				('owner-mapping', ?, ?, 'org', 'owner-choice', '["key"]', NULL, ?, ?)`)
+		.bind(
+			ownerId,
+			packageId,
+			now,
+			now,
+			ownerId,
+			packageId,
+			now,
+			now,
+			ownerId,
+			packageId,
+			now,
+			now,
+		)
+		.run()
 
 	const source = await readSource()
 	expect(previousServingCommit()).toBe('commit-a')
@@ -165,4 +189,79 @@ test('a non-app package can restore its previous serving snapshot without inheri
 	await expect(pending()).resolves.toEqual(new Set(['mail', 'other']))
 	await expect(advance('commit-c')).resolves.toBe(true)
 	await expect(pending()).resolves.toEqual(new Set(['other']))
+	expect(
+		sqlite.prepare('SELECT id FROM credential_mappings ORDER BY id').all(),
+	).toEqual([{ id: 'other-revision' }, { id: 'owner-mapping' }])
+	expect(
+		sqlite.prepare('SELECT * FROM credential_mapping_removals').all(),
+	).toEqual([])
+	expect(
+		sqlite.prepare('SELECT * FROM credential_mapping_decisions').all(),
+	).toEqual([])
+
+	await publish('commit-d')
+	await write('commit-d', migrated)
+	expect(previousServingCommit()).toBe('commit-b')
+	await expect(advance('commit-d')).resolves.toBe(true)
+	await expect(
+		servingLegacyMigrationPublishFields({
+			env,
+			orgId: ownerId,
+			packageId,
+			commit: 'commit-d',
+		}),
+	).resolves.toMatchObject({
+		legacy_credential_migration: [
+			{ needKey: 'mail', outcome: 'approval_required' },
+		],
+	})
+})
+
+test('the one-time Notion cleanup deletes only the abandoned auto-bind without a removal decision', () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const notion = '90e01fe2-016a-4963-b91c-d733fd30ef03'
+	const abandoned = '6519f800491f5cda79ab88da30ed934989690e9a'
+	const restored = '334f493a2f5e95420d6a4cb7e8af431932c4432f'
+	const need = 'NOTION_AD_TRACKER_API_KEY'
+	sqlite
+		.prepare(`INSERT INTO entity_sources
+		(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,previous_serving_commit,manifest_path,source_root,created_at,updated_at)
+		VALUES (?,?,'package',?,'repo',?,?,?,'package.json','/',?,?)`)
+		.run(sourceId, ownerId, notion, restored, restored, abandoned, now, now)
+	sqlite
+		.prepare(`INSERT INTO saved_packages (id,user_id,name,kody_id,description,source_id,created_at,updated_at)
+		VALUES (?,?,'@owner/notion','notion','Notion',?,?,?)`)
+		.run(notion, ownerId, sourceId, now, now)
+	sqlite
+		.prepare(`INSERT INTO credential_mappings
+		(id,org_id,package_id,target,need_key,credential_ids_json,grandfathered_json,created_at,updated_at)
+		VALUES ('leftover',?,?,'org',?,'["key"]','{"hosts":["api.notion.com"],"inject":{"kind":"query","param":"key"}}',?,?),
+			('owner-choice',?,?,'org','different-need','["key"]',NULL,?,?)`)
+		.run(ownerId, notion, need, now, now, ownerId, notion, now, now)
+	const cleanup = readFileSync(
+		new URL(
+			'../../../../docs/contributing/setup/10xn-notion-credential-rollback.sql',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	const mappings = () =>
+		sqlite.prepare('SELECT id FROM credential_mappings ORDER BY id').all()
+	sqlite.exec(cleanup)
+	expect(mappings()).toEqual([{ id: 'leftover' }, { id: 'owner-choice' }])
+	sqlite
+		.prepare(`INSERT INTO legacy_credential_migration_outcomes
+		(org_id,package_id,commit_sha,need_key,details_json,recorded_at)
+		VALUES (?,?,?,?,'{"outcome":"bound"}',?)`)
+		.run(ownerId, notion, abandoned, need, now)
+	sqlite.exec(cleanup)
+	sqlite.exec(cleanup)
+	expect(mappings()).toEqual([{ id: 'owner-choice' }])
+	expect(
+		sqlite.prepare('SELECT * FROM credential_mapping_removals').all(),
+	).toEqual([])
+	expect(
+		sqlite.prepare('SELECT * FROM credential_mapping_decisions').all(),
+	).toEqual([])
 })
