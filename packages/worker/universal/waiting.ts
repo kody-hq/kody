@@ -564,11 +564,13 @@ export function buildWaitingStatusItems(
 	const items: Array<WaitingItem> = []
 
 	for (const cap of signals.entitlementCaps) {
+		// Plan labels are written for mid-sentence use ("saved packages").
+		const label = cap.label.charAt(0).toUpperCase() + cap.label.slice(1)
 		if (cap.appsPaused) {
 			items.push({
 				id: `entitlement:${cap.resource}`,
 				kind: 'entitlement',
-				title: `${cap.label} monthly include used up`,
+				title: `${label} monthly include used up`,
 				why: 'Package apps are paused because there are no credits left. Add credits to resume, or wait for the include to reset next UTC month.',
 				who: 'you',
 				doLabel: 'Add credits',
@@ -580,7 +582,7 @@ export function buildWaitingStatusItems(
 		items.push({
 			id: `entitlement:${cap.resource}`,
 			kind: 'entitlement',
-			title: `${cap.label} is at your plan cap`,
+			title: `${label} at your plan cap`,
 			why: 'New work that needs this resource will fail until you free some up or upgrade.',
 			who: 'you',
 			doLabel: 'Review usage',
