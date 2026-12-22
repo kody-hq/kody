@@ -58,6 +58,48 @@ type Proof = {
 	restriction: GrandfatheredCredentialBinding
 }
 
+function policyAuditAction(action: string, details: string) {
+	return `(${action} IN (
+		'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
+		'credential.allowed_packages_updated', 'credential.placement_declaration_repaired',
+		'credential.pinned_connection_moved'
+	) OR (${action} = 'credential.details_updated' AND EXISTS (
+		SELECT 1 FROM json_each(${details}, '$.fields')
+		WHERE value IN ('name', 'provider', 'inject', 'placement', 'hosts', 'account_label', 'config')
+	)))`
+}
+
+async function hasLaterPolicyAudit(
+	env: Env,
+	orgId: string,
+	credentialId: string,
+	baselineAt: string,
+) {
+	const pending = await env.APP_DB.prepare(
+		`SELECT 1 FROM org_audit_outbox
+		WHERE org_id = ?1 AND julianday(created_at) > julianday(?3)
+			AND json_extract(payload_json, '$.resourceType') IN ('credential', 'secret', 'integration')
+			AND json_extract(payload_json, '$.resourceId') = ?2
+			AND json_extract(payload_json, '$.result') = 'success'
+			AND ${policyAuditAction("json_extract(payload_json, '$.action')", "json_extract(payload_json, '$.detailsJson')")}
+		LIMIT 1`,
+	)
+		.bind(orgId, credentialId, baselineAt)
+		.first()
+	if (pending) return true
+	return Boolean(
+		await env.AUDIT_DB.prepare(
+			`SELECT 1 FROM org_audit_events
+		WHERE org_id = ?1 AND resource_type IN ('credential', 'secret', 'integration') AND resource_id = ?2
+			AND result = 'success' AND julianday(created_at) > julianday(?3)
+			AND ${policyAuditAction('action', 'details_json')}
+		LIMIT 1`,
+		)
+			.bind(orgId, credentialId, baselineAt)
+			.first(),
+	)
+}
+
 const bearer = {
 	kind: 'header',
 	name: 'Authorization',
@@ -162,7 +204,7 @@ export async function proveLegacyMigrationBindings(input: {
 			sessionId: null,
 		}
 		let credentialId: string | null
-		let identity: { createdAt: string; updatedAt: string }
+		let identity: { createdAt: string; policyChangedAt: string | null }
 		let legacyHosts: Array<string>
 		let inject: unknown
 		let storedPlacement: Awaited<ReturnType<typeof getIntegrationFillPlacement>>
@@ -205,7 +247,7 @@ export async function proveLegacyMigrationBindings(input: {
 			if (!credentialId) continue
 			const version = await db
 				.prepare(
-					'SELECT created_at AS createdAt, updated_at AS updatedAt FROM user_integrations WHERE id = ? AND deleted_at IS NULL',
+					'SELECT created_at AS createdAt, policy_changed_at AS policyChangedAt FROM user_integrations WHERE id = ? AND deleted_at IS NULL',
 				)
 				.bind(credentialId)
 				.first<typeof identity>()
@@ -242,7 +284,9 @@ export async function proveLegacyMigrationBindings(input: {
 		}
 		if (
 			!credentialId ||
-			!(Date.parse(identity.createdAt) <= Date.parse(baseline.createdAt))
+			!identity.policyChangedAt ||
+			!(Date.parse(identity.createdAt) <= Date.parse(baseline.createdAt)) ||
+			!(Date.parse(identity.policyChangedAt) <= Date.parse(baseline.createdAt))
 		)
 			continue
 		const candidate = await findCredentialById({
@@ -288,6 +332,8 @@ export async function proveLegacyMigrationBindings(input: {
 			.bind(owner, candidate.name, kind === 'oauth' ? 'integration' : 'secret')
 			.first<{ count: number }>()
 		if (matches?.count !== 1) continue
+		if (await hasLaterPolicyAudit(env, owner, credentialId, baseline.createdAt))
+			continue
 		candidates.push({
 			provider: candidate.provider,
 			kind,
@@ -295,7 +341,7 @@ export async function proveLegacyMigrationBindings(input: {
 			legacyMapped,
 			credentialName: candidate.name,
 			credentialId,
-			credentialWriteFence: identity.updatedAt,
+			credentialWriteFence: identity.policyChangedAt,
 			restriction,
 		})
 	}
@@ -320,10 +366,14 @@ export async function proveLegacyMigrationBindings(input: {
 						candidate.provider === null &&
 						nextSlots?.[needKey]?.provider === undefined)),
 		)
+		const hasExactReference =
+			secretNames.has(needKey) || oauthNames.has(needKey)
 		const exact = compatible.filter(
-			(candidate) => candidate.credentialName === needKey,
+			(candidate) =>
+				candidate.credentialName === needKey &&
+				(!hasExactReference || candidate.legacyNeed === needKey),
 		)
-		const matches = exact.length ? exact : compatible
+		const matches = exact.length || hasExactReference ? exact : compatible
 		const [candidate] = matches
 		if (!candidate || matches.length !== 1) continue
 		const operation = operations.get(needKey)

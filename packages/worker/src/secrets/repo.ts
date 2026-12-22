@@ -54,6 +54,7 @@ type SecretMetadataRow = {
 	/** Null means anywhere. */
 	placement_json: string | null
 	placement_origin: CredentialPlacementOrigin | null
+	policy_changed_at: string | null
 	/** True when Disconnect cleared the value; row and placement remain. */
 	disconnected: boolean
 }
@@ -206,7 +207,7 @@ async function loadSecretEntry(input: {
 }): Promise<SecretEntryLookup | null> {
 	const row = await input.db
 		.prepare(
-			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+			`SELECT ${secretEntryColumns}, kind, config_json, policy_changed_at FROM secret_entries
 			WHERE bucket_id = ? AND name = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
 		)
@@ -250,7 +251,7 @@ export async function getSecretEntryById(input: {
 }): Promise<SecretEntryLookup | null> {
 	const row = await input.db
 		.prepare(
-			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+			`SELECT ${secretEntryColumns}, kind, config_json, policy_changed_at FROM secret_entries
 			WHERE bucket_id = ? AND id = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
 		)
@@ -272,6 +273,10 @@ function mapSecretEntryLookup(
 		placement_json:
 			row['placement_json'] == null ? null : String(row['placement_json']),
 		placement_origin: readPlacementOrigin(row['placement_origin']),
+		policy_changed_at:
+			typeof row['policy_changed_at'] === 'string'
+				? row['policy_changed_at']
+				: null,
 	}
 }
 
@@ -349,7 +354,7 @@ async function loadSecretEntriesByNames(input: {
 		const placeholders = names.map(() => '?').join(', ')
 		const { results } = await input.db
 			.prepare(
-				`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+				`SELECT ${secretEntryColumns}, kind, config_json, policy_changed_at FROM secret_entries
 				WHERE bucket_id = ? AND name IN (${placeholders})
 				${andLiveDeletedAtSql()}`,
 			)

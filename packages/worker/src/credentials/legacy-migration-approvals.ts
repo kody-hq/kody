@@ -221,7 +221,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 						AND (SELECT COUNT(*) FROM credentials
 							WHERE org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL) = 1
 						AND EXISTS (SELECT 1 FROM ${kind === 'secret' ? 'secret_entries' : 'user_integrations'}
-							WHERE id = ?10 AND updated_at = ?13)
+							WHERE id = ?10 AND policy_changed_at = ?13)
 					ON CONFLICT DO NOTHING`,
 						)
 						.bind(

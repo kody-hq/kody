@@ -573,7 +573,9 @@ test.each([
 				JSON.stringify(hosts),
 				JSON.stringify(scenario === 'already declared' ? [] : [packageId]),
 				JSON.stringify(inject),
-				scenario === 'new credential' ? '2999-01-01T00:00:00Z' : now,
+				scenario === 'new credential' && id === 'legacy-mail'
+					? '2999-01-01T00:00:00Z'
+					: now,
 				now,
 			)
 			.run()
@@ -603,7 +605,8 @@ test.each([
 		await makeKey('package-keys', 'package', packageId, 'also-mail')
 	const twoCompatible =
 		scenario === 'ambiguous compatible references' ||
-		scenario === 'exact name among compatible references'
+		scenario === 'exact name among compatible references' ||
+		scenario === 'new credential'
 	if (twoCompatible)
 		await makeKey(
 			'alternate-package-keys',
@@ -788,7 +791,7 @@ test.each([
 			if (sql.startsWith('SELECT COUNT(*) AS count FROM credentials')) {
 				spy.mockRestore()
 				site.sqlite.exec(
-					"UPDATE secret_entries SET inject_json = NULL, updated_at = '2999-01-01T00:00:00Z' WHERE id = 'legacy-mail'",
+					"UPDATE secret_entries SET inject_json = NULL WHERE id = 'legacy-mail'",
 				)
 			}
 			return prepare(sql)
