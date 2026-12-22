@@ -38,7 +38,7 @@ export type KodyHostPageAction = {
  * the open-the-app landing). These pages may be served on a package-app
  * host, so they link Kody's own stylesheet from `appBaseUrl`: the same design
  * tokens, fonts, and light/dark palette as the website, plus the shared
- * squircle button look from `renderButtonStylesheet`. No script runs here.
+ * shared button look from `renderButtonStylesheet`. No script runs here.
  */
 export function renderKodyHostPage(input: {
 	env: { APP_COMMIT_SHA?: string }
