@@ -161,9 +161,10 @@ export function Conversation({
 		session.read,
 	)
 	const [panel, setPanel] = useState(true)
-	const [dialog, setDialog] = useState<
+	const [activeDialog, setDialog] = useState<
 		'participants' | 'invite' | 'bot' | 'leave' | 'delete' | null
 	>(null)
+	const dialog = import.meta.env.SSR ? null : activeDialog
 	const [dropping, setDropping] = useState(false)
 	const dragDepth = useRef(0)
 	const composer = useRef<ComposerHandle>(null)

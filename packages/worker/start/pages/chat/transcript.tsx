@@ -678,7 +678,9 @@ export function Transcript({
 					</Button>
 				</div>
 			) : null}
-			{thread ? (
+			{/* Fragments and user actions open these panels after hydration.
+			    The server can render the history without the thread reader. */}
+			{!import.meta.env.SSR && thread ? (
 				<ThreadPanel
 					key={thread}
 					id={thread}
@@ -689,7 +691,7 @@ export function Transcript({
 					onClose={() => setThread(null)}
 				/>
 			) : null}
-			{linked ? (
+			{!import.meta.env.SSR && linked ? (
 				<LinkedMessage
 					key={linked}
 					session={session}

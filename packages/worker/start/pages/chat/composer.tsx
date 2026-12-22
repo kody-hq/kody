@@ -663,7 +663,7 @@ export function Composer({
 					</Button>
 				) : null}
 			</Inline>
-			{editingQuestion ? (
+			{!import.meta.env.SSR && editingQuestion ? (
 				<QuestionDialog
 					initial={question}
 					snapshot={snapshot}

@@ -283,7 +283,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 					{streams.length ? <span>Live</span> : null}
 				</Button>
 			)}
-			{dialog ? (
+			{!import.meta.env.SSR && dialog ? (
 				<Dialog
 					open
 					title={

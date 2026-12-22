@@ -193,7 +193,7 @@ function ChatWorkspace({
 					</ChatEmpty>
 				</div>
 			)}
-			{showRooms ? (
+			{!import.meta.env.SSR && showRooms ? (
 				<Dialog
 					open
 					onClose={() => setShowRooms(false)}
@@ -208,7 +208,7 @@ function ChatWorkspace({
 					/>
 				</Dialog>
 			) : null}
-			{creating ? (
+			{!import.meta.env.SSR && creating ? (
 				<RoomDialog
 					orgSlug={orgSlug}
 					kind={creating}
