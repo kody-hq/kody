@@ -14,6 +14,7 @@ import { createInMemoryRunLogUsageEnv } from '#worker/test-support/run-log-usage
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { usageByPackageGetCapability } from './usage-by-package-get.ts'
+import type { CreditAttributionMeter } from '#universal/credit-attribution.ts'
 
 const email = 'usage-by-package-get@example.com'
 const username = 'usage-by-pkg'
@@ -83,7 +84,7 @@ function seedAttributionUnits(input: {
 	stableUserId: string
 	day: string
 	packageId: string
-	meter: 'unique_worker_days' | 'durable_object_rows_read'
+	meter: CreditAttributionMeter
 	units: number
 }) {
 	input.sqlite
@@ -178,6 +179,52 @@ test('usageByPackageGet attributes past-include Unique worker-days credits by pa
 				meter.label === 'Unique worker-days',
 		),
 	).toBe(true)
+})
+
+test('usageByPackageGet ranks packages and reports all meter units inside the include', async () => {
+	const month = utcMonthKey(new Date())
+	const { env, stableUserId, sqlite } = createAttributionEnv()
+	const day = `${month}-01`
+	const seed = (
+		packageId: string,
+		meter: CreditAttributionMeter,
+		units: number,
+	) =>
+		seedAttributionUnits({ sqlite, stableUserId, day, packageId, meter, units })
+
+	seed('pkg-alpha', 'unique_worker_days', 10)
+	seed('pkg-alpha', 'durable_object_rows_read', 300)
+	seed('pkg-alpha', 'customer_code_cpu_ms', 250)
+	seed('pkg-beta', 'unique_worker_days', 20)
+	seed('pkg-beta', 'durable_object_rows_read', 100)
+	seed('', 'unique_worker_days', 2)
+
+	const context = { env, callerContext: callerContext(stableUserId) }
+	const result = await usageByPackageGetCapability.handler({}, context)
+	expect(result.totalCreditsMicroUsd).toBe(0)
+	expect(result.rows.map((row) => row.packageId)).toEqual([
+		'pkg-beta',
+		'pkg-alpha',
+		'',
+	])
+	expect(result.rows[1]).toMatchObject({
+		name: 'Alpha Bot',
+		creditsMicroUsd: 0,
+		share: 0,
+		meters: [
+			{ meter: 'unique_worker_days', units: 10, creditsMicroUsd: 0 },
+			{ meter: 'durable_object_rows_read', units: 300, creditsMicroUsd: 0 },
+			{ meter: 'customer_code_cpu_ms', units: 250, creditsMicroUsd: 0 },
+		],
+	})
+	expect(result.rows[2]?.meters).toMatchObject([
+		{ meter: 'unique_worker_days', units: 2, creditsMicroUsd: 0 },
+	])
+	const sliced = await usageByPackageGetCapability.handler(
+		{ packageId: 'pkg-alpha' },
+		context,
+	)
+	expect(sliced.rows).toEqual([result.rows[1]])
 })
 
 test('usageByPackageGet includes combined anonymous and named visitor spend', async () => {
