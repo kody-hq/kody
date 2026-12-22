@@ -183,6 +183,16 @@ const removalDecision = `SELECT 1 FROM credential_mapping_removals
 const mappingDecision = `SELECT 1 FROM credential_mapping_decisions
 	WHERE org_id = ?2 AND package_id = ?1 AND need_key IN ('', ?6, ?15)
 		AND (need_key IN ('', ?6) OR kind <> 'changed' OR ?16 = 0 OR credential_refs_json IS NOT ?7)`
+const pendingMappingDecision = `SELECT 1 FROM org_audit_outbox
+	INDEXED BY idx_org_audit_outbox_pending_mapping
+	WHERE org_id = ?2
+		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.action') END
+			= 'credential.mapping.update'
+		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.resourceId') END = ?1
+		AND coalesce(CASE WHEN json_valid(payload_json) THEN
+			CASE WHEN json_valid(json_extract(payload_json, '$.detailsJson'))
+				THEN json_extract(json_extract(payload_json, '$.detailsJson'), '$.needKey') END END, '')
+			IN ('', ?6, ?15)`
 const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_approvals a
 	WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
 		AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0`
@@ -223,7 +233,8 @@ async function hasLegacyMigrationOwnerDecision(
 	const row = await db
 		.prepare(
 			`SELECT EXISTS (${removalDecision}) OR EXISTS (${mappingDecision})
-			OR EXISTS (${pendingApprovalDecision}) OR EXISTS (${denialClaim}) AS blocked`,
+			OR EXISTS (${pendingMappingDecision}) OR EXISTS (${pendingApprovalDecision})
+			OR EXISTS (${denialClaim}) AS blocked`,
 		)
 		.bind(
 			source.entity_id,
@@ -386,6 +397,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?6)
 						AND NOT EXISTS (${removalDecision})
 						AND NOT EXISTS (${mappingDecision})
+						AND NOT EXISTS (${pendingMappingDecision})
 						AND EXISTS (SELECT 1 FROM credential_mapping_history_coverage
 							WHERE org_id = ?2 AND complete_at IS NOT NULL)
 						AND NOT EXISTS (SELECT 1 FROM credential_policy_history

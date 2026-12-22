@@ -5,7 +5,11 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { seedServingCredentialHistory } from './serving-credential-history-test-fixture.ts'
+import {
+	expectServingMappingAuditCount,
+	readServingMappingAudit,
+	seedServingCredentialHistory,
+} from './serving-credential-history-test-fixture.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -512,6 +516,7 @@ test.each([
 	'renamed need',
 	'unchanged need',
 	'unique need mode',
+	'pending legacy mapping',
 	'ambiguous need mode',
 	'ambiguous compatible references',
 	'exact name among compatible references',
@@ -620,7 +625,9 @@ test.each([
 			'backup',
 		)
 	const picks =
-		scenario === 'unique need mode' || scenario === 'removed mapping'
+		scenario === 'unique need mode' ||
+		scenario === 'pending legacy mapping' ||
+		scenario === 'removed mapping'
 			? ['legacy-mail']
 			: scenario === 'ambiguous need mode'
 				? ['legacy-mail', 'another-key']
@@ -671,6 +678,7 @@ test.each([
 					'already declared',
 					'unchanged need',
 					'unique need mode',
+					'pending legacy mapping',
 					'ambiguous need mode',
 					'removed mapping',
 					'previously removed mapping',
@@ -734,6 +742,7 @@ test.each([
 		[
 			'renamed need',
 			'unique need mode',
+			'pending legacy mapping',
 			'ambiguous need mode',
 			'ambiguous compatible references',
 		].includes(scenario)
@@ -822,16 +831,13 @@ test.each([
 		incomplete: [],
 		'unchanged need': [],
 		'ambiguous need mode': ['mailApi'],
+		'pending legacy mapping': ['mailApi'],
 	}
 	if (approvals[scenario]) {
 		const input = { db, orgId: ownerId, packageId, commit: 'commit-b' }
 		const keys = await loadLegacyMigrationApprovalKeys(input)
 		expect(keys).toEqual(new Set(approvals[scenario]))
 	}
-	const audit = () =>
-		query(
-			"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
-		)
 	if (
 		[
 			'positive',
@@ -853,7 +859,7 @@ test.each([
 				grandfathered_json: JSON.stringify({ hosts: [host], inject }),
 			},
 		])
-		const audited = (await audit()).results
+		const audited = (await readServingMappingAudit(db)).results
 		expect(audited).toEqual([
 			{
 				payload_json: expect.stringContaining('legacy_migration_grandfathered'),
@@ -863,9 +869,9 @@ test.each([
 		await advance()
 		const count = scenario === 'unique need mode' ? 2 : 1
 		expect((await mappings()).results).toHaveLength(count)
-		expect((await audit()).results).toHaveLength(1)
+		expect((await readServingMappingAudit(db)).results).toHaveLength(1)
 	} else {
-		expect((await audit()).results).toHaveLength(0)
+		await expectServingMappingAuditCount(db, scenario)
 		expect((await mappings()).results).toEqual(
 			picks && scenario !== 'removed mapping'
 				? [

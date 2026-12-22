@@ -1,6 +1,17 @@
 CREATE INDEX idx_org_audit_outbox_org_time
 	ON org_audit_outbox (org_id, created_at DESC);
 
+CREATE INDEX idx_org_audit_outbox_pending_mapping
+	ON org_audit_outbox (
+		org_id,
+		CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.resourceId') END,
+		coalesce(CASE WHEN json_valid(payload_json) THEN
+			CASE WHEN json_valid(json_extract(payload_json, '$.detailsJson'))
+				THEN json_extract(json_extract(payload_json, '$.detailsJson'), '$.needKey') END END, '')
+	)
+	WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.action') END
+		= 'credential.mapping.update';
+
 CREATE INDEX idx_credential_mappings_package_need
 	ON credential_mappings (org_id, package_id, need_key);
 

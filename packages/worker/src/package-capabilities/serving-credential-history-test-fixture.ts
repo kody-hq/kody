@@ -1,6 +1,22 @@
 import { expect } from 'vitest'
 import { backfillCredentialMappingHistory } from '#worker/credentials/credential-mapping-history-backfill.ts'
 
+export const readServingMappingAudit = (db: D1Database) =>
+	db
+		.prepare(
+			"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
+		)
+		.all<{ payload_json: string }>()
+
+export async function expectServingMappingAuditCount(
+	db: D1Database,
+	scenario: string,
+) {
+	expect((await readServingMappingAudit(db)).results).toHaveLength(
+		scenario === 'pending legacy mapping' ? 1 : 0,
+	)
+}
+
 export async function seedServingCredentialHistory(
 	env: Env,
 	ownerId: string,
@@ -98,4 +114,22 @@ export async function seedServingCredentialHistory(
 			.bind(ownerId, now, now)
 			.run()
 	}
+	if (scenario === 'pending legacy mapping')
+		await db
+			.prepare(`INSERT INTO org_audit_outbox (id, org_id, created_at, payload_json)
+			VALUES ('pending-mapping', ?, ?, ?)`)
+			.bind(
+				ownerId,
+				now,
+				JSON.stringify({
+					action: 'credential.mapping.update',
+					resourceType: 'package',
+					resourceId: packageId,
+					detailsJson: JSON.stringify({
+						needKey: 'mail',
+						afterCredentialIds: ['legacy-mail'],
+					}),
+				}),
+			)
+			.run()
 }
