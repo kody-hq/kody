@@ -3,7 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	planServingLegacyMigrationApprovals,
@@ -137,11 +137,11 @@ test.each([
 		(SELECT required_hosts_json FROM user_integrations WHERE name = 'mail') AS hosts`)
 				.first()
 		const before = await counts()
-		const runPreview = (candidateFiles: typeof files, previewEnv = env) =>
+		const runPreview = (candidateFiles: typeof files) =>
 			preview.handler(
 				{ packageId, candidate: { kind: 'source', files: candidateFiles } },
 				{
-					env: previewEnv,
+					env,
 					callerContext: createMcpCallerContext({
 						source: { kind: 'mcp-oauth' },
 						baseUrl: 'https://example.test',
@@ -181,20 +181,15 @@ test.each([
 					.map(({ detail }) => detail)
 					.join(),
 			).toContain('USING INDEX idx_org_audit_credential_mapping_history')
-			await expect(
-				runPreview(files, {
-					...env,
-					AUDIT_DB: {
-						...audit,
-						prepare(sql) {
-							if (sql.includes("action = 'credential.mapping.update'")) {
-								throw new Error('Audit database unavailable')
-							}
-							return audit.prepare(sql)
-						},
-					},
-				}),
-			).resolves.toEqual({
+			const prepare = audit.prepare.bind(audit)
+			using auditPrepare = vi.spyOn(audit, 'prepare')
+			auditPrepare.mockImplementation((sql) => {
+				if (sql.includes("action = 'credential.mapping.update'")) {
+					throw new Error('Audit database unavailable')
+				}
+				return prepare(sql)
+			})
+			await expect(runPreview(files)).resolves.toEqual({
 				baseline_commit: 'before',
 				outcomes: [
 					{
