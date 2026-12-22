@@ -980,6 +980,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminPlatformExecutionCounts',
+		{
+			domain: 'admin',
+			readOnly: true,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminPlatformFeedbackGet',
 		{
 			domain: 'admin',
@@ -2505,6 +2514,10 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	['repoUpdate', { domain: 'repo', readOnly: false, contextRuns: 'allow' }],
 	['resourceLock', { domain: 'secrets', readOnly: false, contextRuns: 'deny' }],
 	['resourceRestore', { domain: 'orgs', readOnly: false, contextRuns: 'deny' }],
+	[
+		'runExecutionCounts',
+		{ domain: 'runs', readOnly: true, contextRuns: 'allow' },
+	],
 	['runGet', { domain: 'runs', readOnly: true, contextRuns: 'allow' }],
 	['runList', { domain: 'runs', readOnly: true, contextRuns: 'allow' }],
 	['runSummary', { domain: 'runs', readOnly: true, contextRuns: 'allow' }],
