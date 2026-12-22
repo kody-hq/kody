@@ -285,15 +285,17 @@ export function AccountMemoriesPage({
 			) : null}
 			{!legacyReadOnly ? (
 				<>
-					<p
-						css={{
-							margin: 0,
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
-					>
-						Showing up to the 100 most recent personal memories.
-					</p>
+					{memories.length >= 100 ? (
+						<p
+							css={{
+								margin: 0,
+								color: colors.textMuted,
+								fontSize: typography.fontSize.sm,
+							}}
+						>
+							Showing the 100 most recent personal memories.
+						</p>
+					) : null}
 					<RecordTable
 						mode="expand"
 						ariaLabel="Saved memories"
