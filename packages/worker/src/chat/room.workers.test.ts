@@ -609,6 +609,51 @@ test('read, proactive delivery, seen state and human approvals are independent p
 	expect((await read('host')).unreadCount).toBe(1)
 })
 
+test.each(['mentions', 'all'] as const)(
+	'choosing %s keeps targeted alerts and changes other traffic prospectively',
+	async (mode) => {
+		const { invite, event, host, command, read } = await setup()
+		await invite()
+		const subscribe = (mode: 'mentions' | 'all' | 'muted') =>
+			command('host', { type: 'subscribe', mode })
+		const alerts = async () =>
+			(await read('host', { notifications_only: true, after: 0 })).events.map(
+				(e) => e.sequence,
+			)
+		const note = () => event('partner', { type: 'send', text: 'Status update' })
+		const ask = () =>
+			event('partner', {
+				type: 'send',
+				text: 'Proceed?',
+				question: { to: host.username, approval: true, choices: ['Yes', 'No'] },
+			})
+		await note()
+		const approval = await ask()
+		expect(await alerts()).toEqual([approval.sequence])
+		const result = await subscribe(mode)
+		expect(await alerts()).toEqual([approval.sequence])
+		expect(result).toMatchObject({
+			notificationMode: mode,
+			unreadCount: 1,
+			cursor: approval.sequence,
+		})
+		await subscribe('all')
+		const update = await note()
+		await subscribe('all')
+		expect(await alerts()).toEqual([approval.sequence, update.sequence])
+		await subscribe('mentions')
+		expect(await alerts()).toEqual([approval.sequence])
+		await subscribe('muted')
+		await ask()
+		expect(await alerts()).toEqual([])
+		await subscribe('all')
+		expect(await alerts()).toEqual([])
+		const next = await ask()
+		expect(await alerts()).toEqual([next.sequence])
+		expect((await read('host')).unreadCount).toBe(1)
+	},
+)
+
 test('concurrent retries get one durable receipt, pages preserve order, and reactions hydrate older messages', async () => {
 	const { event, read } = await setup()
 	const action = {

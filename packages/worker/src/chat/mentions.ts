@@ -227,17 +227,20 @@ const chatAlerts = {
 
 /** The outbox supplies the room-level audience. Recheck live access before
  * the standard browser sender applies account preferences and device choices. */
-export async function deliverChatAlerts(input: {
-	env: Env
-	orgId: OwnerId
-	orgSlug: string
-	roomId: string
-	sequence: number
-	threadId?: number
-	question?: { userId: string; approval: boolean }
-	recipientUserIds: Array<string>
-	reason: 'mention' | 'message' | 'invite'
-}): Promise<void> {
+export async function deliverChatAlerts(
+	input: {
+		env: Env
+		orgId: OwnerId
+		orgSlug: string
+		roomId: string
+		sequence: number
+		threadId?: number
+		question?: { userId: string; approval: boolean }
+		recipientUserIds: Array<string>
+		reason: 'mention' | 'message' | 'invite'
+	},
+	stillSubscribed?: (person: string) => boolean,
+): Promise<void> {
 	const { env, orgId, orgSlug, roomId, recipientUserIds, reason } = input
 	if (!recipientUserIds.length || !env.VAPID_PRIVATE_KEY?.trim()) return
 	await runOnD1Primary(async () => {
@@ -268,12 +271,13 @@ export async function deliverChatAlerts(input: {
 					: `message-${sequence}`,
 			)
 		const url = `/@${encodeURIComponent(orgSlug)}/-/chat?${params}`
-		await mapWithConcurrency(ids, 6, (userId) => {
+		await mapWithConcurrency(ids, 6, async (userId) => {
+			if (stillSubscribed && !stillSubscribed(userId)) return
 			const alert =
 				reason === 'mention' && question?.userId === userId
 					? chatAlerts[question.approval ? 'approval' : 'question']
 					: chatAlerts[reason]
-			return deliverBrowserNotification(env, {
+			await deliverBrowserNotification(env, {
 				userId,
 				title: 'Kody Chat',
 				...alert,

@@ -198,7 +198,11 @@ export const chatDomain = defineDomain({
 			description:
 				'Set proactive alerts for this participant to mentions (default, including direct messages), all future messages, or muted. This never changes chatRead access or package subscriptions.',
 			inputSchema: chatSubscribeInput,
-			outputSchema: z.object({ notificationMode: chatNotificationMode }),
+			outputSchema: z.object({
+				notificationMode: chatNotificationMode,
+				cursor,
+				unreadCount: cursor,
+			}),
 			async handler(args, ctx) {
 				const result = await writeChat(ctx, { type: 'subscribe', ...args })
 				if (!('notificationMode' in result))

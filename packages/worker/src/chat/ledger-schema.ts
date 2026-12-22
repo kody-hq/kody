@@ -61,6 +61,10 @@ export function initializeChatLedger(sql: SqlStorage) {
 			actor TEXT PRIMARY KEY, person TEXT NOT NULL, human INTEGER NOT NULL,
 			mode TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, since INTEGER NOT NULL DEFAULT 0
 		);
+		CREATE INDEX IF NOT EXISTS browser_subscriptions ON subscriptions(person) WHERE human=1;
+		CREATE TABLE IF NOT EXISTS all_messages_since (
+			actor TEXT PRIMARY KEY, since INTEGER NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS alerts (
 			person TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(person,sequence)
 		);

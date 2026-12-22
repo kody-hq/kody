@@ -431,7 +431,11 @@ test('a read receipt is explicit and coalesced, and a failed subscription leaves
 	action
 		.mockResolvedValueOnce({ unreadCount: 0 })
 		.mockResolvedValueOnce({ error: 'Try later' })
-		.mockResolvedValueOnce({ notificationMode: 'muted' })
+		.mockResolvedValueOnce({
+			notificationMode: 'muted',
+			cursor: 1,
+			unreadCount: 0,
+		})
 	await Promise.all([session.markSeen(), session.markSeen()])
 	await session.markSeen()
 	expect(action).toHaveBeenCalledExactlyOnceWith({
@@ -537,6 +541,44 @@ test('a direct message without an explicit mention still receives a receipt by d
 	})
 })
 
+test('a live notification arriving before unmute returns can still be marked seen', async () => {
+	const { session, sockets } = connect(snapshot({ notificationMode: 'muted' }))
+	const result = pendingPage<ChatActionResult>()
+	action
+		.mockReturnValueOnce(result.promise)
+		.mockResolvedValueOnce({ unreadCount: 0 })
+	const subscribing = session.submit({
+		type: 'subscribe',
+		room_id: roomId,
+		mode: 'all',
+	})
+	sockets[0]!.sendFrame({
+		type: 'event',
+		event: message(2, 'First live notification'),
+	})
+	result.resolve({ notificationMode: 'all', cursor: 1, unreadCount: 0 })
+	await subscribing
+	await session.markSeen()
+	expect(action.mock.calls.map(([args]) => args.data.action)).toEqual([
+		{ type: 'subscribe', room_id: roomId, mode: 'all' },
+		{ type: 'seen', room_id: roomId, sequence: 2 },
+	])
+})
+
+test('saving a notification mode keeps the server unread count until a visible receipt', async () => {
+	const session = new ChatSession(snapshot({ unreadCount: 1 }))
+	action.mockResolvedValueOnce({
+		notificationMode: 'mentions',
+		cursor: 1,
+		unreadCount: 1,
+	})
+	await session.submit({ type: 'subscribe', room_id: roomId, mode: 'mentions' })
+	expect(session.read().snapshot.unreadCount).toBe(1)
+	action.mockResolvedValueOnce({ unreadCount: 0 })
+	await session.markSeen()
+	expect(session.read().snapshot.unreadCount).toBe(0)
+})
+
 test('a delayed background read cannot undo new trust, presence or notification settings', async () => {
 	const { session, sockets } = connect(snapshot({ unreadCount: 4 }))
 	const page = pendingPage()
@@ -550,7 +592,11 @@ test('a delayed background read cannot undo new trust, presence or notification 
 	})
 	action
 		.mockResolvedValueOnce({ trustedActorIds: [bot.id] })
-		.mockResolvedValueOnce({ notificationMode: 'muted' })
+		.mockResolvedValueOnce({
+			notificationMode: 'muted',
+			cursor: 1,
+			unreadCount: 0,
+		})
 	await session.submit({
 		type: 'control',
 		action: 'trust',

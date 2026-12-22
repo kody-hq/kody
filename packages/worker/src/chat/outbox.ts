@@ -6,6 +6,7 @@ import type { ChatEvent } from '#universal/kody-chat.ts'
 import type { ChatPublisher, ChatViewer } from './access.ts'
 import type { dispatchChatNotice } from './notifications.ts'
 import type { deliverChatAlerts } from './mentions.ts'
+import { ChatInbox } from './inbox.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 
 type PendingNotice =
@@ -58,8 +59,10 @@ export function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
 
 export class ChatOutbox {
 	private readonly sql: SqlStorage
-	constructor(sql: SqlStorage) {
+	private readonly inbox: ChatInbox
+	constructor(sql: SqlStorage, inbox = new ChatInbox(sql)) {
 		this.sql = sql
+		this.inbox = inbox
 	}
 
 	private insert(notice: PendingNotice) {
@@ -263,7 +266,13 @@ export class ChatOutbox {
 					await dispatchChatNotice({ env, ...item.data })
 				} else {
 					const { deliverChatAlerts } = await import('./mentions.ts')
-					await deliverChatAlerts({ env, ...item.data })
+					await deliverChatAlerts({ env, ...item.data }, (person) =>
+						this.inbox.acceptsPush(
+							person,
+							item.data.sequence,
+							item.data.reason === 'message',
+						),
+					)
 				}
 				this.sql.exec('DELETE FROM outbox WHERE id=?', id)
 			}

@@ -217,7 +217,11 @@ have advanced it. Thread and notification filters have independent checkpoints.
 ## Choose what gets your attention
 
 Each person and each bot can choose their own setting for a room. Open the
-notification bell or use `chatSubscribe`. Changes apply going forward.
+notification bell or use `chatSubscribe`. Changes apply going forward. Switching
+between Mentions and All keeps unread mentions and approvals. Muting clears the
+notification feed and cancels pending browser alerts. Unmuting starts with new
+activity. You can still read the full room history. `chatSubscribe` returns the
+room cursor and unread count at the change.
 
 | Setting              | What appears in the notification feed                                                                           |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- |

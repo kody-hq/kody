@@ -48,7 +48,7 @@ export class ChatHistory {
 		initializeChatLedger(sql)
 		this.sql = sql
 		this.inbox = new ChatInbox(sql)
-		this.outbox = new ChatOutbox(sql)
+		this.outbox = new ChatOutbox(sql, this.inbox)
 	}
 
 	get head() {

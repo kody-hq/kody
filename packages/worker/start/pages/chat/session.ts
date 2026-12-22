@@ -304,16 +304,21 @@ export class ChatSession {
 	}
 
 	submit = async (action: ChatAction) => {
+		const before = this.state.snapshot.cursor
 		const result = await performChatAction(this.orgSlug, action)
 		if ('event' in result) this.event(result.event)
 		if ('trustedActorIds' in result)
 			this.publish({ trustedActorIds: result.trustedActorIds })
 		if ('notificationMode' in result) {
 			this.unreadRevision++
-			this.seenThrough = this.state.snapshot.cursor
+			// A socket can deliver a new alert before the response to unmute.
+			// Never consume it by copying the newest local cursor here.
+			this.seenThrough = result.unreadCount
+				? 0
+				: Math.min(result.cursor ?? before, this.state.snapshot.cursor)
 			this.publish({
 				notificationMode: result.notificationMode,
-				unreadCount: 0,
+				unreadCount: result.unreadCount ?? 0,
 			})
 		}
 		return result

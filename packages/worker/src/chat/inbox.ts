@@ -2,7 +2,16 @@ import type { ChatEvent, ChatNotificationMode } from '#universal/kody-chat.ts'
 import type { ChatViewer } from './access.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 
-type Preference = { mode: ChatNotificationMode; seen: number; since: number }
+type Preference = {
+	mode: ChatNotificationMode
+	seen: number
+	since: number
+	allSince: number
+}
+
+// Existing room subscriptions used a single cutoff for both kinds of alert.
+const preferences = `SELECT s.mode,s.seen,s.since,coalesce(a.since,s.since) AS allSince
+	FROM subscriptions s LEFT JOIN all_messages_since a ON a.actor=s.actor`
 
 export class ChatInbox {
 	private readonly sql: SqlStorage
@@ -12,18 +21,20 @@ export class ChatInbox {
 
 	preference(viewer: ChatViewer): Preference {
 		if (!viewer.room.actions.includes('subscribe'))
-			return { mode: 'muted', seen: 0, since: 0 }
+			return { mode: 'muted', seen: 0, since: 0, allSince: 0 }
 		return (
 			this.sql
-				.exec<Preference>(
-					'SELECT mode,seen,since FROM subscriptions WHERE actor=?',
-					viewer.actor.id,
-				)
-				.toArray()[0] ?? { mode: 'mentions', seen: 0, since: 0 }
+				.exec<Preference>(preferences + ' WHERE s.actor=?', viewer.actor.id)
+				.toArray()[0] ?? { mode: 'mentions', seen: 0, since: 0, allSince: 0 }
 		)
 	}
 
 	subscribe(viewer: ChatViewer, mode: ChatNotificationMode, cursor: number) {
+		const previous = this.preference(viewer)
+		// Switching between Mentions and All keeps the targeted feed intact.
+		// Only unmuting starts that feed over. Seen is independent of both.
+		const since =
+			mode === 'muted' || previous.mode === 'muted' ? cursor : previous.since
 		this.sql.exec(
 			`INSERT INTO subscriptions(actor,person,human,mode,since) VALUES(?,?,?,?,?)
 			ON CONFLICT(actor) DO UPDATE SET mode=excluded.mode,since=excluded.since
@@ -32,9 +43,27 @@ export class ChatInbox {
 			viewer.userId,
 			Number(viewer.actor.kind === 'human'),
 			mode,
-			cursor,
+			since,
 		)
-		return { notificationMode: mode }
+		if (mode === 'all' && previous.mode !== 'all') {
+			this.sql.exec(
+				'INSERT OR REPLACE INTO all_messages_since(actor,since) VALUES (?,?)',
+				viewer.actor.id,
+				cursor,
+			)
+		}
+		return { notificationMode: mode, cursor, unreadCount: this.unread(viewer) }
+	}
+
+	/** A delayed browser notice must still match the human's current opt-in.
+	 * Agent subscriptions and package deliveries have their own lifetimes. */
+	acceptsPush(person: string, sequence: number, broadcast: boolean) {
+		const current = this.sql
+			.exec<Preference>(preferences + ' WHERE s.human=1 AND s.person=?', person)
+			.toArray()[0]
+		if (!current) return !broadcast
+		if (current.mode === 'muted' || sequence <= current.since) return false
+		return !broadcast || (current.mode === 'all' && sequence > current.allSince)
 	}
 
 	markSeen(viewer: ChatViewer, sequence: number, head: number) {
@@ -55,12 +84,17 @@ export class ChatInbox {
 
 	/** All messages is prospective. Reading history never changes a subscription or a seen cursor. */
 	filter(viewer: ChatViewer, preference = this.preference(viewer)) {
-		const { mode, since } = preference
+		const { mode, since, allSince } = preference
 		if (mode === 'muted') return { sql: '0', args: [] }
 		const targeted = 'sequence IN (SELECT sequence FROM alerts WHERE person=?)'
 		return {
-			sql: `author<>? AND sequence>? AND (${targeted} ${mode === 'all' ? "OR kind='message'" : ''})`,
-			args: [viewer.actor.id, since, viewer.userId],
+			sql: `author<>? AND sequence>? AND (${targeted} ${mode === 'all' ? "OR (kind='message' AND sequence>?)" : ''})`,
+			args: [
+				viewer.actor.id,
+				since,
+				viewer.userId,
+				...(mode === 'all' ? [allSince] : []),
+			],
 		}
 	}
 

@@ -326,6 +326,70 @@ test('browser preferences and devices gate each reason and only generic copy rea
 	])
 })
 
+function pushLedger() {
+	const ledger = new DatabaseSync(':memory:')
+	ledger.exec(`
+		CREATE TABLE outbox (id INTEGER PRIMARY KEY, notice TEXT);
+		CREATE TABLE questions (target INTEGER PRIMARY KEY, person TEXT);
+		CREATE TABLE subscriptions (actor TEXT PRIMARY KEY,person TEXT,human INTEGER,mode TEXT,since INTEGER,seen INTEGER DEFAULT 0);
+		CREATE TABLE all_messages_since (actor TEXT PRIMARY KEY,since INTEGER);
+		INSERT INTO subscriptions VALUES('human-reader','reader',1,'all',0,0);
+	`)
+	return ledger
+}
+
+test.each(['muted', 'unmuted', 'mentions', 'refollowed'] as const)(
+	'queued browser pushes honor a later change to %s without dropping automation events',
+	async (mode) => {
+		using data = setup()
+		using ledger = pushLedger()
+		const { db, env, subscribe, alert } = data
+		await subscribe('reader')
+		await setNotificationCategory(db, {
+			userId: 'reader',
+			categoryId: 'chat',
+			enabled: true,
+		})
+		const enqueue = vi.fn(async () => {})
+		enqueue.mockRejectedValueOnce(new Error('Queue unavailable'))
+		Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send: enqueue } })
+		const outbox = new ChatOutbox(doSqlFromSqlite(ledger) as SqlStorage)
+		const { sequence } = alert
+		const coordinates = { orgId, roomId, sequence }
+		const notice = (channel: string, payload: Record<string, unknown>) =>
+			ledger
+				.prepare('INSERT INTO outbox(notice) VALUES(?)')
+				.run(JSON.stringify({ channel, data: { ...coordinates, ...payload } }))
+		notice('automation', {
+			actorId: 'author',
+			type: 'message',
+			emittedAt: new Date().toISOString(),
+		})
+		const targeted = mode === 'muted' || mode === 'unmuted'
+		notice('browser', {
+			orgSlug,
+			recipientUserIds: ['reader'],
+			reason: targeted ? 'mention' : 'message',
+			question: targeted ? { userId: 'reader', approval: true } : undefined,
+		})
+		await expect(outbox.flush(env)).rejects.toThrow('Queue unavailable')
+		ledger
+			.prepare('UPDATE subscriptions SET mode=?,since=?')
+			.run(
+				mode === 'refollowed' ? 'all' : mode === 'muted' ? 'muted' : 'mentions',
+				mode === 'unmuted' ? sequence : 0,
+			)
+		if (mode === 'refollowed')
+			ledger
+				.prepare("INSERT INTO all_messages_since VALUES ('human-reader',?)")
+				.run(sequence)
+		await outbox.flush(env)
+		expect(enqueue).toHaveBeenCalledTimes(2)
+		expect(sendWebPush).not.toHaveBeenCalled()
+		expect(outbox.pending()).toBe(false)
+	},
+)
+
 test('a threaded approval offers review only to its recorded recipient and keeps private content out of push', async () => {
 	using data = setup()
 	const { sqlite, db, env, subscribe } = data
@@ -349,11 +413,7 @@ test('a threaded approval offers review only to its recorded recipient and keeps
 			enabled: true,
 		})
 	}
-	using ledger = new DatabaseSync(':memory:')
-	ledger.exec(`
-		CREATE TABLE outbox (id INTEGER PRIMARY KEY, notice TEXT);
-		CREATE TABLE questions (target INTEGER PRIMARY KEY, person TEXT);
-	`)
+	using ledger = pushLedger()
 	ledger.prepare('INSERT INTO questions VALUES (12, ?)').run(recipient)
 	const outbox = new ChatOutbox(doSqlFromSqlite(ledger) as SqlStorage)
 	const actor = {

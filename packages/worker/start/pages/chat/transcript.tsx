@@ -298,6 +298,7 @@ export function Transcript({
 			clearTimeout(timer)
 			if (
 				(!latestMessage && !hasUnread) ||
+				snapshot.notificationMode === 'muted' ||
 				linked ||
 				thread ||
 				!atEnd ||
@@ -335,7 +336,15 @@ export function Transcript({
 			document.removeEventListener('visibilitychange', schedule)
 			document.removeEventListener('focusin', schedule)
 		}
-	}, [session, atEnd, latestMessage, hasUnread, linked, thread])
+	}, [
+		session,
+		atEnd,
+		latestMessage,
+		hasUnread,
+		snapshot.notificationMode,
+		linked,
+		thread,
+	])
 
 	function older() {
 		const node = view.current

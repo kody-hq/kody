@@ -390,7 +390,11 @@ export type ChatActionResult =
 	| { event: ChatEvent }
 	| { href: string }
 	| { trustedActorIds: Array<string> }
-	| { notificationMode: ChatNotificationMode }
+	| {
+			notificationMode: ChatNotificationMode
+			cursor: number
+			unreadCount: number
+	  }
 	| { unreadCount: number }
 	| { id: string; nextOffset: number; complete: boolean }
 	| { error: string }
