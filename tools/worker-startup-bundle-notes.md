@@ -46,6 +46,13 @@ admission keys. This is incident-fix serving code with no dependency to defer.
 Main had grown to within a few KB of the old ceiling, so the new one leaves
 about 100 KB, still under the earlier 37_100_000.
 
+The 46 audience pages brought the measured server build to 37_998_297 bytes
+across 2,002 modules. The 46 page chunks, their shared frame and registry
+account for 1_141_733 bytes. Each page loads separately and renders on the
+server so the story is readable without JavaScript. The illustrations ship as
+static WebP assets. The new `originTotalServerBytes` ceiling of 38_150_000
+leaves about 152 KB of room. The startup entry budget stays the same.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

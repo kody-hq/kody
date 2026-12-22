@@ -1,0 +1,258 @@
+import { forAudiences } from '../packages/worker/universal/for-audiences.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+
+test('Solutions menu switches categories on desktop', async ({ page }) => {
+	// The narrowest width that shows the desktop nav.
+	await page.setViewportSize({ width: 821, height: 800 })
+	await page.goto('/')
+	await waitForClientHydration(page)
+
+	const nav = page.getByRole('navigation', { name: 'Main' })
+	expect(
+		await nav.evaluate((node) => node.scrollWidth <= node.clientWidth),
+	).toBe(true)
+
+	const trigger = nav.getByRole('button', {
+		name: 'Solutions menu',
+		exact: true,
+	})
+	await trigger.focus()
+	await page.keyboard.press('Enter')
+	const business = nav.getByRole('link', { name: 'Business', exact: true })
+	const internalTools = nav.getByRole('link', { name: 'Internal tools' })
+	await expect(business).toBeVisible()
+	await expect(internalTools).toBeHidden()
+
+	await nav.getByRole('button', { name: 'Teams' }).press('Enter')
+	await expect(internalTools).toBeVisible()
+	await expect(business).toBeHidden()
+
+	await page.keyboard.press('Escape')
+	await expect(trigger).toBeFocused()
+	await expect(internalTools).toBeHidden()
+
+	await nav.getByRole('link', { name: 'Solutions', exact: true }).hover()
+	await expect(business).toBeVisible()
+	await nav.getByRole('button', { name: 'Teams' }).hover()
+	await internalTools.click()
+	await expect(page).toHaveURL(/\/for\/internal-tools$/)
+	await expect(internalTools).toBeHidden()
+})
+
+test('Solutions menu nests categories on mobile', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto('/')
+	await waitForClientHydration(page)
+
+	await page.getByRole('button', { name: 'Menu', exact: true }).click()
+	const menu = page.locator('#site-menu')
+	await menu.getByLabel('Solutions menu', { exact: true }).click()
+	const internalTools = menu.getByRole('link', { name: 'Internal tools' })
+	await expect(internalTools).toBeHidden()
+	await menu.locator('summary', { hasText: 'Teams' }).click()
+	await internalTools.click()
+	await expect(page).toHaveURL(/\/for\/internal-tools$/)
+	await expect(menu).toBeHidden()
+	await page.getByRole('button', { name: 'Menu', exact: true }).click()
+	await menu.getByLabel('Solutions menu', { exact: true }).click()
+	await menu.locator('summary', { hasText: 'Teams' }).click()
+	await internalTools.click()
+	await expect(menu).toBeHidden()
+	await expect(menu.locator('details[open]')).toHaveCount(0)
+})
+
+test('every audience page is readable without JavaScript', async ({
+	request,
+}) => {
+	test.setTimeout(180_000)
+	for (const audience of forAudiences) {
+		const response = await request.get(`/for/${audience.slug}`)
+		expect(response.status(), audience.slug).toBe(200)
+		const html = await response.text()
+		expect(html, audience.slug).toContain('Copy this for your agent')
+		// A suspended page streams into a hidden element that only a script
+		// reveals.
+		expect(html, audience.slug).not.toContain('<div hidden id="S:')
+	}
+	expect((await request.get('/for/nobody')).status()).toBe(404)
+})
+
+test('copy includes the request and all the instructions shown in the preview', async ({
+	page,
+	context,
+	request: http,
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+	await page.goto('/for/landscapers')
+	await waitForClientHydration(page)
+	const preview = page.getByText('Review the full prompt', { exact: true })
+	await preview.click()
+	const request = page.locator('article blockquote').last()
+	const details = page.locator('article details').filter({ has: preview })
+	const paragraphs = await details.locator('p').allInnerTexts()
+	expect(paragraphs.join(' ')).toContain('narrow gate')
+	const expected = [await request.innerText(), ...paragraphs].join('\n\n')
+	const markdown = await (await http.get('/for/landscapers.md')).text()
+	expect(markdown).toContain(expected)
+	await preview.click()
+	await page.getByRole('button', { name: 'Copy this for your agent' }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toBe(expected)
+})
+
+test('the homepage leads to the complete Solutions directory without JavaScript', async ({
+	browser,
+}) => {
+	const page = await browser.newPage({ javaScriptEnabled: false })
+	try {
+		await page.goto('/')
+		const links = page.locator('.landing-solutions')
+		for (const path of [
+			'/for/landscapers',
+			'/for/game-developers',
+			'/for/software-agencies',
+			'/solutions',
+		]) {
+			await expect(links.locator(`a[href="${path}"]`)).toBeVisible()
+		}
+		await links.locator('a[href="/solutions"]').click()
+		await expect(page).toHaveURL(/\/solutions$/)
+		await expect(
+			page.locator('link[rel="alternate"][type="text/markdown"]'),
+		).toHaveAttribute('href', /\/solutions\.md$/)
+		const items = page.locator('article section a')
+		expect(
+			(
+				await items.evaluateAll((nodes) =>
+					nodes.map((node) => node.getAttribute('href')),
+				)
+			).sort(),
+		).toEqual(
+			[
+				'/for/business',
+				'/for/internal-tools',
+				...forAudiences.map((a) => '/for/' + a.slug),
+			].sort(),
+		)
+	} finally {
+		await page.close()
+	}
+})
+
+test('agents can follow the Markdown directory to every solution', async ({
+	request,
+}) => {
+	test.setTimeout(180_000)
+	const markdown = async (path: string, negotiate = false) => {
+		const response = await request.get(path, {
+			headers: { Accept: negotiate ? 'text/markdown' : '*/*' },
+		})
+		expect(response.status(), path).toBe(200)
+		expect(response.headers()['content-type'], path).toContain('text/markdown')
+		if (negotiate)
+			expect(response.headers().vary?.toLowerCase(), path).toContain('accept')
+		return response.text()
+	}
+	expect(await markdown('/', true)).toContain('/solutions.md)')
+	const index = await markdown('/solutions.md')
+	expect(await markdown('/solutions', true)).toBe(index)
+	const llms = await (await request.get('/llms.txt')).text()
+	const solutions = llms.split('## Solutions\n')[1]?.split('\n## ')[0]
+	expect(solutions).toContain('/solutions.md)')
+	const sitemap = await (await request.get('/sitemap.xml')).text()
+	expect(sitemap).toContain('/solutions</loc>')
+	for (const slug of [
+		'business',
+		'internal-tools',
+		...forAudiences.map((a) => a.slug),
+	]) {
+		const path = '/for/' + slug
+		expect(index).toContain(path + '.md)')
+		expect(solutions).toContain(path + ')')
+		expect(sitemap).toContain(path + '</loc>')
+		const text = await markdown(path + '.md')
+		expect(await markdown(path, true), path).toBe(text)
+		expect(text).toContain('## Example workflows')
+		expect(text).toContain('## Tools and integrations')
+		expect(text).toContain('## Starter prompt')
+	}
+	expect((await request.get('/for/nobody.md')).status()).toBe(404)
+})
+
+for (const width of [821, 390]) {
+	test(`Solutions comes before Features and both labels navigate at ${width}px`, async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width, height: 844 })
+		await page.goto('/')
+		await waitForClientHydration(page)
+		for (const [name, href] of [
+			['Solutions', '/solutions'],
+			['Features', '/features'],
+		] as const) {
+			if (width === 390)
+				await page.getByRole('button', { name: 'Menu', exact: true }).click()
+			const nav =
+				width === 390
+					? page.locator('#site-menu')
+					: page.getByRole('navigation', { name: 'Main' })
+			await expect(
+				nav.getByRole('link', { name: /^(Solutions|Features)$/ }),
+			).toHaveText(['Solutions', 'Features'])
+			const label = nav.getByRole('link', { name, exact: true })
+			await expect(label).toHaveAttribute('href', href)
+			await label.click()
+			await expect(page).toHaveURL(new RegExp(href + '$'))
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+			await expect(
+				page.locator(
+					'#for-navigation:popover-open, #features-navigation:popover-open, #site-menu:popover-open',
+				),
+			).toHaveCount(0)
+		}
+	})
+}
+
+test('Features arrow opens the dropdown independently of the overview link', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await waitForClientHydration(page)
+	const nav = page.getByRole('navigation', { name: 'Main' })
+	const trigger = nav.getByRole('button', { name: 'Features menu' })
+	await trigger.press('Enter')
+	const overview = nav.getByRole('link', { name: 'Explore all features' })
+	await expect(overview).toBeVisible()
+	await trigger.press('Escape')
+	await expect(overview).toBeHidden()
+	await expect(trigger).toBeFocused()
+	await nav.getByRole('link', { name: 'Features', exact: true }).hover()
+	await expect(overview).toBeVisible()
+})
+
+test('shop links open the matching reply on a fresh visit', async ({
+	page,
+}) => {
+	await page.goto('/for/small-business')
+	await waitForClientHydration(page)
+	await page.locator('a[href="#shop-baker"]').click()
+	await expect(page).toHaveURL(/#shop-baker$/)
+	const baker = page.locator('#shop-baker')
+	await expect
+		.poll(() =>
+			baker.evaluate((button) => {
+				const { left, top, width } = button.getBoundingClientRect()
+				return button.contains(
+					document.elementFromPoint(left + width / 2, top + 4),
+				)
+			}),
+		)
+		.toBe(true)
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(page.locator('#shop-baker')).toHaveAttribute(
+		'aria-pressed',
+		'true',
+	)
+})
