@@ -240,7 +240,10 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 				emptyLabel={
 					rows.length > 0
 						? 'No one matches these filters.'
-						: 'No grants yet. Use Give someone access above, or invite someone to a package.'
+						: data.people.length > 0
+							? 'No grants yet. Use Give someone access above, or invite someone to a package.'
+							: // The picker only renders when there is someone to pick.
+								'No grants yet. Invite someone to a package to share it.'
 				}
 				dataControls={{
 					state: {
@@ -256,60 +259,63 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 					},
 				}}
 				toolbar={
-					<>
-						<RecordTableSearch
-							label="Search people and teams"
-							placeholder="Search people or teams"
-							value={query}
-							onInput={(value) => {
-								setQuery(value)
-								setPage(0)
-							}}
-						/>
-						<RecordTableSelect
-							label="Filter by who"
-							value={kind}
-							onChange={(value) => {
-								setKind(value as '' | GrantSubjectKind)
-								setPage(0)
-							}}
-						>
-							{subjectKindFilters.map((option) => (
-								<option key={option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</RecordTableSelect>
-						<RecordTableSelect
-							label="Filter by resource type"
-							value={type}
-							onChange={(value) => {
-								setType(value)
-								setPage(0)
-							}}
-						>
-							{resourceTypeFilters.map((option) => (
-								<option key={option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</RecordTableSelect>
-						{filtered ? (
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								onClick={() => {
-									setQuery('')
-									setKind('')
-									setType('')
+					// Nothing to search or filter until someone has access.
+					rows.length === 0 && !filtered ? undefined : (
+						<>
+							<RecordTableSearch
+								label="Search people and teams"
+								placeholder="Search people or teams"
+								value={query}
+								onInput={(value) => {
+									setQuery(value)
+									setPage(0)
+								}}
+							/>
+							<RecordTableSelect
+								label="Filter by who"
+								value={kind}
+								onChange={(value) => {
+									setKind(value as '' | GrantSubjectKind)
 									setPage(0)
 								}}
 							>
-								Clear filters
-							</Button>
-						) : null}
-					</>
+								{subjectKindFilters.map((option) => (
+									<option key={option.value} value={option.value}>
+										{option.label}
+									</option>
+								))}
+							</RecordTableSelect>
+							<RecordTableSelect
+								label="Filter by resource type"
+								value={type}
+								onChange={(value) => {
+									setType(value)
+									setPage(0)
+								}}
+							>
+								{resourceTypeFilters.map((option) => (
+									<option key={option.value} value={option.value}>
+										{option.label}
+									</option>
+								))}
+							</RecordTableSelect>
+							{filtered ? (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									onClick={() => {
+										setQuery('')
+										setKind('')
+										setType('')
+										setPage(0)
+									}}
+								>
+									Clear filters
+								</Button>
+							) : null}
+						</>
+					)
 				}
 			/>
 		</AccountManagementPanel>
