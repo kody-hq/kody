@@ -260,6 +260,9 @@ export default defineConfig(async ({ command }) => {
 					rolldownOptions: {
 						output: {
 							sourcemapExcludeSources: true,
+							// `@__PURE__` hints only steer tree shaking, which is done by
+							// now. Dropping them frees isolate heap; licenses stay.
+							comments: { annotation: false, legal: true },
 							// workerd keeps every module's source text on the isolate
 							// heap and V8 doubles any source holding a character above
 							// U+00FF. Escaping them (and dropping whitespace) took the
