@@ -5,6 +5,7 @@ import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
+	findExactServingRollback,
 	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
 	scanLegacyPlaceholderSites,
@@ -112,7 +113,18 @@ export async function checkLegacyPlaceholderPublish(input: {
 			reportHandledError('legacy-placeholder-publish-baseline', error)
 		}
 	}
-	return decideLegacyPlaceholderPublish(next, serving)
+	const decision = decideLegacyPlaceholderPublish(next, serving)
+	if (
+		decision?.block &&
+		next.complete &&
+		(await findExactServingRollback(input)).kind === 'match'
+	) {
+		return {
+			block: false,
+			message: `This publish restores a previously serving source snapshot. ${migrationHint}`,
+		}
+	}
+	return decision
 }
 
 export function legacyPlaceholderPublishNotice(
