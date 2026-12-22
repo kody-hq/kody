@@ -4,10 +4,12 @@ import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
 } from '#worker/orgs/org-audit-outbox.ts'
+import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
 	findExactServingRollback,
 	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
+	scanLegacyPlaceholderSites,
 } from './legacy-migration-sites.ts'
 
 const livePackageSource = `
@@ -68,11 +70,20 @@ export async function planServingLegacyMigrationApprovals(input: {
 		manifest_path: next.manifestPath,
 		source_root: next.sourceRoot,
 	}
-	const rollbackCommit = await findExactServingRollback({
+	const rollback = await findExactServingRollback({
 		env,
 		source: nextSource,
 		files: next.files,
 	})
+	if (rollback.kind === 'unavailable') {
+		const { files } = packageSourceFiles({
+			source: nextSource,
+			files: next.files,
+		})
+		const scan = await scanLegacyPlaceholderSites(files)
+		if (!scan.complete || scan.sites.size > 0)
+			throw new Error('Could not verify legacy credential rollback history.')
+	}
 	const db = env.APP_DB
 	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
 		AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)`
@@ -97,7 +108,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 				from,
 				needKeys === null ? null : JSON.stringify(needKeys),
 			)
-	if (rollbackCommit) return [copyPending(rollbackCommit, null)]
+	if (rollback.kind === 'match') return [copyPending(rollback.commit, null)]
 	if (!baseline) return []
 	const evidence = await readLegacyMigrationEvidence({
 		env,

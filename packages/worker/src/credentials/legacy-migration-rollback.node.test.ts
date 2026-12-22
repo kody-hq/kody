@@ -158,6 +158,11 @@ test('a non-app package can restore its previous serving snapshot without inheri
 	).resolves.toMatchObject({ block: true })
 	await publish('commit-c')
 	await write('commit-c', original)
+	await expect(advance('commit-c', unreadableHistory)).rejects.toThrow(
+		'Could not verify legacy credential rollback history.',
+	)
+	expect((await readSource()).serving_commit).toBe('commit-b')
+	await expect(pending()).resolves.toEqual(new Set(['mail', 'other']))
 	await expect(advance('commit-c')).resolves.toBe(true)
 	await expect(pending()).resolves.toEqual(new Set(['other']))
 })

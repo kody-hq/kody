@@ -117,7 +117,7 @@ export async function checkLegacyPlaceholderPublish(input: {
 	if (
 		decision?.block &&
 		next.complete &&
-		(await findExactServingRollback(input))
+		(await findExactServingRollback(input)).kind === 'match'
 	) {
 		return {
 			block: false,

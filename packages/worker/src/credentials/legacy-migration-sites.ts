@@ -56,7 +56,7 @@ export async function findExactServingRollback(input: {
 	files: Record<string, string>
 }) {
 	const { source } = input
-	if (!source.serving_commit) return null
+	if (!source.serving_commit) return { kind: 'no_match' } as const
 	try {
 		const history = await input.env.APP_DB.prepare(
 			`SELECT previous_serving_commit FROM entity_sources
@@ -72,23 +72,24 @@ export async function findExactServingRollback(input: {
 				source.serving_commit,
 			)
 			.first<{ previous_serving_commit: string }>()
-		if (!history) return null
+		if (!history) return { kind: 'no_match' } as const
 		const prior = await readLegacyPlaceholderBaseline({
 			...input,
 			servingCommit: history.previous_serving_commit,
 		})
+		if (!prior) return { kind: 'unavailable' } as const
 		if (
-			prior?.repoId !== source.repo_id ||
+			prior.repoId !== source.repo_id ||
 			prior.entityId !== source.entity_id ||
 			prior.manifestPath !== source.manifest_path ||
 			prior.sourceRoot !== source.source_root ||
 			!publishedSourceSnapshotFilesMatch(prior, input.files)
 		)
-			return null
-		return history.previous_serving_commit
+			return { kind: 'no_match' } as const
+		return { kind: 'match', commit: history.previous_serving_commit } as const
 	} catch (error) {
 		reportHandledError('legacy-placeholder-publish-rollback', error)
-		return null
+		return { kind: 'unavailable' } as const
 	}
 }
 
