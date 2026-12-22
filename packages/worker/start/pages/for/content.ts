@@ -1,7 +1,7 @@
 type ForLedgerRow = {
 	/** The product, or a category when no single product fits. */
 	name: string
-	/** Published price with its unit, exactly as the vendor states it. */
+	/** Published price or billing terms, including the plan and unit when applicable. */
 	price?: string
 	/** What people buy it for. */
 	job: string
@@ -21,7 +21,7 @@ type Close = {
 	title: string
 	/** How the first request grows into software for the rest of the job. */
 	growth: string
-	/** First-person request in the reader's words. Shown and copied. */
+	/** Short request shown to the reader and copied with the full instructions. */
 	prompt: string
 	onboardingHref?: string
 	requirements: string
