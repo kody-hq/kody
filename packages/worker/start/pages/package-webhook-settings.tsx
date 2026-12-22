@@ -185,7 +185,15 @@ export function PackageWebhookSettings({
 	return (
 		<div
 			ref={observeSection}
-			css={{ minBlockSize: 'clamp(20rem, calc(49rem - 36vw), 40rem)' }}
+			// Hold room for the card only while it loads. Kept after load, the
+			// reservation outgrows a short card on a phone and leaves a blank
+			// gap above Agent sessions.
+			css={{
+				minBlockSize:
+					status === 'loading'
+						? 'clamp(20rem, calc(49rem - 36vw), 40rem)'
+						: undefined,
+			}}
 		>
 			<AccountManagementPanel
 				id={packageWebhooksSectionId}
