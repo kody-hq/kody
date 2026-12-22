@@ -730,7 +730,7 @@ test.each([
 			.prepare('UPDATE entity_sources SET serving_commit = NULL WHERE id = ?')
 			.bind(sourceId)
 			.run()
-	const nextFiles = { ...migrated.files }
+	const nextFiles: Record<string, string> = { ...migrated.files }
 	if (
 		[
 			'renamed need',
