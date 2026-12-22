@@ -84,7 +84,7 @@ const proxyGetHeadPattern = new RegExp(
 	String.raw`get\(${identifierSource}, (${identifierSource}), ${identifierSource}\) \{[ \t]*\n`,
 )
 const boundCreatorCallPattern =
-	/__kodyCreatePackageBound[A-Za-z]+\d*\(("[^"\n]*")\)/g
+	/(?:__kodyCreatePackageBound[A-Za-z]+|__kodyBindWorkflows)\d*\(("[^"\n]*")\)/g
 const boundCreatorNamePattern = /^__kodyCreatePackageBound[A-Za-z]+$/
 
 /** Shared-runtime imports a facade must bind, and the creator for each. */
@@ -92,7 +92,7 @@ const facadeRepairCreators: Record<string, string> = {
 	createAuthenticatedFetch: '__kodyCreatePackageBoundAuthenticatedFetch',
 	oauthClientCredentials: '__kodyCreatePackageBoundOauthClientCredentials',
 	packageContext: '__kodyCreatePackageBoundPackageContext',
-	workflows: '__kodyCreatePackageBoundWorkflows',
+	workflows: '__kodyBindWorkflows',
 }
 
 function moduleSource(module: WorkerLoaderModules[string]) {

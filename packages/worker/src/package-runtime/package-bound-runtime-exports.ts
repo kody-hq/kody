@@ -33,7 +33,7 @@ export const packageBoundRuntimeExports = [
 	{ name: 'events', creator: '__kodyCreatePackageBoundEvents' },
 	{
 		name: 'workflows',
-		creator: '__kodyCreatePackageBoundWorkflows',
+		creator: '__kodyBindWorkflows',
 		local: true,
 	},
 ] as const

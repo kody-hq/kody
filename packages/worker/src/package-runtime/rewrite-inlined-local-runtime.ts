@@ -262,7 +262,10 @@ const packageBoundFactoryPatterns: ReadonlyArray<{
 		kind: 'oauthClientCredentials',
 		rhs: /__kodyCreatePackageBoundOauthClientCredentials\d*\s*\(/,
 	},
-	{ kind: 'workflows', rhs: /__kodyCreatePackageBoundWorkflows\d*\s*\(/ },
+	{
+		kind: 'workflows',
+		rhs: /(?:__kodyCreatePackageBoundWorkflows|__kodyBindWorkflows)\d*\s*\(/,
+	},
 ]
 
 /**

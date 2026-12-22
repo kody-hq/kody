@@ -103,7 +103,7 @@ test('binds workflows in a stored dependency facade', () => {
 		allowedPackageIds: new Set(['pkg-dependency']),
 	})
 	expect(repaired).toContain(
-		'var workflows2 = __kodyCreatePackageBoundWorkflows("pkg-dependency");',
+		'var workflows2 = __kodyBindWorkflows("pkg-dependency");',
 	)
 	expect(repaired).toContain('workflows: workflows2')
 	expect(repaired).not.toContain('workflows as workflows2')

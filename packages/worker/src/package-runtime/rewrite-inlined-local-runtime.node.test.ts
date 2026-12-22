@@ -82,7 +82,7 @@ test.each([
 			.replace(
 				'var __kodyPackageRuntimeDefault',
 				`${entryWorkflows ? `var ${entryWorkflows} = __kodyCreatePackageBoundWorkflows("${packageId}");\n` : ''}
-var ${dependencyWorkflows} = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");
+var ${dependencyWorkflows} = __kodyBindWorkflows2("${dependencyPackageId}");
 var __kodyPackageRuntimeDefault`,
 			)
 			.replace(
