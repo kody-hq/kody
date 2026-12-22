@@ -25,6 +25,12 @@ on:
       validate_run_id:
         description: Successful main Validate run ID for this commit (optional)
         type: string
+      candidate_platform_tag:
+        description:
+          Approve one new platform class migration on the CI candidate only
+          (exact tag)
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -417,6 +423,28 @@ jobs:
           tar -xzf .tmp/release-download/worker-release.tar.gz -C .tmp/worker-release
           node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
 
+      - name: Authorize an isolated candidate platform migration
+        id: approve_candidate_platform
+        if:
+          github.event_name == 'workflow_dispatch' &&
+          inputs.candidate_platform_tag != '' && steps.tested_bundle.outcome ==
+          'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
+          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            encoded_actor="$(jq -rn --arg login "$actor" '$login | @uri')"
+            curl --silent --show-error --fail --max-time 20 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/collaborators/$encoded_actor/permission" |
+              jq -e '.role_name == "maintain" or .role_name == "admin"' >/dev/null ||
+              { echo "::error::Candidate migration requires maintain or admin permission."; exit 1; }
+          done
+
       - name: Deploy and probe the isolated candidate
         id: candidate_probe
         if:
@@ -432,6 +460,9 @@ jobs:
             ${{ secrets.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN }}
           RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          APPROVED_CANDIDATE_PLATFORM_TAG:
+            ${{ steps.approve_candidate_platform.outcome == 'success' &&
+            inputs.candidate_platform_tag || '' }}
         run: node tools/ci/worker-release-rehearsal.ts gate .tmp/worker-release
 
       # Provision these before origin, which binds them as services.
