@@ -11,6 +11,7 @@ import {
 	parseIntegrationTokenPlaceholders,
 	parseSecretPlaceholders,
 } from '#worker/secrets/placeholders.ts'
+import { packageHasImplicitUserSecretReadAccess } from '#worker/secrets/package-access.ts'
 import { findSecretUseMetadata } from '#worker/secrets/service.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { findCredentialById } from './credential-candidates.ts'
@@ -173,7 +174,16 @@ export async function proveLegacyMigrationBindings(input: {
 			if (
 				!found ||
 				(found.scope !== 'package' &&
-					!found.allowedPackages.includes(source.entity_id))
+					!found.allowedPackages.includes(source.entity_id) &&
+					!(
+						found.scope === 'user' &&
+						found.allowedPackages.length === 0 &&
+						(await packageHasImplicitUserSecretReadAccess({
+							env,
+							userId: owner,
+							packageId: source.entity_id,
+						}))
+					))
 			)
 				continue
 			credentialId = found.credentialId

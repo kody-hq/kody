@@ -567,7 +567,7 @@ test.each([
 				bucket,
 				name,
 				JSON.stringify(hosts),
-				JSON.stringify([packageId]),
+				JSON.stringify(scenario === 'already declared' ? [] : [packageId]),
 				JSON.stringify(inject),
 				now,
 				scenario === 'new credential' ? '2999-01-01T00:00:00Z' : now,
