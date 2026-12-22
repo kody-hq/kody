@@ -38,6 +38,7 @@ import { cliClientIdMetadataPath } from '#worker/cli-client-metadata.ts'
 import {
 	buildMcpAuthContextCached,
 	buildMcpUserContextFromGrantProps,
+	buildMcpUserContextWithOrgBindingFromGrantProps,
 } from '#worker/mcp-auth-user-context.ts'
 import { evictMcpAuthCache } from '#worker/mcp-auth-cache.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
@@ -219,6 +220,37 @@ async function resolveOrgBindingForApiTokenRecord(input: {
 	return loadOrgBindingForOrg(input.db, input.userId, orgId)
 }
 
+// A room agent can send several parts per second. For a fixed profile, the
+// verified token already names both lookups. Read identity and membership
+// from one D1 snapshot, alongside the profile path. The latter is a hint for
+// attribution and grant prefetch. Authorization still rechecks every layer.
+async function loadTokenIdentity(env: Env, record: ApiTokenRecord) {
+	const userId = record.user_id
+	if (
+		!record.profile_id ||
+		record.org_binding === 'user' ||
+		record.created_via === 'cli-login'
+	) {
+		return {
+			context: await buildMcpUserContextFromGrantProps(env, { userId }),
+			fixedProfile: null,
+		}
+	}
+	const orgId = record.org_id.trim() || userId
+	const props = { userId, orgId }
+	const [identity, chain] = await Promise.all([
+		buildMcpUserContextWithOrgBindingFromGrantProps(env, props),
+		loadProfileChain(env.APP_DB, { orgId, profileId: record.profile_id }),
+	])
+	return {
+		context: identity?.context,
+		fixedProfile: {
+			binding: identity?.orgBinding,
+			path: chain.map((row) => row.id),
+		},
+	}
+}
+
 async function authenticateWithApiToken(input: {
 	token: string
 	request: Request
@@ -257,9 +289,10 @@ async function authenticateWithApiToken(input: {
 		)
 	}
 	const { record } = authentication
-	const authContext = await buildMcpUserContextFromGrantProps(input.env, {
-		userId: record.user_id,
-	})
+	const { context: authContext, fixedProfile } = await loadTokenIdentity(
+		input.env,
+		record,
+	)
 	if (!authContext)
 		throw unauthorized(
 			'Invalid API token.',
@@ -310,13 +343,15 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
-	const orgBinding = await resolveOrgBindingForApiTokenRecord({
-		db: input.env.APP_DB,
-		userId: authContext.user.userId,
-		personalOrgId: personalOrgIdForPerson(authContext.user),
-		record,
-		orgHint: input.orgHint,
-	})
+	const orgBinding = fixedProfile
+		? fixedProfile.binding
+		: await resolveOrgBindingForApiTokenRecord({
+				db: input.env.APP_DB,
+				userId: authContext.user.userId,
+				personalOrgId: personalOrgIdForPerson(authContext.user),
+				record,
+				orgHint: input.orgHint,
+			})
 	if (!orgBinding) {
 		recordKnownTokenDenial(
 			input,
@@ -348,6 +383,7 @@ async function authenticateWithApiToken(input: {
 	}
 	const profileChain =
 		cliProfile?.profileChain ??
+		fixedProfile?.path ??
 		(record.profile_id
 			? (
 					await loadProfileChain(input.env.APP_DB, {
