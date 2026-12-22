@@ -306,7 +306,7 @@ export function NavMenu(props: Props) {
 					{
 						'--panel-width':
 							'groups' in props.content
-								? 'min(48rem, calc(100vw - 2.5rem))'
+								? 'min(51rem, calc(100vw - 2.5rem))'
 								: 'min(36rem, calc(100vw - 2.5rem))',
 						'@supports (anchor-name: --a)': { positionAnchor: anchorName },
 					},
@@ -409,7 +409,7 @@ const visualCss: CSSObject = {
 }
 const groupsCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: '12rem 1fr',
+	gridTemplateColumns: 'max-content minmax(0, 1fr)',
 	gap: spacing.sm,
 }
 const railCss: CSSObject = {
@@ -423,7 +423,7 @@ const railButtonCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: spacing.sm,
+	gap: spacing.md,
 	minHeight: '44px',
 	padding: `0 ${spacing.md}`,
 	border: 0,
