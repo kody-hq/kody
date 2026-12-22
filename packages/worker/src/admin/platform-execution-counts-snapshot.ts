@@ -26,13 +26,13 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 export const platformExecutionCountsSnapshotKvKey =
 	'admin-platform-execution-counts:v1'
 
-export const platformExecutionCountsConcurrency = 8
+const platformExecutionCountsConcurrency = 8
 export const platformExecutionCountsMaxOrgsPerTick = 1_500
 
 const dailyWindowDays = 90
 const monthlyWindowMonths = 24
 
-export type PlatformExecutionCountsCompleteness = {
+type PlatformExecutionCountsCompleteness = {
 	orgsAttempted: number
 	orgsLoaded: number
 	complete: boolean

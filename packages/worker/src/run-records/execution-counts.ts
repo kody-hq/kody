@@ -34,7 +34,7 @@ export type ExecutionCountTotals = {
 	totalDurationMs: number
 }
 
-export type ExecutionCountByRanOn = ExecutionCountTotals & {
+type ExecutionCountByRanOn = ExecutionCountTotals & {
 	ranOn: string
 	kind: ExecutionLocationKind
 }
@@ -104,19 +104,19 @@ type ExecutionCountKey = {
 	durationMs: number
 }
 
-export function executionLocationKind(ranOn: string): ExecutionLocationKind {
+function executionLocationKind(ranOn: string): ExecutionLocationKind {
 	if (ranOn === 'local') return 'local'
 	if (ranOn.startsWith('context:')) return 'context'
 	return 'cloud'
 }
 
-export function isDurableExecutionCountSurface(
+function isDurableExecutionCountSurface(
 	surface: string,
 ): surface is DurableExecutionCountSurface {
 	return durableExecutionCountSurfaceSet.has(surface)
 }
 
-export function countsTowardDurableExecutions(run: {
+function countsTowardDurableExecutions(run: {
 	surface: RunSurface | string
 	parentRunId?: string | null
 }): boolean {
@@ -411,11 +411,6 @@ export function backfillExecutionCounts(sql: SqlStorage): string | null {
 		syncExecutionCount(sql, String(row.id))
 	}
 	return earliestDay
-}
-
-export function clearExecutionCountTables(sql: SqlStorage) {
-	sql.exec(`DELETE FROM execution_counts_lifetime`)
-	sql.exec(`DELETE FROM execution_day_counts`)
 }
 
 function matchesRanOnFilter(ranOn: string, filter: string | null): boolean {
