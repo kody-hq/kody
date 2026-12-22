@@ -570,7 +570,8 @@ export default {
 
 type Greeting = { name: string }
 const greeting: Greeting = { name: "browser" }
-export const mounted = render(greeting.name)`,
+const renderedGreeting = render(greeting.name)
+export { renderedGreeting as mounted }`,
 			'src/render.ts': `export function render(name: string) {
 	return \`hello \${name}\`
 }`,
@@ -590,9 +591,11 @@ export const mounted = render(greeting.name)`,
 		// Browser ESM: TypeScript stripped, relative graph inlined, no imports
 		// left for the browser to resolve, and the export surface preserved.
 		expect(code).not.toContain('type Greeting')
+		expect(code).not.toContain('renderedGreeting')
+		expect(code).not.toContain('// src/')
 		expect(code).not.toMatch(/\bimport\b/)
-		expect(code).toContain('hello ${name}')
-		expect(code).toMatch(/export\s*\{/)
+		expect(code).toContain('hello ')
+		expect(code).toMatch(/export\s*\{\s*\w+ as mounted\s*\}/)
 		expect((await buildClient()).mainModule).toBe(bundle.mainModule)
 
 		// Declared externals survive esbuild as bare imports for the page's
@@ -607,9 +610,9 @@ import { render } from './render.ts'
 export const mounted = render(String(html))`,
 		})
 		const externalCode = withExternals.modules[withExternals.mainModule]
-		expect(externalCode).toMatch(/from\s+"lit"/)
-		expect(externalCode).toContain('hello ${name}')
-		expect(externalCode).not.toMatch(/from\s+["']\.\/render/)
+		expect(externalCode).toMatch(/\bfrom\s*"lit"/)
+		expect(externalCode).toContain('hello ')
+		expect(externalCode).not.toMatch(/\bfrom\s*["']\.\/render/)
 
 		// Subpaths of a declared external stay external too, but a package that
 		// merely shares the prefix is not silently externalized: it is an
@@ -624,7 +627,7 @@ export const mounted = render(String(html))`,
 export const state = useState`,
 		})
 		expect(subpath.modules[subpath.mainModule]).toMatch(
-			/from\s+"preact\/hooks"/,
+			/\bfrom\s*"preact\/hooks"/,
 		)
 		await expect(
 			buildClient({
