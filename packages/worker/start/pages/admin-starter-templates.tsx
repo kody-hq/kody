@@ -881,6 +881,7 @@ export function AdminStarterTemplatesPage(props: {
 							<Button
 								type="button"
 								variant="primary"
+								size="sm"
 								disabled={isMutating}
 								onClick={() =>
 									void navigate(starterTemplatesRoute.buildNewHref(searchStr))

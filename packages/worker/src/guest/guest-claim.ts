@@ -367,7 +367,7 @@ export async function convertGuestInPlace(
 					'This guest account was already claimed.',
 				)
 			}
-			await maybeGrantSignupWelcomeCredits({ db, userId: orgId })
+			await maybeGrantSignupWelcomeCredits({ db, env, userId: orgId })
 			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',

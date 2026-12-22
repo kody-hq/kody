@@ -94,7 +94,8 @@ export function ExecutionContextsRoute(props: {
 	const desktop = useDesktopMachine()
 	if (!payload.enabled) {
 		return (
-			<AccountManagementShell layout="list" currentHref={currentHref}>
+			// One explainer panel, not a list: keep it at reading width.
+			<AccountManagementShell layout="detail" currentHref={currentHref}>
 				<AccountPageHeader
 					entity="execution-contexts"
 					title="Execution contexts"

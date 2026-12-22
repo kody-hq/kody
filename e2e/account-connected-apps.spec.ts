@@ -32,9 +32,7 @@ test('Connected apps loads each panel and revoke options when needed', async ({
 
 	await page.goto('/account/connected-apps')
 	await waitForClientHydration(page)
-	await expect(
-		page.getByText('You have no approvals to run apps as you.'),
-	).toBeVisible()
+	await expect(page.getByText(/No apps can run as you\./)).toBeVisible()
 	expect(sectionReads).toEqual([])
 
 	await page

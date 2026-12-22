@@ -1,7 +1,10 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { fileObjectReader } from '#worker/files/object-storage.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { buildCommunityIconR2Key } from '#worker/community/community-icon.ts'
 import {
@@ -16,6 +19,11 @@ import {
 	resolveMailboxEmailObjectRef,
 } from './mailbox-r2-references.ts'
 import type { AccountR2Binding, AccountR2ObjectRef } from './r2-inventory.ts'
+import {
+	countChatMediaRefs,
+	readChatMediaRef,
+	type ChatMediaPosition,
+} from './chat-export.ts'
 
 // v1 traversed D1 email rows, so its continuation cannot be translated to the
 // Mailbox keyset without risking duplicate bytes. Signed v1 cursors fail with
@@ -34,6 +42,7 @@ type R2ScanState =
 	| { stage: 'identity_icon'; afterRowid: number }
 	| { stage: 'mailbox_email_blob'; startAfter: string | null }
 	| { stage: 'file_blob'; startAfter: string | null }
+	| ({ stage: 'chat_blob' } & ChatMediaPosition)
 	| { stage: 'done' }
 
 type R2ObjectSource =
@@ -50,6 +59,7 @@ type R2ObjectSource =
 			repoId: string
 	  }
 	| { kind: 'file_blob' }
+	| ({ kind: 'chat_blob' } & ChatMediaPosition)
 	| AccountMailboxEmailObjectSource
 
 type StableR2Ref = AccountR2ObjectRef & { source: R2ObjectSource }
@@ -114,8 +124,14 @@ function isScanState(value: unknown): value is R2ScanState {
 	if (!value || typeof value !== 'object' || !('stage' in value)) return false
 	const stage = (value as { stage: unknown }).stage
 	if (stage === 'avatar' || stage === 'done') return true
-	if (stage === 'mailbox_email_blob' || stage === 'file_blob') {
+	if (
+		stage === 'mailbox_email_blob' ||
+		stage === 'file_blob' ||
+		stage === 'chat_blob'
+	) {
 		return (
+			(stage !== 'chat_blob' ||
+				('roomId' in value && typeof value.roomId === 'string')) &&
 			'startAfter' in value &&
 			((value as { startAfter: unknown }).startAfter === null ||
 				typeof (value as { startAfter: unknown }).startAfter === 'string')
@@ -173,6 +189,7 @@ function bucketFor(env: Env, binding: AccountR2Binding) {
 async function findNextRef(input: {
 	env: Env
 	userId: OwnerId
+	personUserId: PersonId
 	dbUserId: number
 	cursor: R2Cursor
 }): Promise<R2Cursor> {
@@ -402,8 +419,19 @@ async function findNextRef(input: {
 								},
 							},
 						}
-					: { v: accountR2CursorVersion, state: { stage: 'done' } }
+					: {
+							v: accountR2CursorVersion,
+							state: { stage: 'chat_blob', roomId: '', startAfter: null },
+						}
 				break
+			}
+			case 'chat_blob': {
+				const { ref, next } = await readChatMediaRef(input, cursor.state)
+				return {
+					v: accountR2CursorVersion,
+					state: next ? { stage: 'chat_blob', ...next } : { stage: 'done' },
+					...(ref ? { current: { ref, offset: 0 } } : {}),
+				}
 			}
 			case 'done': {
 				return cursor
@@ -422,8 +450,10 @@ async function findNextRef(input: {
 async function resolveCurrentRef(input: {
 	env: Env
 	userId: OwnerId
+	personUserId: PersonId
 	dbUserId: number
 	ref: StableR2Ref
+	fromCursor: boolean
 }): Promise<AccountR2ObjectRef | null> {
 	switch (input.ref.source.kind) {
 		case 'avatar': {
@@ -518,6 +548,15 @@ async function resolveCurrentRef(input: {
 				expectedKey: input.ref.key,
 			})
 		}
+		case 'chat_blob': {
+			// Fresh references were just read from the live room. Only a saved
+			// reference needs a second lookup to confirm it is still published.
+			const ref = input.fromCursor
+				? (await readChatMediaRef(input, input.ref.source)).ref
+				: input.ref
+			if (!ref || ref.key !== input.ref.key) return null
+			return { surfaceId: ref.surfaceId, binding: ref.binding, key: ref.key }
+		}
 		default: {
 			const exhaustive: never = input.ref.source
 			throw new Error(`Unhandled R2 source: ${JSON.stringify(exhaustive)}`)
@@ -545,29 +584,38 @@ function encodeBytesBase64(bytes: Uint8Array) {
 export async function readAccountR2ExportPage(input: {
 	env: Env
 	userId: OwnerId
+	personUserId: PersonId
 	dbUserId: number
 	startAfter?: string
 	warnings: Array<string>
 }) {
+	const previous = await decodeCursor(input.env, input.userId, input.startAfter)
 	const cursor = await findNextRef({
 		env: input.env,
 		userId: input.userId,
+		personUserId: input.personUserId,
 		dbUserId: input.dbUserId,
-		cursor: await decodeCursor(input.env, input.userId, input.startAfter),
+		cursor: previous,
 	})
 	if (!cursor.current) {
+		// A bounded scan through rooms with no media can still have more rooms.
+		const truncated = cursor.state.stage !== 'done'
 		return {
 			items: [] as Array<unknown>,
-			truncated: false,
-			nextStartAfter: null,
+			truncated,
+			nextStartAfter: truncated
+				? await encodeCursor(input.env, input.userId, cursor)
+				: null,
 		}
 	}
 	const current = cursor.current
 	const ref = await resolveCurrentRef({
 		env: input.env,
 		userId: input.userId,
+		personUserId: input.personUserId,
 		dbUserId: input.dbUserId,
 		ref: current.ref,
+		fromCursor: Boolean(previous.current || previous.pending),
 	})
 	const after = cursorAfterCurrent(cursor)
 	if (!ref) {
@@ -588,7 +636,7 @@ export async function readAccountR2ExportPage(input: {
 		}
 	}
 	const bucket =
-		ref.binding === 'FILE_BLOBS'
+		ref.surfaceId === 'file_revision'
 			? fileObjectReader(input.env, input.userId)
 			: bucketFor(input.env, ref.binding)
 	try {
@@ -702,15 +750,17 @@ export async function readAccountR2ExportPage(input: {
 export async function countAccountR2ObjectRefs(input: {
 	env: Env
 	userId: OwnerId
+	personUserId: PersonId
 	dbUserId: number
 }) {
-	const [emailBlobs, icons, identityIcons, avatar] = await Promise.all([
-		countMailboxEmailObjectRefs({
-			env: input.env,
-			ownerId: input.userId,
-		}),
-		input.env.APP_DB.prepare(
-			`SELECT COALESCE(SUM(
+	const [emailBlobs, icons, identityIcons, avatar, chatMedia] =
+		await Promise.all([
+			countMailboxEmailObjectRefs({
+				env: input.env,
+				ownerId: input.userId,
+			}),
+			input.env.APP_DB.prepare(
+				`SELECT COALESCE(SUM(
 				CASE
 					WHEN entity_sources.published_commit IS NULL
 						OR entity_sources.published_commit = community_listings.pinned_commit
@@ -725,11 +775,11 @@ export async function countAccountR2ObjectRefs(input: {
 				AND entity_sources.entity_id = community_listings.package_id
 				AND entity_sources.deleted_at IS NULL
 			WHERE community_listings.owner_user_id = ?${andLiveDeletedAtSql('community_listings')}`,
-		)
-			.bind(input.userId)
-			.first<{ count: number }>(),
-		input.env.APP_DB.prepare(
-			`SELECT COUNT(*) AS count
+			)
+				.bind(input.userId)
+				.first<{ count: number }>(),
+			input.env.APP_DB.prepare(
+				`SELECT COUNT(*) AS count
 			FROM entity_sources
 			WHERE entity_sources.user_id = ?
 				AND (
@@ -741,17 +791,18 @@ export async function countAccountR2ObjectRefs(input: {
 							entity_sources.published_commit
 						) IS NOT NULL)
 				)${andLiveDeletedAtSql('entity_sources')}`,
-		)
-			.bind(input.userId)
-			.first<{ count: number }>(),
-		input.env.APP_DB.prepare(
-			`SELECT CASE WHEN avatar_key IS NULL OR TRIM(avatar_key) = ''
+			)
+				.bind(input.userId)
+				.first<{ count: number }>(),
+			input.env.APP_DB.prepare(
+				`SELECT CASE WHEN avatar_key IS NULL OR TRIM(avatar_key) = ''
 				THEN 0 ELSE 1 END AS count
 			FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-			.bind(input.dbUserId)
-			.first<{ count: number }>(),
-	])
+			)
+				.bind(input.dbUserId)
+				.first<{ count: number }>(),
+			countChatMediaRefs(input),
+		])
 	return (
 		(input.env.FILE_STORE
 			? (
@@ -765,6 +816,7 @@ export async function countAccountR2ObjectRefs(input: {
 				).length
 			: 0) +
 		emailBlobs +
+		chatMedia +
 		Number(icons?.count ?? 0) +
 		Number(identityIcons?.count ?? 0) +
 		Number(avatar?.count ?? 0)

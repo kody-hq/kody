@@ -217,6 +217,7 @@ export function AdminPlatformFeedbackPage({
 										)
 									}}
 									variant="secondary"
+									size="sm"
 								>
 									Clear filters
 								</Button>

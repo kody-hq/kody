@@ -158,7 +158,9 @@ async function softDeleteOrgOwnedAppRows(input: {
 		'org_memberships',
 		'teams',
 		'grants',
+		'chat_grants',
 		'org_user_budgets',
+		'chat_rooms',
 	] as const) {
 		const result = await input.appDb
 			.prepare(
@@ -228,7 +230,13 @@ async function restoreOrgOwnedAppRows(input: {
 			.run()
 		total += result.meta.changes ?? 0
 	}
-	for (const table of ['teams', 'grants', 'org_user_budgets'] as const) {
+	for (const table of [
+		'teams',
+		'grants',
+		'chat_grants',
+		'org_user_budgets',
+		'chat_rooms',
+	] as const) {
 		const result = await input.appDb
 			.prepare(
 				`UPDATE ${table}

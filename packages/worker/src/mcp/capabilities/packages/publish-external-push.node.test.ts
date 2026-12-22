@@ -35,6 +35,9 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 })
 
 const mockModule = vi.hoisted(() => ({
+	servingLegacyMigrationPublishFields: vi.fn(
+		async (_input: unknown): Promise<Record<string, unknown>> => ({}),
+	),
 	getPackageApprovalRequest: vi.fn(),
 	resolvePackageApprovalRequest: vi.fn(),
 	notePackageAppPublishRequester: vi.fn(async (_input: unknown) => {}),
@@ -67,6 +70,17 @@ const mockModule = vi.hoisted(() => ({
 		throw new Error('published source unavailable in unit test')
 	}),
 }))
+
+vi.mock(
+	'#worker/credentials/legacy-migration-approvals.ts',
+	async (original) => ({
+		...(await original<
+			typeof import('#worker/credentials/legacy-migration-approvals.ts')
+		>()),
+		servingLegacyMigrationPublishFields:
+			mockModule.servingLegacyMigrationPublishFields,
+	}),
+)
 
 vi.mock(
 	'#worker/package-capabilities/approval-requests-repo.ts',
@@ -510,6 +524,39 @@ test('publishExternalPush publishes HEAD and rebuilds bundle artifacts per targe
 		[rebuildCall('commit-new', targets[0])],
 		[rebuildCall('commit-new', targets[1])],
 	])
+})
+
+test('publishExternalPush reports the serving migration outcome for the published commit', async () => {
+	setupDefaultMocks({ publish: publishedResult() })
+	const outcomes = [
+		{
+			needKey: 'mail',
+			outcome: 'approval_required',
+			reason: 'policy_newer_than_baseline',
+		},
+	]
+	mockModule.servingLegacyMigrationPublishFields.mockResolvedValueOnce({
+		legacy_credential_migration: outcomes,
+	})
+	const ctx = createContext('background')
+	ctx.env.AUDIT_DB = {} as D1Database
+	const result = await publishExternalPushCapability.handler(
+		{
+			package_id: 'package-1',
+			baseline_published_commit: 'commit-old',
+		},
+		ctx,
+	)
+	expect(result).toMatchObject({
+		status: 'published',
+		legacy_credential_migration: outcomes,
+	})
+	expect(mockModule.servingLegacyMigrationPublishFields).toHaveBeenCalledWith({
+		env: ctx.env,
+		orgId: 'user-1',
+		packageId: 'package-1',
+		commit: 'commit-new',
+	})
 })
 
 test('a publish that renames the package links the app at its new name', async () => {

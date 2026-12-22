@@ -5,6 +5,15 @@ import {
 	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { chatRoomInput } from '#universal/chat-protocol.ts'
+import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import {
+	canReceiveChatNotice,
+	canSubscribeToChatNotices,
+	loadChatNoticeRoom,
+} from '#worker/chat/notice-audience.ts'
+import { chatNoticeTopics } from '#worker/chat/notifications.ts'
+import { chatEnabled } from '#worker/chat/feature.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	mcpEventCallbackVerificationTtlMs,
@@ -123,6 +132,44 @@ function callbackEndpointError(
 	)
 }
 
+const chatSubscriptionArguments = chatRoomInput.partial().strict()
+
+async function canSubscribe(
+	principal: McpEventsPrincipal,
+	name: string,
+	args: Record<string, unknown>,
+) {
+	const { env, callerContext } = principal
+	if (chatNoticeTopics.some((topic) => topic === name)) {
+		const parsed = chatSubscriptionArguments.safeParse(args)
+		if (!parsed.success) {
+			throw invalidParams(
+				`Event "${name}" accepts only an optional room_id UUID.`,
+			)
+		}
+		const { request } = callerContext
+		if (!request || !(await chatEnabled(env.APP_DB, request))) return false
+		const roomId = parsed.data.room_id
+		if (!roomId) {
+			const access = await computeEffectivePermissions({ env, request })
+			return canSubscribeToChatNotices(access)
+		}
+		const room = await loadChatNoticeRoom({
+			db: env.APP_DB,
+			orgId: request.org.id,
+			roomId,
+		})
+		return room !== null && (await canReceiveChatNotice(env, request, room))
+	}
+	if (Object.keys(args).length > 0) {
+		throw invalidParams(
+			`Event "${name}" accepts no arguments; pass {} or omit arguments.`,
+		)
+	}
+	const sources = await listMcpEventSources({ env, callerContext })
+	return sources.has(name)
+}
+
 export async function subscribeMcpEvent(
 	principal: McpEventsPrincipal,
 	params: McpEventsSubscribeParams,
@@ -154,16 +201,7 @@ export async function subscribeMcpEvent(
 		throw error
 	}
 	const subscriptionArguments = params.arguments ?? {}
-	if (Object.keys(subscriptionArguments).length > 0) {
-		throw invalidParams(
-			`Event "${params.name}" accepts no arguments; pass {} or omit arguments.`,
-		)
-	}
-	const sources = await listMcpEventSources({
-		env: principal.env,
-		callerContext: principal.callerContext,
-	})
-	if (!sources.has(params.name)) {
+	if (!(await canSubscribe(principal, params.name, subscriptionArguments))) {
 		throw new ProtocolError(mcpEventsErrorCodes.notFound, 'NotFound', {
 			kind: 'event',
 			name: params.name,
@@ -263,7 +301,7 @@ export async function subscribeMcpEvent(
 		id,
 		refreshBefore: refreshBefore.toISOString(),
 		cursor: null,
-		// Package events have no replay; a client-held cursor cannot resume.
+		// Webhook events have no replay. Chat clients resume through chatRead.
 		truncated: params.cursor != null,
 		...(existing
 			? {

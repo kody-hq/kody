@@ -5,7 +5,43 @@
  * here. See docs/contributing/architecture/authorization.md.
  */
 
+/** Actions grantable on one room. Starting a room or DM belongs to the org. */
+export const chatRoomActions = [
+	'read',
+	'presence',
+	'activity',
+	'subscribe',
+	'events',
+	'write',
+	'thread',
+	'react',
+	'mention',
+	'mention_team',
+	'ask',
+	'request_approval',
+	'answer',
+	'approve',
+	'upload',
+	'download',
+	'stream',
+	'transcribe',
+	'read_stream',
+	'trust',
+	'pause',
+	'moderate',
+	'import',
+	'manage_access',
+	'delete',
+] as const
+
+export type ChatRoomPermission = `chat:${(typeof chatRoomActions)[number]}`
+export const chatRoomPermissions: ReadonlyArray<ChatRoomPermission> =
+	chatRoomActions.map((action): ChatRoomPermission => `chat:${action}`)
+
+export const chatCreationPermissions = ['chat:create', 'chat:dm'] as const
+
 const resourceActions = {
+	chat: chatRoomActions,
 	file: ['read', 'comment', 'write', 'delete', 'manage_access'],
 	package: ['read', 'execute', 'write', 'delete', 'publish', 'manage_access'],
 	app: ['read', 'execute', 'write', 'delete', 'manage_access'],
@@ -87,6 +123,7 @@ type ResourcePermission = {
  * are made at signup, so they have none.
  */
 const creatableResourceTypes = [
+	'chat',
 	'file',
 	'package',
 	'secret',
@@ -95,7 +132,15 @@ const creatableResourceTypes = [
 	'execution_context',
 ] as const satisfies ReadonlyArray<OrgResourceType>
 
-type CreatePermission = `${(typeof creatableResourceTypes)[number]}:create`
+type CreatePermission =
+	| `${(typeof creatableResourceTypes)[number]}:create`
+	| 'chat:dm'
+
+export function isResourceCreationPermission(
+	permission: OrgPermission,
+): permission is CreatePermission {
+	return permission.endsWith(':create') || permission === 'chat:dm'
+}
 
 const orgLevelPermissionList = [
 	'org:read',
@@ -129,6 +174,7 @@ export const orgPermissions: ReadonlyArray<OrgPermission> = [
 		),
 	),
 	...creatableResourceTypes.map((type) => `${type}:create` as CreatePermission),
+	'chat:dm',
 	...orgLevelPermissionList,
 ]
 

@@ -19,6 +19,17 @@ import {
 	exportSkillReads,
 } from './skill-reads.ts'
 import {
+	backfillExecutionCounts,
+	initializeExecutionCountTables,
+	migrateRunsCountedExecutionForV28,
+	queryExecutionCounts,
+	readExecutionCountsForPlatformSnapshot,
+	syncExecutionCount,
+	type ExecutionCountsQuery,
+	type ExecutionCountsResult,
+	type PlatformOrgExecutionCountsSlice,
+} from './execution-counts.ts'
+import {
 	initializePackageAppCpuSamples,
 	insertPackageAppCpuSample,
 	summarizePackageAppCpuSampleRows,
@@ -167,8 +178,10 @@ const metaRetentionEmptyBackoffKey = 'retention_empty_backoff_ms'
 const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
 const metaRunDayCountsSinceKey = 'run_day_counts_since'
+/** YYYYMMDD coverage floor for warm v27→v28 durable execution counts. Fresh DOs omit this. */
+const metaExecutionCountsSinceKey = 'execution_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 27
+export const runLogSchemaVersion = 28
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -239,6 +252,8 @@ const sqlBillingCountableTables = {
 	workflow_projections: 'workflow_projections',
 	run_day_counts: 'run_day_counts',
 	run_location_day_counts: 'run_location_day_counts',
+	execution_counts_lifetime: 'execution_counts_lifetime',
+	execution_day_counts: 'execution_day_counts',
 } as const
 
 /**
@@ -1045,7 +1060,8 @@ class RunLogBase extends DurableObject<Env> {
 				started_by_profile_chain TEXT,
 				log_count INTEGER NOT NULL DEFAULT 0,
 				stale_after TEXT,
-				counted_location TEXT
+				counted_location TEXT,
+				counted_execution TEXT
 			)
 		`)
 		if (installedVersion != null && installedVersion < 10) {
@@ -1062,6 +1078,9 @@ class RunLogBase extends DurableObject<Env> {
 		}
 		if (installedVersion != null && installedVersion < 25) {
 			this.migrateRunsCountedLocationForV25()
+		}
+		if (installedVersion != null && installedVersion < 28) {
+			migrateRunsCountedExecutionForV28(this.sql)
 		}
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC, id DESC)`,
@@ -1308,8 +1327,18 @@ class RunLogBase extends DurableObject<Env> {
 				`DELETE FROM run_log_meta WHERE key LIKE 'sql\\_%' ESCAPE '\\'`,
 			)
 		}
+		initializeExecutionCountTables(this.sql)
 		if (installedVersion != null && installedVersion < 25) {
 			this.backfillRunLocationCounts()
+		}
+		if (installedVersion != null && installedVersion < 28) {
+			const earliestDay = backfillExecutionCounts(this.sql)
+			if (this.getMeta(metaExecutionCountsSinceKey) == null) {
+				this.setMeta(
+					metaExecutionCountsSinceKey,
+					utcDayToMetaInt(earliestDay ?? new Date().toISOString().slice(0, 10)),
+				)
+			}
 		}
 		initializeSkillReads(this.sql)
 		initializePackageAppCpuSamples(this.sql)
@@ -1901,6 +1930,7 @@ class RunLogBase extends DurableObject<Env> {
 		>
 	}) {
 		this.syncRunLocationCount(input.run.id)
+		syncExecutionCount(this.sql, input.run.id)
 		this.applyRunDayCountChange(input)
 	}
 
@@ -4949,10 +4979,11 @@ class RunLogBase extends DurableObject<Env> {
 				// The exported marker belongs to the source owner's aggregate.
 				const runId = String(row['id'])
 				this.sql.exec(
-					`UPDATE runs SET counted_location = NULL WHERE id = ?`,
+					`UPDATE runs SET counted_location = NULL, counted_execution = NULL WHERE id = ?`,
 					runId,
 				)
 				this.syncRunLocationCount(runId)
+				syncExecutionCount(this.sql, runId)
 			}
 		}
 		if (imported > 0) {
@@ -5191,6 +5222,23 @@ class RunLogBase extends DurableObject<Env> {
 			)
 			.toArray()
 			.map((row) => mapRunRow(row, Number(row['log_count'] ?? 0) || 0))
+	}
+
+	/** Durable lifetime and time-bucketed execution totals (survives run retention). */
+	async executionCounts(
+		input: ExecutionCountsQuery = {},
+	): Promise<ExecutionCountsResult> {
+		const metaSince = this.getMeta(metaExecutionCountsSinceKey)
+		const countsSince = metaSince != null ? metaIntToUtcDay(metaSince) : null
+		return queryExecutionCounts(this.sql, input, countsSince)
+	}
+
+	/** Content-free execution counts slice for the platform-wide admin snapshot. */
+	async platformExecutionCountsSlice(input: {
+		sinceDay: string
+		sinceMonthDay: string
+	}): Promise<PlatformOrgExecutionCountsSlice> {
+		return readExecutionCountsForPlatformSnapshot(this.sql, input)
 	}
 
 	/** Rows of the "Where runs happened" aggregate for a UTC day window. */
@@ -6301,6 +6349,13 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	inspectSqlBilling: () => Promise<RunLogSqlBillingInspection>
 	listPackageRunSuccesses: () => Promise<Array<PackageRunSuccessRecord>>
 	listActivationMilestones: () => Promise<Array<ActivationMilestoneRecord>>
+	executionCounts: (
+		input?: ExecutionCountsQuery,
+	) => Promise<ExecutionCountsResult>
+	platformExecutionCountsSlice: (input: {
+		sinceDay: string
+		sinceMonthDay: string
+	}) => Promise<PlatformOrgExecutionCountsSlice>
 	locationDayCounts: (input: {
 		since: string
 		until: string

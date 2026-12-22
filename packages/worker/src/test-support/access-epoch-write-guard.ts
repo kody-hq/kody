@@ -14,6 +14,7 @@ export const accessEpochGuardedTables = [
 	'org_memberships',
 	'user_roles',
 	'grants',
+	'chat_grants',
 	'grant_permissions',
 	'team_members',
 	'teams',

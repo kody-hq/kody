@@ -24,6 +24,7 @@ import {
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
 import { defaultApiUrl, defaultMcpUrl } from './defaults.js'
+import { chatFlagOptions } from './chat-options.js'
 import { buildCommandHelp } from './command-help.js'
 import { buildUsage } from './help.js'
 import { isRemoteDaemonCommand } from './execution-context/daemon-remote.js'
@@ -123,6 +124,7 @@ export type CommandName =
 	| 'dev'
 	| 'preview'
 	| 'app'
+	| 'chat'
 	| 'billing'
 	| 'install'
 	| 'skill'
@@ -151,6 +153,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'dev',
 	'preview',
 	'app',
+	'chat',
 	'billing',
 	'auth',
 	'secret',
@@ -204,6 +207,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'dev':
 		case 'preview':
 		case 'app':
+		case 'chat':
 		case 'billing':
 		case 'auth':
 		case 'secret':
@@ -351,6 +355,7 @@ const cliFlagOptions = {
 } as const
 
 const cliFlagNames = Object.keys(cliFlagOptions)
+const cliWithChatOptions = { ...cliFlagOptions, ...chatFlagOptions }
 
 function parseKnown(args: Array<string>) {
 	const { tokens, values, positionals } = parseArgs({
@@ -358,9 +363,12 @@ function parseKnown(args: Array<string>) {
 		allowPositionals: true,
 		strict: false,
 		tokens: true,
-		options: cliFlagOptions,
+		options: cliWithChatOptions,
 	})
-	assertNoUnknownCliOptions(tokens, cliFlagNames)
+	assertNoUnknownCliOptions(
+		tokens,
+		positionals[0] === 'chat' ? Object.keys(cliWithChatOptions) : cliFlagNames,
+	)
 	return { values, positionals }
 }
 
@@ -394,6 +402,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'dev':
 		case 'preview':
 		case 'app':
+		case 'chat':
 		case 'billing':
 		case 'install':
 		case 'skill':
@@ -418,6 +427,10 @@ export function resolveCommand(argv: Array<string>): {
 	}
 }
 
+function writeStdout(text: string) {
+	process.stdout.write(text)
+}
+
 export async function runCli(
 	argv: Array<string> = process.argv.slice(2),
 	io: {
@@ -428,7 +441,7 @@ export async function runCli(
 		isTTY?: boolean
 	} = {},
 ): Promise<number> {
-	const write = io.stdout ?? ((text: string) => process.stdout.write(text))
+	const write = io.stdout ?? writeStdout
 	const writeErr = io.stderr ?? ((text: string) => process.stderr.write(text))
 	// Best-effort: upgrade stale git helper pins (major-only / ephemeral /
 	// outdated exact) before most commands. Must not write to stdout — git
@@ -671,7 +684,7 @@ async function dispatch(
 		typeof parsed.values.org === 'string' ? parsed.values.org : undefined
 	if (orgFlag !== undefined && !orgScopedCommands.has(parsed.command)) {
 		throw new Error(
-			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, preview, app, auth, secret, or run.`,
+			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, preview, app, chat, billing, auth, secret, or run.`,
 		)
 	}
 	// Version checks must work without opening the user's keychain.
@@ -1892,6 +1905,24 @@ async function dispatch(
 					? { outputDir: parsed.values.out }
 					: {}),
 				...(org ? { org } : {}),
+			})
+		}
+		case 'chat': {
+			const { parseChatCommand, runChatCommand } =
+				await import('./chat-commands.js')
+			const plan = await parseChatCommand(parsed, stdin ?? process.stdin)
+			const token = await accessTokenForOpenApi({
+				tokenValues: tokenFlagValues(parsed.values),
+				apiUrl: earlyApiUrl,
+				mcpUrl,
+				org,
+			})
+			return await runChatCommand({
+				plan,
+				client: { token, apiUrl: earlyApiUrl, org },
+				json,
+				stdout: write === writeStdout ? undefined : write,
+				stderr: writeErr,
 			})
 		}
 		case 'billing': {

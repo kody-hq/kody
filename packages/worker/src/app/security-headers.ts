@@ -61,6 +61,8 @@ const contentSecurityPolicy = [
 	"frame-ancestors 'none'",
 	"form-action 'self'",
 	"img-src 'self' data: blob: https://cdn.usefathom.com https://static.scarf.sh",
+	// Browser-recorded media and local attachment previews use revocable blob URLs.
+	"media-src 'self' blob:",
 	"font-src 'self' data:",
 	"style-src 'self' 'unsafe-inline'",
 	`script-src 'self' https://cdn.usefathom.com https://static.cloudflareinsights.com https://challenges.cloudflare.com`,

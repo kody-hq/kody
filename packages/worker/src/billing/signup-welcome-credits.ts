@@ -20,6 +20,7 @@ import {
 	signupWelcomeCreditLedgerId,
 	signupWelcomeCreditNote,
 } from '#universal/credits.ts'
+import type { UserMeterEnv } from '#worker/entitlements/user-meter-client.ts'
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
 import {
 	forgiveUnchargedCreditUsage,
@@ -75,6 +76,7 @@ async function isSignupWelcomeCreditsPending(
  * Free and non-eligible accounts hold the balance until credit-eligible Pro.
  */
 export async function grantSignupWelcomeCredits(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	userId: string
 	now?: Date
@@ -86,6 +88,7 @@ export async function grantSignupWelcomeCredits(input: {
 	const walletBefore = await readCreditWallet(input.db, input.userId)
 	if (walletBefore.balanceMicroUsd <= 0) {
 		await forgiveUnchargedCreditUsage({
+			env: input.env,
 			db: input.db,
 			userId: input.userId,
 			entitlement: await getUserEntitlement(input.db, {
@@ -152,6 +155,7 @@ export async function grantSignupWelcomeCredits(input: {
  * success and re-asserts it on failure as belt-and-suspenders.
  */
 export async function maybeGrantSignupWelcomeCredits(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	userId: string
 	now?: Date
@@ -189,6 +193,7 @@ export async function maybeGrantSignupWelcomeCredits(input: {
  * flag are never backfilled. Safe to call on every login / wallet touch.
  */
 export async function reconcileSignupWelcomeCreditsIfPending(input: {
+	env?: UserMeterEnv
 	db: D1Database
 	userId: string
 	now?: Date

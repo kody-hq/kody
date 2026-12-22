@@ -6,6 +6,7 @@ const domainModulePaths = {
 	account: './account/domain.ts',
 	admin: './admin/domain.ts',
 	apps: './apps/domain.ts',
+	chat: './chat/domain.ts',
 	community: './community/domain.ts',
 	coding: './coding/domain.ts',
 	email: './email/domain.ts',

@@ -189,11 +189,18 @@ async function softDeleteMembershipGraph(input: {
 		input.memberUserId,
 		...tombstonedAt,
 	]
-	const [membership, teamMembers, grants, budgets, revokedInvites, epoch] =
-		await input.appDb.batch([
-			input.appDb
-				.prepare(
-					`UPDATE org_memberships
+	const [
+		membership,
+		teamMembers,
+		grants,
+		roomGrants,
+		budgets,
+		revokedInvites,
+		epoch,
+	] = await input.appDb.batch([
+		input.appDb
+			.prepare(
+				`UPDATE org_memberships
 			 SET deleted_at = ?
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL
 			   AND (
@@ -203,11 +210,11 @@ async function softDeleteMembershipGraph(input: {
 			       WHERE org_id = ? AND role = 'owner' AND deleted_at IS NULL
 			     ) > 1
 			   )`,
-				)
-				.bind(input.nowIso, input.orgId, input.memberUserId, input.orgId),
-			input.appDb
-				.prepare(
-					`UPDATE team_members
+			)
+			.bind(input.nowIso, input.orgId, input.memberUserId, input.orgId),
+		input.appDb
+			.prepare(
+				`UPDATE team_members
 			 SET deleted_at = ?
 			 WHERE user_id = ?
 			   AND deleted_at IS NULL
@@ -215,16 +222,17 @@ async function softDeleteMembershipGraph(input: {
 			     SELECT id FROM teams WHERE org_id = ?${andLiveDeletedAtSql()}
 			   )
 			   AND ${tombstonedMembershipSql}`,
-				)
-				.bind(
-					input.nowIso,
-					input.memberUserId,
-					input.orgId,
-					...tombstonedMembershipBindings,
-				),
+			)
+			.bind(
+				input.nowIso,
+				input.memberUserId,
+				input.orgId,
+				...tombstonedMembershipBindings,
+			),
+		...(['grants', 'chat_grants'] as const).map((table) =>
 			input.appDb
 				.prepare(
-					`UPDATE grants
+					`UPDATE ${table}
 			 SET deleted_at = ?, updated_at = ?
 			 WHERE org_id = ?
 			   AND subject_type = 'user'
@@ -239,24 +247,25 @@ async function softDeleteMembershipGraph(input: {
 					input.memberUserId,
 					...tombstonedMembershipBindings,
 				),
-			input.appDb
-				.prepare(
-					`UPDATE org_user_budgets
+		),
+		input.appDb
+			.prepare(
+				`UPDATE org_user_budgets
 			 SET deleted_at = ?
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL
 			   AND ${tombstonedMembershipSql}`,
-				)
-				.bind(
-					input.nowIso,
-					input.orgId,
-					input.memberUserId,
-					...tombstonedMembershipBindings,
-				),
-			// A pending invite addressed to the removed person would let them
-			// rejoin (or regain grants) without a new invitation.
-			input.appDb
-				.prepare(
-					`UPDATE invites
+			)
+			.bind(
+				input.nowIso,
+				input.orgId,
+				input.memberUserId,
+				...tombstonedMembershipBindings,
+			),
+		// A pending invite addressed to the removed person would let them
+		// rejoin (or regain grants) without a new invitation.
+		input.appDb
+			.prepare(
+				`UPDATE invites
 			 SET status = 'revoked'
 			 WHERE org_id = ?
 			   AND status = 'pending'
@@ -269,24 +278,24 @@ async function softDeleteMembershipGraph(input: {
 			       )
 			   )
 			   AND ${tombstonedMembershipSql}`,
-				)
-				.bind(input.orgId, input.memberUserId, ...tombstonedMembershipBindings),
-			input.appDb
-				.prepare(
-					`UPDATE orgs
+			)
+			.bind(input.orgId, input.memberUserId, ...tombstonedMembershipBindings),
+		input.appDb
+			.prepare(
+				`UPDATE orgs
 			 SET access_epoch = access_epoch + 1, updated_at = ?
 			 WHERE id = ?${andLiveDeletedAtSql()}
 			   AND ${tombstonedMembershipSql}`,
-				)
-				.bind(input.nowIso, input.orgId, ...tombstonedMembershipBindings),
-			input.appDb
-				.prepare(
-					`INSERT OR IGNORE INTO oauth_org_access_lifecycle (person_id, org_id, at)
+			)
+			.bind(input.nowIso, input.orgId, ...tombstonedMembershipBindings),
+		input.appDb
+			.prepare(
+				`INSERT OR IGNORE INTO oauth_org_access_lifecycle (person_id, org_id, at)
 					 SELECT user_id, org_id, deleted_at FROM org_memberships
 					 WHERE org_id = ? AND user_id = ? AND deleted_at IN (?, ?)`,
-				)
-				.bind(...tombstonedMembershipBindings),
-		])
+			)
+			.bind(...tombstonedMembershipBindings),
+	])
 	const membershipSoftDeleted = (membership?.meta.changes ?? 0) > 0
 	if (!membershipSoftDeleted) {
 		const row = await input.appDb
@@ -308,7 +317,8 @@ async function softDeleteMembershipGraph(input: {
 	return {
 		membershipSoftDeleted,
 		teamMembershipsSoftDeleted: teamMembers?.meta.changes ?? 0,
-		grantsSoftDeleted: grants?.meta.changes ?? 0,
+		grantsSoftDeleted:
+			(grants?.meta.changes ?? 0) + (roomGrants?.meta.changes ?? 0),
 		budgetsSoftDeleted: budgets?.meta.changes ?? 0,
 		accessEpochBumped: (epoch?.meta.changes ?? 0) > 0,
 		revokedInvites: revokedInvites?.meta.changes ?? 0,

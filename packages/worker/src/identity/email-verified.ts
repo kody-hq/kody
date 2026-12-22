@@ -15,6 +15,7 @@ export async function onEmailVerified(input: {
 }) {
 	try {
 		await maybeRewardHeldReferralAfterEmailVerified({
+			env: input.env,
 			db: input.env.APP_DB,
 			stableUserId: input.stableUserId,
 			resolveReferrerPaidPeriodEnd: (referrerOrgId) =>

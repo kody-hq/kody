@@ -134,8 +134,12 @@ export async function deliverMcpEventOccurrence(input: {
 	secrets: ReadonlyArray<string>
 	occurrence: McpEventOccurrence
 	body?: string
-}): Promise<McpEventDeliveryResult> {
+	/** A retry may outlive a subscription or room grant. Return null to
+	 * cancel this occurrence without recording a callback failure. */
+	beforeRetry?: () => Promise<ReadonlyArray<string> | null>
+}): Promise<McpEventDeliveryResult | null> {
 	const body = input.body ?? serializeMcpEventOccurrence(input.occurrence)
+	let secrets = input.secrets
 	let attempts = 0
 	let lastError: McpEventDeliveryErrorCategory = 'connection_refused'
 	for (
@@ -147,6 +151,11 @@ export async function deliverMcpEventOccurrence(input: {
 			await new Promise((resolve) =>
 				setTimeout(resolve, mcpEventDeliveryRetryDelaysMs[attempt - 1]),
 			)
+			if (input.beforeRetry) {
+				const current = await input.beforeRetry()
+				if (!current) return null
+				secrets = current
+			}
 		}
 		attempts += 1
 		const result = await postSignedCallback({
@@ -154,7 +163,7 @@ export async function deliverMcpEventOccurrence(input: {
 			subscriptionId: input.subscriptionId,
 			webhookId: input.occurrence.eventId,
 			body,
-			secrets: input.secrets,
+			secrets,
 		})
 		if (result.ok) {
 			await result.response.body?.cancel()

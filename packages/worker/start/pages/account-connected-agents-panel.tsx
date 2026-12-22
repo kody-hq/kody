@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Disclosure } from '../components/disclosure.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { publicAsset } from '../public-assets.ts'
@@ -131,7 +132,7 @@ export function useAccountConnectedAgents(
 			return (
 				<AccountManagementPanel
 					title="Connected agents"
-					description="AI hosts and agent API tokens you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall."
+					description="AI hosts and agent API tokens you approved for this organization."
 					ariaLabel="Connected agents"
 				>
 					{groups.length > 0 ? (
@@ -366,6 +367,16 @@ export function useAccountConnectedAgents(
 							setRevokeArmed={setRevokeArmed}
 							onRevoke={revokeAgentToken}
 						/>
+					) : null}
+					{groups.length > 0 ? (
+						<Disclosure summary="About this list" tone="muted">
+							<p css={{ color: colors.textMuted, margin: 0 }}>
+								Same-named hosts are grouped, and labels are best-effort from
+								the host name or redirect. Being connected does not block a
+								reconnect: use View connect steps for a second login, a new
+								machine, or a reinstall.
+							</p>
+						</Disclosure>
 					) : null}
 					{options?.actions ? (
 						<div css={accountActionsCss}>{options.actions}</div>

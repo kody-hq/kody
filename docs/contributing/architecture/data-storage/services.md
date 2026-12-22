@@ -277,6 +277,11 @@ owns catalog, manifests, upload intents and quota. Export pages keys through
 `section: "r2_object"`; deletion runs `FileStore.purge` (external objects, then
 the `FILE_BLOBS` prefix, then catalog).
 
+Chat media also uses `FILE_BLOBS`. Each `ChatRoom` owns the chunk index and the
+`chat:v1/{ownerId}/{roomId}/` prefix. The org's external file provider applies
+only to file revisions. See the [account lifecycle](account-lifecycle.md) for
+export visibility and cleanup order.
+
 **`REPO_SESSION_BLOBS`** is RepoSession Workspace scratch above about 1.5 MiB
 (`repo-session:{durableObjectId}/`). Artifacts stays the durable source and the
 10 MiB per-file limit still applies. `purgeSession` prefix-purges after

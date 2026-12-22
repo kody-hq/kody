@@ -22,6 +22,8 @@ import {
 	readDailyEntitlementResourceUsage,
 	readExecuteUniqueWorkerUsage,
 	resolveBaseUserEntitlement,
+	userEntitlementColumnsSql,
+	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
 import {
 	isComputeOverageLimitError,
@@ -139,6 +141,16 @@ function entitlementFor(user: SeededUser) {
 		userId: user.stableUserId,
 		email: user.email,
 	})
+}
+
+async function billingRowFor(user: SeededUser) {
+	const row = await env.APP_DB.prepare(
+		`SELECT ${userEntitlementColumnsSql()} FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+	)
+		.bind(user.stableUserId)
+		.first<UserEntitlementRow>()
+	if (!row) throw new Error('Missing test org')
+	return row
 }
 
 async function limitsFor(user: SeededUser, resources: Array<LimitResource>) {
@@ -347,6 +359,7 @@ test('credits carry rates beyond your included amount up to 50×; stock stays Ma
 	await settleCreditDebitMonth({
 		db: env.APP_DB,
 		env,
+		row: await billingRowFor(user),
 		userId: ownerIdFromStored(user.stableUserId),
 		entitlement: funded,
 		month,
@@ -629,6 +642,7 @@ test('a month below the includes needs only one read for all three meters', asyn
 	const outcome = await settleCreditDebitMonth({
 		db: counted.db,
 		env,
+		row: await billingRowFor(user),
 		userId: ownerIdFromStored(user.stableUserId),
 		entitlement: await entitlementFor(user),
 		month,

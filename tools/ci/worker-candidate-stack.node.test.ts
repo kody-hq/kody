@@ -822,3 +822,102 @@ test('bootstrap failure propagates redacted last 40 lines of Wrangler stderr wit
 		await rm(directory, { recursive: true, force: true })
 	}
 })
+
+test('a manual main Deploy can apply exactly the approved additive CI platform tag once', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'candidate-migration-'))
+	try {
+		const input = {
+			root,
+			stack: candidateStack,
+			tree: 'tree',
+			commit: 'current',
+			approvedPlatformTag: 'chat-rooms-v1',
+		}
+		vi.stubEnv('GITHUB_EVENT_NAME', 'workflow_run')
+		vi.stubEnv('GITHUB_REF', 'refs/heads/main')
+		vi.stubEnv('GITHUB_SHA', input.commit)
+		await expect(prepareCandidateStack(input)).rejects.toThrow('manual Deploy')
+		vi.stubEnv('GITHUB_EVENT_NAME', 'workflow_dispatch')
+		await expect(
+			prepareCandidateStack({ ...input, commit: 'old' }),
+		).rejects.toThrow('manual Deploy')
+		await expect(
+			prepareCandidateStack({ ...input, stack: rehearsalStack }),
+		).rejects.toThrow('manual Deploy')
+		vi.stubEnv('GITHUB_REF', 'refs/heads/test')
+		await expect(prepareCandidateStack(input)).rejects.toThrow('manual Deploy')
+		vi.stubEnv('GITHUB_REF', 'refs/heads/main')
+		vi.stubEnv('CLOUDFLARE_ENV', 'preview')
+		vi.stubEnv('CI_CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'deploy-fixture')
+		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', 'artifacts-fixture')
+		const config = path.join(root, 'candidate.json')
+		await writeFile(
+			config,
+			JSON.stringify({
+				migrations: [
+					{ tag: 'earlier', new_classes: ['Earlier'] },
+					{ tag: 'previous', new_sqlite_classes: ['Current'] },
+					{ tag: input.approvedPlatformTag, new_sqlite_classes: ['ChatRoom'] },
+				],
+			}),
+		)
+		const deployments: Array<string> = []
+		using _commands = stubCandidateCommands((args) => {
+			if (args[0] === 'tools/ci/preview-resources.ts')
+				return 'origin_deploy_mode=steady\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
+			if (args[0] === 'tools/ci/jobs-worker-resources.ts')
+				return 'jobs_wrangler_config=jobs.json'
+			if (args[0] === 'deploy')
+				deployments.push(args[args.indexOf('--name') + 1]!)
+			return ''
+		})
+		using _bundles = vi
+			.spyOn(releaseBundles, 'readReleaseBundles')
+			.mockResolvedValue(
+				{} as Awaited<ReturnType<typeof releaseBundles.readReleaseBundles>>,
+			)
+		using _staged = vi
+			.spyOn(releaseBundles, 'stageReleaseConfig')
+			.mockResolvedValue(config)
+		let tag = 'earlier'
+		using _api = vi
+			.spyOn(cloudflare, 'cloudflareApiRequest')
+			.mockImplementation(async ({ pathname }) => {
+				if (pathname.startsWith('/workers/services/'))
+					expect(pathname).toBe(
+						'/workers/services/' + candidateStack + '-platform',
+					)
+				return {
+					success: true,
+					result: {
+						subdomain: 'ci',
+						default_environment: { script: { migration_tag: tag } },
+						bindings: [
+							{
+								type: 'service',
+								name: 'KODY_API',
+								service: candidateStack,
+								entrypoint: 'KodyApi',
+							},
+						],
+					},
+				} as Awaited<ReturnType<typeof cloudflare.cloudflareApiRequest>>
+			})
+		await expect(
+			prepareCandidateStack({ ...input, approvedPlatformTag: 'wrong' }),
+		).rejects.toThrow('match the candidate platform')
+		await expect(prepareCandidateStack(input)).rejects.toThrow('single pending')
+		tag = 'previous'
+		await prepareCandidateStack({ ...input, approvedPlatformTag: '' })
+		expect(deployments).toEqual([])
+		await prepareCandidateStack(input)
+		tag = input.approvedPlatformTag
+		await prepareCandidateStack(input)
+		expect(deployments).toEqual([candidateStack + '-platform'])
+	} finally {
+		vi.unstubAllEnvs()
+		await rm(root, { recursive: true, force: true })
+	}
+})
