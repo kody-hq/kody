@@ -32,6 +32,7 @@ import {
 } from './package-credential-mappings.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { toPinnedSourceView } from '#worker/repo/serving-commit.ts'
+import { readPublishedCredentialNeedsRevision } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
 import { savedCredentialNeeds } from './credential-needs.ts'
 import {
@@ -91,7 +92,11 @@ function fingerprintOf(
 	)
 }
 
-type LegacyMigrationApproval = { commit: string; needKeys: Array<string> }
+type LegacyMigrationApproval = {
+	commit: string
+	needsRevision: string | null
+	needKeys: Array<string>
+}
 
 async function resolveLegacyMigrationApproval(
 	scope: PackageMappingScope,
@@ -133,13 +138,21 @@ async function resolveLegacyMigrationApproval(
 		request: scope.request,
 	})
 	if (!access.isOwner) return null
+	const artifact = {
+		env: scope.env,
+		userId: scope.savedPackage.userId,
+		sourceId: source.id,
+		publishedCommit: source.serving_commit,
+	}
+	const revision = await readPublishedCredentialNeedsRevision(artifact)
 	const servingNeeds = savedCredentialNeeds(
 		await loadPublishedCredentialNeeds({
-			env: scope.env,
-			userId: scope.savedPackage.userId,
-			sourceId: source.id,
+			...artifact,
 			source: toPinnedSourceView(source, source.serving_commit),
 			request: scope.request,
+			...(revision
+				? { readNeeds: async () => JSON.parse(revision.payload_json) }
+				: {}),
 		}),
 	)
 	const matchingKeys = needKeys.filter((key) => {
@@ -152,7 +165,11 @@ async function resolveLegacyMigrationApproval(
 		)
 	})
 	return matchingKeys.length
-		? { commit: source.serving_commit, needKeys: matchingKeys }
+		? {
+				commit: source.serving_commit,
+				needsRevision: revision?.revision ?? null,
+				needKeys: matchingKeys,
+			}
 		: null
 }
 
@@ -323,6 +340,7 @@ export async function approveCredentialProposal(input: {
 							packageId: scope.savedPackage.id,
 							sourceId: scope.savedPackage.sourceId,
 							commit: current.migration.commit,
+							needsRevision: current.migration.needsRevision,
 						}),
 					]
 				: [],

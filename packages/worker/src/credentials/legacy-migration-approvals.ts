@@ -114,14 +114,24 @@ export function prepareAssertLegacyMigrationServingCommit(input: {
 	packageId: string
 	sourceId: string
 	commit: string
+	needsRevision: string | null
 }) {
 	return input.db
 		.prepare(
 			`SELECT CASE WHEN EXISTS (SELECT 1 ${livePackageSource}
 				AND s.id = ?3 AND s.serving_commit = ?4)
-				THEN 1 ELSE json('legacy migration serving commit changed') END AS unchanged`,
+				AND (SELECT revision FROM package_app_credential_needs
+					WHERE package_id = ?1 AND org_id = ?2 AND source_id = ?3
+						AND published_commit = ?4) IS ?5
+				THEN 1 ELSE json('legacy migration serving needs changed') END AS unchanged`,
 		)
-		.bind(input.packageId, input.orgId, input.sourceId, input.commit)
+		.bind(
+			input.packageId,
+			input.orgId,
+			input.sourceId,
+			input.commit,
+			input.needsRevision,
+		)
 }
 
 export function prepareApproveLegacyMigrationNeeds(input: {

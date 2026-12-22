@@ -47,6 +47,7 @@ test.each([
 	['held', 'none'],
 	['other', 'before write'],
 	['migration', 'after scope loads'],
+	['migration', 'during backfill'],
 ] as const)(
 	'owner approval only clears the reviewed serving migration need when published is %s (serving changes: %s)',
 	async (published, changeTiming) => {
@@ -88,6 +89,21 @@ test.each([
 			(need) => need.key === 'mail',
 		)
 		expect(mail?.effective).toMatchObject({ status: 'unbound', source: 'auto' })
+		if (changeTiming === 'during backfill') {
+			await db
+				.prepare(
+					`INSERT INTO package_app_credential_needs
+					(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
+				VALUES (?, ?, ?, 'migration', 1, 'reviewed', ?, 1)`,
+				)
+				.bind(
+					savedPackage.userId,
+					savedPackage.id,
+					savedPackage.sourceId,
+					JSON.stringify(scope.needs),
+				)
+				.run()
+		}
 		const { view } = await resolveCredentialApproval(scope, proposal)
 		if (changeTiming === 'after scope loads') {
 			await db
@@ -119,17 +135,32 @@ test.each([
 			).resolves.toMatchObject({ results: [] })
 			return
 		}
-		if (changeTiming === 'before write') {
+		if (changeTiming === 'before write' || changeTiming === 'during backfill') {
 			const batch = db.batch.bind(db)
 			using race = vi
 				.spyOn(db, 'batch')
 				.mockImplementationOnce(async (writes) => {
-					await db
-						.prepare(
-							'UPDATE entity_sources SET serving_commit = ? WHERE id = ?',
-						)
-						.bind(published, savedPackage.sourceId)
-						.run()
+					if (changeTiming === 'during backfill') {
+						await db
+							.prepare(
+								"UPDATE package_app_credential_needs SET revision = 'backfilled', payload_json = ? WHERE source_id = ?",
+							)
+							.bind(
+								JSON.stringify(
+									scope.needs.map((need) =>
+										need.key === 'mail' ? { ...need, multiple: true } : need,
+									),
+								),
+								savedPackage.sourceId,
+							)
+							.run()
+					} else
+						await db
+							.prepare(
+								'UPDATE entity_sources SET serving_commit = ? WHERE id = ?',
+							)
+							.bind(published, savedPackage.sourceId)
+							.run()
 					return batch(writes)
 				})
 			await expect(
