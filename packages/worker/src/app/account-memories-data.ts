@@ -46,6 +46,8 @@ export type AccountMemoriesLoaderData = {
 	email: string
 	username: string
 	memories: Array<AccountMemoryListItem>
+	/** False when older memories may be missing from the list. */
+	complete: boolean
 	selectedMemory: AccountMemoryDetail | null
 	query: string
 	includeDeleted: boolean
@@ -69,6 +71,7 @@ export type AccountMemoriesExport = {
 	memories: Array<AccountMemoryDetail>
 }
 
+const accountMemoriesListLimit = 100
 const accountMemoriesExportPageSize = 200
 
 const accountMemoriesBasePath = '/account/memories'
@@ -222,7 +225,7 @@ export async function loadAccountMemoriesData(input: {
 		: await listMemoriesByUserId(input.env.APP_DB, userId, {
 				includeDeleted,
 				statuses,
-				limit: 100,
+				limit: accountMemoriesListLimit,
 			})
 	const memories = rows
 		.filter((row) => listScopeIncludes(scope, row.id))
@@ -259,6 +262,7 @@ export async function loadAccountMemoriesData(input: {
 		email: input.user.email,
 		username: input.user.username,
 		memories,
+		complete: rows.length < accountMemoriesListLimit,
 		selectedMemory,
 		query,
 		includeDeleted,

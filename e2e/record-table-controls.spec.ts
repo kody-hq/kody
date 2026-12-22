@@ -28,6 +28,14 @@ createRoot(document.getElementById('root')).render(
 			record={<p>Create form</p>}
 			dataControls={{ pageSize: false }}
 		/>
+	) : location.search === '?unsortable' ? (
+		<RecordTable
+			mode="none"
+			ariaLabel="Members"
+			rows={rows.slice(0, 3)}
+			columns={columns}
+			dataControls={{ sorting: false, initialState: { sorting: [{ id: 'name', desc: false }] } }}
+		/>
 	) : location.search === '?server' ? (
 		<RecordTable
 			mode="none"
@@ -146,6 +154,12 @@ test('a table that owns its state sorts, searches, pages, and exports', async ({
 		).toHaveAttribute('aria-sort', direction)
 		await expect(names.first()).toHaveText('New member')
 	}
+
+	// A leftover sort is not announced once the list cannot sort.
+	await page.goto('https://grid.test/?unsortable')
+	const plainHeader = page.getByRole('columnheader', { name: 'Name' })
+	await expect(plainHeader).toHaveText('Name')
+	await expect(plainHeader).not.toHaveAttribute('aria-sort')
 
 	// A server list exports every matching row, not only the loaded ones.
 	await page.goto('https://grid.test/?server')

@@ -362,7 +362,7 @@ export function AccountMemoriesPage({
 							// The toolbar's Export already covers every memory in full.
 							pageSize: false,
 							// The server sends the newest 100; sorting part of them misleads.
-							sorting: memories.length < 100,
+							sorting: payload.complete,
 							visibilityKey: 'memories',
 						}}
 						rows={filteredMemories.map((item) => ({

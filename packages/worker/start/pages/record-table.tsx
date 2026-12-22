@@ -755,51 +755,51 @@ export function RecordTable(props: RecordTableProps) {
 								/>
 							</th>
 						) : null}
-						{columns.map((column) => (
-							<th
-								key={column.key}
-								scope="col"
-								aria-sort={
-									model.getColumn(column.key)!.getIsSorted() === 'asc'
-										? 'ascending'
-										: model.getColumn(column.key)!.getIsSorted() === 'desc'
-											? 'descending'
-											: undefined
-								}
-								css={[headCellCss, ...columnCss(column)]}
-							>
-								{model.getColumn(column.key)!.getCanSort() ? (
-									// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
-									<button
-										type="button"
-										onClick={model
-											.getColumn(column.key)!
-											.getToggleSortingHandler()}
-										css={{
-											font: 'inherit',
-											letterSpacing: 'inherit',
-											textTransform: 'inherit',
-											color: 'inherit',
-											background: 'none',
-											border: 0,
-											padding: 0,
-											cursor: 'pointer',
-										}}
-									>
-										{column.label}{' '}
-										<span aria-hidden="true">
-											{model.getColumn(column.key)!.getIsSorted() === 'desc'
-												? '↓'
-												: model.getColumn(column.key)!.getIsSorted() === 'asc'
-													? '↑'
-													: '↕'}
-										</span>
-									</button>
-								) : (
-									column.label
-								)}
-							</th>
-						))}
+						{columns.map((column) => {
+							const header = model.getColumn(column.key)!
+							const sortable = header.getCanSort()
+							// A sort chosen before sorting became unavailable no longer applies.
+							const sorted = sortable && header.getIsSorted()
+							return (
+								<th
+									key={column.key}
+									scope="col"
+									aria-sort={
+										sorted === 'asc'
+											? 'ascending'
+											: sorted === 'desc'
+												? 'descending'
+												: undefined
+									}
+									css={[headCellCss, ...columnCss(column)]}
+								>
+									{sortable ? (
+										// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
+										<button
+											type="button"
+											onClick={header.getToggleSortingHandler()}
+											css={{
+												font: 'inherit',
+												letterSpacing: 'inherit',
+												textTransform: 'inherit',
+												color: 'inherit',
+												background: 'none',
+												border: 0,
+												padding: 0,
+												cursor: 'pointer',
+											}}
+										>
+											{column.label}{' '}
+											<span aria-hidden="true">
+												{sorted === 'desc' ? '↓' : sorted === 'asc' ? '↑' : '↕'}
+											</span>
+										</button>
+									) : (
+										column.label
+									)}
+								</th>
+							)
+						})}
 					</tr>
 				</thead>
 				<tbody>
