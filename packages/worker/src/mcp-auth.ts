@@ -60,7 +60,7 @@ import {
 	readOrgAccessClaim,
 	readOrgAccessVersion,
 } from '#worker/orgs/oauth-grant.ts'
-import { resolveOAuthGrantProfile } from '#worker/profiles/oauth-binding.ts'
+import { checkSingleWorkspaceConnection } from '#worker/orgs/oauth-connection.ts'
 import {
 	bindMcpSessionWorkspace,
 	mcpWorkspaceRejection,
@@ -666,33 +666,30 @@ export async function handleMcpRequest({
 	const version = readOrgAccessVersion(grantProps)
 	if (stampedClaim.mode === 'selected' && version === null)
 		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
-	if (
-		stampedClaim.mode === 'single' &&
-		(!orgBinding ||
-			(requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug))
-	) {
-		await recordRejection('denied', mcpUser.email)
-		return withMcpCors(
-			request,
-			createUnauthorizedResponse(origin, 'invalid_token', resourceSearch),
-		)
-	}
-	const profile =
-		stampedClaim.mode === 'single' && orgBinding
-			? await resolveOAuthGrantProfile(env.APP_DB, {
-					orgId: orgBinding.org.id,
-					personId: mcpUser.userId,
-					grantProps,
-				})
-			: null
-	if (profile && 'error' in profile) {
-		await recordRejection('denied', mcpUser.email)
-		return createUnauthorizedResponse(
-			origin,
-			'invalid_token',
-			resourceSearch,
-			profile.error,
-		)
+	let profile = null
+	if (stampedClaim.mode === 'single') {
+		const connection = await checkSingleWorkspaceConnection({
+			db: env.APP_DB,
+			binding: orgBinding,
+			personId: mcpUser.userId,
+			grantProps,
+			requestedOrgSlug,
+		})
+		if (connection.kind !== 'connected') {
+			await recordRejection('denied', mcpUser.email)
+			const rejection = createUnauthorizedResponse(
+				origin,
+				'invalid_token',
+				resourceSearch,
+				connection.kind === 'profile_unavailable'
+					? connection.description
+					: undefined,
+			)
+			return connection.kind === 'profile_unavailable'
+				? rejection
+				: withMcpCors(request, rejection)
+		}
+		profile = connection.profile
 	}
 	// Lane classification: 2025-era ("legacy") requests keep the sessionful
 	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served

@@ -103,6 +103,7 @@ export async function mintDeviceGrantTokens(input: {
 	}
 	const bindingFields = grantBindingFields({
 		orgId: row.org_id,
+		orgSlug: row.requested_org_slug,
 		personId: userId,
 		orgAccess,
 		profileId: row.profile_id,
