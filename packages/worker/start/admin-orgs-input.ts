@@ -1,4 +1,8 @@
 import { searchText } from './filter-search.ts'
+import {
+	adminOrgSortKeys,
+	readAdminListSort,
+} from '#universal/admin-list-sort.ts'
 import type { AdminOrgKind, AdminOrgStatus } from '#worker/admin/orgs-data.ts'
 
 export function adminOrgReturnTo(location: {
@@ -22,15 +26,19 @@ export function adminOrgsFilters(search: Record<string, unknown>) {
 		kind: normalizedKind,
 		page: Number.isFinite(page) && page > 0 ? page : 1,
 		pageSize: 20,
+		sort: readAdminListSort(search, adminOrgSortKeys),
 	}
 }
 
 export function adminOrgsSearch(search: Record<string, unknown>) {
+	const sort = readAdminListSort(search, adminOrgSortKeys)
 	return {
 		...search,
 		q: searchText(search.q),
 		status: adminOrgsFilters(search).status,
 		kind: adminOrgsFilters(search).kind,
 		page: adminOrgsFilters(search).page,
+		sort: sort?.id,
+		desc: sort?.desc || undefined,
 	}
 }

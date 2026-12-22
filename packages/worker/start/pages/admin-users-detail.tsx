@@ -27,6 +27,7 @@ import type {
 	AdminUserOrgMembership,
 	AdminUserUsageLoaderData,
 } from '#universal/loader-data.ts'
+import { isUnlimitedLimit } from '#universal/plans.ts'
 import { describeEmailVerificationDelivery } from '#universal/email-verification-delivery.ts'
 import {
 	formatUsageLimit,
@@ -101,11 +102,26 @@ function AdminUserOrganizationsPanel({
 					{ key: 'kind', label: 'Kind' },
 					{ key: 'role', label: 'Role' },
 					{ key: 'plan', label: 'Plan' },
-					{ key: 'seats', label: 'Seats', align: 'end' },
+					{ key: 'seats', label: 'Seats', align: 'end', sortType: 'number' },
 					{ key: 'state', label: 'State' },
 				]}
+				dataControls={{
+					search: { label: 'Search organizations' },
+					exportName: 'user-organizations',
+					visibilityKey: 'admin-user-organizations',
+				}}
 				rows={orgs.map((org) => ({
 					id: org.orgId,
+					values: {
+						organization: org.displayName
+							? `${org.displayName} (@${org.slug})`
+							: `@${org.slug}`,
+						state: org.membershipDeletedAt
+							? 'Membership removed'
+							: org.orgDeletedAt
+								? 'Deleted'
+								: 'Live',
+					},
 					cells: {
 						organization: (
 							<span>
@@ -760,12 +776,39 @@ export function AdminUserDetail(props: AdminUserDetailProps) {
 										label: 'Resource',
 										primary: true,
 									},
-									{ key: 'current', label: 'In use', align: 'end' },
-									{ key: 'limit', label: 'Limit', align: 'end' },
-									{ key: 'used', label: 'Used', align: 'end' },
+									{
+										key: 'current',
+										label: 'In use',
+										align: 'end',
+										sortType: 'number',
+									},
+									{
+										key: 'limit',
+										label: 'Limit',
+										align: 'end',
+										sortType: 'number',
+									},
+									{
+										key: 'used',
+										label: 'Used',
+										align: 'end',
+										sortType: 'number',
+									},
 								]}
+								// Short, so no search or paging.
+								dataControls={{
+									pageSize: false,
+									exportName: 'user-entitlement-consumption',
+									visibilityKey: 'admin-user-entitlements',
+								}}
 								rows={selectedUsage.entitlementConsumption.map((item) => ({
 									id: item.resource,
+									values: {
+										current: item.current,
+										// Sorts above every number and exports as Infinity.
+										limit: isUnlimitedLimit(item.limit) ? Infinity : item.limit,
+										used: item.percentOfLimit,
+									},
 									cells: {
 										resource: item.label,
 										current:

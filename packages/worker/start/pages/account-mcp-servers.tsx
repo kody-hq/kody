@@ -457,8 +457,14 @@ export function AccountMcpServersPage({
 						{ key: 'state', label: 'State' },
 						{ key: 'enabled', label: 'Enabled' },
 						{ key: 'url', label: 'URL' },
-						{ key: 'tools', label: 'Tools', align: 'end' },
+						{ key: 'tools', label: 'Tools', align: 'end', sortType: 'number' },
 					]}
+					dataControls={{
+						// The expanded record must stay on screen, so the list never pages.
+						pageSize: false,
+						visibilityKey: 'mcp-servers',
+						exportName: 'mcp-servers',
+					}}
 					createRow={
 						selection.isCreating
 							? {
@@ -496,6 +502,14 @@ export function AccountMcpServersPage({
 							),
 							url: <span css={clampedCellCss}>{item.url}</span>,
 							tools: item.connected ? String(item.toolCount) : '—',
+						},
+						values: {
+							name: item.name,
+							state:
+								statusPending && item.enabled ? 'Checking…' : stateLabel(item),
+							enabled: item.enabled ? 'Enabled' : 'Disabled',
+							url: item.url,
+							tools: item.connected ? item.toolCount : '',
 						},
 					}))}
 					record={

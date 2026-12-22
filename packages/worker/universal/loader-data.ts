@@ -3352,6 +3352,8 @@ export type AccountMemoriesLoaderData = {
 	email: string
 	username: string
 	memories: Array<AccountMemoryListItem>
+	/** False when older memories may be missing from the list. */
+	complete: boolean
 	selectedMemory: AccountMemoryDetail | null
 	query: string
 	includeDeleted: boolean

@@ -25,7 +25,7 @@ import {
 	RecordTableSearch,
 	type RecordTableRow,
 } from './record-table.tsx'
-import type { RecordTableOptions } from './record-table-model.ts'
+import type { RecordTableState } from './record-table-model.ts'
 import { useFileItemHotkeys } from '../components/use-file-item-hotkeys.ts'
 import { workspaceUploadTarget } from '../components/workspace-upload-target.ts'
 import { useHotkey } from '@tanstack/react-hotkeys'
@@ -4009,7 +4009,7 @@ function WorkspaceHome({
 	const href =
 		repoBrowser?.href ?? ((id: string) => `/@${orgSlug}/-/files?file=${id}`)
 	const [tableToolbar, setTableToolbar] = useState<HTMLDivElement | null>(null)
-	const [tableState, setTableState] = useState<RecordTableOptions['state']>({
+	const [tableState, setTableState] = useState<RecordTableState>({
 		sorting: [{ id: 'name', desc: false }],
 		columnFilters: [],
 		globalFilter: '',

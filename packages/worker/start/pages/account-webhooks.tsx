@@ -61,6 +61,11 @@ export function AccountWebhooksPage({
 						{ key: 'mode', label: 'Mode' },
 						{ key: 'verification', label: 'Verification' },
 					]}
+					dataControls={{
+						search: { label: 'Search webhooks' },
+						visibilityKey: 'webhooks',
+						exportName: 'webhooks',
+					}}
 					rows={webhooks.map((webhook) => ({
 						id: webhook.id,
 						href: buildPackageWebhooksHref({
@@ -85,6 +90,13 @@ export function AccountWebhooksPage({
 									{webhookVerificationLabel(webhook)}
 								</span>
 							),
+						},
+						values: {
+							name: webhook.name,
+							package: webhook.packageName,
+							status: webhookStatusLabel(webhook),
+							mode: webhookModeLabel(webhook),
+							verification: webhookVerificationLabel(webhook),
 						},
 					}))}
 				/>

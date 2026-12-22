@@ -23,6 +23,7 @@ import {
 	orgRoles,
 	type OrgRole,
 } from '@kody-internal/shared/request-context.ts'
+import type { AdminOrgSort } from '#universal/admin-list-sort.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 
 type AdminOrgDb = AppEnv['APP_DB']
@@ -192,6 +193,17 @@ const billingOnlySql = `(SELECT COUNT(*)
 		AND bm.role = 'billing'
 		AND bm.deleted_at IS NULL)`
 
+/** `is_personal`, `seats`, and `credit_balance_micro_usd` are select aliases. */
+const adminOrgSortSql: Record<AdminOrgSort['id'], string> = {
+	organization: `COALESCE(NULLIF(TRIM(o.display_name), ''), o.slug) COLLATE NOCASE`,
+	kind: "CASE is_personal WHEN 1 THEN 'Personal' ELSE 'Team' END",
+	seats: 'seats',
+	credits: 'credit_balance_micro_usd',
+	state: `CASE WHEN o.deleted_at IS NOT NULL THEN 'Deleted'
+		WHEN o.suspended_at IS NOT NULL THEN 'Suspended' ELSE 'Live' END`,
+	created: 'o.created_at',
+}
+
 function normalizePage(page: number, pageSize: number) {
 	const normalizedPage = Math.max(1, Math.floor(page))
 	const normalizedPageSize = Math.min(
@@ -240,6 +252,8 @@ export async function readAdminOrgsData(
 		query?: string
 		status: AdminOrgStatus
 		kind: AdminOrgKind | 'all'
+		/** Omitted: by slug. */
+		sort?: AdminOrgSort
 		page: number
 		pageSize: number
 	},
@@ -282,7 +296,7 @@ export async function readAdminOrgsData(
 				         WHERE cw.user_id = o.id) AS credit_balance_micro_usd
 				 FROM orgs o
 				 ${where}
-				 ORDER BY o.slug COLLATE NOCASE ASC
+				 ORDER BY ${input.sort ? `${adminOrgSortSql[input.sort.id]} ${input.sort.desc ? 'DESC' : 'ASC'} NULLS LAST, ` : ''}o.slug COLLATE NOCASE ASC, o.id ASC
 				 LIMIT ? OFFSET ?`,
 			)
 			.bind(...params, pageSize, offset)

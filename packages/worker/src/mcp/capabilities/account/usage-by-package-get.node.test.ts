@@ -13,7 +13,6 @@ import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-ses
 import { createInMemoryRunLogUsageEnv } from '#worker/test-support/run-log-usage.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { filterAndSortCreditAttributionVisitors } from '#universal/credit-attribution.ts'
 import { usageByPackageGetCapability } from './usage-by-package-get.ts'
 
 const email = 'usage-by-package-get@example.com'
@@ -257,31 +256,6 @@ test('usageByPackageGet includes combined anonymous and named visitor spend', as
 	expect(
 		alpha?.visitors?.every((visitor) => visitor.creditsMicroUsd >= 0),
 	).toBe(true)
-})
-
-test('visitor spend filtering is case-insensitive and supports username sorting', () => {
-	const rows = [
-		{
-			displayName: 'zeta',
-			creditsMicroUsd: 50,
-			lastDay: '2026-07-01',
-			meters: [],
-		},
-		{
-			displayName: 'Alpha',
-			creditsMicroUsd: 25,
-			lastDay: '2026-07-01',
-			meters: [],
-		},
-	]
-	expect(
-		filterAndSortCreditAttributionVisitors(rows, 'ALP', 'credits'),
-	).toHaveLength(1)
-	expect(
-		filterAndSortCreditAttributionVisitors(rows, '', 'username').map(
-			(row) => row.displayName,
-		),
-	).toEqual(['Alpha', 'zeta'])
 })
 
 test('usageByPackageGet packageId returns that package slice of the period', async () => {

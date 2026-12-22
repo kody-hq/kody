@@ -33,6 +33,15 @@ test('admin list identity depends on filter values and page size, not selected u
 	)
 })
 
+test('sort accepts only the columns the server can order by', () => {
+	const sort = (search: string) =>
+		adminUsersFilters(defaultParseSearch(search)).sort
+	expect(sort('?sort=joined&desc=true')).toEqual({ id: 'joined', desc: true })
+	expect(sort('?sort=email')).toEqual({ id: 'email', desc: false })
+	expect(sort('?sort=roles&desc=true')).toBeUndefined()
+	expect(sort('?desc=true')).toBeUndefined()
+})
+
 test('detail selection preserves path priority and selected-query fallback for invalid IDs', () => {
 	const pathId = 'a'.repeat(64)
 	const queryId = 'b'.repeat(64)

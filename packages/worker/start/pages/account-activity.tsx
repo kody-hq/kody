@@ -486,6 +486,14 @@ export function AccountActivityPage({
 							{ key: 'started', label: 'Started' },
 							{ key: 'duration', label: 'Duration', align: 'end' },
 						]}
+						dataControls={{
+							// The server pages this list, so sorting would only
+							// reorder the loaded rows.
+							sorting: false,
+							pageSize: false,
+							visibilityKey: 'activity',
+							exportName: 'activity',
+						}}
 						rows={runs.map((item) => {
 							const attribution = runAttributionSubtitle(item)
 							return {
@@ -535,6 +543,13 @@ export function AccountActivityPage({
 											{formatDurationMs(item.durationMs)}
 										</span>
 									),
+								},
+								values: {
+									name: runDisplayName(item),
+									status: statusLabel(item.status),
+									error: item.errorMessage ?? '',
+									started: item.startedAt,
+									duration: formatDurationMs(item.durationMs),
 								},
 							}
 						})}

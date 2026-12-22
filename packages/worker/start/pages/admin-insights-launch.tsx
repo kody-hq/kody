@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { cardCss } from '#universal/styles/style-primitives.ts'
 import { Table } from '../components/table.tsx'
+import { RecordTable } from './record-table.tsx'
 
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { FunnelChart } from '../charts/funnel-chart.tsx'
@@ -254,50 +255,43 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 							No paid Stripe subscriptions yet.
 						</p>
 					) : (
-						<Table aria-label="Paid subscriptions by plan and interval">
-							<thead>
-								<tr>
-									<th
-										scope="col"
-										css={{ ...tableHeadCellCss, textAlign: 'left' }}
-									>
-										Plan
-									</th>
-									<th
-										scope="col"
-										css={{ ...tableHeadCellCss, textAlign: 'right' }}
-									>
-										Subs
-									</th>
-									<th
-										scope="col"
-										css={{ ...tableHeadCellCss, textAlign: 'right' }}
-									>
-										MRR
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{signals.paidSlices.map((slice) => (
-									<tr key={`${slice.plan}-${slice.interval}`}>
-										<td css={{ padding: `${spacing.xs} ${spacing.sm}` }}>
-											{formatPlanLabel(slice.plan)} · {slice.interval}
-										</td>
-										<td css={tableNumericCellCss}>
-											{formatIntegerNumber(slice.subscribers)}
-										</td>
-										<td
-											css={{
-												...tableNumericCellCss,
-												color: colors.textMuted,
-											}}
-										>
+						<RecordTable
+							mode="none"
+							dense
+							surface="plain"
+							ariaLabel="Paid subscriptions by plan and interval"
+							columns={[
+								{ key: 'plan', label: 'Plan', primary: true },
+								{
+									key: 'subscribers',
+									label: 'Subs',
+									align: 'end',
+									sortType: 'number',
+								},
+								{ key: 'mrr', label: 'MRR', align: 'end', sortType: 'number' },
+							]}
+							rows={signals.paidSlices.map((slice) => ({
+								id: `${slice.plan}-${slice.interval}`,
+								cells: {
+									plan: `${formatPlanLabel(slice.plan)} · ${slice.interval}`,
+									subscribers: formatIntegerNumber(slice.subscribers),
+									mrr: (
+										<span css={{ color: colors.textMuted }}>
 											{formatUsdFromCents(slice.mrrUsdCents)}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</Table>
+										</span>
+									),
+								},
+								values: {
+									subscribers: slice.subscribers,
+									mrr: slice.mrrUsdCents / 100,
+								},
+							}))}
+							dataControls={{
+								pageSize: false,
+								exportName: 'admin-insights-paid-subscriptions',
+								visibilityKey: 'admin-insights-paid-subscriptions',
+							}}
+						/>
 					)}
 				</ChartCard>
 				<ChartCard
@@ -400,45 +394,36 @@ export function renderOnboardingFunnelSummary(
 						: 'Analytics Engine funnel is unavailable here (local dev or missing credentials). Stages stay at zero.'}
 				</p>
 			</div>
-			<TableScroller>
-				<Table aria-label="Unique users by onboarding stage">
-					<thead>
-						<tr>
-							<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'left' }}>
-								Stage
-							</th>
-							<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
-								7 days
-							</th>
-							<th scope="col" css={{ ...tableHeadCellCss, textAlign: 'right' }}>
-								28 days
-							</th>
-						</tr>
-					</thead>
-					<tbody>
-						{funnel.windows.days28.steps.map((step) => (
-							<tr key={step.stage}>
-								<th
-									scope="row"
-									css={{
-										...tableStickyColumnCss,
-										textAlign: 'left',
-										fontWeight: 600,
-									}}
-								>
-									{onboardingFunnelStageLabels[step.stage]}
-								</th>
-								<td css={{ ...tableNumericCellCss }}>
-									{formatIntegerNumber(days7.get(step.stage) ?? 0)}
-								</td>
-								<td css={{ ...tableNumericCellCss }}>
-									{formatIntegerNumber(days28.get(step.stage) ?? 0)}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</Table>
-			</TableScroller>
+			<RecordTable
+				mode="none"
+				dense
+				surface="plain"
+				ariaLabel="Unique users by onboarding stage"
+				columns={[
+					{ key: 'stage', label: 'Stage', primary: true },
+					{ key: 'days7', label: '7 days', align: 'end', sortType: 'number' },
+					{ key: 'days28', label: '28 days', align: 'end', sortType: 'number' },
+				]}
+				rows={funnel.windows.days28.steps.map((step) => ({
+					id: step.stage,
+					cells: {
+						stage: onboardingFunnelStageLabels[step.stage],
+						days7: formatIntegerNumber(days7.get(step.stage) ?? 0),
+						days28: formatIntegerNumber(days28.get(step.stage) ?? 0),
+					},
+					values: {
+						days7: days7.get(step.stage) ?? 0,
+						days28: days28.get(step.stage) ?? 0,
+					},
+				}))}
+				dataControls={{
+					// Stages are in funnel order; sorting would hide the drop-off.
+					sorting: false,
+					pageSize: false,
+					exportName: 'admin-insights-onboarding-funnel',
+					visibilityKey: 'admin-insights-onboarding-funnel',
+				}}
+			/>
 		</section>
 	)
 }

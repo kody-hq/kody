@@ -21,7 +21,7 @@ const pageQuery = createPageQuery('loadAdminOrgs', loadAdminOrgs, {
 export const Route = createFileRoute('/_app/admin/orgs')({
 	staticData: {
 		sessionVerification: 'page-data',
-		filterSearchKeys: ['q', 'status', 'kind', 'page'],
+		filterSearchKeys: ['q', 'status', 'kind', 'page', 'sort', 'desc'],
 		navigation: { rail: 'admin', item: 'orgs' },
 	},
 	validateSearch: adminOrgsSearch,
@@ -33,6 +33,8 @@ export const Route = createFileRoute('/_app/admin/orgs')({
 		status: search.status,
 		kind: search.kind,
 		page: search.page,
+		sort: search.sort,
+		desc: search.desc,
 	}),
 	beforeLoad: ({ location, search, context }) => {
 		const filters = adminOrgsFilters(search)
@@ -71,6 +73,7 @@ function OrgsPage() {
 			status={pageQueryInput.status}
 			kind={pageQueryInput.kind}
 			query={pageQueryInput.query}
+			sort={pageQueryInput.sort}
 		/>
 	)
 }
