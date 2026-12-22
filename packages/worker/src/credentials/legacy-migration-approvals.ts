@@ -52,7 +52,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 		!evidence.declaredNeedKeys.length
 	)
 		return []
-	const proofs = evidence.needKeys.length
+	const proof = evidence.needKeys.length
 		? await import('./prove-legacy-migration-bindings.ts')
 				.then(({ proveLegacyMigrationBindings }) =>
 					proveLegacyMigrationBindings({
@@ -63,8 +63,12 @@ export async function planServingLegacyMigrationApprovals(input: {
 						evidence,
 					}),
 				)
-				.catch(() => [])
-		: []
+				.then(
+					(bindings) => ({ ok: true as const, bindings }),
+					() => ({ ok: false as const }),
+				)
+		: { ok: false as const }
+	const proofs = proof.ok ? proof.bindings : []
 	const db = env.APP_DB
 	const guarded = `EXISTS (SELECT 1 ${livePackageSource}
 		AND s.id = ?3 AND s.published_commit = ?4 AND s.serving_commit = ?4)`
