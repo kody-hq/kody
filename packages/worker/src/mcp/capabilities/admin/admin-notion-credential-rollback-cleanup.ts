@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { noteCredentialMappingWritesCommitted } from '#worker/credentials/credential-mappings.ts'
+import { readGrandfatheredBinding } from '#worker/credentials/grandfathered-credential-binding.ts'
 import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
@@ -51,13 +52,16 @@ export const adminNotionCredentialRollbackCleanupCapability =
 			const db = ctx.env.APP_DB
 			const mapping = await db
 				.prepare(
-					`SELECT m.id, m.org_id FROM credential_mappings m WHERE ${eligibleMapping} LIMIT 2`,
+					`SELECT m.id, m.org_id, m.grandfathered_json
+					FROM credential_mappings m WHERE ${eligibleMapping} LIMIT 2`,
 				)
 				.bind(packageId, needKey, abandoned, restored)
-				.all<{ id: string; org_id: string }>()
+				.all<{ id: string; org_id: string; grandfathered_json: string }>()
 			if (mapping.results.length > 1)
 				throw new McpCallerError('The rollback mapping is ambiguous.')
-			const candidate = mapping.results[0]
+			const row = mapping.results[0]
+			const candidate =
+				row && readGrandfatheredBinding(row.grandfathered_json) ? row : null
 			const mappingId = candidate?.id ?? null
 			if (dryRun || !candidate) return { dryRun, mappingId, removed: false }
 			const audit = planOrgAuditOutbox(
@@ -79,7 +83,8 @@ export const adminNotionCredentialRollbackCleanupCapability =
 				db
 					.prepare(`UPDATE credential_mappings AS m
 					SET grandfathered_json = json_set(m.grandfathered_json, '$.revision', ?3)
-					WHERE ${eligibleMapping} AND m.id = ?5 AND m.org_id = ?6`)
+					WHERE ${eligibleMapping} AND m.id = ?5 AND m.org_id = ?6
+						AND m.grandfathered_json = ?7`)
 					.bind(
 						packageId,
 						needKey,
@@ -87,6 +92,7 @@ export const adminNotionCredentialRollbackCleanupCapability =
 						restored,
 						candidate.id,
 						candidate.org_id,
+						candidate.grandfathered_json,
 					),
 				orgAuditOutboxInsertStatement(db, audit, { onlyIfChanged: true }),
 				db

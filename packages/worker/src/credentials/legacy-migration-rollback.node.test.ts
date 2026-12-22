@@ -228,6 +228,8 @@ test('the one-time Notion cleanup previews and audits only the abandoned auto-bi
 	const abandoned = '6519f800491f5cda79ab88da30ed934989690e9a'
 	const restored = '334f493a2f5e95420d6a4cb7e8af431932c4432f'
 	const need = 'NOTION_AD_TRACKER_API_KEY'
+	const binding =
+		'{"hosts":["api.notion.com"],"inject":{"kind":"query","param":"key"}}'
 	sqlite
 		.prepare(`INSERT INTO entity_sources
 		(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,previous_serving_commit,manifest_path,source_root,created_at,updated_at)
@@ -240,9 +242,9 @@ test('the one-time Notion cleanup previews and audits only the abandoned auto-bi
 	sqlite
 		.prepare(`INSERT INTO credential_mappings
 		(id,org_id,package_id,target,need_key,credential_ids_json,grandfathered_json,created_at,updated_at)
-		VALUES ('leftover',?,?,'org',?,'["key"]','{"hosts":["api.notion.com"],"inject":{"kind":"query","param":"key"}}',?,?),
+		VALUES ('leftover',?,?,'org',?,'["key"]',?,?,?),
 			('owner-choice',?,?,'org','different-need','["key"]',NULL,?,?)`)
-		.run(ownerId, notion, need, now, now, ownerId, notion, now, now)
+		.run(ownerId, notion, need, binding, now, now, ownerId, notion, now, now)
 	const cleanup = (input: { dryRun?: boolean }, roles = ['admin']) =>
 		adminNotionCredentialRollbackCleanupCapability.handler(input, {
 			env: { APP_DB: createD1FromSqlite(sqlite) } as Env,
@@ -274,6 +276,16 @@ test('the one-time Notion cleanup previews and audits only the abandoned auto-bi
 		(org_id,package_id,commit_sha,need_key,details_json,recorded_at)
 		VALUES (?,?,?,?,'{"outcome":"bound"}',?)`)
 		.run(ownerId, notion, abandoned, need, now)
+	const setBinding = sqlite.prepare(
+		"UPDATE credential_mappings SET grandfathered_json = ? WHERE id = 'leftover'",
+	)
+	setBinding.run('[]')
+	await expect(cleanup({ dryRun: false })).resolves.toEqual({
+		dryRun: false,
+		mappingId: null,
+		removed: false,
+	})
+	setBinding.run(binding)
 	await expect(cleanup({})).resolves.toEqual({
 		dryRun: true,
 		mappingId: 'leftover',
