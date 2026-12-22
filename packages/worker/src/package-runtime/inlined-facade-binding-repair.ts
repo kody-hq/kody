@@ -1,4 +1,5 @@
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import { createPackageBoundWorkflowsSource } from './package-bound-runtime-exports.ts'
 
 /**
  * Published bundles inline each package's `kody:runtime` facade (only the
@@ -164,7 +165,7 @@ type FacadeMatch = {
 	creatorList: string
 }
 
-/** Creator imports and `var` bindings for the helpers a facade must bind. */
+/** Runtime imports and `var` bindings for the helpers a facade must bind. */
 function createBoundHelpers(input: {
 	names: Array<{ imported: string; local: string }>
 	specifier: string
@@ -177,11 +178,23 @@ function createBoundHelpers(input: {
 	for (const name of input.names) {
 		const creator = facadeRepairCreators[name.imported]!
 		const alias = input.allocate(creator)
-		creatorImports.push(alias === creator ? creator : `${creator} as ${alias}`)
+		if (name.imported === 'workflows') {
+			const shared = input.allocate('__kodySharedWorkflows')
+			bindings.push(
+				`import { workflows as ${shared} } from ${input.specifier};`,
+				createPackageBoundWorkflowsSource(alias, shared),
+			)
+		} else {
+			creatorImports.push(
+				alias === creator ? creator : `${creator} as ${alias}`,
+			)
+		}
 		bindings.push(`var ${name.local} = ${alias}(${id});`)
 	}
 	return {
-		creatorImport: `import { ${creatorImports.join(', ')} } from ${input.specifier};`,
+		creatorImport: creatorImports.length
+			? `import { ${creatorImports.join(', ')} } from ${input.specifier};\n`
+			: '',
 		bindings: bindings.join('\n'),
 	}
 }
@@ -212,7 +225,7 @@ function repairNamedFacade(input: FacadeRepairInput): FacadeRepair | null {
 					`import { ${kept.map((entry) => entry.entry).join(', ')} } from ${specifier};`,
 				]
 			: []),
-		helpers.creatorImport,
+		helpers.creatorImport.trimEnd(),
 	].join('\n')
 	// Shared import first, then the rest of the head (base default import and
 	// the first bound export), then the bound helpers.
@@ -258,7 +271,7 @@ function repairStarFacade(input: FacadeRepairInput): FacadeRepair | null {
 		.join(',\n')}\n});\n`
 	const restOfHead = head.slice(head.indexOf('__reExport('))
 	return {
-		head: `${exportsHead}${restOfHead}\n${helpers.creatorImport}\n${helpers.bindings}`,
+		head: `${exportsHead}${restOfHead}\n${helpers.creatorImport}${helpers.bindings}`,
 		patchBody: (body) =>
 			body.replace(
 				proxyGetHeadPattern,

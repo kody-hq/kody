@@ -107,6 +107,13 @@ test('binds workflows in a stored dependency facade', () => {
 	)
 	expect(repaired).toContain('workflows: workflows2')
 	expect(repaired).not.toContain('workflows as workflows2')
+	expect(repaired).toContain('import { workflows as __kodySharedWorkflows }')
+	expect(
+		repairInlinedFacadeBindings({
+			source: repaired!,
+			allowedPackageIds: new Set(['pkg-dependency']),
+		}),
+	).toBeNull()
 })
 
 test('leaves facades outside bundler provenance and current bundles alone', () => {
@@ -309,8 +316,9 @@ test('binds an `export *` era facade on its namespace and default export', () =>
 		'  packageStorage: () => packageStorage,\n  createAuthenticatedFetch: () => createAuthenticatedFetch1,\n  oauthClientCredentials: () => oauthClientCredentials,\n  packageContext: () => packageContext,\n  workflows: () => workflows\n});\n__reExport(f_exports, runtime_star);',
 	)
 	expect(repaired).toContain(
-		'var packageStorage = __kodyCreatePackageBoundStorage("pkg-outer");\nimport { __kodyCreatePackageBoundAuthenticatedFetch, __kodyCreatePackageBoundOauthClientCredentials, __kodyCreatePackageBoundPackageContext, __kodyCreatePackageBoundWorkflows } from "./.__kody_virtual__/runtime.js";\nvar createAuthenticatedFetch1 = __kodyCreatePackageBoundAuthenticatedFetch("pkg-outer");',
+		'var packageStorage = __kodyCreatePackageBoundStorage("pkg-outer");\nimport { __kodyCreatePackageBoundAuthenticatedFetch, __kodyCreatePackageBoundOauthClientCredentials, __kodyCreatePackageBoundPackageContext } from "./.__kody_virtual__/runtime.js";\nvar createAuthenticatedFetch1 = __kodyCreatePackageBoundAuthenticatedFetch("pkg-outer");',
 	)
+	expect(repaired).toContain('import { workflows as __kodySharedWorkflows }')
 	expect(repaired).toContain(
 		'  get(target, property, receiver) {\n    if (property === "createAuthenticatedFetch" && createAuthenticatedFetch1 !== void 0) return createAuthenticatedFetch1;\n',
 	)

@@ -26,9 +26,9 @@ import {
 } from './module-graph-path-basics.ts'
 import {
 	createPackageBoundRuntimeExportLines,
+	createPackageBoundWorkflowsSource,
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
-	packageBoundWorkflowsSource,
 	sharedRuntimeExportReasons,
 } from './package-bound-runtime-exports.ts'
 
@@ -136,7 +136,7 @@ export {
 	events,
 };
 
-${packageBoundWorkflowsSource}
+export ${createPackageBoundWorkflowsSource('__kodyCreatePackageBoundWorkflows', 'workflows')}
 
 // Shared visitor-consent helpers (same header as package apps). Facades
 // re-export these from sharedRuntimeExportReasons; without them here,
@@ -1521,7 +1521,7 @@ import __kodyBaseRuntimeDefault, {
 } from ${JSON.stringify(baseRuntimeSpecifier)};
 // Same lexical bindings as the hosted facade (GHSA-5fv3-qv7j-rqf5): stamped
 // modules import \`fetch\` and \`kody\` from here, so they act as this package.
-${createPackageBoundRuntimeExportLines(packageId)}
+${createPackageBoundRuntimeExportLines(packageId, baseRuntimeSpecifier)}
 const __kodyPackageRuntimeDefault = Object.freeze({
 	...__kodyBaseRuntimeDefault,
 	${boundNames.join(', ')},

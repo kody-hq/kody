@@ -10,7 +10,6 @@ import {
 	createPackageBoundRuntimeExportLines,
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
-	packageBoundWorkflowsSource,
 } from './package-bound-runtime-exports.ts'
 import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import { packageSecretGetWarningSource } from './package-secret-get-warning.ts'
@@ -1165,7 +1164,6 @@ export const packageContext = __kodyCreateRuntimeRecordExport('packageContext');
 export const packageSecrets = __kodyCreateRuntimeObjectProxy('packageSecrets');
 export const email = __kodyOptionalRuntimeObjectExport('email', null);
 export const workflows = __kodyOptionalRuntimeObjectExport('workflows', null);
-${packageBoundWorkflowsSource}
 export const packages = __kodyOptionalRuntimeObjectExport('packages', null);
 export const events = __kodyOptionalRuntimeObjectExport('events', null);
 
@@ -1411,7 +1409,7 @@ export { ${sharedExportNames.join(', ')} } from ${JSON.stringify(baseRuntimeSpec
 import __kodyBaseRuntimeDefault, { __kodyCreatePackageBoundRealtime, ${packageBoundRuntimeCreatorNames().join(', ')} } from ${JSON.stringify(
 		baseRuntimeSpecifier,
 	)};
-${createPackageBoundRuntimeExportLines(packageId)}
+${createPackageBoundRuntimeExportLines(packageId, baseRuntimeSpecifier)}
 const __kodyPackageRealtime = __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)});
 // The default export mirrors the shared runtime default but resolves every
 // package-bound export to this package's bound variant.
