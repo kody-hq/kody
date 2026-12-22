@@ -28,6 +28,7 @@ import { docHref } from '#universal/docs-nav.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	colors,
+	mq,
 	radius,
 	typography,
 	spacing,
@@ -626,5 +627,39 @@ const limitsTableCss: CSSObject = {
 		whiteSpace: 'nowrap' as const,
 		fontVariantNumeric: 'tabular-nums',
 		color: colors.text,
+	},
+	/* A phone cannot fit a label column beside three plan columns: labels
+	   wrapped every word and Pro + credits sat off-screen behind a sideways
+	   scroll. Give each label its own line and the plans a full-width row
+	   under it. The table element keeps its own display, so it stays a table. */
+	[mq.mobile]: {
+		'& thead tr, & tbody tr': {
+			display: 'grid',
+			gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+			columnGap: spacing.sm,
+			borderBottom: `1px solid ${colors.border}`,
+		},
+		'& th, & td': {
+			borderBottom: 0,
+			paddingInline: spacing.xs,
+		},
+		'& thead th:first-of-type': {
+			gridColumn: '1 / -1',
+			padding: 0,
+		},
+		'& tbody th[scope="row"], & tr[data-group] th, & tr[data-note] td': {
+			gridColumn: '1 / -1',
+		},
+		'& tbody th[scope="row"]': {
+			paddingBottom: 0,
+			fontWeight: 550,
+		},
+		'& tr[data-group], & tr[data-note]': {
+			borderBottom: 0,
+		},
+		'& thead th:not(:first-of-type), & td': {
+			width: 'auto',
+			whiteSpace: 'normal' as const,
+		},
 	},
 }
