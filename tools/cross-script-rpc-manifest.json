@@ -1871,7 +1871,7 @@
 				"(viewer: ChatViewer): Promise<number> /* resolves: packages/worker/src/chat/access.ts:ChatViewer */"
 			],
 			"upload": [
-				"(viewer: ChatViewer, input: ChatUploadInput): Promise<{ ok: true; value: { id: string; nextOffset: number; complete: boolean; }; message?: undefined; } | { ok: false; message: string; value?: undefined; }> /* resolves: packages/worker/src/chat/access.ts:ChatViewer, packages/worker/universal/kody-chat.ts:ChatUploadInput */"
+				"(viewer: ChatViewer, input: ChatUploadInput): Promise<{ ok: true; value: { id: string; nextOffset: number; complete: boolean; }; message?: undefined; } | { ok: false; message: string; value?: undefined; }> /* resolves: packages/worker/src/chat/access.ts:ChatViewer, packages/worker/universal/chat-protocol.ts:ChatUploadInput */"
 			]
 		},
 		"packages/worker/src/platform-worker.ts:StripePlanRefresh": {
@@ -3916,6 +3916,9 @@
 		"packages/worker/universal/account-activity-filters.ts:AccountActivitySurfaceFilter": [
 			"export type AccountActivitySurfaceFilter = (typeof accountActivitySurfaceFilterValues)[number]; /* resolves: typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues */"
 		],
+		"packages/worker/universal/chat-protocol.ts:ChatUploadInput": [
+			"export type ChatUploadInput = z.infer<typeof chatUploadInput>; /* resolves: typeof packages/worker/universal/chat-protocol.ts:chatUploadInput */"
+		],
 		"packages/worker/universal/credits.ts:CreditDebitMeter": [
 			"export type CreditDebitMeter = (typeof creditDebitMeters)[number]; /* resolves: typeof packages/worker/universal/credits.ts:creditDebitMeters */"
 		],
@@ -3966,9 +3969,6 @@
 		],
 		"packages/worker/universal/kody-chat.ts:ChatRoomSummary": [
 			"export type ChatRoomSummary = z.infer<typeof chatRoomSummarySchema>; /* resolves: typeof packages/worker/universal/kody-chat.ts:chatRoomSummarySchema */"
-		],
-		"packages/worker/universal/kody-chat.ts:ChatUploadInput": [
-			"export type ChatUploadInput = z.infer<typeof chatUploadInput>; /* resolves: typeof packages/worker/universal/kody-chat.ts:chatUploadInput */"
 		],
 		"packages/worker/universal/loader-data.ts:AccountActivityRunListItem": [
 			"export type AccountActivityRunListItem = {\n    id: string;\n    surface: Exclude<AccountActivitySurfaceFilter, 'all'>;\n    status: 'running' | 'success' | 'error';\n    name: string | null;\n    startedAt: string;\n    finishedAt: string | null;\n    durationMs: number | null;\n    errorName: string | null;\n    errorMessage: string | null;\n    errorTriage: 'ignored' | 'resolved' | null;\n    packageId: string | null;\n    jobId: string | null;\n    logCount: number;\n    idempotencyKey: string | null;\n    entry: 'invoke' | 'code' | null;\n    workerId: string | null;\n    ranOn: RunLocation;\n    startedBy: {\n        userId: string | null;\n        username: string | null;\n        client: 'session' | 'mcp' | 'cli' | 'api-token' | 'package-app' | 'schedule' | 'webhook' | 'inbound-email' | 'platform-event' | 'execution-context';\n        label: string | null;\n    } | null;\n}; /* resolves: packages/worker/universal/account-activity-filters.ts:AccountActivitySurfaceFilter, packages/worker/universal/run-locations.ts:RunLocation */"
@@ -4229,6 +4229,9 @@
 		"typeof packages/worker/universal/account-activity-filters.ts:accountActivitySurfaceFilterValues": [
 			"readonly [\"all\", \"execute\", \"export\", \"subscription\", \"app_fetch\", \"app_realtime\", \"job\", \"workflow\", \"webhook\"]"
 		],
+		"typeof packages/worker/universal/chat-protocol.ts:chatUploadInput": [
+			"z.ZodObject<{ room_id: z.ZodString; upload_id: z.ZodString; name: z.ZodString; media_type: z.ZodString; offset: z.ZodNumber; content: z.ZodString; final: z.ZodBoolean; }, z.core.$strip>"
+		],
 		"typeof packages/worker/universal/credits.ts:creditDebitMeters": [
 			"readonly [\"unique_worker_days\", \"durable_object_rows_read\", \"customer_code_cpu_ms\"]"
 		],
@@ -4273,9 +4276,6 @@
 		],
 		"typeof packages/worker/universal/kody-chat.ts:chatRoomSummarySchema": [
 			"z.ZodObject<{ id: z.ZodString; name: z.ZodString; kind: z.ZodEnum<{ room: \"room\"; direct: \"direct\"; }>; createdAt: z.ZodString; orgSlug: z.ZodString; href: z.ZodString; canWrite: z.ZodBoolean; canManage: z.ZodBoolean; canDelete: z.ZodOptional<z.ZodBoolean>; unreadCount: z.ZodOptional<z.ZodNumber>; }, z.core.$strip>"
-		],
-		"typeof packages/worker/universal/kody-chat.ts:chatUploadInput": [
-			"z.ZodObject<{ room_id: z.ZodString; upload_id: z.ZodString; name: z.ZodString; media_type: z.ZodString; offset: z.ZodNumber; content: z.ZodString; final: z.ZodBoolean; }, z.core.$strip>"
 		],
 		"typeof packages/worker/universal/permissions.ts:permissionAccesses": [
 			"readonly [\"own\", \"any\"]"

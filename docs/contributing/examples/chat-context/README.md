@@ -72,8 +72,10 @@ delivery with every separator and Unicode character intact.
 
 A field dispatch relay receives a 44 psi measurement before the publisher sends
 the next reading. The reader replies in the open thread. The publisher completes
-the stream with 52 psi. The test checks both payloads, retries each write, and
-reads the same discussion after the stream closes.
+the stream with 52 psi. The test passes Kody's POST envelope to the installed
+`./ingest` export without exposing a webhook URL. A synthetic fixture leaves the
+room unchanged. Retrying each reading through both `./ingest` and `./append`
+returns the original receipt. The reply survives the end of the stream.
 
 ### Verify speech while a recording is open
 

@@ -17,6 +17,7 @@ import {
 	createLocalKodyUpstream,
 } from '../../../../packages/cli/src/dev/local-kody.ts'
 import { loadPackageManifest } from '../../../../packages/cli/src/package-manifest.ts'
+import { buildWebhookExportParams } from '../../../../packages/worker/src/webhooks/params.ts'
 import { readCaptions } from './meet-reader/captions.ts'
 import { mockMeet } from './meet-fixture.mjs'
 import { verifyLiveAudio } from './live-audio.mjs'
@@ -501,7 +502,38 @@ try {
 			content: bytes.toString('base64'),
 			final,
 		}
-		const part = await invoke('append', input)
+		// Exercise the installed webhook export with the exact POST envelope.
+		// No public URL, live webhook approval or external sensor is needed.
+		const bodyText = JSON.stringify(input)
+		const headers = { 'content-type': 'application/json' }
+		const envelope = buildWebhookExportParams({
+			packageKodyId: 'chat-source',
+			webhookName: 'ingest',
+			request: new Request('https://sensor.example.test/ingest', {
+				method: 'POST',
+				headers,
+				body: bodyText,
+			}),
+			headers,
+			bodyText,
+			receivedAt: new Date().toISOString(),
+		})
+		if (index === 0) {
+			const latest = async () =>
+				(await call('chatRead', { room_id: id })).cursor
+			const before = await latest()
+			assert.deepEqual(
+				await invoke('ingest', { ...envelope, synthetic: true }),
+				{
+					synthetic: true,
+					submitted: false,
+				},
+			)
+			assert.equal(await latest(), before)
+			console.log('PASS: synthetic webhook input left the room unchanged')
+		}
+		const part = await invoke('ingest', envelope)
+		assert.deepEqual(await invoke('ingest', envelope), part)
 		thread ??= part.thread_id
 		assert.equal(part.participant_id, actor.id)
 		assert.equal(part.thread_id, thread)
@@ -525,6 +557,8 @@ try {
 			from: index,
 		})
 		assert.equal(current.final, final)
+		assert.equal(current.parts.length, 1)
+		assert.equal(current.parts[0].sequence, part.sequence)
 		if (!final) {
 			const sent = await call('chatSend', {
 				room_id: id,
