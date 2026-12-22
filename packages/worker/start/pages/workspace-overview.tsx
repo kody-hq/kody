@@ -292,7 +292,9 @@ const hintCss: CSSObject = {
 }
 const summaryCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
+	// Always three metrics: one row of three, so a tablet width never leaves
+	// one card alone on a second row.
+	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
 	gap: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
