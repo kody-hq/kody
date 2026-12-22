@@ -1,3 +1,4 @@
+import { ChatRoom } from '#worker/chat/room.ts'
 import { FileRoom } from '#worker/files/room.ts'
 import { FileStore } from '#worker/files/store.ts'
 import { PackageAppRateLimitBucket } from '#worker/package-runtime/package-app-rate-limit.ts'
@@ -41,6 +42,7 @@ import { OrgTransferApplyWorkflow } from './package-transfer/apply-workflow.ts'
  * `kody-runtime` exports its own gateway instead of calling back into origin.
  */
 export {
+	ChatRoom,
 	FileStore,
 	FileRoom,
 	PackageAppRateLimitBucket,

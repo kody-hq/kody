@@ -11,6 +11,7 @@ type UserOwnedDurableObjectSurface = {
 		| 'mailbox'
 		| 'repo_session_index'
 		| 'file_store'
+		| 'chat_room'
 		| 'mcp'
 		| 'execution_context_session'
 	binding: string
@@ -42,6 +43,7 @@ export type UserOwnedVectorizeSurface = {
 export type UserOwnedR2Surface = {
 	id:
 		| 'file_revision'
+		| 'chat_media'
 		| 'email_raw_mime'
 		| 'email_attachment_storage_key'
 		| 'community_icon'
@@ -148,6 +150,14 @@ const accountUserOwnedDurableObjectSurfaces: ReadonlyArray<UserOwnedDurableObjec
 				'Org file catalog, immutable revision manifest and quota coordinator. File bytes live in FILE_BLOBS by default or a configured provider. Purge deletes bytes before catalog state.',
 		},
 		{
+			id: 'chat_room',
+			binding: 'CHAT_ROOM',
+			deletionResultKey: 'chatRooms',
+			export: 'include',
+			notes:
+				'One room per org and room id. Export pages the live room history. Hard purge includes tombstones and clears media before UserMeter and the directory.',
+		},
+		{
 			id: 'repo_session_index',
 			binding: 'REPO_SESSION_INDEX',
 			deletionResultKey: 'repoSessionIndexes',
@@ -199,6 +209,15 @@ export const accountUserOwnedR2Surfaces: ReadonlyArray<UserOwnedR2Surface> = [
 		export: 'chunked_bytes',
 		sourceTable: 'FileStore',
 		keyTemplate: 'files:v1/{ownerId}/{fileId}/{revisionId}',
+	},
+	{
+		id: 'chat_media',
+		binding: 'FILE_BLOBS',
+		export: 'chunked_bytes',
+		sourceTable: 'ChatRoom',
+		keyTemplate: 'chat:v1/{ownerId}/{roomId}/{attachmentId}/{offset}',
+		notes:
+			'ChatRoom.exportMediaPage lists published chunks. ChatRoom.purge also removes private, unfinished uploads.',
 	},
 	{
 		id: 'email_raw_mime',

@@ -38,7 +38,7 @@ type Props = {
 	/** Unique per menu: drives the popover id and CSS anchor name. */
 	id: string
 	label: string
-	/** Marks the trigger current for any pathname under this prefix. */
+	/** Also marks the desktop trigger current for paths in this section. */
 	pathPrefix: string
 	/** Link the label separately from the disclosure arrow. */
 	labelHref: string
@@ -55,8 +55,8 @@ type Props = {
 }
 
 /**
- * Header dropdown: hover-to-open popover on desktop, `<details>` disclosure
- * in the mobile menu.
+ * Header navigation with a separate section link and disclosure. Desktop
+ * opens on mouse hover or toggles by keyboard or touch; mobile uses `<details>`.
  */
 export function NavMenu(props: Props) {
 	const panelId = `${props.id}-navigation`
@@ -286,9 +286,8 @@ export function NavMenu(props: Props) {
 					lastPointerType.current = event.pointerType
 				}}
 				onClick={(event) => {
-					// Mouse hover devices: suppress the native popover toggle and open
-					// on hover instead. Touch taps must keep toggle behavior even when
-					// the device also reports `(hover: hover)`.
+					// Mouse clicks keep the hover menu open; touch and keyboard
+					// activation keep the native toggle.
 					if (event.detail > 0 && lastPointerType.current === 'mouse') {
 						event.preventDefault()
 						openOnHover()

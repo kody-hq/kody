@@ -82,8 +82,10 @@ function serializeDetails(
 	})
 }
 
+type OrgAuditOutboxActor = Omit<OrgAuditWriter, 'db' | 'appDb'>
+
 function buildOrgAuditOutboxPayload(
-	writer: OrgAuditWriter,
+	writer: OrgAuditOutboxActor,
 	event: OrgAuditOutboxEvent,
 ): OrgAuditOutboxPayload {
 	const createdAt = new Date().toISOString()
@@ -107,7 +109,7 @@ function buildOrgAuditOutboxPayload(
 }
 
 export function planOrgAuditOutbox(
-	writer: OrgAuditWriter,
+	writer: OrgAuditOutboxActor,
 	event: OrgAuditOutboxEvent,
 ): OrgAuditOutboxPlan {
 	const payload = buildOrgAuditOutboxPayload(writer, event)

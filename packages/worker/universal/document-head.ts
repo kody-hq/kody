@@ -678,6 +678,7 @@ const orgDocumentHeads = {
 	orgJobs: titleOnly('Jobs'),
 	orgMcpServers: titleOnly('MCP servers'),
 	orgMemories: titleOnly('Memories'),
+	orgChat: titleOnly('Kody Chat'),
 	orgFollows: titleOnly('Follows'),
 	orgOverview: titleOnly('Overview'),
 	orgRepositories: titleOnly('Repositories'),

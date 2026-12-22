@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
@@ -115,7 +116,7 @@ export function AccountEmailMissingGrant({
 			<AccountPageHeader
 				entity="email"
 				title="Email inbox"
-				description="Browse inbound and outbound messages for your platform email address. Compose and reply through Kody agents. Manage the addresses emailSend may use here."
+				description="Mail to and from your Kody inbox. Agents compose and reply; emailSend may only write to the addresses listed below."
 				currentHref={currentHref}
 			/>
 			<div
@@ -504,7 +505,7 @@ export function AccountEmailPage({
 			<AccountPageHeader
 				entity="email"
 				title="Email inbox"
-				description="Browse inbound and outbound messages for your platform email address. Compose and reply through Kody agents. Manage the addresses emailSend may use here."
+				description="Mail to and from your Kody inbox. Agents compose and reply; emailSend may only write to the addresses listed below."
 				currentHref={currentHref}
 			/>
 
@@ -547,11 +548,27 @@ export function AccountEmailPage({
 						</div>
 					) : null}
 					{data.inboxAddress ? (
-						<p css={{ margin: 0, color: colors.text }}>
-							Inbox address:{' '}
-							<code css={{ overflowWrap: 'anywhere' }}>
-								{data.inboxAddress}
-							</code>
+						<p
+							css={{
+								margin: 0,
+								color: colors.text,
+								display: 'flex',
+								flexWrap: 'wrap',
+								alignItems: 'center',
+								gap: spacing.sm,
+							}}
+						>
+							<span>
+								Inbox address:{' '}
+								<code css={{ overflowWrap: 'anywhere' }}>
+									{data.inboxAddress}
+								</code>
+							</span>
+							<CopyTextButton
+								variant="chip"
+								value={data.inboxAddress}
+								title="Copy inbox address"
+							/>
 						</p>
 					) : null}
 					<RecordTable

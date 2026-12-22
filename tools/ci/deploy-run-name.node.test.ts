@@ -143,3 +143,28 @@ test('production follow-up work requires the successful release verdict', () => 
 		),
 	).toContain("needs.deploy.outputs.release_verdict == 'success'")
 })
+
+test('only a maintainer dispatch on current main may name a migration for the verified CI candidate', () => {
+	const approve = workflow.indexOf('id: approve_candidate_platform')
+	const gate = workflow.indexOf('id: candidate_probe')
+	expect(approve).toBeGreaterThan(
+		workflow.indexOf('name: Verify tested Worker bundles'),
+	)
+	expect(approve).toBeLessThan(gate)
+	const check = workflow.slice(approve, gate).replace(/\s+/g, ' ')
+	expect(check).toContain(
+		"github.event_name == 'workflow_dispatch' && inputs.candidate_platform_tag != ''",
+	)
+	expect(check).toContain('git rev-parse FETCH_HEAD')
+	expect(check).toContain(
+		'for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"',
+	)
+	expect(check).toContain('.role_name == "maintain" or .role_name == "admin"')
+	const probe = workflow
+		.slice(gate, workflow.indexOf('name: ☁️ Deploy highlight worker'))
+		.replace(/\s+/g, ' ')
+	expect(probe).toContain(
+		"steps.approve_candidate_platform.outcome == 'success' && inputs.candidate_platform_tag || ''",
+	)
+	expect(workflow.match(/APPROVED_CANDIDATE_PLATFORM_TAG:/g)).toHaveLength(1)
+})

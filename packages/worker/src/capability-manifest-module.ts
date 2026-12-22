@@ -22,7 +22,7 @@ import { requirePackageAppCapabilityRuntime } from './runtime-worker-service.ts'
  *
  * Slices:
  * - `manifest/index.generated.mjs`: lightweight metadata + precomputed field
- *   names for all 21 non-admin domains (no JSON Schemas or type definitions).
+ *   names for all non-admin domains (no JSON Schemas or type definitions).
  * - `manifest/admin-index.generated.mjs`: lightweight metadata for the `admin`
  *   domain, used by callers that request the admin index or the full manifest.
  * - `manifest/domain-<name>.generated.mjs`: per-domain schemas and type
@@ -44,6 +44,7 @@ const canonicalDomainOrder: ReadonlyArray<string> = [
 	'account',
 	'admin',
 	'apps',
+	'chat',
 	'community',
 	'coding',
 	'email',
@@ -83,6 +84,10 @@ function loadLocalDomainDetails(
 		case 'apps':
 			return asTypedModule(
 				import('./mcp/capabilities/manifest/domain-apps.generated.mjs'),
+			)
+		case 'chat':
+			return asTypedModule(
+				import('./mcp/capabilities/manifest/domain-chat.generated.mjs'),
 			)
 		case 'community':
 			return asTypedModule(

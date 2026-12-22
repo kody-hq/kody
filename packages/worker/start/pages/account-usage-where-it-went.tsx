@@ -22,7 +22,7 @@ import { Inline, Section } from '../components/layout.tsx'
 
 /**
  * "Where it went" on `/account/usage`: ranked packages + Ad hoc for this
- * period's past-include credits. Details expand closed by default. No chart
+ * period's usage and past-include credits. Details expand closed by default. No chart
  * in the default view; no UWD jargon.
  */
 
@@ -44,14 +44,14 @@ function formatDayLabel(day: string) {
 
 function renderMeterSplit(row: CreditAttributionRow) {
 	if (row.meters.length === 0) {
-		return <p css={descriptionCss}>No billable compute this month.</p>
+		return <p css={descriptionCss}>No metered compute this month.</p>
 	}
 	return (
 		<p css={descriptionCss} data-where-it-went-split>
 			{row.meters
 				.map(
 					(meter) =>
-						`${meter.label}: ${formatOnCreditsMicroUsd(meter.creditsMicroUsd)}`,
+						`${meter.label}: ${formatIntegerNumber(meter.units)} (${formatOnCreditsMicroUsd(meter.creditsMicroUsd)} on credits)`,
 				)
 				.join(' · ')}
 		</p>
@@ -68,7 +68,8 @@ function renderCumulativeGraph(input: {
 	row: CreditAttributionRow
 	ariaLabel: string
 }) {
-	if (input.row.cumulative.length === 0) return null
+	if (input.row.creditsMicroUsd === 0 || input.row.cumulative.length === 0)
+		return null
 	return (
 		<div data-where-it-went-graph={input.row.packageId || 'adhoc'}>
 			<AreaChart
@@ -98,15 +99,7 @@ export function WhereItWentPanel({
 }) {
 	const [showAll, setShowAll] = useState(false)
 	const packageRows = breakdown.rows.filter((row) => !row.isAdHoc)
-	const adHocCandidate = breakdown.rows.find((row) => row.isAdHoc) ?? null
-	// A zero Ad hoc row with no connections to show says nothing the
-	// description does not already say.
-	const adHocRow =
-		adHocCandidate &&
-		(adHocCandidate.creditsMicroUsd > 0 ||
-			(breakdown.adHocConnections?.rows.length ?? 0) > 0)
-			? adHocCandidate
-			: null
+	const adHocRow = breakdown.rows.find((row) => row.isAdHoc) ?? null
 	const visiblePackages = showAll
 		? packageRows
 		: packageRows.slice(0, creditAttributionDefaultVisiblePackages)
@@ -118,12 +111,12 @@ export function WhereItWentPanel({
 			title="Where it went"
 			description={
 				breakdown.totalCreditsMicroUsd > 0
-					? `Credits beyond this month's included amount, by package. Total ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)}.`
-					: "Credits beyond this month's included amount, by package."
+					? `This month's compute usage by package. ${formatOnCreditsMicroUsd(breakdown.totalCreditsMicroUsd)} billed to credits.`
+					: "This month's usage by package. No credits used for compute yet."
 			}
 		>
 			{rows.length === 0 ? (
-				<p css={descriptionCss}>Nothing on credits yet.</p>
+				<p css={descriptionCss}>No metered compute this month.</p>
 			) : (
 				<ul data-where-it-went css={listCss}>
 					{rows.map((row) => (
@@ -149,7 +142,7 @@ export function WhereItWentPanel({
 									{row.isAdHoc ? (
 										<>
 											<p css={descriptionCss}>
-												Direct execute and any debit we cannot tie to a package.
+												Direct execute and any usage we cannot tie to a package.
 											</p>
 											{breakdown.adHocConnections &&
 											breakdown.adHocConnections.rows.length > 0 ? (
@@ -314,7 +307,7 @@ export function PackageCreditAttributionPanel({
 	return (
 		<AccountManagementPanel
 			title="Credits this period"
-			description="Credits beyond your included amount for this package this UTC month."
+			description="This package's usage this UTC month, including any credits beyond your included amount."
 		>
 			<p
 				data-package-credits-total

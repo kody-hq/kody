@@ -58,6 +58,13 @@ need key or add a matching `provider` to the need.
 
 Use the resulting client with `api.fetch(url)` on an approved HTTPS host.
 
+The
+[consent picker](../../packages/worker/src/credentials/app-visitor-credentials.ts)
+lists usable personal credentials. For visitors who belong to the app's team, it
+can also list their own usable connections pinned to that team. The
+[credential client](../../packages/worker/src/credentials/credential-client.ts)
+rechecks that ownership and pin when the app uses a team credential handle.
+
 **Direct run vs. app:** For the same executor need, a direct package run uses
 `credential("personal-api")`. In an app that call fails with
 `credential_denied`; use `credential.visitor("personal-api")`. See

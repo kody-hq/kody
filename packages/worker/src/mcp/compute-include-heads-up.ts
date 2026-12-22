@@ -42,7 +42,7 @@ export function formatComputeIncludeHeadsUp(input: {
 		`Usage heads-up: this org has used ${formatCount(input.used)} of ${formatCount(input.include)} included unique worker-days this month (${Math.floor(percent * 100)}%).`,
 		past,
 		'Runs on an execution context (your machine) use none; reusing the same code and passing params reuses its worker for the day.',
-		`See which packages and connections start the most workers: ${input.usageUrl}#where-it-went (or call usageByPackageGet).`,
+		`Compare this month's unique worker-days by package and see recent Ad hoc starts by connection: ${input.usageUrl}#where-it-went (or call usageByPackageGet).`,
 		'Shown once a month; an Owner can turn usage warnings off with orgUpdate usage_warnings: false.',
 	].join(' ')
 }

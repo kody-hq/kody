@@ -5,6 +5,7 @@ import {
 	isOrgWideReadPermission,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
+	isResourceCreationPermission,
 	orgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
@@ -21,10 +22,11 @@ import { retryAuthorizationRead } from './d1-read-retry.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
+	forgetCompiledAccess,
 	resourceGrantKey,
 	type CompiledAccess,
 } from './access-compile.ts'
-import { chainExpiry } from '#worker/profiles/rules.ts'
+import { chainExpiry, maxProfileDepth } from '#worker/profiles/rules.ts'
 import {
 	loadProfileChain,
 	loadProfileGrants as loadProfileSnapshotGrants,
@@ -173,12 +175,28 @@ async function loadProfileChainAccess(
 	// The chain is read in the profile's own org; its grants below are read in
 	// the request's org, so a visit to an app shared from another org counts
 	// only the grants written against that app's org.
-	const rows = await retryAuthorizationRead(() =>
-		loadProfileChain(env.APP_DB, {
-			orgId: request.credential.profileOrgId ?? request.org.id,
-			profileId,
-		}),
-	)
+	const readGrants = (profileIds: ReadonlyArray<string>) =>
+		retryAuthorizationRead(() =>
+			loadProfileSnapshotGrants(env.APP_DB, {
+				orgId: request.org.id,
+				profileIds,
+			}),
+		)
+	// Authentication already walked this chain. Use the IDs only to start
+	// the two primary reads together. Long-lived readers must still check
+	// the live chain on every delivery, including revocation and expiry.
+	const hint = request.credential.profileChain
+	const [rows, prefetched] = await Promise.all([
+		retryAuthorizationRead(() =>
+			loadProfileChain(env.APP_DB, {
+				orgId: request.credential.profileOrgId ?? request.org.id,
+				profileId,
+			}),
+		),
+		hint && hint.length <= maxProfileDepth + 1 && hint.at(-1) === profileId
+			? readGrants(hint)
+			: null,
+	])
 	const tip = rows.at(-1)
 	if (
 		!tip ||
@@ -205,12 +223,12 @@ async function loadProfileChainAccess(
 			row.revoked_at !== null ||
 			(row.expires_at !== null && row.expires_at <= now),
 	)
-	const grants = await retryAuthorizationRead(() =>
-		loadProfileSnapshotGrants(env.APP_DB, {
-			orgId: request.org.id,
-			profileIds: rows.map((row) => row.id),
-		}),
-	)
+	const grants =
+		prefetched &&
+		hint?.length === rows.length &&
+		rows.every((row, index) => row.id === hint[index])
+			? prefetched
+			: await readGrants(rows.map((row) => row.id))
 	const layers = nearestFirst.map((row): ProfileChainLayer => {
 		const orgLevel = new Set<OrgPermission>()
 		const byResource = new Map<string, Set<OrgPermission>>()
@@ -385,6 +403,12 @@ const effectivePermissionsByRequest = new WeakMap<
 	Promise<EffectivePermissions>
 >()
 
+/** After a grant write, recompute person and profile access on the next check. */
+export function invalidateRequestPermissions(request: RequestContext) {
+	effectivePermissionsByRequest.delete(request)
+	forgetCompiledAccess(request)
+}
+
 /**
  * Compile what `request` may do in its org. Cached per request context, so a
  * request that checks many permissions loads its grants once, until a grant
@@ -467,16 +491,24 @@ function canNameResource(
 	deniedPermission: OrgPermission,
 ) {
 	if (resource.orgId !== access.orgId) return false
+	// Room metadata follows the same read/sharing check as the grant list,
+	// including the acting profile and credential on an Owner's request.
+	if (resource.type === 'chat') {
+		return (
+			allowsPermission(access, 'chat:read', resource) ||
+			allowsPermission(access, 'chat:manage_access', resource)
+		)
+	}
 	if (hasOwnerAuthority(access)) return true
 	const family =
 		resource.type === 'credential'
 			? deniedPermission.split(':')[0]
 			: resource.type
 	return orgPermissions.some((permission) => {
-		const [permissionFamily, action] = permission.split(':')
+		const [permissionFamily] = permission.split(':')
 		return (
 			permissionFamily === family &&
-			action !== 'create' &&
+			!isResourceCreationPermission(permission) &&
 			holdsPermission(access, permission, resource)
 		)
 	})
@@ -635,18 +667,28 @@ function profileDenialMessage(
 			? `Profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so it cannot use ${permission}${target}.`
 			: `Parent profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so the profiles below it cannot use ${permission}${target}.`
 	}
-	const resourceType = resource?.type ?? 'org'
-	// The Agent profiles page offers org, package, and credential grants.
-	const onPage = ['org', 'package', 'credential'].includes(resourceType)
+	// Capability discovery can deny a room action before loading the room.
+	// Only creation and starting a DM can be granted on the organization.
+	const resourceType =
+		resource?.type ??
+		(isGrantablePermission('chat', permission) ? 'chat' : 'org')
+	const onPage = ['org', 'package', 'credential', 'chat'].includes(resourceType)
 		? 'under Agent profiles (/account/profiles) or '
 		: ''
-	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}", subject_type "profile", subject_id the profile id).`
+	const room = resourceType === 'chat' ? ', resource_id the room ID' : ''
+	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}"${room}, subject_type "profile", subject_id the profile id).`
 	const message = layer.self
 		? `Profile "${layer.name}" was not granted ${permission}${target}. ${grantHint}`
 		: `Parent profile "${layer.name}" does not hold ${permission}${target}, so the profiles below it cannot use it.`
-	return access.credentialScopes && !access.credentialScopes.has(permission)
-		? `${message} This token is also not scoped for ${permission}; after the grant, mint one whose scopes include it.`
-		: message
+	const scope =
+		access.credentialScopes && !access.credentialScopes.has(permission)
+			? ` This token is also not scoped for ${permission}. After the grant, mint one whose scopes include it.`
+			: ''
+	const approval =
+		permission === 'chat:answer' || permission === 'chat:approve'
+			? ' Only the addressed person can approve in the Kody website.'
+			: ''
+	return message + scope + approval
 }
 
 /**
@@ -722,6 +764,16 @@ function denialMessage(
 			throw new Error(`Unhandled denial code: ${String(exhaustive)}`)
 		}
 	}
+}
+
+/** Same authority as checkPermission, without constructing an error for every
+ * unavailable action in a directory or a capability picker. */
+export function allowsPermission(
+	access: EffectivePermissions,
+	permission: OrgPermission,
+	resource?: OrgResource,
+) {
+	return denialCode(access, permission, resource) === null
 }
 
 /**

@@ -181,4 +181,13 @@ export type McpCallerContextWire = Omit<
  */
 export type McpCallerContext = McpCallerContextWire & {
 	request: RequestContext | null
+	/** Verified for this request only. A long poll can recheck this grant
+	 * without retaining a bearer token or persisting it in a run or job. */
+	liveOAuthGrant?: {
+		id: string
+		userId: string
+		clientId: string
+		issuedAt: number
+		expiresAt: number
+	}
 }

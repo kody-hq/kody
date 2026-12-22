@@ -987,6 +987,14 @@ redeemed twice and no stale token is returned.
   secret hash, form or Basic) and only within 2 minutes of the rotation; only
   the current token rotates. A replay record keyed by the consumed hash follows
   the same rules while it still matches the grant.
+- Single-workspace refresh and cached replay recheck the live workspace and any
+  bound profile. A grant with a stored `orgSlug` also requires that slug to
+  match the live workspace; a grant without one is not tied to the old slug. An
+  unavailable workspace or profile returns `invalid_grant`; requesting a
+  different workspace on an otherwise valid connection returns `invalid_target`
+  ([refresh and replay tests](../../../packages/worker/src/oauth-handlers.workers.test.ts),
+  [grant fields](../../../packages/worker/src/orgs/oauth-grant.ts),
+  [shared workspace check](../../../packages/worker/src/orgs/oauth-connection.ts)).
 - Any other presentation of a consumed token (another client, no client, after
   the window, or after the next rotation) is `invalid_grant` from Kody and never
   reaches the provider, so a leaked dead token cannot recover or remint the live

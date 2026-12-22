@@ -34,6 +34,29 @@ For example, if Pro uses 51 million CPU-ms in a month, the first 50 million are
 included. The extra million costs $0.04 in credits. Each meter has its own
 include.
 
+## Chat attachments
+
+The workspace hosting a [Chat](./chat.md) room pays for its attachments and
+recordings. The **Chat attachments** ledger line combines storage, successful
+chunk writes and successful reads. Eligible Pro wallets pay Cloudflare R2
+Standard rates plus 5%. Storage costs
+$0.01575 per GB-month through March 14,
+2027 UTC and $0.019425 from March 15,
+2027 UTC. Writes cost $4.725 per million
+and reads cost $0.378 per million. Kody
+charges no transfer or deletion fee.
+
+Kody adds each UTC day's peak stored bytes. Thirty days at one billion bytes
+each count as one GB-month. An upload or download can use multiple chunk
+requests. Fractional charges accumulate before hourly settlement, so one funded
+interval may take the wallet below zero. These charges belong to the workspace
+and do not appear in the per-package breakdown.
+
+When an eligible wallet runs out, new uploads stop. You can still read or delete
+existing media. Funding the wallet covers future usage. Plans without a wallet
+keep their storage limit. Account export reads use a separate path and carry no
+Chat read charge.
+
 ## When credits run out
 
 On Pro, usage past each include draws from the organization's prepaid balance.
@@ -48,7 +71,8 @@ limits still apply. Plans without a credit wallet have no usage charges. See
 ## Check a charge
 
 In **Usage**, open **Credits** for the rate card and ledger. **Where it went**
-breaks down estimated spend by package. Use `usageByPackageGet` for the same
-breakdown or `usageTrendGet` for monthly CPU totals. See
-[Runtime and efficiency](./platform-efficiency.md) for ways to use less and
-[Who pays for visits](./package-apps.md#who-pays-for-visits) for shared apps.
+breaks down monthly meter units and estimated past-include spend by package. Use
+`usageByPackageGet` for the same breakdown or `usageTrendGet` for monthly CPU
+totals. See [Runtime and efficiency](./platform-efficiency.md) for ways to use
+less and [Who pays for visits](./package-apps.md#who-pays-for-visits) for shared
+apps.

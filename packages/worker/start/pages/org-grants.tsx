@@ -18,6 +18,7 @@ import {
 } from '#universal/org-pages.ts'
 import { orgWideReadAccessOptions } from '#universal/org-wide-read-access.ts'
 import { orgCreateAccessOptions } from '#universal/org-create-access.ts'
+import { isChatPermission } from '#universal/chat-permissions.ts'
 import {
 	heldOrgWideManageOptions,
 	orgWideManageAccessOptions,
@@ -86,6 +87,7 @@ const resourceTypeFilters = [
 	{ value: 'package', label: 'Packages' },
 	{ value: 'app', label: 'Package apps' },
 	{ value: 'credential', label: 'Credentials' },
+	{ value: 'chat', label: 'Chat rooms' },
 	{ value: 'org', label: 'Organization-wide' },
 	{ value: 'other', label: 'Other resources' },
 ]
@@ -288,11 +290,16 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 								setPage(0)
 							}}
 						>
-							{resourceTypeFilters.map((option) => (
-								<option key={option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
+							{resourceTypeFilters.map((option) =>
+								option.value === 'chat' &&
+								!data.grants.some(
+									(grant) => grant.resourceType === 'chat',
+								) ? null : (
+									<option key={option.value} value={option.value}>
+										{option.label}
+									</option>
+								),
+							)}
 						</RecordTableSelect>
 						{filtered ? (
 							<Button
@@ -379,6 +386,7 @@ function OrgWideAccessSection({
 					/>
 					<OrgWideAccessForm
 						kind="create"
+						showChat={orgWideAccess.chatEnabled}
 						orgSlug={data.org.slug}
 						subjects={orgWideAccess.subjects}
 						queryKey={queryKey}
@@ -408,7 +416,7 @@ function GiveAccessPicker({
 	return (
 		<AccountManagementPanel
 			title="Give someone access"
-			description="Open one person's access page to see everything they can use here, add packages and credentials in one go, or trim what they have."
+			description="Open one person’s access page to review their grants or share resources."
 		>
 			<div css={formCss} data-testid="org-give-access">
 				<Field
@@ -489,7 +497,7 @@ const orgWideAccessForms = {
 	create: {
 		title: 'Create access',
 		description:
-			'Let a member or team create new packages, secrets, or connections in this organization. They get full access to what they create. Organization settings decide what every member can create.',
+			'Choose what a member or team can create in this organization. They get full access to what they create.',
 		legend: 'Can create',
 		options: orgCreateAccessOptions,
 		held: (subject: OrgWideAccessSubject) => subject.creates,
@@ -530,12 +538,14 @@ function OrgWideAccessForm({
 	subjects,
 	queryKey,
 	canEdit = true,
+	showChat = false,
 }: {
 	kind: keyof typeof orgWideAccessForms
 	orgSlug: string
 	subjects: ReadonlyArray<OrgWideAccessSubject>
 	queryKey: QueryKey
 	canEdit?: boolean
+	showChat?: boolean
 }) {
 	const form = orgWideAccessForms[kind]
 	const capture = useSubmitterScope()
@@ -638,6 +648,7 @@ function OrgWideAccessForm({
 					>
 						<legend css={fieldLabelCss}>{form.legend}</legend>
 						{form.options.map((option) => {
+							if (!showChat && isChatPermission(option.permission)) return null
 							const checked = selected.includes(option.permission)
 							return (
 								<label

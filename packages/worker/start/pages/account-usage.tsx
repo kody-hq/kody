@@ -407,17 +407,24 @@ export function AccountUsagePage({
 
 			{usage ? (
 				<>
-					<AccountManagementPanel title="Plan">
-						<p
-							css={{
-								margin: 0,
-								fontSize: typography.fontSize.lg,
-								fontWeight: typography.fontWeight.semibold,
-								color: colors.text,
-							}}
-						>
-							Current plan: {formatPlanLabel(usage.plan)}
-						</p>
+					{/* One heading names the plan; billing links ride on its row. */}
+					<AccountManagementPanel
+						title={`${formatPlanLabel(usage.plan)} plan`}
+						actions={
+							<span
+								css={{
+									display: 'flex',
+									flexWrap: 'wrap',
+									gap: spacing.md,
+								}}
+							>
+								<TextLink href={billingPath}>Manage billing</TextLink>
+								{usage.computeOverage.creditWallet !== 'none' ? (
+									<TextLink href={accountCreditsPath}>Manage credits</TextLink>
+								) : null}
+							</span>
+						}
+					>
 						{adminGrantDiffersFromSubscription(
 							usage.manualPlan,
 							usage.stripePlan,
@@ -448,19 +455,6 @@ export function AccountUsagePage({
 							{usage.weekStart
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
-						</p>
-						<p
-							css={{
-								margin: 0,
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.md,
-							}}
-						>
-							<TextLink href={billingPath}>Manage billing</TextLink>
-							{usage.computeOverage.creditWallet !== 'none' ? (
-								<TextLink href={accountCreditsPath}>Manage credits</TextLink>
-							) : null}
 						</p>
 					</AccountManagementPanel>
 					{renderCreditsAlarm(usage.creditsAlarm, { showAction: true })}
@@ -579,6 +573,9 @@ function UsageLimitsPanels({
 						// already part of a scrolling page; a nested scroller here
 						// would only hide rows.
 						scrollHeight="none"
+						// Five columns cannot share a phone row; stack each resource
+						// into a card instead of hiding Limit and Progress off-screen.
+						stackWhenNarrow
 						columns={[
 							// Resource names run long; the numbers are short.
 							{

@@ -9,7 +9,8 @@
 export const microUsdPerCent = 10_000
 
 /**
- * Meters a wallet debits past the monthly include. Stored as open TEXT in
+ * Compute meters a wallet debits past the monthly include. Chat attachments
+ * use their own storage and request rates in chat-pricing.ts. Stored as open TEXT in
  * D1 (`credit_ledger_entries.meter`, `credit_debit_progress.meter`) so other
  * meters can join without a schema change.
  */

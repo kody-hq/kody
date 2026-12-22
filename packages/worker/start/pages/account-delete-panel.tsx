@@ -113,9 +113,7 @@ export function AccountDeletePanel() {
 			<>
 				<div css={{ display: 'grid', gap: spacing.md, maxWidth: '36rem' }}>
 					<p css={fieldDescriptionCss}>
-						This permanently deletes your account, packages, jobs, email,
-						secrets, and stored data. Download an export first if you want a
-						copy.
+						Download an export first if you want a copy.
 					</p>
 					<div css={accountActionsCss}>
 						<Button

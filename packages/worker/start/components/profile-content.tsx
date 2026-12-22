@@ -50,8 +50,8 @@ import {
 	transitions,
 	typography,
 } from '#universal/styles/tokens.ts'
+import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
-	cardCss,
 	descriptionCss,
 	hoverMq,
 	getSquircleCss,
@@ -459,14 +459,14 @@ export function ProfileContent(props: ProfileContentProps) {
 									})
 								: null
 							return (
-								<li key={pkg.kodyId} css={packageCardCss}>
-									<div css={packageHeadingCss}>
-										<IdentityIconMark
-											name={pkg.name}
-											iconUrl={pkg.iconUrl}
-											size="card"
-											testId="profile-package-icon"
-										/>
+								<li key={pkg.kodyId} css={packageRowCss}>
+									<IdentityIconMark
+										name={pkg.name}
+										iconUrl={pkg.iconUrl}
+										size="card"
+										testId="profile-package-icon"
+									/>
+									<div css={packageBodyCss}>
 										<div css={packageTitleGroupCss}>
 											{listingHref ? (
 												<SiteLink
@@ -493,32 +493,32 @@ export function ProfileContent(props: ProfileContentProps) {
 												...pkg,
 												...counts.get(pkg.kodyId),
 											})}
+											{openMergeRequestCount > 0 ? (
+												<Badge tone="accent">
+													{countNoun(
+														openMergeRequestCount,
+														'open merge request',
+														'open merge requests',
+													)}
+												</Badge>
+											) : null}
 										</div>
+										{pkg.description ? (
+											<p css={packageDescriptionCss} title={pkg.description}>
+												{pkg.description}
+											</p>
+										) : null}
+										{pkg.tags.length > 0 ? (
+											<ul css={tagListCss}>
+												{pkg.tags.map((tag) => (
+													<li key={tag} css={tagPillCss}>
+														{tag}
+													</li>
+												))}
+											</ul>
+										) : null}
 									</div>
-									{openMergeRequestCount > 0 ? (
-										<div>
-											<Badge tone="accent">
-												{countNoun(
-													openMergeRequestCount,
-													'open merge request',
-													'open merge requests',
-												)}
-											</Badge>
-										</div>
-									) : null}
-									{pkg.description ? (
-										<p css={descriptionCss}>{pkg.description}</p>
-									) : null}
-									{pkg.tags.length > 0 ? (
-										<ul css={tagListCss}>
-											{pkg.tags.map((tag) => (
-												<li key={tag} css={tagPillCss}>
-													{tag}
-												</li>
-											))}
-										</ul>
-									) : null}
-									<p css={mutedCss}>
+									<p css={packageDateCss}>
 										{renderProfilePackageDates(pkg, { isSelf })}
 									</p>
 								</li>
@@ -701,25 +701,66 @@ const sectionTitleCss = {
 	color: colors.text,
 } satisfies CSSObject
 
+/*
+ * One card of rows, not a card per repository: a dozen repositories fit on a
+ * screen, and the eye scans names down one edge.
+ */
 const packageListCss = {
+	...surfaceCardCss,
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr)',
-	gap: spacing.md,
 	margin: 0,
 	padding: 0,
 	listStyle: 'none',
+	overflow: 'hidden',
+	containerType: 'inline-size',
 } satisfies CSSObject
 
-const packageCardCss = {
-	...cardCss,
-	gridTemplateColumns: 'minmax(0, 1fr)',
+const packageRowCss = {
+	display: 'grid',
+	gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+	alignItems: 'start',
+	columnGap: spacing.md,
+	padding: `${spacing.md} ${spacing.lg}`,
+	'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
+	'@container (max-width: 560px)': {
+		gridTemplateColumns: 'auto minmax(0, 1fr)',
+		padding: spacing.md,
+	},
 } satisfies CSSObject
 
-const packageHeadingCss = {
-	display: 'flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	flexWrap: 'wrap' as const,
+const packageBodyCss = {
+	display: 'grid',
+	gap: spacing.xs,
+	minWidth: 0,
+	// Center a name-only row on the icon; longer rows hang from the top.
+	minHeight: '2.4rem',
+	alignContent: 'center',
+} satisfies CSSObject
+
+const packageDescriptionCss = {
+	margin: 0,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+	lineHeight: 1.45,
+	display: '-webkit-box',
+	WebkitLineClamp: 2,
+	WebkitBoxOrient: 'vertical' as const,
+	overflow: 'hidden',
+} satisfies CSSObject
+
+const packageDateCss = {
+	margin: 0,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+	lineHeight: '2.4rem',
+	whiteSpace: 'nowrap' as const,
+	fontVariantNumeric: 'tabular-nums',
+	'@container (max-width: 560px)': {
+		gridColumn: 2,
+		lineHeight: 1.45,
+		marginTop: spacing.xs,
+	},
 } satisfies CSSObject
 
 const packageTitleGroupCss = {
@@ -727,7 +768,6 @@ const packageTitleGroupCss = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	minWidth: 0,
-	flex: '1 1 auto',
 } satisfies CSSObject
 
 const packageSignifiersCss = {
@@ -803,11 +843,11 @@ const tagListCss = {
 } satisfies CSSObject
 
 const tagPillCss = {
-	padding: `${spacing.xs} ${spacing.sm}`,
+	padding: `0.125rem ${spacing.sm}`,
 	borderRadius: radius.full,
 	backgroundColor: colors.primarySoftest,
 	color: colors.primaryText,
-	fontSize: typography.fontSize.sm,
+	fontSize: typography.fontSize.xs,
 } satisfies CSSObject
 
 const activityListCss = {
