@@ -24,7 +24,7 @@ export type ForAudience = {
 	menu: string
 	/** The page `h1` and the social image title. */
 	headline: string
-	/** Search and social description. */
+	/** One concrete example for the directory and discovery indexes. */
 	description: string
 }
 
@@ -36,7 +36,7 @@ export const forAudiences = [
 		menu: 'Run like a company three times your size.',
 		headline: 'Build the tools your startup needs next.',
 		description:
-			'Build the sales, support and reporting tools your team needs next. Tell your AI agent what to build or change with Kody.',
+			'Build the sales, support and reporting tools your team needs next.',
 	},
 	{
 		slug: 'small-business',
@@ -45,7 +45,7 @@ export const forAudiences = [
 		menu: 'The back office, handled.',
 		headline: 'Software that knows your regulars.',
 		description:
-			'Build software around the way your shop takes and fills orders. Tell your AI agent what to build or change with Kody.',
+			'Build software around the way your shop takes and fills orders.',
 	},
 	{
 		slug: 'solo-founders',
@@ -53,8 +53,7 @@ export const forAudiences = [
 		category: 'companies',
 		menu: 'A whole company behind one person.',
 		headline: 'Keep coding while the business runs.',
-		description:
-			'Run support, billing and sales while you build your product. Tell your AI agent what to build or change with Kody.',
+		description: 'Run support, billing and sales while you build your product.',
 	},
 	{
 		slug: 'enterprise',
@@ -63,7 +62,7 @@ export const forAudiences = [
 		menu: 'Every department builds. You keep control.',
 		headline: 'Every team builds. You keep the keys.',
 		description:
-			'Let teams build their own software with access controlled by IT. Tell your AI agent what to build or change with Kody.',
+			'Let teams build their own software with access controlled by IT.',
 	},
 	{
 		slug: 'nonprofits',
@@ -71,8 +70,7 @@ export const forAudiences = [
 		category: 'companies',
 		menu: 'More hours for the mission.',
 		headline: 'Spend the grant on the mission.',
-		description:
-			'Connect donations, volunteer shifts and grant reports. Tell your AI agent what to build or change with Kody.',
+		description: 'Connect donations, volunteer shifts and grant reports.',
 	},
 	{
 		slug: 'engineering',
@@ -81,7 +79,7 @@ export const forAudiences = [
 		menu: 'Your own tools for CI and releases.',
 		headline: 'Every chore becomes a pull request.',
 		description:
-			'Build custom checks for flaky tests, pull requests and releases. Tell your AI agent what to build or change with Kody.',
+			'Build custom checks for flaky tests, pull requests and releases.',
 	},
 	{
 		slug: 'operations',
@@ -89,8 +87,7 @@ export const forAudiences = [
 		category: 'teams',
 		menu: 'Processes that run themselves.',
 		headline: 'Run it the way you drew it.',
-		description:
-			'Turn the process on your whiteboard into working software. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn the process on your whiteboard into working software.',
 	},
 	{
 		slug: 'support',
@@ -99,7 +96,7 @@ export const forAudiences = [
 		menu: 'Answers with the whole story attached.',
 		headline: 'Read the whole story before you hit reply.',
 		description:
-			'Bring customer history, billing and bug reports into each ticket. Tell your AI agent what to build or change with Kody.',
+			'Bring customer history, billing and bug reports into each ticket.',
 	},
 	{
 		slug: 'sales',
@@ -107,8 +104,7 @@ export const forAudiences = [
 		category: 'teams',
 		menu: 'The CRM that fills itself in.',
 		headline: 'Nobody got into sales to update fields.',
-		description:
-			'Turn calls into CRM updates, proposals and forecasts. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn calls into CRM updates, proposals and forecasts.',
 	},
 	{
 		slug: 'marketing',
@@ -117,7 +113,7 @@ export const forAudiences = [
 		menu: 'Campaigns that report on themselves.',
 		headline: 'One brief. A whole campaign.',
 		description:
-			'Build campaigns that change with the offer and track the results. Tell your AI agent what to build or change with Kody.',
+			'Build campaigns that change with the offer and track the results.',
 	},
 	{
 		slug: 'finance',
@@ -126,7 +122,7 @@ export const forAudiences = [
 		menu: 'A close that starts itself.',
 		headline: 'Start closing the books every morning.',
 		description:
-			'Reconcile payouts daily and carry approved changes into reports. Tell your AI agent what to build or change with Kody.',
+			'Reconcile payouts daily and carry approved changes into reports.',
 	},
 	{
 		slug: 'hr-recruiting',
@@ -135,7 +131,7 @@ export const forAudiences = [
 		menu: 'People work, minus the portals.',
 		headline: 'Be there for the people part.',
 		description:
-			'Build hiring and onboarding software around your team’s routines. Tell your AI agent what to build or change with Kody.',
+			'Build hiring and onboarding software around your team’s routines.',
 	},
 	{
 		slug: 'game-developers',
@@ -143,8 +139,7 @@ export const forAudiences = [
 		category: 'builders',
 		menu: 'Playtests, builds and launch day, handled.',
 		headline: 'Spend the hours on the game.',
-		description:
-			'Map playtest clips to bugs and follow fixes through release. Tell your AI agent what to build or change with Kody.',
+		description: 'Map playtest clips to bugs and follow fixes through release.',
 	},
 	{
 		slug: 'indie-hackers',
@@ -153,7 +148,7 @@ export const forAudiences = [
 		menu: 'Ship ten ideas. Keep the one that works.',
 		headline: 'Ship the idea before you talk yourself out of it.',
 		description:
-			'Launch a side project with sign-in, storage and email built in. Tell your AI agent what to build or change with Kody.',
+			'Launch a side project with sign-in, storage and email built in.',
 	},
 	{
 		slug: 'open-source',
@@ -162,7 +157,7 @@ export const forAudiences = [
 		menu: 'Triage, releases and thank-yous.',
 		headline: 'Get back to the code you started this for.',
 		description:
-			'Connect issue triage, regression tests and release notes in GitHub. Tell your AI agent what to build or change with Kody.',
+			'Connect issue triage, regression tests and release notes in GitHub.',
 	},
 	{
 		slug: 'saas-teams',
@@ -170,8 +165,7 @@ export const forAudiences = [
 		category: 'builders',
 		menu: 'The features around your product.',
 		headline: 'Give support the controls they need.',
-		description:
-			'Give support custom account controls with approval limits. Tell your AI agent what to build or change with Kody.',
+		description: 'Give support custom account controls with approval limits.',
 	},
 	{
 		slug: 'mobile-apps',
@@ -179,8 +173,7 @@ export const forAudiences = [
 		category: 'builders',
 		menu: 'Every store, build and review, looked after.',
 		headline: 'Two stores. One you.',
-		description:
-			'Manage releases, crashes and reviews across both app stores. Tell your AI agent what to build or change with Kody.',
+		description: 'Manage releases, crashes and reviews across both app stores.',
 	},
 	{
 		slug: 'data-teams',
@@ -189,7 +182,7 @@ export const forAudiences = [
 		menu: 'Answers that show up before the question.',
 		headline: 'Retire the dashboard nobody opens.',
 		description:
-			'Trace a metric to its source and bring the answer back to Slack. Tell your AI agent what to build or change with Kody.',
+			'Trace a metric to its source and bring the answer back to Slack.',
 	},
 	{
 		slug: 'software-agencies',
@@ -198,7 +191,7 @@ export const forAudiences = [
 		menu: 'Reuse the work. Customize each client’s copy.',
 		headline: 'Build once. Make it fit each client.',
 		description:
-			'Reuse software across clients and change each version independently. Tell your AI agent what to build or change with Kody.',
+			'Reuse software across clients and change each version independently.',
 	},
 	{
 		slug: 'marketing-agencies',
@@ -206,8 +199,7 @@ export const forAudiences = [
 		category: 'agencies',
 		menu: 'Client reporting that writes itself.',
 		headline: 'Twelve client reports by Friday morning.',
-		description:
-			'Turn each client’s numbers into reports and next steps. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn each client’s numbers into reports and next steps.',
 	},
 	{
 		slug: 'design-studios',
@@ -215,8 +207,7 @@ export const forAudiences = [
 		category: 'agencies',
 		menu: 'Feedback, files and approvals, sorted.',
 		headline: 'Round three should be about the design.',
-		description:
-			'Connect proofing, client feedback, approvals and billing. Tell your AI agent what to build or change with Kody.',
+		description: 'Connect proofing, client feedback, approvals and billing.',
 	},
 	{
 		slug: 'consultants',
@@ -225,7 +216,7 @@ export const forAudiences = [
 		menu: 'Put your method to work after you leave.',
 		headline: 'Leave them something that runs.',
 		description:
-			'Turn your consulting method into software clients can keep using. Tell your AI agent what to build or change with Kody.',
+			'Turn your consulting method into software clients can keep using.',
 	},
 	{
 		slug: 'freelancers',
@@ -234,7 +225,7 @@ export const forAudiences = [
 		menu: 'Proposals, invoices and nudges, done.',
 		headline: 'Do the work you’re actually hired for.',
 		description:
-			'Turn scope changes into quotes, invoices and payment reminders. Tell your AI agent what to build or change with Kody.',
+			'Turn scope changes into quotes, invoices and payment reminders.',
 	},
 	{
 		slug: 'it-providers',
@@ -242,8 +233,7 @@ export const forAudiences = [
 		category: 'agencies',
 		menu: 'Turn a flood of alerts into one ticket.',
 		headline: 'Know before the client calls.',
-		description:
-			'Turn alerts into tickets and fixes across client sites. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn alerts into tickets and fixes across client sites.',
 	},
 	{
 		slug: 'accountants',
@@ -252,7 +242,7 @@ export const forAudiences = [
 		menu: 'Every client’s missing receipt, chased.',
 		headline: 'Tax season, without the chasing.',
 		description:
-			'Match receipts, chase missing documents and prepare the books for review. Tell your AI agent what to build or change with Kody.',
+			'Match receipts, chase missing documents and prepare the books for review.',
 	},
 	{
 		slug: 'law-firms',
@@ -261,7 +251,7 @@ export const forAudiences = [
 		menu: 'Intake to invoice, on your terms.',
 		headline: 'Keep every deadline in sight.',
 		description:
-			'Build intake, calendars and document tools around your firm’s rules. Tell your AI agent what to build or change with Kody.',
+			'Build intake, calendars and document tools around your firm’s rules.',
 	},
 	{
 		slug: 'landscapers',
@@ -270,7 +260,7 @@ export const forAudiences = [
 		menu: 'Quotes, crews and rain days, handled.',
 		headline: 'Finish the yard. The office is already done.',
 		description:
-			'Turn walkthroughs into quotes, crew routes and QuickBooks invoices. Tell your AI agent what to build or change with Kody.',
+			'Turn walkthroughs into quotes, crew routes and QuickBooks invoices.',
 	},
 	{
 		slug: 'general-contractors',
@@ -279,7 +269,7 @@ export const forAudiences = [
 		menu: 'Every sub, permit and change order.',
 		headline: 'The plans changed. So did the bid.',
 		description:
-			'Turn job site changes into signed orders, schedules and draws. Tell your AI agent what to build or change with Kody.',
+			'Turn job site changes into signed orders, schedules and draws.',
 	},
 	{
 		slug: 'plumbers-hvac',
@@ -287,8 +277,7 @@ export const forAudiences = [
 		category: 'trades',
 		menu: 'Emergency calls, routed and booked.',
 		headline: 'Know which calls can wait until morning.',
-		description:
-			'Route night calls, prepare quotes and plan service visits. Tell your AI agent what to build or change with Kody.',
+		description: 'Route night calls, prepare quotes and plan service visits.',
 	},
 	{
 		slug: 'electricians',
@@ -297,7 +286,7 @@ export const forAudiences = [
 		menu: 'Panel to permit to paid.',
 		headline: 'The panel is labeled. So is the bill.',
 		description:
-			'Turn site notes into quotes, parts lists and permit paperwork. Tell your AI agent what to build or change with Kody.',
+			'Turn site notes into quotes, parts lists and permit paperwork.',
 	},
 	{
 		slug: 'cleaning-companies',
@@ -306,7 +295,7 @@ export const forAudiences = [
 		menu: 'Shifts filled, keys tracked, clients happy.',
 		headline: 'Find cover for the 6 a.m. shift.',
 		description:
-			'Cover shifts, track keys and send proof of service from one schedule. Tell your AI agent what to build or change with Kody.',
+			'Cover shifts, track keys and send proof of service from one schedule.',
 	},
 	{
 		slug: 'roofers',
@@ -314,8 +303,7 @@ export const forAudiences = [
 		category: 'trades',
 		menu: 'From hail map to signed contract.',
 		headline: 'Know which roofs to visit first.',
-		description:
-			'Turn hail maps into routes, inspections and job reports. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn hail maps into routes, inspections and job reports.',
 	},
 	{
 		slug: 'auto-shops',
@@ -324,7 +312,7 @@ export const forAudiences = [
 		menu: 'Estimates, parts and pickups, moving.',
 		headline: 'Keep the bays full and the phone quiet.',
 		description:
-			'Turn a mechanic’s notes into estimates, parts orders and pickup texts. Tell your AI agent what to build or change with Kody.',
+			'Turn a mechanic’s notes into estimates, parts orders and pickup texts.',
 	},
 	{
 		slug: 'online-stores',
@@ -333,7 +321,7 @@ export const forAudiences = [
 		menu: 'Make your store work your way.',
 		headline: 'Give your store exactly what it needs.',
 		description:
-			'Build the shopping experience you want and keep Shopify checkout. Tell your AI agent what to build or change with Kody.',
+			'Build the shopping experience you want and keep Shopify checkout.',
 	},
 	{
 		slug: 'restaurants',
@@ -341,8 +329,7 @@ export const forAudiences = [
 		category: 'local',
 		menu: 'Prep lists, rotas and suppliers, sorted.',
 		headline: 'Out of the office before the first ticket.',
-		description:
-			'Connect tonight’s sales to prep lists and supplier orders. Tell your AI agent what to build or change with Kody.',
+		description: 'Connect tonight’s sales to prep lists and supplier orders.',
 	},
 	{
 		slug: 'real-estate',
@@ -351,7 +338,7 @@ export const forAudiences = [
 		menu: 'Every client feels like your only one.',
 		headline: 'You remembered the dog’s name.',
 		description:
-			'Match listings to buyers and carry showing notes through closing. Tell your AI agent what to build or change with Kody.',
+			'Match listings to buyers and carry showing notes through closing.',
 	},
 	{
 		slug: 'property-managers',
@@ -359,8 +346,7 @@ export const forAudiences = [
 		category: 'local',
 		menu: 'Leaks, leases and landlords, handled.',
 		headline: 'Get the right help to 3B at 11 p.m.',
-		description:
-			'Manage repairs, vendors and owner approvals by property. Tell your AI agent what to build or change with Kody.',
+		description: 'Manage repairs, vendors and owner approvals by property.',
 	},
 	{
 		slug: 'gyms-studios',
@@ -368,8 +354,7 @@ export const forAudiences = [
 		category: 'local',
 		menu: 'Full classes and members who stay.',
 		headline: 'Notice who stopped showing up.',
-		description:
-			'Connect attendance, coaching and class schedules. Tell your AI agent what to build or change with Kody.',
+		description: 'Connect attendance, coaching and class schedules.',
 	},
 	{
 		slug: 'salons',
@@ -378,7 +363,7 @@ export const forAudiences = [
 		menu: 'Full books and no-show gaps filled.',
 		headline: 'The 2:15 canceled. It’s already filled.',
 		description:
-			'Fill cancellations and plan the next visit around each client. Tell your AI agent what to build or change with Kody.',
+			'Fill cancellations and plan the next visit around each client.',
 	},
 	{
 		slug: 'event-planners',
@@ -387,7 +372,7 @@ export const forAudiences = [
 		menu: 'Run-of-show that keeps itself current.',
 		headline: 'The timeline changed. Everyone already knows.',
 		description:
-			'Keep vendors, schedules and budgets in sync when plans change. Tell your AI agent what to build or change with Kody.',
+			'Keep vendors, schedules and budgets in sync when plans change.',
 	},
 	{
 		slug: 'youtubers-podcasters',
@@ -395,8 +380,7 @@ export const forAudiences = [
 		category: 'creators',
 		menu: 'One recording, everywhere it belongs.',
 		headline: 'An hour of tape. One perfect line.',
-		description:
-			'Turn recordings into chapters, clips and sponsor checks. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn recordings into chapters, clips and sponsor checks.',
 	},
 	{
 		slug: 'newsletters',
@@ -404,8 +388,7 @@ export const forAudiences = [
 		category: 'creators',
 		menu: 'From saved links to sent.',
 		headline: 'A week of scraps. One good story.',
-		description:
-			'Turn notes into issues and manage sponsors from your inbox. Tell your AI agent what to build or change with Kody.',
+		description: 'Turn notes into issues and manage sponsors from your inbox.',
 	},
 	{
 		slug: 'course-creators',
@@ -414,7 +397,7 @@ export const forAudiences = [
 		menu: 'Students who actually finish.',
 		headline: 'Where did the class get stuck?',
 		description:
-			'Shape lessons, feedback and office hours around where students get stuck. Tell your AI agent what to build or change with Kody.',
+			'Shape lessons, feedback and office hours around where students get stuck.',
 	},
 	{
 		slug: 'musicians',
@@ -422,8 +405,7 @@ export const forAudiences = [
 		category: 'creators',
 		menu: 'Shows, splits and releases, tracked.',
 		headline: 'Get paid for all 141 tickets.',
-		description:
-			'Check ticket counts, split gig money and plan the next tour. Tell your AI agent what to build or change with Kody.',
+		description: 'Check ticket counts, split gig money and plan the next tour.',
 	},
 	{
 		slug: 'teachers',
@@ -431,8 +413,7 @@ export const forAudiences = [
 		category: 'creators',
 		menu: 'Sundays back.',
 		headline: 'Take Sunday back.',
-		description:
-			'Adapt lessons, plan groups and draft family updates. Tell your AI agent what to build or change with Kody.',
+		description: 'Adapt lessons, plan groups and draft family updates.',
 	},
 	{
 		slug: 'researchers',
@@ -440,8 +421,7 @@ export const forAudiences = [
 		category: 'creators',
 		menu: 'Literature, data and grants, organized.',
 		headline: 'Where did that dot come from?',
-		description:
-			'Link figures to raw data and reuse those links in reports. Tell your AI agent what to build or change with Kody.',
+		description: 'Link figures to raw data and reuse those links in reports.',
 	},
 ] as const satisfies ReadonlyArray<ForAudience>
 
@@ -453,4 +433,8 @@ export function findForAudience(slug: string) {
 
 export function forAudienceHref(slug: ForAudienceSlug) {
 	return `/for/${slug}` as const
+}
+
+export function forAudienceDescription(audience: ForAudience) {
+	return `${audience.description} Tell your AI agent what to build or change with Kody.`
 }

@@ -6,6 +6,7 @@ import { SiteLink } from '../components/site-link.tsx'
 import { BuildWithAgentButton } from '../components/build-with-agent-button.tsx'
 import { landingArtAttrs } from '../public-assets.ts'
 import { docHref } from '#universal/docs-nav.ts'
+import { forAudiences } from '#universal/for-audiences.ts'
 import { routes } from '#universal/routes.ts'
 import type { WalkthroughHostPick } from '#universal/walkthrough-hosts.ts'
 import { LandingAgentMarquee } from '../components/landing-agent-marquee.tsx'
@@ -242,6 +243,20 @@ export function HomeRoute({
 						<LandingLoopPlayer hosts={walkthroughHosts ?? undefined} />
 					</div>
 				</div>
+				<p className="landing-solutions">
+					<strong>What could you build with Kody?</strong> Explore solutions for{' '}
+					<SiteLink href="/for/landscapers">landscapers</SiteLink>,{' '}
+					<SiteLink href="/for/game-developers">game developers</SiteLink>,{' '}
+					<SiteLink href="/for/software-agencies">software agencies</SiteLink>{' '}
+					and{' '}
+					<SiteLink
+						href="/solutions"
+						aria-label={`${forAudiences.length - 3} more solutions by industry and team`}
+					>
+						{forAudiences.length - 3} more
+					</SiteLink>
+					.
+				</p>
 			</section>
 
 			<section

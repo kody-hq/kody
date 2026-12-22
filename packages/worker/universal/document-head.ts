@@ -14,7 +14,11 @@ import {
 	readHomeOgVariant,
 	applyHomeOgVariant,
 } from '#universal/home-og-variants.ts'
-import { findForAudience, forAudienceHref } from '#universal/for-audiences.ts'
+import {
+	findForAudience,
+	forAudienceHref,
+	forAudienceDescription,
+} from '#universal/for-audiences.ts'
 import { publicOgPages, type PublicOgPageId } from '#universal/og-pages.ts'
 import {
 	findWithAgentByPathname,
@@ -179,6 +183,14 @@ function homeDocumentHead(
 			imagePath: homeOgImagePath(variant.id),
 		},
 	}
+}
+
+function markdownAlternate(path: string) {
+	return {
+		rel: 'alternate',
+		type: 'text/markdown',
+		hrefPath: path + '.md',
+	} as const
 }
 
 function publicPageHead(
@@ -556,9 +568,16 @@ const routeDocumentHeads = {
 		'feature-files',
 		'Workspace files for you and your AI agents | Kody',
 	),
+	solutions: {
+		...publicPageHead('solutions', publicOgPages.solutions.ogTitle, {
+			links: [markdownAlternate('/solutions')],
+		}),
+		description: publicOgPages.solutions.ogDescription,
+	},
 	business: publicPageHead(
 		'business',
 		'AI Agent Cloud for Business and Agencies | Kody',
+		{ links: [markdownAlternate('/for/business')] },
 	),
 	internalTools: {
 		...publicPageHead(
@@ -566,6 +585,7 @@ const routeDocumentHeads = {
 			'Internal Tools Built by AI Agents, Governed in One Place | Kody',
 			{
 				links: [
+					markdownAlternate('/for/internal-tools'),
 					{
 						rel: 'stylesheet',
 						hrefPath: '/internal-tools.css',
@@ -774,11 +794,12 @@ function forAudienceHead({
 	const title = `Kody for ${audience.name}`
 	return {
 		title: `${title} | Kody`,
-		description: audience.description,
+		description: forAudienceDescription(audience),
 		canonicalPath: forAudienceHref(audience.slug),
+		links: [markdownAlternate(forAudienceHref(audience.slug))],
 		og: {
 			title: `${audience.headline} | ${title}`,
-			description: audience.description,
+			description: forAudienceDescription(audience),
 			imagePath: `/og/for-${audience.slug}.png`,
 		},
 	}

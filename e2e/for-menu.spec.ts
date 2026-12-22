@@ -70,6 +70,7 @@ test('every audience page is readable without JavaScript', async ({
 test('copy includes the request and all the instructions shown in the preview', async ({
 	page,
 	context,
+	request: http,
 }) => {
 	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
 	await page.goto('/for/landscapers')
@@ -81,9 +82,90 @@ test('copy includes the request and all the instructions shown in the preview', 
 	const paragraphs = await details.locator('p').allInnerTexts()
 	expect(paragraphs.join(' ')).toContain('narrow gate')
 	const expected = [await request.innerText(), ...paragraphs].join('\n\n')
+	const markdown = await (await http.get('/for/landscapers.md')).text()
+	expect(markdown).toContain(expected)
 	await preview.click()
 	await page.getByRole('button', { name: 'Copy this for your agent' }).click()
 	await expect
 		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
 		.toBe(expected)
+})
+
+test('the homepage leads to the complete Solutions directory without JavaScript', async ({
+	browser,
+}) => {
+	const page = await browser.newPage({ javaScriptEnabled: false })
+	try {
+		await page.goto('/')
+		const links = page.locator('.landing-solutions')
+		for (const path of [
+			'/for/landscapers',
+			'/for/game-developers',
+			'/for/software-agencies',
+			'/solutions',
+		]) {
+			await expect(links.locator(`a[href="${path}"]`)).toBeVisible()
+		}
+		await links.locator('a[href="/solutions"]').click()
+		await expect(page).toHaveURL(/\/solutions$/)
+		await expect(
+			page.locator('link[rel="alternate"][type="text/markdown"]'),
+		).toHaveAttribute('href', /\/solutions\.md$/)
+		const items = page.locator('article section a')
+		expect(
+			(
+				await items.evaluateAll((nodes) =>
+					nodes.map((node) => node.getAttribute('href')),
+				)
+			).sort(),
+		).toEqual(
+			[
+				'/for/business',
+				'/for/internal-tools',
+				...forAudiences.map((a) => '/for/' + a.slug),
+			].sort(),
+		)
+	} finally {
+		await page.close()
+	}
+})
+
+test('agents can follow the Markdown directory to every solution', async ({
+	request,
+}) => {
+	test.setTimeout(180_000)
+	const markdown = async (path: string, negotiate = false) => {
+		const response = await request.get(path, {
+			headers: { Accept: negotiate ? 'text/markdown' : '*/*' },
+		})
+		expect(response.status(), path).toBe(200)
+		expect(response.headers()['content-type'], path).toContain('text/markdown')
+		if (negotiate)
+			expect(response.headers().vary?.toLowerCase(), path).toContain('accept')
+		return response.text()
+	}
+	expect(await markdown('/', true)).toContain('/solutions.md)')
+	const index = await markdown('/solutions.md')
+	expect(await markdown('/solutions', true)).toBe(index)
+	const llms = await (await request.get('/llms.txt')).text()
+	const solutions = llms.split('## Solutions\n')[1]?.split('\n## ')[0]
+	expect(solutions).toContain('/solutions.md)')
+	const sitemap = await (await request.get('/sitemap.xml')).text()
+	expect(sitemap).toContain('/solutions</loc>')
+	for (const slug of [
+		'business',
+		'internal-tools',
+		...forAudiences.map((a) => a.slug),
+	]) {
+		const path = '/for/' + slug
+		expect(index).toContain(path + '.md)')
+		expect(solutions).toContain(path + ')')
+		expect(sitemap).toContain(path + '</loc>')
+		const text = await markdown(path + '.md')
+		expect(await markdown(path, true), path).toBe(text)
+		expect(text).toContain('## Example workflows')
+		expect(text).toContain('## Tools and integrations')
+		expect(text).toContain('## Starter prompt')
+	}
+	expect((await request.get('/for/nobody.md')).status()).toBe(404)
 })

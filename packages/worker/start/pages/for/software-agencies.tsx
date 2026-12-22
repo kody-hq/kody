@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { solution } from './content/software-agencies.ts'
 import { keyframes, type CSSObject } from '@emotion/react'
 import { useState } from 'react'
 import { publicAsset } from '../../public-assets.ts'
@@ -195,7 +196,7 @@ export function Page() {
 				backdrop={{ src: '/images/for/software-agencies.webp', alt: '' }}
 				slug="software-agencies"
 				action="Build a reusable sync"
-				lead="Give your AI agent one client’s order sync. With Kody you can reuse it for every shop, keep their data separate and change one store’s return rules with a sentence."
+				lead={solution.lead}
 				visual={
 					<figure css={cabinetCss}>
 						<img
@@ -356,65 +357,10 @@ export function Page() {
 				title="The rented layer between your code and your clients"
 				lead="You write software for a living, and your own delivery runs on other people’s seats and task counts. Then a client leaves, and you spend a week untangling their work from your accounts."
 			>
-				<ForLedger
-					rows={[
-						{
-							name: 'Zapier Team',
-							price: 'From $69/month, billed annually, for 2,000 tasks',
-							job: 'The quick automation that quietly became client infrastructure',
-							instead:
-								'Automations kept with the client they serve, in code your team can review, fork and hand over.',
-						},
-						{
-							name: 'Retool Business',
-							price:
-								'$50/mo per builder and $15/mo per internal user, billed annually',
-							job: 'Client admin panels, on the plan that lets outside users in',
-							instead:
-								'The one returns queue Pell’s warehouse needed, sized for the phone Dot carries.',
-						},
-						{
-							name: 'Assembly Professional',
-							price: '$149/month billed yearly, 3 internal users included',
-							job: 'A branded portal for files, contracts and invoices',
-							instead:
-								'Staging links, sign-offs and invoices land in the thread Beatriz already answers.',
-						},
-						{
-							name: 'Harvest Teams',
-							price: 'From $9 per seat/month, billed annually',
-							job: 'Timers, project budgets and billable hours',
-							instead:
-								'Hours drafted from commits, calls and tickets for you to correct, with a nudge before a retainer runs dry.',
-						},
-					]}
-					keep={[
-						'GitHub',
-						'Slack',
-						'Linear or Jira',
-						'1Password',
-						'Stripe',
-						'Xero or QuickBooks',
-						'Your clients’ cloud accounts',
-					]}
-					keepNote="Code still ships through your repos and your reviews, and clients keep the hosting and payment accounts they own. Kody works through all of it on each client’s own access."
-					sources={[
-						{ label: 'Zapier', href: 'https://zapier.com/pricing' },
-						{ label: 'Retool', href: 'https://retool.com/pricing' },
-						{ label: 'Assembly', href: 'https://assembly.com/pricing' },
-						{ label: 'Harvest', href: 'https://www.getharvest.com/pricing' },
-					]}
-				/>
+				<ForLedger {...solution.ledger} />
 			</ForSection>
 
-			<ForClose
-				slug="software-agencies"
-				title="Start with the job you’ve built twice"
-				growth="Ask your agent to add onboarding, support and monthly reports to the same software. Each client can get a different experience while your team maintains one shared version."
-				prompt="Turn this order sync into a tool I can set up for each client. Keep credentials and run history separate. Show me how to change one client’s return rules without affecting the others."
-				requirements="Ask for a sample sync, source and destination schemas, client access rules, order identifiers and return policies. Separate shared logic from per-client settings. Scope credentials, records, logs and retries to one client. Show field mappings and a preview of proposed writes."
-				testCase="Use two test clients with the same order ID and different return rules. Replay a failed import and change just one policy. Verify no duplicate orders, cross-client access or changes to the other client."
-			/>
+			<ForClose slug="software-agencies" {...solution.close} />
 		</ForPage>
 	)
 }

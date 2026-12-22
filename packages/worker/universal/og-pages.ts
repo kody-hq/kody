@@ -1,4 +1,8 @@
-import { findForAudience, forAudienceHref } from '#universal/for-audiences.ts'
+import {
+	findForAudience,
+	forAudienceHref,
+	forAudienceDescription,
+} from '#universal/for-audiences.ts'
 import { stripOgEmphasis } from '#universal/og-emphasis.ts'
 
 const homeOgImageTitle = 'The **cloud** for\nyour team\u2019s agents'
@@ -178,6 +182,14 @@ export const publicOgPages = {
 			'A workspace for pages, folders, and uploads with revision history, comments, and sharing. Early access.',
 		path: '/features/files',
 	},
+	solutions: {
+		imageTitle: 'What could you build\nwith Kody?',
+		imageSubtitle: 'Explore custom software by industry, team and trade.',
+		ogTitle: 'Solutions by industry and team | Kody',
+		ogDescription:
+			'Explore what you can build with your AI agent and Kody. Find a workflow, the tools it works with and a prompt to try.',
+		path: '/solutions',
+	},
 	business: {
 		imageTitle: 'The agent cloud\nfor your business',
 		imageSubtitle:
@@ -335,9 +347,9 @@ export function getPublicOgPage(pageId: string): PublicOgPage | null {
 	if (audience) {
 		return {
 			imageTitle: audience.headline,
-			imageSubtitle: audience.description,
+			imageSubtitle: forAudienceDescription(audience),
 			ogTitle: `Kody for ${audience.name} | Kody`,
-			ogDescription: audience.description,
+			ogDescription: forAudienceDescription(audience),
 			path: forAudienceHref(audience.slug),
 		}
 	}

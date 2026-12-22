@@ -45,6 +45,8 @@ import { Route as SentryTunnelRouteImport } from './routes/sentry-tunnel'
 import { Route as SessionRouteImport } from './routes/session'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as SolutionsRouteImport } from './routes/solutions'
+import { Route as SolutionsDotmdRouteImport } from './routes/solutions[.]md'
 import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UseCasesRouteImport } from './routes/use-cases'
@@ -100,6 +102,7 @@ import { Route as FeaturesTriggersRouteImport } from './routes/features_.trigger
 import { Route as ForAudienceRouteImport } from './routes/for.$audience'
 import { Route as ForBusinessRouteImport } from './routes/for.business'
 import { Route as ForInternalToolsRouteImport } from './routes/for.internal-tools'
+import { Route as ForChar123audienceChar125DotmdRouteImport } from './routes/for_.{$audience}[.]md'
 import { Route as GuidesSplatRouteImport } from './routes/guides_.$'
 import { Route as HealthComponentsRouteImport } from './routes/health_.components'
 import { Route as HtmlPreviewOrgSlugRouteImport } from './routes/html-preview_.$orgSlug'
@@ -517,6 +520,16 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SolutionsRoute = SolutionsRouteImport.update({
+  id: '/solutions',
+  path: '/solutions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SolutionsDotmdRoute = SolutionsDotmdRouteImport.update({
+  id: '/solutions.md',
+  path: '/solutions.md',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SupportRoute = SupportRouteImport.update({
   id: '/support',
   path: '/support',
@@ -800,6 +813,12 @@ const ForInternalToolsRoute = ForInternalToolsRouteImport.update({
   path: '/for/internal-tools',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ForChar123audienceChar125DotmdRoute =
+  ForChar123audienceChar125DotmdRouteImport.update({
+    id: '/for_/{$audience}.md',
+    path: '/for/{$audience}.md',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const GuidesSplatRoute = GuidesSplatRouteImport.update({
   id: '/guides_/$',
   path: '/guides/$',
@@ -2185,6 +2204,8 @@ export interface FileRoutesByFullPath {
   '/session': typeof SessionRoute
   '/signup': typeof SignupRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/solutions': typeof SolutionsRoute
+  '/solutions.md': typeof SolutionsDotmdRoute
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/use-cases': typeof UseCasesRoute
@@ -2238,6 +2259,7 @@ export interface FileRoutesByFullPath {
   '/for/$audience': typeof ForAudienceRoute
   '/for/business': typeof ForBusinessRoute
   '/for/internal-tools': typeof ForInternalToolsRoute
+  '/for/{$audience}.md': typeof ForChar123audienceChar125DotmdRoute
   '/guides/$': typeof GuidesSplatRoute
   '/health/components': typeof HealthComponentsRoute
   '/html-preview/$orgSlug': typeof HtmlPreviewOrgSlugRoute
@@ -2513,6 +2535,8 @@ export interface FileRoutesByTo {
   '/session': typeof SessionRoute
   '/signup': typeof SignupRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/solutions': typeof SolutionsRoute
+  '/solutions.md': typeof SolutionsDotmdRoute
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/use-cases': typeof UseCasesRoute
@@ -2566,6 +2590,7 @@ export interface FileRoutesByTo {
   '/for/$audience': typeof ForAudienceRoute
   '/for/business': typeof ForBusinessRoute
   '/for/internal-tools': typeof ForInternalToolsRoute
+  '/for/{$audience}.md': typeof ForChar123audienceChar125DotmdRoute
   '/guides/$': typeof GuidesSplatRoute
   '/health/components': typeof HealthComponentsRoute
   '/html-preview/$orgSlug': typeof HtmlPreviewOrgSlugRoute
@@ -2844,6 +2869,8 @@ export interface FileRoutesById {
   '/session': typeof SessionRoute
   '/signup': typeof SignupRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/solutions': typeof SolutionsRoute
+  '/solutions.md': typeof SolutionsDotmdRoute
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/use-cases': typeof UseCasesRoute
@@ -2897,6 +2924,7 @@ export interface FileRoutesById {
   '/for/$audience': typeof ForAudienceRoute
   '/for/business': typeof ForBusinessRoute
   '/for/internal-tools': typeof ForInternalToolsRoute
+  '/for_/{$audience}.md': typeof ForChar123audienceChar125DotmdRoute
   '/guides_/$': typeof GuidesSplatRoute
   '/health_/components': typeof HealthComponentsRoute
   '/html-preview_/$orgSlug': typeof HtmlPreviewOrgSlugRoute
@@ -3175,6 +3203,8 @@ export interface FileRouteTypes {
     | '/session'
     | '/signup'
     | '/sitemap.xml'
+    | '/solutions'
+    | '/solutions.md'
     | '/support'
     | '/terms'
     | '/use-cases'
@@ -3228,6 +3258,7 @@ export interface FileRouteTypes {
     | '/for/$audience'
     | '/for/business'
     | '/for/internal-tools'
+    | '/for/{$audience}.md'
     | '/guides/$'
     | '/health/components'
     | '/html-preview/$orgSlug'
@@ -3503,6 +3534,8 @@ export interface FileRouteTypes {
     | '/session'
     | '/signup'
     | '/sitemap.xml'
+    | '/solutions'
+    | '/solutions.md'
     | '/support'
     | '/terms'
     | '/use-cases'
@@ -3556,6 +3589,7 @@ export interface FileRouteTypes {
     | '/for/$audience'
     | '/for/business'
     | '/for/internal-tools'
+    | '/for/{$audience}.md'
     | '/guides/$'
     | '/health/components'
     | '/html-preview/$orgSlug'
@@ -3833,6 +3867,8 @@ export interface FileRouteTypes {
     | '/session'
     | '/signup'
     | '/sitemap.xml'
+    | '/solutions'
+    | '/solutions.md'
     | '/support'
     | '/terms'
     | '/use-cases'
@@ -3886,6 +3922,7 @@ export interface FileRouteTypes {
     | '/for/$audience'
     | '/for/business'
     | '/for/internal-tools'
+    | '/for_/{$audience}.md'
     | '/guides_/$'
     | '/health_/components'
     | '/html-preview_/$orgSlug'
@@ -4164,6 +4201,8 @@ export interface RootRouteChildren {
   SessionRoute: typeof SessionRoute
   SignupRoute: typeof SignupRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  SolutionsRoute: typeof SolutionsRoute
+  SolutionsDotmdRoute: typeof SolutionsDotmdRoute
   SupportRoute: typeof SupportRoute
   TermsRoute: typeof TermsRoute
   UseCasesRoute: typeof UseCasesRoute
@@ -4215,6 +4254,7 @@ export interface RootRouteChildren {
   ForAudienceRoute: typeof ForAudienceRoute
   ForBusinessRoute: typeof ForBusinessRoute
   ForInternalToolsRoute: typeof ForInternalToolsRoute
+  ForChar123audienceChar125DotmdRoute: typeof ForChar123audienceChar125DotmdRoute
   GuidesSplatRoute: typeof GuidesSplatRoute
   HealthComponentsRoute: typeof HealthComponentsRoute
   HtmlPreviewOrgSlugRoute: typeof HtmlPreviewOrgSlugRoute
@@ -4537,6 +4577,20 @@ declare module '@tanstack/react-router' {
       path: '/sitemap.xml'
       fullPath: '/sitemap.xml'
       preLoaderRoute: typeof SitemapDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/solutions': {
+      id: '/solutions'
+      path: '/solutions'
+      fullPath: '/solutions'
+      preLoaderRoute: typeof SolutionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/solutions.md': {
+      id: '/solutions.md'
+      path: '/solutions.md'
+      fullPath: '/solutions.md'
+      preLoaderRoute: typeof SolutionsDotmdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/support': {
@@ -4922,6 +4976,13 @@ declare module '@tanstack/react-router' {
       path: '/for/internal-tools'
       fullPath: '/for/internal-tools'
       preLoaderRoute: typeof ForInternalToolsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/for_/{$audience}.md': {
+      id: '/for_/{$audience}.md'
+      path: '/for/{$audience}.md'
+      fullPath: '/for/{$audience}.md'
+      preLoaderRoute: typeof ForChar123audienceChar125DotmdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/guides_/$': {
@@ -7089,6 +7150,8 @@ const rootRouteChildren: RootRouteChildren = {
   SessionRoute: SessionRoute,
   SignupRoute: SignupRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  SolutionsRoute: SolutionsRoute,
+  SolutionsDotmdRoute: SolutionsDotmdRoute,
   SupportRoute: SupportRoute,
   TermsRoute: TermsRoute,
   UseCasesRoute: UseCasesRoute,
@@ -7141,6 +7204,7 @@ const rootRouteChildren: RootRouteChildren = {
   ForAudienceRoute: ForAudienceRoute,
   ForBusinessRoute: ForBusinessRoute,
   ForInternalToolsRoute: ForInternalToolsRoute,
+  ForChar123audienceChar125DotmdRoute: ForChar123audienceChar125DotmdRoute,
   GuidesSplatRoute: GuidesSplatRoute,
   HealthComponentsRoute: HealthComponentsRoute,
   HtmlPreviewOrgSlugRoute: HtmlPreviewOrgSlugRoute,

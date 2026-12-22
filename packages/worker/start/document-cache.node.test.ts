@@ -23,6 +23,7 @@ test('native routes explicitly own anonymous cache eligibility and visibility TT
 		'/faq',
 		'/believe',
 		'/case-studies',
+		'/solutions',
 		'/for/business',
 		'/for/landscapers',
 		'/with/claude',
