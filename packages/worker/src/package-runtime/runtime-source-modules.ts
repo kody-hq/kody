@@ -1434,6 +1434,8 @@ const __kodyPackageRuntimeDefault = new Proxy(Object.create(__kodyBaseRuntimeDef
 	getOwnPropertyDescriptor(target, property) {
 		const own = Reflect.getOwnPropertyDescriptor(target, property);
 		if (own) return own;
+		const bound = Reflect.getOwnPropertyDescriptor(__kodyPackageBound, property);
+		if (bound) return bound;
 		const base = Reflect.getOwnPropertyDescriptor(__kodyBaseRuntimeDefault, property);
 		return base && { ...base, configurable: true };
 	},

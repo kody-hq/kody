@@ -178,6 +178,43 @@ export default enqueue`,
 	expect(unavailable.module.default.workflows).toBeNull()
 })
 
+test('the hosted default workflow descriptor binds to the declaring package', async () => {
+	const calls: Array<unknown> = []
+	const { module, run } = await loadHostedPackageRuntime('pkg-dependency', {
+		packageContext: { packageId: 'pkg-caller' },
+		workflows: {
+			async create(input: unknown) {
+				calls.push(input)
+			},
+		},
+	})
+	await run(async () => {
+		const descriptor = Object.getOwnPropertyDescriptor(
+			module.default,
+			'workflows',
+		)
+		expect(descriptor?.configurable).toBe(true)
+		await descriptor?.value.create({ exportName: './wakes/tick' })
+		expect(calls).toEqual([
+			{ exportName: './wakes/tick', packageId: 'pkg-dependency' },
+		])
+		expect(descriptor?.value).toBe(module.workflows)
+
+		Object.defineProperty(module.default, 'workflows', {
+			value: module.workflows,
+			configurable: false,
+		})
+		expect(
+			Object.getOwnPropertyDescriptor(module.default, 'workflows'),
+		).toEqual({
+			value: module.workflows,
+			configurable: false,
+			enumerable: false,
+			writable: false,
+		})
+	})
+})
+
 test("an imported package's packageContext names that package, not the run", async () => {
 	type Context = Record<string, unknown>
 	const read = async (runContext: Context | null) => {
