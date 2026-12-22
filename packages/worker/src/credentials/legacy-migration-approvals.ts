@@ -1,5 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
@@ -11,38 +13,249 @@ import {
 	readLegacyPlaceholderBaseline,
 	scanLegacyPlaceholderSites,
 } from './legacy-migration-sites.ts'
+import {
+	legacyMigrationOutcomeSchema,
+	type LegacyMigrationOutcome,
+	type LegacyMigrationRefusal,
+} from './legacy-migration-outcomes.ts'
+import type { LegacyMigrationCandidate } from './prove-legacy-migration-bindings.ts'
 
+const migrationAuditAction = 'package.serving.legacy_credential_migration'
 const livePackageSource = `
 	FROM saved_packages p
 	JOIN entity_sources s ON s.id = p.source_id AND s.entity_id = p.id AND s.user_id = p.user_id
 	WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND s.deleted_at IS NULL
 		AND s.entity_kind = 'package'`
 
-const mappingHistoryNeed = `json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey')`
-const mappingHistoryRows = `FROM org_audit_outbox o
-	WHERE o.org_id = ?2
-		AND json_extract(o.payload_json, '$.resourceId') = ?1
-		AND json_extract(o.payload_json, '$.action') = 'credential.mapping.update'`
-const pendingMappingHistory = `SELECT 1 ${mappingHistoryRows}
-		AND (${mappingHistoryNeed} IS NULL OR ${mappingHistoryNeed} IN (?6, ?15))`
-
-async function loadAuditedMappingHistory(env: Env, source: EntitySourceRow) {
-	const pending = await env.APP_DB.prepare(
-		`SELECT ${mappingHistoryNeed} AS need_key ${mappingHistoryRows}`,
-	)
-		.bind(source.entity_id, source.user_id)
-		.all<{ need_key: string | null }>()
-	const { results } = await env.AUDIT_DB.prepare(
-		`SELECT json_extract(details_json, '$.needKey') AS need_key
-		FROM org_audit_events WHERE org_id = ? AND resource_type = 'package'
-			AND resource_id = ? AND action = 'credential.mapping.update'`,
-	)
-		.bind(source.user_id, source.entity_id)
-		.all<{ need_key: string | null }>()
+function sourceForMigrationCandidate(
+	source: EntitySourceRow,
+	candidate: LegacyMigrationCandidate,
+) {
 	return {
-		pending: new Set(pending.results.map(({ need_key }) => need_key)),
-		delivered: new Set(results.map(({ need_key }) => need_key)),
+		...source,
+		manifest_path: candidate.manifestPath,
+		source_root: candidate.sourceRoot,
 	}
+}
+
+export async function evaluateLegacyMigration(input: {
+	env: Env
+	source: EntitySourceRow
+	commit: string
+	candidate?: LegacyMigrationCandidate
+}) {
+	const { env, source, commit } = input
+	if (!source.serving_commit || source.serving_commit === commit) return null
+	const [next, baseline] = await Promise.all([
+		input.candidate ??
+			readLegacyPlaceholderBaseline({
+				env,
+				source,
+				servingCommit: commit,
+			}),
+		readLegacyPlaceholderBaseline({
+			env,
+			source,
+			servingCommit: source.serving_commit,
+		}),
+	])
+	if (!next) return null
+	const nextSource = sourceForMigrationCandidate(source, next)
+	const evidence = await readLegacyMigrationEvidence({
+		env,
+		source: nextSource,
+		nextCommit: commit,
+		files: next.files,
+		baseline,
+	})
+	const outcomes: Array<LegacyMigrationOutcome> = []
+	type Proof = Awaited<
+		ReturnType<
+			(typeof import('./prove-legacy-migration-bindings.ts'))['proveLegacyMigrationBindings']
+		>
+	>[number]
+	let proofs: Array<Proof> = []
+	if (evidence.status !== 'compared' || !baseline) {
+		const { manifestContent: content } = packageSourceFiles({
+			source: nextSource,
+			files: next.files,
+		})
+		if (content) {
+			try {
+				const manifest = parseAuthoredPackageJson({
+					content,
+					mode: 'published',
+				})
+				for (const needKey of Object.keys(manifest.kody.credentials ?? {}))
+					outcomes.push({
+						needKey,
+						outcome: 'unverified',
+						reason: 'baseline_unavailable',
+					})
+			} catch {
+				// No validated need keys are available.
+			}
+		}
+		return { evidence, proofs, outcomes }
+	}
+	const refusals = new Map<string, LegacyMigrationRefusal>()
+	const affected = evidence.complete
+		? evidence.needKeys
+		: evidence.declaredNeedKeys
+	if (evidence.complete && evidence.needKeys.length) {
+		try {
+			const { proveLegacyMigrationBindings } =
+				await import('./prove-legacy-migration-bindings.ts')
+			const bindings = await proveLegacyMigrationBindings({
+				env,
+				source,
+				baseline,
+				next,
+				evidence,
+				onRefusal: (key, reason) => refusals.set(key, reason),
+			})
+			if (bindings.length) {
+				try {
+					proofs = (
+						await Promise.all(
+							bindings.map(async (proof) => {
+								const { needKey } = proof
+								if (
+									await hasLegacyMigrationOwnerDecision(
+										env.APP_DB,
+										source,
+										proof,
+										evidence.servingCommit,
+									)
+								) {
+									refusals.set(needKey, 'owner_decision')
+									return null
+								}
+								return proof
+							}),
+						)
+					).filter((proof) => proof !== null)
+				} catch (error) {
+					reportHandledError('legacy-migration-mapping-history', error)
+					for (const { needKey } of bindings)
+						refusals.set(needKey, 'audit_unavailable')
+				}
+			}
+		} catch (error) {
+			reportHandledError('legacy-migration-proof', error)
+		}
+	}
+	for (const needKey of affected) {
+		outcomes.push(
+			migrationOutcome(
+				needKey,
+				!evidence.complete
+					? 'incomplete_scan'
+					: proofs.some((proof) => proof.needKey === needKey)
+						? null
+						: (refusals.get(needKey) ?? 'evidence_unavailable'),
+			),
+		)
+	}
+	return { evidence, proofs, outcomes }
+}
+
+function migrationOutcome(
+	needKey: string,
+	reason: LegacyMigrationRefusal | null,
+): LegacyMigrationOutcome {
+	return {
+		needKey,
+		reason,
+		outcome:
+			reason === null
+				? 'eligible'
+				: reason === 'existing_mapping'
+					? 'existing_mapping'
+					: reason === 'baseline_unavailable' || reason === 'incomplete_scan'
+						? 'unverified'
+						: 'approval_required',
+	}
+}
+
+const removalDecision = `SELECT 1 FROM credential_mapping_removals
+	WHERE package_id = ?1 AND org_id = ?2 AND need_key IN (?6, ?15)`
+const mappingDecision = `SELECT 1 FROM credential_mapping_decisions
+	WHERE org_id = ?2 AND package_id = ?1 AND need_key IN ('', ?6, ?15)
+		AND (need_key IN ('', ?6) OR kind <> 'changed' OR ?16 = 0 OR credential_refs_json IS NOT ?7)`
+const pendingMappingDecision = `SELECT 1 FROM org_audit_outbox
+	INDEXED BY idx_org_audit_outbox_pending_mapping
+	WHERE org_id = ?2
+		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.action') END
+			= 'credential.mapping.update'
+		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.resourceId') END = ?1
+		AND coalesce(CASE WHEN json_valid(payload_json) THEN
+			CASE WHEN json_valid(json_extract(payload_json, '$.detailsJson'))
+				THEN json_extract(json_extract(payload_json, '$.detailsJson'), '$.needKey') END END, '')
+			IN ('', ?6, ?15)`
+const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_approvals a
+	WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
+		AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0`
+const denialClaim = `WITH proposals AS MATERIALIZED (
+		SELECT id FROM credential_mapping_proposals
+		WHERE org_id = ?2 AND package_id = ?1 LIMIT 65
+	)
+	SELECT 1 WHERE (SELECT COUNT(*) FROM proposals) > 64 OR EXISTS (
+		SELECT 1 FROM proposals p WHERE EXISTS (
+			WITH claims AS MATERIALIZED (
+				SELECT bundle_id FROM approval_bundle_decisions INDEXED BY idx_credential_migration_denial_claim
+				WHERE item_key = 'credential-picks:' || p.id AND decision = 'denied'
+					AND finalized_at IS NULL AND item_key LIKE 'credential-picks:%' LIMIT 3
+			)
+			SELECT 1 WHERE (SELECT COUNT(*) FROM claims) > 2 OR EXISTS (
+				SELECT 1 FROM claims JOIN approval_bundles b ON b.id = claims.bundle_id
+				WHERE b.org_id = ?2
+			)
+		)
+	)`
+
+async function hasLegacyMigrationOwnerDecision(
+	db: D1Database,
+	source: EntitySourceRow,
+	{
+		needKey,
+		legacyNeed,
+		legacyMapped,
+		credentialId,
+	}: {
+		needKey: string
+		legacyNeed: string
+		legacyMapped: boolean
+		credentialId: string
+	},
+	servingCommit: string,
+) {
+	const row = await db
+		.prepare(
+			`SELECT EXISTS (${removalDecision}) OR EXISTS (${mappingDecision})
+			OR EXISTS (${pendingMappingDecision}) OR EXISTS (${pendingApprovalDecision})
+			OR EXISTS (${denialClaim}) AS blocked`,
+		)
+		.bind(
+			source.entity_id,
+			source.user_id,
+			source.id,
+			null,
+			null,
+			needKey,
+			JSON.stringify([credentialId]),
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			servingCommit,
+			legacyNeed,
+			legacyMapped ? 1 : 0,
+		)
+		.first<{ blocked: number }>()
+	return row?.blocked !== 0
 }
 
 export async function planServingLegacyMigrationApprovals(input: {
@@ -52,24 +265,13 @@ export async function planServingLegacyMigrationApprovals(input: {
 }) {
 	const { env, source, commit } = input
 	if (!source.serving_commit || source.serving_commit === commit) return []
-	const [next, baseline] = await Promise.all([
-		readLegacyPlaceholderBaseline({
-			env,
-			source,
-			servingCommit: commit,
-		}),
-		readLegacyPlaceholderBaseline({
-			env,
-			source,
-			servingCommit: source.serving_commit,
-		}),
-	])
+	const next = await readLegacyPlaceholderBaseline({
+		env,
+		source,
+		servingCommit: commit,
+	})
 	if (!next) return []
-	const nextSource = {
-		...source,
-		manifest_path: next.manifestPath,
-		source_root: next.sourceRoot,
-	}
+	const nextSource = sourceForMigrationCandidate(source, next)
 	const rollback = await findExactServingRollback({
 		env,
 		source: nextSource,
@@ -109,50 +311,28 @@ export async function planServingLegacyMigrationApprovals(input: {
 				needKeys === null ? null : JSON.stringify(needKeys),
 			)
 	if (rollback.kind === 'match') return [copyPending(rollback.commit, null)]
-	if (!baseline) return []
-	const evidence = await readLegacyMigrationEvidence({
-		env,
-		source: nextSource,
-		nextCommit: commit,
-		files: next.files,
-		baseline,
-	})
+	const evaluated = await evaluateLegacyMigration({ ...input, candidate: next })
+	if (!evaluated) return []
+	const { evidence, proofs, outcomes } = evaluated
+	const mappingIds = new Map(
+		proofs.map(({ needKey }) => [needKey, crypto.randomUUID()]),
+	)
+	const auditOutcomes = outcomes.map((outcome) =>
+		prepareMigrationOutcomeAudit({
+			env,
+			source,
+			commit,
+			outcome,
+			guarded,
+			mappingId: mappingIds.get(outcome.needKey),
+		}),
+	)
 	if (
 		evidence.status !== 'compared' ||
 		!evidence.complete ||
 		!evidence.declaredNeedKeys.length
 	)
-		return []
-	const proof = evidence.needKeys.length
-		? await import('./prove-legacy-migration-bindings.ts')
-				.then(({ proveLegacyMigrationBindings }) =>
-					proveLegacyMigrationBindings({
-						env,
-						source,
-						baseline,
-						next,
-						evidence,
-					}),
-				)
-				.then(async (bindings) => {
-					if (!bindings.length) return bindings
-					const history = await loadAuditedMappingHistory(env, source)
-					return bindings.filter(
-						({ needKey, legacyNeed, legacyMapped }) =>
-							!history.pending.has(null) &&
-							!history.pending.has(needKey) &&
-							!history.pending.has(legacyNeed) &&
-							!history.delivered.has(null) &&
-							!history.delivered.has(needKey) &&
-							(legacyMapped || !history.delivered.has(legacyNeed)),
-					)
-				})
-				.then(
-					(bindings) => ({ ok: true as const, bindings }),
-					() => ({ ok: false as const }),
-				)
-		: { ok: false as const }
-	const proofs = proof.ok ? proof.bindings : []
+		return auditOutcomes
 	return [
 		copyPending(evidence.servingCommit, evidence.declaredNeedKeys),
 		db
@@ -178,6 +358,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 				credentialId,
 				credentialName,
 				credentialWriteFence,
+				baselineAt,
 				kind,
 				legacyNeed,
 				legacyMapped,
@@ -185,8 +366,6 @@ export async function planServingLegacyMigrationApprovals(input: {
 			}) => {
 				const audit = planOrgAuditOutbox(
 					{
-						appDb: db,
-						db: env.AUDIT_DB,
 						actorUserId: null,
 						actorUsername: null,
 						credentialId: null,
@@ -216,18 +395,16 @@ export async function planServingLegacyMigrationApprovals(input: {
 					WHERE ${guarded}
 						AND NOT EXISTS (SELECT 1 FROM credential_mappings
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?6)
-						AND NOT EXISTS (SELECT 1 FROM credential_mapping_removals
-							WHERE package_id = ?1 AND org_id = ?2 AND need_key IN (?6, ?15))
-						AND NOT EXISTS (${pendingMappingHistory})
-						AND NOT EXISTS (
-							SELECT 1 FROM credential_mapping_proposals cp
-							JOIN approval_bundle_decisions d ON d.item_key = 'credential-picks:' || cp.id
-							JOIN approval_bundles b ON b.id = d.bundle_id AND b.org_id = cp.org_id
-							WHERE cp.package_id = ?1 AND cp.org_id = ?2 AND d.decision = 'denied'
-						)
+						AND NOT EXISTS (${removalDecision})
+						AND NOT EXISTS (${mappingDecision})
+						AND NOT EXISTS (${pendingMappingDecision})
+						AND EXISTS (SELECT 1 FROM credential_mapping_history_coverage
+							WHERE org_id = ?2 AND complete_at IS NOT NULL)
+						AND NOT EXISTS (SELECT 1 FROM credential_policy_history
+							WHERE org_id = ?2 AND credential_id = ?10 AND changed_at > julianday(?17))
 						AND (?16 = 0 OR (
-							(SELECT COUNT(*) FROM credential_mappings
-								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15) = 1
+							(SELECT COUNT(*) FROM (SELECT 1 FROM credential_mappings
+								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15 LIMIT 2)) = 1
 							AND EXISTS (SELECT 1 FROM credential_mappings
 								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15
 									AND target = 'org' AND grandfathered_json IS NULL
@@ -235,13 +412,12 @@ export async function planServingLegacyMigrationApprovals(input: {
 						))
 						AND (?16 <> 0 OR NOT EXISTS (SELECT 1 FROM credential_mappings
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15))
-						AND NOT EXISTS (SELECT 1 FROM legacy_credential_migration_approvals a
-							WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
-								AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0)
+						AND NOT EXISTS (${pendingApprovalDecision})
+						AND NOT EXISTS (${denialClaim})
 						AND EXISTS (SELECT 1 FROM credentials
 							WHERE id = ?10 AND org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL)
-						AND (SELECT COUNT(*) FROM credentials
-							WHERE org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL) = 1
+						AND (SELECT COUNT(*) FROM (SELECT 1 FROM credentials
+							WHERE org_id = ?2 AND name = ?11 AND kind = ?12 AND deleted_at IS NULL LIMIT 2)) = 1
 						AND EXISTS (SELECT 1 FROM ${kind === 'secret' ? 'secret_entries' : 'user_integrations'}
 							WHERE id = ?10 AND policy_changed_at = ?13)
 					ON CONFLICT DO NOTHING`,
@@ -251,7 +427,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 							source.user_id,
 							source.id,
 							commit,
-							crypto.randomUUID(),
+							mappingIds.get(needKey)!,
 							needKey,
 							JSON.stringify([credentialId]),
 							JSON.stringify(restriction),
@@ -263,12 +439,106 @@ export async function planServingLegacyMigrationApprovals(input: {
 							evidence.servingCommit,
 							legacyNeed,
 							legacyMapped ? 1 : 0,
+							baselineAt,
 						),
 					orgAuditOutboxInsertStatement(db, audit, { onlyIfChanged: true }),
 				]
 			},
 		),
+		...auditOutcomes,
 	]
+}
+
+function prepareMigrationOutcomeAudit(input: {
+	env: Env
+	source: EntitySourceRow
+	commit: string
+	outcome: LegacyMigrationOutcome
+	guarded: string
+	mappingId: string | undefined
+}) {
+	const { env, source, commit, outcome, guarded, mappingId } = input
+	const { payload } = planOrgAuditOutbox(
+		{
+			actorUserId: null,
+			actorUsername: null,
+			credentialKind: null,
+			credentialId: null,
+		},
+		{
+			orgId: source.user_id,
+			action: migrationAuditAction,
+			resourceType: 'package',
+			resourceId: source.entity_id,
+			details: {
+				...outcome,
+				servingCommit: commit,
+				baselineCommit: source.serving_commit,
+			},
+		},
+	)
+	const details = JSON.parse(payload.detailsJson!)
+	const withOutcome = (value: Partial<LegacyMigrationOutcome>) =>
+		JSON.stringify({
+			...payload,
+			detailsJson: JSON.stringify({ ...details, ...value }),
+		})
+	return env.APP_DB.prepare(
+		`INSERT INTO org_audit_outbox (id, org_id, payload_json, created_at)
+		SELECT ?5, ?2, CASE WHEN ?6 IS NOT NULL AND EXISTS (
+			SELECT 1 FROM credential_mappings WHERE id = ?6
+		) THEN ?7 ELSE ?8 END, ?9 WHERE ${guarded}`,
+	).bind(
+		source.entity_id,
+		source.user_id,
+		source.id,
+		commit,
+		payload.id,
+		mappingId ?? null,
+		withOutcome({ outcome: 'bound', reason: null }),
+		withOutcome(
+			mappingId
+				? { outcome: 'approval_required', reason: 'write_guard_refused' }
+				: {},
+		),
+		payload.createdAt,
+	)
+}
+
+async function readServingLegacyMigrationOutcomes(input: {
+	env: Env
+	orgId: string
+	packageId: string
+	commit: string
+}) {
+	const { env, orgId, packageId, commit } = input
+	const { results } = await env.APP_DB.prepare(
+		`SELECT details_json FROM legacy_credential_migration_outcomes
+		WHERE org_id = ? AND package_id = ? AND commit_sha = ?
+		ORDER BY need_key`,
+	)
+		.bind(orgId, packageId, commit)
+		.all<{ details_json: string }>()
+	const outcomes: Array<LegacyMigrationOutcome> = []
+	for (const { details_json } of results) {
+		const parsed = legacyMigrationOutcomeSchema.safeParse(
+			JSON.parse(details_json),
+		)
+		if (parsed.success) outcomes.push(parsed.data)
+	}
+	return outcomes
+}
+
+export async function servingLegacyMigrationPublishFields(
+	input: Parameters<typeof readServingLegacyMigrationOutcomes>[0],
+) {
+	try {
+		const outcomes = await readServingLegacyMigrationOutcomes(input)
+		return outcomes.length ? { legacy_credential_migration: outcomes } : {}
+	} catch (error) {
+		reportHandledError('read-publish-legacy-migration-outcomes', error)
+		return {}
+	}
 }
 
 export async function loadLegacyMigrationApprovalKeys(input: {

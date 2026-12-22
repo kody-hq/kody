@@ -7,6 +7,7 @@
  * up in the post-commit leftover check instead of being overwritten.
  */
 
+import { grantTableForResource } from '#worker/repos/grants.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import {
 	type OrgTransferMovedTable,
@@ -519,16 +520,26 @@ export function buildOrgTransferStatements(input: {
 		}
 	}
 
-	for (const ids of chunks(rowids(plan.droppedCreatorGrants), rowidChunkSize)) {
-		statements.push(
-			db
-				.prepare(
-					`UPDATE grants SET deleted_at = ?
-					 WHERE org_id = ? AND deleted_at IS NULL
-					   AND rowid IN (SELECT value FROM json_each(?))`,
-				)
-				.bind(now, fromId, JSON.stringify(ids)),
+	// Table-local rowids can overlap. Match both the reviewed resource's
+	// grant table and its immutable grant id.
+	for (const table of ['grants', 'chat_grants'] as const) {
+		const dropped = plan.droppedCreatorGrants.filter(
+			(row) => grantTableForResource(String(row['resource_type'])) === table,
 		)
+		for (const ids of chunks(
+			dropped.map((row) => row['id']),
+			rowidChunkSize,
+		)) {
+			statements.push(
+				db
+					.prepare(
+						`UPDATE ${table} SET deleted_at = ?
+					 WHERE org_id = ? AND deleted_at IS NULL
+					   AND id IN (SELECT value FROM json_each(?))`,
+					)
+					.bind(now, fromId, JSON.stringify(ids)),
+			)
+		}
 	}
 
 	if (input.cleanupOrphans) {

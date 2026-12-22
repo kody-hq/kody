@@ -1104,6 +1104,8 @@ test.each([
 		VALUES ('package-1', 'user-1', '@user/demo', 'demo', 'Demo', 'source-1', '2026-01-01', '2026-01-01');
 		INSERT INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
 		VALUES ('org-keys', 'user-1', 'user', '', '2026-01-01', '2026-01-01');
+		INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, complete_at)
+		VALUES ('user-1', '2026-01-01', '2026-01-01');
 	`)
 		sqlite
 			.prepare(`INSERT INTO secret_entries

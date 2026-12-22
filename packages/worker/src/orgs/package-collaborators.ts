@@ -19,7 +19,7 @@ import {
 	type PackageCollaboratorView,
 } from '#universal/package-collaborators.ts'
 
-/** Collaborators and remaining add-options for one package or file. */
+/** Collaborators and remaining add-options for one package, file, or chat room. */
 export type PackageCollaborators = {
 	collaborators: Array<PackageCollaboratorView>
 	options: PackageCollaboratorOptions
@@ -129,7 +129,7 @@ export async function listPackageCollaborators(input: {
 }
 
 /**
- * Shared subject projection for package and file access panels: everyone who
+ * Shared subject projection for package, file, and chat access panels: everyone who
  * holds a live grant (org, teams, members, outside collaborators) and the
  * subjects a manager can still add. Profile grants appear only for packages.
  * Owners and admins are omitted from add-member options because they already
@@ -138,7 +138,7 @@ export async function listPackageCollaborators(input: {
 export async function listResourceCollaborators(input: {
 	db: D1Database
 	orgId: string
-	resourceType: 'package' | 'file'
+	resourceType: 'package' | 'file' | 'chat'
 	resourceId: string
 }): Promise<PackageCollaborators> {
 	const { db, orgId, resourceType, resourceId } = input

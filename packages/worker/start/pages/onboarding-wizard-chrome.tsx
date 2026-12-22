@@ -605,6 +605,9 @@ const wizardNavTrailingCss = {
 	justifyContent: 'flex-end',
 	flexWrap: 'wrap' as const,
 	gap: spacing.sm,
+	// Lets a long trailing label (Explore packages) wrap inside the card on a
+	// phone instead of running past its padding.
+	minWidth: 0,
 } satisfies CSSObject
 
 const wizardSkipButtonCss = {
@@ -643,6 +646,10 @@ const wizardConnectWaitCss = {
 
 const wizardExploreLinkCss = {
 	minWidth: '6.5rem',
+	maxWidth: '100%',
+	height: 'auto',
+	whiteSpace: 'normal' as const,
+	textAlign: 'center' as const,
 } satisfies CSSObject
 
 const wizardBackButtonCss = {

@@ -11,6 +11,7 @@ import {
 	withoutRetiredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
+import { chatPermissionDescriptions } from '#universal/chat-permissions.ts'
 
 export type ApiTokenScope = OrgPermission
 
@@ -43,6 +44,7 @@ const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {
 	'package:delete': 'Delete saved packages.',
 	'package:publish': 'Publish packages to the community catalog.',
 	'package:manage_access': 'Manage package access grants.',
+	...chatPermissionDescriptions,
 	'secret:use': 'Use secrets without reading plaintext.',
 	'secret:read_local':
 		'Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.',

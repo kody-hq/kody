@@ -328,6 +328,12 @@
 	box-sizing: border-box;
 }
 
+/* Browsers pad a legend 2px inline, which nudges it off the left edge that
+   the labels and fields beside it share. */
+legend {
+	padding-inline: 0;
+}
+
 body {
 	margin: 0;
 	padding: 0;

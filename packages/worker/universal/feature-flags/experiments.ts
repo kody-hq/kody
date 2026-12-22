@@ -1,4 +1,5 @@
 import {
+	chatFlagKey,
 	executionContextsFlagKey,
 	featureFlagDefinitions,
 	mcpEventsExtensionFlagKey,
@@ -39,6 +40,17 @@ export type SelfServeExperiment = {
 }
 
 export const selfServeExperiments = [
+	{
+		id: 'chat',
+		flagKey: chatFlagKey,
+		title: 'Kody Chat',
+		summary:
+			'Share messages, files and live context with people and agents. Follow a thread, ask for approval or subscribe a package to room events.',
+		docsSlug: 'chat',
+		stage:
+			'Experimental. Room access and notifications are separate. Turning Chat off stops access and delivery. Stored files still count toward the hosting workspace’s usage.',
+		orgSection: 'chat',
+	},
 	{
 		id: 'execution-contexts',
 		flagKey: executionContextsFlagKey,

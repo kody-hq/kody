@@ -1,3 +1,5 @@
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { withAccountHint } from '#universal/authuser-link.ts'
 import type { NotificationKind } from '#universal/notification-catalog.ts'
 import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
 import { loadEnabledBrowserPushSubscriptions } from './subscriptions.ts'
@@ -15,6 +17,10 @@ export type BrowserNotification = {
 	body: string
 	/** Same-origin path or absolute URL opened when the notification is clicked. */
 	url?: string
+	/** The service worker owns labels and icons. Every primary action just opens the link. */
+	action?: 'review' | 'answer' | 'reply' | 'open' | 'invite'
+	/** Only redeliveries in this scope should replace each other for this person. */
+	tagScope?: ReadonlyArray<string | number>
 }
 
 const defaultVapidSubject = 'mailto:support@kody.codes'
@@ -43,11 +49,15 @@ export async function deliverBrowserNotification(
 		const keys = await loadVapidKeys(env)
 		if (!keys) return outcome
 		const subject = env.VAPID_SUBJECT?.trim() || defaultVapidSubject
+		const url = input.url ?? '/'
 		const payload = {
 			title: input.title,
 			body: input.body,
-			url: input.url ?? '/',
-			tag: input.kind,
+			url: input.action ? withAccountHint(url, input.userId) : url,
+			tag: input.tagScope
+				? `${input.kind}:${await sha256Hex(JSON.stringify([input.userId, ...input.tagScope]))}`
+				: input.kind,
+			...(input.action && { action: input.action }),
 		}
 		const now = new Date().toISOString()
 		for (const subscription of subscriptions) {
@@ -62,17 +72,17 @@ export async function deliverBrowserNotification(
 				if (result.ok) {
 					outcome.sent += 1
 					await env.APP_DB.prepare(
-						`UPDATE browser_push_subscriptions SET last_used_at = ? WHERE id = ?`,
+						`UPDATE browser_push_subscriptions SET last_used_at = ? WHERE id = ? AND user_id = ?`,
 					)
-						.bind(now, subscription.id)
+						.bind(now, subscription.id, input.userId)
 						.run()
 				} else if (result.gone) {
-					outcome.removed += 1
-					await env.APP_DB.prepare(
-						`DELETE FROM browser_push_subscriptions WHERE id = ?`,
+					const deleted = await env.APP_DB.prepare(
+						`DELETE FROM browser_push_subscriptions WHERE id = ? AND user_id = ?`,
 					)
-						.bind(subscription.id)
+						.bind(subscription.id, input.userId)
 						.run()
+					outcome.removed += deleted.meta.changes ?? 0
 				} else {
 					console.warn('browser-push-send-failed', { status: result.status })
 				}

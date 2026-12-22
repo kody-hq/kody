@@ -26,6 +26,7 @@ import {
 import { onboardingAgentHref } from '#universal/onboarding-process.ts'
 import {
 	colors,
+	mq,
 	radius,
 	transitions,
 	typography,
@@ -456,6 +457,11 @@ const pickerGridCss: CSSObject = {
 	alignItems: 'stretch',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(10.5rem, 100%), 1fr))',
 	gap: spacing.md,
+	// Two per row on phones; one per row made the picker a long column.
+	[mq.mobile]: {
+		gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+		gap: spacing.sm,
+	},
 }
 
 const pickerCardCss: CSSObject = {

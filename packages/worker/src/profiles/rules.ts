@@ -2,10 +2,11 @@
  * Pure profile rules (ADR 0092), kept apart from storage so every refusal is
  * unit-testable.
  */
-import type {
-	OrgGrantResourceType,
-	OrgPermission,
-	OrgResourceType,
+import {
+	isResourceCreationPermission,
+	type OrgGrantResourceType,
+	type OrgPermission,
+	type OrgResourceType,
 } from '@kody-internal/shared/org-permissions.ts'
 import { isGrantablePermission } from '@kody-internal/shared/grant-presets.ts'
 
@@ -39,7 +40,7 @@ export const profileOrgLevelAllowlist: ReadonlyArray<OrgPermission> = [
 export function isProfileOrgLevelPermission(permission: OrgPermission) {
 	return (
 		profileOrgLevelAllowlist.includes(permission) ||
-		permission.endsWith(':create')
+		isResourceCreationPermission(permission)
 	)
 }
 
@@ -50,6 +51,7 @@ export function isProfileOrgLevelPermission(permission: OrgPermission) {
 export const profileGrantResourceTypes = [
 	'org',
 	'package',
+	'chat',
 	'file',
 	'app',
 	'job',

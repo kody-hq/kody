@@ -104,6 +104,26 @@ function gitError(message: string, code: string, extra = {}) {
 	return Object.assign(new Error(message), { code, name: code, ...extra })
 }
 
+test('a read-only tree lookup does not mint an Artifacts token on a Git-only remote', async () => {
+	const createToken = vi.fn()
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue({
+		info: async () => ({
+			remote: 'https://artifacts.example.test/package.git',
+		}),
+		createToken,
+	})
+	await expect(
+		readArtifactTreeAtCommit({
+			env: {} as Env,
+			repoId: 'package-1',
+			commit: treeCommit,
+			publishSourceRoot: '/',
+			allowTokenMint: false,
+		}),
+	).resolves.toBeNull()
+	expect(createToken).not.toHaveBeenCalled()
+})
+
 test('reads binary artifact files from an exact pinned commit', async () => {
 	mockArtifactRepo()
 	mocks.readBlob.mockResolvedValue({ blob: pngBytes })

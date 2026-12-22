@@ -275,7 +275,7 @@ export function ConnectionUsageSummaryPanel(props: {
 									testId="connection-usage-summary-table"
 								/>
 							)}
-							{renderUpdated(state.usage)}
+							{rows.length > 0 ? renderUpdated(state.usage) : null}
 						</>
 					)
 				})}

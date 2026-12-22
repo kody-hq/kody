@@ -1,3 +1,4 @@
+import { grantTableForResource } from '#worker/repos/grants.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	IllegalStateTransitionError,
@@ -15,6 +16,7 @@ import {
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
+	chatCreationPermissions,
 	readStoredOrgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
@@ -38,6 +40,7 @@ import {
 } from '#worker/orgs/billing.ts'
 import { isSeatRole } from '#worker/orgs/admin-role-rules.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
+import { grantPermissionsStatements } from './grant-permissions.ts'
 import { getOrgHandleClaim } from '#worker/orgs/org-handle-claim.ts'
 import type { OrgProfileVisibility } from '#worker/orgs/org-public-profile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -162,6 +165,7 @@ export type GrantOrigin = (typeof grantOrigins)[number]
 
 export const grantResourceTypes = [
 	'package',
+	'chat',
 	'file',
 	'app',
 	'job',
@@ -436,6 +440,8 @@ export async function planGrantUpsert(input: {
 	 * which no preset carries). Each must be grantable on the family.
 	 */
 	extraPermissions?: ReadonlyArray<OrgPermission>
+	/** A partial org grant editor cannot replace Chat permissions it hides. */
+	preserveHiddenChat?: boolean
 	createdByUserId: string
 	/** Defaults to `manual`; a manual write over a `created` grant claims it. */
 	origin?: GrantOrigin
@@ -472,9 +478,10 @@ export async function planGrantUpsert(input: {
 		throw new Error('A grant needs at least one permission.')
 	}
 	const now = new Date().toISOString()
+	const table = grantTableForResource(input.resourceType)
 	const existing = await input.db
 		.prepare(
-			`SELECT id, expires_at FROM grants
+			`SELECT id, expires_at FROM ${table}
 			 WHERE org_id = ?
 			   AND resource_type = ?
 			   AND resource_id = ?
@@ -496,12 +503,34 @@ export async function planGrantUpsert(input: {
 			? existing.expires_at
 			: null
 	const expiresAt = input.expiresAt === undefined ? keptExpiry : input.expiresAt
+	const retained: Array<OrgPermission> = []
+	if (
+		input.preserveHiddenChat &&
+		input.resourceType === 'org' &&
+		existing &&
+		(!existing.expires_at || keptExpiry)
+	) {
+		const held = await input.db
+			.prepare(
+				`SELECT permission FROM grant_permissions WHERE grant_id = ?
+			 AND permission IN (SELECT value FROM json_each(?))`,
+			)
+			.bind(grantId, JSON.stringify(chatCreationPermissions))
+			.all<{ permission: OrgPermission }>()
+		for (const { permission } of held.results) {
+			if (!permissions.includes(permission)) retained.push(permission)
+		}
+		if (retained.length && expiresAt !== keptExpiry)
+			throw new McpCallerError(
+				'This grant includes hidden Chat permissions. Enable Chat to change the shared expiry.',
+			)
+	}
 	const statements: Array<D1PreparedStatement> = []
 	if (existing) {
 		statements.push(
 			input.db
 				.prepare(
-					`UPDATE grants
+					`UPDATE ${table}
 					 SET preset = ?, updated_at = ?, created_by_user_id = ?, origin = ?,
 					     expires_at = ?
 					 WHERE id = ? AND org_id = ?${andLiveDeletedAtSql()}`,
@@ -515,15 +544,22 @@ export async function planGrantUpsert(input: {
 					grantId,
 					input.orgId,
 				),
-			input.db
-				.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
-				.bind(grantId),
+			// Leave hidden rows in place. Re-inserting a stale read could
+			// resurrect a permission that another editor just revoked.
+			retained.length
+				? input.db
+						.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?
+					AND permission NOT IN (SELECT value FROM json_each(?))`)
+						.bind(grantId, JSON.stringify(retained))
+				: input.db
+						.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
+						.bind(grantId),
 		)
 	} else {
 		statements.push(
 			input.db
 				.prepare(
-					`INSERT INTO grants (
+					`INSERT INTO ${table} (
 						id, org_id, resource_type, resource_id, subject_type, subject_id,
 						preset, created_by_user_id, created_at, updated_at, origin, expires_at
 					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -548,7 +584,7 @@ export async function planGrantUpsert(input: {
 		statements.push(
 			input.db
 				.prepare(
-					`UPDATE grants SET allow_unmappable_credential_changes = ?
+					`UPDATE ${table} SET allow_unmappable_credential_changes = ?
 					 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 				)
 				.bind(
@@ -558,16 +594,12 @@ export async function planGrantUpsert(input: {
 				),
 		)
 	}
-	for (const permission of permissions) {
-		statements.push(
-			input.db
-				.prepare(
-					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
-				)
-				.bind(grantId, permission),
-		)
-	}
-	statements.push(bumpAccessEpochStatement(input.db, input.orgId))
+	statements.push(
+		...grantPermissionsStatements(input.db, grantId, permissions, {
+			orgId: input.orgId,
+		}),
+	)
+	permissions.push(...retained)
 	const event: OrgAuditOutboxEvent = {
 		orgId: input.orgId,
 		action: existing ? 'grant.updated' : 'grant.created',
@@ -616,7 +648,7 @@ export async function softDeleteGrant(input: {
 	const existing = await input.db
 		.prepare(
 			`SELECT id, resource_type, resource_id, subject_type, subject_id
-			 FROM grants
+			 FROM all_grants
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 		)
 		.bind(input.grantId, input.orgId)
@@ -638,7 +670,7 @@ export async function softDeleteGrant(input: {
 			bumpAccessEpochStatement(input.db, input.orgId),
 			input.db
 				.prepare(
-					`UPDATE grants
+					`UPDATE ${grantTableForResource(existing.resource_type)}
 				 SET deleted_at = ?, updated_at = ?
 				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 				)
@@ -1028,7 +1060,7 @@ export async function listGrants(input: {
 			        g.expires_at AS expires_at,
 			        g.allow_unmappable_credential_changes AS allow_unmappable_credential_changes,
 			        gp.permission AS permission
-			 FROM grants g
+			 FROM all_grants g
 			 LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
 			 WHERE ${where.join(' AND ')}${andLiveDeletedAtSql('g')}
 			 ORDER BY g.created_at ASC, g.id ASC, gp.permission ASC`,

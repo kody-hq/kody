@@ -260,6 +260,31 @@ test('OAuth caller with the flag on and no client declaration gets events advert
 	)
 })
 
+test('events/list carries the optional Chat room filter and payload schema over MCP', async () => {
+	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
+	const definition = {
+		name: 'chat.mention',
+		description: 'A participant mentioned you.',
+		delivery: ['webhook'],
+		inputSchema: {
+			type: 'object',
+			properties: { room_id: { type: 'string', format: 'uuid' } },
+			additionalProperties: false,
+		},
+		payloadSchema: {
+			type: 'object',
+			properties: { event: { type: 'string', const: 'chat.mention' } },
+		},
+	}
+	mocks.listMcpEventSources.mockResolvedValue(
+		new Map([[definition.name, { definition, packageIds: [] }]]),
+	)
+	await using connection = await connectModernClient({})
+	await expect(connection.listEvents()).resolves.toEqual({
+		events: [definition],
+	})
+})
+
 test('events/list evaluates the flag in the requested workspace', async () => {
 	const { db, sqlite, userId } = await createOpenApiTestHarness()
 	sqlite.exec(`

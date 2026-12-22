@@ -185,6 +185,36 @@ It supplies an exclusive hotkey scope and accepts a `finalFocus` ref. Use
 for an alert dialog. `dismissOnOutside` opts normal dialogs into pointer
 dismissal.
 
+## Disclosure
+
+`start/components/disclosure.tsx`
+
+```tsx
+<Disclosure summary="Release an older address">
+	<Field label="Former email">
+		<Input type="email" name="former_email" />
+	</Field>
+	<Button type="submit">Send release link</Button>
+</Disclosure>
+<Disclosure summary="How referrals work" tone="muted">
+	<p>...</p>
+</Disclosure>
+```
+
+Progressive disclosure on a native `details`: a summary with a chevron that
+turns when open, and the children in a `Stack` below. It works before hydration
+and with find-in-page. Keep the main job of a panel visible, and put secondary
+forms, rules, and long explanations behind one.
+
+- `summary` (required): say what opening it reveals.
+- `tone`: `primary` (default, link color) | `muted` (smaller, secondary text,
+  for "How this works").
+- `gap`: spacing token between children, default `md`.
+- Native `details` props pass through (`open`, `onToggle`, `name`).
+- A `details` that must stay raw (markdown, server HTML) spreads `disclosureCss`
+  from `#universal/styles/style-primitives.ts`; `nativeDisclosureCss` adds prose
+  styling.
+
 ## Menu
 
 `start/components/menu.tsx`

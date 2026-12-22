@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { chatRoomPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	type ProfileItem,
 	buildProfileTree,
@@ -7,6 +8,7 @@ import {
 	descendantCount,
 	expiryChangeProblem,
 	findTreeNode,
+	profileTokenScopes,
 	subProfileBlock,
 	subProfileGrantOptions,
 	visibleTreeIds,
@@ -37,6 +39,58 @@ function profile(
 }
 
 const jane = { userId: 'u_jane', username: 'jane', isOwner: false }
+
+test.each(['chat:create', 'chat:dm'])(
+	'%s tokens include read and offer every other room action as opt-in',
+	(permission) => {
+		const creation = {
+			resourceType: 'org',
+			resourceId: 'org-1',
+			label: '@work',
+			grantId: 'g-1',
+			href: null,
+			permissions: [permission],
+		}
+		const root = profile('root', null, 1, { grants: [creation] })
+		const { selected, choices } = profileTokenScopes(root)
+		expect(choices).toEqual(
+			[permission, ...chatRoomPermissions, 'org:execute', 'org:read'].sort(),
+		)
+		expect([...selected].sort()).toEqual([
+			permission,
+			'chat:read',
+			'org:execute',
+			'org:read',
+		])
+	},
+)
+
+test('hidden rooms cannot pass to a sub-profile and room grants alone do not offer extra token scopes', () => {
+	const room = {
+		resourceType: 'chat',
+		resourceId: 'room-1',
+		label: 'Launch',
+		permissions: ['chat:read'],
+	}
+	const reader = profile('reader', null, 1, {
+		grants: [
+			{ ...room, grantId: 'g-2', href: null },
+			{
+				...room,
+				grantId: 'g-3',
+				resourceId: 'private',
+				href: null,
+				label: null,
+			},
+		],
+	})
+	expect(subProfileGrantOptions(reader, [reader])).toEqual([room])
+	expect(profileTokenScopes(reader).choices).toEqual([
+		'chat:read',
+		'org:execute',
+		'org:read',
+	])
+})
 
 test('nests sub-profiles under their parents down to depth 5', () => {
 	const flat = [

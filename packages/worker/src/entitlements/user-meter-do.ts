@@ -3,6 +3,11 @@ import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { budgetLimitErrorCode, type BudgetLimitErrorDetails } from './errors.ts'
 import { DurableObject } from 'cloudflare:workers'
 import {
+	initializeChatUsage,
+	readChatCharges,
+	recordChatUsage,
+} from '#worker/billing/chat-usage.ts'
+import {
 	endedRunWriteLeaseGraceMs,
 	endedRunWriteLeaseHolder,
 	writeLeaseTtlMs,
@@ -43,7 +48,7 @@ import { userMeterDailyCounterRetentionDays } from './user-meter-retention.ts'
 
 const metaSchemaVersionKey = 'schema_version'
 /** Bump when initializeSchema DDL changes; warm objects skip DDL. */
-const userMeterSchemaVersion = 18
+const userMeterSchemaVersion = 19
 // How long a completed release is remembered for reset-retry idempotency.
 const writeLeaseReleaseMemoryMs = 60 * 60 * 1000
 /** Leases taken before expiry existed get this long to finish. */
@@ -241,6 +246,16 @@ export type UserMeterStorageBytesReadResult =
 export type UserMeterStorageBytesReserveResult =
 	| UserMeterBootstrapState
 	| (UserMeterStorageBytesReadyState & { reserved: boolean })
+
+type StorageAllocation = {
+	key: string
+	bytes: number
+	/** Confirmed R2 bytes, excluding chunks reserved before the PUT. */
+	storedBytes?: number
+	version: number
+	limit: number
+	updatedAt: string
+}
 
 export type UserMeterStorageBytesInitializeResult =
 	UserMeterStorageBytesReadyState & {
@@ -705,6 +720,21 @@ class UserMeterBase extends DurableObject<Env> {
 				updated_at TEXT NOT NULL
 			)
 		`)
+		// One allocation per external store, e.g. a chat room's R2 prefix.
+		// These bytes are included in storage_bytes_state but absent from D1.
+		this.ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS storage_allocations (
+				key TEXT PRIMARY KEY NOT NULL,
+				bytes INTEGER NOT NULL,
+				stored_bytes INTEGER NOT NULL DEFAULT 0,
+				released_at TEXT,
+				version INTEGER NOT NULL
+			)
+		`)
+		this.ctx.storage.sql
+			.exec(`CREATE INDEX IF NOT EXISTS storage_allocations_released
+			ON storage_allocations(released_at) WHERE released_at IS NOT NULL`)
+		initializeChatUsage(this.ctx.storage.sql)
 		if (version != null && version < 10) {
 			this.ctx.storage.sql.exec(
 				`DROP INDEX IF EXISTS idx_package_service_states_status_source`,
@@ -1713,11 +1743,115 @@ class UserMeterBase extends DurableObject<Env> {
 		return { ...this.storageReadyState(row.bytes, row.revision), created }
 	}
 
-	/** Authoritative storage-byte usage read. */
-	async readStorageBytes(): Promise<UserMeterStorageBytesReadResult> {
+	private allocatedStorageBytes() {
+		return this.ctx.storage.sql
+			.exec<{ bytes: number }>(
+				'SELECT COALESCE(SUM(bytes), 0) AS bytes FROM storage_allocations',
+			)
+			.one().bytes
+	}
+
+	/** Only the D1 parity report excludes external allocations. */
+	async readStorageBytes(input?: {
+		d1Only?: boolean
+	}): Promise<UserMeterStorageBytesReadResult> {
 		const row = this.readStorageRow()
 		if (!row) return { outcome: 'needs_bootstrap' }
-		return this.storageReadyState(row.bytes, row.revision)
+		const bytes = input?.d1Only
+			? row.bytes - this.allocatedStorageBytes()
+			: row.bytes
+		return this.storageReadyState(bytes, row.revision)
+	}
+
+	/**
+	 * A serialized writer sends the absolute size of its external store.
+	 * Retrying after a lost reply cannot double-charge, and a delayed reply
+	 * cannot shrink a newer allocation. Release is allowed even above quota.
+	 */
+	async setStorageAllocation(
+		input: StorageAllocation,
+	): Promise<UserMeterStorageBytesReserveResult> {
+		const storedBytes = input.storedBytes ?? 0
+		if (
+			!input.key ||
+			!Number.isSafeInteger(input.bytes) ||
+			input.bytes < 0 ||
+			!Number.isSafeInteger(storedBytes) ||
+			storedBytes < 0 ||
+			storedBytes > input.bytes ||
+			!Number.isSafeInteger(input.version) ||
+			input.version < 1
+		)
+			throw new Error('Invalid storage allocation.')
+		const row = this.readStorageRow()
+		if (!row) return { outcome: 'needs_bootstrap' }
+		const sql = this.ctx.storage.sql
+		const previous = sql
+			.exec<{ bytes: number; stored_bytes: number; version: number }>(
+				'SELECT bytes, stored_bytes, version FROM storage_allocations WHERE key = ?',
+				input.key,
+			)
+			.toArray()[0]
+		if (
+			previous &&
+			(input.version < previous.version ||
+				(input.version === previous.version &&
+					(input.bytes !== previous.bytes ||
+						storedBytes !== previous.stored_bytes)))
+		) {
+			throw new Error('Stale storage allocation.')
+		}
+		const delta = input.bytes - (previous?.bytes ?? 0)
+		const bytes = row.bytes + delta
+		const reserved = delta <= 0 || bytes <= input.limit
+		if (!reserved || previous?.version === input.version) {
+			return { ...this.storageReadyState(row.bytes, row.revision), reserved }
+		}
+		this.ctx.storage.transactionSync(() => {
+			const storedDelta = storedBytes - (previous?.stored_bytes ?? 0)
+			if (storedDelta && input.key.startsWith('chat:v1/')) {
+				recordChatUsage(sql, new Date(input.updatedAt), storedDelta, 0)
+			}
+			// Retain the release version across in-flight RPCs. An older
+			// reservation must not resurrect deleted objects or their charges.
+			sql.exec(
+				`INSERT INTO storage_allocations(key, bytes, stored_bytes, version, released_at)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT(key) DO UPDATE SET bytes = excluded.bytes,
+				stored_bytes = excluded.stored_bytes, version = excluded.version,
+				released_at = excluded.released_at`,
+				input.key,
+				input.bytes,
+				storedBytes,
+				input.version,
+				input.bytes === 0 ? input.updatedAt : null,
+			)
+			if (input.bytes === 0) {
+				sql.exec(
+					`DELETE FROM storage_allocations WHERE released_at < date(?, '-1 day')`,
+					input.updatedAt,
+				)
+			}
+			sql.exec(
+				`UPDATE storage_bytes_state SET bytes = ?, revision = revision + 1, updated_at = ?
+				WHERE id = ?`,
+				bytes,
+				input.updatedAt,
+				storageBytesStateRowId,
+			)
+		})
+		return { ...this.storageReadyState(bytes, row.revision + 1), reserved }
+	}
+
+	async recordChatRead(count: number) {
+		if (!Number.isSafeInteger(count) || count < 1) {
+			throw new Error('Invalid Chat read count.')
+		}
+		recordChatUsage(this.ctx.storage.sql, new Date(), 0, count)
+	}
+
+	async readChatCharges(now: string) {
+		return readChatCharges(this.ctx.storage.sql, new Date(now))
 	}
 
 	/**
@@ -1773,14 +1907,16 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * Absolute maintenance set for authoritative storage usage. Materializes
-	 * the singleton and bumps its revision.
+	 * Maintenance set for the D1 portion of storage usage. Preserves external
+	 * allocations, materializes the singleton and bumps its revision.
 	 */
 	async setStorageBytes(input: {
 		bytes: number
 		updatedAt: string
 	}): Promise<UserMeterStorageBytesSetResult> {
-		const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
+		const bytes =
+			Math.max(0, Math.trunc(Number(input.bytes) || 0)) +
+			this.allocatedStorageBytes()
 		const existing = this.readStorageRow()
 		if (!existing) {
 			this.ctx.storage.sql.exec(
@@ -1825,7 +1961,7 @@ class UserMeterBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * Revision-guarded absolute reconciliation CAS. Applies `bytes` only when
+	 * Revision-guarded D1 reconciliation CAS. Applies D1 bytes only when
 	 * the current revision equals `expectedRevision`, preventing a scheduled
 	 * reconcile sweep from clobbering a live reservation that arrived between
 	 * revision capture and the CAS call. Returns `needs_bootstrap` when the
@@ -1837,7 +1973,6 @@ class UserMeterBase extends DurableObject<Env> {
 		expectedRevision: number
 		updatedAt: string
 	}): Promise<UserMeterStorageBytesReconcileResult> {
-		const bytes = Math.max(0, Math.trunc(Number(input.bytes) || 0))
 		const existing = this.readStorageRow()
 		if (!existing) {
 			return { outcome: 'needs_bootstrap' }
@@ -1849,6 +1984,9 @@ class UserMeterBase extends DurableObject<Env> {
 				applied: false,
 			}
 		}
+		const bytes =
+			Math.max(0, Math.trunc(Number(input.bytes) || 0)) +
+			this.allocatedStorageBytes()
 		const nextRevision = existing.revision + 1
 		this.ctx.storage.sql.exec(
 			`UPDATE storage_bytes_state
@@ -2905,14 +3043,24 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 		updatedAt: string
 	}) => Promise<UserMeterStorageBytesInitializeResult>
 	/** Authoritative storage-byte usage read. */
-	readStorageBytes: () => Promise<UserMeterStorageBytesReadResult>
+	readStorageBytes: (input?: {
+		d1Only?: boolean
+	}) => Promise<UserMeterStorageBytesReadResult>
+	/** Resize a named external store within the same authoritative quota. */
+	setStorageAllocation: (
+		input: StorageAllocation,
+	) => Promise<UserMeterStorageBytesReserveResult>
+	/** Successful R2 GET operations, one per chunk read. */
+	recordChatRead: (count: number) => Promise<void>
+	/** Monthly cumulative micro-USD by UTC month, for the hourly debit lane. */
+	readChatCharges: (now: string) => Promise<Record<string, number>>
 	/** Authoritative atomic storage-byte reserve. */
 	reserveStorageBytes: (input: {
 		requested: number
 		limit: number
 		updatedAt: string
 	}) => Promise<UserMeterStorageBytesReserveResult>
-	/** Absolute maintenance set; use revision CAS for live reconciliation. */
+	/** D1 maintenance set. Use revision CAS for live reconciliation. */
 	setStorageBytes: (input: {
 		bytes: number
 		updatedAt: string

@@ -242,6 +242,10 @@ test('generate rewrites worker names, copies resource ids, and patches the main 
 		class_name: 'RepoSessionIndex',
 		script_name: 'kody-pr-7-platform',
 	})
+	expect(byName(previewEnv, 'CHAT_ROOM')).toMatchObject({
+		class_name: 'ChatRoom',
+		script_name: 'kody-pr-7-platform',
+	})
 	// Workflow steps with `execution` reach the context's session DO.
 	expect(byName(previewEnv, 'EXECUTION_CONTEXT_SESSION')).toMatchObject({
 		class_name: 'ExecutionContextSessionV1',
@@ -364,6 +368,10 @@ test('generate publishes the package-app custom domain for production', async ()
 	expect(runtime.env?.production?.routes).toEqual(packageAppRoutes)
 	expect(runtime.env?.production?.name).toBe('kody-runtime')
 	expect(runtime.env?.production?.workers_dev).toBe(true)
+	expect(byName(runtime.env?.production, 'CHAT_ROOM')).toMatchObject({
+		class_name: 'ChatRoom',
+		script_name: 'kody-platform',
+	})
 	expect(
 		byName(runtime.env?.production, 'EXECUTION_CONTEXT_SESSION'),
 	).toMatchObject({

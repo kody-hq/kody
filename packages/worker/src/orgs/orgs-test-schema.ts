@@ -175,6 +175,21 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS chat_rooms (
+				org_id TEXT NOT NULL,
+				id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				kind TEXT NOT NULL,
+				created_by TEXT NOT NULL,
+				direct_user_id TEXT,
+				created_at TEXT NOT NULL,
+				deleted_at TEXT,
+				PRIMARY KEY (org_id, id)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS grants (
 				id TEXT PRIMARY KEY NOT NULL,
 				org_id TEXT NOT NULL,
@@ -189,9 +204,20 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				origin TEXT NOT NULL DEFAULT 'manual',
 				expires_at TEXT,
-				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0
+				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0,
+				backfill_source TEXT
 			)`,
 		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS chat_grants AS SELECT * FROM grants WHERE 0`,
+		)
+		.run()
+	await db
+		.prepare(`CREATE VIEW IF NOT EXISTS all_grants AS
+		SELECT rowid AS rowid, * FROM grants WHERE resource_type <> 'chat'
+		UNION ALL SELECT rowid AS rowid, * FROM chat_grants`)
 		.run()
 	await db
 		.prepare(

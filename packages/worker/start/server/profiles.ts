@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
+import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import { routes } from '#universal/routes.ts'
 import type { loadProfilesPageData } from '#app/handlers/profiles.ts'
 
@@ -188,7 +189,10 @@ export const createProfileToken = createServerFn({ method: 'POST' })
 			orgSlug,
 			profileId: id,
 			name: z.string().min(1).max(100),
-			scopes: z.array(z.string().min(1).max(64)).min(1).max(64),
+			scopes: z
+				.array(z.string().min(1).max(64))
+				.min(1)
+				.max(orgPermissions.length),
 			lifetime: z.enum(['short', 'long']),
 		}),
 	)

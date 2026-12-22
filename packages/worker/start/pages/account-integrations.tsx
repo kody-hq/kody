@@ -495,6 +495,7 @@ export function AccountIntegrationsPage({
 				<>
 					<RecordTable
 						mode="expand"
+						stackWhenNarrow
 						ariaLabel="Integrations"
 						selectedId={selectedApp ? integrationListId(selectedApp) : null}
 						recordLoading={Boolean(
