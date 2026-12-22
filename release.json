@@ -1,9 +1,9 @@
 {
-	"commit": "9542a77b348951c1bb89d0608a7c91ac3ebaac21",
+	"commit": "fcd02a218941a44fd5214cab52d492aaac437988",
 	"versions": {
 		"platform": "56daadc0-efbf-490d-afcd-fcfb33fc00be",
 		"runtime": "b6c61df5-6bcf-4276-aa74-54aba7fb40b6",
-		"origin": "1b374ee4-4249-4dc3-9180-e86a6cea0d4b"
+		"origin": "aa805a93-e65c-4701-b5e9-23f28deb9620"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "7a815a3d4d36f5863e36b8a5e2646bb75bf394d8:0491-credential-mapping-removals.sql",
