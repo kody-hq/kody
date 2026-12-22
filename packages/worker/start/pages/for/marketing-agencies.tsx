@@ -233,7 +233,11 @@ function DeckFan() {
 /** One dot per new patient, colored by where they came from. */
 function PatientDots() {
 	const groups = [
-		{ label: 'Google search', count: 19, color: 'oklch(0.42 0.09 210)' },
+		{
+			label: 'Google search',
+			count: 19,
+			color: 'light-dark(oklch(0.42 0.09 210), oklch(0.8 0.09 205))',
+		},
 		{ label: 'Google Maps', count: 11, color: 'oklch(0.66 0.12 195)' },
 		{ label: 'Instagram', count: 4, color: 'oklch(0.65 0.17 25)' },
 	]
@@ -315,8 +319,8 @@ const reports = {
 	dental: {
 		client: 'Marlow Dental',
 		headline: 'Thirty-four new patients, and Tuesdays finally filled up.',
-		ground: 'oklch(0.94 0.035 190)',
-		ink: 'oklch(0.25 0.05 210)',
+		ground: 'light-dark(oklch(0.94 0.035 190), oklch(0.3 0.04 205))',
+		ink: 'light-dark(oklch(0.25 0.05 210), oklch(0.95 0.02 190))',
 		chart: <PatientDots />,
 		reader: 'Dr. Marlow reads it between cleanings',
 		voice:

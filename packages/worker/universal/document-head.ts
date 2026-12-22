@@ -574,11 +574,6 @@ const routeDocumentHeads = {
 		}),
 		description: publicOgPages.solutions.ogDescription,
 	},
-	business: publicPageHead(
-		'business',
-		'AI Agent Cloud for Business and Agencies | Kody',
-		{ links: [markdownAlternate('/for/business')] },
-	),
 	internalTools: {
 		...publicPageHead(
 			'internal-tools',

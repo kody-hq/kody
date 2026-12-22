@@ -539,8 +539,10 @@ const ideaCss: CSSObject = {
 	minHeight: '29rem',
 	gridTemplateRows: 'auto 1fr',
 	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	background: 'var(--card)',
-	color: stock.ink,
+	// At night the card keeps a tint of its stock under light ink.
+	background:
+		'light-dark(var(--card), color-mix(in oklch, var(--card) 24%, oklch(0.22 0.03 235)))',
+	color: `light-dark(${stock.ink}, oklch(0.95 0.012 235))`,
 	// Friday and Sunday run down the right; Monday tucks under the drawing.
 	'& > div:nth-of-type(2)': { gridArea: '1 / 2 / span 2' },
 	'& h3': { fontSize: '1.2rem', fontWeight: 680, lineHeight: 1.25 },
@@ -563,10 +565,11 @@ const ideaSayCss: CSSObject = {
 	lineHeight: 1.45,
 }
 const standingCss: CSSObject = {
-	borderTop: `1.5px solid ${stock.ink}`,
+	borderTop: '1.5px solid currentColor',
 	'& li': {
 		paddingBlock: spacing.sm,
-		borderBottom: '1px solid oklch(0.27 0.04 240 / .25)',
+		borderBottom:
+			'1px solid color-mix(in oklch, currentColor 25%, transparent)',
 		lineHeight: 1.4,
 	},
 }

@@ -190,15 +190,6 @@ export const publicOgPages = {
 			'Explore what you can build with your AI agent and Kody. Find a workflow, the tools it works with and a prompt to try.',
 		path: '/solutions',
 	},
-	business: {
-		imageTitle: 'The agent cloud\nfor your business',
-		imageSubtitle:
-			'Shared tools, data, and automations for teams and agencies.',
-		ogTitle: 'AI Agent Cloud for Business and Agencies | Kody',
-		ogDescription:
-			'Give your teams and AI agents a shared home for tools, data, and automations. Run work across departments and client organizations with clear ownership.',
-		path: '/for/business',
-	},
 	'internal-tools': {
 		imageTitle: 'Internal tools,\nwithout the chaos',
 		imageSubtitle:
@@ -338,6 +329,8 @@ export const publicOgPages = {
 export type PublicOgPageId = keyof typeof publicOgPages
 
 export function getPublicOgPage(pageId: string): PublicOgPage | null {
+	// Keep the image URL on existing Business shares working.
+	if (pageId === 'business') return getPublicOgPage('for-business')
 	if (Object.hasOwn(publicOgPages, pageId)) {
 		return publicOgPages[pageId as PublicOgPageId]
 	}
