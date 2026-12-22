@@ -53,6 +53,12 @@ test('Solutions menu nests categories on mobile', async ({ page }) => {
 	await internalTools.click()
 	await expect(page).toHaveURL(/\/for\/internal-tools$/)
 	await expect(menu).toBeHidden()
+	await page.getByRole('button', { name: 'Menu', exact: true }).click()
+	await menu.getByLabel('Solutions menu', { exact: true }).click()
+	await menu.locator('summary', { hasText: 'Teams' }).click()
+	await internalTools.click()
+	await expect(menu).toBeHidden()
+	await expect(menu.locator('details[open]')).toHaveCount(0)
 })
 
 test('every audience page is readable without JavaScript', async ({
@@ -223,4 +229,19 @@ test('Features arrow opens the dropdown independently of the overview link', asy
 	await expect(trigger).toBeFocused()
 	await nav.getByRole('link', { name: 'Features', exact: true }).hover()
 	await expect(overview).toBeVisible()
+})
+
+test('shop links open the matching reply on a fresh visit', async ({
+	page,
+}) => {
+	await page.goto('/for/small-business')
+	await waitForClientHydration(page)
+	const href = await page.locator('a[href="#shop-baker"]').getAttribute('href')
+	await page.goto('/for/small-business' + href)
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(page.locator('#shop-baker')).toHaveAttribute(
+		'aria-pressed',
+		'true',
+	)
 })

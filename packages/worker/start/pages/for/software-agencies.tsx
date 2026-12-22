@@ -384,7 +384,7 @@ const cabinetCss: CSSObject = {
 	'& button': {
 		position: 'absolute',
 		top: '24%',
-		transform: 'translate(-50%,-50%)',
+		translate: '-50% -50%',
 		width: '2.5rem',
 		height: '2.5rem',
 		borderRadius: '50%',

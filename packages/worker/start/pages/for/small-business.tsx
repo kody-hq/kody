@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { solution } from './content/small-business.ts'
 import { keyframes, type CSSObject } from '@emotion/react'
+import { useResourceLifetime } from '../../lib/primitives.ts'
 import { useState, type CSSProperties } from 'react'
 import { publicAsset } from '../../public-assets.ts'
 import { Button } from '../../components/button.tsx'
@@ -132,8 +133,16 @@ function Street(props: { choose: (index: number) => void }) {
 			{shops.map((shop, i) => (
 				<li key={shop.key} style={{ '--i': String(i) } as CSSProperties}>
 					<a
-						href="#shop-replies"
-						onClick={() => props.choose(i)}
+						href={`#shop-${shop.key}`}
+						onClick={(event) => {
+							if (
+								!event.metaKey &&
+								!event.ctrlKey &&
+								!event.shiftKey &&
+								!event.altKey
+							)
+								props.choose(i)
+						}}
 						aria-label={`Read the reply from ${shop.sign}`}
 					>
 						<Shopfront index={i} />
@@ -217,6 +226,17 @@ const changes = [
 
 export function Page() {
 	const [open, setOpen] = useState(0)
+	useResourceLifetime(() => {
+		function selectShop() {
+			const index = shops.findIndex(
+				(shop) => window.location.hash === `#shop-${shop.key}`,
+			)
+			if (index >= 0) setOpen(index)
+		}
+		selectShop()
+		window.addEventListener('hashchange', selectShop)
+		return () => window.removeEventListener('hashchange', selectShop)
+	}, [])
 	const shop = shops[open] ?? shops[0]
 	return (
 		<ForPage palette={palette}>
@@ -272,6 +292,7 @@ export function Page() {
 							{shops.map((option, i) => (
 								<Button
 									key={option.key}
+									id={`shop-${option.key}`}
 									size="sm"
 									variant={i === open ? 'primary' : 'secondary'}
 									aria-pressed={i === open}

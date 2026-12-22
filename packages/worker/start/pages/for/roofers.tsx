@@ -1086,7 +1086,7 @@ const dropHeadCss: CSSObject = {
 	'& p': { fontSize: '1.12rem' },
 	'@media (max-width: 860px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
-const rideCss: CSSObject = { animation: `${ride} 2.6s linear infinite` }
+const rideCss: CSSObject = { animation: `${ride} 2.6s linear` }
 const loadCss: CSSObject = {
 	display: 'block',
 	width: '100%',

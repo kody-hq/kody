@@ -325,6 +325,7 @@ function ScopeShelf() {
 			<ul css={asksCss}>
 				{asks.map((ask) => {
 					const yes = approved.includes(ask.id)
+					const label = yes ? 'Petra said yes' : 'If Petra says yes'
 					return (
 						<li key={ask.id}>
 							<h3>{ask.quote}</h3>
@@ -334,7 +335,7 @@ function ScopeShelf() {
 								size="sm"
 								variant={yes ? 'primary' : 'secondary'}
 								aria-pressed={yes}
-								aria-label={`Petra approves ${ask.label}, ${ask.priceLabel}`}
+								aria-label={`${label}, ${ask.label}, ${ask.priceLabel}`}
 								onClick={() =>
 									setApproved((current) =>
 										current.includes(ask.id)
@@ -343,7 +344,7 @@ function ScopeShelf() {
 									)
 								}
 							>
-								{yes ? 'Petra said yes' : 'If Petra says yes'}
+								{label}
 							</Button>
 						</li>
 					)

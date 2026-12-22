@@ -636,8 +636,13 @@ const chapterCss: CSSObject = {
 		color: suite.text,
 		border: '1px solid transparent',
 	},
-	'& button:hover': { borderColor: suite.dim },
-	'& button[aria-pressed=true]': { color: suite.ink, background: suite.amber },
+	'& button[data-button]:hover': {
+		borderColor: suite.dim,
+		background: suite.track,
+		color: suite.text,
+	},
+	'& button[data-button][aria-pressed=true], & button[data-button][aria-pressed=true]:hover':
+		{ color: suite.ink, background: suite.amber },
 }
 const screenCss: CSSObject = {
 	position: 'relative',

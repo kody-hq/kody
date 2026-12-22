@@ -223,9 +223,10 @@ export function SiteHeader(props: SiteHeaderProps) {
 					onClickCapture={(event) => {
 						const link = mobileNavigationLink(event)
 						if (!link) return
-						const submenu = link.closest('details')
-						if (submenu && event.currentTarget.contains(submenu)) {
+						let submenu = link.closest('details')
+						while (submenu && event.currentTarget.contains(submenu)) {
 							closeDetails(submenu)
+							submenu = submenu.parentElement?.closest('details') ?? null
 						}
 						dismissOpenPopoverPanel(event.currentTarget)
 						menuToggle.current?.focus({ preventScroll: true })

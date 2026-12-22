@@ -6,7 +6,7 @@ import { SiteLink } from '../components/site-link.tsx'
 import { BuildWithAgentButton } from '../components/build-with-agent-button.tsx'
 import { landingArtAttrs } from '../public-assets.ts'
 import { docHref } from '#universal/docs-nav.ts'
-import { forAudiences } from '#universal/for-audiences.ts'
+import { solutionGroups } from '#universal/solutions.ts'
 import { routes } from '#universal/routes.ts'
 import type { WalkthroughHostPick } from '#universal/walkthrough-hosts.ts'
 import { LandingAgentMarquee } from '../components/landing-agent-marquee.tsx'
@@ -68,6 +68,8 @@ const ecosystemPathSteps = [
 
 const ecosystemTriggers = ['Webhook', 'Cron', 'HTTP', 'App'] as const
 
+const moreSolutions =
+	solutionGroups.reduce((sum, group) => sum + group.items.length, 0) - 3
 const believeHref = routes.believe.href()
 const connectYourAgentDocHref = docHref('connect-your-agent')
 
@@ -251,9 +253,9 @@ export function HomeRoute({
 					and{' '}
 					<SiteLink
 						href="/solutions"
-						aria-label={`${forAudiences.length - 3} more solutions by industry and team`}
+						aria-label={`${moreSolutions} more solutions by industry and team`}
 					>
-						{forAudiences.length - 3} more
+						{moreSolutions} more
 					</SiteLink>
 					.
 				</p>

@@ -429,11 +429,12 @@ const founderPickCss: CSSObject = {
 		borderRadius: '.5rem',
 		transition: 'background .15s',
 	},
-	'& button[data-button]:hover': { background: '#ffffff1f' },
-	'& button[data-button][aria-pressed=true]': {
-		color: '#111b28',
-		background: '#ffe0a6',
-	},
+	'& button[data-button]:hover': { background: '#ffffff1f', color: 'inherit' },
+	'& button[data-button][aria-pressed=true], & button[data-button][aria-pressed=true]:hover':
+		{
+			color: '#111b28',
+			background: '#ffe0a6',
+		},
 	'@media (max-width:900px)': { flexDirection: 'row' },
 }
 const letterCss: CSSObject = {
