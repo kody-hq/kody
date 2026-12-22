@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { clearAuthRateLimitsInE2eDatabase } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 // Only simulated media. The test must never request the developer's real devices.
@@ -112,7 +113,11 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await expect(thread.getByRole('log')).toContainText('Keep the pier dark.')
 		await thread.getByRole('button', { name: 'Copy thread link' }).click()
 		const threadLink = await page.evaluate(() => navigator.clipboard.readText())
-		expect(threadLink).toMatch(/#chat-thread-\d+$/)
+		expect(new URL(threadLink).searchParams.get('room')).toBe(
+			new URL(room).searchParams.get('room'),
+		)
+		const target = new URL(threadLink).searchParams.get('focus')
+		expect(target).toMatch(/^thread-\d+$/)
 		await mobile.getByRole('button', { name: /^1 reply/ }).click()
 		const mobileThread = mobile.getByRole('dialog', { name: 'Thread' })
 		await expect(mobileThread.getByRole('log')).toContainText(
@@ -130,13 +135,31 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await message.fill('')
 		await expect(page.getByRole('button', { name: /^2 replies/ })).toBeVisible()
 		await expect(page.getByRole('log').getByRole('article')).toHaveCount(1)
+		// A shared link has to survive the server's sign-in redirect. Fragments
+		// alone are invisible to the server when it builds the return URL.
+		await mobile.goto('about:blank')
+		await peer.clearCookies()
 		await mobile.goto(threadLink)
+		await expect(mobile).toHaveURL(/\/login\?redirectTo=/)
+		await waitForClientHydration(mobile)
+		clearAuthRateLimitsInE2eDatabase()
+		await mobile.getByLabel('Email').fill(partner.email)
+		await mobile.getByLabel('Password', { exact: true }).fill(partner.password)
+		await mobile.getByRole('button', { name: 'Sign in', exact: true }).click()
+		await expect(mobile).toHaveURL(threadLink)
+		await expect(mobileThread.getByRole('log')).toContainText(
+			'The pier is ready.',
+		)
 		await mobile.reload()
 		await waitForClientHydration(mobile)
 		await expect(mobileThread.getByRole('log')).toContainText(
 			'The pier is ready.',
 		)
 		await mobileThread.getByRole('button', { name: 'Close thread' }).click()
+		// Browser alerts use the same return path with a message as the target.
+		await mobile.goto(threadLink.replace('focus=thread-', 'focus=message-'))
+		await waitForClientHydration(mobile)
+		await expect(mobile.getByRole('log').getByRole('article')).toBeFocused()
 		await mobile.goto(room)
 
 		await page.getByRole('button', { name: 'Go live' }).click()

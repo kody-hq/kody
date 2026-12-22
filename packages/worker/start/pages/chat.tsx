@@ -23,6 +23,7 @@ import type { RecordingRenderer } from './chat/transcript.tsx'
 type ChatPageProps = {
 	orgSlug: string
 	roomId?: string
+	focus?: string
 	canCreate?: boolean
 	initialRooms: Array<ChatRoomSummary>
 	initialSnapshot: ChatSnapshot | null
@@ -38,6 +39,7 @@ export function ChatPage(props: ChatPageProps) {
 function ChatWorkspace({
 	orgSlug,
 	roomId,
+	focus,
 	canCreate = true,
 	initialRooms,
 	initialSnapshot,
@@ -136,6 +138,7 @@ function ChatWorkspace({
 					key={room}
 					orgSlug={orgSlug}
 					roomId={room}
+					focus={focus}
 					snapshot={snapshot}
 					onShowRooms={showConversations}
 					onExit={(deleted) => {
@@ -242,7 +245,7 @@ function Room({
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
 	onUnread: (id: string, unreadCount: number) => void
-} & Pick<ChatPageProps, 'liveControls' | 'renderRecording'>) {
+} & Pick<ChatPageProps, 'liveControls' | 'renderRecording' | 'focus'>) {
 	const [loaded, setLoaded] = useState<ChatSnapshot | null>(null)
 	const [failed, setFailed] = useState(false)
 	const task = useChatTask()

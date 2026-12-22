@@ -173,6 +173,7 @@ function atBottom(node: HTMLDivElement) {
 
 export function Transcript({
 	snapshot,
+	focus,
 	session,
 	onReply,
 	onBot,
@@ -182,6 +183,7 @@ export function Transcript({
 	ref,
 }: {
 	snapshot: ChatSnapshot
+	focus?: string
 	session: ChatSession
 	onReply: (message: ChatMessage) => void
 	onInvite: () => void
@@ -241,18 +243,14 @@ export function Transcript({
 		},
 		[session, openThread],
 	)
-	useResourceLifetime(() => {
-		const followNotification = () => {
-			const threadId = /^#chat-thread-([1-9]\d*)$/.exec(location.hash)?.[1]
-			if (threadId && Number.isSafeInteger(Number(threadId)))
-				return openThread(Number(threadId))
-			const id = /^#chat-message-([1-9]\d*)$/.exec(location.hash)?.[1]
-			if (id && Number.isSafeInteger(Number(id))) openMessage(Number(id))
-		}
-		followNotification()
-		window.addEventListener('hashchange', followNotification)
-		return () => window.removeEventListener('hashchange', followNotification)
-	}, [openMessage, openThread])
+	useLayoutMeasure(() => {
+		const match = focus && /^(thread|message)-([1-9]\d*)$/.exec(focus)
+		if (!match) return
+		const sequence = Number(match[2])
+		if (!Number.isSafeInteger(sequence)) return
+		if (match[1] === 'thread') openThread(sequence)
+		else openMessage(sequence)
+	}, [focus])
 
 	useLayoutMeasure(() => {
 		const scroller = view.current

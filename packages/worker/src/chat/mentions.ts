@@ -233,8 +233,8 @@ export async function deliverChatAlerts(input: {
 			room,
 			candidates,
 		)
-		const anchor = reason === 'invite' ? '' : `#chat-message-${input.sequence}`
-		const url = `/@${encodeURIComponent(orgSlug)}/-/chat?room=${encodeURIComponent(roomId)}${anchor}`
+		const focus = reason === 'invite' ? '' : `&focus=message-${input.sequence}`
+		const url = `/@${encodeURIComponent(orgSlug)}/-/chat?room=${encodeURIComponent(roomId)}${focus}`
 		await mapWithConcurrency(ids, 6, (userId) =>
 			deliverBrowserNotification(env, {
 				userId,

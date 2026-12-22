@@ -44,6 +44,8 @@ const mediaType = z
 	.max(128)
 	.regex(/^[a-zA-Z0-9.+_-]+\/[a-zA-Z0-9.+_-]+$/)
 export const chatRoomInput = z.object({ room_id: id })
+/** Public link targets must survive sign-in, which only sees the path and query. */
+export const chatFocus = z.string().regex(/^(thread|message)-[1-9]\d{0,15}$/)
 export const chatCreateInput = z.object({
 	name: z.string().trim().min(1).max(80),
 	kind: z.enum(['room', 'direct']).optional(),

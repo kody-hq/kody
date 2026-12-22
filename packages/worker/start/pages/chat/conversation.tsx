@@ -141,6 +141,7 @@ function NotificationPicker({
 
 export function Conversation({
 	initial,
+	focus,
 	onShowRooms,
 	onExit,
 	onUnread,
@@ -148,6 +149,7 @@ export function Conversation({
 	renderRecording,
 }: {
 	initial: ChatSnapshot
+	focus?: string
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
 	onUnread: (id: string, unreadCount: number) => void
@@ -435,6 +437,7 @@ export function Conversation({
 				) : null}
 				<Transcript
 					ref={scrollEnd}
+					focus={focus}
 					empty={empty}
 					snapshot={snapshot}
 					session={session}

@@ -56,7 +56,8 @@ export function ThreadPanel({
 	const { room, self, paused } = snapshot
 	const writable = room.canWrite && !paused
 	const link = new URL(room.href, location.origin)
-	link.hash = 'chat-thread-' + id
+	// Sign-in and account switching can only carry the path and query forward.
+	link.searchParams.set('focus', 'thread-' + id)
 
 	function end() {
 		const node = list.current

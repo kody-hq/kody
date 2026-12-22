@@ -1,5 +1,5 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
-import { chatRoomInput } from '#universal/kody-chat.ts'
+import { chatFocus, chatRoomInput } from '#universal/kody-chat.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
@@ -16,13 +16,22 @@ const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
 })
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
-	validateSearch: (search: Record<string, unknown>): { room?: string } => ({
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { room?: string; focus?: string } => ({
 		room: chatRoomInput.shape.room_id.safeParse(search.room).data,
+		focus: chatFocus.safeParse(search.focus).data,
 	}),
-	loaderDeps: ({ search }) => ({ roomId: search.room }),
+	loaderDeps: ({ search }) => ({ roomId: search.room, focus: search.focus }),
 	beforeLoad: ({ params, search }) => {
 		if (!params.orgSlug) throw notFound()
-		return { pageQueryInput: { orgSlug: params.orgSlug, roomId: search.room } }
+		return {
+			pageQueryInput: {
+				orgSlug: params.orgSlug,
+				roomId: search.room,
+				focus: search.room ? search.focus : undefined,
+			},
+		}
 	},
 	staticData: {
 		sessionVerification: 'page-data',
@@ -42,7 +51,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
 
 function Page() {
 	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	const { orgSlug, roomId } = pageQueryInput
+	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
 	const { data, dataUpdatedAt } = usePageQuery(
 		pageQuery(actorKey, pageQueryInput),
@@ -59,6 +68,7 @@ function Page() {
 			key={actorKey}
 			orgSlug={orgSlug}
 			roomId={roomId}
+			focus={focus}
 			initialRooms={
 				directory.data && directory.dataUpdatedAt >= dataUpdatedAt
 					? directory.data.rooms

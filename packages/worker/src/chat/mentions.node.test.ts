@@ -288,7 +288,7 @@ test('browser preferences and devices gate each reason and only generic copy rea
 			title: 'Kody Chat',
 			body: 'There’s a new message for you.',
 			tag: 'chat_mention',
-			url: `/@orbit/-/chat?room=${roomId}#chat-message-12`,
+			url: `/@orbit/-/chat?room=${roomId}&focus=message-12`,
 		},
 	])
 	await setNotificationCategory(db, {
@@ -314,6 +314,7 @@ test('browser preferences and devices gate each reason and only generic copy rea
 		expect.objectContaining({
 			tag: 'chat_message',
 			body: 'There’s a new message in a room you follow.',
+			url: `/@orbit/-/chat?room=${roomId}&focus=message-12`,
 		}),
 	])
 })

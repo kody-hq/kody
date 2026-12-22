@@ -3,6 +3,7 @@ import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
 import {
 	chatActionSchema,
+	chatFocus,
 	chatReadInput,
 	chatStreamReadInput,
 	chatRoomInput,
@@ -139,7 +140,11 @@ export const listChat = createServerFn({ method: 'GET' })
 
 export const loadChatPage = createServerFn({ method: 'GET' })
 	.validator(
-		z.object({ orgSlug, roomId: chatRoomInput.shape.room_id.optional() }),
+		z.object({
+			orgSlug,
+			roomId: chatRoomInput.shape.room_id.optional(),
+			focus: chatFocus.optional(),
+		}),
 	)
 	.handler(async ({ data }) => {
 		const [
@@ -153,7 +158,10 @@ export const loadChatPage = createServerFn({ method: 'GET' })
 			import('../../src/chat/service.ts'),
 			import('../../src/errors/caller-error.ts'),
 		])
-		const { orgSlug, roomId } = data
+		const { orgSlug, roomId, focus } = data
+		const params = new URLSearchParams()
+		if (roomId) params.set('room', roomId)
+		if (roomId && focus) params.set('focus', focus)
 		const {
 			bindings: env,
 			user,
@@ -161,8 +169,7 @@ export const loadChatPage = createServerFn({ method: 'GET' })
 		} = await loadScopedCollection({
 			orgSlug,
 			section: 'chat',
-			returnTo:
-				routes.orgChat.href({ orgSlug }) + (roomId ? '?room=' + roomId : ''),
+			returnTo: routes.orgChat.href({ orgSlug }) + (roomId ? '?' + params : ''),
 		})
 		const ctx = websiteCapabilityContext({ env, user, request })
 		try {
