@@ -8,6 +8,7 @@ import {
 import {
 	onboardingChecklistItemHref,
 	onboardingChecklistItemLabels,
+	onboardingChecklistItems,
 	type OnboardingChecklistItemId,
 } from './onboarding-process.ts'
 import { enablementMappingPauseResourceType } from './credential-contracts.ts'
@@ -624,6 +625,10 @@ export function sortWaitingItems(items: ReadonlyArray<WaitingItem>) {
 		if (left.kind === 'first-use' && right.kind === 'first-use') {
 			return firstUseItemRank(left.id) - firstUseItemRank(right.id)
 		}
+		// Setup steps follow the checklist, so step 1 never trails step 3.
+		if (left.kind === 'onboarding' && right.kind === 'onboarding') {
+			return onboardingItemRank(left.id) - onboardingItemRank(right.id)
+		}
 		if (left.id.endsWith('-more')) return 1
 		if (right.id.endsWith('-more')) return -1
 		return left.title.localeCompare(right.title)
@@ -637,6 +642,12 @@ function relocateWaitingHref(item: WaitingItem, orgSlug: string): WaitingItem {
 	const orgPath = orgResourcePathForAccountPath(url.pathname, orgSlug)
 	if (!orgPath) return item
 	return { ...item, href: `${orgPath}${url.search}${url.hash}` }
+}
+
+function onboardingItemRank(itemId: string) {
+	const id = itemId.slice('onboarding:'.length)
+	const index = onboardingChecklistItems.findIndex((item) => item.id === id)
+	return index === -1 ? onboardingChecklistItems.length : index
 }
 
 function firstUseItemRank(itemId: string) {
