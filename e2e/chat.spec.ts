@@ -114,6 +114,21 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		.toBe(true)
 	await expect(choice).toBeInViewport({ ratio: 0.95 })
 	await expect(thread).toHaveJSProperty('scrollLeft', 0)
+	await thread.getByRole('button', { name: 'Close thread' }).click()
+	const update =
+		'Can we keep the score readable when the brightest clouds move behind it?'
+	await message.fill('Check the portrait.\n'.repeat(10) + update)
+	await message.press('Enter')
+	const log = page.getByRole('log')
+	await expect(log.getByText(update, { exact: false })).toBeInViewport()
+	await message.fill(update)
+	await message.press('Enter')
+	await expect(log.getByText(update, { exact: true })).toBeInViewport({
+		ratio: 0.95,
+	})
+	await expect(
+		page.getByRole('button', { name: 'Jump to latest' }),
+	).toBeHidden()
 })
 
 test('a partner in another workspace reviews a file, answers in real time and replays a live broadcast', async ({

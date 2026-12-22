@@ -11,6 +11,7 @@ import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { Composer, type ComposerHandle } from './composer.tsx'
 import { Message } from './message.tsx'
+import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
 	chatIcon,
 	ChatError,
@@ -50,7 +51,7 @@ export function ThreadPanel({
 	const anchor = useRef<{ height: number; top: number; first?: number } | null>(
 		null,
 	)
-	const following = useRef(true)
+	const pinnedAt = useRef<number | null>(0)
 	const focused = useRef<{ item: HTMLElement; top: number } | null>(null)
 	const first = messages[0]?.sequence
 	const last = messages.at(-1)?.sequence
@@ -65,9 +66,7 @@ export function ThreadPanel({
 
 	function end() {
 		focused.current = null
-		const node = list.current
-		if (node) node.scrollTop = node.scrollHeight
-		following.current = true
+		pinnedAt.current = pinToBottom(list.current)
 	}
 	function reveal(item: HTMLElement) {
 		const scroller = list.current
@@ -77,7 +76,7 @@ export function ThreadPanel({
 			block: item.offsetHeight > scroller.clientHeight ? 'end' : 'center',
 		})
 		focused.current = { item, top: scroller.scrollTop }
-		following.current = false
+		pinnedAt.current = null
 	}
 	// Previews and recordings often acquire their dimensions after the message.
 	// Keep the latest decision in view unless the reader scrolled back.
@@ -88,7 +87,7 @@ export function ThreadPanel({
 		const observer = new ResizeObserver(() => {
 			if (anchor.current) return
 			if (focused.current?.item.isConnected) reveal(focused.current.item)
-			else if (following.current) end()
+			else if (pinnedAt.current !== null) end()
 		})
 		observer.observe(inner)
 		observer.observe(scroller)
@@ -101,7 +100,7 @@ export function ThreadPanel({
 			node.scrollTop =
 				anchor.current.top + node.scrollHeight - anchor.current.height
 			anchor.current = null
-		} else if (following.current) end()
+		} else if (pinnedAt.current !== null) end()
 	}, [first, last, root?.sequence])
 	useLayoutMeasure(() => {
 		anchor.current = null
@@ -209,10 +208,13 @@ export function ThreadPanel({
 				}}
 				onScroll={(e) => {
 					const node = e.currentTarget
-					if (focused.current?.top === node.scrollTop) return
+					if (
+						focused.current?.top === node.scrollTop ||
+						pinnedAt.current === node.scrollTop
+					)
+						return
 					focused.current = null
-					following.current =
-						node.scrollHeight - node.scrollTop - node.clientHeight < 24
+					pinnedAt.current = bottomPosition(node)
 				}}
 			>
 				{root ? (

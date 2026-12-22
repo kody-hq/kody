@@ -30,6 +30,7 @@ import {
 import { withLiveChanges, type ChatSession } from './session.ts'
 import { ThreadPanel } from './thread-panel.tsx'
 import { Message } from './message.tsx'
+import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
 	ChatEmpty,
 	ChatError,
@@ -170,10 +171,6 @@ function LinkedMessage({
 	)
 }
 
-function atBottom(node: HTMLDivElement) {
-	return node.scrollHeight - node.scrollTop - node.clientHeight < 24
-}
-
 export function Transcript({
 	snapshot,
 	focus,
@@ -200,7 +197,7 @@ export function Transcript({
 	const hydrated = useHydrated()
 	const view = useRef<HTMLDivElement>(null)
 	const list = useRef<HTMLDivElement>(null)
-	const pinned = useRef(true)
+	const pinnedAt = useRef<number | null>(0)
 	const [atEnd, setAtEnd] = useState(true)
 	const [linked, setLinked] = useState<number | null>(null)
 	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
@@ -217,9 +214,7 @@ export function Transcript({
 	} | null>(null)
 	const first = events[0]?.sequence
 	const scrollEnd = useCallback(() => {
-		const node = view.current
-		if (node) node.scrollTop = node.scrollHeight
-		pinned.current = true
+		pinnedAt.current = pinToBottom(view.current)
 		session.setFollowing(true)
 		setAtEnd(true)
 	}, [session])
@@ -242,9 +237,9 @@ export function Transcript({
 			}
 			target.scrollIntoView({ block: 'center' })
 			target.focus({ preventScroll: true })
-			pinned.current = atBottom(node)
-			session.setFollowing(pinned.current)
-			setAtEnd(pinned.current)
+			pinnedAt.current = bottomPosition(node)
+			session.setFollowing(pinnedAt.current !== null)
+			setAtEnd(pinnedAt.current !== null)
 		},
 		[session, openThread],
 	)
@@ -266,7 +261,7 @@ export function Transcript({
 		const content = list.current
 		if (!scroller || !content) return
 		const observer = new ResizeObserver(() => {
-			if (pinned.current) scrollEnd()
+			if (pinnedAt.current !== null) scrollEnd()
 		})
 		observer.observe(content)
 		observer.observe(scroller)
@@ -279,7 +274,7 @@ export function Transcript({
 		if (node && anchor && first !== anchor.first) {
 			node.scrollTop = anchor.top + node.scrollHeight - anchor.height
 			loadingAnchor.current = null
-		} else if (pinned.current) scrollEnd()
+		} else if (pinnedAt.current !== null) scrollEnd()
 	}, [cursor, first])
 
 	const [seenError, setSeenError] = useState(false)
@@ -308,8 +303,8 @@ export function Transcript({
 				const node = view.current
 				if (
 					!node?.clientHeight ||
-					!pinned.current ||
-					!atBottom(node) ||
+					pinnedAt.current === null ||
+					bottomPosition(node) === null ||
 					document.hidden ||
 					!document.hasFocus() ||
 					node.closest('[inert], [aria-hidden="true"]') ||
@@ -575,10 +570,10 @@ export function Transcript({
 				}}
 				onScroll={(event) => {
 					const node = event.currentTarget
-					const bottom = atBottom(node)
-					pinned.current = bottom
-					session.setFollowing(bottom)
-					setAtEnd(bottom)
+					if (pinnedAt.current === node.scrollTop) return
+					pinnedAt.current = bottomPosition(node)
+					session.setFollowing(pinnedAt.current !== null)
+					setAtEnd(pinnedAt.current !== null)
 				}}
 			>
 				<div

@@ -68,13 +68,25 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 	)
 	// The transcript folds replies and the thread itself loads 50 at a time.
 	for (let index = 1; index <= 51; index++) {
-		const text = 'Proof ' + index
+		// A wrapped reply changes the height of the composer twice while sending.
+		// A late scroll event must not strand the reader above the latest reply.
+		const text =
+			index === 51
+				? 'The score area needs room for the longer title. Can we use gold for the lettering, or do we need a dark backing?'
+				: 'Proof ' + index
 		await reply.fill(text)
-		await thread.getByRole('button', { name: 'Send reply' }).click()
+		await reply.press('Enter')
 		await expect(
 			thread.getByRole('log').getByText(text, { exact: true }),
-		).toBeVisible()
+		).toBeInViewport({ ratio: 0.95 })
 	}
+	// The pending send should keep us at the end. A deliberate scroll back
+	// to an earlier reply must still survive a composer resize.
+	const first = thread.getByText('Proof 1', { exact: true })
+	await first.scrollIntoViewIfNeeded()
+	await expect(first).toBeInViewport({ ratio: 0.95 })
+	await reply.fill('Draft notes for this proof.\n'.repeat(5))
+	await expect(first).toBeInViewport({ ratio: 0.95 })
 	const question = await ask('Which ink?', 'Indigo', false)
 	await page.goto(approval.url + '&authuser=' + userId)
 	await expect(page).toHaveURL(approval.url)
