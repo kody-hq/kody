@@ -19,9 +19,14 @@ import {
 export function PackageUnmappableCredentialsCallout(props: {
 	notice: string | undefined
 	collaboratorsHref?: string
+	hasAllowableGrant?: boolean
 }) {
 	if (!props.notice) return null
 	const paragraphs = splitNoticeParagraphs(props.notice)
+	const credentialsUnchecked = /could not be checked/i.test(props.notice)
+	const summaryLead = credentialsUnchecked
+		? "This package's credentials could not be checked just now, so only org Owners can change or publish it"
+		: 'This package uses unmappable org credentials, so only org Owners can change or publish it'
 	return (
 		<aside
 			data-testid="package-unmappable-credentials-notice"
@@ -73,15 +78,16 @@ export function PackageUnmappableCredentialsCallout(props: {
 			<p>
 				{props.collaboratorsHref ? (
 					<>
-						This package uses unmappable org credentials, so only org Owners can
-						change or publish it.{' '}
+						{summaryLead}.{' '}
 						<TextLink tone="prose" href={props.collaboratorsHref}>
 							Open Collaborators
 						</TextLink>{' '}
 						to allow a specific person or team.
 					</>
+				) : props.hasAllowableGrant ? (
+					`${summaryLead} unless allowed on a grant below.`
 				) : (
-					'This package uses unmappable org credentials, so only org Owners can change or publish it unless allowed on a grant below.'
+					`${summaryLead}. An org Owner can allow a specific person or team on their grant.`
 				)}
 			</p>
 		</aside>
