@@ -101,11 +101,22 @@ const categoryStateLabel: Record<CategoryState, string> = {
 	off: 'All off',
 }
 
+// The arrow would point at the row's start, not the button, so drop it.
+const rowAnchoredTipCss: CSSObject = {
+	[mq.tablet]: { '&::after': { display: 'none' } },
+}
+
 function InfoTip(props: {
 	id: string
 	label: string
 	children: ReactNode
 	align?: 'start' | 'end' | 'center'
+	/**
+	 * On narrow screens, hang the tip from the nearest positioned row
+	 * instead of the button, so a button near the right edge cannot push
+	 * the tip off-screen.
+	 */
+	rowAnchoredWhenNarrow?: boolean
 }) {
 	return (
 		<Button
@@ -115,9 +126,19 @@ function InfoTip(props: {
 			iconOnly
 			aria-label={props.label}
 			aria-describedby={props.id}
+			css={
+				props.rowAnchoredWhenNarrow
+					? { [mq.tablet]: { position: 'static' } }
+					: undefined
+			}
 		>
 			{renderIcon('information', { size: '1rem' })}
-			<Tooltip id={props.id} side="bottom" align={props.align ?? 'start'}>
+			<Tooltip
+				id={props.id}
+				side="bottom"
+				align={props.align ?? 'start'}
+				css={props.rowAnchoredWhenNarrow ? rowAnchoredTipCss : undefined}
+			>
 				{props.children}
 			</Tooltip>
 		</Button>
@@ -166,7 +187,12 @@ function KindLabel(props: {
 	const tip = props.kind.tip ?? props.kind.lockedReason
 	return (
 		<div css={{ minWidth: 0, ...stackCss('xs') }}>
-			<Inline gap="xs" align="center" wrap={false}>
+			<Inline
+				gap="xs"
+				align="center"
+				wrap={false}
+				css={{ [mq.tablet]: { position: 'relative' } }}
+			>
 				<span css={{ fontWeight: typography.fontWeight.medium }}>
 					{props.kind.label}
 				</span>
@@ -174,6 +200,7 @@ function KindLabel(props: {
 					<InfoTip
 						id={`tip-${props.kind.id}-${props.idSuffix}`}
 						label={`About ${props.kind.label}`}
+						rowAnchoredWhenNarrow
 					>
 						{props.kind.tip && props.kind.lockedReason
 							? `${props.kind.tip} ${props.kind.lockedReason}`

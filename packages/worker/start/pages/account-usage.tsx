@@ -579,6 +579,9 @@ function UsageLimitsPanels({
 						// already part of a scrolling page; a nested scroller here
 						// would only hide rows.
 						scrollHeight="none"
+						// Five columns cannot share a phone row; stack each resource
+						// into a card instead of hiding Limit and Progress off-screen.
+						stackWhenNarrow
 						columns={[
 							{ key: 'resource', label: 'Resource', primary: true },
 							{ key: 'current', label: 'In use', align: 'end' },

@@ -10,7 +10,7 @@ import {
 	pageHeaderCss,
 	pageTitleCss,
 	sectionTitleCss,
-	stackedPageCss,
+	readingPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { privacyRetentionPeriods } from '#universal/privacy-retention.ts'
 import { privacyLastUpdated } from '#client/routes/legal-last-updated.ts'
@@ -34,7 +34,7 @@ export function PrivacyRoute() {
 				<p css={descriptionCss}>
 					Kent C. Dodds, operator of Kody at kody.codes, is the data controller
 					for the hosted service. You can reach the operator at{' '}
-					<TextLink tone="muted" href="mailto:support@kody.codes">
+					<TextLink tone="prose" href="mailto:support@kody.codes">
 						support@kody.codes
 					</TextLink>
 					. A separately operated Kody deployment has its own operator and data
@@ -475,7 +475,7 @@ export function PrivacyRoute() {
 					modal, and to re-enter your password when the account has one. You can
 					also ask to access, correct, delete, restrict, or receive your
 					personal data, or object to its processing, by emailing{' '}
-					<TextLink tone="muted" href="mailto:support@kody.codes">
+					<TextLink tone="prose" href="mailto:support@kody.codes">
 						support@kody.codes
 					</TextLink>
 					. Which rights apply depends on where you live. We may need to verify
@@ -519,11 +519,7 @@ export function PrivacyRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
-}
+const pageCss: CSSObject = readingPageCss
 
 const lastUpdatedCss: CSSObject = {
 	margin: 0,

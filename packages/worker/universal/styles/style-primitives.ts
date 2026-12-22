@@ -739,6 +739,17 @@ export const stackedPageCss = {
 	gap: spacing.lg,
 }
 
+/**
+ * A single-column text page (About, Terms, Privacy, Contact, Support):
+ * reading width, centered, with room above the title and before the footer.
+ */
+export const readingPageCss = {
+	...stackedPageCss,
+	maxWidth: '42rem',
+	margin: '0 auto',
+	paddingBlock: 'clamp(1rem, 3vw, 2rem) clamp(2.5rem, 6vw, 4rem)',
+}
+
 export const layoutMaxWidths = {
 	narrow: '48rem',
 	content: '64rem',
@@ -940,6 +951,9 @@ export const nativeDisclosureCss = {
 		width: 'fit-content',
 		fontSize: typography.fontSize.sm,
 	},
+	// A link inside a sentence keeps the sentence's size; only standalone
+	// links (a "Read more" on its own line) drop to the small size.
+	'& p a, & li a': { fontSize: 'inherit' },
 }
 
 export const fieldCss = {
