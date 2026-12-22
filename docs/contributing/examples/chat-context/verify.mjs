@@ -352,6 +352,49 @@ try {
 		'PASS: imported overlapping Meet captions with a provider ID and an unknown speaker, once on retry',
 	)
 
+	const longText = 'a'.repeat(999) + '🌊'.repeat(4300)
+	const direct = {
+		...meeting,
+		stream_id: crypto.randomUUID(),
+		entries: [{ ...meeting.entries[0], text: longText }],
+		participants: [
+			{
+				name: meeting.entries[0].participant,
+				signedinUser: { displayName: 'X'.repeat(101) },
+			},
+		],
+		final: false,
+	}
+	const opened = await invoke('meet', direct)
+	assert.equal(opened.next_index, 2)
+	const closed = await invoke('meet', {
+		...meeting,
+		stream_id: direct.stream_id,
+		index: opened.next_index,
+		entries: [meeting.entries[1]],
+	})
+	assert.equal(closed.next_index, 3)
+	assert.equal(closed.thread_id, opened.thread_id)
+	assert.deepEqual(await invoke('meet', direct), opened)
+	const replay = await call('chatStreamRead', {
+		room_id: id,
+		stream_id: direct.stream_id,
+		from: 0,
+	})
+	assert.deepEqual(
+		replay.parts.map((p) => p.final),
+		[false, false, true],
+	)
+	const split = replay.parts.slice(0, 2).flatMap((p) => p.cues)
+	assert.equal(split.map((c) => c.text).join(''), longText)
+	for (const cue of split) {
+		assert.equal(cue.speaker.name, undefined)
+		assert.equal(cue.speaker.id, meeting.entries[0].participant)
+	}
+	console.log(
+		'PASS: direct Meet import split a long line, continued to the next batch and replayed without duplicates',
+	)
+
 	// Keep the integration test offline by pointing a copy of the reader at
 	// a reserved test host with a fixture URL credential.
 	const google = join(root, 'meet-reader')

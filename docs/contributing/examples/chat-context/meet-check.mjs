@@ -159,3 +159,66 @@ test('do not expose a dial-in number, follow a repeating cursor or swallow a per
 		/HTTP 403/,
 	)
 })
+
+test('direct imports preserve the same long captions and omit unusable display names', async () => {
+	const text = 'a'.repeat(999) + '👋  Welcome to the pier. 🌊\n'.repeat(410)
+	for (const displayName of ['A'.repeat(101), '  ', '🌊'.repeat(50)]) {
+		const direct = meetLines({
+			...meeting,
+			entries: [{ ...meeting.entries[0], text }],
+			participants: [
+				{ name: meeting.entries[0].participant, signedinUser: { displayName } },
+			],
+		})
+		assert.ok(direct.length > 8)
+		assert.equal(direct.map((c) => c.text).join(''), text)
+		for (const cue of direct) {
+			assert.ok(cue.text.isWellFormed() && cue.text.length <= 1000)
+			assert.equal(cue.speaker.id, meeting.entries[0].participant)
+			assert.equal(
+				cue.speaker.name,
+				displayName.length === 100 ? displayName : undefined,
+			)
+		}
+		const { get } = fixture((data) =>
+			data.transcriptEntries
+				? {
+						...data,
+						transcriptEntries: [{ ...data.transcriptEntries[0], text }],
+					}
+				: data.signedinUser
+					? { ...data, signedinUser: { displayName } }
+					: data,
+		)
+		const read = []
+		let cursor = input
+		do {
+			const { batch, next } = await readCaptions(cursor, get)
+			read.push(...meetLines(batch))
+			cursor = next
+		} while (cursor && !cursor.cursor.page)
+		assert.deepEqual(direct, read)
+	}
+})
+test('direct imports check later parts and bound the number of writes before publishing', () => {
+	const first = meeting.entries[0]
+	assert.throws(
+		() =>
+			meetLines({
+				...meeting,
+				entries: [{ ...first, text: 'a'.repeat(64001) }],
+			}),
+		/64 cues/,
+	)
+	assert.throws(
+		() =>
+			meetLines({
+				...meeting,
+				entries: [
+					{ ...first, text: 'a'.repeat(8000) },
+					{ ...first, endTime: first.startTime },
+				],
+			}),
+		/end time/,
+	)
+})

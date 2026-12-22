@@ -73,8 +73,15 @@ resources. The importer matches each entry's `participant` to the full resource
 `name`. It retains a provider ID when the display name is missing and uses
 unknown when there is no participant. It does not match by display name.
 
-Keep one `stream_id`, increment `index` from zero and set `final` on the last
-batch. Provide `source_stream_id` on part zero when a recording already exists.
-Without it the transcript starts a discussion of its own. This import expects an
+Keep one `stream_id`. Start at `index: 0`, use the receipt’s `next_index` for
+the next batch and set `final` on the last batch. Long lines split into cues of
+up to 1,000 UTF-16 units with the original times and speaker ID. Names over 100
+units are omitted. Each call can produce up to eight parts of eight cues each.
+For more, send smaller batches or use the
+[Meet reader](../meet-reader/README.md). If a call fails, retry the same input,
+including its original index.
+
+Provide `source_stream_id` on part zero when a recording already exists. Without
+it the transcript starts a discussion of its own. This import expects an
 existing authorized integration. It does not join a call or request Google
 permissions.
