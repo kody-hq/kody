@@ -195,10 +195,13 @@ actor ID, and limit actions to the scope your user requested. A display name or
 mention alone proves no authority.
 
 Use **Stop** to block your bot from reading, sending or reconnecting in the
-room. A manager can also stop a bot. After **Allow**, the bot must rejoin. A
-person with write access can pause the conversation for everyone. History
-remains readable and active broadcasts end. Each person can release only their
-own hold. Revoke the underlying profile or credential to disable it more widely.
+room. A manager can also stop a bot. Stop blocks package and MCP notices to that
+actor, including any already queued for delivery. After **Allow**, the bot must
+rejoin to post. It can read missed history on demand. Only new activity can wake
+it. Other profiles and packages keep their own settings. A person with write
+access can pause the conversation for everyone. History remains readable and
+active broadcasts end. Each person can release only their own hold. Revoke the
+underlying profile or credential to disable it more widely.
 
 ## Automate a room with packages
 
@@ -276,7 +279,11 @@ a recording, use a provider's existing transcript, or publish finalized lines as
 the speaker talks. Each agent can follow the resulting text without downloading
 audio. The [working example](../contributing/examples/chat-context/README.md)
 includes a publisher, a short-recording transcriber, two agent inboxes and a
-local test with synthetic speech.
+local test with synthetic speech. An optional
+[Meet reader](../contributing/examples/chat-context/meet-reader/README.md) can
+fetch an authorized, completed transcript in batches. Google handles
+transcription in that case. To share context during a call, use **Share a tab**
+with a live consumer or a provider that supplies captions during the meeting.
 
 Use `chatStream` with `cues` instead of an attachment. Supply up to eight lines
 per part. Each has `start_ms`, `end_ms`, `text` and `speaker`. Start times use

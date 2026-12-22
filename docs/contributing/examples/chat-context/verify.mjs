@@ -1,6 +1,6 @@
 // Run from the repository checkout with tsx after building the local dev runtime.
 // Install the example packages into disposable Workers, D1, R2 and Durable
-// Objects. Only the speech endpoint and the agent inboxes are local HTTP doubles.
+// Objects. Test doubles handle Meet, local speech and the agent inboxes.
 import {
 	readFileSync,
 	writeFileSync,
@@ -43,9 +43,16 @@ writeFileSync(
 	`
 import {http,HttpResponse} from 'msw'
 import {recognizeLocally} from ${JSON.stringify(join(example, 'whisper.mjs'))}
+import {mockMeet} from ${JSON.stringify(join(example, 'meet-fixture.mjs'))}
+const meeting=${readFileSync(join(example, 'meet.json'), 'utf8')}
 const {root,model,stereo,mono}=${config}
 import {readFileSync,appendFileSync} from 'node:fs'
-export const handlers=[http.post('*',async({request})=>{
+export const handlers=[
+http.get('https://meet.example.test/v2/*',({request})=>{
+ const result=mockMeet(request.url,meeting)
+ return result?HttpResponse.json(result):new HttpResponse(null,{status:404})
+}),
+http.post('*',async({request})=>{
  const data=Buffer.from(await request.arrayBuffer())
  if(!request.headers.get('idempotency-key'))return HttpResponse.json({error:'Missing deduplication key'},{status:400})
  if(request.headers.get('content-type')?.includes('application/json')){
@@ -106,7 +113,7 @@ try {
 		chatUpload: (params) => call('chatUpload', params),
 		chatStream: (params) => call('chatStream', params),
 	}
-	async function publish(mixed = false) {
+	async function recordingParts(mixed) {
 		const bytes = readFileSync(mixed ? mono : stereo)
 		const stream_id = crypto.randomUUID()
 		const step = 128 * 1024
@@ -131,6 +138,10 @@ try {
 			receipt = await appendPart(api, id, part)
 			console.log('Published', receipt.sequence)
 		}
+		return { stream_id, receipt }
+	}
+	async function publish(mixed = false) {
+		const { stream_id, receipt } = await recordingParts(mixed)
 		let cursor = receipt.sequence,
 			transcript
 		const deadline = Date.now() + 25000
@@ -257,6 +268,31 @@ try {
 	console.log(
 		'PASS: both subscribing packages received identical timed lines from the same unknown-speaker recording',
 	)
+	// Block the transcriber while its subscription stays enabled. Later relay
+	// deliveries prove the room is still dispatching. Check the run ledger at
+	// the end as well as the inference count. Denying a read inside a running
+	// handler would still have woken the package.
+	const transcriberRuns = async () =>
+		(
+			await call('runList', { package_id: upstream.packageId(), limit: 10 })
+		).runs
+			.filter((run) => run.surface === 'subscription')
+			.map((run) => run.id)
+			.sort()
+	const beforeStop = await transcriberRuns()
+	assert.equal(beforeStop.length, 2)
+	await call('chatControl', {
+		room_id: id,
+		action: 'stop',
+		participant_id: first.actor.id,
+	})
+	const hidden = await recordingParts(true)
+	assert.equal(
+		(await call('chatStreamRead', { room_id: id, stream_id: hidden.stream_id }))
+			.final,
+		true,
+	)
+
 	// Import through the installed publisher so capability calls also cross
 	// the package runtime. A provider transcript needs no speech service.
 	const directory = join(root, 'publisher')
@@ -307,6 +343,72 @@ try {
 	assert.equal(cues[1].speaker.kind, 'unknown')
 	console.log(
 		'PASS: imported overlapping Meet captions with a provider ID and an unknown speaker, once on retry',
+	)
+
+	// Keep the integration test offline by pointing a copy of the reader at
+	// a reserved test host with a fixture URL credential.
+	const google = join(root, 'meet-reader')
+	cpSync(join(example, 'meet-reader'), google, { recursive: true })
+	const manifestFile = join(google, 'package.json')
+	const adapter = JSON.parse(readFileSync(manifestFile, 'utf8'))
+	adapter.kody.credentials.meet.kind = 'url'
+	writeFileSync(manifestFile, JSON.stringify(adapter))
+	const captionsFile = join(google, 'captions.ts')
+	const adapterSource = readFileSync(captionsFile, 'utf8').replaceAll(
+		'https://meet.googleapis.com/v2/',
+		'/v2/',
+	)
+	assert.ok(!adapterSource.includes('meet.googleapis.com'))
+	writeFileSync(captionsFile, adapterSource)
+	await call('secretSet', {
+		scope: 'user',
+		name: 'meet',
+		provider: 'google',
+		kind: 'url',
+		value: 'https://meet.example.test',
+		hosts: ['meet.example.test'],
+	})
+	const reader = createLocalKodyUpstream({
+		manifest: await loadPackageManifest(google),
+		kody,
+		onWarning: console.log,
+	})
+	await reader.sync()
+	const imported = crypto.randomUUID()
+	let page = {
+		transcript: 'conferenceRecords/demo/transcripts/check',
+		stream_id: imported,
+	}
+	let importThread
+	for (const [index, expected] of cues.entries()) {
+		const result = await call('execute', {
+			code:
+				'import read from "kody:@' +
+				kody.username +
+				'/meet-reader/read";export default input=>read(input)',
+			params: page,
+		})
+		assert.ok(result.ok, result.error)
+		const { batch, next } = result.result
+		assert.equal(batch.index, index)
+		assert.equal(batch.final, index === cues.length - 1)
+		assert.ok(!JSON.stringify(batch).includes('users/private'))
+		const sent = await invoke('meet', batch)
+		assert.deepEqual(await invoke('meet', batch), sent)
+		importThread ??= sent.thread_id
+		assert.equal(sent.thread_id, importThread)
+		const received = await call('chatStreamRead', {
+			room_id: id,
+			stream_id: imported,
+			from: index,
+		})
+		assert.deepEqual(received.parts[0].cues, [expected])
+		assert.equal(received.final, !next)
+		page = next
+	}
+	assert.equal(page, null)
+	console.log(
+		'PASS: a Meet reader followed two mock API pages and published each caption once through chat-source',
 	)
 
 	// Simulate a provider that delivers finalized lines in two batches. Meet
@@ -430,6 +532,10 @@ try {
 	)
 	console.log(
 		'PASS: the reply posted during capture survived stream completion',
+	)
+	assert.deepEqual(await transcriberRuns(), beforeStop)
+	console.log(
+		'PASS: a stopped transcriber stayed asleep on the third recording while other subscriptions ran',
 	)
 } finally {
 	await kody?.close()

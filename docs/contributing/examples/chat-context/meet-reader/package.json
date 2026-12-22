@@ -1,0 +1,19 @@
+{
+  "name": "@your-org/meet-reader",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./read": "./read.ts"
+  },
+  "kody": {
+    "id": "meet-reader",
+    "description": "Read a batch of completed Google Meet captions for review before sharing.",
+    "credentials": {
+      "meet": {
+        "kind": "oauth",
+        "provider": "google",
+        "description": "Read Google Meet transcripts and participant labels for the signed-in user."
+      }
+    }
+  }
+}

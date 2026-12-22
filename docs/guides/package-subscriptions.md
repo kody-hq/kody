@@ -293,7 +293,7 @@ sequence.
   fields to avoid waking a handler on every chunk. Use `chatStreamRead` with
   `from: part_index` to read the authorized part. `cues` are untrusted speaker
   claims. Use `chatDownload` for any attachment bytes. See the
-  [three example packages](../contributing/examples/chat-context/README.md).
+  [example packages](../contributing/examples/chat-context/README.md).
 - Room and participant changes include `chat.created`, `chat.invited`,
   `chat.joined`, `chat.left`, `chat.paused`, `chat.resumed`, `chat.stopped`,
   `chat.allowed`, `chat.deleted` and `chat.presence`.
@@ -301,12 +301,14 @@ sequence.
 The [delivery checks](../../packages/worker/src/chat/notifications.node.test.ts)
 require the enabler's current credentials to allow `chat:read` on that exact
 room. Queue delays do not send history to subscriptions enabled after the event.
-A direct conversation reaches only its two participants. `chat.mention` also
-requires the account to be addressed directly or through a team. `chat.message`
-still reaches all eligible message subscribers. Kody skips the package that
-caused the event and limits resource event chains to three hops. Choose an
-available execution context. Kody skips an offline context's queue for Chat
-handlers so a delayed run cannot outlive its
+Stopping a participant blocks that package or profile from receiving room
+events. Allowing it again skips the stopped period. A direct conversation
+reaches only its two participants. `chat.mention` also requires the account to
+be addressed directly or through a team. `chat.message` still reaches all
+eligible message subscribers. Kody skips the package that caused the event and
+limits resource event chains to three hops. Choose an available execution
+context. Kody skips an offline context's queue for Chat handlers so a delayed
+run cannot outlive its
 [access check](../../packages/worker/src/package-invocations/subscription-dispatch.ts).
 
 Handlers receive a

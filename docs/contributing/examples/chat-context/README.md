@@ -14,7 +14,17 @@ change in one thread. These packages use one Kody Chat room.
 You can use these separately. For example, stream `application/x-ndjson` from a
 field sensor to a package that draws a chart. An agent that already understands
 audio can subscribe to `chat.media` directly. If a call provider already
-produced a transcript, import it with `./meet` and skip speech recognition.
+produced a transcript, import it with `./meet` and skip speech recognition. The
+optional [Meet reader](./meet-reader/README.md) uses a Google OAuth connection
+to retrieve finalized entries and only the speaker labels they reference. It
+never writes to a room. The person running it chooses what to publish.
+
+## Check the Meet adapter
+
+With Node 24+, run
+`node --test docs/contributing/examples/chat-context/meet-check.mjs`. It needs
+no server or account. It uses simulated responses to check provider paging,
+speaker attribution, long entries, redaction and error handling.
 
 ## Reproduce the automatic delivery test
 
@@ -43,13 +53,19 @@ The actual subscription downloads the bytes, and an MSW handler runs
 [Whisper locally](./whisper.mjs). The test checks the bytes, speaker channels,
 source, timestamps and shared thread. It installs two copies of the relay
 filtered to the verified transcriber and publishes a mixed call. Both local
-inboxes must get the same lines with unknown speakers and no audio.
+inboxes must get the same lines with unknown speakers and no audio. The test
+stops the transcriber and publishes a third recording. It checks the run ledger
+after other subscribers receive their events. The stopped package must have no
+new run or speech request.
 
 The test then installs the publisher. Its Meet import preserves overlapping
 speech, the provider's participant ID and an anonymous speaker without calling
-Whisper. Meet's REST transcript is a post-call artifact. To simulate a live
-caption provider, the publisher sends those same lines in two batches. It waits
-for a separate `chat.transcript` subscriber to receive the first line before
+Whisper. A separate reader package follows two simulated pages of the Meet REST
+API and checks the same result after publishing. It uses a test URL credential
+on a reserved test host. Real Google OAuth and account access are outside the
+test. Meet's REST transcript is a post-call artifact. To simulate a live caption
+provider, the publisher sends those same lines in two batches. It waits for a
+separate `chat.transcript` subscriber to receive the first line before
 publishing the second. The overlap and speaker labels must survive both paths.
 
 Finally, a field dispatch relay receives a 44 psi measurement before the
