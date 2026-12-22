@@ -95,25 +95,15 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					No. Isolation is the feature. Each signed-in user gets a fully
-					isolated assistant: their own packages, jobs, secrets, memories, and
-					storage. There is no org tenancy or shared-team workspace.
+					Not one login, but one organization. Everyone keeps their own sign-in
+					and personal org for their own packages, secrets, and memories. A team
+					org holds what the team shares, and each member gets a role: Owner,
+					Admin, Member, or Billing.
 				</p>
 				<p>
-					Your assistant is yours unless you publish a public package.
-					Publishing puts a snapshot in the public catalog; installing creates a
-					fork the installer owns.
-				</p>
-				<p>
-					Trying to run Kody across a team, or have other multi-user needs?
-					Email{' '}
-					<SiteLink href="mailto:support@kody.codes">
-						support@kody.codes
-					</SiteLink>
-					. We&rsquo;re shaping that and want to hear what you need.
-				</p>
-				<p>
-					<SiteLink href={routes.community.href()}>Public packages</SiteLink>
+					Invite people by email or with an invite link, then grant access to
+					packages and credentials through teams or one at a time. See{' '}
+					<SiteLink href={docHref('organizations')}>Organizations</SiteLink>.
 				</p>
 			</>
 		),
