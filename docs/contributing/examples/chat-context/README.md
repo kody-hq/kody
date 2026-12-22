@@ -47,7 +47,12 @@ inboxes must get the same lines with unknown speakers and no audio.
 
 The test then installs the publisher. Its Meet import preserves overlapping
 speech, the provider's participant ID and an anonymous speaker without calling
-Whisper. Finally, a third relay receives a 44 psi measurement before the
+Whisper. Meet's REST transcript is a post-call artifact. To simulate a live
+caption provider, the publisher sends those same lines in two batches. It waits
+for a separate `chat.transcript` subscriber to receive the first line before
+publishing the second. The overlap and speaker labels must survive both paths.
+
+Finally, a field dispatch relay receives a 44 psi measurement before the
 publisher sends the next reading. The reader replies in the open thread. The
 publisher completes the stream with 52 psi. The test checks both payloads,
 retries each write, and reads the same discussion after the stream closes.

@@ -309,9 +309,53 @@ try {
 		'PASS: imported overlapping Meet captions with a provider ID and an unknown speaker, once on retry',
 	)
 
+	// Simulate a provider that delivers finalized lines in two batches. Meet
+	// REST supplies transcript entries after a call. The same room transport
+	// can also deliver captions before the publisher closes the stream.
+	await installRelay('captions', 'chat.transcript', actor.id)
+	const captions = crypto.randomUUID()
+	let captionThread
+	for (const [index, entry] of meeting.entries.entries()) {
+		const final = index === meeting.entries.length - 1
+		const input = {
+			...meeting,
+			stream_id: captions,
+			entries: [entry],
+			index,
+			final,
+		}
+		const part = await invoke('meet', input)
+		captionThread ??= part.thread_id
+		assert.equal(part.thread_id, captionThread)
+		assert.deepEqual(await invoke('meet', input), part)
+		const { item, host } = (await deliveries(lines.length + index + 1)).at(-1)
+		assert.equal(host, 'captions.example.test')
+		assert.equal(item.event, 'chat.transcript')
+		assert.equal(item.actor.id, actor.id)
+		assert.equal(item.trust, 'untrusted')
+		assert.equal(item.stream_id, captions)
+		assert.equal(item.part_index, index)
+		assert.equal(item.sequence, part.sequence)
+		assert.equal(item.thread_id, captionThread)
+		assert.equal(item.final, final)
+		assert.deepEqual(item.cues, [cues[index]])
+		assert.equal('content' in item, false)
+		const current = await call('chatStreamRead', {
+			room_id: id,
+			stream_id: captions,
+			from: 0,
+		})
+		assert.equal(current.parts.length, index + 1)
+		assert.equal(current.final, final)
+	}
+	console.log(
+		'PASS: a subscriber received the first caption before the second was published, preserving overlap across batches',
+	)
+
 	// A personal package can consume data during a live stream. Do not send
 	// the second part until the first part has arrived at the agent's inbox.
 	await installRelay('dispatch', 'chat.stream', actor.id)
+	const priorDeliveries = lines.length + meeting.entries.length
 	const stream_id = crypto.randomUUID()
 	let thread, reply
 	for (const [index, psi] of [44, 52].entries()) {
@@ -330,7 +374,9 @@ try {
 		assert.equal(part.participant_id, actor.id)
 		assert.equal(part.thread_id, thread)
 		assert.deepEqual(await invoke('append', input), part)
-		const { item, host } = (await deliveries(3 + index)).at(-1)
+		const { item, host } = (await deliveries(priorDeliveries + index + 1)).at(
+			-1,
+		)
 		assert.equal(host, 'dispatch.example.test')
 		assert.equal(item.event, 'chat.stream')
 		assert.equal(item.trust, 'untrusted')
