@@ -535,10 +535,8 @@ test.each([
 	const site = await setUp({ approvedEntries: [storage] })
 	const { db } = site
 	const host = 'api.mail.example'
-	const oauth =
-		scenario === 'literal integration token' ||
-		scenario.endsWith('integration helper')
 	const helper = scenario.endsWith('integration helper')
+	const oauth = helper || scenario === 'literal integration token'
 	const inject = oauth
 		? { kind: 'header', name: 'Authorization', format: 'Bearer {value}' }
 		: { kind: 'header', name: 'x-key', format: '{value}' }
@@ -695,10 +693,7 @@ test.each([
 		'index.ts': helper
 			? `${scenario === 'lookalike integration helper' ? 'const createAuthenticatedFetch = async (_name: string) => fetch' : 'import { createAuthenticatedFetch } from "kody:runtime"'}
 				const connection = 'mail'
-				export async function run(url: string) {
-					const send = await createAuthenticatedFetch(${scenario === 'computed integration helper' ? 'connection' : '"mail"'})
-					return send(url)
-				}`
+				export const run = async (url: string) => (await createAuthenticatedFetch(${scenario === 'computed integration helper' ? 'connection' : '"mail"'}))(url)`
 			: `export async function run() {
 			return fetch('https://${host}/email', { headers: {
 				${oauth ? "'Authorization': 'Bearer {{integration-token:mail}}'" : "'x-key': '{{secret:mail}}'"}
@@ -717,11 +712,7 @@ test.each([
 				files: {
 					...files,
 					'index.ts': `import { credential } from "kody:runtime"
-			export async function run(url: string) {
-				const client = await credential("mail")
-				const send = client.fetch
-				return send(url)
-			}`,
+					export const run = async (url: string) => (await credential("mail")).fetch(url)`,
 				},
 			}
 		: await migrateLegacyCredentialsCodemod.transform(files, {
@@ -729,23 +720,16 @@ test.each([
 				checkLegacyCredentialPlacement: async () => 'match',
 			})
 	expect(migrated.changed).toBe(true)
-	if (scenario !== 'blank baseline')
-		await write(
-			'commit-a',
-			scenario === 'incomplete'
-				? { ...files, 'broken.ts': 'function {' }
-				: files,
-		)
+	if (scenario === 'incomplete') files['broken.ts'] = 'function {'
+	if (twoCompatible)
+		files['backup.ts'] =
+			`export const backup = () => fetch("https://${host}/backup", { headers: { "x-key": "{{secret:backup}}" } })`
+	if (scenario !== 'blank baseline') await write('commit-a', files)
 	if (scenario === 'first publish')
 		await db
 			.prepare('UPDATE entity_sources SET serving_commit = NULL WHERE id = ?')
 			.bind(sourceId)
 			.run()
-	if (twoCompatible)
-		await write('commit-a', {
-			...files,
-			'backup.ts': `export const backup = () => fetch("https://${host}/backup", { headers: { "x-key": "{{secret:backup}}" } })`,
-		})
 	const nextFiles = { ...migrated.files }
 	if (
 		[
@@ -774,16 +758,11 @@ test.each([
 		})
 		nextFiles['index.ts'] = call
 	}
-	if (scenario === 'signing')
-		nextFiles['index.ts'] +=
-			'\nimport { credential } from "kody:runtime"\nexport const sign = async () => (await credential("mail")).sign()'
-	if (scenario === 'new literal destination')
-		nextFiles['index.ts'] += `
-			import { credential } from "kody:runtime"
-			export async function elsewhere(path: string) {
+	if (scenario === 'signing' || scenario === 'new literal destination')
+		nextFiles['index.ts'] += `\nimport { credential } from "kody:runtime"
+			export async function extra(path: string) {
 				const client = await credential("mail")
-				const send = client.fetch
-				return send(\`https://other.example/\${path}\`)
+				${scenario === 'signing' ? 'return client.sign()' : 'const send = client.fetch; return send(\x60https://other.example/\x24{path}\x60)'}
 			}`
 	if (scenario === 'trigger change') {
 		const manifest = JSON.parse(nextFiles['package.json']!)
