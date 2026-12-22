@@ -966,7 +966,7 @@ const noRawButtonStyleRule = {
 		schema: [],
 		messages: {
 			pillRadius:
-				'Clickable controls use squircle corners: render <Button> (start/components/button.tsx) or spread getSquircleCss() instead of a full-radius pill.',
+				'Clickable controls use the shared corner radius: render <Button> (start/components/button.tsx) or spread getControlCornerCss() instead of a full-radius pill.',
 			useButton:
 				'Render <Button> (start/components/button.tsx) instead of putting getButtonCss on a raw <{{tag}}>.',
 		},
@@ -1422,7 +1422,7 @@ const preferSharedButtonRule = {
 		type: 'problem',
 		docs: {
 			description:
-				'Actions render through the shared squircle <Button> so they share size, focus ring, and variants.',
+				'Actions render through the shared <Button> so they share size, focus ring, and variants.',
 		},
 		schema: [],
 		messages: {
