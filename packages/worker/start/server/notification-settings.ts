@@ -1,6 +1,10 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
+	appPushRegistrationSchema,
+	appPushTokenSchema,
+} from '#universal/app-push.ts'
+import {
 	isNotificationKind,
 	notificationCategories,
 	notificationChannels,
@@ -113,4 +117,38 @@ export const setBrowserPushDevice = createServerFn({ method: 'POST' })
 				...data,
 			}),
 		)
+	})
+
+export const registerAppPush = createServerFn({ method: 'POST' })
+	.validator(appPushRegistrationSchema)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		const { registerAppPushDevice } =
+			await import('../../src/app/account-notifications.ts')
+		return withWebsiteMutation({}, ({ env, user }) =>
+			registerAppPushDevice({ env, userId: user.mcpUser.userId, ...data }),
+		)
+	})
+
+export const setAppPushDevice = createServerFn({ method: 'POST' })
+	.validator(z.object({ id: z.string().min(1).max(64), enabled: z.boolean() }))
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		const { updateAppPushDevice } =
+			await import('../../src/app/account-notifications.ts')
+		return withWebsiteMutation({}, ({ env, user }) =>
+			updateAppPushDevice({ env, userId: user.mcpUser.userId, ...data }),
+		)
+	})
+
+/** Runs without a session: the app calls it once it notices it is signed out. */
+export const unregisterAppPush = createServerFn({ method: 'POST' })
+	.validator(z.object({ token: appPushTokenSchema }))
+	.handler(async ({ data }) => {
+		const [{ getStartRequestEnv }, { unregisterAppPushDevice }] =
+			await Promise.all([
+				import('./request-env.ts'),
+				import('../../src/app/account-notifications.ts'),
+			])
+		return unregisterAppPushDevice({ env: getStartRequestEnv(), ...data })
 	})

@@ -28,6 +28,7 @@ const incidentEmailStays =
 
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	browser_push_subscriptions: keep(personOwned),
+	app_push_devices: keep(personOwned),
 	notification_preferences: keep(personOwned),
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',

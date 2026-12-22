@@ -1,4 +1,4 @@
-import type { BrowserPushEnv } from '#worker/push/deliver.ts'
+import type { PushEnv } from '#worker/push/deliver.ts'
 import { buildPackageOwnerErrorSpikeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
@@ -32,7 +32,7 @@ export type PackageOwnerErrorSpikeAlertResult = Awaited<
  */
 export async function refreshPackageOwnerErrorSpikesAndMaybeAlert(input: {
 	env: PackageOwnerErrorSpikeEnv &
-		BrowserPushEnv &
+		PushEnv &
 		Pick<
 			Env,
 			| 'CLOUDFLARE_ACCOUNT_ID'
@@ -59,7 +59,7 @@ export async function refreshPackageOwnerErrorSpikesAndMaybeAlert(input: {
 
 async function notifyPackageOwnerErrorSpike(input: {
 	env: PackageOwnerErrorSpikeEnv &
-		BrowserPushEnv &
+		PushEnv &
 		Pick<
 			Env,
 			| 'CLOUDFLARE_ACCOUNT_ID'

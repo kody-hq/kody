@@ -43,7 +43,7 @@ export const notificationChannelDetails: Record<
 	},
 	app: {
 		label: 'App',
-		tip: 'Push to the Kody desktop app. Kody saves this choice now; desktop app delivery is not available yet.',
+		tip: 'Push to the Kody app on your phone. Allow notifications in the app, then manage each phone below.',
 	},
 	browser: {
 		label: 'Browser',
@@ -69,9 +69,10 @@ const tipsDefaults = {
 	agent: 'off',
 } as const satisfies Record<NotificationChannel, NotificationCellDefault>
 
-const browserOnly = {
+/** On for a phone once its owner allows notifications in the app. */
+const pushOnly = {
 	email: 'na',
-	app: 'na',
+	app: 'on',
 	browser: 'off',
 	agent: 'na',
 } as const satisfies Record<NotificationChannel, NotificationCellDefault>
@@ -264,19 +265,19 @@ export const notificationCategories = [
 				id: 'chat_mention',
 				label: 'Mentions and direct messages',
 				hint: 'Someone mentions you or your team, asks you a question, or sends you a direct message.',
-				defaults: browserOnly,
+				defaults: pushOnly,
 			},
 			{
 				id: 'chat_message',
 				label: 'Other messages',
 				hint: 'New messages in rooms where you follow all messages.',
-				defaults: browserOnly,
+				defaults: pushOnly,
 			},
 			{
 				id: 'chat_invite',
 				label: 'Invitations',
 				hint: 'Someone invites you to a room or starts a direct conversation with you.',
-				defaults: browserOnly,
+				defaults: pushOnly,
 			},
 		],
 	},
