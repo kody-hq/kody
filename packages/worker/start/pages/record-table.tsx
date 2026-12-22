@@ -438,6 +438,16 @@ const recordRowCss: CSSObject = {
 		// contribute min-content width back into the table.
 		minWidth: 0,
 	},
+	// Rows scroll sideways when the columns need more room than the card has,
+	// but the open record is read top to bottom. Pin it to the visible part
+	// of the scroller so a phone never has to scroll sideways to read it.
+	'& > td > *': {
+		position: 'sticky',
+		left: 0,
+		// The card's 1px border sits inside the container query box.
+		maxWidth: 'calc(100cqi - 2px)',
+		boxSizing: 'border-box',
+	},
 }
 
 const emptyCss: CSSObject = {
