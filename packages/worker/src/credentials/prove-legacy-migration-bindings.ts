@@ -13,6 +13,8 @@ import {
 import { findSecretUseMetadata } from '#worker/secrets/service.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { findCredentialById } from './credential-candidates.ts'
+import { loadAllCredentialMappingsForPackage } from './credential-mappings.ts'
+import { mappedCredentialFitsNeed } from './credential-need-fit.ts'
 import { readCredentialInject } from './credential-fields.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import { ownCredentialNeeds, savedCredentialNeeds } from './credential-needs.ts'
@@ -30,6 +32,7 @@ import type {
 	readLegacyMigrationEvidence,
 	readLegacyPlaceholderBaseline,
 } from './legacy-migration-sites.ts'
+import { matchLegacyMigrationSiteRewrites } from './legacy-migration-site-rewrites.ts'
 import { findIntegrationLookupByName } from './oauth-resolvers.ts'
 
 type Snapshot = NonNullable<
@@ -45,6 +48,8 @@ type Proof = {
 	credentialName: string
 	credentialUpdatedAt: string
 	kind: 'secret' | 'oauth'
+	legacyNeed: string
+	legacyMapped: boolean
 	restriction: GrandfatheredCredentialBinding
 }
 
@@ -84,9 +89,13 @@ export async function proveLegacyMigrationBindings(input: {
 		manifestWithoutNeeds(beforeManifest) !== manifestWithoutNeeds(afterManifest)
 	)
 		return []
-	const beforeNeeds = ownCredentialNeeds(
-		parseAuthoredPackageJson({ content: beforeManifest, mode: 'published' })
-			.kody.credentials,
+	const beforeNeeds = new Map(
+		savedCredentialNeeds(
+			ownCredentialNeeds(
+				parseAuthoredPackageJson({ content: beforeManifest, mode: 'published' })
+					.kody.credentials,
+			),
+		).map((need) => [need.key, need]),
 	)
 	const nextNeeds = new Map(
 		savedCredentialNeeds(
@@ -107,8 +116,13 @@ export async function proveLegacyMigrationBindings(input: {
 		const key = JSON.stringify([name, secret ? 'secret' : 'oauth'])
 		removed.set(key, (removed.get(key) ?? 0) + count)
 	}
-	const proofs = new Map<string, Proof>()
-	const db = env.APP_DB
+	const sites = new Map<
+		string,
+		{
+			kind: Proof['kind']
+			restriction: GrandfatheredCredentialBinding
+		}
+	>()
 	const result = await migrateLegacyCredentialsCodemod.transform(
 		baseline.files,
 		{
@@ -126,136 +140,16 @@ export async function proveLegacyMigrationBindings(input: {
 				const { key, kind } = mapping
 				const token = JSON.stringify([key, kind])
 				const count = removed.get(token) ?? 0
-				const need = nextNeeds.get(key)
-				if (
-					!count ||
-					!need ||
-					!evidence.needKeys.includes(key) ||
-					beforeNeeds.some((prior) => prior.key === key) ||
-					need.multiple ||
-					need.prefix ||
-					need.supplier === 'executor' ||
-					need.kind !== kind
-				)
-					return 'unverifiable'
+				if (!count) return 'unverifiable'
 				const profile = grandfatheredCredentialBindingSchema.safeParse({
 					hosts: [approval.host],
 					inject: kind === 'oauth' ? bearer : approval.inject,
 				})
 				if (!profile.success) return 'unverifiable'
-				const [host] = profile.data.hosts
-				const site = fillSiteFromCredentialInject(profile.data.inject)
-				const owner = source.user_id
-				const storageContext = {
-					packageId: source.entity_id,
-					appId: null,
-					sessionId: null,
-				}
-				let credentialId: string | null
-				if (kind === 'secret') {
-					const found = await findSecretUseMetadata({
-						env,
-						userId: owner,
-						name: key,
-						storageContext,
-					})
-					if (
-						!found ||
-						!found.allowedHosts.includes(host!) ||
-						// Require an explicit package binding, not a caller-dependent grant.
-						(found.scope !== 'package' &&
-							!found.allowedPackages.includes(source.entity_id)) ||
-						!grandfatheredInjectionMatches(
-							profile.data.inject,
-							readCredentialInject(found.injectJson),
-						)
-					)
-						return 'placement mismatch'
-					credentialId = found.credentialId
-					const placement = await resolveEffectiveFillPlacement({
-						db,
-						credentialId,
-						stored: found.placement,
-					})
-					if (!fillPlacementAllows(placement, site)) return 'placement mismatch'
-				} else {
-					const lookup = await findIntegrationLookupByName({
-						env,
-						orgId: owner,
-						actor: null,
-						name: key,
-					})
-					credentialId = lookup.credentialId
-					if (!credentialId) return 'unverifiable'
-					await assertCanUseIntegration({
-						env,
-						userId: owner,
-						name: key,
-						packageId: source.entity_id,
-						baseUrl: getAppBaseUrl({ env }),
-					})
-					const joined = await getJoinedIntegration({
-						env,
-						userId: owner,
-						name: key,
-					})
-					if (
-						!joined ||
-						joined.connection.credentialId !== credentialId ||
-						!getIntegrationAllowedHosts({
-							requiredHosts: joined.connection.requiredHosts,
-							apiBaseUrl: joined.app.apiBaseUrl,
-						}).includes(host!)
-					)
-						return 'unverifiable'
-					const stored = await getIntegrationFillPlacement({
-						db,
-						userId: owner,
-						name: key,
-					})
-					const placement = await resolveEffectiveFillPlacement({
-						db,
-						credentialId,
-						stored,
-					})
-					if (!fillPlacementAllows(placement, site)) return 'placement mismatch'
-				}
-				if (!credentialId) return 'unverifiable'
-				const candidate = await findCredentialById({
-					db,
-					ownerId: owner,
-					id: credentialId,
-					scope: 'org',
-					packageId: source.entity_id,
-				})
-				if (
-					candidate?.name !== key ||
-					candidate.expired ||
-					candidate.kind !== kind ||
-					candidate.provider !== need.provider ||
-					!candidate.hosts.includes(host!) ||
-					candidate.hosts.some((value) => value.includes('*'))
-				)
-					return 'unverifiable'
-				const matches = await db
-					.prepare(
-						'SELECT COUNT(*) AS count FROM credentials WHERE org_id = ? AND name = ? AND kind = ? AND deleted_at IS NULL',
-					)
-					.bind(owner, key, kind === 'oauth' ? 'integration' : 'secret')
-					.first<{ count: number }>()
-				if (matches?.count !== 1) return 'unverifiable'
-				const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
-				const version = await db
-					.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`)
-					.bind(credentialId)
-					.first<{ updated_at: string }>()
-				const stamp = version?.updated_at
-				if (!stamp || !(Date.parse(stamp) <= Date.parse(baseline.createdAt)))
-					return 'unverifiable'
-				const prior = proofs.get(key)
+				const prior = sites.get(key)
 				if (
 					prior &&
-					(prior.credentialId !== credentialId ||
+					(prior.kind !== kind ||
 						!grandfatheredInjectionMatches(
 							prior.restriction.inject,
 							profile.data.inject,
@@ -263,17 +157,12 @@ export async function proveLegacyMigrationBindings(input: {
 				)
 					return 'unverifiable'
 				if (prior) {
-					if (!prior.restriction.hosts.includes(host!))
-						prior.restriction.hosts.push(host!)
+					for (const host of profile.data.hosts) {
+						if (!prior.restriction.hosts.includes(host))
+							prior.restriction.hosts.push(host)
+					}
 				} else {
-					proofs.set(key, {
-						needKey: key,
-						kind,
-						credentialName: key,
-						credentialId,
-						credentialUpdatedAt: stamp,
-						restriction: profile.data,
-					})
+					sites.set(key, { kind, restriction: profile.data })
 				}
 				removed.set(token, count - 1)
 				return 'match'
@@ -286,23 +175,192 @@ export async function proveLegacyMigrationBindings(input: {
 		[...removed.values()].some(Boolean)
 	)
 		return []
-	const { files: expected } = packageSourceFiles({
-		source: {
-			manifest_path: baseline.manifestPath,
-			source_root: baseline.sourceRoot,
-		},
-		files: result.files,
+	const normalFiles = (snapshot: Snapshot, files = snapshot.files) =>
+		packageSourceFiles({
+			source: {
+				manifest_path: snapshot.manifestPath,
+				source_root: snapshot.sourceRoot,
+			},
+			files,
+		}).files
+	const expected = normalFiles(baseline, result.files)
+	const original = normalFiles(baseline)
+	const keys = await matchLegacyMigrationSiteRewrites({
+		expected,
+		actual: normalFiles(next),
+		rewrittenPaths: new Set(
+			Object.keys(expected).filter((path) => expected[path] !== original[path]),
+		),
 	})
-	const { files: actual } = packageSourceFiles({
-		source: { manifest_path: next.manifestPath, source_root: next.sourceRoot },
-		files: next.files,
+	if (
+		!keys ||
+		keys.size !== sites.size ||
+		new Set(keys.values()).size !== keys.size
+	)
+		return []
+	const db = env.APP_DB
+	const rows = await loadAllCredentialMappingsForPackage({
+		db,
+		orgId: source.user_id,
+		packageId: source.entity_id,
+		includeInvalid: true,
 	})
-	for (const path of new Set([
-		...Object.keys(expected),
-		...Object.keys(actual),
-	])) {
-		if (path === 'package.json') continue
-		if (expected[path] !== actual[path]) return []
+	const proofs: Array<Proof> = []
+	for (const [key, { kind, restriction }] of sites) {
+		const needKey = keys.get(key)
+		const need = needKey && nextNeeds.get(needKey)
+		if (
+			!needKey ||
+			!need ||
+			!evidence.needKeys.includes(needKey) ||
+			need.multiple ||
+			need.prefix ||
+			need.supplier === 'executor' ||
+			need.kind !== kind ||
+			rows.some((row) => row.needKey === needKey)
+		)
+			continue
+		const oldNeed = beforeNeeds.get(key)
+		const legacyRows = rows.filter((row) => row.needKey === key)
+		const [legacyRow] = legacyRows
+		const legacyMapped = kind === 'secret' && legacyRows.length > 0
+		if (
+			legacyMapped &&
+			(!oldNeed ||
+				oldNeed.multiple ||
+				oldNeed.prefix ||
+				oldNeed.supplier === 'executor' ||
+				legacyRows.length !== 1 ||
+				legacyRow?.target.target !== 'org' ||
+				legacyRow.invalidIds ||
+				legacyRow.grandfatheredJson !== undefined ||
+				legacyRow.credentialIds.length !== 1)
+		)
+			continue
+		const site = fillSiteFromCredentialInject(restriction.inject)
+		const owner = source.user_id
+		const storageContext = {
+			packageId: source.entity_id,
+			appId: null,
+			sessionId: null,
+		}
+		let credentialId: string | null
+		if (kind === 'secret') {
+			const found = await findSecretUseMetadata({
+				env,
+				userId: owner,
+				name: key,
+				...(legacyMapped ? { credentialId: legacyRow!.credentialIds[0] } : {}),
+				storageContext,
+			})
+			if (
+				!found ||
+				!restriction.hosts.every((host) => found.allowedHosts.includes(host)) ||
+				// Require an explicit package binding, not a caller-dependent grant.
+				(found.scope !== 'package' &&
+					!found.allowedPackages.includes(source.entity_id)) ||
+				!grandfatheredInjectionMatches(
+					restriction.inject,
+					readCredentialInject(found.injectJson),
+				)
+			)
+				continue
+			credentialId = found.credentialId
+			const placement = await resolveEffectiveFillPlacement({
+				db,
+				credentialId,
+				stored: found.placement,
+			})
+			if (!fillPlacementAllows(placement, site)) continue
+		} else {
+			const lookup = await findIntegrationLookupByName({
+				env,
+				orgId: owner,
+				actor: null,
+				name: key,
+			})
+			credentialId = lookup.credentialId
+			if (!credentialId) continue
+			await assertCanUseIntegration({
+				env,
+				userId: owner,
+				name: key,
+				packageId: source.entity_id,
+				baseUrl: getAppBaseUrl({ env }),
+			})
+			const joined = await getJoinedIntegration({
+				env,
+				userId: owner,
+				name: key,
+			})
+			if (
+				!joined ||
+				joined.connection.credentialId !== credentialId ||
+				!restriction.hosts.every((host) =>
+					getIntegrationAllowedHosts({
+						requiredHosts: joined.connection.requiredHosts,
+						apiBaseUrl: joined.app.apiBaseUrl,
+					}).includes(host),
+				)
+			)
+				continue
+			const stored = await getIntegrationFillPlacement({
+				db,
+				userId: owner,
+				name: key,
+			})
+			const placement = await resolveEffectiveFillPlacement({
+				db,
+				credentialId,
+				stored,
+			})
+			if (!fillPlacementAllows(placement, site)) continue
+		}
+		if (!credentialId) continue
+		const candidate = await findCredentialById({
+			db,
+			ownerId: owner,
+			id: credentialId,
+			scope: 'org',
+			packageId: source.entity_id,
+		})
+		if (
+			!candidate ||
+			(!legacyMapped && candidate.name !== key) ||
+			(legacyMapped &&
+				(!oldNeed || !mappedCredentialFitsNeed(candidate, oldNeed))) ||
+			candidate.expired ||
+			candidate.kind !== kind ||
+			candidate.provider !== need.provider ||
+			!restriction.hosts.every((host) => candidate.hosts.includes(host)) ||
+			candidate.hosts.some((value) => value.includes('*'))
+		)
+			continue
+		const matches = await db
+			.prepare(
+				'SELECT COUNT(*) AS count FROM credentials WHERE org_id = ? AND name = ? AND kind = ? AND deleted_at IS NULL',
+			)
+			.bind(owner, candidate.name, kind === 'oauth' ? 'integration' : 'secret')
+			.first<{ count: number }>()
+		if (matches?.count !== 1) continue
+		const table = kind === 'secret' ? 'secret_entries' : 'user_integrations'
+		const version = await db
+			.prepare(`SELECT updated_at FROM ${table} WHERE id = ?`)
+			.bind(credentialId)
+			.first<{ updated_at: string }>()
+		const stamp = version?.updated_at
+		if (!stamp || !(Date.parse(stamp) <= Date.parse(baseline.createdAt)))
+			continue
+		proofs.push({
+			needKey,
+			kind,
+			legacyNeed: key,
+			legacyMapped,
+			credentialName: candidate.name,
+			credentialId,
+			credentialUpdatedAt: stamp,
+			restriction,
+		})
 	}
-	return [...proofs.values()]
+	return proofs
 }

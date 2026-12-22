@@ -7,11 +7,6 @@ import {
 	toPinnedSourceView,
 } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
-import {
-	parseBasicAuthSecretPlaceholders,
-	parseIntegrationTokenPlaceholders,
-	parseSecretPlaceholders,
-} from '#worker/secrets/placeholders.ts'
 import { scanPackageCredentials } from './credential-inventory-scan.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import { ownCredentialNeeds, savedCredentialNeeds } from './credential-needs.ts'
@@ -54,7 +49,8 @@ export async function scanLegacyPlaceholderSites(
 
 export async function scanLegacyMigrationSites(files: Record<string, string>) {
 	const oauthHelperSites = new Map<string, number>()
-	const credentialCalls = new Map<string | null, number>()
+	const credentialCalls = new Map<string, number>()
+	let indirectCredentialCalls = 0
 	const recordHelper = (path: string, name: string | null) => {
 		const key = JSON.stringify([path, name])
 		oauthHelperSites.set(key, (oauthHelperSites.get(key) ?? 0) + 1)
@@ -72,19 +68,38 @@ export async function scanLegacyMigrationSites(files: Record<string, string>) {
 				unnamed: () => {},
 			})),
 		() =>
-			forEachScannableModule(files, (_path, parsed, constants) => {
+			forEachScannableModule(files, (path, parsed, constants) => {
 				if (!parsed) return
-				const record = (key: string | null) =>
-					credentialCalls.set(key, (credentialCalls.get(key) ?? 0) + 1)
 				scanParsedCredentialKeys(parsed, constants, {
-					key: record,
-					computed: () => record(null),
-					indirect: () => record(null),
+					key: () => {},
+					computed: () => {},
+					indirect: () => {
+						indirectCredentialCalls++
+					},
 					named: () => {},
+					site: (key, node, ancestors) => {
+						const scope =
+							ancestors.findLast(
+								(ancestor) =>
+									ancestor.type.endsWith('Statement') ||
+									ancestor.type === 'VariableDeclarator',
+							) ?? node
+						const site = JSON.stringify([
+							key,
+							path,
+							files[path]!.slice(Number(scope.start), Number(scope.end)),
+						])
+						credentialCalls.set(site, (credentialCalls.get(site) ?? 0) + 1)
+					},
 				})
 			}),
 	])
-	return { ...placeholders, oauthHelperSites, credentialCalls }
+	return {
+		...placeholders,
+		oauthHelperSites,
+		credentialCalls,
+		indirectCredentialCalls,
+	}
 }
 
 function removedSites(before: Map<string, number>, after: Map<string, number>) {
@@ -114,28 +129,6 @@ function triggerFingerprint({
 		subscriptions: kody.subscriptions,
 		webhooks: kody.webhooks,
 	})
-}
-
-function removedLegacyNames(
-	removed: ReturnType<typeof findRemovedLegacyMigrationSites>,
-) {
-	const names = new Set<string>()
-	for (const { site } of removed.placeholders) {
-		const [, token] = JSON.parse(site) as [string, string]
-		for (const { name } of parseSecretPlaceholders(token)) names.add(name)
-		for (const { username, password } of parseBasicAuthSecretPlaceholders(
-			token,
-		)) {
-			names.add(username.name)
-			names.add(password.name)
-		}
-		for (const name of parseIntegrationTokenPlaceholders(token)) names.add(name)
-	}
-	for (const { site } of removed.oauthHelpers) {
-		const [, name] = JSON.parse(site) as [string, string | null]
-		if (name != null) names.add(name)
-	}
-	return names
 }
 
 function needAuthority(need: ReturnType<typeof ownCredentialNeeds>[number]) {
@@ -207,30 +200,28 @@ export async function readLegacyMigrationEvidence(input: {
 	const nextNeeds = savedCredentialNeeds(
 		ownCredentialNeeds(afterManifest.kody.credentials),
 	)
-	const addsCredentialCall = (key: string | null) =>
-		(afterScan.credentialCalls.get(key) ?? 0) >
-		(beforeScan.credentialCalls.get(key) ?? 0)
+	const changedCalls = new Set(
+		removedSites(afterScan.credentialCalls, beforeScan.credentialCalls).map(
+			({ site }) => (JSON.parse(site) as [string | null])[0],
+		),
+	)
+	const changedDynamicCall =
+		changedCalls.has(null) ||
+		afterScan.indirectCredentialCalls > beforeScan.indirectCredentialCalls
 	const prior = new Map(
 		ownCredentialNeeds(beforeManifest.kody.credentials).map((need) => [
 			need.key,
 			needAuthority(need),
 		]),
 	)
-	const names = removedLegacyNames(removed)
-	const removedComputedOAuth = removed.oauthHelpers.some(
-		({ site }) => (JSON.parse(site) as [string, string | null])[1] === null,
-	)
 	const needKeys =
 		removed.placeholders.length || removed.oauthHelpers.length
 			? nextNeeds
 					.filter(
 						(need) =>
-							names.has(need.key) ||
 							prior.get(need.key) !== needAuthority(need) ||
-							addsCredentialCall(need.key) ||
-							addsCredentialCall(null) ||
-							(removedComputedOAuth &&
-								(need.kind == null || need.kind === 'oauth')),
+							changedCalls.has(need.key) ||
+							changedDynamicCall,
 					)
 					.map((need) => need.key)
 			: []

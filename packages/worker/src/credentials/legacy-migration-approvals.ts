@@ -15,6 +15,24 @@ const livePackageSource = `
 	WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND s.deleted_at IS NULL
 		AND s.entity_kind = 'package'`
 
+const pendingMappingHistory = `SELECT 1 FROM org_audit_outbox o
+	WHERE o.org_id = ?2
+		AND json_extract(o.payload_json, '$.resourceId') = ?1
+		AND json_extract(o.payload_json, '$.action') = 'credential.mapping.update'
+		AND (json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey') IS NULL
+			OR json_extract(json_extract(o.payload_json, '$.detailsJson'), '$.needKey') IN (?6, ?15))`
+
+async function loadAuditedMappingHistory(env: Env, source: EntitySourceRow) {
+	const { results } = await env.AUDIT_DB.prepare(
+		`SELECT json_extract(details_json, '$.needKey') AS need_key
+		FROM org_audit_events WHERE org_id = ? AND resource_type = 'package'
+			AND resource_id = ? AND action = 'credential.mapping.update'`,
+	)
+		.bind(source.user_id, source.entity_id)
+		.all<{ need_key: string | null }>()
+	return new Set(results.map(({ need_key }) => need_key))
+}
+
 export async function planServingLegacyMigrationApprovals(input: {
 	env: Env
 	source: EntitySourceRow
@@ -63,6 +81,16 @@ export async function planServingLegacyMigrationApprovals(input: {
 						evidence,
 					}),
 				)
+				.then(async (bindings) => {
+					if (!bindings.length) return bindings
+					const history = await loadAuditedMappingHistory(env, source)
+					return bindings.filter(
+						({ needKey, legacyNeed, legacyMapped }) =>
+							!history.has(null) &&
+							!history.has(needKey) &&
+							(legacyMapped || !history.has(legacyNeed)),
+					)
+				})
 				.then(
 					(bindings) => ({ ok: true as const, bindings }),
 					() => ({ ok: false as const }),
@@ -117,6 +145,8 @@ export async function planServingLegacyMigrationApprovals(input: {
 				credentialName,
 				credentialUpdatedAt,
 				kind,
+				legacyNeed,
+				legacyMapped,
 				restriction,
 			}) => {
 				const audit = planOrgAuditOutbox(
@@ -134,6 +164,7 @@ export async function planServingLegacyMigrationApprovals(input: {
 						resourceType: 'package',
 						resourceId: source.entity_id,
 						details: {
+							needKey,
 							reason: 'legacy_migration_grandfathered',
 							baselineCommit: evidence.servingCommit,
 							servingCommit: commit,
@@ -151,6 +182,25 @@ export async function planServingLegacyMigrationApprovals(input: {
 					WHERE ${guarded}
 						AND NOT EXISTS (SELECT 1 FROM credential_mappings
 							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?6)
+						AND NOT EXISTS (SELECT 1 FROM credential_mapping_removals
+							WHERE package_id = ?1 AND org_id = ?2 AND need_key IN (?6, ?15))
+						AND NOT EXISTS (${pendingMappingHistory})
+						AND NOT EXISTS (
+							SELECT 1 FROM credential_mapping_proposals cp
+							JOIN approval_bundle_decisions d ON d.item_key = 'credential-picks:' || cp.id
+							JOIN approval_bundles b ON b.id = d.bundle_id AND b.org_id = cp.org_id
+							WHERE cp.package_id = ?1 AND cp.org_id = ?2 AND d.decision = 'denied'
+						)
+						AND (?16 = 0 OR (
+							(SELECT COUNT(*) FROM credential_mappings
+								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15) = 1
+							AND EXISTS (SELECT 1 FROM credential_mappings
+								WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15
+									AND target = 'org' AND grandfathered_json IS NULL
+									AND credential_ids_json = ?7)
+						))
+						AND (?16 <> 0 OR NOT EXISTS (SELECT 1 FROM credential_mappings
+							WHERE package_id = ?1 AND org_id = ?2 AND need_key = ?15))
 						AND NOT EXISTS (SELECT 1 FROM legacy_credential_migration_approvals a
 							WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
 								AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0)
@@ -177,6 +227,8 @@ export async function planServingLegacyMigrationApprovals(input: {
 							kind === 'oauth' ? 'integration' : 'secret',
 							credentialUpdatedAt,
 							evidence.servingCommit,
+							legacyNeed,
+							legacyMapped ? 1 : 0,
 						),
 					orgAuditOutboxInsertStatement(db, audit, { onlyIfChanged: true }),
 				]

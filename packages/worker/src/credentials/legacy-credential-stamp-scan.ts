@@ -570,6 +570,11 @@ function isVisitorCallOrTypeof(visitor: AstNode, parent: AstNode | undefined) {
 
 type KeyScan = {
 	key: (key: string) => void
+	site?: (
+		key: string | null,
+		node: AstNode,
+		ancestors: ReadonlyArray<AstNode>,
+	) => void
 	computed: () => void
 	named: () => void
 	indirect: () => void
@@ -604,6 +609,7 @@ export function scanParsedCredentialKeys(
 				)
 				if (key == null) scan.computed()
 				else scan.key(key)
+				scan.site?.(key, node, ancestors)
 				return
 			}
 		}

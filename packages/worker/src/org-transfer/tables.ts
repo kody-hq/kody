@@ -213,6 +213,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_mappings: keep(
 		'Mappings name source-org credentials and people; rows for moved packages stay behind unmatched and the target org maps its own.',
 	),
+	credential_mapping_removals: keep(
+		'Mapping removals are decisions of the original org.',
+	),
 	legacy_credential_migration_approvals: keep(
 		'Migration approvals are scoped to the org that reviewed the revision and do not transfer.',
 	),

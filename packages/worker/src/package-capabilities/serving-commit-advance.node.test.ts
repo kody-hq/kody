@@ -179,6 +179,11 @@ beforeEach(() => {
 
 async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 	const sqlite = new DatabaseSync(':memory:')
+	const auditSqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		auditSqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
 	sqlite
@@ -221,6 +226,7 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 	const queue = new PackageServingUpdateQueue()
 	const env = {
 		APP_DB: db,
+		AUDIT_DB: createD1FromSqlite(auditSqlite),
 		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 		REPO_SESSION: {
 			idFromName: (name: string) => name,
@@ -495,6 +501,17 @@ test('records migration approvals only when the held revision becomes serving', 
 
 test.each([
 	'positive',
+	'literal integration token',
+	'already declared',
+	'renamed need',
+	'unchanged need',
+	'unique need mode',
+	'ambiguous need mode',
+	'removed mapping',
+	'previously removed mapping',
+	'declined mapping',
+	'revoked mapping',
+	'different credential',
 	'existing mapping',
 	'pending owner approval',
 	'ambiguous',
@@ -512,7 +529,10 @@ test.each([
 	const site = await setUp({ approvedEntries: [storage] })
 	const { db } = site
 	const host = 'api.mail.example'
-	const inject = { kind: 'header', name: 'x-key', format: '{value}' }
+	const oauth = scenario === 'literal integration token'
+	const inject = oauth
+		? { kind: 'header', name: 'Authorization', format: 'Bearer {value}' }
+		: { kind: 'header', name: 'x-key', format: '{value}' }
 	const hosts =
 		scenario === 'wider host'
 			? ['other.example']
@@ -549,16 +569,72 @@ test.each([
 			)
 			.run()
 	}
-	await makeKey('org-keys', 'user', '', 'legacy-mail')
+	if (oauth) {
+		await db
+			.prepare(`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, api_base_url, flow)
+			VALUES (?, 'mail-app', 'mail', 'test-client', ?, ?, 'pkce')`)
+			.bind(ownerId, `https://${host}/token`, `https://${host}`)
+			.run()
+		await db
+			.prepare(`INSERT INTO user_integrations
+			(id, user_id, name, app_slug, provider, required_hosts_json, access_token_encrypted, usage_mode, connected_at, created_at, updated_at)
+			VALUES ('legacy-mail', ?, 'mail', 'mail-app', 'mail', ?, 'test-value', 'any', ?, ?, ?)`)
+			.bind(ownerId, JSON.stringify([host]), now, now, now)
+			.run()
+	} else {
+		await makeKey('org-keys', 'user', '', 'legacy-mail')
+	}
 	if (scenario === 'ambiguous')
 		await makeKey('package-keys', 'package', packageId, 'also-mail')
-	if (scenario === 'existing mapping')
+	const picks =
+		scenario === 'unique need mode' || scenario === 'removed mapping'
+			? ['legacy-mail']
+			: scenario === 'ambiguous need mode'
+				? ['legacy-mail', 'another-key']
+				: scenario === 'revoked mapping'
+					? ['deleted-key']
+					: scenario === 'different credential'
+						? ['alternate-key']
+						: scenario === 'existing mapping'
+							? []
+							: null
+	if (picks)
 		await db
 			.prepare(`INSERT INTO credential_mappings
 			(id, org_id, package_id, target, need_key, credential_ids_json, created_at, updated_at)
-			VALUES ('explicit', ?, ?, 'org', 'mail', '[]', ?, ?)`)
-			.bind(ownerId, packageId, now, now)
+			VALUES ('explicit', ?, ?, 'org', 'mail', ?, ?, ?)`)
+			.bind(ownerId, packageId, JSON.stringify(picks), now, now)
 			.run()
+	if (scenario === 'removed mapping')
+		await db
+			.prepare("DELETE FROM credential_mappings WHERE id = 'explicit'")
+			.run()
+	if (scenario === 'previously removed mapping')
+		await site.env.AUDIT_DB.prepare(
+			`INSERT INTO org_audit_events (id, org_id, action, resource_type, resource_id, result, details_json, created_at)
+			VALUES ('past-removal', ?, 'credential.mapping.update', 'package', ?, 'success', '{"needKey":"mail","afterCredentialIds":null}', ?)`,
+		)
+			.bind(ownerId, packageId, now)
+			.run()
+	if (scenario === 'declined mapping') {
+		await db
+			.prepare(`INSERT INTO credential_mapping_proposals
+			(id, org_id, package_id, person_user_id, agent_credential_kind, agent_credential_id, proposal_json, created_at)
+			VALUES ('proposal', ?, ?, 'person-owner', 'cli', 'agent', '{}', ?)`)
+			.bind(ownerId, packageId, now)
+			.run()
+		await db
+			.prepare(`INSERT INTO approval_bundles (id, org_id, person_user_id, items_json, created_at)
+			VALUES ('bundle', ?, 'person-owner', '[]', ?)`)
+			.bind(ownerId, now)
+			.run()
+		await db
+			.prepare(`INSERT INTO approval_bundle_decisions
+			(bundle_id, item_key, decision, decided_by_user_id, decided_at, finalized_at)
+			VALUES ('bundle', 'credential-picks:proposal', 'denied', 'person-owner', ?, ?)`)
+			.bind(now, now)
+			.run()
+	}
 	if (scenario === 'pending owner approval')
 		await db
 			.prepare(
@@ -572,10 +648,30 @@ test.each([
 	const files = {
 		'package.json': JSON.stringify({
 			name: '@owner/site',
-			kody: { description: 'A public site' },
+			kody: {
+				description: 'A public site',
+				...(oauth
+					? { credentials: { mail: { kind: 'oauth', description: 'Mail' } } }
+					: {}),
+				...([
+					'already declared',
+					'unchanged need',
+					'unique need mode',
+					'ambiguous need mode',
+					'removed mapping',
+					'previously removed mapping',
+					'declined mapping',
+					'revoked mapping',
+					'different credential',
+				].includes(scenario)
+					? { credentials: { mail: { kind: 'secret', description: 'Mail' } } }
+					: {}),
+			},
 		}),
 		'index.ts': `export async function run() {
-			return fetch('https://${host}/email', { headers: { 'x-key': '{{secret:mail}}' } })
+			return fetch('https://${host}/email', { headers: {
+				${oauth ? "'Authorization': 'Bearer {{integration-token:mail}}'" : "'x-key': '{{secret:mail}}'"}
+			} })
 		}`,
 	}
 	const write = (commit: string, files: Record<string, string>) =>
@@ -602,6 +698,29 @@ test.each([
 			.bind(sourceId)
 			.run()
 	const nextFiles = { ...migrated.files }
+	if (
+		['renamed need', 'unique need mode', 'ambiguous need mode'].includes(
+			scenario,
+		)
+	) {
+		nextFiles['index.ts'] = nextFiles['index.ts']!.replace(
+			'("mail")',
+			'("mailApi")',
+		)
+		const manifest = JSON.parse(nextFiles['package.json']!)
+		manifest.kody.credentials = {
+			mailApi: { ...manifest.kody.credentials.mail, provider: 'mail' },
+		}
+		nextFiles['package.json'] = JSON.stringify(manifest)
+	}
+	if (scenario === 'unchanged need') {
+		const call = 'export const open = () => credential("mail")'
+		await write('commit-a', {
+			...files,
+			'index.ts': files['index.ts'] + '\n' + call,
+		})
+		nextFiles['index.ts'] = call
+	}
 	if (scenario === 'signing')
 		nextFiles['index.ts'] +=
 			'\nexport const sign = async () => (await credential("mail")).sign()'
@@ -636,7 +755,16 @@ test.each([
 	if (
 		scenario === 'pending owner approval' ||
 		scenario === 'blank baseline' ||
-		scenario === 'incomplete'
+		scenario === 'incomplete' ||
+		[
+			'unchanged need',
+			'removed mapping',
+			'previously removed mapping',
+			'declined mapping',
+			'revoked mapping',
+			'different credential',
+			'ambiguous need mode',
+		].includes(scenario)
 	) {
 		await expect(
 			loadLegacyMigrationApprovalKeys({
@@ -646,7 +774,20 @@ test.each([
 				commit: 'commit-b',
 			}),
 		).resolves.toEqual(
-			new Set(scenario === 'pending owner approval' ? ['mail'] : []),
+			new Set(
+				scenario === 'ambiguous need mode'
+					? ['mailApi']
+					: [
+								'pending owner approval',
+								'removed mapping',
+								'previously removed mapping',
+								'declined mapping',
+								'revoked mapping',
+								'different credential',
+						  ].includes(scenario)
+						? ['mail']
+						: [],
+			),
 		)
 	}
 	const audit = () =>
@@ -655,8 +796,18 @@ test.each([
 				"SELECT payload_json FROM org_audit_outbox WHERE json_extract(payload_json, '$.action') = 'credential.mapping.update'",
 			)
 			.all()
-	if (scenario === 'positive') {
-		expect((await mappings()).results).toEqual([
+	if (
+		[
+			'positive',
+			'literal integration token',
+			'already declared',
+			'renamed need',
+			'unique need mode',
+		].includes(scenario)
+	) {
+		expect(
+			(await mappings()).results.filter((row) => row.grandfathered_json),
+		).toEqual([
 			{
 				id: expect.any(String),
 				credential_ids_json: '["legacy-mail"]',
@@ -672,16 +823,18 @@ test.each([
 			'legacy-mail',
 		)
 		await advance()
-		expect((await mappings()).results).toHaveLength(1)
+		expect((await mappings()).results).toHaveLength(
+			scenario === 'unique need mode' ? 2 : 1,
+		)
 		expect((await audit()).results).toHaveLength(1)
 	} else {
 		expect((await audit()).results).toHaveLength(0)
 		expect((await mappings()).results).toEqual(
-			scenario === 'existing mapping'
+			picks && scenario !== 'removed mapping'
 				? [
 						{
 							id: 'explicit',
-							credential_ids_json: '[]',
+							credential_ids_json: JSON.stringify(picks),
 							grandfathered_json: null,
 						},
 					]
