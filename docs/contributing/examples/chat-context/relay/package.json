@@ -7,6 +7,11 @@
   },
   "kody": {
     "id": "chat-relay",
+    "capabilities": [
+      "chatRead",
+      "chatStreamRead",
+      "chatDownload"
+    ],
     "description": "Send authorized Kody Chat context to a personal agent.",
     "credentials": {
       "agent": {

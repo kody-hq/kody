@@ -7,6 +7,11 @@
   },
   "kody": {
     "id": "chat-transcriber",
+    "capabilities": [
+      "chatStreamRead",
+      "chatDownload",
+      "chatStream"
+    ],
     "description": "Transcribe short recordings from one approved participant into the same Kody Chat discussion.",
     "credentials": {
       "speech": {

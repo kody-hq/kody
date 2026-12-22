@@ -19,6 +19,16 @@ optional [Meet reader](./meet-reader/README.md) uses a Google OAuth connection
 to retrieve finalized entries and only the speaker labels they reference. It
 never writes to a room. The person running it chooses what to publish.
 
+The three Chat packages list their operations in `kody.capabilities`. The
+declaration lets a package app include those operations when it imports the
+example. You still choose
+[room permissions](../../../guides/chat.md#give-a-bot-only-the-actions-it-needs)
+for each profile. To send only captions, subscribe the
+[relay](./relay/README.md) to `chat.transcript` and grant `chat:read`,
+`chat:read_stream` and `chat:events`. The agent can follow the words without
+permission to download audio. The Meet reader needs a Google connection and no
+Chat permissions.
+
 ## Check the Meet adapter
 
 With Node 24+, run

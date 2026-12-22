@@ -9,6 +9,10 @@
   },
   "kody": {
     "id": "chat-source",
+    "capabilities": [
+      "chatUpload",
+      "chatStream"
+    ],
     "description": "Append authorized context from an integration to one Kody Chat room.",
     "webhooks": [
       {
