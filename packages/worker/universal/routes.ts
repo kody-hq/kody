@@ -580,6 +580,10 @@ export const routes = {
 	featureFiles: { href: () => '/features/files' },
 	business: { href: () => '/for/business' },
 	internalTools: { href: () => '/for/internal-tools' },
+	forAudience: {
+		href: (params: { audience: string | number }) =>
+			`/for/${segment(params.audience)}`,
+	},
 	pricing: { href: () => '/pricing' },
 	faq: { href: () => '/faq' },
 	caseStudies: { href: () => '/case-studies' },

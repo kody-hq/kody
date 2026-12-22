@@ -46,15 +46,21 @@ admission keys. This is incident-fix serving code with no dependency to defer.
 Main had grown to within a few KB of the old ceiling, so the new one leaves
 about 100 KB, still under the earlier 37_100_000.
 
-`originTotalServerBytes` raised to 37_150_000 for Kody Chat (#1286 in
-[Factory](https://factory.kody.build/work?card=wi_5d69d696b0c14ce1)). The
-initial production build on `61cc71e9d` with Chat measured 37_051_488 bytes
-across 1,964 modules. Source maps attributed about 86 KB to the Chat pages, 55
-KB to the capabilities and generated API schema, and 24 KB to the room client
-and services. The transcript renders on the server, while camera capture stays
-in the browser. The SQLite room implementation runs on platform. No new runtime
-dependency or startup entry allowance was added. The aggregate ceiling leaves
-about 99 KB of room for other concurrent changes.
+The 46 audience pages brought the measured server build to 37_998_297 bytes
+across 2,002 modules. The 46 page chunks, their shared frame and registry
+account for 1_141_733 bytes. Each page loads separately and renders on the
+server so the story is readable without JavaScript. The illustrations ship as
+static WebP assets. The new `originTotalServerBytes` ceiling of 38_150_000
+leaves about 152 KB of room. The startup entry budget stays the same.
+
+`originTotalServerBytes` raised from 38_150_000 to 38_450_000 for Kody Chat
+([#6597](https://github.com/kody-hq/kody/pull/6597)). The combined server build
+with main at `5d7e82d9c` measured 38_343_256 bytes across 2,064 modules. Source
+maps on the initial Chat build attributed about 86 KB to the Chat pages, 55 KB
+to the capabilities and generated API schema, and 24 KB to the room client and
+services. The transcript renders on the server, while camera capture stays in
+the browser. The SQLite room implementation runs on platform. The aggregate
+ceiling leaves about 107 KB of room. Startup entry and CPU limits stay the same.
 
 ## platform
 

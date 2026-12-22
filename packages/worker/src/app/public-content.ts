@@ -1,4 +1,5 @@
 import { acquisitionPageSummaries } from '#universal/acquisition/metadata.ts'
+import { forAudienceHref, forAudiences } from '#universal/for-audiences.ts'
 import { publicOgPages } from '#universal/og-pages.ts'
 import { withAgentHref, withAgents } from '#universal/with-agents.ts'
 import {
@@ -26,6 +27,11 @@ export function listPublicWebsitePages() {
 				title: page.ogTitle,
 				description: page.ogDescription,
 			})),
+		...forAudiences.map((audience) => ({
+			path: forAudienceHref(audience.slug),
+			title: `Kody for ${audience.name}`,
+			description: audience.description,
+		})),
 		...withAgents.map((agent) => ({
 			path: withAgentHref(agent.slug),
 			title: `Kody for ${agent.name}`,

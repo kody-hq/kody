@@ -450,7 +450,10 @@ function collectLoopBindingNames(
 	collectBoundNames(binding, names)
 }
 
-function collectStatementBindingNames(statement: AstNode, names: Set<string>) {
+export function collectStatementBindingNames(
+	statement: AstNode,
+	names: Set<string>,
+) {
 	if (statement.type === 'VariableDeclaration') {
 		for (const declarator of statement.declarations ?? []) {
 			collectBoundNames(declarator.id, names)

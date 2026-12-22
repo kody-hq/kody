@@ -6,6 +6,7 @@ import { SiteLink } from '../components/site-link.tsx'
 import { BuildWithAgentButton } from '../components/build-with-agent-button.tsx'
 import { landingArtAttrs } from '../public-assets.ts'
 import { docHref } from '#universal/docs-nav.ts'
+import { solutionGroups } from '#universal/solutions.ts'
 import { routes } from '#universal/routes.ts'
 import type { WalkthroughHostPick } from '#universal/walkthrough-hosts.ts'
 import { LandingAgentMarquee } from '../components/landing-agent-marquee.tsx'
@@ -67,6 +68,8 @@ const ecosystemPathSteps = [
 
 const ecosystemTriggers = ['Webhook', 'Cron', 'HTTP', 'App'] as const
 
+const moreSolutions =
+	solutionGroups.reduce((sum, group) => sum + group.items.length, 0) - 3
 const believeHref = routes.believe.href()
 const connectYourAgentDocHref = docHref('connect-your-agent')
 
@@ -242,6 +245,20 @@ export function HomeRoute({
 						<LandingLoopPlayer hosts={walkthroughHosts ?? undefined} />
 					</div>
 				</div>
+				<p className="landing-solutions">
+					<strong>What could you build with Kody?</strong> Explore solutions for{' '}
+					<SiteLink href="/for/landscapers">landscapers</SiteLink>,{' '}
+					<SiteLink href="/for/game-developers">game developers</SiteLink>,{' '}
+					<SiteLink href="/for/software-agencies">software agencies</SiteLink>{' '}
+					and{' '}
+					<SiteLink
+						href="/solutions"
+						aria-label={`${moreSolutions} more solutions by industry and team`}
+					>
+						{moreSolutions} more
+					</SiteLink>
+					.
+				</p>
 			</section>
 
 			<section

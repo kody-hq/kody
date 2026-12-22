@@ -2,6 +2,7 @@ import { acquisitionPageSummaries } from '#universal/acquisition/metadata.ts'
 import { blogPostSlugs } from '#universal/blog-post-slugs.ts'
 import { blogCategories, blogSeries } from '#universal/blog-taxonomy.ts'
 import { listDocsNavSlugs } from '#universal/docs-nav.ts'
+import { forAudienceHref, forAudiences } from '#universal/for-audiences.ts'
 import { withAgentHref, withAgents } from '#universal/with-agents.ts'
 
 // Public pixel owned by the Kody organization. Never load on preview hosts.
@@ -13,6 +14,7 @@ const publicPaths = new Set([
 	'/faq',
 	'/case-studies',
 	'/believe',
+	...forAudiences.map((audience) => forAudienceHref(audience.slug)),
 	...withAgents.map((agent) => withAgentHref(agent.slug)),
 	'/community',
 	'/blog',
