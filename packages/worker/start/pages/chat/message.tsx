@@ -148,6 +148,7 @@ export const Message = memo(function Message({
 					: undefined
 			}
 			tabIndex={-1}
+			data-link-target
 			{...longPress}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
 			css={{
