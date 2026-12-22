@@ -25,6 +25,10 @@ export type SkillTarget = {
 	path: string
 }
 
+export function formatSkillInstallResult(targets: Array<SkillTarget>): string {
+	return `Installed the Kody skill to:\n${targets.map((target) => `- ${target.host}: ${target.path}`).join('\n')}\n`
+}
+
 export function bundledSkillPath(): string {
 	return join(fileURLToPath(new URL('../', import.meta.url)), skillRelativePath)
 }

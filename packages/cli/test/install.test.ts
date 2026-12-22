@@ -43,6 +43,27 @@ test('runInstall writes Cursor config for an explicit client', async () => {
 	])
 	assert.equal(opened.length, 1)
 	assert.match(opened[0] ?? '', /^cursor:\/\//)
+	assert.match(output, /Paste this into your agent to continue onboarding/)
+	assert.match(output, /prefer local `kody execute` over hosted MCP execute/)
+	assert.match(output, /`kody skill install`.*`kody login`/)
+})
+
+test('runInstall keeps the onboarding prompt out of JSON output', async () => {
+	let output = ''
+	const { results } = await runInstall(
+		{ mcpUrl, clients: 'kilo-code', json: true },
+		{
+			stdout: (text) => {
+				output += text
+			},
+			isTTY: false,
+			listProcesses: async () => [],
+			runtime: {
+				upsertServer: () => ({ success: true, path: '/unused' }),
+			},
+		},
+	)
+	assert.deepEqual(JSON.parse(output), { mcpUrl, results })
 })
 
 test('runInstall does not list web clients when nothing local is running', async () => {
