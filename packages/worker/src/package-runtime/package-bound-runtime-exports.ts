@@ -31,6 +31,11 @@ export const packageBoundRuntimeExports = [
 	{ name: 'credentials', creator: '__kodyCreatePackageBoundCredentialRuntime' },
 	{ name: 'packageContext', creator: '__kodyCreatePackageBoundPackageContext' },
 	{ name: 'events', creator: '__kodyCreatePackageBoundEvents' },
+	{
+		name: 'workflows',
+		creator: '__kodyBindWorkflows',
+		local: true,
+	},
 ] as const
 
 export type PackageBoundRuntimeExportName =
@@ -44,12 +49,35 @@ export const sharedRuntimeExportReasons = {
 	secretHeaders:
 		'Builds placeholder strings only. The module fetch that sends them is bound.',
 	email: 'Reads and replies to the run trigger email.',
-	workflows: 'Starts workflows for the run.',
 	packages: 'Run-level package helpers.',
 	hasScope: 'Reads platform-set visitor consent metadata from a request.',
 	hasVisitorCredential:
 		'Reads platform-set visitor consent metadata from a request.',
 } as const
+
+export function createPackageBoundWorkflowsSource(
+	creator: string,
+	workflows: string,
+) {
+	return `function ${creator}(packageId) {
+	if (${workflows} == null) return ${workflows};
+	return {
+		create(input) {
+			if (
+				input != null &&
+				typeof input === 'object' &&
+				!Array.isArray(input) &&
+				typeof input.exportName === 'string' &&
+				input.exportName.trim() &&
+				(typeof input.packageId !== 'string' || !input.packageId.trim())
+			) {
+				return ${workflows}.create({ ...input, packageId });
+			}
+			return ${workflows}.create(input);
+		},
+	};
+}`
+}
 
 const credentialRuntimeName = '__kodyPackageCredentialRuntime'
 
@@ -68,6 +96,7 @@ export function packageBoundRuntimeCreatorNames() {
 	return [
 		...new Set(
 			packageBoundRuntimeExports
+				.filter((entry) => !('local' in entry))
 				.map((entry) => entry.creator as string)
 				.filter((creator) => !lexical.includes(creator)),
 		),
@@ -79,13 +108,25 @@ export function packageBoundRuntimeCreatorNames() {
  * `export const` lines that bind every listed export (and the lexical
  * `__kodyBoundFetch`) to `packageId`.
  */
-export function createPackageBoundRuntimeExportLines(packageId: string) {
+export function createPackageBoundRuntimeExportLines(
+	packageId: string,
+	baseRuntimeSpecifier: string,
+) {
 	const id = JSON.stringify(packageId)
 	const lines = [
 		`export const __kodyBoundFetch = __kodyCreatePackageBoundFetch(${id});`,
 	]
 	let credentialRuntimeEmitted = false
 	for (const entry of packageBoundRuntimeExports) {
+		if (entry.name === 'workflows') {
+			lines.push(
+				`import { workflows as __kodySharedWorkflows } from ${JSON.stringify(baseRuntimeSpecifier)};`,
+				createPackageBoundWorkflowsSource(
+					entry.creator,
+					'__kodySharedWorkflows',
+				),
+			)
+		}
 		if (entry.creator === '__kodyCreatePackageBoundCredentialRuntime') {
 			if (!credentialRuntimeEmitted) {
 				lines.push(`const ${credentialRuntimeName} = ${entry.creator}(${id});`)

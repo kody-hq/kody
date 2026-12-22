@@ -93,6 +93,29 @@ test("binds each inlined package's renamed helper to that package", () => {
 	)
 })
 
+test('binds workflows in a stored dependency facade', () => {
+	const source = legacyFacade('pkg-dependency', '2').replace(
+		'import { ',
+		'import { workflows as workflows2, ',
+	)
+	const repaired = repairInlinedFacadeBindings({
+		source,
+		allowedPackageIds: new Set(['pkg-dependency']),
+	})
+	expect(repaired).toContain(
+		'var workflows2 = __kodyBindWorkflows("pkg-dependency");',
+	)
+	expect(repaired).toContain('workflows: workflows2')
+	expect(repaired).not.toContain('workflows as workflows2')
+	expect(repaired).toContain('import { workflows as __kodySharedWorkflows }')
+	expect(
+		repairInlinedFacadeBindings({
+			source: repaired!,
+			allowedPackageIds: new Set(['pkg-dependency']),
+		}),
+	).toBeNull()
+})
+
 test('leaves facades outside bundler provenance and current bundles alone', () => {
 	const legacy = `${legacyFacade('pkg-elsewhere')}\n${outerCode}\n`
 	expect(
@@ -290,11 +313,12 @@ test('binds an `export *` era facade on its namespace and default export', () =>
 		allowedPackageIds: new Set(['pkg-outer', 'pkg-inner']),
 	})!
 	expect(repaired).toContain(
-		'  packageStorage: () => packageStorage,\n  createAuthenticatedFetch: () => createAuthenticatedFetch1,\n  oauthClientCredentials: () => oauthClientCredentials,\n  packageContext: () => packageContext\n});\n__reExport(f_exports, runtime_star);',
+		'  packageStorage: () => packageStorage,\n  createAuthenticatedFetch: () => createAuthenticatedFetch1,\n  oauthClientCredentials: () => oauthClientCredentials,\n  packageContext: () => packageContext,\n  workflows: () => workflows\n});\n__reExport(f_exports, runtime_star);',
 	)
 	expect(repaired).toContain(
 		'var packageStorage = __kodyCreatePackageBoundStorage("pkg-outer");\nimport { __kodyCreatePackageBoundAuthenticatedFetch, __kodyCreatePackageBoundOauthClientCredentials, __kodyCreatePackageBoundPackageContext } from "./.__kody_virtual__/runtime.js";\nvar createAuthenticatedFetch1 = __kodyCreatePackageBoundAuthenticatedFetch("pkg-outer");',
 	)
+	expect(repaired).toContain('import { workflows as __kodySharedWorkflows }')
 	expect(repaired).toContain(
 		'  get(target, property, receiver) {\n    if (property === "createAuthenticatedFetch" && createAuthenticatedFetch1 !== void 0) return createAuthenticatedFetch1;\n',
 	)

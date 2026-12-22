@@ -407,6 +407,37 @@ async function buildOffWorker(userId: string, readerPackageId: string) {
 	return target
 }
 
+test('offloaded workflow bundles pass upload verification', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const ownPackageId = 'pkg-offloaded-workflows'
+	const built = await buildPublishTargets({
+		files: builderFiles({
+			'package.json': JSON.stringify({
+				name: '@example/workflow-test',
+				exports: { './tick': './tick.ts' },
+				kody: { id: 'workflow-test', description: 'Workflow test' },
+			}),
+			'tick.ts': `import { workflows } from 'kody:runtime'
+export default () => workflows.create({ exportName: './tick' })`,
+		}),
+		rootPackageId: ownPackageId,
+		userId: 'owner-offloaded-workflows',
+		baseUrl,
+	})
+	const target = built.targets.find(
+		(entry) => entry.target.bundleKind === 'importable-module',
+	)!
+	expect(target).toBeDefined()
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded: await uploadedEntry(target),
+			modules: target.modules,
+			ownPackageId,
+			linkedImports: new Map(),
+		}),
+	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
+})
+
 test('linking an uploaded import of a missing dependency export fails as user code', async () => {
 	await ensureSchema()
 	const userId = `user-${crypto.randomUUID()}`

@@ -94,6 +94,17 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		)?.packageId ??
 		packageBoundBindings.at(-1)?.packageId ??
 		null
+	const legacyWorkflows =
+		packageId !== null &&
+		packageBoundBindings.every(
+			(binding) =>
+				binding.packageId === packageId && binding.kind !== 'workflows',
+		) &&
+		/__kodyOptionalRuntimeObjectExport\d*\s*\(\s*["']workflows["']/.test(
+			preambleSource,
+		)
+			? pickCollisionFreeLocalName('workflows', authorBindings)
+			: null
 	const bindingNames = readInlinedBindingNames(preambleSource)
 	const removableInitNames = readRemovableEsmInitNames(preambleSource).filter(
 		(name) => retained.includes(name),
@@ -120,7 +131,14 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 	const preamble = createInlinedRuntimeReplacementPreamble({
 		relativeShimSpecifier: relativeShim,
 		packageId,
-		packageBoundBindings,
+		packageBoundBindings:
+			legacyWorkflows && packageId
+				? [
+						...packageBoundBindings,
+						{ kind: 'workflows', name: legacyWorkflows, packageId },
+					]
+				: packageBoundBindings,
+		legacyWorkflows,
 		bindingNames,
 		authorBindings,
 		removableInitNames,
@@ -219,6 +237,7 @@ type PackageBoundBindingKind =
 	| 'packageSecrets'
 	| 'createAuthenticatedFetch'
 	| 'oauthClientCredentials'
+	| 'workflows'
 
 type PackageBoundBinding = {
 	kind: PackageBoundBindingKind
@@ -242,6 +261,10 @@ const packageBoundFactoryPatterns: ReadonlyArray<{
 	{
 		kind: 'oauthClientCredentials',
 		rhs: /__kodyCreatePackageBoundOauthClientCredentials\d*\s*\(/,
+	},
+	{
+		kind: 'workflows',
+		rhs: /(?:__kodyCreatePackageBoundWorkflows|__kodyBindWorkflows)\d*\s*\(/,
 	},
 ]
 
@@ -792,6 +815,7 @@ const shimPackageBoundFactoryNames = [
 	'__kodyCreatePackageBoundStorage',
 	'__kodyCreatePackageBoundSecrets',
 	'__kodyCreatePackageBoundOauthClientCredentials',
+	'__kodyCreatePackageBoundWorkflows',
 	'__kodyCreatePackageBoundGatewayFetch',
 ] as const
 
@@ -845,6 +869,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	relativeShimSpecifier: string
 	packageId: string | null
 	packageBoundBindings: ReadonlyArray<PackageBoundBinding>
+	legacyWorkflows?: string | null
 	bindingNames: ReturnType<typeof readInlinedBindingNames>
 	authorBindings: ReadonlySet<string>
 	removableInitNames?: ReadonlyArray<string>
@@ -870,6 +895,23 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			? realtimeFactoryName
 			: { name: realtimeFactoryName, as: realtimeFactory }
 
+	const boundWorkflows = input.packageBoundBindings.findLast(
+		(binding) =>
+			binding.kind === 'workflows' &&
+			binding.packageId === input.packageId &&
+			!input.authorBindings.has(binding.name),
+	)?.name
+	const needsSharedWorkflowsAlias =
+		!boundWorkflows &&
+		(input.authorBindings.has('workflows') ||
+			input.packageBoundBindings.some(
+				(binding) => binding.name === 'workflows',
+			))
+	const facadeWorkflows =
+		boundWorkflows ??
+		(needsSharedWorkflowsAlias
+			? pickCollisionFreeShimLocalName('workflows', input.authorBindings)
+			: 'workflows')
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
 	oauthClientCredentials: ${oauthClientCredentials},
@@ -879,7 +921,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	kody,
 	packageContext,
 	email,
-	workflows,
+	${facadeWorkflows === 'workflows' ? 'workflows' : `workflows: ${facadeWorkflows}`},
 	packages,
 	events,
 	realtime: ${realtimeFactory}(${JSON.stringify(input.realtimePackageId)})(),
@@ -928,11 +970,15 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			!packageBoundEmittedNames.has(alias.name),
 	)
 	const sharedShimLocals = new Map<SharedRuntimeExportCanonical, string>()
+	if (needsSharedWorkflowsAlias && facadeLines.length > 0) {
+		sharedShimLocals.set('workflows', facadeWorkflows)
+	}
 	for (const alias of activeSharedAliases) {
 		if (sharedShimLocals.has(alias.canonical)) continue
 		sharedShimLocals.set(
 			alias.canonical,
-			pickCollisionFreeShimLocalName(alias.canonical, input.authorBindings),
+			(alias.canonical === 'workflows' && input.legacyWorkflows) ||
+				pickCollisionFreeShimLocalName(alias.canonical, input.authorBindings),
 		)
 	}
 	const sharedAliasBlock = activeSharedAliases
@@ -944,9 +990,13 @@ function createInlinedRuntimeReplacementPreamble(input: {
 		.join('\n')
 	const sharedShimImportBindings: Array<ShimImportBinding> = [
 		...sharedShimLocals.entries(),
-	].map(([canonical, local]) =>
-		local === canonical ? canonical : { name: canonical, as: local },
-	)
+	]
+		.filter(
+			([canonical]) => canonical !== 'workflows' || !input.legacyWorkflows,
+		)
+		.map(([canonical, local]) =>
+			local === canonical ? canonical : { name: canonical, as: local },
+		)
 	const facadeBlock = [...facadeLines, ...initStubLines]
 		.filter(Boolean)
 		.join('\n')
@@ -980,6 +1030,11 @@ function createInlinedRuntimeReplacementPreamble(input: {
 				case 'oauthClientCredentials':
 					packageBoundLines.push(
 						`var ${binding.name} = ${factory.__kodyCreatePackageBoundOauthClientCredentials}(${idLiteral});`,
+					)
+					break
+				case 'workflows':
+					packageBoundLines.push(
+						`var ${binding.name} = ${factory.__kodyCreatePackageBoundWorkflows}(${idLiteral});`,
 					)
 					break
 				default: {
@@ -1061,7 +1116,9 @@ function createInlinedRuntimeReplacementPreamble(input: {
 					'secretHeaders',
 					'packageContext',
 					'email',
-					'workflows',
+					...(emittedBindingNames.has('workflows')
+						? []
+						: ['workflows' as const]),
 					'packages',
 					'events',
 					...(facadeLines.length ? [realtimeImport] : []),

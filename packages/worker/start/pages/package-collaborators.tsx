@@ -6,6 +6,7 @@ import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { PackageCollaboratorInvites } from './package-collaborators-invites.tsx'
+import { PackageUnmappableCredentialsCallout } from './package-unmappable-credentials-callout.tsx'
 import {
 	useMutation,
 	useMutationState,
@@ -761,19 +762,9 @@ export function PackageCollaboratorsRoute({
 						{warning}
 					</p>
 				))}
-				{view?.unmappableCredentials ? (
-					<AccountManagementPanel
-						title="Changes are owner-only"
-						description="This package has unmappable credentials."
-					>
-						<p
-							css={unmappableWarningCss}
-							data-testid="package-unmappable-credentials-notice"
-						>
-							{view.unmappableCredentials.notice}
-						</p>
-					</AccountManagementPanel>
-				) : null}
+				<PackageUnmappableCredentialsCallout
+					notice={view?.unmappableCredentials?.notice}
+				/>
 				{view ? (
 					<>
 						<AccountManagementPanel

@@ -6,6 +6,26 @@ import {
 } from './local-execute-runtime-support.ts'
 import { runtimeModulePath } from './module-graph-paths.ts'
 
+test('a local dependency workflow forwards its own package as the export target', async () => {
+	const shim = createLocalExecuteRuntimeShimSource(runtimeModulePath)
+	const creator = shim.match(
+		/^export (function __kodyCreatePackageBoundWorkflows\(packageId\) \{[\s\S]*?^\})/m,
+	)?.[1]
+	expect(creator).toBeDefined()
+	const create = vi.fn().mockResolvedValue({ id: 'workflow-1' })
+	const bindWorkflows = new Function(
+		'workflows',
+		`${creator}\nreturn __kodyCreatePackageBoundWorkflows;`,
+	)({ create }) as (id: string) => { create(input: unknown): Promise<unknown> }
+	await expect(
+		bindWorkflows('pkg-dependency').create({ exportName: './wakes/tick' }),
+	).resolves.toEqual({ id: 'workflow-1' })
+	expect(create).toHaveBeenCalledExactlyOnceWith({
+		exportName: './wakes/tick',
+		packageId: 'pkg-dependency',
+	})
+})
+
 test('the local package realtime facade forwards its own signed binding', async () => {
 	for (const packageId of ['pkg-entry', 'pkg-dependency']) {
 		expect(createLocalExecutePackageRuntimeModuleSource(packageId)).toContain(
