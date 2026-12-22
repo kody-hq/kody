@@ -1,7 +1,10 @@
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-import { loadPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	loadPublishedSourceSnapshot,
+	publishedSourceSnapshotFilesMatch,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	servingCommitForSource,
 	toPinnedSourceView,
@@ -45,6 +48,28 @@ export async function scanLegacyPlaceholderSites(
 		executableSites: sites,
 	})
 	return { sites, complete: unparsedModules === 0 }
+}
+
+export async function findExactServingRollback(input: {
+	env: Env
+	source: EntitySourceRow
+	files: Record<string, string>
+}) {
+	const { source } = input
+	if (!source.previous_serving_commit) return null
+	const prior = await readLegacyPlaceholderBaseline({
+		...input,
+		servingCommit: source.previous_serving_commit,
+	})
+	if (
+		prior?.repoId !== source.repo_id ||
+		prior.entityId !== source.entity_id ||
+		prior.manifestPath !== source.manifest_path ||
+		prior.sourceRoot !== source.source_root ||
+		!publishedSourceSnapshotFilesMatch(prior, input.files)
+	)
+		return null
+	return source.previous_serving_commit
 }
 
 export async function scanLegacyMigrationSites(files: Record<string, string>) {

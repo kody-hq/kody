@@ -49,6 +49,7 @@ export function mapEntitySourceRow(
 			: {}),
 		serving_commit:
 			row['serving_commit'] == null ? null : String(row['serving_commit']),
+		previous_serving_commit: row['previous_serving_commit'],
 		held_commit: row['held_commit'] == null ? null : String(row['held_commit']),
 		indexed_commit:
 			row['indexed_commit'] == null ? null : String(row['indexed_commit']),
