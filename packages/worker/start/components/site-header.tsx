@@ -147,8 +147,8 @@ export function SiteHeader(props: SiteHeaderProps) {
 					</SiteLink>
 				</BrandContextMenu>
 				<div css={navLinksCss}>
-					<FeaturesMenu currentPathname={props.currentPathname} />
 					<ForMenu currentPathname={props.currentPathname} />
+					<FeaturesMenu currentPathname={props.currentPathname} />
 					{marketingLinks.map((link) => (
 						<SiteLink
 							key={link.href}
@@ -233,8 +233,8 @@ export function SiteHeader(props: SiteHeaderProps) {
 					onToggle={(event) => onMenuToggle(event.nativeEvent)}
 				>
 					<div css={menuGroupCss}>
-						<FeaturesMenu currentPathname={props.currentPathname} mobile />
 						<ForMenu currentPathname={props.currentPathname} mobile />
+						<FeaturesMenu currentPathname={props.currentPathname} mobile />
 						{marketingLinks.map((link) => (
 							<SiteLink
 								key={link.href}

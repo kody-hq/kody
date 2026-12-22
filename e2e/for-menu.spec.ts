@@ -174,22 +174,53 @@ test('agents can follow the Markdown directory to every solution', async ({
 	expect((await request.get('/for/nobody.md')).status()).toBe(404)
 })
 
-test('Solutions label opens the directory independently of the menu', async ({
-	page,
-}) => {
-	for (const width of [821, 390]) {
+for (const width of [821, 390]) {
+	test(`Solutions comes before Features and both labels navigate at ${width}px`, async ({
+		page,
+	}) => {
 		await page.setViewportSize({ width, height: 844 })
 		await page.goto('/')
 		await waitForClientHydration(page)
-		if (width === 390)
-			await page.getByRole('button', { name: 'Menu', exact: true }).click()
-		const label = page.getByRole('link', { name: 'Solutions', exact: true })
-		await expect(label).toHaveAttribute('href', '/solutions')
-		await label.click()
-		await expect(page).toHaveURL(/\/solutions$/)
-		await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-		await expect(
-			page.locator('#for-navigation:popover-open, #site-menu:popover-open'),
-		).toHaveCount(0)
-	}
+		for (const [name, href] of [
+			['Solutions', '/solutions'],
+			['Features', '/features'],
+		] as const) {
+			if (width === 390)
+				await page.getByRole('button', { name: 'Menu', exact: true }).click()
+			const nav =
+				width === 390
+					? page.locator('#site-menu')
+					: page.getByRole('navigation', { name: 'Main' })
+			await expect(
+				nav.getByRole('link', { name: /^(Solutions|Features)$/ }),
+			).toHaveText(['Solutions', 'Features'])
+			const label = nav.getByRole('link', { name, exact: true })
+			await expect(label).toHaveAttribute('href', href)
+			await label.click()
+			await expect(page).toHaveURL(new RegExp(href + '$'))
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+			await expect(
+				page.locator(
+					'#for-navigation:popover-open, #features-navigation:popover-open, #site-menu:popover-open',
+				),
+			).toHaveCount(0)
+		}
+	})
+}
+
+test('Features arrow opens the dropdown independently of the overview link', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await waitForClientHydration(page)
+	const nav = page.getByRole('navigation', { name: 'Main' })
+	const trigger = nav.getByRole('button', { name: 'Features menu' })
+	await trigger.press('Enter')
+	const overview = nav.getByRole('link', { name: 'Explore all features' })
+	await expect(overview).toBeVisible()
+	await trigger.press('Escape')
+	await expect(overview).toBeHidden()
+	await expect(trigger).toBeFocused()
+	await nav.getByRole('link', { name: 'Features', exact: true }).hover()
+	await expect(overview).toBeVisible()
 })

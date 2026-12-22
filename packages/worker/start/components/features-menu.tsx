@@ -62,6 +62,7 @@ export function FeaturesMenu(props: Props) {
 		<NavMenu
 			id="features"
 			label="Features"
+			labelHref="/features"
 			pathPrefix="/features"
 			overview={{ href: '/features', label: 'Explore all features' }}
 			content={{

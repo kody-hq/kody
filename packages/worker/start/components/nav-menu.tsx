@@ -41,7 +41,7 @@ type Props = {
 	/** Marks the trigger current for any pathname under this prefix. */
 	pathPrefix: string
 	/** Link the label separately from the disclosure arrow. */
-	labelHref?: string
+	labelHref: string
 	overview?: { href: string; label: string }
 	/**
 	 * A flat list, or categories for menus too long to show at once: a category
@@ -233,26 +233,20 @@ export function NavMenu(props: Props) {
 		props.currentPathname === props.labelHref ||
 		props.currentPathname === props.pathPrefix ||
 		props.currentPathname.startsWith(`${props.pathPrefix}/`)
-	const toggleLabel = props.labelHref ? `${props.label} menu` : undefined
+	const toggleLabel = `${props.label} menu`
 	if (props.mobile) {
-		const menu = (
-			<details ref={mobileRef} id={`${panelId}-mobile`} css={mobileCss}>
-				<summary aria-label={toggleLabel}>
-					{!props.labelHref && props.label}
-					<span aria-hidden="true">
-						{renderIcon('chevron-down', { size: '1rem' })}
-					</span>
-				</summary>
-				{links()}
-			</details>
-		)
-		return props.labelHref ? (
+		return (
 			<div css={mobileSplitCss}>
 				<SiteLink href={props.labelHref}>{props.label}</SiteLink>
-				{menu}
+				<details ref={mobileRef} id={`${panelId}-mobile`} css={mobileCss}>
+					<summary aria-label={toggleLabel}>
+						<span aria-hidden="true">
+							{renderIcon('chevron-down', { size: '1rem' })}
+						</span>
+					</summary>
+					{links()}
+				</details>
 			</div>
-		) : (
-			menu
 		)
 	}
 	return (
@@ -277,16 +271,14 @@ export function NavMenu(props: Props) {
 				}
 			}}
 		>
-			{props.labelHref ? (
-				<SiteLink
-					href={props.labelHref}
-					onClick={closeMenus}
-					data-current={current || open ? '' : undefined}
-					css={[triggerCss, { textDecoration: 'none' }]}
-				>
-					{props.label}
-				</SiteLink>
-			) : null}
+			<SiteLink
+				href={props.labelHref}
+				onClick={closeMenus}
+				data-current={current || open ? '' : undefined}
+				css={[triggerCss, { textDecoration: 'none' }]}
+			>
+				{props.label}
+			</SiteLink>
 			{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- nav menu trigger styled as a nav link */}
 			<button
 				ref={triggerRef}
@@ -308,12 +300,8 @@ export function NavMenu(props: Props) {
 				aria-controls={panelId}
 				aria-label={toggleLabel}
 				data-current={current ? '' : undefined}
-				css={[
-					triggerCss,
-					props.labelHref && { minWidth: '28px', justifyContent: 'center' },
-				]}
+				css={[triggerCss, { minWidth: '28px', justifyContent: 'center' }]}
 			>
-				{!props.labelHref && props.label}
 				<span
 					aria-hidden="true"
 					css={{
