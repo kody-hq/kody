@@ -15,6 +15,8 @@ import {
 import { z } from 'zod'
 import { durablePublishWorkflowCode } from '#worker/package-runtime/durable-publish-result.ts'
 import { loadDurableCredentialNeedsApproval } from '#worker/credentials/durable-credential-needs-approval.ts'
+import { servingLegacyMigrationPublishFields } from '#worker/credentials/legacy-migration-approvals.ts'
+import { legacyMigrationOutcomeSchema } from '#worker/credentials/legacy-migration-outcomes.ts'
 import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { repoCheckKinds } from '#worker/repo/checks.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
@@ -609,6 +611,9 @@ const outputSchema = z.discriminatedUnion('status', [
 		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		credential_supplier_alias_notice: z.string().optional(),
 		legacy_placeholder_publish_notice: z.string().optional(),
+		legacy_credential_migration: z
+			.array(legacyMigrationOutcomeSchema)
+			.optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -682,6 +687,9 @@ const outputSchema = z.discriminatedUnion('status', [
 		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		credential_supplier_alias_notice: z.string().optional(),
 		legacy_placeholder_publish_notice: z.string().optional(),
+		legacy_credential_migration: z
+			.array(legacyMigrationOutcomeSchema)
+			.optional(),
 		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
@@ -1507,14 +1515,6 @@ async function runExternalPublishAttempt(input: {
 					rebuildMs,
 					dependentsMs,
 				})
-				const sharedSuccessFields = {
-					...publishRecordedFields({
-						extras: alreadyPublishedExtras,
-						phaseTimings,
-						uploadedBuild: input.uploadedBuild,
-						cloudRouting: artifactsRebuilt ? input.cloudRouting : null,
-					}),
-				}
 				await reportCapabilityProgress(input.reportProgress, {
 					progress: maxAttempts + 1,
 					total: maxAttempts + 1,
@@ -1522,6 +1522,21 @@ async function runExternalPublishAttempt(input: {
 				})
 				phase = 'confirming the serving commit'
 				await assertCurrent(publishedCommit)
+				const sharedSuccessFields = {
+					...publishRecordedFields({
+						extras: alreadyPublishedExtras,
+						phaseTimings,
+						uploadedBuild: input.uploadedBuild,
+						cloudRouting: artifactsRebuilt ? input.cloudRouting : null,
+					}),
+					...(!alreadyPublishedExtras.held &&
+						(await servingLegacyMigrationPublishFields({
+							env: input.env,
+							orgId: input.ownerUserId,
+							packageId: input.packageId,
+							commit: publishedCommit,
+						}))),
+				}
 				if (alreadyPublishedExtras.held) {
 					return {
 						status: 'held_for_approval' as const,
@@ -1845,7 +1860,16 @@ async function runExternalPublishAttempt(input: {
 					...recordedFields,
 				}
 			}
-			return { ...result, ...recordedFields } as const
+			return {
+				...result,
+				...recordedFields,
+				...(await servingLegacyMigrationPublishFields({
+					env: input.env,
+					orgId: input.ownerUserId,
+					packageId: input.packageId,
+					commit: result.published_commit,
+				})),
+			} as const
 		} catch (error) {
 			try {
 				if (
