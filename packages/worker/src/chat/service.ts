@@ -3,12 +3,14 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import type { z } from 'zod'
+import { defaultExecutionResponseLimitBytes } from '@kody-internal/shared/execution-result-limit.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	chatChunkBytes,
 	type ChatAction,
 	type ChatActionResult,
+	type ChatSnapshot,
 	type chatDownloadInput,
 	type chatStreamReadInput,
 } from '#universal/kody-chat.ts'
@@ -141,7 +143,64 @@ async function readRoom(
 			? chatTeamSlugs(ctx.env, request)
 			: [],
 	])
-	return { ...snapshot, teamSlugs }
+	const result = { ...snapshot, teamSlugs }
+	return ctx.openApiPrincipal?.kind === 'mcp'
+		? mcpHistory(result, input.after !== undefined)
+		: result
+}
+
+// The MCP api tool replaces oversized JSON with a truncation notice. Keep
+// complete events in the requested direction so both resume cursors survive.
+// Measure *after* hydration, which adds reactions, answers and the thread root.
+function mcpHistory(snapshot: ChatSnapshot, forward: boolean) {
+	const encoder = new TextEncoder()
+	const size = (value: unknown) =>
+		encoder.encode(JSON.stringify(value)).byteLength
+	const cap = defaultExecutionResponseLimitBytes
+	if (size(snapshot) <= cap) return snapshot
+	const { events, ...metadata } = snapshot
+	const omitted: Array<string> = []
+	const result = { ...metadata, events: [] as ChatSnapshot['events'], omitted }
+	const ordered = forward ? events : [...events].reverse()
+	const first = ordered[0] ? size(ordered[0]) : 0
+	// Only drop supplementary fields if even one event cannot fit. Keep
+	// trust and the reader's identity intact, and name everything omitted.
+	const extras = [
+		'activeStreams',
+		'participants',
+		'teamSlugs',
+		'threadRoot',
+	] as const
+	const bySize = extras
+		.map((key) => ({ key, bytes: size(result[key]) }))
+		.sort((a, b) => b.bytes - a.bytes)
+	for (const { key } of bySize) {
+		if (size(result) + first <= cap) break
+		if (key === 'threadRoot') {
+			if (!result.threadRoot) continue
+			delete result.threadRoot
+		} else {
+			if (!result[key]?.length) continue
+			result[key] = []
+		}
+		omitted.push(key)
+	}
+	let remaining = cap - size(result)
+	if (remaining < first)
+		throw new McpCallerError(
+			'This entry exceeds the MCP response limit. Read it with kody chat read or the HTTP API.',
+		)
+	for (const event of ordered) {
+		remaining -= size(event) + Number(result.events.length > 0)
+		if (remaining < 0) {
+			result.hasMore = true
+			if (forward) result.cursor = result.events.at(-1)!.sequence
+			break
+		}
+		result.events.push(event)
+	}
+	if (!forward) result.events.reverse()
+	return result
 }
 
 // The MCP api tool has a 100 KiB JSON limit. Leave room for base64 expansion

@@ -70,9 +70,14 @@ function Page() {
 				void navigate({ search: { room }, resetScroll: false })
 			}
 			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
-			renderRecording={(event) =>
+			renderRecording={(event, transcript) =>
 				roomId ? (
-					<Recording orgSlug={orgSlug} roomId={roomId} event={event} />
+					<Recording
+						orgSlug={orgSlug}
+						roomId={roomId}
+						event={event}
+						transcript={transcript}
+					/>
 				) : null
 			}
 		/>

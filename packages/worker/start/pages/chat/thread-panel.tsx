@@ -182,7 +182,19 @@ export function ThreadPanel({
 								renderMessage(root, true)
 							) : (
 								<div css={{ padding: spacing.md }}>
-									{renderRecording?.(root) ?? root.title ?? 'Context stream'}
+									{renderRecording?.(
+										root,
+										snapshot.events.findLast(
+											(
+												event,
+											): event is Extract<typeof event, { type: 'media' }> =>
+												event.type === 'media' &&
+												event.final &&
+												event.sourceStreamId === root.streamId,
+										),
+									) ??
+										root.title ??
+										'Context stream'}
 								</div>
 							)}
 						</div>

@@ -37,10 +37,12 @@ function speakerLabel(
 // memory. A subsequent live update must not move a reader off an earlier cue.
 export function Captions({
 	event,
+	playFrom,
 	orgSlug,
 	roomId,
 }: {
 	event: Part
+	playFrom?: (ms: number) => Promise<void>
 	orgSlug: string
 	roomId: string
 }) {
@@ -85,12 +87,9 @@ export function Captions({
 					<bdi>{event.title ?? 'Transcript'}</bdi>
 				</strong>
 				<span css={muted}>
-					{event.interrupted
-						? 'Interrupted'
-						: event.final
-							? 'Transcript'
-							: 'Live transcript'}{' '}
-					by <bdi title={actorDetails(event.actor)}>{event.actor.name}</bdi>
+					{event.interrupted ? 'Interrupted · ' : event.final ? '' : 'Live · '}
+					Published by{' '}
+					<bdi title={actorDetails(event.actor)}>{event.actor.name}</bdi>
 				</span>
 			</Inline>
 			{part.cues ? (
@@ -112,12 +111,29 @@ export function Captions({
 								columnGap: spacing.sm,
 							}}
 						>
-							<span
-								title={elapsed(start_ms) + ' – ' + elapsed(end_ms)}
-								css={{ ...muted, fontVariantNumeric: 'tabular-nums' }}
-							>
-								{elapsed(start_ms)}
-							</span>
+							{playFrom ? (
+								<Button
+									size="xs"
+									variant="ghost"
+									aria-label={'Play recording from ' + elapsed(start_ms)}
+									title={'Play recording from ' + elapsed(start_ms)}
+									css={{
+										alignSelf: 'start',
+										color: colors.primaryText,
+										fontVariantNumeric: 'tabular-nums',
+									}}
+									onClick={() => void playFrom(start_ms)}
+								>
+									{elapsed(start_ms)}
+								</Button>
+							) : (
+								<span
+									title={elapsed(start_ms) + ' – ' + elapsed(end_ms)}
+									css={{ ...muted, fontVariantNumeric: 'tabular-nums' }}
+								>
+									{elapsed(start_ms)}
+								</span>
+							)}
 							<div>
 								<strong
 									css={{
@@ -197,9 +213,7 @@ export function Captions({
 					/>
 				) : null}
 			</Inline>
-			<span css={muted}>
-				Speaker labels come from the transcript and may be inaccurate.
-			</span>
+			<span css={muted}>Speaker labels are unverified.</span>
 			{failed ? (
 				<ChatError message="Couldn’t read that part. Check access and try again." />
 			) : null}

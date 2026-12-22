@@ -22,7 +22,9 @@ import {
 import { mintApiToken, revokeApiToken } from '#worker/api-tokens/service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
-import { canReceiveChat, chatAccess } from './access.ts'
+import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { canReceiveChat, chatAccess, chatActor } from './access.ts'
 import { ChatOutbox, chatTopics } from './outbox.ts'
 import { chatRoomRpc } from './room-client.ts'
 import {
@@ -176,6 +178,81 @@ test('an invitation grants one shared room, without a join, a trusted sender or 
 	expect((await read('host')).trustedActorIds).toEqual([])
 	expect((await read('partner')).trustedActorIds).toEqual([first.actor.id])
 	await expect(read('visitor')).rejects.toThrow(/chat:read|access/i)
+})
+
+test('package senders have separate trust, stop and subscription identities on a shared profile', async () => {
+	const { as, room_id } = await setup()
+	const request = requireMcpRequest(as('bot').callerContext)
+	const access = await computeEffectivePermissions({ env, request })
+	const sender = (packageId?: string, token = 'one', profileId = 'artist') =>
+		chatActor(
+			{
+				...request,
+				credential: { ...request.credential, id: token, profileId },
+			},
+			access,
+			room_id,
+			packageId,
+		)
+	const a = await sender('audio')
+	const b = await sender('inbox')
+	const solo = await sender()
+	const other = await sender('audio', 'one', 'engineer')
+	expect(a).toMatchObject({ kind: 'agent', source: 'package' })
+	expect(new Set([a.id, b.id, solo.id, other.id]).size).toBe(4)
+	expect((await sender('audio', 'rotated')).id).toBe(a.id)
+	expect((await sender(undefined, 'rotated')).id).toBe(solo.id)
+})
+
+test('MCP history fits whole UTF-8 events and resumes in both directions, including large thread roots', async () => {
+	const { as, room_id, command, event, read } = await setup()
+	const ctx: CapabilityContext = {
+		...as('host'),
+		openApiPrincipal: { kind: 'mcp' },
+	}
+	const page = async (options: Omit<ChatReadInput, 'room_id'>) => {
+		const result = await readChat(ctx, { room_id, ...options })
+		expect(
+			new TextEncoder().encode(JSON.stringify(result)).length,
+		).toBeLessThanOrEqual(102_400)
+		return result
+	}
+	await command('bot', { type: 'join' })
+	const text = '海'.repeat(16_000)
+	const root = await event('host', { type: 'send', text })
+	const next = await event('bot', { type: 'send', text })
+	const last = await event('host', { type: 'send', text })
+	const full = await read('host', { after: root.sequence - 1 })
+	expect(full.events).toHaveLength(3)
+	const first = await page({ after: root.sequence - 1 })
+	expect(first.events).toEqual([root, next])
+	expect(first.hasMore).toBe(true)
+	expect(first.cursor).toBe(next.sequence)
+	expect((await page({ after: first.cursor })).events).toEqual([last])
+	const recent = await page({})
+	expect(recent.events).toEqual([next, last])
+	expect(recent.cursor).toBe(last.sequence)
+	expect(recent.hasMore).toBe(true)
+	expect(
+		(await page({ before: recent.events[0]!.sequence })).events.at(-1),
+	).toEqual(root)
+	const reply = await event('bot', {
+		type: 'send',
+		thread_id: root.sequence,
+		text: '\u0001'.repeat(12_000) + 'end',
+	})
+	const filtered = await page({
+		after: root.sequence,
+		thread_id: root.sequence,
+	})
+	expect(filtered.events).toEqual([reply])
+	expect(filtered.cursor).toBe(reply.sequence)
+	expect(filtered).toMatchObject({
+		omitted: expect.arrayContaining(['threadRoot']),
+	})
+	expect(
+		(await read('host', { thread_id: root.sequence })).threadRoot?.sequence,
+	).toBe(root.sequence)
 })
 
 test('read, proactive delivery, seen state and human approvals are independent per identity', async () => {

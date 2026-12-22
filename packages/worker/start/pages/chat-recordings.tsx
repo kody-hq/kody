@@ -34,14 +34,29 @@ type MediaEvent = Extract<ChatEvent, { type: 'media' }>
 
 export function Recording({
 	event,
+	transcript,
 	orgSlug,
 	roomId,
 }: {
 	event: MediaEvent
+	transcript?: MediaEvent
 	orgSlug: string
 	roomId: string
 }) {
 	const [failed, setFailed] = useState(false)
+	const player = useRef<HTMLMediaElement | null>(null)
+	const [playError, setPlayError] = useState(false)
+	async function playFrom(ms: number) {
+		const media = player.current
+		if (!media) return
+		try {
+			setPlayError(false)
+			media.currentTime = ms / 1000
+			await media.play()
+		} catch {
+			setPlayError(true)
+		}
+	}
 	const url = `/chat-assets/${encodeURIComponent(orgSlug)}/${roomId}/${event.streamId}?stream=1`
 	const type = (
 		event.mediaType ??
@@ -62,6 +77,9 @@ export function Recording({
 	const label = `${event.actor.name}’s ${video ? 'video' : 'audio'} ${event.final ? 'recording' : 'broadcast'}`
 	const props = {
 		src: url,
+		ref: (node: HTMLMediaElement | null) => {
+			player.current = node
+		},
 		'aria-label': label,
 		controls: true,
 		preload: 'none' as const,
@@ -136,8 +154,20 @@ export function Recording({
 				/>
 			) : (
 				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
-				<audio {...props} css={{ maxWidth: '100%' }} />
+				<audio {...props} css={{ width: 'min(100%,28rem)' }} />
 			)}
+			{transcript && transcript.sourceStreamId === event.streamId ? (
+				<Captions
+					key={transcript.streamId}
+					orgSlug={orgSlug}
+					roomId={roomId}
+					event={transcript}
+					playFrom={failed ? undefined : playFrom}
+				/>
+			) : null}
+			{playError ? (
+				<ChatError message="Couldn’t jump to that time. Try the recording controls." />
+			) : null}
 		</Stack>
 	)
 }

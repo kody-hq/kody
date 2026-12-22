@@ -142,13 +142,19 @@ export async function chatActor(
 		!credential.profileId &&
 		request.attribution.kind === 'user'
 	const source = human ? 'website' : packageId ? 'package' : credential.kind
+	// A package running on a profile must not inherit the profile's sender
+	// identity or that of another package. Token rotation preserves identity.
 	// No cross-room tracking, raw credential ids or public account keys on the wire.
 	const identity = human
 		? 'human'
-		: credential.profileId
-			? ['profile', credential.profileId]
-			: packageId
-				? ['package', packageId]
+		: packageId
+			? [
+					'package',
+					packageId,
+					...(credential.profileId ? [credential.profileId] : []),
+				]
+			: credential.profileId
+				? ['profile', credential.profileId]
 				: [source, credential.id]
 	const id = (
 		await sha256Hex(JSON.stringify([request.org.id, roomId, userId, identity]))

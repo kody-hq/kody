@@ -693,6 +693,76 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 	expect(feed.read().messages).toHaveLength(3)
 })
 
+test('a recording and its adjacent transcript share a player and discussion without reordering intervening posts', () => {
+	const audio = {
+		type: 'media' as const,
+		sequence: 2,
+		actor: bot,
+		at,
+		trust: 'untrusted' as const,
+		streamId: roomId,
+		mediaType: 'audio/wav',
+		threadId: 2,
+		threadCount: 3,
+		final: true,
+		index: 0,
+		attachment: null,
+	}
+	const transcript = {
+		...audio,
+		sequence: 4,
+		sourceStreamId: audio.streamId,
+		streamId: crypto.randomUUID(),
+		mediaType: 'application/vnd.kody.transcript+json',
+		cues: [
+			{
+				start_ms: 11000,
+				end_ms: 13000,
+				speaker: { kind: 'unknown' as const },
+				text: 'Keep the pier dark.',
+			},
+		],
+	}
+	function render(separate: boolean) {
+		const data = snapshot({
+			cursor: 4,
+			events: [
+				audio,
+				...(separate ? [message(3, 'Separate entry')] : []),
+				transcript,
+			],
+		})
+		return renderToStaticMarkup(
+			<ChatPage
+				orgSlug="studio"
+				roomId={roomId}
+				initialRooms={[data.room]}
+				initialSnapshot={data}
+				selectRoom={() => {}}
+				renderRecording={(event, captions) => (
+					<Recording
+						orgSlug="studio"
+						roomId={roomId}
+						event={event}
+						transcript={captions}
+					/>
+				)}
+			/>,
+		)
+	}
+	const grouped = render(false)
+	expect(grouped).toContain('Play recording from 0:11')
+	expect(grouped.match(/3 replies/g)).toHaveLength(1)
+	expect(grouped.match(/Keep the pier dark/g)).toHaveLength(1)
+	const separate = render(true)
+	expect(separate).not.toContain('Play recording from')
+	expect(separate.indexOf('Separate entry')).toBeGreaterThan(
+		separate.indexOf('Download recording'),
+	)
+	expect(separate.indexOf('Keep the pier dark.')).toBeGreaterThan(
+		separate.indexOf('Separate entry'),
+	)
+})
 test('a transcript renders timed claims separately from the writer and never grants approval through speech', () => {
 	const html = renderToStaticMarkup(
 		<Recording
@@ -762,7 +832,7 @@ test('a transcript renders timed claims separately from the writer and never gra
 		'&lt;b&gt;',
 		'Copy transcript ID',
 		'Previous',
-		'Speaker labels',
+		'Speaker labels are unverified.',
 		bot.name,
 	])
 		expect(html).toContain(term)

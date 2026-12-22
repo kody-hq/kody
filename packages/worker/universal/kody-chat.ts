@@ -153,7 +153,7 @@ export const chatDownloadInput = chatRoomInput.extend({
 // actor, account mention, credential, approval or source of permissions.
 export const chatTranscriptType = 'application/vnd.kody.transcript+json'
 const speakerKey = z.string().trim().min(1).max(180)
-export const chatCueSchema = z.object({
+const chatCueSchema = z.object({
 	start_ms: offset,
 	end_ms: offset,
 	text: z.string().trim().min(1).max(1000),

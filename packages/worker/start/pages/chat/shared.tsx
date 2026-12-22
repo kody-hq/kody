@@ -95,7 +95,15 @@ export function handle(username: string) {
 }
 
 export function actorDetails(actor: ChatActor) {
-	return [...new Set([handle(actor.username), actor.profile, actor.source])]
+	return [
+		...new Set([
+			handle(actor.username),
+			actor.profile,
+			actor.source === 'package'
+				? 'package · ' + actor.id.slice(0, 8)
+				: actor.source,
+		]),
+	]
 		.filter((text) => text && text !== actor.name)
 		.join(' · ')
 }

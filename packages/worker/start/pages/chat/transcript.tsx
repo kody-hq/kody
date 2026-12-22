@@ -41,6 +41,7 @@ import {
 
 export type RecordingRenderer = (
 	event: Extract<ChatEvent, { type: 'media' }>,
+	transcript?: Extract<ChatEvent, { type: 'media' }>,
 ) => ReactNode
 type Control = Extract<ChatEvent, { type: 'control' }>
 
@@ -339,13 +340,13 @@ export function Transcript({
 		void task.run(() => session.loadOlder())
 	}
 
-	const { messages, visible, latest } = useMemo(() => {
+	const { messages, visible, latest, transcriptsBySource } = useMemo(() => {
 		const messages = new Map<number, ChatMessage>()
 		const latest = new Map<number, ChatMessage>()
 		for (const item of events)
 			if (item.type === 'message' && item.threadId)
 				latest.set(item.threadId, item)
-		const visible = events.filter((event) => {
+		const entries = events.filter((event) => {
 			if (event.type === 'message') {
 				if (event.threadId) return latest.get(event.threadId) === event
 				messages.set(event.sequence, event)
@@ -356,7 +357,25 @@ export function Transcript({
 				(event.type === 'control' && event.action !== 'create')
 			)
 		})
-		return { visible, messages, latest }
+		// Combine an adjacent recording and transcript into one player. Keep
+		// separate entries in chronological order if someone spoke in between.
+		const visible: Array<ChatEvent> = []
+		const transcriptsBySource = new Map<
+			string,
+			Extract<ChatEvent, { type: 'media' }>
+		>()
+		for (const entry of entries) {
+			const previous = visible.at(-1)
+			if (
+				entry.type === 'media' &&
+				previous?.type === 'media' &&
+				entry.sourceStreamId === previous.streamId &&
+				!transcriptsBySource.has(previous.streamId)
+			) {
+				transcriptsBySource.set(previous.streamId, entry)
+			} else visible.push(entry)
+		}
+		return { visible, messages, latest, transcriptsBySource }
 	}, [events])
 	const dates = useMemo(
 		() => ({
@@ -491,7 +510,10 @@ export function Transcript({
 						overflowWrap: 'anywhere',
 					}}
 				>
-					{renderRecording?.(event) ?? (
+					{renderRecording?.(
+						event,
+						transcriptsBySource.get(event.streamId),
+					) ?? (
 						<span css={muted}>
 							<bdi>{event.actor.name}</bdi> ended a broadcast · {time}
 						</span>
