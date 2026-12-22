@@ -236,8 +236,19 @@ test('shop links open the matching reply on a fresh visit', async ({
 }) => {
 	await page.goto('/for/small-business')
 	await waitForClientHydration(page)
-	const href = await page.locator('a[href="#shop-baker"]').getAttribute('href')
-	await page.goto('/for/small-business' + href)
+	await page.locator('a[href="#shop-baker"]').click()
+	await expect(page).toHaveURL(/#shop-baker$/)
+	const baker = page.locator('#shop-baker')
+	await expect
+		.poll(() =>
+			baker.evaluate((button) => {
+				const { left, top, width } = button.getBoundingClientRect()
+				return button.contains(
+					document.elementFromPoint(left + width / 2, top + 4),
+				)
+			}),
+		)
+		.toBe(true)
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(page.locator('#shop-baker')).toHaveAttribute(

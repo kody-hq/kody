@@ -598,6 +598,7 @@ const doorsCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	gap: spacing.sm,
+	'& button': { scrollMarginTop: '6rem' },
 }
 const replyCss: CSSObject = {
 	display: 'grid',
