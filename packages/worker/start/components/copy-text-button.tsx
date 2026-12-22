@@ -36,7 +36,7 @@ type CopyTextButtonProps = {
 	variant?: 'primary' | 'secondary' | 'pill' | 'ghost' | 'chip'
 	/**
 	 * `sm` is the in-page action size the account and admin areas use.
-	 * Applies to the `pill` and `ghost` variants.
+	 * Applies to every variant except `chip`, which is already the smallest.
 	 */
 	size?: 'md' | 'sm'
 	/**
@@ -81,7 +81,7 @@ function getCopyButtonStyle(
 	if (props.iconOnly)
 		return { variant: 'secondary', size: 'xs', iconOnly: true }
 	const variant = props.variant ?? 'primary'
-	if (props.size === 'sm' && (variant === 'pill' || variant === 'ghost')) {
+	if (props.size === 'sm' && variant !== 'chip') {
 		return { variant: copyButtonStyleByVariant[variant].variant, size: 'sm' }
 	}
 	return copyButtonStyleByVariant[variant]

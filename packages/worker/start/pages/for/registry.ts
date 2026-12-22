@@ -5,6 +5,7 @@ type PageModule = { Page: ComponentType }
 
 /** Every audience needs a page here; a missing one fails typecheck. */
 const loaders: Record<ForAudienceSlug, () => Promise<PageModule>> = {
+	business: () => import('./business.tsx'),
 	startups: () => import('./startups.tsx'),
 	'small-business': () => import('./small-business.tsx'),
 	'solo-founders': () => import('./solo-founders.tsx'),

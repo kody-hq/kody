@@ -10,6 +10,7 @@ import {
 } from './repo-flags.ts'
 import {
 	clearFeatureFlagOrgOverride,
+	enabledPeopleForFeature,
 	evaluateFeatureFlag,
 	getFeatureFlagEvaluationsForUser,
 	listFeatureFlagsForAdmin,
@@ -72,6 +73,64 @@ async function setup() {
 	const admin = await insertUser('flag-admin')
 	return { sqlite, db, insertUser, insertTeamOrg, addMember, admin }
 }
+
+test('delivery honors the same experimental, rollout, membership and override rules as an interactive read', async () => {
+	const { sqlite, db, insertUser, insertTeamOrg, addMember, admin } =
+		await setup()
+	const member = await insertUser('member')
+	const guest = await insertUser('guest')
+	const experimenter = await insertUser('experimenter', true)
+	const { orgId } = insertTeamOrg('org-chat', 'chat-test')
+	addMember(orgId, member.stableUserId)
+	addMember(orgId, experimenter.stableUserId)
+	const users = [member, guest, experimenter]
+	const people = users.map((user) => user.stableUserId)
+	const key = 'kody-chat'
+	const audience = () =>
+		enabledPeopleForFeature(db, key, orgId, [...people, 'missing', ...people])
+	expect(await audience()).toEqual(new Set([experimenter.stableUserId]))
+	await setFeatureFlagOrgOverride(db, {
+		key,
+		orgId,
+		enabled: true,
+		updatedByStableUserId: null,
+	})
+	expect(await audience()).toEqual(
+		new Set([member.stableUserId, experimenter.stableUserId]),
+	)
+	await setFeatureFlagUserOverride(db, {
+		key,
+		userId: experimenter.id,
+		enabled: false,
+		updatedBy: admin.id,
+	})
+	expect(await audience()).toEqual(new Set([member.stableUserId]))
+	sqlite
+		.prepare('UPDATE org_memberships SET deleted_at=? WHERE org_id=?')
+		.run(createdAt, orgId)
+	expect(await audience()).toEqual(new Set())
+	for (const rolloutPercent of [0, 50, 100]) {
+		await setFeatureFlagGlobalState(db, {
+			key,
+			enabled: true,
+			rolloutPercent,
+			audience: 'everyone',
+			updatedBy: admin.id,
+		})
+		const current = await audience()
+		for (const user of users)
+			expect(current.has(user.stableUserId)).toBe(
+				(await evaluateFeatureFlag(db, key, user.id, { orgId })).enabled,
+			)
+	}
+	sqlite
+		.prepare('UPDATE users SET suspended_at=? WHERE id=?')
+		.run(createdAt, guest.id)
+	sqlite
+		.prepare('UPDATE users SET deleting_at=? WHERE id=?')
+		.run(createdAt, member.id)
+	expect(await audience()).toEqual(new Set())
+})
 
 test('org row applies only in that org context and only for live members', async () => {
 	const { sqlite, db, insertUser, insertTeamOrg, addMember } = await setup()

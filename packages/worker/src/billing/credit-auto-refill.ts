@@ -132,6 +132,7 @@ async function applySucceededAutoRefillPaymentIntent(input: {
 	}
 	const result = await applyCreditPayment({
 		db: input.db,
+		env: input.env,
 		userId: input.userId,
 		kind: 'auto_refill',
 		amountCents: input.intent.amount,

@@ -21,6 +21,8 @@ export function resourceTypeLabel(resourceType: string) {
 			return 'Job'
 		case 'credential':
 			return 'Credential'
+		case 'chat':
+			return 'Chat room'
 		case 'memory':
 			return 'Memory'
 		case 'email':
@@ -36,6 +38,7 @@ const resourceTypeNouns: Record<string, [string, string]> = {
 	package: ['package', 'packages'],
 	app: ['app', 'apps'],
 	credential: ['credential', 'credentials'],
+	chat: ['chat room', 'chat rooms'],
 	job: ['job', 'jobs'],
 	memory: ['memory', 'memories'],
 	email: ['email inbox', 'email inboxes'],
@@ -45,7 +48,7 @@ const resourceTypeNouns: Record<string, [string, string]> = {
 const resourceTypeOrder = ['org', ...Object.keys(resourceTypeNouns)]
 
 /** Resource types the Grants filters know; anything else is `other`. */
-const filteredResourceTypes = ['package', 'app', 'credential', 'org']
+const filteredResourceTypes = ['package', 'app', 'credential', 'chat', 'org']
 
 export function resourceFilterType(resourceType: string) {
 	return filteredResourceTypes.includes(resourceType) ? resourceType : 'other'

@@ -6,7 +6,6 @@ import { Button } from '../components/button.tsx'
 import { relocateAccountHref } from '#universal/org-pages.ts'
 import type { AccountIntegrationsLoaderData } from '#universal/loader-data.ts'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
-import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import type { CSSObject } from '@emotion/react'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -37,7 +36,7 @@ import { advancedDetailsCss } from './account-integrations-detail.tsx'
 const providerCatalogGridCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))',
-	gap: spacing.lg,
+	gap: spacing.md,
 }
 
 function PlugIcon() {
@@ -193,84 +192,102 @@ export function renderIntegrationsSetupSections(
 
 				<div css={providerCatalogGridCss}>
 					{integrationProviderSuggestions.map((provider) => (
-						<article key={provider.id} css={cardCss}>
-							<div css={{ display: 'grid', gap: spacing.md }}>
-								<div css={{ display: 'grid', gap: spacing.xs }}>
-									<h3
-										css={{
-											...cardTitleCss,
-											display: 'flex',
-											alignItems: 'center',
-											gap: spacing.sm,
-										}}
-									>
-										<ProviderIcon providerId={provider.id} />
-										{provider.name}
-									</h3>
-									<p css={descriptionCss}>{provider.tagline}</p>
-									{provider.guideSlug ? (
-										<p
-											css={{
-												margin: 0,
-												fontSize: typography.fontSize.sm,
-											}}
-										>
-											<TextLink href={docHref(provider.guideSlug)}>
-												Setup guide
-											</TextLink>
-										</p>
-									) : null}
-								</div>
-								<div>
-									<CopyTextButton
-										value={orgScopedAgentPrompt(
-											buildIntegrationSetupPrompt(provider),
-											orgSlug,
-										)}
-										idleLabel="Copy setup prompt"
-										variant="ghost"
-										size="sm"
-									/>
-								</div>
-							</div>
-						</article>
+						<SetupCard
+							key={provider.id}
+							icon={<ProviderIcon providerId={provider.id} />}
+							name={provider.name}
+							tagline={provider.tagline}
+							prompt={orgScopedAgentPrompt(
+								buildIntegrationSetupPrompt(provider),
+								orgSlug,
+							)}
+							guideHref={
+								provider.guideSlug ? docHref(provider.guideSlug) : null
+							}
+						/>
 					))}
-
-					<article css={cardCss}>
-						<div css={{ display: 'grid', gap: spacing.md }}>
-							<div css={{ display: 'grid', gap: spacing.xs }}>
-								<h3
-									css={{
-										...cardTitleCss,
-										display: 'flex',
-										alignItems: 'center',
-										gap: spacing.sm,
-									}}
-								>
-									{PlugIcon()}
-									Something else
-								</h3>
-								<p css={descriptionCss}>
-									If it has an API, your Kody can learn to use it.
-								</p>
-							</div>
-							<div>
-								<CopyTextButton
-									value={orgScopedAgentPrompt(
-										buildCustomIntegrationSetupPrompt(),
-										orgSlug,
-									)}
-									idleLabel="Copy setup prompt"
-									variant="ghost"
-									size="sm"
-								/>
-							</div>
-						</div>
-					</article>
+					<SetupCard
+						icon={PlugIcon()}
+						name="Something else"
+						tagline="If it has an API, your Kody can learn to use it."
+						prompt={orgScopedAgentPrompt(
+							buildCustomIntegrationSetupPrompt(),
+							orgSlug,
+						)}
+						guideHref={null}
+					/>
 				</div>
 			</section>
 		</>
 	)
+}
+
+/**
+ * One provider: a fixed icon slot so every name lines up whatever the logo's
+ * shape, the tagline, then the prompt and guide on one row.
+ */
+function SetupCard(props: {
+	icon: ReactNode
+	name: string
+	tagline: string
+	prompt: string
+	guideHref: string | null
+}) {
+	return (
+		<article css={setupCardCss}>
+			<span aria-hidden="true" css={setupIconCss}>
+				{props.icon}
+			</span>
+			<div css={{ display: 'grid', gap: spacing.sm, minWidth: 0 }}>
+				<div css={{ display: 'grid', gap: '0.125rem' }}>
+					<h3 css={[cardTitleCss, { fontSize: typography.fontSize.base }]}>
+						{props.name}
+					</h3>
+					<p css={[descriptionCss, { fontSize: typography.fontSize.sm }]}>
+						{props.tagline}
+					</p>
+				</div>
+				<div css={setupActionsCss}>
+					<CopyTextButton
+						value={props.prompt}
+						idleLabel="Copy setup prompt"
+						variant="ghost"
+						size="sm"
+					/>
+					{props.guideHref ? (
+						<TextLink tone="muted" href={props.guideHref}>
+							Setup guide
+						</TextLink>
+					) : null}
+				</div>
+			</div>
+		</article>
+	)
+}
+
+const setupCardCss = {
+	...cardCss,
+	display: 'grid',
+	gridTemplateColumns: 'auto minmax(0, 1fr)',
+	alignItems: 'start',
+	gap: spacing.md,
+	padding: spacing.md,
+}
+
+const setupIconCss = {
+	display: 'inline-grid',
+	placeItems: 'center',
+	width: '1.75rem',
+	height: '1.75rem',
+	flex: 'none',
+	'& > *': { maxWidth: '1.5rem', maxHeight: '1.5rem' },
+}
+
+const setupActionsCss = {
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'center',
+	gap: spacing.md,
 }
 
 export function renderIntegrationsPlatformCatalog(

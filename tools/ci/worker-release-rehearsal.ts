@@ -276,7 +276,14 @@ async function run(mode: string, root: string) {
 			throw new Error('Production gate requires main.')
 		await runPackageProbes(
 			await seedCandidateProbe({
-				...(await deployGate({ stack: candidateStack, root, tree, commit })),
+				...(await deployGate({
+					stack: candidateStack,
+					root,
+					tree,
+					commit,
+					approvedPlatformTag:
+						process.env.APPROVED_CANDIDATE_PLATFORM_TAG || undefined,
+				})),
 				broken: false,
 			}),
 		)

@@ -30,6 +30,15 @@ export type ForAudience = {
 
 export const forAudiences = [
 	{
+		slug: 'business',
+		name: 'Business',
+		category: 'companies',
+		menu: 'Turn one person’s shortcut into a team tool.',
+		headline: 'Your agent built it. Your team runs it.',
+		description:
+			'Share tools for invoicing, project checks and client onboarding across your team.',
+	},
+	{
 		slug: 'startups',
 		name: 'Startups',
 		category: 'companies',

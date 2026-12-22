@@ -123,11 +123,17 @@ export async function writeLocalSiblingDevConfig({
 	// `packages.localhost` origin must replace its committed production value.
 	// Fall back to `packages/worker/.env` when Vite is launched directly
 	// without `--env-file=packages/worker/.env`.
-	const missingKeys = localSiblingForwardedKeys.some((key) => !process.env[key])
+	// ChatRoom signs pushes on the platform Worker with the key used to
+	// register browsers on origin. The package runtime doesn't need it.
+	const forwardedKeys =
+		config.name === 'kody-platform'
+			? [...localSiblingForwardedKeys, 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT']
+			: localSiblingForwardedKeys
+	const missingKeys = forwardedKeys.some((key) => !process.env[key])
 	const originDotenv = missingKeys
 		? await readOriginDotenvFallback(originEnvPath)
 		: new Map<string, string>()
-	for (const key of localSiblingForwardedKeys) {
+	for (const key of forwardedKeys) {
 		const value = process.env[key] || originDotenv.get(key)
 		if (value) vars[key] = value
 	}

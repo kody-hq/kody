@@ -12,12 +12,6 @@ const standalonePages: Partial<
 		{ href: string; name: string; description: string; summary: string }
 	>
 > = {
-	companies: {
-		href: '/for/business',
-		name: 'Business',
-		summary: 'Prepare invoices, check project records and onboard new clients.',
-		description: 'A shared home for your team and its agents.',
-	},
 	teams: {
 		href: '/for/internal-tools',
 		name: 'Internal tools',

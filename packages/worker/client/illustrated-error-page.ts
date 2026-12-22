@@ -60,4 +60,11 @@ export const illustratedErrorActionsCss = {
 	justifyContent: 'center',
 	gap: spacing.sm,
 	marginTop: spacing.sm,
+	// Stacked on a phone, the actions share one width instead of three.
+	'@media (max-width: 480px)': {
+		flexDirection: 'column' as const,
+		alignItems: 'stretch',
+		width: 'min(100%, 18rem)',
+		marginInline: 'auto',
+	},
 }

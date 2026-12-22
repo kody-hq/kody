@@ -595,6 +595,7 @@ test('auth handler login and signup workflow', async () => {
 	expect(
 		welcomeCreditMocks.reconcileSignupWelcomeCreditsIfPending,
 	).toHaveBeenLastCalledWith({
+		env: expect.objectContaining({ APP_DB: productionContext.testDb.db }),
 		db: productionContext.testDb.db,
 		userId: sessionUser.personal_org_id,
 	})
@@ -747,6 +748,7 @@ test('password signup reads first-touch attribution from the kody_first_touch co
 	expect(
 		welcomeCreditMocks.maybeGrantSignupWelcomeCredits,
 	).toHaveBeenCalledWith({
+		env: expect.objectContaining({ APP_DB: expect.anything() }),
 		db: expect.anything(),
 		userId: expect.stringMatching(/^[a-f0-9]{64}$/),
 	})

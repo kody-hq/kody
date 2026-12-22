@@ -1,4 +1,8 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	chatCreationPermissions,
+	chatRoomPermissions,
+} from '@kody-internal/shared/org-permissions.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
@@ -8,7 +12,12 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { apiTokenScopeIncludes, normalizeApiTokenScopes } from './scopes.ts'
+import {
+	apiTokenScopes,
+	apiTokenScopeDescriptions,
+	apiTokenScopeIncludes,
+	normalizeApiTokenScopes,
+} from './scopes.ts'
 import {
 	apiTokenLifetimeAliases,
 	apiTokenPolicy,
@@ -97,6 +106,31 @@ test('mint returns the plaintext once, stores only a hash, and authenticates', a
 	expect(listed).toHaveLength(1)
 	expect(JSON.stringify(listed)).not.toContain(parsed?.secret)
 	expect(JSON.stringify(listed)).not.toContain(stored.token_hash)
+})
+
+test('all Chat actions are separate, documented token scopes and round-trip through storage', async () => {
+	const { db } = createDb()
+	const scopes = [...chatCreationPermissions, ...chatRoomPermissions]
+	for (const scope of scopes) {
+		expect(apiTokenScopes).toContain(scope)
+		expect(apiTokenScopeDescriptions[scope]).not.toContain('Granted `')
+		expect(normalizeApiTokenScopes([scope])).toEqual([scope])
+		expect(
+			scopes.filter((required) => apiTokenScopeIncludes([scope], required)),
+		).toEqual([scope])
+	}
+	await mintApiToken({
+		db,
+		userId,
+		name: 'Chat',
+		scopes,
+		idleTtlSeconds: shortLife.idleTtlSeconds,
+		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
+		createdVia: 'api',
+		now: start,
+	})
+	const [saved] = await listApiTokens({ db, userId, now: at(60) })
+	expect(saved?.scopes).toEqual(scopes.sort())
 })
 
 test('resolveApiTokenLifetime rejects prototype keys as aliases', () => {

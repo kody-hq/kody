@@ -42,6 +42,7 @@ export function orgSectionDenial(
 		resolution.role == null &&
 		section !== 'agents' &&
 		section !== 'execution-contexts' &&
+		section !== 'chat' &&
 		section !== 'files'
 	) {
 		return 'Organization resources unavailable'

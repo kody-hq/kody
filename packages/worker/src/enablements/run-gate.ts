@@ -9,6 +9,7 @@
  * Permission-read errors propagate instead of being recorded as access loss.
  */
 import {
+	isResourceCreationPermission,
 	isOrgPermission,
 	isOrgGrantResourceType,
 	orgPermissions,
@@ -101,24 +102,43 @@ export type EnablementRunPlan = {
  * What an org-wide event is about, for the audience rule. `resource: null`
  * is something only Owners see (an ad hoc run with no package or job).
  */
-export type EnablementAudience = {
-	resource: Pick<OrgResource, 'type' | 'id'> | null
-	/**
-	 * An org-level permission that lets the enabler see the event instead,
-	 * for things that are not a grantable resource (org membership).
-	 */
-	orgPermission?: OrgPermission
-}
+export type EnablementAudience =
+	| {
+			resource: Pick<OrgResource, 'type' | 'id'> | null
+			/** Org-level access to events such as membership changes. */
+			orgPermission?: OrgPermission
+			resourcePermission?: never
+	  }
+	| {
+			/** Require this permission on the exact resource, even for Owners. */
+			resource: OrgResource
+			resourcePermission: OrgPermission
+			/** Do not backfill queued events into a newly enabled subscription. */
+			enabledBy?: string
+			/** Recheck the resource and its audience just before each invocation. */
+			resourceIsLiveFor?: (
+				personId: PersonId,
+				profileId: string | null,
+			) => Promise<boolean>
+			orgPermission?: never
+	  }
 
 /**
  * Whether an enabler with `access` may receive an event about `audience`:
- * like `canSeeResource`, any permission on the resource counts, since there
- * is no implied hierarchy (write-only still sees it).
+ * unless a specific permission is required, any permission on the resource
+ * counts, since there is no implied hierarchy (write-only still sees it).
  */
 export function enablerCanSee(
 	access: EffectivePermissions,
 	audience: EnablementAudience,
 ): boolean {
+	if (audience.resourcePermission) {
+		return checkPermission(
+			access,
+			audience.resourcePermission,
+			audience.resource,
+		).allowed
+	}
 	if (hasOwnerAuthority(access)) return true
 	if (audience.orgPermission) {
 		return checkPermission(access, audience.orgPermission).allowed
@@ -128,10 +148,10 @@ export function enablerCanSee(
 	const families: ReadonlyArray<string> =
 		resource.type === 'credential' ? ['secret', 'integration'] : [resource.type]
 	return orgPermissions.some((permission) => {
-		const [family, action] = permission.split(':')
+		const [family] = permission.split(':')
 		return (
 			families.includes(family ?? '') &&
-			action !== 'create' &&
+			!isResourceCreationPermission(permission) &&
 			checkPermission(access, permission, resource).allowed
 		)
 	})
@@ -415,6 +435,16 @@ export async function planEnablementRuns(input: {
 	const skipped: Array<EnablementSkip> = []
 	const access = new Map<string, EffectivePermissions>()
 	const enablerIds = input.enablerIds ? new Set(input.enablerIds) : null
+	const checkRow = (row: EnablementRecord) =>
+		checkEnablerAccess({
+			env: input.env,
+			enablement: row,
+			packageResource: {
+				type: 'package',
+				id: input.packageId,
+				orgId: row.orgId,
+			},
+		})
 	for (const enablement of enablements) {
 		const skip = (reason: EnablementSkipReason) =>
 			skipped.push({
@@ -441,16 +471,16 @@ export async function planEnablementRuns(input: {
 			skip('sender')
 			continue
 		}
-		const checkRow = (row: EnablementRecord) =>
-			checkEnablerAccess({
-				env: input.env,
-				enablement: row,
-				packageResource: {
-					type: 'package',
-					id: input.packageId,
-					orgId: row.orgId,
-				},
-			})
+		if (
+			input.audience?.resourcePermission &&
+			input.audience.enabledBy &&
+			!(
+				Date.parse(enablement.enabledAt) <= Date.parse(input.audience.enabledBy)
+			)
+		) {
+			skip('audience')
+			continue
+		}
 		let check = await checkRow(enablement)
 		if (!check.ok) {
 			// A paused enablement whose cause changed gets the current cause, so
@@ -533,12 +563,27 @@ export async function planEnablementRuns(input: {
 		access,
 		async isCurrent(run) {
 			if (run.revision === undefined) return false
-			return isCurrentEnablement({
-				db,
-				orgId: input.orgId,
-				id: run.id,
-				revision: run.revision,
-			})
+			const key = { db, orgId: input.orgId, id: run.id }
+			const audience = input.audience
+			if (!audience?.resourcePermission)
+				return isCurrentEnablement({ ...key, revision: run.revision })
+			// Grants and room membership can change while another handler runs,
+			// without changing the next enablement's revision.
+			const row = await getEnablementById(key)
+			if (row?.state !== 'on' || row.revision !== run.revision) return false
+			if (enablements.length > 1) {
+				const fresh = await checkRow(row)
+				if (
+					!fresh.ok ||
+					fresh.run.role !== run.role ||
+					!enablerCanSee(fresh.access, audience)
+				)
+					return false
+				access.set(run.id, fresh.access)
+			}
+			return audience.resourceIsLiveFor
+				? audience.resourceIsLiveFor(run.enabler.userId, run.profileId ?? null)
+				: true
 		},
 	}
 }

@@ -18,7 +18,7 @@ import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { routes } from '#universal/routes.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
-import { renderIcon } from '../components/icon.tsx'
+import { renderIcon, type IconName } from '../components/icon.tsx'
 import {
 	runDisplayName,
 	statusColor,
@@ -31,7 +31,7 @@ import {
 	dashboardLinkCss,
 	dashboardIconCss,
 } from './workspace-dashboard-styles.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 type OverviewData = {
 	/** Null when the viewer lacks org-wide job:read. */
@@ -173,12 +173,8 @@ export function WorkspaceOverview({
 										{renderIcon(item.icon, { size: '1.15rem' })}
 									</span>
 									<span css={metricCopyCss}>
-										<span css={mutedCss}>
-											{item.label}
-											{'hint' in item && item.hint ? (
-												<span css={hintCss}> · {item.hint}</span>
-											) : null}
-										</span>
+										{/* Labels stay one line so the numbers line up across cards. */}
+										<span css={mutedCss}>{item.label}</span>
 										<strong
 											css={{
 												fontSize: '1.9rem',
@@ -190,6 +186,9 @@ export function WorkspaceOverview({
 										>
 											{item.value.toLocaleString('en-US')}
 										</strong>
+										{'hint' in item && item.hint ? (
+											<span css={hintCss}>{item.hint}</span>
+										) : null}
 									</span>
 								</SiteLink>
 							))}
@@ -287,12 +286,14 @@ const mutedCss: CSSObject = {
 	color: colors.textMuted,
 }
 const hintCss: CSSObject = {
-	fontWeight: 400,
-	opacity: 0.85,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.xs,
 }
 const summaryCss: CSSObject = {
 	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
+	// Always three metrics: one row of three, so a tablet width never leaves
+	// one card alone on a second row.
+	gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
 	gap: spacing.md,
 	'@media (max-width: 600px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }
@@ -304,7 +305,9 @@ const metricCopyCss: CSSObject = {
 const metricCss: CSSObject = {
 	...dashboardPanelCss,
 	display: 'flex',
-	alignItems: 'center',
+	// Top-aligned, so a card with a hint keeps its label and number level
+	// with its neighbours.
+	alignItems: 'flex-start',
 	gap: spacing.md,
 	padding: spacing.lg,
 	color: colors.text,
@@ -419,6 +422,34 @@ const emptyCss: CSSObject = {
 	'& p': { margin: `0 0 ${spacing.sm}` },
 }
 
+/*
+ * A loaded panel keeps the block size reserved for its rows (the overview is
+ * CLS-gated), so an empty one centers its message in that space instead of
+ * leaving a blank card under a single line.
+ */
+const panelEmptyCss: CSSObject = {
+	display: 'grid',
+	placeContent: 'center',
+	justifyItems: 'center',
+	gap: spacing.sm,
+	padding: spacing.xl,
+	textAlign: 'center',
+	fontSize: '0.875rem',
+	color: colors.textMuted,
+	'& p': { margin: 0 },
+}
+
+function PanelEmpty(props: { icon: IconName; children: ReactNode }) {
+	return (
+		<div css={panelEmptyCss}>
+			<span aria-hidden="true" css={iconCss}>
+				{renderIcon(props.icon, { size: '1.2rem' })}
+			</span>
+			{props.children}
+		</div>
+	)
+}
+
 export function WorkspaceRecentRuns({
 	runs,
 	activity,
@@ -454,7 +485,9 @@ export function WorkspaceRecentRuns({
 			))}
 		</ul>
 	) : (
-		<p css={emptyCss}>No executions in the last 7 days.</p>
+		<PanelEmpty icon="chart">
+			<p>No executions in the last 7 days.</p>
+		</PanelEmpty>
 	)
 }
 
@@ -492,12 +525,12 @@ export function WorkspaceRecentRepositories({
 			))}
 		</ul>
 	) : (
-		<div css={emptyCss}>
+		<PanelEmpty icon="box">
 			<p>No repositories yet.</p>
 			<TextLink href={`${base}/agents`}>
 				Connect an agent to start building
 			</TextLink>
-		</div>
+		</PanelEmpty>
 	)
 }
 
@@ -530,7 +563,9 @@ export function WorkspaceUpcomingJobs({
 			))}
 		</ul>
 	) : (
-		<p css={emptyCss}>No jobs scheduled.</p>
+		<PanelEmpty icon="clock">
+			<p>No jobs scheduled.</p>
+		</PanelEmpty>
 	)
 }
 

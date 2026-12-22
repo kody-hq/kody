@@ -415,6 +415,34 @@ test.each([
 	},
 )
 
+test.each([
+	['chat:answer', 'chat'],
+	['chat:thread', 'chat'],
+	['chat:create', 'org'],
+	['chat:dm', 'org'],
+] as const)(
+	'before a room is loaded a profile denial for %s recommends a %s grant',
+	(permission, expected) => {
+		const effective = access({
+			inactive: null,
+			layers: [layer('helper', true, {})],
+		})
+		const denied = checkPermission(effective, permission)
+		expect(denied).toMatchObject({
+			allowed: false,
+			error: { code: 'profile_grant' },
+		})
+		if (denied.allowed) return
+		expect(denied.error.message).toContain('resource_type "' + expected + '"')
+		if (expected === 'chat')
+			expect(denied.error.message).toContain('resource_id the room ID')
+		if (permission === 'chat:answer')
+			expect(denied.error.message).toContain(
+				'Only the addressed person can approve',
+			)
+	},
+)
+
 test('a profile credential denial names the profile and the credential by name', () => {
 	const denied = checkPermission(
 		credentialAccess({

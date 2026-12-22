@@ -11,6 +11,8 @@ function fixture() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`CREATE TABLE users (stable_user_id TEXT, personal_org_id TEXT, deleted_at TEXT, deleting_at TEXT);
 	CREATE TABLE orgs (id TEXT, plan TEXT DEFAULT 'free', stripe_plan TEXT,
+	 entitlement_ladder TEXT, stripe_credits_eligible INTEGER DEFAULT 0,
+	 admin_credits_eligible INTEGER DEFAULT 0, referral_standard_credit_expires_at TEXT,
 	 stripe_customer_id TEXT, second_agent_standard_gift_granted_at TEXT, second_agent_standard_gift_expires_at TEXT,
 	 second_agent_gift_invoice_credit_requested_at TEXT, second_agent_gift_invoice_credit_id TEXT,
 	 updated_at TEXT, deleted_at TEXT, deleting_at TEXT);`)

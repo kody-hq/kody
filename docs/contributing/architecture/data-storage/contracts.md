@@ -140,6 +140,8 @@ to `durableObjectNameFromParts`).
 - `RepoSession`: `idFromName(sessionId)`; the key is not user-prefixed, so every
   RPC must keep validating the catalog row's `user_id`.
 - `PackageRealtimeSession`: `idFromName(JSON.stringify([userId, packageId]))`.
+- `ChatRoom` uses the name `{orgId}:chat:{roomId}:v1` for each
+  [room](../../../../packages/worker/src/chat/room.ts).
 - `MCP`: session-keyed by the MCP SDK rather than by user id; OAuth caller
   context is the request-time ownership boundary and `mcp_agent_sessions`
   provides deletion-only enumeration by stable user id.
@@ -245,6 +247,7 @@ D1 projections.
 | `email-raw:v1:{userId}/{messageId}`                                | Raw MIME named by `email_messages.raw_mime_key` (`emailRawMimeKey`, `email/blob-keys.ts`); `userId` prefix is the isolation contract                                                                            |
 | `email-attachment:v1:{userId}/{messageId}/{attachmentId}`          | External attachments (`emailAttachmentBlobKey`); same isolation and deletion                                                                                                                                    |
 | `files:v1/{ownerId}/{fileId}/{revisionId}` (+ `{key}/yjs`)         | Immutable org-file revisions in `FILE_BLOBS` or an external provider (`fileBlobKey`); inventory from `FileStore.inventory`; `FileStore.purge` deletes external objects, then the prefix, then catalog           |
+| `chat:v1/{ownerId}/{roomId}/{attachmentId}/{offset}`               | Chat media chunks in `FILE_BLOBS`. The decimal byte offset has ten digits. `ChatRoom.purge` deletes pending and published chunks before releasing quota.                                                        |
 | `repo-session:{durableObjectId}/…`                                 | Ephemeral RepoSession spill in `REPO_SESSION_BLOBS`, purged through each session DO, never exported                                                                                                             |
 | `org-resource-transfers/{fromOrgId}/{toOrgId}/{stamp}-{uuid}.json` | `OPERATOR_BACKUPS` rollback snapshot from [org resource transfer](../../org-resource-transfer.md) (ciphertext stays sealed); deleted with either org, not exported                                              |
 

@@ -21,10 +21,11 @@ const palette: ForPalette = {
 	panel: ['oklch(0.935 0.022 178)', 'oklch(0.245 0.026 190)'],
 }
 
-/** Enamel, brass and paper keep their own colors in both themes. */
+/** Enamel and brass keep their own colors in both themes. Paper dims at night. */
 const enamelDeep = 'oklch(0.29 0.045 192)'
 const ink = 'oklch(0.24 0.025 200)'
-const card = 'oklch(0.975 0.014 95)'
+const card = 'light-dark(oklch(0.975 0.014 95), oklch(0.35 0.04 192))'
+const cardInk = `light-dark(${ink}, oklch(0.95 0.01 180))`
 const brass = ['oklch(0.8 0.115 88)', 'oklch(0.55 0.09 78)'] as const
 
 const loginsDoc = [
@@ -448,8 +449,8 @@ const docGridCss: CSSObject = {
 }
 const docCss: CSSObject = {
 	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	background: 'oklch(0.995 0.002 200)',
-	color: ink,
+	background: 'light-dark(oklch(0.995 0.002 200), oklch(0.255 0.022 195))',
+	color: cardInk,
 	boxShadow: '0 1px 3px rgb(0 0 0 / .18), 0 24px 40px -30px rgb(0 0 0 / .5)',
 	'& li': {
 		display: 'grid',
@@ -457,7 +458,8 @@ const docCss: CSSObject = {
 		gap: `${spacing.xs} ${spacing.lg}`,
 		alignItems: 'center',
 		paddingBlock: spacing.sm,
-		borderTop: '1px solid oklch(0.88 0.008 200)',
+		borderTop:
+			'1px solid light-dark(oklch(0.88 0.008 200), oklch(0.38 0.02 195))',
 		'@media (max-width: 480px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 	},
 	'& b': { display: 'block', fontWeight: 600 },
@@ -465,6 +467,7 @@ const docCss: CSSObject = {
 		justifySelf: 'start',
 		padding: `${spacing.xs} ${spacing.sm}`,
 		background: 'oklch(0.94 0.1 98)',
+		color: ink,
 		fontStyle: 'normal',
 		fontSize: '.9rem',
 		lineHeight: 1.35,
@@ -618,22 +621,26 @@ const handoverCopyCss: CSSObject = {
 }
 const signOutCss: CSSObject = {
 	background: card,
-	color: ink,
+	color: cardInk,
 	paddingInline: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 	paddingBlock: spacing.md,
 	'& li': {
 		display: 'grid',
 		gap: spacing.xs,
 		paddingBlock: spacing.md,
-		'& + li': { borderTop: '1px solid oklch(0.82 0.03 190)' },
+		'& + li': {
+			borderTop:
+				'1px solid light-dark(oklch(0.82 0.03 190), oklch(0.47 0.035 190))',
+		},
 	},
 	'& h3': { fontSize: '1.12rem', fontWeight: 650, lineHeight: 1.3 },
-	'& p': { color: 'oklch(0.43 0.03 200)' },
+	'& p': { color: 'light-dark(oklch(0.43 0.03 200), oklch(0.82 0.025 190))' },
 	'& .yours': {
 		marginInline: `calc(-1 * clamp(${spacing.lg}, 3vw, ${spacing.xl}))`,
 		marginBottom: `calc(-1 * ${spacing.md})`,
 		paddingInline: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
 		background: brass[0],
+		color: ink,
 		'& p': { color: ink },
 	},
 }

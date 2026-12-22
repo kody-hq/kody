@@ -87,7 +87,7 @@ const publicFreeEntitlement: UserEntitlement = {
  * `o.` prefix via {@link userEntitlementColumnsSql}) wherever a sweep
  * already has the org row, then call {@link resolveUserEntitlementFromRow}.
  */
-const userEntitlementColumns = [
+export const userEntitlementColumns = [
 	'plan',
 	'stripe_plan',
 	'entitlement_ladder',

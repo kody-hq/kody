@@ -79,9 +79,8 @@ for new code. Existing placeholders follow
 
 ## Legacy placeholders
 
-See [migration](../guides/credential-migration.md#migrating-from-placeholders).
-Runtime and publish warn on legacy use. The mapped ID wins; name lookup only
-applies without a mapping.
+See
+[migration and publish checks](../guides/credential-migration.md#migrating-from-placeholders).
 
 ### Mentioning placeholders without resolving them
 

@@ -152,6 +152,8 @@ async function listUserIdentityIcons(env: Env, userId: OwnerId) {
  * provider) when `FILE_STORE` is bound, mailbox MIME and attachments in
  * `EMAIL_BLOBS`, and community/identity icons plus the profile avatar in
  * `COMMUNITY_ASSETS`. File keys come from `FileStore.inventory`, not D1.
+ * ChatRoom purges its own FILE_BLOBS chunks, including unfinished uploads.
+ * Only published chunks enter the separate paged R2 export.
  */
 export async function collectAccountR2Inventory(input: {
 	env: Env
