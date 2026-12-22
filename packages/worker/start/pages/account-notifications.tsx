@@ -74,8 +74,9 @@ const mobileStack: CSSObject = {
 // kind takes one short row instead of four stacked ones.
 const mobileChannelsCss: CSSObject = {
 	display: 'grid',
-	// Wraps when large text leaves no room for four switches.
-	gridTemplateColumns: 'repeat(auto-fit, minmax(max(2.75rem, 20%), 1fr))',
+	// Wraps when large text leaves no room for four switches. auto-fill keeps
+	// rows with fewer channels on the same columns as the rest.
+	gridTemplateColumns: 'repeat(auto-fill, minmax(max(2.75rem, 20%), 1fr))',
 	gap: spacing.sm,
 	listStyle: 'none',
 	margin: 0,
