@@ -193,3 +193,19 @@ and fan-out differ from `follow.published`. Count with `adminPackageCodemodScan`
 (`codemodId` `0021-detect-fork-upstream-updated-subscription`); remove the topic
 at zero
 ([planned breaking changes](./planned-breaking-changes.md#communityforkupstream_updated)).
+
+### `0022-migrate-legacy-credentials`
+
+[Codemod 0022](../../packages/worker/src/package-codemods/codemods/0022-migrate-legacy-credentials.ts)
+rewrites supported direct requests in non-app packages. For scoped
+`credential(key).fetch` rewrites, it adds missing `kody.credentials`
+declarations and uses the `legacy-credential-placement` host fact to check
+proposed mappings and request placement against saved credentials. It also
+proposes sealed bearer handles for supported JWT signing and OAuth token
+exchange patterns. Unsupported or unverifiable uses produce manual findings. If
+adding the first needs would leave unresolved legacy uses, the transform returns
+the original files for manual review.
+
+Run `adminPackageCodemodDryRun` with this codemod ID and review the findings and
+any `items[].ownerDetail` before applying. For manual changes, see
+[Migrate legacy credential references](../guides/credential-migration.md).
