@@ -1586,12 +1586,6 @@ export async function findSecret(
 	}
 }
 
-/**
- * One lookup for `resolveCredential`: the metadata it authorizes on, and a
- * `readValue` that decrypts only when the door calls it after authorizing.
- * Looks up stored secrets. A mapped webhook lookup can opt in to a stored
- * signing credential by ID.
- */
 async function findUsableSecretEntry(
 	input: ResolveSecretInput & { allowSigning?: boolean },
 ) {
@@ -1624,6 +1618,12 @@ export async function findSecretUseMetadata(input: ResolveSecretInput) {
 	}
 }
 
+/**
+ * One lookup for `resolveCredential`: the metadata it authorizes on, and a
+ * `readValue` that decrypts only when the door calls it after authorizing.
+ * Looks up stored secrets. A mapped webhook lookup can opt in to a stored
+ * signing credential by ID.
+ */
 export async function findSecretForUse(
 	input: ResolveSecretInput & { allowSigning?: boolean },
 ): Promise<{
