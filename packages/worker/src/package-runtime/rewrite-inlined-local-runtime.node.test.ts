@@ -71,29 +71,53 @@ export async function smokeTest() {
 `
 }
 
-test('the local inlined runtime rewrite retains a dependency’s workflow binding', async () => {
-	const source = inlinedDropboxStyleBundle()
-		.replace(
-			'var __kodyPackageRuntimeDefault',
-			`var workflows2 = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");
+test.each([
+	{ entryWorkflows: 'workflows', dependencyWorkflows: 'workflows2' },
+	{ entryWorkflows: 'workflows2', dependencyWorkflows: 'workflows' },
+	{ entryWorkflows: null, dependencyWorkflows: 'workflows' },
+])(
+	'the local inlined runtime keeps dependency $dependencyWorkflows separate from the entry default ($entryWorkflows)',
+	async ({ entryWorkflows, dependencyWorkflows }) => {
+		const source = inlinedDropboxStyleBundle()
+			.replace(
+				'var __kodyPackageRuntimeDefault',
+				`${entryWorkflows ? `var ${entryWorkflows} = __kodyCreatePackageBoundWorkflows("${packageId}");\n` : ''}
+var ${dependencyWorkflows} = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");
 var __kodyPackageRuntimeDefault`,
+			)
+			.replace(
+				'return typeof fetchFn;',
+				`return Promise.all([
+  ${dependencyWorkflows}.create({ exportName: "./wakes/tick" }),
+  __kodyPackageRuntimeDefault.workflows.create({ exportName: "./entry/tick" }),
+]);`,
+			)
+		const rewritten = await rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'published/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		})
+		expect(rewritten.packageId).toBe(packageId)
+		expect(rewritten.source).toContain(
+			`var ${dependencyWorkflows} = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");`,
 		)
-		.replace(
-			'return typeof fetchFn;',
-			'return workflows2.create({ exportName: "./wakes/tick" });',
+		expect(rewritten.source).toContain(`${dependencyWorkflows}.create(`)
+		if (entryWorkflows) {
+			expect(rewritten.source).toContain(
+				`var ${entryWorkflows} = __kodyCreatePackageBoundWorkflows("${packageId}");`,
+			)
+		} else {
+			expect(rewritten.source).toContain('workflows as __kodyShimWorkflows,')
+		}
+		const facade = rewritten.source.match(
+			/var __kodyPackageRuntimeDefault = \{([^}]+)\}/,
+		)?.[1]
+		const local = entryWorkflows ?? '__kodyShimWorkflows'
+		expect(facade).toContain(
+			local === 'workflows' ? '\n\tworkflows,' : `workflows: ${local},`,
 		)
-	const rewritten = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath: 'published/bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
-	expect(rewritten.packageId).toBe(packageId)
-	expect(rewritten.source).toContain(
-		`var workflows2 = __kodyCreatePackageBoundWorkflows("${dependencyPackageId}");`,
-	)
-	expect(rewritten.source).toContain('workflows: workflows2,')
-	expect(rewritten.source).toContain('return workflows2.create(')
-})
+	},
+)
 
 test.each([false, true])(
 	'legacy inlined runtime routes named and default workflow creates (renamed: %s)',

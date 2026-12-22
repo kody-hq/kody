@@ -892,10 +892,23 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			? realtimeFactoryName
 			: { name: realtimeFactoryName, as: realtimeFactory }
 
-	const boundWorkflows = lastBindingNameForKind(
-		input.packageBoundBindings,
-		'workflows',
-	)
+	const boundWorkflows = input.packageBoundBindings.findLast(
+		(binding) =>
+			binding.kind === 'workflows' &&
+			binding.packageId === input.packageId &&
+			!input.authorBindings.has(binding.name),
+	)?.name
+	const needsSharedWorkflowsAlias =
+		!boundWorkflows &&
+		(input.authorBindings.has('workflows') ||
+			input.packageBoundBindings.some(
+				(binding) => binding.name === 'workflows',
+			))
+	const facadeWorkflows =
+		boundWorkflows ??
+		(needsSharedWorkflowsAlias
+			? pickCollisionFreeShimLocalName('workflows', input.authorBindings)
+			: 'workflows')
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
 	oauthClientCredentials: ${oauthClientCredentials},
@@ -905,7 +918,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	kody,
 	packageContext,
 	email,
-	${boundWorkflows && boundWorkflows !== 'workflows' ? `workflows: ${boundWorkflows}` : 'workflows'},
+	${facadeWorkflows === 'workflows' ? 'workflows' : `workflows: ${facadeWorkflows}`},
 	packages,
 	events,
 	realtime: ${realtimeFactory}(${JSON.stringify(input.realtimePackageId)})(),
@@ -954,6 +967,9 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			!packageBoundEmittedNames.has(alias.name),
 	)
 	const sharedShimLocals = new Map<SharedRuntimeExportCanonical, string>()
+	if (needsSharedWorkflowsAlias && facadeLines.length > 0) {
+		sharedShimLocals.set('workflows', facadeWorkflows)
+	}
 	for (const alias of activeSharedAliases) {
 		if (sharedShimLocals.has(alias.canonical)) continue
 		sharedShimLocals.set(
