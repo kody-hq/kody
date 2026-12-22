@@ -190,12 +190,13 @@ export function MobileAppTabs({
 	}, [known, unread])
 	const organizations = session.organizations ?? []
 	// Chats and You belong to no workspace. Keep the tabs on the last one used.
-	const here = orgSlugFromPathname(pathname)
+	const pathOrg = orgSlugFromPathname(pathname)
+	const here = organizations.find((o) => o.slug === pathOrg)?.slug
 	const [recent, setRecent] = useState<string | null>(null)
-	if (here && here !== recent && organizations.some((o) => o.slug === here))
-		setRecent(here)
+	if (here && here !== recent) setRecent(here)
 	const slug = accountRailOrgSlug({
-		orgSlug: recent,
+		// The server renders once, so `recent` alone would not match on hydration.
+		orgSlug: here ?? recent,
 		organizations,
 		username: session.username,
 	})

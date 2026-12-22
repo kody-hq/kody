@@ -62,6 +62,13 @@ secrets qualify. Each use constructs a separate object. The manifest tests
 compare the result with the original schemas and check object independence.
 Startup entry and CPU limits stay the same.
 
+`originTotalServerBytes` raised from 38_150_000 to 38_250_000 for the phone apps
+([#6449](https://github.com/kody-hq/kody/pull/6449)). On the merged Chat build
+the total measured 38_179_783 bytes across 2,075 modules, against Chat's
+38_093_270. The growth is the cross-workspace inbox, the app frame and tabs,
+phone notification settings, and the Apple and Google push senders. The ceiling
+leaves about 70 KB of room. Startup entry and CPU limits stay the same.
+
 On the combined branch the homepage initially preloaded 602,531 gzip bytes. The
 route and platform now load only the shared Chat protocol on startup. Chat
 constructs its full capability schemas on demand and initializes the emoji

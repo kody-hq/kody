@@ -13,7 +13,7 @@ export type PushEnv = AppPushEnv & {
 	VAPID_SUBJECT?: string
 }
 
-export type PushNotification = {
+type PushNotification = {
 	kind: NotificationKind
 	title: string
 	body: string
