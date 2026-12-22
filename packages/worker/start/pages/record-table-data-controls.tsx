@@ -79,14 +79,13 @@ export function RecordTableDataControls({
 						render={
 							<Button
 								variant={iconOnly ? 'ghost' : 'secondary'}
-								size="xs"
+								size={iconOnly ? 'xs' : 'sm'}
 								iconOnly={iconOnly}
 								css={{
 									marginLeft: options.exportName ? undefined : 'auto',
-									'@media (any-pointer: coarse)': {
-										minHeight: 28,
-										minWidth: 28,
-									},
+									'@media (any-pointer: coarse)': iconOnly
+										? { minHeight: 28, minWidth: 28 }
+										: undefined,
 								}}
 							/>
 						}
@@ -178,7 +177,7 @@ function RecordTableExportButton({
 		<Button
 			type="button"
 			variant={iconOnly ? 'ghost' : 'secondary'}
-			size="xs"
+			size={iconOnly ? 'xs' : 'sm'}
 			iconOnly={iconOnly}
 			aria-label="Export CSV"
 			aria-busy={exporting ? 'true' : undefined}
