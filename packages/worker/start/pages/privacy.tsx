@@ -10,7 +10,7 @@ import {
 	pageHeaderCss,
 	pageTitleCss,
 	sectionTitleCss,
-	stackedPageCss,
+	readingPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { privacyRetentionPeriods } from '#universal/privacy-retention.ts'
 import { privacyLastUpdated } from '#client/routes/legal-last-updated.ts'
@@ -519,11 +519,7 @@ export function PrivacyRoute() {
 	)
 }
 
-const pageCss: CSSObject = {
-	...stackedPageCss,
-	maxWidth: '42rem',
-	margin: '0 auto',
-}
+const pageCss: CSSObject = readingPageCss
 
 const lastUpdatedCss: CSSObject = {
 	margin: 0,
