@@ -99,6 +99,8 @@ const accountSectionLedeCss: CSSObject = {
 export const accountActionsCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
+	// A text link beside a button centers on it instead of hugging its top.
+	alignItems: 'center',
 	gap: spacing.sm,
 }
 
