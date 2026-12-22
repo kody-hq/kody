@@ -1,8 +1,34 @@
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { backfillCredentialMappingHistory } from './credential-mapping-history-backfill.ts'
+
+test('only finalized historical proposal denials are summarized when the migration runs', () => {
+	using app = new DatabaseSync(':memory:')
+	const dir = new URL('../../migrations/', import.meta.url)
+	const migration = '0498-credential-mapping-decision-history.sql'
+	applyAllMigrations(app, dir, { before: migration })
+	app.exec(`
+		INSERT INTO approval_bundles (id, org_id, person_user_id, items_json, created_at)
+		VALUES ('bundle', 'org', 'person', '[]', '2025-01-01');
+		INSERT INTO credential_mapping_proposals
+		(id, org_id, package_id, person_user_id, agent_credential_kind, agent_credential_id, proposal_json, created_at)
+		VALUES ('pending', 'org', 'pkg-pending', 'person', 'cli', 'agent', '{}', '2025-01-01'),
+			('final', 'org', 'pkg-final', 'person', 'cli', 'agent', '{}', '2025-01-01');
+		INSERT INTO approval_bundle_decisions
+		(bundle_id, item_key, decision, decided_by_user_id, decided_at, finalized_at)
+		VALUES ('bundle', 'credential-picks:pending', 'denied', 'person', '2025-01-01', NULL),
+			('bundle', 'credential-picks:final', 'denied', 'person', '2025-01-01', '2025-01-01');
+	`)
+	app.exec(readFileSync(new URL(migration, dir), 'utf8'))
+	expect(
+		app
+			.prepare('SELECT package_id, kind FROM credential_mapping_decisions')
+			.all(),
+	).toEqual([{ package_id: 'pkg-final', kind: 'declined' }])
+})
 
 test('backfill walks a bounded org/time range and persists mapping decisions', async () => {
 	using app = new DatabaseSync(':memory:')

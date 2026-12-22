@@ -119,13 +119,12 @@ export async function evaluateLegacyMigration(input: {
 					proofs = (
 						await Promise.all(
 							bindings.map(async (proof) => {
-								const { needKey, legacyNeed } = proof
+								const { needKey } = proof
 								if (
 									await hasLegacyMigrationOwnerDecision(
 										env.APP_DB,
 										source,
-										needKey,
-										legacyNeed,
+										proof,
 										evidence.servingCommit,
 									)
 								) {
@@ -182,7 +181,8 @@ function migrationOutcome(
 const removalDecision = `SELECT 1 FROM credential_mapping_removals
 	WHERE package_id = ?1 AND org_id = ?2 AND need_key IN (?6, ?15)`
 const mappingDecision = `SELECT 1 FROM credential_mapping_decisions
-	WHERE org_id = ?2 AND package_id = ?1 AND need_key IN ('', ?6, ?15)`
+	WHERE org_id = ?2 AND package_id = ?1 AND need_key IN ('', ?6, ?15)
+		AND (need_key IN ('', ?6) OR kind <> 'changed' OR ?16 = 0 OR credential_refs_json IS NOT ?7)`
 const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_approvals a
 	WHERE a.package_id = ?1 AND a.org_id = ?2 AND a.source_id = ?3
 		AND a.commit_sha = ?14 AND a.need_key = ?6 AND a.approved = 0`
@@ -190,8 +190,17 @@ const pendingApprovalDecision = `SELECT 1 FROM legacy_credential_migration_appro
 async function hasLegacyMigrationOwnerDecision(
 	db: D1Database,
 	source: EntitySourceRow,
-	needKey: string,
-	legacyNeed: string,
+	{
+		needKey,
+		legacyNeed,
+		legacyMapped,
+		credentialId,
+	}: {
+		needKey: string
+		legacyNeed: string
+		legacyMapped: boolean
+		credentialId: string
+	},
 	servingCommit: string,
 ) {
 	const row = await db
@@ -206,7 +215,7 @@ async function hasLegacyMigrationOwnerDecision(
 			null,
 			null,
 			needKey,
-			null,
+			JSON.stringify([credentialId]),
 			null,
 			null,
 			null,
@@ -215,6 +224,7 @@ async function hasLegacyMigrationOwnerDecision(
 			null,
 			servingCommit,
 			legacyNeed,
+			legacyMapped ? 1 : 0,
 		)
 		.first<{ blocked: number }>()
 	return row?.blocked !== 0

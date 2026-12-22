@@ -1,3 +1,5 @@
+import { legacyMigrationOutcomeSchema } from './legacy-migration-outcomes.ts'
+
 const pageSize = 64
 const pauseMs = 2_000
 const leaseMs = 45_000
@@ -126,7 +128,9 @@ export async function backfillCredentialMappingHistory(
 				ORDER BY created_at ASC LIMIT ?4
 			), relevant AS (
 				SELECT *, (action = 'credential.mapping.update' AND resource_type = 'package')
-					OR (action = 'approval.bundle.deny' AND result = 'success') AS is_mapping,
+					OR (action = 'approval.bundle.deny' AND result = 'success')
+					OR (action = 'package.serving.legacy_credential_migration' AND resource_type = 'package'
+						AND result = 'success') AS is_mapping,
 					(result = 'success' AND resource_type IN ('credential', 'secret', 'integration') AND (
 						action IN (
 							'credential.renamed', 'credential.fields_updated', 'credential.hosts_updated',
@@ -155,6 +159,37 @@ export async function backfillCredentialMappingHistory(
 			)
 		for (const row of results) {
 			if (row.created_at >= nextCursor) break
+			if (row.action === 'package.serving.legacy_credential_migration') {
+				const details = JSON.parse(row.details_json ?? '{}')
+				const outcome = legacyMigrationOutcomeSchema.safeParse(details)
+				if (
+					outcome.success &&
+					row.resource_id &&
+					typeof details.servingCommit === 'string'
+				) {
+					statements.push(
+						db
+							.prepare(
+								`INSERT INTO legacy_credential_migration_outcomes
+						(org_id, package_id, commit_sha, need_key, details_json, recorded_at)
+						SELECT ?1, ?2, ?3, ?4, ?5, ?6 FROM credential_mapping_history_coverage
+						WHERE org_id = ?1 AND lease_id = ?7
+						ON CONFLICT DO UPDATE SET details_json = excluded.details_json,
+							recorded_at = excluded.recorded_at WHERE excluded.recorded_at > recorded_at`,
+							)
+							.bind(
+								orgId,
+								row.resource_id,
+								details.servingCommit,
+								outcome.data.needKey,
+								JSON.stringify(outcome.data),
+								row.created_at,
+								leaseId,
+							),
+					)
+				}
+				continue
+			}
 			if (row.is_policy && row.resource_id) {
 				statements.push(
 					db

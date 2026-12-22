@@ -5,7 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { backfillCredentialMappingHistory } from '#worker/credentials/credential-mapping-history-backfill.ts'
+import { seedServingCredentialHistory } from './serving-credential-history-test-fixture.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -641,83 +641,13 @@ test.each([
 		await db
 			.prepare("DELETE FROM credential_mappings WHERE id = 'explicit'")
 			.run()
-	if (
-		scenario === 'previously removed mapping' ||
-		scenario === 'previously changed mapping' ||
-		scenario === 'previously declined mapping'
+	await seedServingCredentialHistory(
+		site.env,
+		ownerId,
+		packageId,
+		now,
+		scenario,
 	)
-		await site.env.AUDIT_DB.prepare(
-			`INSERT INTO org_audit_events (id, org_id, action, resource_type, resource_id, result, details_json, created_at)
-			VALUES ('past-decision', ?, ?, ?, ?, 'success', ?, ?)`,
-		)
-			.bind(
-				ownerId,
-				scenario === 'previously declined mapping'
-					? 'approval.bundle.deny'
-					: 'credential.mapping.update',
-				scenario === 'previously declined mapping'
-					? 'approval_bundle'
-					: 'package',
-				packageId,
-				JSON.stringify(
-					scenario === 'previously declined mapping'
-						? { type: 'credential-picks', packageId }
-						: {
-								needKey: 'mail',
-								afterCredentialIds:
-									scenario === 'previously removed mapping' ? null : ['old'],
-							},
-				),
-				now,
-			)
-			.run()
-	if (scenario === 'declined mapping') {
-		await db
-			.prepare(`INSERT INTO credential_mapping_proposals
-			(id, org_id, package_id, person_user_id, agent_credential_kind, agent_credential_id, proposal_json, created_at)
-			VALUES ('proposal', ?, ?, 'person-owner', 'cli', 'agent', '{}', ?)`)
-			.bind(ownerId, packageId, now)
-			.run()
-		await db
-			.prepare(`INSERT INTO approval_bundles (id, org_id, person_user_id, items_json, created_at)
-			VALUES ('bundle', ?, 'person-owner', '[]', ?)`)
-			.bind(ownerId, now)
-			.run()
-		await db
-			.prepare(`INSERT INTO approval_bundle_decisions
-			(bundle_id, item_key, decision, decided_by_user_id, decided_at, finalized_at)
-			VALUES ('bundle', 'credential-picks:proposal', 'denied', 'person-owner', ?, NULL)`)
-			.bind(now)
-			.run()
-		await db
-			.prepare(
-				"UPDATE approval_bundle_decisions SET finalized_at = ? WHERE bundle_id = 'bundle'",
-			)
-			.bind(now)
-			.run()
-	}
-	if (
-		scenario === 'previously removed mapping' ||
-		scenario === 'previously changed mapping' ||
-		scenario === 'previously declined mapping'
-	) {
-		await backfillCredentialMappingHistory(site.env, ownerId)
-		await db
-			.prepare(
-				"UPDATE credential_mapping_history_coverage SET next_batch_at = '' WHERE org_id = ?",
-			)
-			.bind(ownerId)
-			.run()
-		expect(
-			await backfillCredentialMappingHistory(site.env, ownerId),
-		).toMatchObject({ complete: true })
-	} else {
-		await db
-			.prepare(`INSERT INTO credential_mapping_history_coverage (org_id, cutoff_at, complete_at)
-			VALUES (?, ?, ?)`)
-			.bind(ownerId, now, now)
-			.run()
-	}
 	if (scenario === 'pending owner approval')
 		await db
 			.prepare(

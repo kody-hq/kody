@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { backfillCredentialMappingHistory } from '#worker/credentials/credential-mapping-history-backfill.ts'
 import {
 	planServingLegacyMigrationApprovals,
 	servingLegacyMigrationPublishFields,
@@ -245,6 +246,10 @@ test('publish diagnostics preserve the newest event per need after outbox delive
 			},
 		})
 		plan.payload.createdAt = `2020-01-${day}T00:00:00.000Z`
+		if (needKey === 'delivered-newest' && newest) {
+			await deliverOrgAuditOutboxPayload(writer.db, plan.payload)
+			continue
+		}
 		await orgAuditOutboxInsertStatement(writer.appDb, plan).run()
 		if (delivery === 'delivered') {
 			await deliverOrgAuditOutboxPayload(writer.db, plan.payload)
@@ -253,6 +258,15 @@ test('publish diagnostics preserve the newest event per need after outbox delive
 				.bind(plan.outboxId)
 				.run()
 		}
+	}
+	const backfillEnv = { ...env, AUDIT_DB: writer.db }
+	for (let i = 0; i < 3; i++) {
+		await writer.appDb
+			.prepare(
+				"UPDATE credential_mapping_history_coverage SET next_batch_at = ''",
+			)
+			.run()
+		await backfillCredentialMappingHistory(backfillEnv, orgId)
 	}
 	const fields = await servingLegacyMigrationPublishFields({
 		env,
