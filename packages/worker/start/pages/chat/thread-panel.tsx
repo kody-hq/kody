@@ -128,7 +128,8 @@ export function ThreadPanel({
 			size="md"
 			onClose={onClose}
 			css={{
-				containerName: 'chat',
+				// The dialog renders outside the room's composer container.
+				containerName: 'chat composer',
 				containerType: 'inline-size',
 				color: colors.text,
 			}}

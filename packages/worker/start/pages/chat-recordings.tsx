@@ -43,12 +43,17 @@ export function Recording({
 	const [failed, setFailed] = useState(false)
 	const player = useRef<HTMLMediaElement | null>(null)
 	const [playError, setPlayError] = useState(false)
-	async function playFrom(ms: number) {
+	async function playFrom(ms?: number) {
 		const media = player.current
 		if (!media) return
 		try {
+			const seconds = ms === undefined ? media.currentTime : ms / 1000
 			setPlayError(false)
-			media.currentTime = ms / 1000
+			if (failed) {
+				setFailed(false)
+				media.load()
+			}
+			if (Number.isFinite(seconds)) media.currentTime = seconds
 			await media.play()
 		} catch {
 			setPlayError(true)
@@ -79,6 +84,7 @@ export function Recording({
 		},
 		'aria-label': label,
 		controls: true,
+		hidden: failed,
 		preload: 'none' as const,
 		onError: () => setFailed(true),
 	}
@@ -136,8 +142,6 @@ export function Recording({
 						value={event.streamId}
 					/>
 				</Inline>
-			) : failed ? (
-				<span css={muted}>This browser couldn’t play the recording.</span>
 			) : video ? (
 				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
 				<video
@@ -153,6 +157,17 @@ export function Recording({
 				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
 				<audio {...props} css={{ width: 'min(100%,28rem)' }} />
 			)}
+			{failed ? (
+				<Inline gap="sm" css={muted}>
+					<span role="status">
+						Couldn’t load this recording. If your session expired, sign in
+						again.
+					</span>
+					<Button size="xs" variant="secondary" onClick={() => void playFrom()}>
+						Retry playback
+					</Button>
+				</Inline>
+			) : null}
 			{transcript && transcript.sourceStreamId === event.streamId ? (
 				<Captions
 					key={transcript.streamId}
@@ -162,7 +177,7 @@ export function Recording({
 					playFrom={failed ? undefined : playFrom}
 				/>
 			) : null}
-			{playError ? (
+			{playError && !failed ? (
 				<ChatError message="Couldn’t jump to that time. Try the recording controls." />
 			) : null}
 		</Stack>

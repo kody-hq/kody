@@ -123,6 +123,14 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await expect(mobileThread.getByRole('log')).toContainText(
 			'Keep the pier dark.',
 		)
+		// A narrow thread must leave the recording controls clear, even on a
+		// device with a keyboard and a fine pointer.
+		await expect(
+			mobileThread.getByText('Shift + Enter for a new line'),
+		).toBeHidden()
+		await expect(
+			mobileThread.getByRole('button', { name: 'Record video clip' }),
+		).toBeVisible()
 		await mobileThread.getByRole('button', { name: /Reply to / }).click()
 		await mobileThread
 			.getByRole('textbox', { name: 'Reply in thread' })
@@ -414,4 +422,29 @@ test('a browser tab stays private until confirmation and its thread survives the
 		'Look at the timing here.',
 	)
 	await expect(dialog.getByLabel('Download recording')).toBeVisible()
+	// A failed private asset request should be recoverable without abandoning
+	// the discussion or the text already typed into the composer.
+	const draft = dialog.getByRole('textbox', { name: 'Reply in thread' })
+	await draft.fill('One more pass')
+	const playback = dialog.getByLabel(username + '’s video recording')
+	await page.route(
+		'**/chat-assets/**',
+		(route) => route.fulfill({ status: 404 }),
+		{
+			times: 1,
+		},
+	)
+	await playback.evaluate(async (video: HTMLVideoElement) => {
+		video.muted = true
+		await video.play().catch(() => {})
+	})
+	await dialog
+		.getByRole('button', { name: 'Retry playback' })
+		.click({ timeout: 5000 })
+	await expect
+		.poll(() =>
+			playback.evaluate((video: HTMLVideoElement) => video.currentTime),
+		)
+		.toBeGreaterThan(0)
+	await expect(draft).toHaveValue('One more pass')
 })
