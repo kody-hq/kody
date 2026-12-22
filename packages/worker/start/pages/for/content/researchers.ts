@@ -1,7 +1,7 @@
 import type { Solution } from '../content.ts'
 
 export const solution = {
-	lead: 'Click a dot and see the original image. Ask your AI agent to build that link for every figure with Kody. Add the tank logs and you can see why fish 19 stands out.',
+	lead: 'Choose a fish below the plot to see its original image. Ask your AI agent to build that link for every figure with Kody. Add the tank logs and you can see why fish 19 stands out.',
 	ledger: {
 		rows: [
 			{
