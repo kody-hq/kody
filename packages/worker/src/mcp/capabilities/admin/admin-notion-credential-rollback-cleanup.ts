@@ -67,7 +67,7 @@ export const adminNotionCredentialRollbackCleanupCapability =
 			const audit = planOrgAuditOutbox(
 				{
 					actorUserId: actor.userId,
-					actorUsername: actor.username,
+					actorUsername: actor.username ?? null,
 					credentialKind: ctx.callerContext.request?.credential.kind ?? null,
 					credentialId: ctx.callerContext.request?.credential.id ?? null,
 				},
