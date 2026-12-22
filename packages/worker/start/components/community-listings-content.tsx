@@ -366,7 +366,7 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 	const showSort = !emptyCatalog
 
 	return (
-		<div data-testid="community-listings-frame">
+		<div data-testid="community-listings-frame" css={listingsFrameCss}>
 			{renderCommunityBrowseToolbar({
 				query,
 				sort,
@@ -438,8 +438,15 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 
 /* ---------- styles ---------- */
 
+const sectionGap = `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm}))`
+
+/* The frame keeps the header gap even when no toolbar renders. */
+const listingsFrameCss = {
+	marginTop: sectionGap,
+	'& > :first-child': { marginTop: 0 },
+} satisfies CSSObject
+
 const browseToolbarCss = {
-	margin: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
 	display: 'flex',
 	flexDirection: 'column' as const,
 	gap: spacing.md,
