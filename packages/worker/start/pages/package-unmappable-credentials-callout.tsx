@@ -23,7 +23,10 @@ export function PackageUnmappableCredentialsCallout(props: {
 }) {
 	if (!props.notice) return null
 	const paragraphs = splitNoticeParagraphs(props.notice)
-	const credentialsUnchecked = /could not be checked/i.test(props.notice)
+	const credentialsUnchecked =
+		/has unmappable credentials: its credentials could not be checked just now\./i.test(
+			paragraphs[0] ?? '',
+		)
 	const summaryLead = credentialsUnchecked
 		? "This package's credentials could not be checked just now, so only org Owners can change or publish it"
 		: 'This package uses unmappable org credentials, so only org Owners can change or publish it'

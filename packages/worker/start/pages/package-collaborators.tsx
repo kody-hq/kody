@@ -766,7 +766,10 @@ export function PackageCollaboratorsRoute({
 					notice={view?.unmappableCredentials?.notice}
 					hasAllowableGrant={
 						view?.unmappableCredentials?.canAllowChanges === true &&
-						view.collaborators.some(
+						(showAllCollaborators
+							? view.collaborators
+							: view.collaborators.slice(0, collaboratorPreviewCount)
+						).some(
 							(collaborator) =>
 								Boolean(collaborator.unmappableCredentialWarning) &&
 								(collaborator.subjectType === 'user' ||

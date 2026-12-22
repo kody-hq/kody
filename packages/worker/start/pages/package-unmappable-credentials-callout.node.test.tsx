@@ -88,6 +88,23 @@ test('reports fail-closed credential check errors accurately instead of claiming
 	expect(html).not.toContain('This package uses unmappable org credentials')
 })
 
+test('does not misclassify a credential whose name contains "could not be checked"', async () => {
+	const namedNotice = unmappableCredentialOwnerNotice({
+		packageLabel: 'This package',
+		credentials: [
+			{
+				needKey: 'api',
+				credentialName: 'could not be checked',
+				reason: 'unmappable',
+			},
+		],
+	})
+	const html = await renderStartPage(
+		<PackageUnmappableCredentialsCallout notice={namedNotice} />,
+	)
+	expect(html).toContain('This package uses unmappable org credentials')
+})
+
 test('splits the owner notice into three readable detail paragraphs', () => {
 	const paragraphs = splitNoticeParagraphs(sampleNotice)
 	expect(paragraphs).toHaveLength(3)

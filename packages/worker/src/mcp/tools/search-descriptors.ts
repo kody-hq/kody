@@ -57,6 +57,7 @@ const genericHostSetupWords = new Set([
 	'agent',
 	'an',
 	'app',
+	'as',
 	'assistant',
 	'can',
 	'cli',
@@ -90,6 +91,7 @@ const genericHostSetupWords = new Set([
 	'the',
 	'to',
 	'up',
+	'using',
 	'web',
 	'with',
 	'your',
@@ -117,11 +119,16 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 	) {
 		return undefined
 	}
+	const mentionsKody = containsSearchPhrase(query, 'kody')
 	const kodyConnectionTarget =
-		/\b(?:add|connect(?:ing)?|set up|setup|install(?:ing)?) (.+?) (?:to|into|with|in) kody\b/.exec(
-			query,
-		)?.[1] ??
-		/\b(?:add|connect(?:ing)?) kody (?:to|with) (.+?)$/.exec(query)?.[1]
+		mentionsKody && query.length <= 256
+			? (/\b(?:add|connect(?:ing)?|set up|setup|install(?:ing)?) (.+?) (?:to|into|with|in) kody\b/.exec(
+					query,
+				)?.[1] ??
+				/\b(?:add|connect(?:ing)?|set up|setup|install(?:ing)?) kody (?:to|with) (.+?)$/.exec(
+					query,
+				)?.[1])
+			: undefined
 	const targetHost = kodyConnectionTarget
 		? findOnboardingHost(kodyConnectionTarget)
 		: undefined
@@ -133,7 +140,6 @@ function buildOnboardingGuidance(input: SearchGuidanceContext) {
 		return undefined
 	}
 	const host = targetHost ?? findOnboardingHost(query)
-	const mentionsKody = containsSearchPhrase(query, 'kody')
 	if (!host && !mentionsKody && !isBareOnboardingQuery(query)) {
 		return undefined
 	}

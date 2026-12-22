@@ -150,6 +150,8 @@ test.each([
 	['After using ChatGPT, set up Kody in Claude Code', '/with/claude-code'],
 	['Grok CLI setup', '/onboarding/step-1/grok-cli'],
 	['Grok.com setup', '/with/grok'],
+	['How do I get started using Cursor?', '/with/cursor'],
+	['Set up Claude Desktop as my assistant', '/with/claude'],
 ])(
 	'meta search points "%s" to official connection guidance',
 	async (query, hostPath) => {
@@ -187,6 +189,7 @@ test.each([
 	'Set up a remote MCP server in Kody',
 	'Connect Kody to my MCP server',
 	'Connect Kody to a remote MCP server',
+	'Set up Kody with a remote MCP server',
 	'Set up a job in Kody',
 	'Set up a webhook in Kody',
 	'Set up email in Kody',
