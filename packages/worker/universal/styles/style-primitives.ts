@@ -940,6 +940,9 @@ export const nativeDisclosureCss = {
 		width: 'fit-content',
 		fontSize: typography.fontSize.sm,
 	},
+	// A link inside a sentence keeps the sentence's size; only standalone
+	// links (a "Read more" on its own line) drop to the small size.
+	'& p a, & li a': { fontSize: 'inherit' },
 }
 
 export const fieldCss = {
