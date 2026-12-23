@@ -2753,7 +2753,6 @@ html.js .landing-testimonials-nav {
 }
 
 html.js .landing-testimonials-track {
-	position: relative;
 	display: grid;
 	grid-template: 1fr / 100%;
 	gap: 0;
@@ -2762,23 +2761,6 @@ html.js .landing-testimonials-track {
 html.js .landing-testimonial-card:not([hidden]) {
 	display: flex;
 	flex-direction: column;
-}
-
-/* Keep the native strip's tallest row when the pager loads or changes
-   pages. Inactive cards size the grid but cannot receive focus or input. */
-html.js
-	.landing-testimonials-marquee[data-mode='manual']
-	.landing-testimonial-card {
-	grid-area: 1 / 1;
-}
-
-html.js
-	.landing-testimonials-marquee[data-mode='manual']
-	.landing-testimonial-card[hidden] {
-	display: flex;
-	flex-direction: column;
-	visibility: hidden;
-	pointer-events: none;
 }
 
 html.js .landing-testimonial-person {

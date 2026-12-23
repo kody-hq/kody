@@ -83,12 +83,12 @@ characters and keeps a domain compact only when it saves at least 4,096
 characters. The same build measured 38_057_794 bytes with 235 fewer generated
 functions. The domain equality and independence checks still apply.
 
-Homepage preloads on this branch initially measured 601,258 gzip bytes. The
-native list of testimonials renders with the page. Motion controls load near the
-viewport. The native list and reduced-motion pager reserve the same height. The
-pager waits for an active swipe, momentum and scroll snapping to finish before
-taking over. After rebasing on `a32eb6672`, the homepage measured 598,876 gzip
-bytes and the server build measured 38_068_170 bytes. All budgets are unchanged.
+After merging `525aa7a78`, homepage preloads measured 600,225 gzip bytes even
+with the testimonial carousel loaded on demand. Moving the portal and
+positioning code for editor tooltips to the existing ControlTooltip module saved
+20,037 gzip bytes. Inline hints like the Copy button still use Tooltip. With the
+original carousel restored, the homepage measured 582,711 gzip bytes and the
+server build measured 37_630_619 bytes. All budgets are unchanged.
 
 ## platform
 

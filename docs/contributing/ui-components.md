@@ -311,6 +311,10 @@ it until the pointer or focus leaves.
   never show it.
 - `CopyTextButton` takes `tooltip={{ id, text }}` instead.
 
+For a control inside a clipped editor toolbar, use `ControlTooltip` from
+`start/components/control-tooltip.tsx`. Its popup renders in a portal. Keep the
+positioning dependency there so pages with only inline hints can skip it.
+
 ## Tabs
 
 `start/components/tabs.tsx`
