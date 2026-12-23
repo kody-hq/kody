@@ -125,7 +125,10 @@ export function useWorkspaceShortcuts(
 	const checkedAt = useRef(0)
 	const [expired, setExpired] = useState<string | null>(null)
 	useExternalInstanceSync(() => {
-		if (isSuccess && !isPlaceholderData) checkedAt.current = dataUpdatedAt
+		if (!isSuccess || isPlaceholderData) return
+		checkedAt.current = dataUpdatedAt
+		// A newer check restarts the deadline for every path.
+		setExpired(null)
 	}, [isSuccess, isPlaceholderData, dataUpdatedAt])
 	useResourceLifetime(() => {
 		if (!isPlaceholderData) return () => {}

@@ -11,6 +11,7 @@ import {
 	useState,
 	type ReactNode,
 	type ContextType,
+	type DragEvent,
 } from 'react'
 import { WorkspaceGuideContext } from '../workspace-guide.ts'
 import { NavigationTip } from './workspace-navigation-guide.tsx'
@@ -243,6 +244,12 @@ const reorderItemCss: CSSObject = {
 	'&[data-drop="after"]::before': { display: 'block', bottom: -1 },
 }
 
+/** Before item `index` in its upper half, after it in its lower half. */
+function dropSlot(event: DragEvent<HTMLElement>, index: number) {
+	const box = event.currentTarget.getBoundingClientRect()
+	return event.clientY < box.top + box.height / 2 ? index : index + 1
+}
+
 function moveKey(keys: Array<string>, key: string, to: number) {
 	const next = keys.filter((other) => other !== key)
 	next.splice(Math.max(0, Math.min(to, next.length)), 0, key)
@@ -282,15 +289,16 @@ function ReorderableNavLinks({
 					if (dragging === null) return
 					event.preventDefault()
 					event.dataTransfer.dropEffect = 'move'
-					const box = event.currentTarget.getBoundingClientRect()
-					setSlot(event.clientY < box.top + box.height / 2 ? index : index + 1)
+					setSlot(dropSlot(event, index))
 				}}
 				onDrop={(event) => {
-					if (dragging === null || slot === null) return
+					if (dragging === null) return
 					event.preventDefault()
+					// Read the slot from where it lands: a refresh can change the
+					// list after the last dragover, or drop the dragged pin.
+					const to = dropSlot(event, index)
 					const from = keys.indexOf(dragging)
-					// A refresh can drop the dragged pin before it lands.
-					if (from !== -1) commit(dragging, slot > from ? slot - 1 : slot)
+					if (from !== -1) commit(dragging, to > from ? to - 1 : to)
 					finish()
 				}}
 				data-drop={
