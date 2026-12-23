@@ -659,6 +659,7 @@ export async function ticketFetch(
 	sleep: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) =>
 		delay(ms, undefined, { signal }),
 ) {
+	const signal = init.signal ?? undefined
 	const method = (init.method ?? 'GET').toUpperCase()
 	const replaySafe =
 		(method === 'GET' && suffix === '') ||
@@ -667,6 +668,7 @@ export async function ticketFetch(
 			!(init.body instanceof ReadableStream)) ||
 		(method === 'POST' && suffix === '/seal' && typeof init.body === 'string')
 	for (let attempt = 0; ; attempt++) {
+		signal?.throwIfAborted()
 		const response = await fetchFn(`${ticket.uploadUrl}${suffix}`, {
 			...init,
 			redirect: 'error',
@@ -695,7 +697,13 @@ export async function ticketFetch(
 			const waitMs =
 				parseRetryAfterMs(response.headers.get('retry-after')) ??
 				1_000 * 2 ** attempt
-			await sleep(Math.min(waitMs, 5_000), init.signal ?? undefined)
+			signal?.throwIfAborted()
+			try {
+				await sleep(Math.min(waitMs, 5_000), signal)
+			} catch (error) {
+				signal?.throwIfAborted()
+				throw error
+			}
 			continue
 		}
 		const message =
@@ -717,6 +725,7 @@ async function uploadPublishBuildChunks(
 	fetchFn: typeof fetch,
 	ticket: PublishBuildTicket,
 	pending: Map<string, Uint8Array>,
+	signal?: AbortSignal,
 ) {
 	const chunks = pending.entries()
 	let failed = false
@@ -730,6 +739,7 @@ async function uploadPublishBuildChunks(
 					method: 'PUT',
 					headers: { 'content-type': 'application/octet-stream' },
 					body: chunk,
+					...(signal ? { signal } : {}),
 				})
 			} catch (error) {
 				failed = true
@@ -869,7 +879,8 @@ export async function runLocalPublishBuild(input: {
 	}
 	const buildMs = Date.now() - started
 	input.signal?.throwIfAborted()
-	const status = await ticketFetch(fetchFn, input.ticket, '')
+	const requestInit = input.signal ? { signal: input.signal } : {}
+	const status = await ticketFetch(fetchFn, input.ticket, '', requestInit)
 	const uploaded = new Set(
 		Array.isArray(status.body.uploaded_chunks)
 			? (status.body.uploaded_chunks as Array<string>)
@@ -913,9 +924,10 @@ export async function runLocalPublishBuild(input: {
 		})
 	}
 	input.signal?.throwIfAborted()
-	await uploadPublishBuildChunks(fetchFn, input.ticket, pending)
+	await uploadPublishBuildChunks(fetchFn, input.ticket, pending, input.signal)
 	input.signal?.throwIfAborted()
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
+		...requestInit,
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({

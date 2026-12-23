@@ -103,6 +103,33 @@ test('ticket fetch reports the final 503 and its request ID after two retries', 
 	}
 })
 
+test(
+	'ticket fetch stops during retry backoff when aborted',
+	{ timeout: 1000 },
+	async () => {
+		const controller = new AbortController()
+		const reason = new Error('Publish build cancelled')
+		let requests = 0
+		await assert.rejects(
+			ticketFetch(
+				async () => {
+					requests++
+					setImmediate(() => controller.abort(reason))
+					return new Response(null, {
+						status: 503,
+						headers: { 'Retry-After': '5' },
+					})
+				},
+				uploadTicket,
+				'/seal',
+				{ method: 'POST', body: '{}', signal: controller.signal },
+			),
+			(error) => error === reason,
+		)
+		assert.equal(requests, 1)
+	},
+)
+
 test('ticket fetch does not replay asset requests or origin resource limits', async () => {
 	for (const [suffix, init, reason] of [
 		['/assets/seal', { method: 'POST' }, 'origin_unreachable'],
@@ -437,6 +464,30 @@ test('local publish build uploads content-addressed chunks and seals the manifes
 		'index.ts',
 		'package.json',
 	])
+})
+
+test('local publish build forwards cancellation to status, chunks, and seal', async (t) => {
+	const { dir, commit } = repo({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const controller = new AbortController()
+	const server = fakeServer()
+	const methods: Array<string> = []
+	await runLocalPublishBuild({
+		dir,
+		ticket: ticket(commit),
+		apiUrl: 'https://kody.test',
+		signal: controller.signal,
+		fetchFn: (url, init) => {
+			assert.equal(init?.signal, controller.signal)
+			methods.push(init?.method ?? 'GET')
+			return server.fetchFn(url, init)
+		},
+		loadBuilder: fakeBuilder,
+	})
+	assert.deepEqual(methods, ['GET', 'PUT', 'POST'])
 })
 
 test('a nested publish build filters only the pinned source root', async (t) => {
