@@ -22,6 +22,8 @@ export type UserAvatarProps = {
 	avatarUrl: string | null
 	size: UserAvatarSize
 	testId?: string
+	/** Stable collaborator color for initials when no photo is available. */
+	tint?: string
 	/**
 	 * `well` is the redesign's avatar well , page surface behind a hairline
 	 * ring, initials in the display face and the accent colour. It has to be a
@@ -107,8 +109,14 @@ export function UserAvatar(props: UserAvatarProps) {
 				display: 'inline-flex',
 				alignItems: 'center',
 				justifyContent: 'center',
-				backgroundColor: fill,
-				color: well ? colors.primaryText : colors.textMuted,
+				backgroundColor: props.tint
+					? `color-mix(in srgb, ${props.tint} 16%, ${colors.surface})`
+					: fill,
+				color: props.tint
+					? `color-mix(in srgb, ${props.tint} 45%, ${colors.text})`
+					: well
+						? colors.primaryText
+						: colors.textMuted,
 				fontFamily: well ? typography.fontFamilyDisplay : undefined,
 				fontWeight: well ? 700 : typography.fontWeight.semibold,
 				lineHeight: 1,

@@ -73,6 +73,7 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Will this framing work with the score?')
 	await message.press('Enter')
+	await page.getByRole('article').hover()
 	await page.getByRole('button', { name: /Start a thread on / }).click()
 	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
 	await reply.pressSequentially(
@@ -95,7 +96,18 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 			buffer: Buffer.from(image, 'base64'),
 		})),
 	)
-	await dialog.getByRole('button', { name: 'Ask a question' }).click()
+	const preview = dialog.getByRole('button', { name: 'Preview framed.png' })
+	await preview.click()
+	const picture = page.getByRole('dialog', { name: 'framed.png' })
+	await expect(
+		picture.getByRole('img', { name: 'framed.png' }),
+	).toBeInViewport()
+	await picture.getByRole('button', { name: 'Close' }).click()
+	await expect(reply).toHaveValue(
+		'@' + username + ' Which portrait should we use?',
+	)
+	await dialog.getByRole('button', { name: 'Message tools' }).click()
+	await page.getByRole('menuitem', { name: 'Ask a question' }).click()
 	const ask = page.getByRole('dialog', { name: 'Ask a question' })
 	await ask.getByPlaceholder('@username').fill(username)
 	await ask.getByLabel('Choice 1').fill('Framed')
@@ -190,6 +202,14 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		.getByRole('button', { name: 'Close', exact: true })
 		.last()
 		.click()
+	await expect(
+		page.getByRole('complementary', { name: 'Room participants' }),
+	).toHaveCount(0)
+	await page.getByRole('button', { name: 'Show participants' }).click()
+	await expect(
+		page.getByRole('complementary', { name: 'Room participants' }),
+	).toBeVisible()
+	await page.getByRole('button', { name: 'Hide participants' }).click()
 	await page.getByRole('button', { name: 'Invite people' }).click()
 	await dialog.getByPlaceholder('@username').fill(partner.username)
 	await dialog.getByRole('button', { name: 'Invite', exact: true }).click()
@@ -263,7 +283,8 @@ test('a partner in another workspace reviews a file, answers in real time and re
 				mimeType: 'text/plain',
 				buffer: Buffer.from('gold, coral, violet'),
 			})
-		await page.getByRole('button', { name: 'Ask a question' }).click()
+		await page.getByRole('button', { name: 'Message tools' }).click()
+		await page.getByRole('menuitem', { name: 'Ask a question' }).click()
 		await dialog.getByPlaceholder('@username').fill(partner.username)
 		await dialog.getByLabel('Choice 1').fill('Use dusk')
 		await dialog.getByLabel('Choice 2').fill('Try dawn')
@@ -287,6 +308,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 
 		// The thread and the room have independent composers and share one connection.
 		await message.fill('Keep this draft in the room')
+		await page.getByRole('article').hover()
 		await page.getByRole('button', { name: /Start a thread on / }).click()
 		const thread = page.getByRole('dialog', { name: 'Thread' })
 		const ownerReply = thread.getByRole('textbox', { name: 'Reply in thread' })
@@ -307,12 +329,14 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		)
 		// A narrow thread must leave the recording controls clear, even on a
 		// device with a keyboard and a fine pointer.
+		const tools = mobileThread.getByRole('button', { name: 'Message tools' })
+		await tools.click()
 		await expect(
-			mobileThread.getByText('Shift + Enter for a new line'),
-		).toBeHidden()
-		await expect(
-			mobileThread.getByRole('button', { name: 'Record video clip' }),
-		).toBeVisible()
+			mobile.getByRole('menuitem', { name: 'Record video clip' }),
+		).toBeInViewport()
+		await mobile.keyboard.press('Escape')
+		await expect(tools).toBeFocused()
+		await mobileThread.getByRole('log').getByRole('article').last().hover()
 		await mobileThread.getByRole('button', { name: /Reply to / }).click()
 		await mobileThread
 			.getByRole('textbox', { name: 'Reply in thread' })
@@ -385,20 +409,29 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await mobile.getByRole('button', { name: 'Show participants' }).click()
 		const people = mobile.getByRole('dialog', { name: 'Participants' })
 		await expect(
-			people.getByRole('button', { name: 'Delete conversation' }),
+			people.getByText(owner.username, { exact: true }),
+		).toBeVisible()
+		await people.getByRole('button', { name: 'Hide participants' }).click()
+		await mobile
+			.getByRole('button', { name: /Conversation options for/ })
+			.click()
+		await expect(
+			mobile.getByRole('menuitem', { name: 'Delete conversation' }),
 		).toHaveCount(0)
-		await people.getByRole('button', { name: 'Leave conversation' }).click()
+		await mobile.getByRole('menuitem', { name: 'Leave conversation' }).click()
 		await mobile
 			.getByRole('alertdialog')
 			.getByRole('button', { name: 'Leave conversation' })
 			.click()
 		await expect(mobile).not.toHaveURL(/\?room=/)
 		await expect(page.getByText('1 online', { exact: true })).toBeVisible()
-		await page.getByRole('button', { name: 'Delete conversation' }).click()
+		await page.getByRole('button', { name: /Conversation options for/ }).click()
+		await page.getByRole('menuitem', { name: 'Delete conversation' }).click()
 		const confirmation = page.getByRole('alertdialog')
 		await confirmation.getByRole('button', { name: 'Cancel' }).click()
 		await expect(page.getByLabel('Download recording')).toBeVisible()
-		await page.getByRole('button', { name: 'Delete conversation' }).click()
+		await page.getByRole('button', { name: /Conversation options for/ }).click()
+		await page.getByRole('menuitem', { name: 'Delete conversation' }).click()
 		await confirmation
 			.getByRole('button', { name: 'Delete for everyone' })
 			.click()
@@ -476,6 +509,7 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		await expect(message).toHaveValue(draft)
 		expect(sends).toBe(2)
 		const posted = history.getByRole('article').filter({ hasText: sent })
+		await posted.hover()
 		await posted.hover()
 		await posted.getByRole('button', { name: 'Add reaction' }).click()
 		await posted.getByRole('button', { name: 'Thumbs up' }).click()
@@ -674,8 +708,8 @@ test('a historical transcript stays inert, loads on demand and starts a real thr
 	await dialog.getByLabel('Room name').fill('Private archive')
 	await dialog.getByRole('button', { name: 'Create room' }).click()
 	await expect(page).toHaveURL(/\?room=/)
-	await page.getByRole('button', { name: 'Show participants' }).click()
-	await dialog.getByRole('button', { name: 'Import transcript' }).click()
+	await page.getByRole('button', { name: /Conversation options for/ }).click()
+	await page.getByRole('menuitem', { name: 'Import transcript' }).click()
 	const form = page.getByRole('dialog', { name: 'Import transcript' })
 	const source =
 		'Archivist: @' +
@@ -739,4 +773,196 @@ test('a historical transcript stays inert, loads on demand and starts a real thr
 	)
 	await thread.getByRole('button', { name: 'Close thread' }).click()
 	await expect(log.getByRole('button', { name: '1 reply' })).toBeVisible()
+})
+
+test.describe('touch conversations', () => {
+	test.use({ hasTouch: true, viewport: { width: 320, height: 640 } })
+	test('message tools, search and exact reply links work without hover', async ({
+		page,
+		seedE2eUser,
+		login,
+	}) => {
+		const username = 'writer-' + randomUUID().slice(0, 8)
+		const owner = await seedE2eUser({
+			username,
+			email: username + '@example.com',
+		})
+		optIntoExperiments(owner.email)
+		await login({ ...owner, mode: 'login' })
+		await page.goto('/@' + username + '/-/chat')
+		await waitForClientHydration(page)
+		await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+		await page.getByRole('button', { name: 'Create room', exact: true }).tap()
+		const dialog = page.getByRole('dialog')
+		await dialog.getByLabel('Room name').fill('Island crossings')
+		await dialog.getByRole('button', { name: 'Create room' }).tap()
+		const editor = page.getByRole('textbox', { name: 'Message', exact: true })
+		await editor.fill('Ferry schedule')
+		await page.setViewportSize({ width: 568, height: 320 })
+		const workspace = page.getByRole('complementary', {
+			name: 'Workspace navigation',
+		})
+		const sections = workspace.locator('summary').first()
+		await sections.tap()
+		await expect(
+			workspace.getByRole('link', { name: 'Overview', exact: true }),
+		).toBeInViewport()
+		await sections.tap()
+		await expect(editor).toBeInViewport()
+		await expect
+			.poll(() => page.getByRole('log').evaluate((node) => node.clientHeight))
+			.toBeGreaterThanOrEqual(72)
+		await page.setViewportSize({ width: 320, height: 640 })
+		await editor.press('Enter')
+		await expect(editor).toHaveValue('Ferry schedule\n')
+		await page.getByRole('button', { name: 'Send message' }).tap()
+		const post = page.getByRole('log').getByRole('article').first()
+		await post.getByRole('button', { name: 'Message actions' }).tap()
+		await post.getByRole('button', { name: /Start a thread/ }).tap()
+		const thread = page.getByRole('dialog', { name: 'Thread' })
+		await thread
+			.getByRole('textbox', { name: 'Reply in thread' })
+			.fill('Meet at the north dock.')
+		await thread.getByRole('button', { name: 'Send reply' }).tap()
+		const reply = thread.getByRole('log').getByRole('article')
+		await reply.getByRole('button', { name: 'Message actions' }).tap()
+		await reply.getByRole('button', { name: 'Copy message link' }).tap()
+		await expect(
+			reply.getByRole('button', { name: 'Link copied' }),
+		).toBeVisible()
+		const link = await page.evaluate(() => navigator.clipboard.readText())
+		expect(new URL(link).searchParams.get('focus')).toMatch(
+			/^thread-\d+-message-\d+$/,
+		)
+		await thread.getByRole('button', { name: 'Close thread' }).tap()
+		const history = page.getByRole('log')
+		for (let i = 1; i <= 8; i++) {
+			const body =
+				'Crossing ' + i + ' departs from the west pier in the afternoon.'
+			await editor.fill(body)
+			await page.getByRole('button', { name: 'Send message' }).tap()
+			await expect(history.getByText(body)).toBeVisible()
+		}
+		const draft =
+			'Unsent note about what we should pack for the boat ride tomorrow.'
+		await editor.fill(draft)
+		// Measuring a wrapped draft must not move the reader off the latest post.
+		for (const width of [375, 320]) {
+			await page.setViewportSize({ width, height: 568 })
+			await expect
+				.poll(() =>
+					history.evaluate(
+						(node) => node.scrollHeight - node.scrollTop - node.clientHeight,
+					),
+				)
+				.toBeLessThan(2)
+		}
+		const options = page.getByRole('button', {
+			name: /Conversation options for/,
+		})
+		await options.tap()
+		await page.getByRole('menuitem', { name: 'Find messages' }).tap()
+		const find = page.getByRole('dialog', { name: 'Find messages' })
+		const search = find.getByRole('searchbox')
+		const crossings = find.getByRole('button', { name: /Crossing [0-9]/ })
+		await expect(crossings).toHaveCount(8)
+		expect(
+			await crossings.evaluateAll((rows) =>
+				rows.every((row) => row.scrollHeight <= row.clientHeight + 1),
+			),
+		).toBe(true)
+		await search.fill('NORTH')
+		await find.getByLabel('Message type').selectOption('files')
+		await expect(find.getByRole('status')).toContainText('No matches')
+		await find.getByLabel('Message type').selectOption('threads')
+		await find.getByRole('button', { name: /north dock/ }).tap()
+		await expect(reply).toBeFocused()
+		await thread.getByRole('button', { name: 'Close thread' }).tap()
+		await expect(editor).toHaveValue(draft)
+		await options.tap()
+		await page.getByRole('menuitem', { name: 'Find messages' }).tap()
+		await search.fill('Ferry')
+		await search.press('Enter')
+		await expect(post).toBeFocused()
+		await expect(editor).toHaveValue(draft)
+		await page.goto(link)
+		await expect(reply).toBeFocused()
+	})
+})
+
+test('room and DM drafts stay separate while switching and filtering conversations', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username: 'host-' + id,
+		email: 'host-' + id + '@example.com',
+	})
+	const peer = await seedE2eUser({
+		username: 'guest-' + id,
+		email: 'guest-' + id + '@example.com',
+	})
+	optIntoExperiments(owner.email)
+	optIntoExperiments(peer.email)
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + owner.username + '/-/chat')
+	await waitForClientHydration(page)
+	const dialog = page.getByRole('dialog')
+	const message = page.getByRole('textbox', { name: 'Message', exact: true })
+	async function createRoom(name: string) {
+		await page.getByRole('button', { name: 'Create room', exact: true }).click()
+		await dialog.getByLabel('Room name').fill(name)
+		await dialog.getByRole('button', { name: 'Create room' }).click()
+		await expect(message).toHaveAttribute('placeholder', 'Message #' + name)
+	}
+	await createRoom('Lantern Cove')
+	await message.fill('Draft for the room')
+	await page.locator('input[type=file]').setInputFiles({
+		name: 'schedule.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('Crossing'),
+	})
+	await createRoom('Harbor')
+	await expect(message).toHaveValue('')
+	await expect(page.getByText('schedule.txt')).toHaveCount(0)
+	const nav = page.getByRole('navigation', { name: 'Conversations' })
+	const rooms = nav.getByRole('button', { name: 'Rooms', exact: true })
+	await rooms.click()
+	await expect(rooms).toHaveAttribute('aria-expanded', 'false')
+	await expect(nav.getByRole('button', { name: 'Harbor' })).toBeVisible()
+	const lantern = nav.getByRole('button', { name: 'Lantern Cove' })
+	await expect(lantern).toHaveAccessibleDescription('Unsent draft')
+	await expect(nav).not.toContainText('Draft for the room')
+	await rooms.click()
+	await nav.getByRole('button', { name: 'New direct message' }).click()
+	await dialog.getByLabel('Username').fill(peer.username)
+	await dialog.getByRole('button', { name: 'Start conversation' }).click()
+	await expect(message).toHaveAttribute(
+		'placeholder',
+		new RegExp(peer.username),
+	)
+	await expect(message).toHaveValue('')
+	await message.fill('Private draft')
+	await page.setViewportSize({ width: 390, height: 720 })
+	await page.getByRole('button', { name: 'Show conversations' }).click()
+	const filter = dialog.getByRole('searchbox')
+	await filter.fill('missing room')
+	await expect(dialog.getByText('No matching conversations')).toHaveCount(1)
+	await filter.press('Escape')
+	await expect(filter).toHaveValue('')
+	await filter.fill('cove')
+	await filter.press('Enter')
+	await expect(message).toHaveValue('Draft for the room')
+	await expect(page.getByText('schedule.txt', { exact: true })).toBeVisible()
+	await page.getByRole('button', { name: 'Send message' }).click()
+	await expect(page.getByRole('log')).toContainText('Draft for the room')
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await nav.getByRole('button', { name: new RegExp(peer.username) }).click()
+	await expect(message).toHaveValue('Private draft')
+	await expect(lantern).not.toHaveAccessibleDescription('Unsent draft')
+	await lantern.click()
+	await expect(message).toHaveValue('')
+	await expect(page.getByRole('log')).not.toContainText('Private draft')
 })

@@ -1,6 +1,7 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
+import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
@@ -9,9 +10,11 @@ import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 const badgeQuery = createPageQuery('listChat', listChat, {
 	staleTime: 0,
 	freshAuthorization: true,
+	restartPendingReads: true,
 })
 const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
 	freshAuthorization: true,
+	restartPendingReads: true,
 	staleTime: 5_000,
 })
 
@@ -68,6 +71,12 @@ function EnabledChat({
 	const { actorKey, pageQueryInput } = Route.useRouteContext()
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
+	// Each cached room includes a copy of the directory. After a write, the
+	// destination loader must not reuse an older list or deleted room.
+	const invalidateRooms = usePageInvalidation(['loadChatPage', 'listChat'], {
+		refetchType: 'none',
+		restartPendingReads: true,
+	})
 	// Badge fan-out never blocks history, the composer or the initial render.
 	const directory = usePageQuery({
 		...badgeQuery(actorKey, { orgSlug }),
@@ -78,6 +87,7 @@ function EnabledChat({
 	return (
 		<ChatPage
 			key={actorKey}
+			onDirectoryChange={invalidateRooms}
 			orgSlug={orgSlug}
 			roomId={roomId}
 			focus={focus}

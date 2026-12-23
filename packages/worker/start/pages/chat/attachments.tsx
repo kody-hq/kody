@@ -1,5 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { useCallback, useRef, useState } from 'react'
+import {
+	useCallback,
+	useRef,
+	useState,
+	useImperativeHandle,
+	type Ref,
+} from 'react'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
 import { chatChunkBytes, chatUploadInput } from '#universal/chat-protocol.ts'
@@ -11,12 +17,13 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
+import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { FileGlyph } from '../../components/file-glyph.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { useResourceLifetime } from '../../lib/primitives.ts'
 import { performChatAction } from './session.ts'
-import { chatIcon, clipped, muted } from './shared.tsx'
+import { clipped, muted } from './shared.tsx'
 
 export type LocalFile = { file: File; id: string }
 
@@ -89,26 +96,26 @@ export function bindChatPlayer(node: HTMLMediaElement | null) {
 	}
 }
 
+const previewImage = /^image\/(png|jpeg|gif|webp|avif)$/i
+
 function Preview({
 	src,
 	type,
 	name,
-	draft = false,
 }: {
 	src: string
 	type: string
 	name: string
-	draft?: boolean
 }) {
 	const [failed, setFailed] = useState(false)
 	if (failed) return <span css={muted}>Preview unavailable</span>
 	const layout = {
 		display: 'block',
-		maxHeight: draft ? 112 : 'min(40dvh, 360px)',
+		maxHeight: 'min(40dvh, 360px)',
 		maxWidth: '100%',
 		borderRadius: radius.md,
 	}
-	if (/^image\/(png|jpeg|gif|webp|avif)$/i.test(type))
+	if (previewImage.test(type))
 		return (
 			<img
 				src={src}
@@ -197,41 +204,95 @@ export function DraftFile({
 	remove: () => void
 	disabled: boolean
 }) {
+	const [preview, setPreview] = useState(false)
+	const type = mediaType(file)
+	const image = previewImage.test(type)
+	const canPreview =
+		image || type.startsWith('audio/') || type.startsWith('video/')
 	const [url, setUrl] = useState('')
 	useResourceLifetime(() => {
+		if (!canPreview) return () => {}
 		const src = URL.createObjectURL(file)
 		setUrl(src)
 		return () => URL.revokeObjectURL(src)
-	}, [file])
-	const type = mediaType(file)
+	}, [file, canPreview])
+	const close = () => setPreview(false)
 	return (
-		<Stack
+		<Inline
+			wrap={false}
 			gap="xs"
 			css={{
 				maxWidth: 'min(100%, 20rem)',
 				background: colors.background,
-				padding: spacing.sm,
+				padding: spacing.xs,
 				borderRadius: radius.md,
+				fontSize: typography.fontSize.xs,
 			}}
 		>
-			{url ? <Preview src={url} type={type} name={file.name} draft /> : null}
-			<Inline wrap={false} css={{ fontSize: typography.fontSize.xs }}>
-				<FileGlyph name={file.name} mediaType={type} />
-				<bdi css={clipped}>{file.name}</bdi>
-				<span css={{ flexShrink: 0 }}>{formatSize(file.size)}</span>
+			{url ? (
 				<Button
 					type="button"
-					iconOnly
-					size="xs"
 					variant="ghost"
-					aria-label={`Remove ${file.name}`}
-					onClick={remove}
-					disabled={disabled}
+					size="xs"
+					aria-label={`Preview ${file.name}`}
+					title={`Preview ${file.name}`}
+					css={{ minWidth: 0 }}
+					onClick={() => setPreview(true)}
 				>
-					{renderIcon('close')}
+					{image ? (
+						<img
+							src={url}
+							alt=""
+							css={{
+								width: 28,
+								height: 28,
+								objectFit: 'cover',
+								borderRadius: radius.sm,
+							}}
+						/>
+					) : (
+						renderIcon('play')
+					)}
+					<bdi css={clipped}>{file.name}</bdi>
 				</Button>
-			</Inline>
-		</Stack>
+			) : (
+				<>
+					<FileGlyph name={file.name} mediaType={type} />
+					<bdi title={file.name} css={clipped}>
+						{file.name}
+					</bdi>
+				</>
+			)}
+			<span css={{ flexShrink: 0 }}>{formatSize(file.size)}</span>
+			<Button
+				type="button"
+				iconOnly
+				size="xs"
+				variant="ghost"
+				aria-label={`Remove ${file.name}`}
+				onClick={remove}
+				disabled={disabled}
+			>
+				{renderIcon('close')}
+			</Button>
+			{!import.meta.env.SSR && preview && url ? (
+				<Dialog
+					open
+					title={<bdi css={{ overflowWrap: 'anywhere' }}>{file.name}</bdi>}
+					onClose={close}
+					dismissOnOutsideClick
+				>
+					<div css={{ display: 'flex', justifyContent: 'center' }}>
+						<Preview src={url} type={type} name={file.name} />
+					</div>
+					<DialogActions>
+						<Button type="button" variant="secondary" onClick={close}>
+							Close
+						</Button>
+					</DialogActions>
+				</Dialog>
+			) : null}
+		</Inline>
 	)
 }
 
@@ -250,13 +311,13 @@ function release(capture: Capture | null) {
 }
 
 export function ClipRecorder({
-	disabled,
+	ref,
 	active,
 	onActive,
 	onClip,
 	onError,
 }: {
-	disabled: boolean
+	ref: Ref<(video: boolean) => void>
 	active: boolean
 	onActive: (active: boolean) => void
 	onClip: (file: File) => void
@@ -372,33 +433,8 @@ export function ClipRecorder({
 		}
 	}
 
-	if (!active)
-		return (
-			<>
-				<Button
-					type="button"
-					variant="ghost"
-					iconOnly
-					aria-label="Record audio clip"
-					title="Record audio clip"
-					disabled={disabled}
-					onClick={() => void record(false)}
-				>
-					{chatIcon('mic')}
-				</Button>
-				<Button
-					type="button"
-					variant="ghost"
-					iconOnly
-					aria-label="Record video clip"
-					title="Record video clip"
-					disabled={disabled}
-					onClick={() => void record(true)}
-				>
-					{chatIcon('camera')}
-				</Button>
-			</>
-		)
+	useImperativeHandle(ref, () => (video) => void record(video))
+	if (!active) return null
 	return (
 		<Inline>
 			{stream?.getVideoTracks().length ? (

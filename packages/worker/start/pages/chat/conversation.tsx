@@ -19,6 +19,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
 import { Alert } from '../../components/alert.tsx'
+import { useHydrated } from '../../components/use-hydrated.ts'
 import { Button } from '../../components/button.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { renderIcon } from '../../components/icon.tsx'
@@ -27,6 +28,8 @@ import {
 	Menu,
 	MenuContent,
 	MenuGroup,
+	MenuItem,
+	MenuSeparator,
 	MenuRadioGroup,
 	MenuRadioItem,
 	MenuRadioItemIndicator,
@@ -46,6 +49,7 @@ import {
 	InviteDialog,
 	Participants,
 } from './participants.tsx'
+import type { ChatDrafts } from './drafts.ts'
 import { ChatSession } from './session.ts'
 import {
 	ChatError,
@@ -57,6 +61,7 @@ import {
 	muted,
 	narrowChat,
 	useChatTask,
+	useMenuDialog,
 } from './shared.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
@@ -85,6 +90,7 @@ function NotificationPicker({
 	disabled: boolean
 	onChange: (mode: ChatNotificationMode) => void
 }) {
+	const hydrated = useHydrated()
 	if (!canSubscribe && mode === 'muted') return null
 	const options = canSubscribe
 		? preferences
@@ -105,50 +111,53 @@ function NotificationPicker({
 			>
 				{chatIcon('bell')}
 			</MenuTrigger>
-			<MenuContent align="end" aria-label="Notifications">
-				<MenuGroup label="Notifications">
-					<MenuRadioGroup
-						value={mode}
-						onValueChange={(value) => {
-							const next = options.find((item) => item.mode === value)
-							if (next && next.mode !== mode) onChange(next.mode)
-						}}
-					>
-						{options.map((item) => (
-							<MenuRadioItem
-								key={item.mode}
-								value={item.mode}
-								aria-label={item.label}
-								closeOnClick
-								css={{ ...overlayItemCss, justifyContent: 'space-between' }}
-							>
-								<Stack gap="xs">
-									<strong>{item.label}</strong>
-									<span
-										css={{
-											...muted,
-											fontSize: typography.fontSize.xs,
-											maxWidth: '24ch',
-										}}
-									>
-										{canSubscribe
-											? item.detail
-											: 'You’ll need permission to turn alerts back on.'}
-									</span>
-								</Stack>
-								<MenuRadioItemIndicator>
-									{renderIcon('check')}
-								</MenuRadioItemIndicator>
-							</MenuRadioItem>
-						))}
-					</MenuRadioGroup>
-				</MenuGroup>
-			</MenuContent>
+			{!import.meta.env.SSR && hydrated ? (
+				<MenuContent align="end" aria-label="Notifications">
+					<MenuGroup label="Notifications">
+						<MenuRadioGroup
+							value={mode}
+							onValueChange={(value) => {
+								const next = options.find((item) => item.mode === value)
+								if (next && next.mode !== mode) onChange(next.mode)
+							}}
+						>
+							{options.map((item) => (
+								<MenuRadioItem
+									key={item.mode}
+									value={item.mode}
+									aria-label={item.label}
+									closeOnClick
+									css={{ ...overlayItemCss, justifyContent: 'space-between' }}
+								>
+									<Stack gap="xs">
+										<strong>{item.label}</strong>
+										<span
+											css={{
+												...muted,
+												fontSize: typography.fontSize.xs,
+												maxWidth: '24ch',
+											}}
+										>
+											{canSubscribe
+												? item.detail
+												: 'You’ll need permission to turn alerts back on.'}
+										</span>
+									</Stack>
+									<MenuRadioItemIndicator>
+										{renderIcon('check')}
+									</MenuRadioItemIndicator>
+								</MenuRadioItem>
+							))}
+						</MenuRadioGroup>
+					</MenuGroup>
+				</MenuContent>
+			) : null}
 		</Menu>
 	)
 }
 
 export function Conversation({
+	drafts,
 	initial,
 	listedActions,
 	focus,
@@ -159,6 +168,7 @@ export function Conversation({
 	renderRecording,
 }: {
 	initial: ChatSnapshot
+	drafts: ChatDrafts
 	listedActions?: string
 	focus?: string
 	onShowRooms: () => void
@@ -167,32 +177,47 @@ export function Conversation({
 	liveControls?: (snapshot: ChatSnapshot) => ReactNode
 	renderRecording?: RecordingRenderer
 }) {
-	const [session] = useState(() => new ChatSession(initial))
+	const hydrated = useHydrated()
+	const [session] = useState(() => new ChatSession(initial, drafts))
 	const { snapshot, connection } = useSyncExternalStore(
 		session.subscribe,
 		session.read,
 		session.read,
 	)
-	const [panel, setPanel] = useState(true)
+	const [panel, setPanel] = useState(false)
 	const [activeDialog, setDialog] = useState<
-		'participants' | 'invite' | 'bot' | 'leave' | 'delete' | 'import' | null
+		| 'find'
+		| 'participants'
+		| 'invite'
+		| 'bot'
+		| 'leave'
+		| 'delete'
+		| 'import'
+		| null
 	>(null)
 	const dialog = import.meta.env.SSR ? null : activeDialog
 	const [dropping, setDropping] = useState(false)
 	const dragDepth = useRef(0)
+	const {
+		trigger: optionsTrigger,
+		fromMenu,
+		finalFocus,
+	} = useMenuDialog(!!dialog)
 	const composer = useRef<ComposerHandle>(null)
 	const scrollEnd = useRef<() => void>(null)
 	const task = useChatTask()
 	const { room, participants, paused, canResume, unreadCount } = snapshot
+	const canImport =
+		!paused &&
+		room.actions.includes('import') &&
+		room.actions.includes('upload')
+	const canPause = !paused && room.actions.includes('pause')
 	const canLeave = participants.some(
 		({ actor, stopped }) => actor.id === snapshot.self.id && !stopped,
 	)
 	if (
 		(dialog === 'invite' && !room.canManage) ||
-		(dialog === 'import' &&
-			(paused ||
-				!room.actions.includes('import') ||
-				!room.actions.includes('upload'))) ||
+		(dialog === 'import' && !canImport) ||
 		(dialog === 'leave' && !canLeave) ||
 		(dialog === 'delete' && !room.canDelete)
 	)
@@ -225,9 +250,7 @@ export function Conversation({
 		session,
 		onInvite,
 		onBot,
-		canLeave,
 		live,
-		onExit: setDialog,
 	}
 	const exit = useChatTask()
 	const deleting = dialog === 'delete'
@@ -238,6 +261,7 @@ export function Conversation({
 					? { type: 'delete', room_id: room.id }
 					: { type: 'control', action: 'leave', room_id: room.id },
 			)
+			drafts.clear(snapshot)
 			onExit(deleting)
 		})
 	}
@@ -332,8 +356,8 @@ export function Conversation({
 					gap="xs"
 					css={{
 						...chatHeader,
-						flexShrink: 0,
-						[narrowChat]: { paddingInline: spacing.sm },
+						paddingBlock: spacing.xs,
+						[narrowChat]: { paddingInline: spacing.xs, gap: 0 },
 					}}
 				>
 					<Button
@@ -344,13 +368,12 @@ export function Conversation({
 						onClick={onShowRooms}
 						css={{ display: 'none', [narrowChat]: { display: 'inline-flex' } }}
 					>
-						{renderIcon('menu')}
+						{renderIcon('chevron-left')}
 					</Button>
 					<span
 						css={{
 							display: 'flex',
 							color: colors.textMuted,
-							paddingInlineEnd: spacing.xs,
 							[narrowChat]: { display: 'none' },
 						}}
 					>
@@ -358,15 +381,98 @@ export function Conversation({
 							? chatIcon('hash', 23)
 							: renderIcon('message', { size: '20px' })}
 					</span>
-					<Stack gap="xs" css={{ flex: 1, minWidth: 0 }}>
-						<h1 css={{ ...heading, ...clipped }} title={room.name}>
-							<bdi>{room.name}</bdi>
+					<Stack
+						gap="xs"
+						css={{
+							flex: 1,
+							minWidth: 0,
+							alignItems: 'center',
+							display: 'flex',
+							gap: spacing.sm,
+							[narrowChat]: { display: 'grid', gap: 0 },
+						}}
+					>
+						<h1
+							css={{ ...heading, minWidth: 0, display: 'flex', flexShrink: 1 }}
+						>
+							<Menu>
+								<MenuTrigger
+									ref={optionsTrigger}
+									render={
+										<Button
+											variant="ghost"
+											size="sm"
+											title={room.name}
+											aria-label={`Conversation options for ${room.name}`}
+											css={{
+												minWidth: 0,
+												maxWidth: '100%',
+												font: 'inherit',
+												paddingBlock: 0,
+												[narrowChat]: { minHeight: '1.75rem' },
+												letterSpacing: 'inherit',
+												paddingInline: spacing.xs,
+												gap: spacing.xs,
+											}}
+										/>
+									}
+								>
+									<bdi css={clipped}>{room.name}</bdi>
+									{renderIcon('chevron-down', { size: '12px' })}
+								</MenuTrigger>
+								{!import.meta.env.SSR && hydrated ? (
+									<MenuContent aria-label="Conversation options" align="start">
+										<MenuItem onClick={fromMenu(() => setDialog('find'))}>
+											{renderIcon('search')}Find messages
+										</MenuItem>
+										<MenuSeparator />
+										{room.kind === 'room' && room.canManage ? (
+											<MenuItem onClick={fromMenu(onInvite)}>
+												{chatIcon('invite', 16)}Invite people
+											</MenuItem>
+										) : null}
+										<MenuItem onClick={fromMenu(onBot)}>
+											{renderIcon('robot')}Invite your bot
+										</MenuItem>
+										{canImport || canPause ? <MenuSeparator /> : null}
+										{canImport ? (
+											<MenuItem onClick={fromMenu(() => setDialog('import'))}>
+												{renderIcon('file')}Import transcript
+											</MenuItem>
+										) : null}
+										{canPause ? (
+											<MenuItem disabled={task.pending} onClick={pause}>
+												{renderIcon('pause')}Pause conversation
+											</MenuItem>
+										) : null}
+										{canLeave || room.canDelete ? <MenuSeparator /> : null}
+										{canLeave ? (
+											<MenuItem onClick={fromMenu(() => setDialog('leave'))}>
+												Leave conversation
+											</MenuItem>
+										) : null}
+										{room.canDelete ? (
+											<MenuItem
+												tone="danger"
+												onClick={fromMenu(() => setDialog('delete'))}
+											>
+												Delete conversation
+											</MenuItem>
+										) : null}
+									</MenuContent>
+								) : null}
+							</Menu>
 						</h1>
 						<Inline
 							gap="xs"
 							wrap={false}
 							role="status"
-							css={{ ...muted, fontSize: typography.fontSize.xs }}
+							css={{
+								...muted,
+								fontSize: typography.fontSize.xs,
+								flexShrink: 0,
+								[narrowChat]: { paddingInlineStart: spacing.xs },
+							}}
 						>
 							<span
 								css={{
@@ -387,18 +493,6 @@ export function Conversation({
 						</Inline>
 					</Stack>
 					{liveControls?.(snapshot)}
-					{room.actions.includes('pause') && !paused ? (
-						<Button
-							variant="ghost"
-							iconOnly
-							aria-label="Pause conversation"
-							title="Pause conversation"
-							disabled={task.pending}
-							onClick={pause}
-						>
-							{renderIcon('pause', { size: '16px' })}
-						</Button>
-					) : null}
 					<NotificationPicker
 						mode={snapshot.notificationMode}
 						canSubscribe={room.actions.includes('subscribe')}
@@ -472,6 +566,9 @@ export function Conversation({
 				) : null}
 				<Transcript
 					ref={scrollEnd}
+					finding={dialog === 'find'}
+					findTrigger={finalFocus}
+					onCloseFind={close}
 					focus={focus}
 					empty={empty}
 					snapshot={snapshot}
@@ -540,6 +637,7 @@ export function Conversation({
 				<Dialog
 					open
 					role="alertdialog"
+					finalFocus={finalFocus}
 					title={
 						<>
 							{deleting ? 'Delete' : 'Leave'} <bdi>{room.name}</bdi>?
@@ -587,6 +685,7 @@ export function Conversation({
 			) : null}
 			{dialog === 'import' ? (
 				<ImportTranscript
+					finalFocus={finalFocus}
 					room={room}
 					session={session}
 					close={close}
@@ -597,10 +696,19 @@ export function Conversation({
 				/>
 			) : null}
 			{dialog === 'invite' ? (
-				<InviteDialog session={session} onClose={close} />
+				<InviteDialog
+					finalFocus={finalFocus}
+					session={session}
+					onClose={close}
+				/>
 			) : null}
 			{dialog === 'bot' ? (
-				<BotDialog room={room} copied={promptCopied} onClose={close} />
+				<BotDialog
+					finalFocus={finalFocus}
+					room={room}
+					copied={promptCopied}
+					onClose={close}
+				/>
 			) : null}
 		</>
 	)
