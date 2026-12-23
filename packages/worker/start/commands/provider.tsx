@@ -21,6 +21,7 @@ import {
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { useShellData } from '../routes/__root.tsx'
 import { appHotkeys, navigationHotkeys } from './hotkeys.ts'
+import { moveTableRow, openTableRowMenu, toggleTableRow } from './table-rows.ts'
 import { ShortcutProvider } from './shortcut-provider.tsx'
 import { commandCatalog } from './catalog.ts'
 import { toast } from '#client/toast.ts'
@@ -164,6 +165,22 @@ function CommandController({ children }: { children: ReactNode }) {
 		].find((input) => input.getClientRects().length > 0 && !input.disabled)
 		if (field) field.focus()
 		else openCommands()
+	})
+	// Registered once for the page, so two tables never both answer a key.
+	// Rebound chords with a modifier stay out of text fields too.
+	useHotkey(appHotkeys['table.next'], () => moveTableRow(1), {
+		ignoreInputs: true,
+	})
+	useHotkey(appHotkeys['table.previous'], () => moveTableRow(-1), {
+		ignoreInputs: true,
+	})
+	useHotkey(appHotkeys['table.select'], toggleTableRow, {
+		requireReset: true,
+		ignoreInputs: true,
+	})
+	useHotkey(appHotkeys['table.menu'], openTableRowMenu, {
+		requireReset: true,
+		ignoreInputs: true,
 	})
 	const router = useRouter()
 	const slug =

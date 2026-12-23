@@ -30,6 +30,7 @@ import {
 	type MouseEvent,
 } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
@@ -425,8 +426,14 @@ const rowCss: CSSObject = {
 		boxShadow: `inset 3px 0 0 ${colors.primary}`,
 	},
 	// Same offset as `accountSectionCss`: clear the sticky site header when
-	// scroll restoration lands on this row.
-	'&[data-record-focus]': { scrollMarginTop: '5.5rem' },
+	// scroll restoration or a row shortcut lands on this row.
+	scrollMarginTop: '5.5rem',
+	scrollMarginBottom: spacing.lg,
+	// The row a keyboard shortcut acts on.
+	'&:not([data-selected]):has(:focus-visible)': {
+		backgroundColor: colors.background,
+		boxShadow: `inset 3px 0 0 ${colors.border}`,
+	},
 	'&[data-record-highlight]': recordHighlightCss,
 	[hoverMq]: {
 		'&:not([data-selected]):hover': { backgroundColor: colors.background },
@@ -586,6 +593,7 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 	return (
 		<tr
 			{...row.attributes}
+			data-table-row={virtualMode ? undefined : ''}
 			data-row-menu={menuLabel === undefined ? undefined : row.id}
 			data-index={virtualIndex}
 			ref={measureElement}
@@ -1033,7 +1041,7 @@ export function RecordTable(props: RecordTableProps) {
 									}
 									selectionCell={
 										hasSelection ? (
-											<td css={cellCss}>
+											<td css={cellCss} data-row-select="">
 												<RecordSelectionCheckbox
 													label={`Select ${row.selectionLabel ?? row.id}`}
 													checked={modelRows[rowIndex]!.getIsSelected()}
@@ -1207,6 +1215,7 @@ export function RecordTable(props: RecordTableProps) {
 			<section
 				ref={sectionRef}
 				aria-label={props.ariaLabel}
+				data-record-table=""
 				aria-busy={props.busy ? 'true' : undefined}
 				data-record-focus-pending={focusPending ? 'true' : undefined}
 				css={[
@@ -1220,6 +1229,10 @@ export function RecordTable(props: RecordTableProps) {
 					},
 				]}
 			>
+				{/* The Files browser is virtual and moves by arrow keys instead. */}
+				{virtualMode || rows.length === 0 ? null : (
+					<ShortcutContext id="table" />
+				)}
 				<div
 					data-joined=""
 					css={[

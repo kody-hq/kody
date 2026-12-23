@@ -51,6 +51,12 @@ shortcuts, but Customize does not rebind them.
 Arrow, Home, and End navigation inside a list, tree, table, tab list, menu, or
 slider stays in the widget.
 
+Record table shortcuts are registered once in the command provider and act on
+the row that holds focus, in
+[`table-rows.ts`](../../packages/worker/start/commands/table-rows.ts). A table
+only mounts the `table` context, so several tables on one page never answer the
+same key twice.
+
 In the command menu, the
 [Open shortcut](../../packages/worker/start/commands/should-open-on-enter.node.test.ts)
 runs the selection from the search field or Open submit button. The default
