@@ -2238,7 +2238,7 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	/** Hold a still-`running` row until `staleAfter`; a finished row is left alone. */
-	private holdRunningUntil(runId: string, staleAfter: string) {
+	private holdRunningUntil(runId: string, staleAfter: string): boolean {
 		const held = this.sql.exec(
 			`UPDATE runs SET stale_after = ? WHERE id = ? AND status = 'running'`,
 			staleAfter,
@@ -2249,6 +2249,7 @@ class RunLogBase extends DurableObject<Env> {
 			this.retentionIdleConfirmed = false
 			this.retentionAlarmArmed = false
 		}
+		return held > 0
 	}
 
 	private markRunningInterrupted(input: {
@@ -2955,6 +2956,19 @@ class RunLogBase extends DurableObject<Env> {
 		if (input.staleAfter) this.holdRunningUntil(input.run.id, input.staleAfter)
 		await this.ensureRetentionAlarm()
 		return { ok: true }
+	}
+
+	/**
+	 * Extend a still-`running` row's `stale_after` lease so a live long run
+	 * does not reconcile as `platform_interrupted` while it is still active.
+	 */
+	async holdRunRunningUntil(input: {
+		runId: string
+		staleAfter: string
+	}): Promise<{ held: boolean }> {
+		const held = this.holdRunningUntil(input.runId, input.staleAfter)
+		if (held) await this.ensureRetentionAlarm()
+		return { held }
 	}
 
 	/**
@@ -6159,6 +6173,10 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		run: RunLogRowInput
 		staleAfter?: string | null
 	}) => Promise<{ ok: true }>
+	holdRunRunningUntil: (input: {
+		runId: string
+		staleAfter: string
+	}) => Promise<{ held: boolean }>
 	claimRun: (input: { run: RunLogRowInput }) => Promise<{
 		claimed: boolean
 		run: RunRecord

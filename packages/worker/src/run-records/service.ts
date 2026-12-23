@@ -573,6 +573,39 @@ export async function startWebhookDeliveryAttemptRecord(input: {
 }
 
 /**
+ * Extend a still-running row's `stale_after` hold. Returns false if the row
+ * already finished or the run log is unavailable. Never throws.
+ */
+export async function holdRunRecordRunningUntil(input: {
+	env: Env
+	userId: OwnerId
+	runId: string
+	staleAfter: string
+}): Promise<boolean> {
+	if (!runLogBinding(input.env)) return false
+	try {
+		const { held } = await withDeadline(
+			{
+				label: 'run_log.hold_running_until',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.userId,
+				}).holdRunRunningUntil({
+					runId: input.runId,
+					staleAfter: input.staleAfter,
+				}),
+		)
+		return held
+	} catch (error) {
+		console.warn('run-record-hold-running-until-failed', error)
+		return false
+	}
+}
+
+/**
  * Persist the handle's current metadata onto its still-running row, so keyed
  * retries that land mid-run see it. A finished row is left alone. Never throws.
  */

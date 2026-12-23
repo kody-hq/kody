@@ -3,6 +3,8 @@ import { mock, test } from 'node:test'
 import {
 	localExecuteRunBeginPath,
 	localExecuteRunFinishPath,
+	localExecuteRunHeartbeatIntervalMs,
+	localExecuteRunHeartbeatPath,
 	localExecuteRunReportTimeoutMs,
 	withLocalExecuteRunRecord,
 } from '../src/local-execute-run-record.js'
@@ -155,6 +157,131 @@ test('a stalled reporting call times out and the run still goes on', async () =>
 		assert.equal(result, ok)
 		assert.equal(warnings.length, 1)
 		assert.match(warnings[0]!, /timed out/)
+	} finally {
+		mock.timers.reset()
+	}
+})
+
+test('a long local run heartbeats while running and stops after finishing', async () => {
+	mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+	try {
+		const warnings: Array<string> = []
+		const { calls, fetchFn } = recordingFetch((url) =>
+			Response.json(
+				url.pathname.endsWith(localExecuteRunBeginPath)
+					? { runId: 'run-long', startedAt: '2026-12-01T00:00:00.000Z' }
+					: url.pathname.endsWith(localExecuteRunHeartbeatPath)
+						? {
+								runId: 'run-long',
+								staleAfter: '2026-12-01T00:04:00.000Z',
+							}
+						: { runId: 'run-long', status: 'success' },
+			),
+		)
+		let resolveStarted!: () => void
+		const started = new Promise<void>((resolve) => {
+			resolveStarted = resolve
+		})
+		let resolveRun!: () => void
+		const runPromise = withLocalExecuteRunRecord(
+			{
+				apiUrl: 'https://kody.test',
+				token: 'tok',
+				org: 'acme',
+				fetchFn,
+				onWarning: (message) => warnings.push(message),
+			},
+			() => {
+				resolveStarted()
+				return new Promise<ToolCallResult>((resolve) => {
+					resolveRun = () => resolve(ok)
+				})
+			},
+		)
+		await started
+		assert.equal(calls.length, 1)
+		mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
+		await new Promise((resolve) => setImmediate(resolve))
+		mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
+		await new Promise((resolve) => setImmediate(resolve))
+		resolveRun()
+		const result = await runPromise
+		assert.equal(result, ok)
+		assert.deepEqual(warnings, [])
+
+		// No more heartbeats fire after finish.
+		const countAtFinish = calls.length
+		mock.timers.tick(localExecuteRunHeartbeatIntervalMs * 2)
+		await Promise.resolve()
+		assert.equal(calls.length, countAtFinish)
+
+		assert.deepEqual(
+			calls.map((call) => [new URL(call.url).pathname, call.body]),
+			[
+				[`/${localExecuteRunBeginPath}`, {}],
+				[`/${localExecuteRunHeartbeatPath}`, { runId: 'run-long' }],
+				[`/${localExecuteRunHeartbeatPath}`, { runId: 'run-long' }],
+				[
+					`/${localExecuteRunFinishPath}`,
+					{ runId: 'run-long', status: 'success' },
+				],
+			],
+		)
+	} finally {
+		mock.timers.reset()
+	}
+})
+
+test('a 404 heartbeat on an older server stops heartbeating silently and still finishes', async () => {
+	mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+	try {
+		const warnings: Array<string> = []
+		const { calls, fetchFn } = recordingFetch((url) => {
+			if (url.pathname.endsWith(localExecuteRunHeartbeatPath)) {
+				return new Response('not found', { status: 404 })
+			}
+			return Response.json(
+				url.pathname.endsWith(localExecuteRunBeginPath)
+					? { runId: 'run-old', startedAt: '2026-12-01T00:00:00.000Z' }
+					: { runId: 'run-old', status: 'success' },
+			)
+		})
+		let resolveStarted!: () => void
+		const started = new Promise<void>((resolve) => {
+			resolveStarted = resolve
+		})
+		let resolveRun!: () => void
+		const runPromise = withLocalExecuteRunRecord(
+			{
+				apiUrl: 'https://kody.test',
+				token: 'tok',
+				fetchFn,
+				onWarning: (message) => warnings.push(message),
+			},
+			() => {
+				resolveStarted()
+				return new Promise<ToolCallResult>((resolve) => {
+					resolveRun = () => resolve(ok)
+				})
+			},
+		)
+		await started
+		mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
+		await new Promise((resolve) => setImmediate(resolve))
+		// A second interval tick does not send another heartbeat after 404.
+		mock.timers.tick(localExecuteRunHeartbeatIntervalMs)
+		await new Promise((resolve) => setImmediate(resolve))
+		resolveRun()
+		await runPromise
+		assert.deepEqual(warnings, [])
+		assert.deepEqual(
+			calls.map((call) => new URL(call.url).pathname),
+			[
+				`/${localExecuteRunBeginPath}`,
+				`/${localExecuteRunHeartbeatPath}`,
+				`/${localExecuteRunFinishPath}`,
+			],
+		)
 	} finally {
 		mock.timers.reset()
 	}

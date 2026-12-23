@@ -1,4 +1,4 @@
-import { historyRanOn } from '#worker/execution-contexts/routing.ts'
+import { runHistoryRanOn } from '#worker/run-records/run-location.ts'
 import {
 	executeFailureSchema,
 	readExecuteFailure,
@@ -194,7 +194,7 @@ export function formatRunRecord(
 		metadata: hasRunLocation
 			? {
 					...run.metadata,
-					ranOn: historyRanOn(run.metadata['executionContext']),
+					ranOn: runHistoryRanOn(run.metadata),
 				}
 			: run.metadata,
 		log_count: run.logCount,

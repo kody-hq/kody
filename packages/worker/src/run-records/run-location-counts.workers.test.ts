@@ -6,6 +6,7 @@ import {
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
+import { formatRunRecord } from '#mcp/capabilities/runs/shared.ts'
 import { localExecuteRunRecordOperationDefinitions } from '#worker/open-api/local-execute-run-record.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import type { RunLog } from './run-log-do.ts'
@@ -16,7 +17,12 @@ import {
 	listRunRecords,
 	loadRunLocationCounts,
 } from './service.ts'
-import type { RunRecordContext, RunRecordHandle } from './types.ts'
+import {
+	runRecordPlatformInterruptedErrorName,
+	runRecordStaleRunningTtlMsShortLived,
+	type RunRecordContext,
+	type RunRecordHandle,
+} from './types.ts'
 
 const dayMs = 24 * 60 * 60 * 1000
 
@@ -248,6 +254,11 @@ test('kody execute begins and finishes a RunLog record that ran on local', async
 		errorName: 'TypeError',
 		errorMessage: 'bad input',
 	})
+	expect(formatRunRecord(finished!.run).metadata.ranOn).toEqual({
+		kind: 'local',
+		id: 'local',
+		name: 'Local CLI',
+	})
 	expect(byKey(await loadRunLocationCounts({ env, userId }))).toEqual({
 		'local|error||': 1,
 	})
@@ -257,6 +268,9 @@ test('kody execute begins and finishes a RunLog record that ran on local', async
 			ctx,
 		),
 	).rejects.toThrow('already finished')
+	await expect(
+		ops.localExecuteRunHeartbeat.handler({ runId: begun.runId }, ctx),
+	).rejects.toThrow('already finished')
 	const cloudRun = await finish(userId, {})
 	await expect(
 		ops.localExecuteRunFinish.handler(
@@ -264,6 +278,140 @@ test('kody execute begins and finishes a RunLog record that ran on local', async
 			ctx,
 		),
 	).rejects.toThrow('not found')
+	await expect(
+		ops.localExecuteRunHeartbeat.handler({ runId: cloudRun.id }, ctx),
+	).rejects.toThrow('not found')
+})
+
+test('local execute heartbeat keeps a live long run running past 3 minutes, and dead CLIs still interrupt', async () => {
+	const userId = uniqueUserId('cli-local-heartbeat')
+	const ctx = invocationContext(userId)
+	const ops = localExecuteRunRecordOperationDefinitions
+	const begun = (await ops.localExecuteRunBegin.handler({}, ctx)) as {
+		runId: string
+	}
+	const beat = (await ops.localExecuteRunHeartbeat.handler(
+		{ runId: begun.runId },
+		ctx,
+	)) as { runId: string; staleAfter: string }
+	expect(beat.runId).toBe(begun.runId)
+	expect(Date.parse(beat.staleAfter)).toBeGreaterThan(Date.now() + 2 * 60_000)
+
+	// Simulate a 4-minute live run whose heartbeat pushed stale_after ahead.
+	await runInDurableObject(
+		runLogStub(userId),
+		async (instance: RunLog, state) => {
+			state.storage.sql.exec(
+				`UPDATE runs SET started_at = ? WHERE id = ?`,
+				new Date(
+					Date.now() - runRecordStaleRunningTtlMsShortLived - 60_000,
+				).toISOString(),
+				begun.runId,
+			)
+			await instance.alarm()
+		},
+	)
+	const stillRunning = await getRunRecord({ env, userId, runId: begun.runId })
+	expect(stillRunning?.run).toMatchObject({
+		status: 'running',
+		finishedAt: null,
+		errorName: null,
+	})
+
+	await ops.localExecuteRunFinish.handler(
+		{ runId: begun.runId, status: 'success' },
+		ctx,
+	)
+	const completed = await getRunRecord({ env, userId, runId: begun.runId })
+	expect(completed?.run).toMatchObject({
+		status: 'success',
+		errorName: null,
+	})
+	expect(byKey(await loadRunLocationCounts({ env, userId }))).toEqual({
+		'local|success||': 1,
+	})
+
+	// A dead CLI stops heartbeating and still heals to platform_interrupted.
+	const dead = (await ops.localExecuteRunBegin.handler({}, ctx)) as {
+		runId: string
+	}
+	await ops.localExecuteRunHeartbeat.handler({ runId: dead.runId }, ctx)
+	await runInDurableObject(
+		runLogStub(userId),
+		async (instance: RunLog, state) => {
+			const expired = new Date(
+				Date.now() - runRecordStaleRunningTtlMsShortLived - 10_000,
+			).toISOString()
+			state.storage.sql.exec(
+				`UPDATE runs SET started_at = ?, stale_after = ? WHERE id = ?`,
+				expired,
+				new Date(Date.now() - 1_000).toISOString(),
+				dead.runId,
+			)
+			await instance.alarm()
+		},
+	)
+	const deadRun = await getRunRecord({ env, userId, runId: dead.runId })
+	expect(deadRun?.run).toMatchObject({
+		status: 'error',
+		errorName: runRecordPlatformInterruptedErrorName,
+	})
+})
+
+test('late localExecuteRunFinish replaces a platform_interrupted local run without double counting', async () => {
+	const userId = uniqueUserId('cli-local-late-finish')
+	const ctx = invocationContext(userId)
+	const ops = localExecuteRunRecordOperationDefinitions
+	const begun = (await ops.localExecuteRunBegin.handler({}, ctx)) as {
+		runId: string
+	}
+	const startedAt = new Date(
+		Date.now() - runRecordStaleRunningTtlMsShortLived - 40_000,
+	).toISOString()
+	await runInDurableObject(
+		runLogStub(userId),
+		async (instance: RunLog, state) => {
+			state.storage.sql.exec(
+				`UPDATE runs SET started_at = ? WHERE id = ?`,
+				startedAt,
+				begun.runId,
+			)
+			await instance.alarm()
+		},
+	)
+	const interrupted = await getRunRecord({ env, userId, runId: begun.runId })
+	expect(interrupted?.run).toMatchObject({
+		status: 'error',
+		errorName: runRecordPlatformInterruptedErrorName,
+	})
+	expect(byKey(await loadRunLocationCounts({ env, userId }))).toEqual({
+		'local|error||': 1,
+	})
+
+	await ops.localExecuteRunFinish.handler(
+		{ runId: begun.runId, status: 'success' },
+		ctx,
+	)
+	const finished = await getRunRecord({ env, userId, runId: begun.runId })
+	expect(finished?.run).toMatchObject({
+		status: 'success',
+		errorName: null,
+		errorMessage: null,
+	})
+	expect(finished?.run.durationMs).toBeGreaterThanOrEqual(
+		runRecordStaleRunningTtlMsShortLived + 35_000,
+	)
+	expect(byKey(await loadRunLocationCounts({ env, userId }))).toEqual({
+		'local|success||': 1,
+	})
+
+	// Once genuinely finished, another finish is still rejected.
+	await expect(
+		ops.localExecuteRunFinish.handler(
+			{ runId: begun.runId, status: 'error', errorMessage: 'late retry' },
+			ctx,
+		),
+	).rejects.toThrow('already finished')
 })
 
 test('imported runs count on the destination once, even when imported again', async () => {
