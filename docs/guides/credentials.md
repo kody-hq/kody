@@ -92,7 +92,11 @@ declares a provider it uses with a `kind: "secret-provider"` need (see
 [Legacy provider placeholders](./secret-providers.md#legacy-provider-placeholders)).
 No saved credential ever fills that need.
 
-Map by stable ID, not the editable name. A need matches on provider and kind.
+Map by stable ID, not the editable name. Automatic matching uses the need's
+provider and kind. An
+[explicit saved pick](../../packages/worker/src/credentials/credential-need-fit.ts#L56-L107)
+may have no provider; if it sets one, it must match the need's provider. The
+credential must match a declared kind, or be fetch-capable if the need omits it.
 The credential owns the HTTPS hosts and injection settings; changing a manifest
 cannot widen them. See [scope in code](#scope-in-code) for the difference
 between org ownership and personal grants.

@@ -83,9 +83,8 @@ export function needTarget(
 }
 
 /**
- * A stored mapping follows the explicit-pick rule: the kind filter must match,
- * and so must the provider when the credential has one. A need whose kind or
- * provider changed after mapping no longer takes the old credential.
+ * A stored mapping follows the explicit-pick rule: the current kind filter
+ * must match, and so must the provider when the credential has one.
  */
 export function mappedCredentialFits(
 	credential: UsableCredential,

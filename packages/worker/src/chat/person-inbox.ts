@@ -22,7 +22,7 @@ import { chatRoomRpc } from './room-client.ts'
 
 // Rooms past this still appear, newest first, without a preview or a badge.
 const maxGlances = 60
-/** One slow room must not hold up the whole inbox. */
+/** Bound each room's glance request. */
 const glanceTimeoutMs = 4_000
 
 /**

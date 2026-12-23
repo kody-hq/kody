@@ -70,6 +70,13 @@ stamped package's Key placeholder for an undeclared name fails at runtime with
 `credential_need_undeclared`
 ([runtime enforcement test](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)).
 
+A publish result may include `legacy_credential_migration` with a status and
+reason per affected need. `eligible` means the binding proof passed; `bound`
+means Kody wrote the org mapping. If the
+[write guard](../../packages/worker/src/credentials/legacy-migration-approvals.ts#L534-L551)
+refuses an eligible write, the outcome is `approval_required` with reason
+`write_guard_refused`.
+
 Saving a `body`, `path`, or `composition` request profile on a Key immediately
 stops all legacy placeholder fills for that Key. A composition call through
 `credential(key).fetch` needs the saved profile to fill its request. Publish the

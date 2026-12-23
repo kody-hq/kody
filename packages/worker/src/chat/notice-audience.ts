@@ -141,7 +141,7 @@ function isNoticeRecipient(request: RequestContext, room: ChatNoticeRoom) {
 	)
 }
 
-/** Ordinary mentions only require the corresponding room read. */
+/** Ordinary mentions check the account against the audience and require room read. */
 export async function canReadChatNotice(
 	env: Env,
 	request: RequestContext,

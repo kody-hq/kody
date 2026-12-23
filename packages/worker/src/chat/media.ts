@@ -172,7 +172,7 @@ export class ChatMediaStore {
 					() =>
 						this.bucket.put(chunkKey(this.prefix, id, offset), bytes, {
 							sha256: digest,
-							// If the prior reply was lost, the immutable part is already present.
+							// On retry, write only if the prior PUT left no object.
 							...(part ? { onlyIf: { etagDoesNotMatch: '*' } } : {}),
 						}),
 				)

@@ -35,9 +35,13 @@ the preview briefing and only the synthetic users there.
   scrolling back, **Follow live** and the last cue after reload.
 - Start a DM. Check both participants, a third account and a profile without a
   room grant. Verify the third account cannot list, share or read the DM.
-- Open `/account/chat`, the phone app's inbox. It lists rooms from every
-  workspace the person can chat in, newest first, with unread counts that clear
-  after reading. A room they can't read never appears.
+- Open `/account/chat`, the phone app's inbox. It lists readable rooms across
+  workspaces, newest activity first, falling back to room creation time when no
+  activity preview is available. It queries the 60 most recently created rooms
+  for previews and unread counts; failed or timed-out requests leave the room
+  listed without a preview or unread count. Check that unread counts clear after
+  reading and that
+  [unreadable rooms stay out of the list](../../../../../packages/worker/src/chat/room.workers.test.ts#L2925-L2967).
 - Check mobile rooms, participants, keyboard controls and history scrolling.
   Check the composer with the keyboard open. Inspect the empty workspace,
   read-only and paused states, recovery from offline and HTTP polling while a
