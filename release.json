@@ -1,9 +1,9 @@
 {
-	"commit": "aa5f03caf2489848ca616baeab6bd91b4c0cf2fe",
+	"commit": "74d6b24cf98ce35b1a46224085bd6cfd57e124f2",
 	"versions": {
-		"platform": "0ae63d8a-3c3c-4a8b-aea2-04d71c307a58",
-		"runtime": "57eefaed-de13-4fb8-97d3-480e13c7f6b6",
-		"origin": "72c647ad-dcda-413b-a435-34b8d778db00"
+		"platform": "8ec36c2b-f19e-4e17-afb4-9156ab09d34d",
+		"runtime": "f6d08f38-7245-4419-9233-ddc301e089dc",
+		"origin": "ad2026a8-d84c-45c8-b086-337749bc5527"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "f948d97efea7d23bd05caf0ff20ff87dd07d13bd:0501-grandfathered-mapping-rollback.sql",
