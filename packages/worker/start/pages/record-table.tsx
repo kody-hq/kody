@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { ControlTooltip } from '../components/tooltip.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
