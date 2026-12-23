@@ -1,9 +1,9 @@
 {
-	"commit": "204e56b796427528d90dab895f940be6054e524e",
+	"commit": "2f43555fe062e6f200a7ccfc5ffbb9d095783038",
 	"versions": {
-		"platform": "775be97c-e3a8-45ae-b70e-32f15b6c1397",
-		"runtime": "91cc837c-d6b7-411a-9911-a5fa04f5460b",
-		"origin": "c01202a6-9aba-4c1f-9ea1-af8bd8cada96"
+		"platform": "d6f4a877-ef93-4d03-b640-b22ef052fa66",
+		"runtime": "2f0da1e4-87c5-4a8e-b5ad-5d8a48de709f",
+		"origin": "8558ca3a-5594-4c48-81d9-0e50d7f17ea2"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "d463dc0b4e7d78acad715e7d45ea11ca5714f58b:0502-app-push-devices.sql",
