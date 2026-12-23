@@ -6,7 +6,6 @@ import {
 } from '#universal/presentation-session.ts'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { lazy, Suspense, useState, useRef } from 'react'
-import { z } from 'zod'
 import {
 	loadPublicFile,
 	loadPublicPresentationPosition,
@@ -25,6 +24,7 @@ import { workspaceWorkbookMediaType } from '#universal/workspace-workbook.ts'
 import { WorkspacePresentationView } from '../pages/workspace-presentation-view.tsx'
 import { SyncedPageBlock } from '../pages/synced-page-block.tsx'
 import { WorkspaceWorkbookGrid } from '../pages/lazy-workspace-workbook-grid.tsx'
+import { parseUuid } from '#universal/uuid.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { FileViewer } from '../pages/file-viewers/file-viewer.tsx'
 import { HtmlPreview } from '../pages/file-viewers/html-file-viewer.tsx'
@@ -45,6 +45,13 @@ const PageEditor = lazy(() =>
 const Markdown = lazy(
 	() => import('../pages/file-viewers/markdown-file-viewer.tsx'),
 )
+/** A damaged link must fail, never open a different page of the share. */
+function searchUuid(value: unknown) {
+	if (value === undefined) return
+	const id = parseUuid(value)
+	if (!id) throw new Error('This shared link has an invalid ID.')
+	return id
+}
 export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	staticData: {
 		sessionVerification: 'page-data',
@@ -52,11 +59,13 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	},
 	preload: false,
 	staleTime: 0,
-	validateSearch: z.object({
-		item: z.uuid().optional(),
-		use: z.coerce.boolean().optional(),
-		session: z.uuid().optional(),
-		invite: z.coerce.boolean().optional(),
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { item?: string; use?: boolean; session?: string; invite?: boolean } => ({
+		item: searchUuid(search.item),
+		use: search.use === undefined ? undefined : Boolean(search.use),
+		session: searchUuid(search.session),
+		invite: search.invite === undefined ? undefined : Boolean(search.invite),
 	}),
 	loaderDeps: ({ search }) => ({
 		item: search.item,

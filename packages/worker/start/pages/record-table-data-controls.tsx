@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { ControlTooltip } from '../components/tooltip.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { useState } from 'react'
 import { toast } from '#client/toast.ts'
 import {
