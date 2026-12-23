@@ -15,6 +15,7 @@ import {
 	MenuTrigger,
 } from '../components/menu.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
+import { inlineSpinnerCss } from '#universal/styles/style-primitives.ts'
 import { Select } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -190,17 +191,21 @@ function RecordTableExportButton({
 					}
 					onClick={() => void exportCsv()}
 				>
-					<svg
-						aria-hidden="true"
-						width="16"
-						height="16"
-						viewBox="0 0 16 16"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.4"
-					>
-						<path d="M8 2v8m-3-3 3 3 3-3M3 12v2h10v-2" />
-					</svg>
+					{exporting ? (
+						<span css={inlineSpinnerCss} aria-hidden="true" />
+					) : (
+						<svg
+							aria-hidden="true"
+							width="16"
+							height="16"
+							viewBox="0 0 16 16"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="1.4"
+						>
+							<path d="M8 2v8m-3-3 3 3 3-3M3 12v2h10v-2" />
+						</svg>
+					)}
 				</Button>
 			}
 		>

@@ -936,6 +936,11 @@ export function RecordTable(props: RecordTableProps) {
 		const emptyControlsCss = gridEmpty
 			? { visibility: 'hidden' as const }
 			: undefined
+		const dataControls =
+			gridEmpty && !props.toolbar ? undefined : props.dataControls
+		// The count pushes the icons to the right edge. Without one, the first
+		// icon control does.
+		const iconGroupMargin = props.countLabel ? undefined : 'auto'
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
@@ -975,16 +980,16 @@ export function RecordTable(props: RecordTableProps) {
 							{props.countLabel}
 						</p>
 					) : null}
-					{props.dataControls && !(gridEmpty && !props.toolbar) ? (
+					{dataControls ? (
 						<div
 							inert={gridEmpty}
-							css={[{ display: 'contents' }, emptyControlsCss]}
+							css={[{ marginInlineStart: iconGroupMargin }, emptyControlsCss]}
 						>
 							<RecordTableDataControls
 								model={model}
 								compact={props.compactToolbar}
 								columns={props.columns}
-								options={props.dataControls}
+								options={dataControls}
 							/>
 						</div>
 					) : null}
@@ -1002,6 +1007,7 @@ export function RecordTable(props: RecordTableProps) {
 								aria-pressed={stacked}
 								onClick={() => setStacked((value) => !value)}
 								css={{
+									marginInlineStart: dataControls ? undefined : iconGroupMargin,
 									display:
 										virtualMode || (gridEmpty && !props.toolbar)
 											? 'none'
