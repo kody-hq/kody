@@ -76,6 +76,9 @@ export function initializeChatLedger(sql: SqlStorage) {
 		CREATE TABLE IF NOT EXISTS voice_targets (
 			stream TEXT PRIMARY KEY, targets TEXT NOT NULL, origin INTEGER NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS voice_callouts (
+			sequence INTEGER PRIMARY KEY, targets TEXT NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS voice_calls (
 			actor TEXT PRIMARY KEY, at INTEGER NOT NULL
 		);

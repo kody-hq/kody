@@ -15,7 +15,12 @@ import {
 } from './access.ts'
 import { archiveChat } from './archive.ts'
 import { attachChatAvatars } from './avatars.ts'
-import { ChatHistory, visibleChatEvent, type RoomRead } from './history.ts'
+import {
+	ChatHistory,
+	recordedEvent,
+	visibleChatEvent,
+	type RoomRead,
+} from './history.ts'
 import { ChatMembers } from './participants.ts'
 import { orphanedChatHolds } from './hold-recovery.ts'
 import { ChatCommands, type RoomCommand, type Recipients } from './commands.ts'
@@ -592,7 +597,7 @@ export class ChatRoom extends DurableObject<Env> {
 				if (!meta) throw new McpCallerError('Stream unavailable.')
 			}
 			const rows = this.history.sql.exec<{ event: string }>(
-				`SELECT e.event FROM stream_parts s JOIN events e ON e.sequence=s.sequence
+				`SELECT ${recordedEvent} FROM stream_parts s JOIN events e ON e.sequence=s.sequence
  WHERE s.stream=? AND s.part>=? ORDER BY s.part LIMIT ?`,
 				streamId,
 				from,

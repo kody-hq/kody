@@ -44,6 +44,7 @@ function meeting() {
 				'write',
 				'thread',
 				'mention',
+				'subscribe',
 			],
 			canWrite: true,
 			canManage: false,
@@ -125,6 +126,19 @@ test('only fresh, deliberate requests mark the transcript cursor for a router, o
 		const request = cues('Hey Editor, please summarize.')
 		const next = part({ stream_id: stream, index: 1, cues: request })
 		expect(next.botMentions).toEqual(targets)
+		// Readers from before spoken requests only remove cues and attachments.
+		// Even their raw event JSON must never contain a spoken recipient.
+		const row = sql
+			.exec<{ event: string }>(
+				'SELECT event FROM events WHERE sequence=?',
+				next.sequence,
+			)
+			.one()
+		expect(JSON.parse(row.event)).not.toHaveProperty('botMentions')
+		expect(row.event).not.toContain(bot.actor.id)
+		expect(history.event(next.sequence)).toEqual(next)
+		expect(history.page({ after: first.sequence }).events).toEqual([next])
+		expect(part({ stream_id: stream, index: 1, cues: request })).toEqual(next)
 		const sent: Array<ChatNoticeQueueMessage> = []
 		await history.outbox.flush({
 			PACKAGE_EVENTS_DISPATCH_QUEUE: {
@@ -285,6 +299,14 @@ test('a room reader cannot see spoken bot targets in the log or the standalone t
 	const input = { room_id, thread_id: spoken.sequence }
 	const granted = await room.read(viewer, input)
 	expect(granted.threadRoot).toEqual(spoken)
+	expect(granted.activeStreams).toEqual([spoken])
+	expect((await room.streamParts(viewer, spoken.streamId, 0, 5)).parts).toEqual(
+		[spoken],
+	)
+	expect(
+		(await room.read(bot, { room_id, after: 0, notifications_only: true }))
+			.events,
+	).toEqual([spoken])
 	expect(granted.threadTranscripts).toEqual([spoken])
 	const thread = await room.read(reader, input)
 	expect(thread).not.toHaveProperty('threadTranscripts')
@@ -294,6 +316,49 @@ test('a room reader cannot see spoken bot targets in the log or the standalone t
 		expect(summary).not.toHaveProperty('cues')
 		expect(summary).not.toHaveProperty('botMentions')
 	}
+})
+
+test('linked captions restore only actual calls after a terminal marker and a room restart', async () => {
+	const { viewer, bot, reader, stub, room, room_id } = meeting()
+	const targets = [{ handle: 'editor', participant_id: bot.actor.id }]
+	const { root, spoken } = await runInDurableObject(
+		stub,
+		(_, { storage: { sql } }) => {
+			const { commands, part } = publisher(sql, viewer)
+			commands.join(bot)
+			commands.join({
+				...bot,
+				actor: { ...bot.actor, id: 'c'.repeat(32), name: 'Scout' },
+			})
+			const root = part({ attachment_id: crypto.randomUUID() })
+			const spoken = part({
+				source_stream_id: root.streamId,
+				cues: cues('Hey Editor, please summarize.'),
+				voice_targets: [
+					...targets,
+					{ handle: 'scout', participant_id: 'c'.repeat(32) },
+				],
+			})
+			part({ stream_id: spoken.streamId, index: 1, final: true })
+			const reopened = new ChatHistory(sql)
+			expect(reopened.event(spoken.sequence)).toEqual(spoken)
+			expect(reopened.page({ after: 0 }).events).toEqual([
+				root,
+				spoken,
+				expect.objectContaining({ final: true }),
+			])
+			expect(sql.exec('SELECT sequence FROM voice_callouts').toArray()).toEqual(
+				[{ sequence: spoken.sequence }],
+			)
+			return { root, spoken }
+		},
+	)
+	expect(spoken.botMentions).toEqual(targets)
+	const input = { room_id, thread_id: root.sequence }
+	expect((await room.read(viewer, input)).threadTranscripts).toEqual([
+		{ ...spoken, final: true },
+	])
+	expect((await room.read(reader, input)).threadTranscripts).toBeUndefined()
 })
 
 test('a deep link into an old room reads a bounded set of caption tails and preserves reply pages', async () => {

@@ -26,6 +26,13 @@ type Stored = { event: string }
 const maxPageBytes = 512 * 1024
 const encoder = new TextEncoder()
 
+// A pre-callout reader strips cues but would pass through an unknown field on
+// the event. Keep spoken targets separate and restore them by primary key
+// before applying page byte limits. Ordinary messages need no extra lookup.
+export const recordedEvent = `CASE WHEN e.kind='media' THEN coalesce(
+	(SELECT json_set(e.event,'$.botMentions',json(targets)) FROM voice_callouts WHERE sequence=e.sequence),
+	e.event) ELSE e.event END AS event`
+
 /** A normal room reader can see that a meeting exists and discuss it. Only
  * stream readers get captions and part references on any transport. */
 export function visibleChatEvent(
@@ -153,10 +160,10 @@ export class ChatHistory {
 	private linkedCaptions(streamId: string) {
 		return this.sql
 			.exec<Stored>(
-				`SELECT sequence,event FROM events WHERE ${finishedCaptions}
+				`SELECT sequence,${recordedEvent} FROM events e WHERE ${finishedCaptions}
 				 AND json_extract(event,'$.sourceStreamId')=?
 				 UNION ALL
-				 SELECT e.sequence,e.event FROM streams s
+				 SELECT e.sequence,${recordedEvent} FROM streams s
 				 CROSS JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
 				 CROSS JOIN events e ON e.sequence=p.sequence
 				 WHERE s.ended=0 AND json_extract(e.event,'$.sourceStreamId')=?
@@ -175,7 +182,7 @@ export class ChatHistory {
 		if (tail.cues?.length || !tail.final || !tail.index) return tail
 		const { event } = this.sql
 			.exec<Stored>(
-				`SELECT e.event FROM stream_parts p JOIN events e ON e.sequence=p.sequence
+				`SELECT ${recordedEvent} FROM stream_parts p JOIN events e ON e.sequence=p.sequence
 				 WHERE p.stream=? AND p.part=?`,
 				tail.streamId,
 				tail.index - 1,
@@ -197,7 +204,7 @@ export class ChatHistory {
 		if (root.type === 'media') {
 			const row = this.sql
 				.exec<Stored>(
-					`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
+					`SELECT ${recordedEvent} FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
  JOIN events e ON e.sequence=p.sequence WHERE s.id=?`,
 					root.streamId,
 				)
@@ -272,18 +279,18 @@ export class ChatHistory {
 		const main = transcript && !root
 		const cursor = main
 			? this.sql.exec<Stored>(
-					`SELECT event FROM (
- SELECT sequence,event FROM events WHERE sequence < ? AND (${transcriptFilter})
+					`SELECT ${recordedEvent} FROM (
+ SELECT sequence,kind,event FROM events WHERE sequence < ? AND (${transcriptFilter})
  UNION ALL
- SELECT t.latest AS sequence,e.event FROM threads t CROSS JOIN events e ON e.sequence=t.latest WHERE t.latest < ?
+ SELECT t.latest AS sequence,e.kind,e.event FROM threads t CROSS JOIN events e ON e.sequence=t.latest WHERE t.latest < ?
  ORDER BY sequence DESC LIMIT ?
- )`,
+ ) e`,
 					boundary,
 					boundary,
 					limit + 1,
 				)
 			: this.sql.exec<Stored>(
-					`SELECT event FROM events WHERE sequence ${forward ? '>' : '<'} ?
+					`SELECT ${recordedEvent} FROM events e WHERE sequence ${forward ? '>' : '<'} ?
  ${filter ? 'AND ' + filter.sql : ''}
  ${root ? 'AND ' + threadFilter + " AND json_extract(event,'$.threadId')=?" : ''}
  ${transcript ? "AND kind='message'" : ''}
@@ -342,7 +349,7 @@ export class ChatHistory {
 	activeStreams() {
 		const rows = this.sql
 			.exec<Stored>(
-				`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index JOIN events e ON e.sequence=p.sequence WHERE s.ended=0 ORDER BY e.sequence`,
+				`SELECT ${recordedEvent} FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index JOIN events e ON e.sequence=p.sequence WHERE s.ended=0 ORDER BY e.sequence`,
 			)
 			.toArray()
 		const streams = rows.map(({ event }) => JSON.parse(event) as Media)
@@ -352,7 +359,10 @@ export class ChatHistory {
 
 	event(sequence: number) {
 		const row = this.sql
-			.exec<Stored>('SELECT event FROM events WHERE sequence=?', sequence)
+			.exec<Stored>(
+				`SELECT ${recordedEvent} FROM events e WHERE sequence=?`,
+				sequence,
+			)
 			.toArray()[0]
 		if (!row)
 			throw new McpCallerError('That event does not exist in this room.')
@@ -369,7 +379,7 @@ export class ChatHistory {
 	receipt(actor: ChatActor, key: string) {
 		const row = this.sql
 			.exec<Stored>(
-				'SELECT event FROM events WHERE author=? AND receipt=?',
+				`SELECT ${recordedEvent} FROM events e WHERE author=? AND receipt=?`,
 				actor.id,
 				key,
 			)
@@ -383,14 +393,21 @@ export class ChatHistory {
 		receipt?: string,
 		targets: Array<string> = [],
 	) {
+		const spoken = event.type === 'media' && event.botMentions
 		this.sql.exec(
 			'INSERT INTO events(sequence,author,kind,event,receipt) VALUES (?,?,?,?,?)',
 			event.sequence,
 			event.actor.id,
 			event.type,
-			JSON.stringify(event),
+			JSON.stringify(spoken ? { ...event, botMentions: undefined } : event),
 			receipt ?? null,
 		)
+		if (spoken)
+			this.sql.exec(
+				'INSERT INTO voice_callouts(sequence,targets) VALUES (?,?)',
+				event.sequence,
+				JSON.stringify(spoken),
+			)
 		const alerts =
 			viewer.userId === null
 				? { targeted: [], all: [] }
