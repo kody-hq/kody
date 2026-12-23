@@ -363,6 +363,25 @@ profiles usable on older releases. Once multi-endpoint support has shipped,
 prefer Path B and retain the `endpoints` reader, even if no such profiles exist
 when recovery starts.
 
+### (f) The target predates exact Chat bot mentions
+
+Once rooms can address individual bots, keep the
+[ChatRoom publisher and origin dispatcher from #6700](https://github.com/kody-hq/kody/pull/6700)
+or compatible versions on both Workers. Use Path B if either target predates
+`recipientActors` or `has_callout`. The room outbox can still hold unsent work
+when the package events queue is empty. An older publisher can clear an
+actor-only mention without sending it. An older consumer can acknowledge it
+without waking the bot, deliver only the account portion of a mixed mention, or
+drop the marker that a transcript router filters on. Never substitute an account
+recipient for a named bot.
+
+If automatic recovery crossed this boundary, record the affected interval.
+Restore compatible Workers through CI and verify one exact mention and one
+filtered transcript delivery in a test room. Eligible bots can catch up from
+their last room cursor with `chatRead` and `chatStreamRead`. Restoring the
+Workers does not replay acknowledged notices. Reconcile missed requests against
+existing replies before taking action.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.

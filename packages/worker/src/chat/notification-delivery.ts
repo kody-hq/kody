@@ -16,7 +16,7 @@ import { invokePackageSubscription } from '#worker/package-invocations/service.t
 import { packageEventFiltersMatchPayload } from '#worker/package-invocations/subscription-dispatch.ts'
 import {
 	activeChatRecipients,
-	hasChatSubscriberAccess,
+	chatSubscriberAccess,
 	loadChatNoticeRoom,
 	type ChatNoticeRoom,
 } from './notice-audience.ts'
@@ -78,12 +78,9 @@ async function loadDeliveryRoom(input: ChatNoticeDelivery) {
 	} else if (message.directUserIds?.length) {
 		return null
 	}
-	if (
-		message.media?.has_callout ||
-		(message.topic === 'chat.mention' && message.media)
-	)
-		room.spoken = true
+	if (message.media?.has_callout) room.spoken = 'transcript'
 	if (message.topic === 'chat.mention') {
+		if (message.media) room.spoken = 'mention'
 		const users = new Set(message.recipientUserIds)
 		const actors = new Map(
 			message.recipientActors?.map(({ actorId, userId }) => [actorId, userId]),
@@ -115,6 +112,10 @@ export async function deliverChatNotice(input: ChatNoticeDelivery) {
 		]),
 	)
 	const payload = noticePayload(message)
+	// One occurrence and delivery key per part. The base cursor is the same
+	// as on an ordinary part, even for a subscriber without stream access.
+	const cursor = payload.has_callout ? { ...payload } : payload
+	if (cursor.has_callout) delete cursor.has_callout
 	// Webhook failures never replay package handlers. A continuation after a
 	// busy package claim retries only the handlers, like package events.
 	const mcp = input.subscriptionOnly
@@ -122,7 +123,8 @@ export async function deliverChatNotice(input: ChatNoticeDelivery) {
 		: fanOutChatNoticeToMcpSubscriptions({
 				env,
 				room,
-				payload,
+				payload: cursor,
+				detailedPayload: payload.has_callout ? payload : undefined,
 				idempotencyKey,
 				emittedAt: message.emittedAt,
 			}).catch((error: unknown) => {
@@ -132,7 +134,7 @@ export async function deliverChatNotice(input: ChatNoticeDelivery) {
 				})
 			})
 	try {
-		return await deliverToPackages(input, room, payload, idempotencyKey)
+		return await deliverToPackages(input, room, payload, cursor, idempotencyKey)
 	} finally {
 		await mcp
 	}
@@ -142,6 +144,7 @@ async function deliverToPackages(
 	input: ChatNoticeDelivery,
 	room: ChatNoticeRoom,
 	payload: ChatNoticePayload,
+	cursor: ChatNoticePayload,
 	idempotencyKey: string,
 ) {
 	const { env, message } = input
@@ -163,13 +166,19 @@ async function deliverToPackages(
 			}),
 	)
 	const results = await runQueueableDynamicWorkerWork(() =>
-		mapSettledInChunks(recipients, async ({ savedPackage }) => {
+		mapSettledInChunks(recipients, async ({ savedPackage, subscription }) => {
 			const response = await invokePackageSubscription({
 				env,
 				baseUrl,
 				savedPackage,
 				topic: message.topic,
-				params: payload,
+				params: cursor,
+				paramsForRun: payload.has_callout
+					? ({ access }) =>
+							access && chatSubscriberAccess(access, room) === 'full'
+								? payload
+								: cursor
+					: undefined,
 				idempotencyKey: `chat:${idempotencyKey}:${savedPackage.id}`,
 				source: 'chat',
 				actorTokenId: 'internal:chat',
@@ -180,7 +189,16 @@ async function deliverToPackages(
 					enabledBy: message.emittedAt,
 				},
 				async canDeliverTo(access, { enabler, profileId }) {
-					if (!hasChatSubscriberAccess(access, room)) return false
+					const visibility = chatSubscriberAccess(access, room)
+					if (!visibility) return false
+					if (
+						visibility === 'limited' &&
+						!packageEventFiltersMatchPayload({
+							filters: subscription.filters,
+							payload: cursor,
+						})
+					)
+						return false
 					const live = await loadDeliveryRoom(input)
 					if (!live || (live.userIds && !live.userIds.includes(enabler.userId)))
 						return false

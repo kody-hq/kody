@@ -70,11 +70,13 @@ recording share a `thread_id`. Call `chatStreamRead` with the notice's
 the publisher.
 
 A spoken `chat.mention` supplies a stream and part index so the addressed bot
-can read nearby lines and respond in the same thread. `chat.transcript` includes
-`has_callout: true` on parts that addressed a bot. Both kinds of callout notice
-also require `chat:read_stream` for that room. The notice contains no spoken
-text or target names. A callout asks for attention. To act outside the room,
-check the original authenticated message and the
+can read nearby lines and respond in the same thread. Both this mention and the
+`has_callout: true` marker on `chat.transcript` require `chat:read_stream` for
+that room. Other transcript subscribers still receive the ordinary part
+coordinates. A retry can drop the marker if access changes. The event ID stays
+the same. Notices contain no spoken text or target names. A callout asks for
+attention. To act outside the room, check the original authenticated message and
+the
 [inviter's delegation](./chat.md#choose-whose-requests-your-agent-can-act-on).
 
 Each subscription starts with new activity, even when another topic already

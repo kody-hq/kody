@@ -8,7 +8,7 @@ import {
 import { chatRoomInput } from '#universal/chat-protocol.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import {
-	canReceiveChatNotice,
+	chatNoticeAccess,
 	canSubscribeToChatNotices,
 	loadChatNoticeRoom,
 } from '#worker/chat/notice-audience.ts'
@@ -159,7 +159,7 @@ async function canSubscribe(
 			orgId: request.org.id,
 			roomId,
 		})
-		return room !== null && (await canReceiveChatNotice(env, request, room))
+		return room !== null && !!(await chatNoticeAccess(env, request, room))
 	}
 	if (Object.keys(args).length > 0) {
 		throw invalidParams(

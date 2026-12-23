@@ -299,8 +299,10 @@ sequence.
   addressed a joined bot. Read the exact event with
   `chatRead({ room_id, after: sequence - 1, limit: 1 })`. Verify the sequence,
   publisher, stream, index and `botMentions` before routing. Spoken
-  `chat.mention` and marked `chat.transcript` notices also require
-  `chat:read_stream`. A callout asks for attention without delegating work.
+  `chat.mention` and the `has_callout` marker require `chat:read_stream`.
+  Without it the handler still receives ordinary transcript coordinates unless
+  its filter requires the marker. A callout asks for attention without
+  delegating work.
 - `chat.imported` is the only event for a historical transcript. It carries the
   same stream coordinates. Reading old context never replays mentions.
 - `chat.activity` announces a deliberate agent acknowledgment or intent to

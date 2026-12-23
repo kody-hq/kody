@@ -22,8 +22,8 @@ import { chatAudience } from './feature.ts'
 import { chatRoomRpc } from './room-client.ts'
 
 export type ChatNoticeRoom = {
-	/** A spoken callout is only meaningful to a reader of the transcript. */
-	spoken?: boolean
+	/** A spoken mention is private. A transcript also has a plain cursor. */
+	spoken?: 'mention' | 'transcript'
 	/** Only for a deleted room. The final held identities survive object purge. */
 	stoppedActorIds?: Array<string>
 	resource: { type: 'chat'; id: string; orgId: OwnerId }
@@ -164,24 +164,30 @@ export function canSubscribeToChatNotices(access: EffectivePermissions) {
 	return false
 }
 
-export function hasChatSubscriberAccess(
+/** The same room and credential decide both delivery and projection. */
+export function chatSubscriberAccess(
 	access: EffectivePermissions,
 	room: ChatNoticeRoom,
-) {
-	return (
-		checkPermission(access, 'chat:read', room.resource).allowed &&
-		checkPermission(access, 'chat:events', room.resource).allowed &&
-		(!room.spoken ||
-			checkPermission(access, 'chat:read_stream', room.resource).allowed)
+): 'full' | 'limited' | false {
+	if (
+		!checkPermission(access, 'chat:read', room.resource).allowed ||
+		!checkPermission(access, 'chat:events', room.resource).allowed
 	)
+		return false
+	if (
+		room.spoken &&
+		!checkPermission(access, 'chat:read_stream', room.resource).allowed
+	)
+		return room.spoken === 'transcript' ? 'limited' : false
+	return 'full'
 }
 
-export async function canReceiveChatNotice(
+export async function chatNoticeAccess(
 	env: Env,
 	request: RequestContext,
 	room: ChatNoticeRoom,
 ) {
 	if (!isNoticeRecipient(request, room)) return false
 	const access = await computeEffectivePermissions({ env, request })
-	return hasChatSubscriberAccess(access, room)
+	return chatSubscriberAccess(access, room)
 }

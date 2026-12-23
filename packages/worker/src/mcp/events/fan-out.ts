@@ -10,7 +10,7 @@ import {
 	authorizePackageRead,
 } from '#worker/authorization/authorize.ts'
 import {
-	canReceiveChatNotice,
+	chatNoticeAccess,
 	activeChatRecipients,
 	loadChatNoticeRoom,
 	type ChatNoticeRoom,
@@ -57,6 +57,12 @@ export type McpEventFanOutResult = {
 	denied: number
 }
 
+type Visibility = 'full' | 'limited' | false
+type Recipient = DeliverableMcpEventSubscription & {
+	visibility: Exclude<Visibility, false>
+}
+type PreparedEvent = { occurrence: McpEventOccurrence; body: string }
+
 type McpDelivery = {
 	env: Env
 	message: Pick<
@@ -68,12 +74,14 @@ type McpDelivery = {
 	subscribedBy?: string
 	onlyId?: string
 	recipientUserIds?: Array<string>
-	canRead: (
+	/** Keep the ordinary payload as the default. Only full access adds detail. */
+	detailedPayload?: Record<string, unknown>
+	visibility: (
 		request: ReturnType<typeof deriveRequestContext>,
-	) => Promise<boolean>
+	) => Promise<Visibility>
 	currentRecipients?: (
-		chunk: Array<DeliverableMcpEventSubscription>,
-	) => Promise<Array<DeliverableMcpEventSubscription> | null>
+		chunk: Array<Recipient>,
+	) => Promise<Array<Recipient> | null>
 	now?: Date
 }
 
@@ -145,7 +153,7 @@ async function* teamDeliveryChunks(
 	input: McpDelivery & {
 		result: McpEventFanOutResult
 	},
-): AsyncGenerator<Array<DeliverableMcpEventSubscription>> {
+): AsyncGenerator<Array<Recipient>> {
 	const { env, message, result } = input
 	const db = env.APP_DB
 	const orgId = message.userId
@@ -175,7 +183,7 @@ async function* teamDeliveryChunks(
 		}
 		result.status = 'fanned_out'
 		const flags = new Map<number, Promise<boolean>>()
-		const readAllowed = new Map<string, Promise<boolean>>()
+		const readAllowed = new Map<string, Promise<Visibility>>()
 		const candidates = page.slice(0, limit)
 		const decisions = await Promise.allSettled(
 			candidates.map(async (candidate) => {
@@ -200,15 +208,16 @@ async function* teamDeliveryChunks(
 							role: candidate.role,
 						},
 					})
-					allowed = input.canRead(request)
+					allowed = input.visibility(request)
 					readAllowed.set(key, allowed)
 				}
 				return await allowed
 			}),
 		)
-		const allowed = candidates.filter((candidate, i) => {
+		const allowed = candidates.flatMap((candidate, i) => {
 			const decision = decisions[i]
-			if (decision?.status === 'fulfilled' && decision.value) return true
+			if (decision?.status === 'fulfilled' && decision.value)
+				return [{ ...candidate, visibility: decision.value }]
 			if (decision?.status === 'rejected') {
 				console.warn('mcp-event-team-authorization-failed', {
 					packageId: input.sourceId,
@@ -217,7 +226,7 @@ async function* teamDeliveryChunks(
 				})
 			}
 			result.denied += 1
-			return false
+			return []
 		})
 		if (allowed.length > 0) {
 			const ids = allowed.map((subscription) => subscription.id)
@@ -232,12 +241,18 @@ async function* teamDeliveryChunks(
 					now: input.now ?? new Date(),
 					ids,
 				})
-				const roles = new Map(
-					allowed.map((subscription) => [subscription.id, subscription.role]),
-				)
-				const chunk = live.filter(
-					(subscription) => roles.get(subscription.id) === subscription.role,
-				)
+				const verified = new Map(allowed.map((row) => [row.id, row]))
+				const chunk = live.flatMap((row) => {
+					const prior = verified.get(row.id)
+					if (
+						!prior ||
+						prior.role !== row.role ||
+						prior.profileId !== row.profileId ||
+						prior.userId !== row.userId
+					)
+						return []
+					return [{ ...row, visibility: prior.visibility }]
+				})
 				result.denied += allowed.length - chunk.length
 				if (chunk.length > 0) yield chunk
 			} catch (error) {
@@ -287,7 +302,8 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	return await fanOutMcpEvent({
 		...input,
 		sourceId: pkg.id,
-		canRead: (request) => canReadMcpEventSource(input.env, request, pkg),
+		visibility: async (request) =>
+			(await canReadMcpEventSource(input.env, request, pkg)) && 'full',
 	})
 }
 
@@ -296,6 +312,7 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 	env: Env
 	room: ChatNoticeRoom
 	payload: ChatNoticePayload
+	detailedPayload?: ChatNoticePayload
 	idempotencyKey: string
 	emittedAt: string
 }) {
@@ -313,7 +330,8 @@ export async function fanOutChatNoticeToMcpSubscriptions(input: {
 		matchingArguments: { room_id: room.resource.id },
 		subscribedBy: emittedAt,
 		recipientUserIds: room.userIds,
-		canRead: (request) => canReceiveChatNotice(env, request, room),
+		detailedPayload: input.detailedPayload,
+		visibility: (request) => chatNoticeAccess(env, request, room),
 		async currentRecipients(chunk) {
 			const live = await loadChatNoticeRoom({
 				db: env.APP_DB,
@@ -382,16 +400,16 @@ async function retryChatDelivery(
 		if (!live) continue
 		// Each refresh writes fresh ciphertext. Reuse the attempt's signer
 		// only for an unchanged subscription outside a rotation window.
-		if (
+		const secrets =
 			!live.encryptedSecrets.previous &&
 			live.encryptedSecrets.current === previous.encryptedSecrets.current
-		)
-			return original
-		return await decryptMcpEventSubscriptionSigningSecrets({
-			env: input.env,
-			subscription: live,
-			now,
-		})
+				? original
+				: await decryptMcpEventSubscriptionSigningSecrets({
+						env: input.env,
+						subscription: live,
+						now,
+					})
+		return { secrets, visibility: live.visibility }
 	}
 	return null
 }
@@ -402,7 +420,8 @@ async function fanOutMcpEvent(
 	const { message } = input
 	const result = emptyResult()
 	const now = input.now ?? new Date()
-	let event: { occurrence: McpEventOccurrence; body: string } | undefined
+	let event: PreparedEvent | undefined
+	let detailed: PreparedEvent | undefined
 	for await (const chunk of eligibleChunks(input, result)) {
 		if (!event) {
 			const occurrence: McpEventOccurrence = {
@@ -417,8 +436,19 @@ async function fanOutMcpEvent(
 				cursor: null,
 			}
 			event = { occurrence, body: serializeMcpEventOccurrence(occurrence) }
+			if (input.detailedPayload) {
+				const full = { ...occurrence, data: input.detailedPayload }
+				detailed = { occurrence: full, body: serializeMcpEventOccurrence(full) }
+			}
 		}
-		await deliverMcpEventChunk({ ...input, ...event, chunk, now, result })
+		await deliverMcpEventChunk({
+			...input,
+			event,
+			detailed,
+			chunk,
+			now,
+			result,
+		})
 	}
 	return result
 }
@@ -428,7 +458,7 @@ async function* personalDeliveryChunks(
 		result: McpEventFanOutResult
 		subscriber: { id: number; stable_user_id: string }
 	},
-): AsyncGenerator<Array<DeliverableMcpEventSubscription>> {
+): AsyncGenerator<Array<Recipient>> {
 	const { subscriber, message, now, result } = input
 	const db = input.env.APP_DB
 	const subscriberPersonId = personIdFromStored(subscriber.stable_user_id)
@@ -467,14 +497,16 @@ async function* personalDeliveryChunks(
 						source: { kind: 'mcp-oauth' },
 						profileId,
 					})
-					return [profileId, await input.canRead(request)] as const
+					return [profileId, await input.visibility(request)] as const
 				}),
 			),
 		)
-		const candidates = page.filter(
-			({ oauthClientRevoked, profileId }) =>
-				!oauthClientRevoked && readAllowed.get(profileId) === true,
-		)
+		const candidates = page.flatMap((row) => {
+			const visibility = readAllowed.get(row.profileId)
+			return !row.oauthClientRevoked && visibility
+				? [{ ...row, visibility }]
+				: []
+		})
 		result.denied += page.length - candidates.length
 		if (!candidates.length) continue
 		let liveIds: Set<string>
@@ -508,12 +540,12 @@ async function deliverMcpEventChunk(
 	input: McpDelivery & {
 		now: Date
 		result: McpEventFanOutResult
-		chunk: Array<DeliverableMcpEventSubscription>
-		occurrence: McpEventOccurrence
-		body: string
+		chunk: Array<Recipient>
+		event: PreparedEvent
+		detailed?: PreparedEvent
 	},
 ) {
-	const { chunk, result, occurrence, body, now, message } = input
+	const { chunk, result, event, detailed, now, message } = input
 	const db = input.env.APP_DB
 	const settled = await Promise.allSettled(
 		chunk.map(async (subscription) => {
@@ -526,10 +558,17 @@ async function deliverMcpEventChunk(
 				subscriptionId: subscription.id,
 				callbackUrl: subscription.callbackUrl,
 				secrets,
-				occurrence,
-				body,
+				...(subscription.visibility === 'full' && detailed ? detailed : event),
 				beforeRetry: input.currentRecipients
-					? () => retryChatDelivery(input, subscription, secrets)
+					? async () => {
+							const live = await retryChatDelivery(input, subscription, secrets)
+							if (!live) return null
+							// Retrying can drop private detail, never add it.
+							return {
+								secrets: live.secrets,
+								body: live.visibility === 'limited' ? event.body : undefined,
+							}
+						}
 					: undefined,
 			})
 			if (!delivery) return null
@@ -563,7 +602,7 @@ async function deliverMcpEventChunk(
 		console.warn('mcp-event-delivery-failed', {
 			subscriptionId: chunk[index]?.id,
 			topic: message.topic,
-			eventId: occurrence.eventId,
+			eventId: event.occurrence.eventId,
 			...failure,
 		})
 	}

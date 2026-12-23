@@ -1685,6 +1685,120 @@ test('malformed or over-depth queued notices fail closed, including mentions wit
 		expect(parseChatNoticeQueueMessage({ ...valid, ...invalid })).toBeNull()
 })
 
+function markedTranscript() {
+	return {
+		...notice,
+		type: 'transcript' as const,
+		threadId: 3,
+		media: {
+			stream_id: crypto.randomUUID(),
+			part_index: 1,
+			media_type: chatTranscriptType,
+			final: false,
+			interrupted: false,
+			has_callout: true as const,
+		},
+	}
+}
+
+test.each([false, true])(
+	'marked transcripts keep a single ordinary cursor for limited profiles (personal=%s)',
+	async (personal) => {
+		using harness = setup()
+		using hooks = webhooks()
+		const { env, enable, sqlite } = harness
+		if (personal) setPersonalWorkspace(sqlite)
+		const profileId = setupProfile(harness)
+		const full = await enable('owner', 'transcript')
+		const limited = await enable('owner', 'transcript', {
+			enablerProfileId: profileId,
+		})
+		await subscribeMcpEvent(
+			webhookPrincipal(env, 'owner', { personal }),
+			webhook('full', 'transcript'),
+		)
+		await subscribeMcpEvent(
+			webhookPrincipal(env, 'owner', { personal, profileId }),
+			webhook('limited', 'transcript'),
+		)
+		const part = markedTranscript()
+		const send = vi.fn<(body: unknown) => Promise<void>>(async () => {})
+		Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send } })
+		await dispatchChatNotice({ env, ...part })
+		expect(send).toHaveBeenCalledOnce()
+		await queuedNotice(env, send.mock.calls[0]![0]).deliver()
+		expect(hooks.paths()).toEqual(['full', 'limited'])
+		expect(mocks.invoke).toHaveBeenCalledTimes(2)
+		const marked = {
+			event: 'chat.transcript',
+			room_id: roomId,
+			participant_id: actorId,
+			thread_id: 3,
+			sequence: part.sequence,
+			trust: 'untrusted',
+			instructions: expect.any(String),
+			...part.media,
+		}
+		const plain: Record<string, unknown> = { ...marked }
+		delete plain['has_callout']
+		for (const [enablement, path, expected] of [
+			[full, 'full', marked],
+			[limited, 'limited', plain],
+		] as const) {
+			expect(
+				mocks.invoke.mock.calls.find(([run]) =>
+					run.idempotencyKey?.endsWith(enablement.id),
+				)?.[0].params,
+			).toEqual(expected)
+			expect(hooks.requests.find((r) => r.path === path)?.body['data']).toEqual(
+				expected,
+			)
+		}
+		expect(hooks.requests[0]!.body['eventId']).toEqual(
+			hooks.requests[1]!.body['eventId'],
+		)
+	},
+)
+
+test.each([false, true])(
+	'a transcript callback retry can drop but never add a callout flag (initial stream access=%s)',
+	async (initialAccess) => {
+		using harness = setup()
+		const { env, sqlite, grant } = harness
+		const id = grant('alice', roomId, subscriberPermissions)
+		function streamAccess(allow: boolean) {
+			sqlite
+				.prepare(
+					allow
+						? "INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')"
+						: "DELETE FROM grant_permissions WHERE grant_id=? AND permission='chat:read_stream'",
+				)
+				.run(id)
+			sqlite
+				.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
+				.run(orgId)
+		}
+		if (initialAccess) streamAccess(true)
+		let first = true
+		using hooks = webhooks(() => {
+			if (first) streamAccess(!initialAccess)
+			first = false
+		}, true)
+		await subscribeMcpEvent(
+			webhookPrincipal(env, 'alice'),
+			webhook('retry', 'transcript'),
+		)
+		await dispatchChatNotice({ env, ...markedTranscript() })
+		expect(hooks.paths()).toEqual(['retry', 'retry'])
+		const original = structuredClone(hooks.requests[0]!.body)
+		if (initialAccess)
+			expect(original['data']).toHaveProperty('has_callout', true)
+		else expect(original['data']).not.toHaveProperty('has_callout')
+		delete (original['data'] as Record<string, unknown>)['has_callout']
+		expect(hooks.requests[1]!.body).toEqual(original)
+	},
+)
+
 test('a transcript router can opt in to only spoken requests and only with live stream access', async () => {
 	using harness = setup()
 	const { env, grant, enable, sqlite } = harness

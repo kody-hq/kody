@@ -405,8 +405,9 @@ Use `chat.thread` for messages posted in a thread, `chat.stream` for all context
 parts, `chat.media` for audio and video, and `chat.transcript` for timed speech.
 A routing package can use `filters: { room_id, has_callout: true }` on
 `chat.transcript` to run only when a caption addresses a selected bot. Check the
-exact event's `botMentions` before routing. Both these notices and spoken
-`chat.mention` notices require `chat:read_stream` too. Later subscribers can
+exact event's `botMentions` before routing. The marker and spoken `chat.mention`
+notices require `chat:read_stream`. Subscribers without it still receive
+ordinary transcript coordinates for every matching part. Later subscribers can
 fetch earlier history on demand. Delayed events from before opt-in do not wake a
 new subscription.
 
