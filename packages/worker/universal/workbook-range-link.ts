@@ -1,17 +1,10 @@
-import { z } from 'zod'
+import { parseUuid } from './uuid.ts'
 
-const lineId = z.string().uuid()
-
-export const workbookRangeLinkSchema = z
-	.string()
-	.length(184)
-	.refine((value) => {
-		const parts = value.split(':')
-		return (
-			parts.length === 5 &&
-			parts.every((part) => lineId.safeParse(part).success)
-		)
-	})
+export function isWorkbookRangeLink(value: unknown): value is string {
+	if (typeof value !== 'string' || value.length !== 184) return false
+	const parts = value.split(':')
+	return parts.length === 5 && parts.every((part) => !!parseUuid(part))
+}
 
 export function parseWorkbookRangeLink(value: string | null | undefined) {
 	const parts = value?.split(':')

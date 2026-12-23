@@ -4,7 +4,6 @@ import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip'
 import { overlayPopupCss, overlayPositionerCss } from './overlay-styles.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
-// Keep editor popups out of the inline hints rendered on public pages.
 export function ControlTooltip({
 	trigger,
 	children,

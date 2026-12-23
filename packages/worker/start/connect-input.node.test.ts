@@ -3,9 +3,11 @@ import {
 	connectOauthInput,
 	connectSecretsInput,
 	connectWebhookInput,
-	connectWebhookDecisionSchema,
-	connectSecretsSchema,
 } from './connect-input.ts'
+import {
+	connectSecretsSchema,
+	connectWebhookDecisionSchema,
+} from './connect-schemas.ts'
 
 test('connect reads preserve first-value and repeated approval query semantics', () => {
 	const search =
