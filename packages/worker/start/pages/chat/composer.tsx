@@ -1098,6 +1098,7 @@ export function Composer({
 						...muted,
 						fontSize: typography.fontSize.xs,
 						marginInlineStart: 'auto',
+						marginInlineEnd: spacing.sm,
 						...clipped,
 						flex: 1,
 						textAlign: 'end',
@@ -1105,9 +1106,7 @@ export function Composer({
 						'@media (pointer: coarse)': { display: 'none' },
 					}}
 				>
-					{mentions
-						? '↑↓ Choose · Tab Insert · Esc Close'
-						: 'Shift + Enter for a new line'}
+					Shift + Enter for a new line
 				</span>
 				{!recording ? (
 					<Button

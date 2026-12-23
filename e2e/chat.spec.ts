@@ -3,7 +3,10 @@ import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
 } from './d1-utils.ts'
-import { observeLayoutShifts } from './page-settle.ts'
+import {
+	observeLayoutShifts,
+	waitForAnimationsToSettle,
+} from './page-settle.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -74,7 +77,25 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Will this framing work with the score?')
 	await message.press('Enter')
-	await page.getByRole('button', { name: /Start a thread on / }).click()
+	const startThread = page.getByRole('button', { name: /Start a thread on / })
+	await expect(startThread).toBeVisible()
+	await expect(message).toHaveValue('')
+	// Desktop shows the keyboard hint beside Send. A change in the width
+	// of its right-aligned text can shift even when the form stays still.
+	const hint = page.getByText('Shift + Enter for a new line')
+	await expect(hint).toBeVisible()
+	await waitForAnimationsToSettle(page)
+	const mentionShifts = await observeLayoutShifts(page)
+	await message.pressSequentially('@rev')
+	await expect(
+		page.getByRole('listbox', { name: 'Mention suggestions' }),
+	).toBeInViewport({ ratio: 1 })
+	await expect(hint).toBeVisible()
+	await message.press('Tab')
+	await expect(message).toHaveValue('@' + username + ' ')
+	expect(await mentionShifts()).toEqual([])
+	await message.fill('')
+	await startThread.click()
 	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
 	await reply.pressSequentially(
 		'@' + username + ' Which portrait should we use?',

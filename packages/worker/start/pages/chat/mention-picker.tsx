@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useRef } from 'react'
 import { useVirtualizer, defaultRangeExtractor } from '@tanstack/react-virtual'
+import { footerCss } from '../../commands/styles.ts'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { useLayoutMeasure } from '../../lib/primitives.ts'
@@ -73,6 +74,7 @@ export function MentionPicker({
 	pick: (option: MentionOption) => void
 }) {
 	const list = useRef<HTMLDivElement>(null)
+	const shortcuts = useRef<HTMLDivElement>(null)
 	const { options, query } = suggestions
 	const total = options.length
 	// The virtualizer is mutable. Only this render reads it, and the rows
@@ -100,6 +102,7 @@ export function MentionPicker({
 	}, [highlight, query, items, options])
 	useLayoutMeasure(() => {
 		const node = list.current
+		const hints = shortcuts.current
 		const form = node?.closest('form')
 		const pane = form?.parentElement
 		const field = form?.querySelector('textarea')
@@ -113,7 +116,11 @@ export function MentionPicker({
 					pane.getBoundingClientRect().top,
 				window.visualViewport?.offsetTop ?? 0,
 			)
-			const available = field.getBoundingClientRect().top - top - 24
+			const available =
+				field.getBoundingClientRect().top -
+				top -
+				24 -
+				(hints?.offsetHeight ?? 0)
 			node.style.maxHeight =
 				Math.max(rowHeight, Math.min(5 * rowHeight, available)) + 'px'
 			const active = node.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -128,6 +135,7 @@ export function MentionPicker({
 		observer.observe(pane)
 		observer.observe(field)
 		if (header) observer.observe(header)
+		if (hints) observer.observe(hints)
 		window.visualViewport?.addEventListener('resize', size)
 		window.visualViewport?.addEventListener('scroll', size)
 		return () => {
@@ -328,6 +336,41 @@ export function MentionPicker({
 						)
 					})}
 				</div>
+			</div>
+			<div
+				ref={shortcuts}
+				aria-hidden="true"
+				css={{
+					...footerCss,
+					justifyContent: 'space-between',
+					paddingBottom: spacing.xs,
+					'@container composer (max-width: 390px)': { display: 'none' },
+					'@media (pointer: coarse), (max-height: 480px)': { display: 'none' },
+					'& span': { display: 'flex', alignItems: 'center', gap: spacing.xs },
+					'& kbd': {
+						boxSizing: 'border-box',
+						minWidth: 20,
+						textAlign: 'center',
+						paddingInline: spacing.xs,
+						border: '1px solid ' + colors.border,
+						borderBottomWidth: 2,
+						borderRadius: radius.sm,
+						color: colors.text,
+						font: 'inherit',
+						fontWeight: 600,
+					},
+				}}
+			>
+				<span>
+					<kbd>↑</kbd>
+					<kbd>↓</kbd> Choose
+				</span>
+				<span>
+					<kbd>Enter</kbd> or <kbd>Tab</kbd> Insert
+				</span>
+				<span>
+					<kbd>Esc</kbd> Close
+				</span>
 			</div>
 		</div>
 	)
