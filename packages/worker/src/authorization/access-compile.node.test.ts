@@ -3,6 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	d1LockRetryMaxAttempts,
@@ -18,12 +19,14 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { fileTreeAccess } from '#worker/files/tree-access.ts'
+import type { FileMetadata } from '#universal/files.ts'
 import {
 	bumpAccessEpochStatement,
 	compileAccessForRequest,
 } from './access-compile.ts'
 import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
-import { computeEffectivePermissions } from './authorize.ts'
+import { computeEffectivePermissions, hasOwnerAuthority } from './authorize.ts'
 
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -284,4 +287,158 @@ test('member settings change what every Member compiles, never Owners', async ()
 		(await compileAccessForRequest({ db, request: requestFor('member') }))
 			.epoch,
 	).toBe(1)
+})
+
+test('team Admins honor direct file grants inside a restricted folder and respect revocation and token scopes', async () => {
+	const db = await createDb()
+	const { userId: ownerId, username } = await seedOwner(
+		db,
+		'restricted-owner@example.com',
+	)
+	const adminId = testStableUserIdFromEmail('restricted-admin@example.com')
+	const now = new Date().toISOString()
+	await db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'admin', ?)`,
+		)
+		.bind(ownerId, adminId, now)
+		.run()
+
+	const makeAdminRequest = (scopes?: ReadonlyArray<OrgPermission>) =>
+		deriveRequestContext({
+			user: {
+				userId: personIdFromStored(adminId),
+				username: 'team-admin',
+			},
+			source: scopes
+				? { kind: 'api-token', tokenId: 'tok_scoped' }
+				: { kind: 'session' },
+			...(scopes ? { scopes } : {}),
+			orgBinding: {
+				org: { id: ownerIdFromStored(ownerId), slug: username },
+				role: 'admin',
+			},
+		})
+
+	const dirId = crypto.randomUUID()
+	const childId = crypto.randomUUID()
+	const files = new Map<string, FileMetadata>([
+		[
+			dirId,
+			{
+				id: dirId,
+				name: 'Restricted Guide',
+				mediaType: 'application/vnd.kody.directory',
+				revisionId: null,
+				revisions: [],
+				accessMode: 'restricted',
+				createdAt: now,
+				updatedAt: now,
+			},
+		],
+		[
+			childId,
+			{
+				id: childId,
+				parentId: dirId,
+				name: 'setup.md',
+				mediaType: 'text/markdown',
+				revisionId: 'rev-1',
+				revisions: [],
+				accessMode: 'inherit',
+				createdAt: now,
+				updatedAt: now,
+			},
+		],
+	])
+
+	const env = { APP_DB: db } as Env
+
+	// Without a direct grant on the restricted directory, Admin is denied on the child.
+	const beforeEffective = await computeEffectivePermissions({
+		env,
+		request: makeAdminRequest(),
+	})
+	expect(beforeEffective.isOwner).toBe(false)
+	expect(beforeEffective.isAdmin).toBe(true)
+	expect(hasOwnerAuthority(beforeEffective)).toBe(true)
+	expect(beforeEffective.permissions.has('org:delete')).toBe(false)
+	expect(fileTreeAccess(beforeEffective, files, 'file:read', childId)).toEqual({
+		allowed: false,
+		error: expect.objectContaining({
+			code: 'missing_permission',
+			permission: 'file:read',
+			resource: expect.objectContaining({ type: 'file', id: dirId }),
+		}),
+	})
+
+	// Grant Admin direct file:read on the restricted directory and bump epoch.
+	const grantId = crypto.randomUUID()
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO grants (
+					id, org_id, resource_type, resource_id, subject_type, subject_id,
+					preset, created_by_user_id, created_at, updated_at
+				) VALUES (?, ?, 'file', ?, 'user', ?, 'read', ?, ?, ?)`,
+			)
+			.bind(grantId, ownerId, dirId, adminId, ownerId, now, now),
+		db
+			.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'file:read')`,
+			)
+			.bind(grantId),
+		bumpAccessEpochStatement(db, ownerId),
+	])
+
+	// Cold compile + warm access_cache hit both allow reading the inheriting child
+	// while preserving isAdmin and keeping org:delete off.
+	for (let pass = 0; pass < 2; pass++) {
+		const effective = await computeEffectivePermissions({
+			env,
+			request: makeAdminRequest(),
+		})
+		expect(effective.isOwner).toBe(false)
+		expect(effective.isAdmin).toBe(true)
+		expect(hasOwnerAuthority(effective)).toBe(true)
+		expect(effective.permissions.has('org:delete')).toBe(false)
+		expect(fileTreeAccess(effective, files, 'file:read', childId)).toEqual({
+			allowed: true,
+		})
+	}
+
+	// Token scope limitations still apply even with the direct grant.
+	const scopedEffective = await computeEffectivePermissions({
+		env,
+		request: makeAdminRequest(['package:read']),
+	})
+	expect(fileTreeAccess(scopedEffective, files, 'file:read', childId)).toEqual({
+		allowed: false,
+		error: expect.objectContaining({
+			code: 'credential_scope',
+			permission: 'file:read',
+		}),
+	})
+
+	// Revoking the direct grant and bumping epoch denies the next read.
+	await db.batch([
+		db
+			.prepare(`DELETE FROM grant_permissions WHERE grant_id = ?`)
+			.bind(grantId),
+		db.prepare(`DELETE FROM grants WHERE id = ?`).bind(grantId),
+		bumpAccessEpochStatement(db, ownerId),
+	])
+	const afterRevoke = await computeEffectivePermissions({
+		env,
+		request: makeAdminRequest(),
+	})
+	expect(fileTreeAccess(afterRevoke, files, 'file:read', childId)).toEqual({
+		allowed: false,
+		error: expect.objectContaining({
+			code: 'missing_permission',
+			permission: 'file:read',
+			resource: expect.objectContaining({ type: 'file', id: dirId }),
+		}),
+	})
 })

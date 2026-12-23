@@ -142,9 +142,9 @@ type AccessCacheRow = {
 
 /**
  * Cache rows with a different format recompile even at the current access
- * epoch. Format 7 includes separate room and direct creation for Members.
+ * epoch. Format 8 persists `isAdmin` so Admins compile and cache direct grants.
  */
-const compiledCacheFormat = 7
+const compiledCacheFormat = 8
 
 function parseCompiledJson(
 	json: string,
@@ -159,12 +159,16 @@ function parseCompiledJson(
 	const record = parsed as {
 		format?: unknown
 		isOwner?: unknown
+		isAdmin?: unknown
 		orgPermissions?: unknown
 		resourcePermissions?: unknown
 		unmappableChangesAllowed?: unknown
 	}
 	if (record.format !== compiledCacheFormat) return null
 	if (typeof record.isOwner !== 'boolean') return null
+	if (record.isAdmin !== undefined && typeof record.isAdmin !== 'boolean') {
+		return null
+	}
 	if (!Array.isArray(record.orgPermissions)) return null
 	if (
 		!record.resourcePermissions ||
@@ -195,6 +199,7 @@ function parseCompiledJson(
 	}
 	return {
 		isOwner: record.isOwner,
+		...(record.isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
 		resourcePermissions,
 		unmappableChangesAllowed,
@@ -211,6 +216,7 @@ function serializeCompiled(
 	return JSON.stringify({
 		format: compiledCacheFormat,
 		isOwner: compiled.isOwner,
+		...(compiled.isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: [...compiled.orgPermissions].sort(),
 		resourcePermissions,
 		unmappableChangesAllowed: [
@@ -547,9 +553,11 @@ function compileFromRoleAndGrants(input: {
 			orgPerms.add(permission)
 		}
 	}
+	const isAdmin = input.role === 'admin'
 	const resourcePermissions = new Map<string, Set<OrgPermission>>()
 	applyGrantRows(input.grantRows, input.orgId, orgPerms, resourcePermissions)
 	applyAdHocRule(orgPerms, resourcePermissions)
+	if (isAdmin) orgPerms.delete('org:delete')
 	const unmappableChangesAllowed = new Set<string>()
 	for (const row of input.grantRows) {
 		if (row.allow_unmappable_credential_changes !== 1) continue
@@ -574,22 +582,11 @@ function compileFromRoleAndGrants(input: {
 		orgId: input.orgId,
 		epoch: input.epoch,
 		isOwner: false,
+		...(isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
 		resourcePermissions,
 		unmappableChangesAllowed,
 		validUntil,
-	}
-}
-
-function adminCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
-	return {
-		orgId,
-		epoch,
-		isOwner: false,
-		isAdmin: true,
-		orgPermissions: adminOrgPermissions,
-		resourcePermissions: new Map(),
-		validUntil: null,
 	}
 }
 
@@ -619,8 +616,8 @@ function ownerCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
  * Compile what `request`'s actor may do in `request.org`. Results are cached
  * in access_cache by epoch.
  *
- * Owners and Admins hold their role's permissions without reading grants or
- * access_epoch (the role alone decides). Member, Billing, and outside
+ * Owners hold their role's permissions without reading grants or
+ * access_epoch (the role alone decides). Admin, Member, Billing, and outside
  * collaborator paths load grants and require a real APP_DB. A request with no person holds nothing:
  * every run acts as a real person (a trigger as its enabler).
  */
@@ -768,7 +765,6 @@ export async function compileAccessForActorInOrgs(input: {
 	return await Promise.all(
 		input.orgs.map(async (org) => {
 			if (org.role === 'owner') return ownerCompiledAccess(org.orgId, 0)
-			if (org.role === 'admin') return adminCompiledAccess(org.orgId, 0)
 			return await memoizePerRequest({
 				key: compiledAccessMemoKey(
 					org.orgId,
