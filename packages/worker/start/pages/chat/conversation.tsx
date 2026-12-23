@@ -60,9 +60,11 @@ import {
 	heading,
 	muted,
 	narrowChat,
+	singlePaneChat,
 	useChatTask,
 	useMenuDialog,
 } from './shared.tsx'
+import { ThreadPanel } from './thread-panel.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
 const preferences = [
@@ -184,6 +186,14 @@ export function Conversation({
 		session.read,
 		session.read,
 	)
+	const [linked, setLinked] = useState<number | null>(null)
+	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
+		null,
+	)
+	const openThread = useCallback((id: number, target?: number) => {
+		setLinked(null)
+		setThread({ id, target })
+	}, [])
 	const [panel, setPanel] = useState(false)
 	const [activeDialog, setDialog] = useState<
 		| 'find'
@@ -318,6 +328,7 @@ export function Conversation({
 					minHeight: 0,
 					containerType: 'inline-size',
 					containerName: 'composer',
+					[singlePaneChat]: thread ? { display: 'none' } : {},
 				}}
 				onDragEnter={(event) => {
 					if (!event.dataTransfer.types.includes('Files')) return
@@ -513,13 +524,15 @@ export function Conversation({
 					>
 						{renderIcon('users', { size: '18px' })}
 					</Button>
-					{!panel ? (
+					{!panel || thread ? (
 						<Button
 							variant="ghost"
 							iconOnly
 							aria-label="Show participants"
 							title="Show participants"
-							onClick={() => setPanel(true)}
+							onClick={() =>
+								thread ? setDialog('participants') : setPanel(true)
+							}
 							css={{ [compactChat]: { display: 'none' } }}
 						>
 							{renderIcon('users', { size: '18px' })}
@@ -565,6 +578,11 @@ export function Conversation({
 					</a>
 				) : null}
 				<Transcript
+					linked={linked}
+					setLinked={setLinked}
+					thread={!!thread}
+					openThread={openThread}
+					closeThread={() => setThread(null)}
 					ref={scrollEnd}
 					finding={dialog === 'find'}
 					findTrigger={finalFocus}
@@ -604,7 +622,19 @@ export function Conversation({
 					</div>
 				) : null}
 			</section>
-			{panel ? (
+			{!import.meta.env.SSR && thread ? (
+				<ThreadPanel
+					key={thread.id}
+					id={thread.id}
+					target={thread.target}
+					snapshot={snapshot}
+					session={session}
+					renderRecording={renderRecording}
+					onMissing={setLinked}
+					onClose={() => setThread(null)}
+				/>
+			) : null}
+			{panel && !thread ? (
 				<aside
 					aria-label="Room participants"
 					css={{

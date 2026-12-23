@@ -61,6 +61,8 @@ export const chatHeader: CSSObject = {
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 }
 export const narrowChat = '@container chat (max-width: 700px)'
+// Keep room for the conversation list and two independent composers.
+export const singlePaneChat = '@container chat (max-width: 900px)'
 export const compactChat = '@container chat (max-width: 1000px)'
 
 // Chat-specific toolbar glyphs use the same stroke weight as the shared icons.

@@ -76,6 +76,11 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	await page.getByRole('article').hover()
 	await page.getByRole('button', { name: /Start a thread on / }).click()
 	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
+	await expect(reply).toBeInViewport({ ratio: 1 })
+	await dialog.getByRole('article').hover()
+	await expect(
+		dialog.getByRole('group', { name: 'Message actions' }),
+	).toBeInViewport({ ratio: 1 })
 	await reply.pressSequentially(
 		'@' + username + ' Which portrait should we use?',
 	)
@@ -144,7 +149,16 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		.toBe(true)
 	await expect(choice).toBeInViewport({ ratio: 0.95 })
 	await expect(thread).toHaveJSProperty('scrollLeft', 0)
-	await thread.getByRole('button', { name: 'Close thread' }).click()
+	await message.fill('The thread is open.')
+	await message.press('Enter')
+	await expect(
+		page
+			.getByRole('log', { name: 'Conversation history' })
+			.getByText('The thread is open.'),
+	).toBeInViewport()
+	await expect(choice).toBeVisible()
+	await reply.press('Escape')
+	await expect(thread).toBeHidden()
 	const update =
 		'Can we keep the score readable when the brightest clouds move behind it?'
 	await message.fill('Check the portrait.\n'.repeat(10) + update)
@@ -313,6 +327,17 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		const thread = page.getByRole('dialog', { name: 'Thread' })
 		const ownerReply = thread.getByRole('textbox', { name: 'Reply in thread' })
 		await ownerReply.fill('Keep the pier dark.')
+		await expect(message).toHaveValue('Keep this draft in the room')
+		await message.fill('Edited with the thread open')
+		await expect(ownerReply).toHaveValue('Keep the pier dark.')
+		await message.fill('Keep this draft in the room')
+		const closeThread = thread.getByRole('button', { name: 'Close thread' })
+		await expect
+			.poll(async () => {
+				const rect = await closeThread.boundingBox()
+				return rect && Math.min(rect.width, rect.height)
+			})
+			.toBeGreaterThanOrEqual(44)
 		await ownerReply.press('Enter')
 		await expect(thread.getByRole('log')).toContainText('Keep the pier dark.')
 		await thread.getByRole('button', { name: 'Copy thread link' }).click()
@@ -349,7 +374,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await expect(threadTyping).toHaveCount(0)
 		await expect(thread.getByRole('log')).toContainText('The pier is ready.')
 		await mobileThread.getByRole('button', { name: 'Close thread' }).click()
-		await thread.getByRole('button', { name: 'Close thread' }).click()
+		await closeThread.click({ position: { x: 3, y: 3 } })
 		await expect(message).toHaveValue('Keep this draft in the room')
 		await message.fill('')
 		await expect(page.getByRole('button', { name: /^2 replies/ })).toBeVisible()

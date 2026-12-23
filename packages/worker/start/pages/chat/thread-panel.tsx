@@ -5,7 +5,7 @@ import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitive
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
-import { Dialog } from '../../components/dialog.tsx'
+import { keyframes } from '@emotion/react'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
@@ -20,10 +20,16 @@ import {
 	muted,
 	clipped,
 	chatHeader,
+	singlePaneChat,
 } from './shared.tsx'
 import type { ChatSession } from './session.ts'
 import { ThreadFeed } from './thread-feed.ts'
 import type { RecordingRenderer } from './transcript.tsx'
+
+const slideIn = keyframes({
+	from: { transform: 'translateX(100%)' },
+	to: { transform: 'translateX(0)' },
+})
 
 export function ThreadPanel({
 	id,
@@ -42,6 +48,22 @@ export function ThreadPanel({
 	renderRecording?: RecordingRenderer
 	onMissing: (sequence: number) => void
 }) {
+	const panel = useRef<HTMLDivElement>(null)
+	useLayoutMeasure(() => {
+		const opener = document.activeElement
+		panel.current?.focus({ preventScroll: true })
+		return () => {
+			if (
+				opener instanceof HTMLElement &&
+				panel.current?.contains(document.activeElement)
+			) {
+				requestAnimationFrame(() => {
+					if (document.activeElement === document.body)
+						opener.focus({ preventScroll: true })
+				})
+			}
+		}
+	}, [])
 	const [feed] = useState(() => new ThreadFeed(session, id))
 	const { root, messages, earlier, pending, hasMore, failed } =
 		useSyncExternalStore(feed.subscribe, feed.read, feed.read)
@@ -158,21 +180,50 @@ export function ThreadPanel({
 	}
 
 	return (
-		<Dialog
-			open
+		// oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape belongs to this non-modal dialog only while focus is inside.
+		<div
+			ref={panel}
+			role="dialog"
 			aria-label="Thread"
-			flush
-			placement="side"
-			size="md"
-			onClose={onClose}
+			tabIndex={-1}
+			onKeyDown={(event) => {
+				if (
+					event.key === 'Escape' &&
+					!event.defaultPrevented &&
+					!event.nativeEvent.isComposing &&
+					event.currentTarget.contains(event.target as Node)
+				) {
+					event.stopPropagation()
+					onClose()
+				}
+			}}
 			css={{
-				// The dialog renders outside the room's composer container.
+				display: 'flex',
+				flexDirection: 'column',
+				minHeight: 0,
+				minWidth: 0,
+				boxSizing: 'border-box',
+				flex: '0 0 min(36%, 32rem)',
+				background: colors.surface,
+				borderInlineStart: '1px solid ' + colors.borderSubtle,
+				[singlePaneChat]: { flex: '1', borderInlineStart: 0 },
+				'@media (prefers-reduced-motion: no-preference)': {
+					animation: `${slideIn} 200ms cubic-bezier(.2,.75,.25,1)`,
+				},
 				containerName: 'chat composer',
 				containerType: 'inline-size',
 				color: colors.text,
 			}}
 		>
-			<Inline as="header" wrap={false} css={{ ...chatHeader, flexShrink: 0 }}>
+			<Inline
+				as="header"
+				wrap={false}
+				css={{
+					...chatHeader,
+					paddingBlock: spacing.xs,
+					paddingInlineEnd: spacing.xs,
+				}}
+			>
 				{chatIcon('thread', 22)}
 				<Stack gap="xs" css={{ minWidth: 0, flex: 1 }}>
 					<h2 css={heading}>Thread</h2>
@@ -191,11 +242,12 @@ export function ThreadPanel({
 				<Button
 					aria-label="Close thread"
 					title="Close thread"
+					css={{ width: 44, height: 44, flexShrink: 0 }}
 					variant="ghost"
 					iconOnly
 					onClick={onClose}
 				>
-					{renderIcon('close')}
+					{renderIcon('close', { size: '20px' })}
 				</Button>
 			</Inline>
 			{root && room.actions.includes('thread') ? (
@@ -226,7 +278,12 @@ export function ThreadPanel({
 				{root ? (
 					<div ref={content}>
 						<div
-							css={{ paddingBlock: spacing.sm, background: colors.background }}
+							css={{
+								// The hover toolbar straddles the first message's top edge.
+								paddingBlockStart: 'max(18px, ' + spacing.md + ')',
+								paddingBlockEnd: spacing.sm,
+								background: colors.background,
+							}}
 						>
 							{root.type === 'message' ? (
 								renderMessage(root, true)
@@ -325,6 +382,6 @@ export function ThreadPanel({
 					onSent={end}
 				/>
 			) : null}
-		</Dialog>
+		</div>
 	)
 }
