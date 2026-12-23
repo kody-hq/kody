@@ -577,7 +577,13 @@ function UsageLimitsPanels({
 						// into a card instead of hiding Limit and Progress off-screen.
 						stackWhenNarrow
 						columns={[
-							{ key: 'resource', label: 'Resource', primary: true },
+							// Resource names run long; the numbers are short.
+							{
+								key: 'resource',
+								label: 'Resource',
+								primary: true,
+								width: '32%',
+							},
 							{ key: 'current', label: 'In use', align: 'end' },
 							{ key: 'limit', label: 'Limit', align: 'end' },
 							{ key: 'used', label: 'Used', align: 'end' },
