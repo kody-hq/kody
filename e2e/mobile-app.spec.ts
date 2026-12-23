@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
+import { readApiResult } from '../tools/control-kody/mcp-tool-result.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
@@ -125,4 +127,80 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	await expect
 		.poll(() => page.evaluate(() => localStorage.getItem('kody-app-push')))
 		.toBeNull()
+})
+
+test('returning from the phone inbox checks a saved mention before offering a replacement', async ({
+	page,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'writer-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	let resume!: () => void
+	const gate = new Promise<void>((resolve) => {
+		resume = resolve
+	})
+	let returning = false
+	await page.routeWebSocket('**/chat-session/**', async (socket) => {
+		if (returning) await gate
+		socket.connectToServer()
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto(`/@${username}/-/chat`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Turn on Kody Chat' }).click()
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Trail planning')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	const room_id = new URL(page.url()).searchParams.get('room')!
+	await using guide = await connectAppMcpClient(baseURL!, owner, {
+		clientName: 'Maps',
+	})
+	const join = async (name: string) =>
+		readApiResult(
+			await guide.client.callTool({
+				name: 'api',
+				arguments: { operationId: 'chatJoin', params: { room_id, name } },
+			}),
+		)
+	await join('Finch')
+	const box = page.getByRole('textbox', { name: 'Message', exact: true })
+	await page.getByRole('button', { name: 'Mention @finch' }).tap()
+	await expect(box).toHaveValue('@finch ')
+	await page.getByRole('button', { name: 'Show conversations' }).tap()
+	await expect(page).toHaveURL(/\/account\/chat$/)
+	await join('Field Finch')
+
+	// A quick return can reuse the room page from before Finch joined.
+	// Hold the socket and replay until we've checked the restored draft.
+	returning = true
+	await page.route('**/_serverFn/**', async (route) => {
+		if (route.request().url().includes('after')) await gate
+		await route.fallback()
+	})
+	try {
+		await page.getByRole('link', { name: /Trail planning/ }).tap()
+		await expect(box).toHaveValue('@finch ')
+		await expect(
+			page.getByRole('button', { name: 'Send message' }),
+		).toBeDisabled()
+		await expect(page.getByText('Checking @finch…')).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: 'Choose again' }),
+		).toBeHidden()
+	} finally {
+		resume()
+	}
+	await page.getByRole('button', { name: 'Choose again' }).tap()
+	await expect(
+		page.getByRole('option', { selected: true }),
+	).toHaveAccessibleName(/^Field Finch · Agent · @field-finch/)
+	await box.press('Enter')
+	await expect(box).toHaveValue('@field-finch ')
 })

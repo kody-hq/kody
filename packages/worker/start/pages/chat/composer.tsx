@@ -646,12 +646,23 @@ export function Composer({
 		}
 	}
 	function draftNotice() {
-		if (restriction)
+		if (restriction) {
+			// A quick return can restore a draft with a cached roster from
+			// before the bot joined. Don't offer an unrelated first match.
+			if (changedBot && pinned.length <= maxBotMentions) {
+				const { connection } = session.read()
+				if (connection === 'connecting' || connection === 'reconnecting')
+					return {
+						type: 'hint' as const,
+						text: `Checking @${changedBot.handle}…`,
+					}
+			}
 			return {
 				type: 'warning' as const,
 				text: restriction,
 				review: changedBot && canMention && !busy ? reviewMention : undefined,
 			}
+		}
 		if (searching && !mentions) {
 			const team =
 				!canMention ||
