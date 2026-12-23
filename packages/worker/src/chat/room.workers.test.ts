@@ -2646,9 +2646,9 @@ test('a person who leaves keeps a reserved handle on every roster, including pri
 	})
 })
 
-test('a new event subscriber needs a joined handle for an exact bot mention', async () => {
-	const { room_id, botWith, event } = await setup()
-	const bot = botWith('chat:events')
+test('a joined bot can verify an exact mention and retry one threaded reply', async () => {
+	const { room_id, host, botWith, event, read } = await setup()
+	const bot = botWith('chat:events', 'chat:thread')
 	const before = await readChat(bot, { room_id, presence: true })
 	const id = before.self.id
 	expect(
@@ -2673,10 +2673,42 @@ test('a new event subscriber needs a joined handle for an exact bot mention', as
 	expect(joined.participants.find((p) => p.actor.id === id)?.botHandle).toBe(
 		'marley',
 	)
-	await event('host', mention)
+	const plain = await event('host', {
+		type: 'send',
+		text: 'Marley, are you there?',
+	})
+	const account = await event('host', {
+		type: 'send',
+		text: '@' + host.username,
+	})
+	const direct = await event('host', mention)
 	const page = await readChat(bot, { room_id, after: joined.cursor })
-	expect(page.events).toMatchObject([
-		{ type: 'message', botMentions: [{ participant_id: page.self.id }] },
+	expect(page.events.map((item) => item.sequence)).toEqual([
+		plain.sequence,
+		account.sequence,
+		direct.sequence,
+	])
+	const targets = page.events.filter(
+		(item) =>
+			item.type === 'message' &&
+			item.botMentions?.some(
+				(target) => target.participant_id === page.self.id,
+			),
+	)
+	expect(targets).toEqual([direct])
+
+	const reply = {
+		type: 'send' as const,
+		room_id,
+		thread_id: direct.sequence,
+		text: 'I got your mention.',
+		client_id: crypto.randomUUID(),
+	}
+	const receipt = await writeChat(bot, reply)
+	expect(await writeChat(bot, reply)).toEqual(receipt)
+	const thread = await read('host', { thread_id: direct.sequence })
+	expect(thread.events).toMatchObject([
+		{ actor: { id }, threadId: direct.sequence, clientId: reply.client_id },
 	])
 })
 

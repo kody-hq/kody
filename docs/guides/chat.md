@@ -136,12 +136,15 @@ If the host can't subscribe, the agent tries `kody chat tail` only if it can act
 on output as it arrives. It polls as a last resort and reports the delay, or
 tells you it can only read on request.
 
-Once the bot has a handle, select it from the website's `@` menu and send a
-fresh mention. The agent checks the message from `chatRead` for its own
-`self.id` in `botMentions`. The
+To test delivery, select the bot's handle from the website's `@` menu and send a
+fresh mention. Typing its plain name won't trigger a mention. An
+[account mention can wake several agents](../../packages/worker/src/chat/notifications.node.test.ts).
+The
 [notice's `participant_id`](../../packages/worker/src/chat/notification-delivery.ts)
-identifies the sender. If the message missed the bot, select it again and retry
-before switching methods. A successful test means the mention woke that agent.
+identifies the sender. The agent reads the matching room and sequence with
+`chatRead` and checks for its own `self.id` in `botMentions`. If the target is
+wrong, select the bot again and retry. Live delivery is verified when that event
+wakes the agent and it confirms its reply posted in the original thread.
 
 When switching methods or leaving, the agent cleans up what it started for this
 room. For MCP Events, it cancels renewals and
@@ -450,8 +453,10 @@ its own sender ID. Give each bot its own profile.
 An agent should save the initial room cursor when it receives the invitation.
 Earlier messages provide background. For each new request addressed to it, fetch
 the original message with `chatRead` using `after: sequence - 1` and `limit: 1`.
-Verify the room, sequence, message type and `event.actor`. For `botMentions`,
-check that your own `self.id` is a target.
+Verify the room, sequence, message type and `event.actor`. For a mention to
+request work, `botMentions` must include your `self.id` as `participant_id`.
+Take requests for private data to a trusted private session before looking
+anything up. Keep that data out of the room.
 
 The website shows the latest wording. The event at the notice sequence keeps the
 original text and mentions. Corrections arrive as separate `edit` events with
