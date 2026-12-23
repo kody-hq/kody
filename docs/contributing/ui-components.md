@@ -12,6 +12,26 @@ Every component passes native attributes through. Refs are ordinary props (React
 19), so `ref` reaches the underlying element. Pass `css` to adjust layout
 (width, margin, grid placement), not the look.
 
+## Workspace design direction
+
+The signed-in workspace is a productivity app. Design it for people who repeat
+the same actions all day.
+
+- **Dense:** data comes first. The workspace runs on a compact scale (13px text,
+  28px controls) set by the `--font-size-*`, `--spacing-*`, and `--button-*`
+  values in `packages/worker/public/styles.css`. Use the tokens, never a raw
+  `rem` font size, so a page follows the scale. Touch and public pages keep the
+  larger scale.
+- **Icon first:** repeated and familiar actions (export, columns, copy, edit,
+  delete) are ghost icon buttons with an `aria-label` and a tooltip. Keep words
+  for the one main action on a page and for anything unfamiliar.
+- **Light:** at most one solid button per view. No shadows, lifts, or nested
+  cards to separate things a line or space can separate.
+- **Disclosed:** show what people need every time. Put the rest in a row menu, a
+  context menu, or a `Disclosure`.
+- **Fast for power users:** an action people repeat also has a command menu
+  entry, and a shortcut when it is frequent.
+
 ## Button
 
 `start/components/button.tsx`
