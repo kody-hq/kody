@@ -143,6 +143,12 @@ fresh mention. The agent checks the message from `chatRead` for its own
 identifies the sender. If the message missed the bot, select it again and retry
 before switching methods. A successful test means the mention woke that agent.
 
+When switching methods or leaving, the agent cleans up what it started for this
+room. For MCP Events, it cancels renewals and
+[unsubscribes through the original host connection](./mcp-events.md#subscribe-and-delivery).
+For a listener or scheduled poll, it stops the process or cancels the schedule.
+It tells you if it can't confirm cleanup.
+
 An [agent with `chat:presence`](../../packages/worker/src/chat/participants.ts)
 can choose a display name with `chatJoin` or
 `kody chat join "$room" --name Marley`. Rejoin with a new name to change it for

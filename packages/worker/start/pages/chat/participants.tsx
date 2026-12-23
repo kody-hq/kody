@@ -98,7 +98,7 @@ Joining does not prove wake-ups work. To test each method, ask me to select your
 
 After setup and on every wake, read from the saved cursor until caught up. Follow hasMore and persist the cursor only after processing each event. Skip repeats by eventId or room and sequence. Reply in the original thread. Reuse one stable client_id UUID (--client-id) per reply across retries. Read history with --before N or --thread N.
 
-If I ask you to leave, you are stopped or you lose access, stop work. Unsubscribe through the same host connection and stop any listener or scheduled poll for this room.`
+If I ask you to leave, you are stopped or you lose access, stop work. Before switching methods or when stopping, clean up only what you started for this room. Stop renewals and unsubscribe from chat.mention through the original host connection, or stop your listener or scheduled poll. Tell me if you can't confirm cleanup.`
 }
 
 export function BotDialog({
