@@ -1196,4 +1196,33 @@ test('editing messages keeps room and thread drafts separate', async ({
 	await expect(
 		page.getByText('Revised reply', { exact: false }).first(),
 	).toBeVisible()
+
+	// A link can arrive before the target is available. Retry must re-read it
+	// even after the room socket has delivered the new row.
+	await composer.fill('Before the link')
+	await composer.press('Enter')
+	const previous = page
+		.locator('article[id^="chat-message-"]')
+		.filter({ hasText: 'Before the link' })
+	await expect(previous).toHaveCount(1)
+	const next =
+		Number((await previous.getAttribute('id'))!.split('-').at(-1)) + 1
+	const url = new URL(page.url())
+	url.searchParams.set('focus', 'message-' + next)
+	const linked = await page.context().newPage()
+	try {
+		await linked.goto(url.href)
+		const earlier = linked.getByRole('dialog', { name: 'Earlier message' })
+		const retry = earlier.getByRole('button', { name: 'Try again' })
+		await expect(retry).toBeVisible()
+		await composer.fill('Available now')
+		await composer.press('Enter')
+		await expect(page.locator('#chat-message-' + next)).toContainText(
+			'Available now',
+		)
+		await retry.click()
+		await expect(earlier).toContainText('Available now')
+	} finally {
+		await linked.close()
+	}
 })

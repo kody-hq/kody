@@ -575,6 +575,41 @@ test('only a definite refusal of the initial send can reopen an editable draft',
 	})
 })
 
+test('a stalled edit releases the editor and accepts a late acknowledgement', async () => {
+	const original = { ...message(1, 'draft'), actor: self }
+	const { session } = connect(page(original))
+	readChat.mockResolvedValue(page(original))
+	const lost = deferred<ChatActionResult>()
+	chatAction.mockReturnValueOnce(lost.promise)
+	const edit = session.submit({
+		type: 'edit',
+		room_id: page().room.id,
+		sequence: 1,
+		revision: 0,
+		text: 'updated',
+	})
+	await Promise.all([
+		expect(edit).rejects.toThrow(/confirm the edit/),
+		vi.advanceTimersByTimeAsync(35_000),
+	])
+	lost.resolve({
+		event: {
+			type: 'edit',
+			target: 1,
+			sequence: 2,
+			at,
+			actor: self,
+			trust: 'untrusted',
+			text: 'updated',
+		},
+	})
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot.events[0]).toMatchObject({
+		text: 'updated',
+		revision: 2,
+	})
+})
+
 test('an unconfirmed POST unlocks an explicit retry with the same receipt and still accepts a late original acknowledgement', async () => {
 	const { session, sockets } = connect()
 	readChat.mockResolvedValue(page())

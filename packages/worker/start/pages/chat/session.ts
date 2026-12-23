@@ -380,6 +380,20 @@ export class ChatSession {
 	}
 
 	submit = async (action: ChatAction) => {
+		if (action.type === 'edit') {
+			try {
+				return await withDeadline(
+					{ label: 'chat.edit', timeoutMs: outboundTimeoutMs.http },
+					() => this.perform(action),
+				)
+			} catch (error) {
+				if (!isDeadlineExceededError(error)) throw error
+				void this.refresh()
+				throw new Error(
+					'Couldn’t confirm the edit. Retry or cancel to check the message.',
+				)
+			}
+		}
 		if (action.type !== 'send' || !action.client_id) return this.perform(action)
 		// The message may already be committed. Bound the composer's wait,
 		// but let a late acknowledgement reconcile the same client receipt.

@@ -2719,13 +2719,24 @@ test('a public link cache hit still needs a saved message and current room acces
 		text: url + '?utm_source=share#post',
 		thread_id: root.sequence,
 	})
-	const cursor = { room_id, sequence: reply.sequence, slot: 0 }
+	const cursor = {
+		room_id,
+		sequence: reply.sequence,
+		slot: 0,
+		href: url + '?utm_source=share#post',
+	}
 	using upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
 		async () =>
 			new Response('<title>Reference</title>', {
 				headers: { 'content-type': 'text/html' },
 			}),
 	)
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			href: 'https://example.org/stale',
+		}),
+	).resolves.toBeNull()
 	await expect(
 		readMessagePreview(as('host'), host.userId, { ...cursor, slot: 1 }),
 	).resolves.toBeNull()
@@ -2745,6 +2756,19 @@ test('a public link cache hit still needs a saved message and current room acces
 	await expect(
 		readMessagePreview(as('visitor'), visitor.userId, cursor),
 	).rejects.toThrow(/chat:read|room unavailable/i)
+	await event('host', {
+		type: 'edit',
+		sequence: reply.sequence,
+		thread_id: root.sequence,
+		revision: 0,
+		text: 'https://example.org/changed',
+	})
+	await expect(
+		readMessagePreview(as('host'), host.userId, cursor),
+	).resolves.toBeNull()
+	await expect(
+		readMessagePreview(as('host'), host.userId, { ...cursor, href: undefined }),
+	).resolves.toBeNull()
 	expect(upstream).toHaveBeenCalledExactlyOnceWith(
 		new URL(url),
 		expect.objectContaining({ redirect: 'manual' }),
@@ -2980,7 +3004,7 @@ test('the inbox lists every workspace a person can chat in, newest conversation 
 })
 
 test('only people can revise their own text, without changing receipts, thread counts or alerts', async () => {
-	const { event, read, command, partner, invite } = await setup()
+	const { event, read, command, partner, invite, as, room_id } = await setup()
 	await invite()
 	const send = {
 		type: 'send' as const,
@@ -3009,6 +3033,15 @@ test('only people can revise their own text, without changing receipts, thread c
 	).rejects.toThrow(/cannot be edited/)
 	const before = await read('partner')
 	const change = await event('host', edit)
+	const lookup = { after: sequence - 1, limit: 1 }
+	expect((await read('bot', lookup)).events[0]).toMatchObject({
+		sequence,
+		text: 'original',
+	})
+	expect(
+		(await readChat(as('partner'), { room_id, ...lookup, transcript: true }))
+			.events[0],
+	).toMatchObject({ sequence, text: 'corrected', revision: change.sequence })
 	expect(await event('host', edit)).toEqual(change)
 	expect((await event('host', send)).sequence).toBe(sequence)
 	await expect(command('host', { ...edit, text: 'stale' })).rejects.toThrow(
@@ -3041,7 +3074,7 @@ test('only people can revise their own text, without changing receipts, thread c
 			editedAt: change.at,
 		},
 		events: [
-			{ type: 'message', text: 'new reply' },
+			{ type: 'message', text: 'reply' },
 			{ type: 'edit', target: reply.sequence },
 		],
 	})

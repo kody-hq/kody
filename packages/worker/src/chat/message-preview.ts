@@ -15,17 +15,24 @@ export async function readMessagePreview(
 		room_id,
 		sequence,
 		slot,
-	}: { room_id: string; sequence: number; slot: number },
+		href,
+	}: { room_id: string; sequence: number; slot: number; href?: string },
 ) {
 	const { events } = await readChat(ctx, {
 		room_id,
-		before: sequence + 1,
+		after: sequence - 1,
+		transcript: true,
 		limit: 1,
 	})
 	const event = events[0]
 	if (event?.type !== 'message' || event.sequence !== sequence) return null
 	const link = chatLinks(event.text).previews[slot]
-	if (!link) return null
+	// A pre-edit client cannot identify which revision it rendered.
+	if (
+		!link ||
+		(href === undefined ? event.revision !== undefined : link.href !== href)
+	)
+		return null
 	const key = 'https://chat-links.local/' + (await sha256Hex(link.target.url))
 	let cache: Cache | undefined
 	try {

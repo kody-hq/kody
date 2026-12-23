@@ -275,6 +275,12 @@ export class ChatHistory {
 		const root = input.thread_id
 		const context = root ? this.readRoot(root, viewer) : undefined
 		const transcript = input.transcript && !forward && !filter
+		// A notice identifies the original message, even when an agent reads
+		// it after an edit. Event consumers receive corrections at their own
+		// sequences. Only website transcripts fold them into the original row.
+		const projection = input.transcript
+			? recordedEvent
+			: originalEvent + ' AS event'
 		const boundary = after ?? before ?? Number.MAX_SAFE_INTEGER
 		// Keep the main feed indexed even if a meeting generates thousands of
 		// fragments and replies. Fold each discussion into one activity entry.
@@ -292,7 +298,7 @@ export class ChatHistory {
 					limit + 1,
 				)
 			: this.sql.exec<Stored>(
-					`SELECT ${recordedEvent} FROM events e WHERE sequence ${forward ? '>' : '<'} ?
+					`SELECT ${projection} FROM events e WHERE sequence ${forward ? '>' : '<'} ?
  ${filter ? 'AND ' + filter.sql : ''}
  ${root ? 'AND ' + threadFilter + " AND json_extract(event,'$.threadId')=?" : ''}
  ${transcript ? "AND kind='message'" : ''}

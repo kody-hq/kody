@@ -266,6 +266,13 @@ are in the dashboard **Deployments** tab. Check a candidate with
 
 ## 3. When Path A is not safe
 
+Once a Chat room has stored an `edit` event, use Path B for any release that
+predates Chat editing. Older readers ignore `message_edits` and can stall when
+replay reaches the first edit. Keep the edit-aware room and website readers
+together, even if you disable new edits. Verify that a fresh transcript shows
+the correction and that a client catching up from before the edit receives the
+next message. Preserve the ledger.
+
 Use Path B (or disaster recovery) in these cases.
 
 ### (a) The bad deploy included a Durable Object migration

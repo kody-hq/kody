@@ -125,8 +125,10 @@ function LinkedMessage({
 	onReply: (message: ChatMessage) => void
 }) {
 	const [message, setMessage] = useState<ChatMessage | 'failed' | null>(null)
+	const failed = message === 'failed'
 	// The room trims old events independently of this dialog's lifetime.
 	useResourceLifetime(() => {
+		if (failed) return () => {}
 		let current = true
 		let pending: Array<ChatEvent> | undefined = []
 		const unsubscribe = session.onEvents((events) => {
@@ -152,7 +154,7 @@ function LinkedMessage({
 			current = false
 			unsubscribe()
 		}
-	}, [sequence, session])
+	}, [sequence, session, failed])
 	return (
 		<MessageEdits>
 			<DismissOnMention close={onClose}>
