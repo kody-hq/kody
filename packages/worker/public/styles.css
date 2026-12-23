@@ -688,6 +688,201 @@ html.is-settled {
 	border: 0;
 }
 
+/* App windows (desktop and phone): the app's own bar takes its height, and
+   pages that fill the window (Files, Chat) fill what is left. */
+:root:is([data-kody-app], :has([data-desktop-navigation])) body {
+	display: flex;
+	flex-direction: column;
+	min-height: 100dvh;
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files]) {
+	height: 100dvh;
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files])
+	[data-workspace-content] {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files])
+	[data-workspace-files] {
+	flex: 1;
+	min-height: 0;
+	grid-template-rows: minmax(0, 1fr);
+}
+@media (max-width: 600px) {
+	:root:is([data-kody-app], :has([data-desktop-navigation]))
+		body:has([data-workspace-files])
+		[data-workspace-files] {
+		grid-template-rows: auto minmax(0, 1fr);
+	}
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files])
+	[data-workspace-files]
+	> aside {
+	height: auto;
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files])
+	[data-workspace-files]
+	> [data-workspace-panel] {
+	min-height: 0;
+	flex-direction: column;
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files])
+	[data-workspace-files]
+	> [data-workspace-panel]::before {
+	max-height: calc(100% + 3rem);
+}
+:root:is([data-kody-app], :has([data-desktop-navigation]))
+	body:has([data-workspace-files])
+	[data-workspace-files-content] {
+	height: auto;
+	min-height: 0;
+	flex: 1;
+}
+
+/* The phone app (packages/mobile): room for the status bar and home indicator,
+   and the bottom tabs. page-init.js sets data-kody-app before first paint, so
+   the server renders the same HTML for the app and the website. */
+body {
+	/* Only a phone on its side has these insets, in the app or not. */
+	padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+:root[data-kody-app] {
+	--desktop-toolbar-height: env(safe-area-inset-top, 0px);
+	--app-frame-min-height: 0px;
+	--app-tabs-height: 0px;
+	/* Not a document: no rubber-band past its frame, no gray flash on a tap. */
+	overscroll-behavior: none;
+	-webkit-tap-highlight-color: transparent;
+	-webkit-text-size-adjust: 100%;
+}
+:root[data-kody-app] body {
+	box-sizing: border-box;
+	padding-bottom: var(--app-tabs-height);
+	overscroll-behavior: none;
+}
+[data-app-status-bar] {
+	display: none;
+	position: sticky;
+	top: 0;
+	flex-shrink: 0;
+	height: var(--desktop-toolbar-height, 0px);
+	z-index: 100;
+	background: var(--color-background);
+}
+:root[data-kody-app] [data-app-status-bar] {
+	display: block;
+}
+:root[data-kody-app] [data-app-frame] {
+	flex: 1;
+	min-height: 0;
+}
+:root[data-kody-app] [data-workspace-layout] {
+	min-height: 0;
+}
+:root[data-kody-app] [data-site-footer] {
+	display: none;
+}
+/* Pages that sell something. Keep in step with isPurchasePath. */
+:root[data-kody-app]
+	:is(
+		a[href^='/pricing'],
+		a[href^='/account/billing'],
+		a[href^='/account/credits'],
+		a[href*='/-/billing'],
+		a[href*='/-/credits']
+	) {
+	display: none;
+}
+@media (max-width: 600px) {
+	:root[data-kody-app]:has([data-app-tabs]) {
+		--app-tabs-height: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+	}
+	:root[data-kody-app] [data-app-tabs] {
+		display: grid;
+	}
+	/* An open conversation or the keyboard needs the room more. */
+	:root[data-kody-app]:has([data-app-immersive='room']),
+	:root[data-kody-app]:has(
+			:is(
+				textarea,
+				[contenteditable='true'],
+				input:not(
+					[type='checkbox'],
+					[type='radio'],
+					[type='button'],
+					[type='submit']
+				)
+			):focus
+		) {
+		--app-tabs-height: 0px;
+	}
+	:root[data-kody-app]:has([data-app-immersive='room']) [data-app-tabs],
+	:root[data-kody-app]:has(
+			:is(
+				textarea,
+				[contenteditable='true'],
+				input:not(
+					[type='checkbox'],
+					[type='radio'],
+					[type='button'],
+					[type='submit']
+				)
+			):focus
+		)
+		[data-app-tabs] {
+		display: none;
+	}
+	:root[data-kody-app]:has([data-app-immersive])
+		[data-workspace-layout]
+		> aside {
+		display: none;
+	}
+	:root[data-kody-app]:has([data-app-immersive])
+		[data-workspace-layout][data-workspace-files] {
+		grid-template-rows: minmax(0, 1fr);
+	}
+	/* The tabs already say "Kody": fold the brand row into the sections menu so
+	   every page starts one row higher. */
+	:root[data-kody-app] [data-workspace-layout] > aside > div {
+		flex-direction: row-reverse;
+		align-items: center;
+		height: auto;
+	}
+	:root[data-kody-app] [data-rail-header] > :first-child {
+		display: none;
+	}
+	:root[data-kody-app] [data-rail-header] {
+		padding-inline-start: 0;
+		padding-block: var(--spacing-sm);
+	}
+	/* Name the page you are on, not the menu. */
+	:root[data-kody-app]
+		[data-account-navigation]
+		summary:has(> span + span)
+		> span:first-of-type {
+		display: none;
+	}
+	:root[data-kody-app] [data-account-navigation] summary > span {
+		color: var(--color-text);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	:root[data-kody-app] [data-workspace-scroll] {
+		flex: 1 1 0;
+		min-width: 0;
+		padding-block: var(--spacing-sm);
+	}
+}
+
 /* Landing page — static classes so SSR does not emit a <style data-rmx>
    tag per node. Tokens already live on :root. */
 .landing-section-heading {

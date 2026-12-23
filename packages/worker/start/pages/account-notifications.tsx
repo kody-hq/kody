@@ -7,6 +7,7 @@ import { Switch } from '../components/choice-controls.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack, inlineCss, stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
+import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useShellData } from '../routes/__root.tsx'
@@ -17,6 +18,7 @@ import {
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
+import { PhonesPanel } from './account-notifications-phones.tsx'
 import {
 	browserPushSupport,
 	currentBrowserPushEndpoint,
@@ -375,6 +377,7 @@ export function AccountNotificationsPage({
 		setSettings(payload.settings)
 		setDevices(payload.devices)
 	}
+	const inApp = useInMobileApp()
 	const [feedback, setFeedback] = useState<UiFeedback | null>(null)
 	const [support, setSupport] = useState<BrowserPushSupport | null>(null)
 	const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null)
@@ -604,87 +607,90 @@ export function AccountNotificationsPage({
 					)
 				})}
 
-				<AccountManagementPanel
-					title="Browsers"
-					description="Web push is granted per browser, on each device. The Browser column above is the account-level switch; these controls are for the browsers this account has already allowed."
-					headingId="notifications-browsers"
-					testId="notifications-browsers"
-				>
-					<Stack gap="xs">
-						{devices.map((device) => (
-							<div
-								key={device.id}
-								data-browser-device={device.id}
-								css={{
-									...inlineCss('md', 'center', 'between', true),
-									...rowCss,
-								}}
-							>
-								<div css={stackCss('xs')}>
-									<Inline gap="sm" align="center">
-										<span css={{ fontWeight: typography.fontWeight.medium }}>
-											{device.label}
-										</span>
-										{device.endpoint === currentEndpoint ? (
-											<Badge>This device</Badge>
-										) : null}
-									</Inline>
-									<p css={muted}>{describeDevice(device)}</p>
-								</div>
-								<Switch
-									checked={device.enabled}
-									disabled={enablingBrowser}
-									onCheckedChange={(enabled) =>
-										void changeDevice(device, enabled)
-									}
-									aria-label={`Browser push on ${device.label}`}
-								/>
-							</div>
-						))}
-						{devices.length === 0 ? (
-							<p css={{ ...muted, ...rowCss }}>
-								No browsers are allowed to get notifications yet.
-							</p>
-						) : null}
-						{!thisBrowserListed && support === 'supported' ? (
-							<div
-								css={{
-									...inlineCss('md', 'center', 'between', true),
-									...rowCss,
-								}}
-							>
-								<div css={stackCss('xs')}>
-									<span css={{ fontWeight: typography.fontWeight.medium }}>
-										This browser
-									</span>
-									<p css={muted}>
-										Your browser asks for permission before Kody can send
-										notifications here.
-									</p>
-								</div>
-								<Button
-									type="button"
-									variant="secondary"
-									size="sm"
-									disabled={enablingBrowser || !payload.vapidPublicKey}
-									onClick={() =>
-										void enableThisBrowser().catch((error: unknown) =>
-											reportError(error, 'Unable to turn on this browser.'),
-										)
-									}
+				<PhonesPanel phones={payload.phones} onError={reportError} />
+				{inApp ? null : (
+					<AccountManagementPanel
+						title="Browsers"
+						description="Web push is granted per browser, on each device. The Browser column above is the account-level switch; these controls are for the browsers this account has already allowed."
+						headingId="notifications-browsers"
+						testId="notifications-browsers"
+					>
+						<Stack gap="xs">
+							{devices.map((device) => (
+								<div
+									key={device.id}
+									data-browser-device={device.id}
+									css={{
+										...inlineCss('md', 'center', 'between', true),
+										...rowCss,
+									}}
 								>
-									Turn on this browser
-								</Button>
-							</div>
-						) : null}
-						{support === 'denied' && !thisBrowserListed ? (
-							<p css={{ ...muted, ...rowCss }}>
-								Notifications are blocked for this site in this browser. Allow
-								them in your browser settings to turn this browser on.
-							</p>
-						) : null}
-					</Stack>
-				</AccountManagementPanel>
+									<div css={stackCss('xs')}>
+										<Inline gap="sm" align="center">
+											<span css={{ fontWeight: typography.fontWeight.medium }}>
+												{device.label}
+											</span>
+											{device.endpoint === currentEndpoint ? (
+												<Badge>This device</Badge>
+											) : null}
+										</Inline>
+										<p css={muted}>{describeDevice(device)}</p>
+									</div>
+									<Switch
+										checked={device.enabled}
+										disabled={enablingBrowser}
+										onCheckedChange={(enabled) =>
+											void changeDevice(device, enabled)
+										}
+										aria-label={`Browser push on ${device.label}`}
+									/>
+								</div>
+							))}
+							{devices.length === 0 ? (
+								<p css={{ ...muted, ...rowCss }}>
+									No browsers are allowed to get notifications yet.
+								</p>
+							) : null}
+							{!thisBrowserListed && support === 'supported' ? (
+								<div
+									css={{
+										...inlineCss('md', 'center', 'between', true),
+										...rowCss,
+									}}
+								>
+									<div css={stackCss('xs')}>
+										<span css={{ fontWeight: typography.fontWeight.medium }}>
+											This browser
+										</span>
+										<p css={muted}>
+											Your browser asks for permission before Kody can send
+											notifications here.
+										</p>
+									</div>
+									<Button
+										type="button"
+										variant="secondary"
+										size="sm"
+										disabled={enablingBrowser || !payload.vapidPublicKey}
+										onClick={() =>
+											void enableThisBrowser().catch((error: unknown) =>
+												reportError(error, 'Unable to turn on this browser.'),
+											)
+										}
+									>
+										Turn on this browser
+									</Button>
+								</div>
+							) : null}
+							{support === 'denied' && !thisBrowserListed ? (
+								<p css={{ ...muted, ...rowCss }}>
+									Notifications are blocked for this site in this browser. Allow
+									them in your browser settings to turn this browser on.
+								</p>
+							) : null}
+						</Stack>
+					</AccountManagementPanel>
+				)}
 			</Stack>
 		</AccountManagementShell>
 	)

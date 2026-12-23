@@ -280,6 +280,7 @@ const routeDocumentHeads = {
 	account: titleOnly('Account settings'),
 	accountSecurity: titleOnly('Security'),
 	accountData: titleOnly('Data & deletion'),
+	accountChat: titleOnly('Chats'),
 	accountOrganizations: titleOnly('Organizations'),
 	orgBilling: titleOnly('Billing'),
 	orgBillingCheckout: titleOnly('Check out Pro'),

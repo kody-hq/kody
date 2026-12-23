@@ -38,8 +38,11 @@ export type DialogProps = Omit<
 		/** Escape, an outside click, or `DialogClose` asked to close. */
 		onClose: () => void
 		size?: keyof typeof dialogWidths
-		/** `side` slides in from the inline end at full height. */
-		placement?: 'center' | 'side'
+		/**
+		 * `side` slides in from the inline end at full height. `bottom` is a
+		 * phone's action sheet, within reach of a thumb.
+		 */
+		placement?: 'center' | 'side' | 'bottom'
 		/** The content draws its own padding (sections, headers, footers). */
 		flush?: boolean
 		children: ReactNode
@@ -64,6 +67,7 @@ export function Dialog({
 }: DialogProps) {
 	const Primitive = role === 'alertdialog' ? AlertDialog : BaseDialog
 	const width = dialogWidths[size]
+	const padding = flush ? '0px' : 'clamp(16px, 4vw, 24px)'
 	return (
 		<Primitive.Root
 			open={open}
@@ -91,7 +95,7 @@ export function Dialog({
 						popupCss,
 						{
 							width: `min(${width}px, calc(100vw - 32px))`,
-							padding: flush ? 0 : 'clamp(16px, 4vw, 24px)',
+							padding,
 						},
 						placement === 'side' && {
 							inset: '0 0 0 auto',
@@ -99,6 +103,7 @@ export function Dialog({
 							width: `min(${width}px, 100vw)`,
 							height: '100dvh',
 							maxHeight: '100dvh',
+							paddingBlock: `calc(${padding} + env(safe-area-inset-top, 0px)) calc(${padding} + env(safe-area-inset-bottom, 0px))`,
 							display: 'flex',
 							flexDirection: 'column',
 							border: 0,
@@ -106,6 +111,21 @@ export function Dialog({
 							borderRadius: 0,
 							transition: 'transform 180ms ease-out',
 							'&[data-starting-style]': { transform: 'translateX(100%)' },
+							'@media (prefers-reduced-motion: reduce)': {
+								transition: 'none',
+							},
+						},
+						placement === 'bottom' && {
+							inset: 'auto 0 0 0',
+							marginInline: 'auto',
+							transform: 'none',
+							width: `min(${width}px, 100vw)`,
+							border: 0,
+							borderEndStartRadius: 0,
+							borderEndEndRadius: 0,
+							paddingBottom: `max(${spacing.md}, env(safe-area-inset-bottom, 0px))`,
+							transition: 'transform 200ms cubic-bezier(.22,1,.36,1)',
+							'&[data-starting-style]': { transform: 'translateY(100%)' },
 							'@media (prefers-reduced-motion: reduce)': {
 								transition: 'none',
 							},

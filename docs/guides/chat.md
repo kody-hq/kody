@@ -68,7 +68,7 @@ attached image or clip to preview it before sending.
 You can switch between rooms, direct messages and threads without losing an
 unsent draft. A pencil marks rooms and direct messages with unfinished posts.
 Drafts stay in this tab while Chat is open. Reloading or leaving Chat clears
-them.
+them. The phone app keeps them until it closes or reloads.
 
 Hover over a message, tab to its actions or tap **…** to reply, start a thread,
 react or copy a link to that exact message. Opening a link still requires access
@@ -273,12 +273,14 @@ checkpoint the page cursor even on empty pages because it skips unrelated
 events. `chatList` with `include_unread` returns counts for the 32 newest
 conversations. Open a room to get its own count, capped at 1,000.
 
-Browser push is a separate opt-in under **Notifications**. Choose invitations,
-mentions or messages in followed rooms. A push uses an icon, generic text and a
-link to the exact message or thread. On supported devices, **Review approval**,
-**Answer question** and **Reply** open the conversation. No button submits a
-decision. A muted room still supports on-demand access and any independently
-enabled package subscriptions.
+In the Kody phone app, mentions, direct messages and invitations reach you once
+you allow notifications, and tapping one opens the message. Browser push is a
+separate opt-in under **Notifications**. Choose invitations, mentions or
+messages in followed rooms. A push uses an icon, generic text and a link to the
+exact message or thread. On supported devices, **Review approval**, **Answer
+question** and **Reply** open the conversation. No button submits a decision. A
+muted room still supports on-demand access and any independently enabled package
+subscriptions.
 
 ## Ask a question or request human approval
 

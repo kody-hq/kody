@@ -84,9 +84,8 @@ test('Chat browser alerts stay off after enabling the experiment until the perso
 	await login({ ...owner, mode: 'login' })
 	await page.goto('/account/notifications')
 	await waitForClientHydration(page)
-	const category = page.getByRole('switch', {
-		name: 'All optional notifications in Chat',
-		exact: true,
+	const category = page.getByRole('checkbox', {
+		name: /^All optional notifications in Chat/,
 	})
 	await expect(
 		page.getByRole('heading', { level: 1, name: 'Notifications' }),
@@ -107,7 +106,13 @@ test('Chat browser alerts stay off after enabling the experiment until the perso
 	].map((label) =>
 		page.getByRole('switch', { name: label + ', Browser', exact: true }),
 	)
-	await expect(category).not.toBeChecked()
+	// Phones start on, but only reach a phone that allowed Kody's alerts.
+	await expect(
+		page.getByRole('switch', {
+			name: 'Mentions and direct messages, App',
+			exact: true,
+		}),
+	).toBeChecked()
 	for (const alert of alerts) await expect(alert).not.toBeChecked()
 	// Change the account preferences without prompting to enroll a real device.
 	await Promise.all([saved(page), category.click()])

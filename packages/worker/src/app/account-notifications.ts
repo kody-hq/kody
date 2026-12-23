@@ -14,6 +14,14 @@ import {
 	setNotificationPreferences,
 	type NotificationSettings,
 } from '#worker/notifications/preferences.ts'
+import type { AppPushRegistration } from '#universal/app-push.ts'
+import {
+	forgetAppPushToken,
+	listAppPushDevices,
+	saveAppPushDevice,
+	setAppPushDeviceEnabled,
+	type AppPushDevice,
+} from '#worker/push/app-devices.ts'
 import {
 	isAllowedPushEndpoint,
 	listBrowserPushDevices,
@@ -27,6 +35,8 @@ export type AccountNotificationsData = {
 	ok: true
 	settings: NotificationSettings
 	devices: Array<BrowserPushDevice>
+	/** Phones where the Kody app may notify this person. */
+	phones: Array<AppPushDevice>
 	/** Application server key the browser subscribes with; null without keys. */
 	vapidPublicKey: string | null
 }
@@ -35,15 +45,17 @@ export async function loadAccountNotificationsData(input: {
 	env: Env
 	userId: string
 }): Promise<AccountNotificationsData> {
-	const [settings, devices, keys] = await Promise.all([
+	const [settings, devices, phones, keys] = await Promise.all([
 		loadNotificationSettings(input.env.APP_DB, input.userId),
 		listBrowserPushDevices(input.env.APP_DB, input.userId),
+		listAppPushDevices(input.env.APP_DB, input.userId),
 		loadVapidKeys(input.env),
 	])
 	return {
 		ok: true,
 		settings,
 		devices,
+		phones,
 		vapidPublicKey: keys?.publicKey ?? null,
 	}
 }
@@ -132,6 +144,35 @@ export async function updateBrowserPushDevice(input: {
 }) {
 	const found = await setBrowserPushDeviceEnabled(input.env.APP_DB, input)
 	if (!found) throw new Error('That browser is no longer subscribed.')
+	return { ok: true as const }
+}
+
+export async function registerAppPushDevice(
+	input: AppPushRegistration & { env: Env; userId: string },
+) {
+	const { env, ...device } = input
+	return {
+		ok: true as const,
+		device: await saveAppPushDevice(env.APP_DB, device),
+	}
+}
+
+export async function updateAppPushDevice(input: {
+	env: Env
+	userId: string
+	id: string
+	enabled: boolean
+}) {
+	const found = await setAppPushDeviceEnabled(input.env.APP_DB, input)
+	if (!found) throw new Error('That phone is no longer registered.')
+	return { ok: true as const }
+}
+
+export async function unregisterAppPushDevice(input: {
+	env: Env
+	token: string
+}) {
+	await forgetAppPushToken(input.env.APP_DB, input.token)
 	return { ok: true as const }
 }
 

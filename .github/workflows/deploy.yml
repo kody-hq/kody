@@ -935,6 +935,10 @@ jobs:
           PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
         run: >
           node tools/ci/sync-worker-secrets.ts --versioned --env production
           --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
@@ -959,7 +963,9 @@ jobs:
           --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional PACKAGE_APP_TICKET_KEYS
           --set-from-env-optional VAPID_PRIVATE_KEY --set-from-env-optional
-          VAPID_SUBJECT
+          VAPID_SUBJECT --set-from-env-optional APNS_PRIVATE_KEY
+          --set-from-env-optional APNS_KEY_ID --set-from-env-optional
+          APNS_TEAM_ID --set-from-env-optional FCM_SERVICE_ACCOUNT
 
       # Runtime-lane secret allowlist (ADR 0016): only the secrets the
       # package runtime lane actually reads. COOKIE_SECRET/SECRET_STORE_KEY
@@ -1048,6 +1054,10 @@ jobs:
           # ChatRoom sends browser alerts for subscriptions registered on origin.
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
         run: >
           node tools/ci/sync-worker-secrets.ts --versioned --env "" --name
           kody-platform --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
@@ -1071,6 +1081,9 @@ jobs:
           --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional ECP_FRAME_SIGNING_KEYS --set-from-env-optional
           VAPID_PRIVATE_KEY --set-from-env-optional VAPID_SUBJECT
+          --set-from-env-optional APNS_PRIVATE_KEY --set-from-env-optional
+          APNS_KEY_ID --set-from-env-optional APNS_TEAM_ID
+          --set-from-env-optional FCM_SERVICE_ACCOUNT
 
       - name: 🗄️ Apply D1 Migrations
         if: steps.product_workers.outputs.deploy == 'true'
@@ -1380,8 +1393,12 @@ jobs:
             "STRIPE_SECRET_KEY": ${{ toJSON(secrets.STRIPE_SECRET_KEY) }},
             "STRIPE_WEBHOOK_SECRET": ${{ toJSON(secrets.STRIPE_WEBHOOK_SECRET)
             }}, "VAPID_PRIVATE_KEY": ${{ toJSON(secrets.VAPID_PRIVATE_KEY) }},
-            "VAPID_SUBJECT": ${{ toJSON(secrets.VAPID_SUBJECT) }},
-            "YOUTUBE_DATA_API_KEY": ${{ toJSON(secrets.YOUTUBE_DATA_API_KEY) }}}
+            "APNS_PRIVATE_KEY": ${{ toJSON(secrets.APNS_PRIVATE_KEY) }},
+            "APNS_KEY_ID": ${{ toJSON(secrets.APNS_KEY_ID) }}, "APNS_TEAM_ID":
+            ${{ toJSON(secrets.APNS_TEAM_ID) }}, "FCM_SERVICE_ACCOUNT": ${{
+            toJSON(secrets.FCM_SERVICE_ACCOUNT) }}, "VAPID_SUBJECT": ${{
+            toJSON(secrets.VAPID_SUBJECT) }}, "YOUTUBE_DATA_API_KEY": ${{
+            toJSON(secrets.YOUTUBE_DATA_API_KEY) }}}
         run: |
           if [ ! -f tools/ci/collect-wrangler-logs.ts ]; then exit 0; fi
           node tools/ci/collect-wrangler-logs.ts --from "$HOME/.config/.wrangler/logs" --out "$RUNNER_TEMP/wrangler-logs"

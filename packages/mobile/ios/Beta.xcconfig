@@ -1,0 +1,5 @@
+// Kody Beta: a separate app, so it installs beside Kody and never claims Kody's
+// app ID. Used by `npm run ios:beta`.
+KODY_APP_ID = codes.kody.mobile.beta
+KODY_APP_NAME = Kody Beta
+DEVELOPMENT_TEAM = 7A84LHNSXV

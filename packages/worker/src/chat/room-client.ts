@@ -32,6 +32,7 @@ export function chatRoomRpc(env: Env, orgId: OwnerId, roomId: string) {
 		| 'countExportMedia'
 		| 'purge'
 		| 'unread'
+		| 'glance'
 		| 'noticeRecipients'
 		| 'streamParts'
 	>
@@ -50,6 +51,7 @@ export function chatRoomRpc(env: Env, orgId: OwnerId, roomId: string) {
 		noticeRecipients: (ids: Array<string>, cursor: number, presence: boolean) =>
 			rpc.noticeRecipients(scope, ids, cursor, presence),
 		unread: (viewer: ChatViewer) => rpc.unread(viewer),
+		glance: (viewer: ChatViewer) => rpc.glance(viewer),
 		exportPage: (after: number, limit?: number) =>
 			rpc.exportPage(scope, after, limit),
 		exportMediaPage: (after: string | null, limit: number) =>

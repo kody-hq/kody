@@ -25,6 +25,23 @@ test('desktop sign-in accepts only exact loopback callbacks with PKCE and state'
 	).toThrow()
 	expect(() => parseDesktopAuthRequest({ ...valid, state: '' })).toThrow()
 })
+test('mobile sign-in accepts only the exact app callbacks', () => {
+	for (const callback of [
+		'codes.kody.mobile://auth/callback',
+		'codes.kody.mobile.beta://auth/callback',
+	])
+		expect(parseDesktopAuthRequest({ ...valid, callback }).callback).toBe(
+			callback,
+		)
+	for (const callback of [
+		'codes.kody.mobile://auth/callback?next=evil',
+		'codes.kody.mobile://auth/other',
+		'codes.kody.mobile://evil/callback',
+		'codes.kody.mobile.evil://auth/callback',
+		'other.app://auth/callback',
+	])
+		expect(() => parseDesktopAuthRequest({ ...valid, callback })).toThrow()
+})
 test('PKCE uses S256 base64url', async () => {
 	expect(
 		await desktopAuthHash('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),

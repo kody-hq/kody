@@ -1,4 +1,4 @@
-import type { BrowserPushEnv } from '#worker/push/deliver.ts'
+import type { PushEnv } from '#worker/push/deliver.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -90,7 +90,7 @@ export async function sendBudgetHitEmail(input: {
 		| 'CLOUDFLARE_API_TOKEN'
 	> &
 		TransactionalEmailEnv &
-		Partial<Omit<BrowserPushEnv, 'APP_DB'>>
+		Partial<Omit<PushEnv, 'APP_DB'>>
 	db: D1Database
 	orgId: string
 	details: BudgetLimitErrorDetails

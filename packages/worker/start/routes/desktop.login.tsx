@@ -2,7 +2,10 @@
 import { Button } from '../components/button.tsx'
 import { AuthLayout } from '../components/auth-layout.tsx'
 import { AccountsPicker } from '../components/account-picker.tsx'
-import { parseDesktopAuthRequest } from '#app/desktop-auth-request.ts'
+import {
+	isMobileAuthCallback,
+	parseDesktopAuthRequest,
+} from '#app/desktop-auth-request.ts'
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { useState } from 'react'
@@ -33,8 +36,13 @@ function DesktopLogin() {
 	const [busy, setBusy] = useState(false)
 	const [done, setDone] = useState(false)
 	const [choosing, setChoosing] = useState(false)
+	const mobile = isMobileAuthCallback(
+		new URLSearchParams(searchStr).get('callback'),
+	)
 	return (
-		<AuthLayout title="Sign in to Kody desktop">
+		<AuthLayout
+			title={mobile ? 'Sign in to the Kody app' : 'Sign in to Kody desktop'}
+		>
 			{choosing ? (
 				<AccountsPicker
 					expectedActor={personId}
@@ -46,7 +54,11 @@ function DesktopLogin() {
 			) : (
 				<>
 					<p>Continue as {email}</p>
-					<p>Only continue if you opened sign-in from Kody on this computer.</p>
+					<p>
+						{mobile
+							? 'Only continue if you opened sign-in from the Kody app on this phone.'
+							: 'Only continue if you opened sign-in from Kody on this computer.'}
+					</p>
 					<Button
 						variant="primary"
 						size="md"
@@ -75,7 +87,11 @@ function DesktopLogin() {
 							}
 						}}
 					>
-						{busy ? 'Connecting…' : 'Continue to Kody desktop'}
+						{busy
+							? 'Connecting…'
+							: mobile
+								? 'Continue to the Kody app'
+								: 'Continue to Kody desktop'}
 					</Button>
 					{canChooseAccount && (
 						<Button

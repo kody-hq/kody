@@ -2,16 +2,18 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { withAccountHint } from '#universal/authuser-link.ts'
 import type { NotificationKind } from '#universal/notification-catalog.ts'
 import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
+import { loadEnabledAppPushDevices } from './app-devices.ts'
+import { appPushConfigured, sendAppPush, type AppPushEnv } from './app-push.ts'
 import { loadEnabledBrowserPushSubscriptions } from './subscriptions.ts'
 import { loadVapidKeys, sendWebPush } from './web-push.ts'
 
-export type BrowserPushEnv = {
+export type PushEnv = AppPushEnv & {
 	APP_DB: D1Database
 	VAPID_PRIVATE_KEY?: string
 	VAPID_SUBJECT?: string
 }
 
-export type BrowserNotification = {
+type PushNotification = {
 	kind: NotificationKind
 	title: string
 	body: string
@@ -21,18 +23,114 @@ export type BrowserNotification = {
 	action?: 'review' | 'answer' | 'reply' | 'open' | 'invite'
 	/** Only redeliveries in this scope should replace each other for this person. */
 	tagScope?: ReadonlyArray<string | number>
+	/** Groups related alerts on a phone, such as one conversation's. */
+	threadId?: string
 }
 
 const defaultVapidSubject = 'mailto:support@kody.codes'
 
+type PushDelivery = PushNotification & {
+	userId: string
+	fetchImpl?: typeof fetch
+}
+
+/** Whether any push channel is set up on this server. */
+export function pushConfigured(env: Omit<PushEnv, 'APP_DB'>): boolean {
+	return Boolean(env.VAPID_PRIVATE_KEY?.trim()) || appPushConfigured(env)
+}
+
+/**
+ * Sends to the person's browsers and phones, each under its own channel
+ * preference. Never throws: push is a courtesy next to email.
+ */
+export async function deliverPushNotification(
+	env: PushEnv,
+	input: PushDelivery,
+): Promise<{ sent: number; removed: number }> {
+	const [browser, app] = await Promise.all([
+		deliverBrowserNotification(env, input),
+		deliverAppNotification(env, input),
+	])
+	return {
+		sent: browser.sent + app.sent,
+		removed: browser.removed + app.removed,
+	}
+}
+
+async function notificationTag(input: PushDelivery) {
+	return input.tagScope
+		? `${input.kind}:${await sha256Hex(JSON.stringify([input.userId, ...input.tagScope]))}`
+		: input.kind
+}
+
+/** Sends to every enabled phone when the kind has the App channel on. */
+async function deliverAppNotification(env: PushEnv, input: PushDelivery) {
+	const outcome = { sent: 0, removed: 0 }
+	try {
+		if (!appPushConfigured(env)) return outcome
+		const devices = await loadEnabledAppPushDevices(env.APP_DB, input.userId)
+		if (devices.length === 0) return outcome
+		const enabled = await isNotificationEnabled(env.APP_DB, {
+			userId: input.userId,
+			kind: input.kind,
+			channel: 'app',
+		})
+		if (!enabled) return outcome
+		const message = {
+			title: input.title,
+			body: input.body,
+			// The app may be signed in to several accounts. Open the right one.
+			url: withAccountHint(input.url ?? '/', input.userId),
+			// Apple caps this id at 64 bytes, exactly one SHA-256 in hex.
+			collapseId: await sha256Hex(await notificationTag(input)),
+			threadId: input.threadId,
+			channel: input.action ? ('chat' as const) : ('account' as const),
+		}
+		const now = new Date().toISOString()
+		for (const device of devices) {
+			try {
+				const result = await sendAppPush({
+					env,
+					device,
+					message,
+					fetchImpl: input.fetchImpl,
+				})
+				if (!result) continue
+				if (result.ok) {
+					outcome.sent += 1
+					await env.APP_DB.prepare(
+						`UPDATE app_push_devices SET last_used_at = ? WHERE id = ? AND person_id = ?`,
+					)
+						.bind(now, device.id, input.userId)
+						.run()
+				} else if (result.gone) {
+					const deleted = await env.APP_DB.prepare(
+						`DELETE FROM app_push_devices WHERE id = ? AND person_id = ?`,
+					)
+						.bind(device.id, input.userId)
+						.run()
+					outcome.removed += deleted.meta.changes ?? 0
+				} else {
+					console.warn('app-push-send-failed', {
+						platform: device.platform,
+						status: result.status,
+					})
+				}
+			} catch (error) {
+				console.warn('app-push-send-failed', error)
+			}
+		}
+	} catch (error) {
+		console.warn('app-push-delivery-failed', error)
+	}
+	return outcome
+}
+
 /**
  * Sends a web push to every enabled browser of one person when the kind has
- * the Browser channel on. Never throws: push is a courtesy next to email.
+ * the Browser channel on.
  */
-export async function deliverBrowserNotification(
-	env: BrowserPushEnv,
-	input: BrowserNotification & { userId: string; fetchImpl?: typeof fetch },
-): Promise<{ sent: number; removed: number }> {
+async function deliverBrowserNotification(env: PushEnv, input: PushDelivery) {
 	const outcome = { sent: 0, removed: 0 }
 	try {
 		const enabled = await isNotificationEnabled(env.APP_DB, {
@@ -54,9 +152,7 @@ export async function deliverBrowserNotification(
 			title: input.title,
 			body: input.body,
 			url: input.action ? withAccountHint(url, input.userId) : url,
-			tag: input.tagScope
-				? `${input.kind}:${await sha256Hex(JSON.stringify([input.userId, ...input.tagScope]))}`
-				: input.kind,
+			tag: await notificationTag(input),
 			...(input.action && { action: input.action }),
 		}
 		const now = new Date().toISOString()
