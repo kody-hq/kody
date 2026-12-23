@@ -247,8 +247,15 @@ export function ContextMenuSurface({
 							) {
 								return false
 							}
-							if (document.querySelector('[data-modal-dialog]')) return false
-							return trigger.current
+							const triggerEl = trigger.current
+							if (
+								Array.from(
+									document.querySelectorAll('[data-modal-dialog]'),
+								).some((dialog) => !triggerEl || !dialog.contains(triggerEl))
+							) {
+								return false
+							}
+							return triggerEl
 						}}
 						css={{ minWidth: 180 }}
 					>
