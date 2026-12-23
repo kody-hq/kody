@@ -394,6 +394,12 @@ const cardFallbackCss: CSSObject = {
 	'& tr[data-row-menu] > td[data-primary]': { paddingRight: spacing['2xl'] },
 	'& tr[data-record-row] > td': { padding: 0 },
 	'& tr[data-record-row] > td::before': { content: 'none' },
+	'& tbody th[scope="rowgroup"]': {
+		display: 'block',
+		padding: 0,
+		borderBottom: 0,
+		backgroundColor: 'transparent',
+	},
 }
 
 const recordHighlight = keyframes({

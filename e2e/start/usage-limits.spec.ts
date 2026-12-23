@@ -34,7 +34,7 @@ test('Usage loads plan limits when their panel comes into view', async ({
 	await limits.scrollIntoViewIfNeeded()
 	expect((await loaded).ok()).toBe(true)
 	await expect(
-		limits.getByRole('heading', { name: 'Daily rates' }),
+		limits.getByRole('rowheader', { name: 'Daily rates' }),
 	).toBeVisible()
 	expect(reads).toEqual(['GET'])
 })

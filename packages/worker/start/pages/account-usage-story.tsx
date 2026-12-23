@@ -1,10 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { customerCpuDescription } from '#universal/credits.ts'
 import { TextLink } from '../components/text-link.tsx'
-import {
-	surfaceCardCss,
-	nestedSurfaceDarkCss,
-} from '#universal/styles/surface.ts'
 import type { CSSObject } from '@emotion/react'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { AccountManagementPanel } from './account-management-components.tsx'
@@ -73,30 +69,34 @@ export function renderCreditsAlarm(
 	)
 }
 
-export function renderActivityPanel(
+/** This month's counts as one row of numbers, without a box around each. */
+export function renderActivityStrip(
 	activity: AccountActivity,
 	options: { note?: string } = {},
 ) {
 	return (
-		<AccountManagementPanel
-			title="Activity this month"
-			description={`Code executions and runs in ${formatActivityMonth(activity.month)} (UTC). Updated hourly.`}
-		>
-			<dl data-account-activity css={activityGridCss}>
+		<div css={{ display: 'grid', gap: spacing.sm, minWidth: 0 }}>
+			<h3 css={stripHeadingCss}>
+				Activity this month
+				<span css={stripHeadingNoteCss}>
+					{formatActivityMonth(activity.month)} (UTC), updated hourly
+				</span>
+			</h3>
+			<dl data-account-activity css={activityStripCss}>
 				{activity.metrics.map((item) => (
 					<div
 						key={item.metric}
 						data-account-activity-metric={item.metric}
-						css={activityTileCss}
+						css={activityItemCss}
 					>
 						<dt css={activityLabelCss}>{item.label}</dt>
 						<dd css={activityValueCss}>{formatIntegerNumber(item.count)}</dd>
 					</div>
 				))}
 			</dl>
-			{options.note ? <p css={descriptionCss}>{options.note}</p> : null}
+			{options.note ? <p css={nudgeCss}>{options.note}</p> : null}
 			<p css={nudgeCss}>{warmWorkNudge}</p>
-		</AccountManagementPanel>
+		</div>
 	)
 }
 
@@ -179,23 +179,35 @@ export function renderIncludedComputePanel(input: {
 	)
 }
 
-const activityGridCss: CSSObject = {
+const stripHeadingCss: CSSObject = {
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'baseline',
+	columnGap: spacing.sm,
+	margin: 0,
+	fontSize: typography.fontSize.sm,
+	fontWeight: typography.fontWeight.semibold,
+	color: colors.text,
+}
+
+const stripHeadingNoteCss: CSSObject = {
+	fontWeight: typography.fontWeight.normal,
+	color: colors.textMuted,
+}
+
+const activityStripCss: CSSObject = {
 	margin: 0,
 	display: 'grid',
 	gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-	gap: spacing.md,
+	columnGap: spacing.md,
+	rowGap: spacing.sm,
+	paddingBlock: spacing.sm,
+	borderBlock: `1px solid ${colors.borderSubtle}`,
 	[mq.mobile]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
 }
 
-const activityTileCss: CSSObject = {
-	...surfaceCardCss,
-	'@media (prefers-color-scheme: dark)': {
-		...nestedSurfaceDarkCss,
-		boxShadow: 'none',
-	},
+const activityItemCss: CSSObject = {
 	display: 'grid',
-	gap: spacing.xs,
-	padding: `${spacing.sm} ${spacing.md}`,
 	minWidth: 0,
 }
 
@@ -206,9 +218,8 @@ const activityLabelCss: CSSObject = {
 
 const activityValueCss: CSSObject = {
 	margin: 0,
-	fontSize: 'clamp(1.5rem, 3vw, 2rem)',
-	fontWeight: 760,
-	letterSpacing: '-0.02em',
+	fontSize: typography.fontSize.lg,
+	fontWeight: typography.fontWeight.semibold,
 	fontVariantNumeric: 'tabular-nums' as const,
 	color: colors.text,
 }
@@ -225,12 +236,15 @@ const meterListCss: CSSObject = {
 	padding: 0,
 	listStyle: 'none',
 	display: 'grid',
-	gap: spacing.md,
+	gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 15rem), 1fr))',
+	columnGap: spacing.lg,
+	rowGap: spacing.md,
 }
 
 const meterRowCss: CSSObject = {
 	display: 'grid',
-	gap: spacing.sm,
+	alignContent: 'start',
+	gap: spacing.xs,
 }
 
 const meterHeadCss: CSSObject = {
