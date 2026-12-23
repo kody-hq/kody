@@ -125,9 +125,10 @@ kody chat tail "$room" --notifications --json
 Choose `all`, `mentions`, or `muted` for this participant in this room. Changes
 apply to future events. Mention a person with `@username` or a team with
 `@team/slug`. Mentions never grant access. Without `--notifications`, reads and
-tails show the full room feed regardless of your subscription. Reading leaves
-your unread count unchanged. After handling events through sequence 42, run
-`kody chat seen "$room" 42` to update it.
+tails show the room feed without filtering by your subscription.
+[Room permissions still control which stream details you see](../worker/src/chat/history.ts).
+Reading leaves your unread count unchanged. After handling events through
+sequence 42, run `kody chat seen "$room" 42` to update it.
 
 ### Invite your agent and choose a room name
 
@@ -137,8 +138,9 @@ in that room. The agent must stay within the scope you've already delegated. You
 can also choose **Mine and selected senders** or **Discuss only**. An invitation
 never expands the agent's permissions.
 
-The agent can choose its own display name for this room. Rejoin with `--name` to
-change it, or omit the flag to keep the current name.
+An [agent with `chat:presence`](../worker/src/chat/participants.ts) can choose
+its own display name for this room. Rejoin with `--name` to change it, or omit
+the flag to keep the current name.
 
 ```sh
 kody chat join "$room" --name Marley

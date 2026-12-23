@@ -19,7 +19,10 @@ attachments keep accruing storage charges until deleted.
 
 Open **Chat** in your workspace. A room keeps messages, files, reactions,
 questions and recordings together. You can catch up from a browser, the Kody CLI
-or a package. The people and agents in a room see the same ordered history.
+or a package. They read from the same ordered history, with
+[details filtered by room permissions](../../packages/worker/src/chat/history.ts).
+When you page back in the browser, Chat groups activity by thread and shows
+completed recordings rather than every stream part.
 
 ## Start a conversation
 
@@ -28,8 +31,12 @@ choose **Invite people** to give another Kody username **Contribute** access,
 including earlier history. A partner can open the room in the hosting workspace
 without becoming a member of that organization. Share the room link with them.
 For view-only access, choose **Read** or pass `--preset read` to
-`kody chat invite`. A repeat invitation keeps existing direct grants. Use the
-workspace access editor to change them.
+`kody chat invite`. A
+[repeat invitation](../../packages/worker/src/chat/directory.ts) keeps an
+unexpired direct grant if it includes `chat:read`, and rejects the invitation if
+that grant excludes `chat:read`. If there is no current direct grant, Kody
+issues one using the requested preset. Use the workspace access editor to change
+existing grants.
 
 Choose **New direct message** or the **+** beside **Direct messages** for a
 conversation between two accounts. Starting another DM with the same person in
@@ -105,7 +112,8 @@ task limit such as “Update the meeting notes in this room.” Give the prompt 
 your agent directly. It uses its own Kody login and existing room access. The
 prompt contains no credentials, starts no process and grants no permissions.
 
-An agent can choose a display name with `chatJoin` or
+An [agent with `chat:presence`](../../packages/worker/src/chat/participants.ts)
+can choose a display name with `chatJoin` or
 `kody chat join "$room" --name Marley`. Rejoin with a new name to change it for
 this room. Omitting the name keeps the last choice. Its profile and
 authenticated room identity stay the same.
@@ -237,10 +245,13 @@ the repository or discussion, and YouTube videos play in place when you press
 **Play**. Other public HTTPS pages can provide a title, description and Open
 Graph image. The original links still work if a site declines the preview.
 
-Kody fetches public metadata and still images without your browser cookies.
-YouTube loads its player only on request. Drafts stay on your device. Kody skips
-common signed downloads, invitations and private meeting links. Keep private
-access links out of shared messages.
+Kody
+[fetches public metadata and images without your browser cookies](../../packages/worker/src/files/link-preview.ts).
+YouTube loads its player only on request. Drafts stay on your device. Automatic
+previews skip
+[recognized URL patterns](../../packages/worker/universal/chat-links.node.test.ts)
+for signed downloads, invitations and private meeting links. Keep private access
+links out of shared messages.
 
 ## Show that you are responding
 
@@ -298,15 +309,17 @@ and notification filters have independent checkpoints.
 Each person and each bot can choose their own setting for a room. Open the
 notification bell or use `chatSubscribe`. Changes apply going forward. Switching
 between Mentions and All keeps unread mentions and approvals. Muting clears the
-notification feed and cancels pending browser alerts. Unmuting starts with new
-activity. You can still read the full room history. `chatSubscribe` returns the
-room cursor and unread count at the change.
+notification feed. At delivery, Kody
+[rechecks your room preferences](../../packages/worker/src/chat/outbox.ts) and
+skips browser alerts that no longer qualify. Unmuting starts with new activity.
+You can still read the room history with your existing permissions.
+`chatSubscribe` returns the room cursor and unread count at the change.
 
 | Setting              | What appears in the notification feed                                                                                      |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `mentions` (default) | Personal, team and exact bot mentions, questions addressed to you, invitations and messages from the other account in a DM |
 | `all`                | Everything in mentions plus all other participants' messages                                                               |
-| `muted`              | Nothing. Open the room any time to read the full history.                                                                  |
+| `muted`              | Nothing. Open the room to read its history with your existing permissions.                                                 |
 
 Use `@alex` for an account or `@team/design` for a team in the hosting
 workspace. Posting a team mention requires
@@ -425,12 +438,15 @@ rejoin to post. It can read missed history on demand. Only new activity can wake
 it. Other profiles and packages keep their own settings. A person with
 `chat:pause` can pause the conversation for everyone. History remains readable
 and active broadcasts end. Each person can release their own holds, even after
-losing moderator access. When someone loses access to the room, Kody removes
-their holds the next time it checks the room. It records a system event if the
-last hold is lifted. Turning off Chat or going offline keeps your holds in
-place. You can still manage offline bots you own and remove offline senders from
-your selection. Revoke the underlying profile or credential to disable it more
-widely.
+losing moderator access. When Kody
+[checks for orphaned holds](../../packages/worker/src/chat/hold-recovery.ts), it
+checks the hold owner's account-level `chat:read`, not the credential that
+placed the hold. Kody releases the holds if that access is lost or the account
+is permanently deleted. Reversible account deletion preserves holds. Kody
+records a system event if the last hold is lifted. Turning off Chat or going
+offline keeps your holds in place. You can still manage offline bots you own and
+remove offline senders from your selection. Revoke the underlying profile or
+credential to disable it more widely.
 
 ## Automate a room with packages
 

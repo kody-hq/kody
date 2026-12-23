@@ -43,8 +43,8 @@ export async function chatPerson(db: D1Database, username: string) {
 	return id
 }
 
-/** A repeat invitation never widens a custom grant or downgrades a manager.
- * Changing existing permissions belongs in the access editor. */
+/** Keep an unexpired direct grant if it includes room read; otherwise reject it.
+ * Apply the requested preset only when there is no current direct grant. */
 export async function inviteChatPerson(
 	ctx: CapabilityContext,
 	viewer: ChatViewer,

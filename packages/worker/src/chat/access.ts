@@ -279,7 +279,7 @@ async function canContinuePolling(
 	)
 }
 
-/** A socket or a waiting cursor must not retain the role, grant or credential that opened it. */
+/** Recheck current room access and the opening credential before delivery. */
 export function canReceiveChat(
 	env: Env,
 	session: ChatSession,

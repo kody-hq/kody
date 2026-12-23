@@ -20,7 +20,7 @@ function send(socket: WebSocket, frame: ChatFrame) {
 	if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame))
 }
 
-/** Sockets are receive-only. Even an accepted socket never names an author or changes state. */
+/** Clients receive updates over sockets and use the Chat API to publish. */
 export class ChatLive {
 	private readonly ctx: DurableObjectState
 	private readonly env: Env

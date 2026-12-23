@@ -5,7 +5,7 @@ export const transcriptFilter = `kind='control' OR (kind='message' AND json_extr
 
 export const threadFilter = `kind IN ('message', 'reaction', 'answer') AND json_extract(event,'$.threadId') IS NOT NULL`
 
-// One row per finished caption stream, including an empty interruption marker.
+// One row per finished linked caption stream, including an empty interruption marker.
 export const finishedCaptions = `kind='media' AND json_extract(event,'$.final')=1
 	AND json_extract(event,'$.sourceStreamId') IS NOT NULL`
 
