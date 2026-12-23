@@ -2646,6 +2646,40 @@ test('a person who leaves keeps a reserved handle on every roster, including pri
 	})
 })
 
+test('a new event subscriber needs a joined handle for an exact bot mention', async () => {
+	const { room_id, botWith, event } = await setup()
+	const bot = botWith('chat:events')
+	const before = await readChat(bot, { room_id, presence: true })
+	const id = before.self.id
+	expect(
+		before.participants.find((p) => p.actor.id === id)?.botHandle,
+	).toBeUndefined()
+	await expect(writeChat(bot, { type: 'join', room_id })).rejects.toThrow(
+		'chat:presence',
+	)
+	const mention = {
+		type: 'send' as const,
+		text: '@Marley, are you there?',
+		bot_mentions: [{ handle: 'marley', participant_id: id }],
+	}
+	await expect(event('host', mention)).rejects.toThrow(/joined participant/)
+
+	await writeChat(botWith('chat:events', 'chat:presence'), {
+		type: 'join',
+		room_id,
+		name: 'Marley',
+	})
+	const joined = await readChat(bot, { room_id })
+	expect(joined.participants.find((p) => p.actor.id === id)?.botHandle).toBe(
+		'marley',
+	)
+	await event('host', mention)
+	const page = await readChat(bot, { room_id, after: joined.cursor })
+	expect(page.events).toMatchObject([
+		{ type: 'message', botMentions: [{ participant_id: page.self.id }] },
+	])
+})
+
 test('changing a room name preserves sender identity, owner preferences and exactly addressed bots', async () => {
 	const { room_id, host, as, botWith, read, command, event } = await setup()
 	await expect(

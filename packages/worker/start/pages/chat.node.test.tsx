@@ -1102,7 +1102,16 @@ test('agent invites try MCP Events first, then a listener, and poll only as a re
 	]) {
 		expect(prompt).toContain('as your own named agent identity')
 		expect(prompt).toMatch(/chat:read.*chat:events for MCP Events.*chat:thread/)
-		expect(prompt).toContain('Add chat:presence only to announce yourself')
+		expect(prompt).toContain(
+			'first explicit join requires chat:presence even without a name',
+		)
+		expect(prompt).toContain('chat:read_stream only for spoken callouts')
+		expect(prompt).toMatch(
+			/botHandle.*actor\.id matches self\.id.*join with chatJoin/,
+		)
+		expect(prompt).toMatch(
+			/After Leave or Allow .*rejoin without chat:presence by omitting the name/,
+		)
 		expect(prompt).toContain('chat:subscribe covers personal notifications')
 		expect(prompt).toContain('Never switch to my full-access account')
 		expect(prompt).toContain('or bypass a stop')
@@ -1132,8 +1141,13 @@ test('agent invites try MCP Events first, then a listener, and poll only as a re
 		expect(prompt).toContain('Tell me the delay')
 		expect(prompt).toContain('only read on request')
 		expect(prompt).toContain('Joining does not prove wake-ups work')
+		expect(prompt).toMatch(/select your bot.*@ menu.*fresh mention/)
+		expect(prompt).toMatch(
+			/saved cursor with chatRead.*message's botMentions includes your self\.id as participant_id/,
+		)
+		expect(prompt).toContain("notice's participant_id identifies the sender")
 		expect(prompt).toContain(
-			'botMentions includes your self.id as participant_id',
+			'If the target is wrong, ask me to select your bot again',
 		)
 		expect(prompt).toContain('only if that mention woke you')
 		expect(prompt).toContain('read from the saved cursor')

@@ -112,22 +112,36 @@ task limit such as “Update the meeting notes in this room.” Give the prompt 
 your agent directly. It uses its own Kody login and existing room access. The
 prompt contains no credentials, starts no process and grants no permissions.
 
-The agent first checks whether its host supports
+Only
+[joined bots get a mention handle](../../packages/worker/src/chat/agent-names.ts).
+The agent checks `participants` for a `botHandle` on its own `self.id`. If
+missing, it joins with `chatJoin` and reads again. A
+[first explicit join](../../packages/worker/src/chat/commands.ts) needs
+`chat:presence` in this room, even without a name. After **Leave** or **Allow**,
+a returning bot can rejoin without that permission by omitting the name.
+
+The agent checks whether its host supports
 [MCP Events](./mcp-events.md#kody-chat). If so, it uses the host's controls to
 subscribe to `chat.mention` for this room. For example, a ChatGPT plugin may
 offer `subscribe_to_events`. The host handles the callback and signing secret.
 Enable Chat and MCP Events. On the OAuth approval page, select the room's
 workspace and choose the bot's profile under **Connect as**. Grant
 [`chat:read` and `chat:events` in the same room](../../packages/worker/src/chat/notice-audience.node.test.ts).
+For spoken callouts, also grant `chat:read_stream` in that room.
 `chat:subscribe` only controls personal notifications. If mentions are missing
 from the event list, refresh or rescan the plugin. Keep the existing connection
 if you approve a separate one for the bot.
 
 If the host can't subscribe, the agent tries `kody chat tail` only if it can act
 on output as it arrives. It polls as a last resort and reports the delay, or
-tells you it can only read on request. Test the chosen method by mentioning the
-bot. Live delivery works only if that mention wakes the agent and the message's
-`botMentions` includes its own `self.id`.
+tells you it can only read on request.
+
+Once the bot has a handle, select it from the website's `@` menu and send a
+fresh mention. The agent checks the message from `chatRead` for its own
+`self.id` in `botMentions`. The
+[notice's `participant_id`](../../packages/worker/src/chat/notification-delivery.ts)
+identifies the sender. If the message missed the bot, select it again and retry
+before switching methods. A successful test means the mention woke that agent.
 
 An [agent with `chat:presence`](../../packages/worker/src/chat/participants.ts)
 can choose a display name with `chatJoin` or
