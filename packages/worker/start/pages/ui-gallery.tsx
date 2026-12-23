@@ -55,7 +55,7 @@ import { PublishDiffList } from '../components/publish-diff-list.tsx'
 import { SiteHeader } from '../components/site-header.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
-import { TextLink } from '../components/text-link.tsx'
+import { TextLink, textLinkCss } from '../components/text-link.tsx'
 import {
 	PackageAppHandoffDialog,
 	PackageAppInstallDialog,
@@ -907,6 +907,11 @@ const uiGallerySections: ReadonlyArray<{
 					</TextLink>{' '}
 					first.
 				</p>
+				<strong>
+					<TextLink tone="inherit" href="/blog">
+						Heading link
+					</TextLink>
+				</strong>
 			</GalleryRow>
 		),
 	},
@@ -1238,7 +1243,9 @@ export function UiGalleryPage() {
 				<ul css={tocCss}>
 					{uiGallerySections.map((section) => (
 						<li key={section.id}>
-							<a href={`#${section.id}`}>{section.title}</a>
+							<a href={`#${section.id}`} css={textLinkCss()}>
+								{section.title}
+							</a>
 						</li>
 					))}
 				</ul>
