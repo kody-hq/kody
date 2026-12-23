@@ -2719,13 +2719,24 @@ test('a public link cache hit still needs a saved message and current room acces
 		text: url + '?utm_source=share#post',
 		thread_id: root.sequence,
 	})
-	const cursor = { room_id, sequence: reply.sequence, slot: 0 }
+	const cursor = {
+		room_id,
+		sequence: reply.sequence,
+		slot: 0,
+		revision: 0,
+	}
 	using upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
 		async () =>
 			new Response('<title>Reference</title>', {
 				headers: { 'content-type': 'text/html' },
 			}),
 	)
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: 99,
+		}),
+	).resolves.toBeNull()
 	await expect(
 		readMessagePreview(as('host'), host.userId, { ...cursor, slot: 1 }),
 	).resolves.toBeNull()
@@ -2745,8 +2756,60 @@ test('a public link cache hit still needs a saved message and current room acces
 	await expect(
 		readMessagePreview(as('visitor'), visitor.userId, cursor),
 	).rejects.toThrow(/chat:read|room unavailable/i)
+	const change = await event('host', {
+		type: 'edit',
+		sequence: reply.sequence,
+		thread_id: root.sequence,
+		revision: 0,
+		text: 'Revised: ' + url,
+	})
+	await expect(
+		readMessagePreview(as('host'), host.userId, cursor),
+	).resolves.toBeNull()
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: undefined,
+		}),
+	).resolves.toBeNull()
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: change.sequence,
+		}),
+	).resolves.toEqual({ title: 'Reference' })
 	expect(upstream).toHaveBeenCalledExactlyOnceWith(
 		new URL(url),
+		expect.objectContaining({ redirect: 'manual' }),
+	)
+	const replacement = 'https://example.com/' + crypto.randomUUID()
+	const replaced = await event('host', {
+		type: 'edit',
+		sequence: reply.sequence,
+		thread_id: root.sequence,
+		revision: change.sequence,
+		text: replacement,
+	})
+	upstream.mockResolvedValueOnce(
+		new Response('<title>Replacement</title>', {
+			headers: { 'content-type': 'text/html' },
+		}),
+	)
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: change.sequence,
+		}),
+	).resolves.toBeNull()
+	expect(upstream).toHaveBeenCalledTimes(1)
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: replaced.sequence,
+		}),
+	).resolves.toEqual({ title: 'Replacement' })
+	expect(upstream).toHaveBeenLastCalledWith(
+		new URL(replacement),
 		expect.objectContaining({ redirect: 'manual' }),
 	)
 })
@@ -2977,4 +3040,81 @@ test('the inbox lists every workspace a person can chat in, newest conversation 
 		(await inbox(host)).rooms.find((room) => room.name === 'Lighthouse')
 			?.latest,
 	).toMatchObject({ text: 'Lamp is on', mine: true })
+})
+
+test('only people can revise their own text, without changing receipts, thread counts or alerts', async () => {
+	const { event, read, command, partner, invite, as, room_id } = await setup()
+	await invite()
+	const send = {
+		type: 'send' as const,
+		text: 'original',
+		client_id: crypto.randomUUID(),
+	}
+	const { sequence } = await event('host', send)
+	const edit = {
+		type: 'edit' as const,
+		sequence,
+		text: 'corrected',
+		revision: 0,
+	}
+	await expect(command('partner', edit)).rejects.toThrow(/own messages/)
+	const bot = await event('bot', { type: 'send', text: 'automated' })
+	await expect(
+		command('bot', { ...edit, sequence: bot.sequence }),
+	).rejects.toThrow(/own messages/)
+	const question = await event('host', {
+		type: 'send',
+		text: 'Approve?',
+		question: { to: partner.username, choices: ['yes', 'no'], approval: true },
+	})
+	await expect(
+		command('host', { ...edit, sequence: question.sequence }),
+	).rejects.toThrow(/cannot be edited/)
+	const before = await read('partner')
+	const change = await event('host', edit)
+	const lookup = { after: sequence - 1, limit: 1 }
+	expect((await read('bot', lookup)).events[0]).toMatchObject({
+		sequence,
+		text: 'original',
+	})
+	expect(
+		(await readChat(as('partner'), { room_id, ...lookup, transcript: true }))
+			.events[0],
+	).toMatchObject({ sequence, text: 'corrected', revision: change.sequence })
+	expect(await event('host', edit)).toEqual(change)
+	expect((await event('host', send)).sequence).toBe(sequence)
+	await expect(command('host', { ...edit, text: 'stale' })).rejects.toThrow(
+		/changed elsewhere/,
+	)
+	expect(await read('partner', { after: before.cursor })).toMatchObject({
+		unreadCount: before.unreadCount,
+		events: [{ type: 'edit', target: sequence, text: 'corrected' }],
+	})
+	const reply = await event('host', {
+		type: 'send',
+		thread_id: sequence,
+		text: 'reply',
+	})
+	await expect(
+		command('host', { ...edit, sequence: reply.sequence }),
+	).rejects.toThrow(/cannot be edited/)
+	await command('host', {
+		...edit,
+		sequence: reply.sequence,
+		thread_id: sequence,
+		text: 'new reply',
+	})
+	expect(await read('partner', { thread_id: sequence })).toMatchObject({
+		threadRoot: {
+			sequence,
+			text: 'corrected',
+			threadCount: 1,
+			revision: change.sequence,
+			editedAt: change.at,
+		},
+		events: [
+			{ type: 'message', text: 'reply' },
+			{ type: 'edit', target: reply.sequence },
+		],
+	})
 })

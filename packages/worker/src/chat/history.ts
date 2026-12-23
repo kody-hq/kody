@@ -26,12 +26,14 @@ type Stored = { event: string }
 const maxPageBytes = 512 * 1024
 const encoder = new TextEncoder()
 
-// A pre-callout reader strips cues but would pass through an unknown field on
-// the event. Keep spoken targets separate and restore them by primary key
-// before applying page byte limits. Ordinary messages need no extra lookup.
-export const recordedEvent = `CASE WHEN e.kind='media' THEN coalesce(
-	(SELECT json_set(e.event,'$.botMentions',json(targets)) FROM voice_callouts WHERE sequence=e.sequence),
-	e.event) ELSE e.event END AS event`
+// Send retries compare the original payload. History projects the latest
+// text before measuring the page, preserving the original sequence and author.
+const originalEvent = `CASE WHEN e.kind='media' THEN coalesce(
+ (SELECT json_set(e.event,'$.botMentions',json(targets)) FROM voice_callouts WHERE sequence=e.sequence),
+ e.event) ELSE e.event END`
+export const recordedEvent = `CASE WHEN e.kind='message' THEN coalesce(
+ (SELECT json_patch(e.event,patch) FROM message_edits WHERE target=e.sequence), e.event)
+ ELSE ${originalEvent} END AS event`
 
 /** Readers without stream access get meeting metadata, not captions, spoken
  * callout targets or attachment references. */
@@ -273,6 +275,12 @@ export class ChatHistory {
 		const root = input.thread_id
 		const context = root ? this.readRoot(root, viewer) : undefined
 		const transcript = input.transcript && !forward && !filter
+		// A notice identifies the original message, even when an agent reads
+		// it after an edit. Event consumers receive corrections at their own
+		// sequences. Only website transcripts fold them into the original row.
+		const projection = input.transcript
+			? recordedEvent
+			: originalEvent + ' AS event'
 		const boundary = after ?? before ?? Number.MAX_SAFE_INTEGER
 		// Keep the main feed indexed even if a meeting generates thousands of
 		// fragments and replies. Fold each discussion into one activity entry.
@@ -290,7 +298,7 @@ export class ChatHistory {
 					limit + 1,
 				)
 			: this.sql.exec<Stored>(
-					`SELECT ${recordedEvent} FROM events e WHERE sequence ${forward ? '>' : '<'} ?
+					`SELECT ${projection} FROM events e WHERE sequence ${forward ? '>' : '<'} ?
  ${filter ? 'AND ' + filter.sql : ''}
  ${root ? 'AND ' + threadFilter + " AND json_extract(event,'$.threadId')=?" : ''}
  ${transcript ? "AND kind='message'" : ''}
@@ -379,7 +387,7 @@ export class ChatHistory {
 	receipt(actor: ChatActor, key: string) {
 		const row = this.sql
 			.exec<Stored>(
-				`SELECT ${recordedEvent} FROM events e WHERE author=? AND receipt=?`,
+				`SELECT ${originalEvent} AS event FROM events e WHERE author=? AND receipt=?`,
 				actor.id,
 				key,
 			)
@@ -408,6 +416,20 @@ export class ChatHistory {
 				event.sequence,
 				JSON.stringify(spoken),
 			)
+		// Edits update live readers without generating mentions, pushes or automation.
+		if (event.type === 'edit') {
+			this.sql.exec(
+				'INSERT OR REPLACE INTO message_edits(target,patch) VALUES (?,?)',
+				event.target,
+				JSON.stringify({
+					text: event.text,
+					editedAt: event.at,
+					revision: event.sequence,
+					botMentions: event.botMentions ?? null,
+				}),
+			)
+			return event
+		}
 		const alerts =
 			viewer.userId === null
 				? { targeted: [], all: [] }

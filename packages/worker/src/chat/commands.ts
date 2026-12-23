@@ -1,3 +1,4 @@
+import { chatMentions } from '@kody-internal/shared/chat-mentions.ts'
 import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
@@ -179,6 +180,8 @@ export class ChatCommands {
 						return { event: this.send(viewer, command, recipients) }
 					case 'answer':
 						return { event: this.answer(viewer, command) }
+					case 'edit':
+						return { event: this.edit(viewer, command) }
 					case 'react':
 						return { event: this.react(viewer, command) }
 					case 'stream':
@@ -394,6 +397,42 @@ export class ChatCommands {
 			target,
 		)
 		return event
+	}
+
+	private edit(viewer: ChatViewer, command: Action<'edit'>) {
+		const { sequence: target, thread_id: threadId, text, revision } = command
+		const message = this.history.message(target)
+		if (
+			viewer.actor.kind !== 'human' ||
+			message.actor.kind !== 'human' ||
+			viewer.actor.id !== message.actor.id
+		)
+			throw new McpCallerError('You can only edit your own messages.')
+		if (message.question || message.threadId !== threadId || !text.trim())
+			throw new McpCallerError('This message cannot be edited here.')
+		if ((message.revision ?? 0) !== revision) {
+			if (message.text === text && message.revision)
+				return this.history.event(message.revision)
+			throw new McpCallerError(
+				'This message changed elsewhere. Cancel and reopen the edit to see the latest text.',
+			)
+		}
+		const handles = new Set(
+			Array.from(chatMentions(text), (token) =>
+				token.team ? null : token.handle,
+			),
+		)
+		const pins = message.botMentions?.filter(({ handle }) =>
+			handles.has(handle),
+		)
+		return this.history.append(viewer, {
+			...this.base(viewer),
+			type: 'edit',
+			target,
+			text,
+			threadId,
+			...(pins?.length && { botMentions: pins }),
+		})
 	}
 
 	private react(viewer: ChatViewer, command: Action<'react'>) {

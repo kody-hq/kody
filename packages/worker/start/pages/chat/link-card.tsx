@@ -55,7 +55,7 @@ function labelFor(target: ChatPreviewTarget, url: URL) {
 }
 
 // Bound simultaneous lookups when a long thread is opened or scrolled
-// quickly. Query keys contain only viewer and message coordinates.
+// quickly.
 const fetching = new Set<Promise<unknown>>()
 async function loadPreview(
 	data: Parameters<typeof readChatLinkPreview>[0]['data'],
@@ -82,6 +82,7 @@ async function loadPreview(
 export function ChatLinkCard({
 	room,
 	sequence,
+	revision,
 	slot,
 	viewer,
 	href,
@@ -89,6 +90,7 @@ export function ChatLinkCard({
 }: {
 	room: ChatRoomSummary
 	sequence: number
+	revision: number
 	slot: number
 	viewer: string
 	href: string
@@ -105,10 +107,11 @@ export function ChatLinkCard({
 			room.id,
 			sequence,
 			slot,
+			revision,
 		],
 		queryFn: ({ signal }) =>
 			loadPreview(
-				{ orgSlug: room.orgSlug, room_id: room.id, sequence, slot },
+				{ orgSlug: room.orgSlug, room_id: room.id, sequence, slot, revision },
 				signal,
 			),
 		enabled: shouldLoad,

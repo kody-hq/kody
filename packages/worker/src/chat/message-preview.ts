@@ -15,15 +15,20 @@ export async function readMessagePreview(
 		room_id,
 		sequence,
 		slot,
-	}: { room_id: string; sequence: number; slot: number },
+		revision = 0,
+	}: { room_id: string; sequence: number; slot: number; revision?: number },
 ) {
 	const { events } = await readChat(ctx, {
 		room_id,
-		before: sequence + 1,
+		after: sequence - 1,
+		transcript: true,
 		limit: 1,
 	})
 	const event = events[0]
 	if (event?.type !== 'message' || event.sequence !== sequence) return null
+	// The sequence, revision and slot identify one saved link without
+	// exposing its URL in the request. Older clients only know the original.
+	if ((event.revision ?? 0) !== revision) return null
 	const link = chatLinks(event.text).previews[slot]
 	if (!link) return null
 	const key = 'https://chat-links.local/' + (await sha256Hex(link.target.url))

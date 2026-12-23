@@ -1098,3 +1098,140 @@ test('room and DM drafts stay separate while switching and filtering conversatio
 	await expect(message).toBeFocused()
 	await expect(page.getByRole('log')).not.toContainText('Private draft')
 })
+test('editing messages keeps room and thread drafts separate', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'author-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	optIntoExperiments(owner.email)
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Lighting checks')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+
+	const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+	const editor = page.getByRole('textbox', { name: 'Edit message' })
+	await composer.fill('First draft')
+	await composer.press('Enter')
+	const row = page.getByRole('article').filter({ hasText: 'First draft' })
+	await expect(row).toBeVisible()
+	await composer.fill('preserve me')
+	await composer.press('ArrowUp')
+	await expect(editor).toHaveCount(0)
+	await row.hover()
+	await row.getByRole('button', { name: 'Edit message' }).click()
+	await expect(editor).toBeFocused()
+	await editor.fill('discard')
+	const save = page.getByRole('button', { name: 'Save', exact: true })
+	await page.getByRole('button', { name: /Conversation options for/ }).click()
+	await page.getByRole('menuitem', { name: 'Pause conversation' }).click()
+	const resume = page.getByRole('button', { name: 'Resume', exact: true })
+	await expect(resume).toBeVisible()
+	await expect(save).toBeDisabled()
+	await expect(editor).toHaveValue('discard')
+	await resume.click()
+	await expect(save).toBeEnabled()
+	await expect(editor).toHaveValue('discard')
+	await editor.press('Escape')
+	await expect(composer).toBeFocused()
+	await expect(composer).toHaveValue('preserve me')
+	await composer.fill('')
+	await composer.press('ArrowUp')
+	await expect(editor).toHaveValue('First draft')
+	await editor.press('Shift+Enter')
+	await editor.pressSequentially('Second line')
+
+	await editor.press('Enter')
+	await expect(row).toContainText('Second line')
+	await expect(row).toContainText('(edited)')
+	await expect(composer).toBeFocused()
+	await row.hover()
+	await row.getByRole('button', { name: /Start a thread on/ }).click()
+	const thread = page.getByRole('dialog', { name: 'Thread' })
+	const reply = thread.getByRole('textbox', { name: 'Reply in thread' })
+	await reply.press('ArrowUp')
+	await expect(editor).toHaveCount(0)
+	await reply.fill('A reply')
+	await reply.press('Enter')
+	await expect(
+		thread.getByRole('article').filter({ hasText: 'A reply' }),
+	).toBeVisible()
+	await reply.press('ArrowUp')
+	await expect(editor).toHaveValue('A reply')
+	await editor.press('Escape')
+	await expect(reply).toBeFocused()
+	await reply.press('ArrowUp')
+	await editor.fill('Revised reply')
+	let release!: () => void
+	const pending = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	await page.route('**/_serverFn/**', async (route) => {
+		if (route.request().postData()?.includes('Revised reply')) await pending
+		await route.continue()
+	})
+	await thread.getByRole('button', { name: 'Save', exact: true }).click()
+	await composer.press('ArrowUp')
+	const roomEditor = page
+		.getByRole('log', { name: 'Conversation history' })
+		.getByRole('textbox', { name: 'Edit message' })
+	await expect(roomEditor).toHaveValue('First draft\nSecond line')
+	release()
+	await expect(
+		thread.getByRole('textbox', { name: 'Edit message' }),
+	).toHaveCount(0)
+	await expect(
+		thread.getByRole('article').filter({ hasText: 'Revised reply' }),
+	).toBeVisible()
+	await expect(editor).toBeFocused()
+	await editor.fill('Final wording')
+	await editor.press('Enter')
+	await expect(
+		thread.getByText('Final wording', { exact: false }).first(),
+	).toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(
+		page.getByText('Final wording', { exact: false }).first(),
+	).toBeVisible()
+	await expect(
+		page.getByText('Revised reply', { exact: false }).first(),
+	).toBeVisible()
+
+	// Retry a failed lookup once the sender has posted the linked message.
+	await composer.fill('Before the link')
+	await composer.press('Enter')
+	const previous = page
+		.locator('article[id^="chat-message-"]')
+		.filter({ hasText: 'Before the link' })
+	await expect(previous).toHaveCount(1)
+	const next =
+		Number((await previous.getAttribute('id'))!.split('-').at(-1)) + 1
+	const url = new URL(page.url())
+	url.searchParams.set('focus', 'message-' + next)
+	const linked = await page.context().newPage()
+	try {
+		await linked.goto(url.href)
+		const earlier = linked.getByRole('dialog', { name: 'Earlier message' })
+		const retry = earlier.getByRole('button', { name: 'Try again' })
+		await expect(retry).toBeVisible()
+		await composer.fill('Available now')
+		await composer.press('Enter')
+		await expect(page.locator('#chat-message-' + next)).toContainText(
+			'Available now',
+		)
+		await retry.click()
+		await expect(earlier).toContainText('Available now')
+	} finally {
+		await linked.close()
+	}
+})

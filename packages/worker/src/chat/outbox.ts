@@ -35,6 +35,8 @@ const topics = {
 /** A message with a file, a reply and a question can match multiple subscriptions. */
 export function chatTopics(event: ChatEvent): Array<ChatNoticeType> {
 	switch (event.type) {
+		case 'edit':
+			return []
 		case 'message': {
 			const types: Array<ChatNoticeType> = ['message']
 			if (event.attachments.length) types.push('attachment')

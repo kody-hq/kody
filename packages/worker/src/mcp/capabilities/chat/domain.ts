@@ -17,6 +17,8 @@ import {
 	chatInviteInput,
 	chatJoinInput,
 	chatReadInput,
+	chatEditInput,
+	chatEditSchema,
 	chatSendInput,
 	chatReactInput,
 	chatAnswerInput,
@@ -59,6 +61,22 @@ const controlResult = z.union([
 	z.object({ trustedActorIds: z.array(z.string()) }),
 ])
 const media = chatMediaSchema
+
+// Website only. Keep this operation out of the agent tool catalog.
+export const editChatMessage = defineDomainCapability(domain, {
+	...common,
+	name: 'chatEdit',
+	orgPermission: ['chat:write', 'chat:thread'],
+	description: 'Edit your own message text without notifying recipients again.',
+	inputSchema: chatEditInput,
+	outputSchema: z.object({ event: chatEditSchema }),
+	async handler(args, ctx) {
+		const result = await writeChat(ctx, { type: 'edit', ...args })
+		if (!('event' in result) || result.event.type !== 'edit')
+			throw new Error('Missing edit receipt.')
+		return { event: result.event }
+	},
+})
 
 export const chatDomain = defineDomain({
 	name: domain,

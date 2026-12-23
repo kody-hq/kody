@@ -5,6 +5,7 @@ import { maxChatPreviews } from '#universal/chat-links.ts'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import {
 	chatActionSchema,
+	legacyChatEvent,
 	chatReadInput,
 	chatStreamReadInput,
 	type ChatAction,
@@ -19,6 +20,7 @@ const operations = {
 	invite: 'chatInvite',
 	join: 'chatJoin',
 	send: 'chatSend',
+	edit: 'chatEdit',
 	react: 'chatReact',
 	answer: 'chatAnswer',
 	control: 'chatControl',
@@ -36,7 +38,7 @@ export const chatAction = createServerFn({ method: 'POST' })
 		const [
 			{ withWebsiteMutation },
 			{ callCapabilityAsWebsite },
-			{ chatDomain },
+			{ chatDomain, editChatMessage },
 			{ isMcpCallerError },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
@@ -46,7 +48,10 @@ export const chatAction = createServerFn({ method: 'POST' })
 		])
 		const { type, ...args } = data.action
 		const operation = operations[type]
-		const capability = chatDomain.capabilities.find((c) => c.name === operation)
+		const capability =
+			type === 'edit'
+				? editChatMessage
+				: chatDomain.capabilities.find((c) => c.name === operation)
 		if (!capability) throw new Error(`Missing capability ${operation}`)
 		try {
 			return await withWebsiteMutation(
@@ -66,7 +71,11 @@ export const chatAction = createServerFn({ method: 'POST' })
 	})
 
 export const readChat = createServerFn({ method: 'GET' })
-	.validator(chatReadInput.omit({ presence: true }).extend({ orgSlug }))
+	.validator(
+		chatReadInput
+			.omit({ presence: true })
+			.extend({ orgSlug, supportsEdits: z.boolean().optional() }),
+	)
 	.handler(async ({ data }) => {
 		const [
 			{ withWebsiteRead },
@@ -81,17 +90,22 @@ export const readChat = createServerFn({ method: 'GET' })
 		])
 		return withWebsiteRead(
 			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
-			async (context) =>
-				chat.readChat(
+			async (context) => {
+				const { supportsEdits, ...input } = data
+				const page = await chat.readChat(
 					websiteCapabilityContext(context),
 					{
-						...data,
+						...input,
 						transcript: true,
 					},
 					data.wait_ms
 						? await chatBrowserSession(context.request, context.user.request)
 						: undefined,
-				),
+				)
+				return supportsEdits
+					? page
+					: { ...page, events: page.events.map(legacyChatEvent) }
+			},
 		)
 	})
 
@@ -101,6 +115,7 @@ export const readChatLinkPreview = createServerFn({ method: 'POST' })
 			orgSlug,
 			sequence: z.int().positive().lt(Number.MAX_SAFE_INTEGER),
 			slot: z.int().min(0).lt(maxChatPreviews),
+			revision: z.int().nonnegative().optional(),
 		}),
 	)
 	.handler(async ({ data }) => {

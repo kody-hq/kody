@@ -7,6 +7,7 @@ import {
 	type RefObject,
 } from 'react'
 import type { ChatActor, ChatSnapshot } from '#universal/kody-chat.ts'
+import { MessageEdits } from './edit-message.tsx'
 import { Button } from '../../components/button.tsx'
 import type { ComposerHandle } from './composer.tsx'
 import { mentionHandle } from './mentions.tsx'
@@ -23,7 +24,7 @@ const Dismiss = createContext<(() => void) | undefined>(undefined)
 // The nearest composer owns the selection, even if a message is rendered
 // through a portal. A historical display name never chooses the recipient.
 export function MentionProvider({
-	snapshot: { room, participants, paused },
+	snapshot: { room, participants, paused, events },
 	composer,
 	thread = false,
 	children,
@@ -49,7 +50,11 @@ export function MentionProvider({
 		}
 		return { handles, composer, people }
 	}, [allowed, participants, composer])
-	return <Destination value={target}>{children}</Destination>
+	return (
+		<MessageEdits thread={thread} events={thread ? undefined : events}>
+			<Destination value={target}>{children}</Destination>
+		</MessageEdits>
+	)
 }
 
 export function DismissOnMention({

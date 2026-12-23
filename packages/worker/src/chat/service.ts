@@ -383,19 +383,22 @@ function requiredPermissions(
 			if (action.voice_targets) return ['chat:transcribe', 'chat:mention']
 			if (action.cues) return ['chat:transcribe']
 			return action.attachment_id ? ['chat:stream', 'chat:upload'] : []
+		case 'edit':
 		case 'send': {
 			const needed: Array<ChatRoomPermission> = [
 				action.thread_id ? 'chat:thread' : 'chat:write',
 			]
-			if (action.attachments?.length) needed.push('chat:upload')
-			if (action.question)
+			if (action.type === 'send' && action.attachments?.length)
+				needed.push('chat:upload')
+			if (action.type === 'send' && action.question)
 				needed.push(
 					action.question.approval ? 'chat:request_approval' : 'chat:ask',
 				)
-			if (action.text?.includes('@') || action.bot_mentions) {
+			const pins = action.type === 'send' && !!action.bot_mentions
+			if (action.text?.includes('@') || pins) {
 				// Authorize the text independently of the delivery batch size.
 				// A question or an exact bot can change the space left in that batch.
-				let mention = !!action.bot_mentions
+				let mention = pins
 				let team = false
 				for (const token of chatMentions(action.text ?? '')) {
 					if (token.team) team = true
