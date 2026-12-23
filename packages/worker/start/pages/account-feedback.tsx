@@ -9,9 +9,10 @@ import type {
 import { Badge } from '../components/badge.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
+import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import {
-	AccountManagementMessage,
+	accountActionsCss,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -74,10 +75,20 @@ export function AccountFeedbackList({
 				currentHref={currentHref}
 			/>
 			{items.length === 0 ? (
-				<AccountManagementMessage>
-					You haven’t submitted any feedback yet. To send feedback, tell your
-					agent you want to share feedback with Kody.
-				</AccountManagementMessage>
+				<AccountManagementPanel
+					title="No feedback yet"
+					description="Tell your agent what you think of Kody. It sends your feedback, and you can follow its status here."
+				>
+					<div css={accountActionsCss} data-testid="account-feedback-empty">
+						<CopyTextButton
+							value="I want to share feedback with Kody. Ask me what is working and what is not, then send it."
+							variant="pill"
+							size="sm"
+							idleLabel="Copy a prompt for my agent"
+							copiedLabel="Copied"
+						/>
+					</div>
+				</AccountManagementPanel>
 			) : (
 				<Stack gap="lg">
 					<Stack
