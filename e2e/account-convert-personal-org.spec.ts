@@ -70,7 +70,11 @@ test('conversion requires two separate Enter presses and reports a rejected hand
 	await expect(submit).toHaveText('Tap again to confirm')
 	await page.clock.fastForward(401)
 	const request = page.waitForRequest((request) =>
-		requestHasMutationDataFields(request, { newHandle }, ['confirmation']),
+		requestHasMutationDataFields(
+			request,
+			{ newHandle, expectedHandle: current },
+			['confirmation'],
+		),
 	)
 	await submit.click()
 	await request

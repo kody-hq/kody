@@ -6,9 +6,41 @@ import {
 import { expect, test, vi } from 'vitest'
 import { conversionMutationOptions } from './convert-personal-org-mutation.ts'
 const input = {
-	data: { newHandle: 'new-handle' },
+	data: { newHandle: 'new-handle', expectedHandle: 'old-handle' },
 	actorKey: 'person-a',
 }
+test.each([
+	{
+		label: 'matching',
+		data: input.data,
+		result: { ok: true },
+	},
+	{
+		label: 'stale',
+		data: { ...input.data, expectedHandle: 'previous-handle' },
+		result: { ok: false, code: 'stale_handle' },
+	},
+	{
+		label: 'omitted',
+		data: { newHandle: input.data.newHandle },
+		result: { ok: true },
+	},
+])(
+	'conversion forwards the payload unchanged with a $label expected handle',
+	async ({ data, result }) => {
+		const client = new QueryClient()
+		const send = vi.fn(async () => result)
+		const mutation = new MutationObserver(
+			client,
+			conversionMutationOptions(client, send),
+		)
+
+		await expect(mutation.mutate({ ...input, data })).resolves.toEqual(result)
+		expect(send).toHaveBeenCalledWith({ data })
+		client.clear()
+	},
+)
+
 test('conversion cancels even uncached old-identity reads and invalidates only the submitted person', async () => {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },

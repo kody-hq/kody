@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	authenticated: true,
+	username: 'old-handle',
 	convert: vi.fn(),
 	scope: vi.fn(),
 }))
@@ -29,7 +30,10 @@ vi.mock('./mutation-context.ts', () => ({
 		state.scope(options)
 		return write({
 			env: { APP_DB: {} },
-			user: { username: 'old-handle', mcpUser: { userId: 'signed-in-person' } },
+			user: {
+				username: state.username,
+				mcpUser: { userId: 'signed-in-person' },
+			},
 		})
 	},
 }))
@@ -42,6 +46,7 @@ vi.mock('../../src/orgs/convert-personal-org.ts', () => ({
 import { convertPersonalOrganization } from './convert-personal-org.ts'
 beforeEach(() => {
 	state.authenticated = true
+	state.username = 'old-handle'
 	state.convert.mockReset()
 	state.scope.mockClear()
 })
@@ -59,13 +64,22 @@ test('native conversion requires authentication and rejects client-supplied auth
 	).rejects.toThrow(/Too small/)
 	await expect(
 		convertPersonalOrganization({
+			data: { ...data, expectedHandle: ' ' },
+		}),
+	).rejects.toThrow(/Too small/)
+	await expect(
+		convertPersonalOrganization({
 			data: { ...data, personId: 'foreign' } as never,
 		}),
 	).rejects.toThrow(/Unrecognized key/)
 	expect(state.convert).not.toHaveBeenCalled()
 })
 test.each([
-	{ label: 'no confirmation', data },
+	{ label: 'no expected handle', data },
+	{
+		label: 'a matching expected handle',
+		data: { ...data, expectedHandle: ' OLD-HANDLE ' },
+	},
 	{
 		label: 'a legacy confirmation',
 		data: { ...data, confirmation: 'convert @different' },
@@ -93,6 +107,21 @@ test.each([
 		})
 	},
 )
+test('native conversion rejects a stale expected handle before domain writes', async () => {
+	state.username = 'replacement-handle'
+	expect(
+		await convertPersonalOrganization({
+			data: { ...data, expectedHandle: 'old-handle' },
+		}),
+	).toEqual({
+		ok: false,
+		error:
+			'Your personal organization handle has already changed. Refresh the page and try again.',
+		code: 'stale_handle',
+	})
+	expect(state.convert).not.toHaveBeenCalled()
+})
+
 test('safe domain errors preserve code and message for the native conversion form', async () => {
 	const { ConvertPersonalOrgError } =
 		await import('../../src/orgs/convert-personal-org.ts')

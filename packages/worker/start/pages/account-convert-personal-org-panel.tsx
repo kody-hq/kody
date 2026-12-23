@@ -122,7 +122,7 @@ export function AccountConvertPersonalOrgPanel({
 						const isCurrent = capture()
 						try {
 							const result = await mutation.mutateAsync({
-								data: { newHandle },
+								data: { newHandle, expectedHandle: current },
 								actorKey,
 							})
 							if (!isCurrent()) return
