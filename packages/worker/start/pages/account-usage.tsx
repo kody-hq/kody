@@ -569,6 +569,7 @@ function UsageLimitsPanels({
 						search: { label: 'Search limits' },
 						visibilityKey: 'plan-limits',
 						exportName: 'plan-limits',
+						defaultHidden: ['group'],
 					}}
 					columns={[
 						// Resource names run long; the numbers are short.
@@ -582,6 +583,8 @@ function UsageLimitsPanels({
 						{ key: 'limit', label: 'Limit', align: 'end' },
 						{ key: 'used', label: 'Used', align: 'end' },
 						{ key: 'progress', label: 'Progress' },
+						// The group headers show this; search and the CSV need it too.
+						{ key: 'group', label: 'Category', exportWhenHidden: true },
 					]}
 					rows={groupedRows.flatMap(({ group, rows }) =>
 						rows.map((item) => ({
@@ -593,6 +596,7 @@ function UsageLimitsPanels({
 								progress: null,
 							},
 							cells: {
+								group: entitlementGroupLabels[group],
 								resource: (
 									<UsageResourceName
 										id={item.resource}

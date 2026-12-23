@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { requestLabel } from '../../tools/app-perf/run.ts'
 import { seedStableUserIdFromEmail } from '../../tools/seed-sql.ts'
 import { executeE2eD1Command } from '../d1-utils.ts'
@@ -37,6 +38,25 @@ test('Usage loads plan limits when their panel comes into view', async ({
 		limits.getByRole('rowheader', { name: 'Daily rates' }),
 	).toBeVisible()
 	expect(reads).toEqual(['GET'])
+
+	// A group header labels only its own rows, and its name is searchable.
+	const table = limits.getByRole('table', { name: 'Plan limits' })
+	await expect(
+		table
+			.getByRole('rowgroup')
+			.filter({ has: page.getByRole('rowheader', { name: 'Daily rates' }) })
+			.getByRole('rowheader'),
+	).toHaveCount(1)
+	await limits.getByLabel('Search limits', { exact: true }).fill('Storage')
+	await expect(table.getByRole('rowheader', { name: 'Storage' })).toBeVisible()
+	await expect(
+		table.getByRole('rowheader', { name: 'Daily rates' }),
+	).toHaveCount(0)
+	const download = page.waitForEvent('download')
+	await limits.getByRole('button', { name: 'Export CSV' }).click()
+	const csv = await readFile(await (await download).path(), 'utf8')
+	expect(csv.split('\n')[0]).toContain('Category')
+	expect(csv).toContain('Storage')
 })
 
 test('Where it went shows included meter units without overflowing the usage page', async ({
