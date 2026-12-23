@@ -6,7 +6,12 @@ type RoomDrafts = {
 	entries: Map<number | undefined, ChatDraft>
 }
 
-export type ChatDraft = {
+export type ChatDraft = DraftContents & {
+	// Keep the newer draft aside while fixing a rejected message.
+	next?: DraftContents
+}
+
+export type DraftContents = {
 	text: string
 	bindings: ReadonlyMap<string, string | null>
 	reply: ChatMessage | null
@@ -43,7 +48,13 @@ export class ChatDrafts {
 	) {
 		const key = this.key(room)
 		let drafts = this.rooms.get(key)
-		if (draft.text || draft.reply || draft.question || draft.files.length) {
+		if (
+			draft.next ||
+			draft.text ||
+			draft.reply ||
+			draft.question ||
+			draft.files.length
+		) {
 			if (drafts?.actor !== self.id) {
 				drafts = { actor: self.id, entries: new Map() }
 				this.rooms.set(key, drafts)

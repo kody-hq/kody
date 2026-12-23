@@ -41,7 +41,7 @@ function previewOrigin(url: URL) {
 }
 
 function automaticPreviewUrl(url: URL, kind: 'page' | 'image') {
-	const { hostname } = url
+	const hostname = url.hostname.replace(/\.$/, '')
 	// Avoid automatically requesting invitations, action links, private
 	// workspace routes, signed downloads, and opaque capability URLs.
 	const path = decodeURIComponent(url.pathname)

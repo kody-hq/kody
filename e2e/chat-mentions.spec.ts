@@ -359,3 +359,111 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await box.press('Enter')
 	await expect(box).toHaveValue('@team/trail-48 ')
 })
+
+test('a bot rename in flight leaves both the rejected reply and the next draft editable', async ({
+	page,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(60_000)
+	const username = 'editor-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Turn on Kody Chat' }).click()
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Draft recovery')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+	const room_id = new URL(page.url()).searchParams.get('room')!
+	await using guide = await connectAppMcpClient(baseURL!, owner, {
+		clientName: 'Maps',
+	})
+	await using other = await connectAppMcpClient(baseURL!, owner, {
+		clientName: 'Notes',
+	})
+	const call = async (client: typeof guide, operationId: string, params = {}) =>
+		readApiResult(
+			await client.client.callTool({
+				name: 'api',
+				arguments: { operationId, params: { room_id, ...params } },
+			}),
+		)
+	await call(guide, 'chatJoin', { name: 'Finch' })
+	await call(guide, 'chatSend', { text: 'Ready to help.' })
+	const box = page.getByRole('textbox', { name: 'Message', exact: true })
+	const send = page.getByRole('button', { name: 'Send message' })
+	const log = page.getByRole('log')
+	const post = log.getByRole('article').filter({ hasText: 'Ready to help.' })
+	await post.getByRole('button', { name: 'Message actions' }).tap()
+	await page.getByRole('button', { name: 'Reply to Finch' }).tap()
+	await box.fill('Please @fi')
+	await page.getByRole('option', { name: /^Finch · Agent/ }).tap()
+	await box.pressSequentially('check the fieldwork.')
+	const before = 'Please @finch check the fieldwork.'
+	await expect(box).toHaveValue(before)
+	// Delay only the first POST. The server sees the reassignment before
+	// it checks the binding, after the composer has accepted another draft.
+	let releasePost!: () => void
+	const gate = new Promise<void>((resolve) => {
+		releasePost = resolve
+	})
+	let requests = 0
+	await page.route('**/_serverFn/**', async (route) => {
+		if (route.request().postData()?.includes('fieldwork') && !requests++)
+			await gate
+		await route.fallback()
+	})
+	try {
+		await send.tap()
+		await expect(box).toBeEmpty()
+		await box.fill('Next step for tomorrow')
+		await call(guide, 'chatJoin', { name: 'Field Finch' })
+		await call(other, 'chatJoin', { name: 'Finch' })
+	} finally {
+		releasePost()
+	}
+	const failure = page.getByRole('alert').filter({ hasText: before })
+	await expect(failure).toContainText('Not sent')
+	await expect(failure.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+	await failure.getByRole('button', { name: 'Edit message' }).tap()
+	await expect(box).toBeFocused()
+	await expect(box).toHaveValue(before)
+	await expect(send).toBeDisabled()
+	await page.getByRole('button', { name: 'Choose again' }).tap()
+	await expect(
+		page.getByRole('option', { selected: true }),
+	).toHaveAccessibleName(/^Field Finch · Agent/)
+	await box.press('Enter')
+	const corrected = 'Please @field-finch check the fieldwork.'
+	await expect(box).toHaveValue(corrected)
+	await send.tap()
+	await expect(log).toContainText(corrected)
+	await expect(box).toHaveValue('Next step for tomorrow')
+	const read = (await call(guide, 'chatRead')) as {
+		self: { id: string }
+		events: Array<{
+			text?: string
+			sequence: number
+			replyTo?: number
+			botMentions?: unknown
+		}>
+	}
+	expect(
+		read.events.filter((event) => event.text?.includes('fieldwork')),
+	).toMatchObject([
+		{
+			text: corrected,
+			replyTo: read.events.find((event) => event.text === 'Ready to help.')!
+				.sequence,
+			botMentions: [{ handle: 'field-finch', participant_id: read.self.id }],
+		},
+	])
+	expect(requests).toBe(2)
+})

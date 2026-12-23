@@ -376,6 +376,11 @@ drop the marker on a transcript. Packages filtering on `has_callout: true` then
 skip that part and eligible MCP callbacks lose the callout marker. Never
 substitute an account recipient for a named bot.
 
+An older ChatRoom can also accept new captions on an open stream without
+checking its selected bots. Those parts have no recorded callouts or queued
+mentions. A cursor catch-up recovers the words alone. Ask the speaker to repeat
+a missed request in writing before acting on it.
+
 If automatic recovery crossed this boundary, record the affected interval.
 Restore compatible Workers through CI and verify one exact mention and one
 filtered transcript delivery in a test room. Eligible bots can catch up from

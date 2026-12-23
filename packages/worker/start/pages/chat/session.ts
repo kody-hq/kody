@@ -4,7 +4,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { chatAction } from '#start/server/chat'
-import { ChatDrafts } from './drafts.ts'
+import { ChatDrafts, type DraftContents } from './drafts.ts'
 import {
 	chatEventSchema,
 	chatParticipantSchema,
@@ -18,11 +18,15 @@ import {
 } from '#universal/kody-chat.ts'
 import { readChatPage } from './read.ts'
 
+// Only a caller-correctable response confirms the server refused a write.
+// A transport failure can arrive after the room committed it.
+class ChatActionRejected extends Error {}
+
 export async function performChatAction(orgSlug: string, action: ChatAction) {
 	const result: ChatActionResult = await chatAction({
 		data: { orgSlug, action },
 	})
-	if ('error' in result) throw new Error(result.error)
+	if ('error' in result) throw new ChatActionRejected(result.error)
 	return result
 }
 
@@ -166,12 +170,14 @@ const silenceMs = 90_000
 const replayMs = 15_000
 const pollMs = 5_000
 
+type TextDraft = Pick<DraftContents, 'text' | 'bindings' | 'reply'>
 type PendingText = {
 	id: string
 	text: string
 	replyTo?: number
 	botMentions?: ChatMessage['botMentions']
 	error?: string
+	edit?: TextDraft
 }
 
 // Only the server knows each team's membership. A team mention can therefore
@@ -416,9 +422,10 @@ export class ChatSession {
 		this.publish({})
 	}
 
-	async sendText(draft: PendingText, threadId?: number) {
+	async sendText(draft: PendingText, threadId?: number, original?: TextDraft) {
 		const previous = this.pendingTexts.get(threadId)
-		if (previous && (previous !== draft || !previous.error)) return
+		if (previous && (previous !== draft || !previous.error || previous.edit))
+			return
 		const { id, text, replyTo, botMentions } = draft
 		const pending = { id, text, replyTo, ...(botMentions && { botMentions }) }
 		this.pendingTexts.set(threadId, pending)
@@ -439,8 +446,14 @@ export class ChatSession {
 			// The socket can acknowledge a send before HTTP fails. An old
 			// response must never replace a subsequent message or its draft.
 			if (this.pendingTexts.get(threadId) !== pending) return
+			// A refusal on a retry says nothing about the original request, so
+			// retain its receipt. Never put a second copy in the editor.
+			const edit =
+				!previous && error instanceof ChatActionRejected ? original : undefined
+			if (edit && botMentions) void this.refresh()
 			this.pendingTexts.set(threadId, {
 				...pending,
+				...(edit && { edit }),
 				error:
 					error instanceof Error && error.message
 						? error.message

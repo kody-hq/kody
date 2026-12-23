@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { chatLinks } from './chat-links.ts'
+import { chatLinks, chatPreviewImageUrl } from './chat-links.ts'
 
 test('a shared status or video only sends the public canonical ID to its provider', () => {
 	const post = 'https://x.com/RoomReader/status/1234567890?a=abc&s=19'
@@ -139,6 +139,23 @@ test('only explicit provider hosts and known paths get enhanced cards', () => {
 		expect(
 			chatLinks('https://www.youtube.com/' + path).previews[0]?.target.kind,
 		).toBe('youtube')
+	}
+})
+
+test('a DNS root dot keeps excluded pages and images as plain links', () => {
+	for (const hostPath of [
+		'meet.google.com./abc-defg-hij',
+		'team.zoom.us./j/123',
+		'discord.gg./somewhere',
+		'kody.codes./@my-org/-/chat',
+		'www.kody.codes./@my-org/-/files',
+	]) {
+		const href = 'https://' + hostPath
+		expect(chatLinks(href)).toEqual({
+			links: [{ href, start: 0, end: href.length }],
+			previews: [],
+		})
+		expect(chatPreviewImageUrl(new URL(href))).toBeUndefined()
 	}
 })
 

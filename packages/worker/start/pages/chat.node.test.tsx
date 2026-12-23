@@ -767,6 +767,9 @@ test('drafts are scoped by actor, workspace, room and thread and cleared on lost
 	expect(
 		drafts.read({ ...initial, room: { ...initial.room, orgSlug: 'other' } }),
 	).toBeUndefined()
+	drafts.save(initial, undefined, { ...draft, text: '', next: draft })
+	expect(drafts.read(initial)?.next).toEqual(draft)
+	expect(drafts.read({ ...initial, self: bot })).toBeUndefined()
 	drafts.save(initial, undefined, { ...draft, text: '' })
 	expect(drafts.read(initial)).toBeUndefined()
 	expect(drafts.hasDraft(initial.room)).toBe(false)
@@ -1650,6 +1653,27 @@ test('a read-only viewer can inspect trusted agent messages and safe attachment 
 	for (const file of files) expect(limited).toContain(file.name)
 	expect(limited).toContain('24 B')
 	expect(limited).not.toMatch(/chat-assets|<video|<audio|<img |download="/)
+})
+
+test('a non-interactive agent handle stays distinct from the account that owns it', () => {
+	for (const stopped of [false, true]) {
+		const panel = renderParticipants(
+			snapshot({
+				participants: [
+					{
+						actor: bot,
+						online: false,
+						stopped,
+						canControl: true,
+						botHandle: 'build-bot',
+					},
+				],
+			}),
+		)
+		expect(panel).toContain('@build-bot')
+		expect(panel).not.toContain('Insert @mira')
+		expect(panel).toContain('@mira')
+	}
 })
 
 test('passive readers still see activity and may mute, control their own bot and withdraw existing trust', () => {

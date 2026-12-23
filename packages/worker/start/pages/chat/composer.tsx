@@ -58,6 +58,7 @@ import {
 } from './mentions.tsx'
 import { MentionPicker } from './mention-picker.tsx'
 import { ActivityLine, typingSignal } from './activity.tsx'
+import type { DraftContents } from './drafts.ts'
 import type { ChatSession } from './session.ts'
 import {
 	ActorName,
@@ -356,6 +357,7 @@ export function Composer({
 	)
 	const [editingQuestion, setEditingQuestion] = useState(false)
 	const [files, setFiles] = useState<Array<LocalFile>>(saved?.files ?? [])
+	const [nextDraft, setNextDraft] = useState(saved?.next)
 	const [recording, setRecording] = useState(false)
 	const [progress, setProgress] = useState<number | null>(null)
 	const input = useRef<HTMLTextAreaElement>(null)
@@ -383,8 +385,9 @@ export function Composer({
 				question,
 				files,
 				retry: retry.current,
+				next: nextDraft,
 			})
-	}, [session, threadId, text, bindings, reply, question, files])
+	}, [session, threadId, text, bindings, reply, question, files, nextDraft])
 	const canCompose = threadId ? room.actions.includes('thread') : room.canWrite
 	const {
 		canUpload,
@@ -705,11 +708,43 @@ export function Composer({
 		},
 	}))
 
-	function resetSentDraft() {
-		retry.current.clientId = null
-		setDraft(bindDraft(bots, ''))
-		dismiss(null)
-		setReply(null)
+	function restoreDraft(draft?: DraftContents) {
+		retry.current = draft?.retry ?? { clientId: null, offsets: new Map() }
+		setDraft(bindDraft(bots, draft?.text ?? '', draft?.bindings))
+		setReply(draft?.reply ?? null)
+		setQuestion(draft?.question ?? null)
+		setFiles(draft?.files ?? [])
+		if (draft) insertedCaret.current = draft.text.length
+		dismiss(draft?.text.length ?? null)
+	}
+
+	function resumeDraft() {
+		restoreDraft(nextDraft)
+		setNextDraft(undefined)
+	}
+
+	function editRejected() {
+		if (!pending?.edit || busy || recording) return
+		// A second draft can be underway when the room refuses the first.
+		// Keep its attachments, question, reply and mention selections together.
+		if (text || reply || question || files.length)
+			setNextDraft({
+				text,
+				bindings,
+				reply,
+				question,
+				files,
+				retry: retry.current,
+			})
+		session.discardText(threadId)
+		task.setError(null)
+		restoreDraft({
+			...pending.edit,
+			files: [],
+			question: null,
+			retry: { clientId: null, offsets: new Map() },
+		})
+		input.current?.focus({ preventScroll: true })
 	}
 
 	function send() {
@@ -725,8 +760,9 @@ export function Composer({
 				botMentions,
 			},
 			threadId,
+			{ text, bindings, reply },
 		)
-		resetSentDraft()
+		resumeDraft()
 		onSent()
 		input.current?.focus()
 	}
@@ -772,10 +808,7 @@ export function Composer({
 				attachments: attachments.length ? attachments : undefined,
 			})
 			if (controller.signal.aborted) return
-			resetSentDraft()
-			setQuestion(null)
-			setFiles([])
-			retry.current.offsets.clear()
+			resumeDraft()
 			onSent()
 			requestAnimationFrame(() => input.current?.focus())
 		} catch (error) {
@@ -837,16 +870,24 @@ export function Composer({
 							{pending.error ? (
 								<>
 									<span css={{ color: colors.warningText }}>
-										Send unconfirmed
+										{pending.edit ? 'Not sent' : 'Send unconfirmed'}
 									</span>
 									<Button
 										type="button"
 										size="xs"
 										variant="secondary"
-										disabled={locked || !!restrictedMention(room, pending.text)}
-										onClick={() => void session.sendText(pending, threadId)}
+										disabled={
+											pending.edit
+												? busy || recording
+												: locked || !!restrictedMention(room, pending.text)
+										}
+										onClick={
+											pending.edit
+												? editRejected
+												: () => void session.sendText(pending, threadId)
+										}
 									>
-										Retry
+										{pending.edit ? 'Edit message' : 'Retry'}
 									</Button>
 									<Button
 										type="button"
@@ -881,6 +922,24 @@ export function Composer({
 				) : null}
 				{task.error ? (
 					<ChatError message={task.error} dismiss={() => task.setError(null)} />
+				) : null}
+				{nextDraft ? (
+					<Inline gap="xs" css={muted}>
+						<span>Editing unsent message · Next draft saved</span>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							disabled={busy || recording}
+							onClick={() => {
+								task.setError(null)
+								resumeDraft()
+								input.current?.focus({ preventScroll: true })
+							}}
+						>
+							Discard edit
+						</Button>
+					</Inline>
 				) : null}
 				{reply ? (
 					<Inline wrap={false} css={{ ...muted, paddingInline: spacing.sm }}>

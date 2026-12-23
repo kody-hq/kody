@@ -69,7 +69,7 @@ export function MentionDetails({ actor: author }: { actor: ChatActor }) {
 	const details = actorDetails(actor, false)
 	return (
 		<>
-			<MentionName actor={person} showHandle />
+			<MentionName actor={person} displayHandle={person.username} />
 			{details ? (
 				<>
 					{' '}
@@ -82,17 +82,17 @@ export function MentionDetails({ actor: author }: { actor: ChatActor }) {
 
 export function MentionName({
 	actor: author,
-	showHandle,
+	displayHandle,
 }: {
 	actor: ChatActor
-	showHandle?: boolean
+	displayHandle?: string
 }) {
 	const actor = useRoomActor(author)
 	const target = useContext(Destination)
 	const close = useContext(Dismiss)
 	const tag = target?.handles.get(actor.id)
 	const name = (
-		<bdi>{showHandle ? (tag ?? handle(actor.username)) : actor.name}</bdi>
+		<bdi>{displayHandle ? (tag ?? handle(displayHandle)) : actor.name}</bdi>
 	)
 	if (!target || !tag) return name
 	return (
@@ -101,7 +101,7 @@ export function MentionName({
 			type="button"
 			size="xs"
 			title={'Mention ' + tag + ' · ' + actorDetails(actor)}
-			aria-label={(showHandle ? 'Insert ' : 'Mention ') + tag}
+			aria-label={(displayHandle ? 'Insert ' : 'Mention ') + tag}
 			css={{
 				display: 'inline',
 				font: 'inherit',

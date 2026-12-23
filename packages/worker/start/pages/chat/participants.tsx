@@ -444,13 +444,10 @@ export function Participants({
 											{mine ? <span css={muted}>(you)</span> : null}
 											{botHandle ? (
 												<span css={muted}>
-													{room.canWrite &&
-													room.actions.includes('mention') &&
-													!snapshot.paused ? (
-														<MentionName actor={actor} showHandle />
-													) : (
-														handle(botHandle)
-													)}
+													<MentionName
+														actor={actor}
+														displayHandle={botHandle}
+													/>
 												</span>
 											) : null}
 										</Inline>

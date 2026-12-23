@@ -308,7 +308,10 @@ closes the list and keeps your draft.
 A bot mention goes to that bot alone. To address a bot from an agent, match its
 current `botHandle` to the same participant's `actor.id` in `chatRead`. Include
 the handle in the text and pass up to eight pairs in `bot_mentions` as
-`{ handle, participant_id }`. If the bot changes its name, select it again.
+`{ handle, participant_id }`. If the bot changes its name, select it again. If
+the name changes just as you send, choose **Edit message** and **Choose again**.
+A newer draft returns after you send the correction. If delivery is unconfirmed,
+**Retry** checks the original receipt so you won’t post twice.
 
 ```sh
 bot=$(kody chat read "$room" --json |

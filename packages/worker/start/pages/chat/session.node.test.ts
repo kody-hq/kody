@@ -431,6 +431,47 @@ test('a missed online event cannot strand the room after the network returns', a
 	expect(session.read().snapshot.events).toEqual([message(1, 'Reconnected')])
 })
 
+test('only a definite refusal of the initial send can reopen an editable draft', async () => {
+	const session = new ChatSession(page())
+	const draft = {
+		id: crypto.randomUUID(),
+		text: '@finch check the map',
+		replyTo: 2,
+		botMentions: [{ handle: 'finch', participant_id: 'bot' }],
+	}
+	const original = {
+		text: draft.text + ' ',
+		bindings: new Map([
+			['finch', 'bot'],
+			['sam', null],
+		]),
+		reply: message(2, 'Updated map'),
+	}
+	chatAction.mockResolvedValueOnce({ error: 'Choose the bot again.' })
+	await session.sendText(draft, 1, original)
+	const rejected = session.pendingText(1)!
+	expect(rejected.edit).toEqual(original)
+	await session.sendText(rejected, 1)
+	expect(chatAction).toHaveBeenCalledOnce()
+	session.discardText(1)
+
+	// A response lost in transit can hide a successful write. A subsequent
+	// refusal (e.g. permissions changed) cannot undo it.
+	chatAction.mockRejectedValueOnce(new Error('Connection interrupted'))
+	chatAction.mockResolvedValueOnce({ error: 'Posting is paused.' })
+	await session.sendText(draft, 1, original)
+	expect(session.pendingText(1)?.edit).toBeUndefined()
+	await session.sendText(session.pendingText(1)!, 1)
+	expect(session.pendingText(1)?.edit).toBeUndefined()
+	expect(chatAction.mock.calls[2]).toEqual(chatAction.mock.calls[1])
+	expect(chatAction.mock.calls[2]![0].data.action).toMatchObject({
+		client_id: draft.id,
+		thread_id: 1,
+		reply_to: 2,
+		bot_mentions: draft.botMentions,
+	})
+})
+
 test('an unconfirmed POST unlocks an explicit retry with the same receipt and still accepts a late original acknowledgement', async () => {
 	const { session, sockets } = connect()
 	readChat.mockResolvedValue(page())
