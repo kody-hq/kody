@@ -134,6 +134,11 @@ function ChatWorkspace({
 		},
 		onSelect: (id: string) => {
 			setShowRooms(false)
+			if (id === room && !matchMedia('(pointer: coarse)').matches) {
+				const editor = document.getElementById('chat-composer')
+				if (editor instanceof HTMLTextAreaElement && !editor.readOnly)
+					editor.focus({ preventScroll: true })
+			}
 			selectRoom(id)
 		},
 	}
@@ -201,6 +206,9 @@ function ChatWorkspace({
 						?.actions.join()}
 					focus={focus}
 					snapshot={snapshot}
+					otherUnread={listing.rooms.some(
+						(item) => item.id !== room && !!item.unreadCount,
+					)}
 					onShowRooms={showConversations}
 					onExit={(deleted) => {
 						setListing((current) => ({
@@ -309,6 +317,7 @@ function Room({
 	drafts: ChatDrafts
 	listedActions?: string
 	snapshot: ChatSnapshot | null
+	otherUnread: boolean
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
 	onUnread: (id: string, unreadCount: number) => void

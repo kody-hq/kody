@@ -1,5 +1,5 @@
 import { chatAction } from '#start/server/chat'
-import { ChatDrafts } from './drafts.ts'
+import { ChatDrafts, type PendingText, type ChatOutbox } from './drafts.ts'
 import {
 	chatEventSchema,
 	chatParticipantSchema,
@@ -122,13 +122,6 @@ type RoomState = {
 	connection: 'connecting' | 'live' | 'reconnecting' | 'ended'
 }
 
-type PendingText = {
-	id: string
-	text: string
-	replyTo?: number
-	error?: string
-}
-
 // Only the server knows each team's membership. A team mention can therefore
 // require a receipt even when the current viewer cannot list that team.
 function mayNotify(event: ChatEvent, snapshot: ChatSnapshot) {
@@ -158,9 +151,7 @@ export class ChatSession {
 	private listeners = new Set<() => void>()
 	private threadListeners = new Set<(additions: Array<ChatEvent>) => void>()
 	private queued = new Map<number, ChatEvent>()
-	// One unconfirmed text per composer. Drafts, failed requests and retries
-	// stay out of history, read receipts, and the durable sequence.
-	private pendingTexts = new Map<number | undefined, PendingText>()
+	private readonly outbox: ChatOutbox
 	private target: number
 	private socket?: WebSocket
 	private retry?: ReturnType<typeof setTimeout>
@@ -176,6 +167,7 @@ export class ChatSession {
 
 	constructor(snapshot: ChatSnapshot, drafts = new ChatDrafts()) {
 		this.drafts = drafts
+		this.outbox = drafts.outbox(snapshot)
 		this.orgSlug = snapshot.room.orgSlug
 		this.roomId = snapshot.room.id
 		this.state = { snapshot, connection: 'connecting' }
@@ -242,15 +234,7 @@ export class ChatSession {
 			this.queued.delete(cursor)
 		}
 		if (!additions.length) return
-		for (const event of additions) {
-			if (
-				event.type === 'message' &&
-				event.clientId &&
-				event.actor.id === snapshot.self.id &&
-				this.pendingTexts.get(event.threadId)?.id === event.clientId
-			)
-				this.pendingTexts.delete(event.threadId)
-		}
+		this.acknowledge(additions)
 		const activeStreams = new Map(
 			snapshot.activeStreams?.map((stream) => [stream.streamId, stream]),
 		)
@@ -332,25 +316,64 @@ export class ChatSession {
 		return result
 	}
 
-	pendingText(threadId?: number) {
-		return this.pendingTexts.get(threadId)
+	private acknowledge(events: Array<ChatEvent>) {
+		for (const event of events) {
+			if (
+				event.type === 'message' &&
+				event.clientId &&
+				event.actor.id === this.state.snapshot.self.id &&
+				this.outbox.items.get(event.clientId)?.threadId === event.threadId
+			)
+				this.outbox.items.delete(event.clientId)
+		}
 	}
 
-	discardText(threadId?: number) {
-		if (!this.pendingTexts.get(threadId)?.error) return
-		this.pendingTexts.delete(threadId)
+	outgoing(threadId?: number) {
+		return Array.from(this.outbox.items.values()).filter(
+			(item) => item.threadId === threadId,
+		)
+	}
+
+	discardText(id: string) {
+		if (!this.outbox.items.get(id)?.error) return
+		this.outbox.items.delete(id)
 		this.publish({})
 	}
 
-	async sendText(draft: PendingText, threadId?: number) {
-		const previous = this.pendingTexts.get(threadId)
-		if (previous && (previous !== draft || !previous.error)) return
+	async sendText(
+		draft: Pick<PendingText, 'id' | 'text' | 'replyTo'>,
+		threadId?: number,
+	) {
 		const { id, text, replyTo } = draft
-		const pending = { id, text, replyTo }
-		this.pendingTexts.set(threadId, pending)
+		const previous = this.outbox.items.get(id)
+		if (
+			previous &&
+			(previous !== draft || !previous.error || previous.threadId !== threadId)
+		)
+			return
+		const pending = {
+			id,
+			text,
+			replyTo,
+			threadId,
+			at: previous?.at ?? Date.now(),
+		}
+		this.outbox.items.set(id, pending)
+		const last = this.outbox.sending.get(threadId)
+		const send = () => this.deliver(pending)
+		const request = last ? last.then(send) : send()
+		this.outbox.sending.set(threadId, request)
 		this.publish({})
+		await request
+		if (this.outbox.sending.get(threadId) === request)
+			this.outbox.sending.delete(threadId)
+	}
+
+	private async deliver(pending: PendingText) {
+		const { id, text, replyTo, threadId } = pending
+		if (this.outbox.items.get(id) !== pending) return
 		try {
-			await this.submit({
+			const result = await performChatAction(this.orgSlug, {
 				type: 'send',
 				room_id: this.roomId,
 				client_id: id,
@@ -358,13 +381,24 @@ export class ChatSession {
 				text,
 				reply_to: replyTo,
 			})
-			if (this.pendingTexts.get(threadId) !== pending) return
-			this.pendingTexts.delete(threadId)
+			// A different session may now own this room after a navigation.
+			const current = this.outbox.current ?? this
+			if ('event' in result) current.event(result.event)
+			if (this.outbox.items.get(id) !== pending) return
+			// A gap in the live log can delay the confirmed row. Keep its local
+			// counterpart visible until the missing events arrive.
+			if (
+				'event' in result &&
+				current.active &&
+				result.event.sequence > current.state.snapshot.cursor
+			)
+				return
+			this.outbox.items.delete(id)
 		} catch (error) {
 			// The socket can acknowledge a send before HTTP fails. An old
 			// response must never replace a subsequent message or its draft.
-			if (this.pendingTexts.get(threadId) !== pending) return
-			this.pendingTexts.set(threadId, {
+			if (this.outbox.items.get(id) !== pending) return
+			this.outbox.items.set(id, {
 				...pending,
 				error:
 					error instanceof Error && error.message
@@ -372,7 +406,7 @@ export class ChatSession {
 						: 'Check your connection and try again.',
 			})
 		}
-		this.publish({})
+		;(this.outbox.current ?? this).publish({})
 	}
 
 	// Only the visible, bottom-pinned transcript calls this. Neither a background
@@ -575,6 +609,11 @@ export class ChatSession {
 
 	start = () => {
 		this.active = true
+		this.outbox.current = this
+		if (this.outbox.items.size) {
+			this.acknowledge(this.state.snapshot.events)
+			this.publish({})
+		}
 		this.reconnect()
 		const resume = () => {
 			if (document.hidden) return
@@ -585,6 +624,7 @@ export class ChatSession {
 		document.addEventListener('visibilitychange', resume)
 		return () => {
 			this.active = false
+			if (this.outbox.current === this) this.outbox.current = undefined
 			window.removeEventListener('online', resume)
 			document.removeEventListener('visibilitychange', resume)
 			clearTimeout(this.retry)

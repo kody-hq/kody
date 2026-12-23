@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import {
+	lazy,
+	Suspense,
 	useCallback,
 	useRef,
 	useState,
@@ -41,7 +43,7 @@ import {
 	useResourceLifetime,
 } from '../../lib/primitives.ts'
 import { ImportTranscript } from './import-transcript.tsx'
-import { Composer, type ComposerHandle } from './composer.tsx'
+import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import {
 	botPrompt,
@@ -60,11 +62,17 @@ import {
 	heading,
 	muted,
 	narrowChat,
+	singlePaneChat,
 	useChatTask,
 	useMenuDialog,
 } from './shared.tsx'
+import { ThreadPanel } from './thread-panel.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
+const ChatNotificationSettings = lazy(async () => ({
+	default: (await import('./notification-settings.tsx'))
+		.ChatNotificationSettings,
+}))
 const preferences = [
 	{
 		mode: 'all',
@@ -91,68 +99,95 @@ function NotificationPicker({
 	onChange: (mode: ChatNotificationMode) => void
 }) {
 	const hydrated = useHydrated()
+	const [open, setOpen] = useState(false)
+	const trigger = useRef<HTMLButtonElement>(null)
 	if (!canSubscribe && mode === 'muted') return null
 	const options = canSubscribe
 		? preferences
 		: preferences.filter((item) => item.mode === 'muted')
 	const label = preferences.find((item) => item.mode === mode)?.label
 	return (
-		<Menu>
-			<MenuTrigger
-				render={
-					<Button
-						iconOnly
-						variant="ghost"
-						aria-label={`Notifications: ${label}`}
-						title={`Notifications: ${label}`}
-						disabled={disabled}
-					/>
-				}
-			>
-				{chatIcon('bell')}
-			</MenuTrigger>
-			{!import.meta.env.SSR && hydrated ? (
-				<MenuContent align="end" aria-label="Notifications">
-					<MenuGroup label="Notifications">
-						<MenuRadioGroup
-							value={mode}
-							onValueChange={(value) => {
-								const next = options.find((item) => item.mode === value)
-								if (next && next.mode !== mode) onChange(next.mode)
-							}}
-						>
-							{options.map((item) => (
-								<MenuRadioItem
-									key={item.mode}
-									value={item.mode}
-									aria-label={item.label}
-									closeOnClick
-									css={{ ...overlayItemCss, justifyContent: 'space-between' }}
-								>
-									<Stack gap="xs">
-										<strong>{item.label}</strong>
-										<span
-											css={{
-												...muted,
-												fontSize: typography.fontSize.xs,
-												maxWidth: '24ch',
-											}}
-										>
-											{canSubscribe
-												? item.detail
-												: 'You’ll need permission to turn alerts back on.'}
-										</span>
-									</Stack>
-									<MenuRadioItemIndicator>
-										{renderIcon('check')}
-									</MenuRadioItemIndicator>
-								</MenuRadioItem>
-							))}
-						</MenuRadioGroup>
-					</MenuGroup>
-				</MenuContent>
+		<>
+			<Menu>
+				<MenuTrigger
+					ref={trigger}
+					render={
+						<Button
+							iconOnly
+							variant="ghost"
+							aria-label={`Notifications: ${label}`}
+							title={`Notifications: ${label}`}
+							disabled={disabled}
+						/>
+					}
+				>
+					{chatIcon(mode === 'muted' ? 'bellOff' : 'bell')}
+				</MenuTrigger>
+				{!import.meta.env.SSR && hydrated ? (
+					<MenuContent align="end" aria-label="Notifications">
+						<MenuGroup label="This conversation">
+							<MenuRadioGroup
+								value={mode}
+								onValueChange={(value) => {
+									const next = options.find((item) => item.mode === value)
+									if (next && next.mode !== mode) onChange(next.mode)
+								}}
+							>
+								{options.map((item) => (
+									<MenuRadioItem
+										key={item.mode}
+										value={item.mode}
+										aria-label={item.label}
+										closeOnClick
+										css={{ ...overlayItemCss, justifyContent: 'space-between' }}
+									>
+										<Stack gap="xs">
+											<strong>{item.label}</strong>
+											<span
+												css={{
+													...muted,
+													fontSize: typography.fontSize.xs,
+													maxWidth: '24ch',
+												}}
+											>
+												{canSubscribe
+													? item.detail
+													: 'You’ll need permission to turn alerts back on.'}
+											</span>
+										</Stack>
+										<MenuRadioItemIndicator>
+											{renderIcon('check')}
+										</MenuRadioItemIndicator>
+									</MenuRadioItem>
+								))}
+							</MenuRadioGroup>
+						</MenuGroup>
+						<MenuSeparator />
+						<MenuItem onClick={() => setOpen(true)}>
+							Device notifications…
+						</MenuItem>
+					</MenuContent>
+				) : null}
+			</Menu>
+			{open ? (
+				<Dialog
+					title="Device notifications"
+					open
+					onClose={() => setOpen(false)}
+					finalFocus={trigger}
+					size="sm"
+				>
+					<Suspense
+						fallback={<span role="status">Checking notifications…</span>}
+					>
+						<ChatNotificationSettings mutedRoom={mode === 'muted'} />
+					</Suspense>
+					<DialogActions>
+						<Button onClick={() => setOpen(false)}>Done</Button>
+					</DialogActions>
+				</Dialog>
 			) : null}
-		</Menu>
+		</>
 	)
 }
 
@@ -161,6 +196,7 @@ export function Conversation({
 	initial,
 	listedActions,
 	focus,
+	otherUnread,
 	onShowRooms,
 	onExit,
 	onUnread,
@@ -171,6 +207,7 @@ export function Conversation({
 	drafts: ChatDrafts
 	listedActions?: string
 	focus?: string
+	otherUnread?: boolean
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
 	onUnread: (id: string, unreadCount: number) => void
@@ -184,6 +221,14 @@ export function Conversation({
 		session.read,
 		session.read,
 	)
+	const [linked, setLinked] = useState<number | null>(null)
+	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
+		null,
+	)
+	const openThread = useCallback((id: number, target?: number) => {
+		setLinked(null)
+		setThread({ id, target })
+	}, [])
 	const [panel, setPanel] = useState(false)
 	const [activeDialog, setDialog] = useState<
 		| 'find'
@@ -196,8 +241,6 @@ export function Conversation({
 		| null
 	>(null)
 	const dialog = import.meta.env.SSR ? null : activeDialog
-	const [dropping, setDropping] = useState(false)
-	const dragDepth = useRef(0)
 	const {
 		trigger: optionsTrigger,
 		fromMenu,
@@ -291,7 +334,10 @@ export function Conversation({
 				action: paused ? 'resume' : 'pause',
 			}),
 		)
-	const canDrop = room.canWrite && room.actions.includes('upload') && !paused
+	const drop = useComposerDrop(
+		composer,
+		room.canWrite && room.actions.includes('upload') && !paused,
+	)
 	if (connection === 'ended')
 		return (
 			<Stack align="center" css={{ margin: 'auto', padding: spacing.md }}>
@@ -306,7 +352,6 @@ export function Conversation({
 		)
 	return (
 		<>
-			{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The composer file picker provides keyboard access to this drop target. */}
 			<section
 				aria-label="Conversation"
 				css={{
@@ -318,37 +363,9 @@ export function Conversation({
 					minHeight: 0,
 					containerType: 'inline-size',
 					containerName: 'composer',
+					[singlePaneChat]: thread ? { display: 'none' } : {},
 				}}
-				onDragEnter={(event) => {
-					if (!event.dataTransfer.types.includes('Files')) return
-					event.preventDefault()
-					dragDepth.current++
-					if (canDrop) setDropping(true)
-				}}
-				onDragOver={(event) => {
-					if (!event.dataTransfer.types.includes('Files')) return
-					event.preventDefault()
-					event.stopPropagation()
-					event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none'
-				}}
-				onDragLeave={(event) => {
-					if (
-						event.dataTransfer.types.includes('Files') &&
-						--dragDepth.current <= 0
-					) {
-						dragDepth.current = 0
-						setDropping(false)
-					}
-				}}
-				onDrop={(event) => {
-					if (!event.dataTransfer.types.includes('Files')) return
-					event.preventDefault()
-					event.stopPropagation()
-					dragDepth.current = 0
-					setDropping(false)
-					if (canDrop)
-						composer.current?.attach(Array.from(event.dataTransfer.files))
-				}}
+				{...drop.handlers}
 			>
 				<Inline
 					as="header"
@@ -364,11 +381,30 @@ export function Conversation({
 						variant="ghost"
 						iconOnly
 						aria-label="Show conversations"
+						aria-description={otherUnread ? 'Unread conversations' : undefined}
 						title="Show conversations"
 						onClick={onShowRooms}
-						css={{ display: 'none', [narrowChat]: { display: 'inline-flex' } }}
+						css={{
+							position: 'relative',
+							display: 'none',
+							[narrowChat]: { display: 'inline-flex' },
+						}}
 					>
 						{renderIcon('chevron-left')}
+						{otherUnread ? (
+							<span
+								aria-hidden="true"
+								css={{
+									position: 'absolute',
+									insetInlineEnd: 2,
+									top: 3,
+									width: 8,
+									height: 8,
+									borderRadius: radius.full,
+									background: colors.primary,
+								}}
+							/>
+						) : null}
 					</Button>
 					<span
 						css={{
@@ -513,13 +549,15 @@ export function Conversation({
 					>
 						{renderIcon('users', { size: '18px' })}
 					</Button>
-					{!panel ? (
+					{!panel || thread ? (
 						<Button
 							variant="ghost"
 							iconOnly
 							aria-label="Show participants"
 							title="Show participants"
-							onClick={() => setPanel(true)}
+							onClick={() =>
+								thread ? setDialog('participants') : setPanel(true)
+							}
 							css={{ [compactChat]: { display: 'none' } }}
 						>
 							{renderIcon('users', { size: '18px' })}
@@ -565,6 +603,11 @@ export function Conversation({
 					</a>
 				) : null}
 				<Transcript
+					linked={linked}
+					setLinked={setLinked}
+					thread={!!thread}
+					openThread={openThread}
+					closeThread={() => setThread(null)}
 					ref={scrollEnd}
 					finding={dialog === 'find'}
 					findTrigger={finalFocus}
@@ -579,32 +622,27 @@ export function Conversation({
 					onBot={onBot}
 				/>
 				<Composer
+					focusOnOpen={!focus}
 					ref={composer}
 					snapshot={snapshot}
 					session={session}
 					onSent={() => scrollEnd.current?.()}
 				/>
-				{dropping && canDrop ? (
-					<div
-						role="status"
-						css={{
-							position: 'absolute',
-							zIndex: 1,
-							inset: spacing.sm,
-							pointerEvents: 'none',
-							display: 'grid',
-							placeItems: 'center',
-							border: `2px dashed ${colors.primary}`,
-							color: colors.primaryText,
-							background: `color-mix(in srgb, ${colors.surface} 92%, transparent)`,
-							borderRadius: radius.lg,
-						}}
-					>
-						<Inline>{chatIcon('paperclip')}Drop files to attach</Inline>
-					</div>
-				) : null}
+				{drop.overlay}
 			</section>
-			{panel ? (
+			{!import.meta.env.SSR && thread ? (
+				<ThreadPanel
+					key={thread.id}
+					id={thread.id}
+					target={thread.target}
+					snapshot={snapshot}
+					session={session}
+					renderRecording={renderRecording}
+					onMissing={setLinked}
+					onClose={() => setThread(null)}
+				/>
+			) : null}
+			{panel && !thread ? (
 				<aside
 					aria-label="Room participants"
 					css={{

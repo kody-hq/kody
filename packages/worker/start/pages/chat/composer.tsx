@@ -1,5 +1,13 @@
 /** @jsxImportSource @emotion/react */
-import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import {
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	type Ref,
+	type RefObject,
+	type DragEvent,
+} from 'react'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
@@ -33,11 +41,7 @@ import {
 	uploadChatFile,
 	type LocalFile,
 } from './attachments.tsx'
-import {
-	mentionSuggestions,
-	messageText,
-	restrictedMention,
-} from './mentions.tsx'
+import { mentionSuggestions, restrictedMention } from './mentions.tsx'
 import { ActivityLine, typingSignal } from './activity.tsx'
 import type { ChatSession } from './session.ts'
 import {
@@ -259,6 +263,70 @@ export type ComposerHandle = {
 	attach: (files: Array<File>) => void
 }
 
+export function useComposerDrop(
+	composer: RefObject<ComposerHandle | null>,
+	canDrop: boolean,
+) {
+	const [dropping, setDropping] = useState(false)
+	const dragDepth = useRef(0)
+
+	const handlers = {
+		onDragEnter(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			dragDepth.current++
+			if (canDrop) setDropping(true)
+		},
+		onDragOver(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			event.stopPropagation()
+			event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none'
+		},
+		onDragLeave(event: DragEvent<HTMLElement>) {
+			if (
+				event.dataTransfer.types.includes('Files') &&
+				--dragDepth.current <= 0
+			) {
+				dragDepth.current = 0
+				setDropping(false)
+			}
+		},
+		onDrop(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			event.stopPropagation()
+			dragDepth.current = 0
+			setDropping(false)
+			if (canDrop)
+				composer.current?.attach(Array.from(event.dataTransfer.files))
+		},
+	}
+	return {
+		handlers,
+		overlay:
+			dropping && canDrop ? (
+				<div
+					role="status"
+					css={{
+						position: 'absolute',
+						zIndex: 1,
+						inset: spacing.sm,
+						pointerEvents: 'none',
+						display: 'grid',
+						placeItems: 'center',
+						border: `2px dashed ${colors.primary}`,
+						color: colors.primaryText,
+						background: `color-mix(in srgb, ${colors.surface} 92%, transparent)`,
+						borderRadius: radius.lg,
+					}}
+				>
+					<Inline>{chatIcon('paperclip')}Drop files to attach</Inline>
+				</div>
+			) : null,
+	}
+}
+
 function fitDraft(node: HTMLTextAreaElement) {
 	// Hold the row at its current height while measuring. Otherwise a brief
 	// collapse clamps the log's scrollTop, as if the reader had scrolled up.
@@ -272,6 +340,7 @@ function fitDraft(node: HTMLTextAreaElement) {
 }
 
 export function Composer({
+	focusOnOpen = false,
 	snapshot,
 	session,
 	ref,
@@ -280,6 +349,7 @@ export function Composer({
 }: {
 	snapshot: ChatSnapshot
 	session: ChatSession
+	focusOnOpen?: boolean
 	ref: Ref<ComposerHandle>
 	onSent: () => void
 	threadId?: number
@@ -335,7 +405,31 @@ export function Composer({
 	} = composerTools(room)
 	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
-	const pending = session.pendingText(threadId)
+	useLayoutMeasure(() => {
+		if (
+			!hydrated ||
+			!focusOnOpen ||
+			locked ||
+			matchMedia('(pointer: coarse)').matches
+		)
+			return
+		const frame = requestAnimationFrame(() => {
+			const node = input.current
+			if (
+				!node ||
+				!node.clientWidth ||
+				(threadId
+					? document.activeElement !== node.closest('[role="dialog"]')
+					: document.activeElement?.closest(
+							'dialog,[role="dialog"],[role="alertdialog"],input,textarea,[contenteditable="true"]',
+						))
+			)
+				return
+			node.focus({ preventScroll: true })
+			node.setSelectionRange(node.value.length, node.value.length)
+		})
+		return () => cancelAnimationFrame(frame)
+	}, [hydrated, focusOnOpen, locked, threadId])
 	const blockedMention = restrictedMention(room, text)
 	const blockedQuestion = question && !(question.approval ? canRequest : canAsk)
 	// Keep the draft intact if access changes, especially an approval request.
@@ -354,7 +448,6 @@ export function Composer({
 	const canSend =
 		allowed &&
 		!task.pending &&
-		!pending &&
 		!recording &&
 		(!!text.trim() || (files.length > 0 && !question))
 	const mentions =
@@ -554,58 +647,6 @@ export function Composer({
 			}}
 		>
 			<ActivityLine snapshot={snapshot} threadId={threadId} />
-			{!import.meta.env.SSR && pending ? (
-				<Stack gap="xs" role={pending.error ? 'alert' : 'status'}>
-					<Inline gap="sm" css={muted}>
-						<strong>
-							<bdi>{snapshot.self.name}</bdi>
-						</strong>
-						{pending.replyTo ? chatIcon('reply', 15) : null}
-						{pending.error ? (
-							<>
-								<span css={{ color: colors.warningText }}>
-									Send unconfirmed
-								</span>
-								<Button
-									type="button"
-									size="xs"
-									variant="secondary"
-									disabled={locked || !!restrictedMention(room, pending.text)}
-									onClick={() => void session.sendText(pending, threadId)}
-								>
-									Retry
-								</Button>
-								<Button
-									type="button"
-									size="xs"
-									variant="ghost"
-									onClick={() => session.discardText(threadId)}
-								>
-									Discard
-								</Button>
-							</>
-						) : (
-							'Sending…'
-						)}
-					</Inline>
-					<div
-						dir="auto"
-						css={{
-							whiteSpace: 'pre-wrap',
-							overflowWrap: 'anywhere',
-							maxHeight: '12dvh',
-							overflowY: 'auto',
-						}}
-					>
-						{messageText(pending.text)}
-					</div>
-					{pending.error ? (
-						<span css={{ ...muted, overflowWrap: 'anywhere' }}>
-							{pending.error}
-						</span>
-					) : null}
-				</Stack>
-			) : null}
 			{task.error ? (
 				<ChatError message={task.error} dismiss={() => task.setError(null)} />
 			) : null}
@@ -765,9 +806,24 @@ export function Composer({
 			) : null}
 			<InputGroup
 				key="editor"
+				onMouseDown={(event) => {
+					if (event.target === event.currentTarget) {
+						event.preventDefault()
+						input.current?.focus()
+					}
+				}}
 				background="canvas"
 				css={{
-					alignItems: 'end',
+					alignItems: 'flex-end',
+					'& > button': {
+						flex: '0 0 2.5rem',
+						width: '2.5rem',
+						height: '2.5rem',
+						padding: 0,
+						display: 'inline-flex',
+						alignItems: 'center',
+						justifyContent: 'center',
+					},
 					padding: spacing.xs,
 					borderRadius: radius.lg,
 				}}
@@ -785,11 +841,10 @@ export function Composer({
 									aria-label="Message tools"
 									title="Message tools"
 									disabled={busy}
-									css={{ alignSelf: 'flex-end' }}
 								/>
 							}
 						>
-							{renderIcon('plus', { size: '18px' })}
+							{renderIcon('plus', { size: '21px' })}
 						</MenuTrigger>
 						{!import.meta.env.SSR && hydrated ? (
 							<MenuContent side="top" aria-label="Message tools">
@@ -954,7 +1009,7 @@ export function Composer({
 						'--control-line-height': '1.5',
 						maxHeight: 'min(22dvh, 12rem)',
 						resize: 'none',
-						'--control-padding-y': spacing.sm,
+						'--control-padding-y': '0.5rem',
 						'--control-padding-x': spacing.sm,
 					}}
 				/>
@@ -969,7 +1024,7 @@ export function Composer({
 						pending={task.pending}
 						disabled={!canSend}
 					>
-						{chatIcon('send', 19)}
+						{chatIcon('send', 21)}
 					</Button>
 				) : null}
 			</InputGroup>

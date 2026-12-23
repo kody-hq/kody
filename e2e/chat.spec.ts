@@ -76,6 +76,12 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	await page.getByRole('article').hover()
 	await page.getByRole('button', { name: /Start a thread on / }).click()
 	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
+	await expect(reply).toBeFocused()
+	await expect(reply).toBeInViewport({ ratio: 1 })
+	await dialog.getByRole('article').hover()
+	await expect(
+		dialog.getByRole('group', { name: 'Message actions' }),
+	).toBeInViewport({ ratio: 1 })
 	await reply.pressSequentially(
 		'@' + username + ' Which portrait should we use?',
 	)
@@ -89,13 +95,35 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		canvas.height = 200
 		return canvas.toDataURL().split(',')[1]!
 	})
-	await dialog.locator('input[type=file]').setInputFiles(
-		['framed.png', 'center.png'].map((name) => ({
-			name,
-			mimeType: 'image/png',
-			buffer: Buffer.from(image, 'base64'),
-		})),
-	)
+	await dialog.locator('input[type=file]').setInputFiles({
+		name: 'framed.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(image, 'base64'),
+	})
+	const dataTransfer = await page.evaluateHandle((data) => {
+		const transfer = new DataTransfer()
+		transfer.items.add(
+			new File(
+				[Uint8Array.from(atob(data), (char) => char.charCodeAt(0))],
+				'center.png',
+				{ type: 'image/png' },
+			),
+		)
+		return transfer
+	}, image)
+	await dialog.dispatchEvent('dragenter', { dataTransfer })
+	await expect(dialog.getByText('Drop files to attach')).toBeVisible()
+	await dialog.dispatchEvent('dragover', { dataTransfer })
+	await dialog.dispatchEvent('drop', { dataTransfer })
+	await dataTransfer.dispose()
+	await expect(
+		dialog.getByRole('button', { name: 'Preview center.png' }),
+	).toBeVisible()
+	await expect(
+		page
+			.getByRole('region', { name: 'Conversation', exact: true })
+			.getByText('center.png'),
+	).toHaveCount(0)
 	const preview = dialog.getByRole('button', { name: 'Preview framed.png' })
 	await preview.click()
 	const picture = page.getByRole('dialog', { name: 'framed.png' })
@@ -144,7 +172,16 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		.toBe(true)
 	await expect(choice).toBeInViewport({ ratio: 0.95 })
 	await expect(thread).toHaveJSProperty('scrollLeft', 0)
-	await thread.getByRole('button', { name: 'Close thread' }).click()
+	await message.fill('The thread is open.')
+	await message.press('Enter')
+	await expect(
+		page
+			.getByRole('log', { name: 'Conversation history' })
+			.getByText('The thread is open.'),
+	).toBeInViewport()
+	await expect(choice).toBeVisible()
+	await reply.press('Escape')
+	await expect(thread).toBeHidden()
 	const update =
 		'Can we keep the score readable when the brightest clouds move behind it?'
 	await message.fill('Check the portrait.\n'.repeat(10) + update)
@@ -313,6 +350,17 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		const thread = page.getByRole('dialog', { name: 'Thread' })
 		const ownerReply = thread.getByRole('textbox', { name: 'Reply in thread' })
 		await ownerReply.fill('Keep the pier dark.')
+		await expect(message).toHaveValue('Keep this draft in the room')
+		await message.fill('Edited with the thread open')
+		await expect(ownerReply).toHaveValue('Keep the pier dark.')
+		await message.fill('Keep this draft in the room')
+		const closeThread = thread.getByRole('button', { name: 'Close thread' })
+		await expect
+			.poll(async () => {
+				const rect = await closeThread.boundingBox()
+				return rect && Math.min(rect.width, rect.height)
+			})
+			.toBeGreaterThanOrEqual(44)
 		await ownerReply.press('Enter')
 		await expect(thread.getByRole('log')).toContainText('Keep the pier dark.')
 		await thread.getByRole('button', { name: 'Copy thread link' }).click()
@@ -349,7 +397,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await expect(threadTyping).toHaveCount(0)
 		await expect(thread.getByRole('log')).toContainText('The pier is ready.')
 		await mobileThread.getByRole('button', { name: 'Close thread' }).click()
-		await thread.getByRole('button', { name: 'Close thread' }).click()
+		await closeThread.click({ position: { x: 3, y: 3 } })
 		await expect(message).toHaveValue('Keep this draft in the room')
 		await message.fill('')
 		await expect(page.getByRole('button', { name: /^2 replies/ })).toBeVisible()
@@ -493,11 +541,33 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		const message = page.getByRole('textbox', { name: 'Message', exact: true })
 		const history = page.getByRole('log')
 		await message.fill(sent)
+		const buttons = message.locator('..').getByRole('button')
+		await expect(buttons).toHaveCount(2)
+		const centers = await buttons.evaluateAll((nodes) =>
+			nodes.map((node) => {
+				const rect = node.getBoundingClientRect()
+				const row = node.parentElement!.getBoundingClientRect()
+				return {
+					size: Math.min(rect.width, rect.height),
+					offset: Math.abs(
+						rect.top + rect.height / 2 - row.top - row.height / 2,
+					),
+				}
+			}),
+		)
+		for (const button of centers) {
+			expect(button.size).toBeGreaterThanOrEqual(40)
+			expect(button.offset).toBeLessThanOrEqual(1)
+		}
 		await page.getByRole('button', { name: 'Send message' }).click()
 		await expect(
 			page.getByRole('status').filter({ hasText: sent }),
 		).toContainText('Sending')
-		await expect(history).not.toContainText(sent)
+		await expect(history).toContainText(sent)
+		await message.fill('Second message')
+		await message.press('Enter')
+		await expect(history).toContainText('Second message')
+		await expect(history.getByRole('status')).toHaveCount(2)
 		await expect(message).toHaveValue('')
 		await message.pressSequentially(draft)
 		failSend()
@@ -506,6 +576,12 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		await failure.getByRole('button', { name: 'Retry' }).click()
 		await expect(history.getByText(sent, { exact: true })).toHaveCount(1)
 		await expect(failure).toHaveCount(0)
+		await expect(
+			history.getByRole('status').filter({ hasText: sent }),
+		).toHaveCount(0)
+		await expect(
+			history.getByText('Second message', { exact: true }),
+		).toHaveCount(1)
 		await expect(message).toHaveValue(draft)
 		expect(sends).toBe(2)
 		const posted = history.getByRole('article').filter({ hasText: sent })
@@ -961,8 +1037,12 @@ test('room and DM drafts stay separate while switching and filtering conversatio
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await nav.getByRole('button', { name: new RegExp(peer.username) }).click()
 	await expect(message).toHaveValue('Private draft')
+	await expect(message).toBeFocused()
 	await expect(lantern).not.toHaveAccessibleDescription('Unsent draft')
 	await lantern.click()
 	await expect(message).toHaveValue('')
+	await expect(message).toBeFocused()
+	await lantern.click()
+	await expect(message).toBeFocused()
 	await expect(page.getByRole('log')).not.toContainText('Private draft')
 })

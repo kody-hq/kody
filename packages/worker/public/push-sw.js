@@ -30,21 +30,41 @@ self.addEventListener('push', (event) => {
 			? { action: data.action, ...chatActions[data.action] }
 			: undefined
 	event.waitUntil(
-		self.registration.showNotification(title, {
-			body: typeof data.body === 'string' ? data.body : '',
-			tag: typeof data.tag === 'string' ? data.tag : undefined,
-			icon: primary?.icon ?? '/android-chrome-192x192.png',
-			badge: primary ? '/push-chat.png' : '/favicon-32x32.png',
-			data: { url, action: primary?.action },
-			...(primary && {
-				actions: [primary, manageNotifications].slice(
-					0,
-					self.Notification?.maxActions ?? 2,
-				),
+		Promise.all([
+			self.registration.showNotification(title, {
+				body: typeof data.body === 'string' ? data.body : '',
+				tag: typeof data.tag === 'string' ? data.tag : undefined,
+				icon: primary?.icon ?? '/android-chrome-192x192.png',
+				badge: primary ? '/push-chat.png' : '/favicon-32x32.png',
+				data: { url, action: primary?.action },
+				...(primary && {
+					actions: [primary, manageNotifications].slice(
+						0,
+						self.Notification?.maxActions ?? 2,
+					),
+				}),
 			}),
-		}),
+			primary ? refreshChatWindows() : undefined,
+		]),
 	)
 })
+
+// Signal only that the directory is stale. Each tab fetches counts with its
+// own credentials. Never broadcast a room URL, account hint or message text.
+async function refreshChatWindows() {
+	try {
+		const clients = await self.clients.matchAll({
+			type: 'window',
+			includeUncontrolled: true,
+		})
+		for (const client of clients) {
+			if (/^\/@[\w-]+\/-\/chat$/.test(new URL(client.url).pathname))
+				client.postMessage({ type: 'chat-notifications-changed' })
+		}
+	} catch {
+		// A closing tab must not prevent notification delivery.
+	}
+}
 
 function notificationTarget(data, action) {
 	let target

@@ -65,6 +65,14 @@ question or record a clip. The choices depend on your access. On a keyboard,
 Shift+Enter adds a line. On a touchscreen, tap the arrow to send. Select an
 attached image or clip to preview it before sending.
 
+Text appears in the conversation as soon as you send it. You can keep typing and
+sending while Chat confirms delivery. If a message says **Send unconfirmed**,
+choose **Retry** to send it again with the same ID or **Discard** to remove the
+local copy. Discarding won’t delete a message that already reached the room.
+
+On wider screens, threads open beside the room. You can type in either one.
+Press Escape in the thread to close it.
+
 You can switch between rooms, direct messages and threads without losing an
 unsent draft. A pencil marks rooms and direct messages with unfinished posts.
 Drafts stay in this tab while Chat is open. Reloading or leaving Chat clears
@@ -273,14 +281,19 @@ checkpoint the page cursor even on empty pages because it skips unrelated
 events. `chatList` with `include_unread` returns counts for the 32 newest
 conversations. Open a room to get its own count, capped at 1,000.
 
-In the Kody phone app, mentions, direct messages and invitations reach you once
-you allow notifications, and tapping one opens the message. Browser push is a
-separate opt-in under **Notifications**. Choose invitations, mentions or
-messages in followed rooms. A push uses an icon, generic text and a link to the
-exact message or thread. On supported devices, **Review approval**, **Answer
-question** and **Reply** open the conversation. No button submits a decision. A
-muted room still supports on-demand access and any independently enabled package
-subscriptions.
+Open the bell and choose **Device notifications**. The phone app and browsers
+have separate settings for mentions and direct messages, invitations, and other
+messages in rooms you follow. Allow notifications on each device. On iPhone or
+iPad, open the web app from the Home Screen to set up web push. Changing device
+settings won’t unmute a conversation.
+
+Kody waits two seconds before sending a push so it can skip messages you’ve
+already read. Routine messages in the same discussion share one alert. Mentions,
+questions and approval requests stay separate. A push uses an icon, generic text
+and a link to the exact message or thread. On supported devices, **Review
+approval**, **Answer question** and **Reply** open the conversation. No button
+submits a decision. A muted room still supports on-demand access and any
+independently enabled package subscriptions.
 
 ## Ask a question or request human approval
 

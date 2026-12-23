@@ -326,6 +326,46 @@ test('browser preferences and devices gate each reason and only generic copy rea
 	])
 })
 
+test('routine posts replace each other per discussion without bundling mentions', async () => {
+	using data = setup()
+	const { alert, db, subscribe } = data
+	const userId = 'reader'
+	await subscribe(userId)
+	await setNotificationCategory(db, {
+		userId,
+		categoryId: 'chat',
+		enabled: true,
+	})
+	async function send(
+		sequence: number,
+		threadId?: number,
+		reason: 'message' | 'mention' = 'message',
+	) {
+		await deliverChatAlerts({
+			...alert,
+			recipientUserIds: [userId],
+			sequence,
+			threadId,
+			reason,
+		})
+		return vi.mocked(sendWebPush).mock.calls.at(-1)![0].payload as {
+			tag: string
+			url: string
+		}
+	}
+	const first = await send(2)
+	const second = await send(3)
+	expect(second.tag).toBe(first.tag)
+	expect(second.url).toContain('focus=message-3')
+	const reply = await send(4, 2)
+	expect(reply.tag).not.toBe(first.tag)
+	expect((await send(5, 2)).tag).toBe(reply.tag)
+	expect((await send(6, 3)).tag).not.toBe(reply.tag)
+	expect((await send(7, 2, 'mention')).tag).not.toBe(
+		(await send(8, 2, 'mention')).tag,
+	)
+})
+
 function pushLedger() {
 	const ledger = new DatabaseSync(':memory:')
 	ledger.exec(`
@@ -338,7 +378,7 @@ function pushLedger() {
 	return ledger
 }
 
-test.each(['muted', 'unmuted', 'mentions', 'refollowed'] as const)(
+test.each(['muted', 'unmuted', 'mentions', 'refollowed', 'seen'] as const)(
 	'queued browser pushes honor a later change to %s without dropping automation events',
 	async (mode) => {
 		using data = setup()
@@ -365,7 +405,7 @@ test.each(['muted', 'unmuted', 'mentions', 'refollowed'] as const)(
 			type: 'message',
 			emittedAt: new Date().toISOString(),
 		})
-		const targeted = mode === 'muted' || mode === 'unmuted'
+		const targeted = mode === 'muted' || mode === 'unmuted' || mode === 'seen'
 		notice('browser', {
 			orgSlug,
 			recipientUserIds: ['reader'],
@@ -379,6 +419,8 @@ test.each(['muted', 'unmuted', 'mentions', 'refollowed'] as const)(
 				mode === 'refollowed' ? 'all' : mode === 'muted' ? 'muted' : 'mentions',
 				mode === 'unmuted' ? sequence : 0,
 			)
+		if (mode === 'seen')
+			ledger.prepare('UPDATE subscriptions SET seen=?').run(sequence)
 		if (mode === 'refollowed')
 			ledger
 				.prepare("INSERT INTO all_messages_since VALUES ('human-reader',?)")
@@ -460,10 +502,16 @@ test('a threaded approval offers review only to its recorded recipient and keeps
 		targeted,
 		{ targeted, all: ['reader'] },
 	)
-	Object.assign(env, {
-		PACKAGE_EVENTS_DISPATCH_QUEUE: { send: async () => {} },
-	})
-	await outbox.flush(env)
+	const enqueue = vi.fn(async () => {})
+	Object.assign(env, { PACKAGE_EVENTS_DISPATCH_QUEUE: { send: enqueue } })
+	const now = Date.now()
+	await outbox.flush(env, now)
+	expect(enqueue).toHaveBeenCalled()
+	expect(sendWebPush).not.toHaveBeenCalled()
+	const due = outbox.nextDelivery(now)!
+	expect(due).toBeGreaterThan(now)
+	await outbox.flush(env, due + 100)
+	expect(outbox.nextDelivery(due + 100)).toBeNull()
 	const calls = vi.mocked(sendWebPush).mock.calls
 	const payload = (person: string) =>
 		calls.find(

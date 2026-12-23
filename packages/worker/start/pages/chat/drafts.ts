@@ -1,5 +1,22 @@
 import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
+import type { ChatSession } from './session.ts'
 import type { LocalFile } from './attachments.tsx'
+
+export type PendingText = {
+	threadId?: number
+	at: number
+	id: string
+	text: string
+	replyTo?: number
+	error?: string
+}
+
+export type ChatOutbox = {
+	actor: string
+	items: Map<string, PendingText>
+	sending: Map<number | undefined, Promise<void>>
+	current?: ChatSession
+}
 
 type RoomDrafts = {
 	actor: string
@@ -19,6 +36,23 @@ export type ChatDraft = {
 // handles to the server, local storage, or a shared module singleton.
 export class ChatDrafts {
 	private rooms = new Map<string, RoomDrafts>()
+	private outboxes = new Map<string, ChatOutbox>()
+
+	// In-flight sends and retryable failures follow the same account and room
+	// lifetime as drafts, even when a different room owns the live socket.
+	outbox({ room, self }: ChatSnapshot): ChatOutbox {
+		const key = this.key(room)
+		const previous = this.outboxes.get(key)
+		if (previous?.actor === self.id) return previous
+		previous?.items.clear()
+		const next = {
+			actor: self.id,
+			items: new Map<string, PendingText>(),
+			sending: new Map<number | undefined, Promise<void>>(),
+		}
+		this.outboxes.set(key, next)
+		return next
+	}
 
 	private key(room: ChatSnapshot['room']) {
 		return JSON.stringify([room.orgSlug, room.id])
@@ -57,6 +91,11 @@ export class ChatDrafts {
 	clear({ room, self }: ChatSnapshot) {
 		const key = this.key(room)
 		if (this.rooms.get(key)?.actor === self.id) this.rooms.delete(key)
+		const box = this.outboxes.get(key)
+		if (box?.actor === self.id) {
+			box.items.clear()
+			this.outboxes.delete(key)
+		}
 	}
 }
 

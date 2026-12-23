@@ -49,6 +49,8 @@ export function ConversationList({
 	onSelect: (id: string) => void
 	onClose?: () => void
 }) {
+	const [onlyUnread, setOnlyUnread] = useState(false)
+	const unread = rooms.filter((room) => room.unreadCount)
 	const [filter, setFilter] = useState('')
 	const [collapsed, setCollapsed] = useState<Partial<Record<Kind, boolean>>>({})
 	const list = useRef<HTMLDivElement>(null)
@@ -64,7 +66,7 @@ export function ConversationList({
 			?.querySelector('[aria-current="page"]')
 			?.scrollIntoView({ block: 'nearest' })
 	}, [roomId, query])
-	const matches = rooms.filter((room) =>
+	const matches = (onlyUnread ? unread : rooms).filter((room) =>
 		`${room.name} @${room.orgSlug}`.toLowerCase().includes(query),
 	)
 	return (
@@ -121,6 +123,19 @@ export function ConversationList({
 			{task.error ? (
 				<ChatError message={task.error} dismiss={() => task.setError(null)} />
 			) : null}
+			{unread.length || onlyUnread ? (
+				<Inline css={{ paddingInline: spacing.sm, paddingTop: spacing.sm }}>
+					<Button
+						size="xs"
+						variant={onlyUnread ? 'secondary' : 'ghost'}
+						aria-pressed={onlyUnread}
+						onClick={() => setOnlyUnread(!onlyUnread)}
+					>
+						Unread <Badge tone="accent">{unread.length}</Badge>
+						{onlyUnread ? renderIcon('close', { size: '14px' }) : null}
+					</Button>
+				</Inline>
+			) : null}
 			{rooms.length > (standalone || onClose ? 1 : 6) || filter ? (
 				<div css={{ padding: spacing.sm, paddingBottom: 0 }}>
 					<Input
@@ -156,7 +171,11 @@ export function ConversationList({
 					overscrollBehavior: 'contain',
 				}}
 			>
-				{query && !matches.length ? (
+				{onlyUnread && !unread.length ? (
+					<p role="status" css={{ ...muted, padding: spacing.sm }}>
+						No unread conversations
+					</p>
+				) : query && !matches.length ? (
 					<p role="status" css={{ ...muted, padding: spacing.sm }}>
 						No matching conversations
 					</p>
@@ -168,7 +187,7 @@ export function ConversationList({
 					const canAdd = direct ? canDirect : canCreate
 					const title = direct ? 'Direct messages' : 'Rooms'
 					if (!group.length)
-						return !query && canAdd ? (
+						return !query && !onlyUnread && canAdd ? (
 							<Button
 								key={kind}
 								variant="ghost"

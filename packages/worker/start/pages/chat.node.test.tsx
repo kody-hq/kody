@@ -217,7 +217,7 @@ test('a matching socket receipt clears only our pending text even if HTTP fails 
 	const next = pendingPage<ChatActionResult>()
 	action.mockReturnValueOnce(lost.promise).mockReturnValueOnce(next.promise)
 	const oldRequest = session.sendText(first)
-	expect(session.pendingText()).toMatchObject(first)
+	expect(session.outgoing()[0]).toMatchObject(first)
 	expect(session.read().snapshot.cursor).toBe(1)
 	expect(session.read().snapshot.events).toHaveLength(1)
 	// An unrelated participant cannot acknowledge the sender's draft.
@@ -225,23 +225,67 @@ test('a matching socket receipt clears only our pending text even if HTTP fails 
 		type: 'event',
 		event: { ...message(2, first.text), clientId: first.id },
 	})
-	expect(session.pendingText()).toMatchObject(first)
+	expect(session.outgoing()[0]).toMatchObject(first)
 	sockets[0]!.sendFrame({
 		type: 'event',
 		event: { ...message(3, first.text), actor: person, clientId: first.id },
 	})
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	const newer = session.sendText(second)
 	lost.resolve({ error: 'Lost connection' })
 	await oldRequest
-	expect(session.pendingText()).toMatchObject(second)
-	expect(session.pendingText()?.error).toBeUndefined()
+	expect(session.outgoing()[0]).toMatchObject(second)
+	expect(session.outgoing()[0]?.error).toBeUndefined()
 	next.resolve({
 		event: { ...message(4, second.text), actor: person, clientId: second.id },
 	})
 	await newer
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	expect(session.read().snapshot.cursor).toBe(4)
+})
+
+test('rapid sends appear together, stay ordered and fail independently', async () => {
+	const session = new ChatSession(snapshot())
+	const first = { id: crypto.randomUUID(), text: 'One' }
+	const second = { id: crypto.randomUUID(), text: 'Two' }
+	const slow = pendingPage<ChatActionResult>()
+	action.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({
+		event: { ...message(2, second.text), actor: person, clientId: second.id },
+	})
+	const a = session.sendText(first)
+	const b = session.sendText(second)
+	expect(session.outgoing()).toMatchObject([first, second])
+	expect(action).toHaveBeenLastCalledWith({
+		data: {
+			orgSlug: 'studio',
+			action: expect.objectContaining({ client_id: first.id }),
+		},
+	})
+	slow.resolve({ error: 'Disconnected' })
+	await Promise.all([a, b])
+	expect(session.outgoing()).toMatchObject([
+		{ ...first, error: 'Disconnected' },
+	])
+	expect(session.read().snapshot.events.at(-1)).toMatchObject({
+		clientId: second.id,
+	})
+	session.discardText(first.id)
+	expect(session.outgoing()).toHaveLength(0)
+})
+
+test('switching rooms keeps a failed send available only to the original author', async () => {
+	const first = new ChatSession(snapshot())
+	const slow = pendingPage<ChatActionResult>()
+	action.mockReturnValueOnce(slow.promise)
+	const draft = { id: crypto.randomUUID(), text: 'Remember the lanterns' }
+	const request = first.sendText(draft)
+	const back = new ChatSession(snapshot(), first.drafts)
+	expect(back.outgoing()).toMatchObject([draft])
+	slow.resolve({ error: 'Offline' })
+	await request
+	expect(back.outgoing()).toMatchObject([{ ...draft, error: 'Offline' }])
+	const switched = new ChatSession(snapshot({ self: bot }), first.drafts)
+	expect(switched.outgoing()).toHaveLength(0)
 })
 
 test('failed thread text retries with its original id and reply target independently of the room draft', async () => {
@@ -250,12 +294,12 @@ test('failed thread text retries with its original id and reply target independe
 	const root = { id: crypto.randomUUID(), text: 'Other discussion' }
 	action.mockResolvedValueOnce({ error: 'Retry later' })
 	await session.sendText(draft, 1)
-	const retry = session.pendingText(1)!
+	const retry = session.outgoing(1)[0]!
 	expect(retry).toMatchObject({ ...draft, error: 'Retry later' })
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	action.mockRejectedValueOnce(new Error('Room disconnected'))
 	await session.sendText(root)
-	expect(session.pendingText()?.error).toBe('Room disconnected')
+	expect(session.outgoing()[0]?.error).toBe('Room disconnected')
 	action.mockResolvedValueOnce({
 		event: {
 			...message(2, draft.text),
@@ -279,10 +323,10 @@ test('failed thread text retries with its original id and reply target independe
 			},
 		},
 	})
-	expect(session.pendingText(1)).toBeUndefined()
-	expect(session.pendingText()).toMatchObject(root)
-	session.discardText()
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing(1)[0]).toBeUndefined()
+	expect(session.outgoing()[0]).toMatchObject(root)
+	session.discardText(root.id)
+	expect(session.outgoing()[0]).toBeUndefined()
 	expect(session.read().snapshot.cursor).toBe(2)
 })
 
