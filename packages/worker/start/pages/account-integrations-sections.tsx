@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { ControlTooltip } from '../components/tooltip.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import type { ReactNode } from 'react'
 import { Button } from '../components/button.tsx'

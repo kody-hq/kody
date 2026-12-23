@@ -15,7 +15,7 @@ import { Inline } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import { parseChatFocus } from '#universal/chat-protocol.ts'
+import { parseChatFocus } from '#universal/chat-focus.ts'
 import type {
 	ChatEvent,
 	ChatMessage,

@@ -1,8 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-	loadPlatformFeedbackPage,
-	platformFeedbackPageSearch,
-} from '#start/server/platform-feedback'
+import { loadPlatformFeedbackPage } from '#start/server/platform-feedback'
 import { AccountFeedbackList } from '../pages/account-feedback.tsx'
 
 export const Route = createFileRoute('/_app/account_/feedback')({
@@ -10,7 +7,12 @@ export const Route = createFileRoute('/_app/account_/feedback')({
 		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'feedback' },
 	},
-	validateSearch: (search) => platformFeedbackPageSearch.parse(search),
+	validateSearch: (search: Record<string, unknown>): { page: number } => ({
+		page:
+			Number.isSafeInteger(search.page) && Number(search.page) > 0
+				? Number(search.page)
+				: 1,
+	}),
 	loaderDeps: ({ search }) => search,
 	loader: ({ deps }) => loadPlatformFeedbackPage({ data: deps }),
 	head: () => ({ meta: [{ title: 'Feedback' }] }),

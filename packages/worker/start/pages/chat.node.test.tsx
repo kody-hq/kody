@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { chatRoomActions } from '@kody-internal/shared/org-permissions.ts'
-import { chatFocus, parseChatFocus } from '#universal/chat-protocol.ts'
+import { parseChatFocus } from '#universal/chat-focus.ts'
+import { chatFocus } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
 	ChatActionResult,

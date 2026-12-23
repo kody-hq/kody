@@ -7,7 +7,7 @@ import {
 	connectOauthSchema,
 	connectWebhookSchema,
 	connectWebhookDecisionSchema,
-} from '../connect-input.ts'
+} from '../connect-schemas.ts'
 import { routes } from '#universal/routes.ts'
 /** `/connect/secrets` reads come from `/@{slug}/-/connect/secrets`, the org in the path. */
 function pagePath(path: string, orgSlug: string | undefined) {

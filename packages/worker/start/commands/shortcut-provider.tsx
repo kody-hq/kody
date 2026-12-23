@@ -5,16 +5,26 @@ import {
 	type CustomHotkeys,
 	type Hotkey,
 } from '@tanstack/react-hotkeys'
-import { z } from 'zod'
 import { appHotkeys } from './hotkeys.ts'
-const hotkey = z.custom<Hotkey>(
-	(value) =>
+
+/** One bad entry discards the saved set, as this device may be out of date. */
+function parseSavedShortcuts(saved: unknown): CustomHotkeys {
+	if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+	const entries = Object.entries(saved)
+	return entries.every(([, value]) => value === null || isHotkey(value))
+		? Object.fromEntries(entries.filter(([id]) => id in appHotkeys))
+		: {}
+}
+
+function isHotkey(value: unknown): value is Hotkey {
+	return (
 		(typeof value === 'string' ||
 			(Array.isArray(value) &&
 				value.every((item) => typeof item === 'string'))) &&
-		validateHotkey(value).valid,
-)
-const savedSchema = z.record(z.string(), hotkey.nullable())
+		validateHotkey(value as Hotkey).valid
+	)
+}
+
 export function ShortcutProvider({
 	actor,
 	children,
@@ -25,12 +35,7 @@ export function ShortcutProvider({
 	const key = `kody:shortcuts:v1:${actor}`
 	const [custom, setCustom] = useState<CustomHotkeys>(() => {
 		try {
-			const parsed = savedSchema.parse(
-				JSON.parse(localStorage.getItem(key) ?? '{}'),
-			)
-			return Object.fromEntries(
-				Object.entries(parsed).filter(([id]) => id in appHotkeys),
-			)
+			return parseSavedShortcuts(JSON.parse(localStorage.getItem(key) ?? '{}'))
 		} catch {
 			return {}
 		}
