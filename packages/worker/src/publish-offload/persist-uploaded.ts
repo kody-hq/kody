@@ -1,6 +1,7 @@
 import { resolveWorkspaceSourceFilePath } from '#worker/package-runtime/module-graph-paths.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
+import { retryR2PlatformErrors } from '@kody-internal/shared/r2-retry.ts'
 import { buildProvidersEnabled } from './flag.ts'
 
 import {
@@ -80,12 +81,16 @@ async function readBlob(input: {
 	for (const chunk of input.entry.chunks) {
 		const bytes = await withDeadline(
 			{ label: 'publish_build_blob.get', timeoutMs: outboundTimeoutMs.r2 },
-			async () => {
-				const object = await input.bucket.get(
-					publishBuildBlobKey(input.buildId, chunk),
-				)
-				return object ? new Uint8Array(await object.arrayBuffer()) : null
-			},
+			(signal) =>
+				retryR2PlatformErrors(
+					async () => {
+						const object = await input.bucket.get(
+							publishBuildBlobKey(input.buildId, chunk),
+						)
+						return object ? new Uint8Array(await object.arrayBuffer()) : null
+					},
+					{ signal },
+				),
 		)
 		if (!bytes) {
 			throw new PublishBuildVerificationError(
