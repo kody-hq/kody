@@ -65,6 +65,14 @@ question or record a clip. The choices depend on your access. On a keyboard,
 Shift+Enter adds a line. On a touchscreen, tap the arrow to send. Select an
 attached image or clip to preview it before sending.
 
+Text appears in the conversation as soon as you send it. You can keep typing and
+sending while Chat confirms delivery. If a message says **Send unconfirmed**,
+choose **Retry** to send it again with the same ID or **Discard** to remove the
+local copy. Discarding won’t delete a message that already reached the room.
+
+On wider screens, threads open beside the room. You can type in either one.
+Press Escape in the thread to close it.
+
 You can switch between rooms, direct messages and threads without losing an
 unsent draft. A pencil marks rooms and direct messages with unfinished posts.
 Drafts stay in this tab while Chat is open. Reloading or leaving Chat clears

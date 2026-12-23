@@ -8,6 +8,7 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import type {
 	ChatActor,
+	ChatSnapshot,
 	ChatMessage,
 	ChatRoomSummary,
 } from '#universal/kody-chat.ts'
@@ -18,8 +19,9 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import type { PendingText } from './drafts.ts'
 import { Attachment } from './attachments.tsx'
-import { messageText } from './mentions.tsx'
+import { messageText, restrictedMention } from './mentions.tsx'
 import { withReaction, type ChatSession } from './session.ts'
 import {
 	Avatar,
@@ -91,6 +93,132 @@ const emojiChoices = [
 	['😂', 'Laugh'],
 	['🙏', 'Thanks'],
 ] as const
+
+function rowStyle(grouped = false) {
+	return {
+		display: 'grid',
+		gridTemplateColumns: 'auto minmax(0, 1fr)',
+		position: 'relative' as const,
+		gap: spacing.md,
+		padding: `${grouped ? '0' : spacing.sm} ${spacing.lg} ${spacing.xs}`,
+		minWidth: 0,
+		[narrowChat]: { gap: spacing.sm, paddingInline: spacing.sm },
+	}
+}
+
+function MessageBody({ text }: { text: string }) {
+	return (
+		<div
+			dir="auto"
+			css={{
+				margin: 0,
+				minWidth: 0,
+				whiteSpace: 'pre-wrap',
+				overflowWrap: 'anywhere',
+				lineHeight: 1.55,
+				fontSize: '0.965rem',
+				fontFamily: typography.fontFamilyBody,
+				maxWidth: '84ch',
+			}}
+		>
+			{messageText(text)}
+		</div>
+	)
+}
+
+// Local rows have no server sequence, so cannot receive links or reactions.
+export function OutgoingMessage({
+	item,
+	session,
+	snapshot,
+	grouped = false,
+}: {
+	item: PendingText
+	session: ChatSession
+	snapshot: ChatSnapshot
+	grouped?: boolean
+}) {
+	const { room, self, paused } = snapshot
+	const allowed =
+		!paused &&
+		(item.threadId ? room.actions.includes('thread') : room.canWrite) &&
+		!restrictedMention(room, item.text)
+	return (
+		<div
+			role={item.error ? 'alert' : 'status'}
+			css={{
+				...rowStyle(grouped),
+				color: item.error ? colors.text : colors.textMuted,
+			}}
+		>
+			{grouped ? (
+				<span aria-hidden="true" css={{ width: 36 }} />
+			) : (
+				<Avatar actor={self} />
+			)}
+			<Stack gap="xs">
+				{!grouped ? (
+					<Inline gap="xs" css={{ overflowWrap: 'anywhere' }}>
+						<strong css={{ fontSize: '0.95rem', color: colors.text }}>
+							<bdi>{self.name}</bdi>
+						</strong>
+						<span css={muted}>(you)</span>
+						<time css={{ ...muted, fontSize: typography.fontSize.xs }}>
+							{new Date(item.at).toLocaleTimeString(undefined, {
+								hour: 'numeric',
+								minute: '2-digit',
+							})}
+						</time>
+						{item.replyTo ? chatIcon('reply', 15) : null}
+					</Inline>
+				) : null}
+				<div css={{ display: 'flex', alignItems: 'baseline', gap: spacing.sm }}>
+					<MessageBody text={item.text} />
+					{!item.error ? (
+						<span
+							css={{
+								...muted,
+								fontSize: typography.fontSize.xs,
+								whiteSpace: 'nowrap',
+								'@media (prefers-reduced-motion: no-preference)': {
+									transition: 'opacity 120ms 400ms',
+									'@starting-style': { opacity: 0 },
+								},
+							}}
+						>
+							Sending…
+						</span>
+					) : null}
+				</div>
+				{item.error ? (
+					<Inline gap="xs" css={{ ...muted, overflowWrap: 'anywhere' }}>
+						<strong css={{ color: colors.danger }}>Send unconfirmed</strong>
+						<span>
+							{/^(failed to fetch|load failed|networkerror)/i.test(item.error)
+								? 'Check your connection.'
+								: item.error}
+						</span>
+						<Button
+							size="xs"
+							variant="secondary"
+							disabled={!allowed}
+							onClick={() => void session.sendText(item, item.threadId)}
+						>
+							Retry
+						</Button>
+						<Button
+							size="xs"
+							variant="ghost"
+							onClick={() => session.discardText(item.id)}
+						>
+							Discard
+						</Button>
+					</Inline>
+				) : null}
+			</Stack>
+		</div>
+	)
+}
 
 export const Message = memo(function Message({
 	message,
@@ -197,23 +325,7 @@ export const Message = memo(function Message({
 			}
 		})
 	}
-	const body = message.text ? (
-		<div
-			dir="auto"
-			css={{
-				margin: 0,
-				minWidth: 0,
-				whiteSpace: 'pre-wrap',
-				overflowWrap: 'anywhere',
-				lineHeight: 1.55,
-				fontSize: '0.965rem',
-				fontFamily: typography.fontFamilyBody,
-				maxWidth: '84ch',
-			}}
-		>
-			{messageText(message.text)}
-		</div>
-	) : null
+	const body = message.text ? <MessageBody text={message.text} /> : null
 	return (
 		<article
 			id={
@@ -225,12 +337,7 @@ export const Message = memo(function Message({
 			ref={article}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
 			css={{
-				display: 'grid',
-				gridTemplateColumns: 'auto minmax(0, 1fr)',
-				position: 'relative',
-				gap: spacing.md,
-				padding: `${grouped ? '0' : spacing.sm} ${spacing.lg} ${spacing.xs}`,
-				minWidth: 0,
+				...rowStyle(grouped),
 				'&:hover, &:focus-within, &:target': {
 					background: colors.primarySoftest,
 				},
@@ -241,7 +348,6 @@ export const Message = memo(function Message({
 						pointerEvents: 'none',
 					},
 				},
-				[narrowChat]: { gap: spacing.sm, paddingInline: spacing.sm },
 			}}
 		>
 			{grouped ? (

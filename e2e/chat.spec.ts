@@ -76,6 +76,7 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	await page.getByRole('article').hover()
 	await page.getByRole('button', { name: /Start a thread on / }).click()
 	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
+	await expect(reply).toBeFocused()
 	await expect(reply).toBeInViewport({ ratio: 1 })
 	await dialog.getByRole('article').hover()
 	await expect(
@@ -518,11 +519,33 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		const message = page.getByRole('textbox', { name: 'Message', exact: true })
 		const history = page.getByRole('log')
 		await message.fill(sent)
+		const buttons = message.locator('..').getByRole('button')
+		await expect(buttons).toHaveCount(2)
+		const centers = await buttons.evaluateAll((nodes) =>
+			nodes.map((node) => {
+				const rect = node.getBoundingClientRect()
+				const row = node.parentElement!.getBoundingClientRect()
+				return {
+					size: Math.min(rect.width, rect.height),
+					offset: Math.abs(
+						rect.top + rect.height / 2 - row.top - row.height / 2,
+					),
+				}
+			}),
+		)
+		for (const button of centers) {
+			expect(button.size).toBeGreaterThanOrEqual(40)
+			expect(button.offset).toBeLessThanOrEqual(1)
+		}
 		await page.getByRole('button', { name: 'Send message' }).click()
 		await expect(
 			page.getByRole('status').filter({ hasText: sent }),
 		).toContainText('Sending')
-		await expect(history).not.toContainText(sent)
+		await expect(history).toContainText(sent)
+		await message.fill('Second message')
+		await message.press('Enter')
+		await expect(history).toContainText('Second message')
+		await expect(history.getByRole('status')).toHaveCount(2)
 		await expect(message).toHaveValue('')
 		await message.pressSequentially(draft)
 		failSend()
@@ -531,6 +554,12 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		await failure.getByRole('button', { name: 'Retry' }).click()
 		await expect(history.getByText(sent, { exact: true })).toHaveCount(1)
 		await expect(failure).toHaveCount(0)
+		await expect(
+			history.getByRole('status').filter({ hasText: sent }),
+		).toHaveCount(0)
+		await expect(
+			history.getByText('Second message', { exact: true }),
+		).toHaveCount(1)
 		await expect(message).toHaveValue(draft)
 		expect(sends).toBe(2)
 		const posted = history.getByRole('article').filter({ hasText: sent })
@@ -986,8 +1015,12 @@ test('room and DM drafts stay separate while switching and filtering conversatio
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await nav.getByRole('button', { name: new RegExp(peer.username) }).click()
 	await expect(message).toHaveValue('Private draft')
+	await expect(message).toBeFocused()
 	await expect(lantern).not.toHaveAccessibleDescription('Unsent draft')
 	await lantern.click()
 	await expect(message).toHaveValue('')
+	await expect(message).toBeFocused()
+	await lantern.click()
+	await expect(message).toBeFocused()
 	await expect(page.getByRole('log')).not.toContainText('Private draft')
 })

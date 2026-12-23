@@ -129,6 +129,11 @@ function ChatWorkspace({
 		},
 		onSelect: (id: string) => {
 			setShowRooms(false)
+			if (id === room && !matchMedia('(pointer: coarse)').matches) {
+				const editor = document.getElementById('chat-composer')
+				if (editor instanceof HTMLTextAreaElement && !editor.readOnly)
+					editor.focus({ preventScroll: true })
+			}
 			selectRoom(id)
 		},
 	}

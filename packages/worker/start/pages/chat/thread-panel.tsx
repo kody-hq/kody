@@ -11,7 +11,7 @@ import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { Composer, type ComposerHandle } from './composer.tsx'
-import { Message } from './message.tsx'
+import { Message, OutgoingMessage } from './message.tsx'
 import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
 	chatIcon,
@@ -83,6 +83,9 @@ export function ThreadPanel({
 		(earlier?.sequence === target ||
 			messages.some((m) => m.sequence === target))
 	const { room, self, paused } = snapshot
+	const outgoing = session.outgoing(id)
+	const replyCount =
+		(root?.threadCount ?? 0) + outgoing.filter((item) => !item.error).length
 	const link = new URL(room.href, location.origin)
 	// Sign-in and account switching can only carry the path and query forward.
 	link.searchParams.set('focus', 'thread-' + id)
@@ -316,11 +319,11 @@ export function ThreadPanel({
 							}}
 						>
 							<strong>
-								{root.threadCount
-									? root.threadCount === 1
+								{replyCount === 0
+									? 'No replies yet'
+									: replyCount === 1
 										? '1 reply'
-										: root.threadCount + ' replies'
-									: 'No replies yet'}
+										: replyCount + ' replies'}
 							</strong>
 							{hasMore && !failed ? (
 								<Button
@@ -350,8 +353,19 @@ export function ThreadPanel({
 								</>
 							) : null}
 							{messages.map((message) => renderMessage(message))}
+							{outgoing.map((item) => (
+								<OutgoingMessage
+									key={item.id}
+									item={item}
+									session={session}
+									snapshot={snapshot}
+								/>
+							))}
 						</div>
-						{!messages.length && room.actions.includes('thread') && !paused ? (
+						{!messages.length &&
+						!outgoing.length &&
+						room.actions.includes('thread') &&
+						!paused ? (
 							<p css={{ ...muted, padding: spacing.md }}>
 								Everyone in this conversation can read replies.
 							</p>
@@ -375,6 +389,7 @@ export function ThreadPanel({
 			</div>
 			{root ? (
 				<Composer
+					focusOnOpen={!target}
 					ref={composer}
 					snapshot={snapshot}
 					session={session}

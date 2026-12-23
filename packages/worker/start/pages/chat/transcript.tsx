@@ -33,7 +33,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
 import { FindMessages } from './find-messages.tsx'
-import { Message } from './message.tsx'
+import { Message, OutgoingMessage } from './message.tsx'
 import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
 	ChatEmpty,
@@ -553,6 +553,33 @@ export function Transcript({
 		}
 	}
 
+	const outgoing = session.outgoing()
+	for (const item of outgoing) {
+		const date = dates.day.format(item.at)
+		if (date !== previousDate) {
+			rows.push(<Day key={'day-' + item.id} date={date} />)
+			group = null
+			previousDate = date
+		}
+		const grouped = !!(
+			!item.replyTo &&
+			group &&
+			group.actor === self.id &&
+			group.count < 4 &&
+			item.at - group.at < 120000
+		)
+		if (grouped && group) group.count++
+		else group = item.replyTo ? null : { actor: self.id, at: item.at, count: 1 }
+		rows.push(
+			<OutgoingMessage
+				key={item.id}
+				item={item}
+				session={session}
+				snapshot={snapshot}
+				grouped={grouped}
+			/>,
+		)
+	}
 	function threadAction(event: Extract<ChatEvent, { type: 'media' }>) {
 		const id = event.threadId
 		if (!id) return null
@@ -630,7 +657,7 @@ export function Transcript({
 							dismiss={() => task.setError(null)}
 						/>
 					) : null}
-					{empty ? (
+					{empty && !outgoing.length ? (
 						<ChatEmpty
 							title={room.name}
 							icon={

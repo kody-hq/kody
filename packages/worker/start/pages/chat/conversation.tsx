@@ -597,6 +597,7 @@ export function Conversation({
 					onBot={onBot}
 				/>
 				<Composer
+					focusOnOpen={!focus}
 					ref={composer}
 					snapshot={snapshot}
 					session={session}
