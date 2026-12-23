@@ -177,6 +177,11 @@ retention; readers heal only rows they loaded (`getRun`, keyed lookup,
 Interrupted `scheduled-job:` occurrences, keyed subscription deliveries and
 keyed exports get `error_triage=ignored` because their caller retries the same
 unit; manual jobs and keyed execute stay open. A later finish replaces the row.
+Local CLI `execute` runs extend `stale_after` with `localExecuteRunHeartbeat`
+while alive so long local runs stay `running` past the 3-minute short-lived TTL;
+if the CLI dies, they still reconcile to `platform_interrupted`, and
+`localExecuteRunFinish` accepts a late finish on a `platform_interrupted` local
+row to replace it with the final outcome.
 
 ## Keyed package-invocation idempotency ledger
 

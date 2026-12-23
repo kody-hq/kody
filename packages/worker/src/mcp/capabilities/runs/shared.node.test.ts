@@ -110,6 +110,21 @@ test.each(['job', 'subscription', 'webhook', 'workflow'] as const)(
 	},
 )
 
+test('run history reports Local CLI for local execute runs instead of cloud', () => {
+	const formatted = formatRunRecord(
+		run({
+			metadata: {
+				ranOn: { kind: 'local', id: 'local', name: 'Local CLI' },
+			},
+		}),
+	)
+	expect(formatted.metadata.ranOn).toEqual({
+		kind: 'local',
+		id: 'local',
+		name: 'Local CLI',
+	})
+})
+
 test('run history leaves package app metadata unchanged', () => {
 	expect(
 		formatRunRecord(run({ surface: 'app_fetch', metadata: {} })).metadata,

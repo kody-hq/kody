@@ -4,14 +4,23 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { z } from 'zod'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
-import { localExecuteRanOnMetadata } from '#worker/run-records/run-location.ts'
+import {
+	isLocalExecuteRunMetadata,
+	localExecuteRanOnMetadata,
+} from '#worker/run-records/run-location.ts'
 import {
 	beginRunRecord,
 	ensureRunRecordStarted,
 	finishRunRecord,
 	getRunRecord,
+	holdRunRecordRunningUntil,
 } from '#worker/run-records/service.ts'
-import type { RunRecordHandle } from '#worker/run-records/types.ts'
+import {
+	runRecordPlatformInterruptedErrorName,
+	runRecordStaleRunningTtlMsShortLived,
+	type RunRecord,
+	type RunRecordHandle,
+} from '#worker/run-records/types.ts'
 import { invalidRequest, notFound } from './errors.ts'
 import {
 	parseNativeInput,
@@ -31,6 +40,17 @@ const localExecuteRunBeginOutputSchema = z.object({
 	startedAt: z.string(),
 })
 
+const localExecuteRunHeartbeatInputSchema = z
+	.object({
+		runId: z.string().min(1).max(128),
+	})
+	.strict()
+
+const localExecuteRunHeartbeatOutputSchema = z.object({
+	runId: z.string(),
+	staleAfter: z.string(),
+})
+
 const localExecuteRunFinishInputSchema = z
 	.object({
 		runId: z.string().min(1).max(128),
@@ -47,7 +67,7 @@ const localExecuteRunFinishOutputSchema = z.object({
 
 export type LocalExecuteRunRecordOperationId = Extract<
 	NativeApiOperationId,
-	'localExecuteRunBegin' | 'localExecuteRunFinish'
+	'localExecuteRunBegin' | 'localExecuteRunHeartbeat' | 'localExecuteRunFinish'
 >
 
 function requireLocalCaller(
@@ -63,12 +83,39 @@ function requireLocalCaller(
 	return requireMcpRequest(ctx.callerContext).org.id
 }
 
-function isLocalRun(metadata: Record<string, unknown>) {
-	const ranOn = metadata['ranOn']
+async function loadLocalExecuteRun(input: {
+	env: Env
+	userId: ReturnType<typeof requireLocalCaller>
+	runId: string
+}): Promise<RunRecord> {
+	const found = await withDeadline(
+		{
+			label: 'run_log.get_run',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			getRunRecord({
+				env: input.env,
+				userId: input.userId,
+				runId: input.runId,
+			}),
+	)
+	const run = found?.run
+	if (
+		!run ||
+		run.surface !== 'execute' ||
+		!isLocalExecuteRunMetadata(run.metadata)
+	) {
+		throw notFound('Local execute run not found.')
+	}
+	return run
+}
+
+function canFinishLocalRun(run: Pick<RunRecord, 'status' | 'errorName'>) {
 	return (
-		typeof ranOn === 'object' &&
-		ranOn !== null &&
-		(ranOn as { kind?: unknown }).kind === localExecuteRanOnMetadata.kind
+		run.status === 'running' ||
+		(run.status === 'error' &&
+			run.errorName === runRecordPlatformInterruptedErrorName)
 	)
 }
 
@@ -79,7 +126,7 @@ export const localExecuteRunRecordOperationDefinitions: Record<
 	localExecuteRunBegin: {
 		summary: 'Begin the run record for local CLI execute',
 		description:
-			'Start a running `execute` run record that ran on the caller machine (`ranOn.kind` `local`), so local CLI runs show on Overview and Activity. Finish it with `localExecuteRunFinish`. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
+			'Start a running `execute` run record that ran on the caller machine (`ranOn.kind` `local`), so local CLI runs show on Overview and Activity. Extend long runs with `localExecuteRunHeartbeat` and finish with `localExecuteRunFinish`. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
 		inputSchema: localExecuteRunBeginInputSchema,
 		outputSchema: localExecuteRunBeginOutputSchema,
 		readOnly: false,
@@ -106,33 +153,62 @@ export const localExecuteRunRecordOperationDefinitions: Record<
 			return { runId: handle.id, startedAt: handle.startedAt }
 		},
 	},
+	localExecuteRunHeartbeat: {
+		summary: 'Extend the stale-running window for a local CLI execute run',
+		description:
+			'Keep a running local CLI execute record started by `localExecuteRunBegin` from being marked `platform_interrupted` while the local run is still active. Only local runs that are still running can be extended. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
+		inputSchema: localExecuteRunHeartbeatInputSchema,
+		outputSchema: localExecuteRunHeartbeatOutputSchema,
+		readOnly: false,
+		async handler(params, ctx) {
+			const userId = requireLocalCaller(ctx)
+			const input = parseNativeInput(
+				localExecuteRunHeartbeatInputSchema,
+				params,
+			)
+			const run = await loadLocalExecuteRun({
+				env: ctx.env,
+				userId,
+				runId: input.runId,
+			})
+			if (run.status !== 'running') {
+				throw invalidRequest('Local execute run already finished.', {
+					code: 'run_already_finished',
+				})
+			}
+			const staleAfter = new Date(
+				Date.now() + runRecordStaleRunningTtlMsShortLived,
+			).toISOString()
+			const held = await holdRunRecordRunningUntil({
+				env: ctx.env,
+				userId,
+				runId: run.id,
+				staleAfter,
+			})
+			if (!held) {
+				throw invalidRequest('Local execute run already finished.', {
+					code: 'run_already_finished',
+				})
+			}
+			return { runId: run.id, staleAfter }
+		},
+	},
 	localExecuteRunFinish: {
 		summary: 'Finish the run record for local CLI execute',
 		description:
-			'Finish a running local CLI execute record started by `localExecuteRunBegin` as `success` or `error`. Only local runs that are still running can be finished. Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
+			'Finish a local CLI execute record started by `localExecuteRunBegin` as `success` or `error`. Accepts local runs that are still running, or local runs that were reconciled as `platform_interrupted` before the CLI reported completion (replacing the interrupted row). Requires `org:execute` and a scoped API token or CLI MCP OAuth bearer.',
 		inputSchema: localExecuteRunFinishInputSchema,
 		outputSchema: localExecuteRunFinishOutputSchema,
 		readOnly: false,
 		async handler(params, ctx) {
 			const userId = requireLocalCaller(ctx)
 			const input = parseNativeInput(localExecuteRunFinishInputSchema, params)
-			const found = await withDeadline(
-				{
-					label: 'run_log.get_run',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					getRunRecord({
-						env: ctx.env,
-						userId,
-						runId: input.runId,
-					}),
-			)
-			const run = found?.run
-			if (!run || run.surface !== 'execute' || !isLocalRun(run.metadata)) {
-				throw notFound('Local execute run not found.')
-			}
-			if (run.status !== 'running') {
+			const run = await loadLocalExecuteRun({
+				env: ctx.env,
+				userId,
+				runId: input.runId,
+			})
+			if (!canFinishLocalRun(run)) {
 				throw invalidRequest('Local execute run already finished.', {
 					code: 'run_already_finished',
 				})

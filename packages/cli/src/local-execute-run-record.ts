@@ -6,10 +6,22 @@ import { cliApiHeaders } from './client-telemetry.js'
 import type { ToolCallResult } from './tool-result.js'
 
 export const localExecuteRunBeginPath = 'v1/local-execute/runs'
+export const localExecuteRunHeartbeatPath = 'v1/local-execute/runs/heartbeat'
 export const localExecuteRunFinishPath = 'v1/local-execute/runs/finish'
 
 /** A stalled reporting call must not hold up the local command. */
 export const localExecuteRunReportTimeoutMs = 10_000
+
+/** Renew the running lease well inside the 3-minute short-lived stale TTL. */
+export const localExecuteRunHeartbeatIntervalMs = 60_000
+
+class LocalExecuteRunReportStatusError extends Error {
+	readonly status: number
+	constructor(path: string, status: number) {
+		super(`${path} answered ${status}`)
+		this.status = status
+	}
+}
 
 export type LocalExecuteRunRecordClient = {
 	apiUrl: string
@@ -52,7 +64,7 @@ async function post(
 		> | null
 		if (controller.signal.aborted) throw controller.signal.reason
 		if (!response.ok || !json) {
-			throw new Error(`${path} answered ${response.status}`)
+			throw new LocalExecuteRunReportStatusError(path, response.status)
 		}
 		return json
 	} finally {
@@ -96,7 +108,35 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 	} catch (error) {
 		warn(error)
 	}
+	let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+	let heartbeatInFlight = false
+	const stopHeartbeat = () => {
+		if (!heartbeatTimer) return
+		clearInterval(heartbeatTimer)
+		heartbeatTimer = null
+	}
+	if (runId) {
+		const activeRunId = runId
+		heartbeatTimer = setInterval(() => {
+			if (!heartbeatTimer || heartbeatInFlight) return
+			heartbeatInFlight = true
+			void post(client, localExecuteRunHeartbeatPath, { runId: activeRunId })
+				.catch((error) => {
+					if (
+						error instanceof LocalExecuteRunReportStatusError &&
+						(error.status === 400 || error.status === 404)
+					) {
+						stopHeartbeat()
+					}
+				})
+				.finally(() => {
+					heartbeatInFlight = false
+				})
+		}, localExecuteRunHeartbeatIntervalMs)
+		heartbeatTimer.unref?.()
+	}
 	const finish = async (body: Record<string, unknown>) => {
+		stopHeartbeat()
 		if (!runId) return
 		try {
 			await post(client, localExecuteRunFinishPath, { runId, ...body })
@@ -117,6 +157,8 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 			).slice(0, 4000),
 		})
 		throw error
+	} finally {
+		stopHeartbeat()
 	}
 	const errorMessage = result.isError ? resultErrorMessage(result) : undefined
 	await finish(

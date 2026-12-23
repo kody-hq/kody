@@ -1158,6 +1158,9 @@
 			"getWorkflowProjection": [
 				"(input: { id: string; }): Promise<WorkflowProjectionRecord | null> /* resolves: packages/worker/src/run-records/workflow-projection.ts:WorkflowProjectionRecord */"
 			],
+			"holdRunRunningUntil": [
+				"(input: { runId: string; staleAfter: string; }): Promise<{ held: boolean; }>"
+			],
 			"importRunHistory": [
 				"(input: { runs: Array<RunHistoryTransferRow>; logs: Array<RunHistoryTransferRow>; }): Promise<{ imported: number; }> /* resolves: packages/worker/src/run-records/run-log-do.ts:RunHistoryTransferRow, packages/worker/src/run-records/run-log-do.ts:RunHistoryTransferRow */"
 			],
