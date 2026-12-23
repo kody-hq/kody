@@ -22,8 +22,8 @@ function fixture() {
 	app.exec(`
 		INSERT INTO orgs (id,slug,created_at,updated_at)
 			VALUES ('org','org','${ownerAt}','${ownerAt}');
-		INSERT INTO saved_packages (id,user_id,name,kody_id,description,source_id)
-			VALUES ('package','org','@org/package','package','','source');
+		INSERT INTO saved_packages (id,user_id,name,kody_id,description,source_id,created_at)
+			VALUES ('package','org','@org/package','package','','source','2026-10-10T12:00:00Z');
 		INSERT INTO credential_mapping_history_coverage (org_id,cutoff_at,complete_at)
 			VALUES ('org','${ownerAt}','${systemAt}');
 		INSERT INTO credential_mapping_decisions VALUES
@@ -206,6 +206,21 @@ test('an owner event enqueued and delivered after the audit read invalidates the
 		},
 	} as D1Database
 	await expect(f.run(false)).rejects.toThrow('changed during repair')
+	expect(f.changed()?.decided_at).toBe(systemAt)
+	expect(f.actions()).toEqual([])
+})
+
+test('the org time scan is capped even when matching package events are sparse', async () => {
+	const f = fixture()
+	const insert = f.auditDb.prepare(`
+		INSERT INTO org_audit_events (id,org_id,action,resource_type,resource_id,result,created_at)
+		VALUES (?,'org','credential.mapping.update','package','unrelated','success',?)`)
+	for (let index = 0; index < 4_096; index++)
+		insert.run(`outside-window-${index}`, '2026-10-09T00:00:00.000Z')
+	await expect(f.run()).resolves.toMatchObject({ repair: 'delete' })
+	for (let index = 0; index < 4_096; index++)
+		insert.run(`within-window-${index}`, ownerAt)
+	await expect(f.run(false)).rejects.toThrow('exceeds the repair limit')
 	expect(f.changed()?.decided_at).toBe(systemAt)
 	expect(f.actions()).toEqual([])
 })

@@ -6,13 +6,14 @@ import {
 } from '#worker/orgs/org-audit-outbox.ts'
 
 const maxEvents = 512
+const maxAuditRows = 4_096
 const maxEventBytes = 8_192
 const pending = `SELECT 1 FROM org_audit_outbox INDEXED BY idx_org_audit_outbox_pending_mapping
 	WHERE org_id = ?1
 		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.action') END
 			= 'credential.mapping.update'
 		AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.resourceId') END = ?2`
-const live = `SELECT 1 FROM saved_packages p JOIN orgs o ON o.id = p.user_id
+const live = `SELECT p.created_at FROM saved_packages p JOIN orgs o ON o.id = p.user_id
 	WHERE p.user_id = ?1 AND p.id = ?2 AND p.deleted_at IS NULL AND o.deleted_at IS NULL`
 const coverage = `SELECT complete_at FROM credential_mapping_history_coverage WHERE org_id = ?1`
 const generation = `SELECT event_id FROM credential_mapping_repair_generations
@@ -133,7 +134,7 @@ export async function repairCredentialMappingHistory(input: {
 	const snapshot = await db
 		.prepare(`
 		SELECT (${coverage}) AS complete_at, (${generation}) AS generation,
-			EXISTS (${pending}) AS pending, d.decided_at, d.credential_refs_json
+			EXISTS (${pending}) AS pending, p.created_at, d.decided_at, d.credential_refs_json
 		FROM (${live}) p
 		LEFT JOIN credential_mapping_decisions d ON d.org_id = ?1 AND d.package_id = ?2
 			AND d.need_key = ?3 AND d.kind = 'changed'`)
@@ -142,6 +143,7 @@ export async function repairCredentialMappingHistory(input: {
 			complete_at: string | null
 			generation: string | null
 			pending: number
+			created_at: string
 			decided_at: string | null
 			credential_refs_json: string | null
 		}>()
@@ -159,21 +161,49 @@ export async function repairCredentialMappingHistory(input: {
 		}
 	if (!env.AUDIT_DB)
 		throw new McpCallerError('Mapping audit history is unavailable.')
+	const createdAt = Date.parse(snapshot.created_at)
+	if (!Number.isFinite(createdAt))
+		throw new McpCallerError('Package creation time is unverifiable.')
+	const start = new Date(createdAt).toISOString().slice(0, 10)
+	if (snapshot.decided_at < start)
+		throw new McpCallerError('Decision predates the package audit window.')
 	const { results } = await env.AUDIT_DB.prepare(`
-		SELECT id, created_at, actor_user_id, result,
-			CASE WHEN length(CAST(details_json AS BLOB)) <= ?3 THEN details_json END AS details_json
-		FROM org_audit_events INDEXED BY idx_org_audit_package_mapping_history
-		WHERE org_id = ?1 AND resource_id = ?2
-			AND action = 'credential.mapping.update' AND resource_type = 'package'
-		LIMIT ?4`)
-		.bind(orgId, packageId, maxEventBytes, maxEvents + 1)
-		.all<AuditRow>()
-	if (results.length > maxEvents)
+		WITH window AS MATERIALIZED (
+			SELECT rowid AS row_id FROM org_audit_events INDEXED BY idx_org_audit_org_time
+			WHERE org_id = ?1 AND created_at >= ?2
+			ORDER BY created_at DESC LIMIT ?3
+		), size AS (SELECT count(*) AS scanned FROM window),
+		events AS MATERIALIZED (
+			SELECT e.id, e.created_at, e.actor_user_id, e.result,
+				CASE WHEN length(CAST(e.details_json AS BLOB)) <= ?5 THEN e.details_json END AS details_json
+			FROM window CROSS JOIN org_audit_events e ON e.rowid = window.row_id
+			WHERE e.resource_id = ?4 AND e.action = 'credential.mapping.update' AND e.resource_type = 'package'
+			LIMIT ?6
+		)
+		SELECT size.scanned, events.* FROM size LEFT JOIN events ON 1`)
+		.bind(
+			orgId,
+			start,
+			maxAuditRows + 1,
+			packageId,
+			maxEventBytes,
+			maxEvents + 1,
+		)
+		.all<AuditRow & { scanned: number }>()
+	if (
+		!results[0] ||
+		results[0].scanned > maxAuditRows ||
+		results.length > maxEvents
+	)
 		throw new McpCallerError('Mapping audit history exceeds the repair limit.')
-	const { source, latest } = replayChangedDecision(results, needKey, {
-		...snapshot,
-		decided_at: snapshot.decided_at,
-	})
+	const { source, latest } = replayChangedDecision(
+		results.filter((row) => row.id !== null),
+		needKey,
+		{
+			...snapshot,
+			decided_at: snapshot.decided_at,
+		},
+	)
 	const result = {
 		dryRun,
 		repair: latest ? ('restore' as const) : ('delete' as const),
@@ -198,11 +228,11 @@ export async function repairCredentialMappingHistory(input: {
 	const guard = `WHERE org_id = ?1 AND package_id = ?2 AND need_key = ?3
 		AND kind = 'changed' AND decided_at = ?4 AND credential_refs_json IS ?5
 		AND (${coverage}) = ?6 AND (${generation}) IS ?7
-		AND NOT EXISTS (${pending}) AND EXISTS (${live})`
+		AND NOT EXISTS (${pending}) AND (${live}) = ?8`
 	const update = db
 		.prepare(
 			latest
-				? `UPDATE credential_mapping_decisions SET decided_at = ?8, credential_refs_json = ?9 ${guard}`
+				? `UPDATE credential_mapping_decisions SET decided_at = ?9, credential_refs_json = ?10 ${guard}`
 				: `DELETE FROM credential_mapping_decisions ${guard}`,
 		)
 		.bind(
@@ -213,6 +243,7 @@ export async function repairCredentialMappingHistory(input: {
 			snapshot.credential_refs_json,
 			snapshot.complete_at,
 			snapshot.generation,
+			snapshot.created_at,
 			...(latest ? [latest.decided_at, latest.credential_refs_json] : []),
 		)
 	const [changed] = await db.batch([
