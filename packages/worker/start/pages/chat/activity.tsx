@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { useResourceLifetime } from '../../lib/primitives.ts'
+import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import type { ChatSession } from './session.ts'
 import { clipped, muted } from './shared.tsx'
@@ -52,9 +53,15 @@ export function typingSignal(
 export function ActivityLine({
 	snapshot,
 	threadId,
+	notice,
 }: {
 	snapshot: Pick<ChatSnapshot, 'self' | 'participants' | 'paused'>
 	threadId?: number
+	notice?: {
+		text: string
+		type: 'agent' | 'warning' | 'hint'
+		review?: () => void
+	}
 }) {
 	const [now, setNow] = useState(() => Date.now())
 	const active = snapshot.paused
@@ -95,6 +102,7 @@ export function ActivityLine({
 			role="status"
 			aria-atomic="true"
 			title={
+				notice?.text ||
 				items.map(({ actor, text }) => actor.name + ' ' + text).join('\n') ||
 				undefined
 			}
@@ -102,30 +110,84 @@ export function ActivityLine({
 				...muted,
 				...clipped,
 				fontSize: typography.fontSize.xs,
-				height: '1.25rem',
+				// Reserve the whole action target even when idle. Reuse the
+				// form's vertical gap so suggestions never push the log up.
+				height: '1.5rem',
+				lineHeight: '1.5rem',
+				'@media (any-pointer: coarse)': {
+					height: '2.25rem',
+					lineHeight: '2.25rem',
+				},
 				flex: 'none',
-				lineHeight: '1.25rem',
-				marginBlock: `calc(-1 * ${spacing.xs})`,
+				marginBlock: `calc(-1 * ${spacing.sm})`,
 				paddingInline: spacing.xs,
 			}}
 		>
-			{first && (
-				<>
-					{first.actor.kind === 'agent' ? (
+			{notice ? (
+				<span
+					css={{
+						display: 'flex',
+						height: '100%',
+						gap: spacing.sm,
+						alignItems: 'center',
+						color:
+							notice.type === 'warning'
+								? colors.warningText
+								: notice.type === 'agent'
+									? colors.primaryText
+									: colors.textMuted,
+					}}
+				>
+					{notice.type === 'agent' && (
 						<span
 							aria-label="Agent"
 							role="img"
-							css={{ verticalAlign: 'middle', marginInlineEnd: spacing.xs }}
+							css={{ display: 'flex', flexShrink: 0 }}
 						>
 							{renderIcon('robot', { size: '0.9rem' })}
 						</span>
-					) : null}
-					<strong css={{ color: colors.text }}>
-						<bdi>{first.actor.name}</bdi>
-					</strong>{' '}
-					{first.text}
-					{items.length > 1 ? ' · +' + (items.length - 1) + ' more' : null}
-				</>
+					)}
+					<bdi css={clipped}>{notice.text}</bdi>
+					{notice.review && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={notice.review}
+							css={{
+								marginInlineStart: 'auto',
+								minHeight: 0,
+								height: '100%',
+								paddingBlock: 0,
+								flexShrink: 0,
+								textDecoration: 'underline',
+								textUnderlineOffset: '0.16em',
+							}}
+						>
+							Choose again
+						</Button>
+					)}
+				</span>
+			) : (
+				first && (
+					<>
+						{first.actor.kind === 'agent' ? (
+							<span
+								aria-label="Agent"
+								role="img"
+								css={{ verticalAlign: 'middle', marginInlineEnd: spacing.xs }}
+							>
+								{renderIcon('robot', { size: '0.9rem' })}
+							</span>
+						) : null}
+						<strong css={{ color: colors.text }}>
+							<bdi>{first.actor.name}</bdi>
+						</strong>{' '}
+						{first.text}
+						{items.length > 1 ? ' · +' + (items.length - 1) + ' more' : null}
+					</>
+				)
 			)}
 		</div>
 	)

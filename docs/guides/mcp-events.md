@@ -57,22 +57,34 @@ workspace. Kody
 [checks room access](../../packages/worker/src/chat/notifications.node.test.ts)
 on filtered subscriptions and again on delivery. Stopping a bot blocks callbacks
 for its profile or OAuth client in that room. Allowing it restores delivery for
-new activity only. Mentions reach addressed accounts only, and direct
+new activity only. Account and team mentions reach the addressed accounts. An
+exact bot mention reaches only that bot's matching identity. Direct
 conversations stay between their participants. The webhook's `data` contains the
-same untrusted cursor notice a package receives. Choose `chat.stream` for all
-context parts, `chat.media` for recordings, `chat.transcript` for timed lines or
+same cursor notice a package receives. Choose `chat.stream` for all context
+parts, `chat.media` for recordings, `chat.transcript` for timed lines or
 `chat.thread` for thread messages. Choose `chat.imported` for historical
 conversations or `chat.activity` for agent intent. Presence and activity
 timestamps are independent of the history cursor. A linked transcript and its
 recording share a `thread_id`. Call `chatStreamRead` with the notice's
 `stream_id` and part index to retrieve the content. The speaker is a claim by
-the publisher. Each subscription starts with new activity, even when another
-topic already verified the same callback URL. Renewing before expiry keeps that
-start time. A new subscription after expiry starts over. Retries check the
-subscription, room permissions and bot stops again. Use `chatRead` or
-`chatStreamRead` for earlier history. Deduplicate by `eventId` and resume
-history with `chatRead`. Obtain explicit user opt-in before acting
-automatically.
+the publisher.
+
+A spoken `chat.mention` supplies a stream and part index so the addressed bot
+can read nearby lines and respond in the same thread. Both this mention and the
+`has_callout: true` marker on `chat.transcript` require `chat:read_stream` for
+that room. Other transcript subscribers still receive the ordinary part
+coordinates. A retry can drop the marker if access changes. The event ID stays
+the same. Notices contain no spoken text or target names. A callout asks for
+attention. To act outside the room, check the original authenticated message and
+the
+[inviter's delegation](./chat.md#choose-whose-requests-your-agent-can-act-on).
+
+Each subscription starts with new activity, even when another topic already
+verified the same callback URL. Renewing before expiry keeps that start time. A
+new subscription after expiry starts over. Retries check the subscription, room
+permissions and bot stops again. Use `chatRead` or `chatStreamRead` for earlier
+history. Deduplicate by `eventId` and resume history with `chatRead`. Obtain
+explicit user opt-in before acting automatically.
 
 ## Opt a package topic into MCP
 

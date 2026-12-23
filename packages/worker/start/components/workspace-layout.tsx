@@ -341,7 +341,7 @@ export function WorkspaceLayout() {
 										flexDirection: 'row',
 										alignItems: 'center',
 										padding: spacing.xs,
-										gap: spacing.sm,
+										gap: spacing.xs,
 									},
 									'& [data-rail-header]': { padding: 0, gap: spacing.xs },
 									'& [data-rail-header] span[data-rail-label]': {

@@ -148,8 +148,13 @@ function EnabledChat({
 					: void navigate({ search: { room }, resetScroll: false })
 			}
 			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
-			renderRecording={(event, room, transcript) => (
-				<Recording room={room} event={event} transcript={transcript} />
+			renderRecording={(event, room, transcript, compact) => (
+				<Recording
+					room={room}
+					event={event}
+					transcript={transcript}
+					compact={compact}
+				/>
 			)}
 		/>
 	)

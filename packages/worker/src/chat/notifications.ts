@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { maxBotMentions } from '@kody-internal/shared/chat-mentions.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -9,6 +10,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import {
 	chatNoticeTypes,
+	chatTranscriptType,
 	chatRoomInput,
 	chatUploadInput,
 	type ChatNoticeType,
@@ -20,8 +22,13 @@ export const chatNoticeTopics = chatNoticeTypes.map(
 )
 
 const storedId = z.string().trim().min(1)
+const recipientActor = z.object({
+	actorId: z.string().regex(/^[a-f0-9]{32}$/),
+	userId: storedId,
+})
 // Only a cursor crosses the queue. No media bytes, file names or transcript.
 const mediaCursor = z.object({
+	has_callout: z.literal(true).optional(),
 	stream_id: z.uuid(),
 	source_stream_id: z.uuid().optional(),
 	media_type: chatUploadInput.shape.media_type.optional(),
@@ -42,6 +49,11 @@ const queueMessage = z
 		directUserIds: z.array(storedId).max(2).optional(),
 		stoppedActorIds: z.array(storedId).max(512).optional(),
 		recipientUserIds: z.array(storedId).min(1).max(100).optional(),
+		recipientActors: z
+			.array(recipientActor)
+			.min(1)
+			.max(maxBotMentions)
+			.optional(),
 		media: mediaCursor.optional(),
 		threadId: z.number().int().positive().safe().optional(),
 		emittedAt: z.iso.datetime(),
@@ -49,18 +61,28 @@ const queueMessage = z
 		priorAttempts: z.number().int().nonnegative().optional(),
 	})
 	.refine(
+		({ media, topic }) =>
+			!media?.has_callout ||
+			(topic === 'chat.transcript' && media.media_type === chatTranscriptType),
+	)
+	.refine(
 		(message) =>
 			!message.media ||
 			message.topic === 'chat.media' ||
 			message.topic === 'chat.stream' ||
 			message.topic === 'chat.imported' ||
-			message.topic === 'chat.transcript',
+			message.topic === 'chat.transcript' ||
+			(message.topic === 'chat.mention' &&
+				!!message.threadId &&
+				!message.recipientUserIds &&
+				!!message.recipientActors &&
+				message.media.media_type === chatTranscriptType),
 	)
-	.refine((message) =>
-		message.topic === 'chat.mention'
-			? message.recipientUserIds !== undefined
-			: message.recipientUserIds === undefined,
-	)
+	.refine(({ topic, recipientUserIds, recipientActors }) => {
+		const count =
+			(recipientUserIds?.length ?? 0) + (recipientActors?.length ?? 0)
+		return topic === 'chat.mention' ? count > 0 && count <= 100 : count === 0
+	})
 
 export type ChatNoticeQueueMessage = z.infer<typeof queueMessage>
 
@@ -87,12 +109,18 @@ export async function dispatchChatNotice(input: {
 	directUserIds?: Array<string>
 	stoppedActorIds?: Array<string>
 	recipientUserIds?: Array<string>
+	recipientActors?: Array<z.infer<typeof recipientActor>>
 	media?: z.infer<typeof mediaCursor>
 	threadId?: number
 }): Promise<unknown> {
 	const depth = (input.resourceEventDepth ?? 0) + 1
 	if (depth > maxResourceEventDepth) return
-	if (input.type === 'mention' && !input.recipientUserIds?.length) return
+	if (
+		input.type === 'mention' &&
+		!input.recipientUserIds?.length &&
+		!input.recipientActors?.length
+	)
+		return
 
 	// Project explicitly. Never serialize a whole room event, request or env.
 	const message = queueMessage.parse({
@@ -109,11 +137,14 @@ export async function dispatchChatNotice(input: {
 			input.type === 'deleted' ? input.stoppedActorIds : undefined,
 		recipientUserIds:
 			input.type === 'mention' ? input.recipientUserIds : undefined,
+		recipientActors:
+			input.type === 'mention' ? input.recipientActors : undefined,
 		media:
 			input.type === 'media' ||
 			input.type === 'stream' ||
 			input.type === 'imported' ||
-			input.type === 'transcript'
+			input.type === 'transcript' ||
+			input.type === 'mention'
 				? input.media
 				: undefined,
 		threadId: input.threadId,

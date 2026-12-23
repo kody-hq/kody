@@ -2,6 +2,12 @@ import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import {
+	chatAgentNamePattern,
+	chatMentions,
+	maxBotMentions,
+} from '@kody-internal/shared/chat-mentions.ts'
+import { isCanonicalHandle } from '@kody-internal/shared/handle-rules.ts'
+import {
 	chatCommands,
 	chatFlagOptions,
 	chatUsage,
@@ -149,6 +155,38 @@ function username(value: string) {
 	return name
 }
 
+function botMentions(entries: Array<string>, text?: string) {
+	const spoken = text === undefined
+	const flag = spoken ? '--voice-target' : '--mention-bot'
+	if (entries.length > maxBotMentions)
+		throw new Error(
+			`Use ${flag} at most ${maxBotMentions} times per ${spoken ? 'transcript' : 'message'}.`,
+		)
+	const handles = new Set<string>()
+	for (const { handle, team } of chatMentions(text ?? '')) {
+		if (!team) handles.add(handle)
+	}
+	const participants = new Set<string>()
+	return entries.map((entry, index) => {
+		const match = /^([^=]+)=([a-f0-9]{32})$/.exec(entry)
+		if (!match || !isCanonicalHandle(match[1]))
+			throw new Error(
+				`Use ${flag} <handle>=<participant-id> with the botHandle (3–32 lowercase characters, no @) and 32-digit lowercase hex actor.id from chat read --json.`,
+			)
+		const [, handle, participantId] = match
+		if (spoken) {
+			if (handles.has(handle) || participants.has(participantId))
+				throw new Error('Specify each bot only once for --voice-target.')
+			handles.add(handle)
+		} else if (!handles.delete(handle) || participants.has(participantId))
+			throw new Error(
+				`Include a matching @handle in the message text for --mention-bot #${index + 1}. Specify each bot only once.`,
+			)
+		participants.add(participantId)
+		return { handle, participant_id: participantId }
+	})
+}
+
 async function readMessage(stdin: NodeJS.ReadableStream) {
 	const chunks: Array<Buffer> = []
 	let bytes = 0
@@ -213,9 +251,18 @@ export async function parseChatCommand(
 				params: { name: `@${user}`, kind: 'direct', username: user },
 			}
 		}
-		case 'join':
+		case 'join': {
 			checkArgs(1)
-			return { operation: 'chatJoin', params: room }
+			const name = (values.name as string | undefined)?.trim()
+			if (name && (name.length > 40 || !chatAgentNamePattern.test(name)))
+				throw new Error(
+					'Use --name with 1–40 characters starting with a letter or number. Spaces, apostrophes, hyphens, underscores and periods are allowed.',
+				)
+			return {
+				operation: 'chatJoin',
+				params: { ...room, ...(name && { name }) },
+			}
+		}
 		case 'invite':
 			checkArgs(2)
 			if (
@@ -311,6 +358,7 @@ export async function parseChatCommand(
 			checkArgs(1, 2)
 			const text = second === '-' ? await readMessage(stdin) : second?.trim()
 			const attachments = values.attachment as Array<string> | undefined
+			const mentions = values['mention-bot'] as Array<string> | undefined
 			const choices = (values.choice as Array<string> | undefined)?.map(
 				(choice) => choice.trim(),
 			)
@@ -349,6 +397,9 @@ export async function parseChatCommand(
 					...room,
 					...(text ? { text } : {}),
 					...(attachments ? { attachments } : {}),
+					...(mentions
+						? { bot_mentions: botMentions(mentions, text ?? '') }
+						: {}),
 					...(values['client-id']
 						? { client_id: uuid(String(values['client-id']), '--client-id') }
 						: {}),
@@ -479,6 +530,11 @@ export async function parseChatCommand(
 				throw new Error('Use --title on part zero with at most 120 characters.')
 			const layout = values['audio-layout']
 			const source = values['source-stream']
+			const voice = values['voice-target'] as Array<string> | undefined
+			if (voice && (index || !file || values.final))
+				throw new Error(
+					'Use --voice-target with --cues-file on live part zero without --final.',
+				)
 			if (
 				layout &&
 				(index !== 0 ||
@@ -507,6 +563,7 @@ export async function parseChatCommand(
 						source_stream_id: uuid(String(source), 'source stream ID'),
 					}),
 					...(Boolean(file) && { cues: transcriptLines(String(file)) }),
+					...(voice && { voice_targets: botMentions(voice) }),
 					final: values.final === true,
 				},
 			}

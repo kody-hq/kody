@@ -8,7 +8,8 @@ import {
 	type D1Migration,
 } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { readMessagePreview } from './message-preview.ts'
 import { createMcpCallerContext, toMcpCallerContextWire } from '#mcp/context.ts'
 import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import { accessRevokeCapability } from '#mcp/capabilities/access/access-grants.ts'
@@ -1346,6 +1347,65 @@ test('a transcript preserves its recording thread and distinguishes a speaker cl
 	).toBe(false)
 })
 
+test('an MCP reader keeps the latest meeting cues and a complete reply when linked transcripts exceed the tool limit', async () => {
+	const { as, room_id, room, event, read } = await setup()
+	const source_stream_id = crypto.randomUUID()
+	const audio = await room.upload(await chatAccess(as('host'), room_id), {
+		room_id,
+		upload_id: crypto.randomUUID(),
+		name: 'Meeting',
+		media_type: 'audio/wav',
+		offset: 0,
+		content: btoa('audio'),
+		final: true,
+	})
+	const recording = await event('host', {
+		type: 'stream',
+		stream_id: source_stream_id,
+		index: 0,
+		final: true,
+		attachment_id: audio.id,
+	})
+	const thread_id = recording.sequence
+	for (let producer = 0; producer < 6; producer++)
+		await event('bot', {
+			type: 'stream',
+			stream_id: crypto.randomUUID(),
+			source_stream_id,
+			index: 0,
+			final: true,
+			cues: Array.from({ length: 8 }, (_, i) => ({
+				start_ms: i * 1000,
+				end_ms: (i + 1) * 1000,
+				text: String(producer) + '海'.repeat(999),
+				speaker: { kind: 'unknown' as const },
+			})),
+		})
+	const reply = await event('host', {
+		type: 'send',
+		thread_id,
+		text: 'What did we decide?',
+	})
+	const full = (await read('bot', { thread_id })).threadTranscripts!
+	expect(full).toHaveLength(6)
+	const page = await readChat(
+		{ ...as('bot'), openApiPrincipal: { kind: 'mcp' } },
+		{ room_id, thread_id },
+	)
+	expect(
+		new TextEncoder().encode(JSON.stringify(page)).length,
+	).toBeLessThanOrEqual(102_400)
+	expect(page.events).toEqual([reply])
+	expect(page.cursor).toBe(reply.sequence)
+	expect(page).toMatchObject({
+		omitted: expect.arrayContaining(['threadTranscripts']),
+	})
+	expect(page.threadTranscripts?.length).toBeGreaterThan(0)
+	expect(page.threadTranscripts).toEqual(
+		full.slice(-page.threadTranscripts!.length),
+	)
+})
+
 test('long standalone transcripts use bounded, gap-free pages and reject backwards timestamps', async () => {
 	const { as, room_id, event } = await setup()
 	const stream_id = crypto.randomUUID()
@@ -1989,6 +2049,15 @@ test('a text publisher can post, without gaining presence, automation, pings, at
 	]
 	for (const [action, permission] of denials)
 		await expect(send(action)).rejects.toThrow(permission)
+	// A large draft still requires both kinds of mention permission.
+	const handles = Array.from({ length: 105 }, (_, index) => '@person-' + index)
+	await expect(
+		writeChat(botWith('chat:write', 'chat:mention'), {
+			room_id,
+			type: 'send',
+			text: [...handles, '@team/design'].join(' '),
+		}),
+	).rejects.toThrow('chat:mention_team')
 	const after = await read('host', { after: before.cursor })
 	expect(after.events).toEqual([root.event])
 	expect(
@@ -2536,6 +2605,321 @@ test('an explicit Read invitation stays view-only on re-invite, including during
 	} finally {
 		socket.close()
 	}
+})
+
+test('a person who leaves keeps a reserved handle on every roster, including private sender lists', async () => {
+	const { partner, invite, command, read, event } = await setup()
+	await invite()
+	await command('partner', { type: 'join' })
+	const person = (await read('partner')).self
+	await command('host', {
+		type: 'control',
+		action: 'trust',
+		participant_id: person.id,
+	})
+	await command('partner', { type: 'control', action: 'leave' })
+	await command('bot', { type: 'join', name: partner.username })
+	const bot = await read('bot')
+	const otherView = await read('partner')
+	expect(otherView.participants.some((p) => p.actor.id === person.id)).toBe(
+		false,
+	)
+	const roster = (await read('host')).participants
+	expect(roster.some((p) => p.actor.id === person.id)).toBe(true)
+	const handle = roster.find((p) => p.actor.id === bot.self.id)?.botHandle
+	expect(handle).toBeTruthy()
+	expect(handle).not.toBe(person.username)
+	expect(
+		otherView.participants.find((p) => p.actor.id === bot.self.id)?.botHandle,
+	).toBe(handle)
+	await expect(
+		event('host', {
+			type: 'send',
+			text: '@' + person.username,
+			bot_mentions: [{ handle: person.username, participant_id: bot.self.id }],
+		}),
+	).rejects.toThrow(/bot mention/)
+	await event('host', {
+		type: 'send',
+		text: '@' + handle,
+		bot_mentions: [{ handle: handle!, participant_id: bot.self.id }],
+	})
+})
+
+test('changing a room name preserves sender identity, owner preferences and exactly addressed bots', async () => {
+	const { room_id, host, as, botWith, read, command, event } = await setup()
+	await expect(
+		command('host', { type: 'join', name: 'Substitute' }),
+	).rejects.toThrow(/agent/)
+	await expect(
+		writeChat(botWith(), { type: 'join', room_id, name: 'Observer' }),
+	).rejects.toThrow(/presence/)
+	await command('bot', { type: 'join', name: 'Marley' })
+	const first = await read('bot')
+	const id = first.self.id
+	expect(first.self).toMatchObject({
+		kind: 'agent',
+		name: 'Marley',
+		username: host.username,
+	})
+	expect(first.participants.find((p) => p.actor.id === id)?.botHandle).toBe(
+		'marley',
+	)
+	expect(first.accountActorId).toBe((await read('host')).self.id)
+	await command('host', {
+		type: 'control',
+		action: 'trust',
+		participant_id: id,
+	})
+	await command('bot', { type: 'join' })
+	const message = await event('bot', { type: 'send', text: 'I’m here.' })
+	expect(message.actor).toMatchObject({ name: 'Marley', id })
+	const request = {
+		type: 'send' as const,
+		text: '@Marley, summarize the discussion.',
+		bot_mentions: [{ handle: 'marley', participant_id: id }],
+		client_id: crypto.randomUUID(),
+	}
+	await expect(
+		writeChat(as('host', ['chat:read', 'chat:write']), { ...request, room_id }),
+	).rejects.toThrow(/mention/)
+	const sent = await event('host', request)
+	expect(sent).toMatchObject({ botMentions: request.bot_mentions })
+	expect(
+		(await read('bot', { notifications_only: true })).events.map(
+			(e) => e.sequence,
+		),
+	).toEqual([sent.sequence])
+	await command('bot', { type: 'join', name: 'Meeting helper' })
+	const renamed = await read('bot')
+	expect(renamed.self).toMatchObject({ id, name: 'Meeting helper' })
+	expect(renamed.participants.find((p) => p.actor.id === id)?.botHandle).toBe(
+		'meeting-helper',
+	)
+	expect(renamed.trustedActorIds).toContain(id)
+	expect(
+		renamed.events.find((e) => e.sequence === message.sequence)?.actor.name,
+	).toBe('Marley')
+	expect(await event('host', request)).toEqual(sent)
+	await expect(
+		event('host', { ...request, client_id: crypto.randomUUID() }),
+	).rejects.toThrow(/bot mention/)
+	await expect(
+		event('host', { ...request, bot_mentions: undefined }),
+	).rejects.toThrow(/different message/)
+})
+
+test('a public link cache hit still needs a saved message and current room access', async () => {
+	const { room_id, host, as, event, invite, partner, visitor } = await setup()
+	const url = 'https://example.com/' + crypto.randomUUID()
+	await invite()
+	const root = await event('host', { type: 'send', text: 'Discuss here' })
+	const reply = await event('host', {
+		type: 'send',
+		text: url + '?utm_source=share#post',
+		thread_id: root.sequence,
+	})
+	const cursor = { room_id, sequence: reply.sequence, slot: 0 }
+	using upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
+		async () =>
+			new Response('<title>Reference</title>', {
+				headers: { 'content-type': 'text/html' },
+			}),
+	)
+	await expect(
+		readMessagePreview(as('host'), host.userId, { ...cursor, slot: 1 }),
+	).resolves.toBeNull()
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			sequence: reply.sequence + 1,
+		}),
+	).resolves.toBeNull()
+	expect(upstream).not.toHaveBeenCalled()
+	await expect(
+		readMessagePreview(as('host'), host.userId, cursor),
+	).resolves.toEqual({ title: 'Reference' })
+	await expect(
+		readMessagePreview(as('partner'), partner.userId, cursor),
+	).resolves.toEqual({ title: 'Reference' })
+	await expect(
+		readMessagePreview(as('visitor'), visitor.userId, cursor),
+	).rejects.toThrow(/chat:read|room unavailable/i)
+	expect(upstream).toHaveBeenCalledExactlyOnceWith(
+		new URL(url),
+		expect.objectContaining({ redirect: 'manual' }),
+	)
+})
+
+test('a spoken request can cross part boundaries without ordinary speech consuming the cooldown', async () => {
+	const { read, command, event } = await setup()
+	await command('bot', { type: 'join', name: 'Marley' })
+	const bot = await read('bot')
+	const voice_targets = [{ handle: 'marley', participant_id: bot.self.id }]
+	const stream_id = crypto.randomUUID()
+	const say = (index: number, text: string) =>
+		event('host', {
+			type: 'stream',
+			stream_id,
+			index,
+			final: false,
+			...(index === 0 ? { voice_targets } : {}),
+			cues: [
+				{
+					text,
+					start_ms: index * 1000,
+					end_ms: (index + 1) * 1000,
+					speaker: {
+						kind: 'provider',
+						provider: 'Meet',
+						id: 'one',
+						name: 'Ada',
+					},
+				},
+			],
+		})
+	expect(
+		await say(0, 'Marley, Priya and I already reviewed the plan.'),
+	).not.toHaveProperty('botMentions')
+	expect(await say(1, 'Hey Marley,')).not.toHaveProperty('botMentions')
+	expect(await say(2, 'can you recap?')).toMatchObject({
+		botMentions: voice_targets,
+	})
+	const alerts = await read('bot', { notifications_only: true })
+	expect(alerts.events).toMatchObject([
+		{ index: 2, botMentions: voice_targets },
+	])
+})
+
+test('only live direct speech to a selected bot wakes it and its mention resolves to the right thread and caption', async () => {
+	const { room_id, read, command, event, as, botWith } = await setup()
+	await command('bot', { type: 'join', name: 'Marley' })
+	const bot = await read('bot')
+	const voice_targets = [{ handle: 'marley', participant_id: bot.self.id }]
+	const stream_id = crypto.randomUUID()
+	const part = (index: number, text: string) => ({
+		type: 'stream' as const,
+		stream_id,
+		index,
+		final: false,
+		cues: [
+			{
+				start_ms: index * 1000,
+				end_ms: (index + 1) * 1000,
+				text,
+				speaker: {
+					kind: 'provider' as const,
+					provider: 'test',
+					id: '7',
+					name: 'Marley',
+				},
+			},
+		],
+	})
+	const first = { ...part(0, 'Marley left notes.'), voice_targets }
+	await expect(
+		writeChat(as('host', ['chat:read', 'chat:transcribe']), {
+			room_id,
+			...first,
+		}),
+	).rejects.toThrow(/mention/)
+	await expect(event('host', { ...first, final: true })).rejects.toThrow(
+		/first live/,
+	)
+	const root = await event('host', first)
+	expect(root).not.toHaveProperty('voice_targets')
+	expect(root).not.toHaveProperty('botMentions')
+	await expect(
+		event('host', { ...first, voice_targets: undefined }),
+	).rejects.toThrow(/different content/)
+	const actual = part(1, 'Hey Marley, could you summarize?')
+	const cue = await event('host', actual)
+	expect(cue).toMatchObject({
+		botMentions: voice_targets,
+		threadId: root.sequence,
+		trust: 'untrusted',
+	})
+	expect(await event('host', actual)).toEqual(cue)
+	const acknowledge = {
+		type: 'activity',
+		state: 'acknowledged',
+		sequence: cue.sequence,
+		thread_id: root.sequence,
+	} as const
+	await expect(
+		command('bot', { ...acknowledge, thread_id: undefined }),
+	).rejects.toThrow(/spoken mention/)
+	await expect(
+		command('bot', { ...acknowledge, sequence: root.sequence }),
+	).rejects.toThrow(/spoken mention/)
+	await expect(
+		writeChat(botWith('chat:presence', 'chat:activity'), {
+			room_id,
+			...acknowledge,
+		}),
+	).rejects.toThrow(/spoken mention/)
+	await expect(command('bot', acknowledge)).resolves.toMatchObject({
+		activity: {
+			state: 'acknowledged',
+			sequence: cue.sequence,
+			threadId: root.sequence,
+		},
+	})
+	await command('bot', { ...acknowledge, state: 'responding' })
+	const repeated = await event('host', part(2, 'Marley, please recap.'))
+	expect(repeated).not.toHaveProperty('botMentions')
+	const notice = await read('bot', {
+		notifications_only: true,
+		after: root.sequence,
+	})
+	expect(notice.events.map((e) => e.sequence)).toEqual([cue.sequence])
+	expect(notice.unreadCount).toBe(1)
+	expect((await read('host', { notifications_only: true })).events).toEqual([])
+	const limited = await readChat(botWith('chat:subscribe'), {
+		room_id,
+		notifications_only: true,
+		after: root.sequence,
+	})
+	expect(limited.events).toEqual([])
+	expect(limited.unreadCount).toBe(0)
+	const redacted = await readChat(botWith(), {
+		room_id,
+		after: root.sequence,
+		limit: 1,
+	})
+	expect(redacted.events[0]).not.toHaveProperty('botMentions')
+	expect(redacted.events[0]).not.toHaveProperty('cues')
+	const context = await readChatStream(as('bot'), {
+		room_id,
+		stream_id,
+		from: 0,
+		limit: 2,
+	})
+	expect(context.parts.map((e) => e.sequence)).toEqual([
+		root.sequence,
+		cue.sequence,
+	])
+	await event('bot', {
+		type: 'send',
+		thread_id: root.sequence,
+		text: 'Here is the recap.',
+	})
+	const thread = await read('bot', { thread_id: root.sequence })
+	expect(thread.events).toMatchObject([{ text: 'Here is the recap.' }])
+	expect(thread.threadTranscripts).toMatchObject([
+		{ index: 2, streamId: stream_id },
+	])
+	await event('host', { type: 'stream', stream_id, index: 3, final: true })
+	expect(
+		(await read('bot', { thread_id: root.sequence })).threadTranscripts,
+	).toMatchObject([{ index: 2 }])
+	const quiet = await event('host', {
+		...actual,
+		stream_id: crypto.randomUUID(),
+		index: 0,
+		final: true,
+	})
+	expect(quiet).not.toHaveProperty('botMentions')
 })
 
 test('the inbox lists every workspace a person can chat in, newest conversation first, with their own unread count', async () => {

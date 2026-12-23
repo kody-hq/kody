@@ -12,6 +12,7 @@ import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { Input } from '../../components/input.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
+import { MentionName } from './mention-name.tsx'
 import { actorDetails, muted } from './shared.tsx'
 
 type Entry = Extract<ChatEvent, { type: 'media' }>
@@ -234,7 +235,9 @@ export function ArchivedConversation({
 				{archive.date && <time dateTime={archive.date}>{archive.date}</time>}
 				<span>
 					Imported by{' '}
-					<bdi title={actorDetails(event.actor)}>{event.actor.name}</bdi>
+					<span title={actorDetails(event.actor)}>
+						<MentionName actor={event.actor} />
+					</span>
 				</span>
 			</Inline>
 			<strong>

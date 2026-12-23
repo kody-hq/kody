@@ -1,5 +1,6 @@
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { uploadChatFile } from './attachments.tsx'
+import { LocalCaptions, type CaptionRequest } from './local-captions.ts'
 import { performChatAction } from './session.ts'
 
 export type BroadcastSource = 'audio' | 'camera' | 'tab'
@@ -27,6 +28,7 @@ export class ChatBroadcast {
 	private mix?: AudioContext
 	private part = 0
 	private recorder?: MediaRecorder
+	private captions?: LocalCaptions
 	private source?: MediaStream
 	private stopping = false
 
@@ -119,9 +121,23 @@ export class ChatBroadcast {
 		])
 	}
 
-	async start(kind: BroadcastSource, includeMic = false) {
+	async start(
+		kind: BroadcastSource,
+		includeMic = false,
+		captions?: CaptionRequest,
+		// A tab can stay in preview while its room permissions change.
+		actions = this.room.actions,
+	) {
 		if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined')
 			throw new Error('Live recording needs a browser with recording support.')
+		if (captions) {
+			if (
+				actions.includes('transcribe') &&
+				(!captions.voiceTargets.length || actions.includes('mention'))
+			)
+				this.captions = new LocalCaptions(this.room, this.id, captions)
+			else captions.failed('Check your transcription and mention access.')
+		}
 		const video = kind !== 'audio'
 		const source =
 			kind === 'tab'
@@ -184,12 +200,15 @@ export class ChatBroadcast {
 		}
 		recorder.onerror = () => this.fail('The device stopped recording.')
 		recorder.onstop = () => {
+			this.captions?.stop()
 			this.release()
 			void this.pending
 				.then(async () => {
 					if (this.abort.signal.aborted) return
 					if (!this.part) throw new Error('No media was recorded.')
 					await this.append(undefined, true)
+					await this.captions?.finish()
+					if (this.abort.signal.aborted) return
 					this.abort.abort()
 					this.finished()
 				})
@@ -197,6 +216,7 @@ export class ChatBroadcast {
 		}
 		for (const track of source.getTracks()) track.onended = () => this.stop()
 		recorder.start(1_250)
+		this.captions?.start(source.getAudioTracks()[0])
 		return source
 	}
 
@@ -215,10 +235,21 @@ export class ChatBroadcast {
 		if (
 			!('event' in receipt) ||
 			receipt.event.type !== 'media' ||
+			receipt.event.streamId !== this.id ||
 			receipt.event.index !== this.part
 		)
 			throw new Error('The recording could not be saved.')
 		this.part++
+		if (this.part === 1 && !this.abort.signal.aborted)
+			this.captions?.recordingCommitted()
+	}
+
+	retainCaptionTargets(bots: ReadonlyMap<string, { id: string }>) {
+		this.captions?.retainTargets(bots)
+	}
+
+	revokeCaptions() {
+		this.captions?.fail('Caption or spoken callout access changed.')
 	}
 
 	private release() {
@@ -252,6 +283,7 @@ export class ChatBroadcast {
 			return
 		}
 		this.stopping = true
+		this.captions?.stop()
 		if (this.recorder && this.recorder.state !== 'inactive')
 			this.recorder.stop()
 		this.release()
@@ -259,6 +291,7 @@ export class ChatBroadcast {
 
 	dispose() {
 		this.abort.abort()
+		this.captions?.dispose()
 		this.stop()
 	}
 }

@@ -5,10 +5,12 @@ import type {
 	ChatReadInput,
 } from '#universal/kody-chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type { ChatPublisher, ChatViewer } from './access.ts'
 import { ChatInbox } from './inbox.ts'
 import { ChatOutbox } from './outbox.ts'
 import {
+	finishedCaptions,
 	initializeChatLedger,
 	transcriptFilter,
 	threadFilter,
@@ -19,9 +21,17 @@ import {
 export type RoomRead = ChatReadInput & { transcript?: boolean }
 
 type Answer = Extract<ChatEvent, { type: 'answer' }>
+type Media = Extract<ChatEvent, { type: 'media' }>
 type Stored = { event: string }
 const maxPageBytes = 512 * 1024
 const encoder = new TextEncoder()
+
+// A pre-callout reader strips cues but would pass through an unknown field on
+// the event. Keep spoken targets separate and restore them by primary key
+// before applying page byte limits. Ordinary messages need no extra lookup.
+export const recordedEvent = `CASE WHEN e.kind='media' THEN coalesce(
+	(SELECT json_set(e.event,'$.botMentions',json(targets)) FROM voice_callouts WHERE sequence=e.sequence),
+	e.event) ELSE e.event END AS event`
 
 /** A normal room reader can see that a meeting exists and discuss it. Only
  * stream readers get captions and part references on any transport. */
@@ -33,6 +43,8 @@ export function visibleChatEvent(
 		return event
 	const summary = { ...event, attachment: null }
 	delete summary.cues
+	delete summary.captionPreview
+	delete summary.botMentions
 	if (event.archive)
 		summary.archive = { date: event.archive.date, source: event.archive.source }
 	return summary
@@ -58,10 +70,7 @@ export class ChatHistory {
 	}
 
 	private hydrate(events: Array<ChatEvent>, viewer?: ChatViewer) {
-		const roots = new Map<
-			number,
-			Array<ChatMessage | Extract<ChatEvent, { type: 'media' }>>
-		>()
+		const roots = new Map<number, Array<ChatMessage | Media>>()
 		for (const item of events) {
 			if (item.type === 'message' && !item.threadId)
 				roots.set(item.sequence, [item])
@@ -146,22 +155,103 @@ export class ChatHistory {
 			.one().replies
 	}
 
+	/** A recording may outlive multiple producers. Merge one indexed final
+	 * per linked stream with the room's at most 16 open stream tails. */
+	private linkedCaptions(streamId: string) {
+		return this.sql
+			.exec<Stored>(
+				`SELECT sequence,${recordedEvent} FROM events e WHERE ${finishedCaptions}
+				 AND json_extract(event,'$.sourceStreamId')=?
+				 UNION ALL
+				 SELECT e.sequence,${recordedEvent} FROM streams s
+				 CROSS JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
+				 CROSS JOIN events e ON e.sequence=p.sequence
+				 WHERE s.ended=0 AND json_extract(e.event,'$.sourceStreamId')=?
+				 ORDER BY sequence DESC LIMIT 8`,
+				streamId,
+				streamId,
+			)
+			.toArray()
+			.reverse()
+			.map(({ event }) => JSON.parse(event) as Media)
+	}
+
+	// Only the terminal part may be empty. Keep its ordering, but return
+	// the preceding cue's real sequence and index for chatStreamRead.
+	private lastCuePart(tail: Media) {
+		if (tail.cues?.length || !tail.final || !tail.index) return tail
+		const { event } = this.sql
+			.exec<Stored>(
+				`SELECT ${recordedEvent} FROM stream_parts p JOIN events e ON e.sequence=p.sequence
+				 WHERE p.stream=? AND p.part=?`,
+				tail.streamId,
+				tail.index - 1,
+			)
+			.one()
+		// Preserve the real cue coordinates and expose the stream's end
+		// state only on this thread projection. Raw history stays unchanged.
+		return {
+			...(JSON.parse(event) as Media),
+			final: true,
+			interrupted: tail.interrupted,
+		}
+	}
+
 	private readRoot(sequence: number, viewer?: ChatViewer) {
 		const root = this.root(sequence)
 		let event = root
+		const threadTranscripts: Array<Media> = []
 		if (root.type === 'media') {
 			const row = this.sql
 				.exec<Stored>(
-					`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
+					`SELECT ${recordedEvent} FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index
  JOIN events e ON e.sequence=p.sequence WHERE s.id=?`,
 					root.streamId,
 				)
 				.one()
 			event = JSON.parse(row.event) as typeof root
 			event.threadId = sequence
+			if (!root.archive && viewer?.room.actions?.includes('read_stream')) {
+				const tails = root.cues ? [event] : this.linkedCaptions(root.streamId)
+				for (const tail of tails) {
+					const part = this.lastCuePart(tail)
+					if (!part.cues?.length || part.archive) continue
+					part.threadId ??= sequence
+					if (part.threadId === sequence) threadTranscripts.push(part)
+				}
+			}
 		}
-		this.hydrate([event], viewer)
-		return event
+		this.hydrate([event, ...threadTranscripts], viewer)
+		return {
+			threadRoot: event,
+			...(threadTranscripts.length > 0 && { threadTranscripts }),
+		}
+	}
+
+	// One indexed lookup per visible closing marker, in a single query. Only
+	// website history needs a short last line. No cues move between parts.
+	private captionPreviews(events: Array<ChatEvent>) {
+		const terminal = new Map<string, Media>()
+		for (const item of events)
+			if (
+				item.type === 'media' &&
+				item.mediaType === chatTranscriptType &&
+				item.final &&
+				item.index &&
+				!item.cues
+			)
+				terminal.set(item.streamId, item)
+		if (!terminal.size) return
+		for (const { stream, line } of this.sql.exec<{
+			stream: string
+			line: string | null
+		}>(
+			"SELECT s.id AS stream, substr(json_extract(e.event,'$.cues[#-1].text'),1,180) AS line FROM json_each(?) ids " +
+				'CROSS JOIN streams s ON s.id=ids.value CROSS JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index-1 ' +
+				'CROSS JOIN events e ON e.sequence=p.sequence',
+			JSON.stringify([...terminal.keys()]),
+		))
+			if (line) terminal.get(stream)!.captionPreview = line
 	}
 
 	page(
@@ -181,7 +271,7 @@ export class ChatHistory {
 		const filter =
 			input.notifications_only && viewer ? this.inbox.filter(viewer) : null
 		const root = input.thread_id
-		const threadRoot = root ? this.readRoot(root, viewer) : undefined
+		const context = root ? this.readRoot(root, viewer) : undefined
 		const transcript = input.transcript && !forward && !filter
 		const boundary = after ?? before ?? Number.MAX_SAFE_INTEGER
 		// Keep the main feed indexed even if a meeting generates thousands of
@@ -189,18 +279,18 @@ export class ChatHistory {
 		const main = transcript && !root
 		const cursor = main
 			? this.sql.exec<Stored>(
-					`SELECT event FROM (
- SELECT sequence,event FROM events WHERE sequence < ? AND (${transcriptFilter})
+					`SELECT ${recordedEvent} FROM (
+ SELECT sequence,kind,event FROM events WHERE sequence < ? AND (${transcriptFilter})
  UNION ALL
- SELECT t.latest AS sequence,e.event FROM threads t CROSS JOIN events e ON e.sequence=t.latest WHERE t.latest < ?
+ SELECT t.latest AS sequence,e.kind,e.event FROM threads t CROSS JOIN events e ON e.sequence=t.latest WHERE t.latest < ?
  ORDER BY sequence DESC LIMIT ?
- )`,
+ ) e`,
 					boundary,
 					boundary,
 					limit + 1,
 				)
 			: this.sql.exec<Stored>(
-					`SELECT event FROM events WHERE sequence ${forward ? '>' : '<'} ?
+					`SELECT ${recordedEvent} FROM events e WHERE sequence ${forward ? '>' : '<'} ?
  ${filter ? 'AND ' + filter.sql : ''}
  ${root ? 'AND ' + threadFilter + " AND json_extract(event,'$.threadId')=?" : ''}
  ${transcript ? "AND kind='message'" : ''}
@@ -226,10 +316,12 @@ export class ChatHistory {
 		}
 		if (!forward) events.reverse()
 		this.hydrate(events, viewer)
+		if (main && viewer?.room.actions.includes('read_stream'))
+			this.captionPreviews(events)
 		const last = events.at(-1)?.sequence
 		return {
 			events,
-			...(threadRoot && { threadRoot }),
+			...context,
 			hasMore,
 			// A filtered reader must also make progress across an empty page of unrelated events.
 			cursor:
@@ -257,19 +349,20 @@ export class ChatHistory {
 	activeStreams() {
 		const rows = this.sql
 			.exec<Stored>(
-				`SELECT e.event FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index JOIN events e ON e.sequence=p.sequence WHERE s.ended=0 ORDER BY e.sequence`,
+				`SELECT ${recordedEvent} FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=s.last_index JOIN events e ON e.sequence=p.sequence WHERE s.ended=0 ORDER BY e.sequence`,
 			)
 			.toArray()
-		const streams = rows.map(
-			({ event }) => JSON.parse(event) as Extract<ChatEvent, { type: 'media' }>,
-		)
+		const streams = rows.map(({ event }) => JSON.parse(event) as Media)
 		this.hydrate(streams)
 		return streams
 	}
 
 	event(sequence: number) {
 		const row = this.sql
-			.exec<Stored>('SELECT event FROM events WHERE sequence=?', sequence)
+			.exec<Stored>(
+				`SELECT ${recordedEvent} FROM events e WHERE sequence=?`,
+				sequence,
+			)
 			.toArray()[0]
 		if (!row)
 			throw new McpCallerError('That event does not exist in this room.')
@@ -286,7 +379,7 @@ export class ChatHistory {
 	receipt(actor: ChatActor, key: string) {
 		const row = this.sql
 			.exec<Stored>(
-				'SELECT event FROM events WHERE author=? AND receipt=?',
+				`SELECT ${recordedEvent} FROM events e WHERE author=? AND receipt=?`,
 				actor.id,
 				key,
 			)
@@ -300,14 +393,21 @@ export class ChatHistory {
 		receipt?: string,
 		targets: Array<string> = [],
 	) {
+		const spoken = event.type === 'media' && event.botMentions
 		this.sql.exec(
 			'INSERT INTO events(sequence,author,kind,event,receipt) VALUES (?,?,?,?,?)',
 			event.sequence,
 			event.actor.id,
 			event.type,
-			JSON.stringify(event),
+			JSON.stringify(spoken ? { ...event, botMentions: undefined } : event),
 			receipt ?? null,
 		)
+		if (spoken)
+			this.sql.exec(
+				'INSERT INTO voice_callouts(sequence,targets) VALUES (?,?)',
+				event.sequence,
+				JSON.stringify(spoken),
+			)
 		const alerts =
 			viewer.userId === null
 				? { targeted: [], all: [] }

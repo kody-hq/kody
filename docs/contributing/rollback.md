@@ -363,6 +363,38 @@ profiles usable on older releases. Once multi-endpoint support has shipped,
 prefer Path B and retain the `endpoints` reader, even if no such profiles exist
 when recovery starts.
 
+### (f) The target predates exact Chat bot mentions
+
+Once rooms can address individual bots, keep the
+[ChatRoom publisher and origin dispatcher from #6700](https://github.com/kody-hq/kody/pull/6700)
+or compatible versions on both Workers. Use Path B if either target predates
+`recipientActors` or `has_callout`.
+
+An empty package events queue does not prove the rooms have finished sending.
+Each room keeps pending bot mentions, mixed recipient batches and marked
+transcript notices in `routed_outbox`. An older publisher can drain the ordinary
+outbox without touching these rows. If it consumed the alarm, the compatible
+publisher schedules a retry when the room next wakes. After restoring both
+Workers, open affected rooms or use an authorized `chatRead` to wake them.
+
+Once a notice reaches the queue, an older consumer can acknowledge it without
+waking the bot, deliver only the account portion of a mixed mention, or drop the
+marker on a transcript. Packages filtering on `has_callout: true` then skip that
+part and eligible MCP callbacks lose the callout marker. Never substitute an
+account recipient for a named bot.
+
+An older ChatRoom can also accept new captions on an open stream without
+checking its selected bots. Those parts have no recorded callouts or queued
+mentions. A cursor catch-up recovers the words alone. Ask the speaker to repeat
+a missed request in writing before acting on it.
+
+If automatic recovery crossed this boundary, record the affected interval.
+Restore compatible Workers through CI and verify one exact mention and one
+filtered transcript delivery in a test room. Eligible bots can catch up from
+their last room cursor with `chatRead` and `chatStreamRead`. Restoring the
+Workers does not replay acknowledged notices. Reconcile missed requests against
+existing replies before taking action.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.

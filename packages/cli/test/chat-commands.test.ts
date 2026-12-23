@@ -16,11 +16,13 @@ test('chat help is available offline for the family and individual commands', as
 		[['chat', '--help'], /kody chat list/],
 		[['chat', '--help'], /Experimental.*chat/i],
 		[['help', 'chat', 'tail'], /NDJSON.*cursor/],
+		[['chat', 'join', '--help'], /--name Marley/],
 		[
 			['chat', 'activity', '--help'],
 			/acknowledged\|responding\|idle.*--sequence.*--thread/,
 		],
 		[['chat', 'send', '--help'], /@alex @team\/design/],
+		[['chat', 'send', '--help'], /--mention-bot <handle>=<participant-id>/],
 		[['chat', 'read', '--help'], /--include-trust/],
 		[['chat', 'subscribe', '--help'], /all\|mentions\|muted/],
 		[['chat', 'stream-read', '--help'], /--from <index>/],
@@ -118,10 +120,7 @@ test('read shows attributed content, presence, and a cursor without private trus
 	const human = await run(['read', roomId])
 	assert.equal(human.code, 0, human.stderr)
 	assert.match(human.stdout, /online.*agent @alex.*participant_1/)
-	assert.match(
-		human.stdout,
-		/#42.*\[untrusted\].*agent @alex.*cli.*participant_1/,
-	)
+	assert.match(human.stdout, /#42.*agent @alex.*cli.*participant_1/)
 	assert.match(human.stdout, /#42.*Ready\?.*preview\.png.*Yes \| No/)
 	assert.match(human.stdout, /Cursor 42/)
 	assert.ok(!human.stdout.includes('\u001b'))
@@ -448,6 +447,29 @@ test('timed cues preserve an explicit recording link and escape untrusted labels
 	])
 	assert.equal(uploaded.code, 0)
 	assert.equal(calls[1]?.params.audio_layout, 'tab-mic')
+	const target = 'marley=' + 'a'.repeat(32)
+	const voice = [...command.slice(0, -1), '--voice-target', target]
+	assert.equal((await run(voice)).code, 0)
+	assert.deepEqual(calls[2]?.params.voice_targets, [
+		{ handle: 'marley', participant_id: 'a'.repeat(32) },
+	])
+	for (const invalid of [
+		[...voice, '--final'],
+		[...voice, '--voice-target', target],
+		[...voice.slice(0, -1), 'invalid'],
+		['stream', roomId, clientId, '0', fileId, '--voice-target', target],
+		[
+			'stream',
+			roomId,
+			clientId,
+			'1',
+			'--cues-file',
+			path,
+			'--voice-target',
+			target,
+		],
+	])
+		assert.equal((await run(invalid)).code, 1)
 	writeFileSync(path, '[]')
 	assert.equal((await run(command)).code, 1)
 	assert.equal(
@@ -469,7 +491,7 @@ test('timed cues preserve an explicit recording link and escape untrusted labels
 		).code,
 		1,
 	)
-	assert.equal(calls.length, 2)
+	assert.equal(calls.length, 3)
 })
 test('import keeps past transcripts separate from timed cues and live posts', async (t) => {
 	const archive = { source: 'Field recorder', date: '2026-11-23' }

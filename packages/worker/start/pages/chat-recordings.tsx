@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { useCallback, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { toast } from '#client/toast.ts'
 import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type { ChatEvent, ChatSnapshot } from '#universal/kody-chat.ts'
 import {
@@ -13,18 +14,27 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
+import { MediaPlayer } from '../components/media-player.tsx'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
+import {
+	MentionDetails,
+	MentionName,
+	DismissOnMention,
+} from './chat/mention-name.tsx'
 import { ArchivedConversation } from './chat/archive.tsx'
 import { Captions } from './chat/captions.tsx'
-import { bindChatPlayer } from './chat/attachments.tsx'
 import { ChatBroadcast, type BroadcastSource } from './chat/broadcast.ts'
+import { LocalCaptionControls } from './chat/local-captions-controls.tsx'
+import type { CaptionSettings } from './chat/local-captions.ts'
+import { joinedBots } from './chat/mentions.tsx'
 import {
 	chatIcon,
 	ChatError,
 	actorDetails,
+	useRoomActor,
 	muted,
 	narrowChat,
 } from './chat/shared.tsx'
@@ -32,42 +42,19 @@ import {
 type MediaEvent = Extract<ChatEvent, { type: 'media' }>
 
 export function Recording({
+	compact,
 	event,
 	transcript,
 	room,
 }: {
 	event: MediaEvent
+	compact?: boolean
 	transcript?: MediaEvent
 	room: ChatSnapshot['room']
 }) {
 	const { orgSlug, id: roomId } = room
-	const [failed, setFailed] = useState(false)
-	const player = useRef<HTMLMediaElement | null>(null)
-	const bindPlayer = useCallback((node: HTMLMediaElement | null) => {
-		player.current = node
-		const release = bindChatPlayer(node)
-		return () => {
-			player.current = null
-			release?.()
-		}
-	}, [])
-	const [playError, setPlayError] = useState(false)
-	async function playFrom(ms?: number) {
-		const media = player.current
-		if (!media) return
-		try {
-			const seconds = ms === undefined ? media.currentTime : ms / 1000
-			setPlayError(false)
-			if (failed) {
-				setFailed(false)
-				media.load()
-			}
-			if (Number.isFinite(seconds)) media.currentTime = seconds
-			await media.play()
-		} catch {
-			setPlayError(true)
-		}
-	}
+	const actor = useRoomActor(event.actor)
+	const playFrom = useRef<(ms: number) => Promise<void>>(null)
 	const type = (
 		event.mediaType ??
 		event.attachment?.mediaType ??
@@ -81,6 +68,7 @@ export function Recording({
 	if (canRead && type === chatTranscriptType)
 		return (
 			<Captions
+				compact={compact}
 				key={event.streamId}
 				event={event}
 				orgSlug={orgSlug}
@@ -95,16 +83,7 @@ export function Recording({
 			? transcript
 			: undefined
 	const url = `/chat-assets/${encodeURIComponent(orgSlug)}/${roomId}/${event.streamId}?stream=1`
-	const label = `${event.actor.name}’s ${video ? 'video' : 'audio'} ${event.final ? 'recording' : 'broadcast'}`
-	const props = {
-		src: url,
-		ref: bindPlayer,
-		'aria-label': label,
-		controls: true,
-		hidden: failed,
-		preload: 'none' as const,
-		onError: () => setFailed(true),
-	}
+	const label = `${actor.name}’s ${video ? 'video' : 'audio'} ${event.final ? 'recording' : 'broadcast'}`
 	return (
 		<Stack gap="xs" css={{ maxWidth: '100%', overflowWrap: 'anywhere' }}>
 			{event.title ? (
@@ -115,11 +94,11 @@ export function Recording({
 			<Inline gap="sm" css={{ fontSize: typography.fontSize.sm }}>
 				{chatIcon(video ? 'camera' : playable ? 'mic' : 'paperclip', 16)}
 				<strong title={actorDetails(event.actor)}>
-					<bdi>{event.actor.name}</bdi>
+					<MentionName actor={event.actor} />
 				</strong>
 				<span css={muted}>
 					{event.actor.kind === 'agent' ? 'Agent' : 'Human'} ·{' '}
-					<bdi>{actorDetails(event.actor)}</bdi>
+					<MentionDetails actor={actor} />
 				</span>
 				<span css={muted}>
 					{!event.final
@@ -172,43 +151,29 @@ export function Recording({
 						value={event.streamId}
 					/>
 				</Inline>
-			) : video ? (
-				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
-				<video
-					{...props}
-					playsInline
-					css={{
-						width: 'min(100%, 28rem)',
-						maxHeight: '40dvh',
-						borderRadius: radius.md,
-					}}
-				/>
 			) : (
-				// oxlint-disable-next-line jsx-a11y/media-has-caption -- The sender's live recording has no caption track.
-				<audio {...props} css={{ width: 'min(100%,28rem)' }} />
+				<MediaPlayer
+					key={url}
+					src={url}
+					name={label}
+					audio={!video}
+					live={!event.final}
+					playFromRef={playFrom}
+				/>
 			)}
-			{canDownload && failed ? (
-				<Inline gap="sm" css={muted}>
-					<span role="status">
-						Couldn’t load this recording. If your session expired, sign in
-						again.
-					</span>
-					<Button size="xs" variant="secondary" onClick={() => void playFrom()}>
-						Retry playback
-					</Button>
-				</Inline>
-			) : null}
 			{linkedTranscript ? (
 				<Captions
+					compact={compact}
 					key={linkedTranscript.streamId}
 					orgSlug={orgSlug}
 					roomId={roomId}
 					event={linkedTranscript}
-					playFrom={canDownload && playable && !failed ? playFrom : undefined}
+					playFrom={
+						canDownload && playable && event.final
+							? async (ms) => playFrom.current?.(ms)
+							: undefined
+					}
 				/>
-			) : null}
-			{canDownload && playError && !failed ? (
-				<ChatError message="Couldn’t jump to that time. Try the recording controls." />
 			) : null}
 		</Stack>
 	)
@@ -224,12 +189,26 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 	const [dialog, setDialog] = useState(false)
 	const [kind, setKind] = useState<BroadcastSource>('audio')
 	const [includeMic, setIncludeMic] = useState(false)
+	const [captions, setCaptions] = useState<CaptionSettings>()
 	const [state, setState] = useState<
 		'idle' | 'requesting' | 'preview' | 'live' | 'finishing'
 	>('idle')
 	const [error, setError] = useState('')
 	const [source, setSource] = useState<MediaStream>()
 	const [broadcastId, setBroadcastId] = useState<string>()
+	const canTranscribe = room.actions.includes('transcribe')
+	const bots = captions?.voiceTargets.length
+		? joinedBots(snapshot.participants)
+		: undefined
+	const lostMention =
+		!!captions?.voiceTargets.length && !room.actions.includes('mention')
+	const targetsChanged = captions?.voiceTargets.some(
+		({ handle, participant_id }) =>
+			!room.actions.includes('mention') ||
+			bots?.get(handle)?.id !== participant_id,
+	)
+	const hasAudio =
+		state !== 'preview' || includeMic || !!source?.getAudioTracks().length
 	const streams = room.actions.includes('read_stream')
 		? (snapshot.activeStreams ?? []).filter(
 				(part) =>
@@ -245,6 +224,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		setState('idle')
 		setSource(undefined)
 		setIncludeMic(false)
+		setCaptions(undefined)
 		setBroadcastId(undefined)
 	}
 	useResourceLifetime(
@@ -258,11 +238,24 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 		if (!canBroadcast) {
 			cancel()
 			setError('')
+		} else if (!canTranscribe || lostMention) {
+			current.current?.revokeCaptions()
+			setCaptions(undefined)
+		} else if (targetsChanged && captions && bots) {
+			current.current?.retainCaptionTargets(bots)
+			setCaptions({
+				...captions,
+				voiceTargets: captions.voiceTargets.filter(
+					({ handle, participant_id }) =>
+						bots.get(handle)?.id === participant_id,
+				),
+			})
 		}
-	}, [canBroadcast])
+	}, [canBroadcast, canTranscribe, lostMention, targetsChanged, captions, bots])
 
 	function close() {
 		if (state === 'requesting' || state === 'preview') cancel()
+		if (state === 'idle') setCaptions(undefined)
 		setDialog(false)
 	}
 
@@ -283,15 +276,34 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 				if (current.current !== broadcast) return
 				cancel()
 				setDialog(Boolean(message))
-				if (message) setError(message)
+				setError(message ?? '')
 			})
 		current.current = broadcast
 		setBroadcastId(broadcast.id)
 		try {
+			const request =
+				captions && canTranscribe && !lostMention && hasAudio
+					? {
+							...captions,
+							voiceTargets: captions.voiceTargets.filter(
+								({ handle, participant_id }) =>
+									bots?.get(handle)?.id === participant_id,
+							),
+							failed(message: string) {
+								if (current.current !== broadcast) return
+								setCaptions(undefined)
+								const warning = 'Captions stopped. ' + message
+								setError(warning)
+								// People can close the panel and chat while recording.
+								toast.error(warning, { duration: null })
+							},
+						}
+					: undefined
 			const stream = preview
 				? await broadcast.chooseTab()
-				: await broadcast.start(next, includeMic)
+				: await broadcast.start(next, includeMic, request, room.actions)
 			if (current.current !== broadcast || !stream) return
+			if (preview && !stream.getAudioTracks().length) setCaptions(undefined)
 			setSource(stream)
 			setState(preview ? 'preview' : 'live')
 		} catch (reason) {
@@ -369,7 +381,15 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 							<ChatError message={error} dismiss={() => setError('')} />
 						) : null}
 						{streams.map((event) => (
-							<Recording key={event.streamId} event={event} room={room} />
+							<DismissOnMention key={event.streamId} close={close}>
+								<Recording
+									event={event}
+									room={room}
+									compact={
+										!!broadcastId && event.sourceStreamId === broadcastId
+									}
+								/>
+							</DismissOnMention>
 						))}
 						{(state === 'preview' || state === 'live') &&
 						source?.getVideoTracks().length ? (
@@ -407,9 +427,14 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								>
 									<Checkbox
 										checked={includeMic}
-										onChange={(event) =>
+										onChange={(event) => {
 											setIncludeMic(event.currentTarget.checked)
-										}
+											if (
+												!event.currentTarget.checked &&
+												!source?.getAudioTracks().length
+											)
+												setCaptions(undefined)
+										}}
 									/>
 									Include my microphone
 								</label>
@@ -422,6 +447,7 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 									: kind === 'camera'
 										? 'Your camera and microphone are live.'
 										: 'Your microphone is live.'}{' '}
+								{captions ? 'Sharing on-device captions. ' : null}
 								You can close this panel and keep chatting.
 							</p>
 						) : null}
@@ -446,10 +472,24 @@ export function BroadcastControls({ snapshot }: { snapshot: ChatSnapshot }) {
 								/>
 							</div>
 						) : null}
+						{(state === 'idle' || state === 'preview') &&
+						canBroadcast &&
+						canTranscribe ? (
+							hasAudio ? (
+								<LocalCaptionControls
+									snapshot={snapshot}
+									settings={captions}
+									onChange={setCaptions}
+								/>
+							) : (
+								<p css={muted}>Captions need tab audio or your microphone.</p>
+							)
+						) : null}
 						{(state === 'idle' || state === 'preview') && canBroadcast ? (
 							<p css={muted}>
-								Get everyone’s consent before recording. People and agents with
-								playback access to{' '}
+								Get everyone’s consent before recording
+								{captions ? ' and sharing captions' : ''}. People and agents
+								with playback access to{' '}
 								<strong>
 									<bdi>{room.name}</bdi>
 								</strong>{' '}

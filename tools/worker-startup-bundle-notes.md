@@ -75,6 +75,21 @@ segmenter on the first reaction. File icons, attachment previews and the Files
 route use media type constants without importing the page editor schemas. These
 changes reduced the homepage total to 594,970 gzip bytes.
 
+Named agents, meeting threads and link previews put the server build at
+38_199_861 bytes with main at `8bd53b022`. The manifest generator now visits the
+contents of each repeated parent just once. This avoids factories for children
+that only repeat inside that parent. It considers objects of at least 48
+characters and keeps a domain compact only when it saves at least 4,096
+characters. The same build measured 38_057_794 bytes with 235 fewer generated
+functions. The domain equality and independence checks still apply.
+
+After merging `525aa7a78`, homepage preloads measured 600,225 gzip bytes even
+with the testimonial carousel loaded on demand. Moving the portal and
+positioning code for editor tooltips to the existing ControlTooltip module saved
+20,037 gzip bytes. Inline hints like the Copy button still use Tooltip. With the
+original carousel restored, the homepage measured 582,711 gzip bytes and the
+server build measured 37_630_619 bytes. All budgets are unchanged.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,

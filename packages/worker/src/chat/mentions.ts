@@ -1,3 +1,4 @@
+import { chatMentions } from '@kody-internal/shared/chat-mentions.ts'
 import {
 	isCanonicalHandle,
 	normalizeHandle,
@@ -35,26 +36,19 @@ import {
 // target and named people before expanding teams.
 const maxPeople = 100
 
-export function mentionTargets(text: string, questionTo?: string) {
+function mentionTargets(
+	text: string,
+	questionTo?: string,
+	botHandles?: ReadonlySet<string>,
+) {
 	const usernames = new Set<string>()
 	const teams = new Set<string>()
 	const target = normalizeHandle(questionTo).replace(/^@/, '')
 	if (isCanonicalHandle(target)) usernames.add(target)
-	if (text.includes('@')) {
-		// Match whole handles only. A path, email or Markdown link is not a ping.
-		const plain = text.replace(
-			/\[[^[\]\n]*\]\([^()\n]*\)|(?:https?:\/\/|mailto:|www\.)\S+/gi,
-			' ',
-		)
-		const mentions =
-			/(?:^|[\s,])[([{"'“‘]*@(team\/)?([a-z0-9-]+)(?=$|[\s,!?;:)}\]"'”’…]|\.(?![\w-]))/gi
-		for (const [, team, handle] of plain.matchAll(mentions)) {
-			const slug = normalizeHandle(handle)
-			if (!isCanonicalHandle(slug)) continue
-			if (team) teams.add(slug)
-			else usernames.add(slug)
-			if (usernames.size + teams.size >= maxPeople) break
-		}
+	for (const { team, handle } of chatMentions(text)) {
+		if (team) teams.add(handle)
+		else if (!botHandles?.has(handle)) usernames.add(handle)
+		if (usernames.size + teams.size >= maxPeople) break
 	}
 	return { usernames, teams }
 }
@@ -182,10 +176,16 @@ export async function resolveChatMentions(input: {
 	directUserIds?: Array<string>
 	/** The username in question.to, with or without the leading @. */
 	questionTo?: string
+	/** Pinned bots are addressed separately, never via a matching account name. */
+	botHandles?: ReadonlySet<string>
 }): Promise<Array<string>> {
 	if (!input.questionTo && !input.text.includes('@')) return []
 	const { env, request, roomId, directUserIds } = input
-	const { usernames, teams } = mentionTargets(input.text, input.questionTo)
+	const { usernames, teams } = mentionTargets(
+		input.text,
+		input.questionTo,
+		input.botHandles,
+	)
 	if (!usernames.size && !teams.size) return []
 	return runOnD1Primary(async () => {
 		const db = env.APP_DB

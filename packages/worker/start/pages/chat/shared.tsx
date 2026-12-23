@@ -1,6 +1,13 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
-import { useState, useRef, type ReactNode } from 'react'
+import {
+	createContext,
+	useContext,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from 'react'
 import { Alert } from '../../components/alert.tsx'
 import { Button } from '../../components/button.tsx'
 import { ErrorAgentPromptButton } from '../../components/error-agent-prompt-button.tsx'
@@ -8,8 +15,13 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { UserAvatar } from '../../components/user-avatar.tsx'
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
-import type { ChatActor } from '#universal/kody-chat.ts'
+import type {
+	ChatActor,
+	ChatMessage,
+	ChatSnapshot,
+} from '#universal/kody-chat.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -60,10 +72,21 @@ export const chatHeader: CSSObject = {
 	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 }
-export const narrowChat = '@container chat (max-width: 700px)'
-// Keep room for the conversation list and two independent composers.
-export const singlePaneChat = '@container chat (max-width: 900px)'
-export const compactChat = '@container chat (max-width: 1000px)'
+// The sidebars have rem minimum widths. Fold them away before enlarged
+// text leaves too little room for the conversation and its composer.
+export const narrowChat = '@container chat (max-width: max(700px, 43.75rem))'
+export const singlePaneChat =
+	'@container chat (max-width: max(900px, 56.25rem))'
+export const compactChat = '@container chat (max-width: max(1000px, 62.5rem))'
+
+export const tightComposer = '@container composer (max-width: 19rem)'
+// Keep touch targets usable in a narrow room with enlarged text.
+export const tightToolbar: CSSObject = {
+	[tightComposer]: {
+		gap: 0,
+		'& button': { minWidth: 44, minHeight: 44 },
+	},
+}
 
 // Chat-specific toolbar glyphs use the same stroke weight as the shared icons.
 const glyphs = {
@@ -114,10 +137,10 @@ export function handle(username: string) {
 	return username.startsWith('@') ? username : `@${username}`
 }
 
-export function actorDetails(actor: ChatActor) {
+export function actorDetails(actor: ChatActor, includeAccount = true) {
 	return [
 		...new Set([
-			handle(actor.username),
+			includeAccount ? handle(actor.username) : null,
 			actor.profile,
 			actor.source === 'package'
 				? 'package · ' + actor.id.slice(0, 8)
@@ -126,6 +149,66 @@ export function actorDetails(actor: ChatActor) {
 	]
 		.filter((text) => text && text !== actor.name)
 		.join(' · ')
+}
+
+const RoomActors = createContext<ReadonlyMap<string, ChatActor>>(new Map())
+
+// Read current display details by stable room ID without rewriting an event's
+// historical authorship or using its old handle for a new mention.
+export function useRoomActor(actor: ChatActor) {
+	return useContext(RoomActors).get(actor.id) ?? actor
+}
+
+// A quoted line can appear in the room, a thread and the next draft at
+// the same time. Keep the excerpt anchored across live name changes.
+export function ReplyPreview({ message }: { message: ChatMessage }) {
+	const actor = useRoomActor(message.actor)
+	return (
+		<Inline as="span" wrap={false} css={{ flex: 1, textAlign: 'start' }}>
+			<bdi
+				title={actor.name}
+				css={{
+					...clipped,
+					flex: '0 1 clamp(4rem, 34%, 10rem)',
+					color: colors.text,
+					fontWeight: 600,
+					[tightComposer]: { flex: 1 },
+				}}
+			>
+				{actor.name}
+			</bdi>
+			<bdi
+				css={{
+					...clipped,
+					flex: 1,
+					color: colors.textMuted,
+					fontWeight: 450,
+					paddingInlineStart: spacing.sm,
+					borderInlineStart: '1px solid ' + colors.border,
+					[tightComposer]: visuallyHiddenCss,
+				}}
+			>
+				{message.text || message.attachments[0]?.name}
+			</bdi>
+		</Inline>
+	)
+}
+
+// A socket event has the original author, without a viewer-specific image.
+// Current photos (including explicit removals) also supersede old page reads.
+export function ChatActorProvider({
+	snapshot: { self, participants },
+	children,
+}: {
+	snapshot: Pick<ChatSnapshot, 'self' | 'participants'>
+	children: ReactNode
+}) {
+	const actors = useMemo(() => {
+		const byId = new Map([[self.id, self]])
+		for (const { actor } of participants) byId.set(actor.id, actor)
+		return byId
+	}, [participants, self])
+	return <RoomActors value={actors}>{children}</RoomActors>
 }
 
 export function Avatar({
@@ -137,9 +220,15 @@ export function Avatar({
 	online?: boolean
 	size?: number
 }) {
+	const current = useRoomActor(actor).avatarUrl
+	const url = current === undefined ? (actor.avatarUrl ?? null) : current
+	const [failedUrl, setFailedUrl] = useState<string | null>(null)
+	// A private photo can become visible again under the same cache key.
+	if (failedUrl && failedUrl !== url) setFailedUrl(null)
 	return (
 		<span
 			aria-hidden="true"
+			onError={url ? () => setFailedUrl(url) : undefined}
 			css={{ display: 'inline-flex', position: 'relative', flexShrink: 0 }}
 		>
 			{actor.kind === 'agent' ? (
@@ -159,7 +248,7 @@ export function Avatar({
 			) : (
 				<UserAvatar
 					size={size}
-					avatarUrl={null}
+					avatarUrl={url === failedUrl ? null : url}
 					displayName={actor.name.replace(/^@/, '') || actor.username}
 					tint={actorColor(actor.id)}
 				/>

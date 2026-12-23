@@ -22,11 +22,15 @@ import { chatAudience } from './feature.ts'
 import { chatRoomRpc } from './room-client.ts'
 
 export type ChatNoticeRoom = {
+	/** A spoken mention is private. A transcript also has a plain cursor. */
+	spoken?: 'mention' | 'transcript'
 	/** Only for a deleted room. The final held identities survive object purge. */
 	stoppedActorIds?: Array<string>
 	resource: { type: 'chat'; id: string; orgId: OwnerId }
 	/** Narrow to the DM participants, mention recipients or their intersection. */
 	userIds?: Array<string>
+	/** Only explicitly mentioned accounts can match every actor they own. */
+	mentions?: { users: Set<string>; actors: Map<string, string> }
 }
 
 /** A tombstone can emit only the deletion itself, never a late room event. */
@@ -103,6 +107,16 @@ export async function activeChatRecipients<
 		const stopped = new Set(room.stoppedActorIds)
 		return recipients.filter((_, index) => !stopped.has(actors[index]!))
 	}
+	const { mentions } = room
+	const targets = mentions
+		? actors.filter((actor, index) => {
+				const { userId } = recipients[index]!
+				return (
+					mentions.users.has(userId) || mentions.actors.get(actor) === userId
+				)
+			})
+		: actors
+	if (!targets.length) return []
 	const active = new Set(
 		await withDeadline(
 			{
@@ -111,7 +125,7 @@ export async function activeChatRecipients<
 			},
 			() =>
 				chatRoomRpc(env, orgId, roomId).noticeRecipients(
-					actors,
+					targets,
 					notice.sequence,
 					notice.event === 'chat.presence' || notice.event === 'chat.activity',
 				),
@@ -150,22 +164,30 @@ export function canSubscribeToChatNotices(access: EffectivePermissions) {
 	return false
 }
 
-export function hasChatSubscriberAccess(
+/** The same room and credential decide both delivery and projection. */
+export function chatSubscriberAccess(
 	access: EffectivePermissions,
 	room: ChatNoticeRoom,
-) {
-	return (
-		checkPermission(access, 'chat:read', room.resource).allowed &&
-		checkPermission(access, 'chat:events', room.resource).allowed
+): 'full' | 'limited' | false {
+	if (
+		!checkPermission(access, 'chat:read', room.resource).allowed ||
+		!checkPermission(access, 'chat:events', room.resource).allowed
 	)
+		return false
+	if (
+		room.spoken &&
+		!checkPermission(access, 'chat:read_stream', room.resource).allowed
+	)
+		return room.spoken === 'transcript' ? 'limited' : false
+	return 'full'
 }
 
-export async function canReceiveChatNotice(
+export async function chatNoticeAccess(
 	env: Env,
 	request: RequestContext,
 	room: ChatNoticeRoom,
 ) {
 	if (!isNoticeRecipient(request, room)) return false
 	const access = await computeEffectivePermissions({ env, request })
-	return hasChatSubscriberAccess(access, room)
+	return chatSubscriberAccess(access, room)
 }

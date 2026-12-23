@@ -2,6 +2,7 @@ import { chatTranscriptType } from '#universal/chat-protocol.ts'
 import type {
 	ChatAction,
 	ChatActivity,
+	ChatCue,
 	ChatEvent,
 	ChatMessage,
 } from '#universal/kody-chat.ts'
@@ -9,6 +10,11 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ChatPublisher, ChatViewer } from './access.ts'
 import type { ChatHistory } from './history.ts'
 import type { ChatMembers } from './participants.ts'
+import {
+	sameBotMentions,
+	sameVoiceTargets,
+	voiceMentions,
+} from './voice-mentions.ts'
 import { transitionRoom } from './state.ts'
 import type { ChatMediaStore } from './media.ts'
 
@@ -50,7 +56,7 @@ export class ChatCommands {
 		return {
 			sequence: this.history.head + 1,
 			at: new Date().toISOString(),
-			actor: viewer.actor,
+			actor: this.members.actor(viewer.actor),
 			trust: 'untrusted' as const,
 		}
 	}
@@ -86,10 +92,10 @@ export class ChatCommands {
 		}
 	}
 
-	join(viewer: ChatViewer) {
+	join(viewer: ChatViewer, name?: string) {
 		// Every publisher is identifiable and stoppable. A profile without
 		// presence rights never emits a separate arrival or a heartbeat.
-		const change = this.members.join(viewer)
+		const change = this.members.join(viewer, name)
 		this.rosterChanged = !!change
 		if (change === 'joined' && viewer.room.actions.includes('presence'))
 			this.control(viewer, 'join', viewer.actor.id)
@@ -114,7 +120,7 @@ export class ChatCommands {
 					)
 				)
 					throw new McpCallerError('Joining a room requires chat:presence.')
-				this.join(viewer)
+				this.join(viewer, command.name)
 				return { room: viewer.room }
 			case 'create':
 				if (!this.history.head) {
@@ -205,8 +211,23 @@ export class ChatCommands {
 			)
 		if (threadId) this.history.root(threadId)
 		if (sequence) {
-			const message = this.history.message(sequence)
-			if (message.threadId !== threadId && message.sequence !== threadId)
+			const target = this.history.event(sequence)
+			// A spoken mention points to one caption part. Only its recipient
+			// can acknowledge that part, inside its original meeting thread.
+			if (target.type === 'media') {
+				if (
+					!threadId ||
+					target.threadId !== threadId ||
+					!viewer.room.actions.includes('read_stream') ||
+					!target.botMentions?.some((bot) => bot.participant_id === actor.id)
+				)
+					throw new McpCallerError(
+						'Choose a message or a spoken mention addressed to you in this thread.',
+					)
+			} else if (
+				target.type !== 'message' ||
+				(target.threadId !== threadId && target.sequence !== threadId)
+			)
 				throw new McpCallerError(
 					'Choose a message in this conversation or thread.',
 				)
@@ -244,6 +265,7 @@ export class ChatCommands {
 			prior.text !== (command.text ?? '') ||
 			prior.replyTo !== (command.reply_to ?? null) ||
 			prior.threadId !== command.thread_id ||
+			!sameBotMentions(prior.botMentions, command.bot_mentions) ||
 			prior.question?.to !== question?.to ||
 			prior.question?.participant_id !== question?.participant_id ||
 			prior.question?.approval !== question?.approval ||
@@ -275,6 +297,8 @@ export class ChatCommands {
 		if (prior) return prior
 		if (!text && !attachments.length)
 			throw new McpCallerError('Write a message or attach a file.')
+		if (command.bot_mentions)
+			this.members.verifyBots(text, command.bot_mentions)
 		if (
 			question &&
 			(!text ||
@@ -303,6 +327,7 @@ export class ChatCommands {
 			}),
 			type: 'message',
 			text,
+			...(command.bot_mentions && { botMentions: command.bot_mentions }),
 			replyTo,
 			question,
 			answer: null,
@@ -455,8 +480,13 @@ export class ChatCommands {
 			audio_layout,
 			source_stream_id,
 			cues,
+			voice_targets,
 			archive,
 		} = command
+		if (voice_targets && (index !== 0 || !cues || final || archive))
+			throw new McpCallerError(
+				'Choose bots on the first live transcript part only.',
+			)
 		if (
 			archive &&
 			(index !== 0 ||
@@ -511,6 +541,7 @@ export class ChatCommands {
 				(!index &&
 					(prior.title !== title ||
 						prior.sourceStreamId !== source_stream_id ||
+						(cues && !sameVoiceTargets(sql, streamId, voice_targets)) ||
 						(!source_stream_id && prior.audioLayout !== audio_layout))) ||
 				JSON.stringify(prior.archive) !== JSON.stringify(archive) ||
 				JSON.stringify(prior.cues) !== JSON.stringify(cues) ||
@@ -532,13 +563,13 @@ export class ChatCommands {
 				title: string | null
 				source: string | null
 				layout: 'mixed' | 'tab-mic' | null
-				last_start: number | null
+				last_cue: string | null
 			}>(
 				`SELECT s.actor,s.last_index,s.media_type,s.ended,
  coalesce(json_extract(e.event,'$.threadId'),p.sequence) AS root,
  json_extract(e.event,'$.title') AS title, json_extract(e.event,'$.sourceStreamId') AS source,
  json_extract(e.event,'$.audioLayout') AS layout,
- json_extract(last.event,'$.cues[#-1].start_ms') AS last_start
+ json_extract(last.event,'$.cues[#-1]') AS last_cue
  FROM streams s JOIN stream_parts p ON p.stream=s.id AND p.part=0
  JOIN events e ON e.sequence=p.sequence
  JOIN stream_parts tail ON tail.stream=s.id AND tail.part=s.last_index
@@ -579,11 +610,11 @@ export class ChatCommands {
 			throw new McpCallerError('Use cues to publish a transcript.')
 		if (audio_layout && !/^(audio|video)\//i.test(mediaType ?? ''))
 			throw new McpCallerError('An audio layout requires audio or video.')
-		if (
-			cues &&
-			stream?.last_start != null &&
-			cues[0]!.start_ms < stream.last_start
-		)
+		const previous =
+			cues && stream?.last_cue
+				? (JSON.parse(stream.last_cue) as ChatCue)
+				: undefined
+		if (cues && previous && cues[0]!.start_ms < previous.start_ms)
 			throw new McpCallerError('Continue the transcript in start time order.')
 		if (!mediaType || (stream && stream.media_type !== mediaType))
 			throw new McpCallerError(
@@ -626,11 +657,25 @@ export class ChatCommands {
 			final ? null : Date.now() + 90_000,
 			final ? null : JSON.stringify(viewer),
 		)
+		const botMentions =
+			cues &&
+			voiceMentions({
+				members: this.members,
+				stream: streamId,
+				cues,
+				previous,
+				targets: voice_targets,
+				canMention: viewer.room.actions.includes('mention'),
+				publisher: viewer.actor.id,
+				source: sourceStreamId ?? undefined,
+				now: Date.parse(base.at),
+			})
 		const event = this.history.append(
 			viewer,
 			{
 				...base,
 				type: 'media',
+				...(botMentions && { botMentions }),
 				threadId: root,
 				...(audioLayout && { audioLayout }),
 				...(sourceStreamId && { sourceStreamId }),

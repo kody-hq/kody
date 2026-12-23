@@ -7,11 +7,41 @@ import {
 	parseYoutubeVideoIdList,
 	parseYoutubeWatchSearch,
 	stripYoutubeWatchSearch,
+	youtubeNocookieEmbedUrl,
+	youtubeStartSeconds,
 	youtubeThumbPath,
 	youtubeWatchHref,
 } from './youtube-watch.ts'
 
 const videoId = 'QA0xYMAMjEg'
+
+test('only validated share times reach the privacy-enhanced player', () => {
+	const base = 'https://youtu.be/' + videoId
+	for (const suffix of ['?t=90', '?t=90s', '?start=90', '#t=1m30s']) {
+		const startSeconds = youtubeStartSeconds(base + suffix)
+		expect(startSeconds).toBe(90)
+		const url = new URL(youtubeNocookieEmbedUrl(videoId, { startSeconds }))
+		expect(url.searchParams.get('start')).toBe('90')
+	}
+	expect(youtubeStartSeconds(base + '?t=1h2m3s')).toBe(3723)
+	for (const suffix of [
+		'?t=0',
+		'?t=-3',
+		'?start=0.5',
+		'?t=10%26list=abc',
+		'?t=7seconds',
+		'?t=1e9',
+		'#t=',
+		'?t=99999999999999',
+	]) {
+		expect(youtubeStartSeconds(base + suffix)).toBeUndefined()
+	}
+	for (const startSeconds of [0, -1, 1.5, NaN, Infinity]) {
+		expect(youtubeNocookieEmbedUrl(videoId, { startSeconds })).not.toContain(
+			'start=',
+		)
+	}
+})
 
 test('parseYoutubeVideoId accepts watch, short, embed, thumb, and raw ids and ignores non-YouTube hosts', () => {
 	const accepted = [

@@ -142,13 +142,19 @@ function serializeDomainDetails(details: unknown) {
 	// independent objects per use so a consumer cannot mutate another API's
 	// schema. This reduces retained module source without changing the output.
 	const plain = declaration + JSON.stringify(details) + '\n'
-	const minimumSavings = 32 * 1024
+	const minimumSavings = 4 * 1024
 	if (plain.length < minimumSavings) return plain
 	const counts = new Map<string, number>()
 	function collect(value: unknown) {
 		if (!value || typeof value !== 'object') return
 		const json = JSON.stringify(value)
-		if (json.length >= 128) counts.set(json, (counts.get(json) ?? 0) + 1)
+		if (json.length >= 48) {
+			const uses = (counts.get(json) ?? 0) + 1
+			counts.set(json, uses)
+			// A repeated parent emits its children only once, inside its
+			// factory. Count those children again only if they occur elsewhere.
+			if (uses > 1) return
+		}
 		for (const item of Object.values(value)) collect(item)
 	}
 	collect(details)

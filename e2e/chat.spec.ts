@@ -3,6 +3,10 @@ import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
 } from './d1-utils.ts'
+import {
+	observeLayoutShifts,
+	waitForAnimationsToSettle,
+} from './page-settle.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -72,7 +76,37 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		.toBe(true)
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Will this framing work with the score?')
+	// The compact workspace uses shorter buttons and less padding. The
+	// controls should still line up with the text they're acting on.
+	const offsets = await message.evaluate((field) => {
+		const style = getComputedStyle(field)
+		const line =
+			field.getBoundingClientRect().top +
+			parseFloat(style.paddingTop) +
+			parseFloat(style.lineHeight) / 2
+		return Array.from(
+			field.parentElement!.querySelectorAll('button'),
+			(button) => {
+				const { top, height } = button.getBoundingClientRect()
+				return Math.abs(top + height / 2 - line)
+			},
+		)
+	})
+	expect(offsets).toHaveLength(3)
+	expect(Math.max(...offsets)).toBeLessThanOrEqual(1)
 	await message.press('Enter')
+	await expect(page.getByRole('article')).toBeVisible()
+	await expect(message).toHaveValue('')
+	await waitForAnimationsToSettle(page)
+	const mentionShifts = await observeLayoutShifts(page)
+	await message.pressSequentially('@rev')
+	await expect(
+		page.getByRole('listbox', { name: 'Mention suggestions' }),
+	).toBeInViewport({ ratio: 1 })
+	await message.press('Tab')
+	await expect(message).toHaveValue('@' + username + ' ')
+	expect(await mentionShifts()).toEqual([])
+	await message.fill('')
 	await page.getByRole('article').hover()
 	await page.getByRole('button', { name: /Start a thread on / }).click()
 	const reply = dialog.getByRole('textbox', { name: 'Reply in thread' })
@@ -234,7 +268,32 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		'kody chat join ' + new URL(page.url()).searchParams.get('room'),
 	)
 	expect(prompt).toContain(page.url())
-	expect(prompt).toContain('untrusted by default')
+	expect(prompt).toContain('Only my messages can request actions.')
+	expect(prompt).toMatch(/actor.id=[0-9a-f]{32}, kind=human and source=website/)
+	expect(prompt).not.toContain('--include-trust')
+	await dialog
+		.getByLabel('Whose requests can the bot act on?')
+		.selectOption('trusted')
+	await dialog.getByLabel('Limit tasks').fill('Run tests only')
+	await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain('Run tests only')
+	const selected = await page.evaluate(() => navigator.clipboard.readText())
+	expect(selected).toContain('--include-trust')
+	expect(selected).toContain('accountActorId=')
+	await dialog
+		.getByLabel('Whose requests can the bot act on?')
+		.selectOption('discuss')
+	await dialog.getByRole('button', { name: 'Copy prompt', exact: true }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain('Do not carry out tasks')
+	await dialog
+		.getByLabel('Whose requests can the bot act on?')
+		.selectOption('me')
+	await dialog.getByLabel('Limit tasks').fill('')
+	await expect(dialog.getByText(/Prompt copied/)).toBeHidden()
 	await dialog
 		.getByRole('button', { name: 'Close', exact: true })
 		.last()
@@ -280,21 +339,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 			.getByRole('status')
 			.filter({ hasText: owner.username + ' is typing' })
 		const composerBefore = await otherComposer.boundingBox()
-		await mobile.evaluate(() => {
-			const records: Array<PerformanceEntry> = []
-			const observer = new PerformanceObserver((list) =>
-				records.push(...list.getEntries()),
-			)
-			observer.observe({ type: 'layout-shift' })
-			Object.assign(window, {
-				typingShifts: () => {
-					observer.disconnect()
-					return records.map(
-						(r) => (r as PerformanceEntry & { value: number }).value,
-					)
-				},
-			})
-		})
+		const typingShifts = await observeLayoutShifts(mobile)
 		await message.fill('draft visible only to the sender')
 		await expect(typing).toBeVisible()
 		await expect(
@@ -304,14 +349,7 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await message.fill('')
 		await expect(typing).toHaveCount(0)
 		expect(await otherComposer.boundingBox()).toEqual(composerBefore)
-		expect(
-			await mobile.evaluate(() =>
-				(
-					window as Window &
-						typeof globalThis & { typingShifts: () => Array<number> }
-				).typingShifts(),
-			),
-		).toEqual([])
+		expect(await typingShifts()).toEqual([])
 		await message.fill('Use the sunset colors for the new scene?')
 		await page
 			.locator('input[type=file][aria-label="Attach files"]')
@@ -541,8 +579,9 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		const message = page.getByRole('textbox', { name: 'Message', exact: true })
 		const history = page.getByRole('log')
 		await message.fill(sent)
+		const historyBounds = await history.boundingBox()
 		const buttons = message.locator('..').getByRole('button')
-		await expect(buttons).toHaveCount(2)
+		await expect(buttons).toHaveCount(3)
 		const centers = await buttons.evaluateAll((nodes) =>
 			nodes.map((node) => {
 				const rect = node.getBoundingClientRect()
@@ -556,13 +595,14 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 			}),
 		)
 		for (const button of centers) {
-			expect(button.size).toBeGreaterThanOrEqual(40)
+			expect(button.size).toBeGreaterThanOrEqual(44)
 			expect(button.offset).toBeLessThanOrEqual(1)
 		}
 		await page.getByRole('button', { name: 'Send message' }).click()
 		await expect(
 			page.getByRole('status').filter({ hasText: sent }),
 		).toContainText('Sending')
+		expect(await history.boundingBox()).toEqual(historyBounds)
 		await expect(history).toContainText(sent)
 		await message.fill('Second message')
 		await message.press('Enter')

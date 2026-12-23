@@ -15,7 +15,13 @@ import {
 	type ChatSession,
 } from './access.ts'
 import { archiveChat } from './archive.ts'
-import { ChatHistory, visibleChatEvent, type RoomRead } from './history.ts'
+import { attachChatAvatars } from './avatars.ts'
+import {
+	ChatHistory,
+	recordedEvent,
+	visibleChatEvent,
+	type RoomRead,
+} from './history.ts'
 import { ChatMembers } from './participants.ts'
 import { orphanedChatHolds } from './hold-recovery.ts'
 import { ChatCommands, type RoomCommand, type Recipients } from './commands.ts'
@@ -59,6 +65,10 @@ export class ChatRoom extends DurableObject<Env> {
 		this.scope = this.history.sql
 			.exec<Scope>('SELECT org_id AS orgId,room_id AS roomId FROM room')
 			.toArray()[0]
+		// A previous publisher may have consumed the retry alarm while it
+		// drained ordinary notices. Resume on the first wake after recovery.
+		if (this.scope && this.history.outbox.hasRoutedNotices())
+			ctx.blockConcurrencyWhile(() => this.schedule())
 	}
 
 	private bind({ orgId, roomId }: Scope) {
@@ -383,10 +393,10 @@ export class ChatRoom extends DurableObject<Env> {
 					if (root.type === 'media') page.threadRoot = root
 				}
 			}
-			return {
+			const snapshot: ChatSnapshot = {
 				...page,
 				room: viewer.room,
-				self: viewer.actor,
+				self: this.members.actor(viewer.actor),
 				teamSlugs: [],
 				paused: this.members.state === 'paused',
 				canResume: this.members.canResume(viewer),
@@ -402,6 +412,14 @@ export class ChatRoom extends DurableObject<Env> {
 				notificationMode: this.history.inbox.preference(viewer).mode,
 				unreadCount: this.history.inbox.unread(viewer),
 			}
+			if (input.transcript && viewer.actor.kind === 'human')
+				await attachChatAvatars(
+					this.env.APP_DB,
+					this.history.sql,
+					viewer.userId,
+					snapshot,
+				)
+			return snapshot
 		})
 	}
 
@@ -617,7 +635,7 @@ export class ChatRoom extends DurableObject<Env> {
 				if (!meta) throw new McpCallerError('Stream unavailable.')
 			}
 			const rows = this.history.sql.exec<{ event: string }>(
-				`SELECT e.event FROM stream_parts s JOIN events e ON e.sequence=s.sequence
+				`SELECT ${recordedEvent} FROM stream_parts s JOIN events e ON e.sequence=s.sequence
  WHERE s.stream=? AND s.part>=? ORDER BY s.part LIMIT ?`,
 				streamId,
 				from,

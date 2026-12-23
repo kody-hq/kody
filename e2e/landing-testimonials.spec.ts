@@ -320,8 +320,10 @@ for (const interaction of ['scroll', 'focus'] as const) {
 			await expect(chosen).toBeInViewport({ ratio: 0.99 })
 		} finally {
 			release()
-			await page.unrouteAll({ behavior: 'wait' })
 		}
+		// Keep interception in place while the entry script imports its
+		// dependencies. Disabling it mid-import can stall Chromium on
+		// /@react-refresh before the client ever reaches hydration.
 		await waitForClientHydration(page)
 		// The router restores the page's vertical scroll position on startup.
 		// Reveal the group without scrolling an individual card into view.
@@ -331,6 +333,7 @@ for (const interaction of ['scroll', 'focus'] as const) {
 		await expect(
 			carousel.getByRole('button', { name: 'Resume testimonials' }),
 		).toBeVisible()
+		await page.unrouteAll({ behavior: 'wait' })
 		await carousel.getByRole('button', { name: 'Next testimonial' }).focus()
 		await expect(carousel.getByRole('article').first()).toHaveAccessibleName(
 			'Testimonial 4 of 8',

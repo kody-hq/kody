@@ -2,18 +2,25 @@ import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
 import type { ChatSession } from './session.ts'
 import type { LocalFile } from './attachments.tsx'
 
+export type TextDraft = Pick<DraftContents, 'text' | 'bindings' | 'reply'>
+
 export type PendingText = {
 	threadId?: number
 	at: number
 	id: string
 	text: string
 	replyTo?: number
+	reply?: ChatMessage
+	botMentions?: ChatMessage['botMentions']
+	edit?: TextDraft
 	error?: string
 }
 
 export type ChatOutbox = {
 	actor: string
 	items: Map<string, PendingText>
+	// A socket receipt can advance the queue before the POST returns.
+	receipts: Map<string, (event: ChatMessage) => void>
 	sending: Map<number | undefined, Promise<void>>
 	current?: ChatSession
 }
@@ -23,8 +30,14 @@ type RoomDrafts = {
 	entries: Map<number | undefined, ChatDraft>
 }
 
-export type ChatDraft = {
+export type ChatDraft = DraftContents & {
+	// Keep the newer draft aside while fixing a rejected message.
+	next?: ChatDraft
+}
+
+export type DraftContents = {
 	text: string
+	bindings: ReadonlyMap<string, string | null>
 	reply: ChatMessage | null
 	question: ChatMessage['question']
 	files: Array<LocalFile>
@@ -48,6 +61,7 @@ export class ChatDrafts {
 		const next = {
 			actor: self.id,
 			items: new Map<string, PendingText>(),
+			receipts: new Map<string, (event: ChatMessage) => void>(),
 			sending: new Map<number | undefined, Promise<void>>(),
 		}
 		this.outboxes.set(key, next)
@@ -76,7 +90,13 @@ export class ChatDrafts {
 	) {
 		const key = this.key(room)
 		let drafts = this.rooms.get(key)
-		if (draft.text || draft.reply || draft.question || draft.files.length) {
+		if (
+			draft.next ||
+			draft.text ||
+			draft.reply ||
+			draft.question ||
+			draft.files.length
+		) {
 			if (drafts?.actor !== self.id) {
 				drafts = { actor: self.id, entries: new Map() }
 				this.rooms.set(key, drafts)

@@ -31,11 +31,15 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import type { PendingText } from './drafts.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
+import { DismissOnMention, MentionName } from './mention-name.tsx'
+import { isCaption, roomTimeline } from './meetings.ts'
 import { FindMessages } from './find-messages.tsx'
 import { Message, OutgoingMessage } from './message.tsx'
-import { bottomPosition, pinToBottom } from './scroll.ts'
+import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
 import {
+	ReplyPreview,
 	ChatEmpty,
 	ChatError,
 	chatIcon,
@@ -49,6 +53,7 @@ export type RecordingRenderer = (
 	event: Extract<ChatEvent, { type: 'media' }>,
 	room: ChatSnapshot['room'],
 	transcript?: Extract<ChatEvent, { type: 'media' }>,
+	compact?: boolean,
 ) => ReactNode
 type Control = Extract<ChatEvent, { type: 'control' }>
 
@@ -135,49 +140,50 @@ function LinkedMessage({
 		}
 	}, [sequence, session, message])
 	return (
-		<Dialog
-			open
-			title="Earlier message"
-			size="lg"
-			dismissOnOutsideClick
-			onClose={onClose}
-		>
-			{message === 'failed' ? (
-				<ChatError message="Couldn’t open this message. Check the link and try again." />
-			) : message ? (
-				<Message
-					message={withLiveChanges(message, snapshot.events)}
-					session={session}
-					self={snapshot.self}
-					trusted={snapshot.trustedActorIds.includes(message.actor.id)}
-					time={new Date(message.at).toLocaleString()}
-					room={snapshot.room}
-					paused={snapshot.paused}
-					onThread={(id) => {
-						onClose()
-						onThread(id)
-					}}
-					onReply={
-						message.threadId
-							? undefined
-							: (original) => {
-									onClose()
-									requestAnimationFrame(() => onReply(original))
-								}
-					}
-				/>
-			) : (
-				<LoadingIndicator label="Opening earlier message" />
-			)}
-			<DialogActions>
+		<DismissOnMention close={onClose}>
+			<Dialog
+				open
+				title="Earlier message"
+				size="lg"
+				dismissOnOutsideClick
+				onClose={onClose}
+			>
 				{message === 'failed' ? (
-					<Button variant="secondary" onClick={() => setMessage(null)}>
-						Try again
-					</Button>
-				) : null}
-				<Button onClick={onClose}>Close</Button>
-			</DialogActions>
-		</Dialog>
+					<ChatError message="Couldn’t open this message. Check the link and try again." />
+				) : message ? (
+					<Message
+						message={withLiveChanges(message, snapshot.events)}
+						session={session}
+						self={snapshot.self}
+						time={new Date(message.at).toLocaleString()}
+						room={snapshot.room}
+						paused={snapshot.paused}
+						onThread={(id) => {
+							onClose()
+							onThread(id)
+						}}
+						onReply={
+							message.threadId
+								? undefined
+								: (original) => {
+										onClose()
+										requestAnimationFrame(() => onReply(original))
+									}
+						}
+					/>
+				) : (
+					<LoadingIndicator label="Opening earlier message" />
+				)}
+				<DialogActions>
+					{message === 'failed' ? (
+						<Button variant="secondary" onClick={() => setMessage(null)}>
+							Try again
+						</Button>
+					) : null}
+					<Button onClick={onClose}>Close</Button>
+				</DialogActions>
+			</Dialog>
+		</DismissOnMention>
 	)
 }
 
@@ -194,6 +200,7 @@ export function Transcript({
 	focus,
 	session,
 	onReply,
+	onEditRejected,
 	onBot,
 	onInvite,
 	empty,
@@ -212,13 +219,14 @@ export function Transcript({
 	focus?: string
 	session: ChatSession
 	onReply: (message: ChatMessage) => void
+	onEditRejected: (item: PendingText) => void
 	onInvite: () => void
 	onBot: () => void
 	empty: boolean
 	renderRecording?: RecordingRenderer
 	ref: Ref<() => void>
 }) {
-	const { events, cursor, room, self, trustedActorIds } = snapshot
+	const { events, cursor, room, self } = snapshot
 	const task = useChatTask()
 	const hydrated = useHydrated()
 	const view = useRef<HTMLDivElement>(null)
@@ -280,13 +288,10 @@ export function Transcript({
 		const scroller = view.current
 		const content = list.current
 		if (!scroller || !content) return
-		const observer = new ResizeObserver(() => {
+		return observeChatLayout(scroller, content, () => {
 			viewHeight.current = scroller.clientHeight
 			if (pinnedAt.current !== null) scrollEnd()
 		})
-		observer.observe(content)
-		observer.observe(scroller)
-		return () => observer.disconnect()
 	}, [])
 
 	useLayoutMeasure(() => {
@@ -375,43 +380,10 @@ export function Transcript({
 		}
 	}
 
-	const { messages, visible, latest, transcriptsBySource } = useMemo(() => {
-		const messages = new Map<number, ChatMessage>()
-		const latest = new Map<number, ChatMessage>()
-		for (const item of events)
-			if (item.type === 'message' && item.threadId)
-				latest.set(item.threadId, item)
-		const entries = events.filter((event) => {
-			if (event.type === 'message') {
-				if (event.threadId) return latest.get(event.threadId) === event
-				messages.set(event.sequence, event)
-			}
-			return (
-				event.type === 'message' ||
-				(event.type === 'media' && event.final) ||
-				(event.type === 'control' && event.action !== 'create')
-			)
-		})
-		// Combine an adjacent recording and transcript into one player. Keep
-		// separate entries in chronological order if someone spoke in between.
-		const visible: Array<ChatEvent> = []
-		const transcriptsBySource = new Map<
-			string,
-			Extract<ChatEvent, { type: 'media' }>
-		>()
-		for (const entry of entries) {
-			const previous = visible.at(-1)
-			if (
-				entry.type === 'media' &&
-				previous?.type === 'media' &&
-				entry.sourceStreamId === previous.streamId &&
-				!transcriptsBySource.has(previous.streamId)
-			) {
-				transcriptsBySource.set(previous.streamId, entry)
-			} else visible.push(entry)
-		}
-		return { visible, messages, latest, transcriptsBySource }
-	}, [events])
+	const { messages, visible, latest, transcripts } = useMemo(
+		() => roomTimeline(events, snapshot.activeStreams),
+		[events, snapshot.activeStreams],
+	)
 	const dates = useMemo(
 		() => ({
 			day: new Intl.DateTimeFormat(undefined, {
@@ -429,18 +401,13 @@ export function Transcript({
 	)
 	const rows: Array<ReactNode> = []
 	let previousDate = ''
-	const streamRoots = new Set(
-		[...events, ...(snapshot.activeStreams ?? [])].flatMap((e) =>
-			e.type === 'media' && e.threadId ? [e.threadId] : [],
-		),
-	)
 	let previousRoot: number | undefined
 	let group: { actor: string; at: number; count: number } | null = null
 	for (const event of visible) {
 		if (
 			event.type === 'message' &&
 			event.threadId &&
-			(previousRoot === event.threadId || streamRoots.has(event.threadId))
+			previousRoot === event.threadId
 		)
 			continue
 		previousRoot = event.type === 'message' ? event.sequence : undefined
@@ -464,14 +431,12 @@ export function Transcript({
 					<Button
 						size="xs"
 						variant="ghost"
-						css={{ maxWidth: '100%', minWidth: 0 }}
+						css={{ width: '100%', minWidth: 0 }}
 						onClick={() => openThread(id)}
 					>
 						{chatIcon('thread', 16)}
-						<span css={clipped}>
-							<bdi>{event.actor.name}</bdi> replied in a thread ·{' '}
-							{event.text || event.attachments[0]?.name}
-						</span>
+						<span css={clipped}>Thread reply</span>
+						<ReplyPreview message={event} />
 					</Button>
 				</Inline>,
 			)
@@ -502,7 +467,6 @@ export function Transcript({
 					original={event.replyTo ? messages.get(event.replyTo) : undefined}
 					session={session}
 					self={self}
-					trusted={trustedActorIds.includes(event.actor.id)}
 					time={time}
 					grouped={grouped}
 					room={room}
@@ -521,32 +485,37 @@ export function Transcript({
 						...muted,
 						fontSize: '0.8125rem',
 						padding: `${spacing.xs} ${spacing.lg}`,
+						display: 'flex',
+						alignItems: 'baseline',
+						gap: spacing.sm,
 						overflowWrap: 'anywhere',
 					}}
 				>
-					<strong>
-						<bdi>{event.actor.name}</bdi>
-					</strong>{' '}
-					{describeControl(event, snapshot)} ·{' '}
+					<Inline as="span" align="baseline" gap="xs" css={{ flex: 1 }}>
+						<strong css={{ minWidth: 0, maxWidth: 'calc(100% - 4rem)' }}>
+							<MentionName actor={event.actor} compact />
+						</strong>
+						{describeControl(event, snapshot)}
+					</Inline>
 					<time dateTime={event.at}>{time}</time>
 				</p>,
 			)
 		} else if (event.type === 'media') {
+			const id = event.threadId ?? event.sequence
+			const captions = event.sourceStreamId ? undefined : transcripts.get(id)
 			rows.push(
 				<div
-					key={event.sequence}
+					key={'meeting-' + id}
+					data-chat-meeting={id}
 					css={{
 						padding: `${spacing.sm} ${spacing.lg}`,
 						overflowWrap: 'anywhere',
 					}}
 				>
-					{renderRecording?.(
-						event,
-						room,
-						transcriptsBySource.get(event.streamId),
-					) ?? (
+					{renderRecording?.(event, room, captions, true) ?? (
 						<span css={muted}>
-							<bdi>{event.actor.name}</bdi> ended a broadcast · {time}
+							<MentionName actor={event.actor} />{' '}
+							{event.final ? 'ended a broadcast' : 'is live'} · {time}
 						</span>
 					)}
 					{threadAction(event)}
@@ -576,6 +545,8 @@ export function Transcript({
 			<OutgoingMessage
 				key={item.id}
 				item={item}
+				onOpen={openMessage}
+				onEditRejected={onEditRejected}
 				session={session}
 				snapshot={snapshot}
 				grouped={grouped}
@@ -585,8 +556,18 @@ export function Transcript({
 	function threadAction(event: Extract<ChatEvent, { type: 'media' }>) {
 		const id = event.threadId
 		if (!id) return null
-		const count = latest.get(id)?.threadPosition ?? event.threadCount
-		if (!count && (snapshot.paused || !room.actions.includes('thread')))
+		const count = Math.max(
+			latest.get(id)?.threadPosition ?? 0,
+			event.threadCount ?? 0,
+		)
+		const captions =
+			room.actions.includes('read_stream') &&
+			(isCaption(event) || transcripts.has(id))
+		if (
+			!count &&
+			!captions &&
+			(snapshot.paused || !room.actions.includes('thread'))
+		)
 			return null
 		return (
 			<Button
@@ -600,7 +581,9 @@ export function Transcript({
 					? count === 1
 						? '1 reply'
 						: count + ' replies'
-					: 'Start a thread'}
+					: captions
+						? 'Open transcript and thread'
+						: 'Start a thread'}
 			</Button>
 		)
 	}
@@ -609,6 +592,7 @@ export function Transcript({
 		<div css={{ flex: 1, position: 'relative', minHeight: 0 }}>
 			<div
 				ref={view}
+				data-chat-scroller=""
 				role="log"
 				aria-label="Conversation history"
 				aria-live="polite"
@@ -695,19 +679,6 @@ export function Transcript({
 						</ChatEmpty>
 					) : null}
 					{rows}
-					{snapshot.activeStreams?.map((event) => (
-						<div
-							key={event.streamId}
-							css={{ padding: spacing.md, overflowWrap: 'anywhere' }}
-						>
-							{renderRecording?.(event, room) ?? (
-								<span css={muted}>
-									<bdi>{event.actor.name}</bdi> is live
-								</span>
-							)}
-							{threadAction(event)}
-						</div>
-					))}
 					{seenError ? (
 						<Inline justify="center" css={muted}>
 							Couldn’t mark as read.

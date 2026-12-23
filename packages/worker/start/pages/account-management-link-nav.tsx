@@ -251,7 +251,17 @@ const accountMobileNavLinkCss: CSSObject = {
 const accountMobileMenuCss: CSSObject = {
 	'[data-compact-mobile-nav] &': {
 		position: 'static',
-		'& > summary': { paddingInline: spacing.sm },
+		'& > summary': {
+			paddingInline: spacing.xs,
+			gap: spacing.xs,
+			'& [data-icon]': { maxWidth: 20, maxHeight: 20 },
+			'& > span:last-child': {
+				minWidth: 0,
+				overflow: 'hidden',
+				textOverflow: 'ellipsis',
+				whiteSpace: 'nowrap',
+			},
+		},
 		'& > summary [data-nav-heading]': visuallyHiddenCss,
 	},
 	display: 'none',

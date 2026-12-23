@@ -15,9 +15,10 @@ const fetchAnyBuild = (input: RequestInfo | URL, init?: RequestInit) =>
 
 export async function readChatPage(
 	data: Parameters<typeof readChat>[0]['data'],
+	signal?: AbortSignal,
 ): Promise<ChatSnapshot> {
 	const page = chatSnapshotSchema.safeParse(
-		await readChat({ data, fetch: fetchAnyBuild }),
+		await readChat({ data, signal, fetch: fetchAnyBuild }),
 	)
 	if (!page.success) throw createDeploySkewRecoveryError()
 	return page.data

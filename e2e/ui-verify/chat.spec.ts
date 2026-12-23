@@ -8,7 +8,8 @@ import {
 	sweepFocus,
 	describeFocusProblems,
 } from './checks.ts'
-import { uiVerifyPaths } from './paths.ts'
+import { uiVerifyPaths, uiVerifyUpdateCommand } from './paths.ts'
+import { pinnedBrowserEndpoint } from './pinned-browser.ts'
 import { themes, viewports } from './targets.ts'
 
 // Use a separate account per case. Turning on Chat for the shared account
@@ -63,6 +64,17 @@ for (const theme of themes) {
 				animations: 'disabled',
 				caret: 'hide',
 			})
+			// Only a signed-in Chat route renders this compact workspace rail.
+			// Crop out the room's variable name and message timestamps.
+			if (viewport === 'mobile' && pinnedBrowserEndpoint()) {
+				const rail = page.locator('[data-compact-mobile-nav]')
+				await expect
+					.soft(
+						rail,
+						`visual: compact Chat navigation (${theme}). For intended changes run \`${uiVerifyUpdateCommand}\`.`,
+					)
+					.toHaveScreenshot(`chat-navigation-${theme}-mobile.png`)
+			}
 			const within = '[aria-label="Kody Chat"]'
 			expect
 				.soft(

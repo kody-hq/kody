@@ -21,6 +21,7 @@ import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { FileGlyph } from '../../components/file-glyph.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
+import { MediaPlayer } from '../../components/media-player.tsx'
 import { useResourceLifetime } from '../../lib/primitives.ts'
 import { performChatAction } from './session.ts'
 import { clipped, muted } from './shared.tsx'
@@ -82,20 +83,6 @@ function formatSize(bytes: number) {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-// Removing a player after access changes must also stop its network activity.
-export function bindChatPlayer(node: HTMLMediaElement | null) {
-	if (!node) return
-	return () => {
-		node.pause()
-		// React can reattach the same element during a Strict Mode check.
-		queueMicrotask(() => {
-			if (node.isConnected) return
-			node.removeAttribute('src')
-			node.load()
-		})
-	}
-}
-
 const previewImage = /^image\/(png|jpeg|gif|webp|avif)$/i
 
 function Preview({
@@ -126,35 +113,9 @@ function Preview({
 				onError={() => setFailed(true)}
 			/>
 		)
-	if (type.startsWith('video/')) {
-		return (
-			// oxlint-disable-next-line jsx-a11y/media-has-caption -- User clips have no sidecar caption file.
-			<video
-				ref={bindChatPlayer}
-				aria-label={name}
-				src={src}
-				preload="metadata"
-				playsInline
-				controls
-				css={layout}
-				onError={() => setFailed(true)}
-			/>
-		)
-	}
-	if (type.startsWith('audio/')) {
-		return (
-			// oxlint-disable-next-line jsx-a11y/media-has-caption -- User clips have no sidecar caption file.
-			<audio
-				ref={bindChatPlayer}
-				aria-label={name}
-				src={src}
-				preload="none"
-				controls
-				css={{ maxWidth: '100%' }}
-				onError={() => setFailed(true)}
-			/>
-		)
-	}
+	const audio = /^audio\//i.test(type)
+	if (audio || /^video\//i.test(type))
+		return <MediaPlayer key={src} name={name} src={src} audio={audio} />
 	return null
 }
 

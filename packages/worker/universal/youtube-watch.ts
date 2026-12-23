@@ -51,11 +51,33 @@ export function youtubePlaylistFeedUrl(playlistId: string): string {
 	return `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`
 }
 
+/** Accept YouTube's second counts and compact time offsets, including #t=. */
+export function youtubeStartSeconds(href: string) {
+	const url = URL.parse(href)
+	if (!url) return
+	const raw =
+		url.searchParams.get('t') ??
+		url.searchParams.get('start') ??
+		new URLSearchParams(url.hash.slice(1)).get('t')
+	if (!raw) return
+	if (/^\d{1,7}$/.test(raw)) return Number(raw) || undefined
+	const time = /^(?:(\d{1,3})h)?(?:(\d{1,5})m)?(?:(\d{1,7})s)?$/i.exec(raw)
+	if (!time) return
+	return (
+		Number(time[1] ?? 0) * 3600 +
+			Number(time[2] ?? 0) * 60 +
+			Number(time[3] ?? 0) || undefined
+	)
+}
+
 export function youtubeNocookieEmbedUrl(
 	videoId: string,
-	options?: { playlistId?: string },
+	options?: { playlistId?: string; startSeconds?: number },
 ): string {
 	const params = new URLSearchParams({ autoplay: '1', rel: '0' })
+	const start = options?.startSeconds
+	if (start && Number.isSafeInteger(start) && start > 0)
+		params.set('start', String(start))
 	const playlistId = options?.playlistId?.trim()
 	if (playlistId && isYoutubePlaylistId(playlistId)) {
 		params.set('listType', 'playlist')

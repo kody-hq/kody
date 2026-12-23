@@ -3,9 +3,11 @@ import type {
 	ChatMessage,
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
+import { updateCaptions, type MediaPart } from './meetings.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
 
 type ThreadState = {
+	transcripts: Array<MediaPart>
 	root?: ChatSnapshot['threadRoot']
 	messages: Array<ChatMessage>
 	/** A linked reply outside the contiguous page of recent messages. */
@@ -25,7 +27,7 @@ function touches(event: ChatEvent, id: number) {
 }
 
 function merge(state: ThreadState, events: Array<ChatEvent>): ThreadState {
-	let { root, messages, earlier } = state
+	let { root, messages, earlier, transcripts } = state
 	if (!root) return state
 	for (const event of events) {
 		if (event.type === 'message') {
@@ -36,13 +38,14 @@ function merge(state: ThreadState, events: Array<ChatEvent>): ThreadState {
 				event.threadPosition > (root.threadCount ?? 0)
 			)
 				root = { ...root, threadCount: event.threadPosition }
-		} else if (
-			event.type === 'media' &&
-			root.type === 'media' &&
-			event.streamId === root.streamId &&
-			event.sequence > root.sequence
-		) {
-			root = { ...event, threadCount: root.threadCount }
+		} else if (event.type === 'media' && root.type === 'media') {
+			if (event.streamId === root.streamId && event.sequence > root.sequence)
+				root = { ...event, threadCount: root.threadCount }
+			if (
+				event.streamId === root.streamId ||
+				event.sourceStreamId === root.streamId
+			)
+				transcripts = updateCaptions(transcripts, event)
 		} else if (event.type === 'reaction' || event.type === 'answer') {
 			if (root.type === 'message' && event.target === root.sequence)
 				root = withLiveChanges(root, [event])
@@ -56,7 +59,7 @@ function merge(state: ThreadState, events: Array<ChatEvent>): ThreadState {
 				)
 		}
 	}
-	return { ...state, root, messages, earlier }
+	return { ...state, root, messages, earlier, transcripts }
 }
 
 /** Read a filtered window independently of the room scrollback. Keep events
@@ -69,6 +72,7 @@ export class ThreadFeed {
 	>
 	readonly id: number
 	private state: ThreadState = {
+		transcripts: [],
 		messages: [],
 		hasMore: false,
 		pending: true,
@@ -152,6 +156,18 @@ export class ThreadFeed {
 				if (!page.threadRoot) throw new Error('Missing thread root.')
 				cursor = page.cursor
 				next.root = page.threadRoot
+				next.transcripts = (
+					page.threadTranscripts ??
+					page.activeStreams?.filter(
+						(part) => part.threadId === this.id && part.cues,
+					) ??
+					[]
+				).map((part) =>
+					part.final ||
+					page.activeStreams?.some((live) => live.streamId === part.streamId)
+						? part
+						: { ...part, final: true },
+				)
 				next.messages = page.events.filter(
 					(e): e is ChatMessage =>
 						e.type === 'message' && e.threadId === this.id,
@@ -186,6 +202,7 @@ export class ThreadFeed {
 				)
 				next.messages.push(...this.state.messages)
 				next.root = this.state.root
+				next.transcripts = this.state.transcripts
 				const { earlier } = this.state
 				next.earlier = messages.some((m) => m.sequence === earlier?.sequence)
 					? undefined

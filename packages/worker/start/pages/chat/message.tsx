@@ -1,8 +1,19 @@
 /** @jsxImportSource @emotion/react */
-import { memo, useCallback, useRef, useState } from 'react'
+import {
+	memo,
+	useCallback,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from 'react'
+import { chatLinks } from '#universal/chat-links.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import { ChatLinkCard, PreviewCard } from './link-card.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import { useResourceLifetime } from '../../lib/primitives.ts'
 import { Badge } from '../../components/badge.tsx'
+import { MentionName, MentionDetails } from './mention-name.tsx'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
@@ -30,6 +41,8 @@ import {
 } from './message-sheet.tsx'
 import { withReaction, type ChatSession } from './session.ts'
 import {
+	ReplyPreview,
+	useRoomActor,
 	Avatar,
 	ChatError,
 	actorDetails,
@@ -106,7 +119,13 @@ function rowStyle(grouped = false) {
 	}
 }
 
-function MessageBody({ text }: { text: string }) {
+function MessageBody({
+	text,
+	links,
+}: {
+	text: string
+	links: ReturnType<typeof chatLinks>
+}) {
 	return (
 		<div
 			dir="auto"
@@ -121,8 +140,106 @@ function MessageBody({ text }: { text: string }) {
 				maxWidth: '84ch',
 			}}
 		>
-			{messageText(text)}
+			{messageText(text, links)}
 		</div>
+	)
+}
+
+// Pending and confirmed rows share the same line breaks, touch toolbar
+// clearance and timestamp. A slow acknowledgement must not reflow the log.
+function MessageHeading({
+	actor,
+	mine,
+	grouped,
+	time,
+	at,
+	body,
+	children,
+}: {
+	actor: ChatActor
+	mine: boolean
+	grouped?: boolean
+	time: string
+	at: string
+	body: ReactNode
+	children?: ReactNode
+}) {
+	const agent = actor.kind === 'agent'
+	return (
+		<Inline
+			align="start"
+			justify="between"
+			wrap={false}
+			gap="xs"
+			css={{
+				position: 'relative',
+				paddingInlineEnd: `calc(${spacing.xl} + ${spacing.xs})`,
+				minHeight: grouped ? 32 : undefined,
+				[finePointer]: { paddingInlineEnd: 0, minHeight: 0 },
+			}}
+		>
+			{grouped ? (
+				body
+			) : (
+				<Inline gap="sm" css={{ width: '100%', overflowWrap: 'anywhere' }}>
+					{/* A live alias can change while someone is reading. Give the
+					    name the space left by the badge and timestamp. */}
+					<Inline as="span" wrap={false} gap="xs" css={{ flex: '1 1 6rem' }}>
+						<strong css={{ minWidth: 0, fontSize: '0.95rem' }}>
+							<MentionName actor={actor} compact />
+						</strong>
+						{mine ? <span css={{ ...muted, flex: 'none' }}>(you)</span> : null}
+					</Inline>
+					<Badge
+						tone={agent ? 'accent' : 'neutral'}
+						title={actorDetails(actor)}
+					>
+						{agent ? 'Agent' : 'Human'}
+					</Badge>
+					<time
+						title={at}
+						dateTime={at}
+						css={{ ...muted, fontSize: typography.fontSize.xs }}
+					>
+						{time}
+					</time>
+				</Inline>
+			)}
+			{children}
+		</Inline>
+	)
+}
+
+function QuotedReply({
+	sequence,
+	original,
+	onOpen,
+}: {
+	sequence: number
+	original?: ChatMessage
+	onOpen: (sequence: number) => void
+}) {
+	return (
+		<Button
+			variant="ghost"
+			size="xs"
+			css={{
+				justifySelf: 'start',
+				minWidth: 0,
+				maxWidth: '100%',
+				width: original ? '100%' : undefined,
+			}}
+			onClick={() => onOpen(sequence)}
+		>
+			{chatIcon('reply', 14)}
+			{original ? (
+				<ReplyPreview message={original} />
+			) : (
+				<span css={{ ...clipped, color: colors.textMuted }}>
+					View earlier message
+				</span>
+			)}
+		</Button>
 	)
 }
 
@@ -131,18 +248,31 @@ export function OutgoingMessage({
 	item,
 	session,
 	snapshot,
+	onOpen,
+	onEditRejected,
 	grouped = false,
 }: {
 	item: PendingText
+	onOpen: (sequence: number) => void
+	onEditRejected: (item: PendingText) => void
 	session: ChatSession
 	snapshot: ChatSnapshot
 	grouped?: boolean
 }) {
 	const { room, self, paused } = snapshot
-	const allowed =
-		!paused &&
-		(item.threadId ? room.actions.includes('thread') : room.canWrite) &&
-		!restrictedMention(room, item.text)
+	const canPost =
+		!paused && (item.threadId ? room.actions.includes('thread') : room.canWrite)
+	const links = useMemo(() => chatLinks(item.text), [item.text])
+	const body = <MessageBody text={item.text} links={links} />
+	const date = new Date(item.at)
+	const time = item.threadId
+		? date.toLocaleString(undefined, {
+				month: 'short',
+				day: 'numeric',
+				hour: 'numeric',
+				minute: '2-digit',
+			})
+		: date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 	return (
 		<div
 			role={item.error ? 'alert' : 'status'}
@@ -151,48 +281,57 @@ export function OutgoingMessage({
 				color: item.error ? colors.text : colors.textMuted,
 			}}
 		>
-			{grouped ? (
-				<span aria-hidden="true" css={{ width: 36 }} />
-			) : (
-				<Avatar actor={self} />
-			)}
-			<Stack gap="xs">
-				{!grouped ? (
-					<Inline gap="xs" css={{ overflowWrap: 'anywhere' }}>
-						<strong css={{ fontSize: '0.95rem', color: colors.text }}>
-							<bdi>{self.name}</bdi>
-						</strong>
-						<span css={muted}>(you)</span>
-						<time css={{ ...muted, fontSize: typography.fontSize.xs }}>
-							{new Date(item.at).toLocaleTimeString(undefined, {
-								hour: 'numeric',
-								minute: '2-digit',
-							})}
-						</time>
-						{item.replyTo ? chatIcon('reply', 15) : null}
-					</Inline>
+			<span css={{ position: 'relative', width: 36, alignSelf: 'start' }}>
+				{!grouped ? <Avatar actor={self} /> : null}
+				{!item.error ? (
+					<span
+						title="Sending…"
+						css={{
+							position: 'absolute',
+							display: 'grid',
+							placeItems: 'center',
+							background: colors.surface,
+							borderRadius: radius.full,
+							width: 20,
+							height: 20,
+							top: grouped ? 2 : 18,
+							insetInlineEnd: grouped ? 8 : -3,
+							'@media (prefers-reduced-motion: no-preference)': {
+								transition: 'opacity 120ms 400ms',
+								'@starting-style': { opacity: 0 },
+							},
+						}}
+					>
+						{renderIcon('clock', { size: '14px' })}
+						<span css={visuallyHiddenCss}>Sending…</span>
+					</span>
 				) : null}
-				<div css={{ display: 'flex', alignItems: 'baseline', gap: spacing.sm }}>
-					<MessageBody text={item.text} />
-					{!item.error ? (
-						<span
-							css={{
-								...muted,
-								fontSize: typography.fontSize.xs,
-								whiteSpace: 'nowrap',
-								'@media (prefers-reduced-motion: no-preference)': {
-									transition: 'opacity 120ms 400ms',
-									'@starting-style': { opacity: 0 },
-								},
-							}}
-						>
-							Sending…
-						</span>
-					) : null}
-				</div>
+			</span>
+			<Stack gap="xs">
+				<MessageHeading
+					actor={self}
+					mine
+					grouped={grouped}
+					at={date.toISOString()}
+					time={time}
+					body={body}
+				/>
+				{item.replyTo ? (
+					<QuotedReply
+						sequence={item.replyTo}
+						original={item.reply}
+						onOpen={onOpen}
+					/>
+				) : null}
+				{!grouped ? body : null}
+				{links.previews.map(({ target, href }, slot) => (
+					<PreviewCard key={slot} target={target} href={href} outgoing />
+				))}
 				{item.error ? (
 					<Inline gap="xs" css={{ ...muted, overflowWrap: 'anywhere' }}>
-						<strong css={{ color: colors.danger }}>Send unconfirmed</strong>
+						<strong css={{ color: colors.danger }}>
+							{item.edit ? 'Not sent' : 'Send unconfirmed'}
+						</strong>
 						<span>
 							{/^(failed to fetch|load failed|networkerror)/i.test(item.error)
 								? 'Check your connection.'
@@ -201,10 +340,16 @@ export function OutgoingMessage({
 						<Button
 							size="xs"
 							variant="secondary"
-							disabled={!allowed}
-							onClick={() => void session.sendText(item, item.threadId)}
+							disabled={
+								!canPost || (!item.edit && !!restrictedMention(room, item.text))
+							}
+							onClick={
+								item.edit
+									? () => onEditRejected(item)
+									: () => void session.sendText(item, item.threadId)
+							}
 						>
-							Retry
+							{item.edit ? 'Edit message' : 'Retry'}
 						</Button>
 						<Button
 							size="xs"
@@ -225,7 +370,6 @@ export const Message = memo(function Message({
 	original,
 	session,
 	self,
-	trusted,
 	time,
 	grouped,
 	room,
@@ -240,7 +384,6 @@ export const Message = memo(function Message({
 	original?: ChatMessage
 	session: ChatSession
 	self: ChatActor
-	trusted: boolean
 	time: string
 	grouped?: boolean
 	room: ChatRoomSummary
@@ -287,7 +430,9 @@ export const Message = memo(function Message({
 	const reactions = pendingReaction
 		? withReaction(message, { ...pendingReaction, actor: self })
 		: message.reactions
-	const { actor, question, answer, sequence } = message
+	const { question, answer, sequence } = message
+	const actor = useRoomActor(message.actor)
+	const links = useMemo(() => chatLinks(message.text), [message.text])
 	const mine = actor.id === self.id
 	const agent = actor.kind === 'agent'
 	const canReact = !paused && room.actions.includes('react')
@@ -327,7 +472,9 @@ export const Message = memo(function Message({
 			}
 		})
 	}
-	const body = message.text ? <MessageBody text={message.text} /> : null
+	const body = message.text ? (
+		<MessageBody text={message.text} links={links} />
+	) : null
 	return (
 		<article
 			id={
@@ -339,7 +486,7 @@ export const Message = memo(function Message({
 			data-link-target
 			{...longPress}
 			ref={article}
-			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
+			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : ''}, ${time}`}
 			css={{
 				...rowStyle(grouped),
 				'&:focus-within, &:target': { background: colors.primarySoftest },
@@ -367,52 +514,14 @@ export const Message = memo(function Message({
 				<Avatar actor={actor} />
 			)}
 			<Stack gap="xs">
-				<Inline
-					align="start"
-					justify="between"
-					wrap={false}
-					gap="xs"
-					css={{
-						position: 'relative',
-						paddingInlineEnd: `calc(${spacing.xl} + ${spacing.xs})`,
-						minHeight: grouped ? 32 : undefined,
-						[finePointer]: { paddingInlineEnd: 0, minHeight: 0 },
-					}}
+				<MessageHeading
+					actor={actor}
+					mine={mine}
+					grouped={grouped}
+					at={message.at}
+					time={time}
+					body={body}
 				>
-					{grouped ? (
-						body
-					) : (
-						<Inline gap="xs" css={{ overflowWrap: 'anywhere' }}>
-							<strong css={{ fontSize: '0.95rem' }}>
-								<bdi>{actor.name}</bdi>
-							</strong>
-							{mine ? <span css={muted}>(you)</span> : null}
-							{agent ? (
-								<Badge tone="accent" title={actorDetails(actor)}>
-									Agent
-								</Badge>
-							) : null}
-							{!mine ? (
-								<span
-									title={trusted ? 'Trusted by you' : 'Untrusted by default'}
-									css={{
-										color: trusted ? colors.primaryText : colors.warningText,
-										fontSize: typography.fontSize.xs,
-										fontWeight: 600,
-									}}
-								>
-									{trusted ? 'Trusted' : 'Untrusted'}
-								</span>
-							) : null}
-							<time
-								title={message.at}
-								dateTime={message.at}
-								css={{ ...muted, fontSize: typography.fontSize.xs }}
-							>
-								{time}
-							</time>
-						</Inline>
-					)}
 					<Button
 						ref={toolsTrigger}
 						iconOnly
@@ -435,7 +544,7 @@ export const Message = memo(function Message({
 					>
 						{renderIcon('dots-horizontal', { size: '18px' })}
 					</Button>
-				</Inline>
+				</MessageHeading>
 				<Inline
 					data-message-tools=""
 					role="group"
@@ -534,29 +643,16 @@ export const Message = memo(function Message({
 							overflowWrap: 'anywhere',
 						}}
 					>
-						<bdi>{actorDetails(actor)}</bdi>
+						<MentionDetails actor={actor} />
 					</span>
 				) : null}
 				{message.replyTo ? (
 					onOpen ? (
-						<Button
-							variant="ghost"
-							size="xs"
-							css={{ justifySelf: 'start', maxWidth: '100%', minWidth: 0 }}
-							onClick={() => onOpen(message.replyTo!)}
-						>
-							{chatIcon('reply', 14)}
-							<span css={{ ...clipped, color: colors.textMuted }}>
-								{original ? (
-									<>
-										<bdi>{original.actor.name}</bdi> ·{' '}
-										{original.text || original.attachments[0]?.name}
-									</>
-								) : (
-									'View earlier message'
-								)}
-							</span>
-						</Button>
+						<QuotedReply
+							sequence={message.replyTo}
+							original={original}
+							onOpen={onOpen}
+						/>
 					) : (
 						<span css={muted}>
 							{chatIcon('reply', 14)} Reply to an earlier message
@@ -564,6 +660,17 @@ export const Message = memo(function Message({
 					)
 				) : null}
 				{!grouped ? body : null}
+				{links.previews.map(({ target, href }, slot) => (
+					<ChatLinkCard
+						key={slot}
+						room={room}
+						viewer={self.id}
+						sequence={sequence}
+						slot={slot}
+						target={target}
+						href={href}
+					/>
+				))}
 				{message.attachments.length ? (
 					<div
 						css={{
@@ -607,7 +714,7 @@ export const Message = memo(function Message({
 								{renderIcon('check')}
 								<span>
 									<strong>
-										<bdi>{answer.actor.name}</bdi>
+										<MentionName actor={answer.actor} />
 									</strong>{' '}
 									chose{' '}
 									<strong>
@@ -687,21 +794,35 @@ export const Message = memo(function Message({
 						<Button
 							variant="ghost"
 							size="xs"
-							css={{ color: colors.primaryText, minWidth: 0, maxWidth: '100%' }}
+							css={{
+								color: colors.primaryText,
+								minWidth: 0,
+								maxWidth: '100%',
+								textAlign: 'start',
+								...(lastReply && {
+									width: '100%',
+									justifyContent: 'start',
+									gap: spacing.sm,
+								}),
+							}}
 							onClick={() => onThread(message.threadId ?? sequence)}
 						>
 							{chatIcon('thread', 16)}
-							{message.threadId
-								? 'View thread'
-								: message.threadCount === 1
-									? '1 reply'
-									: `${message.threadCount} replies`}
-							{lastReply ? (
-								<span css={{ ...clipped, color: colors.textMuted }}>
-									· <bdi>{lastReply.actor.name}</bdi> ·{' '}
-									{lastReply.text || lastReply.attachments[0]?.name}
-								</span>
-							) : null}
+							{/* Reserve the plural count before a second reply arrives. */}
+							<span
+								css={{
+									flex: 'none',
+									minWidth: lastReply ? '8ch' : undefined,
+									fontVariantNumeric: 'tabular-nums',
+								}}
+							>
+								{message.threadId
+									? 'View thread'
+									: message.threadCount === 1
+										? '1 reply'
+										: `${message.threadCount} replies`}
+							</span>
+							{lastReply ? <ReplyPreview message={lastReply} /> : null}
 						</Button>
 					</Inline>
 				) : null}

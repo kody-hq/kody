@@ -16,7 +16,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { formatGuestDate } from './guest-banner.tsx'
+import { formatGuestDeadline } from '../lib/guest-deadline.ts'
 import { Input } from '../components/input.tsx'
 import { UsernameChoiceField } from '../components/username-choice-field.tsx'
 import { useState } from 'react'
@@ -154,14 +154,14 @@ function GuestClaimForms(props: {
 	const action = `/claim/${encodeURIComponent(data.code)}`
 	const status =
 		data.phase === 'active'
-			? `Full access until ${formatGuestDate(data.fullAccessUntil)} MT. Claim it to keep everything.`
-			: `Full access ended, so this account is read-only. It will be deleted on ${formatGuestDate(data.deleteAt)} MT unless you claim it.`
+			? `Full access until ${formatGuestDeadline(data.fullAccessUntil)}. Claim it to keep everything.`
+			: `Full access ended, so this account is read-only. It will be deleted on ${formatGuestDeadline(data.deleteAt)} unless you claim it.`
 	return (
 		<AuthLayout title="Claim your guest account" description={status}>
 			<div css={stackCss}>
 				{data.phase === 'hold' ? (
 					<p role="status" css={holdNoticeCss}>
-						Read-only hold. Delete date: {formatGuestDate(data.deleteAt)} MT
+						Read-only hold. Delete date: {formatGuestDeadline(data.deleteAt)}
 					</p>
 				) : null}
 				{data.error ? (
