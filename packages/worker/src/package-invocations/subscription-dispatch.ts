@@ -709,6 +709,8 @@ export type SubscriptionInvocationInput = {
 	paramsForRun?: (run: {
 		access: EffectivePermissions | null
 	}) => Record<string, unknown>
+	/** Stable event to hash when the per-run projection can change on retry. */
+	idempotencyHashParams?: Record<string, unknown>
 	waitUntil?: (promise: Promise<unknown>) => void
 }
 
@@ -941,9 +943,8 @@ async function invokeSubscriptionOnce(
 		: requestedSource === syntheticPackageSubscriptionSource
 			? 'email'
 			: (requestedSource ?? 'email')
-	const params = synthetic
-		? input.params
-		: stripUntrustedSubscriptionEnvelopeFields(input.params)
+	const envelope = (params: SubscriptionInvocationInput['params']) =>
+		synthetic ? params : stripUntrustedSubscriptionEnvelopeFields(params)
 	return await invokeSavedPackageModule({
 		env: input.env,
 		baseUrl: input.baseUrl,
@@ -961,7 +962,8 @@ async function invokeSubscriptionOnce(
 			kind: 'subscription',
 			topic,
 		},
-		params,
+		params: envelope(input.params),
+		idempotencyHashParams: envelope(input.idempotencyHashParams),
 		idempotencyKey,
 		source,
 		topic,

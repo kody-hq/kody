@@ -21,19 +21,21 @@ import {
 	type NewEnablement,
 } from '#worker/enablements/repo.ts'
 import { handlePackageEventsDispatchQueue } from '#worker/package-events/dispatch-queue.ts'
-import type { invokeSavedPackageModule } from '#worker/package-invocations/idempotent-module-invocation.ts'
+import type * as moduleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
+import * as moduleExecution from '#worker/package-invocations/module-execution.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
+import { createDatabase } from '#worker/test-support/package-invocations.ts'
 import {
 	dispatchChatNotice,
 	parseChatNoticeQueueMessage,
 } from './notifications.ts'
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn<typeof invokeSavedPackageModule>(async () => ({
+	invoke: vi.fn<typeof moduleInvocation.invokeSavedPackageModule>(async () => ({
 		status: 200,
 		body: { ok: true },
 	})),
@@ -46,7 +48,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#worker/package-invocations/idempotent-module-invocation.ts', () => ({
 	invokeSavedPackageModule: mocks.invoke,
 }))
-vi.mock('#worker/run-records/service.ts', () => ({
+vi.mock(import('#worker/run-records/service.ts'), async (original) => ({
+	...(await original()),
 	claimPackageEventSlot: mocks.claim,
 	releasePackageEventSlot: mocks.release,
 }))
@@ -1701,6 +1704,97 @@ function markedTranscript() {
 	}
 }
 
+function setStreamAccess(
+	sqlite: DatabaseSync,
+	grantId: string,
+	allow: boolean,
+) {
+	sqlite
+		.prepare(
+			allow
+				? "INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')"
+				: "DELETE FROM grant_permissions WHERE grant_id=? AND permission='chat:read_stream'",
+		)
+		.run(grantId)
+	sqlite
+		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
+		.run(orgId)
+}
+
+test.each([false, true])(
+	'an unfinished transcript run recovers once with current stream access (initial access=%s)',
+	async (initialAccess) => {
+		using harness = setup()
+		const { env, sqlite, grant, enable } = harness
+		const id = grant('alice', roomId, subscriberPermissions)
+		if (initialAccess) setStreamAccess(sqlite, id, true)
+		const enablement = await enable('alice', 'transcript')
+		const event = {
+			env,
+			...markedTranscript(),
+			emittedAt: new Date().toISOString(),
+		}
+		const { runLog } = createDatabase()
+		Object.assign(env, { RUN_LOG: runLog.namespace })
+		const { invokeSavedPackageModule, packageInvocationStaleAfterMs } =
+			await vi.importActual<typeof moduleInvocation>(
+				'#worker/package-invocations/idempotent-module-invocation.ts',
+			)
+		mocks.invoke.mockImplementation(invokeSavedPackageModule)
+		using run = vi
+			.spyOn(moduleExecution, 'runSavedPackageModuleOnce')
+			.mockRejectedValueOnce(new Error('Interrupted after claim'))
+			.mockResolvedValue({
+				kind: 'completed',
+				response: { status: 200, body: { ok: true } },
+				logs: [],
+				result: null,
+			})
+		await expect(dispatchChatNotice(event)).rejects.toThrow(
+			'Chat notice dispatch was incomplete',
+		)
+		const claim = runLog.ledgerRows[0]!
+		expect(claim.idempotencyKey).toContain(`:enablement:${enablement.id}`)
+		expect(claim.status).toBe('in_progress')
+		expect(run.mock.calls[0]![0].params?.['has_callout']).toBe(
+			initialAccess ? true : undefined,
+		)
+		run.mockClear()
+		setStreamAccess(sqlite, id, !initialAccess)
+		claim.updatedAt = new Date(
+			Date.now() - packageInvocationStaleAfterMs - 1,
+		).toISOString()
+
+		// A different part under the same delivery key still conflicts.
+		expect(
+			await dispatchChatNotice({
+				...event,
+				media: { ...event.media, part_index: 2 },
+			}),
+		).toEqual({ delivered: 0, failed: 1 })
+		expect(mocks.invoke.mock.settledResults.at(-1)?.value).toMatchObject({
+			status: 409,
+			body: { error: { code: 'idempotency_mismatch' } },
+		})
+		expect(run).not.toHaveBeenCalled()
+		expect(await dispatchChatNotice(event)).toEqual({ delivered: 1, failed: 0 })
+		expect(claim.status).toBe('completed')
+		expect(run.mock.calls[0]![0].invocationId).toBe(claim.id)
+		const params = run.mock.calls[0]![0].params
+		expect(params).toMatchObject({
+			stream_id: event.media.stream_id,
+			part_index: 1,
+		})
+		if (initialAccess) expect(params).not.toHaveProperty('has_callout')
+		else expect(params).toHaveProperty('has_callout', true)
+
+		setStreamAccess(sqlite, id, initialAccess)
+		expect(await dispatchChatNotice(event)).toEqual({ delivered: 1, failed: 0 })
+		expect(run).toHaveBeenCalledOnce()
+		expect(runLog.ledgerRows).toHaveLength(1)
+	},
+)
+
 test.each([false, true])(
 	'marked transcripts keep a single ordinary cursor for limited profiles (personal=%s)',
 	async (personal) => {
@@ -1766,22 +1860,10 @@ test.each([false, true])(
 		using harness = setup()
 		const { env, sqlite, grant } = harness
 		const id = grant('alice', roomId, subscriberPermissions)
-		function streamAccess(allow: boolean) {
-			sqlite
-				.prepare(
-					allow
-						? "INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')"
-						: "DELETE FROM grant_permissions WHERE grant_id=? AND permission='chat:read_stream'",
-				)
-				.run(id)
-			sqlite
-				.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
-				.run(orgId)
-		}
-		if (initialAccess) streamAccess(true)
+		if (initialAccess) setStreamAccess(sqlite, id, true)
 		let first = true
 		using hooks = webhooks(() => {
-			if (first) streamAccess(!initialAccess)
+			if (first) setStreamAccess(sqlite, id, !initialAccess)
 			first = false
 		}, true)
 		await subscribeMcpEvent(
@@ -1834,14 +1916,7 @@ test('a transcript router can opt in to only spoken requests and only with live 
 	}
 	await dispatchChatNotice(addressed)
 	expect(mocks.invoke).not.toHaveBeenCalled()
-	sqlite
-		.prepare(
-			"INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')",
-		)
-		.run(id)
-	sqlite
-		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
-		.run(orgId)
+	setStreamAccess(sqlite, id, true)
 	await dispatchChatNotice({ ...part, sequence: 13 })
 	expect(mocks.invoke).not.toHaveBeenCalled()
 	await dispatchChatNotice({ ...addressed, sequence: 14 })
@@ -1857,6 +1932,9 @@ test('a transcript router can opt in to only spoken requests and only with live 
 		...media,
 		has_callout: true,
 	})
+	setStreamAccess(sqlite, id, false)
+	await dispatchChatNotice({ ...addressed, sequence: 14 })
+	expect(mocks.invoke).toHaveBeenCalledOnce()
 })
 
 test('a spoken callout is an exact actor-only cursor with live stream access for packages and callbacks', async () => {
@@ -1906,14 +1984,7 @@ test('a spoken callout is an exact actor-only cursor with live stream access for
 	await speak(14)
 	expect(mocks.invoke).not.toHaveBeenCalled()
 	expect(hooks.paths()).toEqual([])
-	sqlite
-		.prepare(
-			"INSERT INTO grant_permissions(grant_id,permission) VALUES(?,'chat:read_stream')",
-		)
-		.run(id)
-	sqlite
-		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
-		.run(orgId)
+	setStreamAccess(sqlite, id, true)
 	await speak(15)
 	expect(mocks.invoke).toHaveBeenCalledOnce()
 	expect(hooks.paths()).toEqual(['spoken'])
@@ -1929,14 +2000,7 @@ test('a spoken callout is an exact actor-only cursor with live stream access for
 		...media,
 	})
 	expect(hooks.requests[0]!.body['data']).toEqual(payload)
-	sqlite
-		.prepare(
-			"DELETE FROM grant_permissions WHERE grant_id=? AND permission='chat:read_stream'",
-		)
-		.run(id)
-	sqlite
-		.prepare('UPDATE orgs SET access_epoch=access_epoch+1 WHERE id=?')
-		.run(orgId)
+	setStreamAccess(sqlite, id, false)
 	await speak(16)
 	expect(mocks.invoke).toHaveBeenCalledOnce()
 	expect(hooks.paths()).toEqual(['spoken'])

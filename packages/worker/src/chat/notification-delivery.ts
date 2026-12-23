@@ -173,6 +173,9 @@ async function deliverToPackages(
 				savedPackage,
 				topic: message.topic,
 				params: cursor,
+				// A retry can gain or lose stream access. Bind the claim to the
+				// original event, while only the live projection reaches the handler.
+				idempotencyHashParams: payload.has_callout ? payload : undefined,
 				paramsForRun: payload.has_callout
 					? ({ access }) =>
 							access && chatSubscriberAccess(access, room) === 'full'
