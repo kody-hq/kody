@@ -158,6 +158,31 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 			.getByRole('region', { name: 'Conversation', exact: true })
 			.getByText('center.png'),
 	).toHaveCount(0)
+	await reply.evaluate((field) => {
+		const clipboardData = new DataTransfer()
+		clipboardData.items.add(
+			new File(['a,b\n1,2'], 'results.csv', { type: 'text/csv' }),
+		)
+		clipboardData.items.add(new File([new Uint8Array([0, 255, 42])], 'raw.bin'))
+		field.dispatchEvent(
+			new ClipboardEvent('paste', {
+				bubbles: true,
+				cancelable: true,
+				clipboardData,
+			}),
+		)
+	})
+	await expect(
+		dialog.getByRole('button', { name: 'Remove results.csv' }),
+	).toHaveCount(1)
+	await expect(
+		dialog.getByRole('button', { name: 'Remove raw.bin' }),
+	).toHaveCount(1)
+	await expect(
+		page
+			.getByRole('region', { name: 'Conversation', exact: true })
+			.getByText('raw.bin'),
+	).toHaveCount(0)
 	const preview = dialog.getByRole('button', { name: 'Preview framed.png' })
 	await preview.click()
 	const picture = page.getByRole('dialog', { name: 'framed.png' })
@@ -192,6 +217,8 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 	} finally {
 		release()
 	}
+	await expect(thread.getByRole('log')).toContainText('results.csv')
+	await expect(thread.getByRole('log')).toContainText('raw.bin')
 	const images = thread.getByRole('log').locator('img')
 	await expect(images).toHaveCount(2)
 	await expect
@@ -1055,7 +1082,51 @@ test('room and DM drafts stay separate while switching and filtering conversatio
 		await expect(message).toHaveAttribute('placeholder', 'Message #' + name)
 	}
 	await createRoom('Lantern Cove')
-	await message.fill('Draft for the room')
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+	await page.evaluate(async () => {
+		const canvas = document.createElement('canvas')
+		const image = await new Promise<Blob>((resolve) =>
+			canvas.toBlob((blob) => resolve(blob!)),
+		)
+		await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })])
+	})
+	await message.press('ControlOrMeta+v')
+	await expect(
+		page.getByRole('button', { name: /^Preview .*\.png$/ }),
+	).toHaveCount(1)
+	await page.getByRole('button', { name: /^Remove .*\.png$/ }).click()
+	await message.fill('Draft to replace room')
+	await message.evaluate((field: HTMLTextAreaElement) => {
+		field.setSelectionRange(6, 16)
+		const clipboardData = new DataTransfer()
+		clipboardData.setData('text/plain', 'for the')
+		clipboardData.items.add(
+			new File(['%PDF-1.7'], 'notes.pdf', { type: 'application/pdf' }),
+		)
+		field.dispatchEvent(
+			new ClipboardEvent('paste', {
+				bubbles: true,
+				cancelable: true,
+				clipboardData,
+			}),
+		)
+	})
+	await expect(message).toHaveValue('Draft for the room')
+	await page.getByRole('button', { name: 'Remove notes.pdf' }).click()
+	await message.evaluate((field) => {
+		const clipboardData = new DataTransfer()
+		clipboardData.setData('text/plain', 'x'.repeat(16001))
+		field.dispatchEvent(
+			new ClipboardEvent('paste', {
+				bubbles: true,
+				cancelable: true,
+				clipboardData,
+			}),
+		)
+	})
+	await expect(message).toHaveValue('Draft for the room')
+	await page.getByRole('button', { name: 'Remove pasted-text.txt' }).click()
+
 	await page.locator('input[type=file]').setInputFiles({
 		name: 'schedule.txt',
 		mimeType: 'text/plain',

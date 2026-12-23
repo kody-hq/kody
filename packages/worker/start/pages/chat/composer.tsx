@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { chatPaste } from './clipboard.ts'
 import { useMessageEdit } from './edit-message.tsx'
 import {
 	useEffectEvent,
@@ -788,10 +789,10 @@ export function Composer({
 		return { type: 'agent' as const, text: textLabel }
 	}
 	function attach(incoming: Array<File>) {
-		if (!canUpload || busy || recording || !incoming.length) return
+		if (!canUpload || busy || recording || !incoming.length) return false
 		if (files.length + incoming.length > 8) {
 			task.setError('Attach up to eight files per message.')
-			return
+			return false
 		}
 		if (
 			incoming.some((file) => file.size > 1024 ** 3 || file.name.length > 255)
@@ -799,7 +800,7 @@ export function Composer({
 			task.setError(
 				'Choose files up to 1 GiB each with names under 256 characters.',
 			)
-			return
+			return false
 		}
 		task.setError(null)
 		retry.current.clientId = null
@@ -807,6 +808,7 @@ export function Composer({
 			...files,
 			...incoming.map((file) => ({ id: crypto.randomUUID(), file })),
 		])
+		return true
 	}
 
 	function restoreDraft(draft?: DraftContents) {
@@ -1299,10 +1301,34 @@ export function Composer({
 								followCaret(currentTarget)
 						}}
 						onPaste={(event) => {
-							if (canUpload && event.clipboardData.files.length) {
-								event.preventDefault()
-								attach(Array.from(event.clipboardData.files))
+							if (busy) return
+							const field = event.currentTarget
+							const { selectionStart: start, selectionEnd: end } = field
+							const paste = chatPaste(
+								event.clipboardData,
+								field.maxLength - field.value.length + end - start,
+							)
+							if (!paste.files.length) return
+							event.preventDefault()
+							if (!canUpload || recording) {
+								task.setError(
+									recording
+										? 'Finish recording before attaching files.'
+										: 'File uploads are restricted in this conversation.',
+								)
+								return
 							}
+							if (!attach(paste.files) || !paste.text) return
+							insert({
+								start,
+								end,
+								replacement: paste.text,
+								position: start + paste.text.length,
+								value:
+									field.value.slice(0, start) +
+									paste.text +
+									field.value.slice(end),
+							})
 						}}
 						onKeyDown={(event) => {
 							if (
