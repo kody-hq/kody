@@ -82,6 +82,16 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	await dialog.getByLabel('Room name').fill('Field notes')
 	await dialog.getByRole('button', { name: 'Create room' }).click()
 	await expect(page).toHaveURL(/\?room=/)
+	await page.getByRole('button', { name: /Notifications: / }).click()
+	await page.getByRole('menuitem', { name: 'Device notifications…' }).click()
+	await expect(
+		dialog.getByRole('switch', { name: 'Notifications on Test iPhone' }),
+	).toBeChecked()
+	const other = dialog.getByRole('switch', { name: 'Other messages' })
+	await expect(other).toBeChecked()
+	await other.click()
+	await expect(other).not.toBeChecked()
+	await dialog.getByRole('button', { name: 'Done' }).click()
 	const room = page.url()
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Packed and ready')

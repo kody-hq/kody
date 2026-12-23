@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { PhoneDevices } from '../account-notifications-phones.tsx'
+import { useInMobileApp } from '../../use-in-mobile-app.ts'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -50,9 +52,12 @@ export function ChatNotificationSettings({
 	const { actorKey } = useMatchedPageScope()
 	const settings = useQuery(preferences(actorKey, {}))
 	const task = useChatTask()
+	const inApp = useInMobileApp()
+	const channel = inApp ? 'app' : 'browser'
 	const [endpoint, setEndpoint] = useState<string | null>()
 	const [support, setSupport] = useState(browserPushSupport)
 	useResourceLifetime(() => {
+		if (inApp) return () => {}
 		let active = true
 		function check() {
 			setSupport(browserPushSupport())
@@ -71,7 +76,7 @@ export function ChatNotificationSettings({
 			active = false
 			window.removeEventListener('focus', check)
 		}
-	}, [])
+	}, [inApp])
 	if (settings.isError)
 		return (
 			<Stack gap="sm">
@@ -81,12 +86,17 @@ export function ChatNotificationSettings({
 				</Button>
 			</Stack>
 		)
-	if (!settings.data || endpoint === undefined)
+	if (!settings.data || (!inApp && endpoint === undefined))
 		return <LoadingIndicator label="Checking notifications" />
-	const { devices, vapidPublicKey, settings: choices } = settings.data.payload
+	const {
+		devices,
+		phones,
+		vapidPublicKey,
+		settings: choices,
+	} = settings.data.payload
 	const device = devices.find((item) => item.endpoint === endpoint)
 	const allowed =
-		support === 'supported' && Notification.permission === 'granted'
+		!inApp && support === 'supported' && Notification.permission === 'granted'
 	const enabled = allowed && device?.enabled
 	const problem =
 		support === 'denied'
@@ -105,40 +115,52 @@ export function ChatNotificationSettings({
 	}
 	return (
 		<Stack gap="lg">
-			<Stack gap="xs">
-				<Inline justify="between" wrap={false}>
-					<strong>This device</strong>
-					{!problem && vapidPublicKey ? (
-						<Switch
-							aria-label="Push notifications on this device"
-							disabled={busy}
-							checked={!!enabled}
-							onCheckedChange={(next) =>
-								save(async () => {
-									if (device && allowed)
-										return setBrowserPushDevice({
-											data: { id: device.id, enabled: next },
-										})
-									if (!next) return
-									try {
-										const keys = await subscribeThisBrowser(vapidPublicKey)
-										await subscribeBrowserPush({ data: keys })
-										setEndpoint(keys.endpoint)
-									} finally {
-										setSupport(browserPushSupport())
-									}
-								})
-							}
-						/>
-					) : null}
-				</Inline>
-				<p css={muted}>
-					{problem ??
-						(enabled
-							? 'This browser can receive Kody alerts. Chat hides message text on the lock screen.'
-							: 'Turn on push for this browser to receive the Kody alerts you choose.')}
-				</p>
-			</Stack>
+			{inApp ? (
+				<Stack gap="xs">
+					<strong>Phone notifications</strong>
+					<PhoneDevices
+						phones={phones}
+						onError={(error, fallback) =>
+							task.setError(error instanceof Error ? error.message : fallback)
+						}
+					/>
+				</Stack>
+			) : (
+				<Stack gap="xs">
+					<Inline justify="between" wrap={false}>
+						<strong>This device</strong>
+						{!problem && vapidPublicKey ? (
+							<Switch
+								aria-label="Push notifications on this device"
+								disabled={busy}
+								checked={!!enabled}
+								onCheckedChange={(next) =>
+									save(async () => {
+										if (device && allowed)
+											return setBrowserPushDevice({
+												data: { id: device.id, enabled: next },
+											})
+										if (!next) return
+										try {
+											const keys = await subscribeThisBrowser(vapidPublicKey)
+											await subscribeBrowserPush({ data: keys })
+											setEndpoint(keys.endpoint)
+										} finally {
+											setSupport(browserPushSupport())
+										}
+									})
+								}
+							/>
+						) : null}
+					</Inline>
+					<p css={muted}>
+						{problem ??
+							(enabled
+								? 'This browser can receive Kody alerts. Chat hides message text on the lock screen.'
+								: 'Turn on push for this browser to receive the Kody alerts you choose.')}
+					</p>
+				</Stack>
+			)}
 			<Stack
 				gap="md"
 				css={{
@@ -146,7 +168,11 @@ export function ChatNotificationSettings({
 					paddingTop: spacing.md,
 				}}
 			>
-				<strong>Chat alerts on all enabled browsers</strong>
+				<strong>
+					{inApp
+						? 'Chat alerts on enabled phones'
+						: 'Chat alerts on enabled browsers'}
+				</strong>
 				{kinds.map((kind) => (
 					<Inline key={kind.id} wrap={false} justify="between">
 						<Stack gap="xs">
@@ -158,12 +184,12 @@ export function ChatNotificationSettings({
 						<Switch
 							aria-label={kind.label}
 							aria-describedby={kind.id}
-							checked={choices[kind.id]?.browser === 'on'}
+							checked={choices[kind.id]?.[channel] === 'on'}
 							disabled={busy}
 							onCheckedChange={(value) =>
 								save(() =>
 									setNotificationPreference({
-										data: { kind: kind.id, channel: 'browser', enabled: value },
+										data: { kind: kind.id, channel, enabled: value },
 									}),
 								)
 							}
