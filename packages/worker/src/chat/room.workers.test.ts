@@ -2723,7 +2723,7 @@ test('a public link cache hit still needs a saved message and current room acces
 		room_id,
 		sequence: reply.sequence,
 		slot: 0,
-		href: url + '?utm_source=share#post',
+		revision: 0,
 	}
 	using upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
 		async () =>
@@ -2734,7 +2734,7 @@ test('a public link cache hit still needs a saved message and current room acces
 	await expect(
 		readMessagePreview(as('host'), host.userId, {
 			...cursor,
-			href: 'https://example.org/stale',
+			revision: 99,
 		}),
 	).resolves.toBeNull()
 	await expect(
@@ -2756,19 +2756,28 @@ test('a public link cache hit still needs a saved message and current room acces
 	await expect(
 		readMessagePreview(as('visitor'), visitor.userId, cursor),
 	).rejects.toThrow(/chat:read|room unavailable/i)
-	await event('host', {
+	const change = await event('host', {
 		type: 'edit',
 		sequence: reply.sequence,
 		thread_id: root.sequence,
 		revision: 0,
-		text: 'https://example.org/changed',
+		text: 'Revised: ' + url,
 	})
 	await expect(
 		readMessagePreview(as('host'), host.userId, cursor),
 	).resolves.toBeNull()
 	await expect(
-		readMessagePreview(as('host'), host.userId, { ...cursor, href: undefined }),
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: undefined,
+		}),
 	).resolves.toBeNull()
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: change.sequence,
+		}),
+	).resolves.toEqual({ title: 'Reference' })
 	expect(upstream).toHaveBeenCalledExactlyOnceWith(
 		new URL(url),
 		expect.objectContaining({ redirect: 'manual' }),

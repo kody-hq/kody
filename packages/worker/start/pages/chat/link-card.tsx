@@ -82,6 +82,7 @@ async function loadPreview(
 export function ChatLinkCard({
 	room,
 	sequence,
+	revision,
 	slot,
 	viewer,
 	href,
@@ -89,6 +90,7 @@ export function ChatLinkCard({
 }: {
 	room: ChatRoomSummary
 	sequence: number
+	revision: number
 	slot: number
 	viewer: string
 	href: string
@@ -105,11 +107,11 @@ export function ChatLinkCard({
 			room.id,
 			sequence,
 			slot,
-			href,
+			revision,
 		],
 		queryFn: ({ signal }) =>
 			loadPreview(
-				{ orgSlug: room.orgSlug, room_id: room.id, sequence, slot, href },
+				{ orgSlug: room.orgSlug, room_id: room.id, sequence, slot, revision },
 				signal,
 			),
 		enabled: shouldLoad,

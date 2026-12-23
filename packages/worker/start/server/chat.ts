@@ -115,7 +115,7 @@ export const readChatLinkPreview = createServerFn({ method: 'POST' })
 			orgSlug,
 			sequence: z.int().positive().lt(Number.MAX_SAFE_INTEGER),
 			slot: z.int().min(0).lt(maxChatPreviews),
-			href: z.string().max(2048).optional(),
+			revision: z.int().nonnegative().optional(),
 		}),
 	)
 	.handler(async ({ data }) => {

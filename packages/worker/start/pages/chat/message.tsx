@@ -728,6 +728,7 @@ export const Message = memo(function Message({
 							key={slot}
 							room={room}
 							viewer={self.id}
+							revision={message.revision ?? 0}
 							sequence={sequence}
 							slot={slot}
 							target={target}
