@@ -127,7 +127,8 @@ function formatEvent(event: ChatEvent) {
 					'[unverified speaker labels]',
 					...event.cues.map((cue) => formatCue(cue, event.audioLayout)),
 				)
-			if (event.final) details.push('(end)')
+			if (event.interrupted) details.push('(interrupted)')
+			else if (event.final) details.push('(end)')
 			break
 	}
 	return details.join('  ')
