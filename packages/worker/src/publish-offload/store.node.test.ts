@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -11,6 +11,7 @@ import { sha256Hex } from './module-hashes.ts'
 import { publishBuilderVersion } from './types.ts'
 import {
 	authenticatePublishBuildTicket,
+	getPublishBuild,
 	reservePublishBuildChunk,
 	publishBuildBlobKey,
 	publishBuildDocumentKey,
@@ -19,6 +20,89 @@ import {
 	sealPublishBuild,
 	finishPublishBuild,
 } from './store.ts'
+
+test.each(['transient error', 'hung read'])(
+	'getPublishBuild retries a %s',
+	async (failure) => {
+		vi.useFakeTimers()
+		try {
+			const row = { id: 'build' }
+			const first = vi.fn<() => Promise<unknown>>()
+			if (failure === 'transient error') {
+				first.mockRejectedValueOnce(new Error('D1_ERROR: SQLITE_BUSY'))
+			} else {
+				first.mockImplementationOnce(() => new Promise(() => {}))
+			}
+			first.mockResolvedValueOnce(row)
+			const db = {
+				prepare: () => ({ bind: () => ({ first }) }),
+			} as unknown as D1Database
+
+			const result = getPublishBuild(db, row.id)
+			await vi.advanceTimersByTimeAsync(failure === 'hung read' ? 8_150 : 150)
+			await expect(result).resolves.toEqual(row)
+			expect(first).toHaveBeenCalledTimes(2)
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
+test('getPublishBuild honors the outer clock without starting another read', async () => {
+	vi.useFakeTimers()
+	try {
+		const first = vi.fn(() => new Promise(() => {}))
+		const db = {
+			prepare: () => ({ bind: () => ({ first }) }),
+		} as unknown as D1Database
+		let expire = () => {}
+		const result = getPublishBuild(db, 'build', {
+			setTimer(ms, onExpire) {
+				expect(ms).toBe(30_000)
+				expire = onExpire
+				return () => {}
+			},
+		})
+		expire()
+		await expect(result).rejects.toMatchObject({
+			kind: 'deadline_exceeded',
+			label: 'publish_builds.get',
+		})
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(first).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('chunk reservation retries the state read without repeating the write', async () => {
+	vi.useFakeTimers()
+	try {
+		const run = vi.fn().mockResolvedValue({ meta: { changes: 0 } })
+		const first = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('D1_ERROR: SQLITE_BUSY'))
+			.mockResolvedValueOnce({ status: 'uploading', counted: 1, chunks: 1 })
+		const db = {
+			prepare: (sql: string) => ({
+				bind: () => (sql.startsWith('SELECT') ? { first } : { run }),
+			}),
+		} as unknown as D1Database
+
+		const result = reservePublishBuildChunk({
+			db,
+			buildId: 'build',
+			sha256: 'a'.repeat(64),
+			bytes: 1,
+		})
+		await vi.advanceTimersByTimeAsync(150)
+		await expect(result).resolves.toEqual({ kind: 'reserved' })
+		expect(run).toHaveBeenCalledTimes(1)
+		expect(first).toHaveBeenCalledTimes(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
 
 function memoryBucket() {
 	const objects = new Map<string, string>()

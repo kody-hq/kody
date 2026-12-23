@@ -447,6 +447,31 @@ test('a hung R2 call fails with a 503 at its deadline', async () => {
 	})
 })
 
+test('exhausted build read timeouts return a retryable 503', async () => {
+	vi.useFakeTimers()
+	try {
+		const first = vi.fn(() => new Promise(() => {}))
+		db = {
+			prepare: () => ({ bind: () => ({ first }) }),
+		} as unknown as D1Database
+		await Promise.all([
+			expect(call('GET', `/v1/publish-builds/${row.id}`)).rejects.toMatchObject(
+				{
+					status: 503,
+					code: 'internal_error',
+					message:
+						'Publish build storage did not answer in time (publish_builds.get). Wait a few seconds, then retry the request.',
+					headers: { 'Retry-After': '5' },
+				},
+			),
+			vi.advanceTimersByTimeAsync(24_450),
+		])
+		expect(first).toHaveBeenCalledTimes(3)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 function blobPath(sha: string) {
 	return `/v1/publish-builds/${row.id}/blobs/${sha}`
 }

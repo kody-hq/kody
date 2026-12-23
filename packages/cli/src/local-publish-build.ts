@@ -11,8 +11,10 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { cliApiHeaders } from './client-telemetry.js'
+import { parseRetryAfterMs } from './cpu-budget-retry.js'
 import { packageGitEnv } from './package-git-env.js'
 import {
 	createKodyIgnoreMatcher,
@@ -654,28 +656,61 @@ export async function ticketFetch(
 	ticket: Pick<PublishBuildTicket, 'ticket' | 'uploadUrl'>,
 	suffix: string,
 	init: RequestInit = {},
+	sleep: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) =>
+		delay(ms, undefined, { signal }),
 ) {
-	const response = await fetchFn(`${ticket.uploadUrl}${suffix}`, {
-		...init,
-		redirect: 'error',
-		headers: {
-			...(init.headers as Record<string, string> | undefined),
-			authorization: `Bearer ${ticket.ticket}`,
-			...cliApiHeaders(),
-		},
-	})
-	const body = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
-	if (!response.ok && !(suffix === '/seal' && response.status === 409)) {
+	const method = (init.method ?? 'GET').toUpperCase()
+	const replaySafe =
+		(method === 'GET' && suffix === '') ||
+		(method === 'PUT' &&
+			suffix.startsWith('/blobs/') &&
+			!(init.body instanceof ReadableStream)) ||
+		(method === 'POST' && suffix === '/seal' && typeof init.body === 'string')
+	for (let attempt = 0; ; attempt++) {
+		const response = await fetchFn(`${ticket.uploadUrl}${suffix}`, {
+			...init,
+			redirect: 'error',
+			headers: {
+				...(init.headers as Record<string, string> | undefined),
+				authorization: `Bearer ${ticket.ticket}`,
+				...cliApiHeaders(),
+			},
+		})
+		const body = (await response.json().catch(() => null)) as Record<
+			string,
+			unknown
+		> | null
+		if (response.ok || (suffix === '/seal' && response.status === 409)) {
+			return { status: response.status, body: body ?? {} }
+		}
+		const error = body?.error as
+			| { message?: string; details?: { reason?: string; request_id?: string } }
+			| undefined
+		if (
+			replaySafe &&
+			response.status === 503 &&
+			error?.details?.reason !== 'origin_resource_limit' &&
+			attempt < 2
+		) {
+			const waitMs =
+				parseRetryAfterMs(response.headers.get('retry-after')) ??
+				1_000 * 2 ** attempt
+			await sleep(Math.min(waitMs, 5_000), init.signal ?? undefined)
+			continue
+		}
 		const message =
-			(body?.error as { message?: string } | undefined)?.message ??
+			error?.message ??
 			(typeof body?.message === 'string' ? body.message : null) ??
 			`HTTP ${response.status}`
-		throw new Error(`Publish build upload failed: ${message}`)
+		const requestId =
+			response.headers.get('x-kody-request-id') ??
+			response.headers.get('x-request-id') ??
+			(typeof body?.request_id === 'string' ? body.request_id : undefined) ??
+			error?.details?.request_id
+		throw new Error(
+			`Publish build upload failed: ${message}${requestId ? ` (request id ${requestId})` : ''}`,
+		)
 	}
-	return { status: response.status, body: body ?? {} }
 }
 
 async function uploadPublishBuildChunks(

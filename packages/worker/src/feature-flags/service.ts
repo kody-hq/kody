@@ -319,12 +319,16 @@ export async function evaluateFeatureFlag(
 	key: FeatureFlagKey,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext = null,
+	read?: (
+		load: () => Promise<FeatureFlagEvaluation>,
+	) => Promise<FeatureFlagEvaluation>,
 ): Promise<FeatureFlagEvaluation> {
 	const memoKey = `evaluate:${key}:${userId ?? ''}:${orgContext?.orgId ?? ''}`
+	const load = () => readFeatureFlagEvaluation(db, key, userId, orgContext)
 	return await memoizeForFeatureFlagExecution(memoKey, () =>
 		memoizeReadPerRequest({
 			key: `feature-flag:${memoKey}`,
-			load: () => readFeatureFlagEvaluation(db, key, userId, orgContext),
+			load: () => (read ? read(load) : load()),
 		}),
 	)
 }
@@ -407,8 +411,11 @@ export async function isFeatureEnabled(
 	key: FeatureFlagKey,
 	userId: number | null,
 	orgContext: FeatureFlagOrgContext = null,
+	read?: (
+		load: () => Promise<FeatureFlagEvaluation>,
+	) => Promise<FeatureFlagEvaluation>,
 ): Promise<boolean> {
-	return (await evaluateFeatureFlag(db, key, userId, orgContext)).enabled
+	return (await evaluateFeatureFlag(db, key, userId, orgContext, read)).enabled
 }
 
 /**

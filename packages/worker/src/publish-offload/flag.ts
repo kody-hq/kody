@@ -4,10 +4,7 @@ import {
 } from '#universal/feature-flags/registry.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
+import { readPublishD1 } from './read-d1.ts'
 
 /**
  * Build-provider evaluation errors must abort routing. Treating a lookup failure as off would silently drop the host sandbox.
@@ -19,8 +16,8 @@ async function evaluateBuildFlag(
 	key: typeof buildProvidersFlagKey | typeof publishOffloadFlagKey,
 ) {
 	try {
-		const row = await withDeadline(
-			{ label: 'users.publish_offload_flag', timeoutMs: outboundTimeoutMs.d1 },
+		const row = await readPublishD1(
+			{ label: 'users.publish_offload_flag' },
 			() =>
 				db
 					.prepare(
@@ -36,12 +33,12 @@ async function evaluateBuildFlag(
 				)
 			return false
 		}
-		return await withDeadline(
-			{
-				label: 'feature_flags.publish_offload',
-				timeoutMs: outboundTimeoutMs.d1,
-			},
-			() => isFeatureEnabled(db, key, row.id, orgId ? { orgId } : null),
+		return await isFeatureEnabled(
+			db,
+			key,
+			row.id,
+			orgId ? { orgId } : null,
+			(load) => readPublishD1({ label: 'feature_flags.publish_offload' }, load),
 		)
 	} catch (error) {
 		if (key === buildProvidersFlagKey) throw error
