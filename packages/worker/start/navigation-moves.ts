@@ -46,7 +46,7 @@ export function navigationKeywords(id: string, description?: string) {
 	return [
 		description,
 		move?.[0],
-		move?.[0].replace('&', 'and'),
+		move?.[0].includes('&') ? move[0].replace('&', 'and') : undefined,
 		move?.[1],
 		id === 'library' ? 'Build Apps Skills packages' : undefined,
 	]

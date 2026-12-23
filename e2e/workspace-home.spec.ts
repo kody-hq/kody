@@ -293,6 +293,8 @@ test('a first project leads into a real library, including tools without apps', 
 		main.getByRole('heading', { name: 'Start with your AI agent' }),
 	).toBeVisible()
 	await expect(rail.getByText('Pinned')).toHaveCount(0)
+	const welcome = main.getByRole('region', { name: 'Meet your new workspace' })
+	await expect(welcome).toHaveCount(0)
 	await expect(rail.getByText('Recent')).toHaveCount(0)
 	await expect(
 		main.getByRole('link', { name: 'Connect an agent' }),
@@ -366,6 +368,8 @@ test('a first project leads into a real library, including tools without apps', 
 	await main.getByRole('button', { name: 'Pin Receipt matching' }).click()
 	await rail.getByRole('link', { name: 'Home' }).click()
 	await expect(main.getByRole('heading', { name: 'Pinned' })).toBeVisible()
+	await welcome.getByRole('button', { name: 'Got it' }).click()
+	await expect(welcome).toHaveCount(0)
 	await expect(
 		main.getByRole('link', { name: 'Connect an agent' }),
 	).toHaveCount(0)
@@ -487,7 +491,11 @@ for (const width of [390, 800, 1280]) {
 			).toHaveAttribute('href', '/account/feedback')
 			await page.screenshot({ path: testInfo.outputPath('reference.png') })
 			await reference.getByRole('button', { name: 'Show me around' }).click()
-			await step('Home').getByRole('button', { name: 'Skip' }).click()
+			if (width === 800) {
+				await step('Home').press('Escape')
+			} else {
+				await step('Home').getByRole('button', { name: 'Skip' }).click()
+			}
 			await expect(step('Home')).toHaveCount(0)
 			if (width === 390) await drawer.locator(':scope > summary').click()
 			await help.click()

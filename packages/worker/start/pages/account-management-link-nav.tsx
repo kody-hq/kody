@@ -5,7 +5,7 @@ import {
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
-import { Fragment, useContext, type ReactNode } from 'react'
+import { Fragment, useContext, type ReactNode, type ContextType } from 'react'
 import { WorkspaceGuideContext } from '../workspace-guide.ts'
 import { NavigationTip } from './workspace-navigation-guide.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
@@ -125,12 +125,17 @@ function renderRailHeading(heading: AccountManagementLinkNavProps['heading']) {
 function renderRailGroups(
 	groups: Array<AccountManagementLinkNavGroup>,
 	linkCss: CSSObject,
-	target?: string,
+	guide: ContextType<typeof WorkspaceGuideContext>,
 ) {
+	const target = guide?.step?.target
 	return groups.map((group, index) =>
 		group.disclosureIcon ? (
 			<details
 				key={group.label}
+				onToggle={(event) => {
+					if (target === group.label && !event.currentTarget.open)
+						guide?.show(null)
+				}}
 				open={group.label === target || group.items.some((item) => item.active)}
 				css={{
 					'& > summary': {
@@ -395,7 +400,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 						) : (
 							renderRailHeading(props.heading)
 						)}
-						{renderRailGroups(props.groups, accountNavLinkCss, target)}
+						{renderRailGroups(props.groups, accountNavLinkCss, guide)}
 					</div>
 				</nav>
 				<details
@@ -424,7 +429,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 									placement="drawer"
 								/>
 							) : null}
-							{renderRailGroups(props.groups, accountMobileNavLinkCss, target)}
+							{renderRailGroups(props.groups, accountMobileNavLinkCss, guide)}
 						</nav>
 						{props.mobileFooter}
 					</div>

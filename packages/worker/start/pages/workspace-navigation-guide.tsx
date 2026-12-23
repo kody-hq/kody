@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
 import { useContext, useRef } from 'react'
 import { navigationMoves } from '../navigation-moves.ts'
 import type { AccountRailGroup } from '#client/routes/account-rail.ts'
@@ -162,6 +163,7 @@ export function NavigationTip() {
 		media.addEventListener('change', reveal)
 		return () => media.removeEventListener('change', reveal)
 	}, [guide?.view])
+	useHotkeys([{ hotkey: 'Escape', callback: close }], { target: panel })
 	if (!guide?.step || typeof guide.view !== 'number') return null
 	const index = guide.view
 	const last = index === tourSteps.length - 1
@@ -178,18 +180,15 @@ export function NavigationTip() {
 			tabIndex={-1}
 			aria-label={guide.step.title + ' tour step'}
 			data-navigation-tip=""
-			onKeyDown={(event) => {
-				if (event.key === 'Escape') {
-					event.preventDefault()
-					close()
-				}
-			}}
 			css={{
 				...guideCss,
 				padding: spacing.sm,
 				marginBlock: spacing.xs,
 				fontSize: typography.fontSize.sm,
 				whiteSpace: 'normal',
+				'@media (pointer: coarse), (max-width: 600px)': {
+					'& button': { minHeight: 40 },
+				},
 			}}
 		>
 			<Stack gap="sm">

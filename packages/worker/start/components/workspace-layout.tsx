@@ -320,7 +320,7 @@ export function WorkspaceLayout() {
 								minHeight: 0,
 								paddingTop: 0,
 							},
-							'& [data-account-nav] :is(a,summary):has(+ [data-navigation-tip])':
+							'& [data-account-navigation] :is(a,summary):has(+ [data-navigation-tip])':
 								{
 									color: colors.primaryText,
 									background: colors.primarySoft,
