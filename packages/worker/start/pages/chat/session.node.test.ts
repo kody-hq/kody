@@ -182,6 +182,107 @@ test('after posting, a stalled replacement socket keeps polling from the contigu
 	expect(chatAction).toHaveBeenCalledOnce()
 })
 
+test('a socket receipt advances the queued mentions while the first POST is stalled', async () => {
+	const { session, sockets } = connect()
+	const socket = sockets[0]!
+	const first = {
+		id: crypto.randomUUID(),
+		text: '@finch maps',
+		botMentions: [{ handle: 'finch', participant_id: 'a'.repeat(32) }],
+	}
+	const next = {
+		id: crypto.randomUUID(),
+		text: '@finch notes',
+		botMentions: [{ handle: 'finch', participant_id: 'b'.repeat(32) }],
+	}
+	const slow = deferred<ChatActionResult>()
+	const sent = {
+		...message(1, first.text),
+		actor: self,
+		clientId: first.id,
+		botMentions: first.botMentions,
+	}
+	const later = {
+		...message(2, next.text),
+		actor: self,
+		clientId: next.id,
+		botMentions: next.botMentions,
+	}
+	chatAction
+		.mockReturnValueOnce(slow.promise)
+		.mockResolvedValueOnce({ event: later })
+	const a = session.sendText(first)
+	const b = session.sendText(next)
+	expect(session.outgoing()).toMatchObject([first, next])
+	expect(chatAction).toHaveBeenCalledOnce()
+	socket.frame({ type: 'event', event: sent })
+	await vi.advanceTimersByTimeAsync(0)
+	expect(chatAction).toHaveBeenCalledTimes(2)
+	expect(chatAction.mock.calls.map(([{ data }]) => data.action)).toMatchObject([
+		{ client_id: first.id, bot_mentions: first.botMentions },
+		{ client_id: next.id, bot_mentions: next.botMentions },
+	])
+	await Promise.all([a, b])
+	expect(session.outgoing()).toEqual([])
+	expect(session.read().snapshot.events).toMatchObject([sent, later])
+	slow.reject(new Error('Response lost'))
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.outgoing()).toEqual([])
+	expect(session.read().snapshot.events).toHaveLength(2)
+})
+
+test('a reopened room accepts queued replies and their original bot selections through the current session', async () => {
+	const root = message(10, 'Discuss the new map')
+	const { session, stop } = connect(page(root))
+	const first = { id: crypto.randomUUID(), text: 'Ready?' }
+	const second = {
+		id: crypto.randomUUID(),
+		text: '@finch please reply',
+		botMentions: [{ handle: 'finch', participant_id: 'c'.repeat(32) }],
+	}
+	const post = deferred<ChatActionResult>()
+	const reply = deferred<ChatActionResult>()
+	chatAction
+		.mockReturnValueOnce(post.promise)
+		.mockReturnValueOnce(reply.promise)
+	const a = session.sendText(first, 10)
+	const b = session.sendText(second, 10)
+	stop()
+	const sent = {
+		...message(11, first.text),
+		actor: self,
+		clientId: first.id,
+		threadId: 10,
+	}
+	const delivered = {
+		...message(12, second.text),
+		actor: self,
+		clientId: second.id,
+		threadId: 10,
+		botMentions: second.botMentions,
+	}
+	const reopened = new ChatSession(page(root, sent), session.drafts)
+	const close = reopened.start()
+	try {
+		await vi.advanceTimersByTimeAsync(0)
+		expect(reopened.outgoing(10)).toMatchObject([second])
+		expect(chatAction.mock.calls[1]?.[0].data.action).toMatchObject({
+			thread_id: 10,
+			client_id: second.id,
+			bot_mentions: second.botMentions,
+		})
+		reply.resolve({ event: delivered })
+		await Promise.all([a, b])
+		expect(reopened.outgoing(10)).toEqual([])
+		expect(reopened.read().snapshot.events).toEqual([root, sent, delivered])
+		post.resolve({ event: sent })
+		await vi.advanceTimersByTimeAsync(0)
+		expect(reopened.read().snapshot.events).toEqual([root, sent, delivered])
+	} finally {
+		close()
+	}
+})
+
 test('a hung history request times out without dropping a responsive socket or losing a pending draft', async () => {
 	const { session, sockets } = connect()
 	const first = sockets[0]!
@@ -197,12 +298,12 @@ test('a hung history request times out without dropping a responsive socket or l
 	first.open()
 	const send = session.sendText(draft)
 	first.frame({ type: 'event', event: own })
-	expect(session.pendingText()).toMatchObject(draft)
+	expect(session.outgoing()[0]).toMatchObject(draft)
 	const signal = readChat.mock.calls[0]![0].signal
 	await vi.advanceTimersByTimeAsync(25_000)
 	expect(signal?.aborted).toBe(true)
 	expect(session.read().connection).toBe('live')
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	stale.resolve({ ...page(), paused: true })
 	lost.reject(new Error('Network failed'))
 	await send
@@ -211,7 +312,7 @@ test('a hung history request times out without dropping a responsive socket or l
 		events: [incoming, own],
 		paused: false,
 	})
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	expect(sockets).toHaveLength(1)
 	expect(chatAction).toHaveBeenCalledOnce()
 })
@@ -449,20 +550,20 @@ test('only a definite refusal of the initial send can reopen an editable draft',
 	}
 	chatAction.mockResolvedValueOnce({ error: 'Choose the bot again.' })
 	await session.sendText(draft, 1, original)
-	const rejected = session.pendingText(1)!
+	const rejected = session.outgoing(1)[0]!
 	expect(rejected.edit).toEqual(original)
 	await session.sendText(rejected, 1)
 	expect(chatAction).toHaveBeenCalledOnce()
-	session.discardText(1)
+	session.discardText(rejected.id)
 
 	// A response lost in transit can hide a successful write. A subsequent
 	// refusal (e.g. permissions changed) cannot undo it.
 	chatAction.mockRejectedValueOnce(new Error('Connection interrupted'))
 	chatAction.mockResolvedValueOnce({ error: 'Posting is paused.' })
 	await session.sendText(draft, 1, original)
-	expect(session.pendingText(1)?.edit).toBeUndefined()
-	await session.sendText(session.pendingText(1)!, 1)
-	expect(session.pendingText(1)?.edit).toBeUndefined()
+	expect(session.outgoing(1)[0]?.edit).toBeUndefined()
+	await session.sendText(session.outgoing(1)[0]!, 1)
+	expect(session.outgoing(1)[0]?.edit).toBeUndefined()
 	expect(chatAction.mock.calls[2]).toEqual(chatAction.mock.calls[1])
 	expect(chatAction.mock.calls[2]![0].data.action).toMatchObject({
 		client_id: draft.id,
@@ -488,11 +589,11 @@ test('an unconfirmed POST unlocks an explicit retry with the same receipt and st
 		.mockReturnValueOnce(retry.promise)
 	const posting = session.sendText(draft)
 	await vi.advanceTimersByTimeAsync(35_000)
-	expect(session.pendingText()?.error).toBeTruthy()
-	expect(session.pendingText()).toMatchObject(draft)
+	expect(session.outgoing()[0]?.error).toBeTruthy()
+	expect(session.outgoing()[0]).toMatchObject(draft)
 	expect(chatAction).toHaveBeenCalledOnce()
 	await posting
-	const trying = session.sendText(session.pendingText()!)
+	const trying = session.sendText(session.outgoing()[0]!)
 	expect(chatAction.mock.calls).toHaveLength(2)
 	expect(chatAction.mock.calls[0]![0].data.action).toMatchObject({
 		type: 'send',
@@ -502,10 +603,10 @@ test('an unconfirmed POST unlocks an explicit retry with the same receipt and st
 	expect(chatAction.mock.calls[1]).toEqual(chatAction.mock.calls[0])
 	lost.resolve({ event: sent })
 	await vi.advanceTimersByTimeAsync(0)
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	retry.reject(new Error('Connection lost'))
 	await trying
-	expect(session.pendingText()).toBeUndefined()
+	expect(session.outgoing()[0]).toBeUndefined()
 	expect(session.read().snapshot.events).toEqual([sent])
 })
 

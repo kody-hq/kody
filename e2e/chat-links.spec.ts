@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { toCrossJSONAsync } from 'seroval'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 import { requestHasMutationDataFields } from './server-function-requests.ts'
 
 test('mobile Chat unfurls only posted links without shifting the thread or contacting a player before Play', async ({
@@ -38,10 +43,9 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	const images =
 		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 	const requests: Array<string> = []
-	let ready!: () => void
-	const release = new Promise<void>((resolve) => {
-		ready = resolve
-	})
+	const metadata = createRequestGate()
+	const postRequest = createRequestGate()
+	const videoPost = createRequestGate()
 	let embeds = 0
 	await page.route('https://www.youtube-nocookie.com/**', (route) => {
 		embeds++
@@ -50,13 +54,15 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	await page.route('**/_serverFn/**', async (route) => {
 		const request = route.request()
 		const data = request.postData() ?? ''
+		if (data.includes('RoomReader')) await postRequest.promise
+		if (data.includes('QA0xYMAMjEg')) await videoPost.promise
 		if (
 			!requestHasMutationDataFields(request, { orgSlug: username, room_id }) ||
 			!data.includes('"slot"')
 		)
 			return route.fallback()
 		const index = requests.push(data) - 1
-		await release
+		await metadata.promise
 		const result =
 			[
 				{
@@ -84,12 +90,24 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	})
 	await box.fill(post + '\n\nDiscuss with @' + username)
 	expect(requests).toHaveLength(0)
-	await send.click()
 	const card = log.locator('[data-chat-link=x]')
-	await expect(card).toBeVisible()
+	let before
+	try {
+		await send.click()
+		const outgoing = log.getByRole('status').filter({ hasText: post })
+		await expect(outgoing.locator('[data-chat-link=x]')).toBeVisible()
+		await page.evaluate(() => document.fonts.ready.then(() => null))
+		before = await card.boundingBox()
+		expect(requests).toHaveLength(0)
+	} finally {
+		postRequest.resolve()
+	}
 	await expect.poll(() => requests.length).toBe(1)
-	const before = await card.boundingBox()
-	ready()
+	await expect(
+		log.getByRole('article').locator('[data-chat-link=x]'),
+	).toBeVisible()
+	expect(await card.boundingBox()).toEqual(before)
+	metadata.resolve()
 	await expect(card).toContainText('People want their agents')
 	await expect(card).toContainText('Ada Reader')
 	expect(await card.boundingBox()).toEqual(before)
@@ -108,10 +126,21 @@ test('mobile Chat unfurls only posted links without shifting the thread or conta
 	await expect(web.locator('img')).toHaveAttribute('src', images)
 	await expect(web).toContainText('example.com')
 	await box.fill(video)
-	await send.click()
 	const youtube = log.locator('[data-chat-link=youtube]')
+	let reserved
+	try {
+		await send.click()
+		// Let Chat scroll the new row into view before comparing its position.
+		await expect(youtube).toBeInViewport({ ratio: 0.99 })
+		await expect(youtube.getByRole('button')).toHaveCount(0)
+		expect(requests).toHaveLength(2)
+		reserved = await youtube.boundingBox()
+	} finally {
+		videoPost.resolve()
+	}
 	const play = youtube.getByRole('button', { name: 'Play Recording demo' })
 	await expect(play).toBeVisible()
+	expect(await youtube.boundingBox()).toEqual(reserved)
 	expect(embeds).toBe(0)
 	await expect(youtube.locator('iframe')).toHaveCount(0)
 	const posterHeight = await youtube.evaluate(

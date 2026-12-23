@@ -38,6 +38,25 @@ export function PhonesPanel({
 	phones: Array<Phone>
 	onError: (error: unknown, fallback: string) => void
 }) {
+	return (
+		<AccountManagementPanel
+			title="Phones"
+			description="Phones running the Kody app. The App column above is the account-level switch; these controls are for each phone."
+			headingId="notifications-phones"
+			testId="notifications-phones"
+		>
+			<PhoneDevices phones={phones} onError={onError} />
+		</AccountManagementPanel>
+	)
+}
+
+export function PhoneDevices({
+	phones,
+	onError,
+}: {
+	phones: Array<Phone>
+	onError: (error: unknown, fallback: string) => void
+}) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const inApp = useInMobileApp()
 	const [permission, setPermission] = useState<Permission | null>(null)
@@ -81,77 +100,75 @@ export function PhonesPanel({
 	}
 
 	return (
-		<AccountManagementPanel
-			title="Phones"
-			description="Phones running the Kody app. The App column above is the account-level switch; these controls are for each phone."
-			headingId="notifications-phones"
-			testId="notifications-phones"
-		>
-			<Stack gap="xs">
-				{phones.map((phone) => (
-					<div key={phone.id} css={row}>
-						<div css={stackCss('xs')}>
-							<span css={{ fontWeight: typography.fontWeight.medium }}>
-								{phone.label}
-							</span>
-							<p css={muted}>
-								{phone.platform === 'ios' ? 'iOS' : 'Android'}, added{' '}
-								{formatTimestampDate(phone.createdAt)}
-								{phone.lastUsedAt
-									? `, last notified ${formatTimestampDate(phone.lastUsedAt)}`
-									: ''}
-							</p>
-						</div>
-						<Switch
-							checked={phone.enabled}
-							disabled={pending}
-							onCheckedChange={(enabled) =>
-								void run(
-									() => setAppPushDevice({ data: { id: phone.id, enabled } }),
-									'Unable to update that phone.',
-								)
-							}
-							aria-label={`Notifications on ${phone.label}`}
-						/>
-					</div>
-				))}
-				{permission === 'prompt' && actorKey ? (
-					<div css={row}>
-						<p css={muted}>This phone doesn’t get notifications yet.</p>
-						<Button
-							size="sm"
-							pending={pending}
-							onClick={() =>
-								void run(
-									() => enableMobilePush(actorKey),
-									'Unable to turn on this phone.',
-								)
-							}
-						>
-							Turn on this phone
-						</Button>
-					</div>
-				) : null}
-				{permission === 'denied' ? (
-					<Inline justify="between" css={row}>
+		<Stack gap="xs">
+			{phones.map((phone) => (
+				<div key={phone.id} css={row}>
+					<div css={stackCss('xs')}>
+						<span css={{ fontWeight: typography.fontWeight.medium }}>
+							{phone.label}
+						</span>
 						<p css={muted}>
-							Notifications for Kody are off in this phone’s settings.
+							{phone.platform === 'ios' ? 'iOS' : 'Android'}, added{' '}
+							{formatTimestampDate(phone.createdAt)}
+							{phone.lastUsedAt
+								? `, last notified ${formatTimestampDate(phone.lastUsedAt)}`
+								: ''}
 						</p>
-						<Button
-							size="sm"
-							variant="secondary"
-							onClick={() => void mobileShell()?.push?.openSettings()}
-						>
-							Open settings
-						</Button>
-					</Inline>
-				) : null}
-				{!phones.length && !inApp ? (
-					<p css={{ ...muted, ...row }}>
-						Sign in to the Kody app on a phone and turn on notifications there.
+					</div>
+					<Switch
+						checked={phone.enabled}
+						disabled={pending}
+						onCheckedChange={(enabled) =>
+							void run(
+								() => setAppPushDevice({ data: { id: phone.id, enabled } }),
+								'Unable to update that phone.',
+							)
+						}
+						aria-label={`Notifications on ${phone.label}`}
+					/>
+				</div>
+			))}
+			{inApp && !mobileShell()?.push ? (
+				<p css={muted}>
+					This version of Kody doesn’t support phone notifications.
+				</p>
+			) : null}
+			{permission === 'prompt' && actorKey ? (
+				<div css={row}>
+					<p css={muted}>This phone doesn’t get notifications yet.</p>
+					<Button
+						size="sm"
+						pending={pending}
+						onClick={() =>
+							void run(
+								() => enableMobilePush(actorKey),
+								'Unable to turn on this phone.',
+							)
+						}
+					>
+						Turn on this phone
+					</Button>
+				</div>
+			) : null}
+			{permission === 'denied' ? (
+				<Inline justify="between" css={row}>
+					<p css={muted}>
+						Notifications for Kody are off in this phone’s settings.
 					</p>
-				) : null}
-			</Stack>
-		</AccountManagementPanel>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={() => void mobileShell()?.push?.openSettings()}
+					>
+						Open settings
+					</Button>
+				</Inline>
+			) : null}
+			{!phones.length && !inApp ? (
+				<p css={{ ...muted, ...row }}>
+					Sign in to the Kody app on a phone and turn on notifications there.
+				</p>
+			) : null}
+		</Stack>
 	)
 }

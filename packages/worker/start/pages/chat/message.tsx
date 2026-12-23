@@ -1,7 +1,15 @@
 /** @jsxImportSource @emotion/react */
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import {
+	memo,
+	useCallback,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from 'react'
 import { chatLinks } from '#universal/chat-links.ts'
-import { ChatLinkCard } from './link-card.tsx'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import { ChatLinkCard, PreviewCard } from './link-card.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import { useResourceLifetime } from '../../lib/primitives.ts'
 import { Badge } from '../../components/badge.tsx'
@@ -11,6 +19,7 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import type {
 	ChatActor,
+	ChatSnapshot,
 	ChatMessage,
 	ChatRoomSummary,
 } from '#universal/kody-chat.ts'
@@ -21,8 +30,9 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import type { PendingText } from './drafts.ts'
 import { Attachment } from './attachments.tsx'
-import { messageText } from './mentions.tsx'
+import { messageText, restrictedMention } from './mentions.tsx'
 import {
 	emojiChoices,
 	MessageSheet,
@@ -94,6 +104,264 @@ function MessageLink({
 				size: '15px',
 			})}
 		</Button>
+	)
+}
+
+function rowStyle(grouped = false) {
+	return {
+		display: 'grid',
+		gridTemplateColumns: 'auto minmax(0, 1fr)',
+		position: 'relative' as const,
+		gap: spacing.md,
+		padding: `${grouped ? '0' : spacing.sm} ${spacing.lg} ${spacing.xs}`,
+		minWidth: 0,
+		[narrowChat]: { gap: spacing.sm, paddingInline: spacing.sm },
+	}
+}
+
+function MessageBody({
+	text,
+	links,
+}: {
+	text: string
+	links: ReturnType<typeof chatLinks>
+}) {
+	return (
+		<div
+			dir="auto"
+			css={{
+				margin: 0,
+				minWidth: 0,
+				whiteSpace: 'pre-wrap',
+				overflowWrap: 'anywhere',
+				lineHeight: 1.55,
+				fontSize: '0.965rem',
+				fontFamily: typography.fontFamilyBody,
+				maxWidth: '84ch',
+			}}
+		>
+			{messageText(text, links)}
+		</div>
+	)
+}
+
+// Pending and confirmed rows share the same line breaks, touch toolbar
+// clearance and timestamp. A slow acknowledgement must not reflow the log.
+function MessageHeading({
+	actor,
+	mine,
+	grouped,
+	time,
+	at,
+	body,
+	children,
+}: {
+	actor: ChatActor
+	mine: boolean
+	grouped?: boolean
+	time: string
+	at: string
+	body: ReactNode
+	children?: ReactNode
+}) {
+	const agent = actor.kind === 'agent'
+	return (
+		<Inline
+			align="start"
+			justify="between"
+			wrap={false}
+			gap="xs"
+			css={{
+				position: 'relative',
+				paddingInlineEnd: `calc(${spacing.xl} + ${spacing.xs})`,
+				minHeight: grouped ? 32 : undefined,
+				[finePointer]: { paddingInlineEnd: 0, minHeight: 0 },
+			}}
+		>
+			{grouped ? (
+				body
+			) : (
+				<Inline gap="sm" css={{ width: '100%', overflowWrap: 'anywhere' }}>
+					{/* A live alias can change while someone is reading. Give the
+					    name the space left by the badge and timestamp. */}
+					<Inline as="span" wrap={false} gap="xs" css={{ flex: '1 1 6rem' }}>
+						<strong css={{ minWidth: 0, fontSize: '0.95rem' }}>
+							<MentionName actor={actor} compact />
+						</strong>
+						{mine ? <span css={{ ...muted, flex: 'none' }}>(you)</span> : null}
+					</Inline>
+					<Badge
+						tone={agent ? 'accent' : 'neutral'}
+						title={actorDetails(actor)}
+					>
+						{agent ? 'Agent' : 'Human'}
+					</Badge>
+					<time
+						title={at}
+						dateTime={at}
+						css={{ ...muted, fontSize: typography.fontSize.xs }}
+					>
+						{time}
+					</time>
+				</Inline>
+			)}
+			{children}
+		</Inline>
+	)
+}
+
+function QuotedReply({
+	sequence,
+	original,
+	onOpen,
+}: {
+	sequence: number
+	original?: ChatMessage
+	onOpen: (sequence: number) => void
+}) {
+	return (
+		<Button
+			variant="ghost"
+			size="xs"
+			css={{
+				justifySelf: 'start',
+				minWidth: 0,
+				maxWidth: '100%',
+				width: original ? '100%' : undefined,
+			}}
+			onClick={() => onOpen(sequence)}
+		>
+			{chatIcon('reply', 14)}
+			{original ? (
+				<ReplyPreview message={original} />
+			) : (
+				<span css={{ ...clipped, color: colors.textMuted }}>
+					View earlier message
+				</span>
+			)}
+		</Button>
+	)
+}
+
+// Local rows have no server sequence, so cannot receive links or reactions.
+export function OutgoingMessage({
+	item,
+	session,
+	snapshot,
+	onOpen,
+	onEditRejected,
+	grouped = false,
+}: {
+	item: PendingText
+	onOpen: (sequence: number) => void
+	onEditRejected: (item: PendingText) => void
+	session: ChatSession
+	snapshot: ChatSnapshot
+	grouped?: boolean
+}) {
+	const { room, self, paused } = snapshot
+	const canPost =
+		!paused && (item.threadId ? room.actions.includes('thread') : room.canWrite)
+	const links = useMemo(() => chatLinks(item.text), [item.text])
+	const body = <MessageBody text={item.text} links={links} />
+	const date = new Date(item.at)
+	const time = item.threadId
+		? date.toLocaleString(undefined, {
+				month: 'short',
+				day: 'numeric',
+				hour: 'numeric',
+				minute: '2-digit',
+			})
+		: date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+	return (
+		<div
+			role={item.error ? 'alert' : 'status'}
+			css={{
+				...rowStyle(grouped),
+				color: item.error ? colors.text : colors.textMuted,
+			}}
+		>
+			<span css={{ position: 'relative', width: 36, alignSelf: 'start' }}>
+				{!grouped ? <Avatar actor={self} /> : null}
+				{!item.error ? (
+					<span
+						title="Sending…"
+						css={{
+							position: 'absolute',
+							display: 'grid',
+							placeItems: 'center',
+							background: colors.surface,
+							borderRadius: radius.full,
+							width: 20,
+							height: 20,
+							top: grouped ? 2 : 18,
+							insetInlineEnd: grouped ? 8 : -3,
+							'@media (prefers-reduced-motion: no-preference)': {
+								transition: 'opacity 120ms 400ms',
+								'@starting-style': { opacity: 0 },
+							},
+						}}
+					>
+						{renderIcon('clock', { size: '14px' })}
+						<span css={visuallyHiddenCss}>Sending…</span>
+					</span>
+				) : null}
+			</span>
+			<Stack gap="xs">
+				<MessageHeading
+					actor={self}
+					mine
+					grouped={grouped}
+					at={date.toISOString()}
+					time={time}
+					body={body}
+				/>
+				{item.replyTo ? (
+					<QuotedReply
+						sequence={item.replyTo}
+						original={item.reply}
+						onOpen={onOpen}
+					/>
+				) : null}
+				{!grouped ? body : null}
+				{links.previews.map(({ target, href }, slot) => (
+					<PreviewCard key={slot} target={target} href={href} outgoing />
+				))}
+				{item.error ? (
+					<Inline gap="xs" css={{ ...muted, overflowWrap: 'anywhere' }}>
+						<strong css={{ color: colors.danger }}>
+							{item.edit ? 'Not sent' : 'Send unconfirmed'}
+						</strong>
+						<span>
+							{/^(failed to fetch|load failed|networkerror)/i.test(item.error)
+								? 'Check your connection.'
+								: item.error}
+						</span>
+						<Button
+							size="xs"
+							variant="secondary"
+							disabled={
+								!canPost || (!item.edit && !!restrictedMention(room, item.text))
+							}
+							onClick={
+								item.edit
+									? () => onEditRejected(item)
+									: () => void session.sendText(item, item.threadId)
+							}
+						>
+							{item.edit ? 'Edit message' : 'Retry'}
+						</Button>
+						<Button
+							size="xs"
+							variant="ghost"
+							onClick={() => session.discardText(item.id)}
+						>
+							Discard
+						</Button>
+					</Inline>
+				) : null}
+			</Stack>
+		</div>
 	)
 }
 
@@ -205,21 +473,7 @@ export const Message = memo(function Message({
 		})
 	}
 	const body = message.text ? (
-		<div
-			dir="auto"
-			css={{
-				margin: 0,
-				minWidth: 0,
-				whiteSpace: 'pre-wrap',
-				overflowWrap: 'anywhere',
-				lineHeight: 1.55,
-				fontSize: '0.965rem',
-				fontFamily: typography.fontFamilyBody,
-				maxWidth: '84ch',
-			}}
-		>
-			{messageText(message.text, links)}
-		</div>
+		<MessageBody text={message.text} links={links} />
 	) : null
 	return (
 		<article
@@ -234,12 +488,7 @@ export const Message = memo(function Message({
 			ref={article}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : ''}, ${time}`}
 			css={{
-				display: 'grid',
-				gridTemplateColumns: 'auto minmax(0, 1fr)',
-				position: 'relative',
-				gap: spacing.md,
-				padding: `${grouped ? '0' : spacing.sm} ${spacing.lg} ${spacing.xs}`,
-				minWidth: 0,
+				...rowStyle(grouped),
 				'&:focus-within, &:target': { background: colors.primarySoftest },
 				'@media (hover: hover)': {
 					'&:hover': { background: colors.primarySoftest },
@@ -257,7 +506,6 @@ export const Message = memo(function Message({
 						pointerEvents: 'none',
 					},
 				},
-				[narrowChat]: { gap: spacing.sm, paddingInline: spacing.sm },
 			}}
 		>
 			{grouped ? (
@@ -266,52 +514,14 @@ export const Message = memo(function Message({
 				<Avatar actor={actor} />
 			)}
 			<Stack gap="xs">
-				<Inline
-					align="start"
-					justify="between"
-					wrap={false}
-					gap="xs"
-					css={{
-						position: 'relative',
-						paddingInlineEnd: `calc(${spacing.xl} + ${spacing.xs})`,
-						minHeight: grouped ? 32 : undefined,
-						[finePointer]: { paddingInlineEnd: 0, minHeight: 0 },
-					}}
+				<MessageHeading
+					actor={actor}
+					mine={mine}
+					grouped={grouped}
+					at={message.at}
+					time={time}
+					body={body}
 				>
-					{grouped ? (
-						body
-					) : (
-						<Inline gap="sm" css={{ width: '100%', overflowWrap: 'anywhere' }}>
-							{/* A live alias can change while someone is reading. Give the
-							    name the space left by the badge and timestamp. */}
-							<Inline
-								as="span"
-								wrap={false}
-								gap="xs"
-								css={{ flex: '1 1 6rem' }}
-							>
-								<strong css={{ minWidth: 0, fontSize: '0.95rem' }}>
-									<MentionName actor={actor} compact />
-								</strong>
-								{mine ? (
-									<span css={{ ...muted, flex: 'none' }}>(you)</span>
-								) : null}
-							</Inline>
-							<Badge
-								tone={agent ? 'accent' : 'neutral'}
-								title={actorDetails(actor)}
-							>
-								{agent ? 'Agent' : 'Human'}
-							</Badge>
-							<time
-								title={message.at}
-								dateTime={message.at}
-								css={{ ...muted, fontSize: typography.fontSize.xs }}
-							>
-								{time}
-							</time>
-						</Inline>
-					)}
 					<Button
 						ref={toolsTrigger}
 						iconOnly
@@ -334,7 +544,7 @@ export const Message = memo(function Message({
 					>
 						{renderIcon('dots-horizontal', { size: '18px' })}
 					</Button>
-				</Inline>
+				</MessageHeading>
 				<Inline
 					data-message-tools=""
 					role="group"
@@ -438,26 +648,11 @@ export const Message = memo(function Message({
 				) : null}
 				{message.replyTo ? (
 					onOpen ? (
-						<Button
-							variant="ghost"
-							size="xs"
-							css={{
-								justifySelf: 'start',
-								minWidth: 0,
-								maxWidth: '100%',
-								width: original ? '100%' : undefined,
-							}}
-							onClick={() => onOpen(message.replyTo!)}
-						>
-							{chatIcon('reply', 14)}
-							{original ? (
-								<ReplyPreview message={original} />
-							) : (
-								<span css={{ ...clipped, color: colors.textMuted }}>
-									View earlier message
-								</span>
-							)}
-						</Button>
+						<QuotedReply
+							sequence={message.replyTo}
+							original={original}
+							onOpen={onOpen}
+						/>
 					) : (
 						<span css={muted}>
 							{chatIcon('reply', 14)} Reply to an earlier message

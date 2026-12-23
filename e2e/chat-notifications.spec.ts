@@ -89,6 +89,20 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 	await expect(first).toBeInViewport({ ratio: 0.95 })
 	await reply.fill('Draft notes for this proof.\n'.repeat(5))
 	await expect(first).toBeInViewport({ ratio: 0.95 })
+	// Quote a reply that will fall outside the 50-message window on reload.
+	const proofId = await thread
+		.getByRole('article')
+		.filter({ has: page.getByText('Proof 1', { exact: true }) })
+		.getAttribute('id')
+	const proof = thread.locator('#' + proofId)
+	await proof.hover()
+	await proof.getByRole('button', { name: /Reply to / }).click()
+	await reply.fill('Use the first proof for comparison.')
+	await reply.press('Enter')
+	const quote = thread
+		.getByRole('article')
+		.filter({ hasText: 'Use the first proof for comparison.' })
+	await expect(quote).toBeVisible()
 	const question = await ask('Which ink?', 'Indigo', false)
 	await page.goto(approval.url + '&authuser=' + userId)
 	await expect(page).toHaveURL(approval.url)
@@ -119,7 +133,7 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 		thread.getByRole('status').filter({ hasText: 'chose Publish' }),
 	).toBeVisible()
 	await thread.getByRole('button', { name: 'Earlier replies' }).click()
-	await expect(thread.getByText('Proof 1', { exact: true })).toBeVisible()
+	await expect(proof).toBeVisible()
 	await expect(thread.getByText(/Publish this edition\?/)).toHaveCount(1)
 	await expect(question.button).toBeEnabled()
 	// Older shared thread links still take the reader to the latest reply.
@@ -129,4 +143,19 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 	await navigate(`${room}&focus=message-${rootId}`)
 	await expect(thread).toBeHidden()
 	await expect(root).toBeFocused()
+
+	// Earlier thread authors always address the thread's own composer.
+	await page.setViewportSize({ width: 390, height: 680 })
+	await message.fill('Keep this separate room draft')
+	await navigate(`${room}&focus=thread-${rootId}`)
+	await expect(quote).toBeVisible()
+	await expect(proof).toHaveCount(0)
+	await reply.fill('Please ')
+	await quote.getByRole('button', { name: 'View earlier message' }).click()
+	await expect(proof).toBeFocused()
+	await proof.getByRole('button', { name: 'Mention @' + username }).click()
+	await expect(reply).toBeFocused()
+	await expect(reply).toHaveValue('Please @' + username + ' ')
+	await thread.getByRole('button', { name: 'Close thread' }).click()
+	await expect(message).toHaveValue('Keep this separate room draft')
 })

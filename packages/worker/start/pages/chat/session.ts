@@ -4,7 +4,12 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { chatAction } from '#start/server/chat'
-import { ChatDrafts, type DraftContents } from './drafts.ts'
+import {
+	ChatDrafts,
+	type PendingText,
+	type ChatOutbox,
+	type TextDraft,
+} from './drafts.ts'
 import {
 	chatEventSchema,
 	chatParticipantSchema,
@@ -170,16 +175,6 @@ const silenceMs = 90_000
 const replayMs = 15_000
 const pollMs = 5_000
 
-type TextDraft = Pick<DraftContents, 'text' | 'bindings' | 'reply'>
-type PendingText = {
-	id: string
-	text: string
-	replyTo?: number
-	botMentions?: ChatMessage['botMentions']
-	error?: string
-	edit?: TextDraft
-}
-
 // Only the server knows each team's membership. A team mention can therefore
 // require a receipt even when the current viewer cannot list that team.
 function mayNotify(event: ChatEvent, snapshot: ChatSnapshot) {
@@ -209,9 +204,7 @@ export class ChatSession {
 	private listeners = new Set<() => void>()
 	private threadListeners = new Set<(additions: Array<ChatEvent>) => void>()
 	private queued = new Map<number, ChatEvent>()
-	// One unconfirmed text per composer. Drafts, failed requests and retries
-	// stay out of history, read receipts, and the durable sequence.
-	private pendingTexts = new Map<number | undefined, PendingText>()
+	private readonly outbox: ChatOutbox
 	private target: number
 	private socket?: WebSocket
 	private receiving = false
@@ -229,6 +222,7 @@ export class ChatSession {
 
 	constructor(snapshot: ChatSnapshot, drafts = new ChatDrafts()) {
 		this.drafts = drafts
+		this.outbox = drafts.outbox(snapshot)
 		this.orgSlug = snapshot.room.orgSlug
 		this.roomId = snapshot.room.id
 		this.state = { snapshot, connection: 'connecting' }
@@ -295,15 +289,7 @@ export class ChatSession {
 			this.queued.delete(cursor)
 		}
 		if (!additions.length) return
-		for (const event of additions) {
-			if (
-				event.type === 'message' &&
-				event.clientId &&
-				event.actor.id === snapshot.self.id &&
-				this.pendingTexts.get(event.threadId)?.id === event.clientId
-			)
-				this.pendingTexts.delete(event.threadId)
-		}
+		this.acknowledge(additions)
 		const activeStreams = new Map(
 			snapshot.activeStreams?.map((stream) => [stream.streamId, stream]),
 		)
@@ -379,22 +365,39 @@ export class ChatSession {
 		if (action.type !== 'send' || !action.client_id) return this.perform(action)
 		// The message may already be committed. Bound the composer's wait,
 		// but let a late acknowledgement reconcile the same client receipt.
+		const { client_id } = action
+		const receipt = this.outbox.items.has(client_id)
+			? new Promise<{ event: ChatMessage }>((resolve) => {
+					this.outbox.receipts.set(client_id, (event) => resolve({ event }))
+				})
+			: undefined
 		try {
 			return await withDeadline(
 				{ label: 'chat.send', timeoutMs: outboundTimeoutMs.http },
-				() => this.perform(action),
+				() =>
+					receipt
+						? Promise.race([this.perform(action), receipt])
+						: this.perform(action),
 			)
 		} catch (error) {
 			if (!isDeadlineExceededError(error)) throw error
-			void this.refresh()
+			const current = this.outbox.current ?? this
+			void current.refresh()
 			throw new Error('Message delivery is unconfirmed. You can retry safely.')
+		} finally {
+			if (receipt) this.outbox.receipts.delete(client_id)
 		}
 	}
 
 	private async perform(action: ChatAction) {
 		const before = this.state.snapshot.cursor
 		const result = await performChatAction(this.orgSlug, action)
-		if ('event' in result) this.event(result.event)
+		if ('event' in result) {
+			// A room can be reopened while its original request is in flight.
+			const current =
+				action.type === 'send' ? (this.outbox.current ?? this) : this
+			current.event(result.event)
+		}
 		if ('trustedActorIds' in result)
 			this.publish({ trustedActorIds: result.trustedActorIds })
 		if ('notificationMode' in result) {
@@ -412,26 +415,72 @@ export class ChatSession {
 		return result
 	}
 
-	pendingText(threadId?: number) {
-		return this.pendingTexts.get(threadId)
+	private acknowledge(events: Array<ChatEvent>) {
+		for (const event of events) {
+			if (
+				event.type === 'message' &&
+				event.clientId &&
+				event.actor.id === this.state.snapshot.self.id &&
+				this.outbox.items.get(event.clientId)?.threadId === event.threadId
+			) {
+				this.outbox.receipts.get(event.clientId)?.(event)
+				this.outbox.items.delete(event.clientId)
+			}
+		}
 	}
 
-	discardText(threadId?: number) {
-		if (!this.pendingTexts.get(threadId)?.error) return
-		this.pendingTexts.delete(threadId)
+	outgoing(threadId?: number) {
+		return Array.from(this.outbox.items.values()).filter(
+			(item) => item.threadId === threadId,
+		)
+	}
+
+	discardText(id: string) {
+		if (!this.outbox.items.get(id)?.error) return
+		this.outbox.items.delete(id)
 		this.publish({})
 	}
 
-	async sendText(draft: PendingText, threadId?: number, original?: TextDraft) {
-		const previous = this.pendingTexts.get(threadId)
-		if (previous && (previous !== draft || !previous.error || previous.edit))
-			return
+	async sendText(
+		draft: Pick<PendingText, 'id' | 'text' | 'replyTo' | 'botMentions'>,
+		threadId?: number,
+		original?: TextDraft,
+	) {
 		const { id, text, replyTo, botMentions } = draft
-		const pending = { id, text, replyTo, ...(botMentions && { botMentions }) }
-		this.pendingTexts.set(threadId, pending)
+		const previous = this.outbox.items.get(id)
+		if (
+			previous &&
+			(previous !== draft ||
+				!previous.error ||
+				previous.edit ||
+				previous.threadId !== threadId)
+		)
+			return
+		const pending = {
+			id,
+			text,
+			replyTo,
+			reply: previous?.reply ?? original?.reply ?? undefined,
+			botMentions,
+			threadId,
+			at: previous?.at ?? Date.now(),
+		}
+		this.outbox.items.set(id, pending)
+		const last = this.outbox.sending.get(threadId)
+		const send = () => this.deliver(pending, previous ? undefined : original)
+		const request = last ? last.then(send) : send()
+		this.outbox.sending.set(threadId, request)
 		this.publish({})
+		await request
+		if (this.outbox.sending.get(threadId) === request)
+			this.outbox.sending.delete(threadId)
+	}
+
+	private async deliver(pending: PendingText, original?: TextDraft) {
+		const { id, text, replyTo, threadId, botMentions } = pending
+		if (this.outbox.items.get(id) !== pending) return
 		try {
-			await this.submit({
+			const result = await this.submit({
 				type: 'send',
 				room_id: this.roomId,
 				client_id: id,
@@ -440,18 +489,29 @@ export class ChatSession {
 				reply_to: replyTo,
 				...(botMentions && { bot_mentions: botMentions }),
 			})
-			if (this.pendingTexts.get(threadId) !== pending) return
-			this.pendingTexts.delete(threadId)
+			const current = this.outbox.current ?? this
+			if (this.outbox.items.get(id) !== pending) return
+			// A gap in the live log can delay the confirmed row. Keep its local
+			// counterpart visible until the missing events arrive.
+			if (
+				'event' in result &&
+				current.active &&
+				result.event.sequence > current.state.snapshot.cursor
+			)
+				return
+			this.outbox.items.delete(id)
 		} catch (error) {
 			// The socket can acknowledge a send before HTTP fails. An old
 			// response must never replace a subsequent message or its draft.
-			if (this.pendingTexts.get(threadId) !== pending) return
-			// A refusal on a retry says nothing about the original request, so
-			// retain its receipt. Never put a second copy in the editor.
-			const edit =
-				!previous && error instanceof ChatActionRejected ? original : undefined
-			if (edit && botMentions) void this.refresh()
-			this.pendingTexts.set(threadId, {
+			if (this.outbox.items.get(id) !== pending) return
+			// Only a definitive refusal of the first attempt is safe to edit.
+			// An earlier, unconfirmed request may already have succeeded.
+			const edit = error instanceof ChatActionRejected ? original : undefined
+			if (edit && botMentions) {
+				const current = this.outbox.current ?? this
+				void current.refresh()
+			}
+			this.outbox.items.set(id, {
 				...pending,
 				...(edit && { edit }),
 				error:
@@ -460,7 +520,7 @@ export class ChatSession {
 						: 'Check your connection and try again.',
 			})
 		}
-		this.publish({})
+		;(this.outbox.current ?? this).publish({})
 	}
 
 	// Only the visible, bottom-pinned transcript calls this. Neither a background
@@ -750,6 +810,11 @@ export class ChatSession {
 
 	start = () => {
 		this.active = true
+		this.outbox.current = this
+		if (this.outbox.items.size) {
+			this.acknowledge(this.state.snapshot.events)
+			this.publish({})
+		}
 		this.connect()
 		const offline = () => {
 			if (!this.active) return
@@ -773,6 +838,7 @@ export class ChatSession {
 		return () => {
 			this.active = false
 			window.removeEventListener('offline', offline)
+			if (this.outbox.current === this) this.outbox.current = undefined
 			window.removeEventListener('online', resume)
 			window.removeEventListener('pageshow', restore)
 			document.removeEventListener('visibilitychange', resume)

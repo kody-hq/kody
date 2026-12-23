@@ -232,7 +232,9 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await box.press('Enter')
 	await box.pressSequentially('please confirm.')
 	await send.tap()
-	await expect(log.getByText(/please confirm/)).toBeVisible()
+	await expect(
+		log.getByRole('article').filter({ hasText: 'please confirm.' }),
+	).toBeVisible()
 	await expect(box).toBeEmpty()
 	await page.setViewportSize({ width: 1280, height: 780 })
 	await box.fill('Please @')
@@ -306,7 +308,9 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await expect(box).toHaveValue('Ask @field-guide ')
 	await expect(send).toBeEnabled()
 	await send.click()
-	await expect(log).toContainText('Ask @field-guide')
+	await expect(
+		log.getByRole('article').filter({ hasText: 'Ask @field-guide' }),
+	).toBeVisible()
 	const read = (await call(map, 'chatRead', {})) as {
 		self: { id: string }
 		events: Array<{ text?: string; botMentions?: unknown }>
@@ -397,7 +401,7 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 	await call(guide, 'chatSend', { text: 'Ready to help.' })
 	const box = page.getByRole('textbox', { name: 'Message', exact: true })
 	const send = page.getByRole('button', { name: 'Send message' })
-	const log = page.getByRole('log')
+	const log = page.getByRole('log', { name: 'Conversation history' })
 	const post = log.getByRole('article').filter({ hasText: 'Ready to help.' })
 	await post.getByRole('button', { name: 'Message actions' }).tap()
 	await page.getByRole('button', { name: 'Reply to Finch' }).tap()
@@ -447,7 +451,9 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 	const corrected = 'Please @field-finch check the fieldwork.'
 	await expect(box).toHaveValue(corrected)
 	await send.tap()
-	await expect(log).toContainText(corrected)
+	await expect(
+		log.getByRole('article').filter({ hasText: corrected }),
+	).toBeVisible()
 	await expect(box).toHaveValue('Next step for tomorrow')
 	const read = (await call(guide, 'chatRead')) as {
 		self: { id: string }
@@ -470,7 +476,7 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 	])
 	expect(requests).toBe(2)
 
-	// A live thread also updates the row behind the dialog. Keep the
+	// A live thread also updates the room preview. Keep the
 	// excerpt still when its author's name or the reply count changes.
 	const thread_id = read.events.find(
 		(event) => event.text === corrected,
@@ -490,9 +496,92 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 	await expect(fieldInThread).toHaveValue('@cedar ')
 	await fieldInThread.pressSequentially('thanks')
 	await thread.getByRole('button', { name: 'Send reply' }).tap()
-	await expect(thread.getByRole('log')).toContainText('@cedar thanks')
+	await expect(
+		thread
+			.getByRole('log')
+			.getByRole('article')
+			.filter({ hasText: '@cedar thanks' }),
+	).toBeVisible()
 	expect(await moves()).toEqual([])
 	await thread.getByRole('button', { name: 'Close thread' }).tap()
 	await expect(box).toHaveValue('Next step for tomorrow')
-	await expect(log.getByRole('button', { name: /^2 replies/ })).toBeVisible()
+	const summary = log.getByRole('button', { name: /^2 replies/ })
+	await expect(summary).toBeVisible()
+
+	// A stalled room send must not hold up a thread or move the next
+	// message when its own receipt arrives. Both assistants are still here.
+	await page.setViewportSize({ width: 1440, height: 800 })
+	await summary.click()
+	await expect(box).toBeVisible()
+	await expect(fieldInThread).toBeVisible()
+	await waitForAnimationsToSettle(page)
+	const roomText = 'Next step for tomorrow @cedar'
+	const second =
+		'@finch please review the final map and confirm the new trail markers are visible.'
+	const threadText = 'Thread only @cedar'
+	let releaseRoom!: () => void
+	const hold = new Promise<void>((resolve) => {
+		releaseRoom = resolve
+	})
+	await page.route('**/_serverFn/**', async (route) => {
+		if (route.request().postData()?.includes('Next step for tomorrow'))
+			await hold
+		await route.fallback()
+	})
+	const pending = log.getByRole('status')
+	const body = log.getByText(/please review the final map/)
+	let position
+	let settle
+	try {
+		await box.evaluate((node: HTMLTextAreaElement) =>
+			node.setSelectionRange(node.value.length, node.value.length),
+		)
+		await log
+			.getByRole('article', { name: /^Cedar, agent/ })
+			.getByRole('button', { name: 'Mention @cedar' })
+			.click()
+		await expect(box).toHaveValue(roomText + ' ')
+		await send.click()
+		await box.fill(second)
+		await send.click()
+		await expect(pending).toHaveCount(2)
+		await box.fill('Save this for later')
+		await fieldInThread.fill('Thread only ')
+		await thread.getByRole('button', { name: 'Mention @cedar' }).click()
+		await expect(fieldInThread).toHaveValue(threadText + ' ')
+		await thread.getByRole('button', { name: 'Send reply' }).click()
+		await expect(
+			thread
+				.getByRole('log')
+				.getByRole('article')
+				.filter({ hasText: threadText }),
+		).toBeVisible()
+		await expect(log.getByRole('button', { name: /^3 replies/ })).toBeVisible()
+		await expect(pending).toHaveCount(2)
+		await expect(box).toHaveValue('Save this for later')
+		await waitForAnimationsToSettle(page)
+		position = await body.boundingBox()
+		settle = await observeLayoutShifts(page)
+	} finally {
+		releaseRoom()
+	}
+	await expect(pending).toHaveCount(0)
+	await expect(
+		log.getByRole('article').filter({ hasText: roomText }),
+	).toHaveCount(1)
+	await expect(
+		log.getByRole('article').filter({ hasText: second }),
+	).toHaveCount(1)
+	expect(await body.boundingBox()).toEqual(position)
+	expect(await settle()).toEqual([])
+	await expect(box).toHaveValue('Save this for later')
+	const alerts = async (client: typeof guide) => {
+		const result = (await call(client, 'chatRead', {
+			notifications_only: true,
+			after: thread_id,
+		})) as { events: Array<{ text?: string }> }
+		return result.events.map((event) => event.text)
+	}
+	expect(await alerts(guide)).toEqual(['@cedar thanks', threadText, roomText])
+	expect(await alerts(other)).toEqual([second])
 })

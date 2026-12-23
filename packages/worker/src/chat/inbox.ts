@@ -62,7 +62,11 @@ export class ChatInbox {
 			.exec<Preference>(preferences + ' WHERE s.human=1 AND s.person=?', person)
 			.toArray()[0]
 		if (!current) return !broadcast
-		if (current.mode === 'muted' || sequence <= current.since) return false
+		if (
+			current.mode === 'muted' ||
+			sequence <= Math.max(current.seen, current.since)
+		)
+			return false
 		return !broadcast || (current.mode === 'all' && sequence > current.allSince)
 	}
 

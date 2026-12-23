@@ -5,23 +5,18 @@ import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitive
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
-import { Dialog } from '../../components/dialog.tsx'
+import { keyframes } from '@emotion/react'
 import { renderIcon } from '../../components/icon.tsx'
 import { Select } from '../../components/input.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import { Composer, type ComposerHandle } from './composer.tsx'
+import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
 import { MentionProvider } from './mention-name.tsx'
-import { Message } from './message.tsx'
+import { Message, OutgoingMessage } from './message.tsx'
 import { TranscriptBrowsing } from './captions.tsx'
 import type { MediaPart } from './meetings.ts'
-import {
-	bottomPosition,
-	observeChatLayout,
-	pinToBottom,
-	trackChatViewport,
-} from './scroll.ts'
+import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
 import {
 	chatIcon,
 	ChatError,
@@ -29,10 +24,16 @@ import {
 	muted,
 	clipped,
 	chatHeader,
+	singlePaneChat,
 } from './shared.tsx'
 import type { ChatSession } from './session.ts'
 import { ThreadFeed } from './thread-feed.ts'
 import type { RecordingRenderer } from './transcript.tsx'
+
+const slideIn = keyframes({
+	from: { transform: 'translateX(100%)' },
+	to: { transform: 'translateX(0)' },
+})
 
 export function ThreadPanel({
 	id,
@@ -51,6 +52,22 @@ export function ThreadPanel({
 	renderRecording?: RecordingRenderer
 	onMissing: (sequence: number) => void
 }) {
+	const panel = useRef<HTMLDivElement>(null)
+	useLayoutMeasure(() => {
+		const opener = document.activeElement
+		panel.current?.focus({ preventScroll: true })
+		return () => {
+			if (
+				opener instanceof HTMLElement &&
+				panel.current?.contains(document.activeElement)
+			) {
+				requestAnimationFrame(() => {
+					if (document.activeElement === document.body)
+						opener.focus({ preventScroll: true })
+				})
+			}
+		}
+	}, [])
 	const [feed] = useState(() => new ThreadFeed(session, id))
 	const [producer, setProducer] = useState<string>()
 	const [browsing, setBrowsing] = useState<MediaPart>()
@@ -79,6 +96,16 @@ export function ThreadPanel({
 		(part) => part.streamId === (held?.streamId ?? producer),
 	)
 	const caption = selected ?? held ?? available.at(-1)
+	const drop = useComposerDrop(
+		composer,
+		!!root &&
+			!paused &&
+			room.actions.includes('upload') &&
+			room.actions.includes('thread'),
+	)
+	const outgoing = session.outgoing(id)
+	const replyCount =
+		(root?.threadCount ?? 0) + outgoing.filter((item) => !item.error).length
 	const link = new URL(room.href, location.origin)
 	// Sign-in and account switching can only carry the path and query forward.
 	link.searchParams.set('focus', 'thread-' + id)
@@ -174,29 +201,52 @@ export function ThreadPanel({
 
 	return (
 		<MentionProvider snapshot={snapshot} composer={composer} thread>
-			<Dialog
-				open
+			{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape belongs to this non-modal dialog only while focus is inside. */}
+			<div
+				ref={panel}
+				{...drop.handlers}
+				role="dialog"
 				aria-label="Thread"
-				ref={trackChatViewport}
-				flush
-				placement="side"
-				size="md"
-				onClose={onClose}
+				tabIndex={-1}
+				onKeyDown={(event) => {
+					if (
+						event.key === 'Escape' &&
+						!event.defaultPrevented &&
+						!event.nativeEvent.isComposing &&
+						event.currentTarget.contains(event.target as Node)
+					) {
+						event.stopPropagation()
+						onClose()
+					}
+				}}
 				css={{
-					// The dialog renders outside the room's composer container.
+					position: 'relative',
+					display: 'flex',
+					flexDirection: 'column',
+					minHeight: 0,
+					minWidth: 0,
+					boxSizing: 'border-box',
+					flex: '0 0 min(36%, 32rem)',
+					background: colors.surface,
+					borderInlineStart: '1px solid ' + colors.borderSubtle,
+					[singlePaneChat]: { flex: '1', borderInlineStart: 0 },
+					'@media (prefers-reduced-motion: no-preference)': {
+						animation: `${slideIn} 200ms cubic-bezier(.2,.75,.25,1)`,
+					},
 					containerName: 'chat composer',
-					top: 'var(--chat-viewport-top, 0px)',
-					height:
-						'calc(var(--chat-viewport-bottom, 100dvh) - var(--chat-viewport-top, 0px))',
-					maxHeight: 'none',
-					// The composer already accounts for the phone’s home indicator.
-					paddingBottom:
-						root && room.actions.includes('thread') ? 0 : undefined,
 					containerType: 'inline-size',
 					color: colors.text,
 				}}
 			>
-				<Inline as="header" wrap={false} css={{ ...chatHeader, flexShrink: 0 }}>
+				<Inline
+					as="header"
+					wrap={false}
+					css={{
+						...chatHeader,
+						paddingBlock: spacing.xs,
+						paddingInlineEnd: spacing.xs,
+					}}
+				>
 					{chatIcon('thread', 22)}
 					<Stack gap="xs" css={{ minWidth: 0, flex: 1 }}>
 						<h2 css={heading}>Thread</h2>
@@ -215,11 +265,12 @@ export function ThreadPanel({
 					<Button
 						aria-label="Close thread"
 						title="Close thread"
+						css={{ width: 44, height: 44, flexShrink: 0 }}
 						variant="ghost"
 						iconOnly
 						onClick={onClose}
 					>
-						{renderIcon('close')}
+						{renderIcon('close', { size: '20px' })}
 					</Button>
 				</Inline>
 				{root && room.actions.includes('thread') ? (
@@ -229,6 +280,7 @@ export function ThreadPanel({
 				) : null}
 				<div
 					ref={list}
+					data-chat-scroller=""
 					css={{
 						flex: 1,
 						minHeight: 0,
@@ -258,7 +310,9 @@ export function ThreadPanel({
 						<div ref={content}>
 							<div
 								css={{
-									paddingBlock: spacing.sm,
+									// The hover toolbar straddles the first message's top edge.
+									paddingBlockStart: 'max(18px, ' + spacing.md + ')',
+									paddingBlockEnd: spacing.sm,
 									background: colors.background,
 								}}
 							>
@@ -310,11 +364,11 @@ export function ThreadPanel({
 								}}
 							>
 								<strong>
-									{root.threadCount
-										? root.threadCount === 1
+									{replyCount === 0
+										? 'No replies yet'
+										: replyCount === 1
 											? '1 reply'
-											: root.threadCount + ' replies'
-										: 'No replies yet'}
+											: replyCount + ' replies'}
 								</strong>
 								{hasMore && !failed ? (
 									<Button
@@ -344,8 +398,21 @@ export function ThreadPanel({
 									</>
 								) : null}
 								{messages.map((message) => renderMessage(message))}
+								{outgoing.map((item) => (
+									<OutgoingMessage
+										onOpen={open}
+										onEditRejected={(item) =>
+											composer.current?.editRejected(item)
+										}
+										key={item.id}
+										item={item}
+										session={session}
+										snapshot={snapshot}
+									/>
+								))}
 							</div>
 							{!messages.length &&
+							!outgoing.length &&
 							room.actions.includes('thread') &&
 							!paused ? (
 								<p css={{ ...muted, padding: spacing.md }}>
@@ -371,6 +438,7 @@ export function ThreadPanel({
 				</div>
 				{root ? (
 					<Composer
+						focusOnOpen={!target}
 						ref={composer}
 						snapshot={snapshot}
 						session={session}
@@ -378,7 +446,8 @@ export function ThreadPanel({
 						onSent={end}
 					/>
 				) : null}
-			</Dialog>
+				{drop.overlay}
+			</div>
 		</MentionProvider>
 	)
 }

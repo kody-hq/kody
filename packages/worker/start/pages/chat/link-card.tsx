@@ -2,7 +2,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { youtubeStartSeconds } from '#universal/youtube-watch.ts'
 import { readChatLinkPreview } from '#start/server/chat'
-import type { ChatPreviewTarget } from '#universal/chat-links.ts'
+import type {
+	ChatLinkMetadata,
+	ChatPreviewTarget,
+} from '#universal/chat-links.ts'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import {
 	colors,
@@ -115,6 +118,34 @@ export function ChatLinkCard({
 		retry: false,
 		retryOnMount: false,
 	})
+	return (
+		<PreviewCard
+			href={href}
+			target={target}
+			data={data}
+			isPending={isPending}
+			observeSection={observeSection}
+		/>
+	)
+}
+
+// Reserve the same space while sending. Only a committed message can fetch
+// metadata or start a player that won't disappear when the receipt arrives.
+export function PreviewCard({
+	href,
+	target,
+	outgoing = false,
+	data,
+	isPending,
+	observeSection,
+}: {
+	href: string
+	target: ChatPreviewTarget
+	outgoing?: boolean
+	data?: ChatLinkMetadata | null
+	isPending?: boolean
+	observeSection?: ReturnType<typeof usePageSectionVisibility>['observeSection']
+}) {
 	const url = new URL(target.url)
 	const label = labelFor(target, url)
 	const post = target.kind === 'x'
@@ -170,15 +201,17 @@ export function ChatLinkCard({
 					css={{
 						aspectRatio: '16 / 9',
 						position: 'relative',
-						backgroundColor: '#000',
+						backgroundColor: outgoing ? colors.borderSubtle : '#000',
 					}}
 				>
-					<YouTubeLightPlayer
-						videoId={video}
-						startSeconds={youtubeStartSeconds(href)}
-						title={data?.title || 'YouTube video'}
-						poster={image ?? null}
-					/>
+					{outgoing ? null : (
+						<YouTubeLightPlayer
+							videoId={video}
+							startSeconds={youtubeStartSeconds(href)}
+							title={data?.title || 'YouTube video'}
+							poster={image ?? null}
+						/>
+					)}
 				</div>
 			) : null}
 			<a

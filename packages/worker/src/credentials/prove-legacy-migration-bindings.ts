@@ -7,6 +7,7 @@ import { getIntegrationFillPlacement } from '#worker/integrations/repo.ts'
 import { getJoinedIntegration } from '#worker/integrations/service.ts'
 import { getIntegrationAllowedHosts } from '#worker/integrations/integration-host-allowlist.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { isFetchCapableCredentialKind } from '#worker/package-registry/types.ts'
 import {
 	parseIntegrationTokenPlaceholders,
 	parseSecretPlaceholders,
@@ -15,14 +16,21 @@ import { packageHasImplicitUserSecretReadAccess } from '#worker/secrets/package-
 import { findSecretUseMetadata } from '#worker/secrets/service.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { findCredentialById } from './credential-candidates.ts'
-import { loadAllCredentialMappingsForPackage } from './credential-mappings.ts'
+import {
+	loadAllCredentialMappingsForPackage,
+	type CredentialMappingRow,
+} from './credential-mappings.ts'
 import {
 	grandfatheredCredentialFitsNeed,
 	mappedCredentialFitsNeed,
 } from './credential-need-fit.ts'
 import { readCredentialInject } from './credential-fields.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
-import { ownCredentialNeeds, savedCredentialNeeds } from './credential-needs.ts'
+import {
+	ownCredentialNeeds,
+	savedCredentialNeeds,
+	type SavedCredentialNeed,
+} from './credential-needs.ts'
 import {
 	fillPlacementAllows,
 	fillSiteFromCredentialInject,
@@ -30,6 +38,7 @@ import {
 import { resolveEffectiveFillPlacement } from './fill-placement-enforcement.ts'
 import {
 	grandfatheredCredentialBindingSchema,
+	readGrandfatheredBinding,
 	type GrandfatheredCredentialBinding,
 } from './grandfathered-credential-binding.ts'
 import {
@@ -43,6 +52,7 @@ import {
 } from './legacy-migration-sites.ts'
 import { findIntegrationLookupByName } from './oauth-resolvers.ts'
 import type { LegacyMigrationRefusal } from './legacy-migration-outcomes.ts'
+import { resolveDeclaredCredentialNeed } from './resolve-declared-credential-need.ts'
 
 type Snapshot = NonNullable<
 	Awaited<ReturnType<typeof readLegacyPlaceholderBaseline>>
@@ -104,6 +114,40 @@ const bearer = {
 	name: 'Authorization',
 	format: 'Bearer {value}',
 } as const
+
+async function hasUsableOrgMapping(
+	db: D1Database,
+	source: EntitySourceRow,
+	need: SavedCredentialNeed,
+	rows: ReadonlyArray<CredentialMappingRow>,
+) {
+	const [row, duplicate] = rows.filter((entry) => entry.target.target === 'org')
+	if (
+		!row ||
+		duplicate ||
+		row.invalidIds ||
+		row.credentialIds.length !== 1 ||
+		(row.grandfatheredJson !== undefined &&
+			!readGrandfatheredBinding(row.grandfatheredJson))
+	)
+		return false
+	const credential = await findCredentialById({
+		db,
+		id: row.credentialIds[0]!,
+		ownerId: source.user_id,
+		packageId: source.entity_id,
+		scope: 'org',
+	})
+	return Boolean(
+		credential &&
+		!credential.expired &&
+		isFetchCapableCredentialKind(credential.kind) &&
+		resolveDeclaredCredentialNeed(need, [credential], {
+			org: row.credentialIds,
+			grandfatheredJson: row.grandfatheredJson,
+		}).mapping?.status === 'ready',
+	)
+}
 
 export async function proveLegacyMigrationBindings(input: {
 	env: Env
@@ -218,7 +262,7 @@ export async function proveLegacyMigrationBindings(input: {
 				legacyRow.grandfatheredJson !== undefined ||
 				legacyRow.credentialIds.length !== 1)
 		) {
-			reject('existing_mapping')
+			reject('ineligible_credential')
 			continue
 		}
 		const owner = source.user_id
@@ -437,8 +481,14 @@ export async function proveLegacyMigrationBindings(input: {
 			refuse(needKey, 'unsupported_need')
 			continue
 		}
-		if (rows.some((row) => row.needKey === needKey)) {
-			refuse(needKey, 'existing_mapping')
+		const existing = rows.filter((row) => row.needKey === needKey)
+		if (existing.length > 0) {
+			refuse(
+				needKey,
+				(await hasUsableOrgMapping(db, source, need, existing))
+					? 'existing_mapping'
+					: 'ineligible_credential',
+			)
 			continue
 		}
 		const compatible = candidates.filter(

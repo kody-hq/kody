@@ -112,7 +112,7 @@ export function MentionPicker({
 		const header = pane?.querySelector(':scope > header')
 		if (!node || !pane || !form || !popup) return
 		// Allow space for the workspace header, a multiline draft and the
-		// onscreen keyboard. A portalled thread has its own clipping pane.
+		// onscreen keyboard. Measure the pane that owns this composer.
 		const size = () => {
 			const top = Math.max(
 				header?.getBoundingClientRect().bottom ??

@@ -3,7 +3,6 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import type { ContextAction } from '../components/context-menu-surface.tsx'
-import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import {
 	type EmailPageData,
@@ -79,6 +78,10 @@ import { emailResumeMutationOptions } from './email-resume-mutation.ts'
 import {
 	EmailTriageBadges,
 	emailViewOptions,
+	EmailDeleteDialog,
+	emailRowActions,
+	triageNotice,
+	triageToastId,
 } from './email-triage-controls.tsx'
 import {
 	renderEmailVerificationPrompt,
@@ -90,21 +93,6 @@ import {
 	RecordTableSelect,
 	recordStampCss,
 } from './record-table.tsx'
-function triageNotice(input: {
-	classification?: EmailClassification
-	archived?: boolean
-}) {
-	if (input.classification === 'spam') return 'Marked as spam.'
-	if (input.classification === 'accepted') return 'Marked as not spam.'
-	if (input.classification === 'quarantined') return 'Quarantined.'
-	return input.archived ? 'Archived.' : 'Unarchived.'
-}
-
-/** One toast per message, so a newer action can retire an older Undo. */
-function triageToastId(messageId: string) {
-	return `email-triage:${messageId}`
-}
-
 /** A member without `email:read`: explain the grant instead of failing. */
 export function AccountEmailMissingGrant({
 	orgSlug,
@@ -517,71 +505,18 @@ export function AccountEmailPage({
 	}
 
 	function listedMessageActions(messageId: string): Array<ContextAction> {
-		const listed = data.messages.find((item) => item.id === messageId)
-		if (!listed) return []
-		const disabled = isMessageMutating(messageId)
-		const archived = Boolean(listed.archived_at)
-		const { classification } = listed
-		const triage: Array<ContextAction> =
-			listed.direction === 'inbound'
-				? [
-						{
-							id: 'archive',
-							label: archived ? 'Unarchive' : 'Archive',
-							disabled,
-							run: () =>
-								triageListedMessage(
-									messageId,
-									{ archived: !archived },
-									{ archived },
-								),
-						},
-						...(classification === 'accepted'
-							? []
-							: [
-									{
-										id: 'not-spam',
-										label: 'Not spam',
-										disabled,
-										run: () =>
-											triageListedMessage(
-												messageId,
-												{ classification: 'accepted' },
-												{ classification },
-											),
-									},
-								]),
-						...(classification === 'spam'
-							? []
-							: [
-									{
-										id: 'spam',
-										label: 'Mark as spam',
-										disabled,
-										run: () =>
-											triageListedMessage(
-												messageId,
-												{ classification: 'spam' },
-												{ classification },
-											),
-									},
-								]),
-					]
-				: []
-		return [
-			...triage,
-			{
-				id: 'delete',
-				label: 'Delete…',
-				danger: true,
-				disabled,
-				run: () =>
-					setDeleteRequest({
-						id: messageId,
-						subject: listed.subject || '(no subject)',
-					}),
-			},
-		]
+		const message = data.messages.find((item) => item.id === messageId)
+		if (!message) return []
+		return emailRowActions({
+			message,
+			disabled: isMessageMutating(messageId),
+			triage: (next, undo) => triageListedMessage(messageId, next, undo),
+			requestDelete: () =>
+				setDeleteRequest({
+					id: messageId,
+					subject: message.subject || '(no subject)',
+				}),
+		})
 	}
 
 	function blockSelectedSender() {
@@ -909,35 +844,14 @@ export function AccountEmailPage({
 								: null
 						}
 					/>
-					<Dialog
-						open={deleteRequest !== null}
+					<EmailDeleteDialog
+						request={deleteRequest}
+						disabled={pendingActions.some(
+							(action) => action.messageId === deleteRequest?.id,
+						)}
 						onClose={() => setDeleteRequest(null)}
-						role="alertdialog"
-						title="Delete this message?"
-						description={`"${deleteRequest?.subject ?? ''}" will be permanently deleted.`}
-					>
-						<DialogActions>
-							<Button
-								type="button"
-								variant="secondary"
-								onClick={() => setDeleteRequest(null)}
-							>
-								Cancel
-							</Button>
-							<Button
-								type="button"
-								variant="danger"
-								disabled={pendingActions.some(
-									(action) => action.messageId === deleteRequest?.id,
-								)}
-								onClick={() => {
-									if (deleteRequest) void deleteListedMessage(deleteRequest.id)
-								}}
-							>
-								Delete
-							</Button>
-						</DialogActions>
-					</Dialog>
+						onDelete={(messageId) => void deleteListedMessage(messageId)}
+					/>
 					<PageSection
 						query={emailUsageQuery(actorKey, org)}
 						label="Email usage"

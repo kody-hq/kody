@@ -75,6 +75,8 @@ export const chatHeader: CSSObject = {
 // The sidebars have rem minimum widths. Fold them away before enlarged
 // text leaves too little room for the conversation and its composer.
 export const narrowChat = '@container chat (max-width: max(700px, 43.75rem))'
+export const singlePaneChat =
+	'@container chat (max-width: max(900px, 56.25rem))'
 export const compactChat = '@container chat (max-width: max(1000px, 62.5rem))'
 
 export const tightComposer = '@container composer (max-width: 19rem)'
@@ -93,6 +95,8 @@ const glyphs = {
 	thread:
 		'M5 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 18h7l5 3v-4a2 2 0 0 0 1-2V9M7 7h7M7 10h4',
 	stop: 'M6 6h12v12H6z',
+	bellOff:
+		'M3 3l18 18M6 6a6 6 0 0 0-1 4c0 4-2 5-2 7h14M10 21h4M10 3a6 6 0 0 1 8 6c0 2 .3 3 1 4',
 	bell: 'M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 21h4',
 	hash: 'M10 3 6 21M18 3l-4 18M4 9h17M3 15h17',
 	paperclip:

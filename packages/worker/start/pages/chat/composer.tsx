@@ -6,6 +6,8 @@ import {
 	useRef,
 	useState,
 	type Ref,
+	type RefObject,
+	type DragEvent,
 } from 'react'
 import {
 	chatMentions,
@@ -53,13 +55,12 @@ import {
 	mentionRange,
 	type MentionOption,
 	mentionSuggestions,
-	messageText,
 	refreshSuggestions,
 	restrictedMention,
 } from './mentions.tsx'
 import { MentionPicker } from './mention-picker.tsx'
 import { ActivityLine, typingSignal } from './activity.tsx'
-import type { DraftContents } from './drafts.ts'
+import type { DraftContents, PendingText } from './drafts.ts'
 import type { ChatSession } from './session.ts'
 import {
 	ReplyPreview,
@@ -289,6 +290,7 @@ export type ComposerHandle = {
 	mention: (tag: string, botId: string | null) => void
 	reply: (message: ChatMessage) => void
 	attach: (files: Array<File>) => void
+	editRejected: (item: PendingText) => void
 }
 
 // Each edit owns its bindings. Restoring a tab-local draft must preserve
@@ -304,6 +306,70 @@ function bindDraft(
 	return { text, bindings, pinned }
 }
 
+export function useComposerDrop(
+	composer: RefObject<ComposerHandle | null>,
+	canDrop: boolean,
+) {
+	const [dropping, setDropping] = useState(false)
+	const dragDepth = useRef(0)
+
+	const handlers = {
+		onDragEnter(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			dragDepth.current++
+			if (canDrop) setDropping(true)
+		},
+		onDragOver(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			event.stopPropagation()
+			event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none'
+		},
+		onDragLeave(event: DragEvent<HTMLElement>) {
+			if (
+				event.dataTransfer.types.includes('Files') &&
+				--dragDepth.current <= 0
+			) {
+				dragDepth.current = 0
+				setDropping(false)
+			}
+		},
+		onDrop(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			event.stopPropagation()
+			dragDepth.current = 0
+			setDropping(false)
+			if (canDrop)
+				composer.current?.attach(Array.from(event.dataTransfer.files))
+		},
+	}
+	return {
+		handlers,
+		overlay:
+			dropping && canDrop ? (
+				<div
+					role="status"
+					css={{
+						position: 'absolute',
+						zIndex: 1,
+						inset: spacing.sm,
+						pointerEvents: 'none',
+						display: 'grid',
+						placeItems: 'center',
+						border: `2px dashed ${colors.primary}`,
+						color: colors.primaryText,
+						background: `color-mix(in srgb, ${colors.surface} 92%, transparent)`,
+						borderRadius: radius.lg,
+					}}
+				>
+					<Inline>{chatIcon('paperclip')}Drop files to attach</Inline>
+				</div>
+			) : null,
+	}
+}
+
 function fitDraft(node: HTMLTextAreaElement) {
 	// Hold the row at its current height while measuring. Otherwise a brief
 	// collapse clamps the log's scrollTop, as if the reader had scrolled up.
@@ -317,6 +383,7 @@ function fitDraft(node: HTMLTextAreaElement) {
 }
 
 export function Composer({
+	focusOnOpen = false,
 	snapshot,
 	session,
 	ref,
@@ -325,6 +392,7 @@ export function Composer({
 }: {
 	snapshot: ChatSnapshot
 	session: ChatSession
+	focusOnOpen?: boolean
 	ref: Ref<ComposerHandle>
 	onSent: () => void
 	threadId?: number
@@ -401,8 +469,31 @@ export function Composer({
 	} = composerTools(room)
 	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
-	const pending = session.pendingText(threadId)
-	const confirming = pending?.error ? undefined : pending
+	useLayoutMeasure(() => {
+		if (
+			!hydrated ||
+			!focusOnOpen ||
+			locked ||
+			matchMedia('(pointer: coarse)').matches
+		)
+			return
+		const frame = requestAnimationFrame(() => {
+			const node = input.current
+			if (
+				!node ||
+				!node.clientWidth ||
+				(threadId
+					? document.activeElement !== node.closest('[role="dialog"]')
+					: document.activeElement?.closest(
+							'dialog,[role="dialog"],[role="alertdialog"],input,textarea,[contenteditable="true"]',
+						))
+			)
+				return
+			node.focus({ preventScroll: true })
+			node.setSelectionRange(node.value.length, node.value.length)
+		})
+		return () => cancelAnimationFrame(frame)
+	}, [hydrated, focusOnOpen, locked, threadId])
 	const blockedMention = restrictedMention(room, text)
 	const blockedQuestion = question && !(question.approval ? canRequest : canAsk)
 	// Keep the draft intact if access changes, especially an approval request.
@@ -425,7 +516,6 @@ export function Composer({
 	const canSend =
 		allowed &&
 		!task.pending &&
-		!pending &&
 		!recording &&
 		(!!text.trim() || (files.length > 0 && !question))
 	const searching =
@@ -674,16 +764,7 @@ export function Composer({
 					: 'No room matches. You can still type a full @username.',
 			}
 		}
-		// Keep a send in the reserved activity line. Adding a temporary
-		// message above the editor moves the entire log twice on a slow link.
-		if (!botMentions) {
-			if (confirming)
-				return {
-					type: 'hint' as const,
-					text: 'Sending… ' + confirming.text.slice(0, 120),
-				}
-			return
-		}
+		if (!botMentions) return
 		const textLabel = botMentions
 			.map(({ handle: tag }) => {
 				const actor = bots.get(tag)!
@@ -719,17 +800,6 @@ export function Composer({
 		])
 	}
 
-	useImperativeHandle(ref, () => ({
-		attach,
-		mention: (tag, botId) => pick(tag, mentions?.start, mentions?.end, botId),
-		reply(message) {
-			if (busy) return
-			retry.current.clientId = null
-			setReply(message)
-			input.current?.focus()
-		},
-	}))
-
 	function restoreDraft(draft?: DraftContents) {
 		retry.current = draft?.retry ?? { clientId: null, offsets: new Map() }
 		setDraft(bindDraft(bots, draft?.text ?? '', draft?.bindings))
@@ -742,15 +812,27 @@ export function Composer({
 
 	function resumeDraft() {
 		restoreDraft(nextDraft)
-		setNextDraft(undefined)
+		setNextDraft(nextDraft?.next)
 	}
 
-	function editRejected() {
-		if (!pending?.edit || busy || recording) return
+	function editRejected(pending: PendingText) {
+		if (
+			!pending.edit ||
+			locked ||
+			!session.outgoing(threadId).includes(pending)
+		)
+			return
+		if (busy || recording) {
+			task.setError(
+				'Finish the current recording or upload before editing another message.',
+			)
+			return
+		}
 		// A second draft can be underway when the room refuses the first.
 		// Keep its attachments, question, reply and mention selections together.
 		if (text || reply || question || files.length)
 			setNextDraft({
+				next: nextDraft,
 				text,
 				bindings,
 				reply,
@@ -758,7 +840,7 @@ export function Composer({
 				files,
 				retry: retry.current,
 			})
-		session.discardText(threadId)
+		session.discardText(pending.id)
 		task.setError(null)
 		restoreDraft({
 			...pending.edit,
@@ -768,6 +850,18 @@ export function Composer({
 		})
 		input.current?.focus({ preventScroll: true })
 	}
+
+	useImperativeHandle(ref, () => ({
+		attach,
+		editRejected,
+		mention: (tag, botId) => pick(tag, mentions?.start, mentions?.end, botId),
+		reply(message) {
+			if (busy) return
+			retry.current.clientId = null
+			setReply(message)
+			input.current?.focus()
+		},
+	}))
 
 	function send() {
 		if (import.meta.env.SSR || !canSend || sending.current) return
@@ -882,58 +976,6 @@ export function Composer({
 					'&:empty': { display: 'none' },
 				}}
 			>
-				{!import.meta.env.SSR && pending?.error ? (
-					<Stack gap="xs" role="alert">
-						<Inline gap="sm" css={muted}>
-							<strong>
-								<bdi>{snapshot.self.name}</bdi>
-							</strong>
-							{pending.replyTo ? chatIcon('reply', 15) : null}
-							<span css={{ color: colors.warningText }}>
-								{pending.edit ? 'Not sent' : 'Send unconfirmed'}
-							</span>
-							<Button
-								type="button"
-								size="xs"
-								variant="secondary"
-								disabled={
-									pending.edit
-										? busy || recording
-										: locked || !!restrictedMention(room, pending.text)
-								}
-								onClick={
-									pending.edit
-										? editRejected
-										: () => void session.sendText(pending, threadId)
-								}
-							>
-								{pending.edit ? 'Edit message' : 'Retry'}
-							</Button>
-							<Button
-								type="button"
-								size="xs"
-								variant="ghost"
-								onClick={() => session.discardText(threadId)}
-							>
-								Discard
-							</Button>
-						</Inline>
-						<div
-							dir="auto"
-							css={{
-								whiteSpace: 'pre-wrap',
-								overflowWrap: 'anywhere',
-								maxHeight: '12dvh',
-								overflowY: 'auto',
-							}}
-						>
-							{messageText(pending.text)}
-						</div>
-						<span css={{ ...muted, overflowWrap: 'anywhere' }}>
-							{pending.error}
-						</span>
-					</Stack>
-				) : null}
 				{task.error ? (
 					<ChatError message={task.error} dismiss={() => task.setError(null)} />
 				) : null}
@@ -1087,10 +1129,23 @@ export function Composer({
 				) : null}
 				<InputGroup
 					key="editor"
+					onMouseDown={(event) => {
+						if (event.target === event.currentTarget) {
+							event.preventDefault()
+							input.current?.focus({ preventScroll: true })
+						}
+					}}
 					background="canvas"
 					css={{
-						alignItems: 'end',
+						alignItems: 'flex-end',
 						'& > button': {
+							flex: 'none',
+							width: composerButtonSize,
+							height: composerButtonSize,
+							padding: 0,
+							display: 'inline-flex',
+							alignItems: 'center',
+							justifyContent: 'center',
 							minWidth: composerButtonSize,
 							minHeight: composerButtonSize,
 							marginBlockEnd: `calc((${composerLine} - ${composerButtonSize}) / 2)`,
@@ -1116,11 +1171,10 @@ export function Composer({
 										aria-label="Message tools"
 										title="Message tools"
 										disabled={busy}
-										css={{ alignSelf: 'flex-end' }}
 									/>
 								}
 							>
-								{renderIcon('plus', { size: '18px' })}
+								{renderIcon('plus', { size: '21px' })}
 							</MenuTrigger>
 							{!import.meta.env.SSR && hydrated ? (
 								<MenuContent side="top" aria-label="Message tools">
@@ -1339,10 +1393,10 @@ export function Composer({
 							css={{ [stackedComposer]: { gridColumn: 3, justifySelf: 'end' } }}
 							aria-label={threadId ? 'Send reply' : 'Send message'}
 							title={threadId ? 'Send reply' : 'Send message'}
-							pending={task.pending || !!confirming}
+							pending={task.pending}
 							disabled={!canSend}
 						>
-							{chatIcon('send', 19)}
+							{chatIcon('send', 21)}
 						</Button>
 					) : null}
 				</InputGroup>

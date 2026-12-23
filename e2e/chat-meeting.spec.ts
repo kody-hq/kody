@@ -121,7 +121,9 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await box.pressSequentially('Take notes')
 	const sendShifts = await observeLayoutShifts(page)
 	await page.getByRole('button', { name: 'Send message' }).click()
-	await expect(log.getByText(/Take notes/)).toBeVisible()
+	await expect(
+		log.getByRole('article').filter({ hasText: 'Take notes' }),
+	).toBeVisible()
 	expect(await sendShifts()).toEqual([])
 	const target = { handle: 'marley-two', participant_id: self.id }
 	expect(
@@ -171,7 +173,7 @@ test('a mobile participant can address one bot from its name and a transcriber c
 		event: { threadId: number }
 	}
 	const thread_id = first.event.threadId
-	const meeting = log.locator('[data-chat-meeting]')
+	const meeting = page.locator('[data-chat-meeting]')
 	await expect(meeting).toHaveCount(1)
 	await expect(meeting).toContainText('green cover')
 	await api(helper, 'chatSend', { text: 'An unrelated room post.' })
@@ -203,8 +205,11 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await expect(reply).toHaveValue('Thanks @marley-two ')
 	await thread.getByRole('button', { name: 'Send reply' }).click()
 	await expect(
-		thread.getByRole('log', { name: 'Thread replies' }),
-	).toContainText('Thanks @marley-two')
+		thread
+			.getByRole('log', { name: 'Thread replies' })
+			.getByRole('article')
+			.filter({ hasText: 'Thanks @marley-two' }),
+	).toBeVisible()
 	await thread.getByRole('button', { name: 'Previous', exact: true }).click()
 	await speak(2, 'Keep the logo small.')
 	await expect(thread.getByText(/green cover/)).toBeVisible()
@@ -221,6 +226,9 @@ test('a mobile participant can address one bot from its name and a transcriber c
 		thread.getByRole('button', { name: 'Follow live' }),
 	).toBeVisible()
 	await speak(4, 'Last meeting note.')
+	// On phones, the room keeps receiving updates behind the thread, but
+	// only the active pane belongs in the accessibility tree.
+	await expect(log).toBeHidden()
 	await expect(meeting).toContainText('Last meeting note.')
 	await expect(transcript).not.toContainText('Last meeting note.')
 	expect(await transcript.evaluate((node) => node.scrollTop)).toBe(0)
@@ -244,6 +252,9 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await expect(thread.getByText('The team chose green.')).toBeVisible()
 	await thread.getByRole('button', { name: 'Close thread' }).click()
 
+	// The room and thread can also be read together on a wide screen.
+	await page.setViewportSize({ width: 1440, height: 850 })
+	await expect(log).toBeVisible()
 	// Two providers can caption the same recording. Reading an older page
 	// stays on its source until the reader follows live or switches sources.
 	const source_stream_id = randomUUID()
@@ -291,6 +302,9 @@ test('a mobile participant can address one bot from its name and a transcriber c
 		.getByRole('button', { name: 'Open transcript and thread' })
 		.click()
 	await expect(transcript).toContainText('First source now')
+	await expect(afternoon).toBeInViewport()
+	await expect(box).toBeVisible()
+	await expect(reply).toBeVisible()
 	await thread.getByRole('button', { name: 'Previous', exact: true }).click()
 	await expect(transcript).toContainText('First source opening')
 	await publish(secondSource, 0, 'Second source live')
@@ -311,7 +325,7 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await publish(
 		secondSource,
 		2,
-		'Reading back. ' + 'We reviewed both drafts. '.repeat(24),
+		'Reading back.\n' + 'We reviewed both drafts.\n'.repeat(24),
 	)
 	await expect(transcript).toContainText('Reading back.')
 	await expect

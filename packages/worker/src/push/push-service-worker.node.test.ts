@@ -18,6 +18,7 @@ type DisplayOptions = {
 function setup(
 	windows: Array<{
 		url: string
+		postMessage?: (data: unknown) => void
 		navigate?: () => void
 		focus?: () => void
 	}> = [],
@@ -66,6 +67,21 @@ function setup(
 	}
 	return { click, push, openWindow, showNotification }
 }
+
+test('only Chat tabs receive a content-free invalidation on a chat push', async () => {
+	const chatWindow = vi.fn()
+	const unrelated = vi.fn()
+	const { push } = setup([
+		{ url: origin + chat, postMessage: chatWindow },
+		{ url: origin + '/settings', postMessage: unrelated },
+	])
+	await push({ action: 'reply', url })
+	await push({ title: 'Other alert' })
+	expect(chatWindow.mock.calls).toEqual([
+		[{ type: 'chat-notifications-changed' }],
+	])
+	expect(unrelated).not.toHaveBeenCalled()
+})
 
 test.each([
 	['review', 'Review approval', '/push-review.png'],

@@ -31,12 +31,12 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import type { PendingText } from './drafts.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
-import { ThreadPanel } from './thread-panel.tsx'
 import { DismissOnMention, MentionName } from './mention-name.tsx'
 import { isCaption, roomTimeline } from './meetings.ts'
 import { FindMessages } from './find-messages.tsx'
-import { Message } from './message.tsx'
+import { Message, OutgoingMessage } from './message.tsx'
 import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
 import {
 	ReplyPreview,
@@ -188,6 +188,11 @@ function LinkedMessage({
 }
 
 export function Transcript({
+	linked,
+	setLinked,
+	thread,
+	openThread,
+	closeThread,
 	finding,
 	findTrigger,
 	onCloseFind,
@@ -195,12 +200,18 @@ export function Transcript({
 	focus,
 	session,
 	onReply,
+	onEditRejected,
 	onBot,
 	onInvite,
 	empty,
 	renderRecording,
 	ref,
 }: {
+	linked: number | null
+	setLinked: (sequence: number | null) => void
+	thread: boolean
+	openThread: (id: number, target?: number) => void
+	closeThread: () => void
 	finding: boolean
 	findTrigger?: DialogProps['finalFocus']
 	onCloseFind: () => void
@@ -208,6 +219,7 @@ export function Transcript({
 	focus?: string
 	session: ChatSession
 	onReply: (message: ChatMessage) => void
+	onEditRejected: (item: PendingText) => void
 	onInvite: () => void
 	onBot: () => void
 	empty: boolean
@@ -222,14 +234,6 @@ export function Transcript({
 	const pinnedAt = useRef<number | null>(0)
 	const viewHeight = useRef(0)
 	const [atEnd, setAtEnd] = useState(true)
-	const [linked, setLinked] = useState<number | null>(null)
-	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
-		null,
-	)
-	const openThread = useCallback((id: number, target?: number) => {
-		setLinked(null)
-		setThread({ id, target })
-	}, [])
 	const loadingAnchor = useRef<{
 		height: number
 		top: number
@@ -264,20 +268,21 @@ export function Transcript({
 			session.setFollowing(pinnedAt.current !== null)
 			setAtEnd(pinnedAt.current !== null)
 		},
-		[session, openThread],
+		[session, openThread, setLinked],
 	)
 	useLayoutMeasure(() => {
+		if (!hydrated) return
 		const target = focus ? parseChatFocus(focus) : undefined
 		if (target?.thread) return openThread(target.thread, target.message)
-		setThread(null)
+		closeThread()
 		setLinked(null)
 		const sequence = target?.message
 		if (!sequence) return
 		if (!thread && !linked) return openMessage(sequence)
-		// On same-room navigation the old dialog still makes the log inert.
+		// On same-room navigation the room may still be hidden.
 		const frame = requestAnimationFrame(() => openMessage(sequence))
 		return () => cancelAnimationFrame(frame)
-	}, [focus])
+	}, [focus, hydrated])
 
 	useLayoutMeasure(() => {
 		const scroller = view.current
@@ -315,7 +320,6 @@ export function Transcript({
 				(!latestMessage && !hasUnread) ||
 				snapshot.notificationMode === 'muted' ||
 				linked ||
-				thread ||
 				!atEnd ||
 				document.hidden ||
 				!document.hasFocus()
@@ -358,7 +362,6 @@ export function Transcript({
 		hasUnread,
 		snapshot.notificationMode,
 		linked,
-		thread,
 	])
 
 	async function older() {
@@ -521,6 +524,35 @@ export function Transcript({
 		}
 	}
 
+	const outgoing = session.outgoing()
+	for (const item of outgoing) {
+		const date = dates.day.format(item.at)
+		if (date !== previousDate) {
+			rows.push(<Day key={'day-' + item.id} date={date} />)
+			group = null
+			previousDate = date
+		}
+		const grouped = !!(
+			!item.replyTo &&
+			group &&
+			group.actor === self.id &&
+			group.count < 4 &&
+			item.at - group.at < 120000
+		)
+		if (grouped && group) group.count++
+		else group = item.replyTo ? null : { actor: self.id, at: item.at, count: 1 }
+		rows.push(
+			<OutgoingMessage
+				key={item.id}
+				item={item}
+				onOpen={openMessage}
+				onEditRejected={onEditRejected}
+				session={session}
+				snapshot={snapshot}
+				grouped={grouped}
+			/>,
+		)
+	}
 	function threadAction(event: Extract<ChatEvent, { type: 'media' }>) {
 		const id = event.threadId
 		if (!id) return null
@@ -560,6 +592,7 @@ export function Transcript({
 		<div css={{ flex: 1, position: 'relative', minHeight: 0 }}>
 			<div
 				ref={view}
+				data-chat-scroller=""
 				role="log"
 				aria-label="Conversation history"
 				aria-live="polite"
@@ -617,7 +650,7 @@ export function Transcript({
 							dismiss={() => task.setError(null)}
 						/>
 					) : null}
-					{empty ? (
+					{empty && !outgoing.length ? (
 						<ChatEmpty
 							title={room.name}
 							icon={
@@ -693,18 +726,6 @@ export function Transcript({
 						// Wait for the dialog to release the inert history and restore focus.
 						requestAnimationFrame(() => openMessage(sequence))
 					}}
-				/>
-			) : null}
-			{!import.meta.env.SSR && thread ? (
-				<ThreadPanel
-					key={thread.id}
-					id={thread.id}
-					target={thread.target}
-					snapshot={snapshot}
-					session={session}
-					renderRecording={renderRecording}
-					onMissing={setLinked}
-					onClose={() => setThread(null)}
 				/>
 			) : null}
 			{!import.meta.env.SSR && linked ? (

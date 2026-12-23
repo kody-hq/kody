@@ -1,15 +1,11 @@
 // The keyboard can resize or pan the visible part of the page independently
-// of 100dvh. Track the workspace and a portalled thread independently.
+// of 100dvh. Both Chat panes share the same workspace viewport.
 export function trackChatViewport(container: HTMLElement | null) {
 	const viewport = window.visualViewport
 	if (!container || !viewport) return
 	const update = () => {
 		// A pinch zoom should not resize the layout.
 		const active = viewport.scale === 1 && viewport.height > 0
-		container.style.setProperty(
-			'--chat-viewport-top',
-			active ? viewport.offsetTop + 'px' : null,
-		)
 		container.style.setProperty(
 			'--chat-viewport-bottom',
 			active ? viewport.offsetTop + viewport.height + 'px' : null,
@@ -23,7 +19,6 @@ export function trackChatViewport(container: HTMLElement | null) {
 		viewport.removeEventListener('resize', update)
 		viewport.removeEventListener('scroll', update)
 		window.removeEventListener('resize', update)
-		container.style.removeProperty('--chat-viewport-top')
 		container.style.removeProperty('--chat-viewport-bottom')
 	}
 }

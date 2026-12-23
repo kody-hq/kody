@@ -28,6 +28,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminCredentialCopy',
 	'adminCredentialInventoryScan',
 	'adminCredentialMappingHistoryBackfill',
+	'adminCredentialMappingHistoryRepair',
 	'adminCredentialNeedsBackfill',
 	'adminCredentialNeedsBackfillIdentify',
 	'adminCredentialNeedsRolloutActivate',

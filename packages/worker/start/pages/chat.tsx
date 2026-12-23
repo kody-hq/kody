@@ -142,6 +142,11 @@ function ChatWorkspace({
 		},
 		onSelect: (id: string) => {
 			setShowRooms(false)
+			if (id === room && !matchMedia('(pointer: coarse)').matches) {
+				const editor = document.getElementById('chat-composer')
+				if (editor instanceof HTMLTextAreaElement && !editor.readOnly)
+					editor.focus({ preventScroll: true })
+			}
 			selectRoom(id)
 		},
 	}
@@ -191,11 +196,11 @@ function ChatWorkspace({
 					},
 					// Firefox needs a content-based flex basis to include the header
 					// and enlarged composer in the workspace's minimum height.
-					'&:has([role="log"])': {
+					'&:has([data-chat-scroller])': {
 						flexBasis: 'auto',
 						minHeight: 'min-content',
 					},
-					'& [role="log"]': { contain: 'size', minHeight: '3rem' },
+					'& [data-chat-scroller]': { contain: 'size', minHeight: '3rem' },
 				},
 				display: 'flex',
 				background: colors.surface,
@@ -238,6 +243,9 @@ function ChatWorkspace({
 						?.actions.join()}
 					focus={focus}
 					snapshot={snapshot}
+					otherUnread={listing.rooms.some(
+						(item) => item.id !== room && !!item.unreadCount,
+					)}
 					onShowRooms={showConversations}
 					onExit={(deleted) => {
 						setListing((current) => ({
@@ -346,6 +354,7 @@ function Room({
 	drafts: ChatDrafts
 	listedActions?: string
 	snapshot: ChatSnapshot | null
+	otherUnread: boolean
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
 	onUnread: (id: string, unreadCount: number) => void
