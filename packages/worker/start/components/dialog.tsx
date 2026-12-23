@@ -65,6 +65,7 @@ export function Dialog({
 }: DialogProps) {
 	const Primitive = role === 'alertdialog' ? AlertDialog : BaseDialog
 	const width = dialogWidths[size]
+	const padding = flush ? '0px' : 'clamp(16px, 4vw, 24px)'
 	return (
 		<Primitive.Root
 			open={open}
@@ -92,7 +93,7 @@ export function Dialog({
 						popupCss,
 						{
 							width: `min(${width}px, calc(100vw - 32px))`,
-							padding: flush ? 0 : 'clamp(16px, 4vw, 24px)',
+							padding,
 						},
 						placement === 'side' && {
 							inset: '0 0 0 auto',
@@ -100,8 +101,7 @@ export function Dialog({
 							width: `min(${width}px, 100vw)`,
 							height: '100dvh',
 							maxHeight: '100dvh',
-							paddingBlock:
-								'env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px)',
+							paddingBlock: `calc(${padding} + env(safe-area-inset-top, 0px)) calc(${padding} + env(safe-area-inset-bottom, 0px))`,
 							display: 'flex',
 							flexDirection: 'column',
 							border: 0,
