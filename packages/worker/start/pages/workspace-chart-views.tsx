@@ -13,7 +13,7 @@ import { tooltip } from '@tanstack/charts/tooltip'
 import { chartColor } from '#client/charts/chart-theme.ts'
 import type { WorkspaceRunCharts } from '#universal/workspace-charts.ts'
 import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
 const statusColors = {
@@ -213,7 +213,7 @@ export function WorkspaceRankingChart({
 				<ul>
 					{rows.map((row) => (
 						<li key={row.key}>
-							<SiteLink href={row.href}>{row.label}</SiteLink>:{' '}
+							<TextLink href={row.href}>{row.label}</TextLink>:{' '}
 							{currency
 								? formatOnCreditsMicroUsd(row.value * 1_000_000)
 								: row.value.toLocaleString('en-US')}

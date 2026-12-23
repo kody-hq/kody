@@ -8,6 +8,7 @@ import {
 	AccountsPicker,
 } from '../components/account-picker.tsx'
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
+import { BackLink } from '../components/back-link.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { renderCommunityEmptyState } from '../components/community-empty-state.tsx'
@@ -59,7 +60,7 @@ import { PublishDiffList } from '../components/publish-diff-list.tsx'
 import { SiteHeader } from '../components/site-header.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
-import { TextLink } from '../components/text-link.tsx'
+import { TextLink, textLinkCss } from '../components/text-link.tsx'
 import {
 	PackageAppHandoffDialog,
 	PackageAppInstallDialog,
@@ -911,6 +912,20 @@ const uiGallerySections: ReadonlyArray<{
 					</TextLink>{' '}
 					first.
 				</p>
+				<strong>
+					<TextLink tone="inherit" href="/blog">
+						Heading link
+					</TextLink>
+				</strong>
+			</GalleryRow>
+		),
+	},
+	{
+		id: 'back-link',
+		title: 'BackLink',
+		render: () => (
+			<GalleryRow label="parent">
+				<BackLink href="/account/agents">Back to agents</BackLink>
 			</GalleryRow>
 		),
 	},
@@ -1281,7 +1296,9 @@ export function UiGalleryPage() {
 				<ul css={tocCss}>
 					{uiGallerySections.map((section) => (
 						<li key={section.id}>
-							<a href={`#${section.id}`}>{section.title}</a>
+							<a href={`#${section.id}`} css={textLinkCss()}>
+								{section.title}
+							</a>
 						</li>
 					))}
 				</ul>

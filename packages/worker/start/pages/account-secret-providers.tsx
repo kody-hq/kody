@@ -26,6 +26,7 @@ import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	AccountManagementMessage,
+	accountDisclosureCss,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -95,6 +96,7 @@ export function AccountSecretProvidersPage({
 	const [bindPackageId, setBindPackageId] = useState('')
 	const [bindDoorSecret, setBindDoorSecret] = useState('')
 	const [bindConfig, setBindConfig] = useState('')
+	const [configOpen, setConfigOpen] = useState(false)
 
 	function grantKey(grant: {
 		provider: string
@@ -294,7 +296,7 @@ export function AccountSecretProvidersPage({
 			) : null}
 			<AccountManagementPanel
 				title="Bindings"
-				description="Each provider connection uses an unlock token to access the external vault. The binding's fill placement settings under Credentials are vault-wide defaults for values fetched directly from that vault."
+				description="Each binding opens one external vault with an unlock token you hold."
 			>
 				{payload.bindings.length === 0 ? (
 					<p css={pageDescriptionCss}>No providers are bound yet.</p>
@@ -346,6 +348,106 @@ export function AccountSecretProvidersPage({
 						))}
 					</ul>
 				)}
+				{payload.bindings.length ? (
+					<p css={pageDescriptionCss}>
+						A binding's fill placement under Credentials is the default for
+						every value fetched straight from its vault.
+					</p>
+				) : null}
+			</AccountManagementPanel>
+			<AccountManagementPanel title="Bind a provider">
+				<Field label="Provider id">
+					<Input
+						onInput={(event) => {
+							setBindProvider(event.currentTarget.value)
+						}}
+						value={bindProvider}
+						disabled={disabled}
+					/>
+				</Field>
+				<ProviderBindingPicker
+					kind="package"
+					label="Package"
+					placeholder="Select a package"
+					value={bindPackageId}
+					onChange={setBindPackageId}
+					disabled={disabled}
+				/>
+				<ProviderBindingPicker
+					kind="door-secret"
+					label="Unlock token"
+					placeholder="Select a user secret"
+					value={bindDoorSecret}
+					onChange={setBindDoorSecret}
+					disabled={disabled}
+				/>
+				{/* Most providers need no config; keep it one click away. */}
+				<details
+					css={accountDisclosureCss}
+					open={configOpen}
+					onToggle={(event) => setConfigOpen(event.currentTarget.open)}
+				>
+					<summary>Provider config</summary>
+					<Field label="Config JSON (non-secret, for example a provider base URL)">
+						<Input
+							onInput={(event) => {
+								setBindConfig(event.currentTarget.value)
+							}}
+							value={bindConfig}
+							disabled={disabled}
+						/>
+					</Field>
+				</details>
+				<Button
+					type="button"
+					disabled={disabled}
+					onClick={() => {
+						let config: Record<string, string> = {}
+						if (bindConfig.trim()) {
+							try {
+								const parsed: unknown = JSON.parse(bindConfig)
+								if (
+									!parsed ||
+									typeof parsed !== 'object' ||
+									Array.isArray(parsed)
+								) {
+									throw new Error('Config must be a JSON object.')
+								}
+								for (const [key, value] of Object.entries(parsed)) {
+									if (typeof value !== 'string') {
+										throw new Error(`Config value "${key}" must be a string.`)
+									}
+									config[key] = value
+								}
+							} catch (error) {
+								setConfigOpen(true)
+								setMessage(
+									error instanceof Error
+										? error.message
+										: 'Config must be a JSON object of strings.',
+								)
+								return
+							}
+						}
+						void submit(
+							() =>
+								bind.mutateAsync({
+									orgSlug: orgSlug ?? undefined,
+									provider: bindProvider,
+									packageId: bindPackageId,
+									doorCredentialId: bindDoorSecret,
+									config,
+								}),
+							relocateAccountHref('/account/secret-providers', currentHref),
+						)
+					}}
+					variant="primary"
+					size="md"
+					mobileFullWidth
+					css={{ justifySelf: 'start' }}
+				>
+					Bind provider
+				</Button>
 			</AccountManagementPanel>
 			{payload.bindings.length ? (
 				<AccountManagementPanel
@@ -353,16 +455,18 @@ export function AccountSecretProvidersPage({
 					title="Create a vault-backed Key"
 				>
 					<p css={pageDescriptionCss}>
-						Choose a binding, enter one vault item ID and field, and list the
-						approved hosts. After creating the Key, open its detail page under
-						Credentials and edit Fill placement in Advanced settings. This
-						changes placement for the Key only, not the vault-wide defaults.
+						Turn one vault item field into a Key for the hosts you approve.
 					</p>
-					<p css={pageDescriptionCss}>
-						The saved Key can be mapped by ID. Each package using it also needs
-						a grant for the specific vault item field, which an owner can allow
-						from the package's approval link.
-					</p>
+					<details css={accountDisclosureCss}>
+						<summary>After you create it</summary>
+						<p css={pageDescriptionCss}>
+							Open the Key under Credentials to change its fill placement in
+							Advanced settings. That changes the Key only, not the vault-wide
+							default. Map the Key by ID. Each package that uses it also needs a
+							grant for the vault item field, which an owner allows from the
+							package's approval link.
+						</p>
+					</details>
 					<form
 						css={{ display: 'grid', gap: spacing.md }}
 						onSubmit={(event) => {
@@ -483,88 +587,6 @@ export function AccountSecretProvidersPage({
 						))}
 					</ul>
 				)}
-			</AccountManagementPanel>
-			<AccountManagementPanel title="Bind a provider">
-				<Field label="Provider id">
-					<Input
-						onInput={(event) => {
-							setBindProvider(event.currentTarget.value)
-						}}
-						value={bindProvider}
-						disabled={disabled}
-					/>
-				</Field>
-				<ProviderBindingPicker
-					kind="package"
-					label="Package"
-					placeholder="Select a package"
-					value={bindPackageId}
-					onChange={setBindPackageId}
-					disabled={disabled}
-				/>
-				<ProviderBindingPicker
-					kind="door-secret"
-					label="Unlock token"
-					placeholder="Select a user secret"
-					value={bindDoorSecret}
-					onChange={setBindDoorSecret}
-					disabled={disabled}
-				/>
-				<Field label="Optional config JSON (non-secret, for example a provider base URL)">
-					<Input
-						onInput={(event) => {
-							setBindConfig(event.currentTarget.value)
-						}}
-						value={bindConfig}
-						disabled={disabled}
-					/>
-				</Field>
-				<Button
-					type="button"
-					disabled={disabled}
-					onClick={() => {
-						let config: Record<string, string> = {}
-						if (bindConfig.trim()) {
-							try {
-								const parsed: unknown = JSON.parse(bindConfig)
-								if (
-									!parsed ||
-									typeof parsed !== 'object' ||
-									Array.isArray(parsed)
-								) {
-									throw new Error('Config must be a JSON object.')
-								}
-								for (const [key, value] of Object.entries(parsed)) {
-									if (typeof value === 'string') config[key] = value
-								}
-							} catch (error) {
-								setMessage(
-									error instanceof Error
-										? error.message
-										: 'Config must be a JSON object of strings.',
-								)
-								return
-							}
-						}
-						void submit(
-							() =>
-								bind.mutateAsync({
-									orgSlug: orgSlug ?? undefined,
-									provider: bindProvider,
-									packageId: bindPackageId,
-									doorCredentialId: bindDoorSecret,
-									config,
-								}),
-							relocateAccountHref('/account/secret-providers', currentHref),
-						)
-					}}
-					variant="primary"
-					size="md"
-					mobileFullWidth
-					css={{ justifySelf: 'start' }}
-				>
-					Bind provider
-				</Button>
 			</AccountManagementPanel>
 		</AccountManagementShell>
 	)
