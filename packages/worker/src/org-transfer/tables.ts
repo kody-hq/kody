@@ -231,6 +231,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_mapping_history_coverage: keep(
 		'Backfill progress covers only the original org audit history.',
 	),
+	credential_mapping_repair_generations: keep(
+		'Repair guards cover only the original org mapping events.',
+	),
 	credential_policy_history: keep(
 		'Policy audit history belongs to the org in which it was recorded.',
 	),
