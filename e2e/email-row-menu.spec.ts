@@ -99,8 +99,17 @@ test('inbox rows can be triaged from their menu without opening them', async ({
 	await expect(first).toBeVisible()
 	await first.getByRole('button', { name: 'Actions for First message' }).click()
 	await menu.getByRole('menuitem', { name: 'Delete…' }).click()
+	await page.route('**/_serverFn/**', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 2_000))
+		await route.continue()
+	})
 	await confirm.getByRole('button', { name: 'Delete' }).click()
+	// A menu opened on a row that then goes away closes with it.
+	await first.getByRole('button', { name: 'Actions for First message' }).click()
+	await expect(menu).toBeVisible()
+	await expect(menu).toBeHidden({ timeout: 15_000 })
 	await expect(first).toHaveCount(0)
+	await page.unrouteAll({ behavior: 'wait' })
 	await expect(second).toBeVisible()
 	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
 

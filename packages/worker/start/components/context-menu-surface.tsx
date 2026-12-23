@@ -89,8 +89,10 @@ export function ContextMenuSurface({
 		actions: Array<ContextAction>
 		label: string
 	} | null>(null)
-	const actions =
-		open && ((live ? resolve(open.target) : undefined) ?? open.actions)
+	const actions = open && (live ? resolve(open.target) : open.actions)
+	// The target is gone, for example its row was deleted. Forget it, so the
+	// menu does not reopen by itself if the row comes back.
+	if (open && !actions) setOpen(null)
 	const cancelHoldOnDetach = useCallback(
 		(node: HTMLDivElement | null) => (node ? hold.cancel : undefined),
 		[hold],
