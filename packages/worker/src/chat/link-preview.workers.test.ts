@@ -302,6 +302,32 @@ test('private, insecure, credentialed or nonstandard-port pages and images are n
 	)
 })
 
+test('Chat applies automatic request exclusions before loading page-supplied thumbnails', async () => {
+	using upstream = mockFetch()
+	const images = createFakeImagesBinding()
+	const blocked = [
+		'/unsubscribe/photo.png',
+		'https://cdn.example.com/%69nvite/photo.png',
+		'https://example.com/@someone/-/private.png?signature=private',
+		'https://kody.codes/@studio/-/files/thumbnail',
+		'https://cdn.example.com/' + 'x'.repeat(48) + '/poster.png',
+		'https://example.com/image?access_token=private',
+		'https://example.com/card.png?next=other',
+	]
+	for (const url of blocked) {
+		upstream.mockResolvedValueOnce(
+			html(`<title>Story</title><meta property="og:image" content="${url}">`),
+		)
+		await expect(fetchChatLinkPreview(article, images)).resolves.toEqual({
+			title: 'Story',
+		})
+	}
+	expect(upstream.mock.calls.map(([url]) => String(url))).toEqual(
+		blocked.map(() => article.url),
+	)
+	expect(images.calls).toEqual([])
+})
+
 test('disabled strictly public egress prevents page and provider requests', async () => {
 	using upstream = mockFetch()
 	vi.stubGlobal('Cloudflare', {

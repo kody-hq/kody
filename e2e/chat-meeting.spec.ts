@@ -278,10 +278,56 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await expect(transcript).toContainText('First source now')
 	await sources.selectOption('')
 	await expect(transcript).toContainText('Second source update')
+	// A failed Previous request may finish after the user starts reading
+	// back on this source. The later scroll owns the browsing position.
+	await publish(
+		secondSource,
+		2,
+		'Reading back. ' + 'We reviewed both drafts. '.repeat(24),
+	)
+	await expect(transcript).toContainText('Reading back.')
+	await expect
+		.poll(() => transcript.evaluate((node) => node.scrollTop))
+		.toBeGreaterThan(24)
+	let rejectPart!: () => void
+	const delayed = new Promise<void>((resolve) => {
+		rejectPart = resolve
+	})
+	await page.route(
+		(url) =>
+			url.pathname.startsWith('/_serverFn/') && url.href.includes(secondSource),
+		async (route) => {
+			await delayed
+			return route.abort('failed')
+		},
+		{ times: 1 },
+	)
+	try {
+		const previous = thread.getByRole('button', {
+			name: 'Previous',
+			exact: true,
+		})
+		await previous.click()
+		await expect(previous).toBeDisabled()
+		await transcript.evaluate((node) => (node.scrollTop = 0))
+		await expect(
+			thread.getByRole('button', { name: 'Follow live' }),
+		).toBeVisible()
+	} finally {
+		rejectPart()
+	}
+	await expect(thread.getByText(/Couldn’t read that part/)).toBeVisible()
+	await publish(firstSource, 2, 'First source returns')
+	await expect(afternoon).toContainText('First source returns')
+	await expect(sources).toHaveValue(secondSource)
+	await expect(transcript).toContainText('Reading back.')
+	expect(await transcript.evaluate((node) => node.scrollTop)).toBe(0)
+	await thread.getByRole('button', { name: 'Follow live' }).click()
+	await expect(transcript).toContainText('First source returns')
 	for (const stream_id of [firstSource, secondSource, source_stream_id]) {
 		await api(producer, 'chatStream', {
 			stream_id,
-			index: stream_id === source_stream_id ? 1 : 2,
+			index: stream_id === source_stream_id ? 1 : 3,
 			final: true,
 		})
 	}

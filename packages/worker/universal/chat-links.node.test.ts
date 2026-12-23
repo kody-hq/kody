@@ -28,6 +28,34 @@ test('a shared status or video only sends the public canonical ID to its provide
 	])
 })
 
+test('the player and metadata follow the path on YouTube embeds, short links and live routes', () => {
+	const id = 'QA0xYMAMjEg'
+	const other = 'dQw4w9WgXcQ'
+	for (const path of [
+		'youtu.be/' + id,
+		'www.youtube.com/embed/' + id,
+		'www.youtube-nocookie.com/embed/' + id,
+		'm.youtube.com/shorts/' + id + '/',
+		'youtube.com/live/' + id,
+	]) {
+		const href = 'https://' + path + '?v=' + other + '&t=90'
+		expect(chatLinks(href).previews).toEqual([
+			{
+				href,
+				target: {
+					kind: 'youtube',
+					videoId: id,
+					url: 'https://www.youtube.com/watch?v=' + id,
+				},
+			},
+		])
+	}
+	expect(
+		chatLinks('https://www.youtube.com/watch?v=' + other).previews[0]?.target
+			.videoId,
+	).toBe(other)
+})
+
 test('apostrophes inside a path survive while quotation marks stay outside', () => {
 	const urls = [
 		"https://en.wikipedia.org/wiki/O'Brien",

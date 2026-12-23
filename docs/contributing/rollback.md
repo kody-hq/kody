@@ -372,8 +372,9 @@ or compatible versions on both Workers. Use Path B if either target predates
 when the package events queue is empty. An older publisher can clear an
 actor-only mention without sending it. An older consumer can acknowledge it
 without waking the bot, deliver only the account portion of a mixed mention, or
-drop the marker that a transcript router filters on. Never substitute an account
-recipient for a named bot.
+drop the marker on a transcript. Packages filtering on `has_callout: true` then
+skip that part and eligible MCP callbacks lose the callout marker. Never
+substitute an account recipient for a named bot.
 
 If automatic recovery crossed this boundary, record the affected interval.
 Restore compatible Workers through CI and verify one exact mention and one

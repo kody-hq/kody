@@ -6,6 +6,7 @@ import { decodeHTML } from 'entities'
 import { readBoundedBodyBytes } from '#mcp/capabilities/integrations/read-bounded-body.ts'
 import {
 	chatLinks,
+	chatPreviewImageUrl,
 	type ChatLinkMetadata,
 	type ChatPreviewTarget,
 } from '#universal/chat-links.ts'
@@ -195,10 +196,10 @@ async function fetchThumbnail(
 	images: ImagesBinding,
 	signal: AbortSignal,
 ) {
-	if (url.port) return null
-	url.hash = ''
+	const target = chatPreviewImageUrl(url)
+	if (!target) return null
 	const source = await fetchPreviewBytes(
-		url,
+		target,
 		['image/jpeg', 'image/png', 'image/webp'],
 		signal,
 		maxImageBytes,

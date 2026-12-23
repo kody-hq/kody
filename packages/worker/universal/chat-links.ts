@@ -1,4 +1,4 @@
-import { parseYoutubeVideoId } from './youtube-watch.ts'
+import { isYoutubeVideoId } from './youtube-watch.ts'
 
 export type ChatPreviewTarget = {
 	kind: 'web' | 'github' | 'x' | 'youtube'
@@ -27,48 +27,24 @@ const youtubeHost =
 const actionPath =
 	/(?:^|\/)(?:auth|oauth2?|api|sign-?in|login|log-?out|password|reset|invites?|confirm|verify|activate|redeem|unsubscribe|webhooks?|callbacks?|hooks?|join|accept|token|magic[-_]link)(?:\/|$)/i
 
-// Recognition only. The Worker separately enforces its public HTTPS egress
-// policy for both the page and its image. Always navigate to the original URL.
-function previewTarget(url: URL): ChatPreviewTarget | undefined {
-	const { hostname, pathname } = url
-	if (
+function previewOrigin(url: URL) {
+	return !(
 		url.protocol !== 'https:' ||
+		url.username ||
+		url.password ||
 		url.port ||
-		!hostname.includes('.') ||
+		!url.hostname.includes('.') ||
 		/\.(?:\d+|test|example|invalid|local|localhost|internal|lan|onion|localdomain|arpa)\.?$/.test(
-			hostname,
+			url.hostname,
 		)
 	)
-		return
-	if (xHost.test(hostname)) {
-		const match =
-			/^\/([a-z0-9_]{1,15})\/status\/(\d{1,22})(?:\/(?:photo|video)\/\d+)?\/?$/i.exec(
-				pathname,
-			)
-		if (match)
-			return {
-				kind: 'x',
-				url: 'https://x.com/' + match[1] + '/status/' + match[2],
-			}
-	}
-	if (youtubeHost.test(hostname)) {
-		const videoId = parseYoutubeVideoId(url.href)
-		if (
-			videoId &&
-			(hostname.endsWith('youtu.be')
-				? pathname === '/' + videoId || pathname === '/' + videoId + '/'
-				: pathname === '/watch' ||
-					/^\/(?:shorts|live|embed)\/[\w-]{11}\/?$/.test(pathname))
-		)
-			return {
-				kind: 'youtube',
-				url: 'https://www.youtube.com/watch?v=' + videoId,
-				videoId,
-			}
-	}
+}
+
+function automaticPreviewUrl(url: URL, kind: 'page' | 'image') {
+	const { hostname } = url
 	// Avoid automatically requesting invitations, action links, private
 	// workspace routes, signed downloads, and opaque capability URLs.
-	const path = decodeURIComponent(pathname)
+	const path = decodeURIComponent(url.pathname)
 	if (
 		actionPath.test(path) ||
 		/[a-z0-9_-]{48,}/i.test(path) ||
@@ -83,14 +59,56 @@ function previewTarget(url: URL): ChatPreviewTarget | undefined {
 	const publicParams = new URLSearchParams()
 	for (const [key, value] of url.searchParams) {
 		if (/^(?:utm_.+|fbclid|gclid|mc_cid|mc_eid|ref_src)$/i.test(key)) continue
-		if (
-			!/^(?:id|p|page|lang|v|article|story)$/i.test(key) ||
-			!/^[\w-]{1,32}$/.test(value)
-		)
-			return
+		const publicValue =
+			/^(?:id|p|page|lang|v|article|story)$/i.test(key) &&
+			/^[\w-]{1,32}$/.test(value)
+		const dimension =
+			kind === 'image' &&
+			/^(?:x|y|width|height|w|h|q)$/i.test(key) &&
+			/^\d{1,5}$/.test(value)
+		if (!publicValue && !dimension) return
 		publicParams.append(key, value)
 	}
 	url.search = publicParams.toString()
+	return url
+}
+
+export function chatPreviewImageUrl(url: URL) {
+	if (previewOrigin(url)) return automaticPreviewUrl(url, 'image')
+}
+
+// Recognition only. The Worker separately enforces its public HTTPS egress
+// policy for both the page and its image. Always navigate to the original URL.
+function previewTarget(url: URL): ChatPreviewTarget | undefined {
+	const { hostname, pathname } = url
+	if (!previewOrigin(url)) return
+	if (xHost.test(hostname)) {
+		const match =
+			/^\/([a-z0-9_]{1,15})\/status\/(\d{1,22})(?:\/(?:photo|video)\/\d+)?\/?$/i.exec(
+				pathname,
+			)
+		if (match)
+			return {
+				kind: 'x',
+				url: 'https://x.com/' + match[1] + '/status/' + match[2],
+			}
+	}
+	if (youtubeHost.test(hostname)) {
+		// Only /watch uses the v parameter. Other routes identify the video
+		// in the path, even if a shared link also includes a different v.
+		const videoId = hostname.endsWith('youtu.be')
+			? /^\/([^/]+)\/?$/.exec(pathname)?.[1]
+			: pathname === '/watch'
+				? url.searchParams.get('v')
+				: /^\/(?:shorts|live|embed)\/([^/]+)\/?$/.exec(pathname)?.[1]
+		if (videoId && isYoutubeVideoId(videoId))
+			return {
+				kind: 'youtube',
+				url: 'https://www.youtube.com/watch?v=' + videoId,
+				videoId,
+			}
+	}
+	if (!automaticPreviewUrl(url, 'page')) return
 	const github =
 		hostname === 'github.com' &&
 		/^\/[a-z0-9-]+\/[\w.-]+(?:\/(?:issues\/\d+|pull\/\d+|discussions\/\d+|commit\/[a-f0-9]{7,40}|releases\/tag\/[^/]+))?\/?$/i.test(

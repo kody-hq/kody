@@ -75,6 +75,11 @@ export function Captions({
 		const node = scroller.current
 		if (node && !reading) node.scrollTop = selected ? 0 : node.scrollHeight
 	}, [selected, reading, selected || reading ? null : event.sequence])
+	// A scroll during a failed page request can establish a new reading
+	// position. Only release the temporary hold if we're still following live.
+	useLayoutMeasure(() => {
+		if (failed && !selected && !reading) browse?.()
+	}, [failed])
 	const last = event.cues ? event.index : Math.max(0, event.index - 1)
 	async function show(from: number) {
 		if (pending) return
@@ -106,7 +111,6 @@ export function Captions({
 			if (from === last) browse?.()
 		} catch {
 			if (!panel.current) return
-			if (!selected && !reading) browse?.()
 			setFailed(true)
 		} finally {
 			setPending(false)
