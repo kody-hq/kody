@@ -25,7 +25,7 @@ export type SiteFooterProps = {
  */
 export function SiteFooter(props: SiteFooterProps) {
 	return (
-		<footer css={footerCss}>
+		<footer data-site-footer css={footerCss}>
 			<div css={footerInnerCss}>
 				<SiteLink href="/" css={brandCss}>
 					<KodyMark size={28} />

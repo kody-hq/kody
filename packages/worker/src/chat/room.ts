@@ -5,6 +5,7 @@ import {
 	McpCallerError,
 } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { ChatRoomGlance } from '#universal/chat-inbox.ts'
 import type { ChatUploadInput } from '#universal/chat-protocol.ts'
 import type { ChatSnapshot, ChatEvent } from '#universal/kody-chat.ts'
 import {
@@ -437,6 +438,37 @@ export class ChatRoom extends DurableObject<Env> {
 			return this.history.inbox.unread(viewer)
 		} catch (error) {
 			if (isMcpCallerError(error)) return 0
+			throw error
+		}
+	}
+
+	/** One line for an inbox: what is new, and the newest message. Read only. */
+	async glance(viewer: ChatViewer): Promise<ChatRoomGlance> {
+		const nothing = { unreadCount: 0, latest: null }
+		if (!this.scope || this.purging || this.members.state === 'deleted')
+			return nothing
+		this.files(viewer)
+		try {
+			this.members.check(viewer)
+			// Joins and pauses share the feed. Look a little past them.
+			const { events } = this.history.page({ limit: 10, transcript: true })
+			const message = events.findLast((event) => event.type === 'message')
+			return {
+				unreadCount: this.history.inbox.unread(viewer),
+				latest: message
+					? {
+							at: message.at,
+							author: message.actor.name,
+							mine: message.actor.id === viewer.actor.id,
+							text: (message.text || message.attachments[0]?.name || '').slice(
+								0,
+								140,
+							),
+						}
+					: null,
+			}
+		} catch (error) {
+			if (isMcpCallerError(error)) return nothing
 			throw error
 		}
 	}

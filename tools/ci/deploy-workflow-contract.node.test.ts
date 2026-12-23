@@ -19,13 +19,20 @@ function deploySteps(workflow: 'deploy' | 'preview') {
 	return jobs.deploy.steps
 }
 
-test('Chat pushes use the same optional VAPID settings as browser registration on origin', () => {
+test('origin and platform send pushes with the same optional browser and phone keys', () => {
 	const steps = deploySteps('deploy')
 	const sync = (target: string) =>
 		steps.find((step) => step.env?.DEPLOY_SECRET_SYNC_TARGET === target)
 	for (const target of ['kody-production', 'kody-platform']) {
 		const step = sync(target)
-		for (const key of ['VAPID_PRIVATE_KEY', 'VAPID_SUBJECT']) {
+		for (const key of [
+			'VAPID_PRIVATE_KEY',
+			'VAPID_SUBJECT',
+			'APNS_PRIVATE_KEY',
+			'APNS_KEY_ID',
+			'APNS_TEAM_ID',
+			'FCM_SERVICE_ACCOUNT',
+		]) {
 			expect(step?.env?.[key]).toBe(`\${{ secrets.${key} }}`)
 			expect(step?.run).toContain(`--set-from-env-optional ${key}`)
 		}

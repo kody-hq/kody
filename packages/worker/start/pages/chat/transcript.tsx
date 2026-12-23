@@ -220,6 +220,7 @@ export function Transcript({
 	const view = useRef<HTMLDivElement>(null)
 	const list = useRef<HTMLDivElement>(null)
 	const pinnedAt = useRef<number | null>(0)
+	const viewHeight = useRef(0)
 	const [atEnd, setAtEnd] = useState(true)
 	const [linked, setLinked] = useState<number | null>(null)
 	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
@@ -283,6 +284,7 @@ export function Transcript({
 		const content = list.current
 		if (!scroller || !content) return
 		return observeChatLayout(scroller, content, () => {
+			viewHeight.current = scroller.clientHeight
 			if (pinnedAt.current !== null) scrollEnd()
 		})
 	}, [])
@@ -573,6 +575,13 @@ export function Transcript({
 				}}
 				onScroll={(event) => {
 					const node = event.currentTarget
+					// A phone keyboard or growing composer resized the list. The
+					// observer pins it next; the reader didn't scroll away.
+					if (
+						pinnedAt.current !== null &&
+						node.clientHeight !== viewHeight.current
+					)
+						return
 					if (pinnedAt.current === node.scrollTop) return
 					pinnedAt.current = bottomPosition(node)
 					session.setFollowing(pinnedAt.current !== null)

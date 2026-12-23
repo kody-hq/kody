@@ -1,0 +1,71 @@
+import type { AnyRouter } from '@tanstack/react-router'
+import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
+import { syncMobilePush } from './mobile-push.ts'
+import {
+	mobileBackEvent,
+	mobileOpenEvent,
+	mobileShell,
+} from './mobile-shell.ts'
+
+/** Answers the phone's events for one signed-in person until stopped. */
+export function startMobileApp(router: AnyRouter, person: string | null) {
+	function open(event: Event) {
+		const target = new URL(
+			(event as CustomEvent<{ url: string }>).detail.url,
+			location.origin,
+		)
+		if (target.origin !== location.origin) return
+		const hint = target.searchParams.get(authuserParam)
+		// Someone else's notification needs the server's account switch.
+		if (!person || (hint && hint !== person)) return
+		event.preventDefault()
+		target.search = stripAccountHint(target)
+		void router.navigate({
+			href: target.pathname + target.search + target.hash,
+		})
+	}
+	// "New tab" would leave the app for a browser that is not signed in.
+	function keepInApp(event: MouseEvent) {
+		const link =
+			event.target instanceof Element
+				? event.target.closest<HTMLAnchorElement>('a[target=_blank]')
+				: null
+		if (link && !link.download && link.origin === location.origin)
+			link.removeAttribute('target')
+	}
+	// Escape already closes whatever is on top, in every overlay we have.
+	function back(event: Event) {
+		if (
+			!document.querySelector(
+				':is([role=dialog], [role=alertdialog], [role=menu], [role=listbox])[data-open]',
+			)
+		)
+			return
+		event.preventDefault()
+		const target = document.activeElement ?? document.body
+		target.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+		)
+	}
+	const sync = () => {
+		if (document.hidden) return
+		syncMobilePush(person).catch((error: unknown) =>
+			console.warn('phone notification sync failed', error),
+		)
+	}
+	window.addEventListener(mobileBackEvent, back)
+	window.addEventListener(mobileOpenEvent, open)
+	document.addEventListener('click', keepInApp, true)
+	// Permission can change in Settings while the app is in the background.
+	document.addEventListener('visibilitychange', sync)
+	mobileShell()
+		?.setAccount?.(person)
+		.catch((error: unknown) => console.warn('phone account sync failed', error))
+	sync()
+	return () => {
+		window.removeEventListener(mobileBackEvent, back)
+		window.removeEventListener(mobileOpenEvent, open)
+		document.removeEventListener('click', keepInApp, true)
+		document.removeEventListener('visibilitychange', sync)
+	}
+}

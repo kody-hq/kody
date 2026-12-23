@@ -1,3 +1,4 @@
+import type { MobileShell } from './mobile-shell.ts'
 import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
 
 export type DesktopExecutionState = {
@@ -116,5 +117,7 @@ declare global {
 	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Window {
 		kodyDesktop?: DesktopShell
+		/** The Kody iOS and Android shell (packages/mobile). */
+		kodyMobile?: MobileShell
 	}
 }

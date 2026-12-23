@@ -2,10 +2,13 @@ import { createFileRoute, notFound } from '@tanstack/react-router'
 import { parseChatFocus } from '#universal/chat-focus.ts'
 import { parseUuid } from '#universal/uuid.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
+import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
+import { phoneAppDrafts } from '../pages/chat/drafts.ts'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
 const badgeQuery = createPageQuery('listChat', listChat, {
@@ -52,6 +55,11 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
 			pageQuery(context.actorKey, context.pageQueryInput),
 			preload,
 		),
+	// Reading and posting here changed the inbox's previews and unread counts.
+	onLeave: ({ context }) =>
+		void context.queryClient.invalidateQueries({
+			queryKey: chatInboxQuery(context.actorKey, {}).queryKey,
+		}),
 	head: staticDocumentHead('orgChat'),
 	component: Page,
 })
@@ -72,7 +80,7 @@ function EnabledChat({
 	data: Awaited<ReturnType<typeof loadChatPage>>
 	dataUpdatedAt: number
 }) {
-	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const { actorKey, pageQueryInput, queryClient } = Route.useRouteContext()
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
 	// Each cached room includes a copy of the directory. After a write, the
@@ -91,6 +99,11 @@ function EnabledChat({
 	return (
 		<ChatPage
 			key={actorKey}
+			keptDrafts={
+				!import.meta.env.SSR && isInMobileApp() && actorKey
+					? phoneAppDrafts(queryClient, actorKey)
+					: undefined
+			}
 			onDirectoryChange={invalidateRooms}
 			orgSlug={orgSlug}
 			roomId={roomId}
@@ -104,7 +117,10 @@ function EnabledChat({
 			canDirect={data.canDirect}
 			initialSnapshot={data.snapshot}
 			selectRoom={(room) =>
-				void navigate({ search: { room }, resetScroll: false })
+				// The phone app has one list, over every workspace.
+				!room && isInMobileApp()
+					? void navigate({ to: '/account/chat' })
+					: void navigate({ search: { room }, resetScroll: false })
 			}
 			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
 			renderRecording={(event, room, transcript, compact) => (

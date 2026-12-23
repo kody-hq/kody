@@ -28,7 +28,9 @@ export function WorkspaceLayout() {
 	const matches = useMatches()
 	const navigation = workspaceLayoutNavigation(matches, session)
 	const chat = matches.some(
-		(match) => match.staticData.navigation?.item === 'chat',
+		(match) =>
+			match.staticData.navigation?.item === 'chat' &&
+			match.staticData.navigation.rail === 'workspace',
 	)
 	const fullPanel =
 		chat ||

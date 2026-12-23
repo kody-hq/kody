@@ -284,6 +284,13 @@ export const EnvSchema = object({
 	VAPID_PRIVATE_KEY: optionalNonEmptyStringSchema,
 	// VAPID `sub` contact (mailto: or https: URL). Defaults to support mail.
 	VAPID_SUBJECT: optionalNonEmptyStringSchema,
+	// Kody phone app push. iOS needs all three APNS values: the .p8 signing key's
+	// contents, its key id and the Apple team id. Android needs the Firebase
+	// service account JSON. A platform without its values gets no app push.
+	APNS_PRIVATE_KEY: optionalNonEmptyStringSchema,
+	APNS_KEY_ID: optionalNonEmptyStringSchema,
+	APNS_TEAM_ID: optionalNonEmptyStringSchema,
+	FCM_SERVICE_ACCOUNT: optionalNonEmptyStringSchema,
 	// Execution context frame-signing keys (platform Worker only). JSON list
 	// `[{ kid, privateKeyJwk, notAfter }]`: `notAfter` is Unix epoch ms and
 	// each JWK carries only `kty`, `crv`, `x`, `d` (Ed25519, no `alg`). The
