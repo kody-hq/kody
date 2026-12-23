@@ -281,7 +281,12 @@ export async function deliverChatAlerts(
 				userId,
 				title: 'Kody Chat',
 				...alert,
-				tagScope: [orgId, roomId, sequence],
+				// A burst of routine posts replaces one notification per discussion.
+				// Keep direct requests, invitations and approvals independently actionable.
+				tagScope:
+					reason === 'message'
+						? [orgId, roomId, 'discussion', threadId ?? 0]
+						: [orgId, roomId, sequence],
 				url,
 			})
 		})

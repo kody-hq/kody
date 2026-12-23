@@ -16,6 +16,7 @@ type PendingNotice =
 	  }
 	| {
 			channel: 'browser'
+			notBefore?: number
 			data: Omit<Parameters<typeof deliverChatAlerts>[0], 'env'>
 	  }
 
@@ -219,6 +220,9 @@ export class ChatOutbox {
 			for (const recipientUserIds of chunkArray(people, 100)) {
 				this.insert({
 					channel: 'browser',
+					// Let a focused reader's receipt arrive before notifying their devices.
+					// This timestamp survives a room restart. Automation is always eligible.
+					notBefore: Date.now() + 2000,
 					data: {
 						orgId,
 						orgSlug: room.orgSlug,
@@ -245,15 +249,30 @@ export class ChatOutbox {
 		return this.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray().length > 0
 	}
 
+	// Look only at the first batch. A ready notice beyond it needs a
+	// prompt continuation, even if the first batch is waiting on receipts.
+	nextDelivery(now: number) {
+		const rows = this.sql
+			.exec<{ ready: number }>(
+				`SELECT coalesce(json_extract(notice,'$.notBefore'),0) AS ready FROM outbox ORDER BY id LIMIT 33`,
+			)
+			.toArray()
+		if (!rows.length) return null
+		return rows.length > 32
+			? now + 100
+			: Math.max(now + 100, Math.min(...rows.map((row) => row.ready)))
+	}
+
 	/** Delivery is at least once. Subscription keys include topic, actor, room and cursor. */
-	async flush(env: Env) {
+	async flush(env: Env, now = Date.now()) {
 		// New commands can commit while a queue write is in flight. Pick up
 		// those notices without waiting for the retry alarm, within one budget.
 		let remaining = 32
 		while (remaining > 0) {
 			const page = this.sql
 				.exec<{ id: number; notice: string }>(
-					'SELECT id,notice FROM outbox ORDER BY id LIMIT ?',
+					`SELECT id,notice FROM outbox WHERE coalesce(json_extract(notice,'$.notBefore'),0)<=? ORDER BY id LIMIT ?`,
+					env.VAPID_PRIVATE_KEY?.trim() ? now : Number.MAX_SAFE_INTEGER,
 					remaining,
 				)
 				.toArray()

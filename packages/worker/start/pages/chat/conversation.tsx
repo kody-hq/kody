@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import {
+	lazy,
+	Suspense,
 	useCallback,
 	useRef,
 	useState,
@@ -67,6 +69,10 @@ import {
 import { ThreadPanel } from './thread-panel.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
+const ChatNotificationSettings = lazy(async () => ({
+	default: (await import('./notification-settings.tsx'))
+		.ChatNotificationSettings,
+}))
 const preferences = [
 	{
 		mode: 'all',
@@ -93,68 +99,95 @@ function NotificationPicker({
 	onChange: (mode: ChatNotificationMode) => void
 }) {
 	const hydrated = useHydrated()
+	const [open, setOpen] = useState(false)
+	const trigger = useRef<HTMLButtonElement>(null)
 	if (!canSubscribe && mode === 'muted') return null
 	const options = canSubscribe
 		? preferences
 		: preferences.filter((item) => item.mode === 'muted')
 	const label = preferences.find((item) => item.mode === mode)?.label
 	return (
-		<Menu>
-			<MenuTrigger
-				render={
-					<Button
-						iconOnly
-						variant="ghost"
-						aria-label={`Notifications: ${label}`}
-						title={`Notifications: ${label}`}
-						disabled={disabled}
-					/>
-				}
-			>
-				{chatIcon('bell')}
-			</MenuTrigger>
-			{!import.meta.env.SSR && hydrated ? (
-				<MenuContent align="end" aria-label="Notifications">
-					<MenuGroup label="Notifications">
-						<MenuRadioGroup
-							value={mode}
-							onValueChange={(value) => {
-								const next = options.find((item) => item.mode === value)
-								if (next && next.mode !== mode) onChange(next.mode)
-							}}
-						>
-							{options.map((item) => (
-								<MenuRadioItem
-									key={item.mode}
-									value={item.mode}
-									aria-label={item.label}
-									closeOnClick
-									css={{ ...overlayItemCss, justifyContent: 'space-between' }}
-								>
-									<Stack gap="xs">
-										<strong>{item.label}</strong>
-										<span
-											css={{
-												...muted,
-												fontSize: typography.fontSize.xs,
-												maxWidth: '24ch',
-											}}
-										>
-											{canSubscribe
-												? item.detail
-												: 'You’ll need permission to turn alerts back on.'}
-										</span>
-									</Stack>
-									<MenuRadioItemIndicator>
-										{renderIcon('check')}
-									</MenuRadioItemIndicator>
-								</MenuRadioItem>
-							))}
-						</MenuRadioGroup>
-					</MenuGroup>
-				</MenuContent>
+		<>
+			<Menu>
+				<MenuTrigger
+					ref={trigger}
+					render={
+						<Button
+							iconOnly
+							variant="ghost"
+							aria-label={`Notifications: ${label}`}
+							title={`Notifications: ${label}`}
+							disabled={disabled}
+						/>
+					}
+				>
+					{chatIcon(mode === 'muted' ? 'bellOff' : 'bell')}
+				</MenuTrigger>
+				{!import.meta.env.SSR && hydrated ? (
+					<MenuContent align="end" aria-label="Notifications">
+						<MenuGroup label="This conversation">
+							<MenuRadioGroup
+								value={mode}
+								onValueChange={(value) => {
+									const next = options.find((item) => item.mode === value)
+									if (next && next.mode !== mode) onChange(next.mode)
+								}}
+							>
+								{options.map((item) => (
+									<MenuRadioItem
+										key={item.mode}
+										value={item.mode}
+										aria-label={item.label}
+										closeOnClick
+										css={{ ...overlayItemCss, justifyContent: 'space-between' }}
+									>
+										<Stack gap="xs">
+											<strong>{item.label}</strong>
+											<span
+												css={{
+													...muted,
+													fontSize: typography.fontSize.xs,
+													maxWidth: '24ch',
+												}}
+											>
+												{canSubscribe
+													? item.detail
+													: 'You’ll need permission to turn alerts back on.'}
+											</span>
+										</Stack>
+										<MenuRadioItemIndicator>
+											{renderIcon('check')}
+										</MenuRadioItemIndicator>
+									</MenuRadioItem>
+								))}
+							</MenuRadioGroup>
+						</MenuGroup>
+						<MenuSeparator />
+						<MenuItem onClick={() => setOpen(true)}>
+							Device notifications…
+						</MenuItem>
+					</MenuContent>
+				) : null}
+			</Menu>
+			{open ? (
+				<Dialog
+					title="Device notifications"
+					open
+					onClose={() => setOpen(false)}
+					finalFocus={trigger}
+					size="sm"
+				>
+					<Suspense
+						fallback={<span role="status">Checking notifications…</span>}
+					>
+						<ChatNotificationSettings mutedRoom={mode === 'muted'} />
+					</Suspense>
+					<DialogActions>
+						<Button onClick={() => setOpen(false)}>Done</Button>
+					</DialogActions>
+				</Dialog>
 			) : null}
-		</Menu>
+		</>
 	)
 }
 
@@ -163,6 +196,7 @@ export function Conversation({
 	initial,
 	listedActions,
 	focus,
+	otherUnread,
 	onShowRooms,
 	onExit,
 	onUnread,
@@ -173,6 +207,7 @@ export function Conversation({
 	drafts: ChatDrafts
 	listedActions?: string
 	focus?: string
+	otherUnread?: boolean
 	onShowRooms: () => void
 	onExit: (deleted: boolean) => void
 	onUnread: (id: string, unreadCount: number) => void
@@ -346,11 +381,30 @@ export function Conversation({
 						variant="ghost"
 						iconOnly
 						aria-label="Show conversations"
+						aria-description={otherUnread ? 'Unread conversations' : undefined}
 						title="Show conversations"
 						onClick={onShowRooms}
-						css={{ display: 'none', [narrowChat]: { display: 'inline-flex' } }}
+						css={{
+							position: 'relative',
+							display: 'none',
+							[narrowChat]: { display: 'inline-flex' },
+						}}
 					>
 						{renderIcon('chevron-left')}
+						{otherUnread ? (
+							<span
+								aria-hidden="true"
+								css={{
+									position: 'absolute',
+									insetInlineEnd: 2,
+									top: 3,
+									width: 8,
+									height: 8,
+									borderRadius: radius.full,
+									background: colors.primary,
+								}}
+							/>
+						) : null}
 					</Button>
 					<span
 						css={{

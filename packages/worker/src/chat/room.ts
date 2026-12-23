@@ -159,8 +159,10 @@ export class ChatRoom extends DurableObject<Env> {
 		await this.delivering
 		// A successful full batch should continue promptly. A failed handoff
 		// leaves its notice for the slower, pre-commit retry alarm.
-		if (!this.purging && this.history.outbox.pending())
-			await this.schedule(Date.now() + 100)
+		if (!this.purging) {
+			const next = this.history.outbox.nextDelivery(Date.now())
+			if (next !== null) await this.schedule(next)
+		}
 	}
 
 	private deliver() {

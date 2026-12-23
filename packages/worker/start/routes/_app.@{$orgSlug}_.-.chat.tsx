@@ -2,6 +2,7 @@ import { createFileRoute, notFound } from '@tanstack/react-router'
 import { parseChatFocus } from '#universal/chat-focus.ts'
 import { parseUuid } from '#universal/uuid.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
@@ -88,6 +89,30 @@ function EnabledChat({
 		initialDataUpdatedAt: dataUpdatedAt,
 		refetchInterval: 30_000,
 	})
+	// Refresh badges promptly for a burst of pushes without creating a
+	// second poller or trusting notification data as a source of counts.
+	const refresh = directory.refetch
+	useResourceLifetime(() => {
+		const worker = navigator.serviceWorker
+		let timer: ReturnType<typeof setTimeout> | undefined
+		function receive(event: MessageEvent) {
+			if (
+				event.data?.type !== 'chat-notifications-changed' ||
+				document.hidden ||
+				timer !== undefined
+			)
+				return
+			timer = setTimeout(() => {
+				timer = undefined
+				if (!document.hidden) void refresh({ cancelRefetch: false })
+			}, 1000)
+		}
+		worker?.addEventListener('message', receive)
+		return () => {
+			clearTimeout(timer)
+			worker?.removeEventListener('message', receive)
+		}
+	}, [refresh])
 	return (
 		<ChatPage
 			key={actorKey}
