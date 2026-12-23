@@ -41,7 +41,7 @@ import {
 	useResourceLifetime,
 } from '../../lib/primitives.ts'
 import { ImportTranscript } from './import-transcript.tsx'
-import { Composer, type ComposerHandle } from './composer.tsx'
+import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import {
 	botPrompt,
@@ -206,8 +206,6 @@ export function Conversation({
 		| null
 	>(null)
 	const dialog = import.meta.env.SSR ? null : activeDialog
-	const [dropping, setDropping] = useState(false)
-	const dragDepth = useRef(0)
 	const {
 		trigger: optionsTrigger,
 		fromMenu,
@@ -301,7 +299,10 @@ export function Conversation({
 				action: paused ? 'resume' : 'pause',
 			}),
 		)
-	const canDrop = room.canWrite && room.actions.includes('upload') && !paused
+	const drop = useComposerDrop(
+		composer,
+		room.canWrite && room.actions.includes('upload') && !paused,
+	)
 	if (connection === 'ended')
 		return (
 			<Stack align="center" css={{ margin: 'auto', padding: spacing.md }}>
@@ -316,7 +317,6 @@ export function Conversation({
 		)
 	return (
 		<>
-			{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The composer file picker provides keyboard access to this drop target. */}
 			<section
 				aria-label="Conversation"
 				css={{
@@ -330,36 +330,7 @@ export function Conversation({
 					containerName: 'composer',
 					[singlePaneChat]: thread ? { display: 'none' } : {},
 				}}
-				onDragEnter={(event) => {
-					if (!event.dataTransfer.types.includes('Files')) return
-					event.preventDefault()
-					dragDepth.current++
-					if (canDrop) setDropping(true)
-				}}
-				onDragOver={(event) => {
-					if (!event.dataTransfer.types.includes('Files')) return
-					event.preventDefault()
-					event.stopPropagation()
-					event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none'
-				}}
-				onDragLeave={(event) => {
-					if (
-						event.dataTransfer.types.includes('Files') &&
-						--dragDepth.current <= 0
-					) {
-						dragDepth.current = 0
-						setDropping(false)
-					}
-				}}
-				onDrop={(event) => {
-					if (!event.dataTransfer.types.includes('Files')) return
-					event.preventDefault()
-					event.stopPropagation()
-					dragDepth.current = 0
-					setDropping(false)
-					if (canDrop)
-						composer.current?.attach(Array.from(event.dataTransfer.files))
-				}}
+				{...drop.handlers}
 			>
 				<Inline
 					as="header"
@@ -603,25 +574,7 @@ export function Conversation({
 					session={session}
 					onSent={() => scrollEnd.current?.()}
 				/>
-				{dropping && canDrop ? (
-					<div
-						role="status"
-						css={{
-							position: 'absolute',
-							zIndex: 1,
-							inset: spacing.sm,
-							pointerEvents: 'none',
-							display: 'grid',
-							placeItems: 'center',
-							border: `2px dashed ${colors.primary}`,
-							color: colors.primaryText,
-							background: `color-mix(in srgb, ${colors.surface} 92%, transparent)`,
-							borderRadius: radius.lg,
-						}}
-					>
-						<Inline>{chatIcon('paperclip')}Drop files to attach</Inline>
-					</div>
-				) : null}
+				{drop.overlay}
 			</section>
 			{!import.meta.env.SSR && thread ? (
 				<ThreadPanel

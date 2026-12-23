@@ -1,5 +1,13 @@
 /** @jsxImportSource @emotion/react */
-import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import {
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+	type Ref,
+	type RefObject,
+	type DragEvent,
+} from 'react'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
@@ -253,6 +261,70 @@ function QuestionDialog({
 export type ComposerHandle = {
 	reply: (message: ChatMessage) => void
 	attach: (files: Array<File>) => void
+}
+
+export function useComposerDrop(
+	composer: RefObject<ComposerHandle | null>,
+	canDrop: boolean,
+) {
+	const [dropping, setDropping] = useState(false)
+	const dragDepth = useRef(0)
+
+	const handlers = {
+		onDragEnter(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			dragDepth.current++
+			if (canDrop) setDropping(true)
+		},
+		onDragOver(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			event.stopPropagation()
+			event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none'
+		},
+		onDragLeave(event: DragEvent<HTMLElement>) {
+			if (
+				event.dataTransfer.types.includes('Files') &&
+				--dragDepth.current <= 0
+			) {
+				dragDepth.current = 0
+				setDropping(false)
+			}
+		},
+		onDrop(event: DragEvent<HTMLElement>) {
+			if (!event.dataTransfer.types.includes('Files')) return
+			event.preventDefault()
+			event.stopPropagation()
+			dragDepth.current = 0
+			setDropping(false)
+			if (canDrop)
+				composer.current?.attach(Array.from(event.dataTransfer.files))
+		},
+	}
+	return {
+		handlers,
+		overlay:
+			dropping && canDrop ? (
+				<div
+					role="status"
+					css={{
+						position: 'absolute',
+						zIndex: 1,
+						inset: spacing.sm,
+						pointerEvents: 'none',
+						display: 'grid',
+						placeItems: 'center',
+						border: `2px dashed ${colors.primary}`,
+						color: colors.primaryText,
+						background: `color-mix(in srgb, ${colors.surface} 92%, transparent)`,
+						borderRadius: radius.lg,
+					}}
+				>
+					<Inline>{chatIcon('paperclip')}Drop files to attach</Inline>
+				</div>
+			) : null,
+	}
 }
 
 function fitDraft(node: HTMLTextAreaElement) {

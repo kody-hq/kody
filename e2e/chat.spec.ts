@@ -95,13 +95,35 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		canvas.height = 200
 		return canvas.toDataURL().split(',')[1]!
 	})
-	await dialog.locator('input[type=file]').setInputFiles(
-		['framed.png', 'center.png'].map((name) => ({
-			name,
-			mimeType: 'image/png',
-			buffer: Buffer.from(image, 'base64'),
-		})),
-	)
+	await dialog.locator('input[type=file]').setInputFiles({
+		name: 'framed.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(image, 'base64'),
+	})
+	const dataTransfer = await page.evaluateHandle((data) => {
+		const transfer = new DataTransfer()
+		transfer.items.add(
+			new File(
+				[Uint8Array.from(atob(data), (char) => char.charCodeAt(0))],
+				'center.png',
+				{ type: 'image/png' },
+			),
+		)
+		return transfer
+	}, image)
+	await dialog.dispatchEvent('dragenter', { dataTransfer })
+	await expect(dialog.getByText('Drop files to attach')).toBeVisible()
+	await dialog.dispatchEvent('dragover', { dataTransfer })
+	await dialog.dispatchEvent('drop', { dataTransfer })
+	await dataTransfer.dispose()
+	await expect(
+		dialog.getByRole('button', { name: 'Preview center.png' }),
+	).toBeVisible()
+	await expect(
+		page
+			.getByRole('region', { name: 'Conversation', exact: true })
+			.getByText('center.png'),
+	).toHaveCount(0)
 	const preview = dialog.getByRole('button', { name: 'Preview framed.png' })
 	await preview.click()
 	const picture = page.getByRole('dialog', { name: 'framed.png' })

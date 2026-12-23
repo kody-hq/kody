@@ -10,7 +10,7 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import { Composer, type ComposerHandle } from './composer.tsx'
+import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
 import { Message, OutgoingMessage } from './message.tsx'
 import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
@@ -83,6 +83,13 @@ export function ThreadPanel({
 		(earlier?.sequence === target ||
 			messages.some((m) => m.sequence === target))
 	const { room, self, paused } = snapshot
+	const drop = useComposerDrop(
+		composer,
+		!!root &&
+			!paused &&
+			room.actions.includes('upload') &&
+			room.actions.includes('thread'),
+	)
 	const outgoing = session.outgoing(id)
 	const replyCount =
 		(root?.threadCount ?? 0) + outgoing.filter((item) => !item.error).length
@@ -186,6 +193,7 @@ export function ThreadPanel({
 		// oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape belongs to this non-modal dialog only while focus is inside.
 		<div
 			ref={panel}
+			{...drop.handlers}
 			role="dialog"
 			aria-label="Thread"
 			tabIndex={-1}
@@ -201,6 +209,7 @@ export function ThreadPanel({
 				}
 			}}
 			css={{
+				position: 'relative',
 				display: 'flex',
 				flexDirection: 'column',
 				minHeight: 0,
@@ -397,6 +406,7 @@ export function ThreadPanel({
 					onSent={end}
 				/>
 			) : null}
+			{drop.overlay}
 		</div>
 	)
 }
