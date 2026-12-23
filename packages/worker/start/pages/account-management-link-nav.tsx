@@ -5,7 +5,14 @@ import {
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
-import { Fragment, useContext, type ReactNode, type ContextType } from 'react'
+import {
+	Fragment,
+	useContext,
+	useState,
+	type ReactNode,
+	type ContextType,
+	type DragEvent,
+} from 'react'
 import { WorkspaceGuideContext } from '../workspace-guide.ts'
 import { NavigationTip } from './workspace-navigation-guide.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
@@ -42,6 +49,8 @@ type AccountManagementLinkNavItem = {
 	mark?: { name: string; iconUrl: string | null }
 	/** Marks a feature that is still an experiment. */
 	experiment?: boolean
+	/** Names the item to `onReorder` in a group the person can rearrange. */
+	reorderKey?: string
 }
 
 type AccountManagementLinkNavGroup = {
@@ -49,6 +58,8 @@ type AccountManagementLinkNavGroup = {
 	note?: string
 	label: string | null
 	items: Array<AccountManagementLinkNavItem>
+	/** Lets the person drag items, or press Alt+Up/Down, to set their order. */
+	onReorder?: (keys: Array<string>) => void
 }
 
 type AccountManagementLinkNavProps = {
@@ -203,10 +214,135 @@ function renderRailGroups(
 						{group.note}
 					</p>
 				) : null}
-				{renderAccountNavLinks(group.items, linkCss, target)}
+				{group.onReorder ? (
+					<ReorderableNavLinks
+						items={group.items}
+						linkCss={linkCss}
+						onReorder={group.onReorder}
+					/>
+				) : (
+					renderAccountNavLinks(group.items, linkCss, target)
+				)}
 			</div>
 		),
 	)
+}
+
+const reorderItemCss: CSSObject = {
+	position: 'relative',
+	'&::before': {
+		content: '""',
+		position: 'absolute',
+		insetInline: spacing.sm,
+		height: 2,
+		borderRadius: 1,
+		backgroundColor: colors.primary,
+		pointerEvents: 'none',
+		display: 'none',
+	},
+	'&[data-drop="before"]::before': { display: 'block', top: -1 },
+	'&[data-drop="after"]::before': { display: 'block', bottom: -1 },
+}
+
+/** Before item `index` in its upper half, after it in its lower half. */
+function dropSlot(event: DragEvent<HTMLElement>, index: number) {
+	const box = event.currentTarget.getBoundingClientRect()
+	return event.clientY < box.top + box.height / 2 ? index : index + 1
+}
+
+function moveKey(keys: Array<string>, key: string, to: number) {
+	const next = keys.filter((other) => other !== key)
+	next.splice(Math.max(0, Math.min(to, next.length)), 0, key)
+	return next
+}
+
+/** Rail links the person can drag, or move with Alt+Up/Down, into their own order. */
+function ReorderableNavLinks({
+	items,
+	linkCss,
+	onReorder,
+}: {
+	items: Array<AccountManagementLinkNavItem>
+	linkCss: CSSObject
+	onReorder: (keys: Array<string>) => void
+}) {
+	const [dragging, setDragging] = useState<string | null>(null)
+	// The slot the dragged item would land in: before item `index`.
+	const [slot, setSlot] = useState<number | null>(null)
+	const keys = items.map((item) => item.reorderKey ?? item.href)
+	const finish = () => {
+		setDragging(null)
+		setSlot(null)
+	}
+	const commit = (key: string, to: number) => {
+		const next = moveKey(keys, key, to)
+		if (next.some((other, index) => other !== keys[index])) onReorder(next)
+	}
+	return items.map((item, index) => {
+		const key = keys[index]!
+		const draggingThis = dragging === key
+		return (
+			<div
+				key={item.href}
+				data-reorder-item
+				onDragOver={(event) => {
+					if (dragging === null) return
+					event.preventDefault()
+					event.dataTransfer.dropEffect = 'move'
+					setSlot(dropSlot(event, index))
+				}}
+				onDrop={(event) => {
+					if (dragging === null) return
+					event.preventDefault()
+					// Read the slot from where it lands: a refresh can change the
+					// list after the last dragover, or drop the dragged pin.
+					const to = dropSlot(event, index)
+					const from = keys.indexOf(dragging)
+					if (from !== -1) commit(dragging, to > from ? to - 1 : to)
+					finish()
+				}}
+				data-drop={
+					dragging === null || draggingThis
+						? undefined
+						: slot === index
+							? 'before'
+							: slot === index + 1 && index === items.length - 1
+								? 'after'
+								: undefined
+				}
+				css={reorderItemCss}
+				style={draggingThis ? { opacity: 0.5 } : undefined}
+			>
+				<SiteLink
+					href={item.href}
+					resetScroll={item.mark ? true : undefined}
+					aria-current={item.active ? 'page' : undefined}
+					aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+					draggable
+					onDragStart={(event) => {
+						event.dataTransfer.effectAllowed = 'move'
+						setDragging(key)
+					}}
+					onDragEnd={finish}
+					onKeyDown={(event) => {
+						if (
+							!event.altKey ||
+							event.shiftKey ||
+							event.metaKey ||
+							event.ctrlKey ||
+							(event.key !== 'ArrowUp' && event.key !== 'ArrowDown')
+						)
+							return
+						event.preventDefault()
+						commit(key, index + (event.key === 'ArrowUp' ? -1 : 1))
+					}}
+					css={linkCss}
+				>
+					{renderNavLinkContent(item)}
+				</SiteLink>
+			</div>
+		)
+	})
 }
 
 /** `.account-nav a` — quiet link pills; only the current one goes green. */
@@ -313,6 +449,40 @@ const accountMobileMenuCurrentCss: CSSObject = {
 	fontSize: typography.fontSize.base,
 }
 
+function renderNavLinkContent(item: AccountManagementLinkNavItem) {
+	return (
+		<>
+			{item.mark ? (
+				<IdentityIconMark
+					name={item.mark.name}
+					iconUrl={item.mark.iconUrl}
+					size="rail"
+				/>
+			) : item.icon ? (
+				renderIcon(item.icon, { size: '1.05em' })
+			) : null}
+			<span
+				data-rail-label
+				css={
+					item.mark
+						? {
+								overflow: 'hidden',
+								textOverflow: 'ellipsis',
+								whiteSpace: 'nowrap',
+							}
+						: undefined
+				}
+				title={item.mark?.name}
+			>
+				{item.label}
+				{item.experiment ? (
+					<ExperimentBadge id={`experiment-rail-${item.href}`} superscript />
+				) : null}
+			</span>
+		</>
+	)
+}
+
 function renderAccountNavLinks(
 	items: Array<AccountManagementLinkNavItem>,
 	linkCss: CSSObject,
@@ -326,33 +496,7 @@ function renderAccountNavLinks(
 				aria-current={item.active ? 'page' : undefined}
 				css={linkCss}
 			>
-				{item.mark ? (
-					<IdentityIconMark
-						name={item.mark.name}
-						iconUrl={item.mark.iconUrl}
-						size="rail"
-					/>
-				) : item.icon ? (
-					renderIcon(item.icon, { size: '1.05em' })
-				) : null}
-				<span
-					data-rail-label
-					css={
-						item.mark
-							? {
-									overflow: 'hidden',
-									textOverflow: 'ellipsis',
-									whiteSpace: 'nowrap',
-								}
-							: undefined
-					}
-					title={item.mark?.name}
-				>
-					{item.label}
-					{item.experiment ? (
-						<ExperimentBadge id={`experiment-rail-${item.href}`} superscript />
-					) : null}
-				</span>
+				{renderNavLinkContent(item)}
 			</SiteLink>
 			{target && item.id === target ? <NavigationTip /> : null}
 		</Fragment>

@@ -1,8 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
 	clearCommandHistory,
+	comparePins,
 	historyKeyFor,
 	readCommandHistory,
+	reorderPinnedCommands,
 	updateCommandHistory,
 } from './preferences.ts'
 
@@ -117,4 +119,49 @@ test('a queued visit reads after the other tab writes and a clear uses the same 
 	await clearCommandHistory(key)
 	expect(request.mock.calls.map(([name]) => name)).toEqual([key, key])
 	expect(readCommandHistory(key)).toEqual({})
+})
+
+test('pins keep the order the person chose when items are visited', async () => {
+	browser()
+	vi.stubGlobal('navigator', {})
+	const key = historyKeyFor('order')
+	const pinnedOrder = () =>
+		Object.entries(readCommandHistory(key))
+			.filter(([, usage]) => usage.pinned)
+			.sort(comparePins)
+			.map(([id]) => id)
+	for (const id of ['a', 'b', 'c'])
+		await updateCommandHistory(key, id, 'togglePin')
+	expect(pinnedOrder()).toEqual(['a', 'b', 'c'])
+	await updateCommandHistory(key, 'c', 'visit')
+	await updateCommandHistory(key, 'a', 'visit')
+	expect(pinnedOrder()).toEqual(['a', 'b', 'c'])
+	await reorderPinnedCommands(key, ['c', 'a', 'b'])
+	expect(pinnedOrder()).toEqual(['c', 'a', 'b'])
+	// Unpinning and pinning again puts the item at the end.
+	await updateCommandHistory(key, 'c', 'togglePin')
+	await updateCommandHistory(key, 'c', 'togglePin')
+	expect(pinnedOrder()).toEqual(['a', 'b', 'c'])
+})
+
+test('older pins without a place sort after placed ones, by id', async () => {
+	const saved = browser()
+	vi.stubGlobal('navigator', {})
+	const key = historyKeyFor('legacy')
+	saved.set(
+		key,
+		JSON.stringify({
+			z: { pinned: true, count: 1, lastUsed: 9 },
+			y: { pinned: true, count: 1, lastUsed: 1 },
+		}),
+	)
+	await updateCommandHistory(key, 'new', 'togglePin')
+	const order = () =>
+		Object.entries(readCommandHistory(key))
+			.filter(([, usage]) => usage.pinned)
+			.sort(comparePins)
+			.map(([id]) => id)
+	expect(order()).toEqual(['new', 'y', 'z'])
+	await reorderPinnedCommands(key, ['z', 'new', 'y'])
+	expect(order()).toEqual(['z', 'new', 'y'])
 })

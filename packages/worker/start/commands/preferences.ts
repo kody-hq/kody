@@ -9,6 +9,7 @@ const schema = z.record(
 		count: z.number().finite().nonnegative(),
 		lastUsed: z.number().finite().nonnegative(),
 		pinned: z.boolean().optional(),
+		pinOrder: z.number().finite().optional(),
 	}),
 )
 // Older Search tabs replace whole snapshots. Import once, then read only the
@@ -89,14 +90,65 @@ export function updateCommandHistory(
 ) {
 	return editCommandHistory(key, (current) => {
 		const usage = current[id] ?? { count: 0, lastUsed: 0 }
+		if (action === 'visit')
+			return {
+				...current,
+				[id]: { ...usage, count: usage.count + 1, lastUsed: Date.now() },
+			}
+		const { pinOrder: _previous, ...rest } = usage
+		// A new pin goes to the end of the list. Visits never move pins.
+		const last = Math.max(
+			-1,
+			...Object.values(current).flatMap((other) =>
+				other.pinned && other.pinOrder !== undefined ? [other.pinOrder] : [],
+			),
+		)
 		return {
 			...current,
-			[id]:
-				action === 'togglePin'
-					? { ...usage, pinned: !usage.pinned }
-					: { ...usage, count: usage.count + 1, lastUsed: Date.now() },
+			[id]: usage.pinned
+				? { ...rest, pinned: false }
+				: { ...rest, pinned: true, pinOrder: last + 1 },
 		}
 	})
+}
+
+/** Save the order the person chose for these pins: first id first. */
+export function reorderPinnedCommands(key: string, ids: Array<string>) {
+	return editCommandHistory(key, (current) => {
+		const next = { ...current }
+		// Keep the moved pins in the slots they already used, so pins from other
+		// workspaces keep their places.
+		const slots = ids
+			.map((id) => current[id]?.pinOrder)
+			.filter((order) => order !== undefined)
+			.sort((a, b) => a - b)
+		let fresh = Math.max(
+			-1,
+			...Object.values(current).flatMap((usage) =>
+				usage.pinOrder === undefined ? [] : [usage.pinOrder],
+			),
+		)
+		// Fresh slots are above every existing one, so these stay ascending.
+		const orders = ids.map((_id, index) => slots[index] ?? ++fresh)
+		ids.forEach((id, index) => {
+			const usage = current[id]
+			if (usage?.pinned) next[id] = { ...usage, pinOrder: orders[index] }
+		})
+		return next
+	})
+}
+
+/** Pins in the order the person chose. Older pins without a place keep their id order. */
+export function comparePins(
+	[aId, a]: [string, CommandHistory[string]],
+	[bId, b]: [string, CommandHistory[string]],
+) {
+	if (a.pinOrder !== b.pinOrder) {
+		if (a.pinOrder === undefined) return 1
+		if (b.pinOrder === undefined) return -1
+		return a.pinOrder - b.pinOrder
+	}
+	return aId < bId ? -1 : aId > bId ? 1 : 0
 }
 
 export function clearCommandHistory(key: string) {
