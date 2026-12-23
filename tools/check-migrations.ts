@@ -253,13 +253,25 @@ export function checkMigrationFilenameReferences(input: {
 	return errors
 }
 
+function isMissingPathError(error: unknown) {
+	return error instanceof Error && 'code' in error && error.code === 'ENOENT'
+}
+
 async function readExistingDirectoryEntries(directory: string) {
 	try {
 		return await readdir(directory, { withFileTypes: true })
 	} catch (error) {
-		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-			return []
-		}
+		if (isMissingPathError(error)) return []
+		throw error
+	}
+}
+
+/** Lint rule tests write fixtures into source, which can vanish mid-scan. */
+async function readExistingFile(filePath: string) {
+	try {
+		return await readFile(filePath, 'utf8')
+	} catch (error) {
+		if (isMissingPathError(error)) return null
 		throw error
 	}
 }
@@ -287,10 +299,9 @@ async function collectMigrationReferenceFiles(
 			continue
 		}
 		const relativePath = `${relativePrefix}/${entry.name}`.replaceAll('\\', '/')
-		files.push({
-			path: relativePath,
-			content: await readFile(path.join(directory, entry.name), 'utf8'),
-		})
+		const content = await readExistingFile(path.join(directory, entry.name))
+		if (content === null) continue
+		files.push({ path: relativePath, content })
 	}
 	return files
 }

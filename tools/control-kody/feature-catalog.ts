@@ -202,7 +202,12 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 		id: 'chat',
 		title: 'Kody Chat',
 		file: 'chat.md',
-		prefixes: ['/@{$orgSlug}/-/chat', '/chat-assets', '/chat-session'],
+		prefixes: [
+			'/@{$orgSlug}/-/chat',
+			'/account/chat',
+			'/chat-assets',
+			'/chat-session',
+		],
 	},
 	{
 		id: 'files',

@@ -20,6 +20,12 @@ import {
 } from '#universal/styles/tokens.ts'
 import { Attachment } from './attachments.tsx'
 import { messageText } from './mentions.tsx'
+import {
+	emojiChoices,
+	MessageSheet,
+	touchOnly,
+	useLongPress,
+} from './message-sheet.tsx'
 import { withReaction, type ChatSession } from './session.ts'
 import {
 	Avatar,
@@ -34,6 +40,17 @@ import {
 } from './shared.tsx'
 
 const finePointer = '@media (hover: hover) and (pointer: fine)'
+
+function messageHref(room: ChatRoomSummary, message: ChatMessage) {
+	const link = new URL(room.href, location.origin)
+	link.searchParams.set(
+		'focus',
+		(message.threadId ? 'thread-' + message.threadId + '-' : '') +
+			'message-' +
+			message.sequence,
+	)
+	return link.href
+}
 
 function MessageLink({
 	room,
@@ -62,14 +79,7 @@ function MessageLink({
 			title={label}
 			aria-label={label}
 			onClick={() => {
-				const link = new URL(room.href, location.origin)
-				link.searchParams.set(
-					'focus',
-					(message.threadId ? 'thread-' + message.threadId + '-' : '') +
-						'message-' +
-						message.sequence,
-				)
-				void writeClipboardText(link.href).then(
+				void writeClipboardText(messageHref(room, message)).then(
 					() => setCopied(true),
 					() => setCopied(false),
 				)
@@ -81,16 +91,6 @@ function MessageLink({
 		</Button>
 	)
 }
-
-const emojiChoices = [
-	['👍', 'Thumbs up'],
-	['❤️', 'Heart'],
-	['🎉', 'Celebrate'],
-	['👀', 'Looking'],
-	['✅', 'Done'],
-	['😂', 'Laugh'],
-	['🙏', 'Thanks'],
-] as const
 
 export const Message = memo(function Message({
 	message,
@@ -132,6 +132,8 @@ export const Message = memo(function Message({
 		button?.focus()
 	}, [])
 	const [choosing, setChoosing] = useState(false)
+	const [sheet, setSheet] = useState(false)
+	const longPress = useLongPress(() => setSheet(true))
 	useResourceLifetime(() => {
 		if (!showTools && !choosing) return () => {}
 		function dismiss(event: Event) {
@@ -222,6 +224,8 @@ export const Message = memo(function Message({
 					: undefined
 			}
 			tabIndex={-1}
+			data-link-target
+			{...longPress}
 			ref={article}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : trusted ? ', trusted by you' : ', untrusted'}, ${time}`}
 			css={{
@@ -231,8 +235,15 @@ export const Message = memo(function Message({
 				gap: spacing.md,
 				padding: `${grouped ? '0' : spacing.sm} ${spacing.lg} ${spacing.xs}`,
 				minWidth: 0,
-				'&:hover, &:focus-within, &:target': {
-					background: colors.primarySoftest,
+				'&:focus-within, &:target': { background: colors.primarySoftest },
+				'@media (hover: hover)': {
+					'&:hover': { background: colors.primarySoftest },
+				},
+				[touchOnly]: {
+					// A long press opens the message sheet, which can copy the text.
+					WebkitTouchCallout: 'none',
+					WebkitUserSelect: 'none',
+					userSelect: 'none',
 				},
 				'&:focus-visible': { outlineOffset: -2 },
 				[finePointer]: {
@@ -626,6 +637,20 @@ export const Message = memo(function Message({
 				) : null}
 				{task.error ? (
 					<ChatError message={task.error} dismiss={() => task.setError(null)} />
+				) : null}
+				{!import.meta.env.SSR && sheet ? (
+					<MessageSheet
+						author={actor.name}
+						text={message.text}
+						mine={reactions.flatMap(({ emoji, by }) =>
+							by.includes(self.id) ? [emoji] : [],
+						)}
+						href={() => messageHref(room, message)}
+						onReact={canReact ? react : undefined}
+						onReply={canReply ? () => onReply(message) : undefined}
+						onThread={canStartThread ? () => onThread(sequence) : undefined}
+						onClose={() => setSheet(false)}
+					/>
 				) : null}
 			</Stack>
 		</article>

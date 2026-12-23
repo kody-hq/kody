@@ -4,7 +4,7 @@ import { setNotificationPreferences } from '#worker/notifications/preferences.ts
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { deliverBrowserNotification } from './deliver.ts'
+import { deliverPushNotification } from './deliver.ts'
 import {
 	isAllowedPushEndpoint,
 	listBrowserPushDevices,
@@ -59,7 +59,7 @@ async function setup() {
 			new Response(null, { status: 201 }),
 	)
 	const deliver = (kind: 'device_sign_in' | 'credit_activity') =>
-		deliverBrowserNotification(env, {
+		deliverPushNotification(env, {
 			userId,
 			kind,
 			title: 'Kody',

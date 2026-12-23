@@ -9,6 +9,7 @@ import { Dialog } from '../components/dialog.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -60,6 +61,8 @@ type ChatPageProps = {
 	canDirect: boolean
 	initialRooms: Array<ChatRoomSummary>
 	initialSnapshot: ChatSnapshot | null
+	/** Drafts that outlive this page. Without them, leaving Chat clears drafts. */
+	keptDrafts?: ChatDrafts
 	onDirectoryChange?: () => Promise<void>
 	selectRoom: (roomId: string | undefined) => void
 	liveControls?: (snapshot: ChatSnapshot) => ReactNode
@@ -78,12 +81,14 @@ function ChatWorkspace({
 	canDirect,
 	initialRooms,
 	initialSnapshot,
+	keptDrafts,
 	onDirectoryChange,
 	selectRoom,
 	liveControls,
 	renderRecording,
 }: ChatPageProps) {
-	const [drafts] = useState(() => new ChatDrafts())
+	const [drafts] = useState(() => keptDrafts ?? new ChatDrafts())
+	const inApp = useInMobileApp()
 	const [listing, setListing] = useState({ initialRooms, rooms: initialRooms })
 	const [showRooms, setShowRooms] = useState(false)
 	const [creating, setCreating] = useState<ChatRoomSummary['kind'] | null>(null)
@@ -132,11 +137,14 @@ function ChatWorkspace({
 			selectRoom(id)
 		},
 	}
-	const showConversations = () => setShowRooms(true)
+	// The phone app has one list, over every workspace, on its own page.
+	const showConversations = () =>
+		inApp ? selectRoom(undefined) : setShowRooms(true)
 	const hasRooms = listing.rooms.length > 0
 	return (
 		<section
 			aria-label="Kody Chat"
+			data-app-immersive={room ? 'room' : undefined}
 			css={{
 				containerName: 'chat',
 				containerType: 'inline-size',

@@ -64,9 +64,13 @@ it.each([
 				],
 			},
 		})
-		const links = commandCatalog(session, 'team', '/@team/-/agents')
-			.map((item) => item.href)
-			.filter((href) => href === '/@team/-/chat' || href === '/@team/-/files')
+		const destinations = commandCatalog(session, 'team', '/@team/-/agents').map(
+			(item) => item.href,
+		)
+		expect(destinations.includes('/account/chat')).toBe(chat)
+		const links = destinations.filter(
+			(href) => href === '/@team/-/chat' || href === '/@team/-/files',
+		)
 		expect(links.sort()).toEqual(expected.map((page) => '/@team/-/' + page))
 	},
 )

@@ -42,7 +42,9 @@ export function WorkspaceLayout() {
 				(navigation.orgSlug ? org.slug === navigation.orgSlug : org.personal),
 		)
 	const chat = matches.some(
-		(match) => match.staticData.navigation?.item === 'chat',
+		(match) =>
+			match.staticData.navigation?.item === 'chat' &&
+			match.staticData.navigation.rail === 'workspace',
 	)
 	const fullPanel =
 		chat ||

@@ -1,3 +1,16 @@
+import { mobileAppIds } from '#universal/app-push.ts'
+
+/**
+ * The Kody iOS and Android apps sign in through the system auth session
+ * (ASWebAuthenticationSession), which captures this callback in-process. As
+ * with the loopback callback, the code is useless without the app's verifier.
+ */
+const mobileAuthCallbacks = mobileAppIds.map((id) => `${id}://auth/callback`)
+
+export function isMobileAuthCallback(callback: string | null): boolean {
+	return callback !== null && mobileAuthCallbacks.includes(callback)
+}
+
 export type DesktopAuthRequest = {
 	callback: string
 	challenge: string
@@ -16,21 +29,23 @@ export function parseDesktopAuthRequest(input: unknown): DesktopAuthRequest {
 	)
 		throw new Error('Invalid desktop sign-in request.')
 	const callback = new URL(value.callback)
+	const isMobile = isMobileAuthCallback(value.callback)
 	if (
-		callback.protocol !== 'http:' ||
-		callback.hostname !== '127.0.0.1' ||
-		Number(callback.port) < 1024 ||
-		callback.pathname !== '/kody/desktop/callback' ||
-		callback.search ||
-		callback.hash ||
-		callback.username ||
-		callback.password ||
+		(!isMobile &&
+			(callback.protocol !== 'http:' ||
+				callback.hostname !== '127.0.0.1' ||
+				Number(callback.port) < 1024 ||
+				callback.pathname !== '/kody/desktop/callback' ||
+				callback.search ||
+				callback.hash ||
+				callback.username ||
+				callback.password)) ||
 		!/^[A-Za-z0-9_-]{43}$/.test(value.challenge) ||
 		!/^[A-Za-z0-9_-]{43}$/.test(value.state)
 	)
 		throw new Error('Invalid desktop sign-in request.')
 	return {
-		callback: callback.href,
+		callback: isMobile ? value.callback : callback.href,
 		challenge: value.challenge,
 		state: value.state,
 		mode: value.mode === 'signup' ? 'signup' : 'login',

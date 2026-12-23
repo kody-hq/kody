@@ -44,7 +44,7 @@ export function commandCatalog(
 	if (!session) return commands
 	const org = session.organizations?.find((org) => org.slug === slug)
 	const groups = [
-		...accountRailGroups(),
+		...accountRailGroups({ chat: session.featureFlags['kody-chat'] }),
 		...(org
 			? workspaceRailGroups({
 					orgSlug: org.slug,

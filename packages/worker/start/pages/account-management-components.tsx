@@ -417,7 +417,9 @@ function pageRail(input: {
 			label: 'Account sections',
 			heading: { eyebrow: 'Account' },
 			workspaceSwitcher: undefined,
-			groups: accountRailGroups(),
+			groups: accountRailGroups({
+				chat: isFeatureFlagEnabled(input.session, 'kody-chat'),
+			}),
 		}
 	}
 	const orgSlug = accountRailOrgSlug({

@@ -59,3 +59,17 @@ export class ChatDrafts {
 		if (this.rooms.get(key)?.actor === self.id) this.rooms.delete(key)
 	}
 }
+
+const appDrafts = new WeakMap<object, { person: string; drafts: ChatDrafts }>()
+
+/**
+ * The phone app leaves this page for its inbox between rooms, so its drafts
+ * last as long as the open app page, for one person at a time.
+ */
+export function phoneAppDrafts(appPage: object, person: string) {
+	const saved = appDrafts.get(appPage)
+	if (saved?.person === person) return saved.drafts
+	const drafts = new ChatDrafts()
+	appDrafts.set(appPage, { person, drafts })
+	return drafts
+}

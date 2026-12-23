@@ -110,6 +110,8 @@ import { Route as IntegrationsGmailRouteImport } from './routes/integrations_.gm
 import { Route as IntegrationsSlackRouteImport } from './routes/integrations_.slack'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as LoginDeviceRouteImport } from './routes/login_.device'
+import { Route as MobileWidgetRouteImport } from './routes/mobile.widget'
+import { Route as MobileWidgetTokenRouteImport } from './routes/mobile.widget-token'
 import { Route as NewsletterConfirmRouteImport } from './routes/newsletter_.confirm'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as OauthCallbackRouteImport } from './routes/oauth.callback'
@@ -137,6 +139,7 @@ import { Route as AppAtChar123usernameChar125KodyIdRouteImport } from './routes/
 import { Route as AppAccountActivityRouteImport } from './routes/_app.account_.activity'
 import { Route as AppAccountAgentsRouteImport } from './routes/_app.account_.agents'
 import { Route as AppAccountBillingRouteImport } from './routes/_app.account_.billing'
+import { Route as AppAccountChatRouteImport } from './routes/_app.account_.chat'
 import { Route as AppAccountConnectedAppsRouteImport } from './routes/_app.account_.connected-apps'
 import { Route as AppAccountConnectionsRouteImport } from './routes/_app.account_.connections'
 import { Route as AppAccountCredentialsRouteImport } from './routes/_app.account_.credentials'
@@ -858,6 +861,16 @@ const LoginDeviceRoute = LoginDeviceRouteImport.update({
   path: '/login/device',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MobileWidgetRoute = MobileWidgetRouteImport.update({
+  id: '/mobile/widget',
+  path: '/mobile/widget',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MobileWidgetTokenRoute = MobileWidgetTokenRouteImport.update({
+  id: '/mobile/widget-token',
+  path: '/mobile/widget-token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NewsletterConfirmRoute = NewsletterConfirmRouteImport.update({
   id: '/newsletter_/confirm',
   path: '/newsletter/confirm',
@@ -1000,6 +1013,11 @@ const AppAccountAgentsRoute = AppAccountAgentsRouteImport.update({
 const AppAccountBillingRoute = AppAccountBillingRouteImport.update({
   id: '/account_/billing',
   path: '/account/billing',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountChatRoute = AppAccountChatRouteImport.update({
+  id: '/account_/chat',
+  path: '/account/chat',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountConnectedAppsRoute = AppAccountConnectedAppsRouteImport.update({
@@ -2296,6 +2314,8 @@ export interface FileRoutesByFullPath {
   '/integrations/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/mobile/widget': typeof MobileWidgetRoute
+  '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter/confirm': typeof NewsletterConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/oauth/callback': typeof OauthCallbackRoute
@@ -2325,6 +2345,7 @@ export interface FileRoutesByFullPath {
   '/account/activity': typeof AppAccountActivityRoute
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/billing': typeof AppAccountBillingRoute
+  '/account/chat': typeof AppAccountChatRoute
   '/account/connected-apps': typeof AppAccountConnectedAppsRoute
   '/account/connections': typeof AppAccountConnectionsRoute
   '/account/credentials': typeof AppAccountCredentialsRoute
@@ -2631,6 +2652,8 @@ export interface FileRoutesByTo {
   '/integrations/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/mobile/widget': typeof MobileWidgetRoute
+  '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter/confirm': typeof NewsletterConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/oauth/callback': typeof OauthCallbackRoute
@@ -2660,6 +2683,7 @@ export interface FileRoutesByTo {
   '/account/activity': typeof AppAccountActivityRoute
   '/account/agents': typeof AppAccountAgentsRoute
   '/account/billing': typeof AppAccountBillingRoute
+  '/account/chat': typeof AppAccountChatRoute
   '/account/connected-apps': typeof AppAccountConnectedAppsRoute
   '/account/connections': typeof AppAccountConnectionsRoute
   '/account/credentials': typeof AppAccountCredentialsRoute
@@ -2969,6 +2993,8 @@ export interface FileRoutesById {
   '/integrations_/slack': typeof IntegrationsSlackRoute
   '/join/$token': typeof JoinTokenRoute
   '/login_/device': typeof LoginDeviceRoute
+  '/mobile/widget': typeof MobileWidgetRoute
+  '/mobile/widget-token': typeof MobileWidgetTokenRoute
   '/newsletter_/confirm': typeof NewsletterConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/oauth/callback': typeof OauthCallbackRoute
@@ -2998,6 +3024,7 @@ export interface FileRoutesById {
   '/_app/account_/activity': typeof AppAccountActivityRoute
   '/_app/account_/agents': typeof AppAccountAgentsRoute
   '/_app/account_/billing': typeof AppAccountBillingRoute
+  '/_app/account_/chat': typeof AppAccountChatRoute
   '/_app/account_/connected-apps': typeof AppAccountConnectedAppsRoute
   '/_app/account_/connections': typeof AppAccountConnectionsRoute
   '/_app/account_/credentials': typeof AppAccountCredentialsRoute
@@ -3307,6 +3334,8 @@ export interface FileRouteTypes {
     | '/integrations/slack'
     | '/join/$token'
     | '/login/device'
+    | '/mobile/widget'
+    | '/mobile/widget-token'
     | '/newsletter/confirm'
     | '/oauth/authorize'
     | '/oauth/callback'
@@ -3336,6 +3365,7 @@ export interface FileRouteTypes {
     | '/account/activity'
     | '/account/agents'
     | '/account/billing'
+    | '/account/chat'
     | '/account/connected-apps'
     | '/account/connections'
     | '/account/credentials'
@@ -3642,6 +3672,8 @@ export interface FileRouteTypes {
     | '/integrations/slack'
     | '/join/$token'
     | '/login/device'
+    | '/mobile/widget'
+    | '/mobile/widget-token'
     | '/newsletter/confirm'
     | '/oauth/authorize'
     | '/oauth/callback'
@@ -3671,6 +3703,7 @@ export interface FileRouteTypes {
     | '/account/activity'
     | '/account/agents'
     | '/account/billing'
+    | '/account/chat'
     | '/account/connected-apps'
     | '/account/connections'
     | '/account/credentials'
@@ -3979,6 +4012,8 @@ export interface FileRouteTypes {
     | '/integrations_/slack'
     | '/join/$token'
     | '/login_/device'
+    | '/mobile/widget'
+    | '/mobile/widget-token'
     | '/newsletter_/confirm'
     | '/oauth/authorize'
     | '/oauth/callback'
@@ -4008,6 +4043,7 @@ export interface FileRouteTypes {
     | '/_app/account_/activity'
     | '/_app/account_/agents'
     | '/_app/account_/billing'
+    | '/_app/account_/chat'
     | '/_app/account_/connected-apps'
     | '/_app/account_/connections'
     | '/_app/account_/credentials'
@@ -4315,6 +4351,8 @@ export interface RootRouteChildren {
   IntegrationsSlackRoute: typeof IntegrationsSlackRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
+  MobileWidgetRoute: typeof MobileWidgetRoute
+  MobileWidgetTokenRoute: typeof MobileWidgetTokenRoute
   NewsletterConfirmRoute: typeof NewsletterConfirmRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   OauthCallbackRoute: typeof OauthCallbackRoute
@@ -5088,6 +5126,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginDeviceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mobile/widget': {
+      id: '/mobile/widget'
+      path: '/mobile/widget'
+      fullPath: '/mobile/widget'
+      preLoaderRoute: typeof MobileWidgetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mobile/widget-token': {
+      id: '/mobile/widget-token'
+      path: '/mobile/widget-token'
+      fullPath: '/mobile/widget-token'
+      preLoaderRoute: typeof MobileWidgetTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/newsletter_/confirm': {
       id: '/newsletter_/confirm'
       path: '/newsletter/confirm'
@@ -5275,6 +5327,13 @@ declare module '@tanstack/react-router' {
       path: '/account/billing'
       fullPath: '/account/billing'
       preLoaderRoute: typeof AppAccountBillingRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account_/chat': {
+      id: '/_app/account_/chat'
+      path: '/account/chat'
+      fullPath: '/account/chat'
+      preLoaderRoute: typeof AppAccountChatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account_/connected-apps': {
@@ -6751,6 +6810,7 @@ interface AppRouteChildren {
   AppAccountActivityRoute: typeof AppAccountActivityRoute
   AppAccountAgentsRoute: typeof AppAccountAgentsRoute
   AppAccountBillingRoute: typeof AppAccountBillingRoute
+  AppAccountChatRoute: typeof AppAccountChatRoute
   AppAccountConnectedAppsRoute: typeof AppAccountConnectedAppsRoute
   AppAccountConnectionsRoute: typeof AppAccountConnectionsRoute
   AppAccountCredentialsRoute: typeof AppAccountCredentialsRoute
@@ -6922,6 +6982,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountActivityRoute: AppAccountActivityRoute,
   AppAccountAgentsRoute: AppAccountAgentsRoute,
   AppAccountBillingRoute: AppAccountBillingRoute,
+  AppAccountChatRoute: AppAccountChatRoute,
   AppAccountConnectedAppsRoute: AppAccountConnectedAppsRoute,
   AppAccountConnectionsRoute: AppAccountConnectionsRoute,
   AppAccountCredentialsRoute: AppAccountCredentialsRoute,
@@ -7301,6 +7362,8 @@ const rootRouteChildren: RootRouteChildren = {
   IntegrationsSlackRoute: IntegrationsSlackRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
+  MobileWidgetRoute: MobileWidgetRoute,
+  MobileWidgetTokenRoute: MobileWidgetTokenRoute,
   NewsletterConfirmRoute: NewsletterConfirmRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   OauthCallbackRoute: OauthCallbackRoute,

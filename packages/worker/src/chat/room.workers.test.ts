@@ -34,6 +34,7 @@ import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { canReceiveChat, chatAccess, chatActor } from './access.ts'
 import { ChatOutbox, chatTopics } from './outbox.ts'
+import { loadChatInbox } from './person-inbox.ts'
 import { chatRoomRpc } from './room-client.ts'
 import {
 	downloadChat,
@@ -2535,4 +2536,61 @@ test('an explicit Read invitation stays view-only on re-invite, including during
 	} finally {
 		socket.close()
 	}
+})
+
+test('the inbox lists every workspace a person can chat in, newest conversation first, with their own unread count', async () => {
+	const { host, partner, as, event, command, read } = await setup()
+	const inbox = (who: typeof host) =>
+		loadChatInbox({
+			env,
+			request: new Request('https://kody.test/account/chat'),
+			user: { mcpUser: who } as unknown as Parameters<
+				typeof loadChatInbox
+			>[0]['user'],
+		})
+	const own = await writeChat(
+		{
+			env,
+			callerContext: createMcpCallerContext({
+				baseUrl: 'https://kody.test',
+				user: partner,
+				source: { kind: 'session' },
+				orgBinding: {
+					org: { id: partner.personalOrgId, slug: partner.username },
+					role: 'owner',
+				},
+			}),
+		},
+		{ type: 'create', name: 'Partner notes' },
+	)
+	if (!('room' in own)) throw Error('Expected a new room')
+	expect((await inbox(partner)).rooms.map((room) => room.name)).toEqual([
+		'Partner notes',
+	])
+	await command('host', { type: 'invite', username: partner.username })
+	await event('host', { type: 'send', text: 'Lamp is on' })
+	await writeChat(as('host'), { type: 'create', name: 'Private' })
+	const shared = await inbox(partner)
+	expect(shared.enabled).toBe(true)
+	expect(shared.rooms).toMatchObject([
+		{
+			name: 'Lighthouse',
+			orgSlug: host.username,
+			unreadCount: (await read('partner')).unreadCount,
+			latest: { text: 'Lamp is on', mine: false },
+		},
+		{ name: 'Partner notes', orgSlug: partner.username, unreadCount: 0 },
+	])
+	expect(
+		shared.workspaces.map(({ slug, canCreate }) => [slug, canCreate]).sort(),
+	).toEqual(
+		[
+			[host.username, false],
+			[partner.username, true],
+		].sort(),
+	)
+	expect(
+		(await inbox(host)).rooms.find((room) => room.name === 'Lighthouse')
+			?.latest,
+	).toMatchObject({ text: 'Lamp is on', mine: true })
 })

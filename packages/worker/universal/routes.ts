@@ -635,6 +635,7 @@ export const routes = {
 	restoreAccount: { href: () => '/restore-account' },
 	account: { href: () => '/account' },
 	accountSecurity: { href: () => '/account/security' },
+	accountChat: { href: () => '/account/chat' },
 	accountNotifications: { href: () => '/account/notifications' },
 	accountFeedback: {
 		href: (options?: SearchOptions) => withSearch('/account/feedback', options),

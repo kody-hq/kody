@@ -190,6 +190,14 @@ const accountRailItems: Array<AccountRailItem> = [
 		icon: 'shield',
 	},
 	{
+		href: routes.accountChat.href(),
+		id: 'chat',
+		label: 'Chat inbox',
+		icon: 'message',
+		experiment: true,
+		description: 'See conversations across your workspaces.',
+	},
+	{
 		href: routes.accountNotifications.href(),
 		id: 'notifications',
 		label: 'Notifications',
@@ -296,8 +304,15 @@ export function workspaceSwitchHref(
  * are reached from the avatar menu's Manage group and the Organizations page,
  * not listed here.
  */
-export function accountRailGroups(): Array<AccountRailGroup> {
-	return [{ label: null, items: accountRailItems }]
+export function accountRailGroups({
+	chat = false,
+} = {}): Array<AccountRailGroup> {
+	return [
+		{
+			label: null,
+			items: accountRailItems.filter((item) => chat || item.id !== 'chat'),
+		},
+	]
 }
 
 function overviewRailItem(orgSlug: string | null | undefined): AccountRailItem {

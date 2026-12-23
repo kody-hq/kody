@@ -24,6 +24,19 @@ CREATE TABLE IF NOT EXISTS browser_push_subscriptions (
 	updated_at TEXT NOT NULL,
 	last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS app_push_devices (
+	id TEXT PRIMARY KEY NOT NULL,
+	person_id TEXT NOT NULL,
+	app TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	environment TEXT NOT NULL,
+	token TEXT NOT NULL UNIQUE,
+	label TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	last_used_at TEXT
+);
 `
 
 export async function ensureNotificationTestSchema(db: D1Database) {

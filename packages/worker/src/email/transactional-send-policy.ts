@@ -30,10 +30,7 @@ import {
 	findNotificationRecipientUserId,
 	readNotificationCell,
 } from '#worker/notifications/preferences.ts'
-import {
-	deliverBrowserNotification,
-	type BrowserPushEnv,
-} from '#worker/push/deliver.ts'
+import { deliverPushNotification, type PushEnv } from '#worker/push/deliver.ts'
 import {
 	transactionalPasswordResetConfirmedKind,
 	transactionalPasswordResetKind,
@@ -258,7 +255,7 @@ export async function sendGatedTransactionalEmail(input: {
 	 * Bindings for web push. Pass them for every kind that offers the Browser
 	 * channel so a recipient with Browser on also gets a push.
 	 */
-	notificationEnv?: BrowserPushEnv
+	notificationEnv?: PushEnv
 	/** Path opened when the browser notification is clicked. */
 	notificationUrl?: string
 }): Promise<GatedTransactionalSendResult> {
@@ -368,7 +365,7 @@ async function applyNotificationPreferences(input: {
 	kind: NotificationKind
 	recipients: Array<string>
 	message: { subject: string }
-	notificationEnv?: BrowserPushEnv
+	notificationEnv?: PushEnv
 	notificationUrl?: string
 	fetchImpl?: typeof fetch
 }): Promise<{ recipients: Array<string>; unchecked: boolean }> {
@@ -392,7 +389,7 @@ async function applyNotificationPreferences(input: {
 			continue
 		}
 		if (pushEnv && userId) {
-			await deliverBrowserNotification(pushEnv, {
+			await deliverPushNotification(pushEnv, {
 				userId,
 				kind: input.kind,
 				title: 'Kody',

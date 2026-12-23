@@ -92,7 +92,14 @@ test('each admin screen is linked by the admin menu or belongs to one of its sec
 })
 
 test('personal settings and their detail pages have an account navigation entry', () => {
-	const account = accountRailGroups().flatMap((group) => group.items)
+	const account = accountRailGroups({ chat: true }).flatMap(
+		(group) => group.items,
+	)
+	expect(
+		accountRailGroups({ chat: false }).flatMap((group) =>
+			group.items.map((page) => page.href),
+		),
+	).not.toContain('/account/chat')
 	for (const page of account)
 		expect(resolve(page.href)).toMatchObject({
 			rail: 'account',

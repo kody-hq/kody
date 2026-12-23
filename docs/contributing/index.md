@@ -43,6 +43,7 @@ Docs for people and agents changing this repository. Served product docs live in
   published by `.github/workflows/publish-cli.yml`)
 - PR recaps: [visual-recap skill](../../.agents/skills/visual-recap/SKILL.md)
 - [Desktop Electron shell](../../packages/desktop/README.md)
+- [Phone apps](../../packages/mobile/README.md)
   ([releases](https://github.com/kody-hq/kody-desktop/releases/latest),
   [kody.codes/download](https://kody.codes/download))
 

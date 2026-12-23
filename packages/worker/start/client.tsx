@@ -91,6 +91,8 @@ function startBrowserLocationEffects(router: AnyRouter) {
 				document.activeElement?.closest('[data-file-column-browser]')
 			)
 				return
+			// The link named this element, so the page already focused it.
+			if (document.activeElement?.closest('[data-link-target]')) return
 			const target =
 				document.querySelector<HTMLElement>('[data-docs-heading]') ??
 				document.getElementById('main')
