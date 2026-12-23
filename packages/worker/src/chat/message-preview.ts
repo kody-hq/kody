@@ -6,7 +6,8 @@ import { fetchChatLinkPreview } from './link-preview.ts'
 import { readChat } from './service.ts'
 
 // Always resolve the selected link from a current, authorized history read.
-// Never put a message, URL, credential or room identity in the cache key.
+// Key the cache by the selected URL's SHA-256 digest, not the raw URL or any
+// message, credential or room identifier.
 export async function readMessagePreview(
 	ctx: Parameters<typeof readChat>[0],
 	userId: string,

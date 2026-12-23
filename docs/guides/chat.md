@@ -309,9 +309,13 @@ room cursor and unread count at the change.
 | `muted`              | Nothing. Open the room any time to read the full history.                                                                  |
 
 Use `@alex` for an account or `@team/design` for a team in the hosting
-workspace. You need `team:read` to mention a team. Only people who already have
-room access qualify. Up to 100 distinct accounts receive a mention per message.
-Mentioning someone never shares the room.
+workspace. Posting a team mention requires
+[`chat:mention_team`](../../packages/worker/src/chat/room.workers.test.ts#L1998-L2060);
+looking up the team and expanding its recipients requires
+[`team:read`](../../packages/worker/src/chat/mentions.ts#L56-L76).
+[Mention resolution](../../packages/worker/src/chat/mentions.ts#L132-L205)
+checks recipients' existing room access without granting access. Up to 100
+distinct accounts receive a mention per message.
 
 Tap a name to insert a mention at the cursor. Or type `@` and search by name,
 handle, bot profile, or team. Recent speakers appear first. If Marley and Marley
@@ -456,10 +460,11 @@ parts, `chat.media` for audio and video, and `chat.transcript` for timed speech.
 A routing package can use `filters: { room_id, has_callout: true }` on
 `chat.transcript` to run only when a caption addresses a selected bot. Check the
 exact event's `botMentions` before routing. The marker and spoken `chat.mention`
-notices require `chat:read_stream`. Subscribers without it still receive
-ordinary transcript coordinates for every matching part. Later subscribers can
-fetch earlier history on demand. Delayed events from before opt-in do not wake a
-new subscription.
+notices require `chat:read_stream`. Without it, ordinary transcript
+subscriptions still receive plain coordinates for matching parts, but
+[`has_callout: true` subscriptions don't run](../../packages/worker/src/chat/notifications.node.test.ts#L1838-L1888).
+Later subscribers can fetch earlier history on demand. Delayed events from
+before opt-in do not wake a new subscription.
 
 ## Turn a past conversation into a thread
 
@@ -515,13 +520,14 @@ kody chat send "$room" 'Dusk study' --attachment "$image"
 kody chat download "$room" "$image" --out study.png
 ```
 
-An upload stays private until its sender publishes it. Unpublished uploads
-expire after 24 hours of inactivity. Each file is limited to 1 GiB, 8,192 chunks
-and the workspace's remaining storage. `chatUpload` accepts up to 192 KiB of
-decoded bytes at an offset. Follow `nextOffset` from `chatDownload` until it is
-null, even if a read returns fewer bytes than requested. A download returns up
-to 192 KiB per read, or up to 64 KiB through MCP to fit base64 in the tool
-response.
+An upload
+[stays private until its sender publishes it](../../packages/worker/src/chat/media.workers.test.ts#L74-L126).
+Unpublished uploads expire after 24 hours of inactivity. Each file is limited to
+1 GiB, 8,192 nonempty chunks and the workspace's remaining storage. `chatUpload`
+accepts up to 192 KiB of decoded bytes at an offset. Follow `nextOffset` from
+`chatDownload` until it is null, even if a read returns fewer bytes than
+requested. A download returns up to 192 KiB per read, or up to 64 KiB through
+MCP to fit base64 in the tool response.
 
 ## Stream context from a package
 

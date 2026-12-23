@@ -15,7 +15,7 @@ const questionOrRequest =
 	/^(?:please|can you|could you|would you|will you|do you|did you|what|when|where|why|who|how|give us|tell us|summarize|recap|remind us|take notes|take a look|check|find|read|explain|look up|compare|show us|write down|help us)\b/
 
 // A bare name followed by a comma may be the start of a list. Require a
-// request or question, or an explicit greeting followed by an address.
+// request or question, or a direct address marked with a greeting or @.
 export function callsBot(text: string, handle: string) {
 	const normalized = unquoted(text)
 		.normalize('NFKD')

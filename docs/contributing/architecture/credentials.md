@@ -532,15 +532,28 @@ when resolving local bindings.
 
 The
 [approval planner](../../../packages/worker/src/credentials/legacy-migration-approvals.ts)
-records affected needs against the new serving commit. It considers an automatic
-org mapping only with
+records pending approvals for affected needs against the new serving commit. An
+automatic org mapping is a separate write. The
 [binding proof](../../../packages/worker/src/credentials/prove-legacy-migration-bindings.ts)
-from both revisions and the live credential configuration. For migrated Keys,
-the
+uses both revisions and live credential configuration. It requires completed org
+audit coverage, checks the credential and policy against the baseline date, and
+rejects unsupported operations or hosts outside the proven restriction. The
+[mapping write guard](../../../packages/worker/src/credentials/legacy-migration-approvals.ts#L439-L471)
+rechecks the serving revision, history coverage, conflicting decisions or
+mappings, and live credential policy before inserting the org mapping.
+
+The
+[history backfill](../../../packages/worker/src/credentials/credential-mapping-history-backfill.ts)
+projects audit events into mapping decisions, policy history, and migration
+outcomes. It persists a cursor for each org; run one bounded page at a time,
+resuming at `retryAt` until `complete` is true.
+
+For migrated Keys, the
 [stored restriction](../../../packages/worker/src/credentials/grandfathered-credential-binding.ts)
-contains exact hosts and a header or query injection; scoped fetch still checks
-the host and injection and the mapping does not authorize signing
-([credential client test](../../../packages/worker/src/credentials/credential-client.node.test.ts)).
+contains exact hosts and a header or query injection. The
+[credential client test](../../../packages/worker/src/credentials/credential-client.node.test.ts#L451-L533)
+shows that a binding with a header injection rejects another host, a changed
+injection, and HMAC signing.
 
 A request that uses one secret as a URL path segment and a separate Key as an
 `Authorization: Bearer` token uses a composition profile with a `path` site and

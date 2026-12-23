@@ -234,7 +234,7 @@ const chatAlerts = {
 } as const
 
 /** The outbox supplies the room-level audience. Recheck live access before
- * the standard browser sender applies account preferences and device choices. */
+ * the push sender applies account preferences and device choices. */
 export async function deliverChatAlerts(
 	input: {
 		env: Env

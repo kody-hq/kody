@@ -21,7 +21,8 @@ type Totals = {
 
 /**
  * The room serializes uploads and cleanup. Reserve against the owner's quota
- * before writing R2. Only acknowledged PUTs count as stored for billing.
+ * before writing R2. Bytes count as stored for billing after the room
+ * confirms the chunk, including an existing immutable chunk on retry.
  * An interrupted RPC leaves the local totals dirty. Resend absolute totals
  * on retry or alarm, including after the last object was deleted.
  */
