@@ -288,4 +288,32 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await box.press('Enter')
 	await expect(box).toHaveValue('Ask @field-guide ')
 	await expect(send).toBeEnabled()
+
+	// A larger default font makes the sidebars and touch targets grow, too.
+	// The enlarged buttons must still agree with the virtual scroll offsets.
+	await box.fill('')
+	await page.evaluate(() => {
+		document.documentElement.style.fontSize = '200%'
+	})
+	await expect(
+		page.getByRole('button', { name: 'Show conversations' }),
+	).toBeVisible()
+	const enlarged = (await box.boundingBox())!
+	expect(enlarged.width).toBeGreaterThan(320)
+	await box.pressSequentially('@')
+	await expect(picker).toBeVisible()
+	expect(await box.boundingBox()).toEqual(enlarged)
+	const options = picker.getByRole('option')
+	await expect(options.nth(1)).toBeVisible()
+	const first = (await options.first().boundingBox())!
+	const second = (await options.nth(1).boundingBox())!
+	expect(second.y - first.y).toBeCloseTo(first.height, 2)
+	await page.setViewportSize({ width: 320, height: 562 })
+	await expect(send).toBeInViewport({ ratio: 1 })
+	await expect(trigger).toBeInViewport({ ratio: 1 })
+	await box.press('ArrowUp')
+	await expect(active).toHaveAccessibleName(/@team\/trail-48/)
+	await expect(active).toBeInViewport({ ratio: 1 })
+	await box.press('Enter')
+	await expect(box).toHaveValue('@team/trail-48 ')
 })

@@ -173,8 +173,12 @@ function ChatWorkspace({
 						// The decorative texture can extend below a short panel.
 						'& [data-workspace-panel]::before': { display: 'none' },
 					},
-					// Leave room for the header and composer as the log grows.
-					'&:has([role="log"])': { minHeight: 'min-content' },
+					// Firefox needs a content-based flex basis to include the header
+					// and enlarged composer in the workspace's minimum height.
+					'&:has([role="log"])': {
+						flexBasis: 'auto',
+						minHeight: 'min-content',
+					},
 					'& [role="log"]': { contain: 'size', minHeight: '3rem' },
 				},
 				display: 'flex',

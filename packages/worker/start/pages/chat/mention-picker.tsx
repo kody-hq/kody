@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useVirtualizer, defaultRangeExtractor } from '@tanstack/react-virtual'
 import { footerCss } from '../../commands/styles.ts'
 import { Button } from '../../components/button.tsx'
@@ -18,7 +18,7 @@ import {
 	type MentionOption,
 	type refreshSuggestions,
 } from './mentions.tsx'
-import { Avatar, clipped, handle } from './shared.tsx'
+import { Avatar, clipped, handle, tightComposer } from './shared.tsx'
 
 // Paint matches without splitting the text. Moving a <mark> boundary on
 // every keystroke changes glyph shaping and moves the rest of the name.
@@ -49,9 +49,8 @@ function highlightMatches(root: HTMLElement, name: string, query: string) {
 	}
 }
 
-const rowHeight = 56
-
-function reveal(node: HTMLElement, top: number) {
+function reveal(node: HTMLElement, index: number, rowHeight: number) {
+	const top = index * rowHeight
 	if (top < node.scrollTop) node.scrollTop = top
 	else if (top + rowHeight > node.scrollTop + node.clientHeight)
 		node.scrollTop = top + rowHeight - node.clientHeight
@@ -77,6 +76,7 @@ export function MentionPicker({
 	const shortcuts = useRef<HTMLDivElement>(null)
 	const { options, query } = suggestions
 	const total = options.length
+	const [rowHeight, setRowHeight] = useState(56)
 	// The virtualizer is mutable. Only this render reads it, and the rows
 	// passed to children are plain values.
 	// oxlint-disable-next-line react/incompatible-library -- keep this hook outside compiler memoization
@@ -95,6 +95,9 @@ export function MentionPicker({
 			return indices
 		},
 	})
+	useLayoutMeasure(() => {
+		rows.measure()
+	}, [rows, rowHeight])
 	const items = rows.getVirtualItems()
 	const highlight = prefix + '-mention-match'
 	useLayoutMeasure(() => {
@@ -116,19 +119,20 @@ export function MentionPicker({
 					pane.getBoundingClientRect().top,
 				window.visualViewport?.offsetTop ?? 0,
 			)
+			// Text zoom can make each button taller. Use its rendered size
+			// for both the virtual offsets and the keyboard scroll distance.
+			const active = node.querySelector<HTMLElement>('[aria-selected="true"]')
+			const height = active?.offsetHeight || rowHeight
+			if (height !== rowHeight) setRowHeight(height)
 			const available =
 				field.getBoundingClientRect().top -
 				top -
 				24 -
 				(hints?.offsetHeight ?? 0)
 			node.style.maxHeight =
-				Math.max(rowHeight, Math.min(5 * rowHeight, available)) + 'px'
-			const active = node.querySelector<HTMLElement>('[aria-selected="true"]')
+				Math.max(height, Math.min(5 * height, available)) + 'px'
 			if (active)
-				reveal(
-					node,
-					(Number(active.getAttribute('aria-posinset')) - 1) * rowHeight,
-				)
+				reveal(node, Number(active.getAttribute('aria-posinset')) - 1, height)
 		}
 		size()
 		const observer = new ResizeObserver(size)
@@ -143,12 +147,12 @@ export function MentionPicker({
 			window.visualViewport?.removeEventListener('resize', size)
 			window.visualViewport?.removeEventListener('scroll', size)
 		}
-	}, [])
+	}, [rowHeight])
 	useLayoutMeasure(() => {
 		const node = list.current
 		if (!node) return
-		reveal(node, selected * rowHeight)
-	}, [selected, query, total])
+		reveal(node, selected, rowHeight)
+	}, [selected, query, total, rowHeight])
 	return (
 		<div
 			css={{
@@ -224,7 +228,9 @@ export function MentionPicker({
 								aria-disabled={unavailable}
 								aria-posinset={index + 1}
 								aria-setsize={total}
-								style={{ transform: 'translateY(' + start + 'px)' }}
+								// Button animates transform for presses. A new search or
+								// row size must move the option into place immediately.
+								style={{ translate: '0 ' + start + 'px' }}
 								aria-label={[name, label, tag + owner]
 									.filter(Boolean)
 									.join(' · ')}
@@ -249,9 +255,10 @@ export function MentionPicker({
 									display: 'flex',
 									alignItems: 'center',
 									justifyContent: 'flex-start',
-									height: rowHeight,
+									height: 'max(56px, 3.5rem)',
 									padding: spacing.sm,
 									gap: spacing.md,
+									[tightComposer]: { padding: spacing.xs, gap: spacing.xs },
 									textAlign: 'start',
 									borderRadius: radius.md,
 									color: colors.text,
@@ -304,6 +311,9 @@ export function MentionPicker({
 															: colors.textMuted,
 													fontSize: typography.fontSize.xs,
 													fontWeight: 550,
+													[tightComposer]: unavailable
+														? {}
+														: { display: 'none' },
 												}}
 											>
 												{label}
@@ -327,6 +337,7 @@ export function MentionPicker({
 									css={{
 										color: colors.primaryText,
 										visibility: active && !unavailable ? 'visible' : 'hidden',
+										[tightComposer]: { display: 'none' },
 										paddingInline: spacing.xs,
 									}}
 								>
@@ -344,7 +355,9 @@ export function MentionPicker({
 					...footerCss,
 					justifyContent: 'space-between',
 					paddingBottom: spacing.xs,
-					'@container composer (max-width: 390px)': { display: 'none' },
+					'@container composer (max-width: max(390px, 24.375rem))': {
+						display: 'none',
+					},
 					'@media (pointer: coarse), (max-height: 480px)': { display: 'none' },
 					'& span': { display: 'flex', alignItems: 'center', gap: spacing.xs },
 					'& kbd': {

@@ -50,8 +50,19 @@ export const chatHeader: CSSObject = {
 	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 }
-export const narrowChat = '@container chat (max-width: 700px)'
-export const compactChat = '@container chat (max-width: 1000px)'
+// The sidebars have rem minimum widths. Fold them away before enlarged
+// text leaves too little room for the conversation and its composer.
+export const narrowChat = '@container chat (max-width: max(700px, 43.75rem))'
+export const compactChat = '@container chat (max-width: max(1000px, 62.5rem))'
+
+export const tightComposer = '@container composer (max-width: 19rem)'
+// Keep all six icon controls reachable even with enlarged text.
+export const tightToolbar: CSSObject = {
+	[tightComposer]: {
+		gap: 0,
+		'& button': { minWidth: 44, minHeight: 44 },
+	},
+}
 
 // Chat-specific toolbar glyphs use the same stroke weight as the shared icons.
 const glyphs = {

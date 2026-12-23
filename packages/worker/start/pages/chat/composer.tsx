@@ -54,6 +54,7 @@ import {
 	handle,
 	muted,
 	narrowChat,
+	tightToolbar,
 	useChatTask,
 } from './shared.tsx'
 
@@ -362,8 +363,13 @@ export function Composer({
 		const position = insertedCaret.current
 		insertedCaret.current = null
 		if (!node) return
-		node.style.height = 'auto'
-		node.style.height = `${node.scrollHeight + 2}px`
+		// Native sizing follows line wrapping on resize without forcing layout
+		// on every edit. Older browsers still need a measured multiline draft.
+		if (!CSS.supports('field-sizing: content')) {
+			node.style.height = 'auto'
+			if (node.scrollHeight > node.clientHeight)
+				node.style.height = `${node.scrollHeight + 2}px`
+		}
 		if (position !== null) {
 			node.focus({ preventScroll: true })
 			node.setSelectionRange(position, position)
@@ -1007,6 +1013,12 @@ export function Composer({
 						}
 					}}
 					css={{
+						fieldSizing: 'content',
+						'&::placeholder': {
+							whiteSpace: 'nowrap',
+							overflow: 'hidden',
+							textOverflow: 'ellipsis',
+						},
 						minHeight: '2.8rem',
 						maxHeight: 'min(22dvh, 12rem)',
 						resize: 'none',
@@ -1029,8 +1041,14 @@ export function Composer({
 					}}
 				/>
 			) : null}
-			<Inline key="actions" justify="between" gap="xs" wrap={recording}>
-				<Inline gap="xs" wrap={recording}>
+			<Inline
+				key="actions"
+				justify="between"
+				gap="xs"
+				wrap={recording}
+				css={tightToolbar}
+			>
+				<Inline gap="xs" wrap={recording} css={tightToolbar}>
 					{!recording ? (
 						<>
 							{canUpload ? (
@@ -1102,7 +1120,9 @@ export function Composer({
 						...clipped,
 						flex: 1,
 						textAlign: 'end',
-						'@container composer (max-width: 560px)': { display: 'none' },
+						'@container composer (max-width: max(560px, 35rem))': {
+							display: 'none',
+						},
 						'@media (pointer: coarse)': { display: 'none' },
 					}}
 				>

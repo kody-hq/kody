@@ -58,6 +58,7 @@ import {
 	heading,
 	muted,
 	narrowChat,
+	tightToolbar,
 	useChatTask,
 } from './shared.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
@@ -335,6 +336,7 @@ export function Conversation({
 						gap="xs"
 						css={{
 							...chatHeader,
+							...tightToolbar,
 							flexShrink: 0,
 							[narrowChat]: { paddingInline: spacing.sm },
 						}}
