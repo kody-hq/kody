@@ -112,8 +112,8 @@ export async function readChatRoomExportPage(
 	}
 }
 
-// Like StorageRunner, the one-shot file includes one bounded page per
-// object. The chunked interface can continue from the same event sequence.
+// The one-shot file includes one bounded page per exported room. A truncation
+// warning gives the cursor for continuing through the chat_rooms section.
 export async function exportChatRooms(
 	input: ExportOwner & {
 		directory: ReadonlyArray<Record<string, unknown>>

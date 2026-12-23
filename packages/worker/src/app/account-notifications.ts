@@ -1,5 +1,5 @@
 /**
- * Account Notifications settings and browser devices. See
+ * Account Notifications settings, browser subscriptions, and app push devices. See
  * `notifications/preferences.ts` for preference checks used at send time.
  */
 import type {

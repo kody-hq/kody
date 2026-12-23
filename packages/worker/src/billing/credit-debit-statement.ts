@@ -3,9 +3,8 @@ import {
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
 
-/** The prior month or another sweep may already have spent the last credit.
- * Match the org columns used for the original entitlement, too. A plan change
- * during the meter read must never debit a now-ineligible wallet. */
+/** Debit a positive balance for a live org whose entitlement inputs match
+ * the original read. Chat also requires the preceding progress write to win. */
 export function debitFundedWallet(input: {
 	db: D1Database
 	userId: string

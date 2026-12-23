@@ -229,25 +229,28 @@ or R2 bytes. The `account` domain is the complete chunked interface:
   right call.
 - `accountExportSection` pages one section:
 
-| Section          | Source                                                                                                                                                                                                           |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `d1_table`       | Bounded `COUNT(*)` for manifests; rows keyset-paged by `rowid` after an opaque cursor with SQL `LIMIT`.                                                                                                          |
-| `storage_runner` | `storage_id` via `StorageRunner.exportStorage({ pageSize, startAfter })`, the primary DO migration surface.                                                                                                      |
-| `user_meter`     | `UserMeter.exportCounters`, keyset by UTC `day` and `resource`; first page only (no `startAfter`) adds `storageBytesState`, sanitized `deletionState`, `inboundConnectionLastUsed` (`null` later), counted once. |
-| `mailbox`        | `Mailbox.exportMailbox` (prefixed cursors), counts via `countMailbox`. Sole USER email export; D1 has no duplicate graph. `email_message_retention_retries` excluded.                                            |
-| `run_records`    | `RunLog.exportRuns`: one cursor pages runs, then ledger rows, then each dedicated phase (workflow projections, job-run observability, package run successes, activation milestones).                             |
-| `file_store`     | `FileStore.exportMetadata`: catalog, revision manifests, collaboration and public-link state. No bytes.                                                                                                          |
-| `chat_rooms`     | The count is rooms. Each page contains one `{roomId, events}` item with up to 100 events. The cursor continues from the last event sequence or starts the next room.                                             |
-| `r2_object`      | Raw MIME, attachments, avatars, icons, file revisions and published chat media. Each call returns at most one 256 KiB `contentBase64` chunk plus an opaque cursor.                                               |
+| Section          | Source                                                                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `d1_table`       | Bounded `COUNT(*)` for manifests; rows keyset-paged by `rowid` after an opaque cursor with SQL `LIMIT`.                                                                                                                    |
+| `storage_runner` | `storage_id` via `StorageRunner.exportStorage({ pageSize, startAfter })`, the primary DO migration surface.                                                                                                                |
+| `user_meter`     | `UserMeter.exportCounters`, keyset by UTC `day` and `resource`; first page only (no `startAfter`) adds `storageBytesState`, sanitized `deletionState`, `inboundConnectionLastUsed` (`null` later), counted once.           |
+| `mailbox`        | `Mailbox.exportMailbox` (prefixed cursors), counts via `countMailbox`. Sole USER email export; D1 has no duplicate graph. `email_message_retention_retries` excluded.                                                      |
+| `run_records`    | `RunLog.exportRuns`: one cursor pages runs, then ledger rows, then each dedicated phase (workflow projections, job-run observability, package run successes, activation milestones).                                       |
+| `file_store`     | `FileStore.exportMetadata`: catalog, revision manifests, collaboration and public-link state. No bytes.                                                                                                                    |
+| `chat_rooms`     | The count is rooms. Each nonempty page contains one `{roomId, events}` item; the room limits pages to 100 events and can stop earlier on bytes. The cursor continues from the last event sequence or starts the next room. |
+| `r2_object`      | Raw MIME, attachments, avatars, icons, file revisions and published chat media. Each call returns at most one 256 KiB `contentBase64` chunk plus an opaque cursor.                                                         |
 
 - **Chat.** The
   [directory and history export](../../../../packages/worker/src/account/chat-export.ts)
   covers live rooms hosted by the personal org. Direct messages also require the
   exporting person to be one of the two participants. The `d1.chat_rooms`
-  directory and Chat user grants redact other people's stable ids.
-  `ChatRoom.exportMediaPage` identifies published media chunks in Kody's
-  `FILE_BLOBS` bucket. Temporary uploads stay private. Continue while
-  `truncated` is true even if the page contains no media. The
+  directory and Chat user grants redact other people's stable ids. The one-shot
+  account file starts at the first event in each exported room and includes one
+  bounded page per room. Its truncation warning gives the cursor for continuing
+  with the `chat_rooms` export section. `ChatRoom.exportMediaPage` identifies
+  published media chunks in Kody's `FILE_BLOBS` bucket. Temporary uploads stay
+  private. Continue while `truncated` is true even if the page contains no
+  media. The
   [lifecycle tests](../../../../packages/worker/src/account/chat-lifecycle.node.test.ts)
   cover visibility, pagination and purge retries. The
   [Workers test](../../../../packages/worker/src/account/chat-lifecycle.workers.test.ts)

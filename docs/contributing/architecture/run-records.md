@@ -222,10 +222,15 @@ machines (`context:<id>`), and CLI local runs (`local`).
   `run_log_meta.execution_counts_since`.
 - **Read-only capabilities:** `runExecutionCounts` (`job:read`, org-scoped)
   reads one org's lifetime and daily/monthly totals directly from its RunLog DO.
-  `adminPlatformExecutionCounts` (site-admin only) reads a content-free hourly
-  KV snapshot (`admin-platform-execution-counts:v1`, refreshed in the
-  `usage_aggregation` scheduled lane) that strips org IDs and machine context
-  IDs.
+  [`adminPlatformExecutionCounts`](../../../packages/worker/src/mcp/capabilities/admin/admin-platform-execution-counts.ts)
+  is a site-admin capability. It reads the content-free hourly KV snapshot
+  (`admin-platform-execution-counts:v1`). It rebuilds the snapshot on a cache
+  miss or with `refresh: true`. The
+  [snapshot builder](../../../packages/worker/src/admin/platform-execution-counts-snapshot.ts)
+  runs in the `usage_aggregation` scheduled lane and on demand. It aggregates up
+  to 1,500 live orgs per refresh, retains 90 UTC days and 24 UTC months of
+  buckets alongside lifetime totals, and reports an incomplete snapshot if the
+  refresh hits the org cap with more orgs remaining or misses any org reads.
 
 ## Invariant: state vs history
 

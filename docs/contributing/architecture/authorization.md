@@ -96,6 +96,12 @@ format is rebuilt. The per-request memo also checks grant expiry.
 orgs, returning results in input order. Profile grants narrow access in the
 separate profile-chain step, not in the person's compile.
 
+The Member preset includes `chat:create` and `chat:dm` independently of the
+member creation switches. After adding a room creator grant, the
+[Chat directory](../../../packages/worker/src/chat/directory.ts) calls
+`invalidateRequestPermissions` to clear the effective permissions and both live
+and cached compile entries in the current request memo.
+
 **Member permissions.** A team org's `members_can_create_packages` (default off)
 and `members_can_create_credentials` (default on) columns on `orgs` add
 `package:create` and `secret:create` + `integration:create` to every Member's
@@ -156,6 +162,14 @@ grants live on `/@<slug>/-/grants/team/<teamId>` and
 `/@<slug>/-/grants/everyone`; bulk removal (`revokeOrganizationGrants`) checks
 each grant like `accessRevoke` and reports per-grant results. A denial for one
 of the org-wide reads says so.
+
+The [org Grants loader](../../../packages/worker/src/app/handlers/org-grants.ts)
+includes Chat room grants when
+[the room filter](../../../packages/worker/src/orgs/chat-grant-targets.ts) finds
+a live, non-DM room and the Chat-enabled viewer has `chat:read` or
+`chat:manage_access` on it. An outside collaborator appears in the grouped
+people list only if they have a direct grant among the filtered rows. The revoke
+action requires `member:write` and rechecks resource-level access.
 
 **Org-wide package and app manage.** An `org` grant may also carry
 `orgWideManagePermissions` (`packages/shared/src/grant-presets.ts`): the
@@ -397,10 +411,20 @@ const visible = packages.filter((pkg) =>
   `wrong_org` unless the request is bound to that org (as a member or through a
   grant).
 
-The profile comes from `request.credential.profileId` and its frozen
-`profileChain`. Automation keeps the profile of the credential that enabled the
+The profile comes from `request.credential.profileId`. The
+[profile access loader](../../../packages/worker/src/authorization/authorize.ts)
+uses the credential's `profileChain` as a hint to prefetch grants, then checks
+the live chain. It uses prefetched grants only if the profile IDs match the live
+chain in order. Automation keeps the profile of the credential that enabled the
 job or webhook (`enabler_profile_id`), and a run started by another run keeps
 its starter's profile. Read the profile there, never from wire input.
+
+[`allowsPermission`](../../../packages/worker/src/authorization/authorize.ts)
+uses the same denial checks as `checkPermission` but returns a boolean for list
+and picker filtering. A
+[Chat denial](../../../packages/worker/src/authorization/authorize.node.test.ts)
+uses the room's label only when the effective request can read or manage access
+to the room.
 
 ### Surfaces declare their permission
 

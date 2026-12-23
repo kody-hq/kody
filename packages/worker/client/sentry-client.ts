@@ -25,15 +25,15 @@ import {
 } from '#universal/sentry-config.ts'
 
 /**
- * Browser-side Sentry bootstrap: schedules a lazy load of `@sentry/browser`
+ * Browser-side Sentry bootstrap: schedules the caller's lazy SDK loader
  * (error capture plus error-only Session Replay) so the SDK stays out of the
  * critical-path entry chunk. Keep this on marketing pages too — unused-JS
  * PSI noise is worth the error/replay coverage.
  *
  * Privacy defaults are strict on purpose — Kody sessions contain personal
- * assistant content (chats, email, secrets pages), so all text is masked and
- * all media blocked in replays, no session-based recording happens (only the
- * ~60s buffer around an error is uploaded), and no PII is attached. Envelopes
+ * assistant content (chats, email, secrets pages). Replay masks text, blocks
+ * media, and uses error sampling; it is disabled on claim pages. The SDK's
+ * default PII collection is off. Envelopes
  * go through the same-origin `/sentry-tunnel` route, so the first-party CSP
  * (`connect-src 'self'`) stays unchanged.
  *

@@ -5,8 +5,9 @@ Each person picks which notification kinds reach them on which channel from
 
 The
 [account settings service](../../../packages/worker/src/app/account-notifications.ts)
-loads those choices, applies edits, and registers or replaces browser
-subscriptions. Delivery uses the separate [send-time check](#the-one-check).
+loads those choices, browser devices, and phones. It applies preference edits,
+registers or replaces browser subscriptions, and registers, toggles or removes
+app push devices. Delivery uses the separate [send-time check](#the-one-check).
 
 ## Model
 

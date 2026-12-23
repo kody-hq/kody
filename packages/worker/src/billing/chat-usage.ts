@@ -15,9 +15,9 @@ export function initializeChatUsage(sql: SqlStorage) {
 }
 
 /**
- * Run alongside the allocation change in UserMeter's transaction. Each
- * positive confirmed delta is one successful chunk PUT. A reservation,
- * duplicate acknowledgement or DELETE incurs no operation charge.
+ * Record reads or a confirmed allocation change. UserMeter records allocation
+ * changes in the same transaction and counts a positive stored-byte delta as
+ * one PUT. Reservations, duplicate acknowledgements and deletes add no writes.
  */
 export function recordChatUsage(
 	sql: SqlStorage,

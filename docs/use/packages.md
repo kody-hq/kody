@@ -15,12 +15,11 @@ In the web UI, the workspace list is **Repositories** (`/@slug/-/repositories`).
 It shows plain repositories and packages together. A **repository** is the git
 home; a **package** is a repository with a Kody package manifest. The API, CLI,
 and ids keep names like `packageList`, `packageSave`, and
-`guide:package_authoring`. Looking for Packages in the UI? Open
-**Repositories**. Hosted apps (`kody.app.entry`) also appear on **Apps**
-(`/@slug/-/apps`); packages without an app stay on Repositories only. The public
-catalog at `/community` is titled **Public packages**; back links name that page
-when you leave someone else's listing. Your own package pages link back to
-**Repositories**.
+`guide:package_authoring`. For package work, open **Library → All work**
+(`/@slug/-/library`). Hosted apps (`kody.app.entry`) also appear on **Library →
+Apps** (`/@slug/-/apps`). The public catalog at `/community` is titled **Public
+packages**; back links name that page when you leave someone else's listing.
+Your own package pages link back to **Repositories**.
 
 Packages are not integrations or MCP servers. See
 [Packages, integrations, and MCP servers](../guides/packages-integrations-mcp.md)
@@ -916,6 +915,10 @@ recipient in that org; package code cannot call it
 Bundles hold up to 100 items for 30 days. Paused publishes with others waiting
 also return **`approval_bundle_url`**. Recipients use
 [Approve all](#how-approve-all-runs) or per-item **Approve** / **Deny**.
+
+**Waiting → Recent approval requests** lists review links from the last 30 days
+for the signed-in person in the current workspace, newest first, ten at a time
+([listing tests](../../packages/worker/src/approval-bundles/approval-bundles.node.test.ts)).
 
 ### How Approve all runs
 

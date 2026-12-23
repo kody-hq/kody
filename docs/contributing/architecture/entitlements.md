@@ -192,17 +192,30 @@ local CPU, DO duration, RunLog rows and email are never debited. Nobody is
 invoiced for overage. See
 [ADR 0109](../decisions/0109-bill-customer-code-cpu.md).
 
-**Chat attachments.** The same sweep settles `chat_r2` for the host org after
-each month's compute debit. UserMeter records successful chunk reads and writes,
-the daily peak stored bytes and the closing balance. Idle days inherit the last
-closing balance.
+**Chat attachments.**
+[UserMeter's Chat usage table](../../../packages/worker/src/billing/chat-usage.ts)
+records successful chunk reads and writes, daily peak stored bytes, and the
+closing balance. It retains the current and prior UTC months plus the last
+earlier closing balance. Charge calculation fills idle days from the last
+closing balance without writing daily rows.
 [Chat rates](../../guides/credits-and-usage.md#chat-attachments) apply to the
-monthly total, rounded down to whole microdollars. The progress row stores that
-cumulative cost. D1 checks the plan and positive balance at each debit, so a
-prior month that exhausts the wallet leaves the next month uncharged. Funding
-and eligibility changes, including delayed welcome credits and admin-eligible
-gifts or referrals, account for prior usage before the wallet becomes spendable.
-Chat charges stay at org level.
+monthly total, rounded down to whole microdollars. The same sweep appends
+[`chat_r2` settlement](../../../packages/worker/src/billing/chat-charges.ts) to
+each month's compute debit batch. The progress row stores cumulative cost; the
+Chat wallet update requires the batch to advance from its expected starting
+point. The
+[shared wallet update](../../../packages/worker/src/billing/credit-debit-statement.ts)
+checks that the org is live, its entitlement inputs still match, and the balance
+is positive before debiting. A prior month that exhausts the wallet leaves the
+next month uncharged.
+
+The [wallet baseline](../../../packages/worker/src/billing/credit-wallet.ts)
+accounts for earlier usage before an empty wallet is funded or a wallet becomes
+eligible, including through delayed welcome credits. A Pro gift or referral
+applies that baseline when it unlocks a wallet from Free, not when it extends an
+active overlay. Monthly Credits totals sum committed Chat debits across the full
+UTC month independently of the ten recent ledger rows. Chat charges stay at org
+level.
 
 **Org budgets.** One Analytics Engine query supplies the monthly totals and each
 member's and automation's share of those totals. The sweep splits each meter's
