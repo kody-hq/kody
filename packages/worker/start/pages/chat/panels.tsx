@@ -166,9 +166,8 @@ export function ChatSplitter({ panel }: { panel: Panel }) {
 				width: left ? 10 : 8,
 				zIndex: 2,
 				// Keep the visible rule slimmer than its hit area.
-				'&:hover, &:active, &:focus-visible': {
+				'&:hover, &:active': {
 					background: 'transparent',
-					outline: 'none',
 					'&::after': {
 						content: '""',
 						position: 'absolute',
@@ -177,6 +176,10 @@ export function ChatSplitter({ panel }: { panel: Panel }) {
 						width: 2,
 						background: colors.primaryText,
 					},
+				},
+				'&:focus-visible': {
+					outline: `2px solid ${colors.primaryText}`,
+					outlineOffset: -2,
 				},
 				...(panel === 'thread'
 					? { [singlePaneChat]: { display: 'none' } }
