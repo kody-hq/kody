@@ -14,7 +14,7 @@ import { useResourceLifetime } from '../lib/primitives.ts'
 import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { accountManagementNarrowMq } from './account-management-link-nav.tsx'
-import { trackChatViewport } from './chat/scroll.ts'
+import { ChatFrame, ChatSplitter } from './chat/panels.tsx'
 import { ChatDrafts } from './chat/drafts.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { readChatPage } from './chat/read.ts'
@@ -58,6 +58,7 @@ export function ChatExperiment() {
 type ChatPageProps = {
 	orgSlug: string
 	roomId?: string
+	opening?: boolean
 	focus?: string
 	canCreate: boolean
 	canDirect: boolean
@@ -66,7 +67,7 @@ type ChatPageProps = {
 	/** Drafts that outlive this page. Without them, leaving Chat clears drafts. */
 	keptDrafts?: ChatDrafts
 	onDirectoryChange?: () => Promise<void>
-	selectRoom: (roomId: string | undefined) => void
+	selectRoom: (roomId: string | undefined, leftRoom?: string) => void
 	liveControls?: (snapshot: ChatSnapshot) => ReactNode
 	renderRecording?: RecordingRenderer
 }
@@ -75,15 +76,10 @@ export function ChatPage(props: ChatPageProps) {
 	return <ChatWorkspace key={props.orgSlug} {...props} />
 }
 
-function trackWorkspace(chat: HTMLElement | null) {
-	return trackChatViewport(
-		chat?.closest<HTMLElement>('[data-workspace-content]') ?? null,
-	)
-}
-
 function ChatWorkspace({
 	orgSlug,
 	roomId,
+	opening,
 	focus,
 	canCreate,
 	canDirect,
@@ -154,15 +150,16 @@ function ChatWorkspace({
 	const showConversations = () =>
 		inApp ? selectRoom(undefined) : setShowRooms(true)
 	const hasRooms = listing.rooms.length > 0
+	// Keep the workspace drafts mounted across automatic room selection.
+	if (opening) return <LoadingIndicator label="Opening conversation" />
 	return (
-		<section
-			ref={trackWorkspace}
-			aria-label="Kody Chat"
-			data-app-immersive={room ? 'room' : undefined}
+		<ChatFrame
+			room={room}
 			css={{
 				containerName: 'chat',
 				containerType: 'inline-size',
 				isolation: 'isolate',
+				'&:has([role="separator"]:focus)': { '--chat-panel-duration': '0ms' },
 				position: 'relative',
 				width: '100%',
 				minWidth: 0,
@@ -215,7 +212,8 @@ function ChatWorkspace({
 						flexShrink: 0,
 						...(room
 							? {
-									width: 'clamp(12.5rem, 20%, 16rem)',
+									position: 'relative',
+									width: 'var(--chat-rooms, clamp(12.5rem, 20%, 16rem))',
 									background: colors.background,
 									borderInlineEnd: `1px solid ${colors.borderSubtle}`,
 									[narrowChat]: { display: 'none' },
@@ -230,6 +228,7 @@ function ChatWorkspace({
 					}}
 				>
 					<ConversationList {...navigation} />
+					{room ? <ChatSplitter panel="rooms" /> : null}
 				</div>
 			) : null}
 			{room ? (
@@ -257,7 +256,7 @@ function ChatWorkspace({
 									),
 						}))
 						void onDirectoryChange?.()
-						selectRoom(undefined)
+						selectRoom(undefined, room)
 					}}
 					onUnread={unreadChanged}
 					liveControls={liveControls}
@@ -339,7 +338,7 @@ function ChatWorkspace({
 					}}
 				/>
 			) : null}
-		</section>
+		</ChatFrame>
 	)
 }
 

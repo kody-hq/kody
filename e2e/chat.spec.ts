@@ -1177,6 +1177,14 @@ test('room and DM drafts stay separate while switching and filtering conversatio
 	await lantern.click()
 	await expect(message).toBeFocused()
 	await expect(page.getByRole('log')).not.toContainText('Private draft')
+	const roomUrl = page.url()
+	await nav.getByRole('button', { name: new RegExp(peer.username) }).click()
+	await expect(message).toHaveValue('Private draft')
+	const dmUrl = page.url()
+	await page.goto('/@' + owner.username + '/-/chat')
+	await expect(page).toHaveURL(dmUrl)
+	await page.goto(roomUrl)
+	await expect(message).toHaveAttribute('placeholder', 'Message #Lantern Cove')
 })
 test('editing messages keeps room and thread drafts separate', async ({
 	page,
@@ -1407,4 +1415,114 @@ test('thread opening and closing keep the transcript pinned and the drawer at it
 	await expect(composer).toBeHidden()
 	await panel.getByRole('button', { name: 'Close thread' }).click()
 	await expect(composer).toBeVisible()
+})
+
+test('Chat restores the selected conversation and independent panel sizes', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'panels-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	optIntoExperiments(owner.email)
+	await login({ ...owner, mode: 'login' })
+	await page.setViewportSize({ width: 1520, height: 820 })
+	const index = '/@' + username + '/-/chat'
+	await page.goto(index)
+	await waitForClientHydration(page)
+	const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+	const nav = page.getByRole('navigation', { name: 'Conversations' })
+	const dialog = page.getByRole('dialog')
+	for (const name of ['Copper', 'Slate']) {
+		await page.getByRole('button', { name: 'Create room', exact: true }).click()
+		await dialog.getByLabel('Room name').fill(name)
+		await dialog.getByRole('button', { name: 'Create room' }).click()
+		await expect(composer).toHaveAttribute('placeholder', 'Message #' + name)
+	}
+	const first = await nav.locator('[data-conversation]').first().innerText()
+	const other = first.includes('Slate') ? 'Copper' : 'Slate'
+	await nav.getByRole('button', { name: other }).click()
+	await expect(composer).toHaveAttribute('placeholder', 'Message #' + other)
+	const selected = page.url()
+	const separator = (name: string) =>
+		page.getByRole('separator', { name: 'Resize ' + name })
+	const width = (target: ReturnType<typeof separator>) =>
+		target.evaluate((node) => node.clientWidth)
+	async function drag(name: string, dx: number) {
+		const handle = separator(name)
+		await expect(handle).toBeVisible()
+		const box = (await handle.boundingBox())!
+		const x = box.x + box.width / 2,
+			y = box.y + box.height / 2
+		await page.mouse.move(x, y)
+		await page.mouse.down()
+		await page.mouse.move(x + dx, y, { steps: 6 })
+		await page.mouse.up()
+	}
+	const listWidth = await width(nav)
+	await drag('conversations', 48)
+	await expect.poll(() => width(nav)).toBe(listWidth + 48)
+	const show = page.getByRole('button', { name: 'Show participants' })
+	await show.click()
+	const people = page.getByRole('complementary', { name: 'Room participants' })
+	const peopleWidth = await width(people)
+	await drag('participants', -50)
+	await expect.poll(() => width(people)).toBe(peopleWidth + 50)
+	await separator('participants').press('ArrowRight')
+	await expect.poll(() => width(people)).toBe(peopleWidth + 34)
+	await composer.fill('Resizable panels')
+	await composer.press('Enter')
+	const article = page.getByRole('article').first()
+	const open = async () => {
+		await article.hover()
+		await article.getByRole('button', { name: /Start a thread/ }).click()
+		await expect(dialog).toBeInViewport({ ratio: 1 })
+	}
+	await open()
+	const threadWidth = await width(dialog)
+	await drag('thread', -40)
+	await expect.poll(() => width(dialog)).toBe(threadWidth + 40)
+	await composer.fill('Keep my draft')
+	await separator('thread').press('End')
+	await expect
+		.poll(() =>
+			width(page.getByRole('region', { name: 'Conversation', exact: true })),
+		)
+		.toBeGreaterThanOrEqual(290)
+	await expect(composer).toHaveValue('Keep my draft')
+	await separator('thread').dblclick()
+	await expect.poll(() => width(dialog)).toBe(threadWidth)
+	await drag('thread', -40)
+	await dialog.getByRole('button', { name: 'Close thread' }).click()
+	await expect.poll(() => width(people)).toBe(peopleWidth + 34)
+	await page.getByRole('link', { name: 'Chat Experiment' }).click()
+	await expect(composer).toHaveValue('Keep my draft')
+	await page.goto('/@' + username)
+	await waitForClientHydration(page)
+	await page.getByRole('link', { name: 'Chat Experiment' }).click()
+	await expect(page).toHaveURL(selected)
+	await expect.poll(() => width(nav)).toBe(listWidth + 48)
+	await show.click()
+	await expect.poll(() => width(people)).toBe(peopleWidth + 34)
+	await open()
+	await expect.poll(() => width(dialog)).toBe(threadWidth + 40)
+	await page.setViewportSize({ width: 390, height: 780 })
+	await expect(
+		page.getByRole('separator', {
+			name: /Resize (conversations|thread|participants)/,
+		}),
+	).toHaveCount(0)
+	await page.setViewportSize({ width: 1520, height: 820 })
+	await page.evaluate(() => {
+		for (const k of Object.keys(localStorage))
+			if (k.startsWith('kody.chat.last.')) localStorage.removeItem(k)
+	})
+	await page.goto(index)
+	await expect(nav.locator('[data-conversation]').first()).toHaveAttribute(
+		'aria-current',
+		'page',
+	)
 })

@@ -2,7 +2,10 @@ import { createFileRoute, notFound } from '@tanstack/react-router'
 import { parseChatFocus } from '#universal/chat-focus.ts'
 import { parseUuid } from '#universal/uuid.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
-import { useResourceLifetime } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
@@ -26,8 +29,9 @@ const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
 	validateSearch: (
 		search: Record<string, unknown>,
-	): { room?: string; focus?: string } => ({
+	): { room?: string; focus?: string; left?: string } => ({
 		room: parseUuid(search.room),
+		left: parseUuid(search.left),
 		focus:
 			typeof search.focus === 'string' && parseChatFocus(search.focus)
 				? search.focus
@@ -84,6 +88,10 @@ function EnabledChat({
 	const { actorKey, pageQueryInput, queryClient } = Route.useRouteContext()
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
+	const { left } = Route.useSearch()
+	const key = actorKey
+		? 'kody.chat.last.' + JSON.stringify([actorKey, orgSlug])
+		: null
 	// Each cached room includes a copy of the directory. After a write, the
 	// destination loader must not reuse an older list or deleted room.
 	const invalidateRooms = usePageInvalidation(['loadChatPage', 'listChat'], {
@@ -121,6 +129,45 @@ function EnabledChat({
 			worker?.removeEventListener('message', receive)
 		}
 	}, [refresh])
+	const rooms =
+		directory.data && directory.dataUpdatedAt >= dataUpdatedAt
+			? directory.data.rooms
+			: data.rooms
+	// Leaving keeps read access. Don't automatically rejoin the room on exit.
+	const first =
+		rooms.find((item) => item.id !== left && item.kind === 'room') ??
+		rooms.find((item) => item.id !== left)
+	// A background tab refreshing unread counts must not become the last room.
+	const active = data.snapshot?.room.id
+	useResourceLifetime(() => {
+		if (!key || !active || active !== roomId) return () => {}
+		const remember = () => {
+			try {
+				localStorage.setItem(key, active)
+			} catch {
+				// The directory still works when storage is unavailable.
+			}
+		}
+		if (!document.hidden) remember()
+		window.addEventListener('focus', remember)
+		return () => window.removeEventListener('focus', remember)
+	}, [active, roomId, key])
+	useExternalInstanceSync(() => {
+		if (roomId || !first) return
+		let recent: string | null = null
+		try {
+			if (key) recent = localStorage.getItem(key)
+		} catch {
+			// Use the first conversation in display order.
+		}
+		const target =
+			rooms.find((item) => item.id === recent && item.id !== left) ?? first
+		void navigate({
+			search: { room: target.id },
+			replace: true,
+			resetScroll: false,
+		})
+	}, [roomId, key, rooms, first, left, navigate])
 	return (
 		<ChatPage
 			key={actorKey}
@@ -132,20 +179,20 @@ function EnabledChat({
 			onDirectoryChange={invalidateRooms}
 			orgSlug={orgSlug}
 			roomId={roomId}
+			opening={!roomId && !!first}
 			focus={focus}
-			initialRooms={
-				directory.data && directory.dataUpdatedAt >= dataUpdatedAt
-					? directory.data.rooms
-					: data.rooms
-			}
+			initialRooms={rooms}
 			canCreate={data.canCreate}
 			canDirect={data.canDirect}
 			initialSnapshot={data.snapshot}
-			selectRoom={(room) =>
+			selectRoom={(room, leftRoom) =>
 				// The phone app has one list, over every workspace.
 				!room && isInMobileApp()
 					? void navigate({ to: '/account/chat' })
-					: void navigate({ search: { room }, resetScroll: false })
+					: void navigate({
+							search: { room, left: leftRoom },
+							resetScroll: false,
+						})
 			}
 			liveControls={(snapshot) => <BroadcastControls snapshot={snapshot} />}
 			renderRecording={(event, room, transcript, compact) => (

@@ -3,10 +3,10 @@ import { useCallback, useRef } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
 
 /**
- * A vertical splitter that resizes the panel before it: pointer drag with
+ * A vertical splitter that resizes the adjacent panel: pointer drag with
  * capture (mouse, pen, touch), 16px arrow steps, Home and End, and a
- * double-click that sets the width `reset` returns. `onDrag` previews a width
- * while dragging (null when the drag ends) and `onResize` commits one. `all`
+ * double-click to reset. Return a width or restore automatic sizing directly.
+ * `onDrag` previews a width while dragging (null when the drag ends) and `onResize` commits one. `all`
  * is true while Option (Alt) is held, which column browsers use to resize
  * every column at once.
  */
@@ -16,6 +16,7 @@ export function ResizeSeparator({
 	min,
 	max,
 	reset,
+	side = 'left',
 	onDrag,
 	onResize,
 	className,
@@ -24,11 +25,13 @@ export function ResizeSeparator({
 	value: number
 	min: number
 	max: number
-	reset: () => number
+	reset: () => number | void
+	side?: 'left' | 'right'
 	onDrag: (width: number | null, all: boolean) => void
 	onResize: (width: number, all: boolean) => void
 	className?: string
 }) {
+	const direction = side === 'right' ? -1 : 1
 	const drag = useRef<{
 		id: number
 		x: number
@@ -67,13 +70,16 @@ export function ResizeSeparator({
 					background: `color-mix(in srgb, ${colors.text} 20%, transparent)`,
 				},
 			}}
-			onDoubleClick={() => onResize(clamp(reset()), false)}
+			onDoubleClick={() => {
+				const width = reset()
+				if (typeof width === 'number') onResize(clamp(width), false)
+			}}
 			onKeyDown={(event) => {
 				const next =
 					event.key === 'ArrowLeft'
-						? value - 16
+						? value - 16 * direction
 						: event.key === 'ArrowRight'
-							? value + 16
+							? value + 16 * direction
 							: event.key === 'Home'
 								? min
 								: event.key === 'End'
@@ -102,7 +108,9 @@ export function ResizeSeparator({
 			}}
 			onPointerMove={(event) => {
 				if (drag.current?.id !== event.pointerId) return
-				const width = clamp(drag.current.start + event.clientX - drag.current.x)
+				const width = clamp(
+					drag.current.start + direction * (event.clientX - drag.current.x),
+				)
 				drag.current.width = width
 				drag.current.all = event.altKey
 				drag.current.moved ||= event.clientX !== drag.current.x

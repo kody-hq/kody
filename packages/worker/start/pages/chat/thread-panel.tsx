@@ -233,7 +233,7 @@ export function ThreadPanel({
 					minHeight: 0,
 					minWidth: 0,
 					boxSizing: 'border-box',
-					flex: '0 0 min(36cqw, 32rem)',
+					flex: '0 0 var(--chat-thread, min(36cqw, 32rem))',
 					background: colors.surface,
 					borderInlineStart: '1px solid ' + colors.borderSubtle,
 					[singlePaneChat]: { flex: '0 0 100cqw', borderInlineStart: 0 },

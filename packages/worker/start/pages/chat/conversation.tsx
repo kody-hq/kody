@@ -70,6 +70,7 @@ import {
 	useChatTask,
 	useMenuDialog,
 } from './shared.tsx'
+import { ChatSplitter } from './panels.tsx'
 import { ThreadPanel } from './thread-panel.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
@@ -698,7 +699,8 @@ export function Conversation({
 					css={{
 						// This single moving edge both reserves space and reveals the panel.
 						// The panel stays at its final width, even on the first and last frames.
-						width: expanded ? 'min(36cqw, 32rem)' : '0px',
+						position: 'relative',
+						width: expanded ? 'var(--chat-thread, min(36cqw, 32rem))' : '0px',
 						flexShrink: 0,
 						minWidth: 0,
 						overflow: 'clip',
@@ -711,10 +713,12 @@ export function Conversation({
 							width: expanded ? '100cqw' : '0px',
 						},
 						'@media (prefers-reduced-motion: no-preference)': {
-							transition: 'width 220ms cubic-bezier(.25,.8,.25,1)',
+							transition:
+								'width var(--chat-panel-duration, 220ms) cubic-bezier(.25,.8,.25,1)',
 						},
 					}}
 				>
+					{expanded ? <ChatSplitter panel="thread" /> : null}
 					{!import.meta.env.SSR && thread ? (
 						<ThreadPanel
 							key={thread.id}
@@ -734,12 +738,19 @@ export function Conversation({
 						aria-label="Room participants"
 						inert={expanded}
 						css={{
-							width: expanded ? '0px' : 'clamp(15rem, 22cqw, 18rem)',
+							position: 'relative',
+							width: expanded
+								? '0px'
+								: 'var(--chat-participants, clamp(15rem, 22cqw, 18rem))',
 							overflow: 'clip',
 							display: 'flex',
-							'& > *': { flex: '0 0 clamp(15rem, 22cqw, 18rem)', minWidth: 0 },
+							'& > :not([role=separator])': {
+								flex: '0 0 var(--chat-participants, clamp(15rem, 22cqw, 18rem))',
+								minWidth: 0,
+							},
 							'@media (prefers-reduced-motion: no-preference)': {
-								transition: 'width 220ms cubic-bezier(.25,.8,.25,1)',
+								transition:
+									'width var(--chat-panel-duration, 220ms) cubic-bezier(.25,.8,.25,1)',
 							},
 							flexShrink: 0,
 							borderInlineStart: `1px solid ${colors.borderSubtle}`,
@@ -751,6 +762,7 @@ export function Conversation({
 							showInvites={!empty}
 							onClose={() => setPanel(false)}
 						/>
+						{!expanded ? <ChatSplitter panel="participants" /> : null}
 					</aside>
 				) : null}
 				{dialog === 'participants' ? (
