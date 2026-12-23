@@ -539,6 +539,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminLegacyMigrationRollbackCleanup',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminLegacyPlaceholderFleetAudit',
 		{
 			domain: 'admin',

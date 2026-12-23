@@ -3,12 +3,15 @@ import {
 	type UsableCredential,
 } from './credential-candidates.ts'
 import { resolveStoredMapping } from './credential-mappings.ts'
-import { mappedCredentialFitsNeed } from './credential-need-fit.ts'
+import {
+	grandfatheredCredentialFitsRuntimeNeed,
+	mappedCredentialFitsNeed,
+} from './credential-need-fit.ts'
 import type { SavedCredentialNeed } from './credential-needs.ts'
 
 export type CredentialNeedMappingLayers = Partial<
 	Record<'trigger' | 'mine' | 'org', ReadonlyArray<string> | null>
->
+> & { grandfatheredJson?: string }
 
 export async function isRecordedCredentialPublisher(input: {
 	db: D1Database
@@ -50,7 +53,9 @@ export function resolveDeclaredCredentialNeed(
 		org: need.supplier === 'executor' ? null : (mappings.org ?? null),
 		usable,
 		accepts: (credential, source) =>
-			mappedCredentialFitsNeed(credential, need) &&
+			(source === 'org' && mappings.grandfatheredJson !== undefined
+				? grandfatheredCredentialFitsRuntimeNeed(credential, need)
+				: mappedCredentialFitsNeed(credential, need)) &&
 			acceptsPublisherCredential(need, credential, isPublisher, source),
 	})
 	if (stored) return { mapping: stored } as const

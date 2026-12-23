@@ -536,7 +536,7 @@ function pickOne(input: {
 async function loadNeedMappingLayers(
 	ctx: CredentialClientContext,
 	input: { request: RequestContext; key: string; packageId: string | null },
-): Promise<CredentialNeedMappingLayers & { grandfatheredJson?: string }> {
+): Promise<CredentialNeedMappingLayers> {
 	const { packageId } = input
 	if (!packageId) return {}
 	const enablementId = enablementIdOf(input.request)

@@ -49,6 +49,7 @@ function decision(row: AuditRow) {
 	}
 	if (!row.resource_id)
 		throw new Error('Credential mapping event has no package in audit history')
+	if (details.reason === 'legacy_migration_grandfathered') return null
 	const after = details.afterCredentialIds
 	const removed = after === null || (Array.isArray(after) && !after.length)
 	return {
@@ -158,6 +159,7 @@ export async function backfillCredentialMappingHistory(
 								'outcome', substr(json_extract(details_json, '$.outcome'), 1, 64),
 								'reason', substr(json_extract(details_json, '$.reason'), 1, 64)) END
 						ELSE json_object(
+							'reason', substr(json_extract(details_json, '$.reason'), 1, 64),
 							'needKey', CASE WHEN length(json_extract(details_json, '$.needKey')) <= 1024
 								THEN json_extract(details_json, '$.needKey') END,
 							'type', substr(json_extract(details_json, '$.type'), 1, 64),
