@@ -16,6 +16,7 @@ export type ShowToastOptions = {
 	duration?: number | null
 	dismissible?: boolean
 	action?: ToastAction
+	open?: () => void
 }
 
 export type ToastRecord = {
@@ -26,6 +27,7 @@ export type ToastRecord = {
 	duration: number | null
 	dismissible: boolean
 	action?: ToastAction
+	open?: () => void
 }
 
 const defaultToastDurationMs = {
@@ -112,6 +114,7 @@ export function createToastStore() {
 		}
 		if (options.description) record.description = options.description
 		if (options.action) record.action = options.action
+		if (options.open) record.open = options.open
 		items = [...items.filter((item) => item.id !== id), record]
 		clearTimer(id)
 		if (duration !== null) {

@@ -61,7 +61,7 @@ export const heading: CSSObject = {
 	margin: 0,
 	fontFamily: typography.fontFamilyDisplay,
 	fontWeight: 700,
-	fontSize: '1rem',
+	fontSize: typography.fontSize.base,
 	letterSpacing: '-0.015em',
 	lineHeight: 1.25,
 }
@@ -188,7 +188,9 @@ export function ReplyPreview({ message }: { message: ChatMessage }) {
 					[tightComposer]: visuallyHiddenCss,
 				}}
 			>
-				{message.text || message.attachments[0]?.name}
+				{message.deleted
+					? 'Message deleted'
+					: message.text || message.attachments[0]?.name}
 			</bdi>
 		</Inline>
 	)

@@ -1,12 +1,15 @@
-import type { ChatRoomSummary } from './kody-chat.ts'
+import type { ChatNotificationMode, ChatRoomSummary } from './kody-chat.ts'
 
 /** The newest message in a room, for one line under its name. */
 export type ChatRoomGlance = {
+	cursor?: number
+	notificationMode?: ChatNotificationMode
 	unreadCount: number
 	latest: { at: string; author: string; mine: boolean; text: string } | null
 }
 
-export type ChatInboxRoom = ChatRoomSummary & Pick<ChatRoomGlance, 'latest'>
+type ChatRoomGlanceWithoutCount = Omit<ChatRoomGlance, 'unreadCount'>
+export type ChatInboxRoom = ChatRoomSummary & ChatRoomGlanceWithoutCount
 
 export type ChatInboxWorkspace = {
 	slug: string

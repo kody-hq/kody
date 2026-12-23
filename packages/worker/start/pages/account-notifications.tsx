@@ -7,6 +7,7 @@ import { Switch } from '../components/choice-controls.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack, inlineCss, stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
+import { showAlerts } from '../mobile-alerts.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -541,6 +542,13 @@ export function AccountNotificationsPage({
 		<AccountManagementShell layout="detail" currentHref={currentHref}>
 			<AccountPageHeader
 				title="Notifications"
+				actions={
+					inApp ? (
+						<Button size="sm" variant="ghost" onClick={() => showAlerts()}>
+							Recent alerts
+						</Button>
+					) : null
+				}
 				description="Choose what Kody tells you, and how. Some account, security, and billing messages cannot be turned off."
 				currentHref={currentHref}
 			/>

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { lazy, Suspense, useState } from 'react'
+import { showAlertsEvent, type MobileAlert } from '../mobile-alerts.ts'
 import { useQuery } from '@tanstack/react-query'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import type { SessionInfo } from '#client/session.ts'
@@ -11,12 +13,20 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { chatInboxQuery } from '../chat-inbox-query.ts'
-import { useExternalInstanceSync } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { mobileShell } from '../mobile-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { renderIcon, type IconName } from './icon.tsx'
 import { SiteLink } from './site-link.tsx'
 
+const AlertPanel = lazy(() =>
+	import('./mobile-alert-panel.tsx').then((m) => ({
+		default: m.MobileAlertPanel,
+	})),
+)
 type Tab = {
 	id: 'chat' | 'waiting' | 'workspace' | 'you'
 	label: string
@@ -45,6 +55,15 @@ export function MobileAppTabBar({
 	workspaceHref: string
 }) {
 	const inApp = useInMobileApp()
+	const [panel, setPanel] = useState<{ person: string; item?: MobileAlert }>()
+	useResourceLifetime(() => {
+		function open(event: Event) {
+			if (inApp && person)
+				setPanel({ person, item: (event as CustomEvent<MobileAlert>).detail })
+		}
+		window.addEventListener(showAlertsEvent, open)
+		return () => window.removeEventListener(showAlertsEvent, open)
+	}, [inApp, person])
 	const inbox = useQuery({
 		...chatInboxQuery(person, {}),
 		enabled:
@@ -83,73 +102,85 @@ export function MobileAppTabBar({
 	]
 	const active = activeTab(pathname)
 	return (
-		<nav
-			aria-label="App"
-			data-app-tabs
-			css={{
-				display: 'none',
-				position: 'fixed',
-				insetInline: 0,
-				bottom: 0,
-				zIndex: 30,
-				gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-				boxSizing: 'border-box',
-				height: 'var(--app-tabs-height)',
-				paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-				background: colors.surface,
-				borderTop: `1px solid ${colors.borderSubtle}`,
-				userSelect: 'none',
-			}}
-		>
-			{tabs.map((tab) => (
-				<SiteLink
-					key={tab.id}
-					href={tab.href}
-					aria-current={tab.id === active ? 'page' : undefined}
-					onClick={() => void mobileShell()?.haptics?.tap()}
-					css={{
-						display: 'flex',
-						flexDirection: 'column',
-						alignItems: 'center',
-						justifyContent: 'center',
-						gap: spacing.xs,
-						color: colors.textMuted,
-						textDecoration: 'none',
-						fontSize: '0.6875rem',
-						fontWeight: 600,
-						'&[aria-current]': { color: colors.primaryText },
-					}}
-				>
-					<span css={{ position: 'relative', display: 'flex' }}>
-						{renderIcon(tab.icon, { size: '1.4rem' })}
-						{tab.id === 'chat' && unread > 0 ? (
-							<span
-								css={{
-									position: 'absolute',
-									top: -4,
-									insetInlineStart: '60%',
-									minWidth: 17,
-									height: 17,
-									boxSizing: 'border-box',
-									paddingInline: spacing.xs,
-									borderRadius: radius.full,
-									background: colors.danger,
-									color: 'white',
-									fontSize: '0.625rem',
-									lineHeight: '17px',
-									textAlign: 'center',
-									fontVariantNumeric: 'tabular-nums',
-									fontFamily: typography.fontFamily,
-								}}
-								aria-label={`${unread} unread`}
-							>
-								{unread > 99 ? '99+' : unread}
-							</span>
-						) : null}
-					</span>
-					{tab.label}
-				</SiteLink>
-			))}
-		</nav>
+		<>
+			{' '}
+			{panel && person === panel.person ? (
+				<Suspense fallback={null}>
+					<AlertPanel
+						person={person}
+						initial={panel.item}
+						close={() => setPanel(undefined)}
+					/>
+				</Suspense>
+			) : null}
+			<nav
+				aria-label="App"
+				data-app-tabs
+				css={{
+					display: 'none',
+					position: 'fixed',
+					insetInline: 0,
+					bottom: 0,
+					zIndex: 30,
+					gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+					boxSizing: 'border-box',
+					height: 'var(--app-tabs-height)',
+					paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+					background: colors.surface,
+					borderTop: `1px solid ${colors.borderSubtle}`,
+					userSelect: 'none',
+				}}
+			>
+				{tabs.map((tab) => (
+					<SiteLink
+						key={tab.id}
+						href={tab.href}
+						aria-current={tab.id === active ? 'page' : undefined}
+						onClick={() => void mobileShell()?.haptics?.tap()}
+						css={{
+							display: 'flex',
+							flexDirection: 'column',
+							alignItems: 'center',
+							justifyContent: 'center',
+							gap: spacing.xs,
+							color: colors.textMuted,
+							textDecoration: 'none',
+							fontSize: '0.6875rem',
+							fontWeight: 600,
+							'&[aria-current]': { color: colors.primaryText },
+						}}
+					>
+						<span css={{ position: 'relative', display: 'flex' }}>
+							{renderIcon(tab.icon, { size: '1.4rem' })}
+							{tab.id === 'chat' && unread > 0 ? (
+								<span
+									css={{
+										position: 'absolute',
+										top: -4,
+										insetInlineStart: '60%',
+										minWidth: 17,
+										height: 17,
+										boxSizing: 'border-box',
+										paddingInline: spacing.xs,
+										borderRadius: radius.full,
+										background: colors.danger,
+										color: 'white',
+										fontSize: '0.625rem',
+										lineHeight: '17px',
+										textAlign: 'center',
+										fontVariantNumeric: 'tabular-nums',
+										fontFamily: typography.fontFamily,
+									}}
+									aria-label={`${unread} unread`}
+								>
+									{unread > 99 ? '99+' : unread}
+								</span>
+							) : null}
+						</span>
+						{tab.label}
+					</SiteLink>
+				))}
+			</nav>
+		</>
 	)
 }

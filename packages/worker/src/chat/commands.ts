@@ -408,7 +408,14 @@ export class ChatCommands {
 			viewer.actor.id !== message.actor.id
 		)
 			throw new McpCallerError('You can only edit your own messages.')
-		if (message.question || message.threadId !== threadId || !text.trim())
+		if (message.deleted && text === null && message.revision)
+			return this.history.event(message.revision)
+		if (
+			message.deleted ||
+			message.question ||
+			message.threadId !== threadId ||
+			(text !== null && !text.trim())
+		)
 			throw new McpCallerError('This message cannot be edited here.')
 		if ((message.revision ?? 0) !== revision) {
 			if (message.text === text && message.revision)
@@ -416,6 +423,17 @@ export class ChatCommands {
 			throw new McpCallerError(
 				'This message changed elsewhere. Cancel and reopen the edit to see the latest text.',
 			)
+		}
+		if (text === null) {
+			this.history.redact(message)
+			return this.history.append(viewer, {
+				...this.base(viewer),
+				type: 'edit',
+				target,
+				text: '',
+				deleted: true,
+				threadId,
+			})
 		}
 		const handles = new Set(
 			Array.from(chatMentions(text), (token) =>
@@ -439,7 +457,8 @@ export class ChatCommands {
 		const { emoji, active, sequence: target } = command
 		if (!isSingleEmoji(emoji))
 			throw new McpCallerError('Choose a single emoji.')
-		const { threadId } = this.history.message(target)
+		const { threadId, deleted } = this.history.message(target)
+		if (deleted) throw new McpCallerError('This message was deleted.')
 		const { sql } = this.history
 		const params = [target, viewer.actor.id, emoji]
 		const prior = sql

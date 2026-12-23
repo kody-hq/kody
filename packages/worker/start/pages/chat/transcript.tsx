@@ -251,6 +251,7 @@ export function Transcript({
 	const list = useRef<HTMLDivElement>(null)
 	const pinnedAt = useRef<number | null>(0)
 	const viewHeight = useRef(0)
+	const viewWidth = useRef(0)
 	const [atEnd, setAtEnd] = useState(true)
 	const loadingAnchor = useRef<{
 		height: number
@@ -307,6 +308,7 @@ export function Transcript({
 		const content = list.current
 		if (!scroller || !content) return
 		return observeChatLayout(scroller, content, () => {
+			viewWidth.current = scroller.clientWidth
 			viewHeight.current = scroller.clientHeight
 			if (pinnedAt.current !== null) scrollEnd()
 		})
@@ -347,6 +349,7 @@ export function Transcript({
 				const node = view.current
 				if (
 					!node?.clientHeight ||
+					getComputedStyle(node).visibility === 'hidden' ||
 					pinnedAt.current === null ||
 					bottomPosition(node) === null ||
 					document.hidden ||
@@ -621,7 +624,7 @@ export function Transcript({
 					height: '100%',
 					overflowY: 'auto',
 					overscrollBehavior: 'contain',
-					overflowAnchor: 'none',
+					overflowAnchor: atEnd ? 'none' : 'auto',
 					'&:focus-visible': { outlineOffset: -2 },
 				}}
 				onScroll={(event) => {
@@ -630,7 +633,8 @@ export function Transcript({
 					// observer pins it next; the reader didn't scroll away.
 					if (
 						pinnedAt.current !== null &&
-						node.clientHeight !== viewHeight.current
+						(node.clientHeight !== viewHeight.current ||
+							node.clientWidth !== viewWidth.current)
 					)
 						return
 					if (pinnedAt.current === node.scrollTop) return

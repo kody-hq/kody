@@ -160,7 +160,8 @@ export const chatSendInput = chatRoomInput.extend({
 export const chatEditInput = chatRoomInput.extend({
 	sequence,
 	thread_id: thread,
-	text: z.string().trim().min(1).max(16_000),
+	// Only an explicit null removes a message. Empty edits remain invalid.
+	text: z.string().trim().min(1).max(16_000).nullable(),
 	revision: offset,
 })
 export const chatReactInput = chatRoomInput.extend({
@@ -348,6 +349,7 @@ const eventBase = z.object({
 })
 export const chatMessageSchema = eventBase.extend({
 	type: z.literal('message'),
+	deleted: z.literal(true).optional(),
 	editedAt: z.string().optional(),
 	revision: sequence.optional(),
 	botMentions: chatBotMentions,
@@ -373,6 +375,7 @@ export const chatMessageSchema = eventBase.extend({
 export type ChatMessage = z.infer<typeof chatMessageSchema>
 export const chatEditSchema = eventBase.extend({
 	type: z.literal('edit'),
+	deleted: z.literal(true).optional(),
 	target: sequence,
 	threadId: sequence.optional(),
 	text: z.string(),

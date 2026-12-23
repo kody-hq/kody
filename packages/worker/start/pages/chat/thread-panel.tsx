@@ -5,7 +5,6 @@ import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitive
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
-import { keyframes } from '@emotion/react'
 import { renderIcon } from '../../components/icon.tsx'
 import { Select } from '../../components/input.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
@@ -29,11 +28,6 @@ import {
 import type { ChatSession } from './session.ts'
 import { ThreadFeed } from './thread-feed.ts'
 import type { RecordingRenderer } from './transcript.tsx'
-
-const slideIn = keyframes({
-	from: { transform: 'translateX(100%)' },
-	to: { transform: 'translateX(0)' },
-})
 
 export function ThreadPanel({
 	id,
@@ -71,8 +65,21 @@ export function ThreadPanel({
 	const [feed] = useState(() => new ThreadFeed(session, id))
 	const [producer, setProducer] = useState<string>()
 	const [browsing, setBrowsing] = useState<MediaPart>()
-	const { root, messages, earlier, pending, hasMore, failed, transcripts } =
-		useSyncExternalStore(feed.subscribe, feed.read, feed.read)
+	const {
+		root: loaded,
+		messages,
+		earlier,
+		pending,
+		hasMore,
+		failed,
+		transcripts,
+	} = useSyncExternalStore(feed.subscribe, feed.read, feed.read)
+	// Render the known root and composer immediately while fetching replies.
+	const local =
+		!loaded && pending
+			? snapshot.events.find((event) => event.sequence === id)
+			: undefined
+	const root = loaded ?? (local?.type === 'message' ? local : undefined)
 	useResourceLifetime(() => feed.start(target), [feed, target])
 	const composer = useRef<ComposerHandle>(null)
 	const list = useRef<HTMLDivElement>(null)
@@ -226,13 +233,10 @@ export function ThreadPanel({
 					minHeight: 0,
 					minWidth: 0,
 					boxSizing: 'border-box',
-					flex: '0 0 min(36%, 32rem)',
+					flex: '0 0 var(--chat-thread, min(36cqw, 32rem))',
 					background: colors.surface,
 					borderInlineStart: '1px solid ' + colors.borderSubtle,
-					[singlePaneChat]: { flex: '1', borderInlineStart: 0 },
-					'@media (prefers-reduced-motion: no-preference)': {
-						animation: `${slideIn} 200ms cubic-bezier(.2,.75,.25,1)`,
-					},
+					[singlePaneChat]: { flex: '0 0 100cqw', borderInlineStart: 0 },
 					containerName: 'chat composer',
 					containerType: 'inline-size',
 					color: colors.text,
@@ -411,7 +415,8 @@ export function ThreadPanel({
 									/>
 								))}
 							</div>
-							{!messages.length &&
+							{!pending &&
+							!messages.length &&
 							!outgoing.length &&
 							room.actions.includes('thread') &&
 							!paused ? (

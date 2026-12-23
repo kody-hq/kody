@@ -46,7 +46,12 @@ function updateMessage(
 					...message,
 					text: event.text,
 					botMentions: event.botMentions,
-					editedAt: event.at,
+					...(event.deleted && {
+						deleted: true as const,
+						attachments: [],
+						reactions: [],
+					}),
+					editedAt: event.deleted ? undefined : event.at,
 					revision: event.sequence,
 				}
 	if (event.type === 'answer') {

@@ -96,7 +96,7 @@ export class ChatInbox {
 			UNION ALL SELECT sequence FROM actor_alerts WHERE actor=?
 		)`
 		return {
-			sql: `author<>? AND sequence>? ${viewer.room.actions.includes('read_stream') ? '' : "AND kind<>'media'"} AND (${targeted} ${mode === 'all' ? "OR (kind='message' AND sequence>?)" : ''})`,
+			sql: `author<>? AND sequence>? AND json_extract(event,'$.deleted') IS NULL ${viewer.room.actions.includes('read_stream') ? '' : "AND kind<>'media'"} AND (${targeted} ${mode === 'all' ? "OR (kind='message' AND sequence>?)" : ''})`,
 			args: [
 				viewer.actor.id,
 				since,

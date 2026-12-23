@@ -16,6 +16,7 @@ import { useResourceLifetime } from '../../lib/primitives.ts'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { Badge } from '../../components/badge.tsx'
 import { MentionName, MentionDetails } from './mention-name.tsx'
+import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
@@ -153,7 +154,7 @@ function MessageBody({
 				whiteSpace: 'pre-wrap',
 				overflowWrap: 'anywhere',
 				lineHeight: 1.55,
-				fontSize: '0.965rem',
+				fontSize: typography.fontSize.base,
 				fontFamily: typography.fontFamilyBody,
 				maxWidth: '84ch',
 			}}
@@ -204,7 +205,7 @@ function MessageHeading({
 					{/* A live alias can change while someone is reading. Give the
 					    name the space left by the badge and timestamp. */}
 					<Inline as="span" wrap={false} gap="xs" css={{ flex: '1 1 6rem' }}>
-						<strong css={{ minWidth: 0, fontSize: '0.95rem' }}>
+						<strong css={{ minWidth: 0, fontSize: typography.fontSize.base }}>
 							<MentionName actor={actor} compact />
 						</strong>
 						{mine ? <span css={{ ...muted, flex: 'none' }}>(you)</span> : null}
@@ -422,6 +423,7 @@ export const Message = memo(function Message({
 		button?.focus()
 	}, [])
 	const [choosing, setChoosing] = useState(false)
+	const [deleting, setDeleting] = useState<ChatMessage | null>(null)
 	const [sheet, setSheet] = useState(false)
 	const longPress = useLongPress(() => setSheet(true))
 	useResourceLifetime(() => {
@@ -459,10 +461,15 @@ export const Message = memo(function Message({
 		edits &&
 		mine &&
 		!agent &&
+		!message.deleted &&
 		!question &&
 		!paused &&
 		(message.threadId ? room.actions.includes('thread') : room.canWrite)
 	const editing = edits && edits.target === sequence
+	useResourceLifetime(() => {
+		if (editing && message.deleted) edits.close(false)
+		return () => {}
+	}, [editing, message.deleted, edits])
 	if (editing) grouped = false
 	const edit =
 		canEdit && !edits.target
@@ -472,12 +479,19 @@ export const Message = memo(function Message({
 					edits.start(sequence)
 				}
 			: undefined
-	const canReact = !paused && room.actions.includes('react')
+	const canReact = !message.deleted && !paused && room.actions.includes('react')
 	if (choosing && !canReact) setChoosing(false)
 	const canThread = !paused && room.actions.includes('thread')
-	const canReply = onReply && (inThread ? canThread : !paused && room.canWrite)
+	const canReply =
+		!message.deleted &&
+		onReply &&
+		(inThread ? canThread : !paused && room.canWrite)
 	const canStartThread =
-		canThread && onThread && !message.threadId && !message.threadCount
+		!message.deleted &&
+		canThread &&
+		onThread &&
+		!message.threadId &&
+		!message.threadCount
 	const sameHandle =
 		question &&
 		handle(question.to).toLowerCase() === handle(self.username).toLowerCase()
@@ -509,7 +523,9 @@ export const Message = memo(function Message({
 			}
 		})
 	}
-	const body = editing ? (
+	const body = message.deleted ? (
+		<span css={muted}>Message deleted</span>
+	) : editing ? (
 		<MessageEditor
 			enabled={!!canEdit}
 			message={message}
@@ -639,6 +655,37 @@ export const Message = memo(function Message({
 						>
 							{time}
 						</time>
+					) : null}
+					{edit ? (
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label="Delete message"
+							title="Delete message"
+							css={{
+								color: colors.textMuted,
+								'&:hover': { color: colors.danger },
+							}}
+							onClick={() => {
+								setShowTools(false)
+								setDeleting(message)
+							}}
+						>
+							<svg
+								aria-hidden="true"
+								width="16"
+								height="16"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.8"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+							>
+								<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
+							</svg>
+						</Button>
 					) : null}
 					{edit ? (
 						<Button
@@ -929,8 +976,52 @@ export const Message = memo(function Message({
 				{task.error ? (
 					<ChatError message={task.error} dismiss={() => task.setError(null)} />
 				) : null}
+				{deleting && !message.deleted ? (
+					<Dialog
+						role="alertdialog"
+						open
+						title="Delete message?"
+						description="This removes the message and its attachments for everyone. Replies stay in the conversation."
+						onClose={() => {
+							if (!task.pending) setDeleting(null)
+						}}
+					>
+						{task.error ? <ChatError message={task.error} /> : null}
+						<DialogActions>
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={task.pending}
+								onClick={() => setDeleting(null)}
+							>
+								Cancel
+							</Button>
+							<Button
+								variant="danger"
+								size="sm"
+								pending={task.pending}
+								onClick={() =>
+									void task.run(async () => {
+										await session.submit({
+											type: 'edit',
+											room_id: session.roomId,
+											sequence: deleting.sequence,
+											thread_id: deleting.threadId,
+											revision: deleting.revision ?? 0,
+											text: null,
+										})
+										setDeleting(null)
+									})
+								}
+							>
+								Delete message
+							</Button>
+						</DialogActions>
+					</Dialog>
+				) : null}
 				{!import.meta.env.SSR && sheet ? (
 					<MessageSheet
+						onDelete={edit ? () => setDeleting(message) : undefined}
 						author={actor.name}
 						text={message.text}
 						mine={reactions.flatMap(({ emoji, by }) =>

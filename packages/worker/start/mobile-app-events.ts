@@ -1,3 +1,5 @@
+import type { QueryClient } from '@tanstack/react-query'
+import { listenForMobileAlerts } from './mobile-alerts.ts'
 import type { AnyRouter } from '@tanstack/react-router'
 import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
 import { syncMobilePush } from './mobile-push.ts'
@@ -8,7 +10,18 @@ import {
 } from './mobile-shell.ts'
 
 /** Answers the phone's events for one signed-in person until stopped. */
-export function startMobileApp(router: AnyRouter, person: string | null) {
+export function startMobileApp(
+	router: AnyRouter,
+	person: string | null,
+	client: QueryClient,
+) {
+	const stopAlerts = person
+		? listenForMobileAlerts(
+				person,
+				client,
+				(href) => void router.navigate({ href }),
+			)
+		: undefined
 	function open(event: Event) {
 		const target = new URL(
 			(event as CustomEvent<{ url: string }>).detail.url,
@@ -63,6 +76,7 @@ export function startMobileApp(router: AnyRouter, person: string | null) {
 		.catch((error: unknown) => console.warn('phone account sync failed', error))
 	sync()
 	return () => {
+		stopAlerts?.()
 		window.removeEventListener(mobileBackEvent, back)
 		window.removeEventListener(mobileOpenEvent, open)
 		document.removeEventListener('click', keepInApp, true)

@@ -41,6 +41,7 @@ import { overlayItemCss } from '../../components/overlay-styles.ts'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
+	useLayoutMeasure,
 } from '../../lib/primitives.ts'
 import { ImportTranscript } from './import-transcript.tsx'
 import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
@@ -69,6 +70,7 @@ import {
 	useChatTask,
 	useMenuDialog,
 } from './shared.tsx'
+import { ChatSplitter } from './panels.tsx'
 import { ThreadPanel } from './thread-panel.tsx'
 import { Transcript, type RecordingRenderer } from './transcript.tsx'
 
@@ -228,8 +230,30 @@ export function Conversation({
 	const [thread, setThread] = useState<{ id: number; target?: number } | null>(
 		null,
 	)
+	// Keep the current feed and its fixed-width contents mounted through exit.
+	const drawer = useRef<HTMLDivElement>(null)
+	const [closing, setClosing] = useState(false)
+	const expanded = !!thread && !closing
+	const closeThread = useCallback(() => setClosing(true), [])
+	useLayoutMeasure(() => {
+		if (!closing) return
+		const animations = drawer.current?.getAnimations() ?? []
+		let active = true
+		function finish() {
+			if (!active) return
+			setThread(null)
+			setClosing(false)
+		}
+		if (animations.length)
+			void Promise.allSettled(animations.map((a) => a.finished)).then(finish)
+		else finish()
+		return () => {
+			active = false
+		}
+	}, [closing])
 	const openThread = useCallback((id: number, target?: number) => {
 		setLinked(null)
+		setClosing(false)
 		setThread({ id, target })
 	}, [])
 	const [panel, setPanel] = useState(false)
@@ -367,7 +391,15 @@ export function Conversation({
 						minHeight: 0,
 						containerType: 'inline-size',
 						containerName: 'composer',
-						[singlePaneChat]: thread ? { display: 'none' } : {},
+						[singlePaneChat]: expanded
+							? {
+									visibility: 'hidden',
+									pointerEvents: 'none',
+									'@media (prefers-reduced-motion: no-preference)': {
+										transition: 'visibility 0s 220ms',
+									},
+								}
+							: {},
 					}}
 					{...drop.handlers}
 				>
@@ -634,9 +666,9 @@ export function Conversation({
 					<Transcript
 						linked={linked}
 						setLinked={setLinked}
-						thread={!!thread}
+						thread={expanded}
 						openThread={openThread}
-						closeThread={() => setThread(null)}
+						closeThread={closeThread}
 						ref={scrollEnd}
 						finding={dialog === 'find'}
 						findTrigger={finalFocus}
@@ -660,24 +692,66 @@ export function Conversation({
 					/>
 					{drop.overlay}
 				</section>
-				{!import.meta.env.SSR && thread ? (
-					<ThreadPanel
-						key={thread.id}
-						id={thread.id}
-						target={thread.target}
-						snapshot={snapshot}
-						session={session}
-						renderRecording={renderRecording}
-						// Quoted replies belong to this thread and its own mention composer.
-						onMissing={(sequence) => openThread(thread.id, sequence)}
-						onClose={() => setThread(null)}
-					/>
-				) : null}
-				{panel && !thread ? (
+				<div
+					ref={drawer}
+					data-thread-drawer=""
+					inert={closing}
+					css={{
+						// This single moving edge both reserves space and reveals the panel.
+						// The panel stays at its final width, even on the first and last frames.
+						position: 'relative',
+						width: expanded ? 'var(--chat-thread, min(36cqw, 32rem))' : '0px',
+						flexShrink: 0,
+						minWidth: 0,
+						overflow: 'clip',
+						display: 'flex',
+						[singlePaneChat]: {
+							position: 'absolute',
+							insetBlock: 0,
+							right: 0,
+							zIndex: 3,
+							width: expanded ? '100cqw' : '0px',
+						},
+						'@media (prefers-reduced-motion: no-preference)': {
+							transition:
+								'width var(--chat-panel-duration, 220ms) cubic-bezier(.25,.8,.25,1)',
+						},
+					}}
+				>
+					{expanded ? <ChatSplitter panel="thread" /> : null}
+					{!import.meta.env.SSR && thread ? (
+						<ThreadPanel
+							key={thread.id}
+							id={thread.id}
+							target={thread.target}
+							snapshot={snapshot}
+							session={session}
+							renderRecording={renderRecording}
+							// Quoted replies belong to this thread and its own mention composer.
+							onMissing={(sequence) => openThread(thread.id, sequence)}
+							onClose={closeThread}
+						/>
+					) : null}
+				</div>
+				{panel ? (
 					<aside
 						aria-label="Room participants"
+						inert={expanded}
 						css={{
-							width: 'clamp(15rem, 22%, 18rem)',
+							position: 'relative',
+							width: expanded
+								? '0px'
+								: 'var(--chat-participants, clamp(15rem, 22cqw, 18rem))',
+							overflow: 'clip',
+							display: 'flex',
+							'& > :not([role=separator])': {
+								flex: '0 0 var(--chat-participants, clamp(15rem, 22cqw, 18rem))',
+								minWidth: 0,
+							},
+							'@media (prefers-reduced-motion: no-preference)': {
+								transition:
+									'width var(--chat-panel-duration, 220ms) cubic-bezier(.25,.8,.25,1)',
+							},
 							flexShrink: 0,
 							borderInlineStart: `1px solid ${colors.borderSubtle}`,
 							[compactChat]: { display: 'none' },
@@ -688,6 +762,7 @@ export function Conversation({
 							showInvites={!empty}
 							onClose={() => setPanel(false)}
 						/>
+						{!expanded ? <ChatSplitter panel="participants" /> : null}
 					</aside>
 				) : null}
 				{dialog === 'participants' ? (
