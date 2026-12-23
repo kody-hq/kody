@@ -45,7 +45,8 @@ export function initializeChatLedger(sql: SqlStorage) {
  CREATE TABLE IF NOT EXISTS threads (
  root INTEGER PRIMARY KEY, replies INTEGER NOT NULL, latest INTEGER NOT NULL UNIQUE
  );
-		CREATE TABLE IF NOT EXISTS message_edits (target INTEGER PRIMARY KEY, patch TEXT NOT NULL);
+		CREATE INDEX IF NOT EXISTS edit_targets ON events(json_extract(event,'$.target')) WHERE kind='edit';
+ CREATE TABLE IF NOT EXISTS message_edits (target INTEGER PRIMARY KEY, patch TEXT NOT NULL);
 		CREATE TABLE IF NOT EXISTS questions (
 			target INTEGER PRIMARY KEY, person TEXT NOT NULL, answer INTEGER
 		);

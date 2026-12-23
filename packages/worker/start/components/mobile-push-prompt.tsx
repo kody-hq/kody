@@ -2,12 +2,12 @@
 import { useState } from 'react'
 import { useRouteContext } from '@tanstack/react-router'
 import { toast } from '#client/toast.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { enableMobilePush } from '../mobile-push.ts'
 import { mobileShell } from '../mobile-shell.ts'
 import { Button } from './button.tsx'
-import { Inline } from './layout.tsx'
+import { renderIcon } from './icon.tsx'
 
 const dismissedKey = 'kody-app-push-later'
 
@@ -58,38 +58,46 @@ export function MobilePushPrompt() {
 		<section
 			aria-label="Turn on notifications"
 			css={{
-				display: 'grid',
-				gap: spacing.sm,
-				marginTop: spacing.md,
-				padding: spacing.md,
-				borderRadius: radius.lg,
-				background: colors.primarySoftest,
+				display: 'flex',
+				alignItems: 'center',
+				gap: spacing.xs,
+				paddingBlock: spacing.xs,
+				borderBottom: '1px solid ' + colors.borderSubtle,
 			}}
 		>
-			<strong>Know when someone needs you</strong>
-			<span css={{ color: colors.textMuted }}>
-				Get a notification for mentions, direct messages and approvals. What was
-				said stays out of the notification.
+			<span
+				css={{
+					flex: 1,
+					color: colors.textMuted,
+					fontSize: typography.fontSize.sm,
+					lineHeight: 1.4,
+				}}
+			>
+				Get alerts for mentions, DMs and approvals. Message text stays private.
 			</span>
-			<Inline gap="sm">
-				<Button
-					size="sm"
-					pending={pending}
-					onClick={() => void allow(actorKey)}
-				>
-					Turn on notifications
-				</Button>
-				<Button
-					size="sm"
-					variant="ghost"
-					onClick={() => {
-						localStorage.setItem(dismissedKey, '1')
-						setAsking(false)
-					}}
-				>
-					Not now
-				</Button>
-			</Inline>
+			<Button
+				size="sm"
+				variant="ghost"
+				aria-label="Turn on notifications"
+				pending={pending}
+				onClick={() => void allow(actorKey)}
+				css={{ color: colors.primaryText, minHeight: 44 }}
+			>
+				Turn on
+			</Button>
+			<Button
+				size="sm"
+				variant="ghost"
+				iconOnly
+				aria-label="Not now"
+				css={{ width: 44, height: 44 }}
+				onClick={() => {
+					localStorage.setItem(dismissedKey, '1')
+					setAsking(false)
+				}}
+			>
+				{renderIcon('close', { size: '14px' })}
+			</Button>
 		</section>
 	)
 }

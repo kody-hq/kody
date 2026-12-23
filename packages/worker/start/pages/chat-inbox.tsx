@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { useInMobileApp } from '../use-in-mobile-app.ts'
+import { showAlerts } from '../mobile-alerts.ts'
+import { performChatAction } from './chat/session.ts'
+import { toast } from '#client/toast.ts'
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Badge } from '../components/badge.tsx'
@@ -62,6 +66,7 @@ export function ChatInboxPage({
 	inbox: ChatInboxData
 	refresh: () => Promise<void>
 }) {
+	const native = useInMobileApp()
 	const [filter, setFilter] = useState('')
 	const [creating, setCreating] = useState<Creating | null>(null)
 	const navigate = useNavigate()
@@ -85,13 +90,23 @@ export function ChatInboxPage({
 					css={{
 						margin: 0,
 						fontFamily: typography.fontFamilyDisplay,
-						fontSize: '1.75rem',
+						fontSize: typography.fontSize.lg,
 						letterSpacing: '-0.02em',
 					}}
 				>
 					Chats
 				</h1>
 				<Inline gap="xs" wrap={false}>
+					{native ? (
+						<Button
+							variant="ghost"
+							iconOnly
+							aria-label="Recent alerts"
+							onClick={() => showAlerts()}
+						>
+							{chatIcon('bell')}
+						</Button>
+					) : null}
 					<Button
 						iconOnly
 						variant="ghost"
@@ -124,8 +139,20 @@ export function ChatInboxPage({
 					}}
 				>
 					{rooms.map((room) => (
-						<li key={room.orgSlug + room.id}>
+						<li
+							key={room.orgSlug + room.id}
+							css={{
+								display: 'grid',
+								gridTemplateColumns: 'minmax(0,1fr) auto',
+								alignItems: 'center',
+							}}
+						>
 							<RoomRow room={room} showWorkspace={manyWorkspaces} />
+							{native &&
+							room.notificationMode &&
+							room.actions.includes('subscribe') ? (
+								<RoomActions room={room} refresh={refresh} />
+							) : null}
 						</li>
 					))}
 				</ul>
@@ -211,7 +238,7 @@ function RoomRow({
 					<strong
 						css={{
 							...clipped,
-							fontSize: '1rem',
+							fontSize: typography.fontSize.base,
 							fontWeight: unreadCount ? 750 : 600,
 						}}
 					>
@@ -305,6 +332,80 @@ function NewConversation({
 						) : null}
 					</MenuGroup>
 				))}
+			</MenuContent>
+		</Menu>
+	)
+}
+
+function RoomActions({
+	room,
+	refresh,
+}: {
+	room: ChatInboxRoom
+	refresh: () => Promise<void>
+}) {
+	const [busy, setBusy] = useState(false)
+	async function update(mode: 'all' | 'muted' | 'mentions' | 'read') {
+		if (busy) return
+		setBusy(true)
+		try {
+			if (mode === 'read') {
+				if (room.cursor === undefined) return
+				await performChatAction(room.orgSlug, {
+					type: 'seen',
+					room_id: room.id,
+					sequence: room.cursor,
+				})
+			} else
+				await performChatAction(room.orgSlug, {
+					type: 'subscribe',
+					room_id: room.id,
+					mode,
+				})
+			await refresh()
+		} catch (error) {
+			toast.error(
+				error instanceof Error
+					? error.message
+					: 'Couldn’t update this conversation.',
+			)
+		} finally {
+			setBusy(false)
+		}
+	}
+	return (
+		<Menu>
+			<MenuTrigger
+				render={
+					<Button
+						variant="ghost"
+						iconOnly
+						aria-label={'Manage ' + room.name}
+						disabled={busy}
+						css={{ minWidth: 44, minHeight: 44 }}
+					/>
+				}
+			>
+				{room.notificationMode === 'muted'
+					? chatIcon('bellOff')
+					: renderIcon('dots-horizontal')}
+			</MenuTrigger>
+			<MenuContent align="end" aria-label={room.name}>
+				{room.unreadCount && room.cursor !== undefined ? (
+					<MenuItem onClick={() => void update('read')}>Mark as read</MenuItem>
+				) : null}
+				<MenuGroup label="Notifications">
+					{(['all', 'mentions', 'muted'] as const).map((mode) => (
+						<MenuItem key={mode} onClick={() => void update(mode)}>
+							{mode === 'all'
+								? 'All messages'
+								: mode === 'mentions'
+									? 'Mentions and DMs'
+									: 'Mute conversation'}
+							{room.notificationMode === mode ? renderIcon('check') : null}
+						</MenuItem>
+					))}
+				</MenuGroup>
 			</MenuContent>
 		</Menu>
 	)

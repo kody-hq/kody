@@ -395,6 +395,34 @@ export class ChatHistory {
 		return row ? (JSON.parse(row.event) as ChatEvent) : undefined
 	}
 
+	// Keep the sequence so existing quotes, thread roots and links still resolve.
+	// Erase all prior text, including receipts and replayable edit events.
+	redact(message: ChatMessage) {
+		const id = message.sequence
+		this.sql.exec(
+			'UPDATE events SET event=json_patch(event,?) WHERE sequence=?',
+			JSON.stringify({
+				deleted: true,
+				text: '',
+				attachments: [],
+				botMentions: null,
+			}),
+			id,
+		)
+		this.sql.exec(
+			"UPDATE events SET event=json_patch(event,?) WHERE kind='edit' AND json_extract(event,'$.target')=?",
+			JSON.stringify({ deleted: true, text: '', botMentions: null }),
+			id,
+		)
+		this.sql.exec('DELETE FROM reactions WHERE target=?', id)
+		// Unpublish immediately. The existing room alarm reclaims the chunks and quota.
+		for (const file of message.attachments)
+			this.sql.exec(
+				'UPDATE chat_media SET expires=0 WHERE id=? AND expires IS NULL',
+				file.id,
+			)
+	}
+
 	append(
 		viewer: ChatPublisher,
 		event: ChatEvent,
@@ -423,7 +451,7 @@ export class ChatHistory {
 				event.target,
 				JSON.stringify({
 					text: event.text,
-					editedAt: event.at,
+					editedAt: event.deleted ? null : event.at,
 					revision: event.sequence,
 					botMentions: event.botMentions ?? null,
 				}),

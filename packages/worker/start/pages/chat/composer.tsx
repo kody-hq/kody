@@ -40,7 +40,12 @@ import {
 	useExternalInstanceSync,
 } from '../../lib/primitives.ts'
 import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import {
 	ClipRecorder,
 	DraftFile,
@@ -1328,6 +1333,7 @@ export function Composer({
 										item.threadId === threadId &&
 										item.actor.kind === 'human' &&
 										item.actor.id === snapshot.self.id &&
+										!item.deleted &&
 										!item.question,
 								)
 								if (last) {
@@ -1410,7 +1416,8 @@ export function Composer({
 							minHeight: composerLine,
 							flex: '1 1 0',
 							minWidth: 0,
-							'--control-font-size': '1rem',
+							'--control-font-size': typography.fontSize.base,
+							'@media (pointer: coarse)': { '--control-font-size': '1rem' },
 							'--control-line-height': '1.5',
 							maxHeight: 'min(22dvh, 12rem)',
 							resize: 'none',

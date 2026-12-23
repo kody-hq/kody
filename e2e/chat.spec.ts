@@ -1235,3 +1235,96 @@ test('editing messages keeps room and thread drafts separate', async ({
 		await linked.close()
 	}
 })
+test('thread opening and closing keep the transcript pinned and the drawer at its final width', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = 'author-' + randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username,
+		email: username + '@example.com',
+	})
+	optIntoExperiments(owner.email)
+	await login({ ...owner, mode: 'login' })
+	await page.goto('/@' + username + '/-/chat')
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	const dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Room name').fill('Lighting checks')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(page).toHaveURL(/\?room=/)
+
+	const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+
+	await page.setViewportSize({ width: 1440, height: 680 })
+	await composer.fill(
+		'Long line wrapping in a narrow conversation. '.repeat(100),
+	)
+	await composer.press('Enter')
+	const article = page.getByRole('article').first()
+	await expect(article).toBeVisible()
+	await composer.fill('Last message')
+	await composer.press('Enter')
+	const last = page.getByRole('article').filter({ hasText: 'Last message' })
+	await expect(last).toBeVisible()
+	await last.hover()
+	const sample = async (button: ReturnType<typeof page.getByRole>) =>
+		button.evaluate(async (button) => {
+			const log = document.querySelector('[aria-label="Conversation history"]')!
+			const drawer = document.querySelector('[data-thread-drawer]')!
+			const room = document.querySelector('[aria-label="Conversation"]')!
+			// ResizeObserver fires after reflow and the transcript's pinned-scroll
+			// adjustment, before paint. A requestAnimationFrame read precedes both.
+			const frames: Array<{
+				room: number
+				drawer: number
+				content?: number
+				gap: number
+			}> = []
+			function sample() {
+				const panel = drawer.querySelector('[role=dialog]')
+				frames.push({
+					room: room.clientWidth,
+					drawer: drawer.clientWidth,
+					content: panel?.clientWidth,
+					gap: log.scrollHeight - log.scrollTop - log.clientHeight,
+				})
+			}
+			const observer = new ResizeObserver(sample)
+			observer.observe(drawer)
+			;(button as HTMLElement).click()
+			await new Promise(requestAnimationFrame)
+			await Promise.allSettled(
+				drawer.getAnimations().map((animation) => animation.finished),
+			)
+			await new Promise(requestAnimationFrame)
+			sample()
+			observer.disconnect()
+			return frames
+		})
+	const start = last.getByRole('button', { name: /Start a thread on/ })
+	const opening = await sample(start)
+	const panel = page.getByRole('dialog', { name: 'Thread' })
+	await expect(panel).toBeInViewport({ ratio: 1 })
+
+	const closing = await sample(
+		panel.getByRole('button', { name: 'Close thread' }),
+	)
+	await expect(panel).toHaveCount(0)
+	const frames = [...opening, ...closing]
+	const full = closing.at(-1)!.room
+	for (const frame of frames) {
+		expect(Math.abs(frame.room + frame.drawer - full)).toBeLessThanOrEqual(1)
+		if (frame.content) expect(frame.content).toBe(opening.at(-1)!.content)
+		expect(Math.abs(frame.gap)).toBeLessThanOrEqual(2)
+	}
+	await page.setViewportSize({ width: 390, height: 780 })
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await last.hover()
+	await start.click()
+	await expect(panel).toBeInViewport({ ratio: 1 })
+	await expect(composer).toBeHidden()
+	await panel.getByRole('button', { name: 'Close thread' }).click()
+	await expect(composer).toBeVisible()
+})

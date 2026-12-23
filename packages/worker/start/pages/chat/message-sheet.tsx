@@ -6,7 +6,7 @@ import { Dialog } from '../../components/dialog.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import { toast } from '#client/toast.ts'
-import { spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../../components/icon.tsx'
 import { mobileShell } from '../../mobile-shell.ts'
 import { chatIcon } from './shared.tsx'
@@ -81,6 +81,7 @@ export function MessageSheet({
 	href,
 	mine,
 	onReact,
+	onDelete,
 	onEdit,
 	onReply,
 	onThread,
@@ -93,6 +94,7 @@ export function MessageSheet({
 	/** Emoji this person already added. */
 	mine: ReadonlyArray<string>
 	onReact?: (emoji: string) => void
+	onDelete?: () => void
 	onEdit?: () => void
 	onReply?: () => void
 	onThread?: () => void
@@ -162,6 +164,18 @@ export function MessageSheet({
 							copy(text),
 						)
 					: null}
+				{onDelete ? (
+					<Button
+						variant="ghost"
+						css={{ ...action, color: colors.danger }}
+						onClick={() => {
+							onClose()
+							onDelete()
+						}}
+					>
+						Delete message
+					</Button>
+				) : null}
 				{row(renderIcon('link', { size: '18px' }), 'Copy link', () =>
 					copy(href()),
 				)}

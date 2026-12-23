@@ -460,16 +460,20 @@ export class ChatRoom extends DurableObject<Env> {
 			const { events } = this.history.page({ limit: 10, transcript: true })
 			const message = events.findLast((event) => event.type === 'message')
 			return {
+				cursor: this.history.head,
+				notificationMode: this.history.inbox.preference(viewer).mode,
 				unreadCount: this.history.inbox.unread(viewer),
 				latest: message
 					? {
 							at: message.at,
 							author: message.actor.name,
 							mine: message.actor.id === viewer.actor.id,
-							text: (message.text || message.attachments[0]?.name || '').slice(
-								0,
-								140,
-							),
+							text: message.deleted
+								? 'Message deleted'
+								: (message.text || message.attachments[0]?.name || '').slice(
+										0,
+										140,
+									),
 						}
 					: null,
 			}

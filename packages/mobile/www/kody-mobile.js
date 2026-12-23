@@ -88,11 +88,20 @@
 		}),
 	})
 
-	if (app.push)
+	if (app.push) {
+		listen('PushNotifications', 'pushNotificationReceived', (notification) => {
+			const { id, title, body, data } = notification
+			window.dispatchEvent(
+				new CustomEvent('kody:notification', {
+					detail: { id, title, body, url: data?.url },
+				}),
+			)
+		})
 		listen('PushNotifications', 'pushNotificationActionPerformed', (action) => {
 			const url = action?.notification?.data?.url
 			if (typeof url === 'string') open(url)
 		})
+	}
 	// Links to Kody from other apps. Sign-in's own callback is another scheme.
 	listen('App', 'appUrlOpen', ({ url }) => open(url))
 })()

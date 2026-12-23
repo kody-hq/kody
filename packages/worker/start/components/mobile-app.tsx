@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import {
@@ -66,13 +67,14 @@ export function MobileAppTabs({
  */
 export function useMobileApp(person: string | null) {
 	const router = useRouter()
+	const client = useQueryClient()
 	useResourceLifetime(() => {
 		if (!isInMobileApp()) return () => {}
 		let stop: (() => void) | undefined
 		let ended = false
 		import('../mobile-app-events.ts').then(
 			({ startMobileApp }) => {
-				if (!ended) stop = startMobileApp(router, person)
+				if (!ended) stop = startMobileApp(router, person, client)
 			},
 			(error: unknown) => console.warn('phone app code failed to load', error),
 		)
@@ -80,7 +82,7 @@ export function useMobileApp(person: string | null) {
 			ended = true
 			stop?.()
 		}
-	}, [router, person])
+	}, [router, person, client])
 }
 
 /** Stands in for pages that sell something, which the app does not do. */

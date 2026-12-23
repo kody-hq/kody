@@ -3118,3 +3118,49 @@ test('only people can revise their own text, without changing receipts, thread c
 		],
 	})
 })
+
+test('deleting your own message clears earlier revisions and files but keeps thread replies', async () => {
+	const { as, room_id, room, event, read, command } = await setup(true)
+	const { id } = await room.upload(await chatAccess(as('host'), room_id), {
+		room_id,
+		upload_id: crypto.randomUUID(),
+		name: 'proof.txt',
+		media_type: 'text/plain',
+		offset: 0,
+		content: btoa('private file'),
+		final: true,
+	})
+	const root = await event('host', {
+		type: 'send',
+		text: 'old caption',
+		attachments: [id],
+	})
+	const edit = { type: 'edit' as const, sequence: root.sequence, revision: 0 }
+	const changed = await event('host', { ...edit, text: 'new caption' })
+	const remove = { ...edit, revision: changed.sequence, text: null }
+	await expect(command('partner', remove)).rejects.toThrow(/own messages/)
+	await expect(command('host', { ...remove, revision: 0 })).rejects.toThrow(
+		/changed elsewhere/,
+	)
+	await event('partner', {
+		type: 'send',
+		thread_id: root.sequence,
+		text: 'keep this reply',
+	})
+	const removed = await event('host', remove)
+	expect(await event('host', remove)).toEqual(removed)
+	const history = await read('partner')
+	expect(JSON.stringify(history.events)).not.toMatch(
+		/old caption|new caption|proof.txt/,
+	)
+	expect(await read('partner', { thread_id: root.sequence })).toMatchObject({
+		threadRoot: { deleted: true, text: '', attachments: [], threadCount: 1 },
+		events: [{ text: 'keep this reply' }],
+	})
+	await expect(
+		command('host', { ...edit, revision: removed.sequence, text: 'restore' }),
+	).rejects.toThrow(/cannot be edited/)
+	await expect(
+		downloadChat(as('host'), { room_id, attachment_id: id }),
+	).rejects.toThrow(/not found/i)
+})

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { renderIcon } from './icon.tsx'
+import { NotificationRow } from './notification-row.tsx'
 import { Button } from './button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useSyncExternalStore } from 'react'
@@ -46,6 +48,27 @@ export function Toaster() {
 }
 
 function ToastCard({ item }: { item: ToastRecord }) {
+	if (item.open)
+		return (
+			<div
+				role="status"
+				data-testid="toast"
+				css={{
+					background: colors.surface,
+					boxShadow: shadows.md,
+					borderRadius: radius.lg,
+					border: '1px solid ' + colors.borderSubtle,
+				}}
+			>
+				<NotificationRow
+					title={item.message}
+					body={item.description}
+					open={item.open}
+					reply={item.action?.onClick}
+					dismiss={() => toast.dismiss(item.id)}
+				/>
+			</div>
+		)
 	const live = item.tone === 'error' ? 'assertive' : 'polite'
 	const role = item.tone === 'error' ? 'alert' : 'status'
 
@@ -68,7 +91,12 @@ function ToastCard({ item }: { item: ToastRecord }) {
 				<Button
 					type="button"
 					data-testid="toast-action"
-					variant="primary"
+					variant="ghost"
+					size="sm"
+					css={{
+						color: colors.primaryText,
+						'@media (pointer: coarse)': { minHeight: 44 },
+					}}
 					onClick={() => item.action?.onClick()}
 				>
 					{item.action.label}
@@ -79,11 +107,13 @@ function ToastCard({ item }: { item: ToastRecord }) {
 					type="button"
 					aria-label="Dismiss notification"
 					data-testid="toast-dismiss"
-					variant="secondary"
+					variant="ghost"
+					size="sm"
+					iconOnly
 					css={toastDismissButtonCss}
 					onClick={() => toast.dismiss(item.id)}
 				>
-					×
+					{renderIcon('close', { size: '14px' })}
 				</Button>
 			) : null}
 		</div>
@@ -108,6 +138,10 @@ function toastAccentTone(tone: ToastTone): AccentEdgeTone {
 const toasterListCss: CSSObject = {
 	position: 'fixed' as const,
 	left: '50%',
+	'[data-kody-app] &': {
+		top: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)',
+		bottom: 'auto',
+	},
 	bottom: `max(${spacing.xl}, env(safe-area-inset-bottom))`,
 	transform: 'translateX(-50%)',
 	zIndex: 1100,
@@ -116,7 +150,7 @@ const toasterListCss: CSSObject = {
 	margin: 0,
 	padding: 0,
 	listStyle: 'none',
-	width: 'min(36rem, calc(100vw - 2rem))',
+	width: 'min(28rem, calc(100vw - 2rem))',
 	pointerEvents: 'none' as const,
 }
 
@@ -128,8 +162,9 @@ function toastCardCss(tone: ToastTone): CSSObject {
 	return {
 		display: 'flex',
 		alignItems: 'center',
-		gap: spacing.md,
-		padding: `${spacing.sm} ${spacing.md}`,
+		gap: spacing.xs,
+		padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} ${spacing.md}`,
+		minHeight: 44,
 		backgroundColor: colors.surface,
 		color: colors.text,
 		boxShadow: shadows.md,
@@ -140,6 +175,7 @@ function toastCardCss(tone: ToastTone): CSSObject {
 }
 
 const toastCopyCss: CSSObject = {
+	overflowWrap: 'anywhere',
 	display: 'grid',
 	gap: spacing.xs,
 	minWidth: 0,
@@ -162,6 +198,7 @@ const toastDismissButtonCss: CSSObject = {
 	minWidth: '2.25rem',
 	minHeight: '2.25rem',
 	padding: 0,
-	fontSize: '1.25rem',
+	color: colors.textMuted,
+	'@media (pointer: coarse)': { minWidth: 44, minHeight: 44 },
 	lineHeight: 1,
 }

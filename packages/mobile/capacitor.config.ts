@@ -18,8 +18,9 @@ const config: CapacitorConfig = {
 		// Only here to remove iOS's form bar. CapacitorView.swift and Android's
 		// own insets make room for the keyboard.
 		Keyboard: { resize: KeyboardResize.None },
-		// Someone already in Kody still wants to know about the other rooms.
-		PushNotifications: { presentationOptions: ['banner', 'list', 'sound'] },
+		// Foreground deliveries use the in-app toast. Android also treats "list"
+		// as a request to display a second system notification.
+		PushNotifications: { presentationOptions: [] },
 	},
 	server: {
 		url: appUrl,

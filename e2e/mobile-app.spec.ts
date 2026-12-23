@@ -110,6 +110,46 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	const row = page.getByRole('link', { name: /Field notes/ })
 	await expect(row).toContainText('Packed and ready')
 
+	const receive = async (id: string, url: string, body: string) =>
+		page.evaluate(
+			(detail) => {
+				window.dispatchEvent(new CustomEvent('kody:notification', { detail }))
+			},
+			{ id, url, body, title: 'Kody' },
+		)
+	await receive('wrong', '/account?authuser=another', 'Private alert')
+	await expect(page.getByText('Private alert')).toHaveCount(0)
+	await receive(
+		'account',
+		'/account/notifications?authuser=' + userId,
+		'Account updated',
+	)
+	await expect(
+		page.getByTestId('toast').filter({ hasText: 'Account updated' }),
+	).toBeVisible()
+	const alertUrl =
+		room + '&focus=' + id!.replace('chat-', '') + '&authuser=' + userId
+	await receive('chat', alertUrl, 'A new message')
+	const banner = page.getByTestId('toast').filter({ hasText: 'A new message' })
+	await expect(banner).toBeVisible()
+	await banner.getByRole('button', { name: 'Reply' }).tap()
+	const quick = page.getByRole('dialog', { name: 'Quick reply' })
+	await expect(quick).toContainText('Packed and ready')
+	await quick.getByRole('textbox').fill('From a toast')
+	await quick.getByRole('button', { name: 'Send' }).tap()
+	await expect(quick).toBeHidden()
+	await expect(row).toContainText('From a toast')
+	await receive('chat', alertUrl, 'A new message')
+	await expect(banner).toHaveCount(0)
+	await page.getByRole('button', { name: 'Recent alerts' }).tap()
+	const recent = page.getByRole('dialog', { name: 'Recent alerts' })
+	await expect(recent).toContainText('Account updated')
+	await recent.getByRole('button', { name: 'Clear all' }).tap()
+	await expect(recent).not.toContainText('Account updated')
+	await recent.getByRole('button', { name: 'Done' }).tap()
+	await page.getByRole('button', { name: 'Manage Field notes' }).tap()
+	await page.getByRole('menuitem', { name: 'Mute conversation' }).tap()
+	await expect(row).toContainText('From a toast')
 	// Unfinished posts survive the trip to the list and back.
 	await row.click()
 	await expect(message).toHaveValue('Half a thought')
@@ -124,7 +164,21 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	)
 	expect(handled).toBe(true)
 	await expect(page).toHaveURL(/focus=message-/)
-	await expect(sent).toBeFocused()
+	await expect(page.locator('#' + id)).toBeFocused()
+	await receive('visible', alertUrl, 'Already visible')
+	await expect(page.getByText('Already visible')).toHaveCount(0)
+	const quickMessage = page
+		.getByRole('article')
+		.filter({ hasText: 'From a toast' })
+	await quickMessage.getByRole('button', { name: 'Message actions' }).tap()
+	await quickMessage
+		.getByRole('button', { name: 'Delete message', exact: true })
+		.tap()
+	await page
+		.getByRole('alertdialog')
+		.getByRole('button', { name: 'Delete message' })
+		.tap()
+	await expect(page.getByText('Message deleted', { exact: true })).toBeVisible()
 
 	await page.goto('/pricing')
 	await expect(
