@@ -31,7 +31,13 @@ export type Command = {
 }
 export type CommandHistory = Record<
 	string,
-	{ count: number; lastUsed: number; pinned?: boolean }
+	{
+		count: number
+		lastUsed: number
+		pinned?: boolean
+		/** Where a pin sits in the order the person chose. Lower comes first. */
+		pinOrder?: number
+	}
 >
 
 export function parseCommandQuery(value: string) {

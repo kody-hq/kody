@@ -399,8 +399,8 @@ test('a first project leads into a real library, including tools without apps', 
 	await expect(page).toHaveURL(base + 'workflows')
 	await sidebar.getByRole('button', { name: 'Automatic sidebar' }).click()
 	await expect(mark).toBeVisible()
-	// The mounted rail must hide the previous page's name and icon while a
-	// new page checks whether this person still has access.
+	// A new page rechecks access, but the mounted rail keeps the names the
+	// last check allowed in place meanwhile, so it doesn't collapse and grow.
 	const gate = createRequestGate()
 	let checkingAccess = false
 	await page.route('**/_serverFn/**', async (route) => {
@@ -414,8 +414,8 @@ test('a first project leads into a real library, including tools without apps', 
 		await rail.locator('a[href="' + base + 'jobs"]').click()
 		await expect(page).toHaveURL(base + 'jobs')
 		await expect.poll(() => checkingAccess).toBe(true)
-		await expect(mark).toHaveCount(0)
-		await expect(rail.getByText('Receipt matching')).toHaveCount(0)
+		await expect(mark).toBeVisible()
+		await expect(rail.getByText('Receipt matching')).toBeVisible()
 	} finally {
 		gate.resolve()
 	}
