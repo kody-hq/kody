@@ -79,6 +79,19 @@ test('only inbound system email offers spam and archive actions', async ({
 			page.getByRole('button', { name: 'Archive', exact: true }),
 		).toBeVisible()
 
+		// A row action retires the open message's outdated notice and offer.
+		const offer = page.getByText('Also block future mail from')
+		await page.getByRole('button', { name: 'Mark as spam' }).click()
+		await expect(offer).toBeVisible()
+		await page
+			.getByRole('button', { name: 'Actions for Incoming message' })
+			.click()
+		await page.getByRole('menuitem', { name: 'Not spam' }).click()
+		await expect(offer).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Mark as spam' }),
+		).toBeVisible()
+
 		await page.getByRole('link', { name: /Sent reply/ }).click()
 		await waitForClientHydration(page)
 		await expect(
@@ -93,6 +106,49 @@ test('only inbound system email offers spam and archive actions', async ({
 		).toHaveCount(0)
 		await expect(
 			page.getByRole('button', { name: 'Delete message "Sent reply"' }),
+		).toBeVisible()
+
+		// The list offers the same choices without opening a message.
+		const table = page.getByRole('table', { name: 'System inbox messages' })
+		const menu = page.getByRole('menu', { name: 'Row actions' })
+		const sent = table.getByRole('button', { name: 'Actions for Sent reply' })
+		const incoming = table.getByRole('button', {
+			name: 'Actions for Incoming message',
+		})
+		await sent.click()
+		await expect(menu.getByRole('menuitem')).toHaveText([
+			'Open in new tab',
+			'Copy link',
+			'Delete…',
+		])
+		await page.keyboard.press('Escape')
+		await incoming.click()
+		await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+		const row = table.getByRole('row', { name: /Incoming message/ })
+		await expect(row.getByText('Archived', { exact: true })).toBeVisible()
+		await page.getByRole('button', { name: 'Undo' }).click()
+		await expect(row.getByText('Archived', { exact: true })).toHaveCount(0)
+
+		// Cancelling returns a keyboard reader to the row they came from.
+		await incoming.press('Enter')
+		await menu.getByRole('menuitem', { name: 'Delete…' }).press('Enter')
+		await page
+			.getByRole('alertdialog')
+			.getByRole('button', { name: 'Cancel' })
+			.press('Enter')
+		await expect(page.getByRole('alertdialog')).toHaveCount(0)
+		await expect(incoming).toBeFocused()
+
+		// Deleting another row keeps the open message open.
+		await incoming.click()
+		await menu.getByRole('menuitem', { name: 'Delete…' }).click()
+		await page
+			.getByRole('alertdialog')
+			.getByRole('button', { name: 'Delete', exact: true })
+			.click()
+		await expect(incoming).toHaveCount(0)
+		await expect(
+			page.getByRole('heading', { name: 'Sent reply' }),
 		).toBeVisible()
 	} finally {
 		executeE2eD1Command(
