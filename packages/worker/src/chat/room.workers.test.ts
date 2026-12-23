@@ -2782,6 +2782,36 @@ test('a public link cache hit still needs a saved message and current room acces
 		new URL(url),
 		expect.objectContaining({ redirect: 'manual' }),
 	)
+	const replacement = 'https://example.com/' + crypto.randomUUID()
+	const replaced = await event('host', {
+		type: 'edit',
+		sequence: reply.sequence,
+		thread_id: root.sequence,
+		revision: change.sequence,
+		text: replacement,
+	})
+	upstream.mockResolvedValueOnce(
+		new Response('<title>Replacement</title>', {
+			headers: { 'content-type': 'text/html' },
+		}),
+	)
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: change.sequence,
+		}),
+	).resolves.toBeNull()
+	expect(upstream).toHaveBeenCalledTimes(1)
+	await expect(
+		readMessagePreview(as('host'), host.userId, {
+			...cursor,
+			revision: replaced.sequence,
+		}),
+	).resolves.toEqual({ title: 'Replacement' })
+	expect(upstream).toHaveBeenLastCalledWith(
+		new URL(replacement),
+		expect.objectContaining({ redirect: 'manual' }),
+	)
 })
 
 test('a spoken request can cross part boundaries without ordinary speech consuming the cooldown', async () => {

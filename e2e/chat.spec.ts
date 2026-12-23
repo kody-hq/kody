@@ -1131,6 +1131,16 @@ test('editing messages keeps room and thread drafts separate', async ({
 	await row.getByRole('button', { name: 'Edit message' }).click()
 	await expect(editor).toBeFocused()
 	await editor.fill('discard')
+	const save = page.getByRole('button', { name: 'Save', exact: true })
+	await page.getByRole('button', { name: /Conversation options for/ }).click()
+	await page.getByRole('menuitem', { name: 'Pause conversation' }).click()
+	const resume = page.getByRole('button', { name: 'Resume', exact: true })
+	await expect(resume).toBeVisible()
+	await expect(save).toBeDisabled()
+	await expect(editor).toHaveValue('discard')
+	await resume.click()
+	await expect(save).toBeEnabled()
+	await expect(editor).toHaveValue('discard')
 	await editor.press('Escape')
 	await expect(composer).toBeFocused()
 	await expect(composer).toHaveValue('preserve me')
@@ -1197,8 +1207,7 @@ test('editing messages keeps room and thread drafts separate', async ({
 		page.getByText('Revised reply', { exact: false }).first(),
 	).toBeVisible()
 
-	// A link can arrive before the target is available. Retry must re-read it
-	// even after the room socket has delivered the new row.
+	// Retry a failed lookup once the sender has posted the linked message.
 	await composer.fill('Before the link')
 	await composer.press('Enter')
 	const previous = page
