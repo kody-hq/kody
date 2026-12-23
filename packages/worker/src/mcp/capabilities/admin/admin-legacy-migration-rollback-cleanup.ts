@@ -10,10 +10,6 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { adminMutationCapabilityAccess } from './admin-shared.ts'
 
-const packageId = '90e01fe2-016a-4963-b91c-d733fd30ef03'
-const needKey = 'NOTION_AD_TRACKER_API_KEY'
-const abandoned = '6519f800491f5cda79ab88da30ed934989690e9a'
-const restored = '334f493a2f5e95420d6a4cb7e8af431932c4432f'
 const eligibleMapping = `m.package_id = ?1 AND m.need_key = ?2
 	AND m.target = 'org' AND m.updated_by_user_id IS NULL
 	AND CASE WHEN json_valid(m.grandfathered_json) THEN
@@ -30,22 +26,45 @@ const eligibleMapping = `m.package_id = ?1 AND m.need_key = ?2
 			AND o.commit_sha = ?3 AND json_extract(o.details_json, '$.outcome') = 'bound'
 	)`
 
-export const adminNotionCredentialRollbackCleanupCapability =
+export const adminLegacyMigrationRollbackCleanupCapability =
 	defineDomainCapability(capabilityDomainNames.admin, {
 		...adminMutationCapabilityAccess,
-		name: 'adminNotionCredentialRollbackCleanup',
+		name: 'adminLegacyMigrationRollbackCleanup',
 		contextRuns: 'deny',
 		destructive: true,
 		idempotent: true,
 		description:
-			'Preview the one-time cleanup of the grandfathered 10xn Notion mapping left by its restored migration. Pass dryRun: false to remove it and audit the operator cleanup without recording an owner decision.',
-		inputSchema: z.object({ dryRun: z.boolean().default(true) }),
+			'Preview cleanup of a grandfathered credential mapping left by a legacy migration rollback. Pass dryRun: false to remove it and audit the operator cleanup without recording an owner decision.',
+		inputSchema: z.object({
+			packageId: z.string().trim().min(1).describe('Saved package ID.'),
+			needKey: z.string().trim().min(1).describe('Credential need key.'),
+			restoredRevision: z
+				.string()
+				.trim()
+				.min(1)
+				.describe('Current serving revision created by the restore.'),
+			abandonedRevision: z
+				.string()
+				.trim()
+				.min(1)
+				.describe('Previous serving revision that auto-bound the need.'),
+			dryRun: z.boolean().default(true),
+		}),
 		outputSchema: z.object({
 			dryRun: z.boolean(),
 			mappingId: z.string().nullable(),
 			removed: z.boolean(),
 		}),
-		async handler({ dryRun }, ctx) {
+		async handler(
+			{
+				packageId,
+				needKey,
+				restoredRevision: restored,
+				abandonedRevision: abandoned,
+				dryRun,
+			},
+			ctx,
+		) {
 			const actor = ctx.callerContext.user
 			if (!actor)
 				throw new McpCallerError('Cleanup requires a signed-in admin.')

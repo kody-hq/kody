@@ -539,6 +539,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminLegacyMigrationRollbackCleanup',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminLegacyPlaceholderFleetAudit',
 		{
 			domain: 'admin',
@@ -621,15 +630,6 @@ export const builtinCapabilityAccess: ReadonlyMap<
 	],
 	[
 		'adminMemoryPersonalizePurge',
-		{
-			domain: 'admin',
-			readOnly: false,
-			contextRuns: 'deny',
-			requiredRole: 'admin',
-		},
-	],
-	[
-		'adminNotionCredentialRollbackCleanup',
 		{
 			domain: 'admin',
 			readOnly: false,
