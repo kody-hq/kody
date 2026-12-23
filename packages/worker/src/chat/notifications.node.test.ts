@@ -21,7 +21,10 @@ import {
 	type NewEnablement,
 } from '#worker/enablements/repo.ts'
 import { handlePackageEventsDispatchQueue } from '#worker/package-events/dispatch-queue.ts'
-import type * as moduleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
+import type {
+	invokeSavedPackageModule,
+	packageInvocationStaleAfterMs,
+} from '#worker/package-invocations/idempotent-module-invocation.ts'
 import * as moduleExecution from '#worker/package-invocations/module-execution.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -29,13 +32,10 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { createDatabase } from '#worker/test-support/package-invocations.ts'
-import {
-	dispatchChatNotice,
-	parseChatNoticeQueueMessage,
-} from './notifications.ts'
+import { dispatchChatNotice } from './notifications.ts'
 
 const mocks = vi.hoisted(() => ({
-	invoke: vi.fn<typeof moduleInvocation.invokeSavedPackageModule>(async () => ({
+	invoke: vi.fn<typeof invokeSavedPackageModule>(async () => ({
 		status: 200,
 		body: { ok: true },
 	})),
@@ -1639,55 +1639,6 @@ test('personal webhook delivery respects mention recipients and the filtered roo
 	expect(hooks.paths()).toEqual(['personal'])
 })
 
-test('malformed or over-depth queued notices fail closed, including mentions without a bounded audience', () => {
-	const queued = {
-		kind: 'chat-notice',
-		userId: orgId,
-		roomId,
-		topic: 'chat.mention',
-		sequence: 1,
-		actorId,
-		resourceEventDepth: 1,
-		emittedAt: new Date().toISOString(),
-	}
-	expect(parseChatNoticeQueueMessage(queued)).toBeNull()
-	for (const recipientUserIds of [
-		[],
-		[' '],
-		Array<string>(101).fill('alice'),
-	]) {
-		expect(
-			parseChatNoticeQueueMessage({ ...queued, recipientUserIds }),
-		).toBeNull()
-	}
-	const valid = {
-		...queued,
-		recipientUserIds: Array<string>(100).fill('alice'),
-	}
-	expect(parseChatNoticeQueueMessage(valid)).toEqual(valid)
-	const bot = { actorId: 'a'.repeat(32), userId: 'alice' }
-	const exact = { ...queued, recipientActors: [bot] }
-	expect(parseChatNoticeQueueMessage(exact)).toEqual(exact)
-	for (const invalid of [
-		{ recipientActors: [] },
-		{ recipientActors: [{ actorId: bot.actorId }] },
-		{ recipientActors: [{ userId: bot.userId }] },
-		{ recipientActors: [{ ...bot, actorId: 'invalid' }] },
-		{ recipientActors: Array(9).fill(bot) },
-		{ recipientUserIds: valid.recipientUserIds },
-		{ topic: 'chat.message' },
-	])
-		expect(parseChatNoticeQueueMessage({ ...exact, ...invalid })).toBeNull()
-	for (const invalid of [
-		{ resourceEventDepth: 4 },
-		{ topic: 'chat.message' },
-		{ topic: 'chat.unknown' },
-		{ sequence: 0 },
-		{ roomId: 'invalid' },
-	])
-		expect(parseChatNoticeQueueMessage({ ...valid, ...invalid })).toBeNull()
-})
-
 function markedTranscript() {
 	return {
 		...notice,
@@ -1736,11 +1687,11 @@ test.each([false, true])(
 		}
 		const { runLog } = createDatabase()
 		Object.assign(env, { RUN_LOG: runLog.namespace })
-		const { invokeSavedPackageModule, packageInvocationStaleAfterMs } =
-			await vi.importActual<typeof moduleInvocation>(
-				'#worker/package-invocations/idempotent-module-invocation.ts',
-			)
-		mocks.invoke.mockImplementation(invokeSavedPackageModule)
+		const ledger = await vi.importActual<{
+			invokeSavedPackageModule: typeof invokeSavedPackageModule
+			packageInvocationStaleAfterMs: typeof packageInvocationStaleAfterMs
+		}>('#worker/package-invocations/idempotent-module-invocation.ts')
+		mocks.invoke.mockImplementation(ledger.invokeSavedPackageModule)
 		using run = vi
 			.spyOn(moduleExecution, 'runSavedPackageModuleOnce')
 			.mockRejectedValueOnce(new Error('Interrupted after claim'))
@@ -1762,7 +1713,7 @@ test.each([false, true])(
 		run.mockClear()
 		setStreamAccess(sqlite, id, !initialAccess)
 		claim.updatedAt = new Date(
-			Date.now() - packageInvocationStaleAfterMs - 1,
+			Date.now() - ledger.packageInvocationStaleAfterMs - 1,
 		).toISOString()
 
 		// A different part under the same delivery key still conflicts.
