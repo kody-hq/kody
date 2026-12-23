@@ -28,6 +28,8 @@ import {
  *   router keeps the current page until the new document commits.
  * - Any other read (tab-return refresh, polling, background refetches) throws
  *   a named recovery error so the page keeps its current data and input.
+ *   A read that must outlive a deploy passes its own `fetch` and validates the
+ *   payload (see `pages/chat/read.ts`).
  * No-ops when either build id is missing (local/dev) or they match.
  */
 export async function fetchWithDeploySkewCheck(
