@@ -192,6 +192,19 @@ test('a legacy providerless Key proof and existing OAuth mapping resolve in host
 		]),
 	})
 	await mapGoogle([oauthId])
+	await runCredentialMappingWrite(
+		t.db,
+		buildWriteCredentialMappingStatement({
+			db: t.db,
+			orgId: t.acmeId,
+			packageId,
+			needKey: 'google',
+			target: { target: 'mine', personId: t.people.ann.personId },
+			credentialIds: ['google-personal'],
+			updatedByUserId: t.people.ann.personId,
+			now,
+		}),
+	)
 	await expect(evaluateLegacyMigration(migration)).resolves.toMatchObject({
 		outcomes: [
 			{ needKey: key, outcome: 'eligible', reason: null },

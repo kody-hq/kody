@@ -73,6 +73,7 @@ export type IntegrationTokenRefreshCallerReason =
 	| 'not_found'
 
 export type IntegrationAuthFailedSnapshot = {
+	credentialId: string
 	name: string
 	lane: 'user' | 'platform'
 	accountLabel: string | null
@@ -149,6 +150,7 @@ function snapshotJoinedIntegration(
 	joined: JoinedIntegration,
 ): IntegrationAuthFailedSnapshot {
 	return {
+		credentialId: joined.connection.credentialId,
 		name: joined.connection.name,
 		lane: joined.lane,
 		accountLabel: joined.connection.accountLabel,
@@ -165,6 +167,7 @@ async function maybePersistGoogleAccountLabel(input: {
 	env: Env
 	userId: OwnerId
 	name: string
+	credentialId: string
 	accountLabel: string | null
 	requiredHosts: Array<string>
 	accessToken: string
@@ -192,10 +195,10 @@ async function maybePersistGoogleAccountLabel(input: {
 		await input.env.APP_DB.prepare(
 			`UPDATE user_integrations
 			SET account_label = ?, updated_at = ?
-			WHERE user_id = ? AND name = ?
+			WHERE user_id = ? AND name = ? AND id = ?
 				AND (account_label IS NULL OR account_label = '')${andLiveDeletedAtSql()}`,
 		)
-			.bind(email, now, input.userId, input.name)
+			.bind(email, now, input.userId, input.name, input.credentialId)
 			.run()
 	} catch (error) {
 		reportHandledError('persist-google-account-label-write', error)
@@ -365,15 +368,24 @@ function integrationTokenRefreshDedupeKey(userId: OwnerId, name: string) {
 	return `${userId}\0${name}`
 }
 
-export async function refreshIntegrationTokens(input: {
+type RefreshIntegrationTokensInput = {
 	env: Env
 	userId: OwnerId
 	userEmail?: string | undefined
 	name: string
 	waitUntil?: (promise: Promise<unknown>) => void
+	expectedCredentialId?: string
 	expectedGrant?: { id: string; version: number; access: string }
-}): Promise<IntegrationTokenRefreshResult> {
-	const key = integrationTokenRefreshDedupeKey(input.userId, input.name)
+}
+
+export async function refreshIntegrationTokens(
+	input: RefreshIntegrationTokensInput,
+): Promise<IntegrationTokenRefreshResult> {
+	if (input.expectedGrant) return refreshIntegrationTokensAttempt(input)
+	const expectedId = input.expectedCredentialId
+	const key = expectedId
+		? `${integrationTokenRefreshDedupeKey(input.userId, input.name)}\0${expectedId}`
+		: integrationTokenRefreshDedupeKey(input.userId, input.name)
 	const outcome = await inFlightIntegrationTokenRefreshes.getOrCreate({
 		cacheKey: key,
 		create: () =>
@@ -386,14 +398,9 @@ export async function refreshIntegrationTokens(input: {
 	return outcome.result
 }
 
-async function refreshIntegrationTokensAttempt(input: {
-	env: Env
-	userId: OwnerId
-	userEmail?: string | undefined
-	name: string
-	waitUntil?: (promise: Promise<unknown>) => void
-	expectedGrant?: { id: string; version: number; access: string }
-}): Promise<IntegrationTokenRefreshResult> {
+async function refreshIntegrationTokensAttempt(
+	input: RefreshIntegrationTokensInput,
+): Promise<IntegrationTokenRefreshResult> {
 	try {
 		return await refreshIntegrationTokensOrThrow(input)
 	} catch (error) {
@@ -420,14 +427,9 @@ async function refreshIntegrationTokensAttempt(input: {
 	}
 }
 
-async function refreshIntegrationTokensOrThrow(input: {
-	env: Env
-	userId: OwnerId
-	userEmail?: string | undefined
-	name: string
-	waitUntil?: (promise: Promise<unknown>) => void
-	expectedGrant?: { id: string; version: number; access: string }
-}): Promise<IntegrationTokenRefreshResult> {
+async function refreshIntegrationTokensOrThrow(
+	input: RefreshIntegrationTokensInput,
+): Promise<IntegrationTokenRefreshResult> {
 	// Read before the connection: a reconnect after this point changes the
 	// access token, which the lease-fenced refresh-token read then refuses.
 	const observedGrant = await getIntegrationCredentialCiphertexts({
@@ -436,12 +438,14 @@ async function refreshIntegrationTokensOrThrow(input: {
 		name: input.name,
 	})
 	if (
-		input.expectedGrant &&
-		(!observedGrant ||
-			observedGrant.pendingSourceId ||
-			observedGrant.credentialId !== input.expectedGrant.id ||
-			observedGrant.grantVersion !== input.expectedGrant.version ||
-			observedGrant.accessTokenEncrypted !== input.expectedGrant.access)
+		(input.expectedCredentialId !== undefined &&
+			observedGrant?.credentialId !== input.expectedCredentialId) ||
+		(input.expectedGrant &&
+			(!observedGrant ||
+				observedGrant.pendingSourceId ||
+				observedGrant.credentialId !== input.expectedGrant.id ||
+				observedGrant.grantVersion !== input.expectedGrant.version ||
+				observedGrant.accessTokenEncrypted !== input.expectedGrant.access))
 	) {
 		throw callerRefreshError(
 			'The original OAuth grant changed during refresh.',
@@ -458,7 +462,11 @@ async function refreshIntegrationTokensOrThrow(input: {
 		userId: input.userId,
 		name: input.name,
 	})
-	if (!joined) {
+	if (
+		!joined ||
+		(observedGrant &&
+			joined.connection.credentialId !== observedGrant.credentialId)
+	) {
 		throw callerRefreshError(`Integration "${input.name}" was not found.`, {
 			reason: 'not_found',
 		})
@@ -517,6 +525,7 @@ async function refreshIntegrationTokensOrThrow(input: {
 		env: input.env,
 		userId: input.userId,
 		name: connection.name,
+		credentialId: connection.credentialId,
 		observedTokenRefreshedAt: connection.tokenRefreshedAt,
 	})
 	if (lease.status === 'refreshed') {
@@ -627,6 +636,7 @@ async function acquireTokenRefreshLease(input: {
 	env: Env
 	userId: OwnerId
 	name: string
+	credentialId: string
 	observedTokenRefreshedAt: string | null
 }): Promise<
 	| { status: 'claimed'; leaseId: string }
@@ -640,6 +650,7 @@ async function acquireTokenRefreshLease(input: {
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name: input.name,
+			expectedCredentialId: input.credentialId,
 			leaseId,
 			expectedTokenRefreshedAt: input.observedTokenRefreshedAt,
 			now: new Date(),
@@ -896,7 +907,7 @@ async function exchangeRefreshTokenWithLease({
 	})
 
 	const refreshedAt = new Date().toISOString()
-	await input.env.APP_DB.prepare(
+	const updated = await input.env.APP_DB.prepare(
 		`UPDATE user_integrations
 		SET token_refreshed_at = ?,
 			updated_at = ?,
@@ -906,15 +917,30 @@ async function exchangeRefreshTokenWithLease({
 			auth_failed_provider_description = NULL,
 			auth_failed_http_status = NULL,
 			auth_failed_reconnectable = NULL
-		WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+		WHERE user_id = ? AND name = ? AND id = ? AND token_refresh_lease_id = ?${andLiveDeletedAtSql()}`,
 	)
-		.bind(refreshedAt, refreshedAt, input.userId, connection.name)
+		.bind(
+			refreshedAt,
+			refreshedAt,
+			input.userId,
+			connection.name,
+			connection.credentialId,
+			leaseId,
+		)
 		.run()
+	if (updated.meta.changes !== 1)
+		throw callerRefreshError(
+			'The original OAuth grant changed during refresh.',
+			{
+				reason: 'not_found',
+			},
+		)
 
 	await maybePersistGoogleAccountLabel({
 		env: input.env,
 		userId: input.userId,
 		name: connection.name,
+		credentialId: connection.credentialId,
 		accountLabel: connection.accountLabel,
 		requiredHosts: connection.requiredHosts,
 		accessToken: payload.access_token,
@@ -944,6 +970,7 @@ async function persistAuthFailureSnapshot(input: {
 		env: input.env,
 		userId: input.userId,
 		name: snapshot.name,
+		credentialId: snapshot.credentialId,
 		lane: snapshot.lane,
 		accountLabel: snapshot.accountLabel,
 		reason,
@@ -967,6 +994,7 @@ async function persistProviderUnavailableSnapshot(input: {
 		env: input.env,
 		userId: input.userId,
 		name: input.joined.connection.name,
+		credentialId: input.joined.connection.credentialId,
 		lane: input.joined.lane,
 		accountLabel: input.joined.connection.accountLabel,
 		reason: 'provider_unavailable',
@@ -982,6 +1010,7 @@ async function persistAuthFailureRow(input: {
 	env: Env
 	userId: OwnerId
 	name: string
+	credentialId: string
 	lane: 'user' | 'platform'
 	accountLabel: string | null
 	reason: IntegrationAuthFailureReason
@@ -1004,6 +1033,7 @@ async function persistAuthFailureRow(input: {
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name: input.name,
+			expectedCredentialId: input.credentialId,
 			reason: input.reason,
 			providerError: input.providerError,
 			providerErrorDescription: input.providerErrorDescription,

@@ -121,11 +121,10 @@ async function hasUsableOrgMapping(
 	need: SavedCredentialNeed,
 	rows: ReadonlyArray<CredentialMappingRow>,
 ) {
-	const [row] = rows
+	const [row, duplicate] = rows.filter((entry) => entry.target.target === 'org')
 	if (
-		rows.length !== 1 ||
 		!row ||
-		row.target.target !== 'org' ||
+		duplicate ||
 		row.invalidIds ||
 		row.credentialIds.length !== 1 ||
 		(row.grandfatheredJson !== undefined &&

@@ -663,6 +663,7 @@ export const clientOauthRefreshResolver: CredentialResolver<'client-oauth-refres
 						userId: found!.owner,
 						userEmail: call.credential.userEmail,
 						name: found!.connection.name,
+						expectedCredentialId: found!.connection.id,
 						waitUntil: call.credential.waitUntil,
 					})
 					await assertConnectionUnchanged(call, found!)
