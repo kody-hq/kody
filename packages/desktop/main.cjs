@@ -935,11 +935,15 @@ function configurePermissions(kodySession) {
 				isCurrentAppUrl(details.requestingUrl) &&
 				isCurrentAppUrl(contents.getURL())
 			if (permission === 'media') {
+				// Only Kody windows, not sign-in or other modals on this session.
+				const shellWindow = () =>
+					!contents.isDestroyed() &&
+					windows.has(BrowserWindow.fromWebContents(contents))
 				void allowShellMedia({
 					details,
-					isShellPage,
+					isShellPage: isShellPage && shellWindow(),
 					stillShellPage: () =>
-						!contents.isDestroyed() && isCurrentAppUrl(contents.getURL()),
+						shellWindow() && isCurrentAppUrl(contents.getURL()),
 					systemPreferences,
 				}).then(callback, () => callback(false))
 				return
@@ -956,6 +960,8 @@ function configurePermissions(kodySession) {
 			packageApps?.permissionCheck(contents, permission, origin) ??
 			((permission === 'clipboard-sanitized-write' ||
 				(permission === 'media' &&
+					!!contents &&
+					windows.has(BrowserWindow.fromWebContents(contents)) &&
 					shellMediaGranted({
 						mediaType: details.mediaType,
 						systemPreferences,
