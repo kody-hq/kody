@@ -1385,6 +1385,7 @@ export async function writeIntegrationAuthFailure(input: {
 	db: D1Database
 	userId: string
 	name: string
+	expectedCredentialId?: string
 	reason: IntegrationAuthFailureReason
 	providerError?: string | null
 	providerErrorDescription?: string | null
@@ -1397,9 +1398,9 @@ export async function writeIntegrationAuthFailure(input: {
 	 */
 	expectedTokenRefreshedAt: string | null
 	occurredAt?: string
-}): Promise<void> {
+}): Promise<boolean> {
 	const now = input.occurredAt ?? new Date().toISOString()
-	await input.db
+	const result = await input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET auth_failed_at = ?,
@@ -1409,7 +1410,8 @@ export async function writeIntegrationAuthFailure(input: {
 				auth_failed_http_status = ?,
 				auth_failed_reconnectable = ?,
 				updated_at = ?
-			WHERE user_id = ? AND name = ? AND token_refreshed_at IS ?${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND name = ? AND token_refreshed_at IS ?
+				AND (? IS NULL OR id = ?)${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			now,
@@ -1422,8 +1424,11 @@ export async function writeIntegrationAuthFailure(input: {
 			input.userId,
 			input.name,
 			input.expectedTokenRefreshedAt,
+			input.expectedCredentialId ?? null,
+			input.expectedCredentialId ?? null,
 		)
 		.run()
+	return result.meta.changes === 1
 }
 
 export async function clearIntegrationAuthFailure(input: {
@@ -1467,6 +1472,7 @@ export async function claimIntegrationTokenRefreshLease(input: {
 	db: D1Database
 	userId: string
 	name: string
+	expectedCredentialId?: string
 	leaseId: string
 	expectedTokenRefreshedAt: string | null
 	now: Date
@@ -1480,6 +1486,7 @@ export async function claimIntegrationTokenRefreshLease(input: {
 			SET token_refresh_lease_id = ?,
 				token_refresh_lease_expires_at = ?
 			WHERE user_id = ? AND name = ?
+				AND (? IS NULL OR id = ?)
 				AND token_refreshed_at IS ?
 				AND (
 					token_refresh_lease_expires_at IS NULL
@@ -1491,6 +1498,8 @@ export async function claimIntegrationTokenRefreshLease(input: {
 			expiresAt,
 			input.userId,
 			input.name,
+			input.expectedCredentialId ?? null,
+			input.expectedCredentialId ?? null,
 			input.expectedTokenRefreshedAt,
 			nowIso,
 		)
@@ -1500,10 +1509,15 @@ export async function claimIntegrationTokenRefreshLease(input: {
 		.prepare(
 			`SELECT token_refreshed_at
 			FROM user_integrations
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+			WHERE user_id = ? AND name = ? AND (? IS NULL OR id = ?)${andLiveDeletedAtSql()}
 			LIMIT 1`,
 		)
-		.bind(input.userId, input.name)
+		.bind(
+			input.userId,
+			input.name,
+			input.expectedCredentialId ?? null,
+			input.expectedCredentialId ?? null,
+		)
 		.first<{ token_refreshed_at: string | null }>()
 	if (!row) return { status: 'missing' }
 	if (row.token_refreshed_at === input.expectedTokenRefreshedAt) {

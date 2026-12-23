@@ -1453,7 +1453,11 @@ async function readHandle(
 			`A ${handle.kind} credential has no ${operation}.`,
 		)
 	}
-	if (handle.grandfathered && operation !== 'fetch')
+	if (
+		handle.grandfathered &&
+		operation !== 'fetch' &&
+		!(handle.kind === 'oauth' && operation === 'refresh')
+	)
 		throw refusal(
 			'credential_denied',
 			'This grandfathered credential mapping only permits fetch.',
