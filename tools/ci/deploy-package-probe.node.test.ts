@@ -285,3 +285,125 @@ test.each([
 		}
 	},
 )
+
+test('classifies MCP HTML content-type sentinel and malformed JSON during connect as invalid_response', async () => {
+	const cases = [
+		{
+			name: 'HTML 200 response',
+			response: () =>
+				new Response('<html><body>error page</body></html>', {
+					status: 200,
+					headers: {
+						'content-type': 'text/html',
+						'x-request-id': 'req-html-1',
+					},
+				}),
+			correlationId: 'req-html-1',
+		},
+		{
+			name: 'malformed JSON 200 response',
+			response: () =>
+				new Response('{', {
+					status: 200,
+					headers: {
+						'content-type': 'application/json',
+						'x-request-id': 'req-badjson-1',
+					},
+				}),
+			correlationId: 'req-badjson-1',
+		},
+	] as const
+
+	for (const testCase of cases) {
+		vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+			new URL(String(input)).pathname === '/mcp'
+				? testCase.response()
+				: new Response(
+						JSON.stringify({
+							structuredContent: { result: 'kody-deploy-probe-import-ok' },
+						}),
+						{
+							status: 200,
+							headers: { 'content-type': 'application/json' },
+						},
+					),
+		)
+		try {
+			await expect(runPackageProbes(config)).rejects.toMatchObject({
+				message: `Saved-package probe failed: MCP execute (connect, invalid_response, correlationId=${testCase.correlationId}).`,
+				failures: [
+					{
+						lane: 'MCP execute',
+						category: 'invalid_response',
+						phase: 'connect',
+						correlationId: testCase.correlationId,
+						transientD1Overload: false,
+					},
+				],
+			})
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	}
+})
+
+test('does not retain initialize correlation ID when a subsequent MCP execute request fails without one', async () => {
+	let mcpCalls = 0
+	vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+		if (new URL(String(input)).pathname !== '/mcp') {
+			return new Response(
+				JSON.stringify({
+					structuredContent: { result: 'kody-deploy-probe-import-ok' },
+				}),
+				{
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				},
+			)
+		}
+		mcpCalls += 1
+		if (mcpCalls === 1) {
+			return new Response(
+				JSON.stringify({
+					jsonrpc: '2.0',
+					id: 0,
+					result: {
+						protocolVersion: '2025-03-26',
+						capabilities: {},
+						serverInfo: { name: 'test', version: '1.0.0' },
+					},
+				}),
+				{
+					status: 200,
+					headers: {
+						'content-type': 'application/json',
+						'x-request-id': 'init-123',
+					},
+				},
+			)
+		}
+		if (mcpCalls === 2) {
+			// notifications/initialized
+			return new Response(null, { status: 202 })
+		}
+		return new Response('bad gateway', { status: 502 })
+	})
+	try {
+		const error = await runPackageProbes(config).catch((caught) => caught)
+		expect(error).toBeInstanceOf(SavedPackageProbeError)
+		expect(error.message).toBe(
+			'Saved-package probe failed: MCP execute (call, http_error, status=502).',
+		)
+		expect(error.failures).toEqual([
+			{
+				lane: 'MCP execute',
+				category: 'http_error',
+				phase: 'call',
+				httpStatus: 502,
+				transientD1Overload: false,
+			},
+		])
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})

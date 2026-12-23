@@ -23,6 +23,7 @@ import { fileTreeAccess } from '#worker/files/tree-access.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import {
 	bumpAccessEpochStatement,
+	compileAccessForActor,
 	compileAccessForRequest,
 } from './access-compile.ts'
 import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
@@ -441,4 +442,25 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 			resource: expect.objectContaining({ type: 'file', id: dirId }),
 		}),
 	})
+
+	// A cached Admin entry at the same epoch must never grant Admin authority
+	// when the live membership role is Member (e.g. concurrent demotion race),
+	// and a cached Member entry must recompile when promoted to Admin.
+	const demotedCompiled = await compileAccessForActor({
+		db,
+		orgId: ownerId,
+		userId: adminId,
+		role: 'member',
+	})
+	expect(demotedCompiled.isAdmin).toBeUndefined()
+	expect(demotedCompiled.orgPermissions.has('member:manage')).toBe(false)
+
+	const repromotedCompiled = await compileAccessForActor({
+		db,
+		orgId: ownerId,
+		userId: adminId,
+		role: 'admin',
+	})
+	expect(repromotedCompiled.isAdmin).toBe(true)
+	expect(repromotedCompiled.orgPermissions.has('org:delete')).toBe(false)
 })

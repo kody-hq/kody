@@ -164,11 +164,14 @@ function classifyProbeError(
 	const phase = context.phase
 	const correlationId = context.correlationId
 	if (error instanceof StreamableHTTPError) {
+		const httpStatus =
+			typeof error.code === 'number' && error.code >= 100 && error.code <= 599
+				? error.code
+				: context.httpStatus
 		return {
-			category: 'http_error',
+			category: httpStatus !== undefined ? 'http_error' : 'invalid_response',
 			phase,
-			httpStatus:
-				typeof error.code === 'number' ? error.code : context.httpStatus,
+			httpStatus,
 			correlationId,
 			transientD1Overload: false,
 		}
@@ -187,6 +190,15 @@ function classifyProbeError(
 	if (isTimeoutError(error, signal)) {
 		return {
 			category: 'timeout',
+			phase,
+			httpStatus: context.httpStatus,
+			correlationId,
+			transientD1Overload: false,
+		}
+	}
+	if (error instanceof SyntaxError) {
+		return {
+			category: 'invalid_response',
 			phase,
 			httpStatus: context.httpStatus,
 			correlationId,
@@ -272,14 +284,15 @@ async function readMcpProbe(
 				redirect: 'error',
 			},
 			fetch: async (resource, init) => {
+				lastCorrelationId = undefined
+				lastHttpStatus = undefined
 				const response = await fetch(resource, {
 					...init,
 					signal: init?.signal
 						? AbortSignal.any([signal, init.signal])
 						: signal,
 				})
-				lastCorrelationId =
-					readCorrelationId(response.headers) ?? lastCorrelationId
+				lastCorrelationId = readCorrelationId(response.headers)
 				if (!response.ok) lastHttpStatus = response.status
 				checkD1Overload(response, lastCorrelationId, phase)
 				return response

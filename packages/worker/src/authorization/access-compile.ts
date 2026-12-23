@@ -453,6 +453,7 @@ async function readAccessCaches(
 	db: D1Database,
 	userId: string,
 	epochs: ReadonlyMap<string, number>,
+	roles: ReadonlyMap<OwnerId, OrgRole | null>,
 	now: string,
 ): Promise<Map<string, CompiledAccess>> {
 	const cached = new Map<string, CompiledAccess>()
@@ -477,6 +478,8 @@ async function readAccessCaches(
 			if (compiledAccessExpired({ validUntil }, now)) continue
 			const parsed = parseCompiledJson(row.compiled_json)
 			if (!parsed) continue
+			const expectedIsAdmin = roles.get(row.org_id as OwnerId) === 'admin'
+			if (Boolean(parsed.isAdmin) !== expectedIsAdmin) continue
 			cached.set(row.org_id, {
 				orgId: row.org_id as OwnerId,
 				epoch,
@@ -804,7 +807,7 @@ async function compileUncached(
 	const readOnly = readOnlyCompiles.getStore()
 	const cached = readOnly
 		? new Map<string, CompiledAccess>()
-		: await readAccessCaches(db, userId, epochs, now)
+		: await readAccessCaches(db, userId, epochs, roles, now)
 	for (const [orgId, compiled] of cached) results.set(orgId, compiled)
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
