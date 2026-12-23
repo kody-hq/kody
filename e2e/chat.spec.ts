@@ -531,10 +531,12 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		const message = page.getByRole('textbox', { name: 'Message', exact: true })
 		const history = page.getByRole('log')
 		await message.fill(sent)
+		const historyBounds = await history.boundingBox()
 		await page.getByRole('button', { name: 'Send message' }).click()
 		await expect(
 			page.getByRole('status').filter({ hasText: sent }),
 		).toContainText('Sending')
+		expect(await history.boundingBox()).toEqual(historyBounds)
 		await expect(history).not.toContainText(sent)
 		await expect(message).toHaveValue('')
 		await message.pressSequentially(draft)

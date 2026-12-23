@@ -289,9 +289,7 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await trail.click()
 	await expect(box).toHaveValue('Ask @marley ')
 	await expect(send).toBeDisabled()
-	await expect(
-		page.getByText(/no longer matches the selected bot/),
-	).toBeVisible()
+	await expect(page.getByText('@marley is now @field-guide')).toBeVisible()
 	await expect(
 		log.getByRole('button', { name: 'Mention @field-guide' }).first(),
 	).toBeVisible()
@@ -471,4 +469,30 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 		},
 	])
 	expect(requests).toBe(2)
+
+	// A live thread also updates the row behind the dialog. Keep the
+	// excerpt still when its author's name or the reply count changes.
+	const thread_id = read.events.find(
+		(event) => event.text === corrected,
+	)!.sequence
+	await call(guide, 'chatSend', { thread_id, text: 'The signs are ready.' })
+	await log.getByRole('button', { name: /^1 reply/ }).tap()
+	const thread = page.getByRole('dialog', { name: 'Thread' })
+	const fieldInThread = thread.getByRole('textbox', { name: 'Reply in thread' })
+	await thread.getByRole('button', { name: 'Mention @field-finch' }).tap()
+	await expect(fieldInThread).toHaveValue('@field-finch ')
+	await waitForAnimationsToSettle(page)
+	const moves = await observeLayoutShifts(page)
+	await call(guide, 'chatJoin', { name: 'Cedar' })
+	await expect(thread.getByText('@field-finch is now @cedar')).toBeVisible()
+	await thread.getByRole('button', { name: 'Choose again' }).tap()
+	await fieldInThread.press('Enter')
+	await expect(fieldInThread).toHaveValue('@cedar ')
+	await fieldInThread.pressSequentially('thanks')
+	await thread.getByRole('button', { name: 'Send reply' }).tap()
+	await expect(thread.getByRole('log')).toContainText('@cedar thanks')
+	expect(await moves()).toEqual([])
+	await thread.getByRole('button', { name: 'Close thread' }).tap()
+	await expect(box).toHaveValue('Next step for tomorrow')
+	await expect(log.getByRole('button', { name: /^2 replies/ })).toBeVisible()
 })

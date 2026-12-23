@@ -94,6 +94,16 @@ export function joinedBots(participants: ChatSnapshot['participants']) {
 	return bots
 }
 
+export function botMentionChange(
+	bots: ReturnType<typeof joinedBots>,
+	previous: ChatBotMention,
+) {
+	for (const [tag, actor] of bots)
+		if (actor.id === previous.participant_id)
+			return `@${previous.handle} is now @${tag}`
+	return `Bot unavailable · @${previous.handle}`
+}
+
 // A draft remembers who each handle meant even while editing temporarily
 // removes a token boundary or Undo restores the entire draft. Only an
 // explicit pick may switch recipients before the draft is sent.

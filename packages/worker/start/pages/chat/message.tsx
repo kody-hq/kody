@@ -25,7 +25,7 @@ import { Attachment } from './attachments.tsx'
 import { messageText } from './mentions.tsx'
 import { withReaction, type ChatSession } from './session.ts'
 import {
-	ActorName,
+	ReplyPreview,
 	useRoomActor,
 	Avatar,
 	ChatError,
@@ -270,11 +270,22 @@ export const Message = memo(function Message({
 					{grouped ? (
 						body
 					) : (
-						<Inline gap="xs" css={{ overflowWrap: 'anywhere' }}>
-							<strong css={{ fontSize: '0.95rem' }}>
-								<MentionName actor={actor} />
-							</strong>
-							{mine ? <span css={muted}>(you)</span> : null}
+						<Inline gap="sm" css={{ width: '100%', overflowWrap: 'anywhere' }}>
+							{/* A live alias can change while someone is reading. Give the
+							    name the space left by the badge and timestamp. */}
+							<Inline
+								as="span"
+								wrap={false}
+								gap="xs"
+								css={{ flex: '1 1 6rem' }}
+							>
+								<strong css={{ minWidth: 0, fontSize: '0.95rem' }}>
+									<MentionName actor={actor} compact />
+								</strong>
+								{mine ? (
+									<span css={{ ...muted, flex: 'none' }}>(you)</span>
+								) : null}
+							</Inline>
 							<Badge
 								tone={agent ? 'accent' : 'neutral'}
 								title={actorDetails(actor)}
@@ -419,20 +430,22 @@ export const Message = memo(function Message({
 						<Button
 							variant="ghost"
 							size="xs"
-							css={{ justifySelf: 'start', maxWidth: '100%', minWidth: 0 }}
+							css={{
+								justifySelf: 'start',
+								minWidth: 0,
+								maxWidth: '100%',
+								width: original ? '100%' : undefined,
+							}}
 							onClick={() => onOpen(message.replyTo!)}
 						>
 							{chatIcon('reply', 14)}
-							<span css={{ ...clipped, color: colors.textMuted }}>
-								{original ? (
-									<>
-										<ActorName actor={original.actor} /> ·{' '}
-										{original.text || original.attachments[0]?.name}
-									</>
-								) : (
-									'View earlier message'
-								)}
-							</span>
+							{original ? (
+								<ReplyPreview message={original} />
+							) : (
+								<span css={{ ...clipped, color: colors.textMuted }}>
+									View earlier message
+								</span>
+							)}
 						</Button>
 					) : (
 						<span css={muted}>
@@ -575,21 +588,35 @@ export const Message = memo(function Message({
 						<Button
 							variant="ghost"
 							size="xs"
-							css={{ color: colors.primaryText, minWidth: 0, maxWidth: '100%' }}
+							css={{
+								color: colors.primaryText,
+								minWidth: 0,
+								maxWidth: '100%',
+								textAlign: 'start',
+								...(lastReply && {
+									width: '100%',
+									justifyContent: 'start',
+									gap: spacing.sm,
+								}),
+							}}
 							onClick={() => onThread(message.threadId ?? sequence)}
 						>
 							{chatIcon('thread', 16)}
-							{message.threadId
-								? 'View thread'
-								: message.threadCount === 1
-									? '1 reply'
-									: `${message.threadCount} replies`}
-							{lastReply ? (
-								<span css={{ ...clipped, color: colors.textMuted }}>
-									· <ActorName actor={lastReply.actor} /> ·{' '}
-									{lastReply.text || lastReply.attachments[0]?.name}
-								</span>
-							) : null}
+							{/* Reserve the plural count before a second reply arrives. */}
+							<span
+								css={{
+									flex: 'none',
+									minWidth: lastReply ? '8ch' : undefined,
+									fontVariantNumeric: 'tabular-nums',
+								}}
+							>
+								{message.threadId
+									? 'View thread'
+									: message.threadCount === 1
+										? '1 reply'
+										: `${message.threadCount} replies`}
+							</span>
+							{lastReply ? <ReplyPreview message={lastReply} /> : null}
 						</Button>
 					</Inline>
 				) : null}

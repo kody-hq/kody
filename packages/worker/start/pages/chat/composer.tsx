@@ -46,6 +46,7 @@ import {
 } from './attachments.tsx'
 import {
 	bindBotMentions,
+	botMentionChange,
 	continueNameSearch,
 	joinedBots,
 	mentionEdit,
@@ -61,7 +62,7 @@ import { ActivityLine, typingSignal } from './activity.tsx'
 import type { DraftContents } from './drafts.ts'
 import type { ChatSession } from './session.ts'
 import {
-	ActorName,
+	ReplyPreview,
 	ChatError,
 	chatIcon,
 	clipped,
@@ -401,6 +402,7 @@ export function Composer({
 	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
 	const pending = session.pendingText(threadId)
+	const confirming = pending?.error ? undefined : pending
 	const blockedMention = restrictedMention(room, text)
 	const blockedQuestion = question && !(question.approval ? canRequest : canAsk)
 	// Keep the draft intact if access changes, especially an approval request.
@@ -408,7 +410,7 @@ export function Composer({
 		pinned.length > maxBotMentions
 			? 'Mention up to eight bots in a message.'
 			: changedBot
-				? `@${changedBot.handle} no longer matches the selected bot. Remove the mention or choose the bot again.`
+				? botMentionChange(bots, changedBot)
 				: files.length && !canUpload
 					? 'File uploads are restricted. Remove the attachments to send.'
 					: blockedQuestion
@@ -661,7 +663,16 @@ export function Composer({
 					: 'No room matches. You can still type a full @username.',
 			}
 		}
-		if (!botMentions) return
+		// Keep a send in the reserved activity line. Adding a temporary
+		// message above the editor moves the entire log twice on a slow link.
+		if (!botMentions) {
+			if (confirming)
+				return {
+					type: 'hint' as const,
+					text: 'Sending… ' + confirming.text.slice(0, 120),
+				}
+			return
+		}
 		const textLabel = botMentions
 			.map(({ handle: tag }) => {
 				const actor = bots.get(tag)!
@@ -860,47 +871,41 @@ export function Composer({
 					'&:empty': { display: 'none' },
 				}}
 			>
-				{!import.meta.env.SSR && pending ? (
-					<Stack gap="xs" role={pending.error ? 'alert' : 'status'}>
+				{!import.meta.env.SSR && pending?.error ? (
+					<Stack gap="xs" role="alert">
 						<Inline gap="sm" css={muted}>
 							<strong>
 								<bdi>{snapshot.self.name}</bdi>
 							</strong>
 							{pending.replyTo ? chatIcon('reply', 15) : null}
-							{pending.error ? (
-								<>
-									<span css={{ color: colors.warningText }}>
-										{pending.edit ? 'Not sent' : 'Send unconfirmed'}
-									</span>
-									<Button
-										type="button"
-										size="xs"
-										variant="secondary"
-										disabled={
-											pending.edit
-												? busy || recording
-												: locked || !!restrictedMention(room, pending.text)
-										}
-										onClick={
-											pending.edit
-												? editRejected
-												: () => void session.sendText(pending, threadId)
-										}
-									>
-										{pending.edit ? 'Edit message' : 'Retry'}
-									</Button>
-									<Button
-										type="button"
-										size="xs"
-										variant="ghost"
-										onClick={() => session.discardText(threadId)}
-									>
-										Discard
-									</Button>
-								</>
-							) : (
-								'Sending…'
-							)}
+							<span css={{ color: colors.warningText }}>
+								{pending.edit ? 'Not sent' : 'Send unconfirmed'}
+							</span>
+							<Button
+								type="button"
+								size="xs"
+								variant="secondary"
+								disabled={
+									pending.edit
+										? busy || recording
+										: locked || !!restrictedMention(room, pending.text)
+								}
+								onClick={
+									pending.edit
+										? editRejected
+										: () => void session.sendText(pending, threadId)
+								}
+							>
+								{pending.edit ? 'Edit message' : 'Retry'}
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="ghost"
+								onClick={() => session.discardText(threadId)}
+							>
+								Discard
+							</Button>
 						</Inline>
 						<div
 							dir="auto"
@@ -913,11 +918,9 @@ export function Composer({
 						>
 							{messageText(pending.text)}
 						</div>
-						{pending.error ? (
-							<span css={{ ...muted, overflowWrap: 'anywhere' }}>
-								{pending.error}
-							</span>
-						) : null}
+						<span css={{ ...muted, overflowWrap: 'anywhere' }}>
+							{pending.error}
+						</span>
 					</Stack>
 				) : null}
 				{task.error ? (
@@ -944,13 +947,8 @@ export function Composer({
 				{reply ? (
 					<Inline wrap={false} css={{ ...muted, paddingInline: spacing.sm }}>
 						{chatIcon('reply', 15)}
-						<span css={{ ...clipped, flex: 1 }}>
-							Replying to{' '}
-							<strong>
-								<ActorName actor={reply.actor} />
-							</strong>{' '}
-							· {reply.text || reply.attachments[0]?.name}
-						</span>
+						<span css={clipped}>Replying to</span>
+						<ReplyPreview message={reply} />
 						<Button
 							type="button"
 							variant="ghost"
@@ -1330,7 +1328,7 @@ export function Composer({
 							css={{ [stackedComposer]: { gridColumn: 3, justifySelf: 'end' } }}
 							aria-label={threadId ? 'Send reply' : 'Send message'}
 							title={threadId ? 'Send reply' : 'Send message'}
-							pending={task.pending}
+							pending={task.pending || !!confirming}
 							disabled={!canSend}
 						>
 							{chatIcon('send', 19)}

@@ -39,7 +39,7 @@ import { FindMessages } from './find-messages.tsx'
 import { Message } from './message.tsx'
 import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
 import {
-	ActorName,
+	ReplyPreview,
 	ChatEmpty,
 	ChatError,
 	chatIcon,
@@ -426,14 +426,12 @@ export function Transcript({
 					<Button
 						size="xs"
 						variant="ghost"
-						css={{ maxWidth: '100%', minWidth: 0 }}
+						css={{ width: '100%', minWidth: 0 }}
 						onClick={() => openThread(id)}
 					>
 						{chatIcon('thread', 16)}
-						<span css={clipped}>
-							<ActorName actor={event.actor} /> replied in a thread ·{' '}
-							{event.text || event.attachments[0]?.name}
-						</span>
+						<span css={clipped}>Thread reply</span>
+						<ReplyPreview message={event} />
 					</Button>
 				</Inline>,
 			)
@@ -482,13 +480,18 @@ export function Transcript({
 						...muted,
 						fontSize: '0.8125rem',
 						padding: `${spacing.xs} ${spacing.lg}`,
+						display: 'flex',
+						alignItems: 'baseline',
+						gap: spacing.sm,
 						overflowWrap: 'anywhere',
 					}}
 				>
-					<strong>
-						<MentionName actor={event.actor} />
-					</strong>{' '}
-					{describeControl(event, snapshot)} ·{' '}
+					<Inline as="span" align="baseline" gap="xs" css={{ flex: 1 }}>
+						<strong css={{ minWidth: 0, maxWidth: 'calc(100% - 4rem)' }}>
+							<MentionName actor={event.actor} compact />
+						</strong>
+						{describeControl(event, snapshot)}
+					</Inline>
 					<time dateTime={event.at}>{time}</time>
 				</p>,
 			)

@@ -10,7 +10,7 @@ import type { ChatActor, ChatSnapshot } from '#universal/kody-chat.ts'
 import { Button } from '../../components/button.tsx'
 import type { ComposerHandle } from './composer.tsx'
 import { mentionHandle } from './mentions.tsx'
-import { actorDetails, handle, useRoomActor } from './shared.tsx'
+import { actorDetails, clipped, handle, useRoomActor } from './shared.tsx'
 
 type Target = {
 	composer: RefObject<ComposerHandle | null>
@@ -83,9 +83,11 @@ export function MentionDetails({ actor: author }: { actor: ChatActor }) {
 export function MentionName({
 	actor: author,
 	displayHandle,
+	compact = false,
 }: {
 	actor: ChatActor
 	displayHandle?: string
+	compact?: boolean
 }) {
 	const actor = useRoomActor(author)
 	const target = useContext(Destination)
@@ -94,13 +96,26 @@ export function MentionName({
 	const name = (
 		<bdi>{displayHandle ? (tag ?? handle(displayHandle)) : actor.name}</bdi>
 	)
-	if (!target || !tag) return name
+	if (!target || !tag)
+		return compact ? (
+			<span css={clipped} title={actor.name}>
+				{name}
+			</span>
+		) : (
+			name
+		)
 	return (
 		<Button
 			variant="ghost"
 			type="button"
 			size="xs"
-			title={'Mention ' + tag + ' · ' + actorDetails(actor)}
+			title={
+				(compact ? actor.name + ' · ' : '') +
+				'Mention ' +
+				tag +
+				' · ' +
+				actorDetails(actor)
+			}
 			aria-label={(displayHandle ? 'Insert ' : 'Mention ') + tag}
 			css={{
 				display: 'inline',
@@ -110,6 +125,7 @@ export function MentionName({
 				textAlign: 'inherit',
 				whiteSpace: 'normal',
 				overflowWrap: 'anywhere',
+				...(compact && { ...clipped, maxWidth: '100%' }),
 				minHeight: 0,
 				padding: 0,
 				'&:hover': { textDecoration: 'underline' },

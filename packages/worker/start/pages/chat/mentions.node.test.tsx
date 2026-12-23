@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { ChatParticipant } from '#universal/kody-chat.ts'
 import {
 	bindBotMentions,
+	botMentionChange,
 	continueNameSearch,
 	joinedBots,
 	mentionEdit,
@@ -69,6 +70,18 @@ test('an @ trigger opens a search at the caret and preserves the rest of the dra
 		value: 'Ask @team/!',
 		position: 10,
 	})
+})
+
+test('a rename hint follows the original bot even when its old handle is taken', () => {
+	const previous = { handle: 'marley', participant_id: bot.actor.id }
+	const newOwner = { ...bot, actor: { ...bot.actor, id: 'id-two' } }
+	const current = { ...bot, botHandle: 'marley-notes' }
+	expect(botMentionChange(joinedBots([newOwner, current]), previous)).toBe(
+		'@marley is now @marley-notes',
+	)
+	expect(botMentionChange(joinedBots([newOwner]), previous)).toBe(
+		'Bot unavailable · @marley',
+	)
 })
 
 test('bot mentions stay bound during a rename or collision until explicitly changed', () => {

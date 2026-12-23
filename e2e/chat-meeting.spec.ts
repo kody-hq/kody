@@ -3,6 +3,10 @@ import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { readApiResult } from '../tools/control-kody/mcp-tool-result.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
+import {
+	observeLayoutShifts,
+	waitForAnimationsToSettle,
+} from './page-settle.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 test('a mobile participant can address one bot from its name and a transcriber can bring it into the same live meeting thread', async ({
@@ -73,13 +77,35 @@ test('a mobile participant can address one bot from its name and a transcriber c
 			box.evaluate((node: HTMLTextAreaElement) => node.selectionStart),
 		)
 		.toBe(15)
-	await api(helper, 'chatJoin', { name: 'Marley Two' })
+	// Renaming the selected bot updates its label, never the surrounding
+	// timestamps, badge, message or input. Check a name that used to wrap.
+	await page.evaluate(() => document.fonts.ready.then(() => null))
+	await waitForAnimationsToSettle(page)
+	const metadata = () =>
+		agent.evaluate((article) =>
+			[
+				...document.querySelectorAll('[role="log"] time'),
+				article.querySelector('[dir=auto]')!,
+			].map((node) => {
+				const { x, y, width, height } = node.getBoundingClientRect()
+				return [x, y, width, height]
+			}),
+		)
+	const before = await metadata()
+	const renameShifts = await observeLayoutShifts(page)
+	await api(helper, 'chatJoin', { name: 'Marley Cartography and Field Notes' })
 	await expect(
-		page.getByText(/no longer matches the selected bot/),
-	).toBeVisible()
+		agent.getByRole('button', {
+			name: /^Mention @marley-cartography/,
+		}),
+	).toHaveText('Marley Cartography and Field Notes')
+	expect(await metadata()).toEqual(before)
+	await api(helper, 'chatJoin', { name: 'Marley Two' })
+	await expect(page.getByText('@marley is now @marley-two')).toBeVisible()
 	await expect(
 		agent.getByRole('button', { name: 'Mention @marley-two' }),
 	).toHaveText('Marley Two')
+	expect(await renameShifts()).toEqual([])
 	await expect(
 		page.getByRole('button', { name: 'Send message' }),
 	).toBeDisabled()
@@ -93,8 +119,10 @@ test('a mobile participant can address one bot from its name and a transcriber c
 	await page.getByRole('option', { name: /Marley Two.*@marley-two/ }).click()
 	await expect(box).toHaveValue('@marley-two ')
 	await box.pressSequentially('Take notes')
+	const sendShifts = await observeLayoutShifts(page)
 	await page.getByRole('button', { name: 'Send message' }).click()
 	await expect(log.getByText(/Take notes/)).toBeVisible()
+	expect(await sendShifts()).toEqual([])
 	const target = { handle: 'marley-two', participant_id: self.id }
 	expect(
 		await api(helper, 'chatRead', { notifications_only: true }),

@@ -15,8 +15,13 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { UserAvatar } from '../../components/user-avatar.tsx'
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
-import type { ChatActor, ChatSnapshot } from '#universal/kody-chat.ts'
+import type {
+	ChatActor,
+	ChatMessage,
+	ChatSnapshot,
+} from '#universal/kody-chat.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -150,8 +155,39 @@ export function useRoomActor(actor: ChatActor) {
 	return useContext(RoomActors).get(actor.id) ?? actor
 }
 
-export function ActorName({ actor }: { actor: ChatActor }) {
-	return <bdi>{useRoomActor(actor).name}</bdi>
+// A quoted line can appear in the room, a thread and the next draft at
+// the same time. Keep the excerpt anchored across live name changes.
+export function ReplyPreview({ message }: { message: ChatMessage }) {
+	const actor = useRoomActor(message.actor)
+	return (
+		<Inline as="span" wrap={false} css={{ flex: 1, textAlign: 'start' }}>
+			<bdi
+				title={actor.name}
+				css={{
+					...clipped,
+					flex: '0 1 clamp(4rem, 34%, 10rem)',
+					color: colors.text,
+					fontWeight: 600,
+					[tightComposer]: { flex: 1 },
+				}}
+			>
+				{actor.name}
+			</bdi>
+			<bdi
+				css={{
+					...clipped,
+					flex: 1,
+					color: colors.textMuted,
+					fontWeight: 450,
+					paddingInlineStart: spacing.sm,
+					borderInlineStart: '1px solid ' + colors.border,
+					[tightComposer]: visuallyHiddenCss,
+				}}
+			>
+				{message.text || message.attachments[0]?.name}
+			</bdi>
+		</Inline>
+	)
 }
 
 // A socket event has the original author, without a viewer-specific image.
