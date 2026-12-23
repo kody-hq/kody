@@ -25,6 +25,7 @@ import {
 } from './module-graph-paths.ts'
 import { linkedArtifactPrefix } from './module-graph-artifacts.ts'
 import { createRelativeImportSpecifier } from './module-graph-path-basics.ts'
+import { readPublishedBundleArtifact } from './published-runtime-artifacts.ts'
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	resolveSavedPackageRef: (...args: Array<unknown>) =>
@@ -325,6 +326,74 @@ export default async function main() { return typeof advance }`,
 		}
 	},
 )
+
+test('buildLocalExecutePackageGraph preserves a repaired lazy linked workflow facade', async () => {
+	const modules = advanceArtifactModules('hoisted')
+	modules[`${grokPrefix}/bundle.js`] = `
+import { workflows } from "./.__kody_virtual__/runtime.js";
+import __kodyBaseRuntimeDefault, { __kodyCreatePackageBoundStorage } from "./.__kody_virtual__/runtime.js";
+var packageStorage, KodyRuntime;
+var init_runtime = __esm(() => {
+  packageStorage = __kodyCreatePackageBoundStorage("pkg-grok");
+  KodyRuntime = Object.freeze({ defaultValue: __kodyBaseRuntimeDefault });
+});
+function __esm(initialize) {
+  return () => { if (initialize) { initialize(); initialize = null; } };
+}
+export default function wake() {
+  init_runtime();
+  return workflows.create({ exportName: "./wakes/tick" });
+}
+`
+	const { artifact, row } = makeArtifactHit({
+		artifactName: './advance',
+		entryPoint: 'src/advance.ts',
+		mainModule: 'dist/advance.js',
+		modules,
+	})
+	const stored = {
+		...artifact,
+		packageBindingRewrite: 1,
+		dependencies: [
+			{
+				packageId: 'pkg-grok',
+				sourceId: 'source-grok',
+				publishedCommit: 'commit-grok',
+				kodyId: 'grok-bot',
+			},
+		],
+	}
+	const loaded = await readPublishedBundleArtifact({
+		env: { BUNDLE_ARTIFACTS_KV: { get: async () => stored } } as unknown as Env,
+		kvKey: 'artifact',
+	})
+	expect(loaded).not.toBeNull()
+	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
+		makeLoadedSource({
+			exports: { './advance': './src/advance.ts' },
+			files: { 'src/advance.ts': 'export default function advance() {}' },
+		}),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue({
+		row,
+		artifact: loaded,
+	})
+	const graph = await buildLocalExecutePackageGraph({
+		...graphInput,
+		code: `import advance from 'kody:@kentcdodds/example-package/advance'
+export default async function main() { return advance() }`,
+	})
+	const dependency = graph.modules.find(({ name }) =>
+		name.endsWith(`${grokPrefix}/bundle.js`),
+	)
+	expect(dependency?.esModule).toContain(
+		'var workflows = __kodyBindWorkflows("pkg-grok");',
+	)
+	expect(dependency?.esModule).toContain(
+		'return workflows.create({ exportName: "./wakes/tick" });',
+	)
+})
 
 function buildAdvanceGraphFromArtifact(
 	modules: Record<string, string>,
