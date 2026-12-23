@@ -110,10 +110,16 @@ export function ActivityLine({
 				...muted,
 				...clipped,
 				fontSize: typography.fontSize.xs,
-				height: '1.25rem',
+				// Reserve the whole action target even when idle. Reuse the
+				// form's vertical gap so suggestions never push the log up.
+				height: '1.5rem',
+				lineHeight: '1.5rem',
+				'@media (any-pointer: coarse)': {
+					height: '2.25rem',
+					lineHeight: '2.25rem',
+				},
 				flex: 'none',
-				lineHeight: '1.25rem',
-				marginBlock: `calc(-1 * ${spacing.xs})`,
+				marginBlock: `calc(-1 * ${spacing.sm})`,
 				paddingInline: spacing.xs,
 			}}
 		>
@@ -121,6 +127,7 @@ export function ActivityLine({
 				<span
 					css={{
 						display: 'flex',
+						height: '100%',
 						gap: spacing.sm,
 						alignItems: 'center',
 						color:
@@ -151,7 +158,7 @@ export function ActivityLine({
 							css={{
 								marginInlineStart: 'auto',
 								minHeight: 0,
-								height: '1.25rem',
+								height: '100%',
 								paddingBlock: 0,
 								flexShrink: 0,
 								textDecoration: 'underline',

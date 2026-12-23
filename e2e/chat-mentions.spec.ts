@@ -421,6 +421,7 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 		await route.fallback()
 	})
 	try {
+		await page.setViewportSize({ width: 390, height: 480 })
 		await send.tap()
 		await expect(box).toBeEmpty()
 		await box.fill('Next step for tomorrow')
@@ -436,7 +437,11 @@ test('a bot rename in flight leaves both the rejected reply and the next draft e
 	await expect(box).toBeFocused()
 	await expect(box).toHaveValue(before)
 	await expect(send).toBeDisabled()
-	await page.getByRole('button', { name: 'Choose again' }).tap()
+	const repair = page.getByRole('button', { name: 'Choose again' })
+	await expect(repair).toBeInViewport({ ratio: 0.99 })
+	const field = await box.boundingBox()
+	await repair.tap()
+	expect(await box.boundingBox()).toEqual(field)
 	await expect(
 		page.getByRole('option', { selected: true }),
 	).toHaveAccessibleName(/^Field Finch · Agent/)

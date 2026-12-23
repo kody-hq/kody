@@ -56,7 +56,8 @@ function render(
 test('the same fixed-height status line renders with or without signals and separates agent intent from typing', () => {
 	const idle = render([])
 	expect(idle).toContain('role="status"')
-	expect(idle).toContain('height:1.25rem')
+	expect(idle).toContain('height:1.5rem')
+	expect(idle).toContain('height:2.25rem')
 	expect(render([participant(human, 'typing')])).toContain('Sam is typing…')
 	const both = render([
 		participant(bot, 'responding', { sequence: 14 }),
@@ -66,7 +67,8 @@ test('the same fixed-height status line renders with or without signals and sepa
 	expect(both).toContain('aria-label="Agent"')
 	expect(both).toContain('Sam is typing…')
 	expect(both).toContain('+1 more')
-	expect(both).toContain('height:1.25rem')
+	expect(both).toContain('height:1.5rem')
+	expect(both).toContain('height:2.25rem')
 })
 test('no own, unrelated, paused, stopped or stale activity is announced', () => {
 	const p = participant(bot, 'acknowledged', { sequence: 12, threadId: 3 })
