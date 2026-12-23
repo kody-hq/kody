@@ -372,6 +372,23 @@ test('isRetryableD1LockSentryEvent drops bare D1 blips and keeps recovery wrappe
 	).toBe(false)
 })
 
+test('Sentry drops bare D1 storage timeout resets and their remaps, not unrelated wrappers', () => {
+	const message =
+		'D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.'
+	const cause = new Error(message)
+	const remap = new Error(transientDatabaseUnavailableMessage, { cause })
+	expect(isBareRetryableD1LockMessage(`Error: ${message}`)).toBe(true)
+	expect(isRetryableD1LockSentryEvent(exceptionEvent(message))).toBe(true)
+	expect(
+		isRetryableD1LockSentryEvent(exceptionEvent(remap.message, message), {
+			originalException: remap,
+		}),
+	).toBe(true)
+	expect(
+		isRetryableD1LockSentryEvent(exceptionEvent('query failed', message)),
+	).toBe(false)
+})
+
 test('isRetryableD1StorageUnavailabilityMessage excludes DO platform resets', () => {
 	expect(
 		isRetryableD1StorageUnavailabilityMessage(

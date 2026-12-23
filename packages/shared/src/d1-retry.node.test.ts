@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import {
 	classifyRetryableD1Error,
 	isBareRetryableD1LockSentryEvent,
+	isRetryableD1StorageUnavailabilityError,
 	readD1RetryAttempts,
 	runD1WithRetry,
 	isBrowserRetryableD1LockSentryEvent,
@@ -104,6 +105,28 @@ test('classifyRetryableD1Error names the D1 kind and ignores query mistakes', ()
 			new Error('D1_ERROR: no such table: missing: SQLITE_ERROR'),
 		),
 	).toBeNull()
+})
+
+test('a D1 DB storage timeout reset is retried as D1 storage unavailability', async () => {
+	const message =
+		'D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.'
+	const cause = new Error(message)
+	const operation = vi
+		.fn()
+		.mockRejectedValueOnce(cause)
+		.mockResolvedValueOnce('ok')
+	const wrapped = new Error('query failed', { cause })
+
+	expect(isRetryableD1StorageUnavailabilityError(wrapped)).toBe(true)
+	expect(classifyRetryableD1Error(wrapped)).toBe('do_reset')
+	await expect(
+		runD1WithRetry(operation, { maxAttempts: 2, baseDelayMs: 0 }),
+	).resolves.toBe('ok')
+	expect(operation).toHaveBeenCalledTimes(2)
+
+	const lookalike = new Error(`query failed: ${message}`)
+	expect(isRetryableD1StorageUnavailabilityError(lookalike)).toBe(false)
+	expect(classifyRetryableD1Error(lookalike)).toBeNull()
 })
 
 test('readD1RetryAttempts reports how many tries runD1WithRetry made', async () => {

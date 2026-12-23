@@ -16,6 +16,7 @@ type SentryStackFrame = {
 	abs_path?: string
 	absPath?: string
 	function?: string
+	lineno?: number
 }
 
 type SentryExceptionValue = {
@@ -244,6 +245,37 @@ function filterBrowserInjectedGlobalNoiseSentryEvent<
 	T extends SentryErrorEventLike,
 >(event: T, originalException?: unknown): T | null {
 	if (isBrowserInjectedGlobalNoiseSentryEvent(event, originalException)) {
+		return null
+	}
+	return event
+}
+
+const darkReaderMissingGlobalMessage =
+	/^(?:ReferenceError:\s*)?Can't find variable: DarkReader$/
+
+function filterDarkReaderMissingGlobalSentryEvent<
+	T extends SentryErrorEventLike,
+>(event: T): T | null {
+	const values = event.exception?.values
+	if (values?.length !== 1) return event
+	const [value] = values
+	if (
+		value?.type !== 'ReferenceError' ||
+		typeof value.value !== 'string' ||
+		!darkReaderMissingGlobalMessage.test(value.value.trim()) ||
+		(event.message !== undefined &&
+			!darkReaderMissingGlobalMessage.test(event.message.trim()))
+	) {
+		return event
+	}
+	const frames = value.stacktrace?.frames
+	const frame = frames?.[0]
+	if (
+		frames?.length === 1 &&
+		frame?.function === 'global code' &&
+		frame.lineno === 1 &&
+		!stackFrameUrls(frame).some(isFirstPartyKodyAssetStackFrameUrl)
+	) {
 		return null
 	}
 	return event
@@ -2033,6 +2065,7 @@ export function filterBrowserSentryEvent<T extends SentryErrorEventLike>(
 	) {
 		return null
 	}
+	if (filterDarkReaderMissingGlobalSentryEvent(event) === null) return null
 	if (filterFathomDomNullChildSentryEvent(event) === null) {
 		return null
 	}

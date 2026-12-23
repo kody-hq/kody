@@ -79,6 +79,9 @@ export const d1AccountOverloadedMessage =
 const d1InternalErrorReferencePattern =
 	/^internal error(?: (?:in|while starting up) (?:D1 DB|Durable Object) storage caused object to be reset)?;\s*reference\s*=\s*[A-Za-z0-9_-]+$/i
 
+const d1StorageTimeoutResetMessage =
+	'D1 DB storage operation exceeded timeout which caused object to be reset'
+
 /**
  * Exact Durable Object platform-reset sentences D1 can surface under optional
  * `Error:` / `D1_ERROR:` prefixes (KODY-A9 — D1 is DO-backed; a deploy of the
@@ -129,6 +132,10 @@ function isD1InternalErrorMessage(message: string) {
 	return d1InternalErrorReferencePattern.test(stripD1ErrorPrefixes(message))
 }
 
+function isD1StorageTimeoutResetMessage(message: string) {
+	return isExactD1PlatformMessage(message, d1StorageTimeoutResetMessage)
+}
+
 function isD1DurableObjectPlatformResetMessage(message: string) {
 	return d1DurableObjectPlatformResetMessages.some((expected) =>
 		isExactD1PlatformMessage(message, expected),
@@ -167,6 +174,7 @@ export function isBareRetryableD1LockMessage(message: string) {
 		isD1NetworkConnectionLostMessage(message) ||
 		isD1DbOverloadedMessage(message) ||
 		isD1InternalErrorMessage(message) ||
+		isD1StorageTimeoutResetMessage(message) ||
 		isD1DurableObjectPlatformResetMessage(message)
 	)
 }
@@ -255,8 +263,8 @@ export function isBrowserRetryableD1LockSentryEvent(
 
 /**
  * D1 storage unavailability only: lock, long-running export, binding
- * transport, overload, and opaque internal-error blips. Excludes Durable
- * Object platform-reset sentences that also match
+ * transport, overload, opaque internal errors, and D1 storage timeout
+ * resets. Excludes generic Durable Object platform-reset sentences that match
  * {@link isRetryableD1LockMessage} because D1 is DO-backed — callers that
  * need a longer export backoff or Sentry remap must not treat a bare
  * code-updated reset as an export-class blip.
@@ -268,7 +276,8 @@ export function isRetryableD1StorageUnavailabilityMessage(message: string) {
 		message.includes(d1LongRunningExportMessage) ||
 		isD1NetworkConnectionLostMessage(message) ||
 		isD1DbOverloadedMessage(message) ||
-		isD1InternalErrorMessage(message)
+		isD1InternalErrorMessage(message) ||
+		isD1StorageTimeoutResetMessage(message)
 	)
 }
 
@@ -309,7 +318,11 @@ function classifyRetryableD1Message(
 	if (isD1NetworkConnectionLostMessage(message)) return 'network'
 	if (isD1DbOverloadedMessage(message)) return 'overloaded'
 	if (isD1InternalErrorMessage(message)) return 'internal'
-	if (isD1DurableObjectPlatformResetMessage(message)) return 'do_reset'
+	if (
+		isD1StorageTimeoutResetMessage(message) ||
+		isD1DurableObjectPlatformResetMessage(message)
+	)
+		return 'do_reset'
 	return null
 }
 
