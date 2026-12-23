@@ -407,3 +407,89 @@ test('does not retain initialize correlation ID when a subsequent MCP execute re
 		vi.unstubAllGlobals()
 	}
 })
+
+test('does not let an optional SSE GET overwrite execute POST correlation ID', async () => {
+	let postCalls = 0
+	let resolveGet!: (response: Response) => void
+	const getResponsePromise = new Promise<Response>((resolve) => {
+		resolveGet = resolve
+	})
+	vi.stubGlobal(
+		'fetch',
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (new URL(String(input)).pathname !== '/mcp') {
+				return new Response(
+					JSON.stringify({
+						structuredContent: { result: 'kody-deploy-probe-import-ok' },
+					}),
+					{
+						status: 200,
+						headers: { 'content-type': 'application/json' },
+					},
+				)
+			}
+			if ((init?.method ?? 'GET').toUpperCase() === 'GET') {
+				return await getResponsePromise
+			}
+			postCalls += 1
+			if (postCalls === 1) {
+				return new Response(
+					JSON.stringify({
+						jsonrpc: '2.0',
+						id: 0,
+						result: {
+							protocolVersion: '2025-03-26',
+							capabilities: {},
+							serverInfo: { name: 'test', version: '1.0.0' },
+						},
+					}),
+					{
+						status: 200,
+						headers: {
+							'content-type': 'application/json',
+							'x-request-id': 'init-123',
+						},
+					},
+				)
+			}
+			if (postCalls === 2) {
+				return new Response(null, { status: 202 })
+			}
+			const response = new Response('bad gateway', {
+				status: 502,
+				headers: { 'x-request-id': 'execute-502' },
+			})
+			const origText = response.text.bind(response)
+			response.text = async () => {
+				resolveGet(
+					new Response('method not allowed', {
+						status: 405,
+						headers: { 'x-request-id': 'stream-405' },
+					}),
+				)
+				await new Promise((resolve) => setTimeout(resolve, 10))
+				return await origText()
+			}
+			return response
+		},
+	)
+	try {
+		const error = await runPackageProbes(config).catch((caught) => caught)
+		expect(error).toBeInstanceOf(SavedPackageProbeError)
+		expect(error.message).toBe(
+			'Saved-package probe failed: MCP execute (call, http_error, status=502, correlationId=execute-502).',
+		)
+		expect(error.failures).toEqual([
+			{
+				lane: 'MCP execute',
+				category: 'http_error',
+				phase: 'call',
+				httpStatus: 502,
+				correlationId: 'execute-502',
+				transientD1Overload: false,
+			},
+		])
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})

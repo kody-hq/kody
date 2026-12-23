@@ -158,6 +158,7 @@ function parseCompiledJson(
 	if (!parsed || typeof parsed !== 'object') return null
 	const record = parsed as {
 		format?: unknown
+		role?: unknown
 		isOwner?: unknown
 		isAdmin?: unknown
 		orgPermissions?: unknown
@@ -165,6 +166,7 @@ function parseCompiledJson(
 		unmappableChangesAllowed?: unknown
 	}
 	if (record.format !== compiledCacheFormat) return null
+	if (record.role !== null && typeof record.role !== 'string') return null
 	if (typeof record.isOwner !== 'boolean') return null
 	if (record.isAdmin !== undefined && typeof record.isAdmin !== 'boolean') {
 		return null
@@ -198,16 +200,20 @@ function parseCompiledJson(
 		}
 	}
 	return {
-		isOwner: record.isOwner,
-		...(record.isAdmin ? { isAdmin: true } : {}),
-		orgPermissions: orgPerms,
-		resourcePermissions,
-		unmappableChangesAllowed,
+		role: record.role as OrgRole | null,
+		access: {
+			isOwner: record.isOwner,
+			...(record.isAdmin ? { isAdmin: true } : {}),
+			orgPermissions: orgPerms,
+			resourcePermissions,
+			unmappableChangesAllowed,
+		},
 	}
 }
 
 function serializeCompiled(
 	compiled: Omit<CompiledAccess, 'orgId' | 'epoch' | 'validUntil'>,
+	role: OrgRole | null,
 ): string {
 	const resourcePermissions: Record<string, Array<string>> = {}
 	for (const [key, set] of compiled.resourcePermissions) {
@@ -215,6 +221,7 @@ function serializeCompiled(
 	}
 	return JSON.stringify({
 		format: compiledCacheFormat,
+		role,
 		isOwner: compiled.isOwner,
 		...(compiled.isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: [...compiled.orgPermissions].sort(),
@@ -478,12 +485,12 @@ async function readAccessCaches(
 			if (compiledAccessExpired({ validUntil }, now)) continue
 			const parsed = parseCompiledJson(row.compiled_json)
 			if (!parsed) continue
-			const expectedIsAdmin = roles.get(row.org_id as OwnerId) === 'admin'
-			if (Boolean(parsed.isAdmin) !== expectedIsAdmin) continue
+			const expectedRole = roles.get(row.org_id as OwnerId) ?? null
+			if (parsed.role !== expectedRole) continue
 			cached.set(row.org_id, {
 				orgId: row.org_id as OwnerId,
 				epoch,
-				...parsed,
+				...parsed.access,
 				validUntil,
 			})
 		}
@@ -495,6 +502,7 @@ async function writeAccessCaches(
 	db: D1Database,
 	compiled: ReadonlyArray<CompiledAccess>,
 	userId: string,
+	roles: ReadonlyMap<OwnerId, OrgRole | null>,
 ) {
 	const computedAt = new Date().toISOString()
 	const columnsPerRow = 6
@@ -517,7 +525,7 @@ async function writeAccessCaches(
 					entry.orgId,
 					userId,
 					entry.epoch,
-					serializeCompiled(entry),
+					serializeCompiled(entry, roles.get(entry.orgId) ?? null),
 					computedAt,
 					entry.validUntil,
 				]),
@@ -834,7 +842,7 @@ async function compileUncached(
 	for (const entry of compiled) results.set(entry.orgId, entry)
 	if (readOnly) return results
 	try {
-		await writeAccessCaches(db, compiled, userId)
+		await writeAccessCaches(db, compiled, userId, roles)
 	} catch (error) {
 		reportHandledError('compile-access-derived-cache-write', error)
 		// Cache is derived; a write failure must not block the request.

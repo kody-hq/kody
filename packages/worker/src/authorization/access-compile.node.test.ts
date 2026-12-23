@@ -443,9 +443,8 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 		}),
 	})
 
-	// A cached Admin entry at the same epoch must never grant Admin authority
-	// when the live membership role is Member (e.g. concurrent demotion race),
-	// and a cached Member entry must recompile when promoted to Admin.
+	// A cached entry at the same epoch must never carry permissions across a
+	// different live role (Admin -> Member, Billing -> Member, Member -> Admin).
 	const demotedCompiled = await compileAccessForActor({
 		db,
 		orgId: ownerId,
@@ -454,6 +453,22 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 	})
 	expect(demotedCompiled.isAdmin).toBeUndefined()
 	expect(demotedCompiled.orgPermissions.has('member:manage')).toBe(false)
+
+	const billingCompiled = await compileAccessForActor({
+		db,
+		orgId: ownerId,
+		userId: adminId,
+		role: 'billing',
+	})
+	expect(billingCompiled.orgPermissions.has('billing:write')).toBe(true)
+
+	const afterBillingDemoted = await compileAccessForActor({
+		db,
+		orgId: ownerId,
+		userId: adminId,
+		role: 'member',
+	})
+	expect(afterBillingDemoted.orgPermissions.has('billing:write')).toBe(false)
 
 	const repromotedCompiled = await compileAccessForActor({
 		db,

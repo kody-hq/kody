@@ -284,17 +284,23 @@ async function readMcpProbe(
 				redirect: 'error',
 			},
 			fetch: async (resource, init) => {
-				lastCorrelationId = undefined
-				lastHttpStatus = undefined
+				const method = (init?.method ?? 'GET').toUpperCase()
+				const isPost = method === 'POST'
+				if (isPost) {
+					lastCorrelationId = undefined
+					lastHttpStatus = undefined
+				}
 				const response = await fetch(resource, {
 					...init,
 					signal: init?.signal
 						? AbortSignal.any([signal, init.signal])
 						: signal,
 				})
-				lastCorrelationId = readCorrelationId(response.headers)
-				if (!response.ok) lastHttpStatus = response.status
-				checkD1Overload(response, lastCorrelationId, phase)
+				if (isPost) {
+					lastCorrelationId = readCorrelationId(response.headers)
+					if (!response.ok) lastHttpStatus = response.status
+					checkD1Overload(response, lastCorrelationId, phase)
+				}
 				return response
 			},
 		},
