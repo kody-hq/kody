@@ -55,8 +55,8 @@ export class ChatInbox {
 		return { notificationMode: mode, cursor, unreadCount: this.unread(viewer) }
 	}
 
-	/** A delayed browser notice must still match the human's current opt-in.
-	 * Agent subscriptions and package deliveries have their own lifetimes. */
+	/** Recheck room preferences at push delivery. Targeted alerts are on by
+	 * default; all-message alerts require an explicit subscription. */
 	acceptsPush(person: string, sequence: number, broadcast: boolean) {
 		const current = this.sql
 			.exec<Preference>(preferences + ' WHERE s.human=1 AND s.person=?', person)

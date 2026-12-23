@@ -16,8 +16,8 @@ import {
 	threadFilter,
 } from './ledger-schema.ts'
 
-/** The browser only needs rendered entries when paging back. Agents, live
- * catch-up and exports always receive the full log in sequence order. */
+/** Project the browser's backward pages into transcript entries. Other reads
+ * page through events in sequence order, subject to filters and permissions. */
 export type RoomRead = ChatReadInput & { transcript?: boolean }
 
 type Answer = Extract<ChatEvent, { type: 'answer' }>
@@ -33,8 +33,8 @@ export const recordedEvent = `CASE WHEN e.kind='media' THEN coalesce(
 	(SELECT json_set(e.event,'$.botMentions',json(targets)) FROM voice_callouts WHERE sequence=e.sequence),
 	e.event) ELSE e.event END AS event`
 
-/** A normal room reader can see that a meeting exists and discuss it. Only
- * stream readers get captions and part references on any transport. */
+/** Readers without stream access get meeting metadata, not captions, spoken
+ * callout targets or attachment references. */
 export function visibleChatEvent(
 	viewer: ChatViewer,
 	event: ChatEvent,

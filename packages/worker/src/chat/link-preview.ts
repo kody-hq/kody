@@ -214,7 +214,7 @@ async function fetchThumbnail(
 				: readWebpDimensions(bytes)
 	if (width < 1 || height < 1 || width > 4096 || height > 4096) return null
 
-	// Never pass through third-party image bytes, animation or metadata.
+	// Re-encode the thumbnail as a still WebP instead of returning the source.
 	const result = await images
 		.input(uint8ArrayToStream(bytes))
 		.transform({ ...thumbnailSize, fit: 'scale-down' })

@@ -21,7 +21,7 @@ export async function roomActorId(input: {
 				: profileId
 					? ['profile', profileId]
 					: [source, id]
-	// No cross-room tracking, raw credential IDs or public account keys on the wire.
+	// Scope the ID to the workspace and room without exposing the input IDs.
 	return (
 		await sha256Hex(JSON.stringify([orgId, roomId, userId, identity]))
 	).slice(0, 32)
