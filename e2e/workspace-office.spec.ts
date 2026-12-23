@@ -9744,6 +9744,14 @@ test('embeds a workbook as a read-only grid in a Page', async ({
 	const search = page.getByRole('combobox', { name: 'Search blocks and files' })
 	await search.fill('Untitled workbook')
 	await page.getByRole('option', { name: /Untitled workbook/ }).click()
+	// The first save replaces the draft grid with the collaborative editor.
+	// Switch sheets on the saved embed so the selection survives that handoff.
+	await expect(
+		page
+			.locator('[data-file-presence]')
+			.getByRole('status')
+			.filter({ hasText: /^Saved$/ }),
+	).toBeVisible()
 	const embed = page.getByRole('figure').filter({
 		has: page.getByRole('link', { name: 'Untitled workbook' }),
 	})
@@ -9761,7 +9769,6 @@ test('embeds a workbook as a read-only grid in a Page', async ({
 	)
 	await embed.getByRole('tab', { name: 'Sheet 2', exact: true }).click()
 	await expect(other).toHaveValue('Second sheet')
-	await expect(saved).toBeVisible()
 	const pageUrl = page.url()
 	const source = await page.context().newPage()
 	await source.goto(workbookUrl)
