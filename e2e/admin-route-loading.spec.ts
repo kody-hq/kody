@@ -79,6 +79,19 @@ test('only inbound system email offers spam and archive actions', async ({
 			page.getByRole('button', { name: 'Archive', exact: true }),
 		).toBeVisible()
 
+		// A row action retires the open message's outdated notice and offer.
+		const offer = page.getByText('Also block future mail from')
+		await page.getByRole('button', { name: 'Mark as spam' }).click()
+		await expect(offer).toBeVisible()
+		await page
+			.getByRole('button', { name: 'Actions for Incoming message' })
+			.click()
+		await page.getByRole('menuitem', { name: 'Not spam' }).click()
+		await expect(offer).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Mark as spam' }),
+		).toBeVisible()
+
 		await page.getByRole('link', { name: /Sent reply/ }).click()
 		await waitForClientHydration(page)
 		await expect(
