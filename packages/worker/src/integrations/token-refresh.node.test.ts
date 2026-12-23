@@ -206,6 +206,44 @@ test.each(['before refresh', 'before lease'] as const)(
 	},
 )
 
+test('a failed refresh does not notify subscribers about a replacement connection', async () => {
+	const { env, sqlite } = createHarness()
+	const userId = ownerIdFromStored('replaced-during-refresh')
+	await seedPlatformConnection(env, userId, 'github')
+	const joined = await getJoinedIntegration({ env, userId, name: 'github' })
+	const credentialId = joined!.connection.credentialId
+	const fetchMock = vi.fn(async () => {
+		sqlite
+			.prepare(`UPDATE user_integrations
+			SET id = 'replacement', token_refresh_lease_id = NULL
+			WHERE id = ?`)
+			.run(credentialId)
+		return jsonResponse({ error: 'invalid_grant' }, 400)
+	})
+	vi.stubGlobal('fetch', fetchMock)
+	failedEvents.mockClear()
+	try {
+		await expect(
+			refreshIntegrationTokens({
+				env,
+				userId,
+				name: 'github',
+				expectedCredentialId: credentialId,
+			}),
+		).rejects.toSatisfy(isCallerError('provider_rejected'))
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(failedEvents).not.toHaveBeenCalled()
+		expect(
+			sqlite
+				.prepare(`SELECT auth_failed_at FROM user_integrations
+			WHERE id = 'replacement'`)
+				.get(),
+		).toEqual({ auth_failed_at: null })
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
 test('platform-lane refresh uses the decrypted shared client secret and persists tokens', async () => {
 	const { env } = createHarness()
 	const userId = ownerIdFromStored('user-platform-refresh')

@@ -405,7 +405,7 @@ async function refreshIntegrationTokensAttempt(
 		return await refreshIntegrationTokensOrThrow(input)
 	} catch (error) {
 		if (error instanceof IntegrationTokenRefreshCallerError) {
-			await persistAuthFailureSnapshot({
+			const written = await persistAuthFailureSnapshot({
 				env: input.env,
 				userId: input.userId,
 				error,
@@ -414,7 +414,7 @@ async function refreshIntegrationTokensAttempt(
 			// the snapshot for Integrations UI, but do not emit
 			// `integration.auth.failed` (that topic carries reconnect_url and
 			// is for notifier packages that ask someone to reconnect).
-			if (error.httpStatus === 429) throw error
+			if (!written || error.httpStatus === 429) throw error
 			const pending = emitIntegrationAuthFailedEvent({
 				env: input.env,
 				userId: input.userId,
@@ -963,10 +963,10 @@ async function persistAuthFailureSnapshot(input: {
 	error: IntegrationTokenRefreshCallerError
 }) {
 	const reason = input.error.reason
-	if (reason === 'not_found') return
+	if (reason === 'not_found') return false
 	const snapshot = input.error.integration
-	if (!snapshot) return
-	await persistAuthFailureRow({
+	if (!snapshot) return false
+	return persistAuthFailureRow({
 		env: input.env,
 		userId: input.userId,
 		name: snapshot.name,
@@ -1029,7 +1029,7 @@ async function persistAuthFailureRow(input: {
 		provider: input.provider ?? null,
 	})
 	try {
-		await writeIntegrationAuthFailure({
+		return await writeIntegrationAuthFailure({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			name: input.name,
@@ -1046,6 +1046,7 @@ async function persistAuthFailureRow(input: {
 			integrationName: input.name,
 			error,
 		})
+		return false
 	}
 }
 

@@ -1398,9 +1398,9 @@ export async function writeIntegrationAuthFailure(input: {
 	 */
 	expectedTokenRefreshedAt: string | null
 	occurredAt?: string
-}): Promise<void> {
+}): Promise<boolean> {
 	const now = input.occurredAt ?? new Date().toISOString()
-	await input.db
+	const result = await input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET auth_failed_at = ?,
@@ -1428,6 +1428,7 @@ export async function writeIntegrationAuthFailure(input: {
 			input.expectedCredentialId ?? null,
 		)
 		.run()
+	return result.meta.changes === 1
 }
 
 export async function clearIntegrationAuthFailure(input: {
