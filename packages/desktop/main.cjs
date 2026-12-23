@@ -935,10 +935,13 @@ function configurePermissions(kodySession) {
 				isCurrentAppUrl(details.requestingUrl) &&
 				isCurrentAppUrl(contents.getURL())
 			if (permission === 'media') {
-				void allowShellMedia({ details, isShellPage, systemPreferences }).then(
-					callback,
-					() => callback(false),
-				)
+				void allowShellMedia({
+					details,
+					isShellPage,
+					stillShellPage: () =>
+						!contents.isDestroyed() && isCurrentAppUrl(contents.getURL()),
+					systemPreferences,
+				}).then(callback, () => callback(false))
 				return
 			}
 			callback(

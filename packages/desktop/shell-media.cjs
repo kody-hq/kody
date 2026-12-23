@@ -16,12 +16,14 @@ function requestedCapture(details) {
 }
 
 /**
- * Resolves true when the shell page may capture. `systemPreferences` is
+ * Resolves true when the shell page may capture. `stillShellPage` rechecks
+ * the requesting page after each system prompt. `systemPreferences` is
  * Electron's; on other platforms the OS has no separate app-level prompt.
  */
 async function allowShellMedia({
 	details,
 	isShellPage,
+	stillShellPage = () => true,
 	platform = process.platform,
 	systemPreferences,
 }) {
@@ -34,6 +36,8 @@ async function allowShellMedia({
 		if (status === 'granted') continue
 		if (status === 'denied' || status === 'restricted') return false
 		if (!(await systemPreferences.askForMediaAccess(kind))) return false
+		// The page may navigate or close while macOS asks.
+		if (!stillShellPage()) return false
 	}
 	return true
 }

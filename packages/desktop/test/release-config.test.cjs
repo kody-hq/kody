@@ -164,8 +164,15 @@ test('Mac releases claim associated domains only with a provisioning profile', a
 	for (const key of base.matchAll(/<key>([^<]+)<\/key>/g))
 		assert.ok(entitlements.includes(key[0]), key[1])
 	// Chat camera, voice and live broadcasts under the hardened runtime.
-	assert.match(base, /com\.apple\.security\.device\.camera/)
-	assert.match(base, /com\.apple\.security\.device\.audio-input/)
+	for (const plist of [base, entitlements])
+		for (const key of ['camera', 'audio-input'])
+			assert.match(
+				plist,
+				new RegExp(
+					`<key>com\\.apple\\.security\\.device\\.${key}</key>\\s*<true/>`,
+				),
+				key,
+			)
 	assert.ok(plain.mac.extendInfo.NSCameraUsageDescription)
 	assert.ok(plain.mac.extendInfo.NSMicrophoneUsageDescription)
 })

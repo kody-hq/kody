@@ -84,3 +84,21 @@ test('other platforms have no app-level system prompt', async () => {
 		true,
 	)
 })
+
+test('denies when the page changes while macOS asks', async () => {
+	const systemPreferences = prefs(
+		{ camera: 'not-determined', microphone: 'not-determined' },
+		{ camera: true, microphone: true },
+	)
+	assert.equal(
+		await allowShellMedia({
+			details: camera,
+			isShellPage: true,
+			stillShellPage: () => false,
+			platform: 'darwin',
+			systemPreferences,
+		}),
+		false,
+	)
+	assert.deepEqual(systemPreferences.asked, ['camera'])
+})
