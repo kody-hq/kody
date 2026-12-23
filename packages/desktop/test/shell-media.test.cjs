@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { allowShellMedia, requestedCapture } = require('../shell-media.cjs')
+const {
+	allowShellMedia,
+	requestedCapture,
+	shellMediaGranted,
+} = require('../shell-media.cjs')
 
 function prefs(statuses, answers = {}) {
 	const asked = []
@@ -101,4 +105,17 @@ test('denies when the page changes while macOS asks', async () => {
 		false,
 	)
 	assert.deepEqual(systemPreferences.asked, ['camera'])
+})
+
+test('permission checks report the macOS state', () => {
+	const systemPreferences = prefs({ camera: 'denied', microphone: 'granted' })
+	const check = (mediaType) =>
+		shellMediaGranted({ mediaType, platform: 'darwin', systemPreferences })
+	assert.equal(check('video'), false)
+	assert.equal(check('audio'), true)
+	assert.equal(check('unknown'), true)
+	assert.equal(
+		shellMediaGranted({ mediaType: 'video', platform: 'linux' }),
+		true,
+	)
 })

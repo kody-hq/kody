@@ -42,4 +42,22 @@ async function allowShellMedia({
 	return true
 }
 
-module.exports = { allowShellMedia, requestedCapture }
+/**
+ * Synchronous permission checks (permissions.query, device labels): granted
+ * only when macOS already allows the device, so pages see the real state.
+ */
+function shellMediaGranted({
+	mediaType,
+	platform = process.platform,
+	systemPreferences,
+}) {
+	if (platform !== 'darwin' || !systemPreferences) return true
+	const kinds = systemTypes[mediaType]
+		? [systemTypes[mediaType]]
+		: Object.values(systemTypes)
+	return kinds.some(
+		(kind) => systemPreferences.getMediaAccessStatus(kind) === 'granted',
+	)
+}
+
+module.exports = { allowShellMedia, requestedCapture, shellMediaGranted }

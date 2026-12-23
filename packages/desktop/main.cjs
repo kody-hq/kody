@@ -16,7 +16,7 @@ const {
 	autoUpdater,
 	systemPreferences,
 } = require('electron')
-const { allowShellMedia } = require('./shell-media.cjs')
+const { allowShellMedia, shellMediaGranted } = require('./shell-media.cjs')
 // Electron's bundled undici reads `performance.markResourceTiming` when its
 // fetch first loads; on linux x64 the global is sometimes not set yet.
 globalThis.performance ??= require('node:perf_hooks').performance
@@ -954,7 +954,12 @@ function configurePermissions(kodySession) {
 	kodySession.setPermissionCheckHandler(
 		(contents, permission, origin, details) =>
 			packageApps?.permissionCheck(contents, permission, origin) ??
-			((permission === 'clipboard-sanitized-write' || permission === 'media') &&
+			((permission === 'clipboard-sanitized-write' ||
+				(permission === 'media' &&
+					shellMediaGranted({
+						mediaType: details.mediaType,
+						systemPreferences,
+					}))) &&
 				details.isMainFrame &&
 				isCurrentAppUrl(origin) &&
 				!!contents &&
