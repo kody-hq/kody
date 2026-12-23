@@ -118,7 +118,7 @@ import {
 	type FileMetadata,
 } from '#universal/files.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
+import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 import {
 	workspaceDirectoryMediaType,
 	isWorkspaceContainer,
@@ -177,7 +177,7 @@ const compactHeight = {
 const compactControl = {
 	...compactHeight,
 	padding: `${spacing.xs} ${spacing.sm}`,
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	fontSize: typography.fontSize.xs,
 }
 const button = {

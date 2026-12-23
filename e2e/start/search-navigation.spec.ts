@@ -90,7 +90,8 @@ test('admin feedback and system inbox filters retain controls during slow reads'
 		admin: true,
 	})
 	await login({ ...user, mode: 'login' })
-	await page.setViewportSize({ width: 1280, height: 250 })
+	// Short enough that both pages still scroll.
+	await page.setViewportSize({ width: 1280, height: 160 })
 	for (const scenario of [
 		{
 			path: '/admin/platform-feedback',

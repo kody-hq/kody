@@ -311,7 +311,7 @@ const headCellCss: CSSObject = {
 	top: 0,
 	zIndex: 1,
 	textAlign: 'left' as const,
-	fontSize: '0.7rem',
+	fontSize: typography.fontSize.xs,
 	fontWeight: 700,
 	letterSpacing: '0.08em',
 	textTransform: 'uppercase' as const,

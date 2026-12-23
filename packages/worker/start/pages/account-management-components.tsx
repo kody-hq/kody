@@ -342,7 +342,7 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 				<Inline gap="xs" wrap={false}>
 					<h1
 						css={{
-							fontSize: 'clamp(1.75rem, 3vw, 2rem)',
+							fontSize: 'var(--page-title-size, clamp(1.75rem, 3vw, 2rem))',
 							fontWeight: 650,
 							letterSpacing: '-0.026em',
 							overflowWrap: 'anywhere',

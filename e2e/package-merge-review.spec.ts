@@ -200,7 +200,7 @@ export default async function main(input) {
 			for (const sibling of tabs) await expect(sibling).toBeAttached()
 			await expectSharedHeader()
 			await expect(title).toContainText(kodyId)
-			await expect(back).toHaveText('← Repositories')
+			await expect(back).toHaveText('Repositories')
 			await expect(back).toHaveAttribute(
 				'href',
 				`/@${user.username}/-/repositories`,

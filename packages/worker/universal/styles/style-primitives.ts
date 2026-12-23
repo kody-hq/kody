@@ -45,7 +45,6 @@ const buttonSizes = {
 		gap: '0.25rem',
 		font: '650 0.75rem/1rem',
 		radius: '0.375rem',
-		squircleRadius: '0.75rem',
 	},
 	sm: {
 		paddingBlock: '0.5rem',
@@ -55,7 +54,6 @@ const buttonSizes = {
 		gap: '0.375rem',
 		font: '650 0.875rem/1.25rem',
 		radius: '0.625rem',
-		squircleRadius: '1.125rem',
 	},
 	md: {
 		paddingBlock: '0.625rem',
@@ -65,7 +63,6 @@ const buttonSizes = {
 		gap: '0.5rem',
 		font: '650 1rem/1.25rem',
 		radius: '0.625rem',
-		squircleRadius: '1.125rem',
 	},
 	lg: {
 		paddingBlock: '1rem',
@@ -75,26 +72,25 @@ const buttonSizes = {
 		gap: '0.5rem',
 		font: '650 1rem/1',
 		radius: '0.625rem',
-		squircleRadius: '1.125rem',
 	},
 } as const satisfies Record<ButtonSize, Record<string, string>>
 
 /**
- * Squircle corners: a rounded rectangle everywhere, a superellipse where
- * `corner-shape` is supported. Buttons get it through `getButtonCss`;
- * specialized controls that are not buttons (tabs, segmented filters, toggles)
- * use it directly so no control falls back to the full-radius pill.
+ * The corner radius for a control of this size. Buttons get it through
+ * `getButtonCss`; controls that are not buttons (tabs, segmented filters,
+ * toggles) use it directly so every control shares one shape.
  */
-export function getSquircleCss(size: ButtonSize = 'sm') {
-	const { radius, squircleRadius } = buttonSizes[size]
-	return {
-		borderRadius: radius,
-		'@supports (corner-shape: squircle)': {
-			borderRadius: squircleRadius,
-			cornerShape: 'squircle',
-		},
-	}
+export function getControlCornerCss(size: ButtonSize = 'sm') {
+	return { borderRadius: `var(--button-radius, ${buttonSizes[size].radius})` }
 }
+
+/*
+ * The signed-in workspace retunes buttons through the `--button-*` variables
+ * in `styles.css`. Everywhere else has no value for them, so the size here
+ * is the look.
+ */
+const hoverLift = 'translateY(var(--button-lift, -1px))'
+const buttonOutline = 'inset 0 0 0 var(--button-outline-width, 1.5px)'
 
 const pressTransform = 'translateY(0) scale(0.97)'
 
@@ -108,8 +104,8 @@ function getButtonVariantCss(variant: ButtonVariant) {
 					'&:not(:disabled):hover': {
 						backgroundColor: colors.primaryHover,
 						color: colors.onPrimary,
-						transform: 'translateY(-1px)',
-						boxShadow: `0 6px 20px -8px oklch(from ${colors.primary} l c h / 0.6)`,
+						transform: hoverLift,
+						boxShadow: `var(--button-hover-shadow, 0 6px 20px -8px oklch(from ${colors.primary} l c h / 0.6))`,
 					},
 					'&:not(:disabled):active': { transform: pressTransform },
 				},
@@ -118,13 +114,13 @@ function getButtonVariantCss(variant: ButtonVariant) {
 			return {
 				backgroundColor: 'transparent',
 				color: colors.text,
-				boxShadow: `inset 0 0 0 1.5px ${colors.border}`,
+				boxShadow: `${buttonOutline} ${colors.border}`,
 				[hoverMq]: {
 					'&:not(:disabled):hover': {
 						backgroundColor: colors.surface,
 						color: colors.text,
-						transform: 'translateY(-1px)',
-						boxShadow: `inset 0 0 0 1.5px ${colors.textMuted}`,
+						transform: hoverLift,
+						boxShadow: `${buttonOutline} ${colors.textMuted}`,
 					},
 					'&:not(:disabled):active': { transform: pressTransform },
 				},
@@ -144,15 +140,15 @@ function getButtonVariantCss(variant: ButtonVariant) {
 			return {
 				backgroundColor: 'transparent',
 				color: colors.danger,
-				boxShadow: `inset 0 0 0 1.5px ${colors.danger}`,
+				boxShadow: `${buttonOutline} ${colors.danger}`,
 				'@supports (color: oklch(from red l c h / 0.45))': {
-					boxShadow: `inset 0 0 0 1.5px oklch(from ${colors.danger} l c h / 0.45)`,
+					boxShadow: `${buttonOutline} oklch(from ${colors.danger} l c h / 0.45)`,
 				},
 				[hoverMq]: {
 					'&:not(:disabled):hover': {
 						backgroundColor: `oklch(from ${colors.danger} l c h / 0.12)`,
-						transform: 'translateY(-1px)',
-						boxShadow: `inset 0 0 0 1.5px ${colors.danger}`,
+						transform: hoverLift,
+						boxShadow: `${buttonOutline} ${colors.danger}`,
 					},
 					'&:not(:disabled):active': { transform: pressTransform },
 				},
@@ -161,26 +157,28 @@ function getButtonVariantCss(variant: ButtonVariant) {
 }
 
 function buildButtonCss(options: ButtonStyleOptions) {
-	const size = buttonSizes[options.size ?? 'sm']
+	const name = options.size ?? 'sm'
+	const size = buttonSizes[name]
+	const height = `var(--button-height-${name}, ${size.height})`
 	return {
 		boxSizing: 'border-box' as const,
 		display: 'inline-flex',
 		alignItems: 'center',
 		justifyContent: 'center',
 		gap: size.gap,
-		minHeight: size.height,
+		minHeight: height,
 		padding: options.iconOnly
 			? 0
-			: `${size.paddingBlock} ${size.paddingInline}`,
-		...(options.iconOnly ? { minWidth: size.height, flex: 'none' } : {}),
+			: `var(--button-padding-block, ${size.paddingBlock}) var(--button-padding-inline-${name}, ${size.paddingInline})`,
+		...(options.iconOnly ? { minWidth: height, flex: 'none' } : {}),
 		margin: 0,
 		border: 'none',
-		font: `${size.font} ${typography.fontFamilyDisplay}`,
+		font: `var(--button-font-${name}, ${size.font}) var(--button-font-family, ${typography.fontFamilyDisplay})`,
 		textAlign: 'center' as const,
 		textDecoration: 'none',
 		whiteSpace: 'nowrap' as const,
 		cursor: 'pointer',
-		...getSquircleCss(options.size),
+		...getControlCornerCss(options.size),
 		'@media (any-pointer: coarse)': {
 			minHeight: size.coarseHeight,
 			...(options.iconOnly ? { minWidth: size.coarseHeight } : {}),
@@ -1006,7 +1004,7 @@ export const fieldCss = {
 }
 
 export const fieldLabelCss = {
-	fontSize: '0.92rem',
+	fontSize: 'var(--field-text-size, 0.92rem)',
 	fontWeight: 600,
 	color: colors.text,
 }
@@ -1021,13 +1019,13 @@ export const fieldLabelRowCss = {
 
 export const fieldDescriptionCss = {
 	margin: 0,
-	fontSize: '0.92rem',
+	fontSize: 'var(--field-text-size, 0.92rem)',
 	color: colors.textMuted,
 }
 
 export const fieldErrorCss = {
 	margin: 0,
-	fontSize: '0.92rem',
+	fontSize: 'var(--field-text-size, 0.92rem)',
 	color: colors.error,
 }
 
@@ -1052,14 +1050,14 @@ const controlSizes = {
 		lineHeight: 1.5,
 		paddingY: '0.375rem',
 		paddingX: '0.625rem',
-		squircle: 'xs',
+		corner: 'xs',
 	},
 	md: {
 		font: '1rem',
 		lineHeight: 1.2,
 		paddingY: '0.85rem',
 		paddingX: '1.05rem',
-		squircle: 'lg',
+		corner: 'lg',
 	},
 } as const satisfies Record<ControlSize, Record<string, string | number>>
 
@@ -1078,7 +1076,7 @@ export function getFieldControlCss(options: FieldControlStyleOptions = {}) {
 		backgroundColor:
 			options.background === 'canvas' ? colors.background : colors.surface,
 		border: `1px solid ${colors.fieldBorder}`,
-		...getSquircleCss(size.squircle),
+		...getControlCornerCss(size.corner),
 		padding: `var(--control-padding-y, ${size.paddingY}) var(--control-padding-x, ${size.paddingX})`,
 		minHeight: 'var(--control-min-height, auto)',
 		minWidth: 0,
@@ -1124,7 +1122,7 @@ export function getInputGroupCss(options: FieldControlStyleOptions = {}) {
 		overflow: 'hidden',
 		backgroundColor: field.backgroundColor,
 		border: field.border,
-		...getSquircleCss(controlSizes[options.size ?? 'md'].squircle),
+		...getControlCornerCss(controlSizes[options.size ?? 'md'].corner),
 		transition: field.transition,
 		'&:focus-within': field['&:focus'],
 		'&:has([aria-invalid="true"])': field['&[aria-invalid="true"]'],
@@ -1162,10 +1160,6 @@ export function getInputGroupControlCss(
 		width: 'auto',
 		border: 'none',
 		borderRadius: 0,
-		'@supports (corner-shape: squircle)': {
-			borderRadius: 0,
-			cornerShape: 'round',
-		},
 		backgroundColor: 'transparent',
 		'&:focus': { boxShadow: 'none' },
 		'&[aria-invalid="true"]': {},

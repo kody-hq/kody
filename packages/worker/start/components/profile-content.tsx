@@ -54,7 +54,7 @@ import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
 	descriptionCss,
 	hoverMq,
-	getSquircleCss,
+	getControlCornerCss,
 } from '#universal/styles/style-primitives.ts'
 
 export type ProfileContentProps = {
@@ -647,7 +647,7 @@ const filterNavCss = {
 		minHeight: '1.75rem',
 		backgroundColor: colors.surface,
 		border: `1px solid ${colors.border}`,
-		...getSquircleCss('xs'),
+		...getControlCornerCss('xs'),
 		padding: `0.1rem ${spacing.sm}`,
 	},
 } satisfies CSSObject
@@ -667,7 +667,7 @@ const filterLinkCss = {
 	justifyContent: 'center',
 	minHeight: '1.75rem',
 	padding: `0.1rem ${spacing.sm}`,
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	color: colors.textMuted,
 	fontSize: '0.75rem',
 	fontWeight: 650,

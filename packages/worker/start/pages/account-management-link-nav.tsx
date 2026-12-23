@@ -10,7 +10,13 @@ import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
-import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	transitions,
+	typography,
+} from '#universal/styles/tokens.ts'
 import {
 	accountRailGapBelowHeader,
 	hoverMq,
@@ -70,7 +76,7 @@ const railHeadingCss = {
 }
 
 const railEyebrowCss = {
-	fontSize: '0.72rem',
+	fontSize: typography.fontSize.xs,
 	fontWeight: 650,
 	letterSpacing: '0.06em',
 	textTransform: 'uppercase' as const,
@@ -79,7 +85,7 @@ const railEyebrowCss = {
 
 const railNameCss = {
 	fontWeight: 650,
-	fontSize: '0.875rem',
+	fontSize: typography.fontSize.base,
 	color: colors.text,
 	overflow: 'hidden',
 	textOverflow: 'ellipsis',
@@ -89,7 +95,7 @@ const railNameCss = {
 const railGroupLabelCss = {
 	margin: 0,
 	padding: `${spacing.md} ${spacing.sm} ${spacing.xs}`,
-	fontSize: '0.72rem',
+	fontSize: typography.fontSize.xs,
 	fontWeight: 650,
 	letterSpacing: '0.06em',
 	textTransform: 'uppercase' as const,
@@ -176,7 +182,7 @@ function renderRailGroups(
 						css={{
 							margin: 0,
 							padding: `${spacing.xs} ${spacing.sm} ${spacing.sm}`,
-							fontSize: '0.8rem',
+							fontSize: typography.fontSize.sm,
 							lineHeight: 1.4,
 							color: colors.textMuted,
 						}}
@@ -199,10 +205,10 @@ const accountNavLinkCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	padding: `${spacing.xs} ${spacing.sm}`,
-	borderRadius: '10px',
+	borderRadius: radius.md,
 	color: colors.textMuted,
 	fontWeight: 400,
-	fontSize: '0.875rem',
+	fontSize: typography.fontSize.base,
 	textDecoration: 'none',
 	transition: `color ${transitions.fast}, background-color ${transitions.fast}`,
 	'& [data-icon]': {
@@ -278,7 +284,7 @@ const accountMobileMenuCss: CSSObject = {
 const accountMobileMenuCurrentCss: CSSObject = {
 	color: colors.textMuted,
 	fontWeight: 500,
-	fontSize: '0.9rem',
+	fontSize: typography.fontSize.base,
 }
 
 function renderAccountNavLinks(

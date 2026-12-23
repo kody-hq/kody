@@ -259,5 +259,5 @@ test('collaborative Markdown opens as a padded preview without a duplicate title
 	await document.getByRole('button', { name: 'Edit', exact: true }).click()
 	const source = document.getByLabel('Document text', { exact: true })
 	await expect(source).toHaveValue(/Ready to share\./)
-	await expect(source).toHaveCSS('padding-left', '16px')
+	await expect(source).toHaveCSS('padding-left', '12px')
 })

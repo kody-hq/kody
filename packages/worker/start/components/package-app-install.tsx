@@ -4,7 +4,7 @@ import { keyframes } from '@emotion/react'
 import { useState, useSyncExternalStore } from 'react'
 import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
+import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 import type { DesktopAppsBridge } from '../desktop-shell.ts'
 import { Button } from './button.tsx'
 import { Dialog, DialogActions } from './dialog.tsx'
@@ -255,7 +255,7 @@ const tileCss = {
 	overflow: 'hidden',
 	background: colors.surface,
 	border: `1px solid ${colors.border}`,
-	...getSquircleCss('lg'),
+	...getControlCornerCss('lg'),
 	zIndex: 1,
 	'@media (prefers-reduced-motion: no-preference)': {
 		'&[data-state="installing"]': {
@@ -278,7 +278,7 @@ const dockCss = {
 	height: 28,
 	background: colors.primarySoft,
 	border: `1px solid ${colors.border}`,
-	...getSquircleCss('md'),
+	...getControlCornerCss('md'),
 	'@media (prefers-reduced-motion: no-preference)': {
 		'&[data-state="installed"]': {
 			animation: `${settle} 700ms ease-out forwards`,
