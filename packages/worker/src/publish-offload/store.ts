@@ -14,6 +14,7 @@ import {
 import { isPublishOffloadEnabledFor } from './flag.ts'
 import { sha256Hex } from './module-hashes.ts'
 import { publishBuildState } from './publish-build-state.ts'
+import { readPublishD1 } from './read-d1.ts'
 import {
 	publishBuildRejectionHint,
 	publishBuildRetentionMs,
@@ -167,13 +168,11 @@ export async function getPublishBuild(
 	buildId: string,
 	clock?: DeadlineClock,
 ) {
-	return await withDeadline(
-		{ label: 'publish_builds.get', timeoutMs: outboundTimeoutMs.d1, clock },
-		() =>
-			db
-				.prepare(`SELECT * FROM publish_builds WHERE id = ?`)
-				.bind(buildId)
-				.first<PublishBuildRow>(),
+	return await readPublishD1({ label: 'publish_builds.get', clock }, () =>
+		db
+			.prepare(`SELECT * FROM publish_builds WHERE id = ?`)
+			.bind(buildId)
+			.first<PublishBuildRow>(),
 	)
 }
 
@@ -268,12 +267,8 @@ export async function reservePublishBuildChunk(input: {
 				.run(),
 	)
 	if ((inserted.meta.changes ?? 0) > 0) return { kind: 'reserved' }
-	const state = await withDeadline(
-		{
-			label: 'publish_build_chunks.reserve_state',
-			timeoutMs: outboundTimeoutMs.d1,
-			clock,
-		},
+	const state = await readPublishD1(
+		{ label: 'publish_build_chunks.reserve_state', clock },
 		() =>
 			db
 				.prepare(
@@ -452,8 +447,8 @@ export async function purgeExpiredPublishBuilds(input: {
 	const cutoff = new Date(
 		(input.now ?? Date.now()) - publishBuildRetentionMs,
 	).toISOString()
-	const { results } = await withDeadline(
-		{ label: 'publish_builds.list_expired', timeoutMs: outboundTimeoutMs.d1 },
+	const { results } = await readPublishD1(
+		{ label: 'publish_builds.list_expired' },
 		() =>
 			input.db
 				.prepare(
@@ -534,11 +529,8 @@ export async function getCommittedPublishBuildOrigin(input: {
 	const commit = input.commit
 	if (!commit) return null
 	try {
-		return await withDeadline(
-			{
-				label: 'publish_builds.committed_origin',
-				timeoutMs: outboundTimeoutMs.d1,
-			},
+		return await readPublishD1(
+			{ label: 'publish_builds.committed_origin' },
 			() =>
 				input.db
 					.prepare(

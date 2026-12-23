@@ -40,10 +40,125 @@ import {
 	publishBuildUploadUrl,
 	runContextPublishBuild,
 	runLocalPublishBuild,
+	ticketFetch,
 } from '../src/local-publish-build.js'
 import { OpenApiError } from '../src/open-api-client.js'
 import { publishGitSizes } from '../src/publish-git-sizes.js'
 import { ensureWorkerdBinary } from '../src/workerd-binary.js'
+
+const uploadTicket = {
+	uploadUrl: 'https://kody.test/v1/publish-builds/pb_1',
+	ticket: 'test-ticket',
+}
+
+test('ticket fetch retries a 503 and caps the Retry-After delay', async () => {
+	const waits: Array<number> = []
+	let requests = 0
+	const result = await ticketFetch(
+		async () =>
+			++requests === 1
+				? new Response(null, { status: 503, headers: { 'Retry-After': '90' } })
+				: Response.json({ uploaded_chunks: [] }),
+		uploadTicket,
+		'',
+		{},
+		async (ms) => {
+			waits.push(ms)
+		},
+	)
+	assert.equal(requests, 2)
+	assert.deepEqual(waits, [5_000])
+	assert.deepEqual(result, { status: 200, body: { uploaded_chunks: [] } })
+})
+
+test('ticket fetch reports the final 503 and its request ID after two retries', async () => {
+	for (const header of ['x-kody-request-id', 'x-request-id', null]) {
+		const waits: Array<number> = []
+		let requests = 0
+		await assert.rejects(
+			ticketFetch(
+				async () =>
+					Response.json(
+						{
+							error: {
+								message: `Storage unavailable (attempt ${++requests}).`,
+							},
+							request_id: 'req-body',
+						},
+						{ status: 503, headers: header ? { [header]: 'req-header' } : {} },
+					),
+				uploadTicket,
+				'/seal',
+				{ method: 'POST', body: '{}' },
+				async (ms) => {
+					waits.push(ms)
+				},
+			),
+			{
+				message: `Publish build upload failed: Storage unavailable (attempt 3). (request id ${header ? 'req-header' : 'req-body'})`,
+			},
+		)
+		assert.equal(requests, 3)
+		assert.deepEqual(waits, [1_000, 2_000])
+	}
+})
+
+test(
+	'ticket fetch stops during retry backoff when aborted',
+	{ timeout: 1000 },
+	async () => {
+		const controller = new AbortController()
+		const reason = new Error('Publish build cancelled')
+		let requests = 0
+		await assert.rejects(
+			ticketFetch(
+				async () => {
+					requests++
+					setImmediate(() => controller.abort(reason))
+					return new Response(null, {
+						status: 503,
+						headers: { 'Retry-After': '5' },
+					})
+				},
+				uploadTicket,
+				'/seal',
+				{ method: 'POST', body: '{}', signal: controller.signal },
+			),
+			(error) => error === reason,
+		)
+		assert.equal(requests, 1)
+	},
+)
+
+test('ticket fetch does not replay asset requests or origin resource limits', async () => {
+	for (const [suffix, init, reason] of [
+		['/assets/seal', { method: 'POST' }, 'origin_unreachable'],
+		[
+			`/blobs/${'a'.repeat(64)}`,
+			{ method: 'PUT', body: new Uint8Array([1]) },
+			'origin_resource_limit',
+		],
+	] as const) {
+		let requests = 0
+		await assert.rejects(
+			ticketFetch(
+				async () => {
+					requests++
+					return Response.json(
+						{ error: { message: 'Service unavailable.', details: { reason } } },
+						{ status: 503 },
+					)
+				},
+				uploadTicket,
+				suffix,
+				init,
+				async () => assert.fail('Unexpected retry'),
+			),
+			/Publish build upload failed: Service unavailable/,
+		)
+		assert.equal(requests, 1)
+	}
+})
 
 function git(dir: string, ...args: Array<string>) {
 	return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
@@ -349,6 +464,30 @@ test('local publish build uploads content-addressed chunks and seals the manifes
 		'index.ts',
 		'package.json',
 	])
+})
+
+test('local publish build forwards cancellation to status, chunks, and seal', async (t) => {
+	const { dir, commit } = repo({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const controller = new AbortController()
+	const server = fakeServer()
+	const methods: Array<string> = []
+	await runLocalPublishBuild({
+		dir,
+		ticket: ticket(commit),
+		apiUrl: 'https://kody.test',
+		signal: controller.signal,
+		fetchFn: (url, init) => {
+			assert.equal(init?.signal, controller.signal)
+			methods.push(init?.method ?? 'GET')
+			return server.fetchFn(url, init)
+		},
+		loadBuilder: fakeBuilder,
+	})
+	assert.deepEqual(methods, ['GET', 'PUT', 'POST'])
 })
 
 test('a nested publish build filters only the pinned source root', async (t) => {

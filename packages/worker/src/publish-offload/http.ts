@@ -177,7 +177,7 @@ function mapPublishBuildRouteFailure(
 			return new ApiError({
 				status: 503,
 				code: 'internal_error',
-				message: `Publish build storage did not answer in time (${failure.label}). Retry the request.`,
+				message: `Publish build storage did not answer in time (${failure.label}). Wait a few seconds, then retry the request.`,
 				headers: { 'Retry-After': '5' },
 			})
 		default:
