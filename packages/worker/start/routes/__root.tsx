@@ -91,7 +91,6 @@ import {
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
 import {
 	AppPurchaseGate,
-	MobileAppFrame,
 	MobileAppTabs,
 	useMobileApp,
 } from '../components/mobile-app.tsx'
@@ -554,7 +553,7 @@ function DocumentShell({ children }: { children: ReactNode }) {
 				<DesktopNavigation
 					homeHref={loaded?.desktopHomeHref ?? '/account/organizations'}
 				/>
-				<MobileAppFrame />
+				<div data-app-status-bar />
 				<DesktopArchitectureBanner />
 				<AppBrowserEffects />
 				{children}

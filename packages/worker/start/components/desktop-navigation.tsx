@@ -4,7 +4,6 @@ import { useState, useSyncExternalStore } from 'react'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
 import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
-import { appChromeFrame } from './app-chrome-frame.ts'
 import { renderIcon } from './icon.tsx'
 import { Input } from './input.tsx'
 import { Button } from './button.tsx'
@@ -40,7 +39,6 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 						'--desktop-toolbar-height': `${toolbarHeight}px`,
 						'--app-frame-min-height': '0px',
 					},
-					...appChromeFrame(),
 				}}
 			/>
 			<nav

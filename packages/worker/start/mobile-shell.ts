@@ -38,8 +38,6 @@ export function mobileShell(): MobileShell | undefined {
 }
 
 /** Set by public/page-init.js before first paint, so CSS can rely on it. */
-export const inMobileApp = ':root[data-kody-app]'
-
 export function isInMobileApp() {
 	return document.documentElement.hasAttribute('data-kody-app')
 }
@@ -47,6 +45,7 @@ export function isInMobileApp() {
 /**
  * Apple and Google take a cut of plans sold inside an app and reject links
  * that work around them, so the app shows no prices and sells nothing.
+ * public/styles.css hides the links to these pages.
  */
 export function isPurchasePath(pathname: string) {
 	return (
@@ -54,11 +53,3 @@ export function isPurchasePath(pathname: string) {
 		/^\/(account|@[^/]+\/-)\/(billing|credits)(\/|$)/.test(pathname)
 	)
 }
-
-export const purchaseLinkSelector = [
-	'a[href^="/pricing"]',
-	'a[href^="/account/billing"]',
-	'a[href^="/account/credits"]',
-	'a[href*="/-/billing"]',
-	'a[href*="/-/credits"]',
-].join(', ')

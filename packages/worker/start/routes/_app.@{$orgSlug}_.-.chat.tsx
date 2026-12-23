@@ -2,18 +2,22 @@ import { createFileRoute, notFound } from '@tanstack/react-router'
 import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
 import { chatInboxQuery } from '../chat-inbox-query.ts'
+import { usePageInvalidation } from '../page-invalidation.ts'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { isInMobileApp } from '../mobile-shell.ts'
 import { staticDocumentHead } from '../components/document-head.ts'
 import { ChatPage, ChatExperiment } from '../pages/chat.tsx'
+import { phoneAppDrafts } from '../pages/chat/drafts.ts'
 import { BroadcastControls, Recording } from '../pages/chat-recordings.tsx'
 
 const badgeQuery = createPageQuery('listChat', listChat, {
 	staleTime: 0,
 	freshAuthorization: true,
+	restartPendingReads: true,
 })
 const pageQuery = createPageQuery('loadChatPage', loadChatPage, {
 	freshAuthorization: true,
+	restartPendingReads: true,
 	staleTime: 5_000,
 })
 
@@ -72,9 +76,15 @@ function EnabledChat({
 	data: Awaited<ReturnType<typeof loadChatPage>>
 	dataUpdatedAt: number
 }) {
-	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const { actorKey, pageQueryInput, queryClient } = Route.useRouteContext()
 	const { orgSlug, roomId, focus } = pageQueryInput
 	const navigate = Route.useNavigate()
+	// Each cached room includes a copy of the directory. After a write, the
+	// destination loader must not reuse an older list or deleted room.
+	const invalidateRooms = usePageInvalidation(['loadChatPage', 'listChat'], {
+		refetchType: 'none',
+		restartPendingReads: true,
+	})
 	// Badge fan-out never blocks history, the composer or the initial render.
 	const directory = usePageQuery({
 		...badgeQuery(actorKey, { orgSlug }),
@@ -85,6 +95,12 @@ function EnabledChat({
 	return (
 		<ChatPage
 			key={actorKey}
+			keptDrafts={
+				!import.meta.env.SSR && isInMobileApp() && actorKey
+					? phoneAppDrafts(queryClient, actorKey)
+					: undefined
+			}
+			onDirectoryChange={invalidateRooms}
 			orgSlug={orgSlug}
 			roomId={roomId}
 			focus={focus}

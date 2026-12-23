@@ -91,16 +91,16 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	await expect(sent).toBeVisible()
 	const id = await sent.getAttribute('id')
 	await expect(tabs).toBeHidden()
-	await page
-		.getByRole('button', {
-			name: 'Back to conversations',
-		})
-		.click()
+	await message.fill('Half a thought')
+	await page.getByRole('button', { name: 'Show conversations' }).click()
 	await expect(page).toHaveURL(/\/account\/chat$/)
 	await expect(tabs).toBeVisible()
-	await expect(page.getByRole('link', { name: /Field notes/ })).toContainText(
-		'Packed and ready',
-	)
+	const row = page.getByRole('link', { name: /Field notes/ })
+	await expect(row).toContainText('Packed and ready')
+
+	// Unfinished posts survive the trip to the list and back.
+	await row.click()
+	await expect(message).toHaveValue('Half a thought')
 
 	// What the app sends for a tapped notification.
 	const handled = await page.evaluate(

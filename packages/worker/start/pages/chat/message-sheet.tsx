@@ -78,6 +78,7 @@ const action: CSSObject = {
 export function MessageSheet({
 	author,
 	text,
+	href,
 	mine,
 	onReact,
 	onReply,
@@ -86,6 +87,8 @@ export function MessageSheet({
 }: {
 	author: string
 	text: string
+	/** The link to this exact message. */
+	href: () => string
 	/** Emoji this person already added. */
 	mine: ReadonlyArray<string>
 	onReact?: (emoji: string) => void
@@ -93,6 +96,11 @@ export function MessageSheet({
 	onThread?: () => void
 	onClose: () => void
 }) {
+	const copy = (value: string) =>
+		void writeClipboardText(value).then(
+			() => toast.success('Copied'),
+			() => toast.error('Couldn’t copy that.'),
+		)
 	const row = (icon: ReactNode, label: string, run: () => void) => (
 		<Button
 			variant="ghost"
@@ -145,13 +153,13 @@ export function MessageSheet({
 				{onReply ? row(chatIcon('reply'), 'Reply', onReply) : null}
 				{onThread ? row(chatIcon('thread'), 'Start a thread', onThread) : null}
 				{text
-					? row(renderIcon('copy', { size: '18px' }), 'Copy text', () => {
-							void writeClipboardText(text).then(
-								() => toast.success('Copied'),
-								() => toast.error('Couldn’t copy that message.'),
-							)
-						})
+					? row(renderIcon('copy', { size: '18px' }), 'Copy text', () =>
+							copy(text),
+						)
 					: null}
+				{row(renderIcon('link', { size: '18px' }), 'Copy link', () =>
+					copy(href()),
+				)}
 			</Stack>
 		</Dialog>
 	)

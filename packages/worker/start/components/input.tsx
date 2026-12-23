@@ -56,7 +56,7 @@ const InputGroupContext = createContext<FieldControlStyleOptions | null>(null)
 export type InputGroupProps = ComponentProps<'span'> & FieldControlStyleOptions
 
 /**
- * Visual wrapper for an `InputAddon` and an `Input`. The wrapper owns the
+ * Visual wrapper for an `Input` or `Textarea` and adjacent controls. The wrapper owns the
  * border, background, and focus ring; set `size` and `background` here.
  */
 export function InputGroup({ size, background, ...props }: InputGroupProps) {
@@ -78,10 +78,15 @@ export type TextareaProps = ComponentProps<'textarea'> &
 
 export function Textarea({ size, background, ...props }: TextareaProps) {
 	const fieldProps = useFieldControl(props)
+	const group = use(InputGroupContext)
 	return (
 		<textarea
 			data-field-ring
-			css={getTextareaControlCss({ size, background })}
+			css={
+				group
+					? getInputGroupControlCss(group)
+					: getTextareaControlCss({ size, background })
+			}
 			{...props}
 			{...fieldProps}
 		/>
