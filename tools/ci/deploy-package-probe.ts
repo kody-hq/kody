@@ -257,14 +257,19 @@ function checkD1Overload(
 	throw new TransientD1ProbeError(retryAfterSeconds, correlationId, phase)
 }
 
-function isJsonRpcRequestPost(init?: RequestInit) {
+function isTrackedMcpPost(init?: RequestInit) {
 	if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return false
-	if (typeof init?.body !== 'string') return false
+	if (typeof init?.body !== 'string') return true
 	try {
 		const parsed: unknown = JSON.parse(init.body)
-		return Boolean(parsed && typeof parsed === 'object' && 'id' in parsed)
+		return !(
+			parsed &&
+			typeof parsed === 'object' &&
+			'method' in parsed &&
+			(parsed as { method?: unknown }).method === 'notifications/cancelled'
+		)
 	} catch {
-		return false
+		return true
 	}
 }
 
@@ -298,8 +303,8 @@ async function readMcpProbe(
 				redirect: 'error',
 			},
 			fetch: async (resource, init) => {
-				const isRequest = isJsonRpcRequestPost(init)
-				if (isRequest) {
+				const tracked = isTrackedMcpPost(init)
+				if (tracked) {
 					lastCorrelationId = undefined
 					lastHttpStatus = undefined
 				}
@@ -309,7 +314,7 @@ async function readMcpProbe(
 						? AbortSignal.any([signal, init.signal])
 						: signal,
 				})
-				if (isRequest) {
+				if (tracked) {
 					lastCorrelationId = readCorrelationId(response.headers)
 					if (!response.ok) lastHttpStatus = response.status
 					checkD1Overload(response, lastCorrelationId, phase)
