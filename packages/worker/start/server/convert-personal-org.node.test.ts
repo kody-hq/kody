@@ -45,8 +45,8 @@ beforeEach(() => {
 	state.convert.mockReset()
 	state.scope.mockClear()
 })
-const data = { newHandle: 'new-handle', confirmation: 'convert @old-handle' }
-test('native conversion authenticates and checks current-handle confirmation before domain writes', async () => {
+const data = { newHandle: 'new-handle' }
+test('native conversion requires authentication and rejects client-supplied authority before domain writes', async () => {
 	state.authenticated = false
 	await expect(convertPersonalOrganization({ data })).rejects.toThrow(
 		'Please sign in again.',
@@ -54,9 +54,9 @@ test('native conversion authenticates and checks current-handle confirmation bef
 	state.authenticated = true
 	await expect(
 		convertPersonalOrganization({
-			data: { ...data, confirmation: 'convert @different' },
+			data: { newHandle: ' ' },
 		}),
-	).rejects.toThrow('Type convert @old-handle')
+	).rejects.toThrow(/Too small/)
 	await expect(
 		convertPersonalOrganization({
 			data: { ...data, personId: 'foreign' } as never,
@@ -64,26 +64,35 @@ test('native conversion authenticates and checks current-handle confirmation bef
 	).rejects.toThrow(/Unrecognized key/)
 	expect(state.convert).not.toHaveBeenCalled()
 })
-test('native conversion derives authority from the session and returns only the committed identity result', async () => {
-	state.convert.mockResolvedValue({
-		convertedSlug: 'old-handle',
-		newUsername: 'new-handle',
-		internalOrgId: 'private',
-		followUpFailures: ['email_inbox'],
-	})
-	expect(await convertPersonalOrganization({ data })).toEqual({
-		ok: true,
-		convertedSlug: 'old-handle',
-		newUsername: 'new-handle',
-		followUpFailures: ['email_inbox'],
-	})
-	expect(state.scope).toHaveBeenCalledWith({})
-	expect(state.convert).toHaveBeenCalledWith({
-		env: { APP_DB: {} },
-		personId: 'signed-in-person',
-		newHandle: 'new-handle',
-	})
-})
+test.each([
+	{ label: 'no confirmation', data },
+	{
+		label: 'a legacy confirmation',
+		data: { ...data, confirmation: 'convert @different' },
+	},
+])(
+	'native conversion derives authority from the session and returns only the committed identity result with $label',
+	async ({ data }) => {
+		state.convert.mockResolvedValue({
+			convertedSlug: 'old-handle',
+			newUsername: 'new-handle',
+			internalOrgId: 'private',
+			followUpFailures: ['email_inbox'],
+		})
+		expect(await convertPersonalOrganization({ data })).toEqual({
+			ok: true,
+			convertedSlug: 'old-handle',
+			newUsername: 'new-handle',
+			followUpFailures: ['email_inbox'],
+		})
+		expect(state.scope).toHaveBeenCalledWith({})
+		expect(state.convert).toHaveBeenCalledWith({
+			env: { APP_DB: {} },
+			personId: 'signed-in-person',
+			newHandle: 'new-handle',
+		})
+	},
+)
 test('safe domain errors preserve code and message for the native conversion form', async () => {
 	const { ConvertPersonalOrgError } =
 		await import('../../src/orgs/convert-personal-org.ts')

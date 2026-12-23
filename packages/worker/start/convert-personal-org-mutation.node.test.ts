@@ -6,7 +6,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { conversionMutationOptions } from './convert-personal-org-mutation.ts'
 const input = {
-	data: { newHandle: 'new-handle', confirmation: 'convert @old-handle' },
+	data: { newHandle: 'new-handle' },
 	actorKey: 'person-a',
 }
 test('conversion cancels even uncached old-identity reads and invalidates only the submitted person', async () => {

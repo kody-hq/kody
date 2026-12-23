@@ -4,7 +4,7 @@ export const convertPersonalOrganization = createServerFn({ method: 'POST' })
 	.validator(
 		z.strictObject({
 			newHandle: z.string().trim().min(1),
-			confirmation: z.string().trim().min(1),
+			confirmation: z.string().optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -16,11 +16,6 @@ export const convertPersonalOrganization = createServerFn({ method: 'POST' })
 			import('../../src/orgs/convert-personal-org.ts'),
 		])
 		return withWebsiteMutation({}, async ({ env, user }) => {
-			if (
-				data.confirmation.toLowerCase() !==
-				`convert @${user.username.trim().toLowerCase()}`
-			)
-				throw new Error(`Type convert @${user.username} to confirm.`)
 			try {
 				const result = await convertPersonalOrg({
 					env,
