@@ -13,6 +13,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { renderIcon } from '../components/icon.tsx'
+import { formatGuestDeadline } from '../lib/guest-deadline.ts'
 import { KodyMark } from '../components/kody-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 
@@ -20,18 +21,6 @@ export type GuestConnection = {
 	redirectTo: string
 	claimUrl: string
 	expiresAt: string
-}
-
-/** `Nov 4, 11:24 PM MT` in Kody's home time zone. */
-function formatGuestDeadline(iso: string) {
-	const formatted = new Intl.DateTimeFormat('en-US', {
-		timeZone: 'America/Denver',
-		month: 'short',
-		day: 'numeric',
-		hour: 'numeric',
-		minute: '2-digit',
-	}).format(new Date(iso))
-	return `${formatted} MT`
 }
 
 function displayClaimUrl(url: string) {

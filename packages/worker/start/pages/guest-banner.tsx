@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { formatGuestDeadline } from '../lib/guest-deadline.ts'
 import { useNow } from '../lib/use-now.ts'
 import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -22,16 +23,6 @@ function formatGuestTimeLeft(ms: number) {
 	return `${minutes}m`
 }
 
-export function formatGuestDate(iso: string) {
-	return new Intl.DateTimeFormat('en-US', {
-		timeZone: 'America/Denver',
-		month: 'short',
-		day: 'numeric',
-		hour: 'numeric',
-		minute: '2-digit',
-	}).format(new Date(iso))
-}
-
 /** Countdown and Claim button shown across the dashboard for guests. */
 export function GuestBanner(props: { guest: GuestBannerInfo }) {
 	const { guest } = props
@@ -42,8 +33,8 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 		? `Guest account: ${formatGuestTimeLeft(Date.parse(guest.fullAccessUntil) - now)} of full access left`
 		: 'Guest account: read-only'
 	const body = active
-		? `Claim it before ${formatGuestDate(guest.fullAccessUntil)} MT to keep everything. Your connected agents keep working.`
-		: `Full access ended. You can still look around, but saving changes and running code need a claimed account. Claim it before ${formatGuestDate(guest.deleteAt)} MT or it is deleted.`
+		? `Claim it before ${formatGuestDeadline(guest.fullAccessUntil)} to keep everything. Your connected agents keep working.`
+		: `Full access ended. You can still look around, but saving changes and running code need a claimed account. Claim it before ${formatGuestDeadline(guest.deleteAt)} or it is deleted.`
 	return (
 		<section
 			aria-label="Guest account"
