@@ -67,10 +67,14 @@ import {
 	handle,
 	muted,
 	narrowChat,
-	tightToolbar,
 	useChatTask,
 	useMenuDialog,
 } from './shared.tsx'
+
+// Center the controls on the last line as the draft grows. Keep their
+// touch targets square when the user enlarges the text.
+const composerButtonSize = '44px'
+const composerLine = `max(${composerButtonSize}, 2.5rem)`
 
 // At large text sizes a one-row toolbar can leave only a few characters
 // for the draft. Move its controls below the text without changing focus.
@@ -1017,9 +1021,14 @@ export function Composer({
 					key="editor"
 					background="canvas"
 					css={{
-						...tightToolbar,
 						alignItems: 'end',
+						'& > button': {
+							minWidth: composerButtonSize,
+							minHeight: composerButtonSize,
+							marginBlockEnd: `calc((${composerLine} - ${composerButtonSize}) / 2)`,
+						},
 						[stackedComposer]: {
+							'& > button': { marginBlockEnd: 0 },
 							display: 'grid',
 							gridTemplateColumns: 'auto auto minmax(0, 1fr)',
 						},
@@ -1243,14 +1252,14 @@ export function Composer({
 								overflow: 'hidden',
 								textOverflow: 'ellipsis',
 							},
-							minHeight: '2.5rem',
+							minHeight: composerLine,
 							flex: '1 1 0',
 							minWidth: 0,
 							'--control-font-size': '1rem',
 							'--control-line-height': '1.5',
 							maxHeight: 'min(22dvh, 12rem)',
 							resize: 'none',
-							'--control-padding-y': spacing.sm,
+							'--control-padding-y': `calc((${composerLine} - 1lh) / 2)`,
 							'--control-padding-x': spacing.sm,
 						}}
 					/>

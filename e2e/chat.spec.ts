@@ -76,6 +76,24 @@ test('Chat stays private until opt-in and keeps the composer and approval in vie
 		.toBe(true)
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Will this framing work with the score?')
+	// The compact workspace uses shorter buttons and less padding. The
+	// controls should still line up with the text they're acting on.
+	const offsets = await message.evaluate((field) => {
+		const style = getComputedStyle(field)
+		const line =
+			field.getBoundingClientRect().top +
+			parseFloat(style.paddingTop) +
+			parseFloat(style.lineHeight) / 2
+		return Array.from(
+			field.parentElement!.querySelectorAll('button'),
+			(button) => {
+				const { top, height } = button.getBoundingClientRect()
+				return Math.abs(top + height / 2 - line)
+			},
+		)
+	})
+	expect(offsets).toHaveLength(3)
+	expect(Math.max(...offsets)).toBeLessThanOrEqual(1)
 	await message.press('Enter')
 	await expect(page.getByRole('article')).toBeVisible()
 	await expect(message).toHaveValue('')
