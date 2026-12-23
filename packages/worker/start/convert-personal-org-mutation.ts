@@ -1,5 +1,5 @@
 import { mutationOptions, type QueryClient } from '@tanstack/react-query'
-type ConversionData = { newHandle: string; confirmation: string }
+type ConversionData = { newHandle: string; expectedHandle?: string }
 /** Conversion changes every personal resource while keeping the person ID. */
 export function conversionMutationOptions<TResult>(
 	client: QueryClient,

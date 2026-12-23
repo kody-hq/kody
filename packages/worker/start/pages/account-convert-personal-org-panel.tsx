@@ -3,13 +3,15 @@ import {
 	fieldCss,
 	fieldLabelCss,
 	fieldDescriptionCss,
+	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
-import { useRef, useState } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { convertPersonalOrganization } from '#start/server/convert-personal-org'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import { conversionMutationOptions } from '../convert-personal-org-mutation.ts'
 import { useRouter } from '@tanstack/react-router'
 import { toast } from '#client/toast.ts'
@@ -25,6 +27,13 @@ import {
 	useVerifiedHandleSuggestion,
 } from '../components/handle-suggestion.tsx'
 
+const confirmationGuardMs = 400
+const confirmationTimeoutMs = 6000
+
+function preventRepeatSubmit(event: KeyboardEvent) {
+	if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
+
 export function AccountConvertPersonalOrgPanel({
 	username,
 }: {
@@ -35,8 +44,11 @@ export function AccountConvertPersonalOrgPanel({
 		capture = useSubmitterScope()
 	const [confirmOpen, setConfirmOpen] = useState(false)
 	const [newHandle, setNewHandle] = useState('')
-	const [confirmation, setConfirmation] = useState('')
+	const [armedAt, setArmedAt] = useState<number | null>(null)
 	const [error, setError] = useState<string | null>(null)
+	const disarmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+		undefined,
+	)
 	const handleInputRef = useRef<HTMLInputElement>(null)
 	const handleProblem = newHandle.trim()
 		? getHandleFormatProblem(newHandle.trim())
@@ -48,14 +60,26 @@ export function AccountConvertPersonalOrgPanel({
 	const mutation = useMutation(
 		conversionMutationOptions(client, convertPersonalOrganization),
 	)
-	const current = username.trim(),
-		expected = `convert @${current}`
+	const current = username.trim()
 	const ready =
 		confirmOpen &&
 		Boolean(current) &&
-		confirmation.trim().toLowerCase() === expected.toLowerCase() &&
 		Boolean(newHandle.trim()) &&
+		!handleProblem &&
 		!mutation.isPending
+
+	useResourceLifetime(() => () => clearTimeout(disarmTimer.current), [])
+
+	function disarm() {
+		clearTimeout(disarmTimer.current)
+		setArmedAt(null)
+	}
+
+	function updateHandle(handle: string) {
+		disarm()
+		setNewHandle(handle)
+	}
+
 	return (
 		<AccountManagementPanel
 			title="Convert personal organization"
@@ -69,7 +93,6 @@ export function AccountConvertPersonalOrgPanel({
 						variant="secondary"
 						onClick={() => {
 							setConfirmOpen(true)
-							setConfirmation('')
 							setError(null)
 						}}
 					>
@@ -83,11 +106,23 @@ export function AccountConvertPersonalOrgPanel({
 					onSubmit={async (event) => {
 						event.preventDefault()
 						if (!ready) return
+						const now = performance.now()
+						if (armedAt === null || now - armedAt >= confirmationTimeoutMs) {
+							clearTimeout(disarmTimer.current)
+							setArmedAt(now)
+							disarmTimer.current = setTimeout(
+								() => setArmedAt(null),
+								confirmationTimeoutMs,
+							)
+							setError(null)
+							return
+						}
+						if (now - armedAt < confirmationGuardMs) return
+						disarm()
 						const isCurrent = capture()
-						setError(null)
 						try {
 							const result = await mutation.mutateAsync({
-								data: { newHandle, confirmation },
+								data: { newHandle, expectedHandle: current },
 								actorKey,
 							})
 							if (!isCurrent()) return
@@ -96,7 +131,6 @@ export function AccountConvertPersonalOrgPanel({
 								return
 							}
 							setConfirmOpen(false)
-							setConfirmation('')
 							try {
 								await router.invalidate({ sync: true })
 							} catch {
@@ -139,9 +173,9 @@ export function AccountConvertPersonalOrgPanel({
 							maxWidth: '60ch',
 						}}
 					>
-						@{current} stays as a team organization you own. Packages, webhooks,
-						email, and billing stay there. Your new personal organization starts
-						from your current name and avatar.
+						<strong>@{current}</strong> stays as a team organization you own.
+						Packages, webhooks, email, and billing stay there. Your new personal
+						organization starts from your current name and avatar.
 					</p>
 					<div css={fieldCss}>
 						<label htmlFor="convert-new-handle" css={fieldLabelCss}>
@@ -161,7 +195,8 @@ export function AccountConvertPersonalOrgPanel({
 							aria-describedby={
 								handleProblem ? 'convert-new-handle-error' : undefined
 							}
-							onChange={(event) => setNewHandle(event.currentTarget.value)}
+							onChange={(event) => updateHandle(event.currentTarget.value)}
+							onKeyDown={preventRepeatSubmit}
 						/>
 						{handleProblem ? (
 							<p
@@ -180,7 +215,7 @@ export function AccountConvertPersonalOrgPanel({
 									disabled={mutation.isPending}
 									onApply={(suggestion) => {
 										handleInputRef.current?.focus()
-										setNewHandle(suggestion)
+										updateHandle(suggestion)
 									}}
 								/>
 							</p>
@@ -189,21 +224,6 @@ export function AccountConvertPersonalOrgPanel({
 							This becomes your username and the handle of your new personal
 							organization. Choose carefully, handles stay put after this.
 						</p>
-					</div>
-					<div css={fieldCss}>
-						<label htmlFor="convert-confirm" css={fieldLabelCss}>
-							Type {expected} to confirm
-						</label>
-						<Input
-							id="convert-confirm"
-							name="confirmation"
-							data-testid="account-convert-personal-org-confirm"
-							autoComplete="off"
-							spellCheck={false}
-							value={confirmation}
-							disabled={mutation.isPending}
-							onChange={(event) => setConfirmation(event.currentTarget.value)}
-						/>
 					</div>
 					{error ? (
 						<p
@@ -225,7 +245,7 @@ export function AccountConvertPersonalOrgPanel({
 							disabled={mutation.isPending}
 							onClick={() => {
 								setConfirmOpen(false)
-								setConfirmation('')
+								disarm()
 								setError(null)
 							}}
 						>
@@ -234,12 +254,20 @@ export function AccountConvertPersonalOrgPanel({
 						<Button
 							type="submit"
 							data-testid="account-convert-personal-org-submit"
-							variant={ready ? 'danger' : 'primary'}
+							variant={armedAt === null ? 'primary' : 'danger'}
 							disabled={!ready}
+							onKeyDown={preventRepeatSubmit}
 						>
-							{mutation.isPending ? 'Converting…' : 'Convert organization'}
+							{mutation.isPending
+								? 'Converting…'
+								: armedAt !== null
+									? 'Tap again to confirm'
+									: 'Convert organization'}
 						</Button>
 					</div>
+					<p aria-live="polite" css={visuallyHiddenCss}>
+						{armedAt !== null ? 'Activate again to confirm conversion.' : ''}
+					</p>
 				</form>
 			)}
 		</AccountManagementPanel>
