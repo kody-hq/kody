@@ -129,6 +129,16 @@ test('only inbound system email offers spam and archive actions', async ({
 		await page.getByRole('button', { name: 'Undo' }).click()
 		await expect(row.getByText('Archived', { exact: true })).toHaveCount(0)
 
+		// Cancelling returns a keyboard reader to the row they came from.
+		await incoming.press('Enter')
+		await menu.getByRole('menuitem', { name: 'Delete…' }).press('Enter')
+		await page
+			.getByRole('alertdialog')
+			.getByRole('button', { name: 'Cancel' })
+			.press('Enter')
+		await expect(page.getByRole('alertdialog')).toHaveCount(0)
+		await expect(incoming).toBeFocused()
+
 		// Deleting another row keeps the open message open.
 		await incoming.click()
 		await menu.getByRole('menuitem', { name: 'Delete…' }).click()
