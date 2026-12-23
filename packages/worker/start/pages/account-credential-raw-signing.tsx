@@ -3,7 +3,7 @@ import { Table } from '../components/table.tsx'
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { useState } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { TimestampValue } from './account-management-components.tsx'
 import { useCredentialMutation } from '../credential-mutation.ts'
 import { saveCredentialRawSigning } from '#start/server/credential-raw-signing'
@@ -169,9 +169,9 @@ export function CredentialRawSigningSection(props: {
 				) : view.manageHref ? (
 					<p css={mutedCss}>
 						This is your personal credential.{' '}
-						<SiteLink href={view.manageHref}>
+						<TextLink href={view.manageHref}>
 							Change raw signing on your own credentials page
-						</SiteLink>
+						</TextLink>
 						.
 					</p>
 				) : (

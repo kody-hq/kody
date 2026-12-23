@@ -345,6 +345,7 @@ Tab order, and Tab moves on into its panel.
 <TextLink href="/docs">Read the docs</TextLink>
 <TextLink tone="muted" href="/privacy">Privacy</TextLink>
 <p>Read the <TextLink tone="prose" href="/terms">terms</TextLink> first.</p>
+<h2><TextLink tone="inherit" href="/blog/post">Post title</TextLink></h2>
 ```
 
 An inline text link over `SiteLink`, so internal paths navigate on the client
@@ -354,8 +355,24 @@ on keyboard focus.
 
 - `tone`: `primary` (default) | `muted` (smaller, secondary text) | `prose`
   (always underlined, for a link inside a sentence so it does not rely on color
-  alone).
+  alone) | `inherit` (keeps the surrounding color and weight, for a heading or
+  title that links).
+- Use `TextLink` for every text link. A bare `SiteLink` or `<a>` with no styles
+  renders in the browser's default blue.
 - A link styled as a button is `<Button href>`, not `TextLink`.
+
+## BackLink
+
+`start/components/back-link.tsx`
+
+```tsx
+<BackLink href={listHref}>Back to credentials</BackLink>
+```
+
+The link above a detail page's title that returns to its list or parent. It adds
+the left arrow, so pass only the label, without a `←` or chevron. It takes every
+`SiteLink` prop, and `css` adds placement such as margins or grid areas. Use it
+for every back link, rather than a `SiteLink` with its own color and arrow.
 
 ## HandleSuggestion
 
@@ -494,6 +511,9 @@ tables and edit forms; a list of records or a report of rows is a `RecordTable`.
 Every admin table and account record list uses it. `mode` picks where a selected
 record renders (`expand`, `pane`, `none`). `dataControls` turns the table into a
 datagrid: sortable headers, a Columns menu, paging, and the options below.
+
+Columns share the width evenly. Give a column with long text a `width` (for
+example `'32%'`), and the rest split what is left.
 
 - State is partly controlled. Pass a piece in `dataControls.state` when the
   screen owns it (a URL search param, a server query) and report changes with

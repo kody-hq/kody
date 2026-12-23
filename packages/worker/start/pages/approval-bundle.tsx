@@ -25,7 +25,6 @@ import {
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { permissionsMutationOptions } from '../permissions-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import { SiteLink } from '../components/site-link.tsx'
 import {
 	approvalItemsAwaitingDecision,
 	approvalItemsReadyToApprove,
@@ -545,7 +544,7 @@ export function ApprovalBundleRoute({
 											css={smallMutedCss}
 										>
 											Security audit:{' '}
-											<SiteLink
+											<TextLink
 												href={`${item.reviewHref}#${packageSecurityAuditAnchor}`}
 											>
 												{item.securityAudit.status === 'not_audited' ? (
@@ -560,7 +559,7 @@ export function ApprovalBundleRoute({
 														}
 													</>
 												)}
-											</SiteLink>
+											</TextLink>
 										</p>
 									) : null}
 									{item.reviewHref ? (
@@ -602,9 +601,9 @@ export function ApprovalBundleRoute({
 				<Stack gap="xs" css={{ padding: spacing.md }}>
 					<h2 css={{ ...cardTitleCss, margin: 0 }}>
 						{group.package ? (
-							<SiteLink href={group.package.href}>
+							<TextLink tone="inherit" href={group.package.href}>
 								<code>{group.package.name}</code>
-							</SiteLink>
+							</TextLink>
 						) : (
 							'No longer available'
 						)}

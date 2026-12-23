@@ -189,10 +189,11 @@ export function PackageWebhookSettings({
 			// Hold room for the card only while it loads. Kept after load, the
 			// reservation outgrows a short card on a phone and leaves a blank
 			// gap above Agent sessions.
+			// Sized to the card with no webhooks, the usual case, so little moves.
 			css={{
 				minBlockSize:
 					status === 'loading'
-						? 'clamp(20rem, calc(49rem - 36vw), 40rem)'
+						? 'clamp(11rem, calc(25rem - 19vw), 20.5rem)'
 						: undefined,
 			}}
 		>

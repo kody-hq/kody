@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 /** @jsxRuntime automatic */
+import { BackLink } from './back-link.tsx'
 import { revealCurrentTab } from './reveal-current-tab.ts'
 import { useContext, type CSSProperties, type ReactNode } from 'react'
 import { PackageCommands } from '../commands/package-commands.tsx'
@@ -290,14 +291,14 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 	return (
 		<div data-testid="package-repo-chrome" css={chromeCss}>
 			<PackageCommands {...input} filesHref={filesHref} />
-			<SiteLink
+			<BackLink
 				{...rise('0')}
 				href={backHref}
 				data-testid="package-repo-back"
-				css={backLinkCss}
+				css={{ gridArea: 'back', justifySelf: 'start' }}
 			>
-				← {backLabel}
-			</SiteLink>
+				{backLabel}
+			</BackLink>
 			<header {...rise('1')} css={headCss}>
 				<IdentityIconMark
 					name={input.iconName ?? input.kodyId}
@@ -360,22 +361,6 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 			</div>
 		</div>
 	)
-}
-
-const backLinkCss = {
-	gridArea: 'back',
-	justifySelf: 'start',
-	display: 'inline-flex',
-	alignItems: 'center',
-	minHeight: '1.5rem',
-	gap: spacing.sm,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
 }
 
 /**

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { BackLink } from '../components/back-link.tsx'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Popover } from '@base-ui/react/popover'
 import {
@@ -532,12 +533,7 @@ export function PackageMergeRequestDetailRoute(props: {
 			busy={busy && !merging}
 		>
 			<AccountPageHeader
-				eyebrow={
-					<SiteLink href={listHref} css={backLinkCss}>
-						{renderIcon('arrow-left')}
-						Back to merge requests
-					</SiteLink>
-				}
+				eyebrow={<BackLink href={listHref}>Back to merge requests</BackLink>}
 				title={request.title}
 				description={`Merge request for ${data.package.name}.`}
 				currentHref={currentHref}
@@ -1092,14 +1088,6 @@ const mergingLabelCss = {
 const checksHintLinkCss = {
 	...mergingLabelCss,
 	color: colors.primaryText,
-}
-
-const backLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifySelf: 'start',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
 }
 
 const sectionHeadingCss = {
