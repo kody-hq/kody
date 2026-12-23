@@ -9,7 +9,6 @@ import {
 	workspaceHomeHref,
 } from '#client/routes/account-rail.ts'
 import type { SessionInfo } from '#client/session.ts'
-import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
 import { inboxUnreadCount } from '#universal/chat-inbox.ts'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
@@ -24,13 +23,10 @@ import {
 	useExternalInstanceSync,
 	useResourceLifetime,
 } from '../lib/primitives.ts'
-import { syncMobilePush } from '../mobile-push.ts'
 import {
 	inMobileApp,
 	isInMobileApp,
 	isPurchasePath,
-	mobileBackEvent,
-	mobileOpenEvent,
 	mobileShell,
 	purchaseLinkSelector,
 } from '../mobile-shell.ts'
@@ -301,74 +297,27 @@ export function MobileAppTabs({
 	)
 }
 
-/** Listens to the phone: opened links, and this phone's push registration. */
+/**
+ * Listens to the phone: opened links, and this phone's push registration.
+ * Only the app downloads this code.
+ */
 export function useMobileApp(person: string | null) {
 	const router = useRouter()
 	useResourceLifetime(() => {
-		function open(event: Event) {
-			const target = new URL(
-				(event as CustomEvent<{ url: string }>).detail.url,
-				location.origin,
-			)
-			if (target.origin !== location.origin) return
-			const hint = target.searchParams.get(authuserParam)
-			// Someone else's notification needs the server's account switch.
-			if (!person || (hint && hint !== person)) return
-			event.preventDefault()
-			target.search = stripAccountHint(target)
-			void router.navigate({
-				href: target.pathname + target.search + target.hash,
-			})
-		}
-		// "New tab" would leave the app for a browser that is not signed in.
-		function keepInApp(event: MouseEvent) {
-			const link =
-				event.target instanceof Element
-					? event.target.closest<HTMLAnchorElement>('a[target=_blank]')
-					: null
-			if (link && !link.download && link.origin === location.origin)
-				link.removeAttribute('target')
-		}
-		// Escape already closes whatever is on top, in every overlay we have.
-		function back(event: Event) {
-			if (
-				!document.querySelector(
-					':is([role=dialog], [role=alertdialog], [role=menu], [role=listbox])[data-open]',
-				)
-			)
-				return
-			event.preventDefault()
-			const target = document.activeElement ?? document.body
-			target.dispatchEvent(
-				new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-			)
-		}
-		window.addEventListener(mobileBackEvent, back)
-		window.addEventListener(mobileOpenEvent, open)
-		if (isInMobileApp()) document.addEventListener('click', keepInApp, true)
+		if (!isInMobileApp()) return () => {}
+		let stop: (() => void) | undefined
+		let ended = false
+		import('../mobile-app-events.ts').then(
+			({ startMobileApp }) => {
+				if (!ended) stop = startMobileApp(router, person)
+			},
+			(error: unknown) => console.warn('phone app code failed to load', error),
+		)
 		return () => {
-			window.removeEventListener(mobileBackEvent, back)
-			window.removeEventListener(mobileOpenEvent, open)
-			document.removeEventListener('click', keepInApp, true)
+			ended = true
+			stop?.()
 		}
 	}, [router, person])
-	useResourceLifetime(() => {
-		mobileShell()
-			?.setAccount?.(person)
-			.catch((error: unknown) =>
-				console.warn('phone account sync failed', error),
-			)
-		const sync = () => {
-			if (document.hidden) return
-			syncMobilePush(person).catch((error: unknown) =>
-				console.warn('phone notification sync failed', error),
-			)
-		}
-		sync()
-		// Permission can change in Settings while the app is in the background.
-		document.addEventListener('visibilitychange', sync)
-		return () => document.removeEventListener('visibilitychange', sync)
-	}, [person])
 }
 
 /** Stands in for pages that sell something, which the app does not do. */
