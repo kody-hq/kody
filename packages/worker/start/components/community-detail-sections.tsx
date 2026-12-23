@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { BackLink } from './back-link.tsx'
 import { Button } from './button.tsx'
 import type { FormFlowState } from '#client/ui-actor.ts'
 import { mergeCss } from './merge-css.ts'
@@ -22,9 +23,7 @@ import { Textarea } from './input.tsx'
 export function renderMissingListing(title: string, message: string) {
 	return (
 		<article css={detailArticleCss}>
-			<SiteLink href={routes.community.href()} css={backLinkCss}>
-				← Public packages
-			</SiteLink>
+			<BackLink href={routes.community.href()}>Public packages</BackLink>
 			<header css={missingHeadCss}>
 				<h1>{title}</h1>
 				<p>{message}</p>
@@ -241,19 +240,6 @@ export function renderReportDisclosure(props: ReportDisclosureProps) {
    head in percentages, so it renders at the same scale and position as the
    blog post head's fabric. */
 export const detailArticleCss = packageDetailPageCss
-
-const backLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.sm,
-	fontSize: '0.95rem',
-	fontWeight: 550,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
-} satisfies CSSObject
 
 const missingHeadCss = {
 	marginTop: spacing.xl,
