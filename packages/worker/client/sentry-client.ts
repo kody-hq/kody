@@ -16,6 +16,7 @@ import {
 	isTanStackServerFnFetchNetworkError,
 	isThirdPartyProxyBlockPageError,
 } from '#client/sentry-browser-filters.ts'
+import type * as BrowserSentry from './sentry-init.ts'
 import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import {
 	parseSentryClientConfig,
@@ -64,10 +65,13 @@ export type ClientErrorContext = {
 	}
 }
 
-type CaptureFn = (error: unknown, context?: ClientErrorContext) => void
+type LoadBrowserSentry = () => Promise<typeof BrowserSentry>
 
-let pendingConfig: SentryClientConfig | null = null
-let captureImpl: CaptureFn | null = null
+let pendingInit: {
+	config: SentryClientConfig
+	load: LoadBrowserSentry
+} | null = null
+let captureImpl: typeof BrowserSentry.captureBrowserException | null = null
 let errorBuffer: Array<{ error: unknown; context?: ClientErrorContext }> = []
 let buffering = false
 let loadPromise: Promise<void> | null = null
@@ -151,8 +155,8 @@ function scheduleIdleLoad() {
 
 function ensureSentryLoaded() {
 	if (loadPromise) return loadPromise
-	const config = pendingConfig
-	if (!config) {
+	const init = pendingInit
+	if (!init) {
 		return Promise.resolve()
 	}
 	if (loadAttempts >= MAX_LOAD_ATTEMPTS) {
@@ -161,11 +165,8 @@ function ensureSentryLoaded() {
 	loadAttempts += 1
 	loadPromise = (async () => {
 		try {
-			// Dynamic import is intentional: keeps `@sentry/*` in a separate
-			// async chunk (repo lint discourages inline imports otherwise).
-			const { captureBrowserException, initBrowserSentry } =
-				await import('./sentry-init.ts')
-			initBrowserSentry(config)
+			const { captureBrowserException, initBrowserSentry } = await init.load()
+			initBrowserSentry(init.config)
 			// Stop buffering before flush so Sentry's own global handlers do
 			// not also land in the buffer (avoids double-reporting).
 			removeBufferListeners()
@@ -194,7 +195,10 @@ function ensureSentryLoaded() {
 	return loadPromise
 }
 
-export function initSentryClient(doc: Document): boolean {
+export function initSentryClient(
+	doc: Document,
+	load: LoadBrowserSentry,
+): boolean {
 	try {
 		const content = doc
 			.querySelector(`meta[name="${SENTRY_CONFIG_META_NAME}"]`)
@@ -202,7 +206,7 @@ export function initSentryClient(doc: Document): boolean {
 		const config = parseSentryClientConfig(content)
 		if (!config) return false
 
-		pendingConfig = config
+		pendingInit = { config, load }
 		installBufferListeners()
 		scheduleIdleLoad()
 		return true
@@ -228,7 +232,7 @@ export function captureClientException(
 			captureImpl(error, context)
 			return
 		}
-		if (!pendingConfig) return
+		if (!pendingInit) return
 		enqueueBufferedError(error, context)
 	} catch {
 		// Reporting must never break the app.

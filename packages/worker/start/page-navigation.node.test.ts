@@ -12,6 +12,11 @@ import {
 	useRouteContext,
 } from '@tanstack/react-router'
 import { QueryClient } from '@tanstack/react-query'
+import {
+	adminNavItems,
+	accountRailGroups,
+	workspaceRailGroups,
+} from '#client/routes/account-rail.ts'
 import { routeTree } from './routeTree.gen.ts'
 import { pageNavigationForMatches } from './page-navigation.ts'
 const router = createRouter({
@@ -29,7 +34,87 @@ function resolve(path: string, search?: Record<string, unknown>) {
 		})),
 	)
 }
+test('every workspace page has a link or a parent in the visible navigation', () => {
+	const pages = [true, false].flatMap((personal) =>
+		workspaceRailGroups({
+			orgSlug: 'acme',
+			personal,
+			role: 'owner',
+			chat: true,
+			files: true,
+			executionContexts: true,
+		})
+			.flatMap((group) => group.items)
+			.flatMap((item) => [item, ...(item.tabs ?? [])]),
+	)
+	const paths = new Set(pages.map((page) => page.href))
+	const sections = new Set(pages.map((page) => page.id))
+	const prefix = '/@{$orgSlug}/-/'
+	const redirects = new Set([
+		'connections',
+		'mcp-servers',
+		'packages',
+		'secrets',
+	])
+	for (const route of Object.values(router.routesById)) {
+		if (!route.fullPath.startsWith(prefix)) continue
+		const section = route.fullPath
+			.slice(prefix.length)
+			.replace('/{-$workflowId}', '')
+		if (!section.includes('/') && !redirects.has(section)) {
+			expect(paths).toContain('/@acme/-/' + section)
+		}
+		const nav = route.options.staticData?.navigation
+		if (!nav || redirects.has(section) || section.startsWith('dev-mockups/'))
+			continue
+		expect(sections).toContain(nav.item)
+	}
+	for (const page of pages) {
+		if (page.id !== 'public-profile')
+			expect(resolve(page.href)).toMatchObject({
+				rail: 'workspace',
+				item: page.id,
+			})
+	}
+})
+
+test('each admin screen is linked by the admin menu or belongs to one of its sections', () => {
+	for (const page of adminNavItems)
+		expect(resolve(page.href)).toMatchObject({
+			rail: 'admin',
+			item: page.id,
+		})
+	for (const route of Object.values(router.routesById)) {
+		const nav = route.options.staticData?.navigation
+		if (nav?.rail === 'admin')
+			expect(adminNavItems.map((page) => page.id)).toContain(nav.item)
+	}
+})
+
+test('personal settings and their detail pages have an account navigation entry', () => {
+	const account = accountRailGroups({ chat: true }).flatMap(
+		(group) => group.items,
+	)
+	expect(
+		accountRailGroups({ chat: false }).flatMap((group) =>
+			group.items.map((page) => page.href),
+		),
+	).not.toContain('/account/chat')
+	for (const page of account)
+		expect(resolve(page.href)).toMatchObject({
+			rail: 'account',
+			item: page.id,
+		})
+	for (const route of Object.values(router.routesById)) {
+		const nav = route.options.staticData?.navigation
+		if (nav?.rail === 'account')
+			expect(account.map((page) => page.id)).toContain(nav.item)
+	}
+})
+
 test.each([
+	['/@acme/-/home', 'workspace', 'home', 'acme'],
+	['/@acme/-/library', 'workspace', 'library', 'acme'],
 	['/account', 'account', 'profile', null],
 	['/@acme/-/credentials/key', 'workspace', 'credentials', 'acme'],
 	['/@acme/-/secrets/user/key', 'workspace', 'credentials', 'acme'],
@@ -53,6 +138,7 @@ test.each([
 	['/@acme/-/mcp-servers/server/authorize', 'workspace', 'credentials', 'acme'],
 	['/@acme/-/workflows/run', 'workspace', 'workflows', 'acme'],
 	['/@acme/-/waiting', 'workspace', 'waiting', 'acme'],
+	['/@acme/-/approvals/bundle', 'workspace', 'waiting', 'acme'],
 	['/@acme/-/grants', 'workspace', 'grants', 'acme'],
 	['/@acme/-/credits', 'workspace', 'credits', 'acme'],
 	['/admin/users/person', 'admin', 'users', null],
@@ -202,7 +288,7 @@ test.each([
 	],
 	['/@acme/-/secrets/new', { section: 'secrets', rest: 'new' }],
 	['/@acme/-/billing/success', { section: 'billing', rest: undefined }],
-	['/@acme/-/overview', undefined],
+	['/@acme/-/overview', { section: 'overview', rest: undefined }],
 ])(
 	'native switch destination preserves the matched family and suffix: %s',
 	(path, target) => {

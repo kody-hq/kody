@@ -1,5 +1,8 @@
+import { useMemo, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import type { CommandHistory } from './model.ts'
+
+export const historyLimit = 200
 const schema = z.record(
 	z.string(),
 	z.object({
@@ -8,14 +11,154 @@ const schema = z.record(
 		pinned: z.boolean().optional(),
 	}),
 )
-export function readCommandHistory(key: string): CommandHistory {
+// Older Search tabs replace whole snapshots. Import once, then read only the
+// current version so an older writer can't undo a pin or a clear.
+const historyPrefix = 'kody:commands:v2:'
+export const historyKeyFor = (username: string | undefined) =>
+	historyPrefix + (username ?? 'public')
+const previousHistoryKey = (key: string) =>
+	'kody:commands:v1:' + key.slice(historyPrefix.length)
+const eventName = 'kody:commands:changed'
+
+// When a browser denies writes, keep this tab usable until the saved value
+// changes elsewhere or this tab can persist its next edit.
+const localEdits = new Map<string, { base: string | null; value: string }>()
+
+function subscribeCommandHistory(refresh: () => void) {
+	function storageChanged(event: StorageEvent) {
+		if (event.key === null) localEdits.clear()
+		else if (localEdits.get(event.key)?.base !== event.newValue)
+			localEdits.delete(event.key)
+		refresh()
+	}
+	window.addEventListener(eventName, refresh)
+	window.addEventListener('storage', storageChanged)
+	return () => {
+		window.removeEventListener(eventName, refresh)
+		window.removeEventListener('storage', storageChanged)
+	}
+}
+
+function storedHistory(key: string) {
 	try {
-		return schema.parse(JSON.parse(localStorage.getItem(key) ?? '{}'))
+		return (
+			localStorage.getItem(key) ?? localStorage.getItem(previousHistoryKey(key))
+		)
+	} catch {
+		return undefined
+	}
+}
+
+function commandHistorySnapshot(key: string) {
+	const stored = storedHistory(key)
+	const local = localEdits.get(key)
+	if (local) {
+		if (stored === undefined || stored === local.base) return local.value
+		localEdits.delete(key)
+	}
+	return stored ?? null
+}
+
+function parseCommandHistory(value: string | null): CommandHistory {
+	try {
+		return schema.parse(JSON.parse(value ?? '{}'))
 	} catch {
 		return {}
 	}
 }
-export function saveCommandHistory(key: string, history: CommandHistory) {
+
+export function readCommandHistory(key: string) {
+	return parseCommandHistory(commandHistorySnapshot(key))
+}
+
+const serverSnapshot = () => null
+
+export function useCommandHistory(key: string) {
+	const raw = useSyncExternalStore(
+		subscribeCommandHistory,
+		() => commandHistorySnapshot(key),
+		serverSnapshot,
+	)
+	return useMemo(() => parseCommandHistory(raw), [raw])
+}
+
+export function updateCommandHistory(
+	key: string,
+	id: string,
+	action: 'togglePin' | 'visit',
+) {
+	return editCommandHistory(key, (current) => {
+		const usage = current[id] ?? { count: 0, lastUsed: 0 }
+		return {
+			...current,
+			[id]:
+				action === 'togglePin'
+					? { ...usage, pinned: !usage.pinned }
+					: { ...usage, count: usage.count + 1, lastUsed: Date.now() },
+		}
+	})
+}
+
+export function clearCommandHistory(key: string) {
+	return editCommandHistory(key, () => ({}))
+}
+
+// Search, Library, and visits in other tabs all update the same record.
+async function editCommandHistory(
+	key: string,
+	edit: (current: CommandHistory) => CommandHistory,
+) {
+	const commit = () => saveCommandHistory(key, edit(readCommandHistory(key)))
+	try {
+		if (navigator.locks) {
+			await navigator.locks.request(key, commit)
+			return
+		}
+	} catch (error) {
+		// Some browser policies deny Web Locks as well as storage.
+		if (!(error instanceof DOMException && error.name === 'SecurityError'))
+			throw error
+	}
+	// IndexedDB also serializes overlapping read/write transactions across tabs.
+	// Keep the snapshot in localStorage so Search can still read synchronously.
+	let started = false
+	try {
+		await withHistoryTransaction(key, () => {
+			started = true
+			commit()
+		})
+	} catch (error) {
+		if (started) throw error
+		// Both coordination APIs can be blocked in restricted browsing contexts.
+		commit()
+	}
+}
+
+function withHistoryTransaction(key: string, commit: () => void) {
+	return new Promise<void>((resolve, reject) => {
+		const open = indexedDB.open('kody-command-edits', 1)
+		open.onupgradeneeded = () => open.result.createObjectStore('history')
+		open.onerror = () => reject(open.error)
+		open.onsuccess = () => {
+			const db = open.result
+			try {
+				const tx = db.transaction('history', 'readwrite')
+				tx.onabort = () => reject(tx.error)
+				// The request fires only once this transaction has exclusive access.
+				tx.objectStore('history').getKey(key).onsuccess = () => {
+					commit()
+					resolve()
+				}
+			} catch (error) {
+				reject(error)
+			} finally {
+				db.close()
+			}
+		}
+	})
+}
+
+function saveCommandHistory(key: string, history: CommandHistory) {
 	// Only identifiers and usage counts are stored, never resource labels or content.
 	const entries = Object.entries(history)
 		.sort(
@@ -23,12 +166,22 @@ export function saveCommandHistory(key: string, history: CommandHistory) {
 				Number(Boolean(b[1].pinned)) - Number(Boolean(a[1].pinned)) ||
 				b[1].lastUsed - a[1].lastUsed,
 		)
-		.slice(0, 200)
+		.slice(0, historyLimit)
+	const value = JSON.stringify(Object.fromEntries(entries))
 	try {
-		localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)))
+		localStorage.setItem(key, value)
+		localEdits.delete(key)
+		try {
+			// Remove when: all supported rollback versions of Search read v2.
+			// Mirror writes and clears without letting v1 overwrite current edits.
+			localStorage.setItem(previousHistoryKey(key), value)
+		} catch {
+			// The current record was saved successfully.
+		}
 	} catch {
-		/* The menu still works when browser storage is unavailable. */
+		localEdits.set(key, { base: storedHistory(key) ?? null, value })
 	}
+	window.dispatchEvent(new Event(eventName))
 }
 
 export function readIncludeCommunityPackages(username: string) {

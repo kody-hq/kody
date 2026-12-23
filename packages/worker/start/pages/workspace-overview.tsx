@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { WorkspaceWelcome } from './workspace-navigation-guide.tsx'
 import { Stack } from '../components/layout.tsx'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
@@ -76,6 +77,7 @@ export function WorkspaceOverview({
 					</h1>
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
+				<WorkspaceWelcome />
 				<section css={appsSectionCss} aria-labelledby="overview-apps">
 					<div css={appsHeaderCss}>
 						<h2 id="overview-apps" css={headingCss}>

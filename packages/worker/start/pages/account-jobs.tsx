@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import type { JobDetailForPage } from '../jobs-query.ts'
+import { routes } from '#universal/routes.ts'
+import { jobsSearch, type JobDetailForPage } from '../jobs-query.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import type { Command } from '../commands/model.ts'
 import {
@@ -21,7 +22,6 @@ import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { usePageCommands } from '../commands/context.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import { collectionSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	renderAccountJobDetail,
@@ -43,6 +43,7 @@ import {
 } from './account-jobs-shared.ts'
 import { WorkspaceScopeNotice } from '../components/workspace-scope-notice.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { inlineCss } from '../components/layout.tsx'
 import {
 	AccountManagementMessage,
@@ -100,8 +101,6 @@ export function AccountJobsPage({
 	const messageTone = feedback?.tone ?? 'info'
 
 	const router = useRouter()
-	const navigate = (href: string) =>
-		void router.navigate({ to: href, resetScroll: false })
 
 	function getCurrentHref() {
 		return currentHref
@@ -247,7 +246,7 @@ export function AccountJobsPage({
 		}
 	}
 
-	const filters = collectionSearch(pageLocation.search)
+	const filters = jobsSearch(pageLocation.search)
 	const search = filters.q?.trim() ?? ''
 	const view = filters.view
 	const filteredJobs = filterAccountJobs(jobs, {
@@ -255,6 +254,7 @@ export function AccountJobsPage({
 		search,
 	})
 	const listEmptyMessage = emptyJobsMessage({
+		work: filters.work,
 		totalCount: jobs.length,
 		filteredCount: filteredJobs.length,
 		view,
@@ -273,7 +273,14 @@ export function AccountJobsPage({
 		>
 			<AccountPageHeader
 				entity="jobs"
-				title="Jobs"
+				title={filters.work ? 'Jobs for ' + filters.work : 'Jobs'}
+				actions={
+					filters.work && orgSlug ? (
+						<TextLink href={routes.orgJobs.href({ orgSlug }) + '?view=all'}>
+							View all jobs
+						</TextLink>
+					) : null
+				}
 				description="Inspect scheduled package jobs, toggle the kill switch, and run jobs now. To change or remove a job, edit its package and publish."
 				currentHref={currentHref}
 			/>
@@ -394,6 +401,7 @@ export function AccountJobsPage({
 				record={
 					detail
 						? renderAccountJobDetail({
+								work: filters.work,
 								actorKey,
 								username,
 								orgSlug,
@@ -416,11 +424,6 @@ export function AccountJobsPage({
 												orgSlug,
 											}),
 									}),
-								navigateToList: () => {
-									navigate(
-										jobsRoute.buildListHref(getCurrentSearch(), currentHref),
-									)
-								},
 							})
 						: showJobNotFound
 							? renderJobDetailPlaceholder(

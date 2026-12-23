@@ -60,7 +60,7 @@ export function useWorkspaceRail() {
 	const mode = useSyncExternalStore(subscribe, read, () => initial.mode)
 	const responsive = useResponsiveSidebar(
 		mode === 'compact',
-		mode === 'show' ? '(max-width: 599px)' : '(max-width: 1200px)',
+		mode === 'show' ? '(max-width: 599px)' : '(max-width: 959px)',
 	)
 	const compact = responsive.collapsed
 	const [preview, setPreview] = useState(false)

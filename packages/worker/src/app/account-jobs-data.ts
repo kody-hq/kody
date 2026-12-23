@@ -10,7 +10,10 @@ import {
 	requirePackageIdFromJobId,
 } from '#worker/jobs/package-job-id.ts'
 import type { JobSchedule, JobView } from '#worker/jobs/types.ts'
-import { listSavedPackagesByIds } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackagesByIds,
+	resolveSavedPackageRef,
+} from '#worker/package-registry/repo.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
 import { jobRunTriggerFromRecord } from '#worker/run-records/types.ts'
 import { highlightJsonValue } from '#app/highlight-code.ts'
@@ -153,6 +156,7 @@ export async function loadAccountJobList(input: {
 	env: Env
 	user: AuthenticatedUser
 	page?: number
+	work?: string
 	jobId?: string
 	/** Job-scoped readers: only these jobs fill the page. Omit for every job. */
 	visibleJobIds?: ReadonlySet<string>
@@ -160,13 +164,26 @@ export async function loadAccountJobList(input: {
 	const userId = input.user.request.org.id
 	const page = Math.max(1, Math.floor(input.page ?? 1))
 	const offset = (page - 1) * accountJobsPageSize
-	const records = await listJobs({
-		env: input.env,
-		userId,
-		limit: accountJobsPageSize + 1,
-		offset,
-		...(input.visibleJobIds ? { visibleJobIds: input.visibleJobIds } : {}),
-	})
+	const pkg = input.work
+		? await resolveSavedPackageRef(input.env.APP_DB, {
+				userId,
+				ref: input.work,
+				match: 'slug',
+			})
+		: undefined
+	const records =
+		input.work && !pkg
+			? []
+			: await listJobs({
+					env: input.env,
+					...(pkg ? { packageId: pkg.id } : {}),
+					userId,
+					limit: accountJobsPageSize + 1,
+					offset,
+					...(input.visibleJobIds
+						? { visibleJobIds: input.visibleJobIds }
+						: {}),
+				})
 	const jobs = records.slice(0, accountJobsPageSize)
 	const selected = input.jobId
 		? (records.find((job) => job.id === input.jobId) ??

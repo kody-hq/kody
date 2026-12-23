@@ -26,6 +26,8 @@ import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.t
 import { capabilityGrantLines, loadApprovalItemView } from './item-views.ts'
 import {
 	approvalBundleClaimLeaseMs,
+	listApprovalLinksForPerson,
+	planApprovalBundleInsert,
 	deleteApprovalBundlesForMember,
 } from './repo.ts'
 import { createApprovalBundle, loadApprovalBundleView } from './service.ts'
@@ -652,6 +654,72 @@ test('the self-publish guard links an existing go-public decision without resolv
 	expect(waiting.items).toEqual([
 		expect.objectContaining({ key: `publish:${pending.id}` }),
 	])
+})
+
+test('Waiting shows only unexpired approval links for the current person and workspace', async () => {
+	const t = await setup()
+	await t.proposeDailyChat()
+	const created = await approvalBundleCreateCapability.handler(
+		{ note: 'Review chat access' },
+		t.agent('bea'),
+	)
+	const scope = { orgId: t.acmeId, personUserId: t.people.bea.personId }
+	const { links, nextCursor } = await listApprovalLinksForPerson(t.db, scope)
+	expect(nextCursor).toBeNull()
+	expect(links).toEqual([
+		{
+			id: created.bundleId,
+			note: 'Review chat access',
+			createdAt: expect.any(String),
+		},
+	])
+	await expect(
+		listApprovalLinksForPerson(t.db, {
+			...scope,
+			personUserId: t.people.ann.personId,
+		}),
+	).resolves.toEqual({ links: [], nextCursor: null })
+	await expect(
+		listApprovalLinksForPerson(t.db, { ...scope, orgId: 'other' }),
+	).resolves.toEqual({ links: [], nextCursor: null })
+	await expect(
+		listApprovalLinksForPerson(t.db, { ...scope, now: new Date('2100-01-01') }),
+	).resolves.toEqual({ links: [], nextCursor: null })
+})
+
+test('Waiting pages through all matching requests with the same creation time', async () => {
+	const t = await setup()
+	const scope = { orgId: t.acmeId, personUserId: t.people.bea.personId }
+	const createdAt = new Date().toISOString()
+	const ids = Array.from(
+		{ length: 12 },
+		(_, index) => 'request-' + (100 + index),
+	)
+	await t.db.batch(
+		ids.map(
+			(id) =>
+				planApprovalBundleInsert(t.db, {
+					...scope,
+					id,
+					createdAt,
+					agentCredentialKind: null,
+					agentCredentialId: null,
+					note: null,
+					items: [],
+				}).statement,
+		),
+	)
+	const first = await listApprovalLinksForPerson(t.db, scope)
+	expect(first.links).toHaveLength(10)
+	expect(first.nextCursor).toEqual({ createdAt, id: 'request-102' })
+	const second = await listApprovalLinksForPerson(t.db, {
+		...scope,
+		before: first.nextCursor,
+	})
+	expect(second.nextCursor).toBeNull()
+	expect([...first.links, ...second.links].map((link) => link.id)).toEqual(
+		ids.reverse(),
+	)
 })
 
 test('an agent bundles pending approvals, and approving from the bundle applies the proposal', async () => {

@@ -1,15 +1,22 @@
 /** @jsxImportSource @emotion/react */
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createPageQuery } from '../page-query.ts'
-import { loadWaitingStatus } from '#start/server/account-collections'
+import {
+	loadWaitingApprovals,
+	loadWaitingStatus,
+} from '#start/server/account-collections'
 import { Button } from '../components/button.tsx'
 import {
 	usePendingInviteActions,
 	renderPendingInviteActions,
 	type PendingInviteActions,
 } from './pending-invite-actions.tsx'
-import { formatTimestampDate } from '../components/local-timestamp.tsx'
+import { approvalBundlePath } from '#universal/approval-bundles.ts'
+import {
+	formatTimestamp,
+	formatTimestampDate,
+} from '../components/local-timestamp.tsx'
 import { recordWaitingClick } from '#start/server/account-mutations'
 import { SiteLink } from '../components/site-link.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -55,13 +62,32 @@ export function AccountWaitingPage({
 		enabled: orgSlug !== null,
 		retry: false,
 	})
+	// A slow approval lookup must not delay reminders or invitations.
+	const approvals = useInfiniteQuery({
+		queryKey: ['page', actorKey, 'loadWaitingApprovals', { orgSlug }],
+		meta: { actorKey, freshAuthorization: true },
+		initialPageParam: null as { createdAt: string; id: string } | null,
+		queryFn: ({ pageParam, signal }) =>
+			loadWaitingApprovals({
+				data: { orgSlug: orgSlug ?? '', before: pageParam },
+				signal,
+			}),
+		getNextPageParam: (page) => page.nextCursor,
+		enabled: orgSlug !== null,
+		gcTime: 0,
+		retry: false,
+	})
+	const approvalLinks = approvals.isSuccess
+		? approvals.data.pages.flatMap((page) => page.links)
+		: []
 	const data = status.data?.length
 		? {
 				...initialPayload,
 				items: sortWaitingItems([...initialPayload.items, ...status.data]),
 			}
 		: initialPayload
-	const checkedStatus = orgSlug === null || status.isSuccess
+	const checkedStatus =
+		orgSlug === null || (status.isSuccess && approvals.isSuccess)
 
 	return (
 		<AccountManagementShell
@@ -81,12 +107,60 @@ export function AccountWaitingPage({
 					{inviteActions.message}
 				</AccountManagementMessage>
 			) : null}
+			{orgSlug && approvalLinks.length ? (
+				<AccountManagementPanel title="Recent approval requests">
+					{approvalLinks.map((link) => (
+						<div
+							key={link.id}
+							css={{
+								display: 'grid',
+								gap: spacing.xs,
+								overflowWrap: 'anywhere',
+							}}
+						>
+							<SiteLink
+								href={approvalBundlePath({ orgSlug, bundleId: link.id })}
+							>
+								Review approvals from {formatTimestamp(link.createdAt)}
+							</SiteLink>
+							{link.note ? (
+								<span css={{ color: colors.textMuted }}>
+									Agent note “{link.note}”
+								</span>
+							) : null}
+						</div>
+					))}
+					{approvals.hasNextPage ? (
+						<Button
+							type="button"
+							variant="secondary"
+							pending={approvals.isFetchingNextPage}
+							onClick={() => void approvals.fetchNextPage()}
+						>
+							Show older requests
+						</Button>
+					) : null}
+				</AccountManagementPanel>
+			) : null}
+			{approvals.isError ? (
+				<AccountManagementMessage tone="error">
+					Approval requests couldn’t load.{' '}
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						onClick={() => void approvals.refetch()}
+					>
+						Try again
+					</Button>
+				</AccountManagementMessage>
+			) : null}
 			{renderWaitingBody(
 				data,
 				currentHref,
 				orgSlug,
 				inviteActions,
-				checkedStatus,
+				checkedStatus && !approvalLinks.length,
 			)}
 			{status.isError ? (
 				<AccountManagementMessage tone="error">
@@ -95,6 +169,8 @@ export function AccountWaitingPage({
 			) : null}
 			{!checkedStatus &&
 			!status.isError &&
+			!approvals.isError &&
+			!approvalLinks.length &&
 			data.items.length === 0 &&
 			data.invites.length === 0 ? (
 				<LoadingIndicator label="Checking for more reminders" />
@@ -108,11 +184,11 @@ function renderWaitingBody(
 	currentHref: string,
 	orgSlug: string | null,
 	inviteActions: PendingInviteActions,
-	checkedStatus: boolean,
+	showEmptyState: boolean,
 ) {
 	const items = data.items
 	if (items.length === 0 && data.invites.length === 0) {
-		if (!checkedStatus) return null
+		if (!showEmptyState) return null
 		return (
 			<AccountManagementPanel
 				title="Nothing is waiting on you"

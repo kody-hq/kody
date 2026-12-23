@@ -84,7 +84,7 @@ for (const viewport of viewports) {
 
 		const mobileMenu = page.locator('[data-account-navigation] > details')
 		if (viewport.name === 'mobile') {
-			const toggle = mobileMenu.locator('summary')
+			const toggle = mobileMenu.locator(':scope > summary')
 			const active = mobileMenu.getByRole('link', { name: 'Overview' })
 			const documentStart = await page.evaluate(() => performance.timeOrigin)
 			await toggle.click()
@@ -126,10 +126,18 @@ for (const viewport of viewports) {
 				.locator('details')
 				.filter({ has: page.locator(`nav a[href="${overview}"]`) })
 				.first()
-			await menu.locator('summary').click()
+			await menu.locator(':scope > summary').click()
+			await menu
+				.locator('summary')
+				.filter({ hasText: 'Runs & activity' })
+				.click()
 			await menu.locator(`nav a[href="${overview}"]`).click()
 			await expect(menu).toHaveJSProperty('open', false)
 		} else {
+			await page
+				.locator('[data-account-nav] summary')
+				.filter({ hasText: 'Runs & activity' })
+				.click()
 			await page.locator(`a[href="${overview}"]:visible`).first().click()
 		}
 		await expect(page).toHaveURL(new RegExp(`${overview}$`))

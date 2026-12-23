@@ -18,8 +18,10 @@ const orgOwnedAccountSections = [
 	'execution-contexts',
 	'files',
 	'follows',
+	'home',
 	'integrations',
 	'jobs',
+	'library',
 	'mcp-servers',
 	'memories',
 	'profiles',
@@ -44,6 +46,8 @@ const exactOrgSections: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 	['apps', new Set<string>()],
 	['chat', new Set<string>()],
 	['follows', new Set<string>()],
+	['home', new Set<string>()],
+	['library', new Set<string>()],
 	['repositories', new Set(['new'])],
 	['webhooks', new Set<string>()],
 	['skills', new Set<string>()],
@@ -219,6 +223,15 @@ export const orgHomeView = 'home'
 
 export function orgHomeHref(slug: string) {
 	return `/@${slug}?view=${orgHomeView}`
+}
+
+export function workspaceStartPath(slug: string) {
+	return orgResourcePath(slug, 'home')
+}
+
+export function workspaceLibraryPath(slug: string, work?: string) {
+	const path = orgResourcePath(slug, 'library')
+	return work ? path + '?' + new URLSearchParams({ work }) : path
 }
 
 export function orgOverviewPath(slug: string) {
@@ -416,6 +429,7 @@ export function orgCollaboratorsPath(slug: string) {
 export type WorkspaceSwitchTarget = {
 	section:
 		| OrgOwnedAccountSection
+		| 'overview'
 		| 'billing'
 		| 'usage'
 		| 'credits'

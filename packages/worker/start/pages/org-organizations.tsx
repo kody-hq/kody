@@ -50,7 +50,7 @@ import type { AccountOrganizationsLoaderData } from '#universal/loader-data.ts'
 import {
 	orgIdentity,
 	orgRoleLabel,
-	orgOverviewPath,
+	workspaceStartPath,
 	orderOrganizations,
 	organizationsWithSignupFallback,
 } from '#universal/org-pages.ts'
@@ -345,7 +345,7 @@ function CreateOrganizationForm() {
 										return
 									}
 									void router.navigate({
-										href: orgOverviewPath(result.slug),
+										href: workspaceStartPath(result.slug),
 									})
 								},
 							},
@@ -736,7 +736,7 @@ function useOrganizationRestore() {
 				{
 					onSuccess: (result) => {
 						if (isCurrent())
-							void router.navigate({ href: orgOverviewPath(result.slug) })
+							void router.navigate({ href: workspaceStartPath(result.slug) })
 					},
 				},
 			)

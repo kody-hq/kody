@@ -11,21 +11,27 @@ import { createPageQuery, loadPageQuery, usePageQuery } from './page-query.ts'
 const jobsQuery = createPageQuery('loadJobsPage', loadJobsPage, {
 	staleTime: 10_000,
 })
-const detailQuery = createPageQuery('loadJobDetail', loadJobDetail, {
-	staleTime: 10_000,
-})
+type JobTarget = { orgSlug: string; jobId: string; work?: string }
 
-export const jobRecentRunsQuery = createPageQuery(
+// A filter changes the sign-in destination. The cached job is the same.
+function jobReadQuery<T>(
+	resource: string,
+	read: (options: { data: JobTarget; signal: AbortSignal }) => Promise<T>,
+) {
+	return (actorKey: string | null, { work, ...job }: JobTarget) =>
+		createPageQuery<typeof job, T>(
+			resource,
+			({ data, signal }) => read({ data: { ...data, work }, signal }),
+			{ staleTime: 10_000 },
+		)(actorKey, job)
+}
+
+const detailQuery = jobReadQuery('loadJobDetail', loadJobDetail)
+export const jobRecentRunsQuery = jobReadQuery(
 	'loadJobRecentRuns',
 	loadJobRecentRuns,
-	{
-		staleTime: 10_000,
-	},
 )
-
-export const jobParamsQuery = createPageQuery('loadJobParams', loadJobParams, {
-	staleTime: 10_000,
-})
+export const jobParamsQuery = jobReadQuery('loadJobParams', loadJobParams)
 
 export type JobDetailForPage = NonNullable<
 	Awaited<ReturnType<typeof loadJobDetail>>
@@ -34,6 +40,7 @@ export type JobDetailForPage = NonNullable<
 type JobsInput = {
 	orgSlug: string
 	page?: number
+	work?: string
 	jobId: string | null
 }
 
@@ -41,6 +48,8 @@ export function jobsSearch(search: Record<string, unknown>) {
 	const page = Number(search.page)
 	return {
 		...collectionSearch(search),
+		work:
+			typeof search.work === 'string' && search.work ? search.work : undefined,
 		page: Number.isInteger(page) && page > 1 ? page : undefined,
 	}
 }
@@ -51,9 +60,10 @@ export async function loadJobsQuery(
 	input: JobsInput,
 	preload: boolean,
 ) {
-	const { orgSlug, page, jobId } = input
-	const list = jobsQuery(actorKey, { orgSlug, page })
-	const detail = jobId ? detailQuery(actorKey, { orgSlug, jobId }) : null
+	const { orgSlug, page, work, jobId } = input
+	const listInput = { orgSlug, page, work }
+	const list = jobsQuery(actorKey, listInput)
+	const detail = jobId ? detailQuery(actorKey, { orgSlug, jobId, work }) : null
 	const combine =
 		detail &&
 		client.getQueryState(list.queryKey) === undefined &&
@@ -65,7 +75,7 @@ export async function loadJobsQuery(
 					...list,
 					queryFn: ({ signal }) =>
 						loadJobsPage({
-							data: { orgSlug, page, jobId: jobId ?? undefined },
+							data: { ...listInput, jobId: jobId ?? undefined },
 							signal,
 						}),
 				}
@@ -94,18 +104,21 @@ export async function loadJobsQuery(
 
 export function useJobsList(actorKey: string | null, input: JobsInput) {
 	return usePageQuery(
-		jobsQuery(actorKey, { orgSlug: input.orgSlug, page: input.page }),
+		jobsQuery(actorKey, {
+			orgSlug: input.orgSlug,
+			page: input.page,
+			work: input.work,
+		}),
 	).data.payload
 }
 
 export function useJobDetail(
 	actorKey: string | null,
-	orgSlug: string,
-	jobId: string | null,
+	{ orgSlug, jobId, work }: JobsInput,
 ) {
 	return (
 		useQuery({
-			...detailQuery(actorKey, { orgSlug, jobId: jobId ?? '' }),
+			...detailQuery(actorKey, { orgSlug, jobId: jobId ?? '', work }),
 			enabled: jobId !== null,
 			throwOnError: true,
 		}).data ?? null

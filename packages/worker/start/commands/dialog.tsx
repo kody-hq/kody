@@ -28,9 +28,12 @@ import { shouldOpenOnEnter } from './should-open-on-enter.ts'
 import { commandCatalog } from './catalog.ts'
 import { rankCommands, parseCommandQuery, type Command } from './model.ts'
 import {
+	historyKeyFor,
+	useCommandHistory,
+	updateCommandHistory,
 	readCommandHistory,
 	readIncludeCommunityPackages,
-	saveCommandHistory,
+	clearCommandHistory,
 	saveIncludeCommunityPackages,
 } from './preferences.ts'
 import {
@@ -94,8 +97,8 @@ export function CommandDialog({
 		active: Command | undefined
 	}>({ confirmation: null, active: undefined })
 	const [error, setError] = useState<string | null>(null)
-	const historyKey = `kody:commands:v1:${session?.username ?? 'public'}`
-	const [history, setHistory] = useState(() => readCommandHistory(historyKey))
+	const historyKey = historyKeyFor(session?.username)
+	const history = useCommandHistory(historyKey)
 	// Pinning re-ranks the visible rows locally. Only change server preferences
 	// on the next search so pinning then pressing Enter keeps the active row.
 	const [debounced, setDebounced] = useState('')
@@ -104,7 +107,6 @@ export function CommandDialog({
 	const [includeCommunity, setIncludeCommunity] = useState(
 		() => !session || readIncludeCommunityPackages(session.username),
 	)
-	const historyRef = useRef(history)
 	const parsed = parseCommandQuery(query)
 	const parsedDebounced = parseCommandQuery(debounced)
 	const org = session?.organizations?.find((org) => org.slug === slug)
@@ -220,10 +222,8 @@ export function CommandDialog({
 		kind: 'action',
 		icon: 'refresh',
 		confirm: 'Clear your command history and favorites on this browser?',
-		run: () => {
-			historyRef.current = {}
-			saveCommandHistory(historyKey, {})
-			setHistory({})
+		run: async () => {
+			await clearCommandHistory(historyKey)
 			setSearchHistory({})
 		},
 	}
@@ -327,7 +327,7 @@ export function CommandDialog({
 		clearTimeout(debounceTimer.current)
 		debounceTimer.current = setTimeout(() => {
 			setDebounced(value)
-			setSearchHistory(historyRef.current)
+			setSearchHistory(readCommandHistory(historyKey))
 		}, 180)
 		resetSelection()
 		setActions(null)
@@ -335,18 +335,7 @@ export function CommandDialog({
 	}
 	function togglePin(command: Command) {
 		setSelectionId(command.id)
-		const previous = historyRef.current
-		const next = {
-			...previous,
-			[command.id]: {
-				count: previous[command.id]?.count ?? 0,
-				lastUsed: previous[command.id]?.lastUsed ?? 0,
-				pinned: !previous[command.id]?.pinned,
-			},
-		}
-		historyRef.current = next
-		saveCommandHistory(historyKey, next)
-		setHistory(next)
+		void updateCommandHistory(historyKey, command.id, 'togglePin')
 	}
 
 	async function execute(command: Command | undefined, confirmed = false) {
@@ -362,16 +351,7 @@ export function CommandDialog({
 			if (command.run) await command.run()
 			else if (command.href) await router.navigate({ href: command.href })
 			if (command.id !== 'clear-history' && command.id !== 'pin') {
-				const next = {
-					...historyRef.current,
-					[command.id]: {
-						...historyRef.current[command.id],
-						count: (historyRef.current[command.id]?.count ?? 0) + 1,
-						lastUsed: Date.now(),
-					},
-				}
-				historyRef.current = next
-				saveCommandHistory(historyKey, next)
+				await updateCommandHistory(historyKey, command.id, 'visit')
 			}
 			if (command.id !== 'pin') onClose()
 		} catch (failure) {
@@ -652,7 +632,7 @@ export function CommandDialog({
 										value={slug ?? ''}
 										onChange={(event) => {
 											setSlug(event.target.value)
-											setSearchHistory(historyRef.current)
+											setSearchHistory(readCommandHistory(historyKey))
 											resetSelection()
 										}}
 										css={compactSelectCss}

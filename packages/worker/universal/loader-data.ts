@@ -518,6 +518,7 @@ export type AdminUserListItem = {
 
 export type AdminUsersLoaderData = {
 	ok: true
+	deletionReviews?: Array<{ id: string; username: string; createdAt: string }>
 	users: Array<AdminUserListItem>
 	/**
 	 * Resolved independently of the filtered/paginated list so a deep link

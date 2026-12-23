@@ -480,6 +480,45 @@ export const loadOrgInvite = createServerFn({ method: 'GET' })
 		})
 	})
 
+export const loadWorkspaceLibrary = createServerFn({ method: 'GET' })
+	.validator(
+		slugInput.extend({
+			packageSlugs: z.array(z.string().min(1)).max(50).optional(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [input, { loadWorkspaceWork }, { personalOrgIdForPerson }] =
+			await Promise.all([
+				orgContext(data.slug, 'library'),
+				import('#app/org-repositories-data.ts'),
+				import('#worker/orgs/personal-org-id.ts'),
+			])
+		if (input.binding.role === null) throw notFound()
+		const personal =
+			input.binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
+		const loadItems = () =>
+			loadWorkspaceWork({ ...input, packageSlugs: data.packageSlugs })
+		if (data.packageSlugs)
+			return {
+				items: await loadItems(),
+				personal,
+				inventoryUnavailable: false,
+				hasAgent: null,
+			}
+		const { readWorkspaceLibrary } = await import('./workspace-library-data.ts')
+		const library = await readWorkspaceLibrary(loadItems, async () => {
+			const { loadAccountConnectedAgentsData } =
+				await import('../../src/app/handlers/account-connected-agents.ts')
+			const { agents, agentTokens } = await loadAccountConnectedAgentsData({
+				env: input.env,
+				user: input.user,
+				requestUrl: input.request.url,
+			})
+			return agents.length > 0 || agentTokens.length > 0
+		})
+		return { ...library, personal }
+	})
+
 async function overviewContext(slug: string) {
 	const input = await orgContext(slug, 'overview')
 	if (input.binding.role === null) throw notFound()

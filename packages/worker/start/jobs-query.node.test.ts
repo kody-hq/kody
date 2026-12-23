@@ -5,7 +5,7 @@ import {
 	absolutizeDocumentHead,
 	resolveDocumentHead,
 } from '#universal/document-head.ts'
-import { loadJobsQuery } from './jobs-query.ts'
+import { loadJobsQuery, jobsSearch } from './jobs-query.ts'
 
 vi.mock('#start/server/account-collections', () => ({
 	loadJobsPage: vi.fn(),
@@ -51,6 +51,27 @@ it('reuses the current list page when selecting and revisiting jobs', async () =
 		{ orgSlug: 'team', jobId: 'one' },
 		{ orgSlug: 'team', jobId: 'two' },
 	])
+	const { work } = jobsSearch({ work: '123', q: 'daily' })
+	await loadJobsQuery(client, 'actor', { ...input, work }, false)
+	expect(list).toHaveBeenCalledTimes(2)
+	expect(list.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'team',
+		page: 2,
+		work: '123',
+	})
+	await loadJobsQuery(
+		client,
+		'actor',
+		{ ...input, work, jobId: 'filtered' },
+		false,
+	)
+	expect(detail.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'team',
+		jobId: 'filtered',
+		work: '123',
+	})
+	await loadJobsQuery(client, 'actor', { ...input, jobId: 'filtered' }, false)
+	expect(detail).toHaveBeenCalledTimes(3)
 	client.clear()
 
 	const cold = new QueryClient()
@@ -67,7 +88,7 @@ it('reuses the current list page when selecting and revisiting jobs', async () =
 		page: 2,
 		jobId: 'direct',
 	})
-	expect(detail).toHaveBeenCalledTimes(2)
+	expect(detail).toHaveBeenCalledTimes(3)
 	expect(
 		cold.getQueryData([
 			'page',

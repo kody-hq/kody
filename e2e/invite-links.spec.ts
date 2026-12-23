@@ -331,6 +331,16 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		await route.continue()
 		statusFinished.resolve()
 	})
+	const isApprovals = (url: URL) =>
+		isServerFunction(url.href, 'loadWaitingApprovals')
+	await page.route(isApprovals, async (route) => {
+		await gate.promise
+		await route.fulfill({
+			status: 503,
+			contentType: 'text/plain',
+			body: 'Unavailable',
+		})
+	})
 	const card = page.getByTestId('waiting-invite')
 	try {
 		await page.goto(`/@${recipient.username}/-/waiting`)
@@ -345,11 +355,16 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	}
 	await statusFinished.promise
 	await page.unroute(isWaitingStatus)
+	await expect(page.getByText(/Approval requests couldn’t load/)).toBeVisible()
+	await expect(card).toContainText('Join as Member')
+	await page.unroute(isApprovals)
+	await page.getByRole('button', { name: 'Try again', exact: true }).click()
+	await expect(page.getByText(/Approval requests couldn’t load/)).toHaveCount(0)
 	await expect(
 		page.getByTestId('waiting-item-onboarding').first(),
 	).toBeVisible()
 	await Promise.all([
-		page.waitForURL(new RegExp(`/@${orgSlug}/-/overview$`)),
+		page.waitForURL(new RegExp(`/@${orgSlug}/-/home$`)),
 		card.getByTestId('pending-invite-accept').click(),
 	])
 	await page.goto(`/@${recipient.username}/-/waiting`)

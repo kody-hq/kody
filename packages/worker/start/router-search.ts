@@ -17,17 +17,21 @@ const listParams = new Set([
 	placementApprovalParam,
 ])
 
-function isApprovalListParam(name: string) {
-	return listParams.has(name) || isCredentialApprovalListParam(name)
+// Package IDs and credential names can be valid JSON. Keep their spelling
+// through both parsing and serialization, including values like "1e3".
+function isTextParam(name: string) {
+	return (
+		name === 'work' ||
+		listParams.has(name) ||
+		isCredentialApprovalListParam(name)
+	)
 }
 
-// Keep approval fields as URL text rather than letting the router coerce it
-// to JSON. In particular, a credential name can be "true" or "123".
 export function parseRouterSearch(search: string) {
 	const parsed: Record<string, unknown> = defaultParseSearch(search)
 	const lists = new Map<string, Array<string>>()
 	for (const [name, value] of new URLSearchParams(search)) {
-		if (!isApprovalListParam(name)) continue
+		if (!isTextParam(name)) continue
 		const values = lists.get(name)
 		if (values) values.push(value)
 		else lists.set(name, [value])
@@ -43,7 +47,7 @@ export function stringifyRouterSearch(search: Record<string, unknown>) {
 	const params = new URLSearchParams()
 	for (const [name, fallback] of new URLSearchParams(defaultSearch)) {
 		const value = search[name]
-		if (isApprovalListParam(name)) {
+		if (isTextParam(name)) {
 			if (isApprovalQueryList(value)) {
 				for (const entry of value) params.append(name, entry)
 				continue

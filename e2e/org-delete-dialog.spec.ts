@@ -22,7 +22,7 @@ test('deleting an org confirms in a dialog that traps focus and restores it on c
 		.getByRole('button', { name: 'Create organization', exact: true })
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
-	await expect(page).toHaveURL(new RegExp(`/@${slug}/-/overview$`))
+	await expect(page).toHaveURL(new RegExp(`/@${slug}/-/home$`))
 
 	await page.goto(`/@${slug}/-/settings`)
 	await waitForClientHydration(page)

@@ -156,3 +156,39 @@ test('only inbound system email offers spam and archive actions', async ({
 		)
 	}
 })
+
+test('Users links only to active deletion reviews requested by the signed-in admin', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const admin = await seedE2eUser({ admin: true })
+	const other = await seedE2eUser({ admin: true })
+	const target = await seedE2eUser()
+	const requester = seedStableUserIdFromEmail(admin.email)
+	const targetId = seedStableUserIdFromEmail(target.email)
+	const id = crypto.randomUUID()
+	const now = new Date().toISOString()
+	const expires = new Date(Date.now() + 3600_000).toISOString()
+	const past = new Date(Date.now() - 3600_000).toISOString()
+	executeE2eD1Command(`INSERT INTO admin_account_deletion_approvals
+		(id, target_stable_user_id, requested_by_stable_user_id, created_at, expires_at, consumed_at) VALUES
+		('${id}','${targetId}','${requester}','${now}','${expires}',NULL),
+		('${crypto.randomUUID()}','${targetId}','${seedStableUserIdFromEmail(other.email)}','${now}','${expires}',NULL),
+		('${crypto.randomUUID()}','${targetId}','${requester}','${past}','${now}',NULL),
+		('${crypto.randomUUID()}','${targetId}','${requester}','${now}','${expires}','${now}')`)
+	await login({ ...admin, mode: 'login' })
+	await page.goto('/@' + admin.username + '/-/home')
+	await waitForClientHydration(page)
+	await page.getByRole('link', { name: 'Admin', exact: true }).click()
+	const link = page.getByRole('link', {
+		name: 'Review deletion of @' + target.username,
+	})
+	await expect(link).toHaveCount(1)
+	await expect(link).toHaveAttribute('href', '/admin/account-deletions/' + id)
+	await link.click()
+	await expect(
+		page.getByRole('heading', { name: 'Delete account', exact: true }),
+	).toBeVisible()
+	await expect(page.getByRole('main')).toContainText(target.username)
+})

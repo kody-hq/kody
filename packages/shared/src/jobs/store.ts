@@ -34,6 +34,7 @@ import {
 	type JobCountBySourceId,
 	type JobRow,
 	type JobRowsForUserOptions,
+	type ScopedJobRowsForUserOptions,
 } from './repo.ts'
 import type { JobRecord } from './types.ts'
 
@@ -71,6 +72,11 @@ export type JobsStore = {
 	/** Soonest first. Options filter to runnable jobs and page in SQL. */
 	listJobsForUser(
 		input: { userId: string } & JobRowsForUserOptions,
+	): Promise<Array<JobRow>>
+	// A distinct method lets callers detect older workers that would silently
+	// apply LIMIT and OFFSET before checking the package and job grants.
+	listScopedJobsForUser(
+		input: { userId: string } & ScopedJobRowsForUserOptions,
 	): Promise<Array<JobRow>>
 	listJobsPage(input: {
 		afterId: string | null
@@ -240,6 +246,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		getJobById: (input) => getJobRowById(db, input.userId, input.jobId),
 		listJobSearchPage: (input) => listJobSearchPage(db, input),
 		listJobsForUser: ({ userId, ...options }) =>
+			listJobRowsByUserId(db, userId, options),
+		listScopedJobsForUser: ({ userId, ...options }) =>
 			listJobRowsByUserId(db, userId, options),
 		listJobsPage: (input) => listJobRowsPage(db, input),
 		listDueJobs: (input) =>

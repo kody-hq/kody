@@ -14,7 +14,7 @@ export const Route = createFileRoute(
 )({
 	staticData: {
 		sessionVerification: 'page-data',
-		navigation: { rail: 'workspace', item: 'approvals' },
+		navigation: { rail: 'workspace', item: 'waiting' },
 		orgScope: {},
 		shell: { mode: 'focused' },
 	},

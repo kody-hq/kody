@@ -1,6 +1,6 @@
 import type { OrgInviteJoinLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
-import { orgOverviewPath } from '#universal/org-pages.ts'
+import { workspaceStartPath } from '#universal/org-pages.ts'
 
 type JoinPageData = Extract<OrgInviteJoinLoaderData, { ok: true }>
 
@@ -38,7 +38,7 @@ export function inviteLinkOfferCopy(data: JoinPageData): InviteLinkOfferCopy {
 						? `Accepting also adds you to ${offer.teamNames.join(', ')}.`
 						: null,
 				acceptLabel: `Join ${name}`,
-				openHref: orgOverviewPath(data.org.slug),
+				openHref: workspaceStartPath(data.org.slug),
 				openLabel: `Open ${name}`,
 			}
 		case 'team':

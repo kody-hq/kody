@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { orgOverviewPath } from '#universal/org-pages.ts'
+import { workspaceStartPath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
@@ -23,7 +23,7 @@ export function AccountWorkspaceNote({ username }: { username: string }) {
 			</p>
 			<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
 				<SiteLink
-					href={orgOverviewPath(username)}
+					href={workspaceStartPath(username)}
 					data-testid="account-workspace-note-link"
 					css={linkCss}
 				>

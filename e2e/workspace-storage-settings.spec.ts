@@ -81,7 +81,7 @@ test('Files storage setup prompts target the org whose settings are open', async
 		.getByRole('button', { name: 'Create organization', exact: true })
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
-	await expect(page).toHaveURL(new RegExp(`/@${orgSlug}/-/overview$`))
+	await expect(page).toHaveURL(new RegExp(`/@${orgSlug}/-/home$`))
 	await page.goto(`/@${orgSlug}/-/files`)
 	await waitForClientHydration(page)
 	await page

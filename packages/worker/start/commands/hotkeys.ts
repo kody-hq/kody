@@ -422,7 +422,7 @@ export const navigationHotkeys = [
 	['nav.repositories', 'Repositories'],
 	['nav.jobs', 'Jobs'],
 	['nav.credentials', 'Credentials'],
-	['nav.memories', 'Memories'],
+	['nav.memories', 'Memory'],
 	['nav.activity', 'Activity'],
 	['nav.waiting', 'Waiting'],
 	['nav.settings', 'Account settings'],

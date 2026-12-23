@@ -29,9 +29,16 @@ vi.mock('#app/account-workflows-data.ts', () => ({
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: () => null }))
 vi.mock('#app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: async () =>
+	requireAuthenticatedPageUser: async (
+		_request: Request,
+		_env: Env,
+		{ redirectTo }: { redirectTo: string },
+	) =>
 		(await mocks.readAuthenticatedAppUser()) ??
-		Response.redirect('https://kody.test/login', 302),
+		Response.redirect(
+			'https://kody.test/login?' + new URLSearchParams({ redirectTo }),
+			302,
+		),
 }))
 vi.mock('@tanstack/react-start', () => ({
 	createServerOnlyFn: <T>(fn: T) => fn,
@@ -139,6 +146,52 @@ beforeEach(() => {
 	mocks.loadAccountWorkflowDetail.mockResolvedValue({ id: 'dynwf-1' })
 })
 
+test.each([
+	[undefined, undefined, '/@acme/-/jobs'],
+	['1e3', undefined, '/@acme/-/jobs?work=1e3'],
+	[
+		'receipts',
+		otherJob,
+		'/@acme/-/jobs/' + encodeURIComponent(otherJob) + '?work=receipts',
+	],
+	['a&view=all', undefined, '/@acme/-/jobs?work=a%26view%3Dall'],
+] as const)(
+	'signing in returns to the requested Jobs view for %s',
+	async (work, jobId, expected) => {
+		mocks.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+		await expect(
+			loadJobsPage({ data: { orgSlug: 'acme', work, jobId } }),
+		).rejects.toMatchObject({
+			options: {
+				href:
+					'https://kody.test/login?' +
+					new URLSearchParams({ redirectTo: expected }),
+			},
+		})
+		expect(mocks.loadAccountJobList).not.toHaveBeenCalled()
+	},
+)
+
+test('each detail-only read keeps the work filter when a cached Jobs list outlives the session', async () => {
+	for (const read of [loadJobDetail, loadJobParams, loadJobRecentRuns]) {
+		mocks.readAuthenticatedAppUser.mockResolvedValueOnce(null)
+		await expect(
+			read({ data: { orgSlug: 'acme', jobId: otherJob, work: 'a&view=all' } }),
+		).rejects.toMatchObject({
+			options: {
+				href:
+					'https://kody.test/login?' +
+					new URLSearchParams({
+						redirectTo:
+							'/@acme/-/jobs/' +
+							encodeURIComponent(otherJob) +
+							'?work=a%26view%3Dall',
+					}),
+			},
+		})
+	}
+})
+
 test('an Owner reads every job and workflow', async () => {
 	await createEnv('owner')
 	await loadJobsPage({ data: { orgSlug: 'acme' } })
@@ -156,9 +209,9 @@ test('an Owner reads every job and workflow', async () => {
 
 test('a Member without job:read reads no jobs or workflows', async () => {
 	await createEnv('member')
-	await loadJobsPage({ data: { orgSlug: 'acme' } })
+	await loadJobsPage({ data: { orgSlug: 'acme', work: 'report' } })
 	expect(mocks.loadAccountJobList).toHaveBeenCalledWith(
-		expect.objectContaining({ visibleJobIds: new Set() }),
+		expect.objectContaining({ work: 'report', visibleJobIds: new Set() }),
 	)
 	for (const read of [loadJobDetail, loadJobParams, loadJobRecentRuns]) {
 		await expect(read(jobInput)).rejects.toMatchObject({

@@ -40,7 +40,7 @@ import type {
 	OrgInviteJoinLoaderData,
 	OrgInviteJoinOffer,
 } from '#universal/loader-data.ts'
-import { orgOverviewPath, orgRoleLabel } from '#universal/org-pages.ts'
+import { workspaceStartPath, orgRoleLabel } from '#universal/org-pages.ts'
 import {
 	packageCollaboratorPresetDescription,
 	packageCollaboratorPresetLabel,
@@ -271,7 +271,7 @@ async function redirectAfterAccept(
 	if (!slug) return { orgSlug: null, redirectTo: '/' }
 	switch (target.kind) {
 		case 'membership':
-			return { orgSlug: slug, redirectTo: orgOverviewPath(slug) }
+			return { orgSlug: slug, redirectTo: workspaceStartPath(slug) }
 		case 'team':
 			return {
 				orgSlug: slug,

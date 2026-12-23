@@ -24,7 +24,8 @@ import { createScarfPageTracker } from '#client/scarf-analytics.ts'
 import { syncSidebarViewportWithRouter } from './components/sidebar-preferences.tsx'
 import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 
-initSentryClient(document)
+// The server also bundles lazy imports, so keep the browser SDK in this entry.
+initSentryClient(document, () => import('#client/sentry-init.ts'))
 window.addEventListener('vite:preloadError', onVitePreloadError)
 
 function reportReactError(error: unknown, context?: ClientErrorContext) {

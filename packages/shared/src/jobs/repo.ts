@@ -1,6 +1,9 @@
 import { parseJsonWithFallback } from '../json-parsing.ts'
 import type { OwnerId } from '../owner-person-ids.ts'
-import { requirePackageIdFromJobId } from './package-job-id.ts'
+import {
+	buildPackageJobId,
+	requirePackageIdFromJobId,
+} from './package-job-id.ts'
 import { jobExpiredDisabledReason } from './disabled-reason.ts'
 import { computeNextRunAt } from './schedule.ts'
 import { createJobStorageId } from './storage-id.ts'
@@ -477,13 +480,26 @@ export type JobRowsForUserOptions = {
 	offset?: number
 }
 
+export type ScopedJobRowsForUserOptions = JobRowsForUserOptions & {
+	packageId?: string
+	visibleJobIds?: Array<string>
+}
+
 export async function listJobRowsByUserId(
 	db: D1Database,
 	userId: string,
-	options: JobRowsForUserOptions = {},
+	options: ScopedJobRowsForUserOptions = {},
 ): Promise<Array<JobRow>> {
 	const conditions = ['user_id = ?', 'deleted_at IS NULL']
 	const bindings: Array<unknown> = [userId]
+	if (options.packageId !== undefined) {
+		conditions.push('instr(id, ?) = 1')
+		bindings.push(buildPackageJobId(options.packageId, ''))
+	}
+	if (options.visibleJobIds !== undefined) {
+		conditions.push('id IN (SELECT value FROM json_each(?))')
+		bindings.push(JSON.stringify(options.visibleJobIds))
+	}
 	if (options.runnableAt !== undefined) {
 		conditions.push(
 			'enabled = 1',
@@ -499,7 +515,7 @@ export async function listJobRowsByUserId(
 	}
 	const { results } = await db
 		.prepare(
-			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY enabled DESC, next_run_at ASC, name ASC${page}`,
+			`SELECT * FROM jobs WHERE ${conditions.join(' AND ')} ORDER BY enabled DESC, next_run_at ASC, name ASC, id ASC${page}`,
 		)
 		.bind(...bindings)
 		.all<Record<string, unknown>>()

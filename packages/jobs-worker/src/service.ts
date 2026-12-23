@@ -10,6 +10,7 @@ import type {
 	JobCountBySourceId,
 	JobRow,
 	JobRowsForUserOptions,
+	ScopedJobRowsForUserOptions,
 } from '@kody-internal/shared/jobs/repo.ts'
 import type {
 	JobRecord,
@@ -164,6 +165,12 @@ export class JobsService
 		input: { userId: string } & JobRowsForUserOptions,
 	): Promise<Array<JobRow>> {
 		return jobsStore(this.env).listJobsForUser(input)
+	}
+
+	async listScopedJobsForUser(
+		input: { userId: string } & ScopedJobRowsForUserOptions,
+	): Promise<Array<JobRow>> {
+		return jobsStore(this.env).listScopedJobsForUser(input)
 	}
 
 	async listJobsPage(input: {

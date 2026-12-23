@@ -28,7 +28,7 @@ export type VisualCheck =
 export type UiVerifyTarget = {
 	id: string
 	path: string
-	session: 'anonymous' | 'user' | 'admin'
+	session: 'anonymous' | 'user' | 'new-user' | 'admin'
 	visual: VisualCheck
 	ready: (page: Page) => Promise<void>
 	prepare?: () => Promise<void>
@@ -49,7 +49,41 @@ async function expectSubmitSettled(page: Page) {
 	await expect(submit).toHaveCSS('opacity', '1')
 }
 
+export const newWorkspaceUser = {
+	email: 'new-workspace@example.com',
+	username: 'river',
+	password: 'ui-verify-new-workspace-password',
+}
+
 export const uiVerifyTargets: Array<UiVerifyTarget> = [
+	{
+		id: 'workspace-home',
+		path: '/@' + newWorkspaceUser.username + '/-/home',
+		session: 'new-user',
+		visual: { kind: 'page' },
+		ready: async (page) => {
+			await expect(
+				page.getByRole('link', { name: 'Connect an agent', exact: true }),
+			).toBeVisible()
+			await expect(
+				page.getByRole('button', { name: 'Copy prompt' }),
+			).toBeEnabled()
+		},
+	},
+	{
+		id: 'workspace-library',
+		path: '/@' + newWorkspaceUser.username + '/-/library',
+		session: 'new-user',
+		visual: { kind: 'page' },
+		ready: async (page) => {
+			await expect(
+				page.getByRole('navigation', { name: 'Library pages' }),
+			).toBeVisible()
+			await expect(
+				page.getByRole('link', { name: 'Choose a first project' }),
+			).toBeVisible()
+		},
+	},
 	{
 		id: 'package-previews',
 		path: '/@kody/ui-verify-previews',

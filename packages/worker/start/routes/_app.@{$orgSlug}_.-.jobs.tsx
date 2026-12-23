@@ -22,12 +22,14 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/jobs')({
 	loaderDeps: ({ search }) => ({
 		selected: search.selected,
 		page: search.page,
+		work: search.work,
 	}),
 	beforeLoad: ({ params, search }) => ({
 		pageQueryInput: {
 			orgSlug: params.orgSlug,
 			jobId: search.selected?.trim() || null,
 			page: search.page,
+			work: search.work,
 		},
 	}),
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
@@ -43,9 +45,9 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/jobs')({
 })
 function Page() {
 	const { actorKey, pageLocation, pageQueryInput } = Route.useRouteContext()
-	const { orgSlug, jobId } = pageQueryInput
+	const { jobId } = pageQueryInput
 	const payload = useJobsList(actorKey, pageQueryInput)
-	const selectedJob = useJobDetail(actorKey, orgSlug, jobId)
+	const selectedJob = useJobDetail(actorKey, pageQueryInput)
 	return (
 		<AccountJobsPage
 			selectedId={jobId}

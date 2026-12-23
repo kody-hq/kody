@@ -1,3 +1,4 @@
+import { navigationKeywords } from '../navigation-moves.ts'
 import { orgRoleMayCreatePackages } from '#universal/org-roles.ts'
 import {
 	accountRailGroups,
@@ -43,7 +44,7 @@ export function commandCatalog(
 	if (!session) return commands
 	const org = session.organizations?.find((org) => org.slug === slug)
 	const groups = [
-		...accountRailGroups(),
+		...accountRailGroups({ chat: session.featureFlags['kody-chat'] }),
 		...(org
 			? workspaceRailGroups({
 					orgSlug: org.slug,
@@ -51,6 +52,7 @@ export function commandCatalog(
 					role: org.role,
 					profileUsername: session.username,
 					executionContexts: session.featureFlags['execution-contexts'],
+					files: session.featureFlags['files-workspace'],
 					chat: session.featureFlags['kody-chat'],
 				})
 			: []),
@@ -65,7 +67,7 @@ export function commandCatalog(
 				)
 					? `@${slug}`
 					: 'Your account',
-				keywords: item.description,
+				keywords: navigationKeywords(item.id, item.description),
 				href: item.href,
 				kind: 'page',
 				icon: item.icon,
@@ -79,6 +81,7 @@ export function commandCatalog(
 					commands.push({
 						id: tab.href,
 						title: tab.label,
+						keywords: navigationKeywords(tab.id),
 						subtitle: `@${slug}`,
 						href: tab.href,
 						kind: 'page',

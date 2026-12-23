@@ -117,6 +117,149 @@ test('Enter opens the selected command after the command menu reflows on mobile'
 	await expect(dialog).not.toBeVisible()
 })
 
+test('favorites still update in this tab if the browser rejects storage writes', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	const key = 'kody:commands:v2:' + user.username
+	await page.evaluate((key) => {
+		localStorage.setItem(key, '{}')
+		const setItem = Storage.prototype.setItem
+		Storage.prototype.setItem = function (key, value) {
+			if (key.startsWith('kody:commands:v2:'))
+				throw new DOMException('Storage full', 'QuotaExceededError')
+			setItem.call(this, key, value)
+		}
+	}, key)
+	const trigger = page.getByRole('button', { name: 'Search and commands' })
+	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+	await trigger.click()
+	await search.fill('page: security')
+	await expect(dialog.getByRole('option', { name: /Security/ })).toBeVisible()
+	await search.press(`${mod}+p`)
+	const favorite = dialog.getByLabel('Favorite', { exact: true })
+	await expect(favorite).toBeVisible()
+	// A storage notification can arrive after this tab has already read its value.
+	await page.evaluate((key) => {
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key,
+				newValue: '{}',
+				storageArea: localStorage,
+			}),
+		)
+	}, key)
+	await expect(favorite).toBeVisible()
+	await search.press('Escape')
+	await trigger.click()
+	await dialog.getByRole('button', { name: 'Favorites', exact: true }).click()
+	const security = dialog.getByRole('option', { name: /Security/ })
+	await expect(security).toBeVisible()
+	await search.press(`${mod}+p`)
+	await expect(security).toHaveCount(0)
+})
+
+test('an open Search respects pins and clears from another tab', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const user = await seedE2eUser({
+		username: 'pins-' + Date.now(),
+		email: 'pins-' + Date.now() + '@example.com',
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	const other = await page.context().newPage()
+	await other.goto('/account')
+	const key = 'kody:commands:v2:' + user.username
+	const id = 'repository:' + user.username + ':receipts'
+	await page.getByRole('button', { name: 'Search and commands' }).click()
+	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+	await search.fill('page: security')
+	await expect(dialog.getByRole('option', { name: /Security/ })).toBeVisible()
+	await other.evaluate(
+		({ key, id }) =>
+			localStorage.setItem(
+				key,
+				JSON.stringify({ [id]: { pinned: true, count: 1, lastUsed: 1 } }),
+			),
+		{ key, id },
+	)
+	await search.press(`${mod}+p`)
+	const favorite = dialog.getByLabel('Favorite', { exact: true })
+	await expect(favorite).toBeVisible()
+	const read = () =>
+		other.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), key)
+	expect((await read())[id]?.pinned).toBe(true)
+	// A history clear is an empty record. The original key stays readable
+	// by an older client without taking precedence over the current one.
+	const legacyKey = 'kody:commands:v1:' + user.username
+	expect(
+		await other.evaluate(
+			(key) => JSON.parse(localStorage.getItem(key)!),
+			legacyKey,
+		),
+	).toEqual(await read())
+	await other.evaluate((key) => localStorage.setItem(key, '{}'), key)
+	await expect(favorite).toHaveCount(0)
+	await search.press('Enter')
+	await expect(page).toHaveURL(/\/account\/security$/)
+	await expect(dialog).not.toBeVisible()
+	const history = await read()
+	expect(Object.values(history)).toEqual([
+		expect.objectContaining({ count: 1 }),
+	])
+	expect(history[id]).toBeUndefined()
+	await other.close()
+})
+
+test('two tabs keep both favorites when Web Locks are unavailable', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	await page.context().addInitScript(() => {
+		Object.defineProperty(navigator, 'locks', { value: undefined })
+	})
+	const other = await page.context().newPage()
+	const searches = await Promise.all(
+		[page, other].map(async (tab, index) => {
+			await tab.goto('/account')
+			await waitForClientHydration(tab)
+			await tab.getByRole('button', { name: 'Search and commands' }).click()
+			const dialog = tab.getByRole('dialog', { name: 'Search and commands' })
+			const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+			const label = index ? 'Jobs' : 'Security'
+			await search.fill('page: ' + label)
+			await expect(
+				dialog.getByRole('option', { name: new RegExp(label) }).first(),
+			).toBeVisible()
+			return search
+		}),
+	)
+	await Promise.all(searches.map((search) => search.press(`${mod}+p`)))
+	await expect
+		.poll(() =>
+			page.evaluate((key) => {
+				const history = JSON.parse(localStorage.getItem(key) ?? '{}')
+				return Object.keys(history).filter((id) => history[id].pinned).length
+			}, 'kody:commands:v2:' + user.username),
+		)
+		.toBe(2)
+	await other.close()
+})
+
 test('resource search finds a saved credential without exposing its value', async ({
 	page,
 	seedE2eUser,

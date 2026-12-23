@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { NavigationReference } from './workspace-navigation-guide.tsx'
+import { useWorkspaceShortcuts } from '../workspace-history.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { useMatches, useRouteContext } from '@tanstack/react-router'
@@ -10,7 +12,6 @@ import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
 import { organizationsWithSignupFallback } from '#universal/org-pages.ts'
-import { routes } from '#universal/routes.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
@@ -32,13 +33,13 @@ import { getSessionDisplayName, type SessionInfo } from '#client/session.ts'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import {
 	accountRailGroups,
+	adminNavItems,
 	accountRailOrgSlug,
 	isAccountNavItemSelected,
 	railTabsForSelection,
 	workspaceRailGroups,
 	type AccountRailGroup,
 } from '#client/routes/account-rail.ts'
-import type { IconName } from '../components/icon.tsx'
 import {
 	EntityExplainer,
 	resolveEntityExplainer,
@@ -254,6 +255,29 @@ export function ShellNavigation({
 	const pageNavigation = navigation ?? context.pageNavigation
 	const admin = pageNavigation?.rail === 'admin'
 	const rail = pageRail({ session, navigation: pageNavigation })
+	const isMember = rail.groups.some((group) =>
+		group.items.some((item) => item.id === 'library'),
+	)
+	const work =
+		pageNavigation?.item === 'library'
+			? (new URLSearchParams(context.pageLocation?.searchStr).get('work') ??
+				undefined)
+			: undefined
+	const shortcuts = useWorkspaceShortcuts(
+		context.actorKey ?? null,
+		isMember ? rail.workspaceSwitcher?.currentSlug : undefined,
+		work,
+		pageNavigation?.item === 'library' || pageNavigation?.item === 'home'
+			? null
+			: (context.pageLocation?.pathname ?? ''),
+	)
+	const workSelected = shortcuts.some((g) =>
+		g.items.some((item) => item.active),
+	)
+	const links = railLinkGroups(
+		rail.groups,
+		workSelected ? undefined : pageNavigation?.item,
+	)
 	return (
 		<div
 			data-account-navigation
@@ -264,6 +288,7 @@ export function ShellNavigation({
 				},
 			}}
 		>
+			{isMember ? <NavigationReference groups={rail.groups} /> : null}
 			<AccountManagementLinkNav
 				mobileFooter={mobileFooter}
 				workspaceSwitcher={admin ? undefined : rail.workspaceSwitcher}
@@ -287,7 +312,7 @@ export function ShellNavigation({
 									})),
 								},
 							]
-						: railLinkGroups(rail.groups, pageNavigation?.item)
+						: [...links.slice(0, 1), ...shortcuts, ...links.slice(1)]
 				}
 			/>
 		</div>
@@ -322,6 +347,7 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 							fontSize: 'var(--page-title-size, clamp(1.75rem, 3vw, 2rem))',
 							fontWeight: 650,
 							letterSpacing: '-0.026em',
+							overflowWrap: 'anywhere',
 							lineHeight: 1.08,
 							color: colors.text,
 							margin: 0,
@@ -342,92 +368,6 @@ export function AccountManagementHeader(props: AccountManagementHeaderProps) {
 	)
 }
 
-const adminNavItems = [
-	{
-		href: '/admin/orgs',
-		label: 'Organizations',
-		icon: 'users',
-		id: 'orgs',
-	},
-	{
-		href: '/admin/users',
-		label: 'Users',
-		icon: 'users',
-		id: 'users',
-	},
-	{
-		href: '/admin/insights',
-		label: 'Insights',
-		icon: 'pie-chart',
-		id: 'insights',
-	},
-	{
-		href: '/admin/reserved-usernames',
-		label: 'Reserved usernames',
-		icon: 'user-cross',
-		id: 'reserved-usernames',
-	},
-	{
-		href: '/admin/feature-flags',
-		label: 'Feature flags',
-		icon: 'flag',
-		id: 'feature-flags',
-	},
-	{
-		href: '/admin/platform-integrations',
-		label: 'Platform integrations',
-		icon: 'globe',
-		id: 'platform-integrations',
-	},
-	{
-		href: '/admin/starter-templates',
-		label: 'Starter templates',
-		icon: 'box',
-		id: 'starter-templates',
-	},
-	{
-		href: '/admin/provider-marks',
-		label: 'Provider marks',
-		icon: 'photo',
-		id: 'provider-marks',
-	},
-	{
-		href: '/admin/codemods',
-		label: 'Codemods',
-		icon: 'code',
-		id: 'codemods',
-	},
-	{
-		href: '/admin/roles',
-		label: 'Roles',
-		icon: 'shield',
-		id: 'roles',
-	},
-	{
-		href: '/admin/community-reports',
-		label: 'Community reports',
-		icon: 'warning-triangle',
-		id: 'community-reports',
-	},
-	{
-		href: routes.adminPlatformFeedback.href(),
-		label: 'Platform feedback',
-		icon: 'message',
-		id: 'platform-feedback',
-	},
-	{
-		href: '/admin/system-email',
-		label: 'System email',
-		icon: 'inbox',
-		id: 'system-email',
-	},
-] as const satisfies ReadonlyArray<{
-	href: string
-	label: string
-	icon: IconName
-	id: string
-}>
-
 type AccountPageHeaderProps = {
 	entity?: EntityExplainerId
 	eyebrow?: AccountManagementSlot
@@ -443,14 +383,27 @@ function railLinkGroups(
 ) {
 	return groups.map((group) => ({
 		label: group.label,
+		disclosureIcon: group.disclosureIcon,
 		note: group.note,
-		items: group.items.map((item) => ({
-			href: item.href,
-			label: item.label,
-			icon: item.icon,
-			...(item.experiment ? { experiment: true } : {}),
-			active: isAccountNavItemSelected(item, itemId),
-		})),
+		items: group.items.flatMap((item) =>
+			group.disclosureIcon && item.tabs
+				? item.tabs.map((tab) => ({
+						href: tab.href,
+						label: tab.label,
+						icon: tab.icon ?? item.icon,
+						active: tab.id === itemId,
+					}))
+				: [
+						{
+							id: item.id,
+							href: item.href,
+							label: item.label,
+							icon: item.icon,
+							...(item.experiment ? { experiment: true } : {}),
+							active: isAccountNavItemSelected(item, itemId),
+						},
+					],
+		),
 	}))
 }
 
@@ -464,7 +417,9 @@ function pageRail(input: {
 			label: 'Account sections',
 			heading: { eyebrow: 'Account' },
 			workspaceSwitcher: undefined,
-			groups: accountRailGroups(),
+			groups: accountRailGroups({
+				chat: isFeatureFlagEnabled(input.session, 'kody-chat'),
+			}),
 		}
 	}
 	const orgSlug = accountRailOrgSlug({
