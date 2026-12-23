@@ -2,6 +2,8 @@
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import type { ContextAction } from '../components/context-menu-surface.tsx'
+import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import {
 	type EmailPageData,
@@ -167,6 +169,10 @@ export function AccountEmailPage({
 	const setMessage = (text: string | null) =>
 		setNotice(text ? { href: currentHref, text } : null)
 	const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null)
+	const [deleteRequest, setDeleteRequest] = useState<{
+		id: string
+		subject: string
+	} | null>(null)
 	const [narrowArmed, setNarrowArmed] = useState<{
 		messageId: string
 		enablementId: string
@@ -395,18 +401,20 @@ export function AccountEmailPage({
 	const ownNarrow =
 		narrowMutation.variables?.messageId === data.selectedMessage?.id
 
-	function deleteSelectedMessage() {
-		const selected = data.selectedMessage
-		if (
-			!selected ||
+	function isMessageMutating(messageId: string) {
+		return (
 			queryClient.isMutating({
 				mutationKey,
 				predicate: (mutation) =>
 					(mutation.state.variables as EmailAction | undefined)?.messageId ===
-					selected?.id,
-			})
+					messageId,
+			}) > 0
 		)
-			return
+	}
+
+	function deleteSelectedMessage() {
+		const selected = data.selectedMessage
+		if (!selected || isMessageMutating(selected.id)) return
 		setMessage(null)
 		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
 		const isCurrentSubmitter = captureSubmitter()
@@ -441,12 +449,7 @@ export function AccountEmailPage({
 		if (
 			!selected ||
 			selected.direction !== 'inbound' ||
-			queryClient.isMutating({
-				mutationKey,
-				predicate: (mutation) =>
-					(mutation.state.variables as EmailAction | undefined)?.messageId ===
-					selected?.id,
-			})
+			isMessageMutating(selected.id)
 		)
 			return
 		setMessage(null)
@@ -465,6 +468,122 @@ export function AccountEmailPage({
 				},
 			},
 		)
+	}
+
+	/** Triage from the list, so the open message and its banner stay put. */
+	async function triageListedMessage(
+		messageId: string,
+		input: { classification?: EmailClassification; archived?: boolean },
+		undo?: { classification?: EmailClassification; archived?: boolean },
+	) {
+		if (isMessageMutating(messageId)) return
+		const isCurrentSubmitter = captureSubmitter()
+		try {
+			// The mutate callbacks fire only for the newest call, and a reader
+			// clears several rows in a row.
+			await classifyMutation.mutateAsync(
+				emailTriageAction({ ...input, messageId, orgSlug: org }),
+			)
+			if (!isCurrentSubmitter()) return
+			toast.success(
+				triageNotice(input),
+				undo && {
+					action: {
+						label: 'Undo',
+						onClick: () => void triageListedMessage(messageId, undo),
+					},
+				},
+			)
+		} catch (error) {
+			if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
+		}
+	}
+
+	async function deleteListedMessage(messageId: string) {
+		setDeleteRequest(null)
+		if (isMessageMutating(messageId)) return
+		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
+		const isCurrentSubmitter = captureSubmitter()
+		try {
+			await deleteMutation.mutateAsync({
+				action: 'delete',
+				messageId,
+				orgSlug: org,
+			})
+			if (!isCurrentSubmitter()) return
+			toast.success('Message deleted.')
+			if (messageId === selectedId) navigate(listHref)
+		} catch (error) {
+			if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
+		}
+	}
+
+	function listedMessageActions(messageId: string): Array<ContextAction> {
+		const listed = data.messages.find((item) => item.id === messageId)
+		if (!listed) return []
+		const disabled = isMessageMutating(messageId)
+		const archived = Boolean(listed.archived_at)
+		const { classification } = listed
+		const triage: Array<ContextAction> =
+			listed.direction === 'inbound'
+				? [
+						{
+							id: 'archive',
+							label: archived ? 'Unarchive' : 'Archive',
+							disabled,
+							run: () =>
+								triageListedMessage(
+									messageId,
+									{ archived: !archived },
+									{ archived },
+								),
+						},
+						...(classification === 'accepted'
+							? []
+							: [
+									{
+										id: 'not-spam',
+										label: 'Not spam',
+										disabled,
+										run: () =>
+											triageListedMessage(
+												messageId,
+												{ classification: 'accepted' },
+												{ classification },
+											),
+									},
+								]),
+						...(classification === 'spam'
+							? []
+							: [
+									{
+										id: 'spam',
+										label: 'Mark as spam',
+										disabled,
+										run: () =>
+											triageListedMessage(
+												messageId,
+												{ classification: 'spam' },
+												{ classification },
+											),
+									},
+								]),
+					]
+				: []
+		return [
+			...triage,
+			{
+				id: 'delete',
+				label: 'Delete…',
+				danger: true,
+				disabled,
+				run: () =>
+					setDeleteRequest({
+						id: messageId,
+						subject: listed.subject || '(no subject)',
+					}),
+			},
+		]
 	}
 
 	function blockSelectedSender() {
@@ -627,6 +746,7 @@ export function AccountEmailPage({
 							visibilityKey: 'inbox',
 							exportName: 'inbox',
 						}}
+						rowActions={(row) => listedMessageActions(row.id)}
 						rows={data.messages.map((emailMessage) => ({
 							id: emailMessage.id,
 							href: emailRoute.buildDetailHref(
@@ -791,6 +911,32 @@ export function AccountEmailPage({
 								: null
 						}
 					/>
+					<Dialog
+						open={deleteRequest !== null}
+						onClose={() => setDeleteRequest(null)}
+						role="alertdialog"
+						title="Delete this message?"
+						description={`"${deleteRequest?.subject ?? ''}" will be permanently deleted.`}
+					>
+						<DialogActions>
+							<Button
+								type="button"
+								variant="secondary"
+								onClick={() => setDeleteRequest(null)}
+							>
+								Cancel
+							</Button>
+							<Button
+								type="button"
+								variant="danger"
+								onClick={() => {
+									if (deleteRequest) void deleteListedMessage(deleteRequest.id)
+								}}
+							>
+								Delete
+							</Button>
+						</DialogActions>
+					</Dialog>
 					<PageSection
 						query={emailUsageQuery(actorKey, org)}
 						label="Email usage"

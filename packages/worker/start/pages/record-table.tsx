@@ -31,8 +31,17 @@ import {
 } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
+import { renderIcon } from '../components/icon.tsx'
+import {
+	ContextMenuButton,
+	ContextMenuSurface,
+	type ContextAction,
+} from '../components/context-menu-surface.tsx'
+import { writeClipboardText } from '#client/clipboard.ts'
+import { toast } from '#client/toast.ts'
 import {
 	colors,
+	radius,
 	spacing,
 	transitions,
 	typography,
@@ -197,6 +206,13 @@ type RecordTableProps = {
 	 * than the row, not a richer view of it.
 	 */
 	record?: Slot
+	/**
+	 * What a reader can do to one row without opening it. Shows a trailing menu
+	 * button, and the same menu on right-click, long press, and Shift+F10. Rows
+	 * with an `href` also get "Open in new tab" and "Copy link", because the menu
+	 * replaces the browser's own.
+	 */
+	rowActions?: (row: RecordTableRow) => Array<ContextAction>
 	/** Collection controls: search, filters, the sort select. */
 	toolbar?: Slot
 	countLabel?: string
@@ -368,6 +384,14 @@ const cardFallbackCss: CSSObject = {
 		marginBottom: spacing.xs,
 	},
 	'& td[data-primary]::before': { content: 'none' },
+	'& tbody tr[data-row-menu]': { position: 'relative' },
+	'& td[data-row-actions]': {
+		position: 'absolute',
+		top: spacing.xs,
+		right: spacing.xs,
+		padding: 0,
+	},
+	'& tr[data-row-menu] > td[data-primary]': { paddingRight: spacing['2xl'] },
 	'& tr[data-record-row] > td': { padding: 0 },
 	'& tr[data-record-row] > td::before': { content: 'none' },
 }
@@ -399,6 +423,34 @@ const rowCss: CSSObject = {
 	[hoverMq]: {
 		'&:not([data-selected]):hover': { backgroundColor: colors.background },
 	},
+}
+
+const rowActionsCellCss: CSSObject = {
+	...cellCss,
+	width: '2.75rem',
+	padding: `0 ${spacing.xs}`,
+	textAlign: 'right',
+}
+
+const rowMenuButtonCss: CSSObject = {
+	display: 'inline-grid',
+	placeItems: 'center',
+	width: '1.75rem',
+	height: '1.75rem',
+	padding: 0,
+	border: 0,
+	borderRadius: radius.sm,
+	background: 'transparent',
+	color: colors.textMuted,
+	cursor: 'pointer',
+	[hoverMq]: {
+		'&:hover': { background: colors.primarySoftest, color: colors.text },
+	},
+	'&:focus-visible': {
+		outline: `2px solid ${colors.primary}`,
+		outlineOffset: '-2px',
+	},
+	'@media (pointer: coarse)': { width: '2.75rem', height: '2.75rem' },
 }
 
 const primaryCellCss: CSSObject = {
@@ -503,6 +555,8 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 	onNavigate?: RecordTableProps['onNavigate']
 	pointerHover?: boolean
 	selectionCell?: Slot
+	/** Names the row's menu button; omitted when the table has no row menu. */
+	menuLabel?: string
 }) {
 	const {
 		row,
@@ -518,11 +572,13 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 		onNavigate,
 		pointerHover,
 		selectionCell,
+		menuLabel,
 	} = input
 	const virtualMode = virtualIndex !== undefined
 	return (
 		<tr
 			{...row.attributes}
+			data-row-menu={menuLabel === undefined ? undefined : row.id}
 			data-index={virtualIndex}
 			ref={measureElement}
 			aria-rowindex={virtualIndex === undefined ? undefined : virtualIndex + 2}
@@ -604,9 +660,40 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 					</td>
 				)
 			})}
+			{menuLabel === undefined ? null : (
+				<td css={rowActionsCellCss} data-row-actions="">
+					<ContextMenuButton label={menuLabel} css={rowMenuButtonCss}>
+						{renderIcon('dots-horizontal', { size: '1rem' })}
+					</ContextMenuButton>
+				</td>
+			)}
 		</tr>
 	)
 })
+
+function rowLinkActions(href: string): Array<ContextAction> {
+	return [
+		{
+			id: 'open-in-new-tab',
+			label: 'Open in new tab',
+			run: () => {
+				window.open(href, '_blank', 'noopener')
+			},
+		},
+		{
+			id: 'copy-link',
+			label: 'Copy link',
+			run: async () => {
+				try {
+					await writeClipboardText(new URL(href, window.location.href).href)
+					toast.success('Link copied.')
+				} catch {
+					toast.error('Could not copy the link.')
+				}
+			},
+		},
+	]
+}
 
 export function RecordTable(props: RecordTableProps) {
 	const id = useId()
@@ -686,7 +773,29 @@ export function RecordTable(props: RecordTableProps) {
 
 		const selectedId = resolved.selectedId
 		const hasSelection = Boolean(props.dataControls?.selection)
-		const colSpan = columns.length + Number(hasSelection)
+		const rowActions = props.rowActions
+		const colSpan =
+			columns.length + Number(hasSelection) + Number(Boolean(rowActions))
+		const primaryKey = props.columns.find((column) => column.primary)?.key
+		const rowName = (row: RecordTableRow) => {
+			if (row.selectionLabel) return row.selectionLabel
+			const value = primaryKey
+				? (row.values?.[primaryKey] ?? row.cells[primaryKey])
+				: undefined
+			return typeof value === 'string' && value ? value : 'this row'
+		}
+		const actionsForRow = (target: Element) => {
+			const rowId =
+				target.closest<HTMLElement>('[data-row-menu]')?.dataset.rowMenu
+			const row = rows.find((item) => item.id === rowId)
+			if (!row || !rowActions) return
+			const actions = rowActions(row)
+			return [
+				...actions.filter((action) => !action.danger),
+				...(row.href ? rowLinkActions(row.href) : []),
+				...actions.filter((action) => action.danger),
+			]
+		}
 		const selectable = mode !== 'none'
 		// `expand` must not cap the list: the record renders inside the
 		// scroller, so a max-height traps it in a nested scroll you have to
@@ -814,6 +923,14 @@ export function RecordTable(props: RecordTableProps) {
 								</th>
 							)
 						})}
+						{rowActions ? (
+							<th
+								css={[headCellCss, { width: rowActionsCellCss.width }]}
+								scope="col"
+							>
+								<span css={visuallyHiddenCss}>Actions</span>
+							</th>
+						) : null}
 					</tr>
 				</thead>
 				<tbody>
@@ -880,6 +997,11 @@ export function RecordTable(props: RecordTableProps) {
 								onFocusRow={virtualMode ? setFocusedId : undefined}
 								pointerHover={props.pointerHover}
 								onNavigate={onNavigate}
+								menuLabel={
+									rowActions && row.id !== recordTableCreateId
+										? `Actions for ${rowName(row)}`
+										: undefined
+								}
 								selectionCell={
 									hasSelection ? (
 										<td css={cellCss}>
@@ -1118,7 +1240,7 @@ export function RecordTable(props: RecordTableProps) {
 										alignItems: 'center',
 									},
 									'& tbody tr > td': { gridColumn: 2 },
-									'& tbody tr > td:not([data-label])': {
+									'& tbody tr > td:not([data-label], [data-row-actions])': {
 										gridColumn: 1,
 										gridRow: '1 / span 8',
 										alignSelf: 'start',
@@ -1228,7 +1350,16 @@ export function RecordTable(props: RecordTableProps) {
 										: null),
 								}}
 							>
-								{table}
+								{rowActions ? (
+									<ContextMenuSurface
+										label="Row actions"
+										resolve={actionsForRow}
+									>
+										{table}
+									</ContextMenuSurface>
+								) : (
+									table
+								)}
 							</div>
 						)}
 					</div>

@@ -1,0 +1,84 @@
+import { randomUUID } from 'node:crypto'
+import type { Page } from '@playwright/test'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+
+async function deliverMail(page: Page, to: string, subject: string) {
+	const from = 'sender@example.com'
+	const query = new URLSearchParams({ from, to })
+	const response = await page.request.post(
+		`/cdn-cgi/handler/email?${query.toString()}`,
+		{
+			headers: { 'content-type': 'message/rfc822' },
+			data: [
+				`From: Sender <${from}>`,
+				`To: <${to}>`,
+				`Subject: ${subject}`,
+				`Message-ID: <${randomUUID()}@example.com>`,
+				'',
+				'Hello.',
+			].join('\r\n'),
+		},
+	)
+	expect(response.ok(), await response.text()).toBe(true)
+}
+
+test('inbox rows can be triaged from their menu without opening them', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `row-menu-${randomUUID().slice(0, 8)}`
+	const user = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await login({ ...user, mode: 'login' })
+	const inboxPath = `/@${username}/-/email`
+	await page.goto(inboxPath)
+	await waitForClientHydration(page)
+	const address = await page
+		.getByText(new RegExp(`^${username}@`))
+		.first()
+		.innerText()
+	await deliverMail(page, address, 'First message')
+	await deliverMail(page, address, 'Second message')
+
+	await page.goto(`${inboxPath}?view=all`)
+	await waitForClientHydration(page)
+	const table = page.getByRole('table', { name: 'Inbox messages' })
+	const first = table.getByRole('row', { name: /First message/ })
+	const second = table.getByRole('row', { name: /Second message/ })
+	const menu = page.getByRole('menu', { name: 'Row actions' })
+	await expect(first).toBeVisible()
+
+	// The button and a right-click open the same menu.
+	await first.getByRole('button', { name: 'Actions for First message' }).click()
+	await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+	await expect(first.getByText('Archived', { exact: true })).toBeVisible()
+	await page.getByRole('button', { name: 'Undo' }).click()
+	await expect(first.getByText('Archived', { exact: true })).toHaveCount(0)
+
+	await second.getByText('sender@example.com').click({ button: 'right' })
+	await menu.getByRole('menuitem', { name: 'Mark as spam' }).click()
+	await expect(second.getByText('Spam', { exact: true })).toBeVisible()
+	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
+
+	// The keyboard opens it from the focused row link.
+	await first.getByRole('link').focus()
+	await page.keyboard.press('Shift+F10')
+	await expect(menu.getByRole('menuitem', { name: 'Copy link' })).toBeVisible()
+	// Delete asks first, then leaves the reader on the list.
+	await menu.getByRole('menuitem', { name: 'Delete…' }).click()
+	const confirm = page.getByRole('alertdialog', {
+		name: 'Delete this message?',
+	})
+	await confirm.getByRole('button', { name: 'Cancel' }).click()
+	await expect(confirm).toBeHidden()
+	await expect(first).toBeVisible()
+	await first.getByRole('button', { name: 'Actions for First message' }).click()
+	await menu.getByRole('menuitem', { name: 'Delete…' }).click()
+	await confirm.getByRole('button', { name: 'Delete' }).click()
+	await expect(first).toHaveCount(0)
+	await expect(second).toBeVisible()
+	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
+})
