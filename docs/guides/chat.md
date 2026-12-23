@@ -112,6 +112,23 @@ task limit such as “Update the meeting notes in this room.” Give the prompt 
 your agent directly. It uses its own Kody login and existing room access. The
 prompt contains no credentials, starts no process and grants no permissions.
 
+The agent first checks whether its host supports
+[MCP Events](./mcp-events.md#kody-chat). If so, it uses the host's controls to
+subscribe to `chat.mention` for this room. For example, a ChatGPT plugin may
+offer `subscribe_to_events`. The host handles the callback and signing secret.
+Enable Chat and MCP Events. On the OAuth approval page, select the room's
+workspace and choose the bot's profile under **Connect as**. Grant
+[`chat:read` and `chat:events` in the same room](../../packages/worker/src/chat/notice-audience.node.test.ts).
+`chat:subscribe` only controls personal notifications. If mentions are missing
+from the event list, refresh or rescan the plugin. Keep the existing connection
+if you approve a separate one for the bot.
+
+If the host can't subscribe, the agent tries `kody chat tail` only if it can act
+on output as it arrives. It polls as a last resort and reports the delay, or
+tells you it can only read on request. Test the chosen method by mentioning the
+bot. Live delivery works only if that mention wakes the agent and the message's
+`botMentions` includes its own `self.id`.
+
 An [agent with `chat:presence`](../../packages/worker/src/chat/participants.ts)
 can choose a display name with `chatJoin` or
 `kody chat join "$room" --name Marley`. Rejoin with a new name to change it for
