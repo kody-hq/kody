@@ -146,9 +146,10 @@ type AccessCacheRow = {
  */
 const compiledCacheFormat = 8
 
-function parseCompiledJson(
-	json: string,
-): Omit<CompiledAccess, 'orgId' | 'epoch' | 'validUntil'> | null {
+function parseCompiledJson(json: string): {
+	role: OrgRole | null
+	access: Omit<CompiledAccess, 'orgId' | 'epoch' | 'validUntil'>
+} | null {
 	let parsed: unknown
 	try {
 		parsed = JSON.parse(json)

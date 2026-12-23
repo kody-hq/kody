@@ -445,18 +445,19 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 
 	// A cached entry at the same epoch must never carry permissions across a
 	// different live role (Admin -> Member, Billing -> Member, Member -> Admin).
+	const orgId = ownerIdFromStored(ownerId)
 	const demotedCompiled = await compileAccessForActor({
 		db,
-		orgId: ownerId,
+		orgId,
 		userId: adminId,
 		role: 'member',
 	})
 	expect(demotedCompiled.isAdmin).toBeUndefined()
-	expect(demotedCompiled.orgPermissions.has('member:manage')).toBe(false)
+	expect(demotedCompiled.orgPermissions.has('member:write')).toBe(false)
 
 	const billingCompiled = await compileAccessForActor({
 		db,
-		orgId: ownerId,
+		orgId,
 		userId: adminId,
 		role: 'billing',
 	})
@@ -464,7 +465,7 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 
 	const afterBillingDemoted = await compileAccessForActor({
 		db,
-		orgId: ownerId,
+		orgId,
 		userId: adminId,
 		role: 'member',
 	})
@@ -472,7 +473,7 @@ test('team Admins honor direct file grants inside a restricted folder and respec
 
 	const repromotedCompiled = await compileAccessForActor({
 		db,
-		orgId: ownerId,
+		orgId,
 		userId: adminId,
 		role: 'admin',
 	})

@@ -196,7 +196,10 @@ function classifyProbeError(
 			transientD1Overload: false,
 		}
 	}
-	if (error instanceof SyntaxError) {
+	if (
+		error instanceof SyntaxError ||
+		(error instanceof Error && error.name === 'ZodError')
+	) {
 		return {
 			category: 'invalid_response',
 			phase,
@@ -254,6 +257,17 @@ function checkD1Overload(
 	throw new TransientD1ProbeError(retryAfterSeconds, correlationId, phase)
 }
 
+function isJsonRpcRequestPost(init?: RequestInit) {
+	if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return false
+	if (typeof init?.body !== 'string') return false
+	try {
+		const parsed: unknown = JSON.parse(init.body)
+		return Boolean(parsed && typeof parsed === 'object' && 'id' in parsed)
+	} catch {
+		return false
+	}
+}
+
 function validateOrigin(origin: string) {
 	const resolved = new URL(origin)
 	if (resolved.origin !== origin || resolved.protocol !== 'https:') {
@@ -284,9 +298,8 @@ async function readMcpProbe(
 				redirect: 'error',
 			},
 			fetch: async (resource, init) => {
-				const method = (init?.method ?? 'GET').toUpperCase()
-				const isPost = method === 'POST'
-				if (isPost) {
+				const isRequest = isJsonRpcRequestPost(init)
+				if (isRequest) {
 					lastCorrelationId = undefined
 					lastHttpStatus = undefined
 				}
@@ -296,7 +309,7 @@ async function readMcpProbe(
 						? AbortSignal.any([signal, init.signal])
 						: signal,
 				})
-				if (isPost) {
+				if (isRequest) {
 					lastCorrelationId = readCorrelationId(response.headers)
 					if (!response.ok) lastHttpStatus = response.status
 					checkD1Overload(response, lastCorrelationId, phase)
