@@ -311,10 +311,18 @@ it until the pointer or focus leaves.
   never show it.
 - `CopyTextButton` takes `tooltip={{ id, text }}` instead.
 
-For editor controls inside a scrolling panel, use `ControlTooltip` from
+For controls inside a scrolling panel, use `ControlTooltip` from
 `start/components/control-tooltip.tsx`. It renders the hint outside the panel so
-it stays visible at the edge. Keeping it separate lets pages with simple hints
-skip the popup code.
+it stays visible at the edge. The hint opens below the control by default. Use
+`side="right"` for a vertical column of controls.
+
+## Workspace switcher
+
+`WorkspaceSwitcher` and `OrganizationRail` share the current workspace,
+destinations and invite count. At 1,280px and wider, people who belong to at
+least three organizations get a column of tiles beside the sidebar. The personal
+workspace counts toward three. Guest access does not. Keep the drawer switcher
+available on mobile.
 
 ## Tabs
 

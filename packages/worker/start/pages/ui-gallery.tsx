@@ -73,7 +73,14 @@ import {
 	WorkspaceUploads,
 	type UploadJob,
 } from '../components/workspace-uploads.tsx'
-import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
+import {
+	OrganizationRail,
+	organizationRailMq,
+} from '../components/organization-rail.tsx'
+import {
+	WorkspaceSwitcher,
+	type WorkspaceSwitcherData,
+} from '../components/workspace-switcher.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -157,6 +164,35 @@ function GalleryPackageAccess({
 			emptyText="No packages selected yet."
 		/>
 	)
+}
+
+const galleryWorkspace: WorkspaceSwitcherData = {
+	currentSlug: 'gallery-member',
+	organizations: [
+		{
+			slug: 'gallery-member',
+			displayName: null,
+			role: 'owner',
+			personal: true,
+		},
+		{
+			slug: 'gallery-team',
+			displayName: 'Gallery Team',
+			role: 'member',
+			personal: false,
+		},
+		{
+			slug: 'example',
+			displayName: 'Example',
+			role: 'owner',
+			personal: false,
+			avatarUrl: '/images/kody-app-icon.png',
+		},
+	],
+	inviteCount: 0,
+	username: 'gallery-member',
+	displayName: 'Gallery Member',
+	avatarUrl: null,
 }
 
 /**
@@ -617,33 +653,25 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'workspace-switcher',
 		title: 'Workspace switcher',
 		render: () => (
-			<GalleryRow label="mobile drawer">
-				<details open>
-					<summary>Workspace navigation</summary>
-					<WorkspaceSwitcher
-						placement="drawer"
-						currentSlug="gallery-member"
-						organizations={[
-							{
-								slug: 'gallery-member',
-								displayName: null,
-								role: 'owner',
-								personal: true,
-							},
-							{
-								slug: 'gallery-team',
-								displayName: 'Gallery Team',
-								role: 'member',
-								personal: false,
-							},
-						]}
-						inviteCount={0}
-						username="gallery-member"
-						displayName="Gallery Member"
-						avatarUrl={null}
-					/>
-				</details>
-			</GalleryRow>
+			<>
+				<GalleryRow label="mobile drawer">
+					<details open>
+						<summary>Workspace navigation</summary>
+						<WorkspaceSwitcher {...galleryWorkspace} placement="drawer" />
+					</details>
+				</GalleryRow>
+				<div
+					css={{ display: 'none', [organizationRailMq]: { display: 'block' } }}
+				>
+					<GalleryRow label="wide screen">
+						<div css={{ height: 300 }}>
+							<OrganizationRail
+								data={{ ...galleryWorkspace, currentSlug: 'gallery-team' }}
+							/>
+						</div>
+					</GalleryRow>
+				</div>
+			</>
 		),
 	},
 	{

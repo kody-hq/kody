@@ -75,6 +75,13 @@ export function useWorkspaceRail() {
 		clearTimeout(entering.current)
 		clearTimeout(leaving.current)
 	}
+	function previewOnHover(event: PointerEvent<HTMLElement>) {
+		if (event.pointerType === 'touch') return
+		cancel()
+		if (compact && pointerInside.current) {
+			entering.current = setTimeout(() => setPreview(true), 150)
+		}
+	}
 	function closeLater() {
 		clearTimeout(entering.current)
 		clearTimeout(leaving.current)
@@ -121,6 +128,8 @@ export function useWorkspaceRail() {
 		expanded: !compact || preview,
 		element,
 		toggle,
+		// Let people press Expand without the flyout replacing it under the pointer.
+		expandBehavior: { onPointerEnter: cancel, onPointerLeave: previewOnHover },
 		mode,
 		setMode: (value: SidebarMode) => {
 			cancel()
@@ -139,8 +148,7 @@ export function useWorkspaceRail() {
 			onPointerEnter: (event: PointerEvent<HTMLElement>) => {
 				if (event.pointerType === 'touch') return
 				pointerInside.current = true
-				cancel()
-				if (compact) entering.current = setTimeout(() => setPreview(true), 150)
+				previewOnHover(event)
 			},
 			onPointerLeave: () => {
 				pointerInside.current = false
@@ -149,8 +157,8 @@ export function useWorkspaceRail() {
 			onPointerDownCapture: () => {
 				pointerFocus.current = true
 			},
-			onFocusCapture: (_event: FocusEvent<HTMLElement>) => {
-				if (skipFocus.current) return
+			onFocusCapture: (event: FocusEvent<HTMLElement>) => {
+				if (skipFocus.current || event.target === toggle.current) return
 				if (compact && !pointerFocus.current) {
 					cancel()
 					setPreview(true)

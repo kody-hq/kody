@@ -9,7 +9,10 @@ import { appShellForMatches } from '../app-shell.ts'
 import type { CSSObject } from '@emotion/react'
 import { useContext, type ReactNode, type FormEvent, type Ref } from 'react'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
-import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
+import {
+	WorkspaceSwitcher,
+	type WorkspaceSwitcherData,
+} from '../components/workspace-switcher.tsx'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
 import { organizationsWithSignupFallback } from '#universal/org-pages.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -218,13 +221,10 @@ export function AccountManagementShell(props: AccountManagementShellProps) {
 }
 
 export function ShellWorkspaceSwitcher({
-	navigation,
+	data,
 }: {
-	navigation: MatchedPageNavigation
+	data: WorkspaceSwitcherData
 }) {
-	const session = useShellData().session
-	const rail = pageRail({ session, navigation })
-	if (navigation.rail === 'admin' || !rail.workspaceSwitcher) return null
 	return (
 		<div
 			data-rail-switcher
@@ -236,25 +236,25 @@ export function ShellWorkspaceSwitcher({
 				[accountManagementNarrowMq]: { display: 'none' },
 			}}
 		>
-			<WorkspaceSwitcher {...rail.workspaceSwitcher} placement="rail" />
+			<WorkspaceSwitcher {...data} placement="rail" />
 		</div>
 	)
 }
 
 export function ShellNavigation({
 	navigation,
-	separateWorkspaceSwitcher = false,
+	shellRail,
 	mobileFooter,
 }: {
 	navigation?: MatchedPageNavigation
-	separateWorkspaceSwitcher?: boolean
+	shellRail?: ReturnType<typeof pageRail>
 	mobileFooter?: ReactNode
 } = {}) {
 	const session = useShellData().session
 	const context = useRouteContext({ strict: false })
 	const pageNavigation = navigation ?? context.pageNavigation
 	const admin = pageNavigation?.rail === 'admin'
-	const rail = pageRail({ session, navigation: pageNavigation })
+	const rail = shellRail ?? pageRail({ session, navigation: pageNavigation })
 	const isMember = rail.groups.some((group) =>
 		group.items.some((item) => item.id === 'library'),
 	)
@@ -294,11 +294,9 @@ export function ShellNavigation({
 				workspaceSwitcher={admin ? undefined : rail.workspaceSwitcher}
 				// Rail copy lives in ShellWorkspaceSwitcher above the scroll region;
 				// keep the drawer copy so narrow viewports still get a switcher.
-				workspaceSwitcherPlacement={
-					separateWorkspaceSwitcher ? 'drawer' : 'both'
-				}
+				workspaceSwitcherPlacement={shellRail ? 'drawer' : 'both'}
 				label={admin ? 'Admin sections' : rail.label}
-				heading={admin || separateWorkspaceSwitcher ? undefined : rail.heading}
+				heading={admin || shellRail ? undefined : rail.heading}
 				groups={
 					admin
 						? [
@@ -407,7 +405,7 @@ function railLinkGroups(
 	}))
 }
 
-function pageRail(input: {
+export function pageRail(input: {
 	session: SessionInfo | null
 	navigation: MatchedPageNavigation | undefined
 }) {
