@@ -5,7 +5,9 @@ import {
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
-import type { ReactNode } from 'react'
+import { Fragment, useContext, type ReactNode } from 'react'
+import { WorkspaceGuideContext } from '../workspace-guide.ts'
+import { NavigationTip } from './workspace-navigation-guide.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
@@ -31,6 +33,7 @@ import {
 export const accountManagementNarrowMq = '@media (max-width: 600px)'
 
 type AccountManagementLinkNavItem = {
+	id?: string
 	href: string
 	label: string
 	active: boolean
@@ -121,12 +124,13 @@ function renderRailHeading(heading: AccountManagementLinkNavProps['heading']) {
 function renderRailGroups(
 	groups: Array<AccountManagementLinkNavGroup>,
 	linkCss: CSSObject,
+	target?: string,
 ) {
 	return groups.map((group, index) =>
 		group.disclosureIcon ? (
 			<details
 				key={group.label}
-				open={group.items.some((item) => item.active)}
+				open={group.label === target || group.items.some((item) => item.active)}
 				css={{
 					'& > summary': {
 						...linkCss,
@@ -155,6 +159,7 @@ function renderRailGroups(
 						{renderIcon('chevron-right', { size: '0.8rem' })}
 					</span>
 				</summary>
+				{target === group.label ? <NavigationTip /> : null}
 				<div>{renderAccountNavLinks(group.items, linkCss)}</div>
 			</details>
 		) : (
@@ -192,7 +197,7 @@ function renderRailGroups(
 						{group.note}
 					</p>
 				) : null}
-				{renderAccountNavLinks(group.items, linkCss)}
+				{renderAccountNavLinks(group.items, linkCss, target)}
 			</div>
 		),
 	)
@@ -290,47 +295,52 @@ const accountMobileMenuCurrentCss: CSSObject = {
 function renderAccountNavLinks(
 	items: Array<AccountManagementLinkNavItem>,
 	linkCss: CSSObject,
+	target?: string,
 ) {
 	return items.map((item) => (
-		<SiteLink
-			key={item.href}
-			href={item.href}
-			resetScroll={item.mark ? true : undefined}
-			aria-current={item.active ? 'page' : undefined}
-			css={linkCss}
-		>
-			{item.mark ? (
-				<IdentityIconMark
-					name={item.mark.name}
-					iconUrl={item.mark.iconUrl}
-					size="rail"
-				/>
-			) : item.icon ? (
-				renderIcon(item.icon, { size: '1.05em' })
-			) : null}
-			<span
-				data-rail-label
-				css={
-					item.mark
-						? {
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
-							}
-						: undefined
-				}
-				title={item.mark?.name}
+		<Fragment key={item.href}>
+			<SiteLink
+				href={item.href}
+				resetScroll={item.mark ? true : undefined}
+				aria-current={item.active ? 'page' : undefined}
+				css={linkCss}
 			>
-				{item.label}
-				{item.experiment ? (
-					<ExperimentBadge id={`experiment-rail-${item.href}`} superscript />
+				{item.mark ? (
+					<IdentityIconMark
+						name={item.mark.name}
+						iconUrl={item.mark.iconUrl}
+						size="rail"
+					/>
+				) : item.icon ? (
+					renderIcon(item.icon, { size: '1.05em' })
 				) : null}
-			</span>
-		</SiteLink>
+				<span
+					data-rail-label
+					css={
+						item.mark
+							? {
+									overflow: 'hidden',
+									textOverflow: 'ellipsis',
+									whiteSpace: 'nowrap',
+								}
+							: undefined
+					}
+					title={item.mark?.name}
+				>
+					{item.label}
+					{item.experiment ? (
+						<ExperimentBadge id={`experiment-rail-${item.href}`} superscript />
+					) : null}
+				</span>
+			</SiteLink>
+			{target && item.id === target ? <NavigationTip /> : null}
+		</Fragment>
 	))
 }
 
 export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
+	const guide = useContext(WorkspaceGuideContext)
+	const target = guide?.step?.target
 	const closeOnNavigation = useCloseOnNavigation(closeDetails)
 	{
 		const current = props.groups
@@ -379,11 +389,15 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 						) : (
 							renderRailHeading(props.heading)
 						)}
-						{renderRailGroups(props.groups, accountNavLinkCss)}
+						{renderRailGroups(props.groups, accountNavLinkCss, target)}
 					</div>
 				</nav>
 				<details
 					css={accountMobileMenuCss}
+					open={target ? true : undefined}
+					onToggle={(event) => {
+						if (target && !event.currentTarget.open) guide?.show(null)
+					}}
 					ref={closeOnNavigation}
 					onClickCapture={closeDetailsOnLinkClick}
 				>
@@ -404,7 +418,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 									placement="drawer"
 								/>
 							) : null}
-							{renderRailGroups(props.groups, accountMobileNavLinkCss)}
+							{renderRailGroups(props.groups, accountMobileNavLinkCss, target)}
 						</nav>
 						{props.mobileFooter}
 					</div>

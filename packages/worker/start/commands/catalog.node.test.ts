@@ -1,3 +1,4 @@
+import { rankCommands } from './model.ts'
 import { expect, it } from 'vitest'
 import { navigationHotkeys } from './hotkeys.ts'
 import { commandCatalog } from './catalog.ts'
@@ -87,4 +88,32 @@ it('keeps every keyboard destination available after menu labels change', () => 
 	)
 	for (const [, label] of navigationHotkeys)
 		expect(pages.map((item) => item.title)).toContain(label)
+})
+
+it('finds renamed pages and moved tabs by the previous sidebar headings', () => {
+	const session = parseSessionInfo({
+		ok: true,
+		session: {
+			email: 'test@example.com',
+			username: 'test',
+			roles: [],
+			organizations: [
+				{ slug: 'test', displayName: 'Test', role: 'owner', personal: true },
+			],
+		},
+	})
+	const pages = commandCatalog(session, 'test', '/@test/-/home').filter(
+		(c) => c.kind === 'page',
+	)
+	for (const [query, title] of [
+		['email', 'Inbox'],
+		['memories', 'Memory'],
+		['build apps', 'Apps'],
+		['agents & data skills', 'Skills'],
+		['organization billing', 'Billing'],
+		['credentials integrations', 'Integrations'],
+		['activity waiting', 'Waiting'],
+	] as const) {
+		expect(rankCommands(pages, query, {}).map((c) => c.title)).toContain(title)
+	}
 })

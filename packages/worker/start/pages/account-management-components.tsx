@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { NavigationReference } from './workspace-navigation-guide.tsx'
 import { useWorkspaceShortcuts } from '../workspace-history.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
@@ -287,6 +288,7 @@ export function ShellNavigation({
 				},
 			}}
 		>
+			{isMember ? <NavigationReference groups={rail.groups} /> : null}
 			<AccountManagementLinkNav
 				mobileFooter={mobileFooter}
 				workspaceSwitcher={admin ? undefined : rail.workspaceSwitcher}
@@ -393,6 +395,7 @@ function railLinkGroups(
 					}))
 				: [
 						{
+							id: item.id,
 							href: item.href,
 							label: item.label,
 							icon: item.icon,

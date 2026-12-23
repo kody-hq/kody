@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { WorkspaceWelcome } from './workspace-navigation-guide.tsx'
 import { articleMeasure } from '#universal/styles/style-primitives.ts'
 import { useState } from 'react'
 import {
@@ -272,6 +273,7 @@ export function WorkspaceHome({
 							</Button>
 						}
 					/>
+					<WorkspaceWelcome />
 					{pinned.length ? (
 						<Stack gap="sm">
 							<h2 css={sectionTitle}>Pinned</h2>

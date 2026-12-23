@@ -433,3 +433,66 @@ test('a first project leads into a real library, including tools without apps', 
 	await main.getByRole('button', { name: 'Unpin Receipt matching' }).click()
 	await expect(rail.getByRole('group', { name: 'Pinned' })).toHaveCount(0)
 })
+
+for (const width of [390, 800, 1280]) {
+	test(
+		'the navigation tour follows the live sidebar at width ' + width,
+		async ({ page, login, seedE2eUser }, testInfo) => {
+			const user = await seedE2eUser({
+				username: 'tour-' + randomUUID().slice(0, 8),
+			})
+			await page.setViewportSize({ width, height: 844 })
+			await login({ ...user, mode: 'login' })
+			const base = '/@' + user.username + '/-/'
+			await page.goto(base + 'overview')
+			await waitForClientHydration(page)
+			const welcome = page.getByRole('region', {
+				name: 'Meet your new workspace',
+			})
+			await expect(welcome).toBeVisible()
+			await page.screenshot({ path: testInfo.outputPath('welcome.png') })
+			await welcome.getByRole('button', { name: 'Show me around' }).click()
+			const step = (label: string) =>
+				page.getByRole('dialog', { name: label + ' tour step' })
+			await expect(step('Home')).toBeInViewport()
+			await step('Home').getByRole('button', { name: 'Next' }).click()
+			await step('Library').getByRole('button', { name: 'Next' }).click()
+			await expect(step('Connections')).toBeInViewport()
+			await expect(
+				page.getByRole('link', { name: 'Credentials', exact: true }),
+			).toBeVisible()
+			await page.screenshot({ path: testInfo.outputPath('tour.png') })
+			await step('Connections').getByRole('button', { name: 'Back' }).click()
+			await step('Library').getByRole('button', { name: 'Next' }).click()
+			await step('Connections').getByRole('button', { name: 'Next' }).click()
+			await step('Runs & activity')
+				.getByRole('button', { name: 'Done' })
+				.click()
+			await expect(welcome).toHaveCount(0)
+			await page.reload()
+			await waitForClientHydration(page)
+			await expect(welcome).toHaveCount(0)
+			const drawer = page.locator('[data-account-navigation] > details')
+			if (width === 390) await drawer.locator(':scope > summary').click()
+			const help = page.getByRole('button', { name: 'Where did things move?' })
+			await help.click()
+			const reference = page.getByRole('dialog', {
+				name: 'Where did things move?',
+			})
+			await expect(
+				reference.getByRole('link', { name: 'Inbox' }),
+			).toHaveAttribute('href', base + 'email')
+			await expect(
+				reference.getByRole('link', { name: 'Give feedback' }),
+			).toHaveAttribute('href', '/account/feedback')
+			await page.screenshot({ path: testInfo.outputPath('reference.png') })
+			await reference.getByRole('button', { name: 'Show me around' }).click()
+			await step('Home').getByRole('button', { name: 'Skip' }).click()
+			await expect(step('Home')).toHaveCount(0)
+			if (width === 390) await drawer.locator(':scope > summary').click()
+			await help.click()
+			await reference.getByRole('link', { name: 'Jobs', exact: true }).click()
+			await expect(page).toHaveURL(base + 'jobs')
+		},
+	)
+}

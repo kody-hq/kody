@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { routes } from '#universal/routes.ts'
+import { WorkspaceGuideContext, useWorkspaceGuide } from '../workspace-guide.ts'
 import { WorkspaceUploads } from './workspace-uploads.tsx'
 import { Button } from './button.tsx'
 import { useWorkspaceRail } from './use-workspace-rail.ts'
@@ -27,6 +29,18 @@ export function WorkspaceLayout() {
 	const { session } = useShellData()
 	const matches = useMatches()
 	const navigation = workspaceLayoutNavigation(matches, session)
+	const guide = useWorkspaceGuide(
+		session?.username ?? '',
+		matches.at(-1)?.pathname ?? '',
+	)
+	const expanded = rail.expanded || Boolean(guide.step)
+	const canTour =
+		navigation?.rail === 'workspace' &&
+		session?.organizations?.some(
+			(org) =>
+				org.role !== null &&
+				(navigation.orgSlug ? org.slug === navigation.orgSlug : org.personal),
+		)
 	const fullPanel = matches.some(
 		(match) =>
 			match.staticData.navigation?.item === 'files' ||
@@ -42,7 +56,11 @@ export function WorkspaceLayout() {
 				borderTop: `1px solid ${colors.border}`,
 				paddingTop: spacing.md,
 				fontSize: typography.fontSize.base,
-				'& a': {
+				'& a, & button': {
+					justifyContent: 'flex-start',
+					fontWeight: 400,
+					fontSize: 'inherit',
+					lineHeight: 'inherit',
 					display: 'flex',
 					alignItems: 'center',
 					gap: spacing.sm,
@@ -71,6 +89,30 @@ export function WorkspaceLayout() {
 			>
 				Resources
 			</h2>
+			{canTour ? (
+				<Button
+					variant="ghost"
+					size="sm"
+					aria-label="Where did things move?"
+					onClick={() => guide.show('reference')}
+				>
+					<span aria-hidden="true">
+						{renderIcon('information', { size: '1rem' })}
+					</span>
+					<span data-rail-label>Where did things move?</span>
+				</Button>
+			) : null}
+			{canTour ? (
+				<SiteLink
+					href={routes.accountFeedback.href()}
+					aria-label="Give feedback"
+				>
+					<span aria-hidden="true">
+						{renderIcon('message', { size: '1rem' })}
+					</span>
+					<span data-rail-label>Give feedback</span>
+				</SiteLink>
+			) : null}
 			<SiteLink href="/docs">
 				<span aria-hidden="true">{renderIcon('book', { size: '1rem' })}</span>
 				<span data-rail-label>Documentation</span>
@@ -132,10 +174,10 @@ export function WorkspaceLayout() {
 						tabIndex={-1}
 						{...rail.behavior}
 						data-rail-compact={rail.compact || undefined}
-						data-rail-expanded={rail.expanded || undefined}
+						data-rail-expanded={expanded || undefined}
 						css={{
 							position: 'sticky',
-							width: rail.expanded ? 248 : 52,
+							width: expanded ? 248 : 52,
 							overflow: 'clip',
 							transition:
 								'width 240ms cubic-bezier(.22,1,.36,1), box-shadow 240ms ease',
@@ -156,7 +198,7 @@ export function WorkspaceLayout() {
 									{ gap: 0 },
 								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"]':
 									{ paddingTop: 0, borderTop: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] a':
+								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] :is(a,button)':
 									{
 										width: 36,
 										boxSizing: 'border-box',
@@ -269,11 +311,17 @@ export function WorkspaceLayout() {
 								background: `color-mix(in srgb, ${colors.background} 60%, ${colors.surface})`,
 							},
 							borderRight: `1px solid ${colors.borderSubtle}`,
-							zIndex: rail.compact && rail.expanded ? 40 : 10,
+							zIndex: rail.compact && expanded ? 40 : 10,
 							'& [data-account-navigation]': {
 								minHeight: 0,
 								paddingTop: 0,
 							},
+							'& [data-account-nav] :is(a,summary):has(+ [data-navigation-tip])':
+								{
+									color: colors.primaryText,
+									background: colors.primarySoft,
+									boxShadow: 'inset 3px 0 ' + colors.primary,
+								},
 							'& [data-account-nav]': { width: '100%', height: 'auto' },
 							'& [data-account-nav] > div': {
 								position: 'static',
@@ -399,16 +447,18 @@ export function WorkspaceLayout() {
 								{session.featureFlags['demo-indicator'] ? (
 									<DemoIndicator />
 								) : null}
-								<ShellNavigation
-									navigation={navigation}
-									mobileFooter={
-										<>
-											{resources}
-											{adminLink}
-										</>
-									}
-									separateWorkspaceSwitcher
-								/>
+								<WorkspaceGuideContext value={canTour ? guide : null}>
+									<ShellNavigation
+										navigation={navigation}
+										mobileFooter={
+											<>
+												{resources}
+												{adminLink}
+											</>
+										}
+										separateWorkspaceSwitcher
+									/>
+								</WorkspaceGuideContext>
 								<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
 									{resources}
 								</div>
@@ -506,8 +556,7 @@ export function WorkspaceLayout() {
 									content: '""',
 									position: 'absolute',
 									insetBlock: 0,
-									insetInlineStart:
-										rail.compact && rail.expanded ? 248 - 52 : 0,
+									insetInlineStart: rail.compact && expanded ? 248 - 52 : 0,
 									transition:
 										'inset-inline-start 240ms cubic-bezier(.22,1,.36,1)',
 									'@media (prefers-reduced-motion: reduce)': {
@@ -535,7 +584,9 @@ export function WorkspaceLayout() {
 						}}
 					>
 						{session.guest ? <GuestBanner guest={session.guest} /> : null}
-						<Outlet />
+						<WorkspaceGuideContext value={canTour ? guide : null}>
+							<Outlet />
+						</WorkspaceGuideContext>
 					</main>
 				</div>
 			</WorkspaceLayoutContext>

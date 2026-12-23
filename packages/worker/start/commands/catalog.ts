@@ -1,3 +1,4 @@
+import { navigationKeywords } from '../navigation-moves.ts'
 import { orgRoleMayCreatePackages } from '#universal/org-roles.ts'
 import {
 	accountRailGroups,
@@ -66,7 +67,7 @@ export function commandCatalog(
 				)
 					? `@${slug}`
 					: 'Your account',
-				keywords: item.description,
+				keywords: navigationKeywords(item.id, item.description),
 				href: item.href,
 				kind: 'page',
 				icon: item.icon,
@@ -80,6 +81,7 @@ export function commandCatalog(
 					commands.push({
 						id: tab.href,
 						title: tab.label,
+						keywords: navigationKeywords(tab.id),
 						subtitle: `@${slug}`,
 						href: tab.href,
 						kind: 'page',
