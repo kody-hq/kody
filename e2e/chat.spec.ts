@@ -305,7 +305,9 @@ test('a partner in another workspace reviews a file, answers in real time and re
 	await expect(
 		page.getByRole('complementary', { name: 'Room participants' }),
 	).toBeVisible()
-	await page.getByRole('button', { name: 'Hide participants' }).click()
+	const hidePeople = page.getByRole('button', { name: 'Hide participants' })
+	await hidePeople.getByText('Participants', { exact: true }).click()
+	await expect(hidePeople).toHaveCount(0)
 	await page.getByRole('button', { name: 'Invite people' }).click()
 	await dialog.getByPlaceholder('@username').fill(partner.username)
 	await dialog.getByRole('button', { name: 'Invite', exact: true }).click()
@@ -497,7 +499,14 @@ test('a partner in another workspace reviews a file, answers in real time and re
 		await expect(
 			people.getByText(owner.username, { exact: true }),
 		).toBeVisible()
-		await people.getByRole('button', { name: 'Hide participants' }).click()
+		const hideMobile = people.getByRole('button', { name: 'Hide participants' })
+		const header = await hideMobile.boundingBox()
+		expect(header!.height).toBeGreaterThanOrEqual(44)
+		expect(header!.width).toBeGreaterThanOrEqual(
+			(await people.boundingBox())!.width - 4,
+		)
+		await hideMobile.click({ position: { x: header!.width - 5, y: 5 } })
+		await expect(people).toBeHidden()
 		await mobile
 			.getByRole('button', { name: /Conversation options for/ })
 			.click()

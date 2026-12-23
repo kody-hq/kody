@@ -375,21 +375,39 @@ export function Participants({
 				gridTemplateRows: 'auto minmax(0, 1fr)',
 			}}
 		>
-			<Inline css={chatHeader} justify="between" wrap={false}>
-				<h2 css={heading}>
-					Participants <span css={muted}>{participants.length}</span>
-				</h2>
+			<h2 css={heading} aria-label={`Participants ${participants.length}`}>
 				<Button
 					variant="ghost"
-					size="xs"
-					iconOnly
 					aria-label="Hide participants"
 					title="Hide participants"
 					onClick={onClose}
+					css={{
+						...chatHeader,
+						display: 'flex',
+						width: '100%',
+						borderRadius: 0,
+						gap: spacing.xs,
+						paddingBlock: 0,
+						font: 'inherit',
+						letterSpacing: 'inherit',
+						outlineOffset: -3,
+					}}
 				>
-					{renderIcon('close')}
+					<span>Participants</span>
+					<span css={{ ...muted, fontWeight: 400, lineHeight: 1 }}>
+						{participants.length}
+					</span>
+					<span
+						css={{
+							display: 'flex',
+							marginInlineStart: 'auto',
+							color: colors.textMuted,
+						}}
+					>
+						{renderIcon('close', { size: '18px' })}
+					</span>
 				</Button>
-			</Inline>
+			</h2>
 			<Stack
 				css={{
 					padding: `${spacing.sm} ${spacing.md} ${spacing.md}`,
