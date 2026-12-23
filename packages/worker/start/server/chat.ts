@@ -19,6 +19,7 @@ const operations = {
 	invite: 'chatInvite',
 	join: 'chatJoin',
 	send: 'chatSend',
+	edit: 'chatEdit',
 	react: 'chatReact',
 	answer: 'chatAnswer',
 	control: 'chatControl',
@@ -36,7 +37,7 @@ export const chatAction = createServerFn({ method: 'POST' })
 		const [
 			{ withWebsiteMutation },
 			{ callCapabilityAsWebsite },
-			{ chatDomain },
+			{ chatDomain, editChatMessage },
 			{ isMcpCallerError },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
@@ -46,7 +47,10 @@ export const chatAction = createServerFn({ method: 'POST' })
 		])
 		const { type, ...args } = data.action
 		const operation = operations[type]
-		const capability = chatDomain.capabilities.find((c) => c.name === operation)
+		const capability =
+			type === 'edit'
+				? editChatMessage
+				: chatDomain.capabilities.find((c) => c.name === operation)
 		if (!capability) throw new Error(`Missing capability ${operation}`)
 		try {
 			return await withWebsiteMutation(

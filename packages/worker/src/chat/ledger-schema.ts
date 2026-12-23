@@ -1,9 +1,9 @@
 // Keep fragment-heavy broadcasts out of the browser’s backwards transcript
-// pages. Reactions and answers are projected onto the corresponding message.
+// pages. Edits, reactions and answers are projected onto the corresponding message.
 export const transcriptFilter = `kind='control' OR (kind='message' AND json_extract(event,'$.threadId') IS NULL) OR
 	(kind='media' AND json_extract(event,'$.final')=1)`
 
-export const threadFilter = `kind IN ('message', 'reaction', 'answer') AND json_extract(event,'$.threadId') IS NOT NULL`
+export const threadFilter = `kind IN ('message', 'reaction', 'answer', 'edit') AND json_extract(event,'$.threadId') IS NOT NULL`
 
 // One row per finished linked caption stream, including an empty interruption marker.
 export const finishedCaptions = `kind='media' AND json_extract(event,'$.final')=1
@@ -40,10 +40,12 @@ export function initializeChatLedger(sql: SqlStorage) {
 		CREATE INDEX IF NOT EXISTS main_transcript ON events(sequence) WHERE ${transcriptFilter};
 		CREATE INDEX IF NOT EXISTS stream_attachment ON events(json_extract(event,'$.attachment.id')) WHERE kind='media';
 		CREATE INDEX IF NOT EXISTS finished_captions ON events(json_extract(event,'$.sourceStreamId'),sequence) WHERE ${finishedCaptions};
- CREATE INDEX IF NOT EXISTS thread_events ON events(json_extract(event,'$.threadId'),sequence) WHERE ${threadFilter};
+ DROP INDEX IF EXISTS thread_events;
+ CREATE INDEX IF NOT EXISTS thread_events_with_edits ON events(json_extract(event,'$.threadId'),sequence) WHERE ${threadFilter};
  CREATE TABLE IF NOT EXISTS threads (
  root INTEGER PRIMARY KEY, replies INTEGER NOT NULL, latest INTEGER NOT NULL UNIQUE
  );
+		CREATE TABLE IF NOT EXISTS message_edits (target INTEGER PRIMARY KEY, patch TEXT NOT NULL);
 		CREATE TABLE IF NOT EXISTS questions (
 			target INTEGER PRIMARY KEY, person TEXT NOT NULL, answer INTEGER
 		);

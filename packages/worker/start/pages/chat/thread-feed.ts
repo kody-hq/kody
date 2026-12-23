@@ -21,7 +21,9 @@ function touches(event: ChatEvent, id: number) {
 	return (
 		event.type !== 'control' &&
 		(event.threadId === id ||
-			((event.type === 'reaction' || event.type === 'answer') &&
+			((event.type === 'edit' ||
+				event.type === 'reaction' ||
+				event.type === 'answer') &&
 				event.target === id))
 	)
 }
@@ -46,7 +48,11 @@ function merge(state: ThreadState, events: Array<ChatEvent>): ThreadState {
 				event.sourceStreamId === root.streamId
 			)
 				transcripts = updateCaptions(transcripts, event)
-		} else if (event.type === 'reaction' || event.type === 'answer') {
+		} else if (
+			event.type === 'edit' ||
+			event.type === 'reaction' ||
+			event.type === 'answer'
+		) {
 			if (root.type === 'message' && event.target === root.sequence)
 				root = withLiveChanges(root, [event])
 			if (earlier && event.target === earlier.sequence)

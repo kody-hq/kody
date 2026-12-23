@@ -7,7 +7,7 @@ import type {
 	ChatMessage,
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
-import { ChatSession } from './session.ts'
+import { ChatSession, withLiveChanges } from './session.ts'
 
 const { readChat, chatAction } = vi.hoisted(() => ({
 	readChat:
@@ -705,4 +705,27 @@ test('a multi-page outage catches up in order when the replacement socket and an
 	expect(delivered).toEqual(history.map(({ sequence }) => sequence))
 	expect(session.read().connection).toBe('live')
 	expect(chatAction).toHaveBeenCalledOnce()
+})
+
+test('older live edits cannot replace a newer message revision on a history page', () => {
+	const entry = message(1, 'original')
+	const edit = {
+		type: 'edit' as const,
+		target: 1,
+		sequence: 3,
+		text: 'latest',
+		at,
+		actor: peer,
+		trust: 'untrusted' as const,
+	}
+	const revised = withLiveChanges(entry, [edit])
+	expect(revised).toMatchObject({
+		sequence: 1,
+		text: 'latest',
+		editedAt: at,
+		revision: 3,
+	})
+	expect(
+		withLiveChanges(revised, [{ ...edit, sequence: 2, text: 'older' }]),
+	).toBe(revised)
 })

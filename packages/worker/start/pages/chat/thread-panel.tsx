@@ -438,6 +438,7 @@ export function ThreadPanel({
 				</div>
 				{root ? (
 					<Composer
+						threadMessages={messages}
 						focusOnOpen={!target}
 						ref={composer}
 						snapshot={snapshot}

@@ -157,6 +157,12 @@ export const chatSendInput = chatRoomInput.extend({
 	attachments: z.array(id).min(1).max(8).optional(),
 	question: chatQuestionSchema.optional(),
 })
+export const chatEditInput = chatRoomInput.extend({
+	sequence,
+	thread_id: thread,
+	text: z.string().trim().min(1).max(16_000),
+	revision: offset,
+})
 export const chatReactInput = chatRoomInput.extend({
 	sequence,
 	emoji: z.string().trim().min(1).max(32),
@@ -274,6 +280,7 @@ export const chatActionSchema = z.discriminatedUnion('type', [
 	chatSeenInput.extend({ type: z.literal('seen') }),
 	chatActivityInput.extend({ type: z.literal('activity') }),
 	chatSendInput.extend({ type: z.literal('send') }),
+	chatEditInput.extend({ type: z.literal('edit') }),
 	chatReactInput.extend({ type: z.literal('react') }),
 	chatAnswerInput.extend({ type: z.literal('answer') }),
 	chatControlInput.extend({ type: z.literal('control') }),
@@ -341,6 +348,8 @@ const eventBase = z.object({
 })
 export const chatMessageSchema = eventBase.extend({
 	type: z.literal('message'),
+	editedAt: z.string().optional(),
+	revision: sequence.optional(),
 	botMentions: chatBotMentions,
 	threadId: sequence.optional(),
 	threadPosition: sequence.optional(),
@@ -362,6 +371,13 @@ export const chatMessageSchema = eventBase.extend({
 	clientId: id.nullable(),
 })
 export type ChatMessage = z.infer<typeof chatMessageSchema>
+export const chatEditSchema = eventBase.extend({
+	type: z.literal('edit'),
+	target: sequence,
+	threadId: sequence.optional(),
+	text: z.string(),
+	botMentions: chatBotMentions,
+})
 export const chatReactionSchema = eventBase.extend({
 	type: z.literal('reaction'),
 	threadId: sequence.optional(),
@@ -416,6 +432,7 @@ export const chatMediaSchema = eventBase.extend({
 })
 export const chatEventSchema = z.discriminatedUnion('type', [
 	chatMessageSchema,
+	chatEditSchema,
 	chatReactionSchema,
 	chatAnswerSchema,
 	chatControlSchema,

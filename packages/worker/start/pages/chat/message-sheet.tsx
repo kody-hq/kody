@@ -81,6 +81,7 @@ export function MessageSheet({
 	href,
 	mine,
 	onReact,
+	onEdit,
 	onReply,
 	onThread,
 	onClose,
@@ -92,6 +93,7 @@ export function MessageSheet({
 	/** Emoji this person already added. */
 	mine: ReadonlyArray<string>
 	onReact?: (emoji: string) => void
+	onEdit?: () => void
 	onReply?: () => void
 	onThread?: () => void
 	onClose: () => void
@@ -150,6 +152,9 @@ export function MessageSheet({
 						))}
 					</Inline>
 				) : null}
+				{onEdit
+					? row(renderIcon('edit', { size: '18px' }), 'Edit message', onEdit)
+					: null}
 				{onReply ? row(chatIcon('reply'), 'Reply', onReply) : null}
 				{onThread ? row(chatIcon('thread'), 'Start a thread', onThread) : null}
 				{text

@@ -36,6 +36,7 @@ import { withLiveChanges, type ChatSession } from './session.ts'
 import { DismissOnMention, MentionName } from './mention-name.tsx'
 import { isCaption, roomTimeline } from './meetings.ts'
 import { FindMessages } from './find-messages.tsx'
+import { MessageEdits } from './edit-message.tsx'
 import { Message, OutgoingMessage } from './message.tsx'
 import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
 import {
@@ -140,50 +141,52 @@ function LinkedMessage({
 		}
 	}, [sequence, session, message])
 	return (
-		<DismissOnMention close={onClose}>
-			<Dialog
-				open
-				title="Earlier message"
-				size="lg"
-				dismissOnOutsideClick
-				onClose={onClose}
-			>
-				{message === 'failed' ? (
-					<ChatError message="Couldn’t open this message. Check the link and try again." />
-				) : message ? (
-					<Message
-						message={withLiveChanges(message, snapshot.events)}
-						session={session}
-						self={snapshot.self}
-						time={new Date(message.at).toLocaleString()}
-						room={snapshot.room}
-						paused={snapshot.paused}
-						onThread={(id) => {
-							onClose()
-							onThread(id)
-						}}
-						onReply={
-							message.threadId
-								? undefined
-								: (original) => {
-										onClose()
-										requestAnimationFrame(() => onReply(original))
-									}
-						}
-					/>
-				) : (
-					<LoadingIndicator label="Opening earlier message" />
-				)}
-				<DialogActions>
+		<MessageEdits>
+			<DismissOnMention close={onClose}>
+				<Dialog
+					open
+					title="Earlier message"
+					size="lg"
+					dismissOnOutsideClick
+					onClose={onClose}
+				>
 					{message === 'failed' ? (
-						<Button variant="secondary" onClick={() => setMessage(null)}>
-							Try again
-						</Button>
-					) : null}
-					<Button onClick={onClose}>Close</Button>
-				</DialogActions>
-			</Dialog>
-		</DismissOnMention>
+						<ChatError message="Couldn’t open this message. Check the link and try again." />
+					) : message ? (
+						<Message
+							message={withLiveChanges(message, snapshot.events)}
+							session={session}
+							self={snapshot.self}
+							time={new Date(message.at).toLocaleString()}
+							room={snapshot.room}
+							paused={snapshot.paused}
+							onThread={(id) => {
+								onClose()
+								onThread(id)
+							}}
+							onReply={
+								message.threadId
+									? undefined
+									: (original) => {
+											onClose()
+											requestAnimationFrame(() => onReply(original))
+										}
+							}
+						/>
+					) : (
+						<LoadingIndicator label="Opening earlier message" />
+					)}
+					<DialogActions>
+						{message === 'failed' ? (
+							<Button variant="secondary" onClick={() => setMessage(null)}>
+								Try again
+							</Button>
+						) : null}
+						<Button onClick={onClose}>Close</Button>
+					</DialogActions>
+				</Dialog>
+			</DismissOnMention>
+		</MessageEdits>
 	)
 }
 

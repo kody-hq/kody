@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { MessageEditor, useMessageEdit } from './edit-message.tsx'
 import {
 	memo,
 	useCallback,
@@ -12,6 +13,7 @@ import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import { ChatLinkCard, PreviewCard } from './link-card.tsx'
 import { writeClipboardText } from '#client/clipboard.ts'
 import { useResourceLifetime } from '../../lib/primitives.ts'
+import { useHydrated } from '../../components/use-hydrated.ts'
 import { Badge } from '../../components/badge.tsx'
 import { MentionName, MentionDetails } from './mention-name.tsx'
 import { Button } from '../../components/button.tsx'
@@ -119,11 +121,27 @@ function rowStyle(grouped = false) {
 	}
 }
 
+function EditedTime({ editedAt }: { editedAt: string }) {
+	const hydrated = useHydrated()
+	return (
+		<time
+			dateTime={editedAt}
+			title={hydrated ? new Date(editedAt).toLocaleString() : undefined}
+			css={{ ...muted, fontSize: typography.fontSize.xs }}
+		>
+			{' '}
+			(edited)
+		</time>
+	)
+}
+
 function MessageBody({
+	editedAt,
 	text,
 	links,
 }: {
 	text: string
+	editedAt?: string
 	links: ReturnType<typeof chatLinks>
 }) {
 	return (
@@ -141,6 +159,7 @@ function MessageBody({
 			}}
 		>
 			{messageText(text, links)}
+			{editedAt ? <EditedTime editedAt={editedAt} /> : null}
 		</div>
 	)
 }
@@ -435,6 +454,23 @@ export const Message = memo(function Message({
 	const links = useMemo(() => chatLinks(message.text), [message.text])
 	const mine = actor.id === self.id
 	const agent = actor.kind === 'agent'
+	const edits = useMessageEdit()
+	const canEdit =
+		edits &&
+		mine &&
+		!agent &&
+		!question &&
+		!paused &&
+		(message.threadId ? room.actions.includes('thread') : room.canWrite)
+	const editing = canEdit && edits.target === sequence
+	const edit =
+		canEdit && !edits.target
+			? () => {
+					setChoosing(false)
+					setShowTools(false)
+					edits.start(sequence)
+				}
+			: undefined
 	const canReact = !paused && room.actions.includes('react')
 	if (choosing && !canReact) setChoosing(false)
 	const canThread = !paused && room.actions.includes('thread')
@@ -472,8 +508,14 @@ export const Message = memo(function Message({
 			}
 		})
 	}
-	const body = message.text ? (
-		<MessageBody text={message.text} links={links} />
+	const body = editing ? (
+		<MessageEditor message={message} session={session} close={edits.close} />
+	) : message.text ? (
+		<MessageBody
+			text={message.text}
+			links={links}
+			editedAt={message.editedAt}
+		/>
 	) : null
 	return (
 		<article
@@ -484,7 +526,7 @@ export const Message = memo(function Message({
 			}
 			tabIndex={-1}
 			data-link-target
-			{...longPress}
+			{...(editing ? {} : longPress)}
 			ref={article}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : ''}, ${time}`}
 			css={{
@@ -524,6 +566,7 @@ export const Message = memo(function Message({
 				>
 					<Button
 						ref={toolsTrigger}
+						hidden={editing}
 						iconOnly
 						variant="ghost"
 						size="sm"
@@ -550,12 +593,12 @@ export const Message = memo(function Message({
 					role="group"
 					aria-label="Message actions"
 					css={{
-						display: showTools ? 'flex' : 'none',
+						display: showTools && !editing ? 'flex' : 'none',
 						justifySelf: 'end',
 						'& button': { minWidth: 40, minHeight: 40 },
 						[finePointer]: {
 							'& button': { minWidth: 28, minHeight: 28 },
-							display: 'flex',
+							display: editing ? 'none' : 'flex',
 							position: 'absolute',
 							top: 0,
 							insetInlineEnd: spacing.md,
@@ -589,6 +632,18 @@ export const Message = memo(function Message({
 						>
 							{time}
 						</time>
+					) : null}
+					{edit ? (
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label="Edit message"
+							title="Edit message"
+							onClick={edit}
+						>
+							{renderIcon('edit', { size: '16px' })}
+						</Button>
 					) : null}
 					{canReply ? (
 						<Button
@@ -660,17 +715,18 @@ export const Message = memo(function Message({
 					)
 				) : null}
 				{!grouped ? body : null}
-				{links.previews.map(({ target, href }, slot) => (
-					<ChatLinkCard
-						key={slot}
-						room={room}
-						viewer={self.id}
-						sequence={sequence}
-						slot={slot}
-						target={target}
-						href={href}
-					/>
-				))}
+				{!editing &&
+					links.previews.map(({ target, href }, slot) => (
+						<ChatLinkCard
+							key={slot}
+							room={room}
+							viewer={self.id}
+							sequence={sequence}
+							slot={slot}
+							target={target}
+							href={href}
+						/>
+					))}
 				{message.attachments.length ? (
 					<div
 						css={{
@@ -873,6 +929,7 @@ export const Message = memo(function Message({
 							by.includes(self.id) ? [emoji] : [],
 						)}
 						href={() => messageHref(room, message)}
+						onEdit={edit}
 						onReact={canReact ? react : undefined}
 						onReply={canReply ? () => onReply(message) : undefined}
 						onThread={canStartThread ? () => onThread(sequence) : undefined}

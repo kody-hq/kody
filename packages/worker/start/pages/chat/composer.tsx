@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useMessageEdit } from './edit-message.tsx'
 import {
 	useEffectEvent,
 	useImperativeHandle,
@@ -383,6 +384,7 @@ function fitDraft(node: HTMLTextAreaElement) {
 }
 
 export function Composer({
+	threadMessages,
 	focusOnOpen = false,
 	snapshot,
 	session,
@@ -393,10 +395,12 @@ export function Composer({
 	snapshot: ChatSnapshot
 	session: ChatSession
 	focusOnOpen?: boolean
+	threadMessages?: Array<ChatMessage>
 	ref: Ref<ComposerHandle>
 	onSent: () => void
 	threadId?: number
 }) {
+	const edits = useMessageEdit()
 	const hydrated = useHydrated()
 	const prefix = threadId ? 'chat-thread' : 'chat'
 	const saved = session.drafts.read(snapshot, threadId)
@@ -1303,6 +1307,35 @@ export function Composer({
 								busy
 							)
 								return
+							if (
+								event.key === 'ArrowUp' &&
+								!event.repeat &&
+								!event.shiftKey &&
+								!event.metaKey &&
+								!event.altKey &&
+								!event.ctrlKey &&
+								!text &&
+								!files.length &&
+								!question &&
+								!reply &&
+								!searching &&
+								edits &&
+								!edits.target
+							) {
+								const last = (threadMessages ?? snapshot.events).findLast(
+									(item) =>
+										item.type === 'message' &&
+										item.threadId === threadId &&
+										item.actor.kind === 'human' &&
+										item.actor.id === snapshot.self.id &&
+										!item.question,
+								)
+								if (last) {
+									event.preventDefault()
+									edits.start(last.sequence)
+								}
+								return
+							}
 							if (searching && event.key === 'Escape') {
 								event.preventDefault()
 								event.stopPropagation()

@@ -37,8 +37,18 @@ export async function performChatAction(orgSlug: string, action: ChatAction) {
 
 function updateMessage(
 	message: ChatMessage,
-	event: Extract<ChatEvent, { type: 'reaction' | 'answer' }>,
+	event: Extract<ChatEvent, { type: 'edit' | 'reaction' | 'answer' }>,
 ): ChatMessage {
+	if (event.type === 'edit')
+		return (message.revision ?? 0) >= event.sequence
+			? message
+			: {
+					...message,
+					text: event.text,
+					botMentions: event.botMentions,
+					editedAt: event.at,
+					revision: event.sequence,
+				}
 	if (event.type === 'answer') {
 		const { actor, choice, at } = event
 		return { ...message, answer: { actor, choice, at } }
@@ -74,7 +84,9 @@ export function withLiveChanges(
 ) {
 	for (const event of events) {
 		if (
-			(event.type === 'reaction' || event.type === 'answer') &&
+			(event.type === 'edit' ||
+				event.type === 'reaction' ||
+				event.type === 'answer') &&
 			event.target === message.sequence
 		)
 			message = updateMessage(message, event)
@@ -97,7 +109,11 @@ function appendEvents(events: Array<ChatEvent>, additions: Array<ChatEvent>) {
 		// A live stream is already represented by activeStreams. Only its
 		// terminal record belongs in the scrollback, even after reconnect.
 		if (event.type === 'media' && !event.final) continue
-		if (event.type === 'reaction' || event.type === 'answer') {
+		if (
+			event.type === 'edit' ||
+			event.type === 'reaction' ||
+			event.type === 'answer'
+		) {
 			const index = result.findIndex((entry) => entry.sequence === event.target)
 			const message = result[index]
 			if (message?.type === 'message')
@@ -337,7 +353,9 @@ export class ChatSession {
 			const compact = history.filter(
 				(event, index) =>
 					index >= cutoff ||
-					(event.type !== 'reaction' && event.type !== 'answer'),
+					(event.type !== 'edit' &&
+						event.type !== 'reaction' &&
+						event.type !== 'answer'),
 			)
 			if (compact.length > 400) {
 				hasMore = true

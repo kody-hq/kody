@@ -2978,3 +2978,71 @@ test('the inbox lists every workspace a person can chat in, newest conversation 
 			?.latest,
 	).toMatchObject({ text: 'Lamp is on', mine: true })
 })
+
+test('only people can revise their own text, without changing receipts, thread counts or alerts', async () => {
+	const { event, read, command, partner, invite } = await setup()
+	await invite()
+	const send = {
+		type: 'send' as const,
+		text: 'original',
+		client_id: crypto.randomUUID(),
+	}
+	const { sequence } = await event('host', send)
+	const edit = {
+		type: 'edit' as const,
+		sequence,
+		text: 'corrected',
+		revision: 0,
+	}
+	await expect(command('partner', edit)).rejects.toThrow(/own messages/)
+	const bot = await event('bot', { type: 'send', text: 'automated' })
+	await expect(
+		command('bot', { ...edit, sequence: bot.sequence }),
+	).rejects.toThrow(/own messages/)
+	const question = await event('host', {
+		type: 'send',
+		text: 'Approve?',
+		question: { to: partner.username, choices: ['yes', 'no'], approval: true },
+	})
+	await expect(
+		command('host', { ...edit, sequence: question.sequence }),
+	).rejects.toThrow(/cannot be edited/)
+	const before = await read('partner')
+	const change = await event('host', edit)
+	expect(await event('host', edit)).toEqual(change)
+	expect((await event('host', send)).sequence).toBe(sequence)
+	await expect(command('host', { ...edit, text: 'stale' })).rejects.toThrow(
+		/changed elsewhere/,
+	)
+	expect(await read('partner', { after: before.cursor })).toMatchObject({
+		unreadCount: before.unreadCount,
+		events: [{ type: 'edit', target: sequence, text: 'corrected' }],
+	})
+	const reply = await event('host', {
+		type: 'send',
+		thread_id: sequence,
+		text: 'reply',
+	})
+	await expect(
+		command('host', { ...edit, sequence: reply.sequence }),
+	).rejects.toThrow(/cannot be edited/)
+	await command('host', {
+		...edit,
+		sequence: reply.sequence,
+		thread_id: sequence,
+		text: 'new reply',
+	})
+	expect(await read('partner', { thread_id: sequence })).toMatchObject({
+		threadRoot: {
+			sequence,
+			text: 'corrected',
+			threadCount: 1,
+			revision: change.sequence,
+			editedAt: change.at,
+		},
+		events: [
+			{ type: 'message', text: 'new reply' },
+			{ type: 'edit', target: reply.sequence },
+		],
+	})
+})

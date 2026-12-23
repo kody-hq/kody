@@ -7,6 +7,7 @@ import {
 	type RefObject,
 } from 'react'
 import type { ChatActor, ChatSnapshot } from '#universal/kody-chat.ts'
+import { MessageEdits } from './edit-message.tsx'
 import { Button } from '../../components/button.tsx'
 import type { ComposerHandle } from './composer.tsx'
 import { mentionHandle } from './mentions.tsx'
@@ -49,7 +50,11 @@ export function MentionProvider({
 		}
 		return { handles, composer, people }
 	}, [allowed, participants, composer])
-	return <Destination value={target}>{children}</Destination>
+	return (
+		<MessageEdits thread={thread}>
+			<Destination value={target}>{children}</Destination>
+		</MessageEdits>
+	)
 }
 
 export function DismissOnMention({
