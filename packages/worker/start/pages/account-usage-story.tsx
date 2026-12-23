@@ -3,6 +3,7 @@ import { customerCpuDescription } from '#universal/credits.ts'
 import { TextLink } from '../components/text-link.tsx'
 import type { CSSObject } from '@emotion/react'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
+import { Section } from '../components/layout.tsx'
 import { AccountManagementPanel } from './account-management-components.tsx'
 import {
 	warmWorkNudge,
@@ -75,13 +76,10 @@ export function renderActivityStrip(
 	options: { note?: string } = {},
 ) {
 	return (
-		<div css={{ display: 'grid', gap: spacing.sm, minWidth: 0 }}>
-			<h3 css={stripHeadingCss}>
-				Activity this month
-				<span css={stripHeadingNoteCss}>
-					{formatActivityMonth(activity.month)} (UTC), updated hourly
-				</span>
-			</h3>
+		<Section
+			title="Activity this month"
+			description={`${formatActivityMonth(activity.month)} (UTC). Updated hourly.`}
+		>
 			<dl data-account-activity css={activityStripCss}>
 				{activity.metrics.map((item) => (
 					<div
@@ -96,7 +94,7 @@ export function renderActivityStrip(
 			</dl>
 			{options.note ? <p css={nudgeCss}>{options.note}</p> : null}
 			<p css={nudgeCss}>{warmWorkNudge}</p>
-		</div>
+		</Section>
 	)
 }
 
@@ -177,22 +175,6 @@ export function renderIncludedComputePanel(input: {
 			</ul>
 		</AccountManagementPanel>
 	)
-}
-
-const stripHeadingCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'baseline',
-	columnGap: spacing.sm,
-	margin: 0,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-}
-
-const stripHeadingNoteCss: CSSObject = {
-	fontWeight: typography.fontWeight.normal,
-	color: colors.textMuted,
 }
 
 const activityStripCss: CSSObject = {
