@@ -40,7 +40,9 @@ Kody at login or keep a sleeping machine awake.
 macOS, Windows, and Linux ship for x64 and arm64. Windows on Arm uses x64
 workerd under emulation. The app bundles its own CLI and Node runtime; no system
 Node is required. For a CLI-only login service, use `kody daemon install`. For
-app permissions, see [macOS app automation](#macos-app-automation).
+app permissions, see [macOS app automation](#macos-app-automation). Chat in the
+app may use the camera and microphone. macOS asks once. If you said no, allow
+Kody under System Settings → Privacy & Security → Camera or Microphone.
 
 ## Host commands
 
