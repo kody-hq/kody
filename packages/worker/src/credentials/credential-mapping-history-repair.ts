@@ -55,7 +55,7 @@ function replayChangedDecision(
 	current: Decision,
 ) {
 	let source: string | null = null
-	let latest: Decision | null = null
+	const replay: { latest: Decision | null } = { latest: null }
 	for (const row of rows.sort((a, b) =>
 		b.created_at.localeCompare(a.created_at),
 	)) {
@@ -103,17 +103,18 @@ function replayChangedDecision(
 			throw new McpCallerError(
 				'The decision is not uniquely attributable to a system event.',
 			)
+		const latest = replay.latest
 		if (
 			latest?.decided_at === row.created_at &&
 			latest.credential_refs_json !== refs
 		)
 			throw new McpCallerError('Latest mapping change is ambiguous.')
-		if (!latest || row.created_at > latest.decided_at)
-			latest = { decided_at: row.created_at, credential_refs_json: refs }
+		if (!latest)
+			replay.latest = { decided_at: row.created_at, credential_refs_json: refs }
 	}
 	if (!source)
 		throw new McpCallerError('No exact system audit source for the decision.')
-	return { source, latest }
+	return { source, latest: replay.latest }
 }
 
 export async function repairCredentialMappingHistory(input: {
