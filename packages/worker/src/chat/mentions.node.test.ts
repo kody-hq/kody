@@ -267,7 +267,7 @@ test('browser preferences and devices gate each reason and only generic copy rea
 	const settings = await loadNotificationSettings(db, userId)
 	expect(settings['chat_mention']).toEqual({
 		email: 'na',
-		app: 'na',
+		app: 'on',
 		browser: 'off',
 		agent: 'na',
 	})

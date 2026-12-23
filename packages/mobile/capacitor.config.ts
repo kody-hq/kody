@@ -1,0 +1,35 @@
+import type { CapacitorConfig } from '@capacitor/cli'
+import { KeyboardResize } from '@capacitor/keyboard'
+
+// The shell loads the live Kody website, like packages/desktop does. Website
+// deploys update the UI; store releases only update the native shell.
+const appUrl = process.env.KODY_MOBILE_APP_URL ?? 'https://kody.codes'
+
+const config: CapacitorConfig = {
+	appId: 'codes.kody.mobile',
+	appName: 'Kody',
+	webDir: 'www',
+	appendUserAgent: 'KodyMobile/0',
+	// Kody's phone frame (start/components/mobile-app.tsx) pads for the status
+	// bar and home indicator itself, so the web view fills the whole screen.
+	ios: { contentInset: 'never' },
+	plugins: {
+		SystemBars: { initialViewportFitValueHint: 'cover' },
+		// Only here to remove iOS's form bar. CapacitorView.swift and Android's
+		// own insets make room for the keyboard.
+		Keyboard: { resize: KeyboardResize.None },
+		// Someone already in Kody still wants to know about the other rooms.
+		PushNotifications: { presentationOptions: ['banner', 'list', 'sound'] },
+	},
+	server: {
+		url: appUrl,
+		// The app opens on conversations, not the marketing page.
+		appStartPath: '/account/chat',
+		// No allowNavigation: Capacitor trusts those hosts with the native bridge.
+		// Sign-in runs in the system browser (KodyAuthPlugin); every other origin
+		// opens in the phone's browser.
+		errorPath: 'offline.html',
+	},
+}
+
+export default config

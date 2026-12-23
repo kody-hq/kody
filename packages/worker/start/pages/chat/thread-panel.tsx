@@ -75,6 +75,7 @@ export function ThreadPanel({
 		null,
 	)
 	const pinnedAt = useRef<number | null>(0)
+	const viewHeight = useRef(0)
 	const focused = useRef<{ item: HTMLElement; top: number } | null>(null)
 	const first = messages[0]?.sequence
 	const last = messages.at(-1)?.sequence
@@ -118,6 +119,7 @@ export function ThreadPanel({
 		const inner = content.current
 		if (!scroller || !inner) return
 		const observer = new ResizeObserver(() => {
+			viewHeight.current = scroller.clientHeight
 			if (anchor.current) return
 			if (focused.current?.item.isConnected) reveal(focused.current.item)
 			else if (pinnedAt.current !== null) end()
@@ -278,6 +280,13 @@ export function ThreadPanel({
 				}}
 				onScroll={(e) => {
 					const node = e.currentTarget
+					// A phone keyboard or growing composer resized the list. The
+					// observer pins it next; the reader didn't scroll away.
+					if (
+						(focused.current || pinnedAt.current !== null) &&
+						node.clientHeight !== viewHeight.current
+					)
+						return
 					if (
 						focused.current?.top === node.scrollTop ||
 						pinnedAt.current === node.scrollTop

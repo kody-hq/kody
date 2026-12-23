@@ -272,7 +272,7 @@ export class ChatOutbox {
 			const page = this.sql
 				.exec<{ id: number; notice: string }>(
 					`SELECT id,notice FROM outbox WHERE coalesce(json_extract(notice,'$.notBefore'),0)<=? ORDER BY id LIMIT ?`,
-					env.VAPID_PRIVATE_KEY?.trim() ? now : Number.MAX_SAFE_INTEGER,
+					now,
 					remaining,
 				)
 				.toArray()

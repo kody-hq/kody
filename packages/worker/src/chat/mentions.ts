@@ -18,7 +18,10 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
-import { deliverBrowserNotification } from '#worker/push/deliver.ts'
+import {
+	deliverPushNotification,
+	pushConfigured,
+} from '#worker/push/deliver.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
 import { chatAudience } from './feature.ts'
@@ -87,7 +90,7 @@ type Person = { stable_user_id: string; username: string; role: OrgRole | null }
 async function people(
 	db: D1Database,
 	orgId: OwnerId,
-	by: 'username' | 'team' | 'browser',
+	by: 'username' | 'team' | 'push',
 	values: Array<string>,
 	only?: Array<string>,
 ) {
@@ -101,9 +104,14 @@ async function people(
 		)`,
 		// Avoid a full permissions compile per person without an enabled device.
 		// The push sender still checks the current preference and devices.
-		browser: `u.stable_user_id IN (
-			SELECT user_id FROM browser_push_subscriptions
-			WHERE user_id IN (SELECT value FROM json_each(?)) AND enabled = 1
+		push: `u.stable_user_id IN (
+			SELECT value FROM json_each(?) WHERE EXISTS (
+				SELECT 1 FROM browser_push_subscriptions b
+				WHERE b.user_id = value AND b.enabled = 1
+			) OR EXISTS (
+				SELECT 1 FROM app_push_devices d
+				WHERE d.person_id = value AND d.enabled = 1
+			)
 		)`,
 	}[by]
 	const rows = await db
@@ -132,7 +140,7 @@ async function readers(
 	org: RequestOrg,
 	room: ChatNoticeRoom,
 	candidates: Array<Person>,
-	browser = false,
+	push = false,
 ) {
 	const distinct = new Map(
 		candidates.map((person) => [person.stable_user_id, person]),
@@ -152,7 +160,7 @@ async function readers(
 					source: { kind: 'session' },
 					orgBinding: { org, role: person.role },
 				})
-				if (browser) {
+				if (push) {
 					const access = await computeEffectivePermissions({ env, request })
 					if (!checkPermission(access, 'chat:subscribe', room.resource).allowed)
 						return null
@@ -242,7 +250,7 @@ export async function deliverChatAlerts(
 	stillSubscribed?: (person: string) => boolean,
 ): Promise<void> {
 	const { env, orgId, orgSlug, roomId, recipientUserIds, reason } = input
-	if (!recipientUserIds.length || !env.VAPID_PRIVATE_KEY?.trim()) return
+	if (!recipientUserIds.length || !pushConfigured(env)) return
 	await runOnD1Primary(async () => {
 		const db = env.APP_DB
 		const room = await loadChatNoticeRoom({ db, orgId, roomId })
@@ -250,7 +258,7 @@ export async function deliverChatAlerts(
 		const candidates = await people(
 			db,
 			orgId,
-			'browser',
+			'push',
 			recipientUserIds,
 			room.userIds,
 		)
@@ -277,7 +285,7 @@ export async function deliverChatAlerts(
 				reason === 'mention' && question?.userId === userId
 					? chatAlerts[question.approval ? 'approval' : 'question']
 					: chatAlerts[reason]
-			await deliverBrowserNotification(env, {
+			await deliverPushNotification(env, {
 				userId,
 				title: 'Kody Chat',
 				...alert,
@@ -287,6 +295,7 @@ export async function deliverChatAlerts(
 					reason === 'message'
 						? [orgId, roomId, 'discussion', threadId ?? 0]
 						: [orgId, roomId, sequence],
+				threadId: roomId,
 				url,
 			})
 		})
