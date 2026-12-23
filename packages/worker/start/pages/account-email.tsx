@@ -100,6 +100,11 @@ function triageNotice(input: {
 	return input.archived ? 'Archived.' : 'Unarchived.'
 }
 
+/** One toast per message, so a newer action can retire an older Undo. */
+function triageToastId(messageId: string) {
+	return `email-triage:${messageId}`
+}
+
 /** A member without `email:read`: explain the grant instead of failing. */
 export function AccountEmailMissingGrant({
 	orgSlug,
@@ -415,6 +420,7 @@ export function AccountEmailPage({
 	function deleteSelectedMessage() {
 		const selected = data.selectedMessage
 		if (!selected || isMessageMutating(selected.id)) return
+		toast.dismiss(triageToastId(selected.id))
 		setMessage(null)
 		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
 		const isCurrentSubmitter = captureSubmitter()
@@ -452,6 +458,7 @@ export function AccountEmailPage({
 			isMessageMutating(selected.id)
 		)
 			return
+		toast.dismiss(triageToastId(selected.id))
 		setMessage(null)
 		setBlockOfferId(null)
 		const isCurrentSubmitter = captureSubmitter()
@@ -477,31 +484,30 @@ export function AccountEmailPage({
 		undo?: { classification?: EmailClassification; archived?: boolean },
 	) {
 		if (isMessageMutating(messageId)) return
-		const isCurrentSubmitter = captureSubmitter()
+		toast.dismiss(triageToastId(messageId))
 		try {
 			// The mutate callbacks fire only for the newest call, and a reader
 			// clears several rows in a row.
 			await classifyMutation.mutateAsync(
 				emailTriageAction({ ...input, messageId, orgSlug: org }),
 			)
-			if (!isCurrentSubmitter()) return
-			toast.success(
-				triageNotice(input),
-				undo && {
-					action: {
-						label: 'Undo',
-						onClick: () => void triageListedMessage(messageId, undo),
-					},
+			// Reported wherever the reader is now: Undo can outlive this view.
+			toast.success(triageNotice(input), {
+				id: triageToastId(messageId),
+				action: undo && {
+					label: 'Undo',
+					onClick: () => void triageListedMessage(messageId, undo),
 				},
-			)
+			})
 		} catch (error) {
-			if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
+			toast.error(getErrorMessage(error))
 		}
 	}
 
 	async function deleteListedMessage(messageId: string) {
-		setDeleteRequest(null)
 		if (isMessageMutating(messageId)) return
+		setDeleteRequest(null)
+		toast.dismiss(triageToastId(messageId))
 		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
 		const isCurrentSubmitter = captureSubmitter()
 		try {
@@ -510,11 +516,10 @@ export function AccountEmailPage({
 				messageId,
 				orgSlug: org,
 			})
-			if (!isCurrentSubmitter()) return
 			toast.success('Message deleted.')
-			if (messageId === selectedId) navigate(listHref)
+			if (messageId === selectedId && isCurrentSubmitter()) navigate(listHref)
 		} catch (error) {
-			if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
+			toast.error(getErrorMessage(error))
 		}
 	}
 
@@ -929,6 +934,9 @@ export function AccountEmailPage({
 							<Button
 								type="button"
 								variant="danger"
+								disabled={pendingActions.some(
+									(action) => action.messageId === deleteRequest?.id,
+								)}
 								onClick={() => {
 									if (deleteRequest) void deleteListedMessage(deleteRequest.id)
 								}}

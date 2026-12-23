@@ -58,6 +58,18 @@ test('inbox rows can be triaged from their menu without opening them', async ({
 	await page.getByRole('button', { name: 'Undo' }).click()
 	await expect(first.getByText('Archived', { exact: true })).toHaveCount(0)
 
+	// A newer action retires the older Undo, so it cannot revert that action.
+	const undo = page.getByRole('button', { name: 'Undo' })
+	await first.getByRole('button', { name: 'Actions for First message' }).click()
+	await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+	await expect(undo).toHaveCount(1)
+	await first.getByRole('button', { name: 'Actions for First message' }).click()
+	await menu.getByRole('menuitem', { name: 'Unarchive' }).click()
+	await expect(page.getByText('Unarchived.')).toBeVisible()
+	await expect(undo).toHaveCount(1)
+	await undo.click()
+	await expect(first.getByText('Archived', { exact: true })).toBeVisible()
+
 	await second.getByText('sender@example.com').click({ button: 'right' })
 	await menu.getByRole('menuitem', { name: 'Mark as spam' }).click()
 	await expect(second.getByText('Spam', { exact: true })).toBeVisible()
