@@ -24,9 +24,9 @@ type ProbeConfig = {
 	packageImport: string
 }
 
-export type ProbePhase = 'connect' | 'request' | 'call' | 'parse'
+type ProbePhase = 'connect' | 'request' | 'call' | 'parse'
 
-export type ProbeFailureCategory =
+type ProbeFailureCategory =
 	| 'transient_d1_overload'
 	| 'timeout'
 	| 'http_error'
