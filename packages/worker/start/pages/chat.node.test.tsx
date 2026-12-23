@@ -527,7 +527,13 @@ test('opening a linked question reads only that message and projects a concurren
 	read.mockReturnValueOnce(page.promise)
 	const linked = session.readMessage(2)
 	expect(read.mock.calls.map(([input]) => input.data)).toEqual([
-		{ orgSlug: 'studio', room_id: roomId, after: 1, limit: 1 },
+		{
+			orgSlug: 'studio',
+			room_id: roomId,
+			after: 1,
+			limit: 1,
+			supportsEdits: true,
+		},
 	])
 	sockets[0]!.sendFrame({
 		type: 'event',
@@ -1157,6 +1163,7 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 	)
 	await loading
 	expect(read.mock.lastCall?.[0].data).toEqual({
+		supportsEdits: true,
 		orgSlug: 'studio',
 		room_id: roomId,
 		thread_id: 1,
@@ -1282,6 +1289,7 @@ test('opening a distant approval seeks once, keeps live answers and pages from r
 	const stop = feed.start(2)
 	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
 	expect(read.mock.lastCall?.[0].data).toEqual({
+		supportsEdits: true,
 		orgSlug: 'studio',
 		room_id: roomId,
 		after: 1,
@@ -1314,6 +1322,7 @@ test('opening a distant approval seeks once, keeps live answers and pages from r
 	read.mockResolvedValueOnce(snapshot({ threadRoot: root, events: [answered] }))
 	await feed.load()
 	expect(read.mock.lastCall?.[0].data).toEqual({
+		supportsEdits: true,
 		orgSlug: 'studio',
 		room_id: roomId,
 		thread_id: 1,
@@ -1360,6 +1369,7 @@ test('switching alerts cancels a stale lookup and never displays a reply from a 
 	await vi.waitFor(() => expect(feed.read().failed).toBe(true))
 	expect(read).toHaveBeenCalledTimes(4)
 	expect(read.mock.lastCall?.[0].data).toEqual({
+		supportsEdits: true,
 		orgSlug: 'studio',
 		room_id: roomId,
 		after: 2,
