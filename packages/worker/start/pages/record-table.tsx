@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
@@ -30,8 +31,17 @@ import {
 } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
+import { renderIcon } from '../components/icon.tsx'
+import {
+	ContextMenuButton,
+	ContextMenuSurface,
+	type ContextAction,
+} from '../components/context-menu-surface.tsx'
+import { writeClipboardText } from '#client/clipboard.ts'
+import { toast } from '#client/toast.ts'
 import {
 	colors,
+	radius,
 	spacing,
 	transitions,
 	typography,
@@ -77,6 +87,8 @@ export type RecordTableColumn = {
 	sortType?: 'number'
 	searchable?: boolean
 	hideable?: boolean
+	/** Keeps the column in the CSV export while it is hidden. */
+	exportWhenHidden?: boolean
 	filter?: (value: unknown, filter: unknown, row: RecordTableRow) => boolean
 	/** Pairs the column with the value under the same key in `row.cells`. */
 	key: string
@@ -196,6 +208,13 @@ type RecordTableProps = {
 	 * than the row, not a richer view of it.
 	 */
 	record?: Slot
+	/**
+	 * What a reader can do to one row without opening it. Shows a trailing menu
+	 * button, and the same menu on right-click, long press, and Shift+F10. Rows
+	 * with an `href` also get "Open in new tab" and "Copy link", because the menu
+	 * replaces the browser's own.
+	 */
+	rowActions?: (row: RecordTableRow) => Array<ContextAction>
 	/** Collection controls: search, filters, the sort select. */
 	toolbar?: Slot
 	countLabel?: string
@@ -367,8 +386,22 @@ const cardFallbackCss: CSSObject = {
 		marginBottom: spacing.xs,
 	},
 	'& td[data-primary]::before': { content: 'none' },
+	'& tbody tr[data-row-menu]': { position: 'relative' },
+	'& td[data-row-actions]': {
+		position: 'absolute',
+		top: spacing.xs,
+		right: spacing.xs,
+		padding: 0,
+	},
+	'& tr[data-row-menu] > td[data-primary]': { paddingRight: spacing['2xl'] },
 	'& tr[data-record-row] > td': { padding: 0 },
 	'& tr[data-record-row] > td::before': { content: 'none' },
+	'& tbody th[scope="rowgroup"]': {
+		display: 'block',
+		padding: 0,
+		borderBottom: 0,
+		backgroundColor: 'transparent',
+	},
 }
 
 const recordHighlight = keyframes({
@@ -398,6 +431,34 @@ const rowCss: CSSObject = {
 	[hoverMq]: {
 		'&:not([data-selected]):hover': { backgroundColor: colors.background },
 	},
+}
+
+const rowActionsCellCss: CSSObject = {
+	...cellCss,
+	width: '2.75rem',
+	padding: `0 ${spacing.xs}`,
+	textAlign: 'right',
+}
+
+const rowMenuButtonCss: CSSObject = {
+	display: 'inline-grid',
+	placeItems: 'center',
+	width: '1.75rem',
+	height: '1.75rem',
+	padding: 0,
+	border: 0,
+	borderRadius: radius.sm,
+	background: 'transparent',
+	color: colors.textMuted,
+	cursor: 'pointer',
+	[hoverMq]: {
+		'&:hover': { background: colors.primarySoftest, color: colors.text },
+	},
+	'&:focus-visible': {
+		outline: `2px solid ${colors.primary}`,
+		outlineOffset: '-2px',
+	},
+	'@media (pointer: coarse)': { width: '2.75rem', height: '2.75rem' },
 }
 
 const primaryCellCss: CSSObject = {
@@ -502,6 +563,8 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 	onNavigate?: RecordTableProps['onNavigate']
 	pointerHover?: boolean
 	selectionCell?: Slot
+	/** Names the row's menu button; omitted when the table has no row menu. */
+	menuLabel?: string
 }) {
 	const {
 		row,
@@ -517,11 +580,13 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 		onNavigate,
 		pointerHover,
 		selectionCell,
+		menuLabel,
 	} = input
 	const virtualMode = virtualIndex !== undefined
 	return (
 		<tr
 			{...row.attributes}
+			data-row-menu={menuLabel === undefined ? undefined : row.id}
 			data-index={virtualIndex}
 			ref={measureElement}
 			aria-rowindex={virtualIndex === undefined ? undefined : virtualIndex + 2}
@@ -603,9 +668,40 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 					</td>
 				)
 			})}
+			{menuLabel === undefined ? null : (
+				<td css={rowActionsCellCss} data-row-actions="">
+					<ContextMenuButton label={menuLabel} css={rowMenuButtonCss}>
+						{renderIcon('dots-horizontal', { size: '1rem' })}
+					</ContextMenuButton>
+				</td>
+			)}
 		</tr>
 	)
 })
+
+function rowLinkActions(href: string): Array<ContextAction> {
+	return [
+		{
+			id: 'open-in-new-tab',
+			label: 'Open in new tab',
+			run: () => {
+				window.open(href, '_blank', 'noopener')
+			},
+		},
+		{
+			id: 'copy-link',
+			label: 'Copy link',
+			run: async () => {
+				try {
+					await writeClipboardText(new URL(href, window.location.href).href)
+					toast.success('Link copied.')
+				} catch {
+					toast.error('Could not copy the link.')
+				}
+			},
+		},
+	]
+}
 
 export function RecordTable(props: RecordTableProps) {
 	const id = useId()
@@ -672,6 +768,25 @@ export function RecordTable(props: RecordTableProps) {
 					rowIndex: item.index,
 				}))
 			: rows.map((row, rowIndex) => ({ row, rowIndex }))
+		// A group's header cell labels every later row in the same <tbody>, so
+		// each group needs a body of its own.
+		const rowGroup = props.rowGroup
+		const bodies: Array<{ key: string; rows: typeof renderedRows }> = []
+		const groupRuns = new Map<string, number>()
+		let openGroup: string | undefined
+		for (const item of renderedRows) {
+			const group = virtualMode ? '' : (rowGroup?.(item.row) ?? '')
+			if (group !== openGroup || bodies.length === 0) {
+				// Keyed by group, not by row, so filtering out a group's first row
+				// keeps open controls in the others. A sort can repeat a group.
+				const run = groupRuns.get(group) ?? 0
+				groupRuns.set(group, run + 1)
+				bodies.push({ key: `${group}:${run}`, rows: [] })
+				openGroup = group
+			}
+			bodies.at(-1)!.rows.push(item)
+		}
+		if (bodies.length === 0) bodies.push({ key: ':0', rows: [] })
 		useLayoutMeasure(() => {
 			if (!pendingFocus.current) return
 			const link = scrollElement.current?.querySelector<HTMLElement>(
@@ -685,7 +800,29 @@ export function RecordTable(props: RecordTableProps) {
 
 		const selectedId = resolved.selectedId
 		const hasSelection = Boolean(props.dataControls?.selection)
-		const colSpan = columns.length + Number(hasSelection)
+		const rowActions = props.rowActions
+		const colSpan =
+			columns.length + Number(hasSelection) + Number(Boolean(rowActions))
+		const primaryKey = props.columns.find((column) => column.primary)?.key
+		const rowName = (row: RecordTableRow) => {
+			if (row.selectionLabel) return row.selectionLabel
+			const value = primaryKey
+				? (row.values?.[primaryKey] ?? row.cells[primaryKey])
+				: undefined
+			return typeof value === 'string' && value ? value : 'this row'
+		}
+		const actionsForRow = (target: Element) => {
+			const rowId =
+				target.closest<HTMLElement>('[data-row-menu]')?.dataset.rowMenu
+			const row = rows.find((item) => item.id === rowId)
+			if (!row || !rowActions) return
+			const actions = rowActions(row)
+			return [
+				...actions.filter((action) => !action.danger),
+				...(row.href ? rowLinkActions(row.href) : []),
+				...actions.filter((action) => action.danger),
+			]
+		}
 		const selectable = mode !== 'none'
 		// `expand` must not cap the list: the record renders inside the
 		// scroller, so a max-height traps it in a nested scroll you have to
@@ -813,115 +950,131 @@ export function RecordTable(props: RecordTableProps) {
 								</th>
 							)
 						})}
+						{rowActions ? (
+							<th
+								css={[headCellCss, { width: rowActionsCellCss.width }]}
+								scope="col"
+							>
+								<span css={visuallyHiddenCss}>Actions</span>
+							</th>
+						) : null}
 					</tr>
 				</thead>
-				<tbody>
-					{renderedRows.flatMap(({ row, rowIndex }) => {
-						const selected = virtualMode
-							? row.id === focusedId
-							: selectable && row.id === selectedId
-						const recordRowId = `${id}-record-${row.id}`
-						// A selected row with no record yet (still loading, or the detail
-						// 404'd) renders no record row, so the link must not claim an
-						// expanded region that is not in the DOM.
-						const expanded = Boolean(
-							selected && mode === 'expand' && props.record,
-						)
+				{bodies.map((body) => (
+					<tbody key={body.key}>
+						{body.rows.flatMap(({ row, rowIndex }) => {
+							const selected = virtualMode
+								? row.id === focusedId
+								: selectable && row.id === selectedId
+							const recordRowId = `${id}-record-${row.id}`
+							// A selected row with no record yet (still loading, or the detail
+							// 404'd) renders no record row, so the link must not claim an
+							// expanded region that is not in the DOM.
+							const expanded = Boolean(
+								selected && mode === 'expand' && props.record,
+							)
 
-						const virtualPosition = virtualRows.findIndex(
-							(item) => item.index === rowIndex,
-						)
-						const gap = virtualMode
-							? (virtualRows[virtualPosition]?.start ?? 0) -
-								(virtualRows[virtualPosition - 1]?.end ?? 0)
-							: 0
-						return [
-							gap > 0 ? (
-								<tr key={`spacer-${row.id}`} aria-hidden="true">
-									<td
-										colSpan={colSpan}
-										style={{ height: gap, padding: 0, border: 0 }}
-									/>
-								</tr>
-							) : null,
-							props.rowGroup &&
-							(rowIndex === 0 ||
-								props.rowGroup(rows[rowIndex - 1]!) !== props.rowGroup(row)) ? (
-								<tr key={`group-${row.id}`}>
-									<th
-										colSpan={colSpan}
-										scope="rowgroup"
-										css={{ ...headCellCss, position: 'static' }}
+							const virtualPosition = virtualRows.findIndex(
+								(item) => item.index === rowIndex,
+							)
+							const gap = virtualMode
+								? (virtualRows[virtualPosition]?.start ?? 0) -
+									(virtualRows[virtualPosition - 1]?.end ?? 0)
+								: 0
+							return [
+								gap > 0 ? (
+									<tr key={`spacer-${row.id}`} aria-hidden="true">
+										<td
+											colSpan={colSpan}
+											style={{ height: gap, padding: 0, border: 0 }}
+										/>
+									</tr>
+								) : null,
+								props.rowGroup &&
+								(rowIndex === 0 ||
+									props.rowGroup(rows[rowIndex - 1]!) !==
+										props.rowGroup(row)) ? (
+									<tr key={`group-${row.id}`}>
+										<th
+											colSpan={colSpan}
+											scope="rowgroup"
+											css={{ ...headCellCss, position: 'static' }}
+										>
+											{props.rowGroup(row)}
+										</th>
+									</tr>
+								) : null,
+								<RecordTableBodyRow
+									key={row.id}
+									row={row}
+									columns={columns}
+									mode={mode}
+									selected={selected}
+									expanded={expanded}
+									recordRowId={recordRowId}
+									virtualIndex={virtualMode ? rowIndex : undefined}
+									measureElement={
+										virtualMode ? virtual.measureElement : undefined
+									}
+									tabIndex={
+										virtualMode
+											? row.id === (focusedId ?? rows[0]?.id)
+												? 0
+												: -1
+											: undefined
+									}
+									onFocusRow={virtualMode ? setFocusedId : undefined}
+									pointerHover={props.pointerHover}
+									onNavigate={onNavigate}
+									menuLabel={
+										rowActions && row.id !== recordTableCreateId
+											? `Actions for ${rowName(row)}`
+											: undefined
+									}
+									selectionCell={
+										hasSelection ? (
+											<td css={cellCss}>
+												<RecordSelectionCheckbox
+													label={`Select ${row.selectionLabel ?? row.id}`}
+													checked={modelRows[rowIndex]!.getIsSelected()}
+													disabled={!modelRows[rowIndex]!.getCanSelect()}
+													onChange={(value) =>
+														modelRows[rowIndex]!.toggleSelected(value)
+													}
+												/>
+											</td>
+										) : undefined
+									}
+								/>,
+								expanded ? (
+									<tr
+										key={`${row.id}-record`}
+										id={recordRowId}
+										data-record-row="true"
+										css={recordRowCss}
 									>
-										{props.rowGroup(row)}
-									</th>
-								</tr>
-							) : null,
-							<RecordTableBodyRow
-								key={row.id}
-								row={row}
-								columns={columns}
-								mode={mode}
-								selected={selected}
-								expanded={expanded}
-								recordRowId={recordRowId}
-								virtualIndex={virtualMode ? rowIndex : undefined}
-								measureElement={
-									virtualMode ? virtual.measureElement : undefined
-								}
-								tabIndex={
-									virtualMode
-										? row.id === (focusedId ?? rows[0]?.id)
-											? 0
-											: -1
-										: undefined
-								}
-								onFocusRow={virtualMode ? setFocusedId : undefined}
-								pointerHover={props.pointerHover}
-								onNavigate={onNavigate}
-								selectionCell={
-									hasSelection ? (
-										<td css={cellCss}>
-											<RecordSelectionCheckbox
-												label={`Select ${row.selectionLabel ?? row.id}`}
-												checked={modelRows[rowIndex]!.getIsSelected()}
-												disabled={!modelRows[rowIndex]!.getCanSelect()}
-												onChange={(value) =>
-													modelRows[rowIndex]!.toggleSelected(value)
-												}
-											/>
-										</td>
-									) : undefined
-								}
-							/>,
-							expanded ? (
-								<tr
-									key={`${row.id}-record`}
-									id={recordRowId}
-									data-record-row="true"
-									css={recordRowCss}
-								>
-									<td colSpan={colSpan}>{props.record}</td>
-								</tr>
-							) : null,
-						]
-					})}
-					{virtualMode && (
-						<tr aria-hidden="true">
-							<td
-								colSpan={colSpan}
-								style={{
-									height: Math.max(
-										0,
-										virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0),
-									),
-									padding: 0,
-									border: 0,
-								}}
-							/>
-						</tr>
-					)}
-				</tbody>
+										<td colSpan={colSpan}>{props.record}</td>
+									</tr>
+								) : null,
+							]
+						})}
+						{virtualMode && (
+							<tr aria-hidden="true">
+								<td
+									colSpan={colSpan}
+									style={{
+										height: Math.max(
+											0,
+											virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0),
+										),
+										padding: 0,
+										border: 0,
+									}}
+								/>
+							</tr>
+						)}
+					</tbody>
+				))}
 			</table>
 		)
 
@@ -935,6 +1088,11 @@ export function RecordTable(props: RecordTableProps) {
 		const emptyControlsCss = gridEmpty
 			? { visibility: 'hidden' as const }
 			: undefined
+		const dataControls =
+			gridEmpty && !props.toolbar ? undefined : props.dataControls
+		// The count pushes the icons to the right edge. Without one, the first
+		// icon control does.
+		const iconGroupMargin = props.countLabel ? undefined : 'auto'
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
@@ -969,62 +1127,71 @@ export function RecordTable(props: RecordTableProps) {
 						/>
 					) : null}
 
-					{props.dataControls && !(gridEmpty && !props.toolbar) ? (
-						<div
-							inert={gridEmpty}
-							css={[{ display: 'contents' }, emptyControlsCss]}
-						>
-							<RecordTableDataControls
-								model={model}
-								iconOnly={props.compactToolbar}
-								columns={props.columns}
-								options={props.dataControls}
-							/>
-						</div>
-					) : null}
 					{props.countLabel ? (
 						<p css={countCss} data-busy={props.busy ? 'true' : undefined}>
 							{props.countLabel}
 						</p>
 					) : null}
-					<Button
-						hidden={virtualMode || (gridEmpty && !props.toolbar)}
-						inert={gridEmpty}
-						type="button"
-						variant="secondary"
-						size="sm"
-						iconOnly
-						data-stack-toggle=""
-						aria-label="Stack rows"
-						aria-pressed={stacked}
-						title={stacked ? 'Show table rows' : 'Stack rows'}
-						onClick={() => setStacked((value) => !value)}
-						css={{
-							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display:
-								virtualMode || (gridEmpty && !props.toolbar)
-									? 'none'
-									: undefined,
-							...emptyControlsCss,
-							'&[aria-pressed="true"]': {
-								backgroundColor: colors.primarySoftest,
-							},
-						}}
-					>
-						<svg
-							width="16"
-							height="16"
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							aria-hidden="true"
+					{dataControls ? (
+						<div
+							inert={gridEmpty}
+							css={[{ marginInlineStart: iconGroupMargin }, emptyControlsCss]}
 						>
-							<rect x="1.5" y="2" width="13" height="12" rx="1" />
-							<path
-								d={stacked ? 'M1.5 6h13M1.5 10h13' : 'M1.5 6h13M6 6v8M10.5 6v8'}
+							<RecordTableDataControls
+								model={model}
+								compact={props.compactToolbar}
+								columns={props.columns}
+								options={dataControls}
 							/>
-						</svg>
-					</Button>
+						</div>
+					) : null}
+					<ControlTooltip
+						trigger={
+							<Button
+								hidden={virtualMode || (gridEmpty && !props.toolbar)}
+								inert={gridEmpty}
+								type="button"
+								variant="ghost"
+								size="sm"
+								iconOnly
+								data-stack-toggle=""
+								aria-label="Stack rows"
+								aria-pressed={stacked}
+								onClick={() => setStacked((value) => !value)}
+								css={{
+									marginInlineStart: dataControls ? undefined : iconGroupMargin,
+									display:
+										virtualMode || (gridEmpty && !props.toolbar)
+											? 'none'
+											: undefined,
+									...emptyControlsCss,
+									'&[aria-pressed="true"]': {
+										backgroundColor: colors.primarySoftest,
+									},
+								}}
+							>
+								<svg
+									width="16"
+									height="16"
+									viewBox="0 0 16 16"
+									fill="none"
+									stroke="currentColor"
+									aria-hidden="true"
+								>
+									<rect x="1.5" y="2" width="13" height="12" rx="1" />
+									<path
+										d={
+											stacked
+												? 'M1.5 6h13M1.5 10h13'
+												: 'M1.5 6h13M6 6v8M10.5 6v8'
+										}
+									/>
+								</svg>
+							</Button>
+						}
+					>
+						{stacked ? 'Show table rows' : 'Stack rows'}
+					</ControlTooltip>
 					{/*
 					 * Out of flow, so announcing the refetch costs no layout.
 					 * Polite because this narrates something the reader started;
@@ -1103,7 +1270,7 @@ export function RecordTable(props: RecordTableProps) {
 										alignItems: 'center',
 									},
 									'& tbody tr > td': { gridColumn: 2 },
-									'& tbody tr > td:not([data-label])': {
+									'& tbody tr > td:not([data-label], [data-row-actions])': {
 										gridColumn: 1,
 										gridRow: '1 / span 8',
 										alignSelf: 'start',
@@ -1213,7 +1380,17 @@ export function RecordTable(props: RecordTableProps) {
 										: null),
 								}}
 							>
-								{table}
+								{rowActions ? (
+									<ContextMenuSurface
+										label="Row actions"
+										live
+										resolve={actionsForRow}
+									>
+										{table}
+									</ContextMenuSurface>
+								) : (
+									table
+								)}
 							</div>
 						)}
 					</div>

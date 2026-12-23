@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { useState } from 'react'
 import { toast } from '#client/toast.ts'
 import {
@@ -14,6 +15,7 @@ import {
 	MenuTrigger,
 } from '../components/menu.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
+import { inlineSpinnerCss } from '#universal/styles/style-primitives.ts'
 import { Select } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
@@ -43,10 +45,11 @@ export function RecordTableDataControls({
 	model,
 	columns,
 	options,
-	iconOnly = false,
+	compact = false,
 }: {
 	model: Model
-	iconOnly?: boolean
+	/** Smaller buttons, for controls that share a file's title bar. */
+	compact?: boolean
 	columns: Array<RecordTableColumn>
 	options: RecordTableOptions
 }) {
@@ -55,7 +58,7 @@ export function RecordTableDataControls({
 		.map(([id]) => id)
 	const selected = model.getSelectedRowModel().rows.map((row) => row.original)
 	return (
-		<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}>
+		<div css={{ display: 'flex', gap: spacing.xs, alignItems: 'center' }}>
 			{options.selection && selectedIds.length ? (
 				<>
 					<span>{selectedIds.length} selected</span>
@@ -68,45 +71,45 @@ export function RecordTableDataControls({
 					columns={columns}
 					name={options.exportName}
 					readRows={options.exportRows}
-					iconOnly={iconOnly}
+					compact={compact}
 				/>
 			) : null}
 			{columns.some((column) => model.getColumn(column.key)!.getCanHide()) ? (
 				<Menu>
-					<MenuTrigger
-						aria-label="Columns"
-						title="Choose columns"
-						render={
-							<Button
-								variant={iconOnly ? 'ghost' : 'secondary'}
-								size={iconOnly ? 'xs' : 'sm'}
-								iconOnly={iconOnly}
-								css={{
-									marginLeft: options.exportName ? undefined : 'auto',
-									'@media (any-pointer: coarse)': iconOnly
-										? { minHeight: 28, minWidth: 28 }
-										: undefined,
-								}}
-							/>
+					<ControlTooltip
+						trigger={
+							<MenuTrigger
+								aria-label="Columns"
+								render={
+									<Button
+										variant="ghost"
+										size={compact ? 'xs' : 'sm'}
+										iconOnly
+										css={{
+											'@media (any-pointer: coarse)': compact
+												? { minHeight: 28, minWidth: 28 }
+												: undefined,
+										}}
+									/>
+								}
+							>
+								<svg
+									aria-hidden="true"
+									width="16"
+									height="16"
+									viewBox="0 0 16 16"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="1.2"
+								>
+									<path d="M3 2v12M8 2v12m5-12v12" />
+									<path d="M1 5h4M6 10h4m1-5h4" strokeWidth="2.5" />
+								</svg>
+							</MenuTrigger>
 						}
 					>
-						{iconOnly ? (
-							<svg
-								aria-hidden="true"
-								width="16"
-								height="16"
-								viewBox="0 0 16 16"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.2"
-							>
-								<path d="M3 2v12M8 2v12m5-12v12" />
-								<path d="M1 5h4M6 10h4m1-5h4" strokeWidth="2.5" />
-							</svg>
-						) : (
-							'Columns'
-						)}
-					</MenuTrigger>
+						Choose columns
+					</ControlTooltip>
 					<MenuContent
 						align="end"
 						aria-label="Choose columns"
@@ -138,13 +141,13 @@ function RecordTableExportButton({
 	columns,
 	name,
 	readRows,
-	iconOnly,
+	compact,
 }: {
 	model: Model
 	columns: Array<RecordTableColumn>
 	name: string
 	readRows: RecordTableOptions['exportRows']
-	iconOnly: boolean
+	compact: boolean
 }) {
 	const [exporting, setExporting] = useState(false)
 	async function exportCsv() {
@@ -174,40 +177,42 @@ function RecordTableExportButton({
 		}
 	}
 	return (
-		<Button
-			type="button"
-			variant={iconOnly ? 'ghost' : 'secondary'}
-			size={iconOnly ? 'xs' : 'sm'}
-			iconOnly={iconOnly}
-			aria-label="Export CSV"
-			aria-busy={exporting ? 'true' : undefined}
-			title={
-				readRows
-					? 'Export every matching row as CSV'
-					: 'Export the loaded rows that match as CSV'
-			}
-			disabled={exporting || model.getPrePaginatedRowModel().rows.length === 0}
-			css={{ marginLeft: 'auto' }}
-			onClick={() => void exportCsv()}
-		>
-			{iconOnly ? (
-				<svg
-					aria-hidden="true"
-					width="16"
-					height="16"
-					viewBox="0 0 16 16"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.4"
+		<ControlTooltip
+			trigger={
+				<Button
+					type="button"
+					variant="ghost"
+					size={compact ? 'xs' : 'sm'}
+					iconOnly
+					aria-label="Export CSV"
+					aria-busy={exporting ? 'true' : undefined}
+					disabled={
+						exporting || model.getPrePaginatedRowModel().rows.length === 0
+					}
+					onClick={() => void exportCsv()}
 				>
-					<path d="M8 2v8m-3-3 3 3 3-3M3 12v2h10v-2" />
-				</svg>
-			) : exporting ? (
-				'Exporting…'
-			) : (
-				'Export CSV'
-			)}
-		</Button>
+					{exporting ? (
+						<span css={inlineSpinnerCss} aria-hidden="true" />
+					) : (
+						<svg
+							aria-hidden="true"
+							width="16"
+							height="16"
+							viewBox="0 0 16 16"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="1.4"
+						>
+							<path d="M8 2v8m-3-3 3 3 3-3M3 12v2h10v-2" />
+						</svg>
+					)}
+				</Button>
+			}
+		>
+			{readRows
+				? 'Export every matching row as CSV'
+				: 'Export the loaded rows that match as CSV'}
+		</ControlTooltip>
 	)
 }
 
@@ -290,8 +295,9 @@ export function RecordTablePagination({
 			>
 				<Button
 					type="button"
-					variant="secondary"
+					variant="ghost"
 					size="xs"
+					iconOnly
 					aria-label="Previous page"
 					disabled={!model.getCanPreviousPage()}
 					onClick={() => model.previousPage()}
@@ -303,8 +309,9 @@ export function RecordTablePagination({
 				</span>
 				<Button
 					type="button"
-					variant="secondary"
+					variant="ghost"
 					size="xs"
+					iconOnly
 					aria-label="Next page"
 					disabled={!model.getCanNextPage()}
 					onClick={() => model.nextPage()}
@@ -317,7 +324,8 @@ export function RecordTablePagination({
 }
 
 /**
- * The given rows in the visible columns. Cells export their sort/filter value:
+ * The given rows in the visible columns, plus any marked `exportWhenHidden`.
+ * Cells export their sort/filter value:
  * `row.values`, else string and number cells. A column whose cells are
  * elements without a value exports blank.
  */
@@ -326,18 +334,19 @@ function recordTableCsv(
 	columns: Array<RecordTableColumn>,
 	rows: Array<RecordTableRow>,
 ) {
-	const visible = columns.filter(
+	const exported = columns.filter(
 		(column) =>
-			model.getColumn(column.key)!.getIsVisible() &&
+			(column.exportWhenHidden ||
+				model.getColumn(column.key)!.getIsVisible()) &&
 			// Neither sortable nor searchable: an action column with no data.
 			(column.sortable !== false || column.searchable !== false),
 	)
 	return recordTableCsvText(
-		visible.map((column) => column.label),
+		exported.map((column) => column.label),
 		rows
 			.filter((row) => row.id !== '__new__')
 			.map((row) =>
-				visible.map((column) => recordTableCellValue(row, column.key)),
+				exported.map((column) => recordTableCellValue(row, column.key)),
 			),
 	)
 }

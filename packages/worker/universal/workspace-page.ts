@@ -1,4 +1,4 @@
-import { workbookRangeLinkSchema } from './workbook-range-link.ts'
+import { workbookRangeLinkSchema } from './workbook-range-link-schema.ts'
 import { z } from 'zod'
 import {
 	workspaceDirectoryMediaType,

@@ -64,10 +64,16 @@ export function ContextMenuSurface({
 	resolve,
 	allowTextEditing = false,
 	label = 'Context actions',
+	live = false,
 }: {
 	children: ReactNode
 	allowTextEditing?: boolean | ((target: Element) => boolean)
 	label?: string | ((target: Element) => string)
+	/**
+	 * Resolve again on every render while the menu is open, so its actions
+	 * follow the data. `resolve` must be free of side effects.
+	 */
+	live?: boolean
 	resolve: (
 		target: Element,
 		point?: { x: number; y: number },
@@ -79,9 +85,14 @@ export function ContextMenuSurface({
 	const [open, setOpen] = useState<{
 		anchor: { getBoundingClientRect: () => DOMRect }
 		container: HTMLElement | null
+		target: Element
 		actions: Array<ContextAction>
 		label: string
 	} | null>(null)
+	const actions = open && (live ? resolve(open.target) : open.actions)
+	// The target is gone, for example its row was deleted. Forget it, so the
+	// menu does not reopen by itself if the row comes back.
+	if (open && !actions) setOpen(null)
 	const cancelHoldOnDetach = useCallback(
 		(node: HTMLDivElement | null) => (node ? hold.cancel : undefined),
 		[hold],
@@ -123,6 +134,7 @@ export function ContextMenuSurface({
 		setOpen({
 			anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
 			container: target.closest<HTMLElement>('dialog, [popover], :fullscreen'),
+			target,
 			actions,
 			label: typeof label === 'function' ? label(target) : label,
 		})
@@ -228,7 +240,7 @@ export function ContextMenuSurface({
 						}
 						css={{ minWidth: 180 }}
 					>
-						{open?.actions.map((action) => (
+						{actions?.map((action) => (
 							<MenuItem
 								key={action.id}
 								disabled={action.disabled}

@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useLayoutMeasure } from '../../lib/primitives.ts'
 import { Badge } from '../../components/badge.tsx'
 import { Button } from '../../components/button.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
@@ -28,6 +29,7 @@ type Kind = ChatRoomSummary['kind']
 export function ConversationList({
 	orgSlug,
 	rooms,
+	hasDraft,
 	roomId,
 	canCreate,
 	canDirect,
@@ -38,6 +40,7 @@ export function ConversationList({
 }: {
 	orgSlug: string
 	rooms: Array<ChatRoomSummary>
+	hasDraft: (room: ChatRoomSummary) => boolean
 	roomId?: string
 	canCreate: boolean
 	canDirect: boolean
@@ -47,8 +50,23 @@ export function ConversationList({
 	onClose?: () => void
 }) {
 	const [filter, setFilter] = useState('')
+	const [collapsed, setCollapsed] = useState<Partial<Record<Kind, boolean>>>({})
+	const list = useRef<HTMLDivElement>(null)
+	const standalone = !roomId && !onClose
+	const Heading = standalone ? 'h1' : 'h2'
 	const task = useChatTask()
 	const query = filter.trim().toLowerCase()
+	// Reveal the current room when opening the drawer or finishing a search.
+	// Directory refreshes must not pull the list back while someone browses.
+	useLayoutMeasure(() => {
+		if (query) return
+		list.current
+			?.querySelector('[aria-current="page"]')
+			?.scrollIntoView({ block: 'nearest' })
+	}, [roomId, query])
+	const matches = rooms.filter((room) =>
+		`${room.name} @${room.orgSlug}`.toLowerCase().includes(query),
+	)
 	return (
 		<nav
 			aria-label="Conversations"
@@ -59,12 +77,17 @@ export function ConversationList({
 				minHeight: 0,
 			}}
 		>
-			<Inline justify="between" wrap={false} css={chatHeader}>
-				<Inline gap="sm" css={{ rowGap: spacing.xs }}>
-					<span css={{ display: 'flex', color: colors.primaryText }}>
-						{renderIcon('message', { size: '1.15rem' })}
-					</span>
-					<h2 css={heading}>Chat</h2>
+			<Inline
+				justify="between"
+				wrap={false}
+				css={{ ...chatHeader, paddingInline: spacing.sm, gap: spacing.xs }}
+			>
+				<Inline gap="xs" wrap={false}>
+					<Heading
+						css={{ ...heading, ...(standalone ? { fontSize: '1.5rem' } : {}) }}
+					>
+						Chat
+					</Heading>
 					<Badge tone="warning">Experimental</Badge>
 				</Inline>
 				<Inline gap="xs" wrap={false} css={{ flexShrink: 0 }}>
@@ -95,41 +118,85 @@ export function ConversationList({
 					) : null}
 				</Inline>
 			</Inline>
-			<Stack
-				gap="lg"
-				css={{
-					padding: `${spacing.md} ${spacing.sm}`,
-					overflowY: 'auto',
-					overscrollBehavior: 'contain',
-				}}
-			>
-				{task.error ? (
-					<ChatError message={task.error} dismiss={() => task.setError(null)} />
-				) : null}
-				{rooms.length > 6 || filter ? (
+			{task.error ? (
+				<ChatError message={task.error} dismiss={() => task.setError(null)} />
+			) : null}
+			{rooms.length > (standalone || onClose ? 1 : 6) || filter ? (
+				<div css={{ padding: spacing.sm, paddingBottom: 0 }}>
 					<Input
 						type="search"
 						size="sm"
 						aria-label="Filter conversations"
-						placeholder="Filter conversations"
+						placeholder="Find a conversation"
 						value={filter}
 						onChange={(event) => setFilter(event.currentTarget.value)}
+						onKeyDown={(event) => {
+							if (event.nativeEvent.isComposing) return
+							if (event.key === 'Escape' && filter) {
+								event.preventDefault()
+								event.stopPropagation()
+								setFilter('')
+							}
+							if (event.key === 'Enter' && query) {
+								event.preventDefault()
+								list.current
+									?.querySelector<HTMLElement>('[data-conversation]')
+									?.click()
+							}
+						}}
 					/>
+				</div>
+			) : null}
+			<Stack
+				ref={list}
+				gap="md"
+				css={{
+					padding: spacing.sm,
+					overflowY: 'auto',
+					overscrollBehavior: 'contain',
+				}}
+			>
+				{query && !matches.length ? (
+					<p role="status" css={{ ...muted, padding: spacing.sm }}>
+						No matching conversations
+					</p>
 				) : null}
 				{(['room', 'direct'] as const).map((kind) => {
 					const direct = kind === 'direct'
 					const label = direct ? 'New direct message' : 'Create room'
-					const group = rooms.filter(
-						(room) =>
-							room.kind === kind &&
-							`${room.name} @${room.orgSlug}`.toLowerCase().includes(query),
-					)
+					const group = matches.filter((room) => room.kind === kind)
+					const canAdd = direct ? canDirect : canCreate
+					const title = direct ? 'Direct messages' : 'Rooms'
+					if (!group.length)
+						return !query && canAdd ? (
+							<Button
+								key={kind}
+								variant="ghost"
+								css={{
+									justifyContent: 'start',
+									paddingInline: spacing.sm,
+									color: colors.textMuted,
+								}}
+								onClick={() => onCreate(kind)}
+							>
+								{renderIcon('plus', { size: '14px' })}
+								{label}
+							</Button>
+						) : null
+					const collapsible = !query && group.length > 1
+					const folded = collapsible && collapsed[kind]
+					const visible = folded
+						? group.filter(
+								(item) =>
+									item.id === roomId || item.unreadCount || hasDraft(item),
+							)
+						: group
 					return (
 						<Stack as="section" key={kind} gap="xs">
 							<Inline
 								justify="between"
 								wrap={false}
-								css={{ paddingInlineStart: spacing.sm }}
+								css={{ paddingInlineStart: collapsible ? 0 : spacing.sm }}
 							>
 								<h3
 									css={{
@@ -138,9 +205,33 @@ export function ConversationList({
 										fontSize: typography.fontSize.sm,
 									}}
 								>
-									{direct ? 'Direct messages' : 'Rooms'}
+									{collapsible ? (
+										<Button
+											variant="ghost"
+											size="xs"
+											aria-expanded={!folded}
+											onClick={() =>
+												setCollapsed((current) => ({
+													...current,
+													[kind]: !current[kind],
+												}))
+											}
+											css={{
+												color: 'inherit',
+												fontSize: 'inherit',
+												paddingInline: spacing.xs,
+											}}
+										>
+											{renderIcon(folded ? 'chevron-right' : 'chevron-down', {
+												size: '10px',
+											})}
+											{title}
+										</Button>
+									) : (
+										title
+									)}
 								</h3>
-								{(direct ? canDirect : canCreate) ? (
+								{canAdd ? (
 									<Button
 										variant="ghost"
 										size="xs"
@@ -153,9 +244,10 @@ export function ConversationList({
 									</Button>
 								) : null}
 							</Inline>
-							{group.map((room) => {
+							{visible.map((room) => {
 								const external = room.orgSlug !== orgSlug
 								const selected = !external && room.id === roomId
+								const draft = !external && hasDraft(room)
 								const content = (
 									<>
 										{direct ? (
@@ -182,11 +274,24 @@ export function ConversationList({
 												</span>
 											) : null}
 										</span>
+										{draft ? (
+											<span
+												title="Unsent draft"
+												aria-hidden="true"
+												css={{
+													display: 'inline-flex',
+													color: colors.textMuted,
+													marginInlineStart: 'auto',
+												}}
+											>
+												{renderIcon('edit', { size: '14px' })}
+											</span>
+										) : null}
 										{room.unreadCount ? (
 											<Badge
 												tone="accent"
 												aria-label={`${room.unreadCount} unread`}
-												css={{ marginInlineStart: 'auto' }}
+												css={{ marginInlineStart: draft ? 0 : 'auto' }}
 											>
 												{room.unreadCount > 99 ? '99+' : room.unreadCount}
 											</Badge>
@@ -194,6 +299,8 @@ export function ConversationList({
 									</>
 								)
 								const layout = {
+									fontWeight: room.unreadCount || selected ? 650 : 450,
+									color: room.unreadCount ? colors.text : colors.textMuted,
 									width: '100%',
 									minWidth: 0,
 									justifyContent: 'flex-start',
@@ -206,6 +313,7 @@ export function ConversationList({
 								}
 								return external ? (
 									<Button
+										data-conversation=""
 										key={room.id}
 										href={room.href}
 										variant="ghost"
@@ -216,32 +324,22 @@ export function ConversationList({
 									</Button>
 								) : (
 									<Button
+										data-conversation=""
 										key={room.id}
 										variant="ghost"
 										css={layout}
 										aria-current={selected ? 'page' : undefined}
+										aria-description={draft ? 'Unsent draft' : undefined}
 										title={room.name}
-										onClick={() => onSelect(room.id)}
+										onClick={() => {
+											setFilter('')
+											onSelect(room.id)
+										}}
 									>
 										{content}
 									</Button>
 								)
 							})}
-							{!group.length ? (
-								<p
-									css={{
-										...muted,
-										paddingInline: spacing.sm,
-										fontSize: '0.8125rem',
-									}}
-								>
-									{query
-										? 'No matches'
-										: direct
-											? 'No direct messages yet'
-											: 'No rooms yet'}
-								</p>
-							) : null}
 						</Stack>
 					)
 				})}
@@ -273,8 +371,8 @@ export function RoomDialog({
 			title={direct ? 'New direct message' : 'Create room'}
 			description={
 				direct
-					? 'Start a conversation with another Kody user.'
-					: 'Give people and their agents a place to work together.'
+					? 'Only the two of you and your connected agents can take part.'
+					: undefined
 			}
 		>
 			<form

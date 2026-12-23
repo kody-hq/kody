@@ -51,7 +51,7 @@ import { formatCappedPercent } from '#universal/usage-presentation.ts'
 import { creditsActionForWallet } from '#client/routes/account-usage-shared.ts'
 import { AccountUsageCreditsSection } from './account-usage-credits.tsx'
 import {
-	renderActivityPanel,
+	renderActivityStrip,
 	renderCreditsAlarm,
 	renderIncludedComputePanel,
 } from './account-usage-story.tsx'
@@ -71,14 +71,8 @@ const entitlementGroupLabels: Record<
 	limits: 'Per-item limits',
 }
 
-const entitlementGroupNotes: Partial<
-	Record<AccountUsageEntitlementConsumption['group'], string>
-> = {
-	monthly:
-		'Included unique worker-days, rows read and CPU time this UTC month.',
-	daily:
-		'Daily counters reset at UTC midnight. Execute and outbound fetches also have a this-week cap (UTC Monday–Sunday). High daily headroom for bursts; weekly total keeps it sustainable.',
-}
+const limitsNote =
+	'Daily counters reset at UTC midnight, weekly ones on Monday (UTC). Monthly compute covers this UTC month.'
 
 function formatUsagePercent(value: number | null) {
 	return formatCappedPercent(value)
@@ -456,14 +450,14 @@ export function AccountUsagePage({
 								? ` · Week starts (UTC Monday): ${usage.weekStart}`
 								: ''}
 						</p>
+						{renderActivityStrip(usage.activity, {
+							note:
+								usage.plan === 'free'
+									? 'Free is limited by daily and weekly execute caps, listed under Daily rates.'
+									: undefined,
+						})}
 					</AccountManagementPanel>
 					{renderCreditsAlarm(usage.creditsAlarm, { showAction: true })}
-					{renderActivityPanel(usage.activity, {
-						note:
-							usage.plan === 'free'
-								? 'Free is limited by daily and weekly execute caps, listed under Daily rates.'
-								: undefined,
-					})}
 					{renderIncludedComputePanel({
 						meters: usage.includedCompute,
 						summary: usage.includedComputeSummary,
@@ -557,41 +551,57 @@ function UsageLimitsPanels({
 					</ul>
 				</AccountManagementPanel>
 			) : null}
-			{groupedRows.map(({ group, rows }) => (
-				<AccountManagementPanel
-					key={group}
-					title={entitlementGroupLabels[group]}
-					description={
-						entitlementGroupNotes[group] ??
-						'Current use compared to your plan limit.'
-					}
-				>
-					<RecordTable
-						mode="none"
-						ariaLabel={`${entitlementGroupLabels[group]} usage`}
-						// Each group is a handful of rows inside a panel that is
-						// already part of a scrolling page; a nested scroller here
-						// would only hide rows.
-						scrollHeight="none"
-						// Five columns cannot share a phone row; stack each resource
-						// into a card instead of hiding Limit and Progress off-screen.
-						stackWhenNarrow
-						columns={[
-							// Resource names run long; the numbers are short.
-							{
-								key: 'resource',
-								label: 'Resource',
-								primary: true,
-								width: '32%',
-							},
-							{ key: 'current', label: 'In use', align: 'end' },
-							{ key: 'limit', label: 'Limit', align: 'end' },
-							{ key: 'used', label: 'Used', align: 'end' },
-							{ key: 'progress', label: 'Progress' },
-						]}
-						rows={rows.map((item) => ({
+			<AccountManagementPanel title="Plan limits" description={limitsNote}>
+				<RecordTable
+					mode="none"
+					surface="plain"
+					ariaLabel="Plan limits"
+					// Part of a scrolling page; a nested scroller would only hide rows.
+					scrollHeight="none"
+					// Five columns cannot share a phone row; stack each resource
+					// into a card instead of hiding Limit and Progress off-screen.
+					stackWhenNarrow
+					rowGroup={(row) => String(row.values?.group ?? '')}
+					dataControls={{
+						// Sorting across groups would split them up.
+						sorting: false,
+						pageSize: false,
+						search: { label: 'Search limits' },
+						visibilityKey: 'plan-limits',
+						exportName: 'plan-limits',
+						defaultHidden: ['group'],
+					}}
+					columns={[
+						// Resource names run long; the numbers are short.
+						{
+							key: 'resource',
+							label: 'Resource',
+							primary: true,
+							width: '32%',
+						},
+						{ key: 'current', label: 'In use', align: 'end' },
+						{ key: 'limit', label: 'Limit', align: 'end' },
+						{ key: 'used', label: 'Used', align: 'end' },
+						// A bar of the Used column, so it has nothing to search or export.
+						{
+							key: 'progress',
+							label: 'Progress',
+							sortable: false,
+							searchable: false,
+						},
+						// The group headers show this; search and the CSV need it too.
+						{ key: 'group', label: 'Category', exportWhenHidden: true },
+					]}
+					rows={groupedRows.flatMap(({ group, rows }) =>
+						rows.map((item) => ({
 							id: item.resource,
+							values: {
+								group: entitlementGroupLabels[group],
+								resource: item.label,
+								used: formatEntitlementUsedPercent(item),
+							},
 							cells: {
+								group: entitlementGroupLabels[group],
 								resource: (
 									<UsageResourceName
 										id={item.resource}
@@ -623,10 +633,10 @@ function UsageLimitsPanels({
 								),
 								progress: renderUsageProgressBar(item),
 							},
-						}))}
-					/>
-				</AccountManagementPanel>
-			))}
+						})),
+					)}
+				/>
+			</AccountManagementPanel>
 		</div>
 	)
 }

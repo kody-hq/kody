@@ -16,7 +16,10 @@ import { findSecretUseMetadata } from '#worker/secrets/service.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { findCredentialById } from './credential-candidates.ts'
 import { loadAllCredentialMappingsForPackage } from './credential-mappings.ts'
-import { mappedCredentialFitsNeed } from './credential-need-fit.ts'
+import {
+	grandfatheredCredentialFitsNeed,
+	mappedCredentialFitsNeed,
+} from './credential-need-fit.ts'
 import { readCredentialInject } from './credential-fields.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import { ownCredentialNeeds, savedCredentialNeeds } from './credential-needs.ts'
@@ -440,12 +443,12 @@ export async function proveLegacyMigrationBindings(input: {
 		}
 		const compatible = candidates.filter(
 			(candidate) =>
-				candidate.kind === need.kind &&
-				(candidate.provider === need.provider ||
-					(candidate.kind === 'secret' &&
-						!candidate.legacyMapped &&
-						candidate.credentialName === needKey &&
-						candidate.provider === null &&
+				grandfatheredCredentialFitsNeed(
+					{ ...candidate, name: candidate.credentialName },
+					need,
+				) &&
+				(candidate.provider !== null ||
+					(!candidate.legacyMapped &&
 						nextSlots?.[needKey]?.provider === undefined)),
 		)
 		const hasExactReference =

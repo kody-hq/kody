@@ -65,10 +65,13 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	// A fresh document must read the persisted connection, rather than merely
 	// retaining the callback component's success state.
 	await page.goto(`/@${user.username}/-/credentials?kind=oauth`)
-	const credentialLink = page
+	const credentialRow = page
 		.getByRole('region', { name: 'Credentials', exact: true })
-		.getByRole('link', { name: new RegExp(provider) })
-	await expect(credentialLink).toContainText(new URL(mock.origin).hostname)
+		.getByRole('row', { name: new RegExp(provider) })
+	const credentialLink = credentialRow.getByRole('link', {
+		name: new RegExp(provider),
+	})
+	await expect(credentialRow).toContainText(new URL(mock.origin).hostname)
 	await credentialLink.click()
 	await expect(
 		page.getByRole('heading', { name: provider, exact: true }),

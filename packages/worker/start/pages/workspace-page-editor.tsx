@@ -89,7 +89,7 @@ import {
 	moveSelectedBlocks,
 	stableBlockIdsPlugin,
 } from './workspace-document.ts'
-import { workbookRangeLinkSchema } from '#universal/workbook-range-link.ts'
+import { workbookRangeLinkSchema } from '#universal/workbook-range-link-schema.ts'
 import { workspaceWorkbookMediaType } from '#universal/workspace-workbook.ts'
 import { fileIdSchema, type FileMetadata } from '#universal/files.ts'
 import {

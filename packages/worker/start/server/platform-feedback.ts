@@ -3,18 +3,12 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
 
-export const platformFeedbackPageSearch = z.object({
-	page: z
-		.number()
-		.int()
-		.positive()
-		.max(Number.MAX_SAFE_INTEGER)
-		.catch(1)
-		.default(1),
-})
-
 export const loadPlatformFeedbackPage = createServerFn({ method: 'GET' })
-	.validator(platformFeedbackPageSearch)
+	.validator(
+		z.object({
+			page: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+		}),
+	)
 	.handler(async ({ data: { page } }) => {
 		const { loadPersonalCollection } = await import('./collection-context.ts')
 		const { bindings, user } = await loadPersonalCollection(

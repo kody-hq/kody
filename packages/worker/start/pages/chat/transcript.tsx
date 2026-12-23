@@ -9,13 +9,17 @@ import {
 	type Ref,
 } from 'react'
 import { Button } from '../../components/button.tsx'
-import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import {
+	Dialog,
+	DialogActions,
+	type DialogProps,
+} from '../../components/dialog.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useHydrated } from '../../components/use-hydrated.ts'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import { parseChatFocus } from '#universal/chat-protocol.ts'
+import { parseChatFocus } from '#universal/chat-focus.ts'
 import type {
 	ChatEvent,
 	ChatMessage,
@@ -29,6 +33,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
 import { ThreadPanel } from './thread-panel.tsx'
+import { FindMessages } from './find-messages.tsx'
 import { Message } from './message.tsx'
 import { bottomPosition, pinToBottom } from './scroll.ts'
 import {
@@ -178,6 +183,9 @@ function LinkedMessage({
 }
 
 export function Transcript({
+	finding,
+	findTrigger,
+	onCloseFind,
 	snapshot,
 	focus,
 	session,
@@ -188,6 +196,9 @@ export function Transcript({
 	renderRecording,
 	ref,
 }: {
+	finding: boolean
+	findTrigger?: DialogProps['finalFocus']
+	onCloseFind: () => void
 	snapshot: ChatSnapshot
 	focus?: string
 	session: ChatSession
@@ -346,7 +357,7 @@ export function Transcript({
 		thread,
 	])
 
-	function older() {
+	async function older() {
 		const node = view.current
 		if (!node) return
 		loadingAnchor.current = {
@@ -354,7 +365,12 @@ export function Transcript({
 			top: node.scrollTop,
 			first,
 		}
-		void task.run(() => session.loadOlder())
+		try {
+			await session.loadOlder()
+		} catch (error) {
+			loadingAnchor.current = null
+			throw error
+		}
 	}
 
 	const { messages, visible, latest, transcriptsBySource } = useMemo(() => {
@@ -486,13 +502,7 @@ export function Transcript({
 					self={self}
 					trusted={trustedActorIds.includes(event.actor.id)}
 					time={time}
-					groupTime={
-						grouped
-							? hydrated
-								? at.toTimeString().slice(0, 5)
-								: event.at.slice(11, 16)
-							: undefined
-					}
+					grouped={grouped}
 					room={room}
 					paused={snapshot.paused}
 					onReply={onReply}
@@ -608,7 +618,7 @@ export function Transcript({
 								size="xs"
 								pending={task.pending}
 								pendingLabel="Loading…"
-								onClick={older}
+								onClick={() => void task.run(older)}
 							>
 								Load older messages
 							</Button>
@@ -622,14 +632,10 @@ export function Transcript({
 					) : null}
 					{empty ? (
 						<ChatEmpty
-							title={
-								room.kind === 'room'
-									? `Welcome to ${room.name}`
-									: 'Start a conversation'
-							}
+							title={room.name}
 							icon={
 								room.kind === 'room'
-									? chatIcon('hash', 32)
+									? chatIcon('hash', 25)
 									: renderIcon('message', { size: '1.8rem' })
 							}
 							actions={
@@ -647,9 +653,9 @@ export function Transcript({
 						>
 							{room.kind === 'direct'
 								? 'Only the two of you and your connected agents can take part.'
-								: room.canWrite && !snapshot.paused
-									? 'Share an update or bring an agent into the room.'
-									: 'Messages from people and agents will appear here.'}
+								: room.canManage
+									? 'People you invite can read earlier messages and files.'
+									: null}
 						</ChatEmpty>
 					) : null}
 					{rows}
@@ -702,6 +708,19 @@ export function Transcript({
 			) : null}
 			{/* Fragments and user actions open these panels after hydration.
 			    The server can render the history without the thread reader. */}
+			{!import.meta.env.SSR && finding ? (
+				<FindMessages
+					finalFocus={findTrigger}
+					snapshot={snapshot}
+					onClose={onCloseFind}
+					onOlder={older}
+					onSelect={(sequence) => {
+						onCloseFind()
+						// Wait for the dialog to release the inert history and restore focus.
+						requestAnimationFrame(() => openMessage(sequence))
+					}}
+				/>
+			) : null}
 			{!import.meta.env.SSR && thread ? (
 				<ThreadPanel
 					key={thread.id}

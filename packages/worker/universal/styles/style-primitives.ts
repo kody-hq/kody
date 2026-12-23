@@ -1126,7 +1126,7 @@ export function getInputGroupCss(options: FieldControlStyleOptions = {}) {
 		transition: field.transition,
 		'&:focus-within': field['&:focus'],
 		'&:has([aria-invalid="true"])': field['&[aria-invalid="true"]'],
-		'&:has(:disabled)': field['&:disabled'],
+		'&:has([data-field-ring]:disabled)': field['&:disabled'],
 	}
 }
 

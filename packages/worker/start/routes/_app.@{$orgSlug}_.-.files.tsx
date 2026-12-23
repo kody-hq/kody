@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { workbookRangeLinkSchema } from '#universal/workbook-range-link.ts'
-import { fileIdSchema } from '#universal/files.ts'
+import { isWorkbookRangeLink } from '#universal/workbook-range-link.ts'
+import { parseUuid } from '#universal/uuid.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-media-types.ts'
 import type { loadFilesPage } from '#start/server/files'
@@ -42,19 +42,17 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 				repoOpen:
 					search.repoOpen === true || search.repoOpen === 'true' || undefined,
 			}
-		const active =
-			search.active === 'root'
-				? 'root'
-				: fileIdSchema.safeParse(search.active).data
-		const id = fileIdSchema.safeParse(search.file)
-		return id.success
+		const active = search.active === 'root' ? 'root' : parseUuid(search.active)
+		const file = parseUuid(search.file)
+		return file
 			? {
-					file: id.data,
+					file,
 					active,
-					filterView: fileIdSchema.safeParse(search.filterView).data,
-					workbookSheet: fileIdSchema.safeParse(search.workbookSheet).data,
-					workbookRange: workbookRangeLinkSchema.safeParse(search.workbookRange)
-						.data,
+					filterView: parseUuid(search.filterView),
+					workbookSheet: parseUuid(search.workbookSheet),
+					workbookRange: isWorkbookRangeLink(search.workbookRange)
+						? search.workbookRange
+						: undefined,
 				}
 			: search.trash === '1' || search.trash === true
 				? { trash: true }
@@ -63,19 +61,19 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 					? {
 							new: true,
 							folder: true,
-							parent: fileIdSchema.safeParse(search.parent).data,
+							parent: parseUuid(search.parent),
 						}
 					: search.new === 'page' ||
 						  (search.new === true && search.page === true)
 						? {
 								new: true,
 								page: true,
-								parent: fileIdSchema.safeParse(search.parent).data,
+								parent: parseUuid(search.parent),
 							}
 						: search.new === '1' || search.new === true
 							? {
 									new: true,
-									parent: fileIdSchema.safeParse(search.parent).data,
+									parent: parseUuid(search.parent),
 								}
 							: { active }
 	},
