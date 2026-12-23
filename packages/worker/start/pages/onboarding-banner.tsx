@@ -3,7 +3,7 @@ import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import type { OnboardingChecklistLoaderData } from '#universal/loader-data.ts'
 import { noticeCardCss } from './account-management-components.tsx'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 import { onboardingPath } from '#client/routes/onboarding-redirect.ts'
 import {
 	getFirstUndoneChecklistItemLabel,
@@ -17,7 +17,7 @@ type OnboardingBannerOptions = {
 /**
  * Callout shown when the signed-in verified user still needs MCP host setup.
  * Ported from the prototype's `.onboard-callout`: a quiet horizontal surface
- * banner — mascot cutout standing on the bottom edge, copy in the middle, the
+ * banner: mascot cutout standing on the bottom edge, copy in the middle, the
  * green pill CTA on the right. Green lives in the CTA, never in the chrome.
  */
 export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
@@ -38,6 +38,11 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 				flexWrap: 'wrap',
 				gap: spacing.md,
 				padding: `${spacing.md} ${spacing.md}`,
+				[mq.mobile]: {
+					display: 'grid',
+					gridTemplateAreas: '"copy copy" "action mascot"',
+					gridTemplateColumns: 'minmax(0, 1fr) auto',
+				},
 			}}
 		>
 			<img
@@ -55,9 +60,14 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 					// The mascot is a cutout: it stands on the banner's bottom
 					// edge rather than floating inside it.
 					marginBottom: `calc(-1 * ${spacing.md})`,
+					[mq.mobile]: {
+						gridArea: 'mascot',
+						width: '64px',
+						height: '64px',
+					},
 				}}
 			/>
-			<div css={{ flex: 1, minWidth: 0 }}>
+			<div css={{ flex: 1, minWidth: 0, [mq.mobile]: { gridArea: 'copy' } }}>
 				<h2
 					css={{
 						margin: 0,
@@ -88,6 +98,12 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 				size="md"
 				css={{
 					flex: 'none',
+					[mq.mobile]: {
+						gridArea: 'action',
+						justifySelf: 'start',
+						maxWidth: '100%',
+						whiteSpace: 'normal',
+					},
 				}}
 			>
 				{showChecklistProgress ? 'Continue onboarding' : 'Connect your agent'}
