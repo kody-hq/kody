@@ -235,9 +235,28 @@ export function ContextMenuSurface({
 						anchor={open?.anchor}
 						sideOffset={0}
 						aria-label={open?.label ?? 'Context actions'}
-						finalFocus={(type) =>
-							type === 'keyboard' ? trigger.current : false
-						}
+						finalFocus={(type) => {
+							if (type !== 'keyboard') return false
+							// Only return focus that is still inside the menu. An action that
+							// opened a modal dialog or moved focus elsewhere keeps it there.
+							const focused = document.activeElement
+							if (
+								focused &&
+								focused !== document.body &&
+								!focused.closest('[role="menu"]')
+							) {
+								return false
+							}
+							const triggerEl = trigger.current
+							if (
+								Array.from(
+									document.querySelectorAll('[data-modal-dialog]'),
+								).some((dialog) => !triggerEl || !dialog.contains(triggerEl))
+							) {
+								return false
+							}
+							return triggerEl
+						}}
 						css={{ minWidth: 180 }}
 					>
 						{actions?.map((action) => (
