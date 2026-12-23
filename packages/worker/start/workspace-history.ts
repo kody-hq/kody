@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { hashKey, useQuery } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
 import { workspaceLibraryPath } from '#universal/org-pages.ts'
 import {
 	historyKeyFor,
@@ -14,7 +15,10 @@ import {
 	shortcutLimits,
 } from './workspace-library-query.ts'
 import { useShellData } from './routes/__root.tsx'
-import { useExternalInstanceSync } from './lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from './lib/primitives.ts'
 
 const repoId = (slug: string, id: string) => 'repository:' + slug + ':' + id
 
@@ -74,20 +78,23 @@ export function useWorkspaceShortcuts(
 	// Home and Library wait on their authorized page loader. Other pages keep
 	// the rail mounted, so each new path needs its own access check.
 	const candidates = new Set([...pinned, ...recent])
+	const query = workspaceLibraryQuery(actorKey, {
+		slug: slug ?? '',
+		...(shortcutPath === null
+			? {}
+			: { shortcuts: { pinned, recent, pathname: shortcutPath } }),
+	})
+	const queryHash = hashKey(query.queryKey)
 	const {
 		data,
+		dataUpdatedAt,
 		isSuccess,
 		isStale,
 		isFetchedAfterMount,
 		isPlaceholderData,
 		fetchStatus,
 	} = useQuery({
-		...workspaceLibraryQuery(actorKey, {
-			slug: slug ?? '',
-			...(shortcutPath === null
-				? {}
-				: { shortcuts: { pinned, recent, pathname: shortcutPath } }),
-		}),
+		...query,
 		enabled: Boolean(slug && candidates.size),
 		// Renew before expiry so a routine refresh keeps keyboard focus. Stop
 		// showing the names after a minute even if the next read hangs.
@@ -113,12 +120,27 @@ export function useWorkspaceShortcuts(
 			? {}
 			: { gcTime: 0, refetchOnMount: 'always' as const }),
 	})
+	// The kept names expire a minute after the check that allowed them, even
+	// when the next check is still pending.
+	const checkedAt = useRef(0)
+	const [expired, setExpired] = useState<string | null>(null)
+	useExternalInstanceSync(() => {
+		if (isSuccess && !isPlaceholderData) checkedAt.current = dataUpdatedAt
+	}, [isSuccess, isPlaceholderData, dataUpdatedAt])
+	useResourceLifetime(() => {
+		if (!isPlaceholderData) return () => {}
+		const timer = setTimeout(
+			() => setExpired(queryHash),
+			Math.max(0, checkedAt.current + 60_000 - Date.now()),
+		)
+		return () => clearTimeout(timer)
+	}, [isPlaceholderData, queryHash])
 	if (
 		!slug ||
 		!isSuccess ||
 		fetchStatus === 'paused' ||
 		(isPlaceholderData
-			? fetchStatus !== 'fetching'
+			? fetchStatus !== 'fetching' || expired === queryHash
 			: isStale || (!isFetchedAfterMount && fetchStatus === 'fetching'))
 	)
 		return []

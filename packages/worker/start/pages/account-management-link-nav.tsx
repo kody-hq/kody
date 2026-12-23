@@ -289,7 +289,8 @@ function ReorderableNavLinks({
 					if (dragging === null || slot === null) return
 					event.preventDefault()
 					const from = keys.indexOf(dragging)
-					commit(dragging, slot > from ? slot - 1 : slot)
+					// A refresh can drop the dragged pin before it lands.
+					if (from !== -1) commit(dragging, slot > from ? slot - 1 : slot)
 					finish()
 				}}
 				data-drop={
