@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { ChatParticipant } from '#universal/kody-chat.ts'
 import {
 	bindBotMentions,
+	continueNameSearch,
 	joinedBots,
 	mentionEdit,
 	mentionSuggestions,
@@ -215,6 +216,29 @@ test('a mention can search a surname, a profile, a team slug or an exact handle 
 	expect(matches('@scribe')).toEqual(['@marley-notes'])
 	expect(matches('@review')).toEqual(['@team/launch-review'])
 	expect(matches('@team/art')).toEqual(['@team/art'])
+	const first = mentionSuggestions(data, 'Ask @Jane', 9)
+	const next = continueNameSearch(first, 'Ask @Jane Le, please', 12)
+	expect(next).toMatchObject({ start: 4, end: 12, query: '@jane le' })
+	expect(next?.options.map(({ tag }) => tag)).toEqual(['@jlee'])
+	expect(continueNameSearch(first, 'Ask @Jane how', 13)).toBeNull()
+	expect(continueNameSearch(first, 'mail@Jane Le', 12)).toBeNull()
+	expect(continueNameSearch(null, 'Ask @Jane Le', 12)).toBeNull()
+	const names = {
+		...data,
+		participants: [
+			{ ...second, actor: { ...second.actor, name: 'İpek Rose Notes' } },
+			{ ...person, actor: { ...person.actor, name: 'İpek Rose' } },
+		],
+	}
+	// Lowercasing İ adds a code point. The replacement still uses the
+	// original offsets, and a complete name beats a recent prefix match.
+	const initial = mentionSuggestions(names, '@İpek', 5)
+	const exact = continueNameSearch(initial, '@İpek Rose', 10)
+	expect(exact?.options.map(({ tag }) => tag)).toEqual([
+		'@jlee',
+		'@marley-notes',
+	])
+	expect(exact?.end).toBe(10)
 	const menu = mentionSuggestions(data, '@', 1)
 	const changed = refreshSuggestions(menu, {
 		...data,

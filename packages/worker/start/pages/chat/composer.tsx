@@ -33,6 +33,7 @@ import {
 } from './attachments.tsx'
 import {
 	bindBotMentions,
+	continueNameSearch,
 	joinedBots,
 	mentionEdit,
 	mentionRange,
@@ -261,6 +262,7 @@ export function Composer({
 	const [search, setSearch] = useState<{
 		caret: number
 		recent: ReadonlyMap<string, number>
+		firstWord: ReturnType<typeof mentionSuggestions>
 		matches: ReturnType<typeof mentionSuggestions>
 	} | null>(null)
 	const [selected, setSelected] = useState(0)
@@ -325,7 +327,9 @@ export function Composer({
 		!busy &&
 		!composing &&
 		(canMention || canMentionTeam) &&
-		search !== null
+		search !== null &&
+		// A space can finish an exact handle. Never intercept Enter there.
+		!search.matches?.query.endsWith(' ')
 	const { participants, teamSlugs } = snapshot
 	const mentions = useMemo(
 		() =>
@@ -378,12 +382,17 @@ export function Composer({
 		recent = search?.recent,
 	) {
 		dismissed.current = null
-		if (
-			position === null ||
-			(!canMention && !canMentionTeam) ||
-			!mentionRange(value, position)
-		) {
+		if (position === null || (!canMention && !canMentionTeam)) {
 			dismiss(position)
+			return
+		}
+		if (!mentionRange(value, position)) {
+			const matches =
+				search && continueNameSearch(search.firstWord, value, position)
+			if (search && matches) {
+				setSearch({ ...search, caret: position, matches })
+				setSelected(0)
+			} else dismiss(position)
 			return
 		}
 		if (!recent) {
@@ -394,11 +403,8 @@ export function Composer({
 					order.set(event.actor.id, order.size)
 			recent = order
 		}
-		setSearch({
-			caret: position,
-			recent,
-			matches: mentionSuggestions(snapshot, value, position, recent),
-		})
+		const matches = mentionSuggestions(snapshot, value, position, recent)
+		setSearch({ caret: position, recent, firstWord: matches, matches })
 		setSelected(0)
 	}
 	// A collapsed caret move (including a phone's selection handle) can
@@ -495,7 +501,7 @@ export function Composer({
 		const node = input.current
 		if (!node) return
 		const { selectionStart: start, selectionEnd: end } = node
-		if (start === end && mentionRange(text, start)) {
+		if (start === end && (mentions || mentionRange(text, start))) {
 			node.focus({ preventScroll: true })
 			if (mentions) dismiss(start)
 			else suggest(text, start)

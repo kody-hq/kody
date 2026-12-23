@@ -213,6 +213,38 @@ export function foldMention(value: string) {
 	return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
+// Only continue an open search. Once a suggestion was picked or dismissed,
+// words after its handle belong to the message, even if they match a name.
+export function continueNameSearch(
+	firstWord: ReturnType<typeof mentionSuggestions>,
+	text: string,
+	caret: number,
+) {
+	if (!firstWord) return null
+	const { start } = firstWord
+	const typed = text.slice(start, caret)
+	const space = typed.indexOf(' ')
+	const query = typed.toLowerCase()
+	if (
+		space < 2 ||
+		!query.startsWith(firstWord.query) ||
+		mentionRange(text, start + space)?.start !== start ||
+		/^[\p{L}\p{M}\p{N}_-]/u.test(text.slice(caret))
+	)
+		return null
+	const name = foldMention(query.slice(1))
+	const exact: Array<MentionOption> = []
+	const partial: Array<MentionOption> = []
+	for (const option of firstWord.options) {
+		if (!option.actor) continue
+		const display = foldMention(option.actor.name)
+		if (display === name) exact.push(option)
+		else if (display.startsWith(name)) partial.push(option)
+	}
+	if (!exact.length && !partial.length) return null
+	return { query, start, end: caret, options: [...exact, ...partial] }
+}
+
 function matchScore(query: string, name: string, actor?: ChatActor) {
 	if (!query || name === query) return 0
 	const labels = actor

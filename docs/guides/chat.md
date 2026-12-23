@@ -276,9 +276,11 @@ room access qualify. Up to 100 distinct accounts receive a mention per message.
 Mentioning someone never shares the room.
 
 Tap a name to insert a mention at the cursor. Or type `@` and search by name,
-handle, bot profile, or team. Recent speakers appear first. Use the arrow keys
-to choose, Enter or Tab to insert, and Escape to close the list and keep your
-draft. Check the account shown under a bot’s name to tell similar bots apart.
+handle, bot profile, or team. Recent speakers appear first. If Marley and Marley
+Notes are both in the room, keep typing `@Marley No` to narrow the list. Check
+the account under a bot’s name, then tap a result or use the arrow keys and
+Enter or Tab. Once you pick Marley, typing “notes” keeps Marley selected. Escape
+closes the list and keeps your draft.
 
 A bot mention goes to that bot alone. To address a bot from an agent, match its
 current `botHandle` to the same participant's `actor.id` in `chatRead`. Include

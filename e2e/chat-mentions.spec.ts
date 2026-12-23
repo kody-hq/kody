@@ -154,6 +154,26 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await expect(box).toHaveValue('Ask @marley ')
 	await expect(box).toBeFocused()
 	expect(await positions()).toEqual(baseline)
+	// A first name can be a complete handle and part of a longer name.
+	// Keep typing to narrow it. After a pick, the same words are prose.
+	const nameShifts = await observeLayoutShifts(page)
+	await box.fill('Ask @Marley')
+	await box.pressSequentially(' ')
+	await expect(picker).toBeHidden()
+	await box.pressSequentially('No')
+	await expect(picker.getByRole('option')).toHaveCount(1)
+	await expect(active).toHaveAccessibleName(/^Marley Notes/)
+	expect(await positions()).toEqual(baseline)
+	await box.press('Enter')
+	await expect(box).toHaveValue('Ask @marley-notes ')
+	await expect(picker).toBeHidden()
+	await box.fill('Ask @mar')
+	await picker.getByRole('option', { name: /^Marley · Agent/ }).tap()
+	await box.pressSequentially('notes')
+	await expect(picker).toBeHidden()
+	await expect(box).toHaveValue('Ask @marley notes')
+	expect(await positions()).toEqual(baseline)
+	expect(await nameShifts()).toEqual([])
 	await box.fill('Check  first')
 	await box.evaluate((node: HTMLTextAreaElement) =>
 		node.setSelectionRange(6, 6),
