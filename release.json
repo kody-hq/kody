@@ -1,9 +1,9 @@
 {
-	"commit": "6fbc8a7b9c0e7ed36627cba8b1d21fe82de69c98",
+	"commit": "9dc03aa8da1bd6dba59657d9e3c9c354c9cfedbd",
 	"versions": {
-		"platform": "5d5f2c69-7392-47cc-9f68-9dd2b2aec903",
-		"runtime": "b5c32740-5c6f-4cbf-bed3-350eea0978c2",
-		"origin": "3aec9d6b-655b-48f3-98cd-19bdf0de141d"
+		"platform": "2f843c5c-5e97-4d49-9bbe-6d4c26b0553f",
+		"runtime": "f7cb4df0-5837-4763-a909-9f0dd84dc628",
+		"origin": "906708f1-3ac0-448d-aa92-a14b8dd0477a"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "aa18a6cfe896d95f56bc3e556e7370e7b9dc8d14:0498-credential-mapping-decision-history.sql",
