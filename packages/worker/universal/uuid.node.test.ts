@@ -11,6 +11,7 @@ test('accepts exactly the IDs the server schemas accept', () => {
 		'00000000-0000-0000-0000-000000000000',
 		'ffffffff-ffff-ffff-ffff-ffffffffffff',
 		'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF',
+		'FFFFFFFF-ffff-ffff-ffff-ffffffffffff',
 		'b2fda105-005a-0e2b-9f22-1513b6752da2',
 		'b2fda105-005a-4e2b-7f22-1513b6752da2',
 		` ${id}`,

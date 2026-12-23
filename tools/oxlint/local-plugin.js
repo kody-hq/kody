@@ -913,7 +913,7 @@ const overlayModuleOwners = {
 	'@base-ui/react/menu': 'menu',
 	'@base-ui/react/context-menu': 'menu',
 	'@base-ui/react/menubar': 'menu',
-	'@base-ui/react/tooltip': 'tooltip',
+	'@base-ui/react/tooltip': 'control-tooltip',
 	'@base-ui/react/tabs': 'tabs',
 }
 
