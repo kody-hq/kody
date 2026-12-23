@@ -2,7 +2,11 @@
 import { useRef, useState } from 'react'
 import type { ChatRoomSummary } from '#universal/kody-chat.ts'
 import { Button } from '../../components/button.tsx'
-import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import {
+	Dialog,
+	DialogActions,
+	type DialogProps,
+} from '../../components/dialog.tsx'
 import { Field } from '../../components/field.tsx'
 import { Input } from '../../components/input.tsx'
 import { stackCss } from '../../components/layout.tsx'
@@ -13,11 +17,13 @@ import type { ChatSession } from './session.ts'
 
 /** Keep both IDs stable when an upload or the publish receipt is lost. */
 export function ImportTranscript({
+	finalFocus,
 	room,
 	session,
 	close,
 	onImported,
 }: {
+	finalFocus?: DialogProps['finalFocus']
 	room: ChatRoomSummary
 	session: ChatSession
 	close: () => void
@@ -106,6 +112,7 @@ export function ImportTranscript({
 	const ready = selected && title.trim() && source.trim()
 	return (
 		<Dialog
+			finalFocus={finalFocus}
 			open
 			size="md"
 			title="Import transcript"

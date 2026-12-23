@@ -18,6 +18,7 @@ import {
 } from '#universal/styles/tokens.ts'
 import {
 	accountRailGapBelowHeader,
+	visuallyHiddenCss,
 	hoverMq,
 	siteHeaderHeight,
 } from '#universal/styles/style-primitives.ts'
@@ -191,6 +192,11 @@ const accountMobileNavLinkCss: CSSObject = {
 }
 
 const accountMobileMenuCss: CSSObject = {
+	'[data-compact-mobile-nav] &': {
+		position: 'static',
+		'& > summary': { paddingInline: spacing.sm },
+		'& > summary [data-nav-heading]': visuallyHiddenCss,
+	},
 	display: 'none',
 	position: 'relative',
 	border: `1px solid ${colors.border}`,
@@ -321,7 +327,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 				>
 					<summary>
 						{renderIcon('menu', { size: '1.05em' })}
-						<span>
+						<span data-nav-heading={current ? true : undefined}>
 							{props.heading?.name ?? props.heading?.eyebrow ?? props.label}
 						</span>
 						{current ? (

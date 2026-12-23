@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState, useSyncExternalStore } from 'react'
 import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
+import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
@@ -197,6 +198,11 @@ export function ThreadPanel({
 					{renderIcon('close')}
 				</Button>
 			</Inline>
+			{root && room.actions.includes('thread') ? (
+				<a href="#chat-thread-composer" css={visuallyHiddenUntilFocusedCss}>
+					Skip to reply field
+				</a>
+			) : null}
 			<div
 				ref={list}
 				css={{
@@ -290,8 +296,7 @@ export function ThreadPanel({
 						</div>
 						{!messages.length && room.actions.includes('thread') && !paused ? (
 							<p css={{ ...muted, padding: spacing.md }}>
-								Reply here to keep the discussion together. Everyone with access
-								to this conversation can read the thread.
+								Everyone in this conversation can read replies.
 							</p>
 						) : null}
 					</div>

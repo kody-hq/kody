@@ -14,15 +14,16 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { fetchWithDeploySkewCheck } from '../deploy-skew-fetch.ts'
+import { findMessages } from './chat/find-messages.tsx'
 import { ChatPage } from './chat.tsx'
-import { Composer } from './chat/composer.tsx'
+import { Composer, composerTools } from './chat/composer.tsx'
 import { uploadChatFile } from './chat/attachments.tsx'
 import {
 	mentionSuggestions,
 	messageText,
 	restrictedMention,
 } from './chat/mentions.tsx'
-import { botPrompt } from './chat/participants.tsx'
+import { botPrompt, Participants } from './chat/participants.tsx'
 import { ThreadFeed } from './chat/thread-feed.ts'
 import { BroadcastControls, Recording } from './chat-recordings.tsx'
 import { ChatSession, withLiveChanges } from './chat/session.ts'
@@ -146,6 +147,19 @@ function renderRoom(
 			renderRecording={(event, room, captions) => (
 				<Recording room={room} event={event} transcript={captions} />
 			)}
+		/>,
+	)
+}
+
+function renderParticipants(initial: ChatSnapshot) {
+	return renderToStaticMarkup(
+		<Participants
+			snapshot={initial}
+			session={new ChatSession(initial)}
+			live
+			onClose={() => {}}
+			onInvite={() => {}}
+			onBot={() => {}}
 		/>,
 	)
 }
@@ -723,6 +737,79 @@ test('a short burst groups ordinary messages only and restores provenance for re
 	expect(html).toContain('Load older messages')
 })
 
+test('drafts are scoped by actor, workspace, room and thread and cleared on lost access', () => {
+	const initial = snapshot()
+	const { session, sockets } = connect(initial)
+	const { drafts } = session
+	const draft = {
+		text: 'Draft',
+		files: [],
+		question: null,
+		reply: null,
+		retry: { clientId: null, offsets: new Map<string, number>() },
+	}
+	drafts.save(initial, undefined, draft)
+	drafts.save(initial, 2, { ...draft, text: 'Reply' })
+	expect(drafts.hasDraft(initial.room)).toBe(true)
+	drafts.clear({ ...initial, self: bot })
+	expect(drafts.read(initial)?.text).toBe('Draft')
+	expect(drafts.read(initial, 2)?.text).toBe('Reply')
+	expect(drafts.read({ ...initial, self: bot })).toBeUndefined()
+	expect(
+		drafts.read({ ...initial, room: { ...initial.room, id: 'other' } }),
+	).toBeUndefined()
+	expect(
+		drafts.read({ ...initial, room: { ...initial.room, orgSlug: 'other' } }),
+	).toBeUndefined()
+	drafts.save(initial, undefined, { ...draft, text: '' })
+	expect(drafts.read(initial)).toBeUndefined()
+	expect(drafts.hasDraft(initial.room)).toBe(false)
+	expect(drafts.read(initial, 2)).toBeDefined()
+	sockets[0]!.onclose?.({ code: 4003 })
+	expect(drafts.read(initial, 2)).toBeUndefined()
+})
+
+test('find matches literal filenames, senders, questions and replies in newest-first order', () => {
+	const events = [
+		{
+			...message(1, 'Sunset [v2]'),
+			attachments: [
+				{
+					id: 'file',
+					name: 'Ferry [v2].pdf',
+					mediaType: 'application/pdf',
+					bytes: 123,
+				},
+			],
+		},
+		{
+			...message(2, 'Ferry or plane?'),
+			question: { to: 'mira', choices: ['Ferry', 'Plane'] },
+			threadCount: 1,
+		},
+		{ ...message(3, 'Take the ferry'), threadId: 2, actor: person },
+	]
+	expect(
+		findMessages(events, '  FERRY ', 'all').map(
+			(result) => result.item.sequence,
+		),
+	).toEqual([3, 2, 1])
+	expect(
+		findMessages(events, '[v2]', 'files').map((result) => result.preview),
+	).toEqual(['Ferry [v2].pdf'])
+	expect(
+		findMessages(events, '@mira', 'questions').map(
+			(result) => result.item.sequence,
+		),
+	).toEqual([2])
+	expect(
+		findMessages(events, 'planner', 'threads').map(
+			(result) => result.item.sequence,
+		),
+	).toEqual([2])
+	expect(findMessages(events, '^.*$', 'all')).toEqual([])
+})
+
 test('a first visit offers one clear way to create a room or a direct message', () => {
 	const html = renderRoom(null, true, true)
 	expect(html.match(/Create room/g)).toHaveLength(1)
@@ -768,7 +855,7 @@ test('thread-only access permits thread replies while a room writer can still re
 		/chat-composer|Reply to Planner|Attach files|Ask a question/,
 	)
 	expect(reader.thread).toContain('Reply in thread')
-	expect(reader.thread).toContain('Ask a question')
+	expect(reader.thread).toContain('Message tools')
 	expect(reader.thread).toContain('Attach files')
 	const writer = render(roomWith('read', 'write'))
 	expect(writer.page).toContain('2 replies')
@@ -808,7 +895,7 @@ test('only the addressed human sees actionable choices for their kind of questio
 	expect(reviewer).toMatch(/<button[^>]*disabled[^>]*><bdi>Dock<\/bdi>/)
 	expect(reviewer).toMatch(/<button(?![^>]*disabled)[^>]*><bdi>Publish<\/bdi>/)
 	expect(reviewer).toContain('Add reaction')
-	expect(reviewer).toContain('Pause conversation')
+	expect(reviewer).toContain('Conversation options for Release planning')
 	expect(reviewer).not.toContain('chat-composer')
 	const paused = renderRoom(
 		snapshot({
@@ -862,8 +949,11 @@ test('mention and question tools follow separate permissions, including typed ha
 		),
 	).toBeUndefined()
 	const writer = renderRoom(people)
-	expect(writer).toContain('Mention a person')
-	expect(writer).toContain('Ask a question')
+	expect(writer).toContain('Message tools')
+	expect(composerTools(people.room)).toMatchObject({
+		mentionLabel: 'Mention a person',
+		questionLabel: 'Ask a question',
+	})
 	const teams = snapshot({
 		room: roomWith('read', 'write', 'mention_team', 'request_approval'),
 	})
@@ -878,11 +968,14 @@ test('mention and question tools follow separate permissions, including typed ha
 		restrictedMention(teams.room, 'mira@studio.com @team/design'),
 	).toBeUndefined()
 	const requester = renderRoom(teams)
-	expect(requester).toContain('Mention a team')
-	expect(requester).toContain('Request human approval')
-	expect(requester).not.toContain('Ask a question')
+	expect(requester).toContain('Message tools')
+	expect(composerTools(teams.room)).toMatchObject({
+		mentionLabel: 'Mention a team',
+		questionLabel: 'Request human approval',
+	})
 	const plain = snapshot({ room: roomWith('read', 'write') })
 	expect(mentionSuggestions(plain, '@', 1)).toBeNull()
+	expect(renderRoom(plain)).not.toContain('Message tools')
 })
 
 test('the room distinguishes agent provenance, human approval, and final recordings while rendering the live slot with current history', () => {
@@ -1509,7 +1602,7 @@ test('a read-only viewer can inspect trusted agent messages and safe attachment 
 	const markup = renderRoom(initial)
 	expect(markup).not.toContain('id="chat-composer"')
 	expect(markup).toContain('Trusted by you')
-	expect(markup).toContain('aria-checked="true"')
+	expect(renderParticipants(initial)).toContain('aria-checked="true"')
 	expect(markup).toMatch(
 		new RegExp(`<img[^>]*src="/chat-assets/studio/${roomId}/${files[0]!.id}"`),
 	)
@@ -1543,29 +1636,30 @@ test('passive readers still see activity and may mute, control their own bot and
 			},
 		],
 	})
-	const passive = renderRoom(initial)
+	const passive = renderRoom(initial) + renderParticipants(initial)
 	expect(passive).toContain('is preparing a reply')
 	expect(passive).toContain('Notifications: Mentions')
 	expect(passive).toContain('Stop Planner')
 	expect(passive).not.toMatch(
 		/Trust Planner|Delete conversation|>Invite<|Pause conversation|Leave conversation/,
 	)
-	const muted = renderRoom({
+	const muted = snapshot({
 		...initial,
 		notificationMode: 'muted',
 		trustedActorIds: [bot.id],
 	})
-	expect(muted).toContain('aria-checked="true"')
-	expect(muted).not.toContain('Notifications: Muted')
-	const allowed = renderRoom({
+	expect(renderParticipants(muted)).toContain('aria-checked="true"')
+	expect(renderRoom(muted)).not.toContain('Notifications: Muted')
+	const allowed = snapshot({
 		...initial,
 		notificationMode: 'muted',
 		room: roomWith('read', 'trust', 'subscribe', 'delete', 'manage_access'),
 	})
-	expect(allowed).toContain('Notifications: Muted')
-	expect(allowed).toContain('Trust Planner')
-	expect(allowed).toContain('Delete conversation')
-	expect(allowed).toContain('>Invite<')
+	expect(renderRoom(allowed)).toContain('Notifications: Muted')
+	const panel = renderParticipants(allowed)
+	expect(panel).toContain('Trust Planner')
+	expect(panel).not.toContain('Delete conversation')
+	expect(panel).toContain('>Invite<')
 })
 
 test('long-lived rooms bound live scrollback and retain history while paging back', async () => {

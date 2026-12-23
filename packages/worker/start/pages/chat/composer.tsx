@@ -1,20 +1,32 @@
 /** @jsxImportSource @emotion/react */
 import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import { useHydrated } from '../../components/use-hydrated.ts'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
-import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import {
+	Dialog,
+	DialogActions,
+	type DialogProps,
+} from '../../components/dialog.tsx'
 import { Field } from '../../components/field.tsx'
 import { renderIcon } from '../../components/icon.tsx'
-import { Input, Textarea } from '../../components/input.tsx'
-import { Inline, Stack, stackCss } from '../../components/layout.tsx'
-import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
 import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuSeparator,
+	MenuTrigger,
+} from '../../components/menu.tsx'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import { Input, InputGroup, Textarea } from '../../components/input.tsx'
+import { Inline, Stack, stackCss } from '../../components/layout.tsx'
+import {
+	useLayoutMeasure,
+	useResourceLifetime,
+	useExternalInstanceSync,
+} from '../../lib/primitives.ts'
+import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import {
 	ClipRecorder,
 	DraftFile,
@@ -36,9 +48,39 @@ import {
 	muted,
 	narrowChat,
 	useChatTask,
+	useMenuDialog,
 } from './shared.tsx'
 
 type Question = NonNullable<ChatMessage['question']>
+
+export function composerTools(room: ChatSnapshot['room']) {
+	const canUpload = room.actions.includes('upload')
+	const canAsk = room.actions.includes('ask')
+	const canRequest = room.actions.includes('request_approval')
+	const questionLabel = canAsk
+		? 'Ask a question'
+		: canRequest
+			? 'Request human approval'
+			: null
+	const canMention = room.actions.includes('mention')
+	const canMentionTeam = room.actions.includes('mention_team')
+	const mentionLabel = canMention
+		? canMentionTeam
+			? 'Mention a person or team'
+			: 'Mention a person'
+		: canMentionTeam
+			? 'Mention a team'
+			: null
+	return {
+		canUpload,
+		canAsk,
+		canRequest,
+		canMention,
+		canMentionTeam,
+		mentionLabel,
+		questionLabel,
+	}
+}
 
 function canType({ room, self, paused }: ChatSnapshot) {
 	return (
@@ -50,11 +92,13 @@ function canType({ room, self, paused }: ChatSnapshot) {
 }
 
 function QuestionDialog({
+	finalFocus,
 	initial,
 	snapshot,
 	onSave,
 	onClose,
 }: {
+	finalFocus?: DialogProps['finalFocus']
 	initial: Question | null
 	snapshot: ChatSnapshot
 	onSave: (question: Question) => void
@@ -79,6 +123,7 @@ function QuestionDialog({
 		new Set(choices.filter(Boolean)).size < choices.filter(Boolean).length
 	return (
 		<Dialog
+			finalFocus={finalFocus}
 			open
 			title={canAsk ? 'Ask a question' : 'Request human approval'}
 			onClose={onClose}
@@ -214,6 +259,18 @@ export type ComposerHandle = {
 	attach: (files: Array<File>) => void
 }
 
+function fitDraft(node: HTMLTextAreaElement) {
+	// Hold the row at its current height while measuring. Otherwise a brief
+	// collapse clamps the log's scrollTop, as if the reader had scrolled up.
+	const row = node.parentElement
+	if (!row) return
+	const height = row.style.height
+	row.style.height = `${row.getBoundingClientRect().height}px`
+	node.style.height = 'auto'
+	node.style.height = `${node.scrollHeight}px`
+	row.style.height = height
+}
+
 export function Composer({
 	snapshot,
 	session,
@@ -227,35 +284,55 @@ export function Composer({
 	onSent: () => void
 	threadId?: number
 }) {
+	const hydrated = useHydrated()
 	const prefix = threadId ? 'chat-thread' : 'chat'
-	const [text, setText] = useState('')
+	const saved = session.drafts.read(snapshot, threadId)
+	const [text, setText] = useState(saved?.text ?? '')
 	const [caret, setCaret] = useState<number | null>(null)
 	const [choice, setChoice] = useState(0)
-	const [reply, setReply] = useState<ChatMessage | null>(null)
-	const [question, setQuestion] = useState<Question | null>(null)
+	const [reply, setReply] = useState<ChatMessage | null>(saved?.reply ?? null)
+	const [question, setQuestion] = useState<Question | null>(
+		saved?.question ?? null,
+	)
 	const [editingQuestion, setEditingQuestion] = useState(false)
-	const [files, setFiles] = useState<Array<LocalFile>>([])
+	const [files, setFiles] = useState<Array<LocalFile>>(saved?.files ?? [])
 	const [recording, setRecording] = useState(false)
 	const [progress, setProgress] = useState<number | null>(null)
 	const input = useRef<HTMLTextAreaElement>(null)
+	const record = useRef<((video: boolean) => void) | null>(null)
+	const {
+		trigger: toolsTrigger,
+		fromMenu,
+		finalFocus,
+	} = useMenuDialog(editingQuestion)
 	const picker = useRef<HTMLInputElement>(null)
 	const sending = useRef<AbortController | null>(null)
-	const clientId = useRef<string | null>(null)
-	const offsets = useRef(new Map<string, number>())
+	const retry = useRef(
+		saved?.retry ?? { clientId: null, offsets: new Map<string, number>() },
+	)
 	const task = useChatTask()
 	const { room } = snapshot
+	useExternalInstanceSync(() => {
+		const current = session.read()
+		if (current.connection !== 'ended')
+			session.drafts.save(current.snapshot, threadId, {
+				text,
+				reply,
+				question,
+				files,
+				retry: retry.current,
+			})
+	}, [session, threadId, text, reply, question, files])
 	const canCompose = threadId ? room.actions.includes('thread') : room.canWrite
-	const canUpload = room.actions.includes('upload')
-	const canAsk = room.actions.includes('ask')
-	const canRequest = room.actions.includes('request_approval')
-	const questionLabel = canAsk ? 'Ask a question' : 'Request human approval'
-	const canMention = room.actions.includes('mention')
-	const canMentionTeam = room.actions.includes('mention_team')
-	const mentionLabel = canMention
-		? canMentionTeam
-			? 'Mention a person or team'
-			: 'Mention a person'
-		: 'Mention a team'
+	const {
+		canUpload,
+		canAsk,
+		canRequest,
+		canMention,
+		canMentionTeam,
+		mentionLabel,
+		questionLabel,
+	} = composerTools(room)
 	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
 	const pending = session.pendingText(threadId)
@@ -305,15 +382,25 @@ export function Composer({
 		[allowed],
 	)
 	useLayoutMeasure(() => {
+		if (input.current) fitDraft(input.current)
+	}, [text, canCompose])
+	// Wrapping also changes when a panel opens or the phone rotates.
+	useLayoutMeasure(() => {
 		const node = input.current
 		if (!node) return
-		node.style.height = 'auto'
-		node.style.height = `${node.scrollHeight + 2}px`
-	}, [text, canCompose])
+		let width = node.clientWidth
+		const observer = new ResizeObserver(() => {
+			if (width === node.clientWidth) return
+			width = node.clientWidth
+			fitDraft(node)
+		})
+		observer.observe(node)
+		return () => observer.disconnect()
+	}, [canCompose])
 
 	function change(value: string, position: number | null = null) {
 		typing?.(!busy && !!value.trim())
-		clientId.current = null
+		retry.current.clientId = null
 		setText(value)
 		setCaret(position)
 		setChoice(0)
@@ -347,7 +434,7 @@ export function Composer({
 			return
 		}
 		task.setError(null)
-		clientId.current = null
+		retry.current.clientId = null
 		setFiles([
 			...files,
 			...incoming.map((file) => ({ id: crypto.randomUUID(), file })),
@@ -358,7 +445,7 @@ export function Composer({
 		attach,
 		reply(message) {
 			if (busy) return
-			clientId.current = null
+			retry.current.clientId = null
 			setReply(message)
 			input.current?.focus()
 		},
@@ -382,13 +469,13 @@ export function Composer({
 	async function sendWithDetails() {
 		const controller = new AbortController()
 		sending.current = controller
-		const id = (clientId.current ??= crypto.randomUUID())
+		const id = (retry.current.clientId ??= crypto.randomUUID())
 		const attachments: Array<string> = []
 		const total = files.reduce((sum, { file }) => sum + file.size, 0)
 		let loaded = 0
 		try {
 			for (const file of files) {
-				const offset = offsets.current.get(file.id)
+				const offset = retry.current.offsets.get(file.id)
 				if (offset !== file.file.size) {
 					setProgress(total ? (loaded + (offset ?? 0)) / total : 0)
 					await uploadChatFile(
@@ -396,7 +483,7 @@ export function Composer({
 						room.id,
 						file,
 						(bytes) => {
-							offsets.current.set(file.id, bytes)
+							retry.current.offsets.set(file.id, bytes)
 							setProgress(total ? (loaded + bytes) / total : 1)
 						},
 						controller.signal,
@@ -423,7 +510,7 @@ export function Composer({
 			setQuestion(null)
 			setReply(null)
 			setFiles([])
-			offsets.current.clear()
+			retry.current.offsets.clear()
 			onSent()
 			requestAnimationFrame(() => input.current?.focus())
 		} catch (error) {
@@ -545,7 +632,7 @@ export function Composer({
 						aria-label="Cancel reply"
 						disabled={busy}
 						onClick={() => {
-							clientId.current = null
+							retry.current.clientId = null
 							setReply(null)
 						}}
 					>
@@ -578,7 +665,7 @@ export function Composer({
 						disabled={busy}
 						aria-label="Remove question"
 						onClick={() => {
-							clientId.current = null
+							retry.current.clientId = null
 							setQuestion(null)
 						}}
 					>
@@ -586,7 +673,7 @@ export function Composer({
 					</Button>
 				</Inline>
 			) : null}
-			{files.length ? (
+			{!import.meta.env.SSR && files.length ? (
 				<Inline align="start" css={{ maxHeight: '20dvh', overflowY: 'auto' }}>
 					{files.map(({ id, file }) => (
 						<DraftFile
@@ -594,8 +681,8 @@ export function Composer({
 							file={file}
 							disabled={busy || recording}
 							remove={() => {
-								clientId.current = null
-								offsets.current.delete(id)
+								retry.current.clientId = null
+								retry.current.offsets.delete(id)
 								setFiles(files.filter((item) => item.id !== id))
 							}}
 						/>
@@ -651,108 +738,6 @@ export function Composer({
 					))}
 				</Inline>
 			) : null}
-			{/* Keep focus and the live recorder mounted when Redact inserts
-			    suggestions, reply context, or upload status ahead of them. */}
-			<Textarea
-				key="message"
-				ref={input}
-				id={`${prefix}-composer`}
-				aria-label={threadId ? 'Reply in thread' : 'Message'}
-				autoComplete="off"
-				aria-autocomplete={canMention || canMentionTeam ? 'list' : undefined}
-				aria-controls={mentions ? `${prefix}-mentions` : undefined}
-				aria-activedescendant={
-					mentions ? `${prefix}-mention-${selected}` : undefined
-				}
-				rows={1}
-				maxLength={16_000}
-				placeholder={
-					locked
-						? 'Conversation paused'
-						: question
-							? 'What would you like to ask?'
-							: threadId
-								? 'Reply in thread'
-								: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
-				}
-				value={text}
-				readOnly={busy}
-				onBlur={() => typing?.(false)}
-				aria-describedby={`${prefix}-compose-help`}
-				onChange={(event) =>
-					change(event.currentTarget.value, event.currentTarget.selectionStart)
-				}
-				onSelect={(event) =>
-					setCaret(
-						event.currentTarget.selectionStart ===
-							event.currentTarget.selectionEnd
-							? event.currentTarget.selectionStart
-							: null,
-					)
-				}
-				onPaste={(event) => {
-					if (canUpload && event.clipboardData.files.length) {
-						event.preventDefault()
-						attach(Array.from(event.clipboardData.files))
-					}
-				}}
-				onKeyDown={(event) => {
-					if (event.nativeEvent.isComposing || busy) return
-					if (mentions) {
-						const count = mentions.options.length
-						if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-							event.preventDefault()
-							setChoice(
-								(selected + (event.key === 'ArrowDown' ? 1 : count - 1)) %
-									count,
-							)
-							return
-						}
-						if (
-							(event.key === 'Enter' || event.key === 'Tab') &&
-							!event.ctrlKey &&
-							!event.metaKey &&
-							!event.shiftKey
-						) {
-							event.preventDefault()
-							insert(
-								mentions.options[selected] + ' ',
-								mentions.start,
-								mentions.end,
-							)
-							return
-						}
-						if (event.key === 'Escape') {
-							event.preventDefault()
-							setCaret(null)
-							return
-						}
-					}
-					if (event.key === 'Escape' && reply) {
-						event.preventDefault()
-						clientId.current = null
-						setReply(null)
-					}
-					if (
-						event.key === 'Enter' &&
-						!event.shiftKey &&
-						!event.altKey &&
-						(event.metaKey ||
-							event.ctrlKey ||
-							!matchMedia('(pointer: coarse)').matches)
-					) {
-						event.preventDefault()
-						send()
-					}
-				}}
-				css={{
-					minHeight: '2.8rem',
-					maxHeight: 'min(22dvh, 12rem)',
-					resize: 'none',
-					'--control-padding-y': spacing.sm,
-					'--control-padding-x': spacing.md,
-				}}
-			/>
 			{canUpload ? (
 				<input
 					type="file"
@@ -767,111 +752,240 @@ export function Composer({
 					}}
 				/>
 			) : null}
-			<Inline key="actions" justify="between" gap="xs" wrap={recording}>
-				<Inline gap="xs" wrap={recording}>
-					{!recording ? (
-						<>
-							{canUpload ? (
+
+			{!import.meta.env.SSR && canUpload && !locked ? (
+				<ClipRecorder
+					key="recorder"
+					ref={record}
+					active={recording}
+					onActive={setRecording}
+					onClip={(file) => attach([file])}
+					onError={task.setError}
+				/>
+			) : null}
+			<InputGroup
+				key="editor"
+				background="canvas"
+				css={{
+					alignItems: 'end',
+					padding: spacing.xs,
+					borderRadius: radius.lg,
+				}}
+			>
+				{!recording &&
+				(canUpload || mentionLabel || (questionLabel && !blockedQuestion)) ? (
+					<Menu>
+						<MenuTrigger
+							ref={toolsTrigger}
+							render={
 								<Button
 									type="button"
 									iconOnly
 									variant="ghost"
-									aria-label="Attach files"
-									title="Attach files"
-									disabled={busy || files.length >= 8}
-									onClick={() => picker.current?.click()}
-								>
-									{chatIcon('paperclip')}
-								</Button>
-							) : null}
-							{canMention || canMentionTeam ? (
-								<Button
-									type="button"
-									iconOnly
-									variant="ghost"
-									aria-label={mentionLabel}
-									title={
-										canMention && canMentionTeam
-											? 'Mention @username or @team/slug'
-											: mentionLabel
-									}
+									aria-label="Message tools"
+									title="Message tools"
 									disabled={busy}
-									onClick={() => {
-										const start = input.current?.selectionStart ?? text.length
-										insert(
-											(start && !/\s/.test(text[start - 1]!) ? ' ' : '') +
-												(canMention ? '@' : '@team/'),
-											start,
-											input.current?.selectionEnd ?? start,
-										)
-									}}
-								>
-									<span css={{ fontSize: '1.05rem' }}>@</span>
-								</Button>
-							) : null}
-							{(canAsk || canRequest) && !blockedQuestion ? (
-								<Button
-									type="button"
-									iconOnly
-									variant="ghost"
-									aria-label={questionLabel}
-									title={questionLabel}
-									disabled={busy}
-									onClick={() => setEditingQuestion(true)}
-								>
-									{chatIcon('question')}
-								</Button>
-							) : null}
-						</>
-					) : null}
-					{canUpload && !locked ? (
-						<ClipRecorder
-							key="recorder"
-							disabled={busy || files.length >= 8}
-							active={recording}
-							onActive={setRecording}
-							onClip={(file) => attach([file])}
-							onError={task.setError}
-						/>
-					) : null}
-				</Inline>
-				<span
-					id={`${prefix}-compose-help`}
-					css={{
-						...muted,
-						fontSize: typography.fontSize.xs,
-						marginInlineStart: 'auto',
-						'@container composer (max-width: 560px)': { display: 'none' },
-						'@media (pointer: coarse)': { display: 'none' },
+									css={{ alignSelf: 'flex-end' }}
+								/>
+							}
+						>
+							{renderIcon('plus', { size: '18px' })}
+						</MenuTrigger>
+						{!import.meta.env.SSR && hydrated ? (
+							<MenuContent side="top" aria-label="Message tools">
+								{canUpload ? (
+									<MenuItem
+										disabled={files.length >= 8}
+										onClick={() => picker.current?.click()}
+									>
+										{chatIcon('paperclip')}Attach files
+									</MenuItem>
+								) : null}
+								{mentionLabel ? (
+									<MenuItem
+										onClick={() => {
+											const start = input.current?.selectionStart ?? text.length
+											insert(
+												(start && !/\s/.test(text[start - 1]!) ? ' ' : '') +
+													(canMention ? '@' : '@team/'),
+												start,
+												input.current?.selectionEnd ?? start,
+											)
+										}}
+									>
+										<span
+											aria-hidden="true"
+											css={{ width: 18, textAlign: 'center' }}
+										>
+											@
+										</span>
+										{mentionLabel}
+									</MenuItem>
+								) : null}
+								{questionLabel && !blockedQuestion ? (
+									<MenuItem onClick={fromMenu(() => setEditingQuestion(true))}>
+										{chatIcon('question')}
+										{questionLabel}
+									</MenuItem>
+								) : null}
+								{canUpload ? (
+									<>
+										<MenuSeparator />
+										<MenuItem
+											disabled={files.length >= 8}
+											onClick={() => record.current?.(false)}
+										>
+											{chatIcon('mic')}Record audio clip
+										</MenuItem>
+										<MenuItem
+											disabled={files.length >= 8}
+											onClick={() => record.current?.(true)}
+										>
+											{chatIcon('camera')}Record video clip
+										</MenuItem>
+									</>
+								) : null}
+							</MenuContent>
+						) : null}
+					</Menu>
+				) : null}
+				{/* Keep focus when React inserts
+			    suggestions, reply context, or upload status ahead of them. */}
+				<Textarea
+					key="message"
+					ref={input}
+					id={`${prefix}-composer`}
+					aria-label={threadId ? 'Reply in thread' : 'Message'}
+					autoComplete="off"
+					aria-autocomplete={canMention || canMentionTeam ? 'list' : undefined}
+					aria-controls={mentions ? `${prefix}-mentions` : undefined}
+					aria-activedescendant={
+						mentions ? `${prefix}-mention-${selected}` : undefined
+					}
+					rows={1}
+					maxLength={16_000}
+					placeholder={
+						locked
+							? 'Conversation paused'
+							: question
+								? 'What would you like to ask?'
+								: threadId
+									? 'Reply in thread'
+									: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
+					}
+					value={text}
+					readOnly={busy}
+					onBlur={() => typing?.(false)}
+					aria-describedby={`${prefix}-compose-help`}
+					onChange={(event) =>
+						change(
+							event.currentTarget.value,
+							event.currentTarget.selectionStart,
+						)
+					}
+					onSelect={(event) =>
+						setCaret(
+							event.currentTarget.selectionStart ===
+								event.currentTarget.selectionEnd
+								? event.currentTarget.selectionStart
+								: null,
+						)
+					}
+					onPaste={(event) => {
+						if (canUpload && event.clipboardData.files.length) {
+							event.preventDefault()
+							attach(Array.from(event.clipboardData.files))
+						}
 					}}
-				>
-					{mentions
-						? '↑↓ to choose · Tab to insert'
-						: 'Shift + Enter for a new line'}
-				</span>
+					onKeyDown={(event) => {
+						if (event.nativeEvent.isComposing || busy) return
+						if (mentions) {
+							const count = mentions.options.length
+							if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+								event.preventDefault()
+								setChoice(
+									(selected + (event.key === 'ArrowDown' ? 1 : count - 1)) %
+										count,
+								)
+								return
+							}
+							if (
+								(event.key === 'Enter' || event.key === 'Tab') &&
+								!event.ctrlKey &&
+								!event.metaKey &&
+								!event.shiftKey
+							) {
+								event.preventDefault()
+								insert(
+									mentions.options[selected] + ' ',
+									mentions.start,
+									mentions.end,
+								)
+								return
+							}
+							if (event.key === 'Escape') {
+								event.preventDefault()
+								event.stopPropagation()
+								setCaret(null)
+								return
+							}
+						}
+						if (event.key === 'Escape' && reply) {
+							event.preventDefault()
+							event.stopPropagation()
+							retry.current.clientId = null
+							setReply(null)
+						}
+						if (
+							event.key === 'Enter' &&
+							!event.shiftKey &&
+							!event.altKey &&
+							(event.metaKey ||
+								event.ctrlKey ||
+								!matchMedia('(pointer: coarse)').matches)
+						) {
+							event.preventDefault()
+							send()
+						}
+					}}
+					css={{
+						minHeight: '2.5rem',
+						'--control-font-size': '1rem',
+						'--control-line-height': '1.5',
+						maxHeight: 'min(22dvh, 12rem)',
+						resize: 'none',
+						'--control-padding-y': spacing.sm,
+						'--control-padding-x': spacing.sm,
+					}}
+				/>
+
 				{!recording ? (
 					<Button
 						type="submit"
+						iconOnly
+						variant={canSend ? 'primary' : 'ghost'}
 						aria-label={threadId ? 'Send reply' : 'Send message'}
-						title="Send message"
+						title={threadId ? 'Send reply' : 'Send message'}
 						pending={task.pending}
 						disabled={!canSend}
-						css={{ [narrowChat]: { paddingInline: spacing.sm } }}
 					>
-						{chatIcon('send', 16)}
-						<span css={{ [narrowChat]: { display: 'none' } }}>
-							{task.pending ? 'Sending…' : 'Send'}
-						</span>
+						{chatIcon('send', 19)}
 					</Button>
 				) : null}
-			</Inline>
+			</InputGroup>
+			<span id={`${prefix}-compose-help`} css={visuallyHiddenCss}>
+				{mentions
+					? '↑↓ to choose · Tab to insert'
+					: 'Shift + Enter for a new line'}
+			</span>
 			{!import.meta.env.SSR && editingQuestion ? (
 				<QuestionDialog
+					finalFocus={finalFocus}
 					initial={question}
 					snapshot={snapshot}
 					onClose={() => setEditingQuestion(false)}
 					onSave={(value) => {
-						clientId.current = null
+						retry.current.clientId = null
 						setQuestion(value)
 						setEditingQuestion(false)
 						input.current?.focus()
