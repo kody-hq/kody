@@ -49,33 +49,33 @@ Provide the user a URL like:
 
 ## Query params
 
-| Param             | Description                                                                                                                                                                                                                 |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`            | On `/connect/credential`, preselects `secret` (Key, the default), `url`, `login`, `signing`, `oauth`, or `mcp`. The legacy `/connect/secret-set` URL ignores this parameter.                                                |
-| `kindMode`        | `hint` (default) preselects the kind but allows changes. `required` locks a specified kind.                                                                                                                                 |
-| `name`            | Prefills the credential name (for example `exampleApiKey`). The Key form requires a name to save.                                                                                                                           |
-| `provider`        | Prefills the provider slug (1 to 64 lowercase letters, digits, or hyphens). Use the package need's explicit provider, or its need key only if the key is a valid slug.                                                      |
-| `description`     | Prefills the human-readable description.                                                                                                                                                                                    |
-| `expiresAt`       | Prefills Kody's cutoff for sending the secret, separate from the provider token's expiration. Use UTC ISO (`2026-12-01T00:00:00.000Z`) or a `YYYY-MM-DD` date stored as midnight UTC. Omit it for a new Key with no expiry. |
-| `allowedHosts`    | Prefills the editable **Allowed hosts** field. For Keys, use comma-separated public host names or repeat the parameter.                                                                                                     |
-| `allowedPackages` | Comma-separated saved package IDs to review for approval. Repeated parameters also work. Ignored for package-scoped Keys.                                                                                                   |
-| `scope`           | For Keys, `user` (org-wide by default) or `package`.                                                                                                                                                                        |
-| `packageId`       | Saved ID of the package that owns the Key. Required with `scope=package`. If supplied without `scope`, selects package scope.                                                                                               |
-| `forPackage`      | Kody ID of the package declaring the need. Use with `need` to offer a link after saving that makes the credential your default for that need.                                                                               |
-| `need`            | Need key declared by `forPackage`.                                                                                                                                                                                          |
-| `loginExchange`   | For `kind=login`, prefills the [login exchange](../contributing/contracts/credential-mappings-api.md#credential-creation-link) from JSON.                                                                                   |
-| `url`             | For `kind=mcp`, passed with `name` to the add-server form.                                                                                                                                                                  |
-| `org`             | On `/connect/credential` and `/connect/secret-set`, selects the workspace by slug. The workspace-scoped URL uses the slug in its path.                                                                                      |
+| Param             | Description                                                                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`            | On `/connect/credential`, preselects `secret` (Key, the default), `url`, `login`, `signing`, `oauth`, or `mcp`. The legacy `/connect/secret-set` URL ignores this parameter.                                                                           |
+| `kindMode`        | `hint` (default) preselects the kind but allows changes. `required` locks a specified kind.                                                                                                                                                            |
+| `name`            | Prefills the credential name (for example `exampleApiKey`). The Key form requires a name to save.                                                                                                                                                      |
+| `provider`        | Prefills the provider slug (1 to 64 lowercase letters, digits, or hyphens). Either the package need's explicit provider or its fallback need key must be a valid slug; fix an invalid explicit provider on the need before putting it in a setup link. |
+| `description`     | Prefills the human-readable description.                                                                                                                                                                                                               |
+| `expiresAt`       | Prefills Kody's cutoff for sending the secret, separate from the provider token's expiration. Use UTC ISO (`2026-12-01T00:00:00.000Z`) or a `YYYY-MM-DD` date stored as midnight UTC. Omit it for a new Key with no expiry.                            |
+| `allowedHosts`    | Prefills the editable **Allowed hosts** field. For Keys, use comma-separated public host names or repeat the parameter.                                                                                                                                |
+| `allowedPackages` | Comma-separated saved package IDs to review for approval. Repeated parameters also work. Ignored for package-scoped Keys.                                                                                                                              |
+| `scope`           | For Keys, `user` (org-wide by default) or `package`.                                                                                                                                                                                                   |
+| `packageId`       | Saved ID of the package that owns the Key. Required with `scope=package`. If supplied without `scope`, selects package scope.                                                                                                                          |
+| `forPackage`      | Kody ID of the package declaring the need. For Key, URL, login, and signing saves, use with `need` to offer a link after saving that makes the credential your default for that need. MCP links (`kind=mcp`) do not offer this link.                   |
+| `need`            | Need key declared by `forPackage`.                                                                                                                                                                                                                     |
+| `loginExchange`   | For `kind=login`, prefills the [login exchange](../contributing/contracts/credential-mappings-api.md#credential-creation-link) from JSON.                                                                                                              |
+| `url`             | For `kind=mcp`, passed with `name` to the add-server form.                                                                                                                                                                                             |
+| `org`             | On `/connect/credential` and `/connect/secret-set`, selects the workspace by slug. The workspace-scoped URL uses the slug in its path.                                                                                                                 |
 
 Package needs match by provider and kind, not by the Key's name. If you leave
 `provider` blank, an org-wide Key is not automatically matched to the need, even
 if the names agree. The `forPackage` and `need` parameters identify the need for
 the approval link; they do not set the provider.
 
-If a need key is not a valid slug (for example, `OPENAI_API_KEY`), set an
-explicit provider on the need and use that slug in the link. If you cannot
-change the need, omit the invalid provider and have the user pick the Key
-explicitly.
+If a need key or explicit provider is not a valid slug (for example,
+`OPENAI_API_KEY` or `Stripe_API`), set a valid explicit provider slug on the
+need and use that slug in the link. If you cannot change the need, omit the
+invalid provider and have the user pick the Key explicitly.
 
 The link has no parameter for a Key's header name or format. If the service
 needs something other than the default Bearer header, save the Key first, then
