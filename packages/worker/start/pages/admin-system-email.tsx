@@ -21,6 +21,8 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { css } from '@emotion/react'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { toast } from '#client/toast.ts'
 import { useMutation } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -38,8 +40,14 @@ import {
 	TimestampValue,
 } from './account-management-components.tsx'
 import {
+	EmailDeleteDialog,
+	emailRowActions,
 	EmailTriageBadges,
 	emailViewOptions,
+	triageNotice,
+	triageToastId,
+	type EmailDeleteRequest,
+	type EmailTriage,
 } from './email-triage-controls.tsx'
 import {
 	RecordTable,
@@ -89,12 +97,6 @@ type TriageInput = {
 	classification?: EmailClassification
 	archived?: boolean
 }
-function triageNotice(input: TriageInput) {
-	if (input.classification === 'spam') return 'Marked as spam.'
-	if (input.classification === 'accepted') return 'Marked as not spam.'
-	if (input.classification === 'quarantined') return 'Quarantined.'
-	return input.archived ? 'Archived.' : 'Unarchived.'
-}
 export function AdminSystemEmailPage({
 	payload: data,
 	currentHref,
@@ -133,6 +135,9 @@ export function AdminSystemEmailPage({
 		tone: 'error' | 'info'
 		text: string
 	} | null>(null)
+	const [deleteRequest, setDeleteRequest] = useState<EmailDeleteRequest | null>(
+		null,
+	)
 	const [blockOfferId, setBlockOfferId] = useState<string | null>(null)
 	const pending =
 		mutation.isPending || triageMutation.isPending || blockMutation.isPending
@@ -141,6 +146,7 @@ export function AdminSystemEmailPage({
 		: defaultEmailMessageView
 	async function triageMessage(input: TriageInput) {
 		if (pending) return
+		toast.dismiss(triageToastId(input.messageId))
 		const isCurrent = captureSubmitter()
 		setMessage(null)
 		setBlockOfferId(null)
@@ -187,6 +193,7 @@ export function AdminSystemEmailPage({
 			setArmedId(id)
 			return
 		}
+		toast.dismiss(triageToastId(id))
 		const isCurrent = captureSubmitter()
 		setMessage(null)
 		try {
@@ -208,6 +215,57 @@ export function AdminSystemEmailPage({
 						: 'Unable to delete system email.',
 			})
 		}
+	}
+	async function triageListedMessage(
+		messageId: string,
+		input: EmailTriage,
+		undo?: EmailTriage,
+	) {
+		if (pending) return
+		toast.dismiss(triageToastId(messageId))
+		try {
+			await triageMutation.mutateAsync({ ...input, messageId })
+			toast.success(triageNotice(input), {
+				id: triageToastId(messageId),
+				action: undo && {
+					label: 'Undo',
+					onClick: () => void triageListedMessage(messageId, undo),
+				},
+			})
+		} catch (error) {
+			toast.error(getErrorMessage(error))
+		}
+	}
+	async function deleteListedMessage(messageId: string) {
+		if (pending) return
+		setDeleteRequest(null)
+		toast.dismiss(triageToastId(messageId))
+		const isCurrent = captureSubmitter()
+		try {
+			await mutation.mutateAsync({ messageId })
+			toast.success('Message deleted.')
+			if (messageId === selectedMessage?.id && isCurrent())
+				await router.navigate({
+					href: systemEmailHref({ view }),
+					resetScroll: false,
+				})
+		} catch (error) {
+			toast.error(getErrorMessage(error))
+		}
+	}
+	function listedMessageActions(messageId: string) {
+		const listed = data.messages.find((item) => item.id === messageId)
+		if (!listed) return []
+		return emailRowActions({
+			message: listed,
+			disabled: pending,
+			triage: (next, undo) => triageListedMessage(messageId, next, undo),
+			requestDelete: () =>
+				setDeleteRequest({
+					id: messageId,
+					subject: listed.subject || '(no subject)',
+				}),
+		})
 	}
 	const totalPages = data
 		? Math.max(1, Math.ceil(data.total / data.pageSize))
@@ -279,6 +337,7 @@ export function AdminSystemEmailPage({
 								{ key: 'bytes', label: 'Bytes', align: 'end' },
 								{ key: 'received', label: 'Received' },
 							]}
+							rowActions={(row) => listedMessageActions(row.id)}
 							rows={data.messages.map((systemMessage) => ({
 								id: systemMessage.id,
 								href: systemEmailHref({ view, messageId: systemMessage.id }),
@@ -592,6 +651,12 @@ export function AdminSystemEmailPage({
 							}
 						/>
 					</AccountManagementPanel>
+					<EmailDeleteDialog
+						request={deleteRequest}
+						disabled={pending}
+						onClose={() => setDeleteRequest(null)}
+						onDelete={(messageId) => void deleteListedMessage(messageId)}
+					/>
 				</>
 			) : null}
 		</AccountManagementShell>

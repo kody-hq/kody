@@ -94,6 +94,39 @@ test('only inbound system email offers spam and archive actions', async ({
 		await expect(
 			page.getByRole('button', { name: 'Delete message "Sent reply"' }),
 		).toBeVisible()
+
+		// The list offers the same choices without opening a message.
+		const table = page.getByRole('table', { name: 'System inbox messages' })
+		const menu = page.getByRole('menu', { name: 'Row actions' })
+		const sent = table.getByRole('button', { name: 'Actions for Sent reply' })
+		const incoming = table.getByRole('button', {
+			name: 'Actions for Incoming message',
+		})
+		await sent.click()
+		await expect(menu.getByRole('menuitem')).toHaveText([
+			'Open in new tab',
+			'Copy link',
+			'Delete…',
+		])
+		await page.keyboard.press('Escape')
+		await incoming.click()
+		await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+		const row = table.getByRole('row', { name: /Incoming message/ })
+		await expect(row.getByText('Archived', { exact: true })).toBeVisible()
+		await page.getByRole('button', { name: 'Undo' }).click()
+		await expect(row.getByText('Archived', { exact: true })).toHaveCount(0)
+
+		// Deleting another row keeps the open message open.
+		await incoming.click()
+		await menu.getByRole('menuitem', { name: 'Delete…' }).click()
+		await page
+			.getByRole('alertdialog')
+			.getByRole('button', { name: 'Delete', exact: true })
+			.click()
+		await expect(incoming).toHaveCount(0)
+		await expect(
+			page.getByRole('heading', { name: 'Sent reply' }),
+		).toBeVisible()
 	} finally {
 		executeE2eD1Command(
 			`DELETE FROM system_email_messages WHERE id IN ('${inbound}', '${outbound}');`,
