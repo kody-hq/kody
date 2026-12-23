@@ -94,5 +94,9 @@ export function initializeChatLedger(sql: SqlStorage) {
 		CREATE TABLE IF NOT EXISTS outbox (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, notice TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS routed_outbox (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, after_id INTEGER NOT NULL, notice TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS routed_outbox_order ON routed_outbox(after_id);
 	`)
 }

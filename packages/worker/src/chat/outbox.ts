@@ -67,17 +67,26 @@ export class ChatOutbox {
 	}
 
 	private insert(notice: PendingNotice) {
-		this.sql.exec(
-			'INSERT INTO outbox(notice) VALUES(?)',
-			JSON.stringify(
-				notice.channel === 'automation'
-					? {
-							...notice,
-							data: { emittedAt: new Date().toISOString(), ...notice.data },
-						}
-					: notice,
-			),
+		const json = JSON.stringify(
+			notice.channel === 'automation'
+				? {
+						...notice,
+						data: { emittedAt: new Date().toISOString(), ...notice.data },
+					}
+				: notice,
 		)
+		// Older publishers acknowledge these rows without delivering the bot
+		// recipients or callout marker. Keep the whole batch out of their reach.
+		// The ordinary message or stream notice precedes it in this transaction.
+		if (
+			notice.channel === 'automation' &&
+			(notice.data.recipientActors?.length || notice.data.media?.has_callout)
+		) {
+			this.sql.exec(
+				'INSERT INTO routed_outbox(after_id,notice) SELECT max(id),? FROM outbox',
+				json,
+			)
+		} else this.sql.exec('INSERT INTO outbox(notice) VALUES(?)', json)
 	}
 
 	/** Save only the delivery coordinates needed for a later offline transition. */
@@ -281,12 +290,25 @@ export class ChatOutbox {
 	}
 
 	pending() {
-		return this.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray().length > 0
+		return (
+			this.sql
+				.exec(
+					'SELECT 1 FROM outbox UNION ALL SELECT 1 FROM routed_outbox LIMIT 1',
+				)
+				.toArray().length > 0
+		)
+	}
+
+	hasRoutedNotices() {
+		return (
+			this.sql.exec('SELECT 1 FROM routed_outbox LIMIT 1').toArray().length > 0
+		)
 	}
 
 	// Look only at the first batch. A ready notice beyond it needs a
 	// prompt continuation, even if the first batch is waiting on receipts.
 	nextDelivery(now: number) {
+		if (this.hasRoutedNotices()) return now + 100
 		const rows = this.sql
 			.exec<{ ready: number }>(
 				`SELECT coalesce(json_extract(notice,'$.notBefore'),0) AS ready FROM outbox ORDER BY id LIMIT 33`,
@@ -304,16 +326,22 @@ export class ChatOutbox {
 		// those notices without waiting for the retry alarm, within one budget.
 		let remaining = 32
 		while (remaining > 0) {
+			// Merge both in commit order without reading the backlog into memory.
+			// A routed row follows its original position even after the ordinary
+			// row has been handed off. The two queues share one delivery budget.
 			const page = this.sql
-				.exec<{ id: number; notice: string }>(
-					`SELECT id,notice FROM outbox WHERE coalesce(json_extract(notice,'$.notBefore'),0)<=? ORDER BY id LIMIT ?`,
+				.exec<{ id: number; routedId: number; notice: string }>(
+					`SELECT id,0 AS routedId,notice FROM outbox
+					 WHERE coalesce(json_extract(notice,'$.notBefore'),0)<=?
+					 UNION ALL SELECT after_id,id,notice FROM routed_outbox
+					 ORDER BY 1,2 LIMIT ?`,
 					now,
 					remaining,
 				)
 				.toArray()
 			if (!page.length) break
 			remaining -= page.length
-			for (const { id, notice } of page) {
+			for (const { id, routedId, notice } of page) {
 				const item = JSON.parse(notice) as PendingNotice
 				if (item.channel === 'automation') {
 					const { dispatchChatNotice } = await import('./notifications.ts')
@@ -328,7 +356,9 @@ export class ChatOutbox {
 						),
 					)
 				}
-				this.sql.exec('DELETE FROM outbox WHERE id=?', id)
+				if (routedId)
+					this.sql.exec('DELETE FROM routed_outbox WHERE id=?', routedId)
+				else this.sql.exec('DELETE FROM outbox WHERE id=?', id)
 			}
 		}
 	}

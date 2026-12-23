@@ -65,6 +65,10 @@ export class ChatRoom extends DurableObject<Env> {
 		this.scope = this.history.sql
 			.exec<Scope>('SELECT org_id AS orgId,room_id AS roomId FROM room')
 			.toArray()[0]
+		// A previous publisher may have consumed the retry alarm while it
+		// drained ordinary notices. Resume on the first wake after recovery.
+		if (this.scope && this.history.outbox.hasRoutedNotices())
+			ctx.blockConcurrencyWhile(() => this.schedule())
 	}
 
 	private bind({ orgId, roomId }: Scope) {

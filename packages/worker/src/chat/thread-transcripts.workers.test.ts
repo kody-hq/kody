@@ -2,7 +2,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { runInDurableObject } from 'cloudflare:test'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import type { ChatAction, ChatCue } from '#universal/kody-chat.ts'
@@ -111,6 +111,55 @@ function publisher(sql: SqlStorage, viewer: ChatViewer) {
 function cues(text: string): Array<ChatCue> {
 	return [{ start_ms: 0, end_ms: 500, text, speaker: { kind: 'unknown' } }]
 }
+
+test('a restored room rearms spoken notices when an older publisher spent its alarm', async () => {
+	const { viewer, bot, stub, room_id } = meeting()
+	const request = await runInDurableObject(stub, async (_, { storage }) => {
+		const { sql } = storage
+		const { part, commands } = publisher(sql, viewer)
+		sql.exec(
+			'INSERT INTO room(singleton,org_id,room_id) VALUES (1,?,?)',
+			viewer.orgId,
+			room_id,
+		)
+		commands.join(bot)
+		const request = part({
+			cues: cues('Hey Editor, can you recap?'),
+			voice_targets: [{ handle: 'editor', participant_id: bot.actor.id }],
+		})
+		expect(request.botMentions).toHaveLength(1)
+		sql.exec('DELETE FROM outbox')
+		await storage.deleteAlarm()
+		return request
+	})
+	await evictDurableObject(stub)
+	await runInDurableObject(stub, async (_, { storage }) => {
+		expect(await storage.getAlarm()).not.toBeNull()
+		const sent: Array<ChatNoticeQueueMessage> = []
+		const { outbox } = new ChatHistory(storage.sql)
+		await outbox.flush({
+			PACKAGE_EVENTS_DISPATCH_QUEUE: {
+				async send(message: ChatNoticeQueueMessage) {
+					sent.push(message)
+				},
+			},
+		} as unknown as Env)
+		expect(sent).toMatchObject([
+			{
+				topic: 'chat.transcript',
+				sequence: request.sequence,
+				media: { has_callout: true },
+			},
+			{
+				topic: 'chat.mention',
+				sequence: request.sequence,
+				recipientActors: [{ actorId: bot.actor.id }],
+			},
+		])
+		expect(outbox.pending()).toBe(false)
+		await storage.deleteAlarm()
+	})
+})
 
 test('only fresh, deliberate requests mark the transcript cursor for a router, once per bot', async () => {
 	const { viewer, bot, stub } = meeting()

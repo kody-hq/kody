@@ -11,6 +11,16 @@ import { ChatHistory } from './history.ts'
 import type { ChatNoticeQueueMessage } from './notifications.ts'
 import { ChatMembers } from './participants.ts'
 
+function queueBindings(send: (body: ChatNoticeQueueMessage) => void) {
+	return {
+		PACKAGE_EVENTS_DISPATCH_QUEUE: {
+			async send(body: ChatNoticeQueueMessage) {
+				send(body)
+			},
+		},
+	} as unknown as Env
+}
+
 function participants(sql: SqlStorage) {
 	const members = new ChatMembers(sql)
 	const room: ChatViewer['room'] = {
@@ -126,6 +136,82 @@ test('reopening a room keeps account alerts and applies seen, mute and all indep
 	})
 })
 
+test('draining the old outbox cannot acknowledge an exact or mixed bot mention', async () => {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.newUniqueId())
+	await runInDurableObject(stub, async (_, { storage: { sql } }) => {
+		const history = new ChatHistory(sql)
+		const { sender, owner, editor, planner } = participants(sql)
+		const exact = post(history, sender, [editor])
+		const mixed = post(history, sender, [planner], [owner.userId])
+		const ordinary = post(history, sender, [], [owner.userId])
+
+		// A previous publisher acknowledges even bot-only rows after a no-op.
+		// Simulate it draining every row it knows, including browser alerts.
+		const legacy = sql
+			.exec<{ notice: string }>('DELETE FROM outbox RETURNING notice')
+			.toArray()
+			.map(({ notice }) => JSON.parse(notice))
+		expect(
+			legacy
+				.filter((n) => n.data.type === 'mention')
+				.map((n) => n.data.sequence),
+		).toEqual([ordinary])
+		const reopened = new ChatHistory(sql).outbox
+		expect(reopened.pending()).toBe(true)
+		const now = Date.now()
+		expect(reopened.nextDelivery(now)).toBe(now + 100)
+		const sent: Array<ChatNoticeQueueMessage> = []
+		let interrupted = true
+		const bindings = queueBindings((body) => {
+			if (interrupted && body.sequence === mixed)
+				throw new Error('Queue offline')
+			sent.push(body)
+		})
+		await expect(reopened.flush(bindings)).rejects.toThrow('Queue offline')
+		expect(reopened.pending()).toBe(true)
+		interrupted = false
+		await new ChatHistory(sql).outbox.flush(bindings)
+		expect(sent).toMatchObject([
+			{
+				topic: 'chat.mention',
+				sequence: exact,
+				recipientActors: [{ actorId: editor.actor.id }],
+			},
+			{
+				topic: 'chat.mention',
+				sequence: mixed,
+				recipientActors: [{ actorId: planner.actor.id }],
+				recipientUserIds: [owner.userId],
+			},
+		])
+		expect(sent[0]!.recipientUserIds).toBeUndefined()
+		expect(reopened.pending()).toBe(false)
+		expect(reopened.nextDelivery(now)).toBeNull()
+	})
+})
+
+test('both kinds of notice share one ordered 32-row delivery budget', async () => {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.newUniqueId())
+	await runInDurableObject(stub, async (_, { storage: { sql } }) => {
+		const history = new ChatHistory(sql)
+		const { sender, editor } = participants(sql)
+		const expected = Array.from({ length: 17 }, () => {
+			const sequence = post(history, sender, [editor])
+			return [`chat.message:${sequence}`, `chat.mention:${sequence}`]
+		}).flat()
+		const sent: Array<string> = []
+		const bindings = queueBindings((body) => {
+			sent.push(`${body.topic}:${body.sequence}`)
+		})
+		await history.outbox.flush(bindings)
+		expect(sent).toEqual(expected.slice(0, 32))
+		expect(history.outbox.pending()).toBe(true)
+		await history.outbox.flush(bindings)
+		expect(sent).toEqual(expected)
+		expect(history.outbox.pending()).toBe(false)
+	})
+})
+
 test('outbox keeps bot routes off the browser channel and deduplicates mixed audiences across batches', async () => {
 	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.newUniqueId())
 	await runInDurableObject(stub, async (_, { storage: { sql } }) => {
@@ -160,13 +246,11 @@ test('outbox keeps bot routes off the browser channel and deduplicates mixed aud
 			{ sequence: broadcast, recipientUserIds: ['bob'], reason: 'message' },
 		])
 		const mentions: Array<ChatNoticeQueueMessage> = []
-		await history.outbox.flush({
-			PACKAGE_EVENTS_DISPATCH_QUEUE: {
-				async send(body: ChatNoticeQueueMessage) {
-					if (body.topic === 'chat.mention') mentions.push(body)
-				},
-			},
-		} as unknown as Env)
+		await history.outbox.flush(
+			queueBindings((body) => {
+				if (body.topic === 'chat.mention') mentions.push(body)
+			}),
+		)
 		const edit = { userId: 'bob', actorId: editor.actor.id }
 		const review = { userId: 'bob', actorId: reviewer.actor.id }
 		const plan = { userId: 'casey', actorId: planner.actor.id }

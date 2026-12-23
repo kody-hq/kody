@@ -370,6 +370,7 @@ function pushLedger() {
 	const ledger = new DatabaseSync(':memory:')
 	ledger.exec(`
 		CREATE TABLE outbox (id INTEGER PRIMARY KEY, notice TEXT);
+		CREATE TABLE routed_outbox (id INTEGER PRIMARY KEY, after_id INTEGER, notice TEXT);
 		CREATE TABLE questions (target INTEGER PRIMARY KEY, person TEXT);
 		CREATE TABLE subscriptions (actor TEXT PRIMARY KEY,person TEXT,human INTEGER,mode TEXT,since INTEGER,seen INTEGER DEFAULT 0);
 		CREATE TABLE all_messages_since (actor TEXT PRIMARY KEY,since INTEGER);
