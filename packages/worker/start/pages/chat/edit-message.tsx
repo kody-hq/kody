@@ -8,7 +8,7 @@ import {
 	useState,
 	type ReactNode,
 } from 'react'
-import type { ChatMessage } from '#universal/kody-chat.ts'
+import type { ChatEvent, ChatMessage } from '#universal/kody-chat.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import { Textarea } from '../../components/input.tsx'
 import { Button } from '../../components/button.tsx'
@@ -29,11 +29,22 @@ export function useMessageEdit() {
 export function MessageEdits({
 	children,
 	thread = false,
+	events,
 }: {
 	children: ReactNode
 	thread?: boolean
+	events?: Array<ChatEvent>
 }) {
 	const [target, start] = useState<number>()
+	// Only the room trims older rows while following the live tail.
+	if (
+		target !== undefined &&
+		events &&
+		!events.some(
+			(event) => event.type === 'message' && event.sequence === target,
+		)
+	)
+		start(undefined)
 	const edits = useMemo(
 		() => ({
 			target,
@@ -61,10 +72,12 @@ function focusEnd(node: HTMLTextAreaElement | null) {
 export function MessageEditor({
 	message,
 	session,
+	enabled,
 	close,
 }: {
 	message: ChatMessage
 	session: ChatSession
+	enabled: boolean
 	close: (restoreFocus?: boolean) => void
 }) {
 	const input = useRef<HTMLTextAreaElement | null>(null)
@@ -77,7 +90,7 @@ export function MessageEditor({
 	const task = useChatTask()
 	const text = draft.trim()
 	function save() {
-		if (!text || task.pending) return
+		if (!enabled || !text || task.pending) return
 		if (text === original.text) return close()
 		input.current?.focus({ preventScroll: true })
 		void task.run(async () => {
@@ -152,7 +165,7 @@ export function MessageEditor({
 				<Button
 					size="sm"
 					pending={task.pending}
-					disabled={!text || text === original.text}
+					disabled={!enabled || !text || text === original.text}
 					onClick={save}
 				>
 					Save

@@ -24,7 +24,7 @@ const Dismiss = createContext<(() => void) | undefined>(undefined)
 // The nearest composer owns the selection, even if a message is rendered
 // through a portal. A historical display name never chooses the recipient.
 export function MentionProvider({
-	snapshot: { room, participants, paused },
+	snapshot: { room, participants, paused, events },
 	composer,
 	thread = false,
 	children,
@@ -51,7 +51,7 @@ export function MentionProvider({
 		return { handles, composer, people }
 	}, [allowed, participants, composer])
 	return (
-		<MessageEdits thread={thread}>
+		<MessageEdits thread={thread} events={thread ? undefined : events}>
 			<Destination value={target}>{children}</Destination>
 		</MessageEdits>
 	)

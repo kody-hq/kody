@@ -462,7 +462,8 @@ export const Message = memo(function Message({
 		!question &&
 		!paused &&
 		(message.threadId ? room.actions.includes('thread') : room.canWrite)
-	const editing = canEdit && edits.target === sequence
+	const editing = edits && edits.target === sequence
+	if (editing) grouped = false
 	const edit =
 		canEdit && !edits.target
 			? () => {
@@ -509,7 +510,12 @@ export const Message = memo(function Message({
 		})
 	}
 	const body = editing ? (
-		<MessageEditor message={message} session={session} close={edits.close} />
+		<MessageEditor
+			enabled={!!canEdit}
+			message={message}
+			session={session}
+			close={edits.close}
+		/>
 	) : message.text ? (
 		<MessageBody
 			text={message.text}
@@ -578,6 +584,7 @@ export const Message = memo(function Message({
 							top: 0,
 							minWidth: 36,
 							minHeight: 36,
+							'&[hidden]': { display: 'none' },
 							[finePointer]: { display: 'none' },
 						}}
 						onClick={() => {

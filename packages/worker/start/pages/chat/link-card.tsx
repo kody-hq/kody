@@ -105,6 +105,7 @@ export function ChatLinkCard({
 			room.id,
 			sequence,
 			slot,
+			href,
 		],
 		queryFn: ({ signal }) =>
 			loadPreview(

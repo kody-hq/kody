@@ -1,11 +1,13 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
-import type {
-	ChatAction,
-	ChatActionResult,
-	ChatActor,
-	ChatFrame,
-	ChatMessage,
-	ChatSnapshot,
+import {
+	legacyChatEvent,
+	chatMessageSchema,
+	type ChatAction,
+	type ChatActionResult,
+	type ChatActor,
+	type ChatFrame,
+	type ChatMessage,
+	type ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatSession, withLiveChanges } from './session.ts'
 
@@ -718,6 +720,11 @@ test('older live edits cannot replace a newer message revision on a history page
 		actor: peer,
 		trust: 'untrusted' as const,
 	}
+	expect(chatMessageSchema.parse(legacyChatEvent(edit))).toMatchObject({
+		sequence: 3,
+		replyTo: 1,
+		text: 'Edited: latest',
+	})
 	const revised = withLiveChanges(entry, [edit])
 	expect(revised).toMatchObject({
 		sequence: 1,

@@ -125,21 +125,34 @@ function LinkedMessage({
 	onReply: (message: ChatMessage) => void
 }) {
 	const [message, setMessage] = useState<ChatMessage | 'failed' | null>(null)
+	// The room trims old events independently of this dialog's lifetime.
 	useResourceLifetime(() => {
 		let current = true
-		if (!message)
-			void session.readMessage(sequence).then(
-				(result) => {
-					if (current) setMessage(result)
-				},
-				() => {
-					if (current) setMessage('failed')
-				},
-			)
+		let pending: Array<ChatEvent> | undefined = []
+		const unsubscribe = session.onEvents((events) => {
+			if (pending) pending.push(...events)
+			else
+				setMessage((previous) =>
+					previous && previous !== 'failed'
+						? withLiveChanges(previous, events)
+						: previous,
+				)
+		})
+		void session.readMessage(sequence).then(
+			(result) => {
+				if (current && pending) setMessage(withLiveChanges(result, pending))
+				pending = undefined
+			},
+			() => {
+				pending = undefined
+				if (current) setMessage('failed')
+			},
+		)
 		return () => {
 			current = false
+			unsubscribe()
 		}
-	}, [sequence, session, message])
+	}, [sequence, session])
 	return (
 		<MessageEdits>
 			<DismissOnMention close={onClose}>
@@ -154,7 +167,7 @@ function LinkedMessage({
 						<ChatError message="Couldn’t open this message. Check the link and try again." />
 					) : message ? (
 						<Message
-							message={withLiveChanges(message, snapshot.events)}
+							message={message}
 							session={session}
 							self={snapshot.self}
 							time={new Date(message.at).toLocaleString()}

@@ -439,6 +439,24 @@ export const chatEventSchema = z.discriminatedUnion('type', [
 	chatMediaSchema,
 ])
 export type ChatEvent = z.infer<typeof chatEventSchema>
+// Older tabs need a contiguous sequence on replay after rejecting a new
+// socket event. Display the correction as a reply in that browser only.
+export function legacyChatEvent(event: ChatEvent): ChatEvent {
+	if (event.type !== 'edit') return event
+	const { target, ...rest } = event
+	return {
+		...rest,
+		type: 'message',
+		text: event.text ? 'Edited: ' + event.text : 'Message deleted',
+		replyTo: target,
+		attachments: [],
+		reactions: [],
+		question: null,
+		answer: null,
+		clientId: null,
+	}
+}
+
 export const chatSnapshotSchema = z.object({
 	room: chatRoomSummarySchema,
 	self: chatActorSchema,
