@@ -46,6 +46,11 @@ sharing one list (filtered Credentials views) reuse the loaded query. Every
 route in `routes.txt` is covered by the
 [round-trip budget](#round-trip-budgets).
 
+[`loadWorkspaceWork`](../../packages/worker/src/app/org-repositories-data.ts)
+loads Library inventory and resolves links for runnable apps. The sidebar's
+saved-shortcut refresh passes package slugs to fetch just those items, without
+signifier counts or app link lookups.
+
 ## What belongs in a loader
 
 - Public pages put readable text and primary data in the initial HTML so people

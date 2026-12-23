@@ -136,9 +136,10 @@ members or teams. It supports
 org switcher or `orgCreate` to add members, teams, and org-wide grants.
 
 Switch orgs from the workspace name or avatar menu, or select the org at MCP
-consent. **Overview** is `/@<slug>/-/overview`. **Agents** shows that org's
-connections; **Repositories** shows visible packages and plain repos (API/CLI
-say `package`); **Apps** lists packages with `kody.app.entry`.
+consent. **Home** is `/@<slug>/-/home`. **Library** has **All work**, **Apps**,
+and **Skills** tabs. Find **Overview** under **Runs & activity**, **Agents**
+under **Connections**, and **Repositories** under **Developer tools**.
+Repositories lists packages and plain repos (API and CLI say `package`).
 
 ## Link to your own pages with `/@me`
 

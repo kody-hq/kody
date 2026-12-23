@@ -146,7 +146,19 @@ See [Explicit state machines](../state-machines.md#loginform).
 - Returns signed session cookie via `Set-Cookie` on success
 - Emits structured audit events through `packages/worker/src/audit-log.ts`
 
-### Desktop sign-in with the CLI
+### Desktop and mobile sign-in
+
+The
+[sign-in request parser](../../../packages/worker/src/app/desktop-auth-request.ts)
+accepts the desktop loopback callback at
+`http://127.0.0.1:<port>/kody/desktop/callback` on ports 1024 and up, or exactly
+`codes.kody.mobile://auth/callback` or `codes.kody.mobile.beta://auth/callback`
+for the phone apps. All callbacks require a challenge and state. The
+[session exchange](../../../packages/worker/start/server/desktop-session.ts)
+matches the hash of the verifier to the stored challenge when consuming the
+short-lived sign-in code.
+
+#### Desktop sign-in with the CLI
 
 The CLI can use an existing interactive login to start a desktop session.
 [`POST /desktop/cli-grant`](../../../packages/worker/src/app/desktop-cli-grant.ts)

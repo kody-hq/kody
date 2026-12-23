@@ -146,11 +146,10 @@ export async function ensureCreditWallet(input: {
 }
 
 /**
- * Advance debit progress for every month the debit lane settles (prior and
- * current UTC month) to the usage already above the include. Runs when a
- * wallet is created and when an empty wallet is funded, so credits never
- * pay for usage incurred while the wallet was empty. Usage that has not
- * reached `usage_rollups` yet (under an hour) is still debited later.
+ * Baseline debit progress for the prior and current UTC months. Compute uses
+ * overage in `usage_rollups`; an eligible wallet with UserMeter also captures
+ * cumulative Chat attachment cost. Compute not yet in the rollups can still
+ * be debited later.
  */
 export async function forgiveUnchargedCreditUsage(input: {
 	db: D1Database

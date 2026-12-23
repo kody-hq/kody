@@ -1,9 +1,8 @@
 import { mobileAppIds } from '#universal/app-push.ts'
 
 /**
- * The Kody iOS and Android apps sign in through the system auth session
- * (ASWebAuthenticationSession), which captures this callback in-process. As
- * with the loopback callback, the code is useless without the app's verifier.
+ * Mobile sign-in returns to an app callback through iOS's
+ * ASWebAuthenticationSession or Android's Auth Tab or callback link.
  */
 const mobileAuthCallbacks = mobileAppIds.map((id) => `${id}://auth/callback`)
 

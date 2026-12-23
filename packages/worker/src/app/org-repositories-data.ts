@@ -74,7 +74,7 @@ function workspaceWorkName(name: string) {
 	return leaf.charAt(0).toUpperCase() + leaf.slice(1).replaceAll('-', ' ')
 }
 
-/** The sidebar resolves only its saved IDs and never trusts a stored title or URL. */
+/** Unscoped reads load the Library and resolve app links; scoped reads refresh saved shortcuts by slug. */
 export async function loadWorkspaceWork(
 	input: OrgInventoryScope & {
 		packageSlugs?: Array<string>

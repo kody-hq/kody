@@ -59,8 +59,8 @@ import {
 } from '@kody-internal/shared/org-permissions.ts'
 
 /**
- * Same resource check as grant revoke. Authorization and caller denials mean
- * this viewer cannot revoke the grant; anything else still fails the request.
+ * Resource-level revoke check for a listed grant. Chat targets have already
+ * been filtered for visibility; the revoke handler checks the target again.
  */
 export async function grantRevokeAllowed(
 	env: Env,
@@ -206,8 +206,9 @@ async function listGrantTeams(
 }
 
 /**
- * People for the grouped Grants list. A manager sees every member and outside
- * collaborator; anyone else sees only people who hold a direct grant here.
+ * People for the grouped Grants list. Managers see all members; otherwise
+ * only members with listed direct grants appear. Outside collaborators need
+ * a listed direct grant in either case.
  */
 async function listGrantSubjects(
 	db: D1Database,

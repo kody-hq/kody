@@ -345,15 +345,20 @@ REST) on failure with `console.warn`.
 
 ### Browser errors and session replay
 
-`@sentry/browser` initializes from the `kody:sentry` meta tag
-(`start/routes/__root.tsx`, publishable DSN), except under
-`WRANGLER_IS_LOCAL_DEV`. Errors plus **error-only Session Replay**
-(`replaysSessionSampleRate` `0`, `replaysOnErrorSampleRate` `1`), masking all
-text and blocking media (`client/sentry-client.ts`). Envelopes go through
-same-origin `POST /sentry-tunnel` (`app/handlers/sentry-tunnel.ts`), which
-forwards only DSNs matching the Worker's own, keeping `connect-src 'self'`, and
-is per-IP rate limited ([security](../security.md)). `worker-src blob:` allows
-the replay compression worker.
+`start/routes/__root.tsx` publishes the `kody:sentry` meta tag (publishable DSN)
+except under `WRANGLER_IS_LOCAL_DEV`. The
+[client entry](../../../packages/worker/start/client.tsx) passes the dynamic SDK
+import to
+[`initSentryClient`](../../../packages/worker/client/sentry-client.ts). It loads
+on idle or on the first buffered error, and skips loading without configuration.
+[`initBrowserSentry`](../../../packages/worker/client/sentry-init.ts) reports
+errors and configures **error-only Session Replay** outside `/claim/`
+(`replaysSessionSampleRate` `0`, `replaysOnErrorSampleRate` `1`). Replay masks
+text and blocks media, iframes, and guest claim link elements. Envelopes go
+through same-origin `POST /sentry-tunnel` (`app/handlers/sentry-tunnel.ts`),
+which forwards only DSNs matching the Worker's own, keeping
+`connect-src 'self'`, and is per-IP rate limited ([security](../security.md)).
+`worker-src blob:` allows the replay compression worker.
 
 ### Source maps
 

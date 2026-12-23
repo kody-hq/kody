@@ -35,10 +35,11 @@ Open just one section in search, for example
 
 ## Browse apps in the workspace
 
-**Apps** in the workspace sidebar (`/@<slug>/-/apps`) lists hosted apps you can
-read in that org, with search, visibility, sort and icon, card or list views.
-Packages without `kody.app.entry` appear only on **Repositories**. Opening an
-app uses the [session handoff](#session-handoff).
+Open **Library → Apps** (`/@<slug>/-/apps`) for hosted apps, with search,
+visibility, sort, and icon, card or list views. **Library → All work** includes
+packages without an app; **Developer tools → Repositories** lists packages
+alongside plain repos. Opening an app uses the
+[session handoff](#session-handoff).
 
 > [!WATCH] https://www.youtube.com/watch?v=WjogtbCssZc Watch: Build a Software
 > Pipeline: Help your agent help you

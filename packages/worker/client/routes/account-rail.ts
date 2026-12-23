@@ -23,8 +23,7 @@ import { routes } from '#universal/routes.ts'
 import type { IconName } from '#universal/icon-names.ts'
 
 /**
- * The repository list for an organization. Without a slug yet, the link
- * opens the person hub instead of a removed `/account/packages` page.
+ * The workspace's Repositories page, or account settings without a slug.
  */
 function accountPackagesNavHref(orgSlug: string | null | undefined) {
 	return orgSlug
@@ -397,11 +396,9 @@ export function workspaceLandingItem(
 }
 
 /**
- * Management links for a team (non-personal) organization. Same order as the
- * Organization rail: Settings, Members, Teams (owners/members), Grants,
- * Collaborators, Usage and Billing (owners/billing), and Credits (every
- * member). Empty for collaborators (`role` null) or when `orgSlug` is missing. Used by the rail and org home so
- * discovery stays consistent.
+ * Team organization links for Settings, Members, Grants and Collaborators.
+ * Teams requires team read access; Usage and Billing require billing access.
+ * Every member gets Credits. No links are returned without a slug or role.
  */
 export function teamOrgManagementItems(input: {
 	orgSlug: string | null | undefined

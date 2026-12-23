@@ -70,9 +70,10 @@ limits still apply. Plans without a credit wallet have no usage charges. See
 
 ## Check a charge
 
-In **Usage**, open **Credits** for the rate card and ledger. **Where it went**
-breaks down monthly meter units and estimated past-include spend by package. Use
-`usageByPackageGet` for the same breakdown or `usageTrendGet` for monthly CPU
-totals. See [Runtime and efficiency](./platform-efficiency.md) for ways to use
-less and [Who pays for visits](./package-apps.md#who-pays-for-visits) for shared
-apps.
+In **Usage**, open **Credits** for the rate card and ledger. The Chat
+attachments total covers the current UTC month, including charges outside the
+ten most recent ledger entries. **Where it went** breaks down monthly meter
+units and estimated past-include spend by package. Use `usageByPackageGet` for
+the same breakdown or `usageTrendGet` for monthly CPU totals. See
+[Runtime and efficiency](./platform-efficiency.md) for ways to use less and
+[Who pays for visits](./package-apps.md#who-pays-for-visits) for shared apps.

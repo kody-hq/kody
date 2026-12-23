@@ -1,10 +1,10 @@
 /**
  * Hourly KV snapshot of platform-wide durable execution counts aggregated
- * across every live org's RunLog Durable Object.
+ * from live orgs' RunLog Durable Objects, with bounded fanout and completeness
+ * metadata.
  *
  * Strictly content-free: no org IDs, user IDs, or connected-machine IDs are
- * stored in the snapshot. Admin reads serve directly from KV without fanning
- * out across Durable Objects on every request.
+ * stored in the snapshot. Admin reads normally serve from KV.
  */
 
 import { mapWithConcurrency } from '#worker/concurrency.ts'

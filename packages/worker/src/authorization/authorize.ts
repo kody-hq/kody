@@ -481,9 +481,9 @@ function capitalize(text: string) {
 }
 
 /**
- * Denials name a resource only to someone who may see it: Owner authority or
- * a non-create permission on it in its permission family (the denied
- * permission's family for credentials). Other denials omit the label.
+ * Chat denials name the room with effective Read or Manage access. Other
+ * resources use Owner authority or a non-create permission in the resource's
+ * permission family (the denied permission's family for credentials).
  */
 function canNameResource(
 	access: EffectivePermissions,
@@ -820,11 +820,6 @@ const packageVisibilityPermissions: ReadonlyArray<OrgPermission> = [
 ]
 
 /**
- * Whether a list or search result may show `resource`: the request holds at
- * least one permission on it. A profile that only grants `execute` still
- * shows the package, so it can be invoked.
- */
-/**
  * Only the profile-chain layer of `checkPermission` (ADR 0092), for a Use
  * check that decides person access another way (a granted personal
  * credential).
@@ -847,6 +842,7 @@ export function checkProfileChain(
 	})
 }
 
+/** A package is visible with effective Read, Execute, or Write access. */
 export function canSeeResource(
 	access: EffectivePermissions,
 	resource: OrgResource,
