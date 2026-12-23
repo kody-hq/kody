@@ -204,7 +204,7 @@ class CredentialScanMetadataDeadline extends Error {}
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 18
+export const credentialUseScannerVersion = 19
 const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -776,6 +776,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 					row.person_user_id,
 					row.enablement_id,
 					row.credential_ids_json,
+					row.grandfathered_json,
 				]),
 				keys: (packageKeys.get(pkg.id) ?? []).map((key) => [
 					key.id,

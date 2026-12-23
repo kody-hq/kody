@@ -4,7 +4,7 @@ import {
 } from './credential-candidates.ts'
 import { resolveStoredMapping } from './credential-mappings.ts'
 import {
-	grandfatheredCredentialFitsNeed,
+	grandfatheredCredentialFitsRuntimeNeed,
 	mappedCredentialFitsNeed,
 } from './credential-need-fit.ts'
 import type { SavedCredentialNeed } from './credential-needs.ts'
@@ -54,7 +54,7 @@ export function resolveDeclaredCredentialNeed(
 		usable,
 		accepts: (credential, source) =>
 			(source === 'org' && mappings.grandfatheredJson !== undefined
-				? grandfatheredCredentialFitsNeed(credential, need)
+				? grandfatheredCredentialFitsRuntimeNeed(credential, need)
 				: mappedCredentialFitsNeed(credential, need)) &&
 			acceptsPublisherCredential(need, credential, isPublisher, source),
 	})

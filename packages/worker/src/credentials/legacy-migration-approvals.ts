@@ -310,26 +310,56 @@ export async function planServingLegacyMigrationApprovals(input: {
 				from,
 				needKeys === null ? null : JSON.stringify(needKeys),
 			)
-	if (rollback.kind === 'match')
+	if (rollback.kind === 'match') {
+		const rollbackMapping = `package_id = ?1 AND org_id = ?2 AND revision = ?5
+			AND ${guarded} AND EXISTS (
+				SELECT 1 FROM entity_sources WHERE id = ?3 AND previous_serving_commit = ?5
+					AND deleted_at IS NULL
+			)`
+		const rollbackBindings = [
+			source.entity_id,
+			source.user_id,
+			source.id,
+			commit,
+			source.serving_commit,
+		] as const
+		const { payload } = planOrgAuditOutbox(
+			{
+				actorUserId: null,
+				actorUsername: null,
+				credentialKind: null,
+				credentialId: null,
+			},
+			{
+				orgId: source.user_id,
+				action: 'package.serving.legacy_migration_rollback_cleanup',
+				resourceType: 'package',
+				resourceId: source.entity_id,
+				details: { abandoned: source.serving_commit, restored: commit },
+			},
+		)
 		return [
 			copyPending(rollback.commit, null),
 			db
 				.prepare(
-					`DELETE FROM grandfathered_mapping_rollback
-					WHERE package_id = ?1 AND org_id = ?2 AND revision = ?5
-						AND ${guarded} AND EXISTS (
-							SELECT 1 FROM entity_sources WHERE id = ?3 AND previous_serving_commit = ?5
-								AND deleted_at IS NULL
-						)`,
+					`INSERT INTO org_audit_outbox (id, org_id, payload_json, created_at)
+					SELECT ?6, ?2, ?7, ?8 WHERE EXISTS (
+						SELECT 1 FROM grandfathered_mapping_rollback WHERE ${rollbackMapping}
+					)`,
 				)
 				.bind(
-					source.entity_id,
-					source.user_id,
-					source.id,
-					commit,
-					source.serving_commit,
+					...rollbackBindings,
+					payload.id,
+					JSON.stringify(payload),
+					payload.createdAt,
 				),
+			db
+				.prepare(
+					`DELETE FROM grandfathered_mapping_rollback WHERE ${rollbackMapping}`,
+				)
+				.bind(...rollbackBindings),
 		]
+	}
 	const evaluated = await evaluateLegacyMigration({ ...input, candidate: next })
 	if (!evaluated) return []
 	const { evidence, proofs, outcomes } = evaluated

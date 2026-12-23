@@ -122,10 +122,29 @@ export function grandfatheredCredentialFitsNeed(
 ): boolean {
 	return (
 		credential.kind === need.kind &&
-		(credential.provider === need.provider ||
-			(credential.kind === 'secret' &&
-				credential.provider === null &&
-				credential.name === need.key &&
-				need.provider === need.key))
+		grandfatheredCredentialFitsProvider(credential, need)
+	)
+}
+
+export function grandfatheredCredentialFitsRuntimeNeed(
+	credential: UsableCredential,
+	need: SavedCredentialNeed,
+): boolean {
+	return (
+		mappedCredentialFitsNeed(credential, need) &&
+		grandfatheredCredentialFitsProvider(credential, need)
+	)
+}
+
+function grandfatheredCredentialFitsProvider(
+	credential: Pick<UsableCredential, 'kind' | 'provider' | 'name'>,
+	need: SavedCredentialNeed,
+): boolean {
+	return (
+		credential.provider === need.provider ||
+		(credential.kind === 'secret' &&
+			credential.provider === null &&
+			credential.name === need.key &&
+			need.provider === need.key)
 	)
 }

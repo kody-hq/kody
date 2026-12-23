@@ -673,6 +673,19 @@ test('a legacy providerless Key proof writes a mapping usable by credential fetc
 	})
 	expect(response.status).toBe(204)
 	expect(fetch).toHaveBeenCalledOnce()
+	await writePublishedCredentialNeeds({
+		env: t.env,
+		sourceId,
+		userId: t.acmeId,
+		publishedCommit: 'after',
+		needs: [{ key, provider: key, description: 'Mail', multiple: false }],
+	})
+	await expect(
+		openCredentialClient(
+			t.contextFor({ request: t.requestAs('bea', 'owner'), packageId }),
+			{ key },
+		),
+	).resolves.toMatchObject({ handle: expect.any(String) })
 })
 
 test('a handle is refused when forged, expired, or used by another actor', async () => {

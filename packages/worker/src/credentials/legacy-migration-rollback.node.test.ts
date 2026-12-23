@@ -197,6 +197,12 @@ test('a non-app package can restore its previous serving snapshot without inheri
 		sqlite.prepare('SELECT id FROM credential_mappings ORDER BY id').all(),
 	).toEqual([{ id: 'other-revision' }, { id: 'owner-mapping' }])
 	expect(
+		sqlite
+			.prepare(`SELECT org_id FROM org_audit_outbox
+			WHERE json_extract(payload_json, '$.action') = 'package.serving.legacy_migration_rollback_cleanup'`)
+			.all(),
+	).toEqual([{ org_id: ownerId }])
+	expect(
 		sqlite.prepare('SELECT * FROM credential_mapping_removals').all(),
 	).toEqual([])
 	expect(
@@ -226,6 +232,11 @@ test('operator cleanup previews and audits only the abandoned auto-bind, without
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const abandoned = 'abandoned-revision'
 	const restored = 'restored-revision'
+	const baseline = 'baseline-revision'
+	const env = {
+		APP_DB: createD1FromSqlite(sqlite),
+		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
+	} as Env
 	const need = 'mail'
 	const binding =
 		'{"hosts":["mail.example"],"inject":{"kind":"query","param":"key"}}'
@@ -268,7 +279,7 @@ test('operator cleanup previews and audits only the abandoned auto-bind, without
 		adminLegacyMigrationRollbackCleanupCapability.handler(
 			{ ...rollback, ...input },
 			{
-				env: { APP_DB: createD1FromSqlite(sqlite) } as Env,
+				env,
 				callerContext: createMcpCallerContext({
 					source: { kind: 'mcp-oauth' },
 					baseUrl: 'https://heykody.dev',
@@ -296,8 +307,41 @@ test('operator cleanup previews and audits only the abandoned auto-bind, without
 	sqlite
 		.prepare(`INSERT INTO legacy_credential_migration_outcomes
 		(org_id,package_id,commit_sha,need_key,details_json,recorded_at)
-		VALUES (?,?,?,?,'{"outcome":"bound"}',?)`)
-		.run(ownerId, packageId, abandoned, need, now)
+		VALUES (?,?,?,?,?,?)`)
+		.run(
+			ownerId,
+			packageId,
+			abandoned,
+			need,
+			JSON.stringify({ outcome: 'bound', baselineCommit: baseline }),
+			now,
+		)
+	const source = (await readEntitySourceById(env.APP_DB, sourceId))!
+	const files = {
+		'package.json': JSON.stringify({
+			name: '@owner/site',
+			kody: { description: 'Site' },
+		}),
+		'index.ts': 'export const run = () => 1',
+	}
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: baseline },
+		files,
+	})
+	const writeServingFiles = (files: Record<string, string>) =>
+		writePublishedSourceSnapshot({ env, source, files })
+	await writeServingFiles({
+		...files,
+		'index.ts': 'export const run = () => 2',
+	})
+	await expect(cleanup({ dryRun: false })).resolves.toEqual({
+		dryRun: false,
+		mappingId: null,
+		removed: false,
+	})
+	expect(mappings()).toEqual([{ id: 'leftover' }, { id: 'owner-choice' }])
+	await writeServingFiles(files)
 	for (const input of [
 		{ packageId: 'different-package' },
 		{ needKey: 'different-need' },
