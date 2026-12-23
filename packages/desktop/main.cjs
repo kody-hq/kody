@@ -14,7 +14,9 @@ const {
 	globalShortcut,
 	screen,
 	autoUpdater,
+	systemPreferences,
 } = require('electron')
+const { allowShellMedia } = require('./shell-media.cjs')
 // Electron's bundled undici reads `performance.markResourceTiming` when its
 // fetch first loads; on linux x64 the global is sometimes not set yet.
 globalThis.performance ??= require('node:perf_hooks').performance
@@ -915,7 +917,8 @@ async function showApp(path, window = currentWindow()) {
 	return window
 }
 // One policy for the shared session, set before any window opens: installed
-// app windows follow their local grants, the Kody shell may write the clipboard.
+// app windows follow their local grants, the Kody shell may write the clipboard
+// and use the camera and microphone once macOS allows it (shell-media.cjs).
 function configurePermissions(kodySession) {
 	kodySession.setPermissionRequestHandler(
 		(contents, permission, callback, details) => {
@@ -928,18 +931,27 @@ function configurePermissions(kodySession) {
 				void Promise.resolve(installed).then(callback, () => callback(false))
 				return
 			}
+			const isShellPage =
+				isCurrentAppUrl(details.requestingUrl) &&
+				isCurrentAppUrl(contents.getURL())
+			if (permission === 'media') {
+				void allowShellMedia({ details, isShellPage, systemPreferences }).then(
+					callback,
+					() => callback(false),
+				)
+				return
+			}
 			callback(
 				permission === 'clipboard-sanitized-write' &&
 					details.isMainFrame &&
-					isCurrentAppUrl(details.requestingUrl) &&
-					isCurrentAppUrl(contents.getURL()),
+					isShellPage,
 			)
 		},
 	)
 	kodySession.setPermissionCheckHandler(
 		(contents, permission, origin, details) =>
 			packageApps?.permissionCheck(contents, permission, origin) ??
-			(permission === 'clipboard-sanitized-write' &&
+			((permission === 'clipboard-sanitized-write' || permission === 'media') &&
 				details.isMainFrame &&
 				isCurrentAppUrl(origin) &&
 				!!contents &&

@@ -55,7 +55,9 @@
       "entitlements": "assets/entitlements.mac.plist",
       "extendInfo": {
         "NSAppleEventsUsageDescription": "When you grant host-command access, your agents can control local apps, including sending messages.",
-        "NSContactsUsageDescription": "Kody uses contact names, phone numbers, and email addresses to identify people in your messages."
+        "NSContactsUsageDescription": "Kody uses contact names, phone numbers, and email addresses to identify people in your messages.",
+        "NSCameraUsageDescription": "Take photos and videos to send in a conversation, or share your camera in a live broadcast.",
+        "NSMicrophoneUsageDescription": "Record voice messages and video, or share your microphone in a live broadcast."
       }
     },
     "win": {

@@ -163,6 +163,11 @@ test('Mac releases claim associated domains only with a provisioning profile', a
 	)
 	for (const key of base.matchAll(/<key>([^<]+)<\/key>/g))
 		assert.ok(entitlements.includes(key[0]), key[1])
+	// Chat camera, voice and live broadcasts under the hardened runtime.
+	assert.match(base, /com\.apple\.security\.device\.camera/)
+	assert.match(base, /com\.apple\.security\.device\.audio-input/)
+	assert.ok(plain.mac.extendInfo.NSCameraUsageDescription)
+	assert.ok(plain.mac.extendInfo.NSMicrophoneUsageDescription)
 })
 
 test('Mac --dir releases write the update feed into the app before signing', async () => {
