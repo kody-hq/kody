@@ -1,6 +1,7 @@
 import { assetUpload } from './asset-upload.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
+import { retryR2PlatformErrors } from '@kody-internal/shared/r2-retry.ts'
 import {
 	assertNever,
 	deadlineFailure,
@@ -41,7 +42,6 @@ import { publishBuilderVersion, type PublishBuildDocument } from './types.ts'
 const basePath = '/v1/publish-builds/'
 const sha256Pattern = /^[0-9a-f]{64}$/
 const buildIdPattern = /^pb_[0-9a-f]{24}$/
-const retryableR2Error = /\((?:10001|10043|10054|10058)\)$/u
 const chunkPutMaxAttempts = 3
 
 type ParsedRoute =
@@ -200,7 +200,11 @@ async function listUploadedChunks(
 				timeoutMs: outboundTimeoutMs.r2,
 				clock,
 			},
-			() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
+			(signal) =>
+				retryR2PlatformErrors(
+					() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
+					{ signal },
+				),
 		)
 		for (const object of page.objects)
 			chunks.push(object.key.slice(prefix.length))
@@ -308,7 +312,7 @@ async function runPublishBuildRoute(input: {
 			timeoutMs: outboundTimeoutMs.r2,
 			clock,
 		},
-		() => bucket.head(key),
+		(signal) => retryR2PlatformErrors(() => bucket.head(key), { signal }),
 	)
 	if (existing) return json({ ok: true, sha256: route.sha256 })
 	const read = await readRequestBodyUpTo(
@@ -344,27 +348,13 @@ async function putChunk(
 			timeoutMs: outboundTimeoutMs.r2,
 			clock,
 		},
-		async (signal) => {
-			for (let attempt = 1; ; attempt++) {
-				signal.throwIfAborted()
-				try {
-					await bucket.put(key, bytes)
-					return
-				} catch (error) {
-					if (
-						attempt >= chunkPutMaxAttempts ||
-						!(error instanceof Error) ||
-						!retryableR2Error.test(error.message.trim())
-					) {
-						throw error
-					}
-					reportHandledError('publish_build_blob.put_retry', error)
-				}
-				await new Promise((resolve) =>
-					setTimeout(resolve, 125 * 2 ** (attempt - 1) * (1 + Math.random())),
-				)
-			}
-		},
+		(signal) =>
+			retryR2PlatformErrors(() => bucket.put(key, bytes), {
+				signal,
+				attempts: chunkPutMaxAttempts,
+				onRetry: (error) =>
+					reportHandledError('publish_build_blob.put_retry', error),
+			}),
 	)
 }
 

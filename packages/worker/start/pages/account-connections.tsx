@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { BackLink } from '../components/back-link.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { orgScopedMcpUrl } from '#universal/org-copy.ts'
@@ -40,7 +41,7 @@ import {
 	onboardingAgentLabel,
 } from '#universal/onboarding-mcp-clients.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 const connectYourAgentDocHref = docHref('connect-your-agent')
 
@@ -126,13 +127,12 @@ export function AccountConnectionsPage({
 
 function renderBackToConnections(currentHref: string) {
 	return (
-		<SiteLink
+		<BackLink
 			href={accountConnectionsListHref(currentHref)}
 			data-testid="account-connections-back"
-			css={backLinkCss}
 		>
-			← back to agents
-		</SiteLink>
+			Back to agents
+		</BackLink>
 	)
 }
 
@@ -390,18 +390,4 @@ function renderUnknownAgent(currentHref: string) {
 const primaryButtonCss: CSSObject = {
 	textDecoration: 'none',
 	width: 'fit-content',
-}
-
-const backLinkCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	width: 'fit-content',
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
 }

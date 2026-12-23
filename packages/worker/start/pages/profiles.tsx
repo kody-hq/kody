@@ -50,7 +50,7 @@ import {
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	getSquircleCss,
+	getControlCornerCss,
 	visuallyHiddenCss,
 	fieldLabelCss,
 	fieldDescriptionCss,
@@ -1668,14 +1668,14 @@ const segmentedCss: CSSObject = {
 	gap: spacing.xs,
 	padding: spacing.xs,
 	border: `1px solid ${colors.border}`,
-	...getSquircleCss('sm'),
+	...getControlCornerCss('sm'),
 	width: 'fit-content',
 }
 
 function segmentCss(active: boolean): CSSObject {
 	return {
 		padding: `${spacing.xs} ${spacing.md}`,
-		...getSquircleCss('xs'),
+		...getControlCornerCss('xs'),
 		textDecoration: 'none',
 		fontSize: typography.fontSize.sm,
 		color: active ? colors.onPrimary : colors.text,

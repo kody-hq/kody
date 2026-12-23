@@ -8,10 +8,10 @@ import { renderIcon } from '../components/icon.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useResourceLifetime } from '../lib/primitives.ts'
-import { readChat } from '#start/server/chat'
 import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Conversation } from './chat/conversation.tsx'
+import { readChatPage } from './chat/read.ts'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
 import {
 	ChatEmpty,
@@ -274,8 +274,8 @@ function Room({
 	useResourceLifetime(() => {
 		let current = true
 		if (!snapshot) {
-			void readChat({ data: { orgSlug, room_id: roomId } }).then(
-				(data: ChatSnapshot) => {
+			void readChatPage({ orgSlug, room_id: roomId }).then(
+				(data) => {
 					if (current) setLoaded(data)
 				},
 				() => {
@@ -309,9 +309,7 @@ function Room({
 							pendingLabel="Opening…"
 							onClick={() =>
 								void task.run(async () => {
-									setLoaded(
-										await readChat({ data: { orgSlug, room_id: roomId } }),
-									)
+									setLoaded(await readChatPage({ orgSlug, room_id: roomId }))
 								})
 							}
 						>

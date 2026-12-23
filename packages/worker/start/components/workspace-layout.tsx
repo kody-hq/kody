@@ -42,7 +42,7 @@ export function WorkspaceLayout() {
 				gap: spacing.xs,
 				borderTop: `1px solid ${colors.border}`,
 				paddingTop: spacing.md,
-				fontSize: '0.875rem',
+				fontSize: typography.fontSize.base,
 				'& a': {
 					display: 'flex',
 					alignItems: 'center',
@@ -63,7 +63,7 @@ export function WorkspaceLayout() {
 				css={{
 					margin: `0 0 ${spacing.xs}`,
 					paddingInline: spacing.sm,
-					fontSize: '0.7rem',
+					fontSize: typography.fontSize.xs,
 					fontWeight: 600,
 					letterSpacing: '0.06em',
 					textTransform: 'uppercase',
@@ -96,7 +96,7 @@ export function WorkspaceLayout() {
 					borderRadius: '0.5rem',
 					color: colors.textMuted,
 					textDecoration: 'none',
-					fontSize: '0.875rem',
+					fontSize: typography.fontSize.base,
 					'&:hover': {
 						background: colors.primarySoftest,
 						color: colors.text,
@@ -226,7 +226,7 @@ export function WorkspaceLayout() {
 								paddingInline: spacing.sm,
 								'& [data-icon]': { width: 16, height: 16 },
 								whiteSpace: 'nowrap',
-								minHeight: 34,
+								minHeight: 'var(--workspace-nav-row, 34px)',
 								boxSizing: 'border-box',
 								transition:
 									'padding 240ms cubic-bezier(.22,1,.36,1), width 240ms cubic-bezier(.22,1,.36,1), background-color 140ms ease, color 140ms ease',
@@ -257,7 +257,7 @@ export function WorkspaceLayout() {
 							boxSizing: 'border-box',
 							display: 'flex',
 							flexDirection: 'column',
-							fontSize: '0.9375rem',
+							fontSize: typography.fontSize.base,
 							lineHeight: 1.5,
 							background: `color-mix(in srgb, ${colors.background} 40%, ${colors.surface})`,
 							'@media (prefers-color-scheme: dark)': {
@@ -514,17 +514,18 @@ export function WorkspaceLayout() {
 									background: `linear-gradient(90deg, color-mix(in srgb, ${colors.text} 3%, transparent), transparent)`,
 								},
 							},
-							fontSize: '0.875rem',
+							fontSize: typography.fontSize.base,
 							lineHeight: 1.5,
-							'--control-font-size': '0.875rem',
+							'--control-font-size': typography.fontSize.base,
 							'--control-line-height': '1.5',
-							'--control-padding-y': '0.375rem',
+							'--control-padding-y':
+								'var(--workspace-control-padding, 0.375rem)',
 							'--control-padding-x': '0.625rem',
 							'@media (pointer: coarse)': {
 								'--control-font-size': '1rem',
 								'--control-min-height': '44px',
 							},
-							padding: fullPanel ? 0 : 'clamp(1rem, 3vw, 2.5rem)',
+							padding: fullPanel ? 0 : `clamp(1rem, 3vw, ${spacing.xl})`,
 							display: fullPanel ? 'flex' : undefined,
 						}}
 					>

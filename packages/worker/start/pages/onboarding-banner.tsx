@@ -3,7 +3,7 @@ import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import type { OnboardingChecklistLoaderData } from '#universal/loader-data.ts'
 import { noticeCardCss } from './account-management-components.tsx'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { onboardingPath } from '#client/routes/onboarding-redirect.ts'
 import {
 	getFirstUndoneChecklistItemLabel,
@@ -61,7 +61,7 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 				<h2
 					css={{
 						margin: 0,
-						fontSize: '1.08rem',
+						fontSize: typography.fontSize.lg,
 						fontWeight: 700,
 						letterSpacing: '-0.01em',
 						lineHeight: 1.3,
@@ -73,7 +73,7 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 					css={{
 						margin: `${spacing.xs} 0 0`,
 						color: colors.textMuted,
-						fontSize: '0.95rem',
+						fontSize: typography.fontSize.base,
 						lineHeight: 1.5,
 					}}
 				>
@@ -85,11 +85,9 @@ export function renderOnboardingBanner(options?: OnboardingBannerOptions) {
 			<Button
 				href={onboardingPath}
 				variant="primary"
-				size="lg"
+				size="md"
 				css={{
 					flex: 'none',
-					fontSize: '0.95rem',
-					padding: `${spacing.md} ${spacing.lg}`,
 				}}
 			>
 				{showChecklistProgress ? 'Continue onboarding' : 'Connect your agent'}

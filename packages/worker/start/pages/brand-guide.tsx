@@ -14,7 +14,7 @@ import {
 	pageEyebrowCss,
 	pageGutter,
 	pageHeadCss,
-	getSquircleCss,
+	getControlCornerCss,
 } from '#universal/styles/style-primitives.ts'
 
 type PlateTone = 'light' | 'dark'
@@ -413,7 +413,7 @@ const downloadCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.xs,
 	padding: `${spacing.sm} ${spacing.sm}`,
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	font: '600 0.72rem/1 ui-monospace, "SF Mono", Menlo, monospace',
 	letterSpacing: '0.04em',
 	textDecoration: 'none',

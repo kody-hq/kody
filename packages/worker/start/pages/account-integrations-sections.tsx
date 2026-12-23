@@ -1,13 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { ControlTooltip } from '../components/tooltip.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import type { ReactNode } from 'react'
-import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { relocateAccountHref } from '#universal/org-pages.ts'
 import type { AccountIntegrationsLoaderData } from '#universal/loader-data.ts'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
 import { docHref } from '#universal/docs-nav.ts'
-import type { CSSObject } from '@emotion/react'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -26,18 +25,11 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	cardCss,
 	cardTitleCss,
 	descriptionCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
 import { advancedDetailsCss } from './account-integrations-detail.tsx'
-
-const providerCatalogGridCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))',
-	gap: spacing.md,
-}
 
 function PlugIcon() {
 	return renderIcon('plug', { size: '1.25em' })
@@ -190,10 +182,11 @@ export function renderIntegrationsSetupSections(
 					<p css={descriptionCss}>{setupIntro}</p>
 				</div>
 
-				<div css={providerCatalogGridCss}>
+				<ul css={setupListCss}>
 					{integrationProviderSuggestions.map((provider) => (
-						<SetupCard
+						<SetupRow
 							key={provider.id}
+							id={provider.id}
 							icon={<ProviderIcon providerId={provider.id} />}
 							name={provider.name}
 							tagline={provider.tagline}
@@ -206,7 +199,8 @@ export function renderIntegrationsSetupSections(
 							}
 						/>
 					))}
-					<SetupCard
+					<SetupRow
+						id="custom"
 						icon={PlugIcon()}
 						name="Something else"
 						tagline="If it has an API, your Kody can learn to use it."
@@ -216,17 +210,18 @@ export function renderIntegrationsSetupSections(
 						)}
 						guideHref={null}
 					/>
-				</div>
+				</ul>
 			</section>
 		</>
 	)
 }
 
 /**
- * One provider: a fixed icon slot so every name lines up whatever the logo's
- * shape, the tagline, then the prompt and guide on one row.
+ * One provider on one row: logo, name over tagline, then icon buttons for the
+ * prompt and the guide. The section intro says what the copied prompt is for.
  */
-function SetupCard(props: {
+function SetupRow(props: {
+	id: string
 	icon: ReactNode
 	name: string
 	tagline: string
@@ -234,44 +229,67 @@ function SetupCard(props: {
 	guideHref: string | null
 }) {
 	return (
-		<article css={setupCardCss}>
+		<li css={setupRowCss}>
 			<span aria-hidden="true" css={setupIconCss}>
 				{props.icon}
 			</span>
-			<div css={{ display: 'grid', gap: spacing.sm, minWidth: 0 }}>
-				<div css={{ display: 'grid', gap: '0.125rem' }}>
-					<h3 css={[cardTitleCss, { fontSize: typography.fontSize.base }]}>
-						{props.name}
-					</h3>
-					<p css={[descriptionCss, { fontSize: typography.fontSize.sm }]}>
-						{props.tagline}
-					</p>
-				</div>
-				<div css={setupActionsCss}>
-					<CopyTextButton
-						value={props.prompt}
-						idleLabel="Copy setup prompt"
-						variant="ghost"
-						size="sm"
-					/>
-					{props.guideHref ? (
-						<TextLink tone="muted" href={props.guideHref}>
-							Setup guide
-						</TextLink>
-					) : null}
-				</div>
+			<div css={{ minWidth: 0 }}>
+				<h3 css={[cardTitleCss, { fontSize: typography.fontSize.base }]}>
+					{props.name}
+				</h3>
+				<p css={[descriptionCss, { fontSize: typography.fontSize.sm }]}>
+					{props.tagline}
+				</p>
 			</div>
-		</article>
+			<div css={{ display: 'flex', gap: spacing.xs }}>
+				{props.guideHref ? (
+					<ControlTooltip
+						trigger={
+							<Button
+								href={props.guideHref}
+								variant="ghost"
+								size="sm"
+								iconOnly
+								aria-label={`${props.name} setup guide`}
+							>
+								{renderIcon('book', { size: '1rem' })}
+							</Button>
+						}
+					>
+						Setup guide
+					</ControlTooltip>
+				) : null}
+				<CopyTextButton
+					value={props.prompt}
+					iconOnly
+					ariaLabel={`Copy ${props.name} setup prompt`}
+					tooltip={{
+						id: `setup-prompt-${props.id}`,
+						align: 'end',
+						text: 'Copy setup prompt',
+					}}
+				/>
+			</div>
+		</li>
 	)
 }
 
-const setupCardCss = {
-	...cardCss,
+const setupListCss = {
 	display: 'grid',
-	gridTemplateColumns: 'auto minmax(0, 1fr)',
-	alignItems: 'start',
+	gridTemplateColumns: 'repeat(auto-fill, minmax(min(20rem, 100%), 1fr))',
+	columnGap: spacing.lg,
+	margin: 0,
+	padding: 0,
+	listStyle: 'none',
+}
+
+const setupRowCss = {
+	display: 'grid',
+	gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+	alignItems: 'center',
 	gap: spacing.md,
-	padding: spacing.md,
+	paddingBlock: spacing.sm,
+	borderBottom: `1px solid ${colors.borderSubtle}`,
 }
 
 const setupIconCss = {
@@ -280,14 +298,7 @@ const setupIconCss = {
 	width: '1.75rem',
 	height: '1.75rem',
 	flex: 'none',
-	'& > *': { maxWidth: '1.5rem', maxHeight: '1.5rem' },
-}
-
-const setupActionsCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	gap: spacing.md,
+	'& > *': { maxWidth: '1.25rem', maxHeight: '1.25rem' },
 }
 
 export function renderIntegrationsPlatformCatalog(

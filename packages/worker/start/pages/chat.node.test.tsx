@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { chatRoomActions } from '@kody-internal/shared/org-permissions.ts'
 import { chatFocus, parseChatFocus } from '#universal/chat-protocol.ts'
 import type {
@@ -11,6 +12,7 @@ import type {
 	ChatMessage,
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
+import { fetchWithDeploySkewCheck } from '../deploy-skew-fetch.ts'
 import { ChatPage } from './chat.tsx'
 import { Composer } from './chat/composer.tsx'
 import { uploadChatFile } from './chat/attachments.tsx'
@@ -38,7 +40,9 @@ const { action, read } = vi.hoisted(() => ({
 				room_id: string
 				after?: number
 				before?: number
+				thread_id?: number
 			}
+			fetch?: typeof fetch
 		}) => Promise<ChatSnapshot>
 	>(),
 }))
@@ -463,9 +467,9 @@ test('opening a linked question reads only that message and projects a concurren
 	const page = pendingPage()
 	read.mockReturnValueOnce(page.promise)
 	const linked = session.readMessage(2)
-	expect(read).toHaveBeenCalledExactlyOnceWith({
-		data: { orgSlug: 'studio', room_id: roomId, after: 1, limit: 1 },
-	})
+	expect(read.mock.calls.map(([input]) => input.data)).toEqual([
+		{ orgSlug: 'studio', room_id: roomId, after: 1, limit: 1 },
+	])
 	sockets[0]!.sendFrame({
 		type: 'event',
 		event: {
@@ -982,8 +986,11 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 		snapshot({ cursor: 2, threadRoot: message(1, 'Root'), events: [first] }),
 	)
 	await loading
-	expect(read).toHaveBeenLastCalledWith({
-		data: { orgSlug: 'studio', room_id: roomId, thread_id: 1, before: 3 },
+	expect(read.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'studio',
+		room_id: roomId,
+		thread_id: 1,
+		before: 3,
 	})
 	expect(feed.read().messages.map((m) => m.sequence)).toEqual([2, 3, 5])
 	expect(feed.read().messages[0]?.reactions).toEqual([
@@ -1011,6 +1018,45 @@ test('a thread buffers racing messages and updates, then keeps older replies out
 		event: { ...message(7, 'Closed'), threadId: 1, threadPosition: 4 },
 	})
 	expect(feed.read().messages).toHaveLength(3)
+})
+
+test('an open conversation stays live and opens threads after a deploy, but rejects an incompatible page', async () => {
+	vi.stubGlobal('__KODY_APP_COMMIT_SHA__', 'a'.repeat(40))
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(
+			async () =>
+				new Response(null, { headers: { 'X-Kody-Build': 'b'.repeat(40) } }),
+		),
+	)
+	resetIsolateState()
+	onTestFinished(() => {
+		read.mockReset()
+		resetIsolateState()
+	})
+	const reply = { ...message(2, 'Yes'), threadId: 1, threadPosition: 1 }
+	let page: ChatSnapshot = snapshot({ cursor: 2, events: [reply] })
+	// Start prefers the caller's fetch over the app-wide deploy check.
+	read.mockImplementation(
+		async ({ data, fetch = fetchWithDeploySkewCheck }) => {
+			await fetch('/_serverFn/readChat', { method: 'GET' })
+			return data.thread_id
+				? { ...page, threadRoot: { ...message(1, 'Root'), threadCount: 1 } }
+				: page
+		},
+	)
+	const { session, sockets } = connect(snapshot())
+	sockets[0]!.open()
+	await vi.waitFor(() => expect(session.read().connection).toBe('live'))
+	expect(session.read().snapshot.cursor).toBe(2)
+
+	const feed = new ThreadFeed(session, 1)
+	onTestFinished(feed.start())
+	await vi.waitFor(() => expect(feed.read().pending).toBe(false))
+	expect(feed.read()).toMatchObject({ failed: false, messages: [reply] })
+
+	page = { ...page, events: [{ ...reply, text: undefined as never }] }
+	await expect(session.readThread(1)).rejects.toThrow(/reload/i)
 })
 
 test('Chat accepts existing links and only valid thread and reply coordinates', () => {
@@ -1062,8 +1108,11 @@ test('opening a distant approval seeks once, keeps live answers and pages from r
 	const feed = new ThreadFeed(session, 1)
 	const stop = feed.start(2)
 	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
-	expect(read).toHaveBeenLastCalledWith({
-		data: { orgSlug: 'studio', room_id: roomId, after: 1, limit: 1 },
+	expect(read.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'studio',
+		room_id: roomId,
+		after: 1,
+		limit: 1,
 	})
 	sockets[0]!.sendFrame({
 		type: 'event',
@@ -1091,8 +1140,11 @@ test('opening a distant approval seeks once, keeps live answers and pages from r
 	const answered = feed.read().earlier!
 	read.mockResolvedValueOnce(snapshot({ threadRoot: root, events: [answered] }))
 	await feed.load()
-	expect(read).toHaveBeenLastCalledWith({
-		data: { orgSlug: 'studio', room_id: roomId, thread_id: 1, before: 101 },
+	expect(read.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'studio',
+		room_id: roomId,
+		thread_id: 1,
+		before: 101,
 	})
 	expect(feed.read().earlier).toBeUndefined()
 	expect(feed.read().messages).toEqual([answered, latest])
@@ -1134,8 +1186,11 @@ test('switching alerts cancels a stale lookup and never displays a reply from a 
 	const stop = feed.start(3)
 	await vi.waitFor(() => expect(feed.read().failed).toBe(true))
 	expect(read).toHaveBeenCalledTimes(4)
-	expect(read).toHaveBeenLastCalledWith({
-		data: { orgSlug: 'studio', room_id: roomId, after: 2, limit: 1 },
+	expect(read.mock.lastCall?.[0].data).toEqual({
+		orgSlug: 'studio',
+		room_id: roomId,
+		after: 2,
+		limit: 1,
 	})
 	expect(feed.read().earlier).toBeUndefined()
 	expect(feed.read().messages).toEqual([latest])

@@ -54,10 +54,11 @@ function memoryBucket() {
 				typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes,
 			)
 		},
-		list: async ({ prefix }: { prefix: string }) => ({
+		list: async ({ prefix }: R2ListOptions): Promise<R2Objects> => ({
 			objects: [...objects.keys()]
-				.filter((key) => key.startsWith(prefix))
-				.map((key) => ({ key })),
+				.filter((key) => !prefix || key.startsWith(prefix))
+				.map((key) => ({ key }) as R2Object),
+			delimitedPrefixes: [],
 			truncated: false,
 		}),
 	}
@@ -128,6 +129,10 @@ function call(
 
 const chunk = new TextEncoder().encode('js\0export default 1')
 
+const transientListError = new Error(
+	'list: We encountered an internal error. Please try again. (10001)',
+)
+
 test('a retried chunk upload is a no-op and status lists it for resume', async () => {
 	const sha = await sha256Hex(chunk)
 	expect(
@@ -155,6 +160,61 @@ test('a retried chunk upload is a no-op and status lists it for resume', async (
 		uploaded_chunks: Array<string>
 	}
 	expect(status.uploaded_chunks).toEqual([sha])
+})
+
+test('status returns uploaded chunks after a transient R2 LIST error', async () => {
+	const sha = await sha256Hex(chunk)
+	expect((await call('PUT', blobPath(sha), chunk)).status).toBe(200)
+	const list = vi
+		.spyOn(bucket, 'list')
+		.mockRejectedValueOnce(transientListError)
+
+	const response = await call('GET', `/v1/publish-builds/${row.id}`)
+
+	expect(response.status).toBe(200)
+	expect(await response.json()).toMatchObject({ uploaded_chunks: [sha] })
+	expect(list).toHaveBeenCalledTimes(2)
+	expect(list.mock.calls[1]).toEqual(list.mock.calls[0])
+})
+
+test('status retries only the failed R2 LIST page', async () => {
+	const prefix = `publish-builds/${row.id}/`
+	const first = 'a'.repeat(64)
+	const second = 'b'.repeat(64)
+	const list = vi
+		.spyOn(bucket, 'list')
+		.mockResolvedValueOnce({
+			objects: [{ key: prefix + first } as R2Object],
+			delimitedPrefixes: [],
+			truncated: true,
+			cursor: 'next-page',
+		})
+		.mockRejectedValueOnce(transientListError)
+		.mockResolvedValueOnce({
+			objects: [{ key: prefix + second } as R2Object],
+			delimitedPrefixes: [],
+			truncated: false,
+		})
+
+	const response = await call('GET', `/v1/publish-builds/${row.id}`)
+
+	expect(response.status).toBe(200)
+	expect(await response.json()).toMatchObject({
+		uploaded_chunks: [first, second],
+	})
+	expect(list.mock.calls).toEqual([
+		[{ prefix }],
+		[{ prefix, cursor: 'next-page' }],
+		[{ prefix, cursor: 'next-page' }],
+	])
+})
+
+test('status does not retry a nonretryable R2 LIST error', async () => {
+	const error = new Error('list: The specified bucket does not exist. (10006)')
+	const list = vi.spyOn(bucket, 'list').mockRejectedValueOnce(error)
+
+	await expect(call('GET', `/v1/publish-builds/${row.id}`)).rejects.toBe(error)
+	expect(list).toHaveBeenCalledTimes(1)
 })
 
 test('a chunk whose bytes do not match its sha256 is refused', async () => {

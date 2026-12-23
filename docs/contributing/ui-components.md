@@ -12,6 +12,26 @@ Every component passes native attributes through. Refs are ordinary props (React
 19), so `ref` reaches the underlying element. Pass `css` to adjust layout
 (width, margin, grid placement), not the look.
 
+## Workspace design direction
+
+The signed-in workspace is a productivity app. Design it for people who repeat
+the same actions all day.
+
+- **Dense:** data comes first. The workspace runs on a compact scale (13px text,
+  28px controls) set by the `--font-size-*`, `--spacing-*`, and `--button-*`
+  values in `packages/worker/public/styles.css`. Use the tokens, never a raw
+  `rem` font size, so a page follows the scale. Touch and public pages keep the
+  larger scale.
+- **Icon first:** repeated and familiar actions (export, columns, copy, edit,
+  delete) are ghost icon buttons with an `aria-label` and a tooltip. Keep words
+  for the one main action on a page and for anything unfamiliar.
+- **Light:** at most one solid button per view. No shadows, lifts, or nested
+  cards to separate things a line or space can separate.
+- **Disclosed:** show what people need every time. Put the rest in a row menu, a
+  context menu, or a `Disclosure`.
+- **Fast for power users:** an action people repeat also has a command menu
+  entry, and a shortcut when it is frequent.
+
 ## Button
 
 `start/components/button.tsx`
@@ -325,6 +345,7 @@ Tab order, and Tab moves on into its panel.
 <TextLink href="/docs">Read the docs</TextLink>
 <TextLink tone="muted" href="/privacy">Privacy</TextLink>
 <p>Read the <TextLink tone="prose" href="/terms">terms</TextLink> first.</p>
+<h2><TextLink tone="inherit" href="/blog/post">Post title</TextLink></h2>
 ```
 
 An inline text link over `SiteLink`, so internal paths navigate on the client
@@ -334,8 +355,24 @@ on keyboard focus.
 
 - `tone`: `primary` (default) | `muted` (smaller, secondary text) | `prose`
   (always underlined, for a link inside a sentence so it does not rely on color
-  alone).
+  alone) | `inherit` (keeps the surrounding color and weight, for a heading or
+  title that links).
+- Use `TextLink` for every text link. A bare `SiteLink` or `<a>` with no styles
+  renders in the browser's default blue.
 - A link styled as a button is `<Button href>`, not `TextLink`.
+
+## BackLink
+
+`start/components/back-link.tsx`
+
+```tsx
+<BackLink href={listHref}>Back to credentials</BackLink>
+```
+
+The link above a detail page's title that returns to its list or parent. It adds
+the left arrow, so pass only the label, without a `←` or chevron. It takes every
+`SiteLink` prop, and `css` adds placement such as margins or grid areas. Use it
+for every back link, rather than a `SiteLink` with its own color and arrow.
 
 ## HandleSuggestion
 
