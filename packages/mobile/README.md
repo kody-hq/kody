@@ -79,8 +79,8 @@ Apple only transfers apps that have been released, and an app ID stays with the
 account that first uploads it. Never upload `codes.kody.mobile` from an account
 that won't own the released app.
 
-- iOS: `npm run ios:beta -- DEVELOPMENT_TEAM=<team ID>` archives it for
-  TestFlight under TanStack's Apple team.
+- iOS: `npm run ios:beta` archives it for TestFlight, signed by the Apple team
+  in `ios/Beta.xcconfig`.
 - Android: `npm run android:beta` builds
   `android/app/build/outputs/apk/beta/release/app-beta-release.apk`, to share
   directly. Set `kodyBetaKeystore` and `kodyBetaKeystorePassword` in

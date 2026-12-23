@@ -1,6 +1,10 @@
 import { jsonResponse } from '#worker/json-response.ts'
 
-const appIds = ['7A84LHNSXV.codes.kody.desktop', '7A84LHNSXV.codes.kody.mobile']
+// Kody for iOS joins once its own Apple team exists. Kody Beta uses this one.
+const appIds = [
+	'7A84LHNSXV.codes.kody.desktop',
+	'7A84LHNSXV.codes.kody.mobile.beta',
+]
 
 type AppLinkComponent = { '/': string; exclude?: true; comment: string }
 

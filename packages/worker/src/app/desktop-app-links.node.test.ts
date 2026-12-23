@@ -93,6 +93,6 @@ test('apple-app-site-association is plain JSON for the signed app ids', async ()
 	>
 	expect(body.applinks.details[0]?.appIDs).toEqual([
 		'7A84LHNSXV.codes.kody.desktop',
-		'7A84LHNSXV.codes.kody.mobile',
+		'7A84LHNSXV.codes.kody.mobile.beta',
 	])
 })
