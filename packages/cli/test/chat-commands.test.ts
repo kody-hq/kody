@@ -562,6 +562,43 @@ test('stream-read follows an inclusive part index and refuses unrelated or missi
 	}
 })
 
+test('stream-read distinguishes interrupted recordings from normal endings', async (t) => {
+	const part = {
+		sequence: 91,
+		type: 'media',
+		actor,
+		at: room.createdAt,
+		trust: 'untrusted',
+		streamId: clientId,
+		index: 0,
+		attachment: null,
+		final: true,
+	}
+	const normal = { parts: [part], hasMore: false, next: 1, final: true }
+	const interrupted = {
+		...normal,
+		parts: [{ ...part, interrupted: true }],
+	}
+	const { run } = chatApi(t, (_call, count) =>
+		count === 2 ? normal : interrupted,
+	)
+	const args = ['stream-read', roomId, clientId]
+
+	const interruptedResult = await run(args)
+	assert.equal(interruptedResult.code, 0, interruptedResult.stderr)
+	assert.match(interruptedResult.stdout, /\(interrupted\)/)
+	assert.doesNotMatch(interruptedResult.stdout, /\(end\)/)
+
+	const normalResult = await run(args)
+	assert.equal(normalResult.code, 0, normalResult.stderr)
+	assert.match(normalResult.stdout, /\(end\)/)
+	assert.doesNotMatch(normalResult.stdout, /\(interrupted\)/)
+
+	const json = await run([...args, '--json'])
+	assert.equal(json.code, 0, json.stderr)
+	assert.deepEqual(JSON.parse(json.stdout), interrupted)
+})
+
 test('malformed or ambiguous commands fail before contacting the API', async (t) => {
 	const { run, calls } = chatApi(t, () => ({}))
 	for (const args of [

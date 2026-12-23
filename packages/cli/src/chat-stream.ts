@@ -75,6 +75,7 @@ export type ChatEvent = {
 			index: number
 			attachment: ChatAttachment | null
 			final: boolean
+			interrupted?: boolean
 	  }
 )
 
