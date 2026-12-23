@@ -55,13 +55,23 @@ test('inbox rows can be triaged from their menu without opening them', async ({
 	await first.getByRole('button', { name: 'Actions for First message' }).click()
 	await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click()
 	await expect(first.getByText('Archived', { exact: true })).toBeVisible()
+	// Slow the save so the next menu opens while Undo is still pending.
+	await page.route('**/_serverFn/**', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 750))
+		await route.continue()
+	})
 	await page.getByRole('button', { name: 'Undo' }).click()
 	await expect(first.getByText('Archived', { exact: true })).toHaveCount(0)
 
 	// A newer action retires the older Undo, so it cannot revert that action.
 	const undo = page.getByRole('button', { name: 'Undo' })
 	await first.getByRole('button', { name: 'Actions for First message' }).click()
-	await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+	const archive = menu.getByRole('menuitem', { name: 'Archive', exact: true })
+	await expect(archive).toBeDisabled()
+	// The open menu catches up when the save lands.
+	await expect(archive).toBeEnabled()
+	await page.unrouteAll({ behavior: 'wait' })
+	await archive.click()
 	await expect(undo).toHaveCount(1)
 	await first.getByRole('button', { name: 'Actions for First message' }).click()
 	await menu.getByRole('menuitem', { name: 'Unarchive' }).click()

@@ -1353,6 +1353,7 @@ export function RecordTable(props: RecordTableProps) {
 								{rowActions ? (
 									<ContextMenuSurface
 										label="Row actions"
+										live
 										resolve={actionsForRow}
 									>
 										{table}
