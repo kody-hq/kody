@@ -34,14 +34,25 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	const message = page.getByRole('textbox', { name: 'Message', exact: true })
 	await message.fill('Check the timing.')
 	const chooser = page.waitForEvent('filechooser')
-	await page.getByRole('button', { name: 'Attach files' }).click()
+	await page.getByRole('button', { name: 'Message tools' }).tap()
+	await page.getByRole('menuitem', { name: 'Attach files' }).tap()
 	const files = await chooser
 	await files.setFiles([
 		'e2e/fixtures/files/tone.wav',
 		'e2e/fixtures/files/launch.webm',
 	])
-	await expect(page.getByRole('group', { name: 'Audio player' })).toBeVisible()
-	await expect(page.getByRole('group', { name: 'Video player' })).toBeVisible()
+	for (const [file, player] of [
+		['tone.wav', 'Audio player'],
+		['launch.webm', 'Video player'],
+	] as const) {
+		await page.getByRole('button', { name: 'Preview ' + file }).tap()
+		await expect(dialog.getByRole('group', { name: player })).toBeVisible()
+		await dialog
+			.getByRole('button', { name: 'Close', exact: true })
+			.last()
+			.tap()
+		await expect(dialog).toBeHidden()
+	}
 	await page.getByRole('button', { name: 'Send message' }).tap()
 
 	const history = page.getByRole('log')
@@ -95,8 +106,10 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	// The original element must give up the private response even if the
 	// browser keeps it alive after the room disappears.
 	const original = await clip.elementHandle()
-	await page.getByRole('button', { name: 'Show participants' }).tap()
-	await page.getByRole('button', { name: 'Delete conversation' }).tap()
+	await page
+		.getByRole('button', { name: 'Conversation options for Sound check' })
+		.tap()
+	await page.getByRole('menuitem', { name: 'Delete conversation' }).tap()
 	await page.getByRole('button', { name: 'Delete for everyone' }).tap()
 	await expect
 		.poll(() =>

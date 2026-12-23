@@ -28,6 +28,25 @@ export function trackChatViewport(container: HTMLElement | null) {
 	}
 }
 
+// A viewport change can briefly clamp scrollTop as text reflows. Browsers
+// can report that scroll before ResizeObserver runs, making an automatic
+// adjustment look like a reader scrolling up. Restore the current anchor
+// on resize too. Keep observing both boxes for media and composer changes.
+export function observeChatLayout(
+	scroller: HTMLElement,
+	content: HTMLElement,
+	restore: () => void,
+) {
+	const observer = new ResizeObserver(restore)
+	observer.observe(content)
+	observer.observe(scroller)
+	window.addEventListener('resize', restore)
+	return () => {
+		window.removeEventListener('resize', restore)
+		observer.disconnect()
+	}
+}
+
 // Browsers dispatch scroll asynchronously. By the time our own scroll event
 // arrives, a pending send can have resized the composer or another message
 // can have arrived. Remember the actual (possibly fractional) position we

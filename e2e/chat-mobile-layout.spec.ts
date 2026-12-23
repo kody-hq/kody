@@ -92,6 +92,7 @@ test('the room composer follows the visible bottom as the phone keyboard opens a
 	await page.getByRole('button', { name: 'Send message' }).tap()
 	await expect(page.getByRole('log')).toContainText('Ready to send')
 	await expect.poll(composerBottom).toBe(757)
+	await page.getByRole('button', { name: 'Message actions' }).tap()
 	await page.getByRole('button', { name: /Start a thread on/ }).tap()
 	const thread = page.getByRole('dialog', { name: 'Thread' })
 	const reply = thread.getByRole('textbox', { name: 'Reply in thread' })

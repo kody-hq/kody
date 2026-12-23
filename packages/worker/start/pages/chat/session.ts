@@ -4,6 +4,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { chatAction } from '#start/server/chat'
+import { ChatDrafts } from './drafts.ts'
 import {
 	chatEventSchema,
 	chatParticipantSchema,
@@ -218,7 +219,10 @@ export class ChatSession {
 	private seenThrough: number
 	private unreadRevision = 0
 
-	constructor(snapshot: ChatSnapshot) {
+	readonly drafts: ChatDrafts
+
+	constructor(snapshot: ChatSnapshot, drafts = new ChatDrafts()) {
+		this.drafts = drafts
 		this.orgSlug = snapshot.room.orgSlug
 		this.roomId = snapshot.room.id
 		this.state = { snapshot, connection: 'connecting' }
@@ -710,6 +714,7 @@ export class ChatSession {
 					this.active = false
 					this.closeSocket()
 					this.cancelRead()
+					this.drafts.clear(this.state.snapshot)
 					this.publish({}, 'ended')
 				} else this.scheduleRetry()
 			}

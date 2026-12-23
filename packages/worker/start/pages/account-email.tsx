@@ -2,6 +2,8 @@
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import type { ContextAction } from '../components/context-menu-surface.tsx'
+import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import {
 	type EmailPageData,
@@ -98,6 +100,11 @@ function triageNotice(input: {
 	return input.archived ? 'Archived.' : 'Unarchived.'
 }
 
+/** One toast per message, so a newer action can retire an older Undo. */
+function triageToastId(messageId: string) {
+	return `email-triage:${messageId}`
+}
+
 /** A member without `email:read`: explain the grant instead of failing. */
 export function AccountEmailMissingGrant({
 	orgSlug,
@@ -167,6 +174,10 @@ export function AccountEmailPage({
 	const setMessage = (text: string | null) =>
 		setNotice(text ? { href: currentHref, text } : null)
 	const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null)
+	const [deleteRequest, setDeleteRequest] = useState<{
+		id: string
+		subject: string
+	} | null>(null)
 	const [narrowArmed, setNarrowArmed] = useState<{
 		messageId: string
 		enablementId: string
@@ -395,45 +406,44 @@ export function AccountEmailPage({
 	const ownNarrow =
 		narrowMutation.variables?.messageId === data.selectedMessage?.id
 
-	function deleteSelectedMessage() {
-		const selected = data.selectedMessage
-		if (
-			!selected ||
+	function isMessageMutating(messageId: string) {
+		return (
 			queryClient.isMutating({
 				mutationKey,
 				predicate: (mutation) =>
 					(mutation.state.variables as EmailAction | undefined)?.messageId ===
-					selected?.id,
-			})
-		)
-			return
-		setMessage(null)
-		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
-		const isCurrentSubmitter = captureSubmitter()
-		deleteMutation.mutate(
-			{
-				action: 'delete',
-				messageId: selected.id,
-				orgSlug: org,
-			},
-			{
-				onSuccess: () => {
-					if (!isCurrentSubmitter()) return
-					setDeleteArmedId(null)
-					setMessage('Message deleted.')
-					navigate(listHref)
-				},
-				onError: (error) => {
-					if (isCurrentSubmitter()) {
-						setDeleteArmedId(null)
-						toast.error(getErrorMessage(error))
-					}
-				},
-			},
+					messageId,
+			}) > 0
 		)
 	}
 
-	function triageSelectedMessage(input: {
+	// Row actions share these mutations, and `mutate` callbacks fire only for the
+	// newest call, so the open message awaits its own result.
+	async function deleteSelectedMessage() {
+		const selected = data.selectedMessage
+		if (!selected || isMessageMutating(selected.id)) return
+		toast.dismiss(triageToastId(selected.id))
+		setMessage(null)
+		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
+		const isCurrentSubmitter = captureSubmitter()
+		try {
+			await deleteMutation.mutateAsync({
+				action: 'delete',
+				messageId: selected.id,
+				orgSlug: org,
+			})
+			if (!isCurrentSubmitter()) return
+			setDeleteArmedId(null)
+			setMessage('Message deleted.')
+			navigate(listHref)
+		} catch (error) {
+			if (!isCurrentSubmitter()) return
+			setDeleteArmedId(null)
+			toast.error(getErrorMessage(error))
+		}
+	}
+
+	async function triageSelectedMessage(input: {
 		classification?: EmailClassification
 		archived?: boolean
 	}) {
@@ -441,30 +451,137 @@ export function AccountEmailPage({
 		if (
 			!selected ||
 			selected.direction !== 'inbound' ||
-			queryClient.isMutating({
-				mutationKey,
-				predicate: (mutation) =>
-					(mutation.state.variables as EmailAction | undefined)?.messageId ===
-					selected?.id,
-			})
+			isMessageMutating(selected.id)
 		)
 			return
+		toast.dismiss(triageToastId(selected.id))
 		setMessage(null)
 		setBlockOfferId(null)
 		const isCurrentSubmitter = captureSubmitter()
-		classifyMutation.mutate(
-			emailTriageAction({ ...input, messageId: selected.id, orgSlug: org }),
+		try {
+			await classifyMutation.mutateAsync(
+				emailTriageAction({ ...input, messageId: selected.id, orgSlug: org }),
+			)
+			if (!isCurrentSubmitter()) return
+			setMessage(triageNotice(input))
+			if (input.classification === 'spam') setBlockOfferId(selected.id)
+		} catch (error) {
+			if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
+		}
+	}
+
+	/** Triage from the list, so the open message and its banner stay put. */
+	async function triageListedMessage(
+		messageId: string,
+		input: { classification?: EmailClassification; archived?: boolean },
+		undo?: { classification?: EmailClassification; archived?: boolean },
+	) {
+		if (isMessageMutating(messageId)) return
+		toast.dismiss(triageToastId(messageId))
+		try {
+			// The mutate callbacks fire only for the newest call, and a reader
+			// clears several rows in a row.
+			await classifyMutation.mutateAsync(
+				emailTriageAction({ ...input, messageId, orgSlug: org }),
+			)
+			// Reported wherever the reader is now: Undo can outlive this view.
+			toast.success(triageNotice(input), {
+				id: triageToastId(messageId),
+				action: undo && {
+					label: 'Undo',
+					onClick: () => void triageListedMessage(messageId, undo),
+				},
+			})
+		} catch (error) {
+			toast.error(getErrorMessage(error))
+		}
+	}
+
+	async function deleteListedMessage(messageId: string) {
+		if (isMessageMutating(messageId)) return
+		setDeleteRequest(null)
+		toast.dismiss(triageToastId(messageId))
+		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
+		const isCurrentSubmitter = captureSubmitter()
+		try {
+			await deleteMutation.mutateAsync({
+				action: 'delete',
+				messageId,
+				orgSlug: org,
+			})
+			toast.success('Message deleted.')
+			if (messageId === selectedId && isCurrentSubmitter()) navigate(listHref)
+		} catch (error) {
+			toast.error(getErrorMessage(error))
+		}
+	}
+
+	function listedMessageActions(messageId: string): Array<ContextAction> {
+		const listed = data.messages.find((item) => item.id === messageId)
+		if (!listed) return []
+		const disabled = isMessageMutating(messageId)
+		const archived = Boolean(listed.archived_at)
+		const { classification } = listed
+		const triage: Array<ContextAction> =
+			listed.direction === 'inbound'
+				? [
+						{
+							id: 'archive',
+							label: archived ? 'Unarchive' : 'Archive',
+							disabled,
+							run: () =>
+								triageListedMessage(
+									messageId,
+									{ archived: !archived },
+									{ archived },
+								),
+						},
+						...(classification === 'accepted'
+							? []
+							: [
+									{
+										id: 'not-spam',
+										label: 'Not spam',
+										disabled,
+										run: () =>
+											triageListedMessage(
+												messageId,
+												{ classification: 'accepted' },
+												{ classification },
+											),
+									},
+								]),
+						...(classification === 'spam'
+							? []
+							: [
+									{
+										id: 'spam',
+										label: 'Mark as spam',
+										disabled,
+										run: () =>
+											triageListedMessage(
+												messageId,
+												{ classification: 'spam' },
+												{ classification },
+											),
+									},
+								]),
+					]
+				: []
+		return [
+			...triage,
 			{
-				onSuccess: () => {
-					if (!isCurrentSubmitter()) return
-					setMessage(triageNotice(input))
-					if (input.classification === 'spam') setBlockOfferId(selected.id)
-				},
-				onError: (error) => {
-					if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
-				},
+				id: 'delete',
+				label: 'Delete…',
+				danger: true,
+				disabled,
+				run: () =>
+					setDeleteRequest({
+						id: messageId,
+						subject: listed.subject || '(no subject)',
+					}),
 			},
-		)
+		]
 	}
 
 	function blockSelectedSender() {
@@ -627,6 +744,7 @@ export function AccountEmailPage({
 							visibilityKey: 'inbox',
 							exportName: 'inbox',
 						}}
+						rowActions={(row) => listedMessageActions(row.id)}
 						rows={data.messages.map((emailMessage) => ({
 							id: emailMessage.id,
 							href: emailRoute.buildDetailHref(
@@ -744,7 +862,7 @@ export function AccountEmailPage({
 										onDeleteArm: () => setDeleteArmedId(selectedMessage.id),
 										onDeleteReset: () => setDeleteArmedId(null),
 										onTriage: (input) => {
-											triageSelectedMessage(input)
+											void triageSelectedMessage(input)
 										},
 										blockOffer: blockOfferId === selectedMessage.id,
 										blockState: blockMutation.isPending ? 'blocking' : 'idle',
@@ -791,6 +909,35 @@ export function AccountEmailPage({
 								: null
 						}
 					/>
+					<Dialog
+						open={deleteRequest !== null}
+						onClose={() => setDeleteRequest(null)}
+						role="alertdialog"
+						title="Delete this message?"
+						description={`"${deleteRequest?.subject ?? ''}" will be permanently deleted.`}
+					>
+						<DialogActions>
+							<Button
+								type="button"
+								variant="secondary"
+								onClick={() => setDeleteRequest(null)}
+							>
+								Cancel
+							</Button>
+							<Button
+								type="button"
+								variant="danger"
+								disabled={pendingActions.some(
+									(action) => action.messageId === deleteRequest?.id,
+								)}
+								onClick={() => {
+									if (deleteRequest) void deleteListedMessage(deleteRequest.id)
+								}}
+							>
+								Delete
+							</Button>
+						</DialogActions>
+					</Dialog>
 					<PageSection
 						query={emailUsageQuery(actorKey, org)}
 						label="Email usage"

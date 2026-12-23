@@ -4,6 +4,7 @@ import {
 	createContext,
 	useContext,
 	useMemo,
+	useRef,
 	useState,
 	type ReactNode,
 } from 'react'
@@ -23,6 +24,21 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 
+// A dialog normally restores focus to its opener. Menu items unmount on
+// selection, so remember their trigger instead. Leave other openers alone.
+export function useMenuDialog(open: boolean) {
+	const trigger = useRef<HTMLButtonElement>(null)
+	const [viaMenu, setViaMenu] = useState(false)
+	if (!open && viaMenu) setViaMenu(false)
+	function fromMenu(show: () => void) {
+		return () => {
+			setViaMenu(true)
+			show()
+		}
+	}
+	return { trigger, fromMenu, finalFocus: viaMenu ? trigger : undefined }
+}
+
 export const muted: CSSObject = {
 	margin: 0,
 	color: colors.textMuted,
@@ -40,13 +56,14 @@ export const heading: CSSObject = {
 	margin: 0,
 	fontFamily: typography.fontFamilyDisplay,
 	fontWeight: 700,
-	fontSize: '1.1rem',
+	fontSize: '1rem',
 	letterSpacing: '-0.015em',
 	lineHeight: 1.25,
 }
 export const chatHeader: CSSObject = {
 	boxSizing: 'border-box',
-	minHeight: 68,
+	minHeight: 56,
+	flexShrink: 0,
 	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 }
@@ -56,7 +73,7 @@ export const narrowChat = '@container chat (max-width: max(700px, 43.75rem))'
 export const compactChat = '@container chat (max-width: max(1000px, 62.5rem))'
 
 export const tightComposer = '@container composer (max-width: 19rem)'
-// Keep all six icon controls reachable even with enlarged text.
+// Keep touch targets usable in a narrow room with enlarged text.
 export const tightToolbar: CSSObject = {
 	[tightComposer]: {
 		gap: 0,
@@ -193,7 +210,7 @@ export function Avatar({
 					size={size}
 					avatarUrl={url === failedUrl ? null : url}
 					displayName={actor.name.replace(/^@/, '') || actor.username}
-					variant="well"
+					tint={actorColor(actor.id)}
 				/>
 			)}
 			{online !== undefined ? (
@@ -223,20 +240,20 @@ export function ChatEmpty({
 }: {
 	icon: ReactNode
 	title: string
-	children: ReactNode
+	children?: ReactNode
 	actions?: ReactNode
 	pageTitle?: boolean
 }) {
 	const Heading = pageTitle ? 'h1' : 'h2'
 	return (
 		<Stack
-			align="center"
+			align={pageTitle ? 'center' : 'start'}
 			css={{
-				margin: 'auto',
+				margin: pageTitle ? 'auto' : 0,
 				padding: spacing.lg,
-				maxWidth: '28rem',
+				maxWidth: pageTitle ? '28rem' : '40rem',
 				boxSizing: 'border-box',
-				textAlign: 'center',
+				textAlign: pageTitle ? 'center' : 'start',
 				overflowWrap: 'anywhere',
 			}}
 		>
@@ -245,22 +262,16 @@ export function ChatEmpty({
 				css={{
 					display: 'grid',
 					placeItems: 'center',
-					width: 64,
-					height: 64,
+					width: 48,
+					height: 48,
 					color: colors.primaryText,
 					background: colors.primarySoft,
-					borderRadius: radius.xl,
-					boxShadow: `0 0 0 8px ${colors.primarySoftest}`,
+					borderRadius: radius.lg,
 				}}
 			>
 				{icon}
 			</span>
 			<Stack gap="sm">
-				{pageTitle ? (
-					<span css={{ ...muted, color: colors.warningText }}>
-						Experimental
-					</span>
-				) : null}
 				<Heading
 					css={{
 						...heading,
@@ -270,9 +281,11 @@ export function ChatEmpty({
 				>
 					{title}
 				</Heading>
-				<div css={muted}>{children}</div>
+				{children ? <div css={muted}>{children}</div> : null}
 			</Stack>
-			{actions ? <Inline justify="center">{actions}</Inline> : null}
+			{actions ? (
+				<Inline justify={pageTitle ? 'center' : 'start'}>{actions}</Inline>
+			) : null}
 		</Stack>
 	)
 }

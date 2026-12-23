@@ -10,7 +10,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
-import { createServer, connect } from 'node:net'
+import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ensurePlaywrightChromium } from './ensure-playwright-browser.ts'
 import { uiVerifyPaths } from '../e2e/ui-verify/paths.ts'
@@ -40,15 +40,17 @@ function freePort() {
 	})
 }
 
-function canConnect(port: number) {
-	return new Promise<boolean>((resolve) => {
-		const socket = connect(port, '127.0.0.1')
-		socket.once('connect', () => {
-			socket.end()
-			resolve(true)
+// Docker starts accepting TCP connections before the Playwright process
+// inside the container is ready. Wait for run-server to answer over HTTP.
+async function browserReady(port: number) {
+	try {
+		const response = await fetch(`http://127.0.0.1:${port}/`, {
+			signal: AbortSignal.timeout(1000),
 		})
-		socket.once('error', () => resolve(false))
-	})
+		return response.ok && (await response.text()) === 'Running'
+	} catch {
+		return false
+	}
 }
 
 async function startPinnedBrowser() {
@@ -83,12 +85,9 @@ async function startPinnedBrowser() {
 	process.once('exit', stop)
 	process.once('SIGINT', () => process.exit(130))
 	process.once('SIGTERM', () => process.exit(143))
-	for (let attempt = 0; attempt < 240; attempt++) {
-		if (await canConnect(port)) {
-			// The port opens before run-server is accepting browsers.
-			await delay(1000)
-			return { endpoint: `ws://127.0.0.1:${port}/` }
-		}
+	const deadline = Date.now() + 120_000
+	while (Date.now() < deadline) {
+		if (await browserReady(port)) return { endpoint: `ws://127.0.0.1:${port}/` }
 		await delay(500)
 	}
 	spawnSync('docker', ['logs', name], { stdio: 'inherit' })

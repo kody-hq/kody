@@ -5,7 +5,11 @@ import { Badge } from '../../components/badge.tsx'
 import { Button } from '../../components/button.tsx'
 import { Switch } from '../../components/choice-controls.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
-import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import {
+	Dialog,
+	DialogActions,
+	type DialogProps,
+} from '../../components/dialog.tsx'
 import { Field } from '../../components/field.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Input, Select } from '../../components/input.tsx'
@@ -90,10 +94,12 @@ Save each cursor after handling its event. Without a background process, use cha
 }
 
 export function BotDialog({
+	finalFocus,
 	snapshot,
 	copied,
 	onClose,
 }: {
+	finalFocus?: DialogProps['finalFocus']
 	snapshot: ChatSnapshot
 	copied: boolean
 	onClose: () => void
@@ -105,6 +111,7 @@ export function BotDialog({
 	const original = copied && !edited
 	return (
 		<Dialog
+			finalFocus={finalFocus}
 			open
 			onClose={onClose}
 			dismissOnOutsideClick
@@ -190,9 +197,11 @@ export function BotDialog({
 }
 
 export function InviteDialog({
+	finalFocus,
 	session,
 	onClose,
 }: {
+	finalFocus?: DialogProps['finalFocus']
 	session: ChatSession
 	onClose: () => void
 }) {
@@ -204,6 +213,7 @@ export function InviteDialog({
 	const [link, setLink] = useState('')
 	return (
 		<Dialog
+			finalFocus={finalFocus}
 			open
 			title="Invite to room"
 			onClose={() => {
@@ -325,8 +335,6 @@ export function Participants({
 	onClose,
 	onInvite,
 	onBot,
-	canLeave,
-	onExit,
 	live,
 	showInvites = true,
 }: {
@@ -335,8 +343,6 @@ export function Participants({
 	onClose: () => void
 	onInvite: () => void
 	onBot: () => void
-	canLeave: boolean
-	onExit: (action: 'leave' | 'delete' | 'import') => void
 	live: boolean
 	showInvites?: boolean
 }) {
@@ -508,7 +514,8 @@ export function Participants({
 						)
 					})}
 				</Stack>
-				{canTrust || trustedActorIds.length ? (
+				{(canTrust && ordered.some(({ actor }) => actor.id !== self.id)) ||
+				trustedActorIds.length ? (
 					<Stack gap="xs">
 						<Inline
 							gap="xs"
@@ -522,48 +529,6 @@ export function Participants({
 								: 'You can remove senders from your private list. Adding senders requires permission.'}
 						</p>
 					</Stack>
-				) : null}
-				{room.actions.includes('import') &&
-				room.actions.includes('upload') &&
-				!snapshot.paused ? (
-					<Button
-						size="sm"
-						variant="secondary"
-						onClick={() => onExit('import')}
-					>
-						Import transcript
-					</Button>
-				) : null}
-				{canLeave || room.canDelete ? (
-					<Inline
-						gap="xs"
-						css={{
-							borderTop: `1px solid ${colors.borderSubtle}`,
-							paddingTop: spacing.md,
-						}}
-					>
-						{canLeave ? (
-							<Button
-								variant="ghost"
-								size="xs"
-								aria-label="Leave conversation"
-								onClick={() => onExit('leave')}
-							>
-								Leave…
-							</Button>
-						) : null}
-						{room.canDelete ? (
-							<Button
-								variant="ghost"
-								size="xs"
-								onClick={() => onExit('delete')}
-								aria-label="Delete conversation"
-								title="Delete conversation"
-							>
-								Delete…
-							</Button>
-						) : null}
-					</Inline>
 				) : null}
 			</Stack>
 		</Stack>

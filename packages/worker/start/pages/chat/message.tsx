@@ -2,6 +2,8 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { chatLinks } from '#universal/chat-links.ts'
 import { ChatLinkCard } from './link-card.tsx'
+import { writeClipboardText } from '#client/clipboard.ts'
+import { useResourceLifetime } from '../../lib/primitives.ts'
 import { Badge } from '../../components/badge.tsx'
 import { MentionName, MentionDetails } from './mention-name.tsx'
 import { Button } from '../../components/button.tsx'
@@ -15,6 +17,7 @@ import type {
 import {
 	colors,
 	radius,
+	shadows,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
@@ -35,6 +38,55 @@ import {
 	useChatTask,
 } from './shared.tsx'
 
+const finePointer = '@media (hover: hover) and (pointer: fine)'
+
+function MessageLink({
+	room,
+	message,
+}: {
+	room: ChatRoomSummary
+	message: ChatMessage
+}) {
+	const [copied, setCopied] = useState<boolean | null>(null)
+	useResourceLifetime(() => {
+		if (copied === null) return () => {}
+		const timer = setTimeout(() => setCopied(null), 2000)
+		return () => clearTimeout(timer)
+	}, [copied])
+	const label =
+		copied === null
+			? 'Copy message link'
+			: copied
+				? 'Link copied'
+				: 'Copy failed'
+	return (
+		<Button
+			size="xs"
+			iconOnly
+			variant="ghost"
+			title={label}
+			aria-label={label}
+			onClick={() => {
+				const link = new URL(room.href, location.origin)
+				link.searchParams.set(
+					'focus',
+					(message.threadId ? 'thread-' + message.threadId + '-' : '') +
+						'message-' +
+						message.sequence,
+				)
+				void writeClipboardText(link.href).then(
+					() => setCopied(true),
+					() => setCopied(false),
+				)
+			}}
+		>
+			{renderIcon(copied === null ? 'link' : copied ? 'check' : 'close', {
+				size: '15px',
+			})}
+		</Button>
+	)
+}
+
 const emojiChoices = [
 	['👍', 'Thumbs up'],
 	['❤️', 'Heart'],
@@ -51,7 +103,7 @@ export const Message = memo(function Message({
 	session,
 	self,
 	time,
-	groupTime,
+	grouped,
 	room,
 	paused,
 	onReply,
@@ -65,7 +117,7 @@ export const Message = memo(function Message({
 	session: ChatSession
 	self: ChatActor
 	time: string
-	groupTime?: string
+	grouped?: boolean
 	room: ChatRoomSummary
 	paused: boolean
 	onReply?: (message: ChatMessage) => void
@@ -75,11 +127,32 @@ export const Message = memo(function Message({
 	onOpen?: (sequence: number) => void
 }) {
 	const task = useChatTask()
+	const article = useRef<HTMLElement>(null)
+	const [showTools, setShowTools] = useState(false)
+	const toolsTrigger = useRef<HTMLButtonElement>(null)
 	const reactionTrigger = useRef<HTMLButtonElement>(null)
 	const focusFirstReaction = useCallback((button: HTMLButtonElement | null) => {
 		button?.focus()
 	}, [])
 	const [choosing, setChoosing] = useState(false)
+	useResourceLifetime(() => {
+		if (!showTools && !choosing) return () => {}
+		function dismiss(event: Event) {
+			if (
+				event.target instanceof Node &&
+				!article.current?.contains(event.target)
+			) {
+				setShowTools(false)
+				setChoosing(false)
+			}
+		}
+		document.addEventListener('pointerdown', dismiss, true)
+		document.addEventListener('focusin', dismiss, true)
+		return () => {
+			document.removeEventListener('pointerdown', dismiss, true)
+			document.removeEventListener('focusin', dismiss, true)
+		}
+	}, [showTools, choosing])
 	const [pendingReaction, setPendingReaction] = useState<{
 		emoji: string
 		active: boolean
@@ -154,46 +227,47 @@ export const Message = memo(function Message({
 					: undefined
 			}
 			tabIndex={-1}
+			ref={article}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : ''}, ${time}`}
 			css={{
 				display: 'grid',
 				gridTemplateColumns: 'auto minmax(0, 1fr)',
+				position: 'relative',
 				gap: spacing.md,
-				padding: `${groupTime ? spacing.xs : spacing.sm} ${spacing.lg}`,
+				padding: `${grouped ? '0' : spacing.sm} ${spacing.lg} ${spacing.xs}`,
 				minWidth: 0,
 				'&:hover, &:focus-within, &:target': {
 					background: colors.primarySoftest,
 				},
 				'&:focus-visible': { outlineOffset: -2 },
-				'@media (hover: hover) and (pointer: fine)': {
+				[finePointer]: {
 					'&:not(:hover):not(:focus-within) [data-message-tools]': {
 						opacity: 0,
+						pointerEvents: 'none',
 					},
 				},
 				[narrowChat]: { gap: spacing.sm, paddingInline: spacing.sm },
 			}}
 		>
-			{groupTime ? (
-				<time
-					title={message.at}
-					dateTime={message.at}
-					css={{
-						width: 36,
-						textAlign: 'center',
-						color: colors.textMuted,
-						fontSize: typography.fontSize.xs,
-						fontVariantNumeric: 'tabular-nums',
-						paddingTop: spacing.xs,
-					}}
-				>
-					{groupTime}
-				</time>
+			{grouped ? (
+				<span aria-hidden="true" css={{ width: 36 }} />
 			) : (
 				<Avatar actor={actor} />
 			)}
 			<Stack gap="xs">
-				<Inline align="start" justify="between" wrap={false} gap="xs">
-					{groupTime ? (
+				<Inline
+					align="start"
+					justify="between"
+					wrap={false}
+					gap="xs"
+					css={{
+						position: 'relative',
+						paddingInlineEnd: `calc(${spacing.xl} + ${spacing.xs})`,
+						minHeight: grouped ? 32 : undefined,
+						[finePointer]: { paddingInlineEnd: 0, minHeight: 0 },
+					}}
+				>
+					{grouped ? (
 						body
 					) : (
 						<Inline gap="xs" css={{ overflowWrap: 'anywhere' }}>
@@ -216,55 +290,120 @@ export const Message = memo(function Message({
 							</time>
 						</Inline>
 					)}
-					{canReply || canStartThread || canReact ? (
-						<Inline
-							data-message-tools=""
-							css={{ flexShrink: 0 }}
-							wrap={false}
-							gap="xs"
-						>
-							{canReply ? (
-								<Button
-									variant="ghost"
-									size="xs"
-									iconOnly
-									aria-label={`Reply to ${actor.name}`}
-									title="Reply"
-									onClick={() => onReply(message)}
-								>
-									{chatIcon('reply', 16)}
-								</Button>
-							) : null}
-							{canStartThread ? (
-								<Button
-									variant="ghost"
-									size="xs"
-									iconOnly
-									aria-label={`Start a thread on ${actor.name}’s message`}
-									title="Start a thread"
-									onClick={() => onThread(sequence)}
-								>
-									{chatIcon('thread', 16)}
-								</Button>
-							) : null}
-							{canReact ? (
-								<Button
-									ref={reactionTrigger}
-									variant="ghost"
-									size="xs"
-									iconOnly
-									aria-label="Add reaction"
-									title="Add reaction"
-									aria-expanded={choosing}
-									onClick={() => setChoosing(!choosing)}
-								>
-									{chatIcon('smile', 17)}
-								</Button>
-							) : null}
-						</Inline>
-					) : null}
+					<Button
+						ref={toolsTrigger}
+						iconOnly
+						variant="ghost"
+						size="sm"
+						aria-label="Message actions"
+						aria-expanded={showTools}
+						css={{
+							position: 'absolute',
+							insetInlineEnd: 0,
+							top: 0,
+							minWidth: 36,
+							minHeight: 36,
+							[finePointer]: { display: 'none' },
+						}}
+						onClick={() => {
+							setChoosing(false)
+							setShowTools(!showTools)
+						}}
+					>
+						{renderIcon('dots-horizontal', { size: '18px' })}
+					</Button>
 				</Inline>
-				{agent && !groupTime ? (
+				<Inline
+					data-message-tools=""
+					role="group"
+					aria-label="Message actions"
+					css={{
+						display: showTools ? 'flex' : 'none',
+						justifySelf: 'end',
+						'& button': { minWidth: 40, minHeight: 40 },
+						[finePointer]: {
+							'& button': { minWidth: 28, minHeight: 28 },
+							display: 'flex',
+							position: 'absolute',
+							top: 0,
+							insetInlineEnd: spacing.md,
+							transform: 'translateY(-50%)',
+							zIndex: 1,
+							background: colors.surface,
+							border: '1px solid ' + colors.borderSubtle,
+							borderRadius: radius.md,
+							boxShadow: shadows.sm,
+						},
+					}}
+					onKeyDown={(event) => {
+						if (showTools && event.key === 'Escape') {
+							event.preventDefault()
+							event.stopPropagation()
+							setShowTools(false)
+							toolsTrigger.current?.focus()
+						}
+					}}
+					gap="xs"
+				>
+					{grouped ? (
+						<time
+							dateTime={message.at}
+							title={message.at}
+							css={{
+								...muted,
+								fontSize: typography.fontSize.xs,
+								paddingInline: spacing.xs,
+							}}
+						>
+							{time}
+						</time>
+					) : null}
+					{canReply ? (
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label={`Reply to ${actor.name}`}
+							title="Reply"
+							onClick={() => {
+								setShowTools(false)
+								onReply(message)
+							}}
+						>
+							{chatIcon('reply', 16)}
+						</Button>
+					) : null}
+					{canStartThread ? (
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label={`Start a thread on ${actor.name}’s message`}
+							title="Start a thread"
+							onClick={() => {
+								onThread(sequence)
+							}}
+						>
+							{chatIcon('thread', 16)}
+						</Button>
+					) : null}
+					{canReact ? (
+						<Button
+							ref={reactionTrigger}
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label="Add reaction"
+							title="Add reaction"
+							aria-expanded={choosing}
+							onClick={() => setChoosing(!choosing)}
+						>
+							{chatIcon('smile', 17)}
+						</Button>
+					) : null}
+					<MessageLink room={room} message={message} />
+				</Inline>
+				{agent && !grouped ? (
 					<span
 						css={{
 							...muted,
@@ -301,7 +440,7 @@ export const Message = memo(function Message({
 						</span>
 					)
 				) : null}
-				{!groupTime ? body : null}
+				{!grouped ? body : null}
 				{links.previews.map(({ target, href }, slot) => (
 					<ChatLinkCard
 						key={slot}
@@ -413,11 +552,17 @@ export const Message = memo(function Message({
 								<Button
 									key={emoji}
 									size="xs"
-									variant={pressed ? 'primary' : 'secondary'}
+									variant="secondary"
 									aria-pressed={pressed}
 									disabled={!canReact || task.pending}
 									onClick={() => react(emoji)}
-									css={{ maxWidth: '100%' }}
+									css={{
+										maxWidth: '100%',
+										background: pressed
+											? colors.primarySoft
+											: colors.background,
+										borderColor: pressed ? colors.primary : colors.borderSubtle,
+									}}
 								>
 									<bdi css={clipped}>{emoji}</bdi> {by.length}
 								</Button>
@@ -456,6 +601,7 @@ export const Message = memo(function Message({
 						onKeyDown={(event) => {
 							if (event.key !== 'Escape') return
 							event.preventDefault()
+							event.stopPropagation()
 							setChoosing(false)
 							reactionTrigger.current?.focus()
 						}}

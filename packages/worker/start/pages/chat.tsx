@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useCallback, useState, type ReactNode } from 'react'
+import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -13,6 +14,7 @@ import type { ChatRoomSummary, ChatSnapshot } from '#universal/kody-chat.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { accountManagementNarrowMq } from './account-management-link-nav.tsx'
 import { trackChatViewport } from './chat/scroll.ts'
+import { ChatDrafts } from './chat/drafts.ts'
 import { Conversation } from './chat/conversation.tsx'
 import { readChatPage } from './chat/read.ts'
 import { ConversationList, RoomDialog } from './chat/rooms.tsx'
@@ -30,12 +32,13 @@ export function ChatExperiment() {
 			gap="md"
 			css={{ maxWidth: '34rem', margin: 'auto', padding: spacing.xl }}
 		>
-			<span css={{ color: colors.warningText }}>Experimental</span>
-			<h1 css={{ margin: 0 }}>Kody Chat</h1>
+			<Inline>
+				<h1 css={{ margin: 0 }}>Kody Chat</h1>
+				<Badge tone="warning">Experimental</Badge>
+			</Inline>
 			<p css={{ margin: 0 }}>
-				Chat with people and agents, share files and follow live conversations.
-				Turning on Chat lets you open rooms you have access to. It won’t invite
-				an agent or turn on alerts.
+				Chat with people and agents in rooms and direct messages. Turning on
+				Chat won’t invite agents or enable alerts.
 			</p>
 			<ExperimentOptIn experiment="chat">Turn on Kody Chat</ExperimentOptIn>
 			<p css={{ margin: 0 }}>
@@ -59,6 +62,7 @@ type ChatPageProps = {
 	canDirect: boolean
 	initialRooms: Array<ChatRoomSummary>
 	initialSnapshot: ChatSnapshot | null
+	onDirectoryChange?: () => Promise<void>
 	selectRoom: (roomId: string | undefined) => void
 	liveControls?: (snapshot: ChatSnapshot) => ReactNode
 	renderRecording?: RecordingRenderer
@@ -82,10 +86,12 @@ function ChatWorkspace({
 	canDirect,
 	initialRooms,
 	initialSnapshot,
+	onDirectoryChange,
 	selectRoom,
 	liveControls,
 	renderRecording,
 }: ChatPageProps) {
+	const [drafts] = useState(() => new ChatDrafts())
 	const [listing, setListing] = useState({ initialRooms, rooms: initialRooms })
 	const [showRooms, setShowRooms] = useState(false)
 	const [creating, setCreating] = useState<ChatRoomSummary['kind'] | null>(null)
@@ -120,6 +126,8 @@ function ChatWorkspace({
 		canDirect,
 		orgSlug,
 		rooms: listing.rooms,
+		hasDraft: (item: ChatRoomSummary) =>
+			item.id !== room && drafts.hasDraft(item),
 		roomId: room,
 		onRefresh: (rooms: Array<ChatRoomSummary>) =>
 			setListing({ initialRooms, rooms }),
@@ -190,15 +198,22 @@ function ChatWorkspace({
 			{hasRooms || room ? (
 				<div
 					css={{
-						width: 'clamp(12rem, 20%, 16rem)',
 						minWidth: 0,
 						flexShrink: 0,
-						background: colors.background,
-						borderInlineEnd: `1px solid ${colors.borderSubtle}`,
-						[narrowChat]:
-							room || !hasRooms
-								? { display: 'none' }
-								: { width: '100%', border: 0 },
+						...(room
+							? {
+									width: 'clamp(12.5rem, 20%, 16rem)',
+									background: colors.background,
+									borderInlineEnd: `1px solid ${colors.borderSubtle}`,
+									[narrowChat]: { display: 'none' },
+								}
+							: {
+									width: '100%',
+									maxWidth: '40rem',
+									marginInline: 'auto',
+									paddingBlock: spacing.lg,
+									[narrowChat]: { paddingBlock: 0 },
+								}),
 					}}
 				>
 					<ConversationList {...navigation} />
@@ -206,6 +221,7 @@ function ChatWorkspace({
 			) : null}
 			{room ? (
 				<Room
+					drafts={drafts}
 					key={room}
 					orgSlug={orgSlug}
 					roomId={room}
@@ -224,30 +240,28 @@ function ChatWorkspace({
 										item.id === room ? { ...item, unreadCount: 0 } : item,
 									),
 						}))
+						void onDirectoryChange?.()
 						selectRoom(undefined)
 					}}
 					onUnread={unreadChanged}
 					liveControls={liveControls}
 					renderRecording={renderRecording}
 				/>
-			) : (
+			) : !hasRooms ? (
 				<div
 					css={{
 						display: 'flex',
 						flex: 1,
 						minWidth: 0,
 						overflowY: 'auto',
-						[narrowChat]: hasRooms ? { display: 'none' } : {},
 					}}
 				>
 					<ChatEmpty
 						pageTitle
-						title={
-							hasRooms ? 'Pick a conversation' : 'Chat with people and agents'
-						}
+						title="Chat with people and agents"
 						icon={renderIcon('message', { size: '1.8rem' })}
 						actions={
-							!hasRooms && (canCreate || canDirect) ? (
+							canCreate || canDirect ? (
 								<>
 									{canCreate ? (
 										<Button onClick={() => setCreating('room')}>
@@ -266,16 +280,15 @@ function ChatWorkspace({
 							) : null
 						}
 					>
-						{hasRooms
-							? 'Choose a room or a direct message to see the latest updates.'
-							: canCreate
-								? 'Create a shared space for people and agents.'
-								: canDirect
-									? 'Start a conversation with another Kody user.'
-									: 'When someone shares a room with you, it will appear here.'}
+						<Stack gap="sm" align="center">
+							<Badge tone="warning">Experimental</Badge>
+							{!canCreate && !canDirect
+								? 'Rooms shared with you will appear here.'
+								: null}
+						</Stack>
 					</ChatEmpty>
 				</div>
-			)}
+			) : null}
 			{!import.meta.env.SSR && showRooms ? (
 				<Dialog
 					open
@@ -305,6 +318,7 @@ function ChatWorkspace({
 								...current.rooms.filter((item) => item.id !== created.id),
 							],
 						}))
+						void onDirectoryChange?.()
 						selectRoom(created.id)
 					}}
 				/>
@@ -321,6 +335,7 @@ function Room({
 }: {
 	orgSlug: string
 	roomId: string
+	drafts: ChatDrafts
 	listedActions?: string
 	snapshot: ChatSnapshot | null
 	onShowRooms: () => void

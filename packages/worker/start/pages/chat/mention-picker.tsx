@@ -108,9 +108,9 @@ export function MentionPicker({
 		const hints = shortcuts.current
 		const form = node?.closest('form')
 		const pane = form?.parentElement
-		const field = form?.querySelector('textarea')
+		const popup = node?.parentElement
 		const header = pane?.querySelector(':scope > header')
-		if (!node || !pane || !field) return
+		if (!node || !pane || !form || !popup) return
 		// Allow space for the workspace header, a multiline draft and the
 		// onscreen keyboard. A portalled thread has its own clipping pane.
 		const size = () => {
@@ -124,11 +124,11 @@ export function MentionPicker({
 			const active = node.querySelector<HTMLElement>('[aria-selected="true"]')
 			const height = active?.offsetHeight || rowHeight
 			if (height !== rowHeight) setRowHeight(height)
-			const available =
-				field.getBoundingClientRect().top -
-				top -
-				24 -
-				(hints?.offsetHeight ?? 0)
+			// The popup grows upward from a fixed bottom edge. Measure its
+			// actual padding, border and shortcuts, including at text zoom.
+			const available = Math.floor(
+				popup.getBoundingClientRect().top + node.clientHeight - top,
+			)
 			node.style.maxHeight =
 				Math.max(height, Math.min(5 * height, available)) + 'px'
 			if (active)
@@ -137,7 +137,7 @@ export function MentionPicker({
 		size()
 		const observer = new ResizeObserver(size)
 		observer.observe(pane)
-		observer.observe(field)
+		observer.observe(form)
 		if (header) observer.observe(header)
 		if (hints) observer.observe(hints)
 		window.visualViewport?.addEventListener('resize', size)

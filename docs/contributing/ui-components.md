@@ -544,6 +544,12 @@ example `'32%'`), and the rest split what is left.
   controlled `state.sorting` (see `admin-users.tsx`).
 - `selection`: row checkboxes and bulk actions.
 
+`rowActions` gives each row a menu of what a person can do without opening it: a
+trailing button, right-click, long press, and Shift+F10. Rows with an `href`
+also get "Open in new tab" and "Copy link", and `danger` actions go last. Offer
+Undo in a toast for reversible actions, and confirm the rest in an
+`alertdialog`. See `account-email.tsx`.
+
 ## Toasts
 
 `client/toast.ts`, rendered once by `start/components/toaster.tsx`

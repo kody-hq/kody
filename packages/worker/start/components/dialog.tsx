@@ -32,6 +32,8 @@ export type DialogProps = Omit<
 > &
 	DialogName &
 	DialogKind & {
+		/** Return to a persistent control when a menu item opens the dialog. */
+		finalFocus?: ComponentProps<typeof BaseDialog.Popup>['finalFocus']
 		open: boolean
 		/** Escape, an outside click, or `DialogClose` asked to close. */
 		onClose: () => void

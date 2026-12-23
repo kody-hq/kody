@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, useState, useSyncExternalStore } from 'react'
 import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
+import { visuallyHiddenUntilFocusedCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
@@ -15,7 +16,12 @@ import { MentionProvider } from './mention-name.tsx'
 import { Message } from './message.tsx'
 import { TranscriptBrowsing } from './captions.tsx'
 import type { MediaPart } from './meetings.ts'
-import { bottomPosition, pinToBottom, trackChatViewport } from './scroll.ts'
+import {
+	bottomPosition,
+	observeChatLayout,
+	pinToBottom,
+	trackChatViewport,
+} from './scroll.ts'
 import {
 	chatIcon,
 	ChatError,
@@ -96,14 +102,11 @@ export function ThreadPanel({
 		const scroller = list.current
 		const inner = content.current
 		if (!scroller || !inner) return
-		const observer = new ResizeObserver(() => {
+		return observeChatLayout(scroller, inner, () => {
 			if (anchor.current) return
 			if (focused.current?.item.isConnected) reveal(focused.current.item)
 			else if (pinnedAt.current !== null) end()
 		})
-		observer.observe(inner)
-		observer.observe(scroller)
-		return () => observer.disconnect()
 	}, [root?.sequence])
 	useLayoutMeasure(() => {
 		const node = list.current
@@ -214,6 +217,11 @@ export function ThreadPanel({
 						{renderIcon('close')}
 					</Button>
 				</Inline>
+				{root && room.actions.includes('thread') ? (
+					<a href="#chat-thread-composer" css={visuallyHiddenUntilFocusedCss}>
+						Skip to reply field
+					</a>
+				) : null}
 				<div
 					ref={list}
 					css={{
@@ -329,8 +337,7 @@ export function ThreadPanel({
 							room.actions.includes('thread') &&
 							!paused ? (
 								<p css={{ ...muted, padding: spacing.md }}>
-									Reply here to keep the discussion together. Everyone with
-									access to this conversation can read the thread.
+									Everyone in this conversation can read replies.
 								</p>
 							) : null}
 						</div>

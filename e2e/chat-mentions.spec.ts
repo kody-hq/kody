@@ -220,6 +220,10 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 		.getByRole('heading', { name: 'Trail planning' })
 		.tap({ timeout: 5000 })
 	await expect(picker).toBeHidden()
+	const menu = page.getByRole('menu', { name: 'Conversation options' })
+	await expect(menu).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(menu).toBeHidden()
 	await box.fill('@ma')
 	await expect(picker).toBeVisible()
 	await call(kit, 'chatSend', { text: 'We have time for one more update.' })
@@ -270,17 +274,32 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await box.press('Enter')
 	await expect(box).toHaveValue('Ask @marley ')
 
-	// Undo can restore the whole field at once. Even if the original
-	// handle is taken in the meantime, keep the original participant.
-	await box.fill('')
+	// Another bot can take the handle while the sender is in a different
+	// room. The restored draft must keep the participant the sender chose.
+	await page.getByRole('button', { name: 'Create room', exact: true }).click()
+	await dialog.getByLabel('Room name').fill('Other room')
+	await dialog.getByRole('button', { name: 'Create room' }).click()
+	await expect(box).toHaveAttribute('placeholder', 'Message #Other room')
+	await expect(box).toBeEmpty()
 	await call(map, 'chatJoin', { name: 'Field Guide' })
 	await call(kit, 'chatJoin', { name: 'Marley' })
+	const nav = page.getByRole('navigation', { name: 'Conversations' })
+	const trail = nav.getByRole('button', { name: 'Trail planning' })
+	await expect(trail).toHaveAccessibleDescription('Unsent draft')
+	await trail.click()
+	await expect(box).toHaveValue('Ask @marley ')
+	await expect(send).toBeDisabled()
+	await expect(
+		page.getByText(/no longer matches the selected bot/),
+	).toBeVisible()
 	await expect(
 		log.getByRole('button', { name: 'Mention @field-guide' }).first(),
 	).toBeVisible()
 	await expect(
 		log.getByRole('button', { name: 'Mention @marley', exact: true }).first(),
 	).toBeVisible()
+	// Undo can restore the whole field at once without a fresh selection.
+	await box.fill('')
 	await box.fill('Ask @marley ')
 	await expect(send).toBeDisabled()
 	await page.getByRole('button', { name: 'Choose again' }).click()
@@ -288,6 +307,15 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await box.press('Enter')
 	await expect(box).toHaveValue('Ask @field-guide ')
 	await expect(send).toBeEnabled()
+	await send.click()
+	await expect(log).toContainText('Ask @field-guide')
+	const read = (await call(map, 'chatRead', {})) as {
+		self: { id: string }
+		events: Array<{ text?: string; botMentions?: unknown }>
+	}
+	expect(
+		read.events.find((event) => event.text === 'Ask @field-guide')?.botMentions,
+	).toEqual([{ handle: 'field-guide', participant_id: read.self.id }])
 
 	// A larger default font makes the sidebars and touch targets grow, too.
 	// The enlarged buttons must still agree with the virtual scroll offsets.
@@ -311,6 +339,20 @@ test('choosing mentions keeps the conversation, keyboard and cursor in place', a
 	await page.setViewportSize({ width: 320, height: 562 })
 	await expect(send).toBeInViewport({ ratio: 1 })
 	await expect(trigger).toBeInViewport({ ratio: 1 })
+	// Large type should still leave room to type a name without wrapping
+	// the first few characters or hiding the room heading under the picker.
+	await box.fill('Ask ')
+	const narrow = (await box.boundingBox())!
+	await box.pressSequentially('@fi')
+	await expect(active).toHaveAccessibleName(/^Field Guide · Agent/)
+	expect(await box.boundingBox()).toEqual(narrow)
+	const title = (await page
+		.getByRole('heading', { name: /Trail planning/ })
+		.boundingBox())!
+	expect((await picker.boundingBox())!.y).toBeGreaterThanOrEqual(
+		title.y + title.height,
+	)
+	await box.fill('@')
 	await box.press('ArrowUp')
 	await expect(active).toHaveAccessibleName(/@team\/trail-48/)
 	await expect(active).toBeInViewport({ ratio: 1 })

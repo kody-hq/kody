@@ -27,11 +27,12 @@ export function WorkspaceLayout() {
 	const { session } = useShellData()
 	const matches = useMatches()
 	const navigation = workspaceLayoutNavigation(matches, session)
-	const fullPanel = matches.some(
-		(match) =>
-			match.staticData.navigation?.item === 'files' ||
-			match.staticData.navigation?.item === 'chat',
+	const chat = matches.some(
+		(match) => match.staticData.navigation?.item === 'chat',
 	)
+	const fullPanel =
+		chat ||
+		matches.some((match) => match.staticData.navigation?.item === 'files')
 	if (!navigation || !session) return <Outlet />
 	const resources = (
 		<nav
@@ -131,6 +132,9 @@ export function WorkspaceLayout() {
 						ref={rail.element}
 						tabIndex={-1}
 						{...rail.behavior}
+						data-compact-mobile-nav={
+							(chat && !session.featureFlags['demo-indicator']) || undefined
+						}
 						data-rail-compact={rail.compact || undefined}
 						data-rail-expanded={rail.expanded || undefined}
 						css={{
@@ -276,6 +280,23 @@ export function WorkspaceLayout() {
 							[accountManagementNarrowMq]: {
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-label]':
 									{ opacity: 1, transform: 'none', pointerEvents: 'auto' },
+								'&[data-compact-mobile-nav]': {
+									'& > div': {
+										flexDirection: 'row',
+										alignItems: 'center',
+										padding: spacing.xs,
+										gap: spacing.xs,
+									},
+									'& [data-rail-header]': { padding: 0, gap: spacing.xs },
+									'& [data-rail-header] span[data-rail-label]': {
+										display: 'none',
+									},
+									'& [data-workspace-scroll]': {
+										flex: 1,
+										minWidth: 0,
+										padding: 0,
+									},
+								},
 								width: '100%',
 								overflow: 'visible',
 								'& [data-rail-label]': {

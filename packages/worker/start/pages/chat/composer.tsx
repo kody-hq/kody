@@ -11,20 +11,33 @@ import {
 	chatMentions,
 	maxBotMentions,
 } from '@kody-internal/shared/chat-mentions.ts'
+import { useHydrated } from '../../components/use-hydrated.ts'
 import { Button } from '../../components/button.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
-import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import {
+	Dialog,
+	DialogActions,
+	type DialogProps,
+} from '../../components/dialog.tsx'
 import { Field } from '../../components/field.tsx'
 import { renderIcon } from '../../components/icon.tsx'
-import { Input, Textarea } from '../../components/input.tsx'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuSeparator,
+	MenuTrigger,
+} from '../../components/menu.tsx'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import { Input, InputGroup, Textarea } from '../../components/input.tsx'
 import { Inline, Stack, stackCss } from '../../components/layout.tsx'
-import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import type {
-	ChatBotMention,
-	ChatMessage,
-	ChatSnapshot,
-} from '#universal/kody-chat.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	useLayoutMeasure,
+	useResourceLifetime,
+	useExternalInstanceSync,
+} from '../../lib/primitives.ts'
+import type { ChatMessage, ChatSnapshot } from '#universal/kody-chat.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import {
 	ClipRecorder,
 	DraftFile,
@@ -56,9 +69,43 @@ import {
 	narrowChat,
 	tightToolbar,
 	useChatTask,
+	useMenuDialog,
 } from './shared.tsx'
 
+// At large text sizes a one-row toolbar can leave only a few characters
+// for the draft. Move its controls below the text without changing focus.
+const stackedComposer = '@container composer (max-width: 14rem)'
+
 type Question = NonNullable<ChatMessage['question']>
+
+export function composerTools(room: ChatSnapshot['room']) {
+	const canUpload = room.actions.includes('upload')
+	const canAsk = room.actions.includes('ask')
+	const canRequest = room.actions.includes('request_approval')
+	const questionLabel = canAsk
+		? 'Ask a question'
+		: canRequest
+			? 'Request human approval'
+			: null
+	const canMention = room.actions.includes('mention')
+	const canMentionTeam = room.actions.includes('mention_team')
+	const mentionLabel = canMention
+		? canMentionTeam
+			? 'Mention a person, bot or team'
+			: 'Mention a person or bot'
+		: canMentionTeam
+			? 'Mention a team'
+			: null
+	return {
+		canUpload,
+		canAsk,
+		canRequest,
+		canMention,
+		canMentionTeam,
+		mentionLabel,
+		questionLabel,
+	}
+}
 
 function canType({ room, self, paused }: ChatSnapshot) {
 	return (
@@ -70,11 +117,13 @@ function canType({ room, self, paused }: ChatSnapshot) {
 }
 
 function QuestionDialog({
+	finalFocus,
 	initial,
 	snapshot,
 	onSave,
 	onClose,
 }: {
+	finalFocus?: DialogProps['finalFocus']
 	initial: Question | null
 	snapshot: ChatSnapshot
 	onSave: (question: Question) => void
@@ -99,6 +148,7 @@ function QuestionDialog({
 		new Set(choices.filter(Boolean)).size < choices.filter(Boolean).length
 	return (
 		<Dialog
+			finalFocus={finalFocus}
 			open
 			title={canAsk ? 'Ask a question' : 'Request human approval'}
 			onClose={onClose}
@@ -235,6 +285,31 @@ export type ComposerHandle = {
 	attach: (files: Array<File>) => void
 }
 
+// Each edit owns its bindings. Restoring a tab-local draft must preserve
+// the original selection even when a new bot now uses the same handle.
+function bindDraft(
+	bots: ReturnType<typeof joinedBots>,
+	text: string,
+	previous?: ReadonlyMap<string, string | null>,
+	selection?: { tag: string; botId: string | null },
+) {
+	const bindings = new Map(previous)
+	const pinned = bindBotMentions(bots, text, bindings, selection)
+	return { text, bindings, pinned }
+}
+
+function fitDraft(node: HTMLTextAreaElement) {
+	// Hold the row at its current height while measuring. Otherwise a brief
+	// collapse clamps the log's scrollTop, as if the reader had scrolled up.
+	const row = node.parentElement
+	if (!row) return
+	const height = row.style.height
+	row.style.height = `${row.getBoundingClientRect().height}px`
+	node.style.height = 'auto'
+	node.style.height = `${node.scrollHeight}px`
+	row.style.height = height
+}
+
 export function Composer({
 	snapshot,
 	session,
@@ -248,14 +323,16 @@ export function Composer({
 	onSent: () => void
 	threadId?: number
 }) {
+	const hydrated = useHydrated()
 	const prefix = threadId ? 'chat-thread' : 'chat'
-	const [text, setText] = useState('')
+	const saved = session.drafts.read(snapshot, threadId)
 	const bots = useMemo(
 		() => joinedBots(snapshot.participants),
 		[snapshot.participants],
 	)
-	const bindings = useRef(new Map<string, string | null>())
-	const [pinned, setPinned] = useState<Array<ChatBotMention>>([])
+	const [{ text, bindings, pinned }, setDraft] = useState(() =>
+		bindDraft(bots, saved?.text ?? '', saved?.bindings),
+	)
 	const botMentions = pinned.length ? pinned : undefined
 	const changedBot = pinned.find(
 		({ handle, participant_id }) => bots.get(handle)?.id !== participant_id,
@@ -269,32 +346,51 @@ export function Composer({
 	const [selected, setSelected] = useState(0)
 	const [composing, setComposing] = useState(false)
 	const dismissed = useRef<number | null>(null)
-	const [reply, setReply] = useState<ChatMessage | null>(null)
-	const [question, setQuestion] = useState<Question | null>(null)
+	const [reply, setReply] = useState<ChatMessage | null>(saved?.reply ?? null)
+	const [question, setQuestion] = useState<Question | null>(
+		saved?.question ?? null,
+	)
 	const [editingQuestion, setEditingQuestion] = useState(false)
-	const [files, setFiles] = useState<Array<LocalFile>>([])
+	const [files, setFiles] = useState<Array<LocalFile>>(saved?.files ?? [])
 	const [recording, setRecording] = useState(false)
 	const [progress, setProgress] = useState<number | null>(null)
 	const input = useRef<HTMLTextAreaElement>(null)
 	const insertedCaret = useRef<number | null>(null)
+	const record = useRef<((video: boolean) => void) | null>(null)
+	const {
+		trigger: toolsTrigger,
+		fromMenu,
+		finalFocus,
+	} = useMenuDialog(editingQuestion)
 	const picker = useRef<HTMLInputElement>(null)
 	const sending = useRef<AbortController | null>(null)
-	const clientId = useRef<string | null>(null)
-	const offsets = useRef(new Map<string, number>())
+	const retry = useRef(
+		saved?.retry ?? { clientId: null, offsets: new Map<string, number>() },
+	)
 	const task = useChatTask()
 	const { room } = snapshot
+	useExternalInstanceSync(() => {
+		const current = session.read()
+		if (current.connection !== 'ended')
+			session.drafts.save(current.snapshot, threadId, {
+				text,
+				bindings,
+				reply,
+				question,
+				files,
+				retry: retry.current,
+			})
+	}, [session, threadId, text, bindings, reply, question, files])
 	const canCompose = threadId ? room.actions.includes('thread') : room.canWrite
-	const canUpload = room.actions.includes('upload')
-	const canAsk = room.actions.includes('ask')
-	const canRequest = room.actions.includes('request_approval')
-	const questionLabel = canAsk ? 'Ask a question' : 'Request human approval'
-	const canMention = room.actions.includes('mention')
-	const canMentionTeam = room.actions.includes('mention_team')
-	const mentionLabel = canMention
-		? canMentionTeam
-			? 'Mention a person, bot or team'
-			: 'Mention a person or bot'
-		: 'Mention a team'
+	const {
+		canUpload,
+		canAsk,
+		canRequest,
+		canMention,
+		canMentionTeam,
+		mentionLabel,
+		questionLabel,
+	} = composerTools(room)
 	const locked = snapshot.paused || !canCompose
 	const busy = locked || task.pending
 	const pending = session.pendingText(threadId)
@@ -359,22 +455,32 @@ export function Composer({
 		[allowed],
 	)
 	useLayoutMeasure(() => {
+		if (input.current && !CSS.supports('field-sizing: content'))
+			fitDraft(input.current)
+	}, [text, canCompose])
+	useLayoutMeasure(() => {
 		const node = input.current
 		const position = insertedCaret.current
 		insertedCaret.current = null
 		if (!node) return
-		// Native sizing follows line wrapping on resize without forcing layout
-		// on every edit. Older browsers still need a measured multiline draft.
-		if (!CSS.supports('field-sizing: content')) {
-			node.style.height = 'auto'
-			if (node.scrollHeight > node.clientHeight)
-				node.style.height = `${node.scrollHeight + 2}px`
-		}
 		if (position !== null) {
 			node.focus({ preventScroll: true })
 			node.setSelectionRange(position, position)
 		}
 	}, [text, pinned, canCompose])
+	useLayoutMeasure(() => {
+		const node = input.current
+		if (!node || CSS.supports('field-sizing: content')) return
+		// Wrapping also changes when a panel opens or the phone rotates.
+		let width = node.clientWidth
+		const observer = new ResizeObserver(() => {
+			if (width === node.clientWidth) return
+			width = node.clientWidth
+			fitDraft(node)
+		})
+		observer.observe(node)
+		return () => observer.disconnect()
+	}, [canCompose])
 
 	function dismiss(
 		position: number | null = input.current?.selectionStart ?? null,
@@ -438,9 +544,8 @@ export function Composer({
 		selection?: { tag: string; botId: string | null },
 	) {
 		typing?.(!busy && !!value.trim())
-		clientId.current = null
-		setText(value)
-		setPinned(bindBotMentions(bots, value, bindings.current, selection))
+		retry.current.clientId = null
+		setDraft(bindDraft(bots, value, bindings, selection))
 		if (selection) dismiss(position)
 		else suggest(value, position)
 	}
@@ -578,7 +683,7 @@ export function Composer({
 			return
 		}
 		task.setError(null)
-		clientId.current = null
+		retry.current.clientId = null
 		setFiles([
 			...files,
 			...incoming.map((file) => ({ id: crypto.randomUUID(), file })),
@@ -590,15 +695,16 @@ export function Composer({
 		mention: (tag, botId) => pick(tag, mentions?.start, mentions?.end, botId),
 		reply(message) {
 			if (busy) return
-			clientId.current = null
+			retry.current.clientId = null
 			setReply(message)
 			input.current?.focus()
 		},
 	}))
 
 	function resetSentDraft() {
-		bindings.current.clear()
-		change('')
+		retry.current.clientId = null
+		setDraft(bindDraft(bots, ''))
+		dismiss(null)
 		setReply(null)
 	}
 
@@ -624,13 +730,13 @@ export function Composer({
 	async function sendWithDetails() {
 		const controller = new AbortController()
 		sending.current = controller
-		const id = (clientId.current ??= crypto.randomUUID())
+		const id = (retry.current.clientId ??= crypto.randomUUID())
 		const attachments: Array<string> = []
 		const total = files.reduce((sum, { file }) => sum + file.size, 0)
 		let loaded = 0
 		try {
 			for (const file of files) {
-				const offset = offsets.current.get(file.id)
+				const offset = retry.current.offsets.get(file.id)
 				if (offset !== file.file.size) {
 					setProgress(total ? (loaded + (offset ?? 0)) / total : 0)
 					await uploadChatFile(
@@ -638,7 +744,7 @@ export function Composer({
 						room.id,
 						file,
 						(bytes) => {
-							offsets.current.set(file.id, bytes)
+							retry.current.offsets.set(file.id, bytes)
 							setProgress(total ? (loaded + bytes) / total : 1)
 						},
 						controller.signal,
@@ -665,7 +771,7 @@ export function Composer({
 			resetSentDraft()
 			setQuestion(null)
 			setFiles([])
-			offsets.current.clear()
+			retry.current.offsets.clear()
 			onSent()
 			requestAnimationFrame(() => input.current?.focus())
 		} catch (error) {
@@ -790,7 +896,7 @@ export function Composer({
 							aria-label="Cancel reply"
 							disabled={busy}
 							onClick={() => {
-								clientId.current = null
+								retry.current.clientId = null
 								setReply(null)
 							}}
 						>
@@ -823,7 +929,7 @@ export function Composer({
 							disabled={busy}
 							aria-label="Remove question"
 							onClick={() => {
-								clientId.current = null
+								retry.current.clientId = null
 								setQuestion(null)
 							}}
 						>
@@ -831,7 +937,7 @@ export function Composer({
 						</Button>
 					</Inline>
 				) : null}
-				{files.length ? (
+				{!import.meta.env.SSR && files.length ? (
 					<Inline align="start" css={{ maxHeight: '20dvh', overflowY: 'auto' }}>
 						{files.map(({ id, file }) => (
 							<DraftFile
@@ -839,8 +945,8 @@ export function Composer({
 								file={file}
 								disabled={busy || recording}
 								remove={() => {
-									clientId.current = null
-									offsets.current.delete(id)
+									retry.current.clientId = null
+									retry.current.offsets.delete(id)
 									setFiles(files.filter((item) => item.id !== id))
 								}}
 							/>
@@ -867,166 +973,6 @@ export function Composer({
 					</Inline>
 				) : null}
 			</div>
-			<ActivityLine
-				snapshot={snapshot}
-				threadId={threadId}
-				notice={draftNotice()}
-			/>
-			<div
-				css={{
-					position: 'relative',
-					display: 'grid',
-					gridTemplateColumns: 'minmax(0,1fr)',
-					flex: 'none',
-				}}
-			>
-				{mentions ? (
-					<MentionPicker
-						prefix={prefix}
-						suggestions={mentions}
-						selected={selected}
-						choose={setSelected}
-						pick={accept}
-					/>
-				) : null}
-				<Textarea
-					key="message"
-					ref={input}
-					id={`${prefix}-composer`}
-					aria-label={threadId ? 'Reply in thread' : 'Message'}
-					autoComplete="off"
-					aria-autocomplete={canMention || canMentionTeam ? 'list' : undefined}
-					aria-controls={mentions ? `${prefix}-mentions` : undefined}
-					aria-activedescendant={
-						mentions
-							? `${prefix}-mention-${mentions.options[selected]!.tag}`
-							: undefined
-					}
-					rows={1}
-					maxLength={16_000}
-					placeholder={
-						locked
-							? 'Conversation paused'
-							: question
-								? 'What would you like to ask?'
-								: threadId
-									? 'Reply in thread'
-									: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
-					}
-					value={text}
-					readOnly={busy}
-					onBlur={() => {
-						typing?.(false)
-						dismiss()
-					}}
-					onCompositionStart={() => setComposing(true)}
-					onCompositionEnd={({ currentTarget: field }) => {
-						// Some keyboards commit the value before firing the final input
-						// event. Preserve it before React renders the controlled field.
-						setComposing(false)
-						if (field.value !== text) change(field.value, field.selectionStart)
-						else suggest(field.value, field.selectionStart)
-					}}
-					aria-describedby={`${prefix}-compose-help`}
-					onChange={(event) =>
-						change(
-							event.currentTarget.value,
-							event.currentTarget.selectionStart,
-						)
-					}
-					onKeyUp={({ currentTarget, key }) => {
-						// Keyup can precede the browser’s batched selectionchange.
-						if (/^(ArrowLeft|ArrowRight|Home|End)$/.test(key))
-							followCaret(currentTarget)
-					}}
-					onPaste={(event) => {
-						if (canUpload && event.clipboardData.files.length) {
-							event.preventDefault()
-							attach(Array.from(event.clipboardData.files))
-						}
-					}}
-					onKeyDown={(event) => {
-						if (
-							event.nativeEvent.isComposing ||
-							composing ||
-							event.keyCode === 229 ||
-							busy
-						)
-							return
-						if (searching && event.key === 'Escape') {
-							event.preventDefault()
-							event.stopPropagation()
-							dismiss()
-							return
-						}
-						if (mentions) {
-							const count = mentions.options.length
-							if (
-								!event.altKey &&
-								!event.shiftKey &&
-								!event.ctrlKey &&
-								!event.metaKey &&
-								(event.key === 'ArrowDown' || event.key === 'ArrowUp')
-							) {
-								event.preventDefault()
-								const step = event.key === 'ArrowDown' ? 1 : count - 1
-								let index = selected
-								do {
-									index = (index + step) % count
-								} while (
-									index !== selected &&
-									mentions.options[index]!.unavailable
-								)
-								setSelected(index)
-								return
-							}
-							if (
-								(event.key === 'Enter' ||
-									(event.key === 'Tab' &&
-										!mentions.options[selected]!.unavailable)) &&
-								!event.ctrlKey &&
-								!event.metaKey &&
-								!event.altKey &&
-								!event.shiftKey
-							) {
-								event.preventDefault()
-								accept(mentions.options[selected]!)
-								return
-							}
-						}
-						if (event.key === 'Escape' && reply) {
-							event.preventDefault()
-							event.stopPropagation()
-							clientId.current = null
-							setReply(null)
-						}
-						if (
-							event.key === 'Enter' &&
-							!event.shiftKey &&
-							!event.altKey &&
-							(event.metaKey ||
-								event.ctrlKey ||
-								!matchMedia('(pointer: coarse)').matches)
-						) {
-							event.preventDefault()
-							send()
-						}
-					}}
-					css={{
-						fieldSizing: 'content',
-						'&::placeholder': {
-							whiteSpace: 'nowrap',
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-						},
-						minHeight: '2.8rem',
-						maxHeight: 'min(22dvh, 12rem)',
-						resize: 'none',
-						'--control-padding-y': spacing.sm,
-						'--control-padding-x': spacing.md,
-					}}
-				/>
-			</div>
 			{canUpload ? (
 				<input
 					type="file"
@@ -1041,116 +987,302 @@ export function Composer({
 					}}
 				/>
 			) : null}
-			<Inline
-				key="actions"
-				justify="between"
-				gap="xs"
-				wrap={recording}
-				css={tightToolbar}
-			>
-				<Inline gap="xs" wrap={recording} css={tightToolbar}>
-					{!recording ? (
-						<>
-							{canUpload ? (
-								<Button
-									type="button"
-									iconOnly
-									variant="ghost"
-									aria-label="Attach files"
-									title="Attach files"
-									disabled={busy || files.length >= 8}
-									onClick={() => picker.current?.click()}
-								>
-									{chatIcon('paperclip')}
-								</Button>
-							) : null}
-							{canMention || canMentionTeam ? (
-								<Button
-									type="button"
-									iconOnly
-									variant="ghost"
-									aria-label={mentionLabel}
-									title={
-										canMention && canMentionTeam
-											? 'Mention @username, @bot or @team/slug'
-											: mentionLabel
-									}
-									disabled={busy}
-									aria-haspopup="listbox"
-									aria-expanded={!!mentions}
-									onMouseDown={(event) => event.preventDefault()}
-									onClick={togglePicker}
-								>
-									<span css={{ fontSize: '1.05rem' }}>@</span>
-								</Button>
-							) : null}
-							{(canAsk || canRequest) && !blockedQuestion ? (
-								<Button
-									type="button"
-									iconOnly
-									variant="ghost"
-									aria-label={questionLabel}
-									title={questionLabel}
-									disabled={busy}
-									onClick={() => setEditingQuestion(true)}
-								>
-									{chatIcon('question')}
-								</Button>
-							) : null}
-						</>
-					) : null}
-					{canUpload && !locked ? (
-						<ClipRecorder
-							key="recorder"
-							disabled={busy || files.length >= 8}
-							active={recording}
-							onActive={setRecording}
-							onClip={(file) => attach([file])}
-							onError={task.setError}
-						/>
-					) : null}
-				</Inline>
-				<span
-					id={`${prefix}-compose-help`}
+
+			{!import.meta.env.SSR && canUpload && !locked ? (
+				<ClipRecorder
+					key="recorder"
+					ref={record}
+					active={recording}
+					onActive={setRecording}
+					onClip={(file) => attach([file])}
+					onError={task.setError}
+				/>
+			) : null}
+			<ActivityLine
+				snapshot={snapshot}
+				threadId={threadId}
+				notice={draftNotice()}
+			/>
+			<div css={{ position: 'relative', flex: 'none', minWidth: 0 }}>
+				{mentions ? (
+					<MentionPicker
+						prefix={prefix}
+						suggestions={mentions}
+						selected={selected}
+						choose={setSelected}
+						pick={accept}
+					/>
+				) : null}
+				<InputGroup
+					key="editor"
+					background="canvas"
 					css={{
-						...muted,
-						fontSize: typography.fontSize.xs,
-						marginInlineStart: 'auto',
-						marginInlineEnd: spacing.sm,
-						...clipped,
-						flex: 1,
-						textAlign: 'end',
-						'@container composer (max-width: max(560px, 35rem))': {
-							display: 'none',
+						...tightToolbar,
+						alignItems: 'end',
+						[stackedComposer]: {
+							display: 'grid',
+							gridTemplateColumns: 'auto auto minmax(0, 1fr)',
 						},
-						'@media (pointer: coarse)': { display: 'none' },
+						padding: spacing.xs,
+						borderRadius: radius.lg,
 					}}
 				>
-					Shift + Enter for a new line
-				</span>
-				{!recording ? (
-					<Button
-						type="submit"
-						aria-label={threadId ? 'Send reply' : 'Send message'}
-						title="Send message"
-						pending={task.pending}
-						disabled={!canSend}
-						css={{ [narrowChat]: { paddingInline: spacing.sm } }}
-					>
-						{chatIcon('send', 16)}
-						<span css={{ [narrowChat]: { display: 'none' } }}>
-							{task.pending ? 'Sending…' : 'Send'}
-						</span>
-					</Button>
-				) : null}
-			</Inline>
+					{!recording && (canUpload || (questionLabel && !blockedQuestion)) ? (
+						<Menu>
+							<MenuTrigger
+								ref={toolsTrigger}
+								render={
+									<Button
+										type="button"
+										iconOnly
+										variant="ghost"
+										aria-label="Message tools"
+										title="Message tools"
+										disabled={busy}
+										css={{ alignSelf: 'flex-end' }}
+									/>
+								}
+							>
+								{renderIcon('plus', { size: '18px' })}
+							</MenuTrigger>
+							{!import.meta.env.SSR && hydrated ? (
+								<MenuContent side="top" aria-label="Message tools">
+									{canUpload ? (
+										<MenuItem
+											disabled={files.length >= 8}
+											onClick={() => picker.current?.click()}
+										>
+											{chatIcon('paperclip')}Attach files
+										</MenuItem>
+									) : null}
+									{questionLabel && !blockedQuestion ? (
+										<MenuItem
+											onClick={fromMenu(() => setEditingQuestion(true))}
+										>
+											{chatIcon('question')}
+											{questionLabel}
+										</MenuItem>
+									) : null}
+									{canUpload ? (
+										<>
+											<MenuSeparator />
+											<MenuItem
+												disabled={files.length >= 8}
+												onClick={() => record.current?.(false)}
+											>
+												{chatIcon('mic')}Record audio clip
+											</MenuItem>
+											<MenuItem
+												disabled={files.length >= 8}
+												onClick={() => record.current?.(true)}
+											>
+												{chatIcon('camera')}Record video clip
+											</MenuItem>
+										</>
+									) : null}
+								</MenuContent>
+							) : null}
+						</Menu>
+					) : null}
+					{!recording && mentionLabel ? (
+						<Button
+							type="button"
+							iconOnly
+							variant="ghost"
+							aria-label={mentionLabel}
+							title={
+								canMention && canMentionTeam
+									? 'Mention @username, @bot or @team/slug'
+									: mentionLabel
+							}
+							disabled={busy}
+							aria-haspopup="listbox"
+							aria-expanded={!!mentions}
+							aria-controls={mentions ? `${prefix}-mentions` : undefined}
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={togglePicker}
+						>
+							<span css={{ fontSize: '1.05rem' }}>@</span>
+						</Button>
+					) : null}
+					<Textarea
+						key="message"
+						ref={input}
+						id={`${prefix}-composer`}
+						aria-label={threadId ? 'Reply in thread' : 'Message'}
+						autoComplete="off"
+						aria-autocomplete={
+							canMention || canMentionTeam ? 'list' : undefined
+						}
+						aria-controls={mentions ? `${prefix}-mentions` : undefined}
+						aria-activedescendant={
+							mentions
+								? `${prefix}-mention-${mentions.options[selected]!.tag}`
+								: undefined
+						}
+						rows={1}
+						maxLength={16_000}
+						placeholder={
+							locked
+								? 'Conversation paused'
+								: question
+									? 'What would you like to ask?'
+									: threadId
+										? 'Reply in thread'
+										: `Message ${room.kind === 'room' ? '#' : ''}${room.name}`
+						}
+						value={text}
+						readOnly={busy}
+						onBlur={() => {
+							typing?.(false)
+							dismiss()
+						}}
+						onCompositionStart={() => setComposing(true)}
+						onCompositionEnd={({ currentTarget: field }) => {
+							// Some keyboards commit the value before firing the final input
+							// event. Preserve it before React renders the controlled field.
+							setComposing(false)
+							if (field.value !== text)
+								change(field.value, field.selectionStart)
+							else suggest(field.value, field.selectionStart)
+						}}
+						aria-describedby={`${prefix}-compose-help`}
+						onChange={(event) =>
+							change(
+								event.currentTarget.value,
+								event.currentTarget.selectionStart,
+							)
+						}
+						onKeyUp={({ currentTarget, key }) => {
+							// Keyup can precede the browser’s batched selectionchange.
+							if (/^(ArrowLeft|ArrowRight|Home|End)$/.test(key))
+								followCaret(currentTarget)
+						}}
+						onPaste={(event) => {
+							if (canUpload && event.clipboardData.files.length) {
+								event.preventDefault()
+								attach(Array.from(event.clipboardData.files))
+							}
+						}}
+						onKeyDown={(event) => {
+							if (
+								event.nativeEvent.isComposing ||
+								composing ||
+								event.keyCode === 229 ||
+								busy
+							)
+								return
+							if (searching && event.key === 'Escape') {
+								event.preventDefault()
+								event.stopPropagation()
+								dismiss()
+								return
+							}
+							if (mentions) {
+								const count = mentions.options.length
+								if (
+									!event.altKey &&
+									!event.shiftKey &&
+									!event.ctrlKey &&
+									!event.metaKey &&
+									(event.key === 'ArrowDown' || event.key === 'ArrowUp')
+								) {
+									event.preventDefault()
+									const step = event.key === 'ArrowDown' ? 1 : count - 1
+									let index = selected
+									do {
+										index = (index + step) % count
+									} while (
+										index !== selected &&
+										mentions.options[index]!.unavailable
+									)
+									setSelected(index)
+									return
+								}
+								if (
+									(event.key === 'Enter' ||
+										(event.key === 'Tab' &&
+											!mentions.options[selected]!.unavailable)) &&
+									!event.ctrlKey &&
+									!event.metaKey &&
+									!event.altKey &&
+									!event.shiftKey
+								) {
+									event.preventDefault()
+									accept(mentions.options[selected]!)
+									return
+								}
+							}
+							if (event.key === 'Escape' && reply) {
+								event.preventDefault()
+								event.stopPropagation()
+								retry.current.clientId = null
+								setReply(null)
+							}
+							if (
+								event.key === 'Enter' &&
+								!event.shiftKey &&
+								!event.altKey &&
+								(event.metaKey ||
+									event.ctrlKey ||
+									!matchMedia('(pointer: coarse)').matches)
+							) {
+								event.preventDefault()
+								send()
+							}
+						}}
+						css={{
+							fieldSizing: 'content',
+							[stackedComposer]: {
+								gridColumn: '1 / -1',
+								gridRow: 1,
+								width: '100%',
+							},
+							'&::placeholder': {
+								whiteSpace: 'nowrap',
+								overflow: 'hidden',
+								textOverflow: 'ellipsis',
+							},
+							minHeight: '2.5rem',
+							flex: '1 1 0',
+							minWidth: 0,
+							'--control-font-size': '1rem',
+							'--control-line-height': '1.5',
+							maxHeight: 'min(22dvh, 12rem)',
+							resize: 'none',
+							'--control-padding-y': spacing.sm,
+							'--control-padding-x': spacing.sm,
+						}}
+					/>
+					{!recording ? (
+						<Button
+							type="submit"
+							iconOnly
+							variant={canSend ? 'primary' : 'ghost'}
+							css={{ [stackedComposer]: { gridColumn: 3, justifySelf: 'end' } }}
+							aria-label={threadId ? 'Send reply' : 'Send message'}
+							title={threadId ? 'Send reply' : 'Send message'}
+							pending={task.pending}
+							disabled={!canSend}
+						>
+							{chatIcon('send', 19)}
+						</Button>
+					) : null}
+				</InputGroup>
+			</div>
+			<span id={`${prefix}-compose-help`} css={visuallyHiddenCss}>
+				{mentions
+					? 'Use the arrow keys to choose, Enter or Tab to insert, Escape to close.'
+					: 'Shift + Enter for a new line'}
+			</span>
 			{!import.meta.env.SSR && editingQuestion ? (
 				<QuestionDialog
+					finalFocus={finalFocus}
 					initial={question}
 					snapshot={snapshot}
 					onClose={() => setEditingQuestion(false)}
 					onSave={(value) => {
-						clientId.current = null
+						retry.current.clientId = null
 						setQuestion(value)
 						setEditingQuestion(false)
 						input.current?.focus()
