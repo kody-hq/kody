@@ -227,6 +227,32 @@ const archiveNow = new Date('2026-01-03T00:40:00Z')
 const orgKey = 'recap-raw/v1/2026/org/org-1/2026-01-01.ndjson'
 const personKey = 'recap-raw/v1/2026/user/person-1/2026-01-01.ndjson'
 
+test('archive retries a transient R2 PUT error and completes the day', async () => {
+	const { db } = seedArchiveSubjects()
+	const { bucket, objects } = memoryBucket()
+	const put = vi
+		.spyOn(bucket, 'put')
+		.mockRejectedValueOnce(
+			new Error(
+				'put: We encountered an internal error. Please try again. (10001)',
+			),
+		)
+
+	const result = await archiveRecapDays({
+		env: { APP_DB: db },
+		bucket,
+		now: archiveNow,
+	})
+
+	expect(put.mock.calls[0]?.[0]).toBe(orgKey)
+	expect(put.mock.calls[1]).toEqual(put.mock.calls[0])
+	expect(result).toMatchObject({
+		objectsWritten: 2,
+		daysCompleted: ['2026-01-01', '2026-01-02'],
+	})
+	expect(objects.has(orgKey)).toBe(true)
+})
+
 test('archive skips deleted subjects and resumes by key when the subject list shrinks', async () => {
 	const { sqlite, db } = seedArchiveSubjects()
 	const { bucket, objects } = memoryBucket()

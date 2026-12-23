@@ -4,6 +4,7 @@ import {
 	maxGeneratedAssetBytes,
 	maxGeneratedAssetFileBytes,
 } from '@kody-internal/shared/publish-assets.ts'
+import { retryR2PlatformErrors } from '@kody-internal/shared/r2-retry.ts'
 import { buildProvidersEnabled } from './flag.ts'
 import {
 	withDeadline,
@@ -98,15 +99,22 @@ export async function readAssetManifest(
 	id: string,
 	digest: string,
 ) {
-	const object = await withDeadline(
+	const manifest = await withDeadline(
 		{ label: 'package_assets.get', timeoutMs: outboundTimeoutMs.r2 },
-		() => bucket.get(assetManifestKey(id, digest)),
+		(signal) =>
+			retryR2PlatformErrors(
+				async () => {
+					const object = await bucket.get(assetManifestKey(id, digest))
+					return object?.json<AssetManifest>()
+				},
+				{ signal },
+			),
 	)
-	if (!object)
+	if (manifest === undefined)
 		throw invalidRequest(
 			'Missing asset manifest. Run kody package publish on the machine with the generated files.',
 		)
-	return object.json<AssetManifest>()
+	return manifest
 }
 
 async function missingAssets(
@@ -121,7 +129,11 @@ async function missingAssets(
 			files.slice(i, i + 6).map(async (file) => {
 				const head = await withDeadline(
 					{ label: 'package_assets.head', timeoutMs: outboundTimeoutMs.r2 },
-					() => bucket.head(assetPrefix(id) + file.sha256),
+					(signal) =>
+						retryR2PlatformErrors(
+							() => bucket.head(assetPrefix(id) + file.sha256),
+							{ signal },
+						),
 				)
 				if (head?.size !== file.bytes) missing.add(file.sha256)
 			}),
@@ -167,10 +179,14 @@ export async function assetUpload(
 			throw invalidRequest('Asset output changed. Retry publish.')
 		await withDeadline(
 			{ label: 'package_assets.put', timeoutMs: 5 * 60_000 },
-			() =>
-				bucket.put(assetManifestKey(row.package_id, digest), bytes, {
-					sha256: digest,
-				}),
+			(signal) =>
+				retryR2PlatformErrors(
+					() =>
+						bucket.put(assetManifestKey(row.package_id, digest), bytes, {
+							sha256: digest,
+						}),
+					{ signal },
+				),
 		)
 		return Response.json({
 			digest,
