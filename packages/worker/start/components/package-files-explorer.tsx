@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { BackLink } from './back-link.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from './button.tsx'
@@ -347,12 +348,9 @@ function PackageFilesExplorerContent({
 				/>
 			) : (
 				<>
-					<SiteLink
-						href={withInstallOrg(data.backHref, installOrg)}
-						css={backLinkCss}
-					>
-						{arrowLeftIcon()} {data.backLabel}
-					</SiteLink>
+					<BackLink href={withInstallOrg(data.backHref, installOrg)}>
+						{data.backLabel}
+					</BackLink>
 					<header css={headCss}>
 						<h1 css={titleCss}>{data.title}</h1>
 					</header>
@@ -903,10 +901,6 @@ function renderFilePreview(
 	}
 }
 
-function arrowLeftIcon() {
-	return renderIcon('arrow-left', { size: '14' })
-}
-
 function searchIcon() {
 	return renderIcon('search', { size: '14' })
 }
@@ -917,18 +911,6 @@ function searchIcon() {
 // This route owns its gutters — the shell leaves it unpadded (`app.tsx`), so
 // the same box as the site header lines the two up at every width.
 const articleCss = packageDetailPageCss
-
-const backLinkCss = {
-	// Pinned out of the `page` transition with the rest of the explorer chrome.
-	display: 'inline-flex',
-	alignItems: 'center',
-	gap: spacing.xs,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.medium,
-	color: colors.primaryText,
-	textDecoration: 'none',
-	'&:hover': { color: colors.text },
-} satisfies CSSObject
 
 const headCss = {
 	// Lifted out of the `page` view transition (see `public/styles.css`) so the

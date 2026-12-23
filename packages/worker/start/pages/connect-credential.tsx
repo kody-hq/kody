@@ -542,6 +542,23 @@ export function ConnectCredentialRoute({
 				>
 					{collapseKeyConfiguration ? (
 						<>
+							<p css={mutedCss} data-testid="connect-credential-summary">
+								Saving{' '}
+								<strong css={{ color: colors.text }}>{state.name}</strong>
+								{keyHostResult?.ok && keyHostResult.hosts.length > 0 ? (
+									<>
+										{' for '}
+										<strong css={{ color: colors.text }}>
+											{keyHostResult.hosts.join(', ')}
+										</strong>
+										. Change either under Advanced configuration.
+									</>
+								) : hostError ? (
+									'. Fix its sites under Advanced configuration.'
+								) : (
+									', but no sites are allowed yet, so Kody will not send it anywhere. Add one under Advanced configuration.'
+								)}
+							</p>
 							{valueFields}
 							{existingCredentialNotice}
 							<details

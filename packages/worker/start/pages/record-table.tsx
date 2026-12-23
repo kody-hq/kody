@@ -88,6 +88,11 @@ export type RecordTableColumn = {
 	 * than a labeled field below 620px. Exactly one column should set it.
 	 */
 	primary?: boolean
+	/**
+	 * Column width, for example `'30%'`. The layout is fixed, so columns
+	 * without one share what is left evenly.
+	 */
+	width?: string
 }
 
 export type RecordTableRow = {
@@ -775,7 +780,11 @@ export function RecordTable(props: RecordTableProps) {
 												? 'descending'
 												: undefined
 									}
-									css={[headCellCss, ...columnCss(column)]}
+									css={[
+										headCellCss,
+										...columnCss(column),
+										column.width ? { width: column.width } : null,
+									]}
 								>
 									{sortable ? (
 										// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style

@@ -8,6 +8,7 @@ import {
 	AccountsPicker,
 } from '../components/account-picker.tsx'
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
+import { BackLink } from '../components/back-link.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { renderCommunityEmptyState } from '../components/community-empty-state.tsx'
@@ -911,6 +912,15 @@ const uiGallerySections: ReadonlyArray<{
 						Heading link
 					</TextLink>
 				</strong>
+			</GalleryRow>
+		),
+	},
+	{
+		id: 'back-link',
+		title: 'BackLink',
+		render: () => (
+			<GalleryRow label="parent">
+				<BackLink href="/account/agents">Back to agents</BackLink>
 			</GalleryRow>
 		),
 	},
