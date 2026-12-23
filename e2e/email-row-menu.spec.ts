@@ -124,3 +124,89 @@ test('inbox rows can be triaged from their menu without opening them', async ({
 	await expect(second).toHaveCount(0)
 	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
 })
+
+test('inbox rows can be triaged from the keyboard alone', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `row-keys-${randomUUID().slice(0, 8)}`
+	const user = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await login({ ...user, mode: 'login' })
+	const inboxPath = `/@${username}/-/email`
+	await page.goto(inboxPath)
+	await waitForClientHydration(page)
+	const address = await page
+		.getByText(new RegExp(`^${username}@`))
+		.first()
+		.innerText()
+	for (const subject of ['Oldest', 'Middle', 'Newest'])
+		await deliverMail(page, address, subject)
+
+	await page.goto(`${inboxPath}?view=all`)
+	await waitForClientHydration(page)
+	const table = page.getByRole('table', { name: 'Inbox messages' })
+	const links = table.locator('td[data-primary] a')
+	const menu = page.getByRole('menu', { name: 'Row actions' })
+	await expect(links).toHaveCount(3)
+
+	await page.keyboard.press('j')
+	await expect(links.nth(0)).toBeFocused()
+	await page.keyboard.press('k')
+	await expect(links.nth(0)).toBeFocused()
+	await page.keyboard.press('j')
+	await expect(links.nth(1)).toBeFocused()
+
+	// The menu opens on the focused row, and its row stays current afterwards.
+	await page.keyboard.press('.')
+	await expect(menu).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(menu).toBeHidden()
+	await expect(
+		table.getByRole('button', { name: 'Actions for Middle' }),
+	).toBeFocused()
+	await page.keyboard.press('j')
+	await expect(links.nth(2)).toBeFocused()
+	await page.keyboard.press('k')
+	await expect(links.nth(1)).toBeFocused()
+
+	// Deleting a row leaves the next one a single key away.
+	const following = await links.nth(2).innerText()
+	await page.keyboard.press('.')
+	await menu.getByRole('menuitem', { name: 'Delete…' }).press('Enter')
+	const confirm = page.getByRole('alertdialog', {
+		name: 'Delete this message?',
+	})
+	// The dialog starts on the safe choice.
+	await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+	await page.keyboard.press('Tab')
+	await expect(confirm.getByRole('button', { name: 'Delete' })).toBeFocused()
+	await page.keyboard.press('Enter')
+	await expect(confirm).toBeHidden()
+	await expect(links).toHaveCount(2)
+	await page.keyboard.press('j')
+	await expect(links.nth(1)).toBeFocused()
+	await expect(links.nth(1)).toHaveText(following)
+
+	// Typing in a field is still typing, and the list of shortcuts names these.
+	const search = page.getByRole('searchbox').first()
+	await search.focus()
+	await page.keyboard.type('jk')
+	await expect(search).toHaveValue('jk')
+	await search.fill('')
+	await expect(links).toHaveCount(2)
+	await links.nth(0).focus()
+	await page.keyboard.press('?')
+	const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+	await expect(shortcuts.getByText('Next row')).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(shortcuts).toBeHidden()
+
+	// Enter opens the focused row.
+	await links.nth(0).focus()
+	await page.keyboard.press('Enter')
+	await expect(links.nth(0)).toHaveAttribute('aria-expanded', 'true')
+})

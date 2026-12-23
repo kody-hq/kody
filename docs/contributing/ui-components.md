@@ -551,6 +551,11 @@ also get "Open in new tab" and "Copy link", and `danger` actions go last. Offer
 Undo in a toast for reversible actions, and confirm the rest in an
 `alertdialog`. See `account-email.tsx`.
 
+Every table that is not virtual gets row shortcuts: `J` and `K` move between
+rows, `Enter` opens the focused row, `X` selects it, and `.` opens its menu. The
+focused control is the cursor, so a row needs an `href`, `rowActions`, or
+`selection` to be reachable.
+
 ## Toasts
 
 `client/toast.ts`, rendered once by `start/components/toaster.tsx`

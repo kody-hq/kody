@@ -298,6 +298,25 @@ export const appHotkeys = defineAppHotkeys({
 		meta: { name: 'Cancel the move' },
 	},
 
+	'table.next': { hotkey: 'J', scope: 'table', meta: { name: 'Next row' } },
+	'table.previous': {
+		hotkey: 'K',
+		scope: 'table',
+		meta: { name: 'Previous row' },
+	},
+	'table.select': {
+		hotkey: 'X',
+		scope: 'table',
+		meta: { name: 'Select or clear the row' },
+		options: { requireReset: true },
+	},
+	'table.menu': {
+		hotkey: '.',
+		scope: 'table',
+		meta: { name: 'Row actions' },
+		options: { requireReset: true },
+	},
+
 	'record.close': {
 		hotkey: 'Escape',
 		scope: 'record',

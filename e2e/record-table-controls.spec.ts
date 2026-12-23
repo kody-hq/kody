@@ -10,6 +10,8 @@ test.beforeAll(async () => {
 		stdin: {
 			contents: `
 import { createRoot } from 'react-dom/client'
+import { useState } from 'react'
+import { moveTableRow, toggleTableRow } from './packages/worker/start/commands/table-rows.ts'
 import { RecordTable } from './packages/worker/start/pages/record-table.tsx'
 const rows = Array.from({ length: 30 }, (_, i) => ({
 	id: 'm' + i,
@@ -17,8 +19,21 @@ const rows = Array.from({ length: 30 }, (_, i) => ({
 	cells: { name: 'Member ' + i, spend: i === 0 ? 'n/a' : '$' + (i - 5), actions: <b>Act</b> },
 }))
 const columns = [{ key: 'name', label: 'Name', primary: true }]
+Object.assign(window, { moveTableRow, toggleTableRow })
+function Selectable() {
+	const [value, onChange] = useState({})
+	return (
+		<RecordTable
+			mode="none"
+			ariaLabel="Members"
+			rows={rows.slice(0, 3)}
+			columns={columns}
+			dataControls={{ selection: { value, onChange, canSelect: (row) => row.id !== 'm1', actions: () => null } }}
+		/>
+	)
+}
 createRoot(document.getElementById('root')).render(
-	location.search === '?create' ? (
+	location.search === '?select' ? <Selectable /> : location.search === '?create' ? (
 		<RecordTable
 			mode="expand"
 			ariaLabel="Members"
@@ -178,6 +193,20 @@ test('a table that owns its state sorts, searches, pages, and exports', async ({
 	await page.getByRole('button', { name: 'Export CSV' }).click()
 	const everyRow = await readFile(await (await all).path(), 'utf8')
 	expect(everyRow.split('\r\n')).toHaveLength(31)
+
+	// Rows without a link are reached by their checkbox, past any that cannot
+	// be selected.
+	await page.goto('https://grid.test/?select')
+	const box = (index: number) =>
+		page.getByRole('checkbox', { name: `Select m${index}` })
+	await expect(box(1)).toBeDisabled()
+	await page.evaluate('moveTableRow(1)')
+	await expect(box(0)).toBeFocused()
+	await page.evaluate('moveTableRow(1)')
+	await expect(box(2)).toBeFocused()
+	await page.evaluate('toggleTableRow()')
+	await expect(box(2)).toBeChecked()
+	await expect(box(0)).not.toBeChecked()
 
 	// An empty grid has nothing to export, choose, stack, or page.
 	await page.goto('https://grid.test/?empty')
