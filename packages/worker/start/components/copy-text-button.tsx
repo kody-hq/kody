@@ -8,7 +8,7 @@ import {
 	type ClipboardFeedbackState,
 	type CopyState,
 } from '#client/routes/clipboard-feedback-state.ts'
-import { renderIcon } from './icon.tsx'
+import { renderIcon, type IconName } from './icon.tsx'
 import type { CSSObject } from '@emotion/react'
 import { writeClipboardText } from '#client/clipboard.ts'
 import { Button } from './button.tsx'
@@ -86,6 +86,12 @@ function getCopyButtonStyle(
 	}
 	return copyButtonStyleByVariant[variant]
 }
+
+const copyStateIcon = {
+	idle: 'copy',
+	copied: 'check',
+	error: 'warning-triangle',
+} as const satisfies Record<CopyState, IconName>
 
 const swapLabelCss = getSwapLabelCss()
 
@@ -195,7 +201,7 @@ function CopyTextForValue(props: CopyTextButtonProps) {
 			}}
 		>
 			{props.iconOnly ? (
-				renderIcon(copyState === 'copied' ? 'check' : 'copy', { size: '14' })
+				renderIcon(copyStateIcon[copyState], { size: '14' })
 			) : (
 				<>
 					{renderLabel('idle', props.idleLabel ?? 'Copy')}
