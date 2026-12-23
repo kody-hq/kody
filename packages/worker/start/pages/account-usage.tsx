@@ -582,7 +582,13 @@ function UsageLimitsPanels({
 						{ key: 'current', label: 'In use', align: 'end' },
 						{ key: 'limit', label: 'Limit', align: 'end' },
 						{ key: 'used', label: 'Used', align: 'end' },
-						{ key: 'progress', label: 'Progress' },
+						// A bar of the Used column, so it has nothing to search or export.
+						{
+							key: 'progress',
+							label: 'Progress',
+							sortable: false,
+							searchable: false,
+						},
 						// The group headers show this; search and the CSV need it too.
 						{ key: 'group', label: 'Category', exportWhenHidden: true },
 					]}
@@ -593,7 +599,6 @@ function UsageLimitsPanels({
 								group: entitlementGroupLabels[group],
 								resource: item.label,
 								used: formatEntitlementUsedPercent(item),
-								progress: null,
 							},
 							cells: {
 								group: entitlementGroupLabels[group],

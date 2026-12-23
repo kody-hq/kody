@@ -47,16 +47,21 @@ test('Usage loads plan limits when their panel comes into view', async ({
 			.filter({ has: page.getByRole('rowheader', { name: 'Daily rates' }) })
 			.getByRole('rowheader'),
 	).toHaveCount(1)
-	await limits.getByLabel('Search limits', { exact: true }).fill('Storage')
-	await expect(table.getByRole('rowheader', { name: 'Storage' })).toBeVisible()
+	// No resource in this group is called "Resource counts".
+	await limits
+		.getByLabel('Search limits', { exact: true })
+		.fill('Resource counts')
 	await expect(
 		table.getByRole('rowheader', { name: 'Daily rates' }),
 	).toHaveCount(0)
+	await expect(table.getByText('saved packages')).toBeVisible()
 	const download = page.waitForEvent('download')
 	await limits.getByRole('button', { name: 'Export CSV' }).click()
 	const csv = await readFile(await (await download).path(), 'utf8')
 	expect(csv.split('\n')[0]).toContain('Category')
-	expect(csv).toContain('Storage')
+	expect(csv.split('\n')[0]).not.toContain('Progress')
+	expect(csv).toContain('saved packages')
+	expect(csv).not.toContain('Daily rates')
 })
 
 test('Where it went shows included meter units without overflowing the usage page', async ({

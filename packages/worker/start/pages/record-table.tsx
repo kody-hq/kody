@@ -771,19 +771,22 @@ export function RecordTable(props: RecordTableProps) {
 		// A group's header cell labels every later row in the same <tbody>, so
 		// each group needs a body of its own.
 		const rowGroup = props.rowGroup
-		const bodies: Array<typeof renderedRows> = []
+		const bodies: Array<{ key: string; rows: typeof renderedRows }> = []
+		const groupRuns = new Map<string, number>()
+		let openGroup: string | undefined
 		for (const item of renderedRows) {
-			const previous = bodies.at(-1)?.at(-1)
-			if (
-				previous &&
-				(virtualMode ||
-					!rowGroup ||
-					rowGroup(previous.row) === rowGroup(item.row))
-			)
-				bodies.at(-1)!.push(item)
-			else bodies.push([item])
+			const group = virtualMode ? '' : (rowGroup?.(item.row) ?? '')
+			if (group !== openGroup || bodies.length === 0) {
+				// Keyed by group, not by row, so filtering out a group's first row
+				// keeps open controls in the others. A sort can repeat a group.
+				const run = groupRuns.get(group) ?? 0
+				groupRuns.set(group, run + 1)
+				bodies.push({ key: `${group}:${run}`, rows: [] })
+				openGroup = group
+			}
+			bodies.at(-1)!.rows.push(item)
 		}
-		if (bodies.length === 0) bodies.push([])
+		if (bodies.length === 0) bodies.push({ key: ':0', rows: [] })
 		useLayoutMeasure(() => {
 			if (!pendingFocus.current) return
 			const link = scrollElement.current?.querySelector<HTMLElement>(
@@ -958,8 +961,8 @@ export function RecordTable(props: RecordTableProps) {
 					</tr>
 				</thead>
 				{bodies.map((body) => (
-					<tbody key={rowGroup && !virtualMode ? body[0]?.row.id : 'rows'}>
-						{body.flatMap(({ row, rowIndex }) => {
+					<tbody key={body.key}>
+						{body.rows.flatMap(({ row, rowIndex }) => {
 							const selected = virtualMode
 								? row.id === focusedId
 								: selectable && row.id === selectedId
