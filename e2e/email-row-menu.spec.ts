@@ -180,7 +180,9 @@ test('inbox rows can be triaged from the keyboard alone', async ({
 	const confirm = page.getByRole('alertdialog', {
 		name: 'Delete this message?',
 	})
-	// The dialog starts on the safe choice.
+	// The dialog starts on the safe choice, and the rows behind it hold still.
+	await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+	await page.keyboard.press('j')
 	await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
 	await page.keyboard.press('Tab')
 	await expect(confirm.getByRole('button', { name: 'Delete' })).toBeFocused()

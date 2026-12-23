@@ -22,7 +22,9 @@ function currentRow() {
 
 /** A modal dialog covers the tables behind it. */
 function tablesCovered() {
-	return Boolean(document.querySelector('dialog:modal'))
+	return Boolean(
+		document.querySelector('dialog:modal, [data-modal-dialog][data-open]'),
+	)
 }
 
 function usableRows(root: ParentNode) {

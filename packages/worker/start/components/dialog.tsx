@@ -91,6 +91,7 @@ export function Dialog({
 					}}
 				/>
 				<Primitive.Popup
+					data-modal-dialog=""
 					css={[
 						popupCss,
 						{

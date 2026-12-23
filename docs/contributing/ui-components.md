@@ -551,10 +551,11 @@ also get "Open in new tab" and "Copy link", and `danger` actions go last. Offer
 Undo in a toast for reversible actions, and confirm the rest in an
 `alertdialog`. See `account-email.tsx`.
 
-Every table that is not virtual gets row shortcuts: `J` and `K` move between
-rows, `Enter` opens the focused row, `X` selects it, and `.` opens its menu. The
-focused control is the cursor, so a row needs an `href`, `rowActions`, or
-`selection` to be reachable.
+Every table that is not virtual gets row shortcuts. `J` and `K` move between
+rows, focusing the row's link, else its menu button, else its checkbox. `Enter`
+then opens the record, or the menu on a row without an `href`. `X` toggles the
+row's checkbox when it is enabled, and `.` opens the menu when the table has
+`rowActions`. A row with none of these is skipped.
 
 ## Toasts
 
