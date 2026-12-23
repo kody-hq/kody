@@ -337,6 +337,19 @@ on keyboard focus.
   alone).
 - A link styled as a button is `<Button href>`, not `TextLink`.
 
+## BackLink
+
+`start/components/back-link.tsx`
+
+```tsx
+<BackLink href={listHref}>Back to credentials</BackLink>
+```
+
+The link above a detail page's title that returns to its list or parent. It adds
+the left arrow, so pass only the label, without a `←` or chevron. It takes every
+`SiteLink` prop, and `css` adds placement such as margins or grid areas. Use it
+for every back link, rather than a `SiteLink` with its own color and arrow.
+
 ## HandleSuggestion
 
 `start/components/handle-suggestion.tsx`
