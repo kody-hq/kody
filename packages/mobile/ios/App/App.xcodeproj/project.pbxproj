@@ -36,6 +36,9 @@
 		DCD1FF2641AF3A3906685737 /* KodyWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */; };
 		E27A8A0D06D33F1CC3A6E20A /* KodyWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7F3723FD60A46BC34705420C /* KodyWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		ECF284AF3DC6440C911C55EE /* KodyWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */; };
+		5A1C0E7B9D3F4A2688C1D0B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C0E7B9D3F4A2688C1D0A1 /* PrivacyInfo.xcprivacy */; };
+		5A1C0E7B9D3F4A2688C1D0B2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C0E7B9D3F4A2688C1D0A1 /* PrivacyInfo.xcprivacy */; };
+		5A1C0E7B9D3F4A2688C1D0B3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C0E7B9D3F4A2688C1D0A1 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -100,6 +103,7 @@
 		DC2ED53B7371DF5485865233 /* KodyWidgetStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetStore.swift; sourceTree = "<group>"; };
 		F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetViews.swift; sourceTree = "<group>"; };
 		FD3ED9E9D869BD6AD87810E5 /* KodyWidgetSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KodyWidgetSync.swift; sourceTree = "<group>"; };
+		5A1C0E7B9D3F4A2688C1D0A1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -137,6 +141,7 @@
 				F2C5F06273035EA651ECCA0E /* KodyWidgetViews.swift */,
 				D371D6D1A1AA6A3FE17FADB6 /* KodyBadge.swift */,
 				9893645DC211DFD34ABA9504 /* KodyApp.swift */,
+				5A1C0E7B9D3F4A2688C1D0A1 /* PrivacyInfo.xcprivacy */,
 			);
 			name = Shared;
 			path = Shared;
@@ -328,6 +333,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A1C0E7B9D3F4A2688C1D0B1 /* PrivacyInfo.xcprivacy in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
@@ -339,6 +345,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A1C0E7B9D3F4A2688C1D0B2 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -346,6 +353,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A1C0E7B9D3F4A2688C1D0B3 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
