@@ -2646,6 +2646,72 @@ test('a person who leaves keeps a reserved handle on every roster, including pri
 	})
 })
 
+test('a joined bot can verify an exact mention and retry one threaded reply', async () => {
+	const { room_id, host, botWith, event, read } = await setup()
+	const bot = botWith('chat:events', 'chat:thread')
+	const before = await readChat(bot, { room_id, presence: true })
+	const id = before.self.id
+	expect(
+		before.participants.find((p) => p.actor.id === id)?.botHandle,
+	).toBeUndefined()
+	await expect(writeChat(bot, { type: 'join', room_id })).rejects.toThrow(
+		'chat:presence',
+	)
+	const mention = {
+		type: 'send' as const,
+		text: '@Marley, are you there?',
+		bot_mentions: [{ handle: 'marley', participant_id: id }],
+	}
+	await expect(event('host', mention)).rejects.toThrow(/joined participant/)
+
+	await writeChat(botWith('chat:events', 'chat:presence'), {
+		type: 'join',
+		room_id,
+		name: 'Marley',
+	})
+	const joined = await readChat(bot, { room_id })
+	expect(joined.participants.find((p) => p.actor.id === id)?.botHandle).toBe(
+		'marley',
+	)
+	const plain = await event('host', {
+		type: 'send',
+		text: 'Marley, are you there?',
+	})
+	const account = await event('host', {
+		type: 'send',
+		text: '@' + host.username,
+	})
+	const direct = await event('host', mention)
+	const page = await readChat(bot, { room_id, after: joined.cursor })
+	expect(page.events.map((item) => item.sequence)).toEqual([
+		plain.sequence,
+		account.sequence,
+		direct.sequence,
+	])
+	const targets = page.events.filter(
+		(item) =>
+			item.type === 'message' &&
+			item.botMentions?.some(
+				(target) => target.participant_id === page.self.id,
+			),
+	)
+	expect(targets).toEqual([direct])
+
+	const reply = {
+		type: 'send' as const,
+		room_id,
+		thread_id: direct.sequence,
+		text: 'I got your mention.',
+		client_id: crypto.randomUUID(),
+	}
+	const receipt = await writeChat(bot, reply)
+	expect(await writeChat(bot, reply)).toEqual(receipt)
+	const thread = await read('host', { thread_id: direct.sequence })
+	expect(thread.events).toMatchObject([
+		{ actor: { id }, threadId: direct.sequence, clientId: reply.client_id },
+	])
+})
+
 test('changing a room name preserves sender identity, owner preferences and exactly addressed bots', async () => {
 	const { room_id, host, as, botWith, read, command, event } = await setup()
 	await expect(

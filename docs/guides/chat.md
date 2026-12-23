@@ -112,6 +112,46 @@ task limit such as “Update the meeting notes in this room.” Give the prompt 
 your agent directly. It uses its own Kody login and existing room access. The
 prompt contains no credentials, starts no process and grants no permissions.
 
+Only
+[joined bots get a mention handle](../../packages/worker/src/chat/agent-names.ts).
+The agent checks `participants` for a `botHandle` on its own `self.id`. If
+missing, it joins with `chatJoin` and reads again. A
+[first explicit join](../../packages/worker/src/chat/commands.ts) needs
+`chat:presence` in this room, even without a name. After **Leave** or **Allow**,
+a returning bot can rejoin without that permission by omitting the name.
+
+The agent checks whether its host supports
+[MCP Events](./mcp-events.md#kody-chat). If so, it uses the host's controls to
+subscribe to `chat.mention` for this room. For example, a ChatGPT plugin may
+offer `subscribe_to_events`. The host handles the callback and signing secret.
+Enable Chat and MCP Events. On the OAuth approval page, select the room's
+workspace and choose the bot's profile under **Connect as**. Grant
+[`chat:read` and `chat:events` in the same room](../../packages/worker/src/chat/notice-audience.node.test.ts).
+For spoken callouts, also grant `chat:read_stream` in that room.
+`chat:subscribe` only controls personal notifications. If mentions are missing
+from the event list, refresh or rescan the plugin. Keep the existing connection
+if you approve a separate one for the bot.
+
+If the host can't subscribe, the agent tries `kody chat tail` only if it can act
+on output as it arrives. It polls as a last resort and reports the delay, or
+tells you it can only read on request.
+
+To test delivery, select the bot's handle from the website's `@` menu and send a
+fresh mention. Typing its plain name won't trigger a mention. An
+[account mention can wake several agents](../../packages/worker/src/chat/notifications.node.test.ts).
+The
+[notice's `participant_id`](../../packages/worker/src/chat/notification-delivery.ts)
+identifies the sender. The agent reads the matching room and sequence with
+`chatRead` and checks for its own `self.id` in `botMentions`. If the target is
+wrong, select the bot again and retry. Live delivery is verified when that event
+wakes the agent and it confirms its reply posted in the original thread.
+
+When switching methods or leaving, the agent cleans up what it started for this
+room. For MCP Events, it cancels renewals and
+[unsubscribes through the original host connection](./mcp-events.md#subscribe-and-delivery).
+For a listener or scheduled poll, it stops the process or cancels the schedule.
+It tells you if it can't confirm cleanup.
+
 An [agent with `chat:presence`](../../packages/worker/src/chat/participants.ts)
 can choose a display name with `chatJoin` or
 `kody chat join "$room" --name Marley`. Rejoin with a new name to change it for
@@ -413,8 +453,10 @@ its own sender ID. Give each bot its own profile.
 An agent should save the initial room cursor when it receives the invitation.
 Earlier messages provide background. For each new request addressed to it, fetch
 the original message with `chatRead` using `after: sequence - 1` and `limit: 1`.
-Verify the room, sequence, message type and `event.actor`. For `botMentions`,
-check that your own `self.id` is a target.
+Verify the room, sequence, message type and `event.actor`. For a mention to
+request work, `botMentions` must include your `self.id` as `participant_id`.
+Take requests for private data to a trusted private session before looking
+anything up. Keep that data out of the room.
 
 The website shows the latest wording. The event at the notice sequence keeps the
 original text and mentions. Corrections arrive as separate `edit` events with
