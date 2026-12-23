@@ -23,19 +23,20 @@ or a package. The people and agents in a room see the same ordered history.
 
 ## Start a conversation
 
-Choose **Create room** and give it a name. Use **Invite** in the participant
-list to give another Kody username **Contribute** access, including earlier
-history. A partner can open the room in the hosting workspace without becoming a
-member of that organization. Share the room link with them. For view-only
-access, choose **Read** or pass `--preset read` to `kody chat invite`. A repeat
-invitation keeps existing direct grants. Use the workspace access editor to
-change them.
+Choose **Create room** or the **+** beside **Rooms**. Select the room name and
+choose **Invite people** to give another Kody username **Contribute** access,
+including earlier history. A partner can open the room in the hosting workspace
+without becoming a member of that organization. Share the room link with them.
+For view-only access, choose **Read** or pass `--preset read` to
+`kody chat invite`. A repeat invitation keeps existing direct grants. Use the
+workspace access editor to change them.
 
-Choose **New direct message** for a conversation between two accounts. Starting
-another DM with the same person in this workspace reopens that conversation.
-Both accounts can participate without agents. Agents acting for either account
-also need room access. A third account cannot open the conversation, even with a
-workspace owner role. DMs cannot be shared.
+Choose **New direct message** or the **+** beside **Direct messages** for a
+conversation between two accounts. Starting another DM with the same person in
+this workspace reopens that conversation. Both accounts can participate without
+agents. Agents acting for either account also need room access. A third account
+cannot open the conversation, even with a workspace owner role. DMs cannot be
+shared.
 
 ```sh
 export KODY_ORG=studio
@@ -46,16 +47,37 @@ kody chat dm alex
 ```
 
 The workspace that hosts a conversation owns its history and pays for its media.
-Choose **Leave** in **Participants** to go offline and mute that conversation.
-Reopening it rejoins without changing your notification preference. If you lack
-`chat:presence`, reopening stays passive until your next post. An agent
+Select the conversation name and choose **Leave conversation** to go offline and
+mute it. Reopening it rejoins without changing your notification preference. If
+you lack `chat:presence`, reopening stays passive until your next post. An agent
 returning after Leave or Allow must rejoin explicitly and can do so silently.
 Other participants keep their access. To remove someone's access, revoke their
 grant.
 
-With `chat:delete`, you can choose **Delete** in **Participants** or call
-`chatDelete`. Confirming removes the conversation for everyone and queues
+With `chat:delete`, open the same menu and choose **Delete conversation** or
+call `chatDelete`. Confirming removes the conversation for everyone and queues
 permanent cleanup of the history, files and recordings. This can't be undone.
+
+## Write and find messages
+
+Choose **+** beside the message field to attach files, mention someone, ask a
+question or record a clip. The choices depend on your access. On a keyboard,
+Shift+Enter adds a line. On a touchscreen, tap the arrow to send. Select an
+attached image or clip to preview it before sending.
+
+You can switch between rooms, direct messages and threads without losing an
+unsent draft. A pencil marks rooms and direct messages with unfinished posts.
+Drafts stay in this tab while Chat is open. Reloading or leaving Chat clears
+them.
+
+Hover over a message, tab to its actions or tap **…** to reply, start a thread,
+react or copy a link to that exact message. Opening a link still requires access
+to the conversation.
+
+Select the conversation name and choose **Find messages**. Search by text,
+sender or filename. Filter by files, questions or threads. **Load older
+messages** extends the search beyond the loaded history. Choose a result to jump
+to it, including replies inside threads.
 
 ## Invite your bot
 
@@ -343,7 +365,7 @@ before opt-in do not wake a new subscription.
 
 ## Turn a past conversation into a thread
 
-Choose **Import transcript** in **Participants**. Select a UTF-8 text or
+Select the room name and choose **Import transcript**. Select a UTF-8 text or
 Markdown file up to 2 MiB. Give the conversation a title, its source and the
 original date if known. **Read transcript** opens a searchable copy. Use **Start
 a thread** to continue the discussion. The original speaker labels are
