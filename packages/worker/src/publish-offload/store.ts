@@ -1,4 +1,5 @@
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
+import { retryR2PlatformErrors } from '@kody-internal/shared/r2-retry.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	assertNever,
@@ -330,10 +331,18 @@ export async function sealPublishBuild(input: {
 			timeoutMs: outboundTimeoutMs.r2,
 			clock: input.clock,
 		},
-		() =>
-			input.bucket.put(publishBuildDocumentKey(input.buildId, sha256), body, {
-				httpMetadata: { contentType: 'application/json' },
-			}),
+		(signal) =>
+			retryR2PlatformErrors(
+				() =>
+					input.bucket.put(
+						publishBuildDocumentKey(input.buildId, sha256),
+						body,
+						{
+							httpMetadata: { contentType: 'application/json' },
+						},
+					),
+				{ signal },
+			),
 	)
 	const result = await withDeadline(
 		{
@@ -401,7 +410,11 @@ async function deletePrefix(bucket: R2Bucket, prefix: string) {
 	do {
 		const page = await withDeadline(
 			{ label: 'publish_build_blobs.list', timeoutMs: outboundTimeoutMs.r2 },
-			() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
+			(signal) =>
+				retryR2PlatformErrors(
+					() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
+					{ signal },
+				),
 		)
 		const keys = page.objects.map((object) => object.key)
 		if (keys.length > 0) {
@@ -410,7 +423,8 @@ async function deletePrefix(bucket: R2Bucket, prefix: string) {
 					label: 'publish_build_blobs.delete',
 					timeoutMs: outboundTimeoutMs.r2,
 				},
-				() => bucket.delete(keys),
+				(signal) =>
+					retryR2PlatformErrors(() => bucket.delete(keys), { signal }),
 			)
 		}
 		cursor = page.truncated ? page.cursor : undefined
@@ -496,12 +510,16 @@ export async function readPublishBuildDocument(input: {
 	if (!sha256) return { kind: 'missing' as const }
 	const text = await withDeadline(
 		{ label: 'publish_build_document.get', timeoutMs: outboundTimeoutMs.r2 },
-		async () => {
-			const object = await input.bucket.get(
-				publishBuildDocumentKey(input.row.id, sha256),
-			)
-			return object ? await object.text() : null
-		},
+		(signal) =>
+			retryR2PlatformErrors(
+				async () => {
+					const object = await input.bucket.get(
+						publishBuildDocumentKey(input.row.id, sha256),
+					)
+					return object ? await object.text() : null
+				},
+				{ signal },
+			),
 	)
 	if (text === null) return { kind: 'missing' as const }
 	return parseJsonText(text)

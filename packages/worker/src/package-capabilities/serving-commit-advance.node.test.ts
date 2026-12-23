@@ -529,7 +529,7 @@ test.each([
 	'revoked mapping',
 	'different credential',
 	'existing mapping',
-	'pending owner approval',
+	'pending system approval',
 	'ambiguous',
 	'new credential',
 	'policy changed during proof',
@@ -656,7 +656,7 @@ test.each([
 		now,
 		scenario,
 	)
-	if (scenario === 'pending owner approval')
+	if (scenario === 'pending system approval')
 		await db
 			.prepare(
 				`INSERT INTO legacy_credential_migration_approvals
@@ -810,13 +810,11 @@ test.each([
 		if (!(await advance())) await site.approveLive()
 		await site.expectEveryoneOn('commit-b')
 	}
-	const query = (sql: string) => db.prepare(sql).all()
-	const mappings = () =>
-		query(
-			'SELECT id, credential_ids_json, grandfathered_json FROM credential_mappings',
-		)
+	const mappingSql =
+		'SELECT id, credential_ids_json, grandfathered_json FROM credential_mappings'
+	const marker = { hosts: [host], inject, revision: 'commit-b' }
+	const mappings = () => db.prepare(mappingSql).all()
 	const approvals: Partial<Record<typeof scenario, Array<string>>> = {
-		'pending owner approval': ['mail'],
 		'removed mapping': ['mail'],
 		'previously removed mapping': ['mail'],
 		'previously changed mapping': ['mail'],
@@ -846,6 +844,7 @@ test.each([
 			'exact name among compatible references',
 			'already declared',
 			'providerless Key',
+			'pending system approval',
 			'renamed need',
 			'unique need mode',
 		].includes(scenario)
@@ -856,7 +855,7 @@ test.each([
 			{
 				id: expect.any(String),
 				credential_ids_json: '["legacy-mail"]',
-				grandfathered_json: JSON.stringify({ hosts: [host], inject }),
+				grandfathered_json: JSON.stringify(marker),
 			},
 		])
 		const audited = (await readServingMappingAudit(db)).results

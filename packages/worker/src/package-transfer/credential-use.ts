@@ -122,6 +122,7 @@ type MappingRow = {
 	person_user_id: string
 	enablement_id: string
 	credential_ids_json: string
+	grandfathered_json: string | null
 }
 
 function parseDependencies(json: string): Array<Dependency> | null {
@@ -203,7 +204,7 @@ class CredentialScanMetadataDeadline extends Error {}
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 18
+export const credentialUseScannerVersion = 19
 const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -430,7 +431,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 		'enablement_id',
 	] as const
 	const mappings = await rows<MappingRow>(
-		`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
+		`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json, grandfathered_json
 			 FROM credential_mappings
 			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))`,
 		[input.ownerId, packageIdsJson],
@@ -775,6 +776,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 					row.person_user_id,
 					row.enablement_id,
 					row.credential_ids_json,
+					row.grandfathered_json,
 				]),
 				keys: (packageKeys.get(pkg.id) ?? []).map((key) => [
 					key.id,
@@ -963,9 +965,9 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 						const layers = ownMappings.filter(
 							(row) => row.need_key === need.key,
 						)
+						const orgRow = layers.find((row) => row.target === 'org')
 						const org = parseCredentialMappingIds(
-							layers.find((row) => row.target === 'org')?.credential_ids_json ??
-								'',
+							orgRow?.credential_ids_json ?? '',
 						)
 						const personDefaults = new Map(
 							layers
@@ -992,6 +994,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 									[...scope.credentials, ...(keys.get(needPackageId) ?? [])],
 									{
 										org,
+										grandfatheredJson: orgRow?.grandfathered_json ?? undefined,
 										mine: personDefaults.get(scope.personId),
 										trigger: scope.enablementId
 											? overrides.get(scope.enablementId)

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { ControlTooltip } from '../components/tooltip.tsx'
 import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
@@ -935,6 +936,11 @@ export function RecordTable(props: RecordTableProps) {
 		const emptyControlsCss = gridEmpty
 			? { visibility: 'hidden' as const }
 			: undefined
+		const dataControls =
+			gridEmpty && !props.toolbar ? undefined : props.dataControls
+		// The count pushes the icons to the right edge. Without one, the first
+		// icon control does.
+		const iconGroupMargin = props.countLabel ? undefined : 'auto'
 		const controls =
 			props.toolbar ||
 			props.countLabel ||
@@ -969,62 +975,71 @@ export function RecordTable(props: RecordTableProps) {
 						/>
 					) : null}
 
-					{props.dataControls && !(gridEmpty && !props.toolbar) ? (
-						<div
-							inert={gridEmpty}
-							css={[{ display: 'contents' }, emptyControlsCss]}
-						>
-							<RecordTableDataControls
-								model={model}
-								iconOnly={props.compactToolbar}
-								columns={props.columns}
-								options={props.dataControls}
-							/>
-						</div>
-					) : null}
 					{props.countLabel ? (
 						<p css={countCss} data-busy={props.busy ? 'true' : undefined}>
 							{props.countLabel}
 						</p>
 					) : null}
-					<Button
-						hidden={virtualMode || (gridEmpty && !props.toolbar)}
-						inert={gridEmpty}
-						type="button"
-						variant="secondary"
-						size="sm"
-						iconOnly
-						data-stack-toggle=""
-						aria-label="Stack rows"
-						aria-pressed={stacked}
-						title={stacked ? 'Show table rows' : 'Stack rows'}
-						onClick={() => setStacked((value) => !value)}
-						css={{
-							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display:
-								virtualMode || (gridEmpty && !props.toolbar)
-									? 'none'
-									: undefined,
-							...emptyControlsCss,
-							'&[aria-pressed="true"]': {
-								backgroundColor: colors.primarySoftest,
-							},
-						}}
-					>
-						<svg
-							width="16"
-							height="16"
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							aria-hidden="true"
+					{dataControls ? (
+						<div
+							inert={gridEmpty}
+							css={[{ marginInlineStart: iconGroupMargin }, emptyControlsCss]}
 						>
-							<rect x="1.5" y="2" width="13" height="12" rx="1" />
-							<path
-								d={stacked ? 'M1.5 6h13M1.5 10h13' : 'M1.5 6h13M6 6v8M10.5 6v8'}
+							<RecordTableDataControls
+								model={model}
+								compact={props.compactToolbar}
+								columns={props.columns}
+								options={dataControls}
 							/>
-						</svg>
-					</Button>
+						</div>
+					) : null}
+					<ControlTooltip
+						trigger={
+							<Button
+								hidden={virtualMode || (gridEmpty && !props.toolbar)}
+								inert={gridEmpty}
+								type="button"
+								variant="ghost"
+								size="sm"
+								iconOnly
+								data-stack-toggle=""
+								aria-label="Stack rows"
+								aria-pressed={stacked}
+								onClick={() => setStacked((value) => !value)}
+								css={{
+									marginInlineStart: dataControls ? undefined : iconGroupMargin,
+									display:
+										virtualMode || (gridEmpty && !props.toolbar)
+											? 'none'
+											: undefined,
+									...emptyControlsCss,
+									'&[aria-pressed="true"]': {
+										backgroundColor: colors.primarySoftest,
+									},
+								}}
+							>
+								<svg
+									width="16"
+									height="16"
+									viewBox="0 0 16 16"
+									fill="none"
+									stroke="currentColor"
+									aria-hidden="true"
+								>
+									<rect x="1.5" y="2" width="13" height="12" rx="1" />
+									<path
+										d={
+											stacked
+												? 'M1.5 6h13M1.5 10h13'
+												: 'M1.5 6h13M6 6v8M10.5 6v8'
+										}
+									/>
+								</svg>
+							</Button>
+						}
+					>
+						{stacked ? 'Show table rows' : 'Stack rows'}
+					</ControlTooltip>
 					{/*
 					 * Out of flow, so announcing the refetch costs no layout.
 					 * Polite because this narrates something the reader started;

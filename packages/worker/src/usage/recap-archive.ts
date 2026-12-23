@@ -20,6 +20,7 @@
  * prefixes for every year ({@link deleteRecapArchiveForSubject}).
  */
 
+import { retryR2PlatformErrors } from '@kody-internal/shared/r2-retry.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -285,12 +286,13 @@ export async function archiveRecapDays(input: {
 		try {
 			for (const object of slice) {
 				written.push(object.key)
-				await withDeadline(
-					{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
-					() =>
-						input.bucket.put(object.key, `${object.lines.join('\n')}\n`, {
-							httpMetadata: { contentType: 'application/x-ndjson' },
-						}),
+				await putArchiveObject(
+					input.bucket,
+					object.key,
+					`${object.lines.join('\n')}\n`,
+					{
+						httpMetadata: { contentType: 'application/x-ndjson' },
+					},
 				)
 			}
 		} finally {
@@ -309,24 +311,18 @@ export async function archiveRecapDays(input: {
 		result.objectsWritten += slice.length - orphaned.length
 		const lastKey = slice.at(-1)?.key
 		if (lastKey && slice.length < writable.length) {
-			await withDeadline(
-				{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
-				() =>
-					input.bucket.put(
-						dayProgressKey(day),
-						JSON.stringify({ afterKey: lastKey }),
-					),
+			await putArchiveObject(
+				input.bucket,
+				dayProgressKey(day),
+				JSON.stringify({ afterKey: lastKey }),
 			)
 			result.pendingDay = day
 			break
 		}
-		await withDeadline(
-			{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
-			() =>
-				input.bucket.put(
-					dayDoneKey(day),
-					JSON.stringify({ objects: built.length, rows: rows.length }),
-				),
+		await putArchiveObject(
+			input.bucket,
+			dayDoneKey(day),
+			JSON.stringify({ objects: built.length, rows: rows.length }),
 		)
 		if (progress) {
 			await withDeadline(
@@ -337,6 +333,19 @@ export async function archiveRecapDays(input: {
 		result.daysCompleted.push(day)
 	}
 	return result
+}
+
+async function putArchiveObject(
+	bucket: RecapArchiveBucket,
+	key: string,
+	body: string,
+	options?: R2PutOptions,
+) {
+	await withDeadline(
+		{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+		(signal) =>
+			retryR2PlatformErrors(() => bucket.put(key, body, options), { signal }),
+	)
 }
 
 async function deleteKeys(bucket: RecapArchiveBucket, keys: Array<string>) {

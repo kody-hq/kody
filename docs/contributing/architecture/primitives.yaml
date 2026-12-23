@@ -858,6 +858,7 @@ primitives:
       - packages/backup-control-plane/
       - packages/worker/src/dr/
       - packages/shared/src/backup-
+      - packages/shared/src/r2-retry.ts
       - tools/ci/backup-
       - tools/disaster-recovery/
     docs:

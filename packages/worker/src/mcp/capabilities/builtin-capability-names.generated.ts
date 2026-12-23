@@ -63,6 +63,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminJobRunObservabilityReset',
 	'adminLegacyCredentialMigrationPreview',
 	'adminLegacyCredentialUsage',
+	'adminLegacyMigrationRollbackCleanup',
 	'adminLegacyPlaceholderFleetAudit',
 	'adminListedPackageCredentialUseDetail',
 	'adminMailboxMaintenance',

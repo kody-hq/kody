@@ -248,6 +248,18 @@ test('backfill walks a bounded org/time range and persists mapping decisions', a
 		'{"needKey":"other"}',
 		day + '01Z',
 	)
+	insert.run(
+		'auto-bind',
+		'org',
+		'credential.mapping.update',
+		'package',
+		JSON.stringify({
+			needKey: 'system',
+			reason: 'legacy_migration_grandfathered',
+			padding: 'x'.repeat(17_000),
+		}),
+		day + '04Z',
+	)
 	for (let i = 0; i < 100; i++) {
 		insert.run(
 			'noise-' + i,
@@ -264,7 +276,7 @@ test('backfill walks a bounded org/time range and persists mapping decisions', a
 		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
 			complete: false,
 			scanned: 65,
-			cursor: '2025-01-01T01:00:00.061Z',
+			cursor: '2025-01-01T01:00:00.060Z',
 		})
 		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
 			complete: false,
@@ -291,7 +303,7 @@ test('backfill walks a bounded org/time range and persists mapping decisions', a
 		vi.setSystemTime(new Date('2025-01-03T00:00:03Z'))
 		expect(await backfillCredentialMappingHistory(env, 'org')).toMatchObject({
 			complete: false,
-			scanned: 39,
+			scanned: 40,
 		})
 		app
 			.prepare(`INSERT INTO org_audit_outbox (id,org_id,payload_json,created_at)

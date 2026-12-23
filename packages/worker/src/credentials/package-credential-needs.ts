@@ -62,7 +62,13 @@ function resolveNeedForCaller(
 	const resolution = resolveDeclaredCredentialNeed(
 		need,
 		usable,
-		{ mine: layer('mine'), org: layer('org') },
+		{
+			mine: layer('mine'),
+			org: layer('org'),
+			grandfatheredJson: rows.find(
+				(row) => row.needKey === need.key && row.target.target === 'org',
+			)?.grandfatheredJson,
+		},
 		isPublisher,
 	)
 	const stored = resolution.mapping

@@ -53,6 +53,7 @@ export async function scanLegacyPlaceholderSites(
 export async function findExactServingRollback(input: {
 	env: Env
 	source: EntitySourceRow
+	nextCommit?: string
 	files: Record<string, string>
 }) {
 	const { source } = input
@@ -86,6 +87,13 @@ export async function findExactServingRollback(input: {
 			!publishedSourceSnapshotFilesMatch(prior, input.files)
 		)
 			return { kind: 'no_match' } as const
+		const direction = await readLegacyMigrationEvidence({
+			...input,
+			nextCommit: input.nextCommit ?? '',
+		})
+		if (direction.status !== 'compared' || !direction.complete)
+			return { kind: 'unavailable' } as const
+		if (direction.needKeys.length > 0) return { kind: 'no_match' } as const
 		return { kind: 'match', commit: history.previous_serving_commit } as const
 	} catch (error) {
 		reportHandledError('legacy-placeholder-publish-rollback', error)
