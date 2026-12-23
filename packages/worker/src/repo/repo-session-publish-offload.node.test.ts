@@ -1215,7 +1215,11 @@ test.each([
 					? [
 							{
 								credential_ids_json: '["legacy-mail"]',
-								grandfathered_json: JSON.stringify({ hosts: [host], inject }),
+								grandfathered_json: JSON.stringify({
+									hosts: [host],
+									inject,
+									revision: commit,
+								}),
 							},
 						]
 					: [],
