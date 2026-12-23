@@ -12,7 +12,7 @@ import {
 	type WalkthroughHostSlot,
 } from '#universal/walkthrough-hosts.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
+import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 
 /**
  * Story setup for the How Kody works transcript and the homepage loop.
@@ -164,7 +164,7 @@ const selectCss = {
 	margin: `0 ${spacing.xs}`,
 	padding: `${spacing.xs} calc(${spacing.sm} + ${spacing.md}) ${spacing.xs} ${spacing.lg}`,
 	border: `1px solid ${colors.border}`,
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	backgroundColor: colors.surface,
 	color: colors.text,
 	font: 'inherit',

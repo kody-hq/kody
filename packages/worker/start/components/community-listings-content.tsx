@@ -37,7 +37,7 @@ import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	visuallyHiddenCss,
-	getSquircleCss,
+	getControlCornerCss,
 } from '#universal/styles/style-primitives.ts'
 
 /**
@@ -463,7 +463,7 @@ const categoryNavCss = {
 		minHeight: '44px',
 		backgroundColor: colors.surface,
 		border: `1.5px solid ${colors.border}`,
-		...getSquircleCss('sm'),
+		...getControlCornerCss('sm'),
 		padding: `${spacing.xs} ${spacing.md}`,
 	},
 } satisfies CSSObject
@@ -528,7 +528,7 @@ const sortGroupCss = {
 	alignItems: 'stretch',
 	backgroundColor: colors.surface,
 	border: `1.5px solid ${colors.border}`,
-	...getSquircleCss('md'),
+	...getControlCornerCss('md'),
 	padding: spacing.xs,
 } satisfies CSSObject
 
@@ -538,7 +538,7 @@ const sortLinkCss = {
 	justifyContent: 'center',
 	minHeight: '44px',
 	padding: `${spacing.xs} ${spacing.md}`,
-	...getSquircleCss('sm'),
+	...getControlCornerCss('sm'),
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 	fontWeight: 650,

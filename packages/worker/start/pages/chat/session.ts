@@ -3,7 +3,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { chatAction, readChat } from '#start/server/chat'
+import { chatAction } from '#start/server/chat'
 import {
 	chatEventSchema,
 	chatParticipantSchema,
@@ -15,6 +15,7 @@ import {
 	type ChatParticipant,
 	type ChatSnapshot,
 } from '#universal/kody-chat.ts'
+import { readChatPage } from './read.ts'
 
 export async function performChatAction(orgSlug: string, action: ChatAction) {
 	const result: ChatActionResult = await chatAction({
@@ -246,8 +247,11 @@ export class ChatSession {
 	}
 
 	async readThread(thread_id: number, before?: number): Promise<ChatSnapshot> {
-		return readChat({
-			data: { orgSlug: this.orgSlug, room_id: this.roomId, thread_id, before },
+		return readChatPage({
+			orgSlug: this.orgSlug,
+			room_id: this.roomId,
+			thread_id,
+			before,
 		})
 	}
 
@@ -475,13 +479,11 @@ export class ChatSession {
 	// A notification or reply can point far outside the loaded history. Fetch
 	// just that message, without advancing either the live or the seen cursor.
 	async readMessage(sequence: number) {
-		const page: ChatSnapshot = await readChat({
-			data: {
-				orgSlug: this.orgSlug,
-				room_id: this.roomId,
-				after: sequence - 1,
-				limit: 1,
-			},
+		const page = await readChatPage({
+			orgSlug: this.orgSlug,
+			room_id: this.roomId,
+			after: sequence - 1,
+			limit: 1,
 		})
 		const message = page.events[0]
 		if (message?.type !== 'message' || message.sequence !== sequence)
@@ -494,8 +496,10 @@ export class ChatSession {
 	async loadOlder() {
 		const before = this.state.snapshot.events[0]?.sequence
 		if (!before || !this.state.snapshot.hasMore) return
-		const page: ChatSnapshot = await readChat({
-			data: { orgSlug: this.orgSlug, room_id: this.roomId, before },
+		const page = await readChatPage({
+			orgSlug: this.orgSlug,
+			room_id: this.roomId,
+			before,
 		})
 		const current = this.state.snapshot
 		if (current.events[0]?.sequence !== before) return
@@ -545,15 +549,15 @@ export class ChatSession {
 				const after = previous.cursor
 				const target = this.target
 				this.readTimer = setTimeout(failed, replayMs)
-				const page: ChatSnapshot = await readChat({
-					signal,
-					data: {
+				const page = await readChatPage(
+					{
 						orgSlug: this.orgSlug,
 						room_id: this.roomId,
 						after,
 						limit: 100,
 					},
-				})
+					signal,
+				)
 				if (signal.aborted) return
 				clearTimeout(this.readTimer)
 				this.readTimer = undefined

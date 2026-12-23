@@ -1,6 +1,6 @@
 import type { CSSObject } from '@emotion/react'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
-import { getSquircleCss } from '#universal/styles/style-primitives.ts'
+import { getControlCornerCss } from '#universal/styles/style-primitives.ts'
 export const dialogCss: CSSObject = {
 	padding: 0,
 	width: 'min(720px, calc(100vw - 24px))',
@@ -50,7 +50,7 @@ export const footerCss: CSSObject = {
 	flexWrap: 'wrap',
 }
 export const compactSelectCss: CSSObject = {
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	border: `1px solid ${colors.border}`,
 	padding: `${spacing.xs} ${spacing.sm}`,
 	background: 'transparent',

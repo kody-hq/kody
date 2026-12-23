@@ -58,7 +58,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	getSquircleCss,
+	getControlCornerCss,
 	packageDetailPageCss,
 	proseCss,
 } from '#universal/styles/style-primitives.ts'
@@ -1114,7 +1114,7 @@ const openButtonCss = {
 	minHeight: 0,
 	boxSizing: 'border-box',
 	padding: `0 ${spacing.sm}`,
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	border: 0,
 	boxShadow: 'none',
 	'&:not(:disabled):hover, &:not(:disabled):active': {

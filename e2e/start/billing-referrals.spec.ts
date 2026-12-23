@@ -11,7 +11,8 @@ test('Billing shows the plan before loading the referral panel', async ({
 		username: `billing-referrals-${id}`,
 		password: 'billing-referrals-e2e-password',
 	})
-	await page.setViewportSize({ width: 1280, height: 280 })
+	// Short enough that the referral panel starts below the fold.
+	await page.setViewportSize({ width: 1280, height: 160 })
 	await page.goto(`/@${user.username}/-/billing`)
 	await waitForClientHydration(page)
 

@@ -19,7 +19,8 @@ test('Integrations loads the built-in catalog when it comes into view', async ({
 		if (isCatalogRead(request.url())) reads.push(request.method())
 	})
 
-	await page.setViewportSize({ width: 1280, height: 280 })
+	// Short enough that the catalog starts past its preload margin.
+	await page.setViewportSize({ width: 1280, height: 160 })
 	await page.goto(`/@${user.username}/-/integrations`)
 	await waitForClientHydration(page)
 	await expect(

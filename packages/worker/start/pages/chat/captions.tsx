@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { createContext, useContext, useRef, useState } from 'react'
-import { readChatStreamPart } from '#start/server/chat'
 import type { ChatCue, ChatEvent } from '#universal/kody-chat.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Button } from '../../components/button.tsx'
@@ -8,6 +7,7 @@ import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { useLayoutMeasure } from '../../lib/primitives.ts'
 import { MentionName } from './mention-name.tsx'
+import { readStreamPart } from './read.ts'
 import { bottomPosition } from './scroll.ts'
 import { actorDetails, ChatError, clipped, muted } from './shared.tsx'
 
@@ -88,8 +88,11 @@ export function Captions({
 		browse?.(event)
 		setPending(true)
 		try {
-			const previous = await readChatStreamPart({
-				data: { orgSlug, room_id: roomId, stream_id: event.streamId, from },
+			const previous = await readStreamPart({
+				orgSlug,
+				room_id: roomId,
+				stream_id: event.streamId,
+				from,
 			})
 			if (
 				!previous?.cues ||

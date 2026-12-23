@@ -63,10 +63,6 @@ export const blogTechnicalThemeCss = {
 		pointerEvents: 'none' as const,
 		background: `light-dark(${readingPanel(88)}, ${readingPanel(82)})`,
 		borderRadius: radius.card,
-		'@supports (corner-shape: squircle)': {
-			borderRadius: '1.75rem',
-			cornerShape: 'squircle',
-		},
 		[mq.mobile]: {
 			insetInline: '0.5rem',
 		},

@@ -44,7 +44,7 @@ import {
 import {
 	descriptionCss,
 	hoverMq,
-	getSquircleCss,
+	getControlCornerCss,
 } from '#universal/styles/style-primitives.ts'
 import { warningOffersCredits } from '#universal/compute-overage.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
@@ -281,7 +281,7 @@ const usageTipButtonCss: CSSObject = {
 	height: '1.75rem',
 	padding: 0,
 	border: 'none',
-	...getSquircleCss('xs'),
+	...getControlCornerCss('xs'),
 	background: 'transparent',
 	color: colors.textMuted,
 	cursor: 'pointer',
