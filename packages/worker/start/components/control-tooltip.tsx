@@ -8,10 +8,12 @@ export function ControlTooltip({
 	trigger,
 	children,
 	forceOpen,
+	side = 'bottom',
 }: {
 	trigger: ReactElement
 	children: ReactNode
 	forceOpen?: boolean
+	side?: 'bottom' | 'right'
 }) {
 	const [open, setOpen] = useState(false)
 	return (
@@ -22,8 +24,8 @@ export function ControlTooltip({
 			<BaseTooltip.Trigger render={trigger} delay={350} />
 			<BaseTooltip.Portal>
 				<BaseTooltip.Positioner
-					side="bottom"
-					sideOffset={6}
+					side={side}
+					sideOffset={side === 'right' ? 14 : 6}
 					css={overlayPositionerCss}
 				>
 					<BaseTooltip.Popup

@@ -32,7 +32,7 @@ export type UserAvatarProps = {
 	 * class is registered after its caller's, so a caller's descendant rule
 	 * silently loses to whatever is declared here.
 	 */
-	variant?: 'plain' | 'well'
+	variant?: 'plain' | 'well' | 'tile'
 }
 
 function intrinsicUserAvatarSize(size: UserAvatarSize) {
@@ -76,19 +76,36 @@ export function UserAvatar(props: UserAvatarProps) {
 	const { displayName, avatarUrl, size, testId, variant } = props
 	const initial = displayName.trim().charAt(0).toUpperCase() || '?'
 	const well = variant === 'well'
+	const tile = variant === 'tile'
 	const intrinsic = intrinsicUserAvatarSize(size)
 	const sizeStyle = {
 		...avatarFaceSizeCss({ size, well }),
-		borderRadius: radius.full,
+		borderRadius: tile ? radius.xl : radius.full,
 		flexShrink: '0',
 		boxSizing: 'border-box' as const,
 		...(well ? { border: `1px solid ${colors.border}` } : {}),
 	}
 	const fill = well ? colors.surface : colors.primarySoftest
+	const tint = props.tint
+	const initials = !tint
+		? {
+				backgroundColor: fill,
+				color: well ? colors.primaryText : colors.textMuted,
+			}
+		: tile
+			? {
+					backgroundColor: `color-mix(in srgb, ${tint} 86%, ${colors.logoWellInk})`,
+					color: colors.onScrim,
+				}
+			: {
+					backgroundColor: `color-mix(in srgb, ${tint} 16%, ${colors.surface})`,
+					color: `color-mix(in srgb, ${tint} 45%, ${colors.text})`,
+				}
 
 	return avatarUrl ? (
 		<img
 			src={avatarUrl}
+			loading={tile ? 'lazy' : undefined}
 			alt=""
 			width={intrinsic}
 			height={intrinsic}
@@ -109,16 +126,9 @@ export function UserAvatar(props: UserAvatarProps) {
 				display: 'inline-flex',
 				alignItems: 'center',
 				justifyContent: 'center',
-				backgroundColor: props.tint
-					? `color-mix(in srgb, ${props.tint} 16%, ${colors.surface})`
-					: fill,
-				color: props.tint
-					? `color-mix(in srgb, ${props.tint} 45%, ${colors.text})`
-					: well
-						? colors.primaryText
-						: colors.textMuted,
-				fontFamily: well ? typography.fontFamilyDisplay : undefined,
-				fontWeight: well ? 700 : typography.fontWeight.semibold,
+				...initials,
+				fontFamily: well || tile ? typography.fontFamilyDisplay : undefined,
+				fontWeight: well || tile ? 700 : typography.fontWeight.semibold,
 				lineHeight: 1,
 				userSelect: 'none',
 			}}

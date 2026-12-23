@@ -11,7 +11,8 @@ const stubs: Record<string, string> = {
 	'@tanstack/react-router': `export * from '@tanstack/react-router';export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
 	'__root.tsx': `export function useShellData(){return {session:{username:'jane',email:'jane@example.com',roles:[],organizations:[],featureFlags:{}}}}`,
 	'workspace-layout-policy.ts': `export function workspaceLayoutNavigation(){return {rail:'workspace'}}`,
-	'account-management-components.tsx': `import{ExperimentBadge}from'./packages/worker/start/components/experiment-badge.tsx';export const noticeCardCss={};export function ShellWorkspaceSwitcher(){return <div style={{height:48,padding:'0 16px'}}><span>J</span><span data-rail-label>@jane</span></div>}export function ShellNavigation(){return <nav data-account-nav><a href="#" style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px'}}><svg data-testid="rail-icon" width="16" height="16"><path d="M0 0h16v16H0z"/></svg><span data-rail-label>Overview</span></a><a href="#execution-contexts"><span data-rail-label>Execution contexts</span><ExperimentBadge id="experiment-rail"/></a></nav>}`,
+	'organization-rail.tsx': `export const organizationRailWidth=60,organizationRailMq='@media(min-width:1280px)';export function OrganizationRail(){return null}export function OrganizationTitle(){return null}`,
+	'account-management-components.tsx': `export function pageRail(){return {workspaceSwitcher:{organizations:[]}}}import{ExperimentBadge}from'./packages/worker/start/components/experiment-badge.tsx';export const noticeCardCss={};export function ShellWorkspaceSwitcher(){return <div style={{height:48,padding:'0 16px'}}><span>J</span><span data-rail-label>@jane</span></div>}export function ShellNavigation(){return <nav data-account-nav><a href="#" style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px'}}><svg data-testid="rail-icon" width="16" height="16"><path d="M0 0h16v16H0z"/></svg><span data-rail-label>Overview</span></a><a href="#execution-contexts"><span data-rail-label>Execution contexts</span><ExperimentBadge id="experiment-rail"/></a></nav>}`,
 	'account-management-link-nav.tsx': `export const accountManagementNarrowMq='@media(max-width:600px)'`,
 	'brand-context-menu.tsx': `export function BrandContextMenu({children}){return children}`,
 	'demo-indicator.tsx': `export function DemoIndicator(){return null}`,
@@ -40,7 +41,7 @@ test.beforeAll(async () => {
 					builder.onResolve(
 						{
 							filter:
-								/^(?:@tanstack\/react-router)$|(?:__root\.tsx|workspace-layout-policy\.ts|account-management-components\.tsx|account-management-link-nav\.tsx|workspace-uploads\.tsx|brand-context-menu\.tsx|demo-indicator\.tsx|org-switcher\.tsx|commands\/provider\.tsx|site-link\.tsx)$/,
+								/^(?:@tanstack\/react-router)$|(?:__root\.tsx|workspace-layout-policy\.ts|organization-rail\.tsx|account-management-components\.tsx|account-management-link-nav\.tsx|workspace-uploads\.tsx|brand-context-menu\.tsx|demo-indicator\.tsx|org-switcher\.tsx|commands\/provider\.tsx|site-link\.tsx)$/,
 						},
 						(args) =>
 							args.namespace === 'stub'

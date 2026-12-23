@@ -10,6 +10,7 @@ import { useShellData } from '../routes/__root.tsx'
 import { workspaceLayoutNavigation } from '../workspace-layout-policy.ts'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
 import {
+	pageRail,
 	ShellNavigation,
 	ShellWorkspaceSwitcher,
 } from '../pages/account-management-components.tsx'
@@ -18,6 +19,12 @@ import { BrandContextMenu } from './brand-context-menu.tsx'
 import { DemoIndicator } from './demo-indicator.tsx'
 import { GuestBanner } from '../pages/guest-banner.tsx'
 import { KodyMark } from './kody-mark.tsx'
+import {
+	OrganizationRail,
+	OrganizationTitle,
+	organizationRailMq,
+	organizationRailWidth,
+} from './organization-rail.tsx'
 import { AccountMenu } from './org-switcher.tsx'
 import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
@@ -50,6 +57,13 @@ export function WorkspaceLayout() {
 		chat ||
 		matches.some((match) => match.staticData.navigation?.item === 'files')
 	if (!navigation || !session) return <Outlet />
+	const shellRail = pageRail({ session, navigation })
+	const switcher = shellRail.workspaceSwitcher
+	// Guest access stays available in the list, but doesn't count as membership.
+	const tiles =
+		switcher &&
+		switcher.organizations.filter((org) => org.role !== null).length >= 3
+	const columns = `${rail.compact ? compactRailWidth : railWidth}px minmax(0, 1fr)`
 	const resources = (
 		<nav
 			aria-label="Resources"
@@ -124,6 +138,7 @@ export function WorkspaceLayout() {
 	)
 	const adminLink = session.roles.includes('admin') ? (
 		<div
+			data-rail-admin
 			css={{
 				flexShrink: 0,
 				padding: `${spacing.md} ${spacing.md}`,
@@ -160,7 +175,15 @@ export function WorkspaceLayout() {
 					data-workspace-files={fullPanel || undefined}
 					css={{
 						display: 'grid',
-						gridTemplateColumns: `${rail.compact ? 52 : 248}px minmax(0, 1fr)`,
+						gridTemplateColumns: columns,
+						...(tiles && {
+							[organizationRailMq]: {
+								gridTemplateColumns: `${organizationRailWidth}px ${columns}`,
+								'& [data-rail-switcher], & [data-rail-wordmark]': {
+									display: 'none',
+								},
+							},
+						}),
 						transition: 'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
 						'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
 						minHeight: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
@@ -171,6 +194,7 @@ export function WorkspaceLayout() {
 						},
 					}}
 				>
+					{tiles ? <OrganizationRail data={switcher} /> : null}
 					<aside
 						aria-label="Workspace navigation"
 						ref={rail.element}
@@ -183,15 +207,15 @@ export function WorkspaceLayout() {
 						data-rail-expanded={expanded || undefined}
 						css={{
 							position: 'sticky',
-							width: expanded ? 248 : 52,
+							width: expanded ? railWidth : compactRailWidth,
 							overflow: 'clip',
 							transition:
 								'width 240ms cubic-bezier(.22,1,.36,1), box-shadow 240ms ease',
-							// Keep the icon column centered in the narrow rail, including its flyout.
+							// Center the same icon column at either spacing scale, including its flyout.
 							'@media (min-width: 601px)': {
 								'&[data-rail-compact] > div': {
-									transform: 'translateX(-8px)',
-									width: 264,
+									transform: `translateX(calc(${railIconInset}px - ${spacing.md}))`,
+									width: `calc(${railWidth}px + ${spacing.md} - ${railIconInset}px)`,
 								},
 								'&[data-rail-compact] [data-rail-mode-bar]': {
 									paddingInline: spacing.md,
@@ -204,16 +228,15 @@ export function WorkspaceLayout() {
 									{ gap: 0 },
 								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"]':
 									{ paddingTop: 0, borderTop: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] :is(a,button)':
+								'&[data-rail-compact]:not([data-rail-expanded]) :is([aria-label="Resources"], [data-rail-admin], [data-account-nav]) :is(a,button,summary)':
 									{
-										width: 36,
 										boxSizing: 'border-box',
-										paddingInline: spacing.sm,
-										'& > span:first-of-type': {
-											display: 'flex',
-											flex: '0 0 16px',
-											justifyContent: 'center',
-										},
+										position: 'relative',
+										width: railIconWidth,
+										justifyContent: 'center',
+										paddingInline: 0,
+										// Hidden labels must not push the icon or a pinned app's larger mark off center.
+										'& > [data-rail-label]': { position: 'absolute' },
 									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] h2':
 									{ maxHeight: 0, margin: 0, overflow: 'hidden' },
@@ -221,22 +244,20 @@ export function WorkspaceLayout() {
 									{ paddingBlock: spacing.xs },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading] button':
 									{
-										width: 36,
-										minHeight: 36,
+										width: railIconWidth,
+										minHeight: railIconWidth,
 										padding: 2,
 										borderColor: 'transparent',
 										background: 'transparent',
 										borderRadius: 10,
-										'& > :first-child': { width: 30, height: 30, fontSize: 12 },
+										'& > :is(img, span):not([data-rail-label])': {
+											width: 30,
+											height: 30,
+											fontSize: 12,
+										},
 									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-section]':
 									{ maxHeight: 0, paddingTop: 0, paddingBottom: 0, opacity: 0 },
-								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav] :is(a, summary)':
-									{
-										width: 36,
-										boxSizing: 'border-box',
-										padding: `${spacing.sm} ${spacing.sm}`,
-									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav] details > div':
 									{
 										marginLeft: 0,
@@ -250,6 +271,25 @@ export function WorkspaceLayout() {
 										marginLeft: 0,
 									},
 							},
+							...(tiles && {
+								[organizationRailMq]: {
+									'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-header]':
+										{
+											paddingBlock: spacing.md,
+											'& [data-org-title], & [data-rail-tools] > :last-child': {
+												display: 'none',
+											},
+											'& [data-rail-tools]': {
+												opacity: 1,
+												transform: 'none',
+												pointerEvents: 'auto',
+												width: railIconWidth,
+												height: 38,
+												justifyContent: 'center',
+											},
+										},
+								},
+							}),
 							'& > div': {
 								transition: 'transform 240ms cubic-bezier(.22,1,.36,1)',
 							},
@@ -268,7 +308,7 @@ export function WorkspaceLayout() {
 							},
 							'& [data-account-nav-heading] button': {
 								paddingLeft: spacing.xs,
-								'& > :first-child': {
+								'& > :is(img, span):not([data-rail-label])': {
 									transition:
 										'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), font-size 240ms ease',
 								},
@@ -292,8 +332,11 @@ export function WorkspaceLayout() {
 								transition:
 									'opacity 140ms ease, transform 220ms cubic-bezier(.22,1,.36,1)',
 							},
-							'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mode-bar]':
-								{ opacity: 0, visibility: 'hidden', pointerEvents: 'none' },
+							'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mode-bar] [role=group]':
+								{
+									gridTemplateColumns: `${railIconWidth}px`,
+									'& > button:not(:first-of-type)': { display: 'none' },
+								},
 							'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-label]':
 								{
 									opacity: 0,
@@ -302,7 +345,7 @@ export function WorkspaceLayout() {
 								},
 							'@media(prefers-reduced-motion:reduce)': {
 								transition: 'none',
-								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :first-child, & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
+								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :is(img, span):not([data-rail-label]), & [data-rail-label], & [data-rail-section], & [data-account-nav] :is(a, summary), & [data-account-nav] :is(a, summary):hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
 									{ transition: 'none' },
 							},
 							top: 'var(--desktop-toolbar-height, 0px)',
@@ -378,7 +421,7 @@ export function WorkspaceLayout() {
 					>
 						<div
 							css={{
-								width: 248,
+								width: railWidth,
 								height: '100%',
 								minHeight: 0,
 								display: 'flex',
@@ -399,39 +442,44 @@ export function WorkspaceLayout() {
 									justifyContent: 'space-between',
 								}}
 							>
-								<BrandContextMenu>
-									<SiteLink
-										href="/"
-										aria-label="Kody home"
-										css={{
-											display: 'inline-flex',
-											alignItems: 'center',
-											gap: spacing.xs,
-											color: colors.text,
-											textDecoration: 'none',
-											font: `700 1.5rem/1 ${typography.fontFamilyDisplay}`,
-											letterSpacing: '-0.01em',
-										}}
-									>
-										<span
-											data-rail-mark
+								<div data-rail-wordmark css={{ display: 'flex' }}>
+									<BrandContextMenu>
+										<SiteLink
+											href="/"
+											aria-label="Kody home"
 											css={{
-												display: 'flex',
+												display: 'inline-flex',
 												alignItems: 'center',
-												justifyContent: 'center',
-												width: 36,
-												height: 28,
-												flexShrink: 0,
+												gap: spacing.xs,
+												color: colors.text,
+												textDecoration: 'none',
+												font: `700 1.5rem/1 ${typography.fontFamilyDisplay}`,
+												letterSpacing: '-0.01em',
 											}}
 										>
-											<KodyMark size={24} />
-										</span>
-										<span data-rail-label>Kody</span>
-									</SiteLink>
-								</BrandContextMenu>
+											<span
+												data-rail-mark
+												css={{
+													display: 'flex',
+													alignItems: 'center',
+													justifyContent: 'center',
+													width: railIconWidth,
+													height: 28,
+													flexShrink: 0,
+												}}
+											>
+												<KodyMark size={24} />
+											</span>
+											<span data-rail-label>Kody</span>
+										</SiteLink>
+									</BrandContextMenu>
+								</div>
+								{tiles ? <OrganizationTitle data={switcher} /> : null}
 								<div
+									data-rail-tools
 									data-rail-label
 									css={{
+										flexShrink: 0,
 										display: 'flex',
 										alignItems: 'center',
 										gap: spacing.xs,
@@ -447,7 +495,7 @@ export function WorkspaceLayout() {
 									/>
 								</div>
 							</div>
-							<ShellWorkspaceSwitcher navigation={navigation} />
+							{switcher ? <ShellWorkspaceSwitcher data={switcher} /> : null}
 							<div
 								className="fade-y fade-size-xs"
 								data-workspace-scroll
@@ -479,7 +527,7 @@ export function WorkspaceLayout() {
 												{adminLink}
 											</>
 										}
-										separateWorkspaceSwitcher
+										shellRail={shellRail}
 									/>
 								</WorkspaceGuideContext>
 								<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
@@ -493,7 +541,6 @@ export function WorkspaceLayout() {
 								data-rail-mode-bar
 								css={{
 									padding: spacing.sm,
-									transition: 'opacity 140ms ease, visibility 140ms',
 									flexShrink: 0,
 									borderTop: `1px solid ${colors.borderSubtle}`,
 									[accountManagementNarrowMq]: { display: 'none' },
@@ -525,14 +572,22 @@ export function WorkspaceLayout() {
 										variant="ghost"
 										size="xs"
 										ref={rail.toggle}
-										onClick={() => rail.setMode('compact')}
-										aria-label="Hide sidebar"
-										title="Keep sidebar compact"
-										aria-pressed={rail.mode === 'compact'}
+										{...(!expanded && rail.expandBehavior)}
+										onClick={() => rail.setMode(expanded ? 'compact' : 'show')}
+										aria-label={expanded ? 'Hide sidebar' : 'Expand sidebar'}
+										title={expanded ? 'Keep sidebar compact' : 'Expand sidebar'}
+										aria-pressed={
+											expanded ? rail.mode === 'compact' : undefined
+										}
 										css={sidebarModeButton}
 									>
-										{renderIcon('sidebar-collapse', { size: '12px' })}
-										<span data-rail-label>Hide</span>
+										{renderIcon(
+											expanded ? 'sidebar-collapse' : 'sidebar-expand',
+											{
+												size: expanded ? '12px' : '16px',
+											},
+										)}
+										{expanded ? <span data-rail-label>Hide</span> : null}
 									</Button>
 									<Button
 										variant="ghost"
@@ -579,7 +634,8 @@ export function WorkspaceLayout() {
 									content: '""',
 									position: 'absolute',
 									insetBlock: 0,
-									insetInlineStart: rail.compact && expanded ? 248 - 52 : 0,
+									insetInlineStart:
+										rail.compact && expanded ? railWidth - compactRailWidth : 0,
 									transition:
 										'inset-inline-start 240ms cubic-bezier(.22,1,.36,1)',
 									'@media (prefers-reduced-motion: reduce)': {
@@ -616,6 +672,11 @@ export function WorkspaceLayout() {
 		</WorkspaceUploads>
 	)
 }
+
+const railWidth = 248
+const compactRailWidth = 52
+const railIconWidth = 36
+const railIconInset = (compactRailWidth - railIconWidth) / 2
 
 const sidebarModeButton = {
 	minWidth: 0,

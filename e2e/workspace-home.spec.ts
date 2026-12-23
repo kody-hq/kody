@@ -387,6 +387,15 @@ test('a first project leads into a real library, including tools without apps', 
 	await expect(sidebar).toHaveAttribute('data-rail-compact', 'true')
 	await expect(sidebar).not.toHaveAttribute('data-rail-expanded', 'true')
 	await expect(mark).toBeInViewport()
+	await expect
+		.poll(() =>
+			mark.evaluate((node) => {
+				const icon = node.getBoundingClientRect()
+				const rail = node.closest('aside')!.getBoundingClientRect()
+				return icon.left + icon.width / 2 - (rail.left + rail.width / 2)
+			}),
+		)
+		.toBe(0)
 	await page.screenshot({ path: testInfo.outputPath('compact.png') })
 	await page.keyboard.press('Tab')
 	await runs.focus()

@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useRouteContext } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { loadWorkspaceInviteCount } from '#start/server/shell'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import { createPageQuery } from '../page-query.ts'
 import { Menu, MenuTrigger, type MenuActions } from './menu.tsx'
 import {
@@ -69,25 +70,26 @@ function triggerTestId(placement: WorkspaceSwitcherPlacement) {
 	}
 }
 
-/**
- * The organization rows, then Create organization and Invites. Each org row
- * keeps the current page when the target org can open it, otherwise opens
- * that org's workspace home.
- */
-function workspaceSwitcherRows(data: WorkspaceSwitcherData) {
-	const viewer = { displayName: data.displayName, avatarUrl: data.avatarUrl }
-	const listed = data.organizations.some((org) => org.slug === data.currentSlug)
+export function switcherOrganizations(data: WorkspaceSwitcherData) {
+	const current = data.organizations.find(
+		(org) => org.slug === data.currentSlug,
+	)
+	if (current) return { current, organizations: data.organizations }
 	// Stale session lists can omit the URL org on `/@slug/-/…`. Show a
 	// member-shaped row for it so it can still be seen and re-selected,
 	// without inventing Owner-only (Billing) links.
-	const synthesized: OrganizationSummary | null = listed
-		? null
-		: {
-				slug: data.currentSlug,
-				displayName: null,
-				role: 'member',
-				personal: data.currentSlug === data.username,
-			}
+	const fallback: OrganizationSummary = {
+		slug: data.currentSlug,
+		displayName: null,
+		role: 'member',
+		personal: data.currentSlug === data.username,
+	}
+	return { current: fallback, organizations: [fallback, ...data.organizations] }
+}
+
+/** Each target keeps the page if available, otherwise it opens the org's home. */
+function workspaceSwitcherRows(data: WorkspaceSwitcherData) {
+	const { current, organizations } = switcherOrganizations(data)
 	const toRow = (entry: OrgSwitcherEntry): SwitcherRow => {
 		switch (entry.kind) {
 			case 'create':
@@ -113,7 +115,7 @@ function workspaceSwitcherRows(data: WorkspaceSwitcherData) {
 					badge: entry.count > 0 ? String(entry.count) : null,
 				}
 			case 'org': {
-				const identity = orgIdentity(entry.org, viewer)
+				const identity = orgIdentity(entry.org, data)
 				const role = entry.showRole ? orgRoleLabel(entry.org.role) : null
 				const selected = entry.org.slug === data.currentSlug
 				return {
@@ -142,15 +144,10 @@ function workspaceSwitcherRows(data: WorkspaceSwitcherData) {
 			}
 		}
 	}
-	const entries = orgSwitcherEntries(data.organizations, data.inviteCount)
-	const orgRows = entries.filter((entry) => entry.kind === 'org').map(toRow)
+	const entries = orgSwitcherEntries(organizations, data.inviteCount)
 	return {
-		current:
-			data.organizations.find((org) => org.slug === data.currentSlug) ??
-			synthesized,
-		orgRows: synthesized
-			? [toRow({ kind: 'org', org: synthesized, showRole: true }), ...orgRows]
-			: orgRows,
+		current,
+		orgRows: entries.filter((entry) => entry.kind === 'org').map(toRow),
 		actionRows: entries.filter((entry) => entry.kind !== 'org').map(toRow),
 	}
 }
@@ -160,50 +157,58 @@ const workspaceInviteCountQuery = createPageQuery(
 	loadWorkspaceInviteCount,
 )
 
-/** The current organization opens the workspace switcher in the rail or drawer. */
-export function WorkspaceSwitcher(
-	props: WorkspaceSwitcherData & { placement: WorkspaceSwitcherPlacement },
-) {
+/** The drawer, sidebar and tile menu all follow the visible trigger. */
+export function useWorkspaceMenu(initialInviteCount: number) {
 	const menuActions = useRef<MenuActions>(null)
-	const { actorKey } = useRouteContext({ from: '__root__' })
+	const trigger = useRef<HTMLButtonElement>(null)
 	const [open, setOpen] = useState(false)
+	const close = useCallback(() => menuActions.current?.close(), [])
+	const triggerRef = useCloseOnNavigation<HTMLButtonElement>(close, {
+		ref: trigger,
+	})
+	useResourceLifetime(() => {
+		const button = trigger.current
+		if (!open || !button) return () => {}
+		// Portals outlive their anchors when a drawer closes or a breakpoint
+		// swaps the two desktop controls.
+		const drawer = button.closest('details')
+		const closeIfHidden = () => {
+			if ((drawer && !drawer.open) || !button.getClientRects().length) close()
+		}
+		drawer?.addEventListener('toggle', closeIfHidden)
+		const observer = new IntersectionObserver(closeIfHidden)
+		observer.observe(button)
+		return () => {
+			drawer?.removeEventListener('toggle', closeIfHidden)
+			observer.disconnect()
+		}
+	}, [open, close])
+	const { actorKey } = useRouteContext({ from: '__root__' })
 	const invites = useQuery({
 		...workspaceInviteCountQuery(actorKey, undefined),
 		enabled: open && actorKey !== null,
 	})
-	const trigger = useRef<HTMLButtonElement>(null)
-	const closeOnNavigation = useCloseOnNavigation(
-		useCallback(() => menuActions.current?.close(), []),
-	)
-	const triggerRef = useCallback((node: HTMLButtonElement | null) => {
-		trigger.current = node
-		const drawer = node?.closest('details')
-		if (!drawer) return
-		const close = () => {
-			if (!drawer.open) menuActions.current?.close()
-		}
-		drawer.addEventListener('toggle', close)
-		return () => {
-			trigger.current = null
-			drawer.removeEventListener('toggle', close)
-		}
-	}, [])
+	const inviteCount = invites.isError
+		? initialInviteCount
+		: (invites.data ?? initialInviteCount)
+	return { menuActions, setOpen, trigger, triggerRef, inviteCount }
+}
+
+/** The current organization opens the workspace switcher in the rail or drawer. */
+export function WorkspaceSwitcher(
+	props: WorkspaceSwitcherData & { placement: WorkspaceSwitcherPlacement },
+) {
+	const { menuActions, setOpen, trigger, triggerRef, inviteCount } =
+		useWorkspaceMenu(props.inviteCount)
 	const { placement } = props
 	const { current, orgRows, actionRows } = workspaceSwitcherRows({
 		...props,
-		inviteCount: invites.isError
-			? props.inviteCount
-			: (invites.data ?? props.inviteCount),
+		inviteCount,
 	})
-	const identity = current
-		? orgIdentity(current, {
-				displayName: props.displayName,
-				avatarUrl: props.avatarUrl,
-			})
-		: null
-	const label = identity?.handle ?? `@${props.currentSlug}`
+	const identity = orgIdentity(current, props)
+	const label = identity.handle
 	return (
-		<div ref={closeOnNavigation} data-account-nav-heading css={headingCss}>
+		<div data-account-nav-heading css={headingCss}>
 			<Menu
 				key={props.placement}
 				actionsRef={menuActions}
@@ -213,13 +218,13 @@ export function WorkspaceSwitcher(
 					id={triggerTestId(placement)}
 					ref={triggerRef}
 					aria-label={`${label}: switch organization`}
-					title={current?.displayName ?? undefined}
+					title={current.displayName ?? undefined}
 					data-testid={triggerTestId(placement)}
 					css={triggerCss}
 				>
 					<UserAvatar
-						displayName={identity?.avatarName ?? label}
-						avatarUrl={identity?.avatarUrl ?? null}
+						displayName={identity.avatarName}
+						avatarUrl={identity.avatarUrl}
 						size={24}
 						variant="well"
 					/>

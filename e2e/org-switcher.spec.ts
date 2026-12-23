@@ -1,11 +1,12 @@
+import { buildSeedTeamOrgSql } from '../tools/seed-sql.ts'
 import { saveKeyThroughUi } from './account-fixtures.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 import {
 	expect,
 	test,
 	waitForClientHydration,
 	type Page,
 } from './playwright-utils.ts'
-
 import { waitForOrgRead } from './server-function-requests.ts'
 
 async function openSwitcher(page: Page) {
@@ -19,6 +20,114 @@ async function openSwitcher(page: Page) {
 		.toBe('1')
 	return { trigger, panel }
 }
+
+test('three memberships put the switcher beside the sidebar on wide screens', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const owner = await seedE2eUser({ admin: true })
+	const member = await seedE2eUser()
+	const id = Date.now()
+	const alpha = `alpha-${id}`
+	const beta = `beta-${id}`
+	executeE2eD1Command(
+		[alpha, beta]
+			.map((slug) =>
+				buildSeedTeamOrgSql({
+					slug,
+					ownerEmail: owner.email,
+					memberEmail: member.email,
+				}),
+			)
+			.join('\n'),
+	)
+	await login({ email: owner.email, password: owner.password, mode: 'login' })
+	await page.setViewportSize({ width: 1279, height: 800 })
+	await page.goto(`/@${owner.username}/-/library`)
+	await waitForClientHydration(page)
+	const tiles = page.getByRole('navigation', {
+		name: 'Organizations',
+		exact: true,
+	})
+	const switcher = page.getByTestId('org-switcher')
+	await expect(switcher).toBeVisible()
+	await expect(tiles).toBeHidden()
+
+	const { panel } = await openSwitcher(page)
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await expect(tiles).toBeVisible()
+	await expect(switcher).toBeHidden()
+	await expect(panel).toBeHidden()
+	const personal = tiles.getByRole('link', { name: /Personal/ })
+	const team = tiles.getByRole('link', { name: new RegExp(alpha) })
+	await expect(personal).toHaveAttribute('aria-current', 'true')
+	await personal.press('ArrowDown')
+	await expect(team).toBeFocused()
+	await team.press('Enter')
+	await expect(page).toHaveURL(`/@${alpha}/-/library`)
+	await expect(team).toHaveAttribute('aria-current', 'true')
+	await expect(tiles.locator('[aria-current="true"]')).toHaveCount(1)
+	await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible()
+
+	await tiles.getByRole('button', { name: 'Add organization' }).click()
+	const actions = page.getByRole('menu', { name: 'Organization actions' })
+	await expect(
+		actions.getByRole('menuitem', { name: 'Create organization' }),
+	).toHaveAttribute('href', '/account/organizations/new')
+	await expect(
+		actions.getByRole('menuitem', { name: 'Invites' }),
+	).toHaveAttribute('href', '/account/organizations#invites')
+	await page.setViewportSize({ width: 1279, height: 800 })
+	await expect(actions).toBeHidden()
+	await expect(switcher).toBeVisible()
+	await page.setViewportSize({ width: 1280, height: 800 })
+
+	const sidebar = page.getByRole('complementary', {
+		name: 'Workspace navigation',
+	})
+	await sidebar.getByRole('button', { name: 'Hide sidebar' }).click()
+	await page.mouse.move(900, 450)
+	await expect(sidebar).not.toHaveAttribute('data-rail-expanded', 'true')
+	await expect(sidebar.locator('[data-rail-tools]')).toHaveCSS('opacity', '1')
+	await expect
+		.poll(() =>
+			sidebar.evaluate((node) => {
+				const sidebar = node.getBoundingClientRect()
+				const center = sidebar.left + sidebar.width / 2
+				const icons = node.querySelectorAll(
+					'[data-icon="search"], [data-icon="apps"], [data-icon="book"], [data-icon="shield"], [data-icon="sidebar-expand"]',
+				)
+				return Array.from(icons)
+					.filter((icon) => icon.getClientRects().length)
+					.map((icon) => {
+						const box = icon.getBoundingClientRect()
+						return box.left + box.width / 2 - center
+					})
+			}),
+		)
+		.toEqual([0, 0, 0, 0, 0])
+	const last = tiles.getByRole('link', { name: new RegExp(beta) })
+	await last.click()
+	await expect(page).toHaveURL(`/@${beta}/-/library`)
+	await expect(last).toHaveAttribute('aria-current', 'true')
+	await page.setViewportSize({ width: 1280, height: 230 })
+	await expect(last).toBeInViewport({ ratio: 1 })
+	await expect(
+		tiles.getByRole('button', { name: 'Add organization' }),
+	).toBeInViewport()
+	await sidebar.getByRole('button', { name: 'Expand sidebar' }).click()
+	await expect(
+		sidebar.getByRole('button', { name: 'Keep sidebar open' }),
+	).toHaveAttribute('aria-pressed', 'true')
+
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(tiles).toBeHidden()
+	const drawer = page.locator('[data-account-navigation] > details')
+	await drawer.locator(':scope > summary').click()
+	await drawer.getByTestId('org-switcher-drawer').click()
+	await expect(page.getByTestId(`org-switcher-${alpha}`)).toBeVisible()
+})
 
 test('switching orgs from Credentials loads the destination org, not the one you left', async ({
 	page,
