@@ -93,4 +93,15 @@ test('inbox rows can be triaged from their menu without opening them', async ({
 	await expect(first).toHaveCount(0)
 	await expect(second).toBeVisible()
 	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
+
+	// The open message still reports and closes after its own delete.
+	await second.getByRole('link').click()
+	await page
+		.getByRole('button', { name: 'Delete message "Second message"' })
+		.click()
+	await page
+		.getByRole('button', { name: 'Confirm delete message "Second message"' })
+		.click()
+	await expect(second).toHaveCount(0)
+	await expect(page).toHaveURL(new RegExp(`${inboxPath}\\?view=all$`))
 })

@@ -417,37 +417,33 @@ export function AccountEmailPage({
 		)
 	}
 
-	function deleteSelectedMessage() {
+	// Row actions share these mutations, and `mutate` callbacks fire only for the
+	// newest call, so the open message awaits its own result.
+	async function deleteSelectedMessage() {
 		const selected = data.selectedMessage
 		if (!selected || isMessageMutating(selected.id)) return
 		toast.dismiss(triageToastId(selected.id))
 		setMessage(null)
 		const listHref = emailRoute.buildListHref(getCurrentSearch(), currentHref)
 		const isCurrentSubmitter = captureSubmitter()
-		deleteMutation.mutate(
-			{
+		try {
+			await deleteMutation.mutateAsync({
 				action: 'delete',
 				messageId: selected.id,
 				orgSlug: org,
-			},
-			{
-				onSuccess: () => {
-					if (!isCurrentSubmitter()) return
-					setDeleteArmedId(null)
-					setMessage('Message deleted.')
-					navigate(listHref)
-				},
-				onError: (error) => {
-					if (isCurrentSubmitter()) {
-						setDeleteArmedId(null)
-						toast.error(getErrorMessage(error))
-					}
-				},
-			},
-		)
+			})
+			if (!isCurrentSubmitter()) return
+			setDeleteArmedId(null)
+			setMessage('Message deleted.')
+			navigate(listHref)
+		} catch (error) {
+			if (!isCurrentSubmitter()) return
+			setDeleteArmedId(null)
+			toast.error(getErrorMessage(error))
+		}
 	}
 
-	function triageSelectedMessage(input: {
+	async function triageSelectedMessage(input: {
 		classification?: EmailClassification
 		archived?: boolean
 	}) {
@@ -462,19 +458,16 @@ export function AccountEmailPage({
 		setMessage(null)
 		setBlockOfferId(null)
 		const isCurrentSubmitter = captureSubmitter()
-		classifyMutation.mutate(
-			emailTriageAction({ ...input, messageId: selected.id, orgSlug: org }),
-			{
-				onSuccess: () => {
-					if (!isCurrentSubmitter()) return
-					setMessage(triageNotice(input))
-					if (input.classification === 'spam') setBlockOfferId(selected.id)
-				},
-				onError: (error) => {
-					if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
-				},
-			},
-		)
+		try {
+			await classifyMutation.mutateAsync(
+				emailTriageAction({ ...input, messageId: selected.id, orgSlug: org }),
+			)
+			if (!isCurrentSubmitter()) return
+			setMessage(triageNotice(input))
+			if (input.classification === 'spam') setBlockOfferId(selected.id)
+		} catch (error) {
+			if (isCurrentSubmitter()) toast.error(getErrorMessage(error))
+		}
 	}
 
 	/** Triage from the list, so the open message and its banner stay put. */
@@ -869,7 +862,7 @@ export function AccountEmailPage({
 										onDeleteArm: () => setDeleteArmedId(selectedMessage.id),
 										onDeleteReset: () => setDeleteArmedId(null),
 										onTriage: (input) => {
-											triageSelectedMessage(input)
+											void triageSelectedMessage(input)
 										},
 										blockOffer: blockOfferId === selectedMessage.id,
 										blockState: blockMutation.isPending ? 'blocking' : 'idle',
