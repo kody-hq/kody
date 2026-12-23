@@ -1,4 +1,5 @@
 export type SidebarPreferences = {
+	dismissedNavigationWelcome?: Array<string>
 	files?: {
 		view: 'columns' | 'icons' | 'list' | 'gallery'
 		thumbnailSize: number
@@ -38,6 +39,16 @@ export function parseSidebarPreferences(cookies: string): SidebarPreferences {
 		if (!value) return sidebarDefaults
 		const parsed = JSON.parse(decodeURIComponent(value))
 		return {
+			...(Array.isArray(parsed.dismissedNavigationWelcome)
+				? {
+						dismissedNavigationWelcome: parsed.dismissedNavigationWelcome
+							.filter(
+								(name: unknown) =>
+									typeof name === 'string' && name.length <= 64,
+							)
+							.slice(-8),
+					}
+				: {}),
 			...(parsed.files &&
 			['columns', 'icons', 'list', 'gallery'].includes(parsed.files.view)
 				? {

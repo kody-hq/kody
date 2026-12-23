@@ -1,5 +1,11 @@
 import { createContext, useState, useSyncExternalStore } from 'react'
 
+import { parseSidebarPreferences } from '#universal/sidebar-preferences.ts'
+import {
+	saveSidebarPreferences,
+	useSidebarPreferences,
+} from './components/sidebar-preferences.tsx'
+
 export const tourSteps = [
 	{
 		target: 'home',
@@ -28,15 +34,25 @@ const dismissed = new Set<string>()
 const change = 'kody:navigation-welcome'
 function subscribe(refresh: () => void) {
 	window.addEventListener(change, refresh)
-	window.addEventListener('storage', refresh)
+	window.addEventListener('focus', refresh)
 	return () => {
 		window.removeEventListener(change, refresh)
-		window.removeEventListener('storage', refresh)
+		window.removeEventListener('focus', refresh)
 	}
 }
 
-export function useWorkspaceGuide(username: string, path: string) {
-	const key = 'kody:navigation-welcome:v1:' + username
+function dismissedNames() {
+	try {
+		return (
+			parseSidebarPreferences(document.cookie).dismissedNavigationWelcome ?? []
+		)
+	} catch {
+		return []
+	}
+}
+
+export function useWorkspaceGuide(key: string, path: string) {
+	const { dismissedNavigationWelcome } = useSidebarPreferences()
 	const [state, setState] = useState<{
 		key: string
 		path: string
@@ -46,23 +62,18 @@ export function useWorkspaceGuide(username: string, path: string) {
 	const view = state?.view ?? null
 	const welcome = useSyncExternalStore(
 		subscribe,
-		() => {
-			if (dismissed.has(key)) return false
-			try {
-				return !localStorage.getItem(key)
-			} catch {
-				return true
-			}
-		},
-		() => false,
+		() => !dismissed.has(key) && !dismissedNames().includes(key),
+		() => !dismissedNavigationWelcome?.includes(key),
 	)
 	function dismiss() {
 		dismissed.add(key)
-		try {
-			localStorage.setItem(key, 'seen')
-		} catch {
-			// The in-memory choice lasts until reload if storage is blocked.
-		}
+		const previous = dismissedNames()
+		saveSidebarPreferences({
+			dismissedNavigationWelcome: [
+				...previous.filter((name) => name !== key),
+				key,
+			].slice(-8),
+		})
 		window.dispatchEvent(new Event(change))
 	}
 	function show(next: GuideView) {

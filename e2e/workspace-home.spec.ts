@@ -448,7 +448,10 @@ for (const width of [390, 800, 1280]) {
 			await page.setViewportSize({ width, height: 844 })
 			await login({ ...user, mode: 'login' })
 			const base = '/@' + user.username + '/-/'
-			await page.goto(base + 'overview')
+			const first = await page.goto(base + 'overview')
+			expect(await first?.text()).toContain(
+				'aria-label="Meet your new workspace"',
+			)
 			await waitForClientHydration(page)
 			const welcome = page.getByRole('region', {
 				name: 'Meet your new workspace',
@@ -473,7 +476,10 @@ for (const width of [390, 800, 1280]) {
 				.getByRole('button', { name: 'Done' })
 				.click()
 			await expect(welcome).toHaveCount(0)
-			await page.reload()
+			const reload = await page.reload()
+			expect(await reload?.text()).not.toContain(
+				'aria-label="Meet your new workspace"',
+			)
 			await waitForClientHydration(page)
 			await expect(welcome).toHaveCount(0)
 			const drawer = page.locator('[data-account-navigation] > details')

@@ -802,11 +802,23 @@ test.describe('touch conversations', () => {
 		const workspace = page.getByRole('complementary', {
 			name: 'Workspace navigation',
 		})
-		const sections = workspace.locator('summary').first()
+		const sections = workspace.locator(
+			'[data-account-navigation] > details > summary',
+		)
 		await sections.tap()
 		await expect(
-			workspace.getByRole('link', { name: 'Overview', exact: true }),
+			workspace.getByRole('link', { name: 'Home', exact: true }),
 		).toBeInViewport()
+		await workspace
+			.locator('summary:visible')
+			.filter({ hasText: 'Runs & activity' })
+			.tap()
+		const overview = workspace.getByRole('link', {
+			name: 'Overview',
+			exact: true,
+		})
+		await overview.scrollIntoViewIfNeeded()
+		await expect(overview).toBeInViewport()
 		await sections.tap()
 		await expect(editor).toBeInViewport()
 		await expect
