@@ -214,9 +214,7 @@ test('testimonials resume after a tap, cancellation, vertical scroll, or lost pr
 test.describe('touch navigation', () => {
 	test.use({ hasTouch: true, isMobile: true })
 
-	test('a reduced-motion strip keeps its size and completes a swipe while the pager loads', async ({
-		page,
-	}) => {
+	async function holdPager(page: Page) {
 		await page.emulateMedia({ reducedMotion: 'reduce' })
 		let release = () => {}
 		const held = new Promise<void>((resolve) => {
@@ -227,6 +225,69 @@ test.describe('touch navigation', () => {
 			await held
 			await route.continue()
 		})
+		return { chunk, release }
+	}
+
+	test('the pager waits for all touches on the strip and ignores fingers elsewhere', async ({
+		page,
+	}) => {
+		const { chunk, release } = await holdPager(page)
+		const carousel = page.getByRole('group', { name: 'Testimonials' })
+		try {
+			await page.goto('/', { waitUntil: 'domcontentloaded' })
+			await waitForClientHydration(page)
+			await carousel.evaluate((node) => {
+				const cards = node.querySelectorAll('article')
+				const a = new Touch({ identifier: 1, target: cards[0]! })
+				const b = new Touch({ identifier: 2, target: cards[1]! })
+				const outside = new Touch({ identifier: 3, target: document.body })
+				for (const touch of [a, b]) {
+					touch.target.dispatchEvent(
+						new TouchEvent('touchstart', {
+							bubbles: true,
+							touches: [a, b, outside],
+							changedTouches: [touch],
+						}),
+					)
+				}
+				a.target.dispatchEvent(
+					new TouchEvent('touchend', {
+						bubbles: true,
+						touches: [b, outside],
+						changedTouches: [a],
+					}),
+				)
+			})
+			const loading = page.waitForResponse(chunk)
+			release()
+			await (await loading).finished()
+			await carousel.evaluate((node) => {
+				node
+					.querySelector('.landing-testimonials-track')!
+					.dispatchEvent(new Event('scrollend'))
+			})
+			await expect(carousel).not.toHaveAttribute('data-mode')
+			await carousel.evaluate((node) => {
+				const target = node.querySelectorAll('article')[1]!
+				target.dispatchEvent(
+					new TouchEvent('touchcancel', {
+						bubbles: true,
+						touches: [new Touch({ identifier: 3, target: document.body })],
+						changedTouches: [new Touch({ identifier: 2, target })],
+					}),
+				)
+			})
+			await expect(carousel).toHaveAttribute('data-mode', 'manual')
+		} finally {
+			release()
+			await page.unrouteAll({ behavior: 'wait' })
+		}
+	})
+
+	test('a reduced-motion strip keeps its size and completes a swipe while the pager loads', async ({
+		page,
+	}) => {
+		const { chunk, release } = await holdPager(page)
 		const carousel = page.getByRole('group', { name: 'Testimonials' })
 		const track = carousel.locator('.landing-testimonials-track')
 		const height = () =>

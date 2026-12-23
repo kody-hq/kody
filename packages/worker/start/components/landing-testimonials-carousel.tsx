@@ -27,21 +27,26 @@ export function LandingTestimonialsCarousel() {
 		const native = new AbortController()
 		const listen = { passive: true, signal: native.signal }
 		let pressed = false
-		let touching = false
+		const touches = new Set<number>()
 		let timeout: ReturnType<typeof setTimeout> | undefined
 		let ready: (() => void) | undefined
 		function settled() {
 			clearTimeout(timeout)
 			timeout = undefined
-			if (!touching) ready?.()
+			if (!touches.size) ready?.()
 		}
 		function scrolling() {
 			clearTimeout(timeout)
 			timeout = setTimeout(settled, 150)
 		}
 		function touch(event: TouchEvent) {
-			touching = event.touches.length > 0
-			if (!touching) scrolling()
+			// touches includes fingers elsewhere whose lift won't bubble here.
+			// targetTouches would miss a finger on a different card.
+			for (const { identifier } of event.changedTouches) {
+				if (event.type === 'touchstart') touches.add(identifier)
+				else touches.delete(identifier)
+			}
+			if (!touches.size) scrolling()
 		}
 		node.addEventListener(
 			'pointerdown',
@@ -69,7 +74,7 @@ export function LandingTestimonialsCarousel() {
 						detach()
 						armTestimonialsEnhance(node, controller.signal, setFirst, pressed)
 					}
-					if (!touching && !timeout) ready()
+					if (!touches.size && !timeout) ready()
 				},
 				detach,
 			)

@@ -132,7 +132,10 @@ export function chatLinks(text: string) {
 	const links: Array<ChatLink> = []
 	const previews: Array<{ href: string; target: ChatPreviewTarget }> = []
 	if (!/https?:\/\//i.test(text)) return { links, previews }
-	for (const match of text.matchAll(/https?:\/\/[^\s<>"“”‘\x60]+/gi)) {
+	// An apostrophe can be part of a path (O'Brien), or open the next
+	// single-quoted link in a pasted list without intervening whitespace.
+	const pattern = /https?:\/\/(?:[^\s<>"“”‘'\x60]|'(?!https?:\/\/))+/gi
+	for (const match of text.matchAll(pattern)) {
 		if (match.index && /[\w@/]/.test(text[match.index - 1]!)) continue
 		const href = trimLink(match[0])
 		if (href.length > 2048 || /[\\\p{Cc}\p{Cf}]/u.test(href)) continue

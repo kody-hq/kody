@@ -40,6 +40,23 @@ test('apostrophes inside a path survive while quotation marks stay outside', () 
 	expect(previews.map((item) => item.href)).toEqual(urls)
 })
 
+test('adjacent quoted URLs stay separate and keep the submitted offsets', () => {
+	const first = "https://example.com/O'Brien_(author)"
+	const second = 'https://example.com/O’Brien'
+	for (const text of [
+		`'${first}','${second}'`,
+		`‘${first}’;‘${second}’.`,
+		`'${first}''${second}'`,
+	]) {
+		const { links, previews } = chatLinks(text)
+		expect(links.map(({ start, end }) => text.slice(start, end))).toEqual([
+			first,
+			second,
+		])
+		expect(previews.map(({ href }) => href)).toEqual([first, second])
+	}
+})
+
 test('one status ID has one preview even with different authors, cases and share paths', () => {
 	const first = 'https://twitter.com/RoomReader/status/123456/photo/2?s=20'
 	const next = 'https://github.com/team/project'
