@@ -1,5 +1,6 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
-import { chatFocus, chatRoomInput } from '#universal/chat-protocol.ts'
+import { parseChatFocus } from '#universal/chat-focus.ts'
+import { parseUuid } from '#universal/uuid.ts'
 import { loadChatPage, listChat } from '#start/server/chat'
 import { chatInboxQuery } from '../chat-inbox-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -25,8 +26,11 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/chat')({
 	validateSearch: (
 		search: Record<string, unknown>,
 	): { room?: string; focus?: string } => ({
-		room: chatRoomInput.shape.room_id.safeParse(search.room).data,
-		focus: chatFocus.safeParse(search.focus).data,
+		room: parseUuid(search.room),
+		focus:
+			typeof search.focus === 'string' && parseChatFocus(search.focus)
+				? search.focus
+				: undefined,
 	}),
 	loaderDeps: ({ search }) => ({ roomId: search.room, focus: search.focus }),
 	beforeLoad: ({ params, search }) => {

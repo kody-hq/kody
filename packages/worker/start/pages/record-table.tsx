@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { ControlTooltip } from '../components/tooltip.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
@@ -87,6 +87,8 @@ export type RecordTableColumn = {
 	sortType?: 'number'
 	searchable?: boolean
 	hideable?: boolean
+	/** Keeps the column in the CSV export while it is hidden. */
+	exportWhenHidden?: boolean
 	filter?: (value: unknown, filter: unknown, row: RecordTableRow) => boolean
 	/** Pairs the column with the value under the same key in `row.cells`. */
 	key: string
@@ -394,6 +396,12 @@ const cardFallbackCss: CSSObject = {
 	'& tr[data-row-menu] > td[data-primary]': { paddingRight: spacing['2xl'] },
 	'& tr[data-record-row] > td': { padding: 0 },
 	'& tr[data-record-row] > td::before': { content: 'none' },
+	'& tbody th[scope="rowgroup"]': {
+		display: 'block',
+		padding: 0,
+		borderBottom: 0,
+		backgroundColor: 'transparent',
+	},
 }
 
 const recordHighlight = keyframes({
@@ -760,6 +768,25 @@ export function RecordTable(props: RecordTableProps) {
 					rowIndex: item.index,
 				}))
 			: rows.map((row, rowIndex) => ({ row, rowIndex }))
+		// A group's header cell labels every later row in the same <tbody>, so
+		// each group needs a body of its own.
+		const rowGroup = props.rowGroup
+		const bodies: Array<{ key: string; rows: typeof renderedRows }> = []
+		const groupRuns = new Map<string, number>()
+		let openGroup: string | undefined
+		for (const item of renderedRows) {
+			const group = virtualMode ? '' : (rowGroup?.(item.row) ?? '')
+			if (group !== openGroup || bodies.length === 0) {
+				// Keyed by group, not by row, so filtering out a group's first row
+				// keeps open controls in the others. A sort can repeat a group.
+				const run = groupRuns.get(group) ?? 0
+				groupRuns.set(group, run + 1)
+				bodies.push({ key: `${group}:${run}`, rows: [] })
+				openGroup = group
+			}
+			bodies.at(-1)!.rows.push(item)
+		}
+		if (bodies.length === 0) bodies.push({ key: ':0', rows: [] })
 		useLayoutMeasure(() => {
 			if (!pendingFocus.current) return
 			const link = scrollElement.current?.querySelector<HTMLElement>(
@@ -933,118 +960,121 @@ export function RecordTable(props: RecordTableProps) {
 						) : null}
 					</tr>
 				</thead>
-				<tbody>
-					{renderedRows.flatMap(({ row, rowIndex }) => {
-						const selected = virtualMode
-							? row.id === focusedId
-							: selectable && row.id === selectedId
-						const recordRowId = `${id}-record-${row.id}`
-						// A selected row with no record yet (still loading, or the detail
-						// 404'd) renders no record row, so the link must not claim an
-						// expanded region that is not in the DOM.
-						const expanded = Boolean(
-							selected && mode === 'expand' && props.record,
-						)
+				{bodies.map((body) => (
+					<tbody key={body.key}>
+						{body.rows.flatMap(({ row, rowIndex }) => {
+							const selected = virtualMode
+								? row.id === focusedId
+								: selectable && row.id === selectedId
+							const recordRowId = `${id}-record-${row.id}`
+							// A selected row with no record yet (still loading, or the detail
+							// 404'd) renders no record row, so the link must not claim an
+							// expanded region that is not in the DOM.
+							const expanded = Boolean(
+								selected && mode === 'expand' && props.record,
+							)
 
-						const virtualPosition = virtualRows.findIndex(
-							(item) => item.index === rowIndex,
-						)
-						const gap = virtualMode
-							? (virtualRows[virtualPosition]?.start ?? 0) -
-								(virtualRows[virtualPosition - 1]?.end ?? 0)
-							: 0
-						return [
-							gap > 0 ? (
-								<tr key={`spacer-${row.id}`} aria-hidden="true">
-									<td
-										colSpan={colSpan}
-										style={{ height: gap, padding: 0, border: 0 }}
-									/>
-								</tr>
-							) : null,
-							props.rowGroup &&
-							(rowIndex === 0 ||
-								props.rowGroup(rows[rowIndex - 1]!) !== props.rowGroup(row)) ? (
-								<tr key={`group-${row.id}`}>
-									<th
-										colSpan={colSpan}
-										scope="rowgroup"
-										css={{ ...headCellCss, position: 'static' }}
+							const virtualPosition = virtualRows.findIndex(
+								(item) => item.index === rowIndex,
+							)
+							const gap = virtualMode
+								? (virtualRows[virtualPosition]?.start ?? 0) -
+									(virtualRows[virtualPosition - 1]?.end ?? 0)
+								: 0
+							return [
+								gap > 0 ? (
+									<tr key={`spacer-${row.id}`} aria-hidden="true">
+										<td
+											colSpan={colSpan}
+											style={{ height: gap, padding: 0, border: 0 }}
+										/>
+									</tr>
+								) : null,
+								props.rowGroup &&
+								(rowIndex === 0 ||
+									props.rowGroup(rows[rowIndex - 1]!) !==
+										props.rowGroup(row)) ? (
+									<tr key={`group-${row.id}`}>
+										<th
+											colSpan={colSpan}
+											scope="rowgroup"
+											css={{ ...headCellCss, position: 'static' }}
+										>
+											{props.rowGroup(row)}
+										</th>
+									</tr>
+								) : null,
+								<RecordTableBodyRow
+									key={row.id}
+									row={row}
+									columns={columns}
+									mode={mode}
+									selected={selected}
+									expanded={expanded}
+									recordRowId={recordRowId}
+									virtualIndex={virtualMode ? rowIndex : undefined}
+									measureElement={
+										virtualMode ? virtual.measureElement : undefined
+									}
+									tabIndex={
+										virtualMode
+											? row.id === (focusedId ?? rows[0]?.id)
+												? 0
+												: -1
+											: undefined
+									}
+									onFocusRow={virtualMode ? setFocusedId : undefined}
+									pointerHover={props.pointerHover}
+									onNavigate={onNavigate}
+									menuLabel={
+										rowActions && row.id !== recordTableCreateId
+											? `Actions for ${rowName(row)}`
+											: undefined
+									}
+									selectionCell={
+										hasSelection ? (
+											<td css={cellCss}>
+												<RecordSelectionCheckbox
+													label={`Select ${row.selectionLabel ?? row.id}`}
+													checked={modelRows[rowIndex]!.getIsSelected()}
+													disabled={!modelRows[rowIndex]!.getCanSelect()}
+													onChange={(value) =>
+														modelRows[rowIndex]!.toggleSelected(value)
+													}
+												/>
+											</td>
+										) : undefined
+									}
+								/>,
+								expanded ? (
+									<tr
+										key={`${row.id}-record`}
+										id={recordRowId}
+										data-record-row="true"
+										css={recordRowCss}
 									>
-										{props.rowGroup(row)}
-									</th>
-								</tr>
-							) : null,
-							<RecordTableBodyRow
-								key={row.id}
-								row={row}
-								columns={columns}
-								mode={mode}
-								selected={selected}
-								expanded={expanded}
-								recordRowId={recordRowId}
-								virtualIndex={virtualMode ? rowIndex : undefined}
-								measureElement={
-									virtualMode ? virtual.measureElement : undefined
-								}
-								tabIndex={
-									virtualMode
-										? row.id === (focusedId ?? rows[0]?.id)
-											? 0
-											: -1
-										: undefined
-								}
-								onFocusRow={virtualMode ? setFocusedId : undefined}
-								pointerHover={props.pointerHover}
-								onNavigate={onNavigate}
-								menuLabel={
-									rowActions && row.id !== recordTableCreateId
-										? `Actions for ${rowName(row)}`
-										: undefined
-								}
-								selectionCell={
-									hasSelection ? (
-										<td css={cellCss}>
-											<RecordSelectionCheckbox
-												label={`Select ${row.selectionLabel ?? row.id}`}
-												checked={modelRows[rowIndex]!.getIsSelected()}
-												disabled={!modelRows[rowIndex]!.getCanSelect()}
-												onChange={(value) =>
-													modelRows[rowIndex]!.toggleSelected(value)
-												}
-											/>
-										</td>
-									) : undefined
-								}
-							/>,
-							expanded ? (
-								<tr
-									key={`${row.id}-record`}
-									id={recordRowId}
-									data-record-row="true"
-									css={recordRowCss}
-								>
-									<td colSpan={colSpan}>{props.record}</td>
-								</tr>
-							) : null,
-						]
-					})}
-					{virtualMode && (
-						<tr aria-hidden="true">
-							<td
-								colSpan={colSpan}
-								style={{
-									height: Math.max(
-										0,
-										virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0),
-									),
-									padding: 0,
-									border: 0,
-								}}
-							/>
-						</tr>
-					)}
-				</tbody>
+										<td colSpan={colSpan}>{props.record}</td>
+									</tr>
+								) : null,
+							]
+						})}
+						{virtualMode && (
+							<tr aria-hidden="true">
+								<td
+									colSpan={colSpan}
+									style={{
+										height: Math.max(
+											0,
+											virtual.getTotalSize() - (virtualRows.at(-1)?.end ?? 0),
+										),
+										padding: 0,
+										border: 0,
+									}}
+								/>
+							</tr>
+						)}
+					</tbody>
+				))}
 			</table>
 		)
 

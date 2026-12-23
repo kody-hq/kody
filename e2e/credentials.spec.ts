@@ -192,6 +192,16 @@ test('Credentials filters by kind and opens a key without exposing its value or 
 	page.off('request', collectRequest)
 	expect(requests).toEqual([])
 
+	// Copy what a package needs without opening the credential.
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+	const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+	await table.getByRole('button', { name: 'Actions for DEMO_API_KEY' }).click()
+	await page.getByRole('menuitem', { name: 'Copy name' }).click()
+	await expect.poll(clipboard).toBe('DEMO_API_KEY')
+	await row.click({ button: 'right' })
+	await page.getByRole('menuitem', { name: 'Copy site', exact: true }).click()
+	await expect.poll(clipboard).toBe('api.example.com')
+
 	await row.click()
 	await expect(page).toHaveURL(
 		new RegExp(`/@${user.username}/-/credentials/[^/?]+\\?kind=secret$`),

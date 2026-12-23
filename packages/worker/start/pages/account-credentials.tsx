@@ -26,7 +26,6 @@ import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import {
 	AccountManagementMessage,
-	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -36,7 +35,16 @@ import {
 	credentialManageHref,
 	credentialsRoute,
 } from '#client/routes/account-credentials-shared.ts'
-import { RecordTableSearch, RecordTableSelect } from './record-table.tsx'
+import {
+	RecordTable,
+	RecordTableSearch,
+	RecordTableSelect,
+	type RecordTableColumn,
+	type RecordTableRow,
+} from './record-table.tsx'
+import type { ContextAction } from '../components/context-menu-surface.tsx'
+import { writeClipboardText } from '#client/clipboard.ts'
+import { toast } from '#client/toast.ts'
 import {
 	type CredentialListFilters,
 	type CredentialListItem,
@@ -49,38 +57,19 @@ import {
 	type AccountCredentialsResponse,
 	type CredentialLocalReadBadge,
 	type CredentialProviderBindingItem,
+	credentialStatusLabel,
 	filterCredentialList,
 	readCredentialListFilters,
 	writeCredentialListQuery,
 } from '#universal/credentials-list.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
-import {
-	colors,
-	spacing,
-	typography,
-	radius,
-} from '#universal/styles/tokens.ts'
-const rowCss = css({
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+const nameCellCss = css({
 	display: 'flex',
 	alignItems: 'center',
-	gap: spacing.md,
-	padding: spacing.md,
-	color: colors.text,
-	borderBottom: `1px solid ${colors.borderSubtle}`,
-	textDecoration: 'none',
-	'&:hover, &:focus-visible': {
-		background: colors.primarySoftest,
-		color: colors.primaryText,
-	},
-	'@container (max-width: 520px)': {
-		gap: spacing.sm,
-		paddingInline: spacing.xs,
-	},
-})
-const secondaryCss = css({
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	overflowWrap: 'anywhere',
+	gap: spacing.sm,
+	minWidth: 0,
+	'& svg': { flexShrink: 0, color: colors.textMuted },
 })
 function LocalReadsBadge(props: {
 	badge: CredentialLocalReadBadge | undefined
@@ -88,7 +77,7 @@ function LocalReadsBadge(props: {
 	if (!props.badge) return null
 	return (
 		<span
-			css={{ marginLeft: spacing.xs, color: colors.textMuted }}
+			css={{ display: 'block', color: colors.textMuted }}
 			title={
 				props.badge.lastReadAt
 					? `Last local read ${new Date(props.badge.lastReadAt).toLocaleString()}`
@@ -96,7 +85,7 @@ function LocalReadsBadge(props: {
 			}
 			data-testid="local-reads-badge"
 		>
-			· Copying to a computer is on
+			Copying to a computer is on
 		</span>
 	)
 }
@@ -152,6 +141,14 @@ function kindCellLabel(credential: CredentialListItem) {
 	return provider && provider !== credential.name
 		? `${kind} · ${provider}`
 		: kind
+}
+async function copyText(value: string, copied: string) {
+	try {
+		await writeClipboardText(value)
+		toast.success(copied)
+	} catch {
+		toast.error('Could not copy. Try again.')
+	}
 }
 function hostsLabel(hosts: ReadonlyArray<string>) {
 	if (hosts.length === 0) return '—'
@@ -414,12 +411,138 @@ export function AccountCredentialsRoute({
 	].filter(Boolean).length
 	const filteredList = Boolean(filterCount || filters.q)
 	const empty = !credentials.length && !payload.providers?.length
+	const packageName = (id: string) => packagesById.get(id)?.kodyId ?? id
+	function accessLabel(credential: CredentialListItem) {
+		if (credential.packageId) return packageName(credential.packageId)
+		const [first, ...rest] = credential.lockedToPackageIds
+		if (!first) return '—'
+		return rest.length ? formatAccessBadge(rest.length + 1) : packageName(first)
+	}
+	const columns: Array<RecordTableColumn> = [
+		{ key: 'name', label: 'Name', primary: true, width: '30%' },
+		{ key: 'type', label: 'Type' },
+		...(teamOrg ? [{ key: 'owner', label: 'Owner' }] : []),
+		{ key: 'site', label: 'Site' },
+		{ key: 'access', label: 'Packages' },
+		{ key: 'status', label: 'Status' },
+	]
+	const rows: Array<RecordTableRow> = [
+		...shown.map((credential) => {
+			const site = hostsLabel(credential.hosts)
+			const access = accessLabel(credential)
+			return {
+				id: credential.id,
+				href: credentialsRoute.buildDetailHref(
+					credential.id,
+					search,
+					currentHref,
+				),
+				values: {
+					name: credential.name,
+					type: kindCellLabel(credential),
+					owner: scopeLabel(credential),
+					site,
+					access,
+					status: credentialStatusLabel(credential.status),
+				},
+				cells: {
+					name: (
+						<span css={nameCellCss}>
+							{renderIcon(credentialIcons[credential.kind], { size: '1rem' })}
+							<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+								{credential.name}
+							</span>
+						</span>
+					),
+					type: kindCellLabel(credential),
+					owner: scopeLabel(credential),
+					site: <span title={credential.hosts.join(', ')}>{site}</span>,
+					access: (
+						<>
+							{access}
+							<LocalReadsBadge
+								badge={payload.localReadBadges?.[credential.id]}
+							/>
+						</>
+					),
+					status: <CredentialStatus credential={credential} />,
+				},
+			}
+		}),
+		...shownProviders.map((binding) => {
+			const name = binding.provider ?? binding.providerId
+			const access = packagesById.get(binding.packageId)?.kodyId ?? 'a package'
+			return {
+				id: binding.id,
+				href: credentialsRoute.buildDetailHref(binding.id, search, currentHref),
+				values: { name, type: 'Secret provider', access },
+				cells: {
+					name: (
+						<span css={nameCellCss}>
+							{renderIcon('lock', { size: '1rem' })}
+							<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+								{name}
+							</span>
+						</span>
+					),
+					type: 'Secret provider',
+					owner: '—',
+					site: '—',
+					access: (
+						<>
+							Unlocked by {binding.doorSecretName} in {access}
+							<LocalReadsBadge badge={payload.localReadBadges?.[binding.id]} />
+						</>
+					),
+					status: '—',
+				},
+			}
+		}),
+	]
+	function rowActions(row: RecordTableRow): Array<ContextAction> {
+		const credential = shown.find((item) => item.id === row.id)
+		if (!credential) return []
+		const site = credential.hosts[0]
+		return [
+			...(credential.kind === 'mcp'
+				? [
+						{
+							id: 'manage',
+							label: 'Manage server',
+							run: () =>
+								router.navigate({
+									to: credentialManageHref(credential, {
+										orgSlug,
+										personalOrgSlug,
+									}),
+								}),
+						},
+					]
+				: []),
+			{
+				id: 'copy-name',
+				label: 'Copy name',
+				run: () => copyText(credential.name, 'Name copied.'),
+			},
+			...(site
+				? [
+						{
+							id: 'copy-site',
+							label: credential.hosts.length > 1 ? 'Copy sites' : 'Copy site',
+							run: () =>
+								copyText(
+									credential.hosts.join('\n'),
+									credential.hosts.length > 1
+										? 'Sites copied.'
+										: 'Site copied.',
+								),
+						},
+					]
+				: []),
+		]
+	}
 	return (
-		<AccountManagementShell
-			layout="detail"
-			maxWidth="58rem"
-			currentHref={currentHref}
-		>
+		<AccountManagementShell layout="list" currentHref={currentHref}>
 			<AccountPageHeader
 				entity="credentials"
 				title="Credentials"
@@ -441,150 +564,29 @@ export function AccountCredentialsRoute({
 						pageUrl,
 					})
 				: null}
-			<section
-				aria-label="Credentials"
-				css={{ containerType: 'inline-size', minWidth: 0 }}
-			>
-				<div css={headerActionsCss}>
-					<RecordTableSearch
-						label="Search credentials"
-						placeholder="Search by name, service, or site"
-						value={validateCredentialSearch(pageLocation.search).q ?? ''}
-						onInput={(q) =>
-							updateFilters((current) => ({
-								...current,
-								q: q || undefined,
-							}))
-						}
-					/>
-
-					<Button
-						type="button"
-						variant="secondary"
-						aria-expanded={filtersOpen}
-						onClick={() => setFiltersOpen(!filtersOpen)}
-					>
-						{renderIcon('filter')} Filters
-						{filterCount ? ` (${filterCount})` : ''}
-					</Button>
-					{filteredList ? (
-						<Button
-							variant="ghost"
-							type="button"
-							onClick={() => updateFilters(() => ({}))}
-						>
-							Clear all
-						</Button>
-					) : null}
-				</div>
-				{filtersOpen ? (
-					<div css={[headerActionsCss, { marginTop: spacing.sm }]}>
-						<RecordTableSelect
-							label="Filter credentials by kind"
-							value={
-								filters.kinds?.length === 1
-									? (filters.kinds[0] ?? 'all')
-									: 'all'
-							}
-							onChange={(value) =>
-								updateFilters((current) => ({
-									...current,
-									kinds: isCredentialKind(value) ? [value] : undefined,
-								}))
-							}
-						>
-							<option value="all">All types</option>
-							{credentialKinds.map((kind) => (
-								<option key={kind} value={kind}>
-									{credentialTypeLabel(kind)}
-									{kind === 'oauth'
-										? ' (OAuth)'
-										: kind === 'mcp'
-											? ' (MCP)'
-											: ''}
-								</option>
-							))}
-						</RecordTableSelect>
-						{teamOrg ? (
-							<RecordTableSelect
-								label="Filter credentials by owner"
-								value={filters.scope ?? 'all'}
-								onChange={(value) =>
-									updateFilters((current) => ({
-										...current,
-										scope:
-											value === 'org' || value === 'personal'
-												? value
-												: undefined,
-									}))
-								}
-							>
-								<option value="all">Team and personal</option>
-								<option value="org">Team</option>
-								<option value="personal">Personal</option>
-							</RecordTableSelect>
-						) : null}
-						<RecordTableSelect
-							label="Filter credentials by package scope"
-							value={packageScopeOption(filters)}
-							onChange={(value) =>
-								updateFilters((current) =>
-									packageScopeFilters(
-										isPackageScopeOption(value) ? value : 'any',
-										current,
-									),
-								)
-							}
-						>
-							<option value="any">All access settings</option>
-							<option value="scoped">Saved for one package</option>
-							<option value="unscoped">Saved to the account</option>
-							<option value="locked">Limited to selected packages</option>
-						</RecordTableSelect>
-						{credentials.length > 0 ||
-						shownProviders.length > 0 ||
-						lockedPackageId ? (
-							<span css={packageFilterSlotCss}>
-								<Combobox
-									key={`credential-package-filter:${lockedPackageId}`}
-									id="credential-package-filter"
-									label="Filter credentials locked to a package"
-									hideLabel
-									placeholder="Any package"
-									value={lockedPackageId}
-									options={packageOptions}
-									onOpenChange={setPackageFilterOpen}
-									optionsStatus={
-										packageChoices.isError
-											? 'Packages could not load.'
-											: packageChoices.isFetching && !packageChoices.data
-												? 'Loading packages…'
-												: undefined
-									}
-									onChange={(packageId) =>
-										updateFilters((current) => ({
-											...current,
-											locked: packageId || undefined,
-										}))
-									}
-								/>
-							</span>
-						) : null}
-					</div>
-				) : null}
-				<div
-					css={{
-						marginTop: spacing.lg,
-						borderTop: `1px solid ${colors.borderSubtle}`,
-					}}
-				>
-					{empty ? (
+			<RecordTable
+				mode="none"
+				ariaLabel="Credentials"
+				scrollHeight="none"
+				stackWhenNarrow
+				columns={columns}
+				rows={rows}
+				rowActions={rowActions}
+				dataControls={{
+					pageSize: false,
+					visibilityKey: 'credentials',
+					exportName: 'credentials',
+				}}
+				countLabel={`${rows.length} of ${credentials.length + (payload.providers?.length ?? 0)}`}
+				emptyLabel="No credentials match your search or filters."
+				emptyContent={
+					empty ? (
 						<div
 							css={{
 								display: 'grid',
 								justifyItems: 'start',
 								gap: spacing.md,
-								paddingBlock: spacing.lg,
+								padding: spacing.lg,
 							}}
 						>
 							<strong>Connect your first service</strong>
@@ -608,103 +610,140 @@ export function AccountCredentialsRoute({
 								</Button>
 							</div>
 						</div>
-					) : !shown.length && !shownProviders.length ? (
-						<p role="status">No credentials match your search or filters.</p>
-					) : null}
-					{shown.map((credential) => (
-						<SiteLink
-							key={credential.id}
-							href={credentialsRoute.buildDetailHref(
-								credential.id,
-								search,
-								currentHref,
-							)}
-							css={rowCss}
+					) : undefined
+				}
+				toolbar={
+					<>
+						<RecordTableSearch
+							label="Search credentials"
+							placeholder="Search by name, service, or site"
+							value={validateCredentialSearch(pageLocation.search).q ?? ''}
+							onInput={(q) =>
+								updateFilters((current) => ({
+									...current,
+									q: q || undefined,
+								}))
+							}
+						/>
+
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							aria-expanded={filtersOpen}
+							onClick={() => setFiltersOpen(!filtersOpen)}
 						>
-							<span
-								css={{
-									display: 'grid',
-									placeItems: 'center',
-									width: '2.4rem',
-									height: '2.4rem',
-									flexShrink: 0,
-									borderRadius: radius.md,
-									background: colors.primarySoftest,
-									color: colors.primaryText,
-								}}
+							{renderIcon('filter')} Filters
+							{filterCount ? ` (${filterCount})` : ''}
+						</Button>
+						{filteredList ? (
+							<Button
+								variant="ghost"
+								size="sm"
+								type="button"
+								onClick={() => updateFilters(() => ({}))}
 							>
-								{renderIcon(credentialIcons[credential.kind], {
-									size: '1.15rem',
-								})}
-							</span>
-							<span
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									flex: 1,
-									minWidth: 0,
-								}}
-							>
-								<strong css={{ overflowWrap: 'anywhere' }}>
-									{credential.name}
-								</strong>
-								<span css={secondaryCss}>
-									{[
-										kindCellLabel(credential),
-										teamOrg ? scopeLabel(credential) : null,
-										credential.hosts.length
-											? hostsLabel(credential.hosts)
-											: null,
-										credential.packageId
-											? (packagesById.get(credential.packageId)?.kodyId ??
-												credential.packageId)
-											: credential.lockedToPackageIds.length
-												? formatAccessBadge(
-														credential.lockedToPackageIds.length,
-													)
-												: null,
-									]
-										.filter(Boolean)
-										.join(' · ')}
-									<LocalReadsBadge
-										badge={payload.localReadBadges?.[credential.id]}
-									/>
-								</span>
-							</span>
-							<CredentialStatus credential={credential} />
-							{renderIcon('chevron-right')}
-						</SiteLink>
-					))}
-				</div>
-				{shownProviders.length ? (
-					<AccountManagementPanel title="Custom secret providers">
-						{shownProviders.map((binding) => (
-							<SiteLink
-								key={binding.id}
-								href={credentialsRoute.buildDetailHref(
-									binding.id,
-									search,
-									currentHref,
-								)}
-								css={rowCss}
-							>
-								{renderIcon('lock')}
-								<span css={{ flex: 1, overflowWrap: 'anywhere' }}>
-									<strong>{binding.provider ?? binding.providerId}</strong>
-									<LocalReadsBadge
-										badge={payload.localReadBadges?.[binding.id]}
-									/>
-									<span css={[secondaryCss, { display: 'block' }]}>
-										Unlocked by {binding.doorSecretName} in{' '}
-										{packagesById.get(binding.packageId)?.kodyId ?? 'a package'}
+								Clear all
+							</Button>
+						) : null}
+						{filtersOpen ? (
+							<div css={[headerActionsCss, { order: 1, flexBasis: '100%' }]}>
+								<RecordTableSelect
+									label="Filter credentials by kind"
+									value={
+										filters.kinds?.length === 1
+											? (filters.kinds[0] ?? 'all')
+											: 'all'
+									}
+									onChange={(value) =>
+										updateFilters((current) => ({
+											...current,
+											kinds: isCredentialKind(value) ? [value] : undefined,
+										}))
+									}
+								>
+									<option value="all">All types</option>
+									{credentialKinds.map((kind) => (
+										<option key={kind} value={kind}>
+											{credentialTypeLabel(kind)}
+											{kind === 'oauth'
+												? ' (OAuth)'
+												: kind === 'mcp'
+													? ' (MCP)'
+													: ''}
+										</option>
+									))}
+								</RecordTableSelect>
+								{teamOrg ? (
+									<RecordTableSelect
+										label="Filter credentials by owner"
+										value={filters.scope ?? 'all'}
+										onChange={(value) =>
+											updateFilters((current) => ({
+												...current,
+												scope:
+													value === 'org' || value === 'personal'
+														? value
+														: undefined,
+											}))
+										}
+									>
+										<option value="all">Team and personal</option>
+										<option value="org">Team</option>
+										<option value="personal">Personal</option>
+									</RecordTableSelect>
+								) : null}
+								<RecordTableSelect
+									label="Filter credentials by package scope"
+									value={packageScopeOption(filters)}
+									onChange={(value) =>
+										updateFilters((current) =>
+											packageScopeFilters(
+												isPackageScopeOption(value) ? value : 'any',
+												current,
+											),
+										)
+									}
+								>
+									<option value="any">All access settings</option>
+									<option value="scoped">Saved for one package</option>
+									<option value="unscoped">Saved to the account</option>
+									<option value="locked">Limited to selected packages</option>
+								</RecordTableSelect>
+								{credentials.length > 0 ||
+								shownProviders.length > 0 ||
+								lockedPackageId ? (
+									<span css={packageFilterSlotCss}>
+										<Combobox
+											key={`credential-package-filter:${lockedPackageId}`}
+											id="credential-package-filter"
+											label="Filter credentials locked to a package"
+											hideLabel
+											placeholder="Any package"
+											value={lockedPackageId}
+											options={packageOptions}
+											onOpenChange={setPackageFilterOpen}
+											optionsStatus={
+												packageChoices.isError
+													? 'Packages could not load.'
+													: packageChoices.isFetching && !packageChoices.data
+														? 'Loading packages…'
+														: undefined
+											}
+											onChange={(packageId) =>
+												updateFilters((current) => ({
+													...current,
+													locked: packageId || undefined,
+												}))
+											}
+										/>
 									</span>
-								</span>
-								{renderIcon('chevron-right')}
-							</SiteLink>
-						))}
-					</AccountManagementPanel>
-				) : null}
-			</section>
+								) : null}
+							</div>
+						) : null}
+					</>
+				}
+			/>
 			<div
 				css={{
 					display: 'flex',

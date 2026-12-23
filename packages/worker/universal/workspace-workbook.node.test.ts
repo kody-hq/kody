@@ -1,9 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import {
-	parseWorkbookRangeLink,
-	workbookRangeLinkSchema,
-} from './workbook-range-link.ts'
+import { parseWorkbookRangeLink } from './workbook-range-link.ts'
+import { workbookRangeLinkSchema } from './workbook-range-link-schema.ts'
 import {
 	collaborativeContent,
 	createCollaborativeDocument,

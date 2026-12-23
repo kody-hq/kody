@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { ControlTooltip } from '../components/tooltip.tsx'
+import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { useState } from 'react'
 import { toast } from '#client/toast.ts'
 import {
@@ -324,7 +324,8 @@ export function RecordTablePagination({
 }
 
 /**
- * The given rows in the visible columns. Cells export their sort/filter value:
+ * The given rows in the visible columns, plus any marked `exportWhenHidden`.
+ * Cells export their sort/filter value:
  * `row.values`, else string and number cells. A column whose cells are
  * elements without a value exports blank.
  */
@@ -333,18 +334,19 @@ function recordTableCsv(
 	columns: Array<RecordTableColumn>,
 	rows: Array<RecordTableRow>,
 ) {
-	const visible = columns.filter(
+	const exported = columns.filter(
 		(column) =>
-			model.getColumn(column.key)!.getIsVisible() &&
+			(column.exportWhenHidden ||
+				model.getColumn(column.key)!.getIsVisible()) &&
 			// Neither sortable nor searchable: an action column with no data.
 			(column.sortable !== false || column.searchable !== false),
 	)
 	return recordTableCsvText(
-		visible.map((column) => column.label),
+		exported.map((column) => column.label),
 		rows
 			.filter((row) => row.id !== '__new__')
 			.map((row) =>
-				visible.map((column) => recordTableCellValue(row, column.key)),
+				exported.map((column) => recordTableCellValue(row, column.key)),
 			),
 	)
 }
