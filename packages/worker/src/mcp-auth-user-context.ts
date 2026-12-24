@@ -24,6 +24,7 @@ import {
 	isGuestEmail,
 	readGuestAlias,
 } from '#worker/guest/guest-accounts.ts'
+import type { McpConnectionStamps } from '#worker/identity/activation-stamps.ts'
 import {
 	displayNameFromEmail,
 	getUsernameFormatValidationError,
@@ -55,6 +56,9 @@ type GrantUserRow = {
 	suspended_at: string | null
 	password_changed_at: string | null
 	guest_expires_at: string | null
+	first_mcp_connected_at: string | null
+	mcp_client_name: string | null
+	last_active_at: string | null
 }
 
 export type McpAuthUserContext = {
@@ -64,6 +68,8 @@ export type McpAuthUserContext = {
 	passwordChangedAt: string | null
 	/** End of full access when this person is a guest; null otherwise. */
 	guestExpiresAt: string | null
+	/** Read fresh on every request, so a no-op connection stamp can be skipped. */
+	connectionStamps: McpConnectionStamps
 }
 
 function buildBaseUserFromGrant(
@@ -111,7 +117,8 @@ function grantUserStatement(env: Env, userId: PersonId) {
 	return env.APP_DB.prepare(
 		`SELECT id, email, username, display_name, stable_user_id,
 			personal_org_id, deleting_at, email_verified_at, suspended_at,
-			password_changed_at, guest_expires_at
+			password_changed_at, guest_expires_at, first_mcp_connected_at,
+			mcp_client_name, last_active_at
 		 FROM users
 		 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
 	).bind(userId)
@@ -171,6 +178,11 @@ function contextFromGrantUserRowAndRoles(input: {
 		suspended: Boolean(row.suspended_at),
 		passwordChangedAt: row.password_changed_at ?? null,
 		guestExpiresAt: row.guest_expires_at ?? null,
+		connectionStamps: {
+			firstMcpConnectedAt: row.first_mcp_connected_at ?? null,
+			mcpClientName: row.mcp_client_name ?? null,
+			lastActiveAt: row.last_active_at ?? null,
+		},
 	}
 }
 

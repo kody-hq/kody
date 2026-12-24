@@ -169,6 +169,11 @@ test('buildMcpUserContextFromGrantProps resolves identity from the stable user i
 			suspended: false,
 			passwordChangedAt: null,
 			guestExpiresAt: null,
+			connectionStamps: {
+				firstMcpConnectedAt: null,
+				mcpClientName: null,
+				lastActiveAt: null,
+			},
 		})
 		expect(queries.map((query) => query.params)).toEqual([[grantProps.userId]])
 		for (const column of [

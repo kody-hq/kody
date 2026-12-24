@@ -136,6 +136,9 @@ type MockAccountRow = {
 	deleting_at?: string | null
 	suspended_at?: string | null
 	password_changed_at?: string | null
+	first_mcp_connected_at?: string | null
+	mcp_client_name?: string | null
+	last_active_at?: string | null
 }
 
 type MockDbOptions = {
@@ -157,6 +160,8 @@ type MockDbOptions = {
 	auditInserts?: Array<Array<unknown>>
 	// Optional sink for consolidated users SELECTs.
 	userSelects?: Array<string>
+	// Optional sink for first-connection stamp UPDATEs.
+	connectionStamps?: Array<string>
 	// Optional deleting_at for the write-lease D1 gate only (profile lookup
 	// still uses accountByStableId.deleting_at). Lets tests reach 409 without
 	// the auth context loader treating the account as unidentified.
@@ -207,6 +212,9 @@ function createMockDb(options: MockDbOptions = {}) {
 						!boundParams.includes(expectedLeaseUserId)
 					) {
 						throw new Error('Unscoped account write lease update.')
+					}
+					if (normalized.includes('set first_mcp_connected_at')) {
+						options.connectionStamps?.push(normalized)
 					}
 					return { meta: { changes: 1 } }
 				}
@@ -1194,6 +1202,28 @@ test('successful mcp bearer validation records inbound connection last-used', as
 	expect((await callMcp(bearerRequest(), mcpEnv)).status).toBe(200)
 	expect(await listLastUsed()).toEqual(rows)
 }, 30_000)
+
+test('mcp request stamps the connection only when the user row says it may write', async () => {
+	const connectionStamps: Array<string> = []
+	const account: MockAccountRow = {
+		...accountRow(1, 'user@example.com', 'user'),
+		first_mcp_connected_at: epoch,
+		mcp_client_name: 'cursor',
+		// A later day never matches the UPDATE, so midnight cannot flip this.
+		last_active_at: '9999-12-31T00:00:00.000Z',
+	}
+	const mcpEnv = tokenEnv(mcpToken(), {
+		accountByStableId: account,
+		connectionStamps,
+	})
+
+	expect((await callMcp(bearerRequest(), mcpEnv)).status).toBe(200)
+	expect(connectionStamps).toHaveLength(0)
+
+	account.last_active_at = epoch
+	expect((await callMcp(bearerRequest(), mcpEnv)).status).toBe(200)
+	expect(connectionStamps).toHaveLength(1)
+})
 
 test('legacy SSE response guard passes through modern POST, standalone GET, and non-SSE while guarding legacy POST SSE', async () => {
 	silenceExpectedConsoleWarns(['flag-exposure-rollup-failed'])
