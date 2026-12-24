@@ -11,6 +11,7 @@ import {
 	getFeatureFlagDefinition,
 	isFeatureFlagKey,
 	isGlobalOnlyFeatureFlag,
+	isOptInOnlyFeatureFlag,
 	type FeatureFlagKey,
 } from '#universal/feature-flags/registry.ts'
 import type { AdminFeatureFlag } from '#universal/feature-flags/types.ts'
@@ -136,6 +137,10 @@ export function evaluateFlagState(input: {
 			? { enabled: input.global.enabled, source: 'global' }
 			: { enabled: input.defaultEnabled, source: 'default' }
 	}
+	const optInOnly = isOptInOnlyFeatureFlag(input.key)
+	if (optInOnly && input.global && !input.global.enabled) {
+		return { enabled: false, source: 'global' }
+	}
 	const audience = input.global?.audience ?? input.defaultAudience
 	if (input.overrideEnabled !== null) {
 		return applyAudienceGate({
@@ -147,6 +152,7 @@ export function evaluateFlagState(input: {
 	if (input.orgEnabled !== undefined && input.orgEnabled !== null) {
 		return { enabled: input.orgEnabled, source: 'org' }
 	}
+	if (optInOnly) return { enabled: false, source: 'default' }
 	if (input.global) {
 		if (!input.global.enabled) {
 			return applyAudienceGate({

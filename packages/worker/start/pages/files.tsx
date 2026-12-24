@@ -175,7 +175,10 @@ import { Input, Select } from '../components/input.tsx'
 
 const loadLinkTitle = (url: string) => readPageLinkTitle({ data: { url } })
 
-type PageData = Awaited<ReturnType<typeof loadFilesPage>>
+type PageData = Extract<
+	Awaited<ReturnType<typeof loadFilesPage>>,
+	{ enabled: true }
+>
 const fileDate = new Intl.DateTimeFormat('en-US', {
 	month: 'short',
 	day: 'numeric',
@@ -358,8 +361,11 @@ export function FilesPage({
 	})
 	const storageUsage = useQuery({
 		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
-		queryFn: async () =>
-			(await loadFilesPage({ data: { orgSlug: data.orgSlug } })).storage,
+		queryFn: async () => {
+			const page = await loadFilesPage({ data: { orgSlug: data.orgSlug } })
+			if (!page.enabled) throw new Error('Files is off for this account.')
+			return page.storage
+		},
 		initialData: data.storage,
 		enabled: false,
 		meta: { actorKey },

@@ -108,9 +108,16 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 						? '?trash=1'
 						: ''),
 		})
-		const { fileCollaborationEnabled } =
+		const { fileCollaborationEnabled, filesWorkspaceOverride } =
 			await import('../../src/files/feature.ts')
-		if (!(await fileCollaborationEnabled(env, user.request))) throw notFound()
+		if (!(await fileCollaborationEnabled(env, user.request))) {
+			// The environment kill switch cannot be opted around.
+			if (filesWorkspaceOverride(env) === false) throw notFound()
+			return {
+				enabled: false as const,
+				head: fileDocumentHead(undefined, 'Files'),
+			}
+		}
 		const { isAuthorizedOwner } =
 			await import('../../src/authorization/authorize.ts')
 		const canManageStorage = await isAuthorizedOwner(
@@ -126,6 +133,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 
 		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
 		return {
+			enabled: true as const,
 			...list,
 			canManageStorage,
 			personId: user.request.actor?.userId ?? user.mcpUser.userId,
