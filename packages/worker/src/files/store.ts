@@ -35,7 +35,10 @@ import {
 } from './transfer-fence.ts'
 import { fileRoomRpc } from './room-client.ts'
 import { fileStoreRpc } from './client.ts'
-import { textFileLimitMessage, validateFileInput } from './input-validation.ts'
+import {
+	textFileLimitMessageFor,
+	validateFileInput,
+} from './input-validation.ts'
 import { fileBlobPrefix, fileBlobKey as blobKey } from './object-keys.ts'
 import {
 	isWorkspaceContainer,
@@ -1307,6 +1310,7 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error('This file is in trash. Restore it before editing.')
 			if (input.create && (input.create.encoding ?? 'utf8') !== encoding)
 				throw new Error('This file id is already in use.')
+			const mediaType = file?.mediaType ?? input.create?.mediaType
 			const content =
 				encoding === 'base64'
 					? validateFileInput(
@@ -1315,9 +1319,8 @@ export class FileStore extends DurableObject<Env> {
 						)
 					: validateFileInput(
 							() => fileContentSchema.parse(input.content),
-							textFileLimitMessage,
+							textFileLimitMessageFor(mediaType),
 						)
-			const mediaType = file?.mediaType ?? input.create?.mediaType
 			const page =
 				mediaType === workspacePageMediaType && encoding === 'utf8'
 					? readWorkspacePage(content)

@@ -27,7 +27,7 @@ import * as Y from 'yjs'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { fileStoreRpc } from './client.ts'
-import { textFileLimitMessage } from './input-validation.ts'
+import { textFileLimitMessageFor } from './input-validation.ts'
 import { fileRoomRpc } from './room-client.ts'
 import {
 	filesTransferState,
@@ -1634,7 +1634,7 @@ export class FileRoom extends DurableObject<Env> {
 			bytes = new TextEncoder().encode(content)
 		const update = Y.encodeStateAsUpdate(candidate)
 		if (requireCheckpoint && bytes.byteLength > 65536)
-			throw new McpCallerError(textFileLimitMessage)
+			throw new McpCallerError(textFileLimitMessageFor(state.mediaType))
 		if (
 			bytes.byteLength > 65536 ||
 			update.byteLength > collaborationLimits.stateBytes

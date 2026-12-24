@@ -14,6 +14,7 @@ import * as Y from 'yjs'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
+import { workspacePageMediaType } from '#universal/workspace-page.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { fileStoreRpc, fileStoreName } from './client.ts'
@@ -82,6 +83,22 @@ test.each([
 		)
 	},
 )
+
+test('oversized pages are told to split the content without base64 advice', async () => {
+	const { store, input } = workspace()
+	const error = await store
+		.write({
+			...input,
+			content: 'x'.repeat(65_537),
+			create: { name: 'Page', mediaType: workspacePageMediaType },
+		})
+		.catch((error: unknown) => error)
+	expect(error).toMatchObject({
+		name: 'McpCallerError',
+		message:
+			'Text files may contain at most 64 KiB. Split the content across multiple files.',
+	})
+})
 
 test('the store accepts empty and limit-sized text, and larger raw bytes as base64', async () => {
 	const { store, input } = workspace()
