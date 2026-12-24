@@ -3,7 +3,9 @@ import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { useServerFn } from '@tanstack/react-start'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useParams } from '@tanstack/react-router'
+import { Alert } from '../components/alert.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { NotFoundPage } from '../components/not-found-page.tsx'
 import {
 	type PackageCredentialsLoaderData,
@@ -167,6 +169,8 @@ export function PackageCredentialsRoute({
 	if (!path || !data.ok) return <NotFoundPage />
 	const view = data.view
 	const pageUrl = currentHref
+	// Not an error: a plain repo has nothing on these tabs until promoted.
+	const plainRepo = !view && data.shell.hasPackage === false
 	return (
 		<article css={detailArticleCss} data-testid={`package-${path.tab}`}>
 			<PackageRepoHeader {...data.shell} active={path.tab} />
@@ -194,15 +198,23 @@ export function PackageCredentialsRoute({
 									: null,
 						})
 					: null}
-				{data && !data.view
-					? renderViewError({
-							orgSlug: username,
-							pageUrl,
-							error:
-								data.viewError ??
-								'Kody could not load this package’s credentials.',
-						})
-					: null}
+				{plainRepo ? (
+					<Alert data-testid="package-credentials-plain-repo">
+						Credentials, default mappings and triggers belong to packages, and
+						this is a plain repository.{' '}
+						<TextLink tone="prose" href={`/@${username}/${kodyId}`}>
+							Back to the repository
+						</TextLink>
+					</Alert>
+				) : data && !data.view ? (
+					renderViewError({
+						orgSlug: username,
+						pageUrl,
+						error:
+							data.viewError ??
+							'Kody could not load this package’s credentials.',
+					})
+				) : null}
 			</PackageRepoTabPanel>
 		</article>
 	)
