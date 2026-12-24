@@ -600,6 +600,8 @@ html.is-settled {
 		--workspace-control-padding: 0.25rem;
 		--field-text-size: var(--font-size-sm);
 		--page-title-size: var(--font-size-2xl);
+		--dialog-title-size: var(--font-size-lg);
+		--dialog-description-size: var(--font-size-base);
 		--button-radius: 0.375rem;
 		--button-lift: 0px;
 		--button-hover-shadow: none;
