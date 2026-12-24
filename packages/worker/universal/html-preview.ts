@@ -336,14 +336,22 @@ const htmlLinkBridge = `<script>(() => {
 		const trimmed = value.split(/[?#]/, 1)[0].trim()
 		if (!trimmed || /^[a-z][a-z0-9+.-]*:|^[/\\\\]/i.test(trimmed)) return ''
 		const segments = []
-		for (const segment of trimmed.split('/')) {
-			if (!segment || segment === '.') continue
-			if (segment === '..') {
-				if (!segments.length) return ''
-				segments.pop()
-			} else {
-				segments.push(segment)
+		for (const rawSegment of trimmed.split('/')) {
+			let segment
+			try {
+				segment = decodeURIComponent(rawSegment)
+			} catch {
+				return ''
 			}
+			if (!segment || segment === '.') continue
+			if (segment === '..' || segment.includes('/') || segment.includes('\\\\')) {
+				if (segment === '..' && segments.length) {
+					segments.pop()
+					continue
+				}
+				return ''
+			}
+			segments.push(segment)
 		}
 		return segments.join('/')
 	}
