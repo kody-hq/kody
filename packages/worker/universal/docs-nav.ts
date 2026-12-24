@@ -97,6 +97,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			},
 			{ slug: 'organizations', label: 'Organizations' },
 			{ slug: 'chat', label: 'Kody Chat' },
+			{ slug: 'files', label: 'Files' },
 			{ slug: 'text-your-agent', label: 'Text your agent' },
 			{ slug: 'openmuse', label: 'OpenMuse and Kody' },
 			{ slug: 'triggers', label: 'Jobs, workflows, and webhooks' },
@@ -147,6 +148,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			},
 			{ slug: 'package-subscriptions', label: 'Subscriptions and events' },
 			{ slug: 'mcp-events', label: 'MCP Events' },
+			{ slug: 'mcp-tasks', label: 'MCP Tasks' },
 			{ slug: 'wake-your-agent', label: 'Wake your agent' },
 			{ slug: 'heavy-work-offload', label: 'Offload heavy work' },
 			{ slug: 'publish-large-packages', label: 'Publish large packages' },
@@ -264,6 +266,8 @@ export const useDocGuideTwins: Readonly<Record<string, string>> = {
 	'what-can-kody-do': 'what-is-kody',
 	'package-skills': 'package-skills',
 	'mcp-events': 'mcp-events',
+	files: 'files',
+	'mcp-tasks': 'mcp-tasks',
 }
 
 export function isReservedDocsIndexSlug(slug: string): boolean {
