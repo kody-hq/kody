@@ -18,6 +18,10 @@ import { WorkspaceGuideContext } from '../workspace-guide.ts'
 import { NavigationTip } from './workspace-navigation-guide.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
 import {
@@ -313,10 +317,28 @@ function ReorderableNavLinks({
 	// The slot the dragged item would land in: before item `index`.
 	const [slot, setSlot] = useState<number | null>(null)
 	const gesture = useRef<ReorderGesture | null>(null)
+	// Window listeners outlive the render that started the gesture.
+	const latestReorder = useRef(onReorder)
+	useExternalInstanceSync(() => {
+		latestReorder.current = onReorder
+	}, [onReorder])
+	// A refresh can remove the list mid-gesture: drop it with the list.
+	useResourceLifetime(
+		() => () => {
+			const current = gesture.current
+			if (!current) return
+			gesture.current = null
+			clearTimeout(current.timer)
+			current.stop()
+			current.element.style.transform = ''
+		},
+		[],
+	)
 	const keys = items.map((item) => item.reorderKey ?? item.href)
-	const commit = (key: string, to: number) => {
-		const next = moveKey(keys, key, to)
-		if (next.some((other, index) => other !== keys[index])) onReorder(next)
+	const commit = (from: Array<string>, key: string, to: number) => {
+		const next = moveKey(from, key, to)
+		if (next.some((other, index) => other !== from[index]))
+			latestReorder.current(next)
 	}
 
 	function end(drop: { y: number } | null) {
@@ -344,7 +366,7 @@ function ReorderableNavLinks({
 				)
 				const from = latest.indexOf(current.key)
 				const to = slotAt(current.list, drop.y)
-				if (from !== -1) commit(current.key, to > from ? to - 1 : to)
+				if (from !== -1) commit(latest, current.key, to > from ? to - 1 : to)
 			}
 		}
 		setDragging(null)
@@ -379,8 +401,11 @@ function ReorderableNavLinks({
 				activate(current)
 			}
 			next.preventDefault()
+			// Measure where it sits, as the drop does, not where it's drawn.
+			current.element.style.transform = ''
+			const slot = slotAt(current.list, next.clientY)
 			current.element.style.transform = `translateY(${dy}px)`
-			setSlot(slotAt(current.list, next.clientY))
+			setSlot(slot)
 		}
 		const up = (next: globalThis.PointerEvent) => {
 			if (next.pointerId === gesture.current?.pointerId)
@@ -467,7 +492,7 @@ function ReorderableNavLinks({
 						)
 							return
 						event.preventDefault()
-						commit(key, index + (event.key === 'ArrowUp' ? -1 : 1))
+						commit(keys, key, index + (event.key === 'ArrowUp' ? -1 : 1))
 					}}
 					css={linkCss}
 				>
