@@ -1685,3 +1685,54 @@ test('live storage quotas apply to new writes and preserve an admitted checkpoin
 			.run()
 	}
 })
+
+test('ancestors returns a nested file and its parent chain in one RPC', async () => {
+	const ownerId = ownerIdFromStored('c'.repeat(64))
+	const store = fileStoreRpc(env, ownerId)
+	const rootId = crypto.randomUUID()
+	const subId = crypto.randomUUID()
+	const leafId = crypto.randomUUID()
+	const baseWrite = {
+		ownerId,
+		baseRevisionId: null,
+		maxBytes: 1024,
+		actorId: ownerId,
+		profileId: null,
+		author: 'tester',
+	}
+	await store.write({
+		...baseWrite,
+		fileId: rootId,
+		writeId: crypto.randomUUID(),
+		content: '',
+		create: {
+			name: 'root',
+			mediaType: 'application/vnd.kody.directory',
+		},
+	})
+	await store.write({
+		...baseWrite,
+		fileId: subId,
+		writeId: crypto.randomUUID(),
+		content: '',
+		create: {
+			name: 'sub',
+			mediaType: 'application/vnd.kody.directory',
+			parentId: rootId,
+		},
+	})
+	await store.write({
+		...baseWrite,
+		fileId: leafId,
+		writeId: crypto.randomUUID(),
+		content: 'hello',
+		create: {
+			name: 'data.json',
+			mediaType: 'application/json',
+			parentId: subId,
+		},
+	})
+	const chain = await store.ancestors(ownerId, leafId)
+	expect(chain.map((file) => file.id)).toEqual([leafId, subId, rootId])
+	expect(await store.ancestors(ownerId, crypto.randomUUID())).toEqual([])
+})

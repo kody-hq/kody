@@ -948,3 +948,170 @@ test('Page backlinks do not duplicate the caller origin when it is APP_BASE_URL'
 		f.sqlite.close()
 	}
 })
+
+test('getFileAsset skips flushForRead for base64 files, avoids redundant metadata reads, and uses single-RPC ancestors', async () => {
+	const f = await fixture()
+	try {
+		const folderId = crypto.randomUUID()
+		const revId = crypto.randomUUID()
+		const folder: FileMetadata = {
+			...f.file,
+			id: folderId,
+			name: 'gallery',
+			mediaType: 'application/vnd.kody.directory+json',
+			revisions: [],
+		}
+		const imageFile: FileMetadata = {
+			...f.file,
+			id: crypto.randomUUID(),
+			parentId: folderId,
+			name: 'shot.png',
+			mediaType: 'image/png',
+			encoding: 'base64',
+			collaboration: true,
+			revisionId: revId,
+			revisions: [
+				{
+					id: revId,
+					bytes: 4,
+					sha256: 'deadbeef',
+					createdAt: 'now',
+					author: f.owner,
+				},
+			],
+		}
+		const ancestors = vi.fn(async () => [imageFile, folder])
+		const flushForRead = vi.fn(async () => false)
+		;(f.store as Record<string, unknown>).ancestors = ancestors
+		;(f.env as unknown as Record<string, unknown>).FILE_ROOM = {
+			idFromName: () => ({}),
+			get: () => ({ flushForRead }),
+		}
+		const blobGet = vi.fn(async () => ({
+			body: new ReadableStream(),
+			size: 4,
+		}))
+		;(f.env as unknown as Record<string, unknown>).FILE_BLOBS = {
+			get: blobGet,
+		}
+		await f.grant('file', folderId, ['file:read'])
+
+		const result = await getFileAsset(f.context(), imageFile.id)
+		expect(result.etag).toBe('"deadbeef"')
+		expect(result.notModified).toBe(false)
+		expect(ancestors).toHaveBeenCalledTimes(1)
+		expect(f.store.metadata).not.toHaveBeenCalled()
+		expect(flushForRead).not.toHaveBeenCalled()
+		expect(blobGet).toHaveBeenCalledTimes(1)
+
+		const textFile: FileMetadata = {
+			...imageFile,
+			id: crypto.randomUUID(),
+			name: 'data.json',
+			mediaType: 'application/json',
+			encoding: 'utf8',
+		}
+		ancestors.mockResolvedValueOnce([textFile, folder])
+		const cleanText = await getFileAsset(f.context(), textFile.id)
+		expect(cleanText.notModified).toBe(false)
+		expect(flushForRead).toHaveBeenCalledTimes(1)
+		expect(f.store.metadata).not.toHaveBeenCalled()
+
+		flushForRead.mockResolvedValueOnce(true)
+		ancestors.mockResolvedValueOnce([textFile, folder])
+		f.store.metadata.mockResolvedValueOnce(textFile)
+		await getFileAsset(f.context(), textFile.id)
+		expect(f.store.metadata).toHaveBeenCalledTimes(1)
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('getFileAsset answers conditional ETag hits without reading storage and still blocks after revocation', async () => {
+	const f = await fixture()
+	try {
+		const revId = crypto.randomUUID()
+		const assetFile: FileMetadata = {
+			...f.file,
+			name: 'report.json',
+			mediaType: 'application/json',
+			encoding: 'utf8',
+			revisionId: revId,
+			revisions: [
+				{
+					id: revId,
+					bytes: 12,
+					sha256: 'sha256-rev-1',
+					createdAt: 'now',
+					author: f.owner,
+				},
+			],
+		}
+		f.store.metadata.mockResolvedValue(assetFile)
+		const blobGet = vi.fn(async () => ({
+			body: new ReadableStream(),
+			size: 12,
+		}))
+		;(f.env as unknown as Record<string, unknown>).FILE_BLOBS = {
+			get: blobGet,
+		}
+		await f.grant('file', assetFile.id, ['file:read'])
+
+		const initial = await getFileAsset(f.context(), assetFile.id)
+		expect(initial.etag).toBe('"sha256-rev-1"')
+		expect(initial.notModified).toBe(false)
+		expect(blobGet).toHaveBeenCalledTimes(1)
+
+		const hit = await getFileAsset(
+			f.context(),
+			assetFile.id,
+			undefined,
+			null,
+			false,
+			initial.etag,
+		)
+		expect(hit.notModified).toBe(true)
+		expect(hit.object).toBeNull()
+		expect(blobGet).toHaveBeenCalledTimes(1)
+
+		const miss = await getFileAsset(
+			f.context(),
+			assetFile.id,
+			undefined,
+			null,
+			false,
+			'"sha256-old"',
+		)
+		expect(miss.notModified).toBe(false)
+		expect(blobGet).toHaveBeenCalledTimes(2)
+
+		const grant = f.sqlite
+			.prepare(
+				'SELECT id FROM all_grants WHERE resource_id = ? AND deleted_at IS NULL',
+			)
+			.get(assetFile.id) as { id: string }
+		await softDeleteGrant({
+			db: f.db,
+			orgId: f.owner,
+			grantId: grant.id,
+			audit: createTestOrgAuditWriter({
+				appDb: f.db,
+				db: f.env.AUDIT_DB,
+				actorUserId: f.owner,
+			}),
+		})
+		await expect(
+			getFileAsset(
+				f.context(),
+				assetFile.id,
+				undefined,
+				null,
+				false,
+				initial.etag,
+			),
+		).rejects.toThrow('Missing file:read')
+		expect(blobGet).toHaveBeenCalledTimes(2)
+	} finally {
+		f.sqlite.close()
+	}
+})

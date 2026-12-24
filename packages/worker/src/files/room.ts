@@ -2063,8 +2063,18 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	async flushForRead(request: RequestContext, fileId: string) {
 		return this.serial(async () => {
+			const state = await this.room()
+			if (
+				!state ||
+				(state.ownerId === request.org.id &&
+					state.fileId === fileId &&
+					state.checkpointId === state.revisionId &&
+					!(await this.ctx.storage.get('must-checkpoint')))
+			)
+				return false
 			await this.bound(request, fileId)
 			await this.checkpoint()
+			return true
 		})
 	}
 	/** Called only after a server-side public grant check. No comments or people escape this boundary. */
@@ -2626,6 +2636,8 @@ export class FileRoom extends DurableObject<Env> {
 		})
 	}
 	private async checkpointNow() {
+		const state = await this.room()
+		if (!state || state.checkpointId === state.revisionId) return
 		const scope = await this.roomScope()
 		if (
 			scope &&
@@ -2643,18 +2655,8 @@ export class FileRoom extends DurableObject<Env> {
 				)
 			)?.trashedAt
 		) {
-			const state = await this.ctx.storage.get<RoomState>('room')
-			if (
-				state &&
-				(state.checkpointId !== state.revisionId ||
-					(await this.ctx.storage.list({ prefix: roomLogPrefix, limit: 1 }))
-						.size > 0)
-			)
-				return 'trashed' as const
-			return
+			return 'trashed' as const
 		}
-		const state = await this.room()
-		if (!state || state.checkpointId === state.revisionId) return
 		return withAccountWriteLease({
 			db: this.env.APP_DB,
 			env: this.env,

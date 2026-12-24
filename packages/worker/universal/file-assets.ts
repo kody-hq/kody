@@ -65,4 +65,19 @@ export const defaultFileAssetSettings: FileAssetSettings = {
 	disposition: 'inline',
 }
 
+export function fileAssetEtag(sha256: string) {
+	return `"${sha256}"`
+}
+
+export function fileAssetEtagMatches(ifNoneMatch: string | null, etag: string) {
+	if (!ifNoneMatch) return false
+	const trimmed = ifNoneMatch.trim()
+	if (trimmed === '*') return true
+	for (const candidate of trimmed.split(',')) {
+		const token = candidate.trim()
+		if (token === etag || token === `W/${etag}`) return true
+	}
+	return false
+}
+
 export const signedAssetRouteToken = '0'.repeat(64)

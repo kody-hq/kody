@@ -41,18 +41,23 @@ export async function fileAssetHttp({
 					revision: current,
 					range,
 					object,
+					etag,
+					notModified,
 				} = await getFileAsset(
 					ctx,
 					id.data,
 					revision.data,
 					request.headers.get('Range'),
 					request.method === 'HEAD',
+					request.headers.get('If-None-Match'),
 				)
 				const type = detectFileMediaType(file.name, file.mediaType)
 
 				const headers = new Headers({
 					'Content-Type': type,
-					'Cache-Control': 'private, no-store',
+					'Cache-Control': 'private, no-cache',
+					ETag: etag,
+					Vary: 'Cookie',
 					'Accept-Ranges': 'bytes',
 					'X-Content-Type-Options': 'nosniff',
 					'Content-Security-Policy': fileAssetPolicy(type),
@@ -60,6 +65,10 @@ export async function fileAssetHttp({
 					'X-Kody-File-Asset': '1',
 					'Referrer-Policy': 'no-referrer',
 				})
+
+				if (notModified) {
+					return new Response(null, { status: 304, headers })
+				}
 
 				headers.set(
 					'Content-Disposition',
