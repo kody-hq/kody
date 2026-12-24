@@ -404,3 +404,190 @@ for (const hasAssets of [false, true]) {
 		expect(requests).toEqual(['/', '/wrapper'])
 	})
 }
+
+for (const hasAssets of [false, true]) {
+	test(`HTML preview external links open in a new tab safely on real user clicks (hasAssets=${hasAssets})`, async ({
+		context,
+		page,
+	}) => {
+		const content = `<!doctype html><html><head><meta charset="utf-8"><base href="https://evil.example/"></head><body>
+			<a id="plain" href="https://external.test/plain">Plain External</a>
+			<a id="blank" href="https://external.test/blank" target="_blank">Blank External</a>
+			<a id="prevented" href="https://external.test/prevented">Prevented External</a>
+			<a id="javascript" href="javascript:alert(1)" target="_blank">JS Link</a>
+			<a id="data" href="data:text/html,<h1>bad</h1>" target="_blank">Data Link</a>
+			<a id="relative" href="subpage.html">Relative Link</a>
+			<button id="forged-bad-protocol" type="button">Forged Bad Protocol</button>
+			<div id="dynamic-slot"></div>
+			<svg width="160" height="50" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+				<a id="svg-href" href="https://external.test/svg"><rect x="0" y="0" width="70" height="30" fill="teal" /></a>
+				<a id="svg-xlink" xlink:href="https://external.test/svg-xlink"><rect x="80" y="0" width="70" height="30" fill="navy" /></a>
+			</svg>
+			<div id="sentinel">preview-alive</div>
+			<div id="prevented-count">0</div>
+			<script>
+				let prevented = 0;
+				document.getElementById('prevented').addEventListener('click', (event) => {
+					event.preventDefault();
+					prevented += 1;
+					document.getElementById('prevented-count').textContent = String(prevented);
+				});
+				document.getElementById('forged-bad-protocol').addEventListener('click', () => {
+					parent.postMessage({ type: 'kody-preview-open-link', url: 'javascript:alert(1)' }, '*');
+					parent.postMessage({ type: 'kody-preview-open-link', url: 'data:text/html,bad' }, '*');
+				});
+				window.addEventListener('load', () => {
+					const link = document.createElement('a');
+					link.id = 'dynamic';
+					link.href = 'https://external.test/dynamic';
+					link.textContent = 'Dynamic External';
+					document.getElementById('dynamic-slot').appendChild(link);
+					// Programmatic click and unprompted postMessage must not open tabs
+					document.getElementById('plain').click();
+					parent.postMessage({ type: 'kody-preview-open-link', url: 'https://external.test/unprompted' }, '*');
+				});
+			</script>
+		</body></html>`
+
+		const consoleErrors: Array<string> = []
+		page.on('console', (message) => {
+			if (message.type() === 'error') consoleErrors.push(message.text())
+		})
+
+		const externalRequests: Array<{
+			url: string
+			referer: string | undefined
+		}> = []
+		await context.route('https://external.test/**', async (route) => {
+			const request = route.request()
+			externalRequests.push({
+				url: request.url(),
+				referer: request.headers().referer,
+			})
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				body: '<!doctype html><meta charset="utf-8"><div id="ext-ok">ok</div>',
+			})
+		})
+
+		await page.route('https://preview.test/**', async (route) => {
+			const path = new URL(route.request().url()).pathname
+			if (path === '/')
+				return route.fulfill({
+					contentType: 'text/html; charset=utf-8',
+					body: `<!doctype html><meta charset="utf-8"><body style="margin:0"><div id="confirm" style="display:none"><span id="confirm-url"></span><a id="confirm-open" target="_blank" rel="noopener noreferrer">Open in new tab</a><button id="confirm-cancel" type="button">Cancel</button></div><iframe title="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/wrapper" style="width:640px;height:360px;border:0"></iframe><script>
+						function parseExternalPreviewUrl(rawUrl) {
+							const trimmed = rawUrl.trim();
+							if (!trimmed || trimmed.length > 8192) return null;
+							try {
+								const parsed = new URL(trimmed);
+								if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.href.length > 8192) return null;
+								return parsed.href;
+							} catch {
+								return null;
+							}
+						}
+						const frame = document.querySelector('iframe');
+						const confirmBar = document.getElementById('confirm');
+						const confirmUrl = document.getElementById('confirm-url');
+						const confirmOpen = document.getElementById('confirm-open');
+						const confirmCancel = document.getElementById('confirm-cancel');
+						confirmOpen.addEventListener('click', () => { confirmBar.style.display = 'none'; });
+						confirmCancel.addEventListener('click', () => { confirmBar.style.display = 'none'; });
+						window.addEventListener('message', (event) => {
+							if (event.source !== frame.contentWindow || event.origin !== 'null') return;
+							if (event.data?.type !== 'kody-preview-open-link' || typeof event.data.url !== 'string') return;
+							if (!navigator.userActivation?.isActive) return;
+							const url = parseExternalPreviewUrl(event.data.url);
+							if (!url) return;
+							confirmUrl.textContent = url;
+							confirmOpen.href = url;
+							confirmBar.style.display = 'block';
+						});
+						frame.addEventListener('load', () => {
+							frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:${hasAssets},content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+						});
+					</script></body>`,
+				})
+			if (path === '/wrapper')
+				return route.fulfill({
+					contentType: 'text/html; charset=utf-8',
+					headers: { 'Content-Security-Policy': htmlPreviewCsp },
+					body: htmlPreviewBootstrap('https://preview.test'),
+				})
+			return route.fulfill({ body: 'escaped' })
+		})
+
+		await page.goto('https://preview.test/')
+		const doc = page
+			.frameLocator('iframe[title="preview"]')
+			.frameLocator('iframe')
+		await expect(doc.locator('#dynamic')).toBeVisible()
+		await page.waitForTimeout(150)
+
+		// Programmatic click and unprompted postMessage on load must not show confirmation or open any tab
+		await expect(page.locator('#confirm')).toBeHidden()
+		expect(context.pages()).toHaveLength(1)
+		expect(externalRequests).toEqual([])
+
+		async function expectOpensInNewTab(selector: string, expectedUrl: string) {
+			await doc.locator(selector).click()
+			// Must show the address for user confirmation first, without auto-navigating
+			await expect(page.locator('#confirm')).toBeVisible()
+			await expect(page.locator('#confirm-url')).toHaveText(expectedUrl)
+			expect(context.pages()).toHaveLength(1)
+			const [popup] = await Promise.all([
+				context.waitForEvent('page'),
+				page.locator('#confirm-open').click(),
+			])
+			await popup.waitForLoadState('domcontentloaded')
+			expect(popup.url()).toBe(expectedUrl)
+			expect(await popup.evaluate(() => window.opener)).toBeNull()
+			await expect(popup.locator('#ext-ok')).toHaveText('ok')
+			await popup.close()
+			await expect(page.locator('#confirm')).toBeHidden()
+			await expect(doc.locator('#sentinel')).toHaveText('preview-alive')
+		}
+
+		// Plain external link (without target="_blank") opens in new tab without blanking preview
+		await expectOpensInNewTab('#plain', 'https://external.test/plain')
+
+		// External link with target="_blank" opens in new tab
+		await expectOpensInNewTab('#blank', 'https://external.test/blank')
+
+		// SVG <a href> and <a xlink:href> external links open in new tab
+		await expectOpensInNewTab('#svg-href', 'https://external.test/svg')
+		await expectOpensInNewTab('#svg-xlink', 'https://external.test/svg-xlink')
+
+		// Dynamically added external link opens in new tab
+		await expectOpensInNewTab('#dynamic', 'https://external.test/dynamic')
+
+		// Page script calling preventDefault cancels opening
+		await doc.locator('#prevented').click()
+		await expect(doc.locator('#prevented-count')).toHaveText('1')
+
+		// No frame-src or allow-popups errors from external link clicks
+		expect(
+			consoleErrors.filter(
+				(error) =>
+					error.includes('frame-src') || error.includes('allow-popups'),
+			),
+		).toEqual([])
+
+		// Non-http(s) links and forged bad-protocol postMessages during a user click must not open tabs
+		await doc.locator('#javascript').click()
+		await doc.locator('#data').click()
+		await doc.locator('#forged-bad-protocol').click()
+		await page.waitForTimeout(150)
+		expect(context.pages()).toHaveLength(1)
+
+		// No referrer leaked to any external site
+		expect(externalRequests).toEqual([
+			{ url: 'https://external.test/plain', referer: undefined },
+			{ url: 'https://external.test/blank', referer: undefined },
+			{ url: 'https://external.test/svg', referer: undefined },
+			{ url: 'https://external.test/svg-xlink', referer: undefined },
+			{ url: 'https://external.test/dynamic', referer: undefined },
+		])
+	})
+}

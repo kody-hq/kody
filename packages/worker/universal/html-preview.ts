@@ -27,6 +27,25 @@ export const htmlPreviewCsp = [
 export const htmlPreviewPermissions =
 	'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), payment=(), usb=(), serial=(), hid=()'
 
+const MAX_EXTERNAL_PREVIEW_URL_LENGTH = 8192
+
+export function parseExternalPreviewUrl(rawUrl: string): string | null {
+	const trimmed = rawUrl.trim()
+	if (!trimmed || trimmed.length > MAX_EXTERNAL_PREVIEW_URL_LENGTH) return null
+	let parsed: URL
+	try {
+		parsed = new URL(trimmed)
+	} catch {
+		return null
+	}
+	if (
+		(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+		parsed.href.length > MAX_EXTERNAL_PREVIEW_URL_LENGTH
+	)
+		return null
+	return parsed.href
+}
+
 export function resolveRelativePreviewPath(
 	rawPath: string,
 ): Array<string> | null {
@@ -95,7 +114,7 @@ export function resolveFolderPreviewFile<
 	return null
 }
 
-const htmlFragmentBridge = `<script>(() => {
+const htmlLinkBridge = `<script>(() => {
 	document.currentScript?.remove()
 	function decodeFragment(value) {
 		return value.replace(/(?:%[0-9a-f]{2})+/gi, (seq) => {
@@ -119,16 +138,27 @@ const htmlFragmentBridge = `<script>(() => {
 		}
 		return null
 	}
+	function parseExternalUrl(value) {
+		if (!value || value.length > ${MAX_EXTERNAL_PREVIEW_URL_LENGTH}) return null
+		try {
+			const parsed = new URL(value)
+			if (
+				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+				parsed.href.length <= ${MAX_EXTERNAL_PREVIEW_URL_LENGTH}
+			)
+				return parsed.href
+		} catch {}
+		return null
+	}
 	function onClick(event) {
 		if (
 			event.defaultPrevented ||
 			event.button !== 0 ||
-			event.metaKey ||
-			event.ctrlKey ||
 			event.shiftKey ||
 			event.altKey
 		)
 			return
+		const hasOpenModifier = event.metaKey || event.ctrlKey
 		let link = null
 		let rawHref = null
 		for (const node of event.composedPath()) {
@@ -151,33 +181,42 @@ const htmlFragmentBridge = `<script>(() => {
 				break
 			}
 		}
-		if (!link || rawHref === null) return
-		const targetAttr = (link.getAttribute('target') ?? '').trim().toLowerCase()
-		if ((targetAttr && targetAttr !== '_self') || link.hasAttribute('download'))
-			return
+		if (!link || rawHref === null || link.hasAttribute('download')) return
 		const trimmed = rawHref.trim()
-		if (!trimmed.startsWith('#')) return
-		event.preventDefault()
-		const fragment = trimmed.slice(1)
-		if (!fragment) {
+		if (trimmed.startsWith('#')) {
+			const targetAttr = (link.getAttribute('target') ?? '').trim().toLowerCase()
+			if (hasOpenModifier || (targetAttr && targetAttr !== '_self')) return
+			event.preventDefault()
+			const fragment = trimmed.slice(1)
+			if (!fragment) {
+				try {
+					if (location.hash) location.hash = ''
+				} catch {}
+				scrollTo(0, 0)
+				return
+			}
+			const decoded = decodeFragment(fragment)
+			const target =
+				findTarget(fragment) ??
+				(decoded !== fragment ? findTarget(decoded) : null)
 			try {
-				if (location.hash) location.hash = ''
+				location.hash = '#' + fragment
 			} catch {}
-			scrollTo(0, 0)
+			if (target) {
+				target.scrollIntoView()
+			} else if (decoded.toLowerCase() === 'top') {
+				scrollTo(0, 0)
+			}
 			return
 		}
-		const decoded = decodeFragment(fragment)
-		const target =
-			findTarget(fragment) ??
-			(decoded !== fragment ? findTarget(decoded) : null)
-		try {
-			location.hash = '#' + fragment
-		} catch {}
-		if (target) {
-			target.scrollIntoView()
-		} else if (decoded.toLowerCase() === 'top') {
-			scrollTo(0, 0)
-		}
+		const externalUrl = parseExternalUrl(trimmed)
+		if (!externalUrl) return
+		event.preventDefault()
+		if (!event.isTrusted) return
+		parent.postMessage(
+			{ type: 'kody-preview-open-link', url: externalUrl },
+			'*',
+		)
 	}
 	function install() {
 		removeEventListener('click', onClick)
@@ -245,10 +284,7 @@ const htmlTimelineBridge = `<style>
  * constrains navigations of the inner frame, including window.location changes. */
 export function htmlPreviewBootstrap(origin: string) {
 	const trustedOrigin = JSON.stringify(origin).replaceAll('<', '\\u003c')
-	const fragmentBridge = JSON.stringify(htmlFragmentBridge).replaceAll(
-		'<',
-		'\\u003c',
-	)
+	const linkBridge = JSON.stringify(htmlLinkBridge).replaceAll('<', '\\u003c')
 	const timelineBridge = JSON.stringify(htmlTimelineBridge).replaceAll(
 		'<',
 		'\\u003c',
@@ -282,6 +318,10 @@ export function htmlPreviewBootstrap(origin: string) {
 	addEventListener('message', (event) => {
 		const data = event.data;
 		if (event.source === frame.contentWindow) {
+			if (data?.type === 'kody-preview-open-link' && typeof data.url === 'string') {
+				parent.postMessage({ type: 'kody-preview-open-link', url: data.url }, ${trustedOrigin});
+				return;
+			}
 			if (!hasAssets || data?.type !== 'kody-preview-asset' ||
 				!Number.isSafeInteger(data.id) || typeof data.path !== 'string') return;
 			const id = ++nextAssetId;
@@ -313,7 +353,7 @@ export function htmlPreviewBootstrap(origin: string) {
 		viewport = data.timeline === true && Number.isInteger(size?.width) && Number.isInteger(size?.height) &&
 			size.width > 0 && size.width <= 8192 && size.height > 0 && size.height <= 8192 ? size : undefined;
 		fit();
-		const content = data.content + ${fragmentBridge} + (data.timeline === true ? ${timelineBridge} : '');
+		const content = data.content + ${linkBridge} + (data.timeline === true ? ${timelineBridge} : '');
 		hasAssets = data.hasAssets === true;
 		pendingAssets.clear();
 		frame.srcdoc = hasAssets

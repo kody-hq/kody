@@ -3,6 +3,7 @@ import {
 	htmlPreviewBootstrap,
 	htmlPreviewCsp,
 	htmlPreviewPath,
+	parseExternalPreviewUrl,
 	resolveFolderPreviewFile,
 	resolveRelativePreviewPath,
 } from './html-preview.ts'
@@ -94,4 +95,31 @@ test('walks only live descendants of the given parent folder', () => {
 		expect(resolveFolderPreviewFile(files, 'folder', path)).toBeNull()
 	}
 	expect(resolveFolderPreviewFile([], 'folder', 'shot.jpg')).toBeNull()
+})
+
+test.each([
+	['https://example.com', 'https://example.com/'],
+	['https://example.com/path?a=1#sec', 'https://example.com/path?a=1#sec'],
+	['  http://example.org/docs  ', 'http://example.org/docs'],
+])('accepts external preview URL %j', (raw, expected) => {
+	expect(parseExternalPreviewUrl(raw)).toBe(expected)
+})
+
+test.each([
+	'',
+	'   ',
+	'#details',
+	'relative/page.html',
+	'/absolute/path',
+	'//example.com/protocol-relative',
+	'javascript:alert(1)',
+	'JAVASCRIPT:alert(1)',
+	'data:text/html,<script>alert(1)</script>',
+	'blob:https://example.com/123',
+	'file:///etc/passwd',
+	'mailto:user@example.com',
+	`https://example.com/${'a'.repeat(8200)}`,
+	`https://example.com/${'é'.repeat(2000)}`,
+])('rejects non-http(s) or invalid external preview URL %j', (raw) => {
+	expect(parseExternalPreviewUrl(raw)).toBeNull()
 })

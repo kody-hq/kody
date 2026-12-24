@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import {
 	createHtmlPreviewAssetBudget,
 	readHtmlPreviewAsset,
+	resolveHtmlPreviewExternalLinkRequest,
 } from './html-file-viewer.tsx'
 
 const sample = { bytes: new ArrayBuffer(1), mediaType: 'image/png' }
@@ -181,4 +182,27 @@ test('rejects a known oversized response and cancels oversized streams', async (
 		await readHtmlPreviewAsset('/file-assets/team/file', 'same-origin'),
 	).toBeNull()
 	expect(cancel).toHaveBeenCalledTimes(2)
+})
+
+test('resolves external preview link requests only with user activation and an http(s) URL', () => {
+	expect(
+		resolveHtmlPreviewExternalLinkRequest('https://example.com', {
+			userActive: false,
+		}),
+	).toBeNull()
+	expect(
+		resolveHtmlPreviewExternalLinkRequest('javascript:alert(1)', {
+			userActive: true,
+		}),
+	).toBeNull()
+	expect(
+		resolveHtmlPreviewExternalLinkRequest(42, {
+			userActive: true,
+		}),
+	).toBeNull()
+	expect(
+		resolveHtmlPreviewExternalLinkRequest('https://example.com/docs', {
+			userActive: true,
+		}),
+	).toBe('https://example.com/docs')
 })
