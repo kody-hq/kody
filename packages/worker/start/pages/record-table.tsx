@@ -371,6 +371,9 @@ const cardFallbackCss: CSSObject = {
 		alignItems: 'baseline',
 	},
 	'& td:not([data-label])::before': { content: 'none' },
+	// A draft row has a name and nothing else; a label with no value beside
+	// it is noise.
+	'& td[data-label]:empty': { display: 'none' },
 	'& td::before': {
 		content: 'attr(data-label)',
 		flex: 'none',
