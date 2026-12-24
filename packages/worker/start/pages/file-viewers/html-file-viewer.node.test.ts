@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
 	createHtmlPreviewAssetBudget,
+	openHtmlPreviewExternalLink,
 	readHtmlPreviewAsset,
 } from './html-file-viewer.tsx'
 
@@ -181,4 +182,39 @@ test('rejects a known oversized response and cancels oversized streams', async (
 		await readHtmlPreviewAsset('/file-assets/team/file', 'same-origin'),
 	).toBeNull()
 	expect(cancel).toHaveBeenCalledTimes(2)
+})
+
+test('opens external preview links only with user activation, http(s) URL, and noopener/noreferrer', () => {
+	const open = vi.fn()
+	expect(
+		openHtmlPreviewExternalLink('https://example.com', {
+			userActive: false,
+			open,
+		}),
+	).toBe(false)
+	expect(
+		openHtmlPreviewExternalLink('javascript:alert(1)', {
+			userActive: true,
+			open,
+		}),
+	).toBe(false)
+	expect(
+		openHtmlPreviewExternalLink(42, {
+			userActive: true,
+			open,
+		}),
+	).toBe(false)
+	expect(open).not.toHaveBeenCalled()
+
+	expect(
+		openHtmlPreviewExternalLink('https://example.com/docs', {
+			userActive: true,
+			open,
+		}),
+	).toBe(true)
+	expect(open).toHaveBeenCalledWith(
+		'https://example.com/docs',
+		'_blank',
+		'noopener,noreferrer',
+	)
 })

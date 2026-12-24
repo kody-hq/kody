@@ -6,7 +6,10 @@ import {
 } from '../../lib/primitives.ts'
 import { useCallback, useRef, useState } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
-import { htmlPreviewPath } from '#universal/html-preview.ts'
+import {
+	htmlPreviewPath,
+	parseExternalPreviewUrl,
+} from '#universal/html-preview.ts'
 
 export type HtmlPreviewAssetResolver = (
 	relativePath: string,
@@ -123,6 +126,25 @@ export async function readHtmlPreviewAsset(
 	}
 }
 
+export function openHtmlPreviewExternalLink(
+	rawUrl: unknown,
+	{
+		userActive = typeof navigator !== 'undefined' &&
+			Boolean(navigator.userActivation?.isActive),
+		open = (url: string, target: string, features: string) =>
+			window.open(url, target, features),
+	}: {
+		userActive?: boolean
+		open?: (url: string, target: string, features: string) => unknown
+	} = {},
+) {
+	if (!userActive || typeof rawUrl !== 'string') return false
+	const url = parseExternalPreviewUrl(rawUrl)
+	if (!url) return false
+	open(url, '_blank', 'noopener,noreferrer')
+	return true
+}
+
 export function HtmlPreview({
 	content,
 	orgSlug,
@@ -176,15 +198,16 @@ export function HtmlPreview({
 	}, [assetBudget, content])
 	useResourceLifetime(() => () => assetBudget.clear(), [assetBudget])
 	useResourceLifetime(() => {
-		if (!resolveAsset) return () => {}
 		async function onMessage(event: MessageEvent) {
 			const source = frame.current?.contentWindow
 			const data = event.data
+			if (!source || event.source !== source || event.origin !== 'null') return
+			if (data?.type === 'kody-preview-open-link') {
+				openHtmlPreviewExternalLink(data.url)
+				return
+			}
 			if (
 				!resolveAsset ||
-				!source ||
-				event.source !== source ||
-				event.origin !== 'null' ||
 				data?.type !== 'kody-preview-asset' ||
 				!Number.isSafeInteger(data.id) ||
 				typeof data.path !== 'string'
