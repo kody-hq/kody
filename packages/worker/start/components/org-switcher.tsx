@@ -32,10 +32,6 @@ import { UserAvatar } from './user-avatar.tsx'
 import {
 	urlOrgSlug,
 	orderOrganizations,
-	orgRoleManagesBilling,
-	orgSlugFromOrgOwnedPath,
-	orgSlugFromPathname,
-	orgUsagePath,
 	organizationsWithSignupFallback,
 	type OrganizationSummary,
 	orgRoleLabel,
@@ -132,9 +128,7 @@ export function PhoneAccountGroups(props: {
 					})}
 					{switcher.trigger}
 					{renderAccountGroup({
-						username: props.session.username,
 						currentPathname: props.currentPathname,
-						organizations,
 						heading: true,
 						divided: true,
 					})}
@@ -144,35 +138,9 @@ export function PhoneAccountGroups(props: {
 	)
 }
 
-export function usageHrefForAccountMenu(input: {
-	pathname: string
-	organizations: ReadonlyArray<
-		Pick<OrganizationSummary, 'slug' | 'personal' | 'role'>
-	>
-	username: string
-}) {
-	const personal =
-		input.organizations.find((org) => org.personal)?.slug ??
-		input.username.trim()
-	const personalHref = personal ? orgUsagePath(personal) : routes.account.href()
-	const usageOrgSlug = (slug: string) => {
-		const org = input.organizations.find((entry) => entry.slug === slug)
-		return org && orgRoleManagesBilling(org.role) ? orgUsagePath(slug) : null
-	}
-	const owned = orgSlugFromOrgOwnedPath(input.pathname)
-	if (owned) return usageOrgSlug(owned) ?? personalHref
-	const fromPath = orgSlugFromPathname(input.pathname)
-	if (fromPath) return usageOrgSlug(fromPath) ?? personalHref
-	return personalHref
-}
-
-function accountRows(input: {
-	username: string
-	currentPathname: string
-	organizations: ReadonlyArray<OrganizationSummary>
-}): Array<SwitcherRow> {
+function accountRows(currentPathname: string): Array<SwitcherRow> {
 	const pageCurrent = (href: string) =>
-		input.currentPathname === href ? ('page' as const) : undefined
+		currentPathname === href ? ('page' as const) : undefined
 	const row = (
 		key: string,
 		href: string,
@@ -189,16 +157,6 @@ function accountRows(input: {
 		badge: null,
 	})
 	return [
-		...(input.username
-			? [
-					row(
-						'account-profile',
-						routes.profile.href({ username: input.username }),
-						'Public profile',
-						'globe',
-					),
-				]
-			: []),
 		row('account-settings', routes.account.href(), 'Account settings', 'user'),
 		row(
 			'account-feedback',
@@ -211,16 +169,6 @@ function accountRows(input: {
 			routes.accountOrganizations.href(),
 			'Organizations',
 			'users',
-		),
-		row(
-			'account-usage',
-			usageHrefForAccountMenu({
-				pathname: input.currentPathname,
-				organizations: input.organizations,
-				username: input.username,
-			}),
-			'Usage & credits',
-			'chart',
 		),
 	]
 }
@@ -337,9 +285,7 @@ function useAccountPicker(menu = false) {
 }
 
 function renderAccountGroup(input: {
-	username: string
 	currentPathname: string
-	organizations: ReadonlyArray<OrganizationSummary>
 	heading: boolean
 	divided: boolean
 	menu?: boolean
@@ -352,7 +298,9 @@ function renderAccountGroup(input: {
 			css={input.divided ? switcherActionsCss : switcherAccountListCss}
 		>
 			{input.heading ? <p css={switcherEyebrowCss}>Your account</p> : null}
-			{accountRows(input).map((row) => renderSwitcherRow(row, input.menu))}
+			{accountRows(input.currentPathname).map((row) =>
+				renderSwitcherRow(row, input.menu),
+			)}
 			<LogoutRow key="logout" menu={input.menu} />
 		</div>
 	)
@@ -445,9 +393,7 @@ export function AccountMenu(props: {
 							})}
 							{switcher.trigger}
 							{renderAccountGroup({
-								username: props.username,
 								currentPathname: pathname,
-								organizations,
 								heading: false,
 								divided: manageLinks.length > 0,
 								menu: true,
