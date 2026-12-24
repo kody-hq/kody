@@ -291,6 +291,9 @@ const searchInputCss = {
 	borderRadius: '999px',
 	padding: `${spacing.sm} ${spacing.md}`,
 	minWidth: 0,
+	// On a phone the placeholder is longer than the field. End it with an
+	// ellipsis instead of cutting it mid-letter at the Search button.
+	'&:placeholder-shown': { textOverflow: 'ellipsis' },
 	'&::placeholder': { color: colors.textMuted, opacity: 1 },
 	'&:focus': { outline: 'none' },
 	'&::-webkit-search-cancel-button': { WebkitAppearance: 'none' },
