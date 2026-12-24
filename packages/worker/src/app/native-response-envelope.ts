@@ -67,7 +67,7 @@ export function secureNativeResponse(
 			/^\/shared-file-assets\/[a-zA-Z0-9_-]+\/[a-fA-F0-9-]{36}\/[a-f0-9]{64}\/[a-fA-F0-9-]{36}$/.test(
 				url.pathname,
 			)) &&
-		[200, 206, 416].includes(response.status) &&
+		[200, 206, 304, 416].includes(response.status) &&
 		response.headers.get('X-Kody-File-Asset') === '1'
 	) {
 		const headers = new Headers(response.headers)
@@ -76,14 +76,16 @@ export function secureNativeResponse(
 			fileAssetPolicy(headers.get('Content-Type')),
 		)
 		headers.set('X-Frame-Options', 'SAMEORIGIN')
-		if (
-			!url.pathname.startsWith('/shared-file-assets/') ||
-			url.pathname.split('/')[4] === signedAssetRouteToken ||
-			url.searchParams.get('asset') !== '1' ||
-			!assetCacheControls.some(
-				(value) => value === headers.get('Cache-Control'),
-			)
-		)
+		const keepPrivateRevalidate =
+			url.pathname.startsWith('/file-assets/') &&
+			headers.get('Cache-Control') === 'private, no-cache' &&
+			headers.has('ETag')
+		const keepSharedAssetCache =
+			url.pathname.startsWith('/shared-file-assets/') &&
+			url.pathname.split('/')[4] !== signedAssetRouteToken &&
+			url.searchParams.get('asset') === '1' &&
+			assetCacheControls.some((value) => value === headers.get('Cache-Control'))
+		if (!keepPrivateRevalidate && !keepSharedAssetCache)
 			headers.set('Cache-Control', 'private, no-store')
 		headers.set('X-Content-Type-Options', 'nosniff')
 		headers.set('Referrer-Policy', 'no-referrer')

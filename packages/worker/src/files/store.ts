@@ -135,6 +135,7 @@ export type FileStoreRpc = Pick<
 	| 'manage'
 	| 'list'
 	| 'metadata'
+	| 'ancestors'
 	| 'read'
 	| 'write'
 	| 'remove'
@@ -1212,6 +1213,20 @@ export class FileStore extends DurableObject<Env> {
 		await this.scope(ownerId)
 		const file = this.catalog().get(fileId)
 		return file ? publicMetadata(file) : null
+	}
+	async ancestors(ownerId: OwnerId, fileId: string) {
+		await this.scope(ownerId)
+		const files: Array<FileMetadata> = []
+		const seen = new Set<string>()
+		let cursor: string | undefined = fileId
+		while (cursor && !seen.has(cursor)) {
+			seen.add(cursor)
+			const file = this.catalog().get(cursor)
+			if (!file) break
+			files.push(publicMetadata(file))
+			cursor = file.parentId
+		}
+		return files
 	}
 	private async readRevisionObject(
 		ownerId: OwnerId,

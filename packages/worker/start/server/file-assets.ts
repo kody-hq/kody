@@ -41,18 +41,23 @@ export async function fileAssetHttp({
 					revision: current,
 					range,
 					object,
+					etag,
+					notModified,
 				} = await getFileAsset(
 					ctx,
 					id.data,
 					revision.data,
 					request.headers.get('Range'),
 					request.method === 'HEAD',
+					request.headers.get('If-None-Match'),
 				)
 				const type = detectFileMediaType(file.name, file.mediaType)
 
 				const headers = new Headers({
 					'Content-Type': type,
-					'Cache-Control': 'private, no-store',
+					'Cache-Control': 'private, no-cache',
+					ETag: etag,
+					Vary: 'Cookie',
 					'Accept-Ranges': 'bytes',
 					'X-Content-Type-Options': 'nosniff',
 					'Content-Security-Policy': fileAssetPolicy(type),
@@ -65,6 +70,10 @@ export async function fileAssetHttp({
 					'Content-Disposition',
 					`${url.searchParams.get('download') === 'true' || !inlineFileType(type) ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name).replaceAll("'", '%27')}`,
 				)
+
+				if (notModified) {
+					return new Response(null, { status: 304, headers })
+				}
 				if (range === false) {
 					headers.set('Content-Range', `bytes */${current.bytes}`)
 					return new Response(null, { status: 416, headers })
