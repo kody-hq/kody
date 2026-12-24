@@ -39,13 +39,9 @@ function revealAddServerForm(form: HTMLFormElement | null) {
 			if (!form.isConnected) return
 			const rect = form.getBoundingClientRect()
 			if (rect.top < 0 || rect.bottom > window.innerHeight) {
-				form.scrollIntoView({
-					block: 'start',
-					behavior: window.matchMedia('(prefers-reduced-motion: reduce)')
-						.matches
-						? 'auto'
-						: 'smooth',
-				})
+				// Instant: an animated scroll keeps moving the page after the
+				// person has started typing in another field.
+				form.scrollIntoView({ block: 'start', behavior: 'instant' })
 			}
 			const name = form.elements.namedItem('name')
 			if (name instanceof HTMLInputElement) name.focus({ preventScroll: true })
