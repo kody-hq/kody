@@ -16,31 +16,57 @@ const MAX_PREVIEW_ASSET_REQUESTS = 100
 const MAX_CONCURRENT_PREVIEW_ASSET_READS = 16
 const MAX_PREVIEW_ASSET_BYTES = 25 * 1024 * 1024
 
+type HtmlPreviewAssetResult = Awaited<ReturnType<HtmlPreviewAssetResolver>>
+
 export function createHtmlPreviewAssetBudget(initialContent: string) {
 	let content = initialContent
 	let requests = 0
 	let inFlight = 0
+	const queue: Array<{
+		resolve: () => ReturnType<HtmlPreviewAssetResolver>
+		finish: (asset: HtmlPreviewAssetResult) => void
+	}> = []
+
+	function cancelQueued() {
+		for (const item of queue.splice(0)) item.finish(null)
+	}
+
+	function drain() {
+		while (inFlight < MAX_CONCURRENT_PREVIEW_ASSET_READS && queue.length > 0) {
+			const next = queue.shift()!
+			void run(next.resolve).then(next.finish)
+		}
+	}
+
+	async function run(resolve: () => ReturnType<HtmlPreviewAssetResolver>) {
+		inFlight++
+		try {
+			return await resolve()
+		} catch {
+			return null
+		} finally {
+			inFlight--
+			drain()
+		}
+	}
+
 	return {
 		setContent(nextContent: string) {
 			if (nextContent === content) return
 			content = nextContent
 			requests = 0
+			cancelQueued()
+		},
+		clear() {
+			cancelQueued()
 		},
 		async read(resolve: () => ReturnType<HtmlPreviewAssetResolver>) {
-			if (
-				requests >= MAX_PREVIEW_ASSET_REQUESTS ||
-				inFlight >= MAX_CONCURRENT_PREVIEW_ASSET_READS
-			)
-				return null
+			if (requests >= MAX_PREVIEW_ASSET_REQUESTS) return null
 			requests++
-			inFlight++
-			try {
-				return await resolve()
-			} catch {
-				return null
-			} finally {
-				inFlight--
-			}
+			if (inFlight < MAX_CONCURRENT_PREVIEW_ASSET_READS) return run(resolve)
+			return new Promise<HtmlPreviewAssetResult>((finish) => {
+				queue.push({ resolve, finish })
+			})
 		},
 	}
 }
@@ -148,6 +174,7 @@ export function HtmlPreview({
 	useExternalInstanceSync(() => {
 		assetBudget.setContent(content)
 	}, [assetBudget, content])
+	useResourceLifetime(() => () => assetBudget.clear(), [assetBudget])
 	useResourceLifetime(() => {
 		if (!resolveAsset) return () => {}
 		async function onMessage(event: MessageEvent) {
