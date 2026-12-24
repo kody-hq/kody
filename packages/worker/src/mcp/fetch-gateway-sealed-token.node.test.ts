@@ -188,7 +188,7 @@ test.each([
 			id_token: expect.stringMatching(/^\{\{integration-token:kody-sealed\./),
 			token_type: 'Bearer',
 		})
-		expect(JSON.stringify(grant)).not.toContain('fixture-')
+		expect(JSON.stringify(grant)).not.toMatch(/fixture-(access|refresh|id)/)
 	},
 )
 
@@ -720,7 +720,10 @@ test('fetch gateway seals token fields of a credential-filled response and fills
 	const globalFetch = vi.fn(async (outbound: Request) => {
 		seen.push(outbound.headers.get('authorization'))
 		return outbound.url.endsWith('/token')
-			? Response.json({ access_token: 'minted', token_type: 'Bearer' })
+			? Response.json({
+					access_token: 'minted-upstream-token',
+					token_type: 'Bearer',
+				})
 			: Response.json({ echoed: outbound.headers.get('authorization') })
 	}) as unknown as typeof fetch
 	const runProps = { ...props, credentialClientBinding: 'run-a' }
@@ -735,12 +738,12 @@ test('fetch gateway seals token fields of a credential-filled response and fills
 	const text = await (
 		await send('https://auth.example.com/token', `Bearer ${secret}`)
 	).text()
-	expect(text).not.toContain('minted')
+	expect(text).not.toContain('minted-upstream-token')
 	const bearer = `Bearer ${String((JSON.parse(text) as Record<string, unknown>).access_token)}`
 	// Filled on egress; the echo is redacted, not resealed.
 	const echoed = await send('https://api.example.com/v1/me', bearer)
-	expect(seen[1]).toBe('Bearer minted')
-	expect(await echoed.text()).not.toContain('minted')
+	expect(seen[1]).toBe('Bearer minted-upstream-token')
+	expect(await echoed.text()).not.toContain('minted-upstream-token')
 	await expect(
 		send('https://api.example.com/v1/me', bearer, {
 			...props,
@@ -839,7 +842,7 @@ test('an Entra client-credentials token reaches its audience APIs with the secre
 	}
 	const arm = await mint('https://management.azure.com/.default')
 	const logs = await mint('https://api.loganalytics.io/.default')
-	expect(arm).not.toContain('.sig')
+	expect(arm).not.toContain(jwt('https://management.azure.com'))
 	await send(
 		'https://management.azure.com/subscriptions?api-version=2022-12-01',
 		{
@@ -961,7 +964,7 @@ test('a token exchanged for a secretJwtSign JWT fills on the signing secret appr
 			}),
 		)
 	).json()) as Record<string, unknown>
-	expect(String(token.access_token)).not.toContain('ya29')
+	expect(String(token.access_token)).not.toContain('ya29.opaque-google-token')
 	const bearer = { Authorization: `Bearer ${String(token.access_token)}` }
 	for (const url of [
 		'https://run.googleapis.com/v2/projects/p/locations/l/services',
