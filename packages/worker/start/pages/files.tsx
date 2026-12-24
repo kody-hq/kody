@@ -3006,6 +3006,7 @@ export function FilesPage({
 												personId={data.personId}
 												name={selected.file.name}
 												mediaType={currentType}
+												binary={binary}
 												content={draft}
 												files={assetFiles}
 												linkFiles={data.files}
