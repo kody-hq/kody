@@ -148,8 +148,10 @@ export const htmlPreviewLoader = String.raw`
 	}
 	function hydrateNode(node, attrs) {
 		for (const {attr, value} of attrs) {
+			if (node.hasAttribute(attr)) continue;
 			void (async () => {
 				const url = attr === 'srcset' ? await srcsetUrls(value) : await assetUrl(value);
+				if (node.hasAttribute(attr)) return;
 				node.setAttribute(attr, url || value);
 				if (node.localName === 'source' && (node.parentElement?.localName === 'audio' || node.parentElement?.localName === 'video')) {
 					node.parentElement.load();
