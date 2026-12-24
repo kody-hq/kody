@@ -9,6 +9,11 @@ description: >-
   after actions/checkout and actions/setup-node.
 
 inputs:
+  production:
+    description:
+      Keep trusted main deploy installations separate from validation jobs.
+    default: 'false'
+    required: false
   cache-node-modules:
     description: >-
       Restore node_modules from the Actions cache on this runner too. Skipped
@@ -18,8 +23,9 @@ inputs:
   npm-cache:
     description: >-
       On a node_modules cache miss, restore (and save) the npm cache before npm
-      ci, under the same key setup-node uses. For callers that set up Node with
-      package-manager-cache false so a hit skips the npm cache download.
+      ci, under a separate key for each trust scope. For callers that set up
+      Node with package-manager-cache false so a hit skips the npm cache
+      download.
     required: false
     default: 'false'
   retry:
@@ -37,6 +43,8 @@ runs:
       shell: bash
       env:
         CACHE_NODE_MODULES: ${{ inputs.cache-node-modules }}
+        INSTALL_SCOPE:
+          ${{ inputs.production == 'true' && 'production-v1' || 'validate-v2' }}
         RETRY: ${{ inputs.retry }}
       run: |
         if { { [ "$RUNNER_OS" = Windows ] && [ "$RUNNER_ARCH" = ARM64 ]; } ||
@@ -52,6 +60,7 @@ runs:
           source /etc/os-release
           platform="$RUNNER_OS-$ID-$VERSION_ID"
         fi
+        echo "scope=$INSTALL_SCOPE" >> "$GITHUB_OUTPUT"
         echo "platform=$platform" >> "$GITHUB_OUTPUT"
         echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
         echo "npm=$(npm --version)" >> "$GITHUB_OUTPUT"
@@ -74,13 +83,17 @@ runs:
           packages/*/node_modules
           packages/mock-servers/*/node_modules
         key:
-          node-modules-${{ steps.key.outputs.platform }}-${{ runner.arch }}-${{
+          ${{ steps.key.outputs.scope }}-node-modules-${{
+          steps.key.outputs.platform }}-${{ runner.arch }}-${{
           steps.key.outputs.node }}-npm${{ steps.key.outputs.npm }}-${{
           hashFiles('package-lock.json', '.npmrc', 'package.json',
           'packages/*/package.json', 'packages/mock-servers/*/package.json',
-          'patches/**', '.github/actions/npm-ci/*') }}
+          'patches/**', '.github/actions/npm-ci/*',
+          'tools/restore-stale-patches.ts', 'tools/check-installed-lockfile.ts',
+          'tools/ensure-cloud-agent-hooks.ts') }}
 
-    # Same key as setup-node's npm cache, so either one warms the other.
+    # setup-node jobs without an install previously saved an empty npm cache.
+    # Only jobs that actually install dependencies can seed these keys.
     - name: ♻️ Restore the npm cache
       if:
         inputs.npm-cache == 'true' && steps.key.outputs.cache == 'true' &&
@@ -89,10 +102,11 @@ runs:
       with:
         path: ${{ steps.key.outputs.npm-cache-dir }}
         key:
-          node-cache-${{ runner.os }}-${{ steps.key.outputs.arch }}-npm-${{
-          hashFiles('package-lock.json') }}
+          ${{ steps.key.outputs.scope }}-node-cache-${{ runner.os }}-${{
+          steps.key.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
         restore-keys:
-          node-cache-${{ runner.os }}-${{ steps.key.outputs.arch }}-npm-
+          ${{ steps.key.outputs.scope }}-node-cache-${{ runner.os }}-${{
+          steps.key.outputs.arch }}-npm-
 
     # Linux archives preserve symlinks and completed native install/patch
     # outputs. Do not run npm install on an exact restore: npm can rewrite

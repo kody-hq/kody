@@ -1,17 +1,9 @@
-import { spawnSync } from 'node:child_process'
-import { resolveNpmCommand } from './node-runtime.ts'
+import { runValidationSuite } from './ci/validation-suite.ts'
 
-// `CI=1 npm run ...` breaks under cmd.exe, npm's default script shell on Windows.
-for (const script of ['test:node', 'test:workers']) {
-	const result = spawnSync(resolveNpmCommand(), ['run', script], {
-		stdio: 'inherit',
-		env: { ...process.env, CI: '1' },
-		// Node refuses to spawn `npm.cmd` without a shell on Windows.
-		shell: process.platform === 'win32',
-	})
-	if (result.error) throw result.error
-	if (result.status !== 0) {
-		process.exitCode = result.status ?? 1
+for (const suite of ['node', 'workers'] as const) {
+	const status = await runValidationSuite(suite)
+	if (status !== 0) {
+		process.exitCode = status
 		break
 	}
 }

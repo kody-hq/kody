@@ -39,32 +39,47 @@ on:
 permissions:
   contents: read
 
-# Pin CI=1 (not GitHub's CI=true) so Nx cache hashes match local
-# `validate` / `test:push`. Anyone who can push already has the write
-# token locally, so same-repo validate (push, workflow_dispatch, and
-# non-fork pull_request) presents it too. Fork PRs and merge-group runs use the
-# read token only: a missing read secret stays empty and does not fall through
-# to write. Literal secret refs only — do not index `secrets[...]`
-# (overprovisions the whole secrets context). Nx treats an
-# unreachable self-hosted cache as a fatal error, so setup-validate
+# Pin CI=1 so Nx hashes match local validation and test:push. Only trusted
+# same-repository runs use the writer. Other PRs and merge groups can read
+# if a reader is available. A missing reader never falls through to the writer.
+# Refer to each secret by name to avoid exposing the whole secrets context.
+# Nx treats an unreachable self-hosted cache as a fatal error, so setup-validate
 # probes before setting the server URL. Cached npm scripts then run
 # through tools/run-nx.ts so a rejected token or a mid-run /v1/cache
 # transport flake cannot fail the job after tasks already succeeded.
-# no_cache (manual dispatch): leave the remote-cache token empty
+# Manual no_cache and repository VALIDATE_NO_CACHE clear the remote token
 # and set NX_SKIP_NX_CACHE so neither remote nor local Nx cache is used.
 env:
   CI: '1'
-  VALIDATE_NO_CACHE: ${{ inputs.no_cache == true && 'true' || 'false' }}
+  # Keep Nx evidence and local artifacts scoped to this job's checkout.
+  NX_CACHE_DIRECTORY: .nx/cache
+  NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data
+  VALIDATE_NO_CACHE:
+    ${{ (inputs.no_cache == true || vars.VALIDATE_NO_CACHE == 'true') && 'true'
+    || 'false' }}
   # Match the tested-tree stamp to the runner used for the suite. The
   # 24.04 pool has had shorter waits during ubuntu-latest congestion.
-  VALIDATE_RUNNER: &linux ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-  NX_SKIP_NX_CACHE: ${{ inputs.no_cache == true && 'true' || '' }}
+  # Only trusted changes may use a dedicated validation pool. Forks and
+  # merge groups stay on GitHub, and rehearsal retains the deploy runner.
+  REHEARSAL_RUNNER: &rehearsal ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+  VALIDATE_RUNNER: &linux >-
+    ${{ (github.event_name == 'merge_group' || github.event_name ==
+    'pull_request' && (github.event.pull_request.head.repo.fork != false ||
+    github.event.pull_request.head.repo.full_name != github.repository)) &&
+    'ubuntu-24.04' || vars.VALIDATE_RUNNER || vars.CI_RUNNER || 'ubuntu-24.04'
+    }}
+  NX_SKIP_NX_CACHE:
+    ${{ (inputs.no_cache == true || vars.VALIDATE_NO_CACHE == 'true') && 'true'
+    || '' }}
   NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: >-
-    ${{ inputs.no_cache != true && ( github.event_name == 'merge_group' &&
+    ${{ inputs.no_cache != true && vars.VALIDATE_NO_CACHE != 'true' && (
+    github.event_name == 'merge_group' &&
     secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN || github.event_name ==
-    'pull_request' && github.event.pull_request.head.repo.fork == true &&
+    'pull_request' && (github.event.pull_request.head.repo.fork == true ||
+    github.event.pull_request.head.repo.full_name != github.repository) &&
     secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN || github.event_name ==
-    'pull_request' && github.event.pull_request.head.repo.fork != true &&
+    'pull_request' && github.event.pull_request.head.repo.fork == false &&
+    github.event.pull_request.head.repo.full_name == github.repository &&
     secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN || github.event_name !=
     'pull_request' && github.event_name != 'merge_group' &&
     secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN || '') || '' }}
@@ -124,12 +139,13 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           package-manager-cache: false
 
       - name: 🌳 Look up PR stamp for this tree
         id: lookup
-        if: github.event_name == 'merge_group'
+        if:
+          github.event_name == 'merge_group' && env.VALIDATE_NO_CACHE != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,7 +154,9 @@ jobs:
 
       - name: 🌳 Look up tested tree stamp
         id: main_lookup
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          env.VALIDATE_NO_CACHE != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -167,6 +185,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     needs: tested_tree
     outputs:
@@ -300,10 +319,23 @@ jobs:
           node tools/ci/worker-release-bundles.ts record .tmp/worker-release
           tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
 
+      - name: Look up the verified previous release
+        id: previous
+        if: >-
+          steps.worker_bundles.outcome == 'success' && env.VALIDATE_NO_CACHE !=
+          'true' && vars.BASE_BUNDLE_REUSE != 'off'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ci/previous-bundle.ts
+
       - name: Check both Worker bundle skew directions
         id: worker_skew
         if: steps.worker_bundles.outcome == 'success'
         env:
+          VERIFIED_BASE: ${{ steps.previous.outputs.base }}
+          PREVIOUS_BUNDLE: ${{ steps.previous.outputs.directory }}
           PRODUCTION_URL: ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
         run: |
           set -euo pipefail
@@ -339,12 +371,17 @@ jobs:
               KODY_DEV_RUNTIME_BUILD=1 \
               node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           )
-          install_previous
-          previous_tree="$(git -C "$old" rev-parse 'HEAD^{tree}')"
-          build_log="$old/.worker-skew-build.log"
           build_status=0
-          build_previous > "$build_log" 2>&1 || build_status=$?
-          cat "$build_log"
+          if [[ "${VERIFIED_BASE:-}" == "$base" && -d "${PREVIOUS_BUNDLE:-}" ]]; then
+            mkdir -p "$old/.tmp"
+            mv "$PREVIOUS_BUNDLE" "$old/.tmp/worker-release"
+          else
+            install_previous
+            previous_tree="$(git -C "$old" rev-parse 'HEAD^{tree}')"
+            build_log="$old/.worker-skew-build.log"
+            build_previous > "$build_log" 2>&1 || build_status=$?
+            cat "$build_log"
+          fi
           if [[ "$build_status" != 0 ]]; then
             # Historical checkers also enforce post-build assertions. Only
             # recognized fatal module-resolution diagnostics justify fallback.
@@ -527,6 +564,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run knip
 
+      # These two files fetch real npm packages. A cached unit result must
+      # never stand in for the registry checks. Share the existing runner.
+      - name: 📦 Live npm bundling tests
+        if: ${{ !cancelled() }}
+        id: registry
+        env:
+          KODY_TEST_MODULE_MAP_OUT: .tmp/test-module-map/workers-unit.json
+        run: |
+          npm run test:workers:registry
+          node tools/ci/unit-report.ts
+
+      - name: 🗺️ Upload live npm test module map
+        if: steps.registry.outputs.map_ready == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-module-map-workers-unit-registry
+          path: .tmp/test-module-map/workers-unit.json
+          overwrite: true
+          retention-days: 7
+
       - name: 🔌 MCP E2E
         if: ${{ !cancelled() }}
         run: npm run test:mcp
@@ -560,15 +617,13 @@ jobs:
       - *resolve-validation-base
 
       - name: 🧪 Node unit tests
+        id: attempt
         run: node tools/ci/run-unit-job.ts node
-        env:
-          KODY_TEST_MODULE_MAP_OUT:
-            ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
 
       # Pre-push picks related tests from which modules each test loaded here
       # (tools/test-module-map.ts).
       - name: 🗺️ Upload test module map
-        if: success()
+        if: steps.attempt.outputs.map_ready == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: test-module-map-node-unit-${{ matrix.shard }}
@@ -600,12 +655,9 @@ jobs:
       - name: ☁️ Workers unit tests
         id: attempt
         run: node tools/ci/run-unit-job.ts workers
-        env:
-          KODY_TEST_MODULE_MAP_OUT:
-            ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
 
       - name: 🗺️ Upload test module map
-        if: steps.attempt.outputs[format('outcome_{0}', matrix.shard)] == 'pass'
+        if: steps.attempt.outputs.map_ready == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: test-module-map-workers-unit-${{ matrix.shard }}
@@ -753,7 +805,7 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
@@ -793,7 +845,9 @@ jobs:
             echo "<p>No blob reports were uploaded from E2E shards.</p>" > playwright-report/index.html
             exit 0
           fi
-          npx playwright merge-reports --reporter html ./all-blob-reports
+          # Cached shards can come from different checkout paths. Resolve
+          # every report against this checkout's e2e directory.
+          npx playwright merge-reports --config ./playwright.config.ts --reporter html ./all-blob-reports
 
       # Same FinalizeArtifact HTML-error flake as the shard blob upload.
       # Missing HTML is inconvenient; failing ✅ Validate is not.
@@ -918,7 +972,7 @@ jobs:
         uses: ./.github/actions/cli-windows
 
   deploy_rehearsal:
-    runs-on: *linux
+    runs-on: *rehearsal
     name: 🚀 Deploy rehearsal
     timeout-minutes: 30
     needs:
@@ -1005,7 +1059,7 @@ jobs:
 
   validate:
     # Final merge gate stays on GitHub-hosted runners even when
-    # vars.CI_RUNNER points heavy jobs at a different runner.
+    # the validation pool points heavy jobs at a different runner.
     runs-on: *hosted
     name: ✅ Validate
     # Checkout + Node setup for the verdict script.
@@ -1120,7 +1174,7 @@ jobs:
           'merge_group'
         uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           package-manager-cache: false
 
       # tools/ci/validate-gate-verdict.ts: success only when every job passed (a

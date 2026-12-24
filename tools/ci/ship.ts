@@ -1,0 +1,179 @@
+import {
+	releaseMain,
+	reserveMain,
+	eventsFor,
+	timelineFolder,
+} from './ship-store.ts'
+import { parseArgs } from 'node:util'
+import { isExecutedDirectly } from '../node-runtime.ts'
+import { checkCapacity, checkReadiness } from './ship-readiness.ts'
+import { verifyRelease } from './ship-live.ts'
+import { collectEvents, pullDetails, summarizeTrip } from './ship-timeline.ts'
+
+const manual = [
+	'local-started',
+	'local-passed',
+	'pushed',
+	'review-requested',
+	'approved',
+	'repair-started',
+	'repair-finished',
+	'blocked',
+	'failed',
+	'notified',
+]
+
+async function main() {
+	const { positionals, values } = parseArgs({
+		allowPositionals: true,
+		options: {
+			id: { type: 'string' },
+			pr: { type: 'string' },
+			risk: { type: 'string' },
+			at: { type: 'string' },
+			page: { type: 'string' },
+			expect: { type: 'string' },
+		},
+	})
+	const [command] = positionals
+	if (values.at && !/(Z|[+-]\d\d:\d\d)$/i.test(values.at))
+		throw new Error('Use an event timestamp with its time zone.')
+	const pr = Number(values.pr)
+	const at = values.at ? new Date(values.at) : new Date()
+	if (!Number.isFinite(at.getTime()) || at.getTime() > Date.now() + 1000)
+		throw new Error('Use the original event time, including the time zone.')
+	if (command === 'capacity') return checkCapacity(at.getTime())
+	if (values.pr !== undefined && !(Number.isSafeInteger(pr) && pr > 0))
+		throw new Error('Invalid PR number.')
+	const journal = values.id ? eventsFor(timelineFolder(), values.id) : null
+	if (command === 'start' || command === 'report' || command === 'mark') {
+		if (!journal)
+			throw new Error('Use --id with the same request ID across restarts.')
+		if (command !== 'report') {
+			const kind = command === 'start' ? 'request' : positionals[1]
+			if (!kind || (command === 'mark' && !manual.includes(kind)))
+				throw new Error('Allowed milestones include ' + manual.join(', '))
+			if (
+				kind === 'notified' &&
+				!journal.events().some((e) => e.kind === 'live')
+			)
+				throw new Error('Verify the changed behavior first.')
+			journal.record({ kind, at: at.toISOString(), pr: pr || undefined })
+		}
+		return { id: values.id, ...summarizeTrip(journal.events()) }
+	}
+	if (command === 'release') {
+		if (!values.id)
+			throw new Error('Pass the request ID that reserved this merge.')
+		return { released: releaseMain(timelineFolder(), values.id) }
+	}
+	if (!pr) throw new Error('Pass --pr and the PR number.')
+	if (command === 'ready' || command === 'reserve') {
+		if (!values.risk || !['low', 'medium', 'high'].includes(values.risk))
+			throw new Error('Classify the risk as low, medium or high.')
+		if (command === 'reserve' && !values.id)
+			throw new Error('Reserve with the ship request ID.')
+		const expires =
+			command === 'reserve'
+				? reserveMain(timelineFolder(), values.id!)
+				: undefined
+		if (expires === null) {
+			process.exitCode = 2
+			return {
+				state: 'Checking',
+				reason: 'Another local agent is finishing its merge.',
+			}
+		}
+		let keep = false
+		try {
+			const result = await checkReadiness(pr, values.risk === 'high')
+			if (result.state === 'Ready to ship') {
+				if (expires && Date.now() >= expires)
+					throw new Error('The reservation expired. Recheck before merging.')
+				journal?.record({
+					kind: 'ready',
+					at: result.checkedAt,
+					pr,
+					commit: result.head,
+					tree: result.tree,
+				})
+				keep = true
+				return {
+					...result,
+					reservedUntil: expires ? new Date(expires).toISOString() : undefined,
+				}
+			}
+			journal?.record({
+				kind: result.state === 'Checking' ? 'checking' : 'blocked',
+				outcome: result.reason,
+				at: new Date().toISOString(),
+				pr,
+				commit: result.head,
+			})
+			process.exitCode = 2
+			return result
+		} finally {
+			if (expires && !keep) releaseMain(timelineFolder(), values.id!)
+		}
+	}
+	if (command !== 'sync' && command !== 'verify')
+		throw new Error(
+			'Choose capacity, start, mark, ready, reserve, release, sync, verify or report.',
+		)
+	const details = await pullDetails(pr)
+	if (command === 'sync') {
+		const events: Array<Parameters<typeof summarizeTrip>[0][number]> = []
+		await collectEvents(
+			details,
+			journal?.record ?? ((event) => events.push(event)),
+			undefined,
+			journal?.events(),
+		)
+		return {
+			id: values.id,
+			...summarizeTrip(
+				journal?.events() ??
+					events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
+			),
+		}
+	}
+	if (!details.merged_at || !details.merge_commit_sha)
+		throw new Error('The PR has not merged.')
+	const result = await verifyRelease({
+		merge: details.merge_commit_sha,
+		path: values.page ?? '/',
+		expected: values.expect,
+	})
+	if (result.recordedAt)
+		journal?.record({
+			pr,
+			kind: 'released',
+			at: result.recordedAt,
+			commit: result.commit,
+			tree: result.tree,
+			run: Number(result.runId) || undefined,
+		})
+	if (result.state === 'Live') {
+		journal?.record({
+			kind: 'live',
+			at: result.verifiedAt,
+			pr,
+			commit: result.commit,
+			tree: result.tree,
+			url: result.url,
+		})
+	} else process.exitCode = 2
+	return result
+}
+
+if (isExecutedDirectly(import.meta.url)) {
+	try {
+		console.log(JSON.stringify(await main(), null, 2))
+	} catch (error) {
+		console.error(
+			'Ship check could not confirm readiness or a live release.',
+			error instanceof Error ? error.message : '',
+		)
+		process.exitCode = 1
+	}
+}

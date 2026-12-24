@@ -28,6 +28,14 @@
 			"bucket_name": "kody-nx-cache",
 		},
 	],
+	// Kody can send grant requests for multiple writers from one address.
+	"ratelimits": [
+		{
+			"name": "CACHE_GRANT_RATE_LIMITER",
+			"namespace_id": "1019",
+			"simple": { "limit": 120, "period": 60 },
+		},
+	],
 	"vars": {
 		"BUILD_COMMIT": "REPLACE_AT_DEPLOY_TIME",
 	},

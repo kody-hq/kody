@@ -149,7 +149,12 @@ function loadTestModuleMap(project: string) {
 			yield mergeTestModuleMapShards(JSON.parse(readFileSync(file, 'utf8')))
 		}
 	}
-	return pickTestModuleMap(maps(), project, localTrees())
+	try {
+		return pickTestModuleMap(maps(), project, localTrees())
+	} catch {
+		// A damaged download or local cache must not disable related tests.
+		return null
+	}
 }
 
 function listTestFiles(files: ReadonlyArray<string>) {
@@ -236,7 +241,7 @@ async function main() {
 				changed: new Set(pushed),
 			})
 			console.log(
-				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${pushed.length} pushed path${pushed.length === 1 ? '' : 's'} in CI run ${map.commit.slice(0, 12)}` +
+				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${pushed.length} pushed path${pushed.length === 1 ? '' : 's'} in tree ${map.tree.slice(0, 12)}` +
 					(unmapped.length > 0 ? ` (${unmapped.length} new or unmapped)` : '') +
 					`. ${selectionEnvName}=related uses vitest related instead.`,
 			)
@@ -258,7 +263,7 @@ async function main() {
 			? `pre-push: no CI test module map for ${project}; every ${project} test is related because ${setupPathPrefix} changed`
 			: forceRelated
 				? `pre-push: ${selectionEnvName}=related; using vitest related`
-				: `pre-push: no CI test module map for ${project} (needs an authenticated gh); using vitest related`,
+				: `pre-push: no matching CI test module map for ${project}; using vitest related`,
 	)
 	const vitest = await createVitest('test', {
 		...options,

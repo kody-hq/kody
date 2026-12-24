@@ -1,0 +1,338 @@
+import {
+	releaseMain,
+	reserveMain,
+	eventsFor,
+	requestIds,
+} from './ship-store.ts'
+import { mkdtempDisposableSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import { publicPage, verifyRelease } from './ship-live.ts'
+import {
+	backgroundCapacity,
+	repository,
+	reviewState,
+} from './ship-readiness.ts'
+import { collectEvents, jobTiming, summarizeTrip } from './ship-timeline.ts'
+
+const head = 'c'.repeat(40),
+	base = 'a'.repeat(40),
+	merge = 'b'.repeat(40),
+	tree = 'e'.repeat(40)
+const release = { commit: merge, tree, runId: '4' }
+const current = { health: merge, release, frozen: false }
+const check = {
+	production: async () => current,
+	contains: async () => true,
+	readPage: async () => ({ tree, visible: true }),
+}
+const input = { merge, path: '/files', expected: 'Preview asset' }
+
+test('only a visible behavior on the recorded tree of a healthy serving release counts as live', async () => {
+	expect((await verifyRelease(input, check)).state).toBe('Live')
+	expect((await verifyRelease({ ...input, expected: '' }, check)).state).toBe(
+		'Version verified',
+	)
+	const hidden = { ...check, readPage: async () => ({ tree, visible: false }) }
+	expect((await verifyRelease(input, hidden)).state).toBe('Version verified')
+	const newer = {
+		...current,
+		health: head,
+		release: { ...release, commit: head },
+	}
+	expect(
+		(await verifyRelease(input, { ...check, production: async () => newer }))
+			.superseded,
+	).toBe(true)
+	await expect(
+		verifyRelease(input, { ...check, contains: async () => false }),
+	).rejects.toThrow('contain')
+	await expect(
+		verifyRelease(input, {
+			...check,
+			readPage: async () => ({ tree: head, visible: true }),
+		}),
+	).rejects.toThrow('different build')
+	await expect(
+		verifyRelease(input, {
+			...check,
+			production: async () => ({ ...current, frozen: true }),
+		}),
+	).rejects.toThrow('frozen')
+	let count = 0
+	await expect(
+		verifyRelease(input, {
+			...check,
+			production: async () => (count++ === 0 ? current : newer),
+		}),
+	).rejects.toThrow('rollback')
+	for (const path of [
+		'https://other.test',
+		'//other.test',
+		'/files?token=secret',
+		'https://id@kody.codes',
+	])
+		expect(() => publicPage(path)).toThrow('public')
+})
+
+test('the current approval must belong to the current PR head', () => {
+	const pr = {
+		state: 'OPEN',
+		isDraft: false,
+		isCrossRepository: false,
+		baseRefName: 'main',
+		headRefOid: head,
+		baseRefOid: base,
+		mergeStateStatus: 'CLEAN',
+		reviewDecision: 'APPROVED',
+		reviews: [
+			{
+				author: { login: 'kentcdodds' },
+				state: 'APPROVED',
+				commit: { oid: head },
+			},
+		],
+		statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+	}
+	expect(reviewState(pr, { head, base }, true)).toBeNull()
+	expect(reviewState({ ...pr, reviews: [] }, { head, base }, false)).toBeNull()
+	expect(reviewState({ ...pr, reviews: [] }, { head, base }, true)).toContain(
+		'Kent',
+	)
+	for (const override of [
+		{ headRefOid: base },
+		{ baseRefOid: merge },
+		{ mergeStateStatus: 'DIRTY' },
+		{ isDraft: true },
+		{ isCrossRepository: true },
+		{ reviewDecision: 'CHANGES_REQUESTED' },
+		{ statusCheckRollup: [{ state: 'FAILURE' }] },
+	])
+		expect(
+			reviewState({ ...pr, ...override }, { head, base }, false),
+		).toBeTruthy()
+})
+
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+test('deduplicates observations across restarts, recovers deleted PR branches and reports a missing main run', async () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-events-'))
+	const id = 'request-42'
+	const first = eventsFor(tmp.path, id)
+	first.record({ kind: 'ready', at: iso(1), tree, commit: head })
+	first.record({ kind: 'request', at: iso(10) })
+	expect(requestIds(tmp.path)).toEqual([id])
+	const again = eventsFor(tmp.path, id)
+	again.record({ kind: 'request', at: iso(22) })
+	const pull = {
+		number: 42,
+		created_at: iso(0),
+		head: { repo: { full_name: repository }, sha: head, ref: 'feature' },
+		base: { ref: 'main' },
+		merged_at: iso(30),
+		merge_commit_sha: merge,
+	}
+	const run = {
+		event: 'pull_request',
+		id: 7,
+		head_repository: { full_name: repository },
+		head_branch: 'feature',
+		head_sha: head,
+		pull_requests: [],
+		created_at: iso(2),
+		run_started_at: iso(3),
+		updated_at: iso(7),
+		status: 'completed',
+		conclusion: 'success',
+	}
+	const api = async <T>(path: string) =>
+		(path.includes('/git/commits/')
+			? { tree: { sha: tree } }
+			: {
+					jobs: [{ started_at: iso(3), completed_at: iso(6), steps: [] }],
+					workflow_runs: path.includes('event=pull_request')
+						? [run, { ...run, id: 8, head_branch: 'different' }]
+						: [],
+				}) as T
+	for (let i = 0; i < 2; i++) await collectEvents(pull, again.record, api)
+	expect(summarizeTrip(first.events(), 90_000).checkMain).toBe(true)
+	expect(first.events().map((e) => e.kind)).toEqual([
+		'ready',
+		'ci-created',
+		'ci-started',
+		'ci-finished',
+		'request',
+		'merged',
+	])
+	again.record({ kind: 'live', at: iso(610), tree })
+	expect(summarizeTrip(first.events())).toMatchObject({
+		prepared: true,
+		onTime: true,
+		requestToLiveMs: 600_000,
+		prRunnerMs: 3000,
+		firstCheckMs: 5000,
+		finalCheckMs: 5000,
+	})
+	expect(() => again.record({ pr: 20, kind: 'approved', at: iso(10) })).toThrow(
+		'another PR',
+	)
+	expect(() => eventsFor(tmp.path, '../escape')).toThrow('request ID')
+})
+
+test('overlapping jobs cost runner time but only count once on the clock', () => {
+	const job = (start: number, end: number) => ({
+		started_at: iso(start),
+		completed_at: iso(end),
+		steps: [],
+	})
+	const jobs = [
+		job(1, 7),
+		job(3, 8),
+		{
+			...job(10, 12),
+			steps: [
+				{
+					name: '🌳 Reused exact-tree verification',
+					conclusion: 'success',
+					started_at: iso(10),
+					completed_at: iso(12),
+				},
+			],
+		},
+		{ ...job(0, 14), conclusion: 'skipped' },
+	]
+	expect(jobTiming(jobs, iso(0), iso(14))).toEqual({
+		runnerMs: 13_000,
+		activeMs: 9_000,
+		unoccupiedMs: 5_000,
+		reused: true,
+	})
+	expect(jobTiming([], iso(0), iso(14))).toBeUndefined()
+})
+
+test('a restart recovers failed attempts and counts only the final attempt in the final check', async () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-attempts-'))
+	const journal = eventsFor(tmp.path, 'retried')
+	const pull = {
+		number: 42,
+		created_at: iso(0),
+		base: { ref: 'main' },
+		head: { repo: { full_name: repository }, sha: head, ref: 'branch' },
+		merge_commit_sha: null,
+		merged_at: null,
+	}
+	const run = {
+		id: 55,
+		run_attempt: 2,
+		event: 'pull_request',
+		head_sha: head,
+		pull_requests: [{ number: 42 }],
+		created_at: iso(1),
+		run_started_at: iso(30),
+		updated_at: iso(35),
+		status: 'completed',
+		conclusion: 'success',
+	}
+	let attempts = 0
+	const api = async <T>(path: string) => {
+		if (path.includes('event=pull_request'))
+			return { workflow_runs: [run] } as T
+		if (path.endsWith('/attempts/1')) {
+			attempts++
+			return {
+				...run,
+				run_attempt: 1,
+				run_started_at: iso(3),
+				updated_at: iso(8),
+				conclusion: 'failure',
+			} as T
+		}
+		const start = path.includes('/attempts/1/jobs') ? 3 : 31
+		return {
+			jobs: [
+				{ started_at: iso(start), completed_at: iso(start + 4), steps: [] },
+			],
+		} as T
+	}
+	for (let i = 0; i < 2; i++)
+		await collectEvents(pull, journal.record, api, journal.events())
+	const trip = summarizeTrip(journal.events())
+	expect(trip).toMatchObject({
+		firstCheckMs: 7000,
+		firstCheckWaitMs: 2000,
+		finalCheckMs: 5000,
+		prRunnerMs: 8000,
+		checkSpanMs: 34000,
+	})
+	expect(
+		trip.events.filter((e) => e.kind === 'ci-finished').map((e) => e.outcome),
+	).toEqual(['failure', 'success'])
+	expect(attempts).toBe(1)
+})
+
+test('revoked readiness, repeated repairs and a PR assigned later survive restarts', () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-repairs-'))
+	const journal = eventsFor(tmp.path, 'repairs')
+	journal.record({ kind: 'ready', at: iso(1), tree })
+	journal.record({ kind: 'blocked', at: iso(2) })
+	journal.record({ kind: 'request', at: iso(3) })
+	journal.record({ kind: 'request', at: iso(4), pr: 8 })
+	expect(() => journal.record({ kind: 'request', at: iso(5), pr: 9 })).toThrow(
+		'another PR',
+	)
+	for (const at of [6, 6, 10]) {
+		journal.record({ kind: 'repair-started', at: iso(at) })
+		journal.record({ kind: 'repair-finished', at: iso(at + 2) })
+	}
+	journal.record({ kind: 'ready', at: iso(14), tree })
+	journal.record({ kind: 'merged', at: iso(15), tree })
+	const trip = summarizeTrip(journal.events())
+	expect(trip).toMatchObject({
+		requestedAt: iso(3),
+		prepared: false,
+		repairMs: 4000,
+	})
+	expect(trip.events.find((e) => e.kind === 'request')?.pr).toBe(8)
+	expect(trip.events.filter((e) => e.kind === 'repair-started')).toHaveLength(2)
+})
+
+test('the same head on a new main needs a distinct readiness observation', () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-events-'))
+	const journal = eventsFor(tmp.path, 'updated')
+	journal.record({ kind: 'ready', at: iso(1), commit: head, tree: base })
+	journal.record({ kind: 'ready', at: iso(2), commit: head, tree })
+	journal.record({ kind: 'request', at: iso(3) })
+	journal.record({ kind: 'merged', at: iso(4), tree })
+	expect(summarizeTrip(journal.events()).prepared).toBe(true)
+})
+
+test('speculation backs off at 16 active jobs and ages out, and slow Mac assignments are reported', () => {
+	const jobs = Array.from({ length: 16 }, () => ({
+		name: 'check',
+		created_at: iso(0),
+		started_at: iso(2),
+		status: 'in_progress',
+	}))
+	expect(backgroundCapacity(jobs.slice(1), 0, 1000).deferBackground).toBe(false)
+	const mac = {
+		name: 'CLI macOS',
+		created_at: iso(0),
+		started_at: null,
+		status: 'queued',
+	}
+	expect(backgroundCapacity([...jobs, mac], 0, 60_000)).toMatchObject({
+		deferBackground: true,
+		waitingMacs: 1,
+	})
+	expect(backgroundCapacity(jobs, 0, 600_000).deferBackground).toBe(false)
+})
+
+test('two local agents cannot reserve main together and a late release cannot clear another owner', () => {
+	using folder = mkdtempDisposableSync(join(tmpdir(), 'reservation-'))
+	expect(reserveMain(folder.path, 'a', 0)).toBe(45_000)
+	expect(reserveMain(folder.path, 'b', 4_000)).toBeNull()
+	expect(reserveMain(folder.path, 'b', 45_001)).toBe(90_001)
+	expect(releaseMain(folder.path, 'a')).toBe(false)
+	expect(releaseMain(folder.path, 'b')).toBe(true)
+	expect(reserveMain(folder.path, 'c', 46_000)).toBeTruthy()
+})

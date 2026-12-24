@@ -123,6 +123,9 @@ test('stamp description keys on trees and CI inputs and fits a commit status', (
 	expect(treeStampDescription({ ...key, baseTree: 'v'.repeat(40) })).not.toBe(
 		description,
 	)
+	expect(
+		treeStampDescription({ ...key, rehearsalRunner: 'dedicated' }),
+	).not.toBe(description)
 	expect(treeStampDescription({ ...key, nodeVersion: 'v26.0.1' })).not.toBe(
 		description,
 	)

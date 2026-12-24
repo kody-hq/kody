@@ -1,3 +1,4 @@
+import { recordCiCache } from './ci/task-evidence.ts'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -472,8 +473,9 @@ async function runNxOnce(input: {
 }
 
 if (isExecutedDirectly(import.meta.url)) {
-	const result = await runNxWithRemoteCacheFallback({
-		args: process.argv.slice(2),
-	})
-	process.exit(result.status)
+	const args = process.argv.slice(2)
+	const started = Date.now()
+	const result = await runNxWithRemoteCacheFallback({ args })
+	recordCiCache(args, started, process.env)
+	process.exitCode = result.status
 }

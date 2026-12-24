@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import {
 	createProjectGraphAsync,
 	hashArray,
@@ -6,6 +7,7 @@ import {
 	type ProjectGraphProjectNode,
 	readJsonFile,
 } from 'nx/src/devkit-exports.js'
+import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector.js'
 import {
 	filterUsingGlobPatterns,
 	getTargetInputs,
@@ -277,6 +279,11 @@ test('worker build and prepare-e2e-env never use the Nx cache', async () => {
 })
 
 test.each([
+	['test-node', 'MIGRATION_VALIDATION_BASE'],
+	['test-node', 'KODY_UNIT_TEST_SHARD_SLOTS'],
+	['test-workers', 'KODY_UNIT_TEST_SHARD_SLOTS'],
+	['test-workers', 'KODY_WORKERS_TEST_GROUP'],
+	['test-e2e', 'PLAYWRIGHT_BASE_URL'],
 	['test-node', 'NODE_TEST_SHARD'],
 	['test-workers', 'WORKERS_TEST_SHARD'],
 	['test-e2e', 'E2E_SHARD'],
@@ -285,4 +292,78 @@ test.each([
 	expect(includesEnvInput(await getWorkerDeclaredInputs(target), env)).toBe(
 		true,
 	)
+})
+
+// Nx hashes project files and workspace files separately. A workspace
+// exclusion can pass a glob-only test while the project still hashes the file.
+test('the native task plan tracks installed code and isolates Node-only tests', async () => {
+	const graph = await getProjectGraph()
+	const inspector = new HashPlanInspector(graph)
+	await inspector.init()
+	const installFiles = [
+		'.npmrc',
+		'package-lock.json',
+		'packages/worker/package.json',
+		'tools/restore-stale-patches.ts',
+		...readdirSync('patches')
+			.filter((file) => file.endsWith('.patch'))
+			.map((file) => `patches/${file}`),
+	]
+	function filesFor(project: string, target: string) {
+		const name = `${project}:${target}`
+		const plans = inspector.inspectTaskInputs({ project, target })
+		const files = new Set(plans[name]!.files)
+		expect(
+			installFiles
+				.filter((file) => !files.has(file))
+				.map((file) => `${name} ${file}`),
+		).toEqual([])
+		return files
+	}
+	const nodeFiles = Array.from(filesFor('worker', 'test-node')).filter(
+		(file) =>
+			file.startsWith('packages/worker/') && /\.node\.test\.tsx?$/.test(file),
+	)
+	expect(nodeFiles.length).toBeGreaterThan(0)
+	for (const target of ['test-workers', 'test-mcp', 'test-e2e']) {
+		const files = filesFor('worker', target)
+		expect(nodeFiles.filter((file) => files.has(file))).toEqual([])
+	}
+	for (const [name, project] of Object.entries(graph.nodes)) {
+		for (const target of Object.keys(project.data.targets ?? {}))
+			if (/^typecheck(?:-|$)/.test(target)) filesFor(name, target)
+	}
+})
+
+test.each(['test-e2e', 'test-mcp', 'test-workers'])(
+	'%s excludes unrelated Node tests but keeps shared code and user docs',
+	async (target) => {
+		const patterns = await getWorkerTargetPatterns(target)
+		const changes = (file: string) =>
+			hashMatchedInputs(patterns, [{ file, hash: 'before' }]) !==
+			hashMatchedInputs(patterns, [{ file, hash: 'after' }])
+		for (const path of [
+			'docs/contributing/decisions/example.md',
+			'tools/example.node.test.ts',
+			'packages/worker/src/example.node.test.ts',
+		])
+			expect(changes(path)).toBe(false)
+		for (const path of [
+			'packages/worker/src/example.ts',
+			'tools/ci/test-runtime.ts',
+			'docs/guides/secrets.md',
+			'package-lock.json',
+		])
+			expect(changes(path)).toBe(true)
+	},
+)
+
+test('public styles affect browser checks and leave typechecking alone', async () => {
+	const css = 'packages/worker/public/theme/app.css'
+	for (const target of ['typecheck', 'typecheck-start', 'test-e2e']) {
+		const patterns = await getWorkerTargetPatterns(target)
+		const hash = (hash: string) =>
+			hashMatchedInputs(patterns, [{ file: css, hash }])
+		expect(hash('before') !== hash('after')).toBe(target === 'test-e2e')
+	}
 })

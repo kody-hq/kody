@@ -7,7 +7,8 @@ Prerequisites, install, and `npm run dev` notes. See the
 
 - Node 26 and npm 11.11.1 or newer (used for installs and scripts). Root
   `package.json` enforces both through `devEngines` with `onFail: "error"`, so
-  older versions stop with `EBADDEVENGINES`. `.nvmrc` pins `26` for `nvm use`.
+  older versions stop with `EBADDEVENGINES`. `nvm use` reads the same patch as
+  Validate and Deploy from `.nvmrc`.
 
 ## Install
 

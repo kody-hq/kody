@@ -5,14 +5,16 @@
 		"typecheck": {
 			"executor": "nx:run-commands",
 			"inputs": [
-				"{workspaceRoot}/package.json",
-				"{workspaceRoot}/package-lock.json",
-				"{workspaceRoot}/tsconfig*.json",
+				"sharedGlobals",
 				"{workspaceRoot}/*.ts",
 				"{workspaceRoot}/tools/**/*",
 				"{workspaceRoot}/e2e/**/*",
 				"{workspaceRoot}/.agents/**/*",
-				"{workspaceRoot}/packages/**/*"
+				"{workspaceRoot}/packages/**/*",
+				"!{workspaceRoot}/packages/worker/public/**/*.css",
+				{
+					"runtime": "node --version"
+				}
 			],
 			"options": {
 				"command": "node tools/run-tsc.ts -p tsconfig-tools-typecheck.json"

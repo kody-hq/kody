@@ -50,10 +50,14 @@ const parallelValidateLegs = [
 		command: 'npm run routes:generate:check',
 		weight: 'check',
 	},
-	{ name: 'test-node', command: 'CI=1 npm run test:node', weight: 'suite' },
+	{
+		name: 'test-node',
+		command: 'node tools/ci/validation-suite.ts node',
+		weight: 'suite',
+	},
 	{
 		name: 'test-workers',
-		command: 'CI=1 KODY_VALIDATE_LOAD=1 npm run test:workers',
+		command: 'KODY_VALIDATE_LOAD=1 node tools/ci/validation-suite.ts workers',
 		weight: 'suite',
 	},
 	// Locally the desktop smoke runs after e2e so it reuses the
@@ -61,7 +65,7 @@ const parallelValidateLegs = [
 	{
 		name: 'e2e',
 		command:
-			'CI=1 VITE_KODY_PERF_PROBE=1 npm run test:e2e:run && npm run test:execution-ui --workspace @kodycodes/desktop',
+			'node tools/ci/validation-suite.ts e2e && npm run test:execution-ui --workspace @kodycodes/desktop',
 		weight: 'suite',
 	},
 	{ name: 'mcp', command: 'CI=1 npm run test:mcp', weight: 'vite' },
@@ -173,7 +177,10 @@ const parallelValidateLegs = [
 	{ name: 'knip', command: 'npm run knip', weight: 'build' },
 	{
 		name: 'cli',
-		command: 'npm run cli:validate && npm run desktop:validate',
+		// Node otherwise starts one process per spare core. Several CLI files
+		// also boot workerd, competing with the other local validation pools.
+		command:
+			'KODY_VALIDATE_LOAD=1 npm run cli:validate && npm run desktop:validate',
 		weight: 'build',
 	},
 	{

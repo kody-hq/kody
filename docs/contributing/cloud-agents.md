@@ -10,7 +10,8 @@ this document covers Cloud Agent VM gotchas only.
 The repo requires Node **>=26**. Root `package.json` declares it in
 `devEngines.runtime` with `onFail: "error"` (and the same range in
 `engines.node`), so `npm ci`, `npm install`, and `npm run` stop with
-`EBADDEVENGINES` on any older Node, including Node 24. `.nvmrc` pins `26`.
+`EBADDEVENGINES` on any older Node, including Node 24. `.nvmrc` pins the same
+Node 26 patch as Validate.
 
 Cloud Agent VMs may ship Node 22 at `/exec-daemon/node`, which takes precedence
 over nvm unless nvm's Node 26 bin directory is prepended to `PATH`. Node 22 also
@@ -43,26 +44,18 @@ checks both `chromium-<rev>` and `chromium_headless_shell-<rev>`
 
 ## Nx remote cache
 
-Validate and `test:push` write Nx task artifacts. Those stay local unless the
-self-hosted cache is configured. To populate GitHub Actions hits, set both on
-the Cloud **environment** (not a one-off `export`). Use the write token
-(`NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`). Same-repo Actions validate uses
-that token too; only fork `pull_request` jobs use the read token:
+Use [prepare checks and verify a release](./fast-deploys.md) for the clean merge
+checkout, Kody access, exact shard commands and fresh comparisons. Ordinary
+validation works locally without a credential. Use `npm run ci:prepare:kody`
+from a trusted checkout to share results without installing the Nx key on the
+machine. Leave local reads off. A fork or other untrusted run gets no writer.
 
-```bash
-export NX_SELF_HOSTED_REMOTE_CACHE_SERVER=https://nx-cache.kody.codes
-export NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN="$NX_CACHE_WRITE_TOKEN"
-```
-
-Use `CI=1` on cached test commands (the repo scripts already do; typecheck and
-build hashes ignore `CI`). Leave the variables unset to run without remote
-cache. Those scripts run through `tools/run-nx.ts` so a rejected remote-cache
-token or a mid-run `/v1/cache` transport flake cannot fail `test:push` or
-validate after the tasks already succeeded. A token the probe cannot read is
-unset before Nx starts. Each cached script ends with an `Nx remote cache ...`
-line that says whether the token reads and writes next to the hit count;
-`READ-ONLY` means the environment holds the read token and nothing is uploaded
-for CI. See [`packages/nx-cache/readme.md`](../../packages/nx-cache/readme.md).
+For a trusted VM already configured with the
+[remote cache](../../packages/nx-cache/readme.md), validation and `test:push`
+run the same two Node, two Workers and four browser shards as GitHub. Shards run
+in sequence inside one checkout, so only one test owns its database, port and
+report at a time. Hooks may select related tests. Only a complete matching Nx
+task can warm the corresponding CI check.
 
 ## Git hooks
 

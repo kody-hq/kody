@@ -20,8 +20,8 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   the last commit); a new branch diffs from its merge base with `origin/HEAD`,
   `origin/main`, or `main`. The hook prints that base and the paths. Related
   tests are the tests that loaded one of those paths in a recent Validate test
-  module map (`tools/vitest-related-observed.ts`), preferring a map whose tree
-  is in this branch's history, else the newest one. Without a map (or with
+  module map (`tools/vitest-related-observed.ts`) whose tree is in this branch's
+  history. Without a compatible map (or with
   `KODY_PRE_PUSH_TEST_SELECTION=related`) the hook uses `vitest related`. A
   shared module such as a run log or a search tool definition relates to most of
   a project, so each project is capped (40 `workers-unit` and 150 `node-unit`
@@ -32,7 +32,8 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   `packages/jobs-worker/src` scripts also run CI Static's
   `node tools/soft-delete-read-filter.ts` (under a second). Projects with no
   related tests pass. CI and `npm run validate` remain the full gates; local
-  `test:node` and validate are unsharded.
+  `test:node` runs once and validate uses CI shards when a shared cache is set
+  or `KODY_CI_SHARDS=1`.
 - Global pushed paths fall back to full `npm run test:push`: any package.json,
   package-lock.json, vitest*.ts, vite.config.ts, tsconfig*, nx.json,
   project.json, wrangler*.jsonc, migrations directory, `patches/**`, or
@@ -106,7 +107,10 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   push can reuse the tested Worker bundle only when the tree, base and CI inputs
   (including the runner label) match a trusted, passing run. Otherwise it runs
   the full main suite.
-- Trusted writers (Cloud Agent environments, and same-repo validate) set
+- Agents can [prepare checks](../fast-deploys.md) with
+  `npm run ci:prepare:kody`. Kody brokers short-lived cache access. Leave local
+  reads off and keep the shared key out of the agent environment.
+- Direct clients such as same-repo Validate set
   `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and the write token so Nx uploads task
   artifacts to `https://nx-cache.kody.codes`. Fork `pull_request` validate uses
   the read token and can only GET (see

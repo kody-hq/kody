@@ -7,6 +7,35 @@ description: >
   to be shepherded to done.
 ---
 
+[Prepare checks](../../../docs/contributing/fast-deploys.md) while the change is
+under review. Keep local-only work local. On an authorized PR, use one request
+ID across restarts. In the examples, set `pr`, `risk` and `id` to the PR number,
+its risk and the request ID. Before shipping, inspect with
+`applySafeAutomations` set to false. A ready result never grants permission to
+merge.
+
+```bash
+git fetch origin main
+npm run ship:status -- ready --pr "$pr" --risk "$risk" --id "$id"
+```
+
+On "ship it", use the original message time including its time zone for
+`requested_at`. Continue any checks already in progress.
+
+```bash
+npm run ship:status -- start --pr "$pr" --id "$id" --at "$requested_at"
+```
+
+Resume on GitHub events. Before an authorized merge or a tick that can merge,
+fetch main and run
+`npm run ship:status -- reserve --pr "$pr" --risk "$risk" --id "$id"`. If
+another agent holds the reservation, wait for that merge and recheck. Resolve
+feedback and stale checks first. Merge only the checked head before the
+reservation expires. Release it even on error with
+`npm run ship:status -- release --id "$id"`. If exact reuse is unavailable, keep
+the usual reviews, checks and full verification on main. Turn
+`applySafeAutomations` on only for a tick authorized to merge.
+
 ```bash
 npx @kodycodes/cli execute --org kody-ops \
   --credential github=github-kody-bot \
@@ -14,7 +43,7 @@ npx @kodycodes/cli execute --org kody-ops \
   --params '{
     "prUrl": "https://github.com/OWNER/REPO/pull/N",
     "risk": "medium",
-    "applySafeAutomations": true
+    "applySafeAutomations": false
   }'
 ```
 
@@ -36,6 +65,15 @@ GitHub credentials). Decisions live in the package that recorded them, so a
 leaves it stuck. If the kody-ops tick errors, the old
 `kody:@kentcdodds/ship-pr/*` (run with `--org kentcdodds`, same params) still
 works: run the loop there, and file friction on `@kody-ops/kody-factory`.
+
+On merge or restart, run `npm run ship:status -- sync --pr "$pr" --id "$id"`. If
+`checkMain` is true, investigate the main watchdog and check for an existing run
+before any recovery. Verify the release and the changed behavior before calling
+it live. For public text, run
+`npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --expect "$text"`.
+Choose exact text specific to the change. Otherwise check the version and
+exercise the change directly. Include the ID, timings, evidence and any block or
+failure from `npm run ship:status -- report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via

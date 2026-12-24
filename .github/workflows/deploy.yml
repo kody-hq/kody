@@ -123,8 +123,8 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
-          cache: npm
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 🧾 Resolve deploy SHA and ensure production moves forward
         id: sha_guard
@@ -137,7 +137,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '14'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '15'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -335,7 +335,13 @@ jobs:
 
       - name: 📥 Install Dependencies
         if: steps.sha_guard.outputs.should_deploy == 'true'
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          production: 'true'
+          cache-node-modules:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          npm-cache: 'true'
+          retry: 'true'
 
       - name: Desktop sign-in contract
         if: steps.sha_guard.outputs.deploy_main == 'true'
@@ -1442,11 +1448,17 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
-          cache: npm
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          production: 'true'
+          cache-node-modules:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          npm-cache: 'true'
+          retry: 'true'
 
       - name: 🧭 Force-reindex every vector kind
         env:
@@ -1492,11 +1504,17 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
-          cache: npm
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          production: 'true'
+          cache-node-modules:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          npm-cache: 'true'
+          retry: 'true'
 
       - name: ☁️ Deploy status worker
         env:
@@ -1642,11 +1660,17 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
-          cache: npm
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          production: 'true'
+          cache-node-modules:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          npm-cache: 'true'
+          retry: 'true'
 
       - name: ☁️ Deploy API worker
         env:
@@ -1745,11 +1769,17 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
-          cache: npm
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          production: 'true'
+          cache-node-modules:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          npm-cache: 'true'
+          retry: 'true'
 
       - name: ☁️ Deploy API docs worker
         env:
@@ -1839,11 +1869,17 @@ jobs:
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 26
-          cache: npm
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          production: 'true'
+          cache-node-modules:
+            ${{ vars.PRODUCTION_INSTALL_CACHE != 'off' && 'true' || 'false' }}
+          npm-cache: 'true'
+          retry: 'true'
 
       - name: 🔒 Reconcile DR backup retention policies when authorized
         env:
@@ -1956,7 +1992,8 @@ jobs:
           ref: ${{ needs.deploy.outputs.deploy_sha }}
       - uses: actions/setup-node@v6
         with:
-          node-version: 26
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - name: Advance checkpoint
         env:
           HUSKY: '0'

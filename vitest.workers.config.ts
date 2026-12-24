@@ -10,6 +10,7 @@ import {
 } from './vitest-shared.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
 import { workerMainExportTrackerPlugin } from './tools/test-module-map-worker-main.ts'
+import { registryTestFiles } from './tools/ci/validation-suite.ts'
 import { workersRuntimeTestFiles } from './tools/workers-runtime-test-files.ts'
 
 // The pool restarts a Wrangler config read per test file, and each read logs
@@ -167,6 +168,9 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 					: ['**/*.workers.test.ts'],
 				exclude: [
 					...sharedTestExclude,
+					...(process.env.KODY_WORKERS_TEST_GROUP === 'isolated'
+						? registryTestFiles
+						: []),
 					...(runtimeOnly ? [] : workersRuntimeTestFiles),
 				],
 				testTimeout: workersTestTimeout,

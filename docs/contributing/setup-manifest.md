@@ -279,9 +279,12 @@ zone overview; the zone owns the user email domain), `PACKAGE_APP_ZONE_ID`
 
 ### Nx cache tokens
 
-- `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`: write bearer, synced to
-  `kody-nx-cache` as `CACHE_ACCESS_TOKEN`. Same value in Cloud Agent
-  environments; same-repo validate uses it.
+- Same-repo Validate uses `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`. CI syncs
+  it to `kody-nx-cache` as `CACHE_ACCESS_TOKEN`. Keep the matching Key in the
+  Kody org in sync on rotation. Approve only `nx-cache.kody.codes` and leave
+  local reads off. [Agent preparation](./fast-deploys.md) uses short-lived
+  grants. Rotating the writer
+  [invalidates outstanding grants](../../packages/nx-cache/grants.node.test.ts).
 - `NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN`: a different value, synced as
   `CACHE_READ_TOKEN`. Fork PR validate presents it as the access token so forks
   can GET but PUT returns 403. Never put it on agent environments.

@@ -1,0 +1,340 @@
+import { github, repository } from './ship-readiness.ts'
+import type { ShipEvent as Event } from './ship-store.ts'
+
+export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
+	const first = (kind: string) => events.find((e) => e.kind === kind)
+	const last = (kind: string) => events.findLast((e) => e.kind === kind)
+	const request = first('request')
+	const merge = first('merged')
+	const live = first('live')
+	const ready = events.findLast(
+		(e) =>
+			['ready', 'blocked', 'checking'].includes(e.kind) &&
+			request &&
+			Date.parse(e.at) <= Date.parse(request.at),
+	)
+	const elapsed = (from: Event | undefined, to: Event | undefined) =>
+		from && to && Date.parse(to.at) >= Date.parse(from.at)
+			? Date.parse(to.at) - Date.parse(from.at)
+			: null
+	const duration = elapsed(request, live)
+	const intervals = (begin: string, end: string) => {
+		let opened: Event | undefined
+		let total: number | null = null
+		for (const event of events) {
+			if (event.kind === begin) opened ??= event
+			if (event.kind !== end || !opened) continue
+			total = (total ?? 0) + (elapsed(opened, event) ?? 0)
+			opened = undefined
+		}
+		return opened ? null : total
+	}
+	const usage = events.filter(
+		(e) => e.kind === 'ci-finished' && e.runnerMs !== undefined,
+	)
+	const main = last('main-finished')
+	const onTime = duration !== null && duration >= 0 && duration <= 600_000
+	return {
+		requestedAt: request?.at,
+		prepared:
+			ready?.kind === 'ready' && !!merge?.tree && ready.tree === merge.tree,
+		requestToLiveMs: duration,
+		onTime,
+		localMs: elapsed(first('local-started'), last('local-passed')),
+		firstCheckMs: elapsed(first('ci-created'), first('ci-finished')),
+		firstCheckWaitMs: elapsed(first('ci-created'), first('ci-started')),
+		finalCheckMs: elapsed(last('ci-created'), last('ci-finished')),
+		checkSpanMs: elapsed(first('ci-created'), last('ci-finished')),
+		prRunnerMs: usage.length
+			? usage.reduce((total, e) => total + e.runnerMs!, 0)
+			: null,
+		mainMs: elapsed(merge, main),
+		mainActiveMs: main?.activeMs ?? null,
+		mainUnoccupiedMs: main?.unoccupiedMs ?? null,
+		mainReused: main?.reused ?? null,
+		pageCheckMs: elapsed(first('released'), live),
+		notificationMs: elapsed(live, first('notified')),
+		mainWaitMs: elapsed(merge, first('main-started')),
+		deployQueueMs: elapsed(first('deploy-created'), first('deploy-started')),
+		productionMs: elapsed(first('deploy-started'), first('released')),
+		approvalMs: intervals('review-requested', 'approved'),
+		repairMs: intervals('repair-started', 'repair-finished'),
+		checkMain:
+			!!merge && !first('main-created') && now - Date.parse(merge.at) >= 60_000,
+		events,
+	}
+}
+
+type Pull = {
+	number: number
+	head: { sha: string; ref: string; repo: { full_name: string } | null }
+	created_at: string
+	base: { ref: string }
+	merged_at: string | null
+	merge_commit_sha: string | null
+}
+type Run = {
+	id: number
+	run_attempt?: number
+	head_sha: string
+	head_branch: string
+	head_repository: { full_name: string } | null
+	event: string
+	created_at: string
+	run_started_at: string | null
+	updated_at: string
+	status: string
+	conclusion: string | null
+	display_title: string
+	pull_requests: Array<{ number: number }>
+}
+type Runs = { workflow_runs: Array<Run> }
+type Job = {
+	conclusion?: string | null
+	started_at: string | null
+	completed_at: string | null
+	steps: Array<{
+		name: string
+		started_at: string | null
+		completed_at: string | null
+		conclusion: string | null
+	}>
+}
+
+// Sum runner time, but take the union of overlapping jobs for elapsed time.
+// Unoccupied time also includes scheduling and workflow overhead.
+export function jobTiming(
+	jobs: ReadonlyArray<Job>,
+	created: string,
+	completed: string,
+) {
+	const start = Date.parse(created),
+		end = Date.parse(completed)
+	const windows = jobs
+		.flatMap((job) =>
+			job.conclusion !== 'skipped' && job.started_at && job.completed_at
+				? [
+						{
+							start: Date.parse(job.started_at),
+							end: Date.parse(job.completed_at),
+						},
+					]
+				: [],
+		)
+		.sort((a, b) => a.start - b.start)
+	if (!windows.length || !(end >= start)) return undefined
+	let runnerMs = 0,
+		activeMs = 0,
+		cursor = start
+	for (const job of windows) {
+		if (!(job.end >= job.start)) return undefined
+		runnerMs += job.end - job.start
+		activeMs += Math.max(
+			0,
+			Math.min(end, job.end) - Math.max(cursor, job.start),
+		)
+		cursor = Math.max(cursor, job.end)
+	}
+	const reused = jobs.some((job) =>
+		job.steps.some(
+			(step) =>
+				step.name === '🌳 Reused exact-tree verification' &&
+				step.conclusion === 'success',
+		),
+	)
+	return { runnerMs, activeMs, unoccupiedMs: end - start - activeMs, reused }
+}
+
+export async function pullDetails(pr: number) {
+	const result = await github<Pull>(`/repos/${repository}/pulls/${pr}`)
+	if (result.number !== pr || result.base.ref !== 'main')
+		throw new Error('Expected a Kody PR targeting main.')
+	return result
+}
+
+export async function collectEvents(
+	pr: Pull,
+	record: (event: Event) => void,
+	api = github,
+	previous: ReadonlyArray<Event> = [],
+) {
+	const prefix = `/repos/${repository}/actions`
+	const common = { pr: pr.number }
+	const validate = prefix + '/workflows/validate.yml/runs?'
+	// GitHub's run list contains only the latest attempt. Reconstruct the
+	// ones missed during a restart so a rerun cannot hide its earlier cost.
+	async function* attempts(phase: string, latest: Run) {
+		for (let i = 1; i < (latest.run_attempt ?? 1); i++) {
+			if (
+				previous.some(
+					(e) =>
+						e.kind === phase + '-finished' &&
+						e.run === latest.id &&
+						e.attempt === i,
+				)
+			)
+				continue
+			const older = await api<Run>(`${prefix}/runs/${latest.id}/attempts/${i}`)
+			if (
+				older.id !== latest.id ||
+				older.run_attempt !== i ||
+				older.head_sha !== latest.head_sha
+			)
+				throw new Error('Inconsistent workflow attempt.')
+			yield older
+		}
+		yield latest
+	}
+	const created = (run: Run) =>
+		(run.run_attempt ?? 1) > 1 && run.run_started_at
+			? run.run_started_at
+			: run.created_at
+	const observe = async (phase: string, latest: Run) => {
+		for await (const run of attempts(phase, latest)) {
+			const details = {
+				...common,
+				run: run.id,
+				attempt: run.run_attempt,
+				commit: run.head_sha,
+			}
+			record({ ...details, kind: phase + '-created', at: created(run) })
+			if (run.run_started_at)
+				record({ ...details, kind: phase + '-started', at: run.run_started_at })
+			if (run.status === 'completed' && run.conclusion) {
+				const kind = phase + '-finished'
+				if (
+					previous.some(
+						(e) =>
+							e.kind === kind &&
+							e.run === run.id &&
+							e.attempt === run.run_attempt &&
+							e.outcome === run.conclusion,
+					)
+				)
+					continue
+				const attempt = run.run_attempt ?? 1
+				const path =
+					prefix +
+					'/runs/' +
+					run.id +
+					'/attempts/' +
+					attempt +
+					'/jobs?per_page=100'
+				const { jobs, total_count } = await api<{
+					jobs: Array<Job>
+					total_count?: number
+				}>(path)
+				if (total_count !== undefined && total_count > jobs.length)
+					throw new Error('Incomplete job timings.')
+				record({
+					...details,
+					...jobTiming(jobs, created(run), run.updated_at),
+					kind,
+					outcome: run.conclusion,
+					at: run.updated_at,
+				})
+			}
+		}
+	}
+	const { workflow_runs: checks } = await api<Runs>(
+		validate +
+			'event=pull_request&per_page=100&branch=' +
+			encodeURIComponent(pr.head.ref),
+	)
+	for (const run of checks) {
+		// GitHub drops the PR link when its branch is deleted. Reconstruct
+		// timing only from the same repository, branch and PR lifetime.
+		const inWindow =
+			Date.parse(run.created_at) >= Date.parse(pr.created_at) &&
+			(!pr.merged_at || Date.parse(run.created_at) <= Date.parse(pr.merged_at))
+		const historical =
+			!run.pull_requests.length &&
+			inWindow &&
+			run.head_branch === pr.head.ref &&
+			pr.head.repo?.full_name === repository &&
+			run.head_repository?.full_name === repository
+		if (
+			run.event === 'pull_request' &&
+			(run.pull_requests.some((item) => item.number === pr.number) ||
+				historical)
+		)
+			await observe('ci', run)
+	}
+	const sha = pr.merge_commit_sha
+	if (!pr.merged_at || !sha) return
+	const { tree } = await api<{ tree: { sha: string } }>(
+		`/repos/${repository}/git/commits/${sha}`,
+	)
+	record({
+		...common,
+		kind: 'merged',
+		at: pr.merged_at,
+		commit: sha,
+		tree: tree.sha,
+	})
+	const { workflow_runs: main } = await api<Runs>(
+		validate + 'branch=main&head_sha=' + sha,
+	)
+	for (const run of main)
+		if (
+			run.head_sha === sha &&
+			['push', 'workflow_dispatch'].includes(run.event)
+		)
+			await observe('main', run)
+	const { workflow_runs: deploys } = await api<Runs>(
+		prefix +
+			'/workflows/deploy.yml/runs?branch=main&per_page=100&created=' +
+			encodeURIComponent('>=' + pr.merged_at),
+	)
+	for (const latest of deploys) {
+		if (latest.display_title !== '🚀 Deploy ' + sha) continue
+		for await (const run of attempts('deploy', latest)) {
+			const details = {
+				...common,
+				run: run.id,
+				attempt: run.run_attempt,
+				commit: sha,
+			}
+			record({ ...details, kind: 'deploy-created', at: created(run) })
+			const { jobs } = await api<{ jobs: Array<Job> }>(
+				`${prefix}/runs/${run.id}/attempts/${run.run_attempt ?? 1}/jobs?per_page=100`,
+			)
+			for (const job of jobs) {
+				const milestones: Record<string, string> = {
+					'Deploy and probe the isolated candidate': 'candidate',
+					'☁️ Release tested Worker bundles': 'promoted',
+					'Record successful production Worker tuple': 'released',
+				}
+				if (!job.steps.some((step) => Object.hasOwn(milestones, step.name)))
+					continue
+				if (job.started_at)
+					record({ ...details, kind: 'deploy-started', at: job.started_at })
+				for (const step of job.steps) {
+					if (
+						!Object.hasOwn(milestones, step.name) ||
+						!step.completed_at ||
+						step.conclusion === 'skipped'
+					)
+						continue
+					const result = step.conclusion ?? 'unknown'
+					record({
+						...details,
+						kind:
+							result === 'success'
+								? milestones[step.name]!
+								: milestones[step.name] + '-failed',
+						outcome: result,
+						at: step.completed_at,
+					})
+				}
+			}
+			if (run.status === 'completed' && run.conclusion)
+				record({
+					...details,
+					kind: 'deploy-finished',
+					outcome: run.conclusion,
+					at: run.updated_at,
+				})
+		}
+	}
+}

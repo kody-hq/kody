@@ -1,0 +1,202 @@
+# Prepare checks and verify a release
+
+The ten minutes start when someone asks to ship and end when the agent verifies
+the change in production. Record the actual request time, even when the work
+started cold. Keep the approval rules in
+[ship-pr](../../.agents/skills/ship-pr/SKILL.md) and the
+[production runbook](./production-deploy-operations.md).
+
+## While the change is under review
+
+Run `npm run validate` while editing. Keep local-only work local. Once a push is
+authorized, start review and GitHub checks together as soon as the change
+settles. Keep related edits in one reviewable PR when practical. Never hold a
+requested ship to fill a batch.
+
+For speculative work, check `npm run ship:status -- capacity --at "$queued_at"`.
+Use the original queue time. When 16 jobs are active, defer background starts
+for up to ten minutes. Continue requested ships, recovery and main. Investigate
+a Mac job waiting over a minute. A failing test needs a fix.
+
+### Share a finished check
+
+Use a trusted checkout with the Node version in [the pin](../../.nvmrc). Commit
+the change, fetch main, and inspect the proposed merge without changing the
+worktree.
+
+```bash
+git fetch origin main
+npm run --silent ci:prepare -- --plan
+npm run ci:prepare
+```
+
+The second command prints the head, base, merged tree, lockfile, workflow and
+shard plan. The third runs all typechecks in a clean disposable checkout with
+local staging. Use a matching Ubuntu 24.04 x64 environment for Linux test hits.
+Typechecks can come from a Mac. Keep browser shards on separate machines or
+network namespaces so each owns its port, database and reports. A single
+checkout runs its shards in order.
+
+For an
+[approved writer](./decisions/0040-same-repo-writers-may-put-nx-cache.md), sign
+in to the Kody CLI with Use access to the Kody org's
+`NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` credential. Leave **Local reads**
+off. The credential must allow `nx-cache.kody.codes`. The default is typecheck.
+Select one planned shard per slot. The full plan has two Node, two Workers and
+four browser shards. Pin delayed assignments to the plan with
+`--head "$head" --base "$base" --tree "$tree"`.
+
+```bash
+npm run ci:prepare:kody
+npm run ci:prepare:kody -- --suite node --shard 1/2
+npm run ci:prepare:kody -- --suite workers --shard 1/2
+npm run ci:prepare:kody -- --suite e2e --shard 1/4
+```
+
+Only run the writer on reviewed code under the same trust policy as CI. The
+[cache Worker](../../packages/nx-cache/grants.node.test.ts) grants access for 90
+seconds per operation and task hash. The
+[coordinator](../../tools/ci/prepare.ts) gives test processes a local staging
+token and rechecks the checkout before publishing. It
+[keeps failed and retried checks local](../../tools/ci/prepare.node.test.ts).
+
+Cancel obsolete tasks on edits and refresh the plan if main moves. Leave the
+writer off for forks and unfamiliar code. Let GitHub start immediately. Missing
+credentials, a late result or an outage cost a cache hit. GitHub still runs the
+live npm tests, MCP, native checks, UI verification and release gates.
+
+## From the request to the page
+
+Choose a unique ID before the first readiness check. Reuse it when resuming this
+request. Use the original UTC timestamp for `requested_at`. Start can run before
+a PR exists by omitting `--pr`. The journal lives under the common Git directory
+so a second local worktree can resume.
+
+```bash
+npm run ship:status -- ready --pr "$pr" --risk "$risk" --id "$id"
+npm run ship:status -- start --id "$id" --pr "$pr" --at "$requested_at"
+npm run ship:status -- sync --pr "$pr" --id "$id"
+```
+
+Use `mark` for events GitHub cannot supply, for example
+`npm run ship:status -- mark local-passed --id "$id"`. Other milestones include
+`local-started`, `pushed`, `review-requested`, `approved`, `repair-started`,
+`repair-finished`, `blocked`, `failed` and `notified`. Use `--at` to recover the
+event time after a restart. Record failures too.
+
+On each GitHub update, sync and continue the existing run. A ready result
+requires the exact projected tree, trusted CI run and archive, current reviews,
+migration prefixes and no freeze. For high risk the fast path requires Kent's
+approval of the exact head. Right before an authorized merge, fetch main and use
+`reserve` with the same arguments as `ready`. The reservation covers the final
+check and merge for up to 45 seconds on this machine. GitHub remains
+authoritative. Release in a finally block with
+`npm run ship:status -- release --id "$id"`. If a different agent merged,
+refresh the combination. Keep full validation on a miss. Investigate `checkMain`
+after 60 seconds using the
+[main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
+dispatches.
+
+```bash
+npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --expect "$text"
+npm run ship:status -- report --id "$id"
+```
+
+Pick exact public text unique to the change. The check compares the ledger,
+health commit, merge ancestry and page build, then rechecks for a rollback or
+freeze. Without `--expect` it reports only the version and exits 2. For an API,
+flag or signed-in flow, verify the version and test that behavior directly. Keep
+the evidence on the factory card. Never substitute generic page text. Mark
+notification after telling the requester.
+
+## Check the rollout
+
+Run an independent control with
+`npm run ci:prepare -- --fresh --suite e2e --shard 1/4` or the equivalent
+command for the selected task. Keep the matching `.tmp/ci-preparation` reports
+in the checkout running `npm run ship:metrics -- "$validate_log" "$deploy_log"`.
+Supply text logs from GitHub Actions. The report separates matching keys,
+uploads, late writes and actual hits. A missing control needs investigation. A
+mismatch or test failure exits nonzero. Check coverage, skips, retries and
+failures against fresh runs across 30 eligible PRs before expanding. The pilot
+counts each PR once. A result counts when an upload finished before the CI task
+started, CI restored that key and an independent fresh run agreed. A second
+attempt cannot erase a mismatch. `readyForReview` only reports the evidence. It
+never changes routing or cache access.
+
+- Compare the first 20 production runs by phase. Keep the fresh candidate
+  account, dependency-first saves, both execution probes, ordered promotions,
+  smoke tests and checkpoint. Test normal, broken-package and rollback paths
+  before changing release order. Aim for 60 seconds saved, then 90.
+- Refresh browser timings from five complete, fresh runs in time order. Each
+  array entry has `shards`, one object per shard with the `groups` seconds from
+  `KODY_BROWSER_TIMINGS`. Run `node tools/ci/browser-weights.ts "$input"` and
+  review the output for [the weights](../../tools/e2e-shard-weights.json).
+  Compare the complete Playwright test list before and after.
+- Reconcile 30 requests with the actual released change. Require zero false live
+  reports. Target 95% ready on request and 90 of 100 requests verified in ten
+  minutes including cold starts and busy periods. Run `npm run ship:metrics` for
+  the local journal. Track missed requests and runner minutes alongside that
+  count. Runner minutes add up parallel jobs and retries. Main idle time counts
+  gaps between active jobs, including scheduling overhead. If the 90th
+  percentile for main still exceeds one minute, test a single hosted job for
+  verified archives before considering a change to the required check.
+
+Set the repository variable `VALIDATE_NO_CACHE=true` to force fresh checks and
+skip tested-tree and previous bundle reuse. Set `BASE_BUNDLE_REUSE=off` or
+`PRODUCTION_INSTALL_CACHE=off` to disable either optimization separately. Clear
+`VALIDATE_RUNNER` to return to the existing runner setting. Keep
+[GitHub recovery](./rollback.md) available if Kody is down.
+
+## Compare Kody compute
+
+Use a dedicated disposable Ubuntu 24.04 x64
+[execution context](../guides/execution-contexts.md) for a shadow check
+alongside GitHub. Build Providers accept sealed package builds. For tests,
+install the [named command](../../tools/ci/kody-ci-shadow.json) only on an
+approved machine with a clean trusted checkout at `/srv/kody`, the planned head
+and origin/main and pinned Node. Give it no writer, package upload ticket or
+deploy credential.
+
+Use a non-personal context with bubblewrap. The Linux command has a private
+loopback and no external network. Provision Chromium and its headless shell from
+the lockfile in `/srv/kody-browsers`. Give each disposable slot a copy of the
+npm cache from a trusted install of that lockfile at `/srv/kody-ci/npm-cache`.
+The source and browser files stay read-only. Linux requires `writeGit` for the
+writable scratch folder `/srv/kody-ci`. Keep that folder separate from the
+source checkout. Discard the slot after collecting its report. A missing
+dependency fails the shadow check offline.
+
+Run `npm run --silent ci:provider -- plan "$input"` with a JSON object. Set
+`request` to the plan's head, base, tree, workflow, lock and node fields plus
+`suite` (node or e2e), `shard`, `expectedIds` (the matching test ID digest) and
+`deadline` (Unix milliseconds, at most 30 minutes away). Include `githubMs`,
+`maxCents` and an array of `offers`. Each offer supplies `context`, `slots`,
+`image` (`ubuntu-24.04-x64`), `approved`, `disposable`, `queueMs`, `setupMs`,
+`runMs`, `returnMs` and `cents`.
+
+Only dispatch a shadow choice on its approved context. Pass its `command` to
+`kody.command.start` once per key. Keep the GitHub verdict on timeout, loss,
+stale input or a Kody outage. Investigate every disagreement. Include a burst,
+cold starts and a deliberately failing test in the pilot. Require 30 matched
+changes with no false passes, a two-minute improvement at the 90th percentile or
+a 25% reduction in peak GitHub demand with no slowdown, and an agreed cost limit
+before expanding capacity.
+
+Run `npm run ci:provider -- compare "$pairs"` with `maxCents` for the entire
+experiment and a `samples` array. Use one assignment per distinct tree and
+include the original `request`, the fresh `KODY_CI_CACHE` row as `github`, and
+the named command result as `shadow`. Omit `shadow` on host loss. Include these
+measurements for each change.
+
+- Measure `githubMs` through the required verdict, `otherMs` until the last
+  other prerequisite finishes, and `returnedMs` until the provider result
+  arrives or the request times out. Start all three clocks at dispatch. Use
+  `verdictMs` for the final gate's queue and execution.
+- Include total GitHub `runnerMs`, the net `replaceableMs` for that assignment,
+  actual `cents`, and booleans `peak` for the busy period and `cold` for cold
+  starts. The projected gate waits for both the provider and remaining jobs.
+
+The comparison never enables routing. A failed or late result needs
+investigation. The disposable machine keeps its own diagnostic log in
+`.tmp/check-provider`. Return only the structured result.

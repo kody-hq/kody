@@ -8,6 +8,11 @@
 		"sharedGlobals": [
 			"{workspaceRoot}/package.json",
 			"{workspaceRoot}/package-lock.json",
+			"{workspaceRoot}/.npmrc",
+			"{workspaceRoot}/packages/*/package.json",
+			"{workspaceRoot}/packages/mock-servers/*/package.json",
+			"{workspaceRoot}/patches/**/*",
+			"{workspaceRoot}/tools/restore-stale-patches.ts",
 			"{workspaceRoot}/tsconfig*.json"
 		],
 		"default": ["{projectRoot}/**/*", "sharedGlobals"],
@@ -30,7 +35,31 @@
 			"{workspaceRoot}/packages/push-queue-worker/**/*",
 			"{workspaceRoot}/packages/shared/**/*",
 			"{workspaceRoot}/skills-lock.json",
-			"{workspaceRoot}/.agents/**/*"
+			"{workspaceRoot}/.agents/**/*",
+			"!{workspaceRoot}/docs/contributing/decisions/**/*.md",
+			"!{workspaceRoot}/tools/**/*.node.test.ts",
+			"!{projectRoot}/**/*.node.test.ts",
+			"!{projectRoot}/**/*.node.test.tsx"
+		],
+		"testRuntime": [
+			"{workspaceRoot}/tools/ci/test-runtime.ts",
+			{
+				"runtime": "node tools/ci/test-runtime.ts"
+			}
+		],
+		"typeSources": ["default", "!{projectRoot}/public/**/*.css"],
+		"typecheckSources": [
+			"typeSources",
+			"{workspaceRoot}/packages/worker/**/*",
+			"{workspaceRoot}/packages/shared/**/*",
+			"{workspaceRoot}/packages/mock-servers/**/*",
+			"{workspaceRoot}/tools/run-tsc.ts",
+			"{workspaceRoot}/tools/node-runtime.ts",
+			"!{workspaceRoot}/packages/worker/public/**/*.css",
+			"!{workspaceRoot}/packages/worker/.generated/start-types/**/*",
+			{
+				"runtime": "node --version"
+			}
 		]
 	},
 	"targetDefaults": {
@@ -47,17 +76,17 @@
 		},
 		"typecheck": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"test": {
 			"cache": true,
-			"inputs": ["workspace", { "env": "CI" }]
+			"inputs": [
+				"workspace",
+				{
+					"env": "CI"
+				},
+				"testRuntime"
+			]
 		},
 		"test-node": {
 			"cache": true,
@@ -69,9 +98,21 @@
 				{
 					"env": "NODE_TEST_SHARD"
 				},
-				{ "env": "KODY_TEST_MODULE_MAP_OUT" }
+				{
+					"env": "KODY_TEST_MODULE_MAP_OUT"
+				},
+				"testRuntime",
+				{
+					"env": "MIGRATION_VALIDATION_BASE"
+				},
+				{
+					"env": "KODY_UNIT_TEST_SHARD_SLOTS"
+				}
 			],
-			"outputs": ["{workspaceRoot}/.tmp/test-module-map/node-unit.json"]
+			"outputs": [
+				"{workspaceRoot}/.tmp/test-module-map/node-unit.json",
+				"{workspaceRoot}/.tmp/test-evidence/test-node.json"
+			]
 		},
 		"test-workers": {
 			"cache": true,
@@ -79,11 +120,28 @@
 				"default",
 				"^default",
 				"suiteSupport",
-				{ "env": "CI" },
-				{ "env": "WORKERS_TEST_SHARD" },
-				{ "env": "KODY_TEST_MODULE_MAP_OUT" }
+				{
+					"env": "CI"
+				},
+				{
+					"env": "WORKERS_TEST_SHARD"
+				},
+				{
+					"env": "KODY_TEST_MODULE_MAP_OUT"
+				},
+				"testRuntime",
+				"{workspaceRoot}/**/*.workers.test.ts",
+				{
+					"env": "KODY_WORKERS_TEST_GROUP"
+				},
+				{
+					"env": "KODY_UNIT_TEST_SHARD_SLOTS"
+				}
 			],
-			"outputs": ["{workspaceRoot}/.tmp/test-module-map/workers-unit.json"]
+			"outputs": [
+				"{workspaceRoot}/.tmp/test-module-map/workers-unit.json",
+				"{workspaceRoot}/.tmp/test-evidence/test-workers.json"
+			]
 		},
 		"test-mcp": {
 			"cache": true,
@@ -96,7 +154,8 @@
 				},
 				{
 					"env": "GITHUB_ACTIONS"
-				}
+				},
+				"testRuntime"
 			]
 		},
 		"prepare-e2e-env": {
@@ -121,8 +180,22 @@
 				},
 				{
 					"env": "VITE_KODY_PERF_PROBE"
+				},
+				"testRuntime",
+				"!{workspaceRoot}/e2e/**/*.node.test.ts",
+				"!{workspaceRoot}/e2e/**/*.node.test.tsx",
+				"!{workspaceRoot}/e2e/ui-verify/**/*.spec.ts",
+				{
+					"env": "PLAYWRIGHT_BASE_URL"
+				},
+				{
+					"env": "PLAYWRIGHT_PORT"
+				},
+				{
+					"env": "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"
 				}
-			]
+			],
+			"outputs": ["{workspaceRoot}/.tmp/test-evidence/test-e2e.json"]
 		},
 		"dev": {
 			"cache": false
@@ -141,85 +214,31 @@
 		},
 		"typecheck-src": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"typecheck-worker-test": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"typecheck-client-test": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"typecheck-start-server": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*",
-				"{workspaceRoot}/tools/run-tsc.ts",
-				"{workspaceRoot}/tools/node-runtime.ts",
-				"!{workspaceRoot}/packages/worker/.generated/start-types/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"typecheck-start": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*",
-				"{workspaceRoot}/tools/run-tsc.ts",
-				"{workspaceRoot}/tools/node-runtime.ts",
-				"!{workspaceRoot}/packages/worker/.generated/start-types/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"typecheck-start-tests": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*",
-				"{workspaceRoot}/tools/run-tsc.ts",
-				"{workspaceRoot}/tools/node-runtime.ts",
-				"!{workspaceRoot}/packages/worker/.generated/start-types/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		},
 		"typecheck-start-server-tests": {
 			"cache": true,
-			"inputs": [
-				"default",
-				"^default",
-				"{workspaceRoot}/packages/worker/**/*",
-				"{workspaceRoot}/packages/shared/**/*",
-				"{workspaceRoot}/packages/mock-servers/**/*",
-				"{workspaceRoot}/tools/run-tsc.ts",
-				"{workspaceRoot}/tools/node-runtime.ts",
-				"!{workspaceRoot}/packages/worker/.generated/start-types/**/*"
-			]
+			"inputs": ["typecheckSources", "^typeSources"]
 		}
 	},
 	"tui": {

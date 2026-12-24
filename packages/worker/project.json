@@ -138,7 +138,8 @@
 			"outputs": [
 				"{workspaceRoot}/playwright-report",
 				"{workspaceRoot}/test-results",
-				"{workspaceRoot}/blob-report"
+				"{workspaceRoot}/blob-report",
+				"{workspaceRoot}/.tmp/test-evidence/test-e2e.json"
 			],
 			"options": {
 				"command": "playwright test"

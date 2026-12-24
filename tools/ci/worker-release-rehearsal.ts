@@ -4,6 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { measureRelease } from './release-timing.ts'
 import { seedCandidateProbe } from './candidate-package-fixture.ts'
 import { runPackageProbes } from './deploy-package-probe.ts'
 import { packageAppRehearsalPaths } from './pr-deploy-rehearsal-filter.ts'
@@ -212,10 +213,16 @@ async function cleanupPrRehearsalStacks(
 }
 
 async function deployGate(input: Parameters<typeof prepareCandidateStack>[0]) {
-	const stack = await prepareCandidateStack(input)
-	const versions = await uploadWorkerVersions(stack.upload)
+	const stack = await measureRelease('stack', () =>
+		prepareCandidateStack(input),
+	)
+	const versions = await measureRelease('upload', () =>
+		uploadWorkerVersions(stack.upload),
+	)
 	for (const worker of releaseWorkers)
-		await stack.promote(worker, versions[worker])
+		await measureRelease(`promote-${worker}`, () =>
+			stack.promote(worker, versions[worker]),
+		)
 	return stack
 }
 
