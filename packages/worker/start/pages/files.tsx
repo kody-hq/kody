@@ -1984,7 +1984,8 @@ export function FilesPage({
 									css={{
 										minHeight: 28,
 										fontSize: typography.fontSize.xs,
-										padding: `${spacing.xs} ${spacing.xl} ${spacing.xs} ${spacing.lg}`,
+										// Both sides clear a 14px icon: search at the start, clear at the end.
+										padding: `${spacing.xs} ${spacing.xl}`,
 										borderColor: 'transparent',
 										background: hover,
 									}}
