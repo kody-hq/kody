@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { useState } from 'react'
+import { WorkspaceAppContext } from '../workspace-layout-context.ts'
+import { useContext, useState } from 'react'
 import {
 	workspaceLibraryPath,
 	workspaceStartPath,
@@ -101,7 +102,8 @@ export function WorkList({
 	slug: string
 	items: Array<SavedWork>
 }) {
-	const { isPinned, toggle, visit } = useWorkHistory(slug)
+	const launcher = useContext(WorkspaceAppContext)
+	const { isPinned, toggle } = useWorkHistory(slug)
 	return (
 		<Stack
 			as="ul"
@@ -158,29 +160,7 @@ export function WorkList({
 							size="sm"
 							variant="secondary"
 							href={item.appHref}
-							onClick={async (event) => {
-								if (event.defaultPrevented) return
-								const from = window.location.href
-								const destination = event.currentTarget.href
-								const recorded = visit(item.kodyId)
-								if (
-									event.button !== 0 ||
-									event.metaKey ||
-									event.ctrlKey ||
-									event.shiftKey ||
-									event.altKey
-								)
-									return
-								// A full navigation cancels a queued Web Lock request.
-								event.preventDefault()
-								try {
-									await recorded
-								} finally {
-									// On Home, recording a visit can move the link to Recently used.
-									if (window.location.href === from)
-										window.location.assign(destination)
-								}
-							}}
+							{...launcher?.link(item)}
 							reloadDocument
 						>
 							Open app
@@ -198,6 +178,7 @@ export function WorkList({
 }
 
 function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
+	const launcher = useContext(WorkspaceAppContext)
 	const { isPinned, toggle } = useWorkHistory(slug)
 	const params = { username: slug, kodyId: item.kodyId }
 	const prompt = `Use the existing @${slug}/${item.kodyId} in Kody. Tell me what it can do and ask what I’d like to do with it before running anything.`
@@ -257,8 +238,8 @@ function WorkDetail({ slug, item }: { slug: string; item: SavedWork }) {
 			) : null}
 			{item.appHref ? (
 				<Inline>
-					<Button href={item.appHref} reloadDocument>
-						Open app {renderIcon('arrow-up-right')}
+					<Button href={item.appHref} {...launcher?.link(item)} reloadDocument>
+						Open app
 					</Button>
 				</Inline>
 			) : null}

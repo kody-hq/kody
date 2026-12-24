@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { NavigationReference } from './workspace-navigation-guide.tsx'
-import { useWorkspaceShortcuts } from '../workspace-history.ts'
+import { useWorkspaceShortcuts } from '../workspace-library-query.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Inline, Stack } from '../components/layout.tsx'
 import { useMatches, useRouteContext } from '@tanstack/react-router'
@@ -13,7 +13,10 @@ import {
 	WorkspaceSwitcher,
 	type WorkspaceSwitcherData,
 } from '../components/workspace-switcher.tsx'
-import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
+import {
+	WorkspaceLayoutContext,
+	WorkspaceAppContext,
+} from '../workspace-layout-context.ts'
 import { organizationsWithSignupFallback } from '#universal/org-pages.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
@@ -258,10 +261,12 @@ export function ShellNavigation({
 	const isMember = rail.groups.some((group) =>
 		group.items.some((item) => item.id === 'library'),
 	)
+	const launcher = useContext(WorkspaceAppContext)
 	const work =
-		pageNavigation?.item === 'library'
-			? (new URLSearchParams(context.pageLocation?.searchStr).get('work') ??
-				undefined)
+		pageNavigation?.item === 'library' || pageNavigation?.item === 'apps'
+			? (new URLSearchParams(context.pageLocation?.searchStr).get(
+					pageNavigation.item === 'apps' ? 'app' : 'work',
+				) ?? undefined)
 			: undefined
 	const shortcuts = useWorkspaceShortcuts(
 		context.actorKey ?? null,
@@ -270,6 +275,7 @@ export function ShellNavigation({
 		pageNavigation?.item === 'library' || pageNavigation?.item === 'home'
 			? null
 			: (context.pageLocation?.pathname ?? ''),
+		launcher,
 	)
 	const workSelected = shortcuts.some((g) =>
 		g.items.some((item) => item.active),

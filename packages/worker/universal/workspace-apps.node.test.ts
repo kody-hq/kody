@@ -62,6 +62,27 @@ test('sorts by name, update, or creation without changing the input', () => {
 	expect(apps.map((item) => item.name)).toEqual(['Notes', 'Calendar'])
 })
 
+test('pinned and recent ids precede other apps in update order and search still matches the slug', () => {
+	const current = [
+		...apps,
+		app('My tasks', { kodyId: 'my-tasks', updatedAt: '2026-03-01' }),
+	]
+	const options = {
+		query: '',
+		visibility: 'all',
+		sort: 'recent',
+		recent: ['Calendar', 'removed', 'Notes'],
+	}
+	expect(
+		filterWorkspaceApps(current, options).map((item) => item.name),
+	).toEqual(['Calendar', 'Notes', 'My tasks'])
+	expect(
+		filterWorkspaceApps(current, { ...options, query: 'my-tasks' }).map(
+			(item) => item.name,
+		),
+	).toEqual(['My tasks'])
+})
+
 test('workspace apps agent prompt names the workspace and a dashboard example', () => {
 	const prompt = workspaceAppsAgentPrompt('@acme')
 	expect(prompt).toContain('@acme')

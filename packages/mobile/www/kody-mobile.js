@@ -75,6 +75,8 @@
 		value: Object.freeze({
 			version: 1,
 			platform: app.platform,
+			openAppInBrowser: (path) =>
+				call('KodyShell', 'openAppInBrowser', { path }),
 			authentication: Object.freeze({
 				signIn: (mode, adding) =>
 					call('KodyAuth', 'signIn', { mode, adding: adding === true }),

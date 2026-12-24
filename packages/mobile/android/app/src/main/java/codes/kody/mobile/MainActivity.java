@@ -40,6 +40,14 @@ public class MainActivity extends BridgeActivity {
         KodyDownloads.handle(bridge);
         bridge.setWebViewClient(
             new BridgeWebViewClient(bridge) {
+                /** Keep app redirects in the frame. Never send a subframe to an Android intent. */
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    if (request.isForMainFrame()) return super.shouldOverrideUrlLoading(view, request);
+                    String scheme = request.getUrl().getScheme();
+                    return !"https".equals(scheme) && !"http".equals(scheme) && !"about".equals(scheme);
+                }
+
                 /** Kody's own 404 and error pages say more than "offline" would. */
                 @Override
                 public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {}

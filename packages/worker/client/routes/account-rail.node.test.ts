@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	isAccountNavItemSelected,
 	ownerWorkspaceHref,
+	railTabsForSelection,
 	workspaceHomeHref,
 	workspaceLandingItem,
 	workspaceRailGroups,
@@ -42,6 +43,20 @@ function selected(groups: Array<AccountRailGroup>, itemId: string) {
 		.filter((item) => isAccountNavItemSelected(item, itemId))
 		.map((item) => item.id)
 }
+
+test('Apps has its own workspace link and keeps the Library tabs', () => {
+	expect(selected(rails.team, 'apps')).toEqual(['apps'])
+	expect(railTabsForSelection(rails.team, 'apps')).toMatchObject({
+		label: 'Library',
+		tabs: [
+			{ active: false },
+			{ active: true, href: '/@acme/-/apps' },
+			{ active: false },
+		],
+	})
+	expect(selected(rails.team, 'skills')).toEqual(['library'])
+	expect(selected(rails.collaborator, 'apps')).toEqual([])
+})
 
 test('a grant-only collaborator still gets Public profile for the org home', () => {
 	expect(items(rails.collaborator).map((item) => item.id)).toEqual([

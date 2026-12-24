@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { AppLauncher } from '../app-launch.ts'
 import { Tooltip } from './tooltip.tsx'
 import { Button } from './button.tsx'
 /** @jsxRuntime automatic */
@@ -71,6 +72,7 @@ function hasPackageRepoActions(actions: PackageRepoActions | null) {
  */
 export function renderPackageRepoActions(
 	actions: PackageRepoActions | null,
+	launch?: ReturnType<AppLauncher['link']>,
 ): ReactNode {
 	if (!actions || !hasPackageRepoActions(actions)) return null
 	const install = actions.fork?.viewerInstall ?? null
@@ -123,6 +125,7 @@ export function renderPackageRepoActions(
 			{actions.packageAppHref ? (
 				<Button
 					href={actions.packageAppHref}
+					{...launch}
 					data-testid="open-package-app"
 					reloadDocument
 					variant="primary"

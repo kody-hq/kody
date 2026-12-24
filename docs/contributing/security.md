@@ -274,6 +274,20 @@ tossed unprefixed names are ignored on HTTPS. `servePackageAppRequest`
 (`package-runtime/package-app-serve.ts`) also requires session username,
 subdomain label and path owner to match.
 
+**Workspace app frames.** The `/open?__kody_embed=1` endpoint accepts only a
+same-origin iframe GET. A scriptless Kody document restricts `frame-src` to the
+server-resolved hosted origin and `frame-ancestors` to Kody. The inner frame can
+use scripts, its own origin, forms and downloads. It cannot open popups or
+navigate the top window. The main app's CSP stays unchanged. Inline deployments
+keep document navigation.
+
+The one-use handoff is bound to the frame's exact origin and requires an iframe
+request. The session and fast-path ticket use separate, signed `_frame` cookies
+with `HttpOnly; Secure; SameSite=None; Partitioned`. The server also checks the
+session host and request context. A top-level browser visit starts from the
+normal app link, without a token from the frame. Sign-in and consent stay
+outside the frame.
+
 **Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
 `Domain=kody.run` would reach every tenant. Every package-app host response
 (author apps, proxied upstreams, platform `/-/` routes) runs through

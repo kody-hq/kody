@@ -59,6 +59,33 @@ function mintToken(
 	})
 }
 
+test('normal and framed handoffs are distinct and a frame must match its verified host', async () => {
+	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
+	const env = createTestEnv()
+	const frameOrigin = 'https://notes.example.org'
+	const regular = await mintToken(env)
+	const framed = await createPackageAppHandoffToken({
+		env,
+		claims: { ...claims, frameOrigin },
+		sessionExpiresAt,
+	})
+	const consume = (token: string, frameOrigin?: string) =>
+		consumePackageAppHandoffToken({
+			env,
+			token,
+			expected: { ...expected, frameOrigin },
+		})
+	expect(await consume(regular, frameOrigin)).toBeNull()
+	expect(await consume(framed)).toBeNull()
+	expect(await consume(framed, 'https://other.example.org')).toBeNull()
+	expect(await consume(regular)).toEqual(consumed)
+	expect(await consume(framed, frameOrigin)).toEqual({
+		...consumed,
+		frameOrigin,
+	})
+	expect(await consume(framed, frameOrigin)).toBeNull()
+})
+
 test('handoff tokens are single use, short lived, and bound to one user and package', async () => {
 	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
 	const env = createTestEnv()

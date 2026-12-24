@@ -35,11 +35,21 @@ Open just one section in search, for example
 
 ## Browse apps in the workspace
 
-Open **Library → Apps** (`/@<slug>/-/apps`) for hosted apps, with search,
-visibility, sort, and icon, card or list views. **Library → All work** includes
-packages without an app; **Developer tools → Repositories** lists packages
-alongside plain repos. Opening an app uses the
-[session handoff](#session-handoff).
+Open **Apps** (`/@<slug>/-/apps`) on the web, desktop or phone and choose an
+app. Hosted apps open inside Kody. Use **Apps** to switch back to the list. Kody
+keeps up to three apps open while you switch. Save your work before leaving Apps
+or reloading the page.
+
+- **Open in browser** opens a separate tab or your device’s browser. Choose
+  **Always** when asked to remember that choice for this app in this workspace
+  on this device. Dismissing the prompt keeps the current default.
+- The menu next to each app lets you open it the other way once, change **Always
+  open in browser**, or **Pin** the app for quick access.
+- If an app needs a separate sign-in, blocks embedding or can’t use cookies
+  inside Kody, choose **Open in browser**.
+
+Search and filter the list, or switch between icons, cards and a list. **Library
+→ All work** includes packages without an app.
 
 > [!WATCH] https://www.youtube.com/watch?v=WjogtbCssZc Watch: Build a Software
 > Pipeline: Help your agent help you
@@ -121,9 +131,12 @@ host.
 
 **Open app** goes to `/@{username}/packages/<name>/open` (and bare
 `/@{username}/packages/<name>`) on kody.codes for visitors who may run the app.
-It mints a short-lived handoff token and redirects to the hosted origin.
-Approved internet-visible apps also open without a session. The hosted origin
-never sees the kody.codes cookie; use the OAuth helper below for in-app sign-in.
+For a browser visit, Kody mints a short-lived handoff token and redirects to the
+hosted origin. Inside Kody, a sandboxed frame makes a separate visit to that
+same origin. Both visits use the same app data, but the frame has its own
+session. Approved internet-visible apps also open without a session. The hosted
+origin never sees the kody.codes cookie. Use the OAuth helper below for in-app
+sign-in.
 
 Visitors with shared access from outside the owning org confirm **Run as me**
 before the app first runs on their account; **Not now** ends the visit before

@@ -28,6 +28,79 @@ test('ignores unrelated cookies without requiring the package-app cookie secret'
 	).resolves.toBeNull()
 })
 
+test('a framed visit stays separate, host-bound, and usable only from Kody or the app itself', async () => {
+	resetIsolateState()
+	const env = { ...createTestEnv(), APP_BASE_URL: 'https://kody.test' }
+	const now = Date.now()
+	const frameHost = 'notes--owner.kody.run'
+	const base = {
+		env,
+		secure: true,
+		slug: 'notes',
+		now,
+		expiresAt: now + 60_000,
+	}
+	const session = { stableUserId, username: 'owner' }
+	const [ordinary] = await createPackageAppSessionCookie({ ...base, session })
+	const [embedded] = await createPackageAppSessionCookie({
+		...base,
+		session: { ...session, frameHost },
+	})
+	const pair = embedded!.split(';')[0]!
+	const plain = ordinary!.split(';')[0]!
+	expect(ordinary).toContain('SameSite=Lax')
+	expect(ordinary).not.toContain('Partitioned')
+	expect(embedded).toContain('SameSite=None')
+	expect(embedded).toContain('Partitioned')
+	expect(embedded).toContain('Max-Age=60')
+	const fromKody = {
+		'Sec-Fetch-Dest': 'iframe',
+		'Sec-Fetch-Site': 'cross-site',
+		Referer: 'https://kody.test/',
+	}
+	const fromApp = { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'empty' }
+	function read(
+		headers: Record<string, string>,
+		cookie = pair,
+		host = frameHost,
+	) {
+		return readPackageAppSession({
+			env,
+			now,
+			slug: base.slug,
+			request: new Request('https://' + host, {
+				headers: { Cookie: cookie, ...headers },
+			}),
+		})
+	}
+	for (const headers of [
+		fromKody,
+		fromApp,
+		{ Origin: 'https://' + frameHost },
+	]) {
+		expect((await read(headers))?.session).toEqual({ ...session, frameHost })
+	}
+	const rejected: Array<Record<string, string>> = [
+		{},
+		{ ...fromKody, Referer: 'https://other.test/' },
+		{ ...fromKody, 'Sec-Fetch-Dest': 'image' },
+		{ ...fromApp, 'Sec-Fetch-Dest': 'document' },
+		{ Origin: 'https://other.test' },
+	]
+	for (const headers of rejected) expect(await read(headers)).toBeNull()
+	expect(await read(fromApp, pair, 'other.kody.run')).toBeNull()
+	expect(await read(fromApp, pair.replace('_frame=', '='))).toBeNull()
+	expect(await read(fromApp, plain.replace('=', '_frame='))).toBeNull()
+	expect((await read(fromApp, plain + '; ' + pair))?.session).toEqual(session)
+	const [cleared] = await destroyPackageAppSessionCookie({
+		...base,
+		embedded: true,
+	})
+	expect(cleared?.split('=')[0]).toBe(pair.split('=')[0])
+	expect(cleared).toContain('Partitioned')
+	expect(cleared).toContain('Max-Age=0')
+})
+
 test('per-app sessions on one host: logout of A leaves B signed in', async () => {
 	resetIsolateState()
 	const env = createTestEnv()

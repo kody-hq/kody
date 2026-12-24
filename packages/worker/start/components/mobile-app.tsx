@@ -7,7 +7,7 @@ import {
 	workspaceHomeHref,
 } from '#client/routes/account-rail.ts'
 import type { SessionInfo } from '#client/session.ts'
-import { orgSlugFromPathname } from '#universal/org-pages.ts'
+import { orgResourcePath, orgSlugFromPathname } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { useResourceLifetime } from '../lib/primitives.ts'
@@ -48,6 +48,7 @@ export function MobileAppTabs({
 			<MobileAppTabBar
 				{...props}
 				session={session}
+				appsHref={org?.role ? orgResourcePath(org.slug, 'apps') : null}
 				waitingHref={
 					slug ? routes.orgWaiting.href({ orgSlug: slug }) : '/account/waiting'
 				}

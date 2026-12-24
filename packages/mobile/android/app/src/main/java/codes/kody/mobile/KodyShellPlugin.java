@@ -3,6 +3,7 @@ package codes.kody.mobile;
 import android.annotation.SuppressLint;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -95,6 +96,24 @@ public class KodyShellPlugin extends Plugin {
             NotificationManager.IMPORTANCE_DEFAULT
         );
         context.getSystemService(NotificationManager.class).createNotificationChannels(List.of(chat, account));
+    }
+
+    /** Open a fresh browser visit without passing a web view session to the browser. */
+    @PluginMethod
+    public void openAppInBrowser(PluginCall call) {
+        String path = call.getString("path");
+        if (path == null || !path.matches("/@[a-z0-9-]+/packages/[a-z0-9]+(-[a-z0-9]+)*/open")) {
+            call.reject("Invalid app address.");
+            return;
+        }
+        Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(origin(getBridge()) + path));
+        browser.addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            getActivity().startActivity(browser);
+            call.resolve();
+        } catch (ActivityNotFoundException error) {
+            call.reject("Couldn't open the browser.", error);
+        }
     }
 
     @PluginMethod

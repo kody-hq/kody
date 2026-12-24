@@ -808,8 +808,10 @@ body {
 	:root[data-kody-app] [data-app-tabs] {
 		display: grid;
 	}
-	/* An open conversation or the keyboard needs the room more. */
-	:root[data-kody-app]:has([data-app-immersive='room']),
+	/* An open conversation, an app or the keyboard needs the room more. */
+	:root[data-kody-app]:has(
+			:is([data-app-immersive='room'], [data-app-immersive='app'])
+		),
 	:root[data-kody-app]:has(
 			:is(
 				textarea,
@@ -824,7 +826,10 @@ body {
 		) {
 		--app-tabs-height: 0px;
 	}
-	:root[data-kody-app]:has([data-app-immersive='room']) [data-app-tabs],
+	:root[data-kody-app]:has(
+			:is([data-app-immersive='room'], [data-app-immersive='app'])
+		)
+		[data-app-tabs],
 	:root[data-kody-app]:has(
 			:is(
 				textarea,

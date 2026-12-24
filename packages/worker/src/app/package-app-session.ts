@@ -3,6 +3,7 @@ import {
 	isolateState,
 } from '@kody-internal/shared/isolate-state.ts'
 import { createCookie } from 'remix/cookie'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { isSecureRequest } from '#app/auth-session.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -57,6 +58,8 @@ const packageAppSessionSecretPurpose = 'kody-package-app-session:v2'
 export type PackageAppSession = {
 	stableUserId: string
 	username: string
+	/** A framed visit stays bound to the app host that redeemed the handoff. */
+	frameHost?: string
 	/** Set for an agent's visit; absent for a person's own browser session. */
 	credential?: AppVisitSessionCredential
 	/**
@@ -69,6 +72,7 @@ export type PackageAppSession = {
 
 type StoredPackageAppSession = {
 	v: 3
+	frameHost?: string
 	stableUserId: string
 	pkgUsername: string
 	/** Lowercased package leaf this cookie authorizes. */
@@ -147,10 +151,12 @@ async function getPackageAppSessionCookie(
 	env: Env,
 	slug: string,
 	secure: boolean,
+	embedded = false,
 ) {
 	return await getNamedPackageAppSessionCookie(
 		env,
-		await packageAppSessionCookieName(slug, secure),
+		(await packageAppSessionCookieName(slug, secure)) +
+			(embedded ? '_frame' : ''),
 		secure,
 	)
 }
@@ -162,6 +168,10 @@ function isStoredPackageAppSession(
 	const record = value as Record<string, unknown>
 	return (
 		record.v === 3 &&
+		(record.frameHost === undefined ||
+			(typeof record.frameHost === 'string' &&
+				!!record.frameHost &&
+				!record.credential)) &&
 		parsePersonId(record.stableUserId) !== null &&
 		typeof record.pkgUsername === 'string' &&
 		record.pkgUsername.length > 0 &&
@@ -180,12 +190,20 @@ function isStoredPackageAppSession(
 	)
 }
 
+/** Keep the ordinary Lax visit independent even if a browser ignores Partitioned. */
+function visitCookieOptions(secure: boolean, embedded: boolean) {
+	return embedded
+		? { secure: true, sameSite: 'None' as const, partitioned: true }
+		: { secure }
+}
+
 function expireCookieHeader(
 	cookie: ReturnType<typeof createCookie>,
 	secure: boolean,
+	embedded: boolean,
 ) {
 	return cookie.serialize('', {
-		secure,
+		...visitCookieOptions(secure, embedded),
 		maxAge: 0,
 		expires: new Date(0),
 	})
@@ -211,18 +229,25 @@ export async function createPackageAppSessionCookie(input: {
 	if (credential && !host) {
 		throw new Error('An agent package app session needs the host it is for.')
 	}
-	const cookie = await getPackageAppSessionCookie(input.env, slug, input.secure)
+	const frameHost = input.session.frameHost
+	const cookie = await getPackageAppSessionCookie(
+		input.env,
+		slug,
+		input.secure,
+		!!frameHost,
+	)
 	const setCookie = await cookie.serialize(
 		JSON.stringify({
 			v: 3,
 			stableUserId: input.session.stableUserId,
 			pkgUsername: input.session.username,
+			...(frameHost && { frameHost }),
 			app: slug,
 			issuedAt: now,
 			expiresAt: input.expiresAt,
 			...(credential ? { credential, host } : {}),
 		} satisfies StoredPackageAppSession),
-		{ secure: input.secure, maxAge },
+		{ ...visitCookieOptions(input.secure, !!frameHost), maxAge },
 	)
 	return [setCookie]
 }
@@ -232,13 +257,15 @@ export async function destroyPackageAppSessionCookie(input: {
 	env: Env
 	slug: string
 	secure: boolean
+	embedded?: boolean
 }): Promise<Array<string>> {
 	const cookie = await getPackageAppSessionCookie(
 		input.env,
 		input.slug,
 		input.secure,
+		input.embedded,
 	)
-	return [await expireCookieHeader(cookie, input.secure)]
+	return [await expireCookieHeader(cookie, input.secure, !!input.embedded)]
 }
 
 function parseStoredPackageAppSession(
@@ -246,12 +273,19 @@ function parseStoredPackageAppSession(
 	now: number,
 	expectedSlug: string,
 	requestHost: string,
+	embedded: boolean,
 ): ParsedPackageAppSession | null {
 	if (!stored || typeof stored !== 'string') return null
 	try {
 		const parsed: unknown = JSON.parse(stored)
 		if (!isStoredPackageAppSession(parsed)) return null
 		if (parsed.app !== expectedSlug) return null
+		if (
+			embedded
+				? parsed.frameHost !== requestHost
+				: parsed.frameHost !== undefined
+		)
+			return null
 		if (parsed.credential && parsed.host !== requestHost) return null
 		if (parsed.expiresAt <= now) {
 			return null
@@ -260,6 +294,7 @@ function parseStoredPackageAppSession(
 			session: {
 				stableUserId: parsed.stableUserId,
 				username: parsed.pkgUsername,
+				...(parsed.frameHost && { frameHost: parsed.frameHost }),
 				...(parsed.credential
 					? { credential: parsed.credential, host: parsed.host }
 					: {}),
@@ -279,6 +314,20 @@ function cookieHeaderHasName(cookieHeader: string, name: string) {
 	})
 }
 
+// Do not rely on every browser understanding Partitioned. Only the Kody
+// wrapper may start a cross-site document load. The app itself can then
+// navigate, fetch assets and submit forms on its own origin.
+function isFrameVisitRequest(request: Request, env: Env) {
+	const dest = request.headers.get('Sec-Fetch-Dest')
+	if (dest === 'document') return false
+	if (request.headers.get('Sec-Fetch-Site') === 'same-origin') return true
+	if (dest === 'iframe') {
+		return request.headers.get('Referer') === getAppBaseUrl({ env }) + '/'
+	}
+	// Some WebSocket clients send Origin without Fetch Metadata.
+	return request.headers.get('Origin') === new URL(request.url).origin
+}
+
 export async function readPackageAppSession(input: {
 	request: Request
 	env: Env
@@ -295,16 +344,26 @@ export async function readPackageAppSession(input: {
 	const secure = isSecureRequest(input.request)
 	const slug = input.slug.trim().toLowerCase()
 	const appCookieName = await packageAppSessionCookieName(slug, secure)
-	if (!cookieHeaderHasName(cookieHeader, appCookieName)) {
+	const embedded = !cookieHeaderHasName(cookieHeader, appCookieName)
+	if (
+		embedded &&
+		(!cookieHeaderHasName(cookieHeader, appCookieName + '_frame') ||
+			!isFrameVisitRequest(input.request, input.env))
+	)
 		return null
-	}
 
 	const now = input.now ?? Date.now()
-	const appCookie = await getPackageAppSessionCookie(input.env, slug, secure)
+	const appCookie = await getPackageAppSessionCookie(
+		input.env,
+		slug,
+		secure,
+		embedded,
+	)
 	return parseStoredPackageAppSession(
 		await appCookie.parse(cookieHeader),
 		now,
 		slug,
 		new URL(input.request.url).host.toLowerCase(),
+		embedded,
 	)
 }

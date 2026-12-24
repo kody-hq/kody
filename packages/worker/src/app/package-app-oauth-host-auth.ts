@@ -559,6 +559,7 @@ async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 					env: input.env,
 					slug: kodyId,
 					secure,
+					embedded: Boolean(endedSession?.session.frameHost),
 				})
 			: []),
 		await destroyPackageAppOauthPkceCookie({ env: input.env, secure }),
@@ -569,6 +570,7 @@ async function handleLogout(input: { request: Request; env: Env; url: URL }) {
 				env: input.env,
 				slug: kodyId,
 				secure,
+				embedded: Boolean(endedSession?.session.frameHost),
 			}),
 		)
 	}
@@ -666,6 +668,7 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
 				},
+				embedded: Boolean(parsedSession.session.frameHost),
 				secure: isSecureRequest(input.request),
 			})
 	if (ticket) {

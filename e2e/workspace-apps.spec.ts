@@ -1,0 +1,273 @@
+import { randomUUID } from 'node:crypto'
+import { toCrossJSONAsync } from 'seroval'
+import {
+	expect,
+	test,
+	waitForClientHydration,
+	type Page,
+} from './playwright-utils.ts'
+
+// The e2e server uses inline package mounts. Give this workspace the hosted
+// links and wrapper responses it would get with a separate app domain. Worker
+// tests cover issuing and exchanging the real single-use handoff.
+async function hostedApps(page: Page, username: string) {
+	const apps = ['Notes', 'Calendar'].map((name) => ({
+		kodyId: name.toLowerCase(),
+		name,
+		appHref: '/@' + username + '/packages/' + name.toLowerCase() + '/open',
+		description: '',
+		iconUrl: null,
+		isPrivate: true,
+		tags: [],
+		updatedAt: '2026-01-01',
+		createdAt: '2026-01-01',
+	}))
+	await page.route('**/_serverFn/**', async (route) => {
+		const { pathname } = new URL(route.request().url())
+		const id = Buffer.from(
+			pathname.slice('/_serverFn/'.length),
+			'base64url',
+		).toString()
+		const shortcuts =
+			id.includes('loadWorkspaceLibrary') &&
+			route.request().url().includes('packageSlugs')
+		if (!shortcuts && !id.includes('loadOrgApps')) return route.fallback()
+		const result = shortcuts
+			? {
+					items: apps,
+					personal: true,
+					inventoryUnavailable: false,
+					hasAgent: null,
+				}
+			: { username, apps }
+		return route.fulfill({
+			headers: {
+				'content-type': 'application/json',
+				'x-tss-serialized': 'true',
+			},
+			body: JSON.stringify(await toCrossJSONAsync({ result })),
+		})
+	})
+	await page
+		.context()
+		.route('**/@' + username + '/packages/*/open*', (route) => {
+			const url = new URL(route.request().url())
+			const app = apps.find((item) => item.appHref === url.pathname)
+			if (!app) return route.fallback()
+			return route.fulfill({
+				contentType: 'text/html',
+				body:
+					url.search === '?__kody_embed=1'
+						? '<body data-kody-launch="app"><input aria-label="Draft"></body>'
+						: '<h1>' + app.name + '</h1>',
+			})
+		})
+	await page.goto('/@' + username + '/-/library')
+	await waitForClientHydration(page)
+	return page.getByTestId('workspace-apps')
+}
+
+test('apps keep work while switching and remember browser choices only when asked', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'apps-' + randomUUID().slice(0, 8),
+	})
+	await login({ ...user, mode: 'login' })
+	const grid = await hostedApps(page, user.username)
+	const main = page.locator('main#main')
+	const showGrid = () =>
+		page
+			.getByRole('navigation', { name: 'Workspace sections' })
+			.getByRole('link', { name: 'Apps', exact: true })
+			.click()
+	await showGrid()
+	const notes = grid.getByRole('link', { name: 'Notes' })
+	const options = grid.getByRole('button', { name: 'Options for Notes' })
+	const back = main.getByRole('button', { name: 'Back to Apps' })
+	const draft = main.frameLocator('iframe:visible').getByLabel('Draft')
+	await notes.click()
+	await draft.fill('Finish later')
+	await back.click()
+	await grid.getByRole('link', { name: 'Calendar' }).click()
+	await expect(draft).toHaveValue('')
+	await back.click()
+	await notes.click()
+	await expect(draft).toHaveValue('Finish later')
+	const openTab = async (click: () => Promise<void>) => {
+		const [tab] = await Promise.all([page.waitForEvent('popup'), click()])
+		await expect(tab.getByRole('heading', { name: 'Notes' })).toBeVisible()
+		await expect(tab).toHaveURL('/@' + user.username + '/packages/notes/open')
+		await tab.close()
+	}
+	await openTab(() =>
+		main.getByRole('link', { name: 'Open in browser' }).click(),
+	)
+	await back.click()
+	await notes.click()
+	await expect(draft).toHaveValue('Finish later')
+	await page.getByRole('button', { name: 'Always', exact: true }).click()
+	await back.click()
+	// Enter from Library again so the client loads the hosted list.
+	await page.goto('/@' + user.username + '/-/library')
+	await waitForClientHydration(page)
+	await showGrid()
+	await openTab(() => notes.click())
+	await grid.getByRole('link', { name: 'Calendar' }).click()
+	await expect(draft).toBeVisible()
+	await back.click()
+	await options.click()
+	await page.getByRole('menuitem', { name: 'Open in Kody' }).click()
+	await expect(draft).toBeVisible()
+	await back.click()
+	await options.click()
+	await page
+		.getByRole('menuitemcheckbox', { name: 'Always open in browser' })
+		.click()
+	await notes.click()
+	await expect(draft).toBeVisible()
+})
+
+test('reordering pinned apps keeps their launch preferences', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'apps-' + randomUUID().slice(0, 8),
+	})
+	await login({ ...user, mode: 'login' })
+	const grid = await hostedApps(page, user.username)
+	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+	await rail.getByRole('link', { name: 'Apps', exact: true }).click()
+	for (const name of ['Notes', 'Calendar']) {
+		await grid.getByRole('button', { name: 'Options for ' + name }).click()
+		await page.getByRole('menuitem', { name: 'Pin', exact: true }).click()
+	}
+	await grid.getByRole('button', { name: 'Options for Notes' }).click()
+	await page
+		.getByRole('menuitemcheckbox', { name: 'Always open in browser' })
+		.click()
+	const pins = rail.getByRole('group', { name: 'Pinned' }).getByRole('link')
+	await expect(pins).toHaveCount(2)
+	await expect(pins.first()).toHaveAccessibleName('Notes')
+	await pins.first().press('Alt+ArrowDown')
+	await expect(pins.first()).toHaveAccessibleName('Calendar')
+	await pins.first().click()
+	await expect(page).toHaveURL(/\/apps\?app=calendar$/)
+	await expect(
+		page.frameLocator('iframe:visible').getByLabel('Draft'),
+	).toBeVisible()
+	const [tab] = await Promise.all([
+		page.waitForEvent('popup'),
+		pins.last().click(),
+	])
+	await expect(tab).toHaveURL('/@' + user.username + '/packages/notes/open')
+	await tab.close()
+	await expect(page).toHaveURL(/\/apps\?app=calendar$/)
+})
+
+test('approving an app in the browser once keeps the default in Kody', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'apps-' + randomUUID().slice(0, 8),
+	})
+	await login({ ...user, mode: 'login' })
+	const grid = await hostedApps(page, user.username)
+	const main = page.locator('main#main')
+	await page.route(
+		/\/packages\/notes\/open\?__kody_embed=1$/,
+		(route) =>
+			route.fulfill({
+				contentType: 'text/html',
+				body: '<body data-kody-launch="approval"></body>',
+			}),
+		{ times: 1 },
+	)
+	await page
+		.getByRole('navigation', { name: 'Workspace sections' })
+		.getByRole('link', { name: 'Apps', exact: true })
+		.click()
+	const notes = grid.getByRole('link', { name: 'Notes' })
+	await notes.click()
+	await expect(main.getByText(/approve access/)).toBeVisible()
+	const [tab] = await Promise.all([
+		page.waitForEvent('popup'),
+		main.getByRole('link', { name: 'Open in browser' }).click(),
+	])
+	await expect(tab.getByRole('heading', { name: 'Notes' })).toBeVisible()
+	await tab.close()
+	await page.getByRole('button', { name: 'Dismiss notification' }).click()
+	await main.getByRole('button', { name: 'Reload app' }).click()
+	const draft = main.frameLocator('iframe:visible').getByLabel('Draft')
+	await draft.fill('Here in Kody')
+	await main.getByRole('button', { name: 'Back to Apps' }).click()
+	await grid.getByRole('button', { name: 'Options for Notes' }).click()
+	await expect(
+		page.getByRole('menuitemcheckbox', { name: 'Always open in browser' }),
+	).not.toBeChecked()
+	const [secondTab] = await Promise.all([
+		page.waitForEvent('popup'),
+		page
+			.getByRole('menuitem', { name: 'Open in browser', exact: true })
+			.click(),
+	])
+	await secondTab.close()
+	await expect(page.getByRole('menu')).toBeHidden()
+	await expect(
+		page.getByRole('button', { name: 'Always', exact: true }),
+	).toHaveCount(0)
+	await notes.click()
+	await expect(draft).toHaveValue('Here in Kody')
+})
+
+test.describe('on a phone', () => {
+	test.use({
+		userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile KodyMobile/0',
+		viewport: { width: 390, height: 780 },
+		hasTouch: true,
+	})
+	test('Apps opens full screen and hands the normal link to the phone browser', async ({
+		page,
+		login,
+		seedE2eUser,
+	}) => {
+		const user = await seedE2eUser({
+			username: 'phone-' + randomUUID().slice(0, 8),
+		})
+		await page.addInitScript(() => {
+			Object.defineProperty(window, 'kodyMobile', {
+				value: {
+					version: 1,
+					platform: 'ios',
+					openAppInBrowser: async (path: string) => {
+						document.body.dataset.opened = path
+					},
+				},
+			})
+		})
+		await login({ ...user, mode: 'login' })
+		const grid = await hostedApps(page, user.username)
+		const tabs = page.getByRole('navigation', { name: 'App', exact: true })
+		const apps = tabs.getByRole('link', { name: 'Apps' })
+		await apps.click()
+		await expect(apps).toHaveAttribute('aria-current', 'page')
+		await grid.getByRole('link', { name: 'Calendar' }).click()
+		await expect(tabs).toBeHidden()
+		await page.getByRole('link', { name: 'Open in browser' }).click()
+		await expect(page.locator('body')).toHaveAttribute(
+			'data-opened',
+			'/@' + user.username + '/packages/calendar/open',
+		)
+		await page.evaluate(() =>
+			window.dispatchEvent(new Event('kody:back', { cancelable: true })),
+		)
+		await expect(grid).toBeVisible()
+		await expect(tabs).toBeVisible()
+	})
+})

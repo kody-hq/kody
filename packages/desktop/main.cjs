@@ -61,6 +61,7 @@ const {
 } = require('./machine-menu.cjs')
 const {
 	appOrigin: productionOrigin,
+	isBrowserAppLaunch,
 	isExternalUrl,
 	isNavigationUrl,
 } = require('./navigation.cjs')
@@ -1095,13 +1096,19 @@ async function createWindow(path = '/account') {
 		}
 	})
 	window.webContents.on('will-redirect', (event, url) => {
+		// Redirects inside a sandboxed app stay in its frame.
+		if (!event.isMainFrame) return
 		if (!isCurrentAppUrl(url) && !isNavigationUrl(url)) {
 			event.preventDefault()
 			external(url)
 		}
 	})
 	window.webContents.setWindowOpenHandler(({ url }) => {
-		if (isCurrentAppUrl(url))
+		if (isBrowserAppLaunch(url, appOrigin)) {
+			void openInBrowser(url, { app, shell }).catch((error) =>
+				dialog.showErrorBox('Could not open app in browser', error.message),
+			)
+		} else if (isCurrentAppUrl(url))
 			void newWindow(
 				new URL(url).pathname + new URL(url).search + new URL(url).hash,
 			)

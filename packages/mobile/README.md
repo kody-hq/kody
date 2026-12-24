@@ -16,6 +16,10 @@ part changes.
   Kody's own main frame only.
   [`mobile-shell.ts`](../worker/start/mobile-shell.ts) types it. Installed apps
   outlive deploys: keep every part optional, and never rename one.
+- **Apps** opens hosted apps in sandboxed frames. **Open in browser** calls
+  `openAppInBrowser` with the Kody `/@owner/packages/name/open` path. Both
+  shells validate the path and use their configured origin. Older shells keep
+  ordinary links until updated.
 - Two events come back, both cancelable: `kody:open` (a tapped notification or
   link) and `kody:back` (Android's back button).
 

@@ -37,6 +37,8 @@ export type PackageAppHandoffClaims = {
 	stableUserId: string
 	username: string
 	kodyId: string
+	/** Set only by Kody's frame launcher. The exchange must be in that frame. */
+	frameOrigin?: string
 }
 
 export type ConsumedPackageAppHandoff = PackageAppHandoffClaims & {
@@ -51,6 +53,7 @@ type StoredHandoffPayload = {
 	exp: number
 	jti: string
 	sessExp?: number
+	frameOrigin?: string
 }
 
 function isStoredHandoffPayload(value: unknown): value is StoredHandoffPayload {
@@ -67,6 +70,9 @@ function isStoredHandoffPayload(value: unknown): value is StoredHandoffPayload {
 		Number.isFinite(record.exp) &&
 		typeof record.jti === 'string' &&
 		record.jti.length > 0 &&
+		(record.frameOrigin === undefined ||
+			(typeof record.frameOrigin === 'string' &&
+				record.frameOrigin.length > 0)) &&
 		(record.sessExp === undefined ||
 			(typeof record.sessExp === 'number' &&
 				Number.isFinite(record.sessExp) &&
@@ -108,6 +114,7 @@ export async function createPackageAppHandoffToken(input: {
 			exp: now + handoffTokenTtlMs,
 			jti: crypto.randomUUID(),
 			sessExp: input.sessionExpiresAt,
+			frameOrigin: input.claims.frameOrigin,
 		} satisfies StoredHandoffPayload),
 	)
 	const signature = await crypto.subtle.sign(
@@ -134,7 +141,7 @@ export async function createPackageAppHandoffToken(input: {
 export async function consumePackageAppHandoffToken(input: {
 	env: Env
 	token: string
-	expected: Pick<PackageAppHandoffClaims, 'username' | 'kodyId'>
+	expected: Pick<PackageAppHandoffClaims, 'username' | 'kodyId' | 'frameOrigin'>
 	now?: number
 }): Promise<ConsumedPackageAppHandoff | null> {
 	const now = input.now ?? Date.now()
@@ -193,7 +200,8 @@ export async function consumePackageAppHandoffToken(input: {
 	}
 	if (
 		parsed.usr !== input.expected.username ||
-		parsed.pkg !== input.expected.kodyId
+		parsed.pkg !== input.expected.kodyId ||
+		parsed.frameOrigin !== input.expected.frameOrigin
 	) {
 		console.warn('Package app handoff rejected.', { reason: 'path' })
 		return null
@@ -219,6 +227,7 @@ export async function consumePackageAppHandoffToken(input: {
 		stableUserId: parsed.stableUserId,
 		username: parsed.usr,
 		kodyId: parsed.pkg,
+		...(parsed.frameOrigin && { frameOrigin: parsed.frameOrigin }),
 		sessionExpiresAt,
 	}
 }

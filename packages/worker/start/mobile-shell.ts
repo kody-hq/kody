@@ -8,6 +8,8 @@ import type { DesktopShell } from './desktop-shell.ts'
  */
 export type MobileShell = {
 	version: 1
+	/** Opens a canonical package /open path in the system browser. */
+	openAppInBrowser?: (path: string) => Promise<void>
 	platform?: 'ios' | 'android'
 	authentication?: DesktopShell['authentication']
 	/** Missing when this build has no push service, such as a local Android build. */

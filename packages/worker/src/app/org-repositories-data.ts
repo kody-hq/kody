@@ -1,4 +1,4 @@
-import { identityIconLeafName } from '#universal/identity-icon-leaf.ts'
+import { workspaceWorkName } from '#universal/identity-icon-leaf.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
@@ -68,12 +68,6 @@ function orgPackageItem(
 		: item
 }
 
-function workspaceWorkName(name: string) {
-	const leaf = identityIconLeafName(name)
-	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(leaf)) return leaf
-	return leaf.charAt(0).toUpperCase() + leaf.slice(1).replaceAll('-', ' ')
-}
-
 /** Unscoped reads load the Library and resolve app links; scoped reads refresh saved shortcuts by slug. */
 export async function loadWorkspaceWork(
 	input: OrgInventoryScope & {
@@ -124,18 +118,17 @@ export async function loadWorkspaceWork(
 	})
 	return Promise.all(
 		visible.map(async ({ canRun, ...work }) => {
-			const links =
-				canRun && !input.packageSlugs
-					? await resolvePackageAppLinks({
-							env: input.env,
-							username: slug,
-							kodyId: work.kodyId,
-							hasApp: true,
-							hasPackage: true,
-							viewerMayRun: true,
-							ownerUserId: orgId,
-						})
-					: null
+			const links = canRun
+				? await resolvePackageAppLinks({
+						env: input.env,
+						username: slug,
+						kodyId: work.kodyId,
+						hasApp: true,
+						hasPackage: true,
+						viewerMayRun: true,
+						ownerUserId: orgId,
+					})
+				: null
 			return { ...work, appHref: links?.packageAppHref ?? null }
 		}),
 	)
@@ -216,7 +209,8 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 		)
 			continue
 		if (mayRun) executableApps.add(pkg.kodyId)
-		apps.push(orgPackageItem(pkg, access, orgId, username))
+		const item = orgPackageItem(pkg, access, orgId, username)
+		apps.push({ ...item, name: workspaceWorkName(item.name) })
 	}
 	apps.sort(
 		(left, right) =>

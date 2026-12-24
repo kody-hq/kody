@@ -55,6 +55,7 @@ type StoredTicket = {
 	sub: string
 	/** `issuedAt` of the `kody_pkg_session` the ticket was minted under. */
 	sat: number
+	embedded?: true
 	host: string
 	/** App slug, lowercased. */
 	app: string
@@ -108,9 +109,13 @@ async function getTicketKeys(env: Env) {
 	return keys
 }
 
-async function ticketCookieName(slug: string, secure: boolean) {
+async function ticketCookieName(
+	slug: string,
+	secure: boolean,
+	embedded = false,
+) {
 	const appTag = (await sha256Base64Url(slug.trim().toLowerCase())).slice(0, 12)
-	return `${secure ? secureTicketCookiePrefix : insecureTicketCookiePrefix}${appTag}`
+	return `${secure ? secureTicketCookiePrefix : insecureTicketCookiePrefix}${appTag}${embedded ? '_frame' : ''}`
 }
 
 function readCookie(header: string, name: string) {
@@ -141,6 +146,7 @@ function isStoredTicket(value: unknown): value is StoredTicket {
 		isNonEmptyText(record.sub) &&
 		isNonEmptyText(record.oid) &&
 		isFiniteNumber(record.sat) &&
+		(record.embedded === undefined || record.embedded === true) &&
 		isText(record.host) &&
 		isText(record.app) &&
 		isFiniteNumber(record.exp) &&
@@ -159,16 +165,17 @@ export async function destroyPackageAppTicketCookie(input: {
 	env: Env
 	slug: string
 	secure: boolean
+	embedded?: boolean
 }) {
-	const name = await ticketCookieName(input.slug, input.secure)
+	const name = await ticketCookieName(input.slug, input.secure, input.embedded)
 	return [
 		`${name}=`,
 		'Path=/',
 		'Max-Age=0',
 		'HttpOnly',
-		'SameSite=Lax',
+		input.embedded ? 'SameSite=None; Partitioned' : 'SameSite=Lax',
 		'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
-		...(input.secure ? ['Secure'] : []),
+		...(input.secure || input.embedded ? ['Secure'] : []),
 	].join('; ')
 }
 
@@ -180,6 +187,7 @@ export async function mintPackageAppTicketCookie(input: {
 	sessionIssuedAt: number
 	grant: PackageAppTicketGrant
 	secure: boolean
+	embedded?: boolean
 	now?: number
 }) {
 	const now = input.now ?? Date.now()
@@ -189,6 +197,7 @@ export async function mintPackageAppTicketCookie(input: {
 			v: 1,
 			sub: visitor.userId,
 			sat: input.sessionIssuedAt,
+			...(input.embedded && { embedded: true }),
 			host: input.host,
 			app: input.slug.trim().toLowerCase(),
 			exp: now + packageAppTicketTtlMs,
@@ -208,15 +217,15 @@ export async function mintPackageAppTicketCookie(input: {
 		signingKey,
 		signedMessage(payload),
 	)
-	const name = await ticketCookieName(input.slug, input.secure)
+	const name = await ticketCookieName(input.slug, input.secure, input.embedded)
 	const value = `${payload}.${bytesToBase64Url(new Uint8Array(signature))}`
 	return [
 		`${name}=${value}`,
 		'Path=/',
 		`Max-Age=${Math.floor(packageAppTicketTtlMs / 1000)}`,
 		'HttpOnly',
-		'SameSite=Lax',
-		...(input.secure ? ['Secure'] : []),
+		input.embedded ? 'SameSite=None; Partitioned' : 'SameSite=Lax',
+		...(input.secure || input.embedded ? ['Secure'] : []),
 	].join('; ')
 }
 
@@ -231,6 +240,7 @@ export async function readPackageAppTicket(input: {
 	host: string
 	slug: string
 	session: { stableUserId: string; issuedAt: number }
+	embedded?: boolean
 	secure: boolean
 	now?: number
 }): Promise<PackageAppTicketGrant | null> {
@@ -238,7 +248,7 @@ export async function readPackageAppTicket(input: {
 	if (!cookieHeader) return null
 	const token = readCookie(
 		cookieHeader,
-		await ticketCookieName(input.slug, input.secure),
+		await ticketCookieName(input.slug, input.secure, input.embedded),
 	)
 	if (!token) return null
 	const [payload, signature, ...rest] = token.split('.')
@@ -273,6 +283,7 @@ export async function readPackageAppTicket(input: {
 		parsed.exp > now + packageAppTicketTtlMs ||
 		parsed.sub !== input.session.stableUserId ||
 		parsed.sat !== input.session.issuedAt ||
+		Boolean(parsed.embedded) !== Boolean(input.embedded) ||
 		parsed.host !== input.host ||
 		parsed.app !== input.slug.trim().toLowerCase()
 	) {
