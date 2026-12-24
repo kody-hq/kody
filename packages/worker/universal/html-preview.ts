@@ -1,3 +1,6 @@
+import { workspaceDirectoryMediaType } from './workspace-media-types.ts'
+import { htmlPreviewLoader } from './html-preview-loader.ts'
+
 export const htmlPreviewMaxBytes = 65_536
 export const htmlTimelineMaxBytes = 16 * 1024 * 1024
 
@@ -6,10 +9,10 @@ export const htmlPreviewPath = (orgSlug: string) =>
 
 export const htmlPreviewCsp = [
 	"default-src 'none'",
-	"script-src 'unsafe-inline'",
-	"style-src 'unsafe-inline'",
+	"script-src 'unsafe-inline' blob:",
+	"style-src 'unsafe-inline' blob:",
 	'img-src data: blob:',
-	'font-src data:',
+	'font-src data: blob:',
 	'media-src data: blob:',
 	"connect-src 'none'",
 	"frame-src 'none'",
@@ -23,6 +26,74 @@ export const htmlPreviewCsp = [
 
 export const htmlPreviewPermissions =
 	'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), payment=(), usb=(), serial=(), hid=()'
+
+export function resolveRelativePreviewPath(
+	rawPath: string,
+): Array<string> | null {
+	const path = rawPath.split(/[?#]/, 1)[0]!
+	const unsafe = (segment: string) =>
+		segment.includes('\\') ||
+		Array.from(segment).some((char) => {
+			const code = char.charCodeAt(0)
+			return code < 32 || (code >= 127 && code <= 159)
+		})
+	if (
+		!path.trim() ||
+		/^[a-z][a-z0-9+.-]*:/i.test(path.trimStart()) ||
+		unsafe(path)
+	)
+		return null
+	const segments: Array<string> = []
+	for (const encoded of path.split('/')) {
+		let segment: string
+		try {
+			segment = decodeURIComponent(encoded)
+		} catch {
+			return null
+		}
+		if (
+			!segment ||
+			segment === '..' ||
+			segment.includes('/') ||
+			unsafe(segment)
+		)
+			return null
+		if (segment !== '.') segments.push(segment)
+	}
+	return segments.length ? segments : null
+}
+
+export function resolveFolderPreviewFile<
+	T extends {
+		id: string
+		name: string
+		parentId?: string | null
+		mediaType: string
+		trashedAt?: string | null
+	},
+>(
+	files: ReadonlyArray<T>,
+	folderParentId: string | null | undefined,
+	rawPath: string,
+): T | null {
+	const segments = resolveRelativePreviewPath(rawPath)
+	if (!segments) return null
+	let parentId = folderParentId ?? undefined
+	for (const [index, name] of segments.entries()) {
+		const last = index === segments.length - 1
+		const match = files.find(
+			(file) =>
+				file.trashedAt == null &&
+				(file.parentId ?? undefined) === parentId &&
+				file.name === name &&
+				(file.mediaType === workspaceDirectoryMediaType) !== last,
+		)
+		if (!match) return null
+		if (last) return match
+		parentId = match.id
+	}
+	return null
+}
 
 const htmlTimelineBridge = `<style>
 	[data-kody-timeline-inactive] { opacity: 0 !important; pointer-events: none !important; }
@@ -83,10 +154,14 @@ export function htmlPreviewBootstrap(origin: string) {
 		'<',
 		'\\u003c',
 	)
+	const loader = JSON.stringify(htmlPreviewLoader)
 	return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:white}</style></head><body><iframe title="Interactive HTML document" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><script>
 	const frame = document.querySelector('iframe');
 	let time;
 	let viewport;
+	let hasAssets = false;
+	let nextAssetId = 0;
+	const pendingAssets = new Map();
 	function fit() {
 		if (!viewport) {
 			frame.removeAttribute('style');
@@ -106,8 +181,26 @@ export function htmlPreviewBootstrap(origin: string) {
 	}
 	frame.addEventListener('load', seek);
 	addEventListener('message', (event) => {
-		if (event.source !== parent || event.origin !== ${trustedOrigin}) return;
 		const data = event.data;
+		if (event.source === frame.contentWindow) {
+			if (!hasAssets || data?.type !== 'kody-preview-asset' ||
+				!Number.isSafeInteger(data.id) || typeof data.path !== 'string') return;
+			const id = ++nextAssetId;
+			pendingAssets.set(id, data.id);
+			parent.postMessage({ type: 'kody-preview-asset', id, path: data.path }, ${trustedOrigin});
+			return;
+		}
+		if (event.source !== parent || event.origin !== ${trustedOrigin}) return;
+		if (data?.type === 'kody-preview-asset-response') {
+			const id = pendingAssets.get(data.id);
+			if (id === undefined) return;
+			pendingAssets.delete(data.id);
+			const {ok, bytes, mediaType} = data;
+			frame.contentWindow.postMessage(
+				{ type: 'kody-preview-asset-response', id, ok, bytes, mediaType },
+				'*', bytes instanceof ArrayBuffer ? [bytes] : []);
+			return;
+		}
 		if (data?.type === 'kody-timeline-seek') {
 			if (typeof data.time !== 'number' || !Number.isFinite(data.time) || data.time < 0) return;
 			time = data.time;
@@ -121,7 +214,13 @@ export function htmlPreviewBootstrap(origin: string) {
 		viewport = data.timeline === true && Number.isInteger(size?.width) && Number.isInteger(size?.height) &&
 			size.width > 0 && size.width <= 8192 && size.height > 0 && size.height <= 8192 ? size : undefined;
 		fit();
-		frame.srcdoc = data.content + (data.timeline === true ? ${timelineBridge} : '');
+		const content = data.content + (data.timeline === true ? ${timelineBridge} : '');
+		hasAssets = data.hasAssets === true;
+		pendingAssets.clear();
+		frame.srcdoc = hasAssets
+			? '<!doctype html><meta charset="utf-8"><script>((content) => {' + ${loader} + '})(' +
+				JSON.stringify(content).replaceAll('<', '\\\\u003c') + ');<' + '/script>'
+			: content;
 	});
 </script></body></html>`
 }

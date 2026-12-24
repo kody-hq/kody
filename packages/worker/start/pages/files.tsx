@@ -142,10 +142,15 @@ const PagePrintDialog = lazy(() =>
 	})),
 )
 const FilePermissionsPanel = lazy(() => import('./file-permissions-panel.tsx'))
-import { HtmlPreview } from './file-viewers/html-file-viewer.tsx'
+import {
+	HtmlPreview,
+	readHtmlPreviewAsset,
+	type HtmlPreviewAssetResolver,
+} from './file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from './file-viewers/csv-file-viewer.tsx'
 import { FileViewer } from './file-viewers/file-viewer.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
+import { resolveFolderPreviewFile } from '#universal/html-preview.ts'
 const CollaborativeFileView = lazy(
 	() => import('./collaborative-file-view.tsx'),
 )
@@ -1341,6 +1346,7 @@ export function FilesPage({
 			<FileEmbed
 				orgSlug={data.orgSlug}
 				metadata={metadata}
+				files={data.files}
 				initial={data.embeds.find((file) => file.id === id)}
 				href={fileHref(id)}
 				reference={reference}
@@ -3121,10 +3127,20 @@ export function FilesPage({
 														: preview && !isPage
 															? (content) => (
 																	<FilePreview
+																		key={
+																			selected.file.id +
+																			':' +
+																			(selected.file.parentId ?? '')
+																		}
 																		orgSlug={data.orgSlug}
 																		content={content}
 																		mediaType={currentType}
 																		fill={fullHtmlPreview}
+																		resolveAsset={workspaceHtmlAssetResolver(
+																			data.orgSlug,
+																			data.files,
+																			selected.file,
+																		)}
 																	/>
 																)
 															: undefined
@@ -3235,10 +3251,23 @@ export function FilesPage({
 										/>
 									) : preview || historical ? (
 										<FilePreview
+											key={
+												selected &&
+												selected.file.id + ':' + (selected.file.parentId ?? '')
+											}
 											orgSlug={data.orgSlug}
 											content={historical?.content ?? draft}
 											mediaType={currentType}
 											fill={fullHtmlPreview}
+											resolveAsset={
+												selected
+													? workspaceHtmlAssetResolver(
+															data.orgSlug,
+															data.files,
+															selected.file,
+														)
+													: undefined
+											}
 										/>
 									) : (
 										<>
@@ -4220,6 +4249,7 @@ function WorkspaceHome({
 								<FileEmbed
 									chrome={false}
 									metadata={file}
+									files={files}
 									orgSlug={orgSlug}
 									href={href(file.id)}
 								/>
@@ -4248,6 +4278,7 @@ function WorkspaceHome({
 								<FileEmbed
 									chrome={false}
 									metadata={file}
+									files={files}
 									orgSlug={orgSlug}
 									href={href(file.id)}
 								/>
@@ -4531,6 +4562,7 @@ function WorkspaceDocumentPanel({
 function FileEmbed({
 	orgSlug,
 	metadata,
+	files,
 	initial,
 	href,
 	chrome = true,
@@ -4540,6 +4572,7 @@ function FileEmbed({
 }: {
 	orgSlug: string
 	metadata: FileMetadata
+	files: ReadonlyArray<FileMetadata>
 	initial?: PageData['embeds'][number]
 	href: string
 	chrome?: boolean
@@ -4717,11 +4750,13 @@ function FileEmbed({
 				/>
 			) : visible && visible.encoding !== 'base64' ? (
 				<FilePreview
+					key={metadata.id + ':' + (metadata.parentId ?? '')}
 					orgSlug={orgSlug}
 					content={visible.content}
 					mediaType={visible.mediaType}
 					inline={chrome}
 					fill={!chrome}
+					resolveAsset={workspaceHtmlAssetResolver(orgSlug, files, metadata)}
 				/>
 			) : null}
 		</figure>
@@ -4764,18 +4799,33 @@ function treeRows(
 	return rows
 }
 
+function workspaceHtmlAssetResolver(
+	orgSlug: string,
+	files: ReadonlyArray<FileMetadata>,
+	file: FileMetadata,
+): HtmlPreviewAssetResolver {
+	return async (path) => {
+		const target = resolveFolderPreviewFile(files, file.parentId, path)
+		return target
+			? readHtmlPreviewAsset(fileAssetUrl(orgSlug, target.id), 'same-origin')
+			: null
+	}
+}
+
 function FilePreview({
 	orgSlug,
 	content,
 	mediaType,
 	inline = false,
 	fill = false,
+	resolveAsset,
 }: {
 	content: string
 	mediaType: FileMetadata['mediaType']
 	orgSlug: string
 	inline?: boolean
 	fill?: boolean
+	resolveAsset?: HtmlPreviewAssetResolver
 }) {
 	if (mediaType === workspacePageMediaType)
 		return (
@@ -4806,6 +4856,7 @@ function FilePreview({
 				orgSlug={orgSlug}
 				inline={inline}
 				fill={fill}
+				resolveAsset={resolveAsset}
 			/>
 		)
 	return (
