@@ -674,7 +674,11 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 		await posted.hover()
 		await posted.hover()
 		await posted.getByRole('button', { name: 'Add reaction' }).click()
-		await posted.getByRole('button', { name: 'Thumbs up' }).click()
+		// The picker floats above the page, so it is not inside the message.
+		await page
+			.getByRole('dialog', { name: 'Choose reaction' })
+			.getByRole('button', { name: 'Thumbs up' })
+			.click()
 		const reactions = posted.getByRole('group', { name: 'Reactions' })
 		await expect(reactions).toContainText('👍')
 		failReaction()
