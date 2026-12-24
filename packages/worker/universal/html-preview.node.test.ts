@@ -119,6 +119,7 @@ test.each([
 	'file:///etc/passwd',
 	'mailto:user@example.com',
 	`https://example.com/${'a'.repeat(8200)}`,
+	`https://example.com/${'é'.repeat(2000)}`,
 ])('rejects non-http(s) or invalid external preview URL %j', (raw) => {
 	expect(parseExternalPreviewUrl(raw)).toBeNull()
 })

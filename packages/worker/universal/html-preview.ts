@@ -38,7 +38,11 @@ export function parseExternalPreviewUrl(rawUrl: string): string | null {
 	} catch {
 		return null
 	}
-	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+	if (
+		(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+		parsed.href.length > MAX_EXTERNAL_PREVIEW_URL_LENGTH
+	)
+		return null
 	return parsed.href
 }
 
@@ -138,7 +142,10 @@ const htmlLinkBridge = `<script>(() => {
 		if (!value || value.length > ${MAX_EXTERNAL_PREVIEW_URL_LENGTH}) return null
 		try {
 			const parsed = new URL(value)
-			if (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+			if (
+				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+				parsed.href.length <= ${MAX_EXTERNAL_PREVIEW_URL_LENGTH}
+			)
 				return parsed.href
 		} catch {}
 		return null
