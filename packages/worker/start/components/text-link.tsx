@@ -17,6 +17,16 @@ const baseCss = {
 		outline: `2px solid ${colors.primary}`,
 		outlineOffset: '2px',
 	},
+	// A line of link text is about 20px tall. On touch, an invisible box
+	// above and below takes the tap; the layout does not move.
+	'@media (pointer: coarse)': {
+		position: 'relative' as const,
+		'&::after': {
+			content: '""',
+			position: 'absolute' as const,
+			inset: '-0.45rem 0',
+		},
+	},
 }
 
 const toneCss = {
