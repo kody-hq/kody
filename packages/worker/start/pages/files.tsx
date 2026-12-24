@@ -2536,12 +2536,7 @@ export function FilesPage({
 													>
 														{renderIcon('dots-horizontal', { size: '16px' })}
 													</MenuTrigger>
-													<MenuContent
-														aria-label="File actions"
-														align="end"
-														// A page lists ten actions; the shared 280px cap would hide the last ones.
-														style={{ maxHeight: 'var(--available-height)' }}
-													>
+													<MenuContent aria-label="File actions" align="end">
 														{canImportAsPage(selected.file) && (
 															<MenuItem
 																disabled={busy || dirty}
