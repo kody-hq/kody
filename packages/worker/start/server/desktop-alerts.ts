@@ -1,4 +1,7 @@
-import { withWebsiteRead } from './mutation-context.ts'
+import {
+	WebsiteAuthenticationError,
+	withWebsiteRead,
+} from './mutation-context.ts'
 
 export function desktopAlertSocket({ request }: { request: Request }) {
 	const url = new URL(request.url)
@@ -18,5 +21,9 @@ export function desktopAlertSocket({ request }: { request: Request }) {
 		return env.DESKTOP_ALERTS.getByName(person).fetch('https://alerts/socket', {
 			headers: { Upgrade: 'websocket', 'X-Alert-Device': device },
 		})
+	}).catch((error: unknown) => {
+		if (error instanceof WebsiteAuthenticationError)
+			return new Response(null, { status: 401 })
+		throw error
 	})
 }
