@@ -1,3 +1,4 @@
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { DurableObject } from 'cloudflare:workers'
 
 type Alert = { id: string; title: string; body: string; url: string }
@@ -21,19 +22,44 @@ export class DesktopAlerts extends DurableObject<Env> {
 			socket: WebSocket
 			alert: Alert
 			token: string
+			expires: number
 			finish: (result: Receipt) => void
 		}
 	>()
 
-	override fetch(request: Request) {
+	// Only opaque hashes of explicitly enabled installations are retained.
+	async register(device: string, enabled: boolean) {
+		const hash = await sha256Hex(device)
+		const devices = this.ctx.storage.kv.get<Array<string>>('devices') ?? []
+		const next = devices.filter((key) => key !== hash)
+		if (enabled) next.push(hash)
+		if (next.length > 32) throw new Error('Too many Macs enabled.')
+		this.ctx.storage.kv.put('devices', next)
+		if (!enabled)
+			for (const socket of this.ctx.getWebSockets(hash)) {
+				this.webSocketClose(socket)
+				socket.close(1000, 'Disabled')
+			}
+	}
+
+	override async fetch(request: Request) {
 		if (request.headers.get('Upgrade') !== 'websocket')
 			return new Response(null, { status: 400 })
+		const device = request.headers.get('X-Alert-Device')
+		if (!device) return new Response(null, { status: 403 })
+		const hash = await sha256Hex(device)
+		if (!this.ctx.storage.kv.get<Array<string>>('devices')?.includes(hash))
+			return new Response(null, { status: 403 })
 		const sockets = this.ctx.getWebSockets()
 		if (sockets.length >= 16) return new Response(null, { status: 429 })
 		const pair = new WebSocketPair()
-		this.ctx.acceptWebSocket(pair[1])
+		this.ctx.acceptWebSocket(pair[1], [hash])
 		pair[1].serializeAttachment({ focused: false, at: Date.now() })
-		return new Response(null, { status: 101, webSocket: pair[0] })
+		return new Response(null, {
+			status: 101,
+			webSocket: pair[0],
+			headers: { 'Sec-WebSocket-Protocol': 'kody-alerts' },
+		})
 	}
 
 	override webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
@@ -64,11 +90,19 @@ export class DesktopAlerts extends DurableObject<Env> {
 
 	claim(id: string) {
 		const entry = this.pending.get(id)
-		return entry ? { ...entry.alert, token: entry.token } : null
+		if (!entry) return null
+		const remaining = entry.expires - Date.now()
+		return remaining > 0
+			? { ...entry.alert, token: entry.token, remaining }
+			: null
 	}
 
+	// Account alerts never gate email or remote push on a desktop receipt.
+	notify(alert: Alert) {
+		this.ctx.waitUntil(this.offer(alert, true))
+	}
 	async offer(alert: Alert, allowIdle: boolean): Promise<Receipt> {
-		const [best] = this.ctx
+		const candidates = this.ctx
 			.getWebSockets()
 			.filter((socket) => socket.readyState === WebSocket.OPEN)
 			.map((socket) => ({
@@ -76,8 +110,21 @@ export class DesktopAlerts extends DurableObject<Env> {
 				...(socket.deserializeAttachment() as { focused: boolean; at: number }),
 			}))
 			.sort((a, b) => Number(b.focused) - Number(a.focused) || b.at - a.at)
-		if (!best || this.pending.size >= 64) return 'unavailable'
-		const { socket } = best
+		let result: Receipt = 'unavailable'
+		for (const { socket } of candidates.slice(0, 2)) {
+			if (socket.readyState !== WebSocket.OPEN || this.pending.size >= 64)
+				continue
+			const receipt = await this.attempt(socket, alert, allowIdle)
+			if (receipt === 'shown') return receipt
+			if (receipt === 'away') result = 'away'
+		}
+		return result
+	}
+	private attempt(
+		socket: WebSocket,
+		alert: Alert,
+		allowIdle: boolean,
+	): Promise<Receipt> {
 		const id = crypto.randomUUID()
 		return new Promise<Receipt>((resolve) => {
 			const finish = (result: Receipt) => {
@@ -90,6 +137,7 @@ export class DesktopAlerts extends DurableObject<Env> {
 				socket,
 				alert,
 				token: crypto.randomUUID(),
+				expires: Date.now() + 3000,
 				finish,
 			})
 			try {

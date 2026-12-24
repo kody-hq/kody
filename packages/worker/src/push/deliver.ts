@@ -1,3 +1,4 @@
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { withAccountHint } from '#universal/authuser-link.ts'
 import type { NotificationKind } from '#universal/notification-catalog.ts'
@@ -54,11 +55,13 @@ export async function deliverPushNotification(
 	// A focused or recently used Mac can take a Chat alert. A sleeping,
 	// disconnected or idle Mac must never swallow the phone or web push.
 	// Keep independent delivery for security and other non-Chat notices.
-	const desktop = await offerDesktop(env, input, !input.action)
+	const delivery = offerDesktop(env, input, !input.action)
+	const desktop = input.action ? await delivery : 'unavailable'
 	if (input.action && desktop === 'shown') return { sent: 1, removed: 0 }
 	const [browser, app] = await Promise.all([
 		deliverBrowserNotification(env, input),
 		deliverAppNotification(env, input),
+		delivery,
 	])
 	const sent = browser.sent + app.sent
 	const fallback =
@@ -66,7 +69,7 @@ export async function deliverPushNotification(
 		desktop === 'away' &&
 		(await offerDesktop(env, input, true)) === 'shown'
 	return {
-		sent: sent + Number(desktop === 'shown' || fallback),
+		sent: sent + Number(fallback),
 		removed: browser.removed + app.removed,
 	}
 }
@@ -87,16 +90,23 @@ async function offerDesktop(
 		)
 			return 'unavailable'
 		const url = withAccountHint(input.url ?? '/', input.userId)
-		return await env.DESKTOP_ALERTS.getByName(input.userId).offer(
-			{
-				id: input.action
-					? await sha256Hex(JSON.stringify([input.userId, url]))
-					: crypto.randomUUID(),
-				title: input.title,
-				body: input.body,
-				url,
-			},
-			allowIdle,
+		const stub = env.DESKTOP_ALERTS.getByName(input.userId)
+		const alert = {
+			id: input.action
+				? await sha256Hex(JSON.stringify([input.userId, url, input.tagScope]))
+				: crypto.randomUUID(),
+			title: input.title,
+			body: input.body,
+			url,
+		}
+		if (!input.action) {
+			await withDeadline({ label: 'desktop-notify', timeoutMs: 1000 }, () =>
+				stub.notify(alert),
+			)
+			return 'unavailable'
+		}
+		return await withDeadline({ label: 'desktop-offer', timeoutMs: 7000 }, () =>
+			stub.offer(alert, allowIdle),
 		)
 	} catch (error) {
 		console.warn('desktop-alert-delivery-failed', error)

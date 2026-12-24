@@ -87,14 +87,19 @@ The Waiting page is not part of this system.
 ## Mac delivery
 
 The signed-in desktop shell connects to `/desktop-alerts` while this Mac is
-enabled. The per-person DesktopAlerts Durable Object offers one window a random
-ID, preferring the focused window. The window must fetch the alert with a fresh
-session for that person, then acknowledge it on the selected socket with the
-returned token. Offers expire after three seconds. No alert history, session
-tokens or message content are stored in the object.
+enabled. Turning on alerts registers an installation for the signed-in person.
+The server stores a hash of its random ID and checks it on every connection.
+Turning alerts off removes the registration and closes its sockets. Registration
+records consent. It does not verify the hardware. The per-person DesktopAlerts
+Durable Object offers one window a random ID, preferring the focused window. The
+window must fetch the alert with a fresh session for that person, then
+acknowledge it on the selected socket with the returned token. Offers expire
+after three seconds. No alert history, session tokens or message content are
+stored in the object.
 
 For Chat, a confirmed toast or native alert suppresses duplicate phone and
 browser pushes. After a minute of Mac inactivity, other enabled devices get
 priority. If none accepts the push, the Mac gets another chance. An expired
-offer falls back to regular push. Account notices keep independent delivery. The
-Mac must be running, including hidden, to receive these alerts.
+offer can retry once on another connected window before regular push. Account
+notices keep independent delivery. The Mac must be running, including hidden, to
+receive these alerts.

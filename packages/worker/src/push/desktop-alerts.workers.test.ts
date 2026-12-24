@@ -6,9 +6,15 @@ test('only the selected socket can acknowledge an authenticated offer for its ow
 	const other = env.DESKTOP_ALERTS.getByName(crypto.randomUUID())
 	const alert = { id: 'alert', title: 'Kody', body: 'Private', url: '/account' }
 	expect(await stub.offer(alert, false)).toBe('unavailable')
+	const device = crypto.randomUUID()
+	const headers = { Upgrade: 'websocket', 'X-Alert-Device': device }
+	expect((await stub.fetch('https://alerts/socket', { headers })).status).toBe(
+		403,
+	)
+	await stub.register(device, true)
 	const connect = async () => {
 		const { webSocket } = await stub.fetch('https://alerts/socket', {
-			headers: { Upgrade: 'websocket' },
+			headers,
 		})
 		if (!webSocket) throw new Error('Missing socket')
 		webSocket.accept()
@@ -34,6 +40,20 @@ test('only the selected socket can acknowledge an authenticated offer for its ow
 	a.send(id + ':' + claimed?.token + ':shown')
 	expect(await delivery).toBe('shown')
 	expect(await stub.claim(id)).toBeNull()
-	a.close()
+	const retry = new Promise<string>((resolve) =>
+		b.addEventListener('message', (e) => resolve(String(e.data)), {
+			once: true,
+		}),
+	)
+	a.addEventListener('message', () => a.close(), { once: true })
+	const second = stub.offer(alert, false)
+	const next = JSON.parse(await retry) as { id: string }
+	const replacement = await stub.claim(next.id)
+	b.send(next.id + ':' + replacement?.token + ':shown')
+	expect(await second).toBe('shown')
+	await stub.register(device, false)
+	expect((await stub.fetch('https://alerts/socket', { headers })).status).toBe(
+		403,
+	)
 	b.close()
 })

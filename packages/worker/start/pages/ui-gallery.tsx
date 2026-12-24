@@ -18,6 +18,7 @@ import {
 	NativeAuthUpdateRequired,
 } from '../components/native-auth.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
+import { MacNotificationControls } from '../components/mac-notifications.tsx'
 import { DesktopMachineCard } from '../components/desktop-machine-panel.tsx'
 import {
 	Dialog,
@@ -256,6 +257,25 @@ const uiGallerySections: ReadonlyArray<{
 					<NativeAuthUpdateRequired />
 				</GalleryRow>
 			</NativeAuthPreview.Provider>
+		),
+	},
+	{
+		id: 'mac-notifications',
+		title: 'Mac notifications',
+		render: () => (
+			<Stack gap="md">
+				{(['off', 'sound', 'silent'] as const).map((mode) => (
+					<MacNotificationControls
+						key={mode}
+						settings={{
+							enabled: mode !== 'off',
+							sound: mode === 'sound',
+							pending: false,
+							save: async () => {},
+						}}
+					/>
+				))}
+			</Stack>
 		),
 	},
 	{

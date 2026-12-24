@@ -1920,13 +1920,17 @@
 		},
 		"packages/worker/src/platform-worker.ts:DesktopAlerts": {
 			"claim": [
-				"(id: string): { token: string; id: string; title: string; body: string; url: string; } | null"
+				"(id: string): { token: string; remaining: number; id: string; title: string; body: string; url: string; } | null"
 			],
 			"connected": ["(): boolean"],
-			"fetch": ["(request: Request): Response"],
+			"fetch": ["(request: Request): Promise<Response>"],
+			"notify": [
+				"(alert: Alert): void /* resolves: packages/worker/src/push/desktop-alerts.ts:Alert */"
+			],
 			"offer": [
 				"(alert: Alert, allowIdle: boolean): Promise<Receipt> /* resolves: packages/worker/src/push/desktop-alerts.ts:Receipt, packages/worker/src/push/desktop-alerts.ts:Alert */"
-			]
+			],
+			"register": ["(device: string, enabled: boolean): Promise<void>"]
 		},
 		"packages/worker/src/platform-worker.ts:StripePlanRefresh": {
 			"purgeUser": [

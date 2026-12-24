@@ -1157,8 +1157,8 @@ async function createWindow(path = '/account', hidden = false) {
 	})
 	window.webContents.on(
 		'did-start-navigation',
-		(_event, _url, inPlace, mainFrame) => {
-			if (mainFrame && !inPlace) alerts.forget(window)
+		(_event, url, inPlace, mainFrame) => {
+			if (mainFrame && !inPlace) alerts.navigate(window, url)
 		},
 	)
 	window.webContents.on('render-process-gone', () => alerts.forget(window))

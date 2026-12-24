@@ -32,6 +32,7 @@ export function connectDesktopAlerts(
 			id: string
 			allowIdle: boolean
 		}
+		const started = Date.now()
 		const item = await claimDesktopAlert({
 			data: { person, id },
 			signal: AbortSignal.timeout(2500),
@@ -44,17 +45,25 @@ export function connectDesktopAlerts(
 			return
 		const parsed = parseMobileAlert(item, person, location.origin)
 		if (!parsed) return
-		const { token, ...alert } = item
+		// Charge the full request round trip against the server budget. Leave
+		// time for the receipt without relying on synchronized device clocks.
+		const { token, remaining, ...alert } = item
+		const deadline = started + remaining - 350
+		if (Date.now() >= deadline) {
+			connection.send(id + ':' + token + ':unavailable')
+			return
+		}
 		const mode = macAlertMode(person)
 		if (mode !== 'sound' && mode !== 'silent') return
 		let result = await bridge.show({
 			...alert,
+			deadline,
 			person,
 			allowIdle,
 			sound: mode === 'sound',
 		})
 		if (connection !== socket) return
-		if (result === 'foreground' && !document.hidden) {
+		if (result === 'foreground' && !document.hidden && Date.now() < deadline) {
 			window.dispatchEvent(
 				new CustomEvent(mobileNotificationEvent, { detail: alert }),
 			)
@@ -74,7 +83,9 @@ export function connectDesktopAlerts(
 		const url = new URL('/desktop-alerts', location.origin)
 		url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
 		url.searchParams.set('person', person)
-		const connection = new WebSocket(url)
+		const device = localStorage.getItem('kody.mac.device.' + person)
+		if (!device) return
+		const connection = new WebSocket(url, ['kody-alerts', device])
 		socket = connection
 		heartbeat = setTimeout(() => connection.close(), 15000)
 		connection.onopen = () => {

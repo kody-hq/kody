@@ -3,7 +3,7 @@ const { test } = require('node:test')
 const { EventEmitter } = require('node:events')
 const { createAlerts } = require('../alerts.cjs')
 
-function setup() {
+function setup({ defer = false } = {}) {
 	const badges = [],
 		opened = [],
 		shown = []
@@ -18,6 +18,7 @@ function setup() {
 	const input = {
 		person,
 		id: '1',
+		deadline: Date.now() + 3000,
 		title: 'Kody Chat',
 		body: 'New message',
 		sound: true,
@@ -41,7 +42,7 @@ function setup() {
 			}
 			show() {
 				shown.push(this)
-				this.emit('show')
+				if (!defer) this.emit('show')
 			}
 		},
 	})
@@ -94,4 +95,41 @@ test('Dock badge counts each person once alongside installed apps', () => {
 	assert.equal(badges.at(-1), 6)
 	alerts.forget(other)
 	assert.equal(badges.at(-1), 4)
+})
+test('closing the latest window cannot restore a stale unread count', () => {
+	const { alerts, badges, window, input } = setup()
+	const second = {}
+	alerts.badge(second, input.person, 0)
+	alerts.forget(second)
+	assert.equal(badges.at(-1), 0)
+	alerts.badge(window, input.person, 2)
+	assert.equal(badges.at(-1), 2)
+})
+test('expired alerts never display and same-account links keep other notices', async () => {
+	const { alerts, window, input, shown, opened } = setup()
+	assert.equal(
+		await alerts.show(window, { ...input, deadline: Date.now() - 1 }),
+		'unavailable',
+	)
+	assert.equal(shown.length, 0)
+	await alerts.show(window, input)
+	alerts.navigate(window, input.url)
+	shown[0].emit('click')
+	assert.equal(opened.length, 1)
+	await alerts.show(window, { ...input, id: '2' })
+	alerts.navigate(window, '/login')
+	shown[1].emit('click')
+	assert.equal(opened.length, 1)
+})
+
+test('an unconfirmed native banner closes before push fallback', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+	const { alerts, shown, window, input } = setup({ defer: true })
+	const result = alerts.show(window, { ...input, deadline: 1200 })
+	const close = t.mock.method(shown[0], 'close')
+	t.mock.timers.tick(200)
+	assert.equal(await result, 'unavailable')
+	assert.equal(close.mock.callCount(), 1)
+	shown[0].emit('show')
+	assert.equal(close.mock.callCount(), 2)
 })

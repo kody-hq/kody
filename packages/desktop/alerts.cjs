@@ -2,15 +2,16 @@
 // own permission grants and keep their contribution to the launcher badge.
 function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 	const accounts = new Map()
+	const counts = new Map()
 	const notices = new Map()
 	let packages = 0
 	function refresh() {
-		const counts = new Map()
-		for (const { person, count } of accounts.values()) counts.set(person, count)
 		setBadge([...counts.values()].reduce((a, b) => a + b, packages))
 	}
 	function forget(window) {
+		const person = accounts.get(window)
 		if (!accounts.delete(window)) return
+		if (![...accounts.values()].includes(person)) counts.delete(person)
 		for (const [key, item] of notices)
 			if (item.window === window) {
 				notices.delete(key)
@@ -26,15 +27,15 @@ function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 			count < 0
 		)
 			return
-		if (accounts.get(window)?.person !== person) forget(window)
-		accounts.delete(window)
-		accounts.set(window, { person, count })
+		if (accounts.get(window) !== person) forget(window)
+		accounts.set(window, person)
+		counts.set(person, count)
 		refresh()
 	}
 	function show(window, input) {
 		const { person, id, url, title, body, allowIdle, sound } = input
 		if (
-			accounts.get(window)?.person !== person ||
+			accounts.get(window) !== person ||
 			!person ||
 			typeof id !== 'string' ||
 			id.length > 128 ||
@@ -52,6 +53,8 @@ function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 			target.searchParams.get('authuser') !== person
 		)
 			return 'unavailable'
+		const remaining = input.deadline - Date.now()
+		if (!Number.isFinite(remaining) || remaining <= 0) return 'unavailable'
 		if (!allowIdle && idleSeconds() >= 60) return 'away'
 		if (window.isFocused() && window.isVisible() && !window.isMinimized())
 			return 'foreground'
@@ -65,7 +68,14 @@ function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 			silent: !sound,
 		})
 		const result = new Promise((resolve) => {
-			const timer = setTimeout(() => resolve('unavailable'), 1800)
+			const timer = setTimeout(
+				() => {
+					remove()
+					notice.close()
+					resolve('unavailable')
+				},
+				Math.min(remaining, 1800),
+			)
 			const finish = (value) => {
 				clearTimeout(timer)
 				resolve(value)
@@ -73,7 +83,16 @@ function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 			const remove = () => {
 				if (notices.get(key)?.notice === notice) notices.delete(key)
 			}
-			notice.once('show', () => finish('shown'))
+			notice.once('show', () => {
+				if (
+					Date.now() >= input.deadline ||
+					notices.get(key)?.notice !== notice
+				) {
+					remove()
+					notice.close()
+					finish('unavailable')
+				} else finish('shown')
+			})
 			notice.once('failed', () => {
 				remove()
 				finish('unavailable')
@@ -81,7 +100,7 @@ function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 			notice.once('close', remove)
 			notice.once('click', () => {
 				remove()
-				if (accounts.get(window)?.person === person)
+				if (accounts.get(window) === person)
 					open(window, target.pathname + target.search + target.hash)
 			})
 		})
@@ -95,6 +114,16 @@ function createAlerts({ origin, Notification, setBadge, open, idleSeconds }) {
 		return result
 	}
 	return {
+		navigate(window, url) {
+			const target = new URL(url, origin)
+			const person = accounts.get(window)
+			if (
+				!person ||
+				target.origin !== origin ||
+				target.searchParams.get('authuser') !== person
+			)
+				forget(window)
+		},
 		badge,
 		forget,
 		show,

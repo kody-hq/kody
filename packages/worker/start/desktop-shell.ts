@@ -91,6 +91,7 @@ export type DesktopShell = {
 			url: string
 			sound: boolean
 			allowIdle: boolean
+			deadline: number
 		}) => Promise<'shown' | 'away' | 'unavailable' | 'foreground'>
 	}
 	version: 1

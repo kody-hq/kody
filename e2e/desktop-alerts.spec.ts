@@ -24,6 +24,10 @@ test('a Mac receives a live DM and opens the exact message from a foreground ale
 	}
 	const owner = await account('mac-' + id)
 	const peer = await account('sender-' + id)
+	await page.setExtraHTTPHeaders({
+		'x-kody-client': 'desktop',
+		'x-kody-client-platform': 'darwin/arm64',
+	})
 	await page.addInitScript(() => {
 		Object.defineProperty(window, 'kodyDesktop', {
 			value: {
@@ -86,17 +90,26 @@ test('a Mac receives a live DM and opens the exact message from a foreground ale
 		await expect(
 			sender.getByRole('log').getByText('Meet on the ferry'),
 		).toBeVisible()
+		const sent = sender
+			.locator('article[id^="chat-message-"]')
+			.filter({ hasText: 'Meet on the ferry' })
+		await expect(sent).toBeVisible()
+		const sequence = (await sent.getAttribute('id'))!.slice(
+			'chat-message-'.length,
+		)
 		await page.bringToFront()
 		const html = page.locator('html')
 		await expect(html).toHaveAttribute(
 			'data-alert-url',
-			/focus=message-\d+&authuser=/,
+			new RegExp(`focus=message-${sequence}&authuser=`),
 			{ timeout: 20000 },
 		)
 		await expect(html).toHaveAttribute('data-sound', 'false')
 		await expect(html).toHaveAttribute('data-badge', /^[1-9]/)
 		await page.getByText('There’s a new message for you.').click()
-		await expect(page).toHaveURL(/focus=message-/)
+		await expect(page).toHaveURL(
+			(url) => url.searchParams.get('focus') === 'message-' + sequence,
+		)
 		await expect(
 			page.getByRole('log').getByText('Meet on the ferry'),
 		).toBeVisible()

@@ -162,7 +162,29 @@ export const claimDesktopAlert = createServerFn({ method: 'POST' })
 			if (person !== data.person) return null
 			const alert = await env.DESKTOP_ALERTS.getByName(person).claim(data.id)
 			if (!alert) return null
-			const { id, title, body, url, token } = alert
-			return { id, title, body, url, token }
+			const { id, title, body, url, token, remaining } = alert
+			return { id, title, body, url, token, remaining }
+		})
+	})
+
+export const setMacNotificationDevice = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({ person: z.string(), device: z.uuid(), enabled: z.boolean() }),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation({}, async ({ env, request, user }) => {
+			const person = user.mcpUser.userId
+			if (
+				person !== data.person ||
+				request.headers.get('x-kody-client') !== 'desktop' ||
+				!request.headers.get('x-kody-client-platform')?.startsWith('darwin/')
+			)
+				throw new Error('Enable notifications from Kody on your Mac.')
+			await env.DESKTOP_ALERTS.getByName(person).register(
+				data.device,
+				data.enabled,
+			)
+			return { enabled: data.enabled }
 		})
 	})
