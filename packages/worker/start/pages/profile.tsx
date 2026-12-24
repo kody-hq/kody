@@ -1,5 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import {
 	profilePageCss,
@@ -12,11 +11,7 @@ import {
 	type ProfileLoaderData,
 	toProfileShellLoaderData,
 } from '#universal/loader-data.ts'
-import { routes } from '#universal/routes.ts'
-import {
-	defaultProfilePackageSortDirection,
-	readProfilePackageFiltersFromHref,
-} from '#universal/profile-search.ts'
+import { readProfilePackageFiltersFromHref } from '#universal/profile-search.ts'
 import { ProfileContent } from '../components/profile-content.tsx'
 import { renderProfileIdentity } from '../components/profile-identity.tsx'
 import { ProfileRepositorySearchInput } from '../components/profile-search-field.tsx'
@@ -64,45 +59,30 @@ export function ProfileRoute({
 		'https://kody.local',
 	).searchParams.has('limit')
 	const navigate = useNavigate()
-	const repositoryList = (
-		<>
-			<form
-				method="get"
-				action={basePath ?? routes.profile.href({ username })}
-				role="search"
-				onSubmit={(event) => {
-					event.preventDefault()
-					const search = new URLSearchParams()
-					for (const [key, value] of new FormData(event.currentTarget))
-						if (typeof value === 'string') search.append(key, value)
-					void navigate({
-						to: `${basePath ?? routes.profile.href({ username })}?${search}`,
-						resetScroll: false,
-					})
-				}}
-				css={searchFormCss}
-			>
-				{filters.visibility !== 'all' ? (
-					<input type="hidden" name="visibility" value={filters.visibility} />
-				) : null}
-				{filters.listing !== 'all' ? (
-					<input type="hidden" name="listing" value={filters.listing} />
-				) : null}
-				{filters.hidden !== 'all' ? (
-					<input type="hidden" name="hidden" value={filters.hidden} />
-				) : null}
-				{filters.app !== 'all' ? (
-					<input type="hidden" name="app" value={filters.app} />
-				) : null}
-				{filters.package !== 'all' ? (
-					<input type="hidden" name="package" value={filters.package} />
-				) : null}
-				{filters.sort !== 'updated' ? (
-					<input type="hidden" name="sort" value={filters.sort} />
-				) : null}
-				{filters.dir !== defaultProfilePackageSortDirection(filters.sort) ? (
-					<input type="hidden" name="dir" value={filters.dir} />
-				) : null}
+	const repositoryList = visibleList ? (
+		<ProfileContent
+			basePath={basePath}
+			profile={visibleList.profile}
+			packages={visibleList.packages}
+			activity={visibleList.activity}
+			query={searchQuery || null}
+			visibility={filters.visibility}
+			listing={filters.listing}
+			hidden={filters.hidden}
+			app={filters.app}
+			package={filters.package}
+			sort={filters.sort}
+			dir={filters.dir}
+			isSelf={readyShell?.isSelf === true}
+			queryAppliedByLoader={queryAppliedByLoader}
+			openMergeRequestCounts={openMergeRequestCounts}
+			repositoryCounts={
+				repositoryCountsOrg
+					? { orgSlug: repositoryCountsOrg, actorKey }
+					: undefined
+			}
+			onNavigate={(to) => void navigate({ to, resetScroll: false })}
+			search={
 				<label css={searchFieldCss}>
 					<span css={visuallyHiddenCss}>Search repositories</span>
 					<ProfileRepositorySearchInput
@@ -111,38 +91,9 @@ export function ProfileRoute({
 						filters={filters}
 					/>
 				</label>
-				{/* Typing already filters; the button submits before hydration. */}
-				<Button type="submit" variant="secondary" size="sm">
-					Search
-				</Button>
-			</form>
-
-			{visibleList ? (
-				<ProfileContent
-					basePath={basePath}
-					profile={visibleList.profile}
-					packages={visibleList.packages}
-					activity={visibleList.activity}
-					query={searchQuery || null}
-					visibility={filters.visibility}
-					listing={filters.listing}
-					hidden={filters.hidden}
-					app={filters.app}
-					package={filters.package}
-					sort={filters.sort}
-					dir={filters.dir}
-					isSelf={readyShell?.isSelf === true}
-					queryAppliedByLoader={queryAppliedByLoader}
-					openMergeRequestCounts={openMergeRequestCounts}
-					repositoryCounts={
-						repositoryCountsOrg
-							? { orgSlug: repositoryCountsOrg, actorKey }
-							: undefined
-					}
-				/>
-			) : null}
-		</>
-	)
+			}
+		/>
+	) : null
 	if (basePath)
 		return (
 			<div css={mainCss} data-testid="workspace-repositories">
@@ -189,13 +140,6 @@ const unavailableTitleCss = {
 	margin: 0,
 	fontSize: typography.fontSize['2xl'],
 	fontWeight: typography.fontWeight.semibold,
-} satisfies CSSObject
-
-const searchFormCss = {
-	display: 'flex',
-	gap: spacing.sm,
-	alignItems: 'center',
-	flexWrap: 'wrap' as const,
 } satisfies CSSObject
 
 const searchFieldCss = {

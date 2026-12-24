@@ -1,14 +1,22 @@
 /** @jsxImportSource @emotion/react */
-import { useState } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { loadOrgRepositoryCounts } from '#start/server/org-management'
+import { writeClipboardText } from '#client/clipboard.ts'
+import { toast } from '#client/toast.ts'
 import { createPageQuery } from '../page-query.ts'
 import { stackCss } from './layout.tsx'
 import { Badge } from './badge.tsx'
 import { Button } from './button.tsx'
+import { Select } from './input.tsx'
 import { TextLink } from './text-link.tsx'
-import { SiteLink } from './site-link.tsx'
+import type { ContextAction } from './context-menu-surface.tsx'
+import {
+	RecordTable,
+	type RecordTableColumn,
+	type RecordTableRow,
+} from '../pages/record-table.tsx'
 /** @jsxRuntime automatic */
 import type { CSSObject } from '@emotion/react'
 
@@ -17,7 +25,6 @@ import {
 	formatCommunityActivityDate,
 } from '#universal/community-activity-display.ts'
 import { formatCommunityPublishedDate } from '#universal/community-display.ts'
-import { renderCommunityListingName } from './community-listing-name.tsx'
 import { IdentityIconMark } from './identity-icon-mark.tsx'
 import type {
 	ProfilePackageAppFilter,
@@ -43,18 +50,10 @@ import {
 } from '#universal/profile-search.ts'
 import { routes } from '#universal/routes.ts'
 import { UserAvatar } from './user-avatar.tsx'
-import {
-	colors,
-	radius,
-	spacing,
-	transitions,
-	typography,
-} from '#universal/styles/tokens.ts'
-import { surfaceCardCss } from '#universal/styles/surface.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
-	hoverMq,
-	getControlCornerCss,
+	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 
 export type ProfileContentProps = {
@@ -75,214 +74,190 @@ export type ProfileContentProps = {
 	queryAppliedByLoader?: boolean
 	repositoryCounts?: { orgSlug: string; actorKey: string | null }
 	openMergeRequestCounts?: ReadonlyMap<string, number>
-}
-
-/**
- * Package cards carry two unrelated timestamps: the community listing's
- * published_at and the owner's local saved-package edit time. Only the
- * published date lines up with the activity feed. Owners see a republish
- * reminder when the listing pin is behind the package published commit,
- * not when `updated_at` lands after `published_at` from the same publish.
- */
-function renderProfilePackageDates(
-	pkg: PublicProfilePackageItem,
-	options: { isSelf: boolean },
-) {
-	if (!pkg.communityPublishedAt) {
-		return `Edited ${formatCommunityPublishedDate(pkg.updatedAt)}`
-	}
-	const published = `Published ${formatCommunityPublishedDate(pkg.communityPublishedAt)}`
-	if (!options.isSelf || !pkg.needsRepublish) return published
-	return `${published} · edited ${formatCommunityPublishedDate(pkg.updatedAt)}, not republished`
+	/**
+	 * The toolbar's search box. The page supplies it because live search
+	 * navigates; without one the toolbar has filters only.
+	 */
+	search?: ReactNode
+	/**
+	 * Client navigation for filter and sort changes. Without it (before
+	 * hydration, or with scripts off) the toolbar is a plain GET form.
+	 */
+	onNavigate?: (href: string) => void
 }
 
 type ProfileFilterChoice<Filter extends string> = {
 	value: Filter
 	label: string
-	title?: string
 }
 
-function renderProfileFilterNav<Filter extends string>(input: {
-	label: string
+/**
+ * One compact select per filter axis. Each is a named field of the toolbar's
+ * GET form, so a change submits every other axis and the search with it and
+ * narrowing one never resets another. With scripts on, a change navigates at
+ * once. The first option names the axis, because the selects have no visible
+ * label.
+ */
+function ProfileFilterSelect<Filter extends string>(props: {
+	name: string
 	ariaLabel: string
 	testId: string
 	selected: Filter
 	choices: Array<ProfileFilterChoice<Filter>>
-	hrefFor: (value: Filter) => string
+	onChange?: (value: Filter) => void
 }) {
 	return (
-		<nav
-			aria-label={input.ariaLabel}
-			data-testid={input.testId}
-			css={filterNavCss}
+		<Select
+			size="sm"
+			name={props.name}
+			aria-label={props.ariaLabel}
+			data-testid={props.testId}
+			data-active={
+				props.selected === props.choices[0]?.value ? undefined : 'true'
+			}
+			value={props.onChange ? props.selected : undefined}
+			defaultValue={props.onChange ? undefined : props.selected}
+			onChange={
+				props.onChange
+					? (event) => props.onChange?.(event.currentTarget.value as Filter)
+					: undefined
+			}
+			css={filterSelectCss}
 		>
-			<span aria-hidden="true" css={filterNavLabelCss}>
-				{input.label}
-			</span>
-			{input.choices.map((choice) => (
-				<SiteLink
-					key={choice.value}
-					href={input.hrefFor(choice.value)}
-					rel="nofollow"
-					aria-current={input.selected === choice.value ? 'page' : undefined}
-					title={choice.title}
-					resetScroll={false}
-					css={filterLinkCss}
-				>
+			{props.choices.map((choice) => (
+				<option key={choice.value} value={choice.value}>
 					{choice.label}
-				</SiteLink>
+				</option>
 			))}
-		</nav>
+		</Select>
 	)
 }
 
 /**
- * GET filter pills above the package list, in the same grammar as the
- * community category chips. Every link carries the other active filters and
- * the search query so narrowing one axis never resets another. Guests only
- * get listing, package, app, and sort; visibility, hidden, and "needs
- * republish" describe owner-only inventory the client ignores for them anyway.
+ * The filter row under the toolbar. Guests only get listing, package, app,
+ * and sort; visibility, hidden, and "needs republish" describe owner-only
+ * inventory the client ignores for them anyway.
  */
-function renderProfilePackageFilters(input: {
+function ProfilePackageFilterRow(input: {
 	basePath?: string
 	username: string
 	filters: ProfilePackageFilters
 	isSelf: boolean
-	filtersActive: boolean
+	open: boolean
+	onNavigate?: (href: string) => void
 }) {
-	const { username, filters, isSelf, basePath } = input
+	const { username, filters, isSelf, basePath, onNavigate } = input
+	const go = onNavigate
+		? (next: Partial<ProfilePackageFilters>) =>
+				onNavigate(
+					buildProfileHref({ basePath, username, ...filters, ...next }),
+				)
+		: undefined
 	const listingChoices: Array<
 		ProfileFilterChoice<ProfilePackageListingFilter>
 	> = [
-		{ value: 'all', label: 'All' },
+		{ value: 'all', label: 'Any listing' },
 		{ value: 'published', label: 'Published' },
 		{ value: 'unpublished', label: 'Not published' },
 	]
 	if (isSelf) {
-		listingChoices.push({
-			value: 'ahead',
-			label: 'Needs republish',
-			title:
-				'Published packages whose listing pin is behind the latest published commit',
-		})
+		listingChoices.push({ value: 'ahead', label: 'Needs republish' })
 	}
 	return (
-		<details
+		<div
 			data-testid="profile-package-filters"
-			open={input.filtersActive ? true : undefined}
-			css={filterDetailsCss}
+			data-profile-filter-row=""
+			data-open={input.open ? 'true' : undefined}
+			css={filterRowCss}
 		>
-			<summary css={filterSummaryCss}>Filters</summary>
-			<div css={filterToolbarCss}>
-				{isSelf
-					? renderProfileFilterNav<ProfilePackageVisibilityFilter>({
-							label: 'Visibility',
-							ariaLabel: 'Filter repositories by visibility',
-							testId: 'profile-package-filter-visibility',
-							selected: filters.visibility,
-							choices: [
-								{ value: 'all', label: 'All' },
-								{ value: 'public', label: 'Public' },
-								{ value: 'private', label: 'Private' },
-							],
-							hrefFor: (visibility) =>
-								buildProfileHref({
-									basePath,
-									username,
-									...filters,
-									visibility,
-								}),
-						})
-					: null}
-				{renderProfileFilterNav<ProfilePackageListingFilter>({
-					label: 'Listing',
-					ariaLabel:
-						'Filter repositories by whether they are published to Community',
-					testId: 'profile-package-filter-listing',
-					selected: filters.listing,
-					choices: listingChoices,
-					hrefFor: (listing) =>
-						buildProfileHref({ basePath, username, ...filters, listing }),
-				})}
-				{isSelf
-					? renderProfileFilterNav<ProfilePackageHiddenFilter>({
-							label: 'Hidden',
-							ariaLabel: 'Filter repositories by hidden state',
-							testId: 'profile-package-filter-hidden',
-							selected: filters.hidden,
-							choices: [
-								{ value: 'all', label: 'All' },
-								{ value: 'yes', label: 'Hidden' },
-								{ value: 'no', label: 'Visible' },
-							],
-							hrefFor: (hidden) =>
-								buildProfileHref({ basePath, username, ...filters, hidden }),
-						})
-					: null}
-				{renderProfileFilterNav<ProfilePackagePresenceFilter>({
-					label: 'Package',
-					ariaLabel: 'Filter repositories by whether they have a package',
-					testId: 'profile-package-filter-package',
-					selected: filters.package,
-					choices: [
-						{ value: 'all', label: 'All' },
-						{ value: 'yes', label: 'Has package' },
-						{ value: 'no', label: 'No package' },
-					],
-					hrefFor: (packagePresence) =>
-						buildProfileHref({
-							basePath,
-							username,
-							...filters,
-							package: packagePresence,
-						}),
-				})}
-				{renderProfileFilterNav<ProfilePackageAppFilter>({
-					label: 'App',
-					ariaLabel: 'Filter repositories by whether they have an app',
-					testId: 'profile-package-filter-app',
-					selected: filters.app,
-					choices: [
-						{ value: 'all', label: 'All' },
-						{ value: 'yes', label: 'Has app' },
-						{ value: 'no', label: 'No app' },
-					],
-					hrefFor: (app) =>
-						buildProfileHref({ basePath, username, ...filters, app }),
-				})}
-				{renderProfileFilterNav<ProfilePackageSort>({
-					label: 'Sort',
-					ariaLabel: 'Sort repositories',
-					testId: 'profile-package-sort',
-					selected: filters.sort,
-					choices: [
-						{ value: 'updated', label: 'Updated' },
-						{ value: 'created', label: 'Created' },
-						{ value: 'name', label: 'Name' },
-					],
-					hrefFor: (sort) =>
-						buildProfileHref({
-							basePath,
-							username,
-							...filters,
-							sort,
-							dir: defaultProfilePackageSortDirection(sort),
-						}),
-				})}
-				{renderProfileFilterNav<ProfilePackageSortDirection>({
-					label: 'Order',
-					ariaLabel: 'Sort direction',
-					testId: 'profile-package-sort-dir',
-					selected: filters.dir,
-					choices: [
-						{ value: 'asc', label: 'Ascending' },
-						{ value: 'desc', label: 'Descending' },
-					],
-					hrefFor: (dir) =>
-						buildProfileHref({ basePath, username, ...filters, dir }),
-				})}
-			</div>
-		</details>
+			{isSelf ? (
+				<ProfileFilterSelect<ProfilePackageVisibilityFilter>
+					name="visibility"
+					ariaLabel="Filter repositories by visibility"
+					testId="profile-package-filter-visibility"
+					selected={filters.visibility}
+					choices={[
+						{ value: 'all', label: 'Any visibility' },
+						{ value: 'public', label: 'Public' },
+						{ value: 'private', label: 'Private' },
+					]}
+					onChange={go && ((visibility) => go({ visibility }))}
+				/>
+			) : null}
+			<ProfileFilterSelect<ProfilePackagePresenceFilter>
+				name="package"
+				ariaLabel="Filter repositories by whether they have a package"
+				testId="profile-package-filter-package"
+				selected={filters.package}
+				choices={[
+					{ value: 'all', label: 'Any kind' },
+					{ value: 'yes', label: 'Packages' },
+					{ value: 'no', label: 'Plain repositories' },
+				]}
+				onChange={go && ((packagePresence) => go({ package: packagePresence }))}
+			/>
+			<ProfileFilterSelect<ProfilePackageListingFilter>
+				name="listing"
+				ariaLabel="Filter repositories by whether they are published to Community"
+				testId="profile-package-filter-listing"
+				selected={filters.listing}
+				choices={listingChoices}
+				onChange={go && ((listing) => go({ listing }))}
+			/>
+			<ProfileFilterSelect<ProfilePackageAppFilter>
+				name="app"
+				ariaLabel="Filter repositories by whether they have an app"
+				testId="profile-package-filter-app"
+				selected={filters.app}
+				choices={[
+					{ value: 'all', label: 'Any app' },
+					{ value: 'yes', label: 'Has app' },
+					{ value: 'no', label: 'No app' },
+				]}
+				onChange={go && ((app) => go({ app }))}
+			/>
+			{isSelf ? (
+				<ProfileFilterSelect<ProfilePackageHiddenFilter>
+					name="hidden"
+					ariaLabel="Filter repositories by hidden state"
+					testId="profile-package-filter-hidden"
+					selected={filters.hidden}
+					choices={[
+						{ value: 'all', label: 'Shown or hidden' },
+						{ value: 'yes', label: 'Hidden' },
+						{ value: 'no', label: 'Shown' },
+					]}
+					onChange={go && ((hidden) => go({ hidden }))}
+				/>
+			) : null}
+			<ProfileFilterSelect<ProfilePackageSort>
+				name="sort"
+				ariaLabel="Sort repositories"
+				testId="profile-package-sort"
+				selected={filters.sort}
+				choices={[
+					{ value: 'updated', label: 'Sort by updated' },
+					{ value: 'created', label: 'Sort by created' },
+					{ value: 'name', label: 'Sort by name' },
+				]}
+				onChange={
+					go &&
+					((sort) =>
+						go({ sort, dir: defaultProfilePackageSortDirection(sort) }))
+				}
+			/>
+			<ProfileFilterSelect<ProfilePackageSortDirection>
+				name="dir"
+				ariaLabel="Sort direction"
+				testId="profile-package-sort-dir"
+				selected={filters.dir}
+				choices={[
+					{ value: 'desc', label: 'Descending' },
+					{ value: 'asc', label: 'Ascending' },
+				]}
+				onChange={go && ((dir) => go({ dir }))}
+			/>
+		</div>
 	)
 }
 
@@ -290,31 +265,12 @@ function countNoun(count: number, singular: string, plural: string) {
 	return count === 1 ? `1 ${singular}` : `${count} ${plural}`
 }
 
+/**
+ * What the columns do not already say: the kind, visibility, and published
+ * state have their own cells, so only the counts ride along with the name.
+ */
 function renderProfilePackageSignifiers(pkg: PublicProfilePackageItem) {
-	const hasCommunityListing = pkg.communityListingId != null
 	const signifiers: Array<{ name: IconName; title: string; show: boolean }> = [
-		{ name: 'box', title: 'Package', show: pkg.hasPackage },
-		{ name: 'folder', title: 'Repo', show: !pkg.hasPackage },
-		{
-			name: 'lock',
-			title: 'Private',
-			show: pkg.isPrivate === true,
-		},
-		{
-			name: 'eye',
-			title: 'Hidden',
-			show: pkg.hidden === true,
-		},
-		{
-			name: 'share',
-			title: 'Published to community',
-			show: hasCommunityListing,
-		},
-		{
-			name: 'inbox',
-			title: 'Not published to Community',
-			show: pkg.hasPackage && !hasCommunityListing && pkg.isPrivate !== true,
-		},
 		{
 			name: 'cloud',
 			title: countNoun(pkg.webhookCount, 'webhook', 'webhooks'),
@@ -325,25 +281,24 @@ function renderProfilePackageSignifiers(pkg: PublicProfilePackageItem) {
 			title: countNoun(pkg.jobCount, 'job', 'jobs'),
 			show: pkg.jobCount > 0,
 		},
-		{ name: 'globe', title: 'Has an app', show: pkg.hasApp },
 	]
+	const shown = signifiers.filter((signifier) => signifier.show)
+	if (shown.length === 0) return null
 	return (
 		<span data-testid="profile-package-signifiers" css={packageSignifiersCss}>
-			{signifiers
-				.filter((signifier) => signifier.show)
-				.map((signifier) => (
-					<span
-						key={signifier.name}
-						title={signifier.title}
-						data-signifier={signifier.name}
-						css={packageSignifierCss}
-					>
-						{renderIcon(signifier.name, {
-							size: '0.95em',
-							title: signifier.title,
-						})}
-					</span>
-				))}
+			{shown.map((signifier) => (
+				<span
+					key={signifier.name}
+					title={signifier.title}
+					data-signifier={signifier.name}
+					css={packageSignifierCss}
+				>
+					{renderIcon(signifier.name, {
+						size: '0.95em',
+						title: signifier.title,
+					})}
+				</span>
+			))}
 		</span>
 	)
 }
@@ -364,15 +319,40 @@ function renderProfilePackagesEmptyCopy(input: {
 		: 'No public repositories to take yet.'
 }
 
-const profilePackagePageSize = 24
+function packageKindLabel(pkg: PublicProfilePackageItem) {
+	if (!pkg.hasPackage) return 'Repository'
+	return pkg.hasApp ? 'Package with app' : 'Package'
+}
+
+function packageVisibilityLabel(pkg: PublicProfilePackageItem) {
+	const visibility = pkg.isPrivate === true ? 'Private' : 'Public'
+	return pkg.hidden === true ? `${visibility}, hidden` : visibility
+}
+
+/**
+ * A listing's published_at and the owner's saved-package edit time are
+ * unrelated timestamps, so they get a column each. Owners see a republish
+ * reminder when the listing pin is behind the package published commit, not
+ * when `updated_at` lands after `published_at` from the same publish.
+ */
+function packagePublishedLabel(pkg: PublicProfilePackageItem) {
+	if (pkg.communityPublishedAt)
+		return formatCommunityPublishedDate(pkg.communityPublishedAt, 'short')
+	if (pkg.communityListingId) return 'Published'
+	return pkg.hasPackage ? 'Not published' : '—'
+}
+
+/** Rows the lazy webhook and job counts are read for (two pages of the table). */
+const profilePackageCountWindow = 48
 const repositoryCountsQuery = createPageQuery(
 	'loadOrgRepositoryCounts',
 	loadOrgRepositoryCounts,
 )
 
+const sortColumns = ['name', 'updated', 'created'] as const
+
 export function ProfileContent(props: ProfileContentProps) {
-	const { profile, packages, activity, query, isSelf } = props
-	const [showAllPackages, setShowAllPackages] = useState(false)
+	const { profile, packages, activity, query, isSelf, onNavigate } = props
 	const filters: ProfilePackageFilters = {
 		query: query ?? '',
 		visibility: props.visibility ?? 'all',
@@ -385,18 +365,26 @@ export function ProfileContent(props: ProfileContentProps) {
 	}
 	const filtersActive = profilePackageFiltersAreActive(filters)
 	const toolbarActive = filtersActive || profilePackageSortIsActive(filters)
+	const [filtersOpen, setFiltersOpen] = useState(toolbarActive)
+	const activeFilterCount =
+		[
+			filters.visibility,
+			filters.listing,
+			filters.hidden,
+			filters.app,
+			filters.package,
+		].filter((value) => value !== 'all').length +
+		(profilePackageSortIsActive(filters) ? 1 : 0)
 	const visiblePackages = filterProfilePackages(packages, {
 		...filters,
 		query: props.queryAppliedByLoader ? '' : filters.query,
 	})
-	const shownPackages = showAllPackages
-		? visiblePackages
-		: visiblePackages.slice(0, profilePackagePageSize)
 	const scope = props.repositoryCounts
 	const countQueries = useQueries({
 		queries: scope
 			? chunkArray(
-					shownPackages
+					visiblePackages
+						.slice(0, profilePackageCountWindow)
 						.filter((pkg) => pkg.hasPackage)
 						.map((pkg) => pkg.kodyId),
 					48,
@@ -413,140 +401,356 @@ export function ProfileContent(props: ProfileContentProps) {
 			(data ?? []).map((entry) => [entry.kodyId, entry] as const),
 		),
 	)
-	const hiddenPackageCount = visiblePackages.length - shownPackages.length
-	const showFilters =
+	const showToolbar =
 		isSelf || packages.length > 0 || Boolean(query) || toolbarActive
+	const listPath =
+		props.basePath ?? routes.profile.href({ username: profile.username })
+
+	// The profile page gives the list a narrower column beside the identity
+	// card, at the larger public type scale: it leaves the Published column to
+	// the Columns menu so the description keeps room.
+	const inWorkspaceList = Boolean(props.basePath)
+	const dateWidth = inWorkspaceList ? '6.75rem' : '8rem'
+	const columns: Array<RecordTableColumn> = [
+		{ key: 'name', label: 'Name', primary: true, width: '28%' },
+		{
+			key: 'description',
+			label: 'Description',
+			sortable: false,
+			stacked: 'bare',
+		},
+		// A phone card shows the next four columns as one line instead.
+		{
+			key: 'summary',
+			label: 'Summary',
+			sortable: false,
+			searchable: false,
+			hideable: false,
+			stacked: 'only',
+		},
+		...(isSelf
+			? [
+					{
+						key: 'visibility',
+						label: 'Visibility',
+						sortable: false,
+						width: '6.5rem',
+						stacked: 'hidden' as const,
+					},
+				]
+			: []),
+		{
+			key: 'kind',
+			label: 'Kind',
+			sortable: false,
+			width: '7.5rem',
+			stacked: 'hidden',
+		},
+		{
+			key: 'published',
+			label: 'Published',
+			sortable: false,
+			width: '7.5rem',
+			stacked: 'hidden',
+		},
+		{ key: 'updated', label: 'Updated', width: dateWidth, stacked: 'hidden' },
+		{ key: 'created', label: 'Created', width: dateWidth, stacked: 'hidden' },
+		{ key: 'tags', label: 'Tags', sortable: false, stacked: 'hidden' },
+	]
+
+	const rows: Array<RecordTableRow> = visiblePackages.map((base) => {
+		const pkg = { ...base, ...counts.get(base.kodyId) }
+		const openMergeRequestCount = pkg.hasPackage
+			? (props.openMergeRequestCounts?.get(pkg.kodyId) ?? 0)
+			: 0
+		const packageHref =
+			pkg.canOpenDetail !== false
+				? routes.communityPackage.href({
+						username: profile.username,
+						kodyId: pkg.communityListingKodyId ?? pkg.kodyId,
+					})
+				: undefined
+		const listingHref = pkg.communityListingId
+			? getCommunityListingHref({
+					listingId: pkg.communityListingId,
+					ownerUsername: profile.username,
+					kodyId: pkg.communityListingKodyId,
+				})
+			: null
+		const published = packagePublishedLabel(pkg)
+		const signifiers = renderProfilePackageSignifiers(pkg)
+		return {
+			id: pkg.kodyId,
+			href: packageHref,
+			values: {
+				name: pkg.name,
+				description: pkg.description,
+				visibility: packageVisibilityLabel(pkg),
+				kind: packageKindLabel(pkg),
+				published: pkg.communityPublishedAt ?? '',
+				updated: pkg.updatedAt,
+				created: pkg.createdAt,
+				tags: pkg.tags.join(', '),
+			},
+			cells: {
+				name: (
+					<span css={nameCellCss} title={pkg.name}>
+						<IdentityIconMark
+							name={pkg.name}
+							iconUrl={pkg.iconUrl}
+							size="rail"
+							testId="profile-package-icon"
+						/>
+						{/* One line: a break after the scope would double the row. */}
+						<span css={nameTextCss}>{pkg.name}</span>
+					</span>
+				),
+				description: pkg.description ? (
+					<span css={clampCss} title={pkg.description}>
+						{pkg.description}
+					</span>
+				) : (
+					<span css={emptyDescriptionCss}>—</span>
+				),
+				summary: (
+					<span css={summaryCellCss}>
+						{isSelf ? <span>{packageVisibilityLabel(pkg)}</span> : null}
+						<span>{packageKindLabel(pkg)}</span>
+						{isSelf && pkg.needsRepublish ? (
+							<Badge tone="warning">Needs republish</Badge>
+						) : pkg.communityListingId ? (
+							<span>Published</span>
+						) : null}
+						<span>
+							Updated {formatCommunityPublishedDate(pkg.updatedAt, 'short')}
+						</span>
+					</span>
+				),
+				visibility: (
+					<span css={iconCellCss}>
+						{renderIcon(pkg.isPrivate === true ? 'lock' : 'globe', {
+							size: '0.95em',
+						})}
+						{packageVisibilityLabel(pkg)}
+					</span>
+				),
+				kind: (
+					<span css={iconCellCss}>
+						{renderIcon(pkg.hasPackage ? 'box' : 'folder', {
+							size: '0.95em',
+						})}
+						{packageKindLabel(pkg)}
+					</span>
+				),
+				published:
+					isSelf && pkg.needsRepublish ? (
+						<span
+							title={`${published}. The listing is behind the latest published commit.`}
+						>
+							<Badge tone="warning">Needs republish</Badge>
+						</span>
+					) : listingHref ? (
+						<TextLink
+							tone="muted"
+							href={listingHref}
+							title="Open the Community listing"
+							css={stampCss}
+						>
+							{published}
+						</TextLink>
+					) : (
+						<span css={mutedCellCss}>{published}</span>
+					),
+				updated: (
+					<span css={stampCss}>
+						{formatCommunityPublishedDate(pkg.updatedAt, 'short')}
+					</span>
+				),
+				created: (
+					<span css={stampCss}>
+						{formatCommunityPublishedDate(pkg.createdAt, 'short')}
+					</span>
+				),
+				tags: pkg.tags.length > 0 ? pkg.tags.join(', ') : '—',
+			},
+			primaryAccessory:
+				signifiers || openMergeRequestCount > 0 ? (
+					<>
+						{signifiers}
+						{openMergeRequestCount > 0 ? (
+							<Badge
+								tone="accent"
+								title={countNoun(
+									openMergeRequestCount,
+									'open merge request',
+									'open merge requests',
+								)}
+							>
+								{/* Short beside the name; the full words stay for readers. */}
+								{openMergeRequestCount} open
+								<span css={visuallyHiddenCss}>
+									{openMergeRequestCount === 1
+										? ' merge request'
+										: ' merge requests'}
+								</span>
+							</Badge>
+						) : null}
+					</>
+				) : undefined,
+		}
+	})
+
+	function rowActions(row: RecordTableRow): Array<ContextAction> {
+		const pkg = visiblePackages.find((item) => item.kodyId === row.id)
+		if (!pkg) return []
+		return [
+			{
+				id: 'copy-name',
+				label: 'Copy name',
+				run: async () => {
+					try {
+						await writeClipboardText(pkg.name)
+						toast.success('Name copied.')
+					} catch {
+						toast.error('Could not copy the name.')
+					}
+				},
+			},
+		]
+	}
+
+	function submitToolbar(event: FormEvent<HTMLFormElement>) {
+		if (!onNavigate) return
+		event.preventDefault()
+		const search = new URLSearchParams()
+		for (const [key, value] of new FormData(event.currentTarget))
+			if (typeof value === 'string') search.append(key, value)
+		onNavigate(
+			buildProfileHref({
+				basePath: props.basePath,
+				username: profile.username,
+				...filters,
+				query: search.get('q') ?? filters.query,
+			}),
+		)
+	}
 
 	return (
 		<div data-testid="profile-frame" css={profileFrameCss}>
 			<section css={sectionCss} data-testid="profile-packages">
-				{showFilters
-					? renderProfilePackageFilters({
-							username: profile.username,
-							basePath: props.basePath,
-							filters,
-							isSelf,
-							filtersActive: toolbarActive,
-						})
-					: null}
-				{visiblePackages.length === 0 ? (
-					<p css={emptyCss} data-testid="profile-packages-empty">
-						{renderProfilePackagesEmptyCopy({
-							query,
-							filtersActive,
-							hasLoadedPackages: packages.length > 0,
-							isSelf,
-						})}
-					</p>
-				) : (
-					<ul css={packageListCss}>
-						{shownPackages.map((pkg) => {
-							const openMergeRequestCount = pkg.hasPackage
-								? (props.openMergeRequestCounts?.get(pkg.kodyId) ?? 0)
-								: 0
-							const packageHref =
-								pkg.canOpenDetail !== false
-									? routes.communityPackage.href({
-											username: profile.username,
-											kodyId: pkg.communityListingKodyId ?? pkg.kodyId,
-										})
-									: null
-							const listingHref = pkg.communityListingId
-								? getCommunityListingHref({
-										listingId: pkg.communityListingId,
-										ownerUsername: profile.username,
-										kodyId: pkg.communityListingKodyId,
-									})
-								: null
-							return (
-								<li key={pkg.kodyId} css={packageRowCss}>
-									<IdentityIconMark
-										name={pkg.name}
-										iconUrl={pkg.iconUrl}
-										size="card"
-										testId="profile-package-icon"
-									/>
-									<div css={packageBodyCss}>
-										<div css={packageTitleGroupCss}>
-											{listingHref ? (
-												<SiteLink
-													href={listingHref}
-													title="fork"
-													aria-label="fork"
-													css={forkButtonCss}
-												>
-													{renderIcon('git-fork', { size: '16px' })}
-												</SiteLink>
-											) : null}
-											<h3 css={packageNameCss} title={pkg.name}>
-												{packageHref ? (
-													<SiteLink href={packageHref} css={packageNameLinkCss}>
-														{renderCommunityListingName(pkg.name)}
-													</SiteLink>
-												) : (
-													<span data-testid="profile-package-name-nolink">
-														{renderCommunityListingName(pkg.name)}
-													</span>
-												)}
-											</h3>
-											{renderProfilePackageSignifiers({
-												...pkg,
-												...counts.get(pkg.kodyId),
-											})}
-											{openMergeRequestCount > 0 ? (
-												<Badge tone="accent">
-													{countNoun(
-														openMergeRequestCount,
-														'open merge request',
-														'open merge requests',
-													)}
-												</Badge>
-											) : null}
-										</div>
-										{pkg.description ? (
-											<p css={packageDescriptionCss} title={pkg.description}>
-												{pkg.description}
-											</p>
-										) : null}
-										{pkg.tags.length > 0 ? (
-											<ul css={tagListCss}>
-												{pkg.tags.map((tag) => (
-													<li key={tag} css={tagPillCss}>
-														{tag}
-													</li>
-												))}
-											</ul>
-										) : null}
-									</div>
-									<p css={packageDateCss}>
-										{renderProfilePackageDates(pkg, { isSelf })}
-									</p>
-								</li>
+				<RecordTable
+					mode="none"
+					ariaLabel="Repositories"
+					scrollHeight="none"
+					stackWhenNarrow
+					columns={columns}
+					rows={rows}
+					rowActions={rowActions}
+					dataControls={{
+						visibilityKey: inWorkspaceList
+							? 'repositories'
+							: isSelf
+								? 'profile-repositories-own'
+								: 'profile-repositories',
+						defaultHidden: inWorkspaceList
+							? ['created', 'tags']
+							: ['published', 'created', 'tags'],
+						// The URL owns the order, so a shared link sorts the same way
+						// and the list works as plain GET links without scripts.
+						state: {
+							sorting: [{ id: filters.sort, desc: filters.dir === 'desc' }],
+						},
+						onStateChange: (patch) => {
+							if (!patch.sorting || !onNavigate) return
+							const next = patch.sorting[0]
+							const sort = sortColumns.find((id) => id === next?.id)
+							onNavigate(
+								buildProfileHref({
+									basePath: props.basePath,
+									username: profile.username,
+									...filters,
+									sort: sort ?? 'updated',
+									dir: sort
+										? next?.desc
+											? 'desc'
+											: 'asc'
+										: defaultProfilePackageSortDirection('updated'),
+								}),
 							)
-						})}
-					</ul>
-				)}
-				{hiddenPackageCount > 0 || showAllPackages ? (
-					<div css={packageMoreCss}>
-						<p css={mutedCss} data-testid="profile-packages-count">
-							Showing {shownPackages.length} of {visiblePackages.length}
-						</p>
-						{visiblePackages.length > profilePackagePageSize ? (
-							<Button
-								type="button"
-								size="sm"
-								variant="secondary"
-								aria-expanded={showAllPackages}
-								data-testid="profile-packages-show-all"
-								onClick={() => setShowAllPackages((value) => !value)}
+						},
+					}}
+					countLabel={`${visiblePackages.length} of ${packages.length}`}
+					collectionEmpty={
+						packages.length === 0 && !query && !toolbarActive && !isSelf
+					}
+					emptyContent={
+						visiblePackages.length === 0 ? (
+							<p css={emptyCss} data-testid="profile-packages-empty">
+								{renderProfilePackagesEmptyCopy({
+									query,
+									filtersActive,
+									hasLoadedPackages: packages.length > 0,
+									isSelf,
+								})}
+							</p>
+						) : undefined
+					}
+					toolbar={
+						showToolbar ? (
+							<form
+								method="get"
+								action={listPath}
+								role="search"
+								onSubmit={submitToolbar}
+								css={toolbarFormCss}
 							>
-								{showAllPackages
-									? 'Show fewer'
-									: `Show all (${visiblePackages.length})`}
-							</Button>
-						) : null}
-					</div>
-				) : null}
+								{props.search}
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									aria-expanded={filtersOpen}
+									data-testid="profile-package-filters-toggle"
+									onClick={() => setFiltersOpen(!filtersOpen)}
+								>
+									{renderIcon('filter')} Filters
+									{activeFilterCount ? ` (${activeFilterCount})` : ''}
+								</Button>
+								{toolbarActive ? (
+									<Button
+										variant="ghost"
+										size="sm"
+										href={buildProfileHref({
+											basePath: props.basePath,
+											username: profile.username,
+											query: filters.query,
+										})}
+										rel="nofollow"
+										resetScroll={false}
+									>
+										Clear all
+									</Button>
+								) : null}
+								{/* Scripts off: the row is always open and the form needs a
+								    button. With scripts, typing and choosing apply at once. */}
+								<noscript>
+									<style>{noscriptFilterCss}</style>
+									<Button type="submit" variant="secondary" size="sm">
+										Apply
+									</Button>
+								</noscript>
+								<ProfilePackageFilterRow
+									username={profile.username}
+									basePath={props.basePath}
+									filters={filters}
+									isSelf={isSelf}
+									open={filtersOpen}
+									onNavigate={onNavigate}
+								/>
+							</form>
+						) : undefined
+					}
+				/>
 			</section>
 
 			{activity !== null ? (
@@ -602,6 +806,9 @@ export function ProfileContent(props: ProfileContentProps) {
 	)
 }
 
+const noscriptFilterCss =
+	'[data-profile-filter-row]{display:flex !important}[data-testid="profile-package-filters-toggle"]{display:none !important}'
+
 const activityActorCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
@@ -614,73 +821,29 @@ const sectionCss = {
 	gap: spacing.md,
 } satisfies CSSObject
 
-const filterDetailsCss = {
-	margin: 0,
+/* The form adds no box: its controls are the toolbar's own flex items. */
+const toolbarFormCss = {
+	display: 'contents',
 } satisfies CSSObject
 
-const filterSummaryCss = {
-	cursor: 'pointer',
-	color: colors.textMuted,
-	fontSize: '0.8rem',
-	fontWeight: 600,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	width: 'fit-content',
-	lineHeight: '1.75rem',
-} satisfies CSSObject
-
-const filterToolbarCss = {
-	display: 'grid',
-	gap: spacing.sm,
-	marginTop: spacing.sm,
-} satisfies CSSObject
-
-/* Same bordered-pill grammar as the community category chips, sized down. */
-const filterNavCss = {
-	display: 'flex',
+const filterRowCss = {
+	display: 'none',
+	order: 1,
+	flexBasis: '100%',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: spacing.xs,
-	'& a': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		minHeight: '1.75rem',
-		backgroundColor: colors.surface,
-		border: `1px solid ${colors.border}`,
-		...getControlCornerCss('xs'),
-		padding: `0.1rem ${spacing.sm}`,
-	},
+	gap: spacing.sm,
+	'&[data-open]': { display: 'flex' },
 } satisfies CSSObject
 
-const filterNavLabelCss = {
-	color: colors.textMuted,
-	fontSize: '0.7rem',
-	fontWeight: 600,
-	textTransform: 'uppercase' as const,
-	letterSpacing: '0.04em',
-	minWidth: '4.5rem',
-} satisfies CSSObject
-
-const filterLinkCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	minHeight: '1.75rem',
-	padding: `0.1rem ${spacing.sm}`,
-	...getControlCornerCss('xs'),
-	color: colors.textMuted,
-	fontSize: '0.75rem',
-	fontWeight: 650,
-	lineHeight: 1.2,
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.text,
-	},
-	'&[aria-current="page"]': {
-		backgroundColor: colors.primarySoft,
-		borderColor: colors.primarySoft,
+const filterSelectCss = {
+	width: 'auto',
+	flex: 'none',
+	'&[data-active]': {
+		borderColor: colors.primary,
 		color: colors.primaryText,
 	},
+	'@container (max-width: 620px)': { flex: '1 1 9rem' },
 } satisfies CSSObject
 
 const profileFrameCss = stackCss('xl')
@@ -689,8 +852,8 @@ const activitySectionCss = sectionCss
 
 const emptyCss = {
 	margin: 0,
+	padding: spacing.lg,
 	color: colors.textMuted,
-	maxWidth: '42ch',
 	textWrap: 'pretty' as const,
 } satisfies CSSObject
 
@@ -701,73 +864,65 @@ const sectionTitleCss = {
 	color: colors.text,
 } satisfies CSSObject
 
-/*
- * One card of rows, not a card per repository: a dozen repositories fit on a
- * screen, and the eye scans names down one edge.
- */
-const packageListCss = {
-	...surfaceCardCss,
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-	overflow: 'hidden',
-	containerType: 'inline-size',
-} satisfies CSSObject
-
-const packageRowCss = {
-	display: 'grid',
-	gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-	alignItems: 'start',
-	columnGap: spacing.md,
-	padding: `${spacing.md} ${spacing.lg}`,
-	'& + &': { borderTop: `1px solid ${colors.borderSubtle}` },
-	'@container (max-width: 560px)': {
-		gridTemplateColumns: 'auto minmax(0, 1fr)',
-		padding: spacing.md,
-	},
-} satisfies CSSObject
-
-const packageBodyCss = {
-	display: 'grid',
-	gap: spacing.xs,
-	minWidth: 0,
-	// Center a name-only row on the icon; longer rows hang from the top.
-	minHeight: '2.4rem',
-	alignContent: 'center',
-} satisfies CSSObject
-
-const packageDescriptionCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: 1.45,
-	display: '-webkit-box',
-	WebkitLineClamp: 2,
-	WebkitBoxOrient: 'vertical' as const,
-	overflow: 'hidden',
-} satisfies CSSObject
-
-const packageDateCss = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-	lineHeight: '2.4rem',
-	whiteSpace: 'nowrap' as const,
-	fontVariantNumeric: 'tabular-nums',
-	'@container (max-width: 560px)': {
-		gridColumn: 2,
-		lineHeight: 1.45,
-		marginTop: spacing.xs,
-	},
-} satisfies CSSObject
-
-const packageTitleGroupCss = {
+const nameCellCss = {
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.sm,
 	minWidth: 0,
+} satisfies CSSObject
+
+const nameTextCss = {
+	minWidth: 0,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap' as const,
+	fontWeight: typography.fontWeight.semibold,
+} satisfies CSSObject
+
+const clampCss = {
+	display: 'block',
+	minWidth: 0,
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap' as const,
+	color: colors.textMuted,
+} satisfies CSSObject
+
+/* A dash holds the column in the table; a phone card just skips the line. */
+const emptyDescriptionCss = {
+	color: colors.textMuted,
+	'@container (max-width: 620px)': { display: 'none' },
+} satisfies CSSObject
+
+const mutedCellCss = {
+	color: colors.textMuted,
+} satisfies CSSObject
+
+const iconCellCss = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	gap: spacing.xs,
+	whiteSpace: 'nowrap' as const,
+	color: colors.textMuted,
+} satisfies CSSObject
+
+/* The phone card's one meta line: values separated by middle dots. */
+const summaryCellCss = {
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'center',
+	columnGap: spacing.sm,
+	color: colors.textMuted,
+	'& > * + *::before': {
+		content: '"·"',
+		marginRight: spacing.sm,
+	},
+} satisfies CSSObject
+
+const stampCss = {
+	whiteSpace: 'nowrap' as const,
+	fontVariantNumeric: 'tabular-nums',
+	color: colors.textMuted,
 } satisfies CSSObject
 
 const packageSignifiersCss = {
@@ -782,72 +937,6 @@ const packageSignifierCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	lineHeight: 0,
-} satisfies CSSObject
-
-const packageNameCss = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-	minWidth: 0,
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap' as const,
-} satisfies CSSObject
-
-const packageMoreCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.sm,
-} satisfies CSSObject
-
-const packageNameLinkCss = {
-	color: 'inherit',
-	textDecoration: 'none',
-	'&:hover': {
-		color: colors.primaryText,
-	},
-} satisfies CSSObject
-
-const forkButtonCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flex: 'none',
-	width: '1.75rem',
-	height: '1.75rem',
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: 'transparent',
-	color: colors.textMuted,
-	textDecoration: 'none',
-	transition: `color ${transitions.fast}, border-color ${transitions.fast}, background-color ${transitions.fast}`,
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.primaryText,
-			borderColor: colors.primaryText,
-			backgroundColor: colors.primarySoftest,
-		},
-	},
-} satisfies CSSObject
-
-const tagListCss = {
-	display: 'flex',
-	flexWrap: 'wrap' as const,
-	gap: spacing.xs,
-	margin: 0,
-	padding: 0,
-	listStyle: 'none',
-} satisfies CSSObject
-
-const tagPillCss = {
-	padding: `0.125rem ${spacing.sm}`,
-	borderRadius: radius.full,
-	backgroundColor: colors.primarySoftest,
-	color: colors.primaryText,
-	fontSize: typography.fontSize.xs,
 } satisfies CSSObject
 
 const activityListCss = {

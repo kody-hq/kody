@@ -12,7 +12,11 @@ export function formatCommunityAdaptationEffort(value: number | null) {
 	return value.toFixed(1)
 }
 
-export function formatCommunityPublishedDate(value: string) {
+export function formatCommunityPublishedDate(
+	value: string,
+	/** `short` ("Jul 13, 2026") is for a dense table column. */
+	month: 'long' | 'short' = 'long',
+) {
 	// Fixed locale, format, and timezone ("July 13, 2026" — the redesign's
 	// editorial date voice, matching `formatBlogPostDate`). This renders on the
 	// server and again on hydration, so a runtime-dependent format would both
@@ -25,7 +29,7 @@ export function formatCommunityPublishedDate(value: string) {
 		: value
 	return new Date(timestamp).toLocaleDateString('en-US', {
 		year: 'numeric',
-		month: 'long',
+		month,
 		day: 'numeric',
 		timeZone: 'UTC',
 	})
