@@ -49,6 +49,24 @@ export const workspaceMarkdownCss: CSSObject = {
 	'& h4, & h5, & h6': { fontSize: '1.1rem' },
 	'& ul, & ol': { margin: 0, paddingInlineStart: spacing.lg },
 	'& li > p': { padding: 0, margin: 0, minHeight: 0 },
+	// A task item shows its checkbox where the bullet would be, and wrapped
+	// lines and nested lists hang under its text.
+	'& li:has(> input[type="checkbox"])': {
+		listStyle: 'none',
+		display: 'grid',
+		gridTemplateColumns: 'auto minmax(0, 1fr)',
+		columnGap: spacing.sm,
+		marginInlineStart: `calc(-1 * ${spacing.lg})`,
+	},
+	'& li:has(> input[type="checkbox"]) > :not(input)': { gridColumn: 2 },
+	'& li > input[type="checkbox"]': {
+		width: '1.15em',
+		height: '1.15em',
+		// Centered on the first line of text; inputs do not inherit line height.
+		lineHeight: 'inherit',
+		position: 'relative',
+		top: 'calc((1lh - 1.15em) / 2)',
+	},
 	'& blockquote': {
 		...workspaceProse.text,
 		...workspaceProse.block,
