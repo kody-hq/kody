@@ -3,6 +3,7 @@ import { Global } from '@emotion/react'
 import { useRef, useState } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
+import { useHydrated } from '../components/use-hydrated.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
@@ -84,10 +85,13 @@ export function WorkspaceBreadcrumbs({
 	const measure = useRef<HTMLSpanElement>(null)
 	const [start, setStart] = useState(1)
 	const key = crumbs.map((crumb) => `${crumb.id}:${crumb.name}`).join('|')
+	// Collapsing crumbs while the server markup is still being adopted leaves
+	// the client expecting an ellipsis the server never rendered.
+	const hydrated = useHydrated()
 	useLayoutMeasure(() => {
 		const element = host.current
 		const sizing = measure.current
-		if (!element?.parentElement || !sizing) return
+		if (!hydrated || !element?.parentElement || !sizing) return
 		const update = () => {
 			const widths = Array.from(
 				sizing.children,
@@ -146,7 +150,7 @@ export function WorkspaceBreadcrumbs({
 			observer.disconnect()
 			items.disconnect()
 		}
-	}, [key])
+	}, [key, hydrated])
 	const visible = [crumbs[0]!, ...crumbs.slice(start)]
 	return (
 		<nav
