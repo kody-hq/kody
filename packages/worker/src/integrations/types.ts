@@ -86,6 +86,8 @@ export type JoinedIntegration =
 	  }
 	| {
 			lane: 'platform'
+			/** Reconnects advance this even when the credential id stays the same. */
+			grantVersion: number
 			app: PlatformOauthApp
 			connection: UserIntegrationConnection
 	  }

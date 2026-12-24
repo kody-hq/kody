@@ -5,7 +5,6 @@ import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import type { FormEvent } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { CopyCard } from './onboarding-mcp-client-cards.tsx'
 import {
@@ -255,13 +254,23 @@ export function renderConnectStep(input: {
 			<p css={{ margin: 0, color: colors.text }}>
 				Agents and code you run or install can act as you on {displayName} with
 				the permissions you grant. See Kody’s{' '}
-				<SiteLink href="/terms" target="_blank" rel="noreferrer noopener">
+				<TextLink
+					tone="prose"
+					href="/terms"
+					target="_blank"
+					rel="noreferrer noopener"
+				>
 					Terms
-				</SiteLink>{' '}
+				</TextLink>{' '}
 				and{' '}
-				<SiteLink href="/privacy" target="_blank" rel="noreferrer noopener">
+				<TextLink
+					tone="prose"
+					href="/privacy"
+					target="_blank"
+					rel="noreferrer noopener"
+				>
 					Privacy Policy
-				</SiteLink>
+				</TextLink>
 				.
 			</p>
 			{/* The primary button yields to the replace confirmation so a

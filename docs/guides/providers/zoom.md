@@ -59,10 +59,10 @@ retention and deletion options.
 1. Sign in to the [Zoom App Marketplace](https://marketplace.zoom.us/). Open
    **Manage → Added Apps**, find **Kody**, choose **Remove** and confirm. This
    revokes the authorization in Zoom.
-2. Open [Integrations](https://kody.codes/account/integrations) in the same Kody
-   workspace. Select Zoom and the connected account. Choose **Disconnect**, then
-   **Confirm disconnect**. This removes the saved connection and its tokens from
-   Kody.
+2. Open [Integrations](https://kody.codes/account/integrations). Use the
+   workspace switcher to select the Kody workspace where you connected Zoom.
+   Select Zoom and the connected account. Choose **Disconnect**, then **Confirm
+   disconnect**. This removes the saved connection and its tokens from Kody.
 3. Stop or update scheduled jobs that use this connection. Delete any saved
    copies of meeting details separately. Removing the connection leaves the
    original meetings in Zoom.

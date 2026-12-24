@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { useHydrated } from '../components/use-hydrated.ts'
 import { Button } from '../components/button.tsx'
 import { useState } from 'react'
 import { useServerFn } from '@tanstack/react-start'
@@ -49,22 +50,15 @@ export function PackageAppOauthConsentPage({
 				),
 			) as Record<string, string>,
 	)
-	const missingRequiredCredential = data.executorNeeds.some(
+	// Before hydration the browser can enforce a required radio group, but
+	// selecting one cannot enable a server-rendered disabled button.
+	const hydrated = useHydrated()
+	const blockedNeeds = data.executorNeeds.filter(
 		(need) =>
-			need.required &&
-			!need.credentials.some(
-				(credential) => credential.id === selectedCredentialIds[need.key],
-			),
+			needIsMissing(need) && (hydrated || need.credentials.length === 0),
 	)
-	const missingSelectedCredential = data.executorNeeds.some((need) => {
-		const isSelected = needIsAsked(need)
-		return (
-			isSelected &&
-			!need.credentials.some(
-				(credential) => credential.id === selectedCredentialIds[need.key],
-			)
-		)
-	})
+	const missingSelectedCredential = blockedNeeds.length > 0
+	const missingRequiredCredential = blockedNeeds.some((need) => need.required)
 	function needIsAsked(need: (typeof data.executorNeeds)[number]) {
 		return (
 			need.required ||
@@ -72,11 +66,14 @@ export function PackageAppOauthConsentPage({
 			data.alreadyAllowedScopes.includes(need.scope)
 		)
 	}
-	const needIsMissing = (need: (typeof data.executorNeeds)[number]) =>
-		needIsAsked(need) &&
-		!need.credentials.some(
-			(credential) => credential.id === selectedCredentialIds[need.key],
+	function needIsMissing(need: (typeof data.executorNeeds)[number]) {
+		return (
+			needIsAsked(need) &&
+			!need.credentials.some(
+				(credential) => credential.id === selectedCredentialIds[need.key],
+			)
 		)
+	}
 	async function submit(decision: 'approve' | 'deny') {
 		if (busy) return
 		setBusy(true)
@@ -267,6 +264,10 @@ export function PackageAppOauthConsentPage({
 								value={credential.id}
 								form="package-app-oauth-consent-form"
 								checked={selected === credential.id}
+								required={
+									need.required ||
+									data.alreadyAllowedScopes.includes(need.scope)
+								}
 								onChange={() =>
 									setSelectedCredentialIds((current) => ({
 										...current,
@@ -403,6 +404,7 @@ export function PackageAppOauthConsentPage({
 						type="submit"
 						name="decision"
 						value="deny"
+						formNoValidate
 						data-testid="package-app-oauth-deny"
 						variant="secondary"
 					>

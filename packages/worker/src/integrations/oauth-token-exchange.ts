@@ -163,11 +163,16 @@ function buildBasicAuthorization(input: {
 	}
 	input.params.delete('client_id')
 	input.params.delete('client_secret')
+	return oauthBasicAuthorization(clientId, input.clientSecret)
+}
+
+export function oauthBasicAuthorization(
+	clientId: string,
+	clientSecret: string,
+) {
 	return `Basic ${bytesToBase64(
 		new TextEncoder().encode(
-			`${formUrlEncodeBasicCredential(clientId)}:${formUrlEncodeBasicCredential(
-				input.clientSecret,
-			)}`,
+			`${formUrlEncodeBasicCredential(clientId)}:${formUrlEncodeBasicCredential(clientSecret)}`,
 		),
 	)}`
 }

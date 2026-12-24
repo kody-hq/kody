@@ -104,8 +104,9 @@ payloads or logs; projections (`platform-app-shared.ts`) expose at most
 Operators can configure a confidential client through
 `adminPlatformOauthAppSave` and inspect it with `adminPlatformOauthAppList`.
 Omitting `tokenOptions` preserves the existing settings. Pass `null` to remove
-them. A supplied object replaces all options. The following settings are
-independent.
+them. A supplied object replaces all options. If a concurrent edit changes the
+registration during a save, reload its settings before retrying. The following
+settings are independent.
 
 - `jsonBody: true` encodes grant fields and client credentials together as JSON
   for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
@@ -121,11 +122,24 @@ query or fragment. No option is read from a connect link, copied into the
 authorization query or sent to the public catalog. Credential requests reject
 redirects. Existing registrations need no changes.
 
-Disconnect removes the connection and its grants in one batch. When configured,
-Kody checks that the same client and settings still apply before using the
-removed row’s token. Only HTTP 200 confirms upstream revocation. The audit
-stores the outcome and status. Provider failure leaves the local connection
-deleted. Moving a connection between organizations does not revoke it.
+Disconnect removes the connection and its grants in one batch. For configured
+revocation, the batch matches the credential and its OAuth grant version. A
+reconnect supersedes a pending disconnect. Kody gives an in-flight refresh up to
+32 seconds to save the rotated token, then removes the local connection even if
+the refresh or provider fails. Kody checks the client and settings again before
+submitting the removed token.
+
+The audit records the HTTP status and outcome. An RFC 7009 response of 200 means
+the submitted token is invalid (`token_invalidated`). Other tokens may still be
+valid. If a refresh lease remains at deletion, a 200 is `unconfirmed` because a
+successor token may exist. For that outcome or a failed request, remove Kody in
+the provider's connected apps settings to ensure the grant has ended. Moving a
+connection between organizations does not revoke it.
+
+Keep these options unset until all Workers support them and deployment health
+checks pass. Once configured, follow the
+[rollback handoff](../rollback.md#3-when-path-a-is-not-safe) before reverting
+any Worker that handles connections.
 
 ### Scope menu
 

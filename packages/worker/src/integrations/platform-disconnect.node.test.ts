@@ -22,6 +22,8 @@ import {
 } from './service.ts'
 
 afterEach(() => {
+	vi.useRealTimers()
+	vi.restoreAllMocks()
 	vi.unstubAllGlobals()
 })
 
@@ -44,6 +46,8 @@ const bodyAuth = {
 }
 
 const basicAuth = {
+	clientId: 'tenant:client',
+	clientSecret: 's+1',
 	slug: 'contacts-platform',
 	provider: 'contacts',
 	tokenUrl: 'https://oauth.example.com/oauth/token',
@@ -151,7 +155,7 @@ test('a configured disconnect revokes just the removed grant after local deletio
 	})
 	const row = await details()
 	expect(row).toMatchObject({
-		upstreamRevocation: 'revoked',
+		upstreamRevocation: 'token_invalidated',
 		upstreamStatus: 200,
 	})
 	expect(JSON.stringify(row)).not.toContain('fixture-')
@@ -181,6 +185,83 @@ test('a stale disconnect leaves the replacement connection and its grants intact
 	expect(await deleteIntegration(args)).toBe(true)
 	expect(grants()).toEqual([])
 	expect(calls).toHaveLength(1)
+})
+
+test('a completed reconnect under the same app and credential id supersedes a pending disconnect', async () => {
+	const { sqlite, args, calls } = await setup()
+	const existing = await getJoinedIntegration(args)
+	await persistIntegrationTokens({
+		...args,
+		accessToken: 'new-access',
+		refreshToken: 'new-refresh',
+		refreshPolicy: 'required',
+		audit: null,
+	})
+	sqlite
+		.prepare(`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at)
+		VALUES (?, ?, 'other-org', ?)`)
+		.run(existing!.connection.credentialId, userId, new Date().toISOString())
+	await expect(
+		disconnectIntegrationConnection({ env: args.env, existing: existing! }),
+	).resolves.toEqual({ deleted: false })
+	expect(calls).toHaveLength(0)
+	expect(
+		sqlite.prepare('SELECT credential_id FROM credential_org_grants').all(),
+	).toEqual([{ credential_id: existing!.connection.credentialId }])
+	expect(await deleteIntegration(args)).toBe(true)
+	expect(new URLSearchParams(String(calls[0]!.init.body)).get('token')).toBe(
+		'new-refresh',
+	)
+})
+
+test('disconnect waits for a rotating refresh and revokes the successor token', async () => {
+	const { sqlite, calls, args, connections, details } = await setup()
+	sqlite
+		.prepare(`UPDATE user_integrations SET token_refresh_lease_id = 'working',
+		token_refresh_lease_expires_at = ?`)
+		.run(new Date(Date.now() + 60_000).toISOString())
+	const batch = vi.spyOn(args.env.APP_DB, 'batch')
+	const pending = deleteIntegration(args)
+	await vi.waitFor(() => expect(batch).toHaveBeenCalled())
+	expect(connections()).toHaveLength(1)
+	expect(calls).toHaveLength(0)
+	await persistIntegrationTokens({
+		...args,
+		accessToken: 'rotated-access',
+		refreshToken: 'rotated-refresh',
+		refreshPolicy: 'required',
+		refreshLeaseId: 'working',
+		audit: null,
+	})
+	sqlite.exec(
+		'UPDATE user_integrations SET token_refresh_lease_id = NULL, token_refresh_lease_expires_at = NULL',
+	)
+	expect(await pending).toBe(true)
+	expect(calls).toHaveLength(1)
+	expect(new URLSearchParams(String(calls[0]!.init.body)).get('token')).toBe(
+		'rotated-refresh',
+	)
+	expect(await details()).toMatchObject({
+		upstreamRevocation: 'token_invalidated',
+	})
+})
+
+test('an abandoned refresh cannot block deletion or confirm a successor was revoked', async () => {
+	const { sqlite, calls, args, connections, details } = await setup()
+	vi.useFakeTimers()
+	sqlite
+		.prepare(`UPDATE user_integrations SET token_refresh_lease_id = 'lost',
+		token_refresh_lease_expires_at = ?`)
+		.run(new Date(Date.now() + 60_000).toISOString())
+	const pending = deleteIntegration(args)
+	await vi.advanceTimersByTimeAsync(35_000)
+	expect(await pending).toBe(true)
+	expect(connections()).toEqual([])
+	expect(calls).toHaveLength(1)
+	expect(await details()).toMatchObject({
+		upstreamRevocation: 'unconfirmed',
+		upstreamStatus: 200,
+	})
 })
 
 test('a replaced platform client never supplies a secret to the old client', async () => {
@@ -240,7 +321,7 @@ test('refresh-only revocation uses only the removed refresh token and Basic auth
 	expect(init).toMatchObject({ method: 'POST', redirect: 'manual' })
 	const headers = new Headers(init.headers)
 	expect(headers.get('Authorization')).toBe(
-		'Basic ' + btoa('fixture-id:fixture-secret+&'),
+		'Basic ' + btoa('tenant%3Aclient:s%2B1'),
 	)
 	expect(headers.get('Content-Type')).toBe('application/x-www-form-urlencoded')
 	expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({
@@ -249,7 +330,7 @@ test('refresh-only revocation uses only the removed refresh token and Basic auth
 	})
 	const row = await details()
 	expect(row).toMatchObject({
-		upstreamRevocation: 'revoked',
+		upstreamRevocation: 'token_invalidated',
 		upstreamStatus: 200,
 	})
 	expect(JSON.stringify(row)).not.toContain('fixture-')

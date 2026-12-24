@@ -317,14 +317,20 @@ function onboardingMcpServerHostsMatch(left: string, right: string): boolean {
 	}
 }
 
+// Match old installations by exact endpoint even when the workspace chose
+// its own name. New connections only use the current preset URL.
+const previousEndpoints = new Map([
+	['https://mcp.atlassian.com/v1/mcp/authv2', hostedMcpPresets.atlassian.url],
+	['https://mcp.monday.com/sse', hostedMcpPresets.monday.url],
+])
+
 export function matchOnboardingFeaturedMcpServer(
 	setting: { name: string; url: string },
 	option: Pick<OnboardingFeaturedMcpServerOption, 'name' | 'url'>,
 ): boolean {
-	if (
-		normalizeOnboardingMcpServerUrl(setting.url) ===
-		normalizeOnboardingMcpServerUrl(option.url)
-	) {
+	const saved = normalizeOnboardingMcpServerUrl(setting.url)
+	const current = normalizeOnboardingMcpServerUrl(option.url)
+	if (saved === current || previousEndpoints.get(saved) === current) {
 		return true
 	}
 	// Name alone is not enough: a custom server named "linear" with some

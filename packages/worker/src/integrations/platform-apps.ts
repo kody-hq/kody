@@ -377,6 +377,15 @@ export async function upsertPlatformOauthApp(input: {
 		input.app.tokenOptions === undefined
 			? parsePlatformTokenOptions(existing?.token_options_json)
 			: input.app.tokenOptions
+	if (
+		input.app.tokenOptions === undefined &&
+		existing?.token_options_json != null &&
+		tokenOptions == null
+	) {
+		throw new PlatformOauthAppValidationError(
+			'Cannot preserve invalid platform token options. Replace or clear them explicitly.',
+		)
+	}
 	let tokenOptionsJson: string | null = null
 	if (tokenOptions != null) {
 		const result = platformTokenOptionsSchema.safeParse(tokenOptions)
@@ -417,7 +426,10 @@ export async function upsertPlatformOauthApp(input: {
 				: input.app.usePkce
 					? 1
 					: 0
-	await input.db
+	// Validate and save the same snapshot. A missing row has a null revision,
+	// so a stale update cannot recreate a renamed/deleted app. Compare the
+	// policy too, even when two saves have the same millisecond timestamp.
+	const write = await input.db
 		.prepare(
 			`INSERT INTO platform_oauth_apps (
 				slug, provider, label, description, client_id,
@@ -428,7 +440,8 @@ export async function upsertPlatformOauthApp(input: {
 				default_scopes_json, required_hosts_json, auth_failure_detection_json, token_options_json,
 				enabled, visibility,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE (SELECT updated_at FROM platform_oauth_apps WHERE slug = ?) IS ?
 			ON CONFLICT(slug)
 			DO UPDATE SET
 				provider = excluded.provider,
@@ -452,7 +465,8 @@ export async function upsertPlatformOauthApp(input: {
 				token_options_json = excluded.token_options_json,
 				enabled = excluded.enabled,
 				visibility = excluded.visibility,
-				updated_at = excluded.updated_at`,
+				updated_at = excluded.updated_at
+			WHERE platform_oauth_apps.token_options_json IS ?`,
 		)
 		.bind(
 			slug,
@@ -493,8 +507,16 @@ export async function upsertPlatformOauthApp(input: {
 			visibility,
 			existing?.created_at ?? now,
 			now,
+			slug,
+			existing?.updated_at ?? null,
+			existing?.token_options_json ?? null,
 		)
 		.run()
+	if (!write.meta.changes) {
+		throw new PlatformOauthAppValidationError(
+			'The platform app changed while saving. Reload the registration and retry.',
+		)
+	}
 
 	const saved = await getPlatformOauthAppBySlug({
 		db: input.db,

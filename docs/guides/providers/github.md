@@ -18,6 +18,10 @@ to use Kody's built-in OAuth app. Choose your Kody workspace, review the
 permissions, then authorize the intended account on GitHub. You can
 [verify the connection](#verify) without creating your own OAuth App.
 
+The built-in link works when Kody has published and enabled the GitHub app. If
+you see a form for a client ID, use the fine-grained token or your own OAuth App
+instead.
+
 Check the `repo` permission carefully. It includes write access to private
 repositories. For read-only access or a specific set of repositories,
 [create a fine-grained token](#create-a-token). You can also

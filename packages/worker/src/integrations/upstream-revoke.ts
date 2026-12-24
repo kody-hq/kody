@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { oauthBasicAuthorization } from './oauth-token-exchange.ts'
 import { platformTokenEndpoint } from './platform-token-options.ts'
 import type { PlatformOauthApp } from './platform-apps.ts'
 /**
@@ -117,7 +118,10 @@ async function revokeRfc7009(input: {
 		body.set('client_id', input.app.clientId)
 		body.set('client_secret', input.clientSecret)
 	} else if (input.clientSecret) {
-		headers.Authorization = basicAuth(input.app.clientId, input.clientSecret)
+		headers.Authorization = oauthBasicAuthorization(
+			input.app.clientId,
+			input.clientSecret,
+		)
 	} else {
 		body.set('client_id', input.app.clientId)
 	}
@@ -128,8 +132,8 @@ async function revokeRfc7009(input: {
 		body,
 		signal: AbortSignal.timeout(revokeTimeoutMs),
 	})
-	// For configured built-ins, require the RFC 7009 completion status.
-	// A 202 only says the provider accepted the request.
+	// RFC 7009 confirms only that the submitted token is now invalid. It
+	// cannot establish whether any other tokens for the grant remain live.
 	if (input.clientAuth) {
 		await response.body?.cancel()
 		return {

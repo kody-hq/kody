@@ -358,11 +358,20 @@ export async function resolveUserOauthAppClientSecret(input: {
 	)
 }
 
+// Built-in disconnect audit outcomes are separate from the public
+// member-connection revoke API.
+type DisconnectRevocation =
+	| UpstreamRevokeResult
+	| {
+			outcome: 'token_invalidated' | 'unconfirmed'
+			status: number | null
+	  }
+
 /** Only a deliberate disconnect ends the grant. Credential moves use the repo directly. */
 export async function disconnectIntegrationConnection(input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'SECRET_STORE_KEY'>>
 	existing: JoinedIntegration
-}): Promise<{ deleted: boolean; upstream?: UpstreamRevokeResult }> {
+}): Promise<{ deleted: boolean; upstream?: DisconnectRevocation }> {
 	const { env, existing } = input
 	const { userId, name, credentialId } = existing.connection
 	const db = env.APP_DB
@@ -380,6 +389,7 @@ export async function disconnectIntegrationConnection(input: {
 		name,
 		credentialId,
 		platformAppSlug: app.slug,
+		grantVersion: existing.grantVersion,
 	})
 	if (!removed) return { deleted: false }
 
@@ -418,6 +428,17 @@ export async function disconnectIntegrationConnection(input: {
 				? 'refresh_token'
 				: 'access_token',
 		})
+		// RFC 7009 also returns 200 for an obsolete token. With an unfinished
+		// refresh the provider may have already issued a live successor.
+		if (upstream.outcome === 'revoked') {
+			return {
+				deleted: true,
+				upstream: {
+					outcome: removed.refreshPending ? 'unconfirmed' : 'token_invalidated',
+					status: upstream.status,
+				},
+			}
+		}
 		return { deleted: true, upstream }
 	} catch {
 		reportHandledError(

@@ -48,7 +48,7 @@ test.each([
 ])(
 	'new %s connections use the current endpoint and existing ones still count',
 	(name, url, previous) => {
-		const existing = remotes([['current', name, previous]], {
+		const existing = remotes([['current', 'my-workspace', previous + '/']], {
 			current: readyStatus,
 		})
 		expect(
@@ -57,6 +57,12 @@ test.each([
 			),
 		).toMatchObject({ url, serverId: 'current', connected: true })
 		expect(listOnboardingCustomMcpServers(existing)).toEqual([])
+		expect(
+			matchOnboardingFeaturedMcpServer(
+				{ name: 'my-workspace', url: previous + '/different' },
+				{ name, url },
+			),
+		).toBe(false)
 	},
 )
 

@@ -26,8 +26,12 @@ workflow. A rendered app is not proof of authenticated access.
    `search({ entity: "integration:{id}" })` or
    `search({ entity: "secret:{id}" })` to inspect one. If missing, check
    `integrationPlatformAppList` for a built-in app with the required access.
-   Send the [built-in connect link](./oauth.md) when one fits and wait for the
-   user to authorize. For API keys and PATs, follow
+   When one fits, send the user
+   `https://kody.codes/connect/oauth?provider=<slug>&platform=<slug>`. Use the
+   selected app's slug in both places. Append `&org=<destination>` with the
+   workspace slug for a team. If the list is empty or no app fits, use the
+   [team app or custom OAuth setup](./oauth.md). Wait for the user to authorize
+   before testing. For API keys and PATs, follow
    [Secret-backed integrations](./secret-backed-integration.md).
 3. Run a small authenticated read from the intended API, with the same token
    kind, scopes, hosts, and placement the package will use. A Slack `auth.test`

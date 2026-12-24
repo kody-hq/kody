@@ -56,6 +56,7 @@ type JoinedIntegrationRow = NullablePrefixed<UserOauthAppRow, 'a_'> &
 	NullablePrefixed<PlatformOauthAppRow, 'p_'> & {
 		user_id: string
 		connection_id: string
+		oauth_grant_version: number
 		connection_name: string
 		app_slug: string | null
 		platform_app_slug: string | null
@@ -157,6 +158,7 @@ const joinedSelectColumns = `
 	p.created_at AS p_created_at,
 	p.updated_at AS p_updated_at,
 	i.id AS connection_id,
+	i.oauth_grant_version,
 	i.name AS connection_name,
 	i.app_slug AS app_slug,
 	i.platform_app_slug AS platform_app_slug,
@@ -815,38 +817,75 @@ export async function deletePlatformConnectionForRevoke(input: {
 	name: string
 	credentialId: string
 	platformAppSlug: string
+	grantVersion: number
 }) {
-	const row = `FROM user_integrations
+	const grant = `FROM user_integrations
 		WHERE user_id = ? AND name = ? AND id = ? AND platform_app_slug = ?
-		AND app_slug IS NULL${andLiveDeletedAtSql()}`
-	const bindings = [
+		AND app_slug IS NULL AND oauth_grant_version = ?${andLiveDeletedAtSql()}`
+	const grantBindings = [
 		input.userId,
 		input.name,
 		input.credentialId,
 		input.platformAppSlug,
+		input.grantVersion,
 	]
-	const results = await input.db.batch<{
-		access_token_encrypted: string | null
-		refresh_token_encrypted: string | null
-	}>([
-		...credentialGrantCleanupStatements(input.db, {
-			ownerId: input.userId,
-			credentialIdSql: `SELECT id ${row}`,
-			credentialIdBindings: bindings,
-		}),
-		input.db
-			.prepare(
-				`DELETE ${row} RETURNING access_token_encrypted, refresh_token_encrypted`,
-			)
-			.bind(...bindings),
-	])
-	const removed = results.at(-1)?.results[0]
-	return removed
-		? {
+	// Let a refresh already at the provider save its successor token first.
+	// The batch checks the lease again so another refresh cannot race the
+	// delete. A lost lease holder must not indefinitely block local removal.
+	const deadline = Date.now() + 32_000
+	let delayMs = 250
+	for (;;) {
+		const now = new Date()
+		const force = now.getTime() >= deadline
+		const row = force
+			? grant
+			: `${grant} AND (token_refresh_lease_id IS NULL
+			OR token_refresh_lease_expires_at IS NULL OR token_refresh_lease_expires_at <= ?)`
+		const bindings = force
+			? grantBindings
+			: [...grantBindings, now.toISOString()]
+		const results = await input.db.batch<{
+			access_token_encrypted: string | null
+			refresh_token_encrypted: string | null
+			refresh_pending: number
+		}>([
+			...credentialGrantCleanupStatements(input.db, {
+				ownerId: input.userId,
+				credentialIdSql: `SELECT id ${row}`,
+				credentialIdBindings: bindings,
+			}),
+			input.db
+				.prepare(
+					`DELETE ${row} RETURNING access_token_encrypted, refresh_token_encrypted,
+						token_refresh_lease_id IS NOT NULL AS refresh_pending`,
+				)
+				.bind(...bindings),
+		])
+		const removed = results.at(-1)?.results[0]
+		if (removed)
+			return {
 				accessTokenEncrypted: removed.access_token_encrypted,
 				refreshTokenEncrypted: removed.refresh_token_encrypted,
+				refreshPending: removed.refresh_pending === 1,
 			}
-		: null
+		if (force) return null
+		// Poll only the lease while it is held. Reconnects change the grant
+		// version, so neither the wait nor cleanup can follow a replacement.
+		for (;;) {
+			const current = await input.db
+				.prepare(`SELECT token_refresh_lease_expires_at AS expires ${grant}`)
+				.bind(...grantBindings)
+				.first<{ expires: string | null }>()
+			if (!current) return null
+			const remaining =
+				Math.min(deadline, Date.parse(current.expires ?? '')) - Date.now()
+			if (!(remaining > 0)) break
+			await new Promise((resolve) =>
+				setTimeout(resolve, Math.min(delayMs, remaining)),
+			)
+			delayMs = Math.min(delayMs * 2, 2000)
+		}
+	}
 }
 
 type PendingIntegrationCredentialIdRequest = {
@@ -1667,6 +1706,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 	if (row.platform_app_slug != null && row.p_slug != null) {
 		return {
 			lane: 'platform',
+			grantVersion: row.oauth_grant_version,
 			app: mapPlatformOauthAppRow({
 				slug: row.p_slug,
 				provider: row.p_provider ?? row.p_slug,

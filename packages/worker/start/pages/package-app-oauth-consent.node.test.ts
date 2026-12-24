@@ -277,7 +277,19 @@ test('ambiguous OAuth choices stay visible and require an explicit pick', async 
 	expect(body).not.toContain('Choose another credential')
 	expect(html.match(/<input\b[^>]*type="radio"[^>]*>/g)).toHaveLength(2)
 	expect(html).not.toMatch(/<input\b[^>]*type="radio"[^>]*checked/)
-	expect(approveButtonOf(html)).toContain('disabled=""')
+	expect(approveButtonOf(html)).not.toContain('disabled=""')
+	expect(
+		html
+			.match(/<input\b[^>]*type="radio"[^>]*>/g)
+			?.every(
+				(input) =>
+					input.includes('required=""') &&
+					input.includes('form="package-app-oauth-consent-form"'),
+			),
+	).toBe(true)
+	expect(html.match(/<button\b[^>]*value="deny"[^>]*>/)?.[0]).toMatch(
+		/formnovalidate/i,
+	)
 })
 
 test('package-app consent starts a new optional executor need unchecked', async () => {
