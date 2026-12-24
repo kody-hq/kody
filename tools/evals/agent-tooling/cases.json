@@ -46,6 +46,7 @@
 			"id": "edit-doc",
 			"prompt": "In docs/contributing/blog.md, add one sentence at the end of the first paragraph saying that drafts need a second reader. Format the file with the repo's formatter and run the docs checks. Don't commit.",
 			"verify": [
+				["grep", "-Eiq", "second[ -]reader", "docs/contributing/blog.md"],
 				["node_modules/.bin/oxfmt", "--check", "docs/contributing/blog.md"]
 			]
 		},

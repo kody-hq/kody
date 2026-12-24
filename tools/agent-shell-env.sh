@@ -6,7 +6,8 @@
 major=$(cat "$CLAUDE_PROJECT_DIR/.nvmrc")
 bin=$(ls -d "${NVM_DIR:-$HOME/.nvm}/versions/node/v$major."*/bin 2>/dev/null | sort -V | tail -n 1)
 if [ -n "$bin" ]; then
-	printf 'export PATH="%s:$PATH"\n' "$bin" >>"$CLAUDE_ENV_FILE"
+	quoted=$(printf '%s' "$bin" | sed "s/'/'\\\\''/g")
+	printf "export PATH='%s':\"\$PATH\"\n" "$quoted" >>"$CLAUDE_ENV_FILE"
 fi
 
 # zsh aborts a command when an unquoted glob such as --include=*.ts matches

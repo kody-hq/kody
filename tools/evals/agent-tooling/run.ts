@@ -50,6 +50,10 @@ const outputDir = path.join(
 	new Date().toISOString().replaceAll(':', '-'),
 )
 mkdirSync(outputDir, { recursive: true })
+lockCheckouts()
+// This script needs the Node version the sessions may fail to select, so they
+// run without its directory on PATH. Find `claude` first: it may live there too.
+const claudeBin = (await run('which', ['claude'])).stdout.trim()
 
 const queue = selected.flatMap((evalCase) =>
 	Array.from({ length: Number(values.trials) }, (_, index) => ({
@@ -97,6 +101,26 @@ async function commitUnderTest() {
 	}
 }
 
+/** Two runs at once would reset each other's checkouts. */
+function lockCheckouts() {
+	const lock = path.join(checkoutsDir, 'lock')
+	mkdirSync(checkoutsDir, { recursive: true })
+	if (existsSync(lock) && isRunning(Number(readFileSync(lock, 'utf8')))) {
+		throw new Error(`Another eval run is using ${checkoutsDir}.`)
+	}
+	rmSync(lock, { force: true })
+	writeFileSync(lock, String(process.pid), { flag: 'wx' })
+	process.on('exit', () => rmSync(lock, { force: true }))
+}
+
+function isRunning(pid: number) {
+	try {
+		return process.kill(pid, 0)
+	} catch {
+		return false
+	}
+}
+
 /** Checkouts keep `node_modules` between trials and have no remote to push to. */
 async function resetCheckout(checkout: string) {
 	if (!existsSync(path.join(checkout, '.git'))) {
@@ -105,7 +129,7 @@ async function resetCheckout(checkout: string) {
 	}
 	await git(checkout, 'fetch', '--quiet', '--depth=1', rootDir, commit)
 	await git(checkout, 'checkout', '--quiet', '--force', '-B', 'eval', commit)
-	await git(checkout, 'clean', '-fdq')
+	await git(checkout, 'clean', '-fdxq', '--exclude=node_modules')
 
 	const stamp = path.join(checkout, 'node_modules/.eval-lockfile')
 	const lockfile = readFileSync(path.join(rootDir, 'package-lock.json'), 'utf8')
@@ -157,14 +181,13 @@ function runClaude(cwd: string, prompt: string) {
 		'--print',
 		prompt,
 	]
-	// This script needs the Node version the sessions may fail to select.
 	const nodeBin = path.dirname(process.execPath)
 	const searchPath = (process.env.PATH ?? '')
 		.split(path.delimiter)
 		.filter((entry) => entry !== nodeBin)
 		.join(path.delimiter)
 	return new Promise<string>((resolve, reject) => {
-		const child = spawn('claude', args, {
+		const child = spawn(claudeBin, args, {
 			cwd,
 			env: { ...process.env, PATH: searchPath },
 			stdio: ['ignore', 'pipe', 'inherit'],
