@@ -147,8 +147,7 @@ export function AdminUserAccountModeration(props: {
 				<Dialog
 					open
 					role="alertdialog"
-					flush
-					aria-label="Delete account"
+					title={<>Delete @{props.username}?</>}
 					size="lg"
 					data-testid="admin-delete-account-dialog"
 					onClose={closeDialog}
@@ -161,9 +160,6 @@ export function AdminUserAccountModeration(props: {
 							deletion.mutate({ typedHandle, acknowledged })
 						}}
 					>
-						<h3 id="admin-delete-account-title" css={deleteDialogTitleCss}>
-							Delete @{props.username}?
-						</h3>
 						<p css={{ margin: 0, color: colors.textMuted }}>
 							This permanently deletes the account and frees the handle.
 							Organizations this person does not solely own stay, including
@@ -259,13 +255,4 @@ const acknowledgeCss: CSSObject = {
 const deleteDialogFormCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.md,
-	padding: spacing.lg,
-}
-
-const deleteDialogTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
 }

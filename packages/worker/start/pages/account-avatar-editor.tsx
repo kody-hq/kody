@@ -615,7 +615,7 @@ const editorCopyCss: CSSObject = {
 
 const editorTitleCss: CSSObject = {
 	margin: 0,
-	fontSize: '1.2rem',
+	fontSize: 'var(--dialog-title-size, 1.2rem)',
 	fontWeight: 720,
 	letterSpacing: '-0.014em',
 	lineHeight: 1.2,

@@ -167,6 +167,9 @@ const popupCss = {
 	boxSizing: 'border-box',
 	maxHeight: 'calc(100dvh - 32px)',
 	overflowY: 'auto',
+	// The popup renders outside the app frame, so it sets its own text scale.
+	fontSize: 'var(--dialog-font-size, inherit)',
+	lineHeight: 1.5,
 	color: colors.text,
 	background: colors.surface,
 	border: `1px solid ${colors.border}`,
