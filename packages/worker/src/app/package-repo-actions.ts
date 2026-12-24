@@ -106,6 +106,7 @@ export function buildPackageRepoActions(input: {
 				? {
 						listingId: null,
 						source: { username: input.username, kodyId: input.kodyId },
+						...(input.viewerIsOwner ? { viewerIsOwner: true } : {}),
 						trusted: false,
 						loggedIn: true,
 						loginHref: routes.login.href(null, {

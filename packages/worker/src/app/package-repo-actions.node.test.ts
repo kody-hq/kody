@@ -126,6 +126,22 @@ test('owners get publish and open app actions but never fork', () => {
 	})
 })
 
+test("a fork of the viewer's own unlisted package is marked as the owner's", () => {
+	const input = {
+		...base,
+		listing: null,
+		loggedIn: true,
+		viewerCanForkSource: true,
+	}
+	expect(
+		buildPackageRepoActions({ ...input, viewerIsOwner: true }).fork,
+	).toMatchObject({ listingId: null, viewerIsOwner: true })
+	// A reader who is not the owner keeps Fork as the page's main action.
+	expect(buildPackageRepoActions(input).fork).not.toHaveProperty(
+		'viewerIsOwner',
+	)
+})
+
 test('owner actions stay hidden without a fresh owner projection', () => {
 	const actions = buildPackageRepoActions({
 		...base,
