@@ -180,7 +180,7 @@ function McpServerUsageForm(props: {
 					data-testid="save-mcp-server-usage"
 					disabled={saving}
 					onClick={onSave}
-					variant="primary"
+					variant="secondary"
 					mobileFullWidth
 				>
 					{saving ? 'Saving…' : 'Save usage'}
@@ -338,6 +338,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onOAuthClientRemove,
 	} = props
 	const host = hostFromUrl(server.url)
+	const needsAuthorization = Boolean(
+		server.authUrl && server.state === 'authenticating',
+	)
+	// One solid button per view: an Authorize or Approve step outranks Reconnect.
+	const stepIsPrimary =
+		needsAuthorization ||
+		Boolean(packageApproval && !packageApproval.alreadyGranted)
 	return (
 		<section aria-label={`${server.name} details`} css={recordBodyCss}>
 			<header
@@ -414,7 +421,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</div>
 			) : null}
 
-			{server.authUrl && server.state === 'authenticating' ? (
+			{server.authUrl && needsAuthorization ? (
 				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
 					<p css={{ margin: 0, color: colors.text }}>
 						Authorization needed. Approve access before this server&apos;s tools
@@ -501,7 +508,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					type="button"
 					disabled={isMutating}
 					onClick={onReconnect}
-					variant="primary"
+					variant={stepIsPrimary ? 'secondary' : 'primary'}
 					mobileFullWidth
 				>
 					Reconnect

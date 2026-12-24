@@ -397,7 +397,13 @@ export function AccountMcpServersPage({
 								mcpServersRoute.buildNewHref(getCurrentSearch(), currentHref),
 							)
 						}}
-						variant="primary"
+						// An open record has its own solid button: the form's submit,
+						// or the server's Reconnect.
+						variant={
+							selection.isCreating || selection.selectedId
+								? 'secondary'
+								: 'primary'
+						}
 					>
 						Add server
 					</Button>
