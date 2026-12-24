@@ -179,7 +179,7 @@ const stackCss = { display: 'grid', gap: spacing.md, minWidth: 0 } as const
 
 const titleCss = {
 	margin: 0,
-	fontSize: '1.2rem',
+	fontSize: 'var(--dialog-title-size, 1.2rem)',
 	fontWeight: 720,
 	letterSpacing: '-0.014em',
 	lineHeight: 1.2,
@@ -187,7 +187,7 @@ const titleCss = {
 
 const descriptionCss = {
 	margin: 0,
-	fontSize: '0.92rem',
+	fontSize: 'var(--dialog-description-size, 0.92rem)',
 	color: colors.textMuted,
 } as const
 
