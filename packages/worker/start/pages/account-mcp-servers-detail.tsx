@@ -244,6 +244,9 @@ export type McpServerDetailProps = {
 	/** The server's read-only view, where Close and Escape return. */
 	closeHref: string
 	deleteArmed: boolean
+	/** The remove request for this server is in flight. */
+	deleting: boolean
+	oauthClientSaving: boolean
 	onDeleteArm: () => void
 	onDeleteReset: () => void
 	onUsageDraftChange: (draft: McpServerUsageDraft) => void
@@ -321,6 +324,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		isMutating,
 		closeHref,
 		deleteArmed,
+		deleting,
+		oauthClientSaving,
 		onDeleteArm,
 		onDeleteReset,
 		onUsageDraftChange,
@@ -486,6 +491,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				key={server.id}
 				server={server}
 				isMutating={isMutating}
+				saving={oauthClientSaving}
 				onSave={onOAuthClientSave}
 				onRemove={onOAuthClientRemove}
 			/>
@@ -523,13 +529,18 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					disabled={isMutating}
 					variant="danger"
 					mobileFullWidth
+					title={
+						deleteArmed
+							? `Click again to remove ${server.name}. Packages and agents lose its tools.`
+							: `Remove ${server.name} and its tools from this workspace.`
+					}
 					onBlur={onDeleteReset}
 					onClick={() => {
 						if (deleteArmed) onDelete()
 						else onDeleteArm()
 					}}
 				>
-					{deleteArmed ? 'Confirm remove' : 'Remove'}
+					{deleting ? 'Removing…' : deleteArmed ? 'Confirm remove' : 'Remove'}
 				</Button>
 				<RecordCloseAction href={closeHref} />
 			</div>

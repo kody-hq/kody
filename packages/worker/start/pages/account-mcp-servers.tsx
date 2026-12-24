@@ -573,6 +573,12 @@ export function AccountMcpServersPage({
 								isMutating,
 								closeHref: mcpServerViewHref(server.id, currentHref),
 								deleteArmed,
+								deleting:
+									deleteMutation.isPending &&
+									deleteMutation.variables?.id === server.id,
+								oauthClientSaving:
+									oauthMutation.isPending &&
+									oauthMutation.variables?.id === server.id,
 								onDeleteArm: () => setDeleteArmed(true),
 								onDeleteReset: () => setDeleteArmed(false),
 								onUsageDraftChange: (draft) => {
@@ -671,9 +677,12 @@ export function AccountMcpServersPage({
 												orgSlug: orgSlug ?? undefined,
 												id: server.id,
 											}),
-										successMessage: () => 'Removed MCP server.',
+										// The list this returns to remounts the page, so an
+										// inline message would never be seen; use a toast.
+										successMessage: () => null,
 										failureMessage: 'Unable to remove MCP server.',
 										afterSuccess: () => {
+											toast.success(`Removed MCP server ${server.name}.`)
 											navigate(
 												mcpServersRoute.buildListHref(
 													getCurrentSearch(),

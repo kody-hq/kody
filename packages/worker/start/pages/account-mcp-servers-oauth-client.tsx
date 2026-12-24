@@ -25,11 +25,14 @@ export type McpServerOAuthClientInput = {
 export function McpServerOAuthClientSection({
 	server,
 	isMutating,
+	saving,
 	onSave,
 	onRemove,
 }: {
 	server: McpServerListItem
 	isMutating: boolean
+	/** This server's OAuth client save is in flight (not any other action). */
+	saving: boolean
 	onSave: (client: McpServerOAuthClientInput) => Promise<boolean>
 	onRemove: () => void
 }) {
@@ -168,7 +171,7 @@ export function McpServerOAuthClientSection({
 							disabled={isMutating || !clientId.trim() || !clientSecret.trim()}
 							variant="primary"
 						>
-							{isMutating
+							{saving
 								? 'Saving…'
 								: configured
 									? 'Replace OAuth client'
