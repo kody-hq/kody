@@ -72,6 +72,27 @@ export const selfServeExperiments = [
 		docsSlug: 'mcp-events',
 		stage: 'Draft MCP extension: webhook delivery only.',
 	},
+	{
+		id: 'files',
+		flagKey: 'files-workspace',
+		title: 'Files',
+		summary:
+			'Keep documents, pages, spreadsheets and folders in your workspace. You and your agents can edit them, comment and see who else is there, with agent tools for every file.',
+		docsSlug: 'files',
+		stage:
+			'Early access. Public share links also need Files turned on for the whole workspace. Turning Files off keeps your stored files, which still count toward the workspace’s storage.',
+		orgSection: 'files',
+	},
+	{
+		id: 'mcp-tasks',
+		flagKey: 'mcp-tasks',
+		title: 'MCP Tasks',
+		summary:
+			'Let a compatible MCP client start a long execute call as a task and poll for the result instead of waiting on one request.',
+		docsSlug: 'mcp-tasks',
+		stage:
+			'Compatibility pilot: cloud execute only, for OAuth clients that declare MCP Tasks.',
+	},
 ] as const satisfies ReadonlyArray<SelfServeExperiment>
 
 export type SelfServeExperimentId = (typeof selfServeExperiments)[number]['id']
@@ -110,8 +131,6 @@ export const selfServeExperimentIds = selfServeExperiments.map(
 export const notSelfServeExperimentFlags: Partial<
 	Record<FeatureFlagKey, string>
 > = {
-	'files-workspace':
-		'Architecture review and controlled experimenter rollout are required before self-serve access.',
 	'ci-oidc-exchange':
 		'Gates a credential authority boundary (CI tokens become profile tokens), so orgs are enrolled deliberately rather than self-serve.',
 	'publish-offload':

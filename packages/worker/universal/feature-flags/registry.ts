@@ -74,6 +74,12 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 	defaultEnabled: boolean
 	globalOnly?: boolean
 	/**
+	 * On only through a per-user or per-org override. Audience, rollout, and
+	 * the experiments opt-in never enable it, and a disabled global row turns
+	 * it off for everyone, overrides included.
+	 */
+	optInOnly?: boolean
+	/**
 	 * Audience used when no global row exists, and as the first-insert
 	 * default when an operator enables the flag without an explicit
 	 * audience. Omit for `everyone`.
@@ -187,8 +193,9 @@ export const featureFlagDefinitions = [
 			'The MCP Tasks compatibility pilot ends or the extension is generally available.',
 		reviewBy: '2027-03-01',
 		defaultEnabled: false,
+		optInOnly: true,
 		description:
-			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Requires an explicit user override; global disable overrides all user opt-ins.',
+			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Self-serve experiment that requires a user or org override; global disable overrides every opt-in.',
 	},
 	{
 		key: 'execution-contexts',
@@ -344,6 +351,12 @@ export function isFeatureFlagKey(value: string): value is FeatureFlagKey {
 export function isGlobalOnlyFeatureFlag(key: string) {
 	return (
 		isFeatureFlagKey(key) && getFeatureFlagDefinition(key).globalOnly === true
+	)
+}
+
+export function isOptInOnlyFeatureFlag(key: string) {
+	return (
+		isFeatureFlagKey(key) && getFeatureFlagDefinition(key).optInOnly === true
 	)
 }
 

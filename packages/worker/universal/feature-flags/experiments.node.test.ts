@@ -58,6 +58,19 @@ test('every self-serve experiment has a served guide, a nav entry, and a docs/us
 	}
 })
 
+test('Files and MCP Tasks are in the self-serve catalog', () => {
+	expect(selfServeExperiments).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				id: 'files',
+				flagKey: 'files-workspace',
+				orgSection: 'files',
+			}),
+			expect.objectContaining({ id: 'mcp-tasks', flagKey: 'mcp-tasks' }),
+		]),
+	)
+})
+
 test('the execution contexts toggle also turns publish-offload on and off', () => {
 	const experiment = selfServeExperiments.find(
 		(entry) => entry.id === 'execution-contexts',

@@ -717,7 +717,7 @@ test('workspace file capabilities are hidden and denied when Files is off', asyn
 			assertCallerCanAccessCapability(callerContext, capability, {
 				featureFlags: disabledFlags,
 			}),
-		).rejects.toThrow(/files-workspace/)
+		).rejects.toThrow(/Files is an experiment that is off/)
 	}
 	expect(filtered.capabilityMap.example_open).toBeTruthy()
 })

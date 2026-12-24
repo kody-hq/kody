@@ -141,9 +141,9 @@ test('navigating into Trash after a mutation replaces an uncached pre-mutation p
 		const navigation = loadPageQuery(client, trash, false)
 		release([])
 		await Promise.all([preload, navigation])
-		expect(client.getQueryData(trash.queryKey)?.files).toEqual([
-			'newly trashed',
-		])
+		expect(client.getQueryData(trash.queryKey)).toMatchObject({
+			files: ['newly trashed'],
+		})
 	} finally {
 		client.clear()
 	}
@@ -171,9 +171,9 @@ test('a Files mutation does not reject an uncached navigation already loading', 
 		mocks.list.mockResolvedValueOnce(['after mutation'])
 		reject(new Error('The pre-mutation read failed'))
 		await settled
-		expect(client.getQueryData(folder.queryKey)?.files).toEqual([
-			'after mutation',
-		])
+		expect(client.getQueryData(folder.queryKey)).toMatchObject({
+			files: ['after mutation'],
+		})
 	} finally {
 		client.clear()
 	}
