@@ -301,6 +301,9 @@ export function Conversation({
 		)
 	const online = participants.filter((person) => person.online).length
 	const live = connection === 'live'
+	// A reader who can't post isn't counted. A green dot beside "0 online"
+	// says two things at once, so a live room with nobody counted says nothing.
+	const quiet = live && online === 0
 	const onInvite = () => setDialog('invite')
 	const [promptCopied, setPromptCopied] = useState(false)
 	const onBot = () => {
@@ -552,6 +555,7 @@ export function Conversation({
 								role="status"
 								css={{
 									...muted,
+									display: quiet ? 'none' : undefined,
 									fontSize: typography.fontSize.xs,
 									flexShrink: 0,
 									[narrowChat]: { paddingInlineStart: spacing.xs },
