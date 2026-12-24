@@ -394,6 +394,7 @@ const htmlLinkBridge = `<script>(() => {
 	}
 	function imageAssetPath(img) {
 		const current = typeof img.currentSrc === 'string' ? img.currentSrc : ''
+		if (/^data:/i.test(current)) return ''
 		if (current) {
 			for (const node of srcsetNodes(img)) {
 				const map = readSrcsetMap(node)
