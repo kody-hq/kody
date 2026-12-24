@@ -49,6 +49,22 @@ import {
 import { Checkbox } from '../components/choice-controls.tsx'
 
 const clampedCellCss = recordCellClamp(30)
+/**
+ * One line in the table. As a stacked card below 620px the text has room
+ * to wrap, so it gets two lines before the ellipsis instead of one.
+ */
+const twoLineCardCellCss = [
+	clampedCellCss,
+	{
+		'@container (max-width: 620px)': {
+			display: '-webkit-box',
+			WebkitBoxOrient: 'vertical' as const,
+			WebkitLineClamp: 2,
+			maxWidth: '100%',
+			whiteSpace: 'normal' as const,
+		},
+	},
+]
 
 const accountMemoriesExportPath = routes.accountMemoriesExport.href()
 const memoriesRoute = createListDetailLinks('/account/memories')
@@ -402,7 +418,7 @@ export function AccountMemoriesPage({
 										currentHref,
 									),
 							cells: {
-								subject: <span css={clampedCellCss}>{item.subject}</span>,
+								subject: <span css={twoLineCardCellCss}>{item.subject}</span>,
 								status: (
 									<span css={{ color: statusColor(item.status) }}>
 										{statusLabel(item.status)}
@@ -410,7 +426,7 @@ export function AccountMemoriesPage({
 								),
 								category: item.category ?? '—',
 								tags: <RecordChips items={item.tags} empty="—" />,
-								summary: <span css={clampedCellCss}>{item.summary}</span>,
+								summary: <span css={twoLineCardCellCss}>{item.summary}</span>,
 							},
 							values: {
 								subject: item.subject,
