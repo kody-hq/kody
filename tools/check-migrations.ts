@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -1072,41 +1072,70 @@ export async function resolveTrustedMigrationBase(
 	return firstParent && firstParent !== head ? firstParent : null
 }
 
+async function readTrustedMigrationFiles(ref: string) {
+	const migrationRoot = defaultMigrationsDir.replaceAll(path.sep, '/')
+	const listing = await gitOutput(
+		['ls-tree', '-rlz', ref, '--', migrationRoot],
+		{ trim: false },
+	)
+	if (listing === null) {
+		throw new Error(`Could not read migrations from trusted Git ref ${ref}.`)
+	}
+	// Read the SQL blobs independently of the ledger. A separate git show per
+	// migration can start hundreds of processes at once.
+	const blobs = listing
+		.split('\0')
+		.filter((line) => line.endsWith('.sql'))
+		.map((line) => {
+			const [, oid, length, file] =
+				/^[0-7]+ blob ([a-f0-9]+) +(\d+)\t(.+)$/s.exec(line) ?? []
+			if (
+				!oid ||
+				!length ||
+				!file ||
+				path.posix.dirname(file) !== migrationRoot
+			)
+				throw new Error(`Invalid migration entry at trusted Git ref ${ref}.`)
+			const size = Number(length)
+			return {
+				filename: path.posix.basename(file),
+				oid,
+				size,
+				header: `${oid} blob ${size}\n`,
+			}
+		})
+	if (!blobs.length) return []
+	// cat-file returns the header, exactly size bytes, and a separator LF.
+	// Decode each blob only after checking those byte boundaries.
+	const bytes = blobs.reduce(
+		(n, blob) => n + blob.header.length + blob.size + 1,
+		0,
+	)
+	const batch = execFileSync('git', ['cat-file', '--batch', '--buffer'], {
+		input: blobs.map(({ oid }) => oid + '\n').join(''),
+		maxBuffer: bytes,
+	})
+	let offset = 0
+	const files = blobs.map(({ filename, header, size }) => {
+		const start = offset + header.length
+		const end = start + size
+		if (batch.toString('utf8', offset, start) !== header || batch[end] !== 0x0a)
+			throw new Error(
+				`Could not read migration "${filename}" from trusted Git ref ${ref}.`,
+			)
+		offset = end + 1
+		return {
+			filename,
+			sha256: hashMigrationContent(batch.toString('utf8', start, end)),
+		}
+	})
+	return sortLedgerEntries(files)
+}
+
 export async function readTrustedMigrationHistory(
 	ref: string,
 ): Promise<TrustedMigrationHistory> {
-	const migrationRoot = defaultMigrationsDir.replaceAll(path.sep, '/')
-	const filenamesOutput = await gitOutput([
-		'ls-tree',
-		'-r',
-		'--name-only',
-		ref,
-		'--',
-		migrationRoot,
-	])
-	if (filenamesOutput === null) {
-		throw new Error(`Could not read migrations from trusted Git ref ${ref}.`)
-	}
-	const filenames = filenamesOutput
-		.split('\n')
-		.filter((filename) => filename.endsWith('.sql'))
-		.map((filename) => path.posix.basename(filename))
-		.sort()
-	const files = await Promise.all(
-		filenames.map(async (filename) => {
-			const content = await gitOutput(
-				['show', `${ref}:${migrationRoot}/${filename}`],
-				{ trim: false },
-			)
-			if (content === null) {
-				throw new Error(
-					`Could not read migration "${filename}" from trusted Git ref ${ref}.`,
-				)
-			}
-			return { filename, sha256: hashMigrationContent(content) }
-		}),
-	)
-
+	const files = await readTrustedMigrationFiles(ref)
 	const trustedLedger = await readTrustedMigrationLedger(ref)
 	const ledgerEntries = trustedLedger?.migrations ?? files
 	const ledgerBaselineSha256 = trustedLedger?.baselineSha256 ?? null
