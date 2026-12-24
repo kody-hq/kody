@@ -181,6 +181,38 @@ const fileDate = new Intl.DateTimeFormat('en-US', {
 	timeZone: 'UTC',
 })
 
+/**
+ * Version labels to the minute, in the viewer's time zone. Versions saved in
+ * the same minute keep their seconds so they can be told apart.
+ */
+function labelVersionTimes(
+	revisions: Array<{ id: string; createdAt: string }>,
+) {
+	const thisYear = new Date().getFullYear()
+	const format = (createdAt: string, seconds: boolean) => {
+		const date = new Date(createdAt)
+		return date.toLocaleString(undefined, {
+			month: 'short',
+			day: 'numeric',
+			year: date.getFullYear() === thisYear ? undefined : 'numeric',
+			hour: 'numeric',
+			minute: '2-digit',
+			second: seconds ? '2-digit' : undefined,
+		})
+	}
+	const perMinute = new Map<string, number>()
+	for (const { createdAt } of revisions) {
+		const minute = format(createdAt, false)
+		perMinute.set(minute, (perMinute.get(minute) ?? 0) + 1)
+	}
+	return new Map(
+		revisions.map(({ id, createdAt }) => {
+			const minute = format(createdAt, false)
+			return [id, perMinute.get(minute)! > 1 ? format(createdAt, true) : minute]
+		}),
+	)
+}
+
 // Dense explorer rows are a fixed 28px, so touch keeps the same height.
 const compactHeight = {
 	minHeight: 28,
@@ -489,6 +521,9 @@ export function FilesPage({
 			(olderHistory[selected.file.id] ? null : selected.file.historyCursor))
 		: null
 	const collaborationToolbar = useRef<HTMLDivElement | null>(null)
+	const versionTimes = historyOpen
+		? labelVersionTimes(historyRows)
+		: new Map<string, string>()
 	const collaboration =
 		!!selected &&
 		!historical &&
@@ -2747,26 +2782,35 @@ export function FilesPage({
 										<section
 											aria-label="Version history"
 											css={{
-												...panel,
-												marginBottom: spacing.md,
 												display: 'flex',
 												flexWrap: 'wrap',
-												alignItems: 'end',
+												alignItems: 'center',
 												gap: spacing.sm,
+												minWidth: 0,
+												paddingBlock: spacing.sm,
+												marginBottom: spacing.md,
+												borderBottom: `1px solid ${colors.border}`,
 											}}
 										>
 											<label
 												css={{
-													display: 'grid',
-													gap: spacing.xs,
+													display: 'flex',
+													alignItems: 'center',
+													gap: spacing.sm,
 													flex: '1 1 230px',
 													minWidth: 0,
-													maxWidth: 440,
-													fontSize: 12,
-													color: colors.textMuted,
+													maxWidth: 520,
 												}}
 											>
-												Version
+												<span
+													css={{
+														flexShrink: 0,
+														fontSize: typography.fontSize.sm,
+														fontWeight: typography.fontWeight.semibold,
+													}}
+												>
+													Version history
+												</span>
 												<Select
 													css={{
 														minWidth: 0,
@@ -2806,8 +2850,14 @@ export function FilesPage({
 														{dirty ? 'Current draft' : 'Current version'}
 													</option>
 													{[...historyRows].reverse().map((revision) => (
-														<option key={revision.id} value={revision.id}>
-															{new Date(revision.createdAt).toLocaleString()} ·{' '}
+														<option
+															key={revision.id}
+															value={revision.id}
+															title={new Date(
+																revision.createdAt,
+															).toLocaleString()}
+														>
+															{versionTimes.get(revision.id)} ·{' '}
 															{revision.author}
 														</option>
 													))}
@@ -2851,6 +2901,21 @@ export function FilesPage({
 													Load older versions
 												</Button>
 											)}
+											<Button
+												variant="ghost"
+												size="xs"
+												iconOnly
+												css={{ marginInlineStart: 'auto' }}
+												aria-label="Close version history"
+												title="Close version history"
+												disabled={busy}
+												onClick={() => {
+													setHistoryOpen(false)
+													setHistorical(null)
+												}}
+											>
+												{renderIcon('close', { size: '16px' })}
+											</Button>
 										</section>
 									)}
 									{conflict && (
