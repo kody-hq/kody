@@ -1,36 +1,22 @@
 /** @jsxImportSource @emotion/react */
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import { Dialog } from '../components/dialog.tsx'
+import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { deletePackage } from '#start/server/package-mutations'
 import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import type { CSSObject } from '@emotion/react'
-import {
-	useState,
-	useRef,
-	type FormEvent,
-	type ChangeEvent,
-	useCallback,
-} from 'react'
+import { useState, useRef, type FormEvent, type ChangeEvent } from 'react'
 
-import { writeClipboardText } from '#client/clipboard.ts'
 import { useRouter } from '@tanstack/react-router'
-import { Tooltip } from '../components/tooltip.tsx'
-import { renderIcon } from '../components/icon.tsx'
+import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ownerWorkspaceHref } from '#client/routes/account-rail.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import {
-	getAccentCalloutCss,
-	fieldDescriptionCss,
-} from '#universal/styles/style-primitives.ts'
+import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { accountActionsCss } from './account-management-components.tsx'
 import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import { Input } from '../components/input.tsx'
-
-const packageDeleteCopyTooltip = 'Copy'
-const packageDeleteCopyTooltipId = 'package-delete-copy-name-tooltip'
 
 export function AccountPackageDeleteDialog(props: {
 	ownerUsername: string
@@ -66,32 +52,7 @@ export function AccountPackageDeleteDialog(props: {
 	const capture = useSubmitterScope()
 	const router = useRouter()
 	const { session } = useShellData()
-	const busyRef = useRef(false),
-		mounted = useRef(false)
-	const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
-	const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-	const trackMounted = useCallback((node: HTMLDivElement | null) => {
-		if (!node) return
-		mounted.current = true
-		return () => {
-			mounted.current = false
-			clearTimeout(copyFeedbackTimer.current)
-		}
-	}, [])
-	function showCopyFeedback(message: string) {
-		setCopyFeedback(message)
-		clearTimeout(copyFeedbackTimer.current)
-		copyFeedbackTimer.current = setTimeout(() => setCopyFeedback(null), 2000)
-	}
-	async function copyName() {
-		try {
-			await writeClipboardText(props.packageDetail.name)
-			if (mounted.current) showCopyFeedback('Copied')
-		} catch {
-			if (mounted.current) showCopyFeedback('Copy failed')
-		}
-	}
-
+	const busyRef = useRef(false)
 	function closeDialog() {
 		if (busyRef.current) return
 		setConfirmation('')
@@ -149,7 +110,6 @@ export function AccountPackageDeleteDialog(props: {
 	return (
 		<>
 			<div
-				ref={trackMounted}
 				css={{ display: 'grid', gap: spacing.sm }}
 				data-testid="package-delete-controls"
 			>
@@ -173,60 +133,48 @@ export function AccountPackageDeleteDialog(props: {
 				<Dialog
 					open
 					role="alertdialog"
-					flush
-					aria-label={`Delete ${packageName}`}
+					title={`Delete ${packageName}?`}
 					size="md"
 					data-testid="package-delete-dialog"
 					onClose={closeDialog}
 				>
 					<form css={deleteDialogFormCss} onSubmit={handleDeleteSubmit}>
-						<h3 id="delete-package-title" css={deleteDialogTitleCss}>
-							Delete {packageName}
-							<Button
-								type="button"
-								variant="ghost"
-								size="xs"
-								iconOnly
-								// Copy feedback belongs to this button.
-								data-testid="package-delete-copy-name"
-								data-copy-prompt=""
-								data-copy-text={packageName}
-								data-copy-tooltip={copyFeedback ?? packageDeleteCopyTooltip}
-								aria-label="Copy package name"
-								aria-describedby={packageDeleteCopyTooltipId}
-								css={packageDeleteCopyButtonCss}
-								onClick={() => void copyName()}
+						<p css={deleteDialogConsequenceCss}>
+							This permanently deletes the package, its jobs, storage, secrets,
+							tokens, and public listing if it has one. Existing forks keep
+							their copies. You cannot undo this.
+						</p>
+						{/* The field comes before the copy button, so focus lands in it
+						    when the dialog opens. */}
+						<div css={deleteDialogFieldRowCss}>
+							<Field
+								label={
+									<>
+										Type{' '}
+										<strong css={deleteDialogNameCss}>{packageName}</strong> to
+										confirm
+									</>
+								}
 							>
-								{renderIcon('copy', { size: '0.85em' })}
-								<Tooltip id={packageDeleteCopyTooltipId}>
-									{copyFeedback ?? packageDeleteCopyTooltip}
-								</Tooltip>
-							</Button>
-							?
-						</h3>
-						<div
-							css={getAccentCalloutCss({
-								accentColor: colors.error,
-							})}
-						>
-							<p css={{ margin: 0 }}>
-								This cannot be undone. Type <strong>{packageName}</strong> to
-								confirm.
-							</p>
-						</div>
-						<Field label="Type the name of the package">
-							<Input
-								type="text"
-								name="confirmation"
-								data-testid="package-delete-confirmation"
-								autoComplete="off"
-								spellCheck={false}
-								required
-								placeholder={packageName}
-								value={confirmation}
-								onChange={updateConfirmation}
+								<Input
+									type="text"
+									name="confirmation"
+									size="sm"
+									data-testid="package-delete-confirmation"
+									autoComplete="off"
+									spellCheck={false}
+									required
+									placeholder={packageName}
+									value={confirmation}
+									onChange={updateConfirmation}
+								/>
+							</Field>
+							<CopyTextButton
+								value={packageName}
+								iconOnly
+								ariaLabel="Copy package name"
 							/>
-						</Field>
+						</div>
 						{error ? (
 							<p
 								role="alert"
@@ -239,9 +187,10 @@ export function AccountPackageDeleteDialog(props: {
 								{error}
 							</p>
 						) : null}
-						<div css={accountActionsCss}>
+						<DialogActions>
 							<Button
 								type="button"
+								size="sm"
 								disabled={isDeleting}
 								variant="secondary"
 								onClick={closeDialog}
@@ -250,13 +199,14 @@ export function AccountPackageDeleteDialog(props: {
 							</Button>
 							<Button
 								type="submit"
+								size="sm"
 								disabled={!canSubmit}
 								data-testid="package-delete-confirm"
 								variant="danger"
 							>
 								{isDeleting ? 'Deleting…' : 'Delete package'}
 							</Button>
-						</div>
+						</DialogActions>
 					</form>
 				</Dialog>
 			)}
@@ -267,20 +217,25 @@ export function AccountPackageDeleteDialog(props: {
 const deleteDialogFormCss = {
 	display: 'grid',
 	gap: spacing.md,
-	padding: spacing.lg,
 } satisfies CSSObject
 
-const deleteDialogTitleCss = {
+const deleteDialogConsequenceCss = {
 	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
-	overflowWrap: 'anywhere',
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+	lineHeight: 1.5,
 } satisfies CSSObject
 
-const packageDeleteCopyButtonCss = {
-	position: 'relative' as const,
-	verticalAlign: 'middle',
-	marginInlineStart: spacing.xs,
+const deleteDialogNameCss = {
+	overflowWrap: 'anywhere',
+	userSelect: 'all',
+} satisfies CSSObject
+
+const deleteDialogFieldRowCss = {
+	display: 'flex',
+	alignItems: 'end',
+	gap: spacing.xs,
+	'& > :not(button)': { flex: 1, minWidth: 0 },
+	// Centers the small copy button on the taller input beside it.
+	'& > button': { marginBottom: spacing.xs },
 } satisfies CSSObject
