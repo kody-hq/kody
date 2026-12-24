@@ -482,6 +482,10 @@ const primaryCellCss: CSSObject = {
 const rowLinkCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
+	// Bound the link to its cell so a clamped label inside it ellipsizes
+	// instead of painting over the next column.
+	maxWidth: '100%',
+	minWidth: 0,
 	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',
