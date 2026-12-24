@@ -450,6 +450,20 @@ export function FilesPage({
 	} | null>(null)
 	const [search, setSearch] = useState('')
 	const explorerRows = treeRows(data.files, search.trim(), collapsed)
+	const explorerQuery = search.trim().toLowerCase()
+	// Repositories load only while the row is open, so a closed row has nothing
+	// to match and stays out of search results unless its own name matches.
+	const packagesRowVisible =
+		!explorerQuery ||
+		'apps & packages'.includes(explorerQuery) ||
+		(packagesExpanded &&
+			(!packageDirectory.data ||
+				packageDirectory.data.packages.some(
+					(item) =>
+						item.canOpenDetail !== false &&
+						item.name.toLowerCase().includes(explorerQuery),
+				)))
+	const packagesListed = packagesExpanded && packagesRowVisible
 	const explorerSearch = useRef<HTMLInputElement>(null)
 	const [actionsOpen, setActionsOpen] = useState(false)
 	const [templateDestination, setTemplateDestination] = useState<{
@@ -2021,7 +2035,7 @@ export function FilesPage({
 									<div
 										data-system-directory="packages"
 										css={{
-											display: 'flex',
+											display: packagesRowVisible ? 'flex' : 'none',
 											alignItems: 'center',
 											borderRadius: 5,
 											background: showPackages ? hover : 'transparent',
@@ -2083,7 +2097,7 @@ export function FilesPage({
 											Apps &amp; Packages
 										</SiteLink>
 									</div>
-									{packagesExpanded && (
+									{packagesListed && (
 										<WorkspacePackages
 											orgSlug={data.orgSlug}
 											query={packageDirectory}
@@ -2109,8 +2123,7 @@ export function FilesPage({
 												'&:hover': { background: hover },
 											}}
 										>
-											{hasChildren ||
-											file.mediaType === workspaceDirectoryMediaType ? (
+											{hasChildren ? (
 												<Button
 													variant="secondary"
 													size="lg"
@@ -2136,7 +2149,8 @@ export function FilesPage({
 											<SiteLink
 												href={fileHref(file.id)}
 												aria-expanded={
-													file.mediaType === workspaceDirectoryMediaType
+													file.mediaType === workspaceDirectoryMediaType &&
+													hasChildren
 														? !collapsed.has(file.id)
 														: undefined
 												}
@@ -2209,9 +2223,13 @@ export function FilesPage({
 															iconButton,
 															{
 																flexShrink: 0,
-																opacity: 0,
-																'div:hover > &, &:focus-visible': {
-																	opacity: 1,
+																// Takes no room until it shows, so a long folder
+																// name runs as far as a file name does.
+																'div:not(:hover) > &:not(:focus-visible)': {
+																	width: 0,
+																	minWidth: 0,
+																	overflow: 'hidden',
+																	opacity: 0,
 																},
 															},
 														]}
@@ -2224,7 +2242,7 @@ export function FilesPage({
 												)}
 										</div>
 									))}
-									{explorerRows.length === 0 && !packagesExpanded && (
+									{explorerRows.length === 0 && !packagesListed && (
 										<WorkspaceFileStatus
 											message={
 												search.trim() ? 'No matching files.' : 'No files yet.'
