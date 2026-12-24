@@ -641,7 +641,8 @@ test('a delayed send leaves the next draft editable and a failed reaction rolls 
 			}),
 		)
 		for (const button of centers) {
-			expect(button.size).toBeGreaterThanOrEqual(44)
+			// A mouse gets 32px controls; the phone layout spec holds touch at 44px.
+			expect(button.size).toBeGreaterThanOrEqual(32)
 			expect(button.offset).toBeLessThanOrEqual(1)
 		}
 		await page.getByRole('button', { name: 'Send message' }).click()
