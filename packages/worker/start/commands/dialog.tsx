@@ -600,7 +600,10 @@ export function CommandDialog({
 								onClick={back}
 								aria-label="Close commands"
 							>
-								Esc
+								<span css={keyboardOnlyCss}>Esc</span>
+								<span css={touchOnlyCss}>
+									{renderIcon('close', { size: '14px' })}
+								</span>
 							</Button>
 						</div>
 						<div
@@ -921,6 +924,12 @@ function renderResultGroups(options: Array<ReactNode>, workspaceCount: number) {
 function scrollIntoNearest(node: HTMLElement | null) {
 	node?.scrollIntoView({ block: 'nearest' })
 }
+
+/** Shown only on touch-only devices, in place of a key name. */
+const touchOnlyCss = {
+	display: 'none',
+	'@media (hover: none) and (pointer: coarse)': { display: 'inline-flex' },
+} as const
 
 /** Hidden on touch-only devices, where there is no keyboard to use. */
 const keyboardOnlyCss = {
