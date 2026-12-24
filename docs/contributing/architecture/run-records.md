@@ -159,11 +159,12 @@ Enforced inside the DO on every `finishRun`, in small bounded batches:
   `(status, COALESCE(completed_at, updated_at))`); `status != ?` or `IN (...)`
   with `ORDER BY` scans. `retention-scan-bounds.workers.test.ts` fails when a
   pass, finish or keyed invocation exceeds a row budget.
-- **A finish rewrites only the indexes that changed.** Rows written cost 1,000
-  times as much as rows read, and SQLite rewrites every index whose column is in
-  `SET`. `upsertRun` first tries an update without the other indexed columns,
-  then falls back to the full one. `run-finish-row-writes.workers.test.ts` fails
-  when a newly indexed column is missing from its list.
+- **A normal finish rewrites only the `status` indexes.** Rows written cost
+  1,000 times as much as rows read, and SQLite rewrites every index whose column
+  is in `SET`. `upsertRun` first tries an update without the other indexed
+  columns. If one of those changed, it falls back to the full update, which
+  rewrites them all. `run-finish-row-writes.workers.test.ts` fails when a newly
+  indexed column is missing from its list.
 
 ### SQL rows-read instrumentation
 
