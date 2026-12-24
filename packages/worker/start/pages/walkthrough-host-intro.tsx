@@ -136,7 +136,7 @@ const nativeSelectCss = {
 	backgroundImage: 'var(--select-caret)',
 	backgroundRepeat: 'no-repeat',
 	backgroundPosition: 'right 0.5em center',
-	backgroundSize: '8px 5px',
+	backgroundSize: '10px 6px',
 } satisfies CSSObject
 
 const optionMarkCss = {

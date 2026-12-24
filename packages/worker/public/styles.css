@@ -215,8 +215,8 @@
 
 	/* Select caret (see `getSelectCss`). Data-URI background images cannot
 	   read `currentColor`, so each theme supplies its own solid fill. */
-	--select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5' fill='%23000'%3E%3Cpath d='M0 0h8L4 5z'/%3E%3C/svg%3E");
-	--select-caret-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5' fill='%23fff'%3E%3Cpath d='M0 0h8L4 5z'/%3E%3C/svg%3E");
+	--select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+	--select-caret-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23fff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
 
 	/* Responsive spacing - used for page-level padding */
 	--spacing-page: var(--spacing-2xl);
