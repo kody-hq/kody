@@ -1,6 +1,5 @@
 import { expect, test, vi } from 'vitest'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
-import { createSessionHandler } from '#app/handlers/session.ts'
 import {
 	buildPackageRepoActions,
 	buildPackageRepoActionsForPage,
@@ -221,29 +220,25 @@ test('private apps skip hosted URL lookup for viewers without run access', async
 	}
 })
 
-const installFlag = 'desktop-install-package-apps'
-
 async function setupInstallPage({
-	orgOverride,
-	userOverride,
 	loggedIn,
 	hosted = true,
+	hasSession = loggedIn,
 }: {
-	orgOverride?: boolean
-	userOverride?: boolean
 	loggedIn: boolean
 	hosted?: boolean
+	hasSession?: boolean
 }) {
 	const cookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 	setAuthSessionSecret(cookieSecret)
 	const user = {
 		id: 7,
-		email: 'viewer@example.com',
+		email: 'viewer@example.test',
 		username: 'viewer',
-		stable_user_id: testStableUserIdFromEmail('viewer@example.com'),
+		stable_user_id: testStableUserIdFromEmail('viewer@example.test'),
 	}
 	const headers = new Headers()
-	if (loggedIn) {
+	if (hasSession) {
 		headers.set(
 			'Cookie',
 			await createAuthCookie(
@@ -260,16 +255,7 @@ async function setupInstallPage({
 		const rows =
 			query.includes('from "users"') && params[0] === user.stable_user_id
 				? [user]
-				: query.includes('FROM feature_flag_org_overrides') &&
-					  params[0] === user.id &&
-					  params[1] === 'pkg-owner' &&
-					  orgOverride !== undefined
-					? [{ flag_key: installFlag, enabled: Number(orgOverride) }]
-					: query.includes('FROM feature_flag_user_overrides') &&
-						  params[0] === user.id &&
-						  userOverride !== undefined
-						? [{ flag_key: installFlag, enabled: Number(userOverride) }]
-						: []
+				: []
 		return {
 			query,
 			bind: (...args: Array<unknown>) => prepare(query, args),
@@ -297,92 +283,36 @@ async function setupInstallPage({
 		ownerUserId: 'org-owner',
 	} as unknown as Parameters<typeof buildPackageRepoActionsForPage>[0]
 	const request = new Request('https://kody.test/', { headers })
-	const session = createSessionHandler(env)
-	async function desktopInstallAllowed(orgQuery: string) {
-		const response = await session({
-			request: new Request(`https://kody.test/session${orgQuery}`, { headers }),
-		})
-		const { ok, session: viewerSession } = await response.json<{
-			ok: boolean
-			session?: { featureFlags: Record<string, boolean> }
-		}>()
-		return ok && viewerSession?.featureFlags[installFlag] === true
-	}
-	return { env, page, request, desktopInstallAllowed }
+	return { env, page, request }
 }
 
 test.each([
-	{
-		name: 'owner org override on',
-		orgOverride: true,
-		loggedIn: true,
-		enabled: true,
-	},
-	{
-		name: 'viewer override on',
-		userOverride: true,
-		loggedIn: true,
-		enabled: true,
-	},
-	{ name: 'flag off', loggedIn: true, enabled: false },
-	{
-		name: 'viewer override off wins over owner org on',
-		orgOverride: true,
-		userOverride: false,
-		loggedIn: true,
-		enabled: false,
-	},
-	{
-		name: 'anonymous while owner org on',
-		orgOverride: true,
-		loggedIn: false,
-		enabled: false,
-	},
-])('package page install matches desktop session: $name', async (input) => {
+	{ name: 'signed out', loggedIn: false },
+	{ name: 'signed-in page data without a session', loggedIn: true },
+])('package page does not offer install when $name', async ({ loggedIn }) => {
 	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
-	const { env, page, request, desktopInstallAllowed } =
-		await setupInstallPage(input)
+	const { env, page, request } = await setupInstallPage({
+		loggedIn,
+		hasSession: false,
+	})
 	const actions = await buildPackageRepoActionsForPage(page, env, request)
 	expect(actions.packageAppHref).not.toBeNull()
-	expect(Boolean(actions.packageAppInstall)).toBe(input.enabled)
-	expect(await desktopInstallAllowed('?org=pkg-owner')).toBe(input.enabled)
-	if (input.orgOverride === true && input.enabled) {
-		expect(await desktopInstallAllowed('')).toBe(false)
-	}
+	expect(actions.packageAppInstall).toBeNull()
 })
 
-test('inline apps keep Open app without looking up the desktop install flag', async () => {
+test('inline apps offer Open app but not desktop install', async () => {
 	const { env, page, request } = await setupInstallPage({
-		orgOverride: true,
 		loggedIn: true,
 		hosted: false,
 	})
-	const batch = vi.spyOn(env.APP_DB, 'batch')
 	const actions = await buildPackageRepoActionsForPage(page, env, request)
 	expect(actions.packageAppHref).toBe('/@pkg-owner/packages/demo-app')
-	expect(actions.packageAppInstall).toBeNull()
-	expect(batch).not.toHaveBeenCalled()
-})
-
-test('hosted install target lookup starts before the flag lookup finishes', async () => {
-	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
-	const { env, page, request } = await setupInstallPage({ loggedIn: true })
-	const before = publicLocation.lookups
-	const lookupsAtBatch: Array<number> = []
-	const batch = env.APP_DB.batch.bind(env.APP_DB)
-	vi.spyOn(env.APP_DB, 'batch').mockImplementation((statements) => {
-		lookupsAtBatch.push(publicLocation.lookups)
-		return batch(statements)
-	})
-	const actions = await buildPackageRepoActionsForPage(page, env, request)
-	expect(lookupsAtBatch).toContain(before + 1)
 	expect(actions.packageAppInstall).toBeNull()
 })
 
 test('install target follows Open app onto the hosted app origin', async () => {
 	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
 	const { env, page, request } = await setupInstallPage({
-		orgOverride: true,
 		loggedIn: true,
 	})
 	const actions = await buildPackageRepoActionsForPage(page, env, request)

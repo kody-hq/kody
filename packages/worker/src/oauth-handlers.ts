@@ -26,7 +26,6 @@ import {
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
-import { browserAccountSwitchingEnabled } from '#app/browser-account-switch.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
@@ -2067,10 +2066,9 @@ export async function decideOAuthAuthorization({
 	const expectedActor = formData.get('expectedActor')
 	if (
 		(expectedActor !== null ||
-			(/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
+			/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
 				request.headers.get('Cookie') ?? '',
-			) &&
-				(await browserAccountSwitchingEnabled(env, request)))) &&
+			)) &&
 		expectedActor !== (authorizeSession.stableUserId ?? '')
 	) {
 		return decisionError(

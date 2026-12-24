@@ -65,8 +65,8 @@ export const htmlPreviewLoader = String.raw`
 			return url ? 'url("' + url.replace(/["\\]/g, '\\$&') + '")' : match[0];
 		});
 	}
-	async function srcsetUrls(srcset) {
-		const candidates = [];
+	function parseSrcset(srcset) {
+		const entries = [];
 		let remaining = srcset;
 		while ((remaining = remaining.replace(/^[\s,]+/, ''))) {
 			const token = remaining.match(/^\S+/)[0];
@@ -74,25 +74,70 @@ export const htmlPreviewLoader = String.raw`
 			const path = token.replace(/,+$/, '');
 			const descriptor = token === path ? remaining.split(',', 1)[0] : '';
 			remaining = remaining.slice(descriptor.length);
-			candidates.push(assetUrl(path).then((url) => (url ?? path) + descriptor));
+			entries.push({path, descriptor});
 		}
-		return (await Promise.all(candidates)).join(', ');
+		return entries;
 	}
+	async function srcsetUrls(srcset) {
+		const paths = {};
+		const candidates = parseSrcset(srcset).map(({path, descriptor}) =>
+			assetUrl(path).then((url) => {
+				if (url && relative(path)) paths[url] = path;
+				return (url ?? path) + descriptor;
+			}));
+		return {srcset: (await Promise.all(candidates)).join(', '), paths};
+	}
+	function isDeferredAttr(attr, value) {
+		if (!value) return false;
+		return attr === 'srcset'
+			? parseSrcset(value).some((entry) => relative(entry.path))
+			: relative(value);
+	}
+	const deferAttr = 'data-kody-preview-asset-' + Math.random().toString(36).slice(2);
 	async function rewrite(content) {
 		const parsed = new DOMParser().parseFromString(content, 'text/html');
 		const work = [];
+		const deferred = new Map();
+		let nextDeferredId = 0;
+		function stageDeferred(node, attr, value) {
+			let id = node.getAttribute(deferAttr);
+			if (!id) {
+				id = String(++nextDeferredId);
+				node.setAttribute(deferAttr, id);
+				deferred.set(id, []);
+			}
+			deferred.get(id).push({attr, value});
+			node.removeAttribute(attr);
+		}
 		for (const [selector, attr] of [
-			['img[src], script[src], audio[src], video[src], source[src], track[src], input[type=image][src]', 'src'],
+			['script[src]', 'src'],
 			['link[rel~=stylesheet][href]', 'href'],
+		]) {
+			for (const node of parsed.querySelectorAll(selector)) {
+				const value = node.getAttribute(attr);
+				work.push((async () => {
+					const url = await assetUrl(value, attr === 'href');
+					if (url) node.setAttribute(attr, url);
+				})());
+			}
+		}
+		for (const [selector, attr] of [
+			['img[src], audio[src], video[src], source[src], track[src], input[type=image][src]', 'src'],
 			['video[poster]', 'poster'],
 			['img[srcset], source[srcset]', 'srcset'],
 		]) {
 			for (const node of parsed.querySelectorAll(selector)) {
 				const value = node.getAttribute(attr);
-				work.push((async () => {
-					const url = attr === 'srcset' ? await srcsetUrls(value) : await assetUrl(value, attr === 'href');
-					if (url) node.setAttribute(attr, url);
-				})());
+				if (attr === 'src' && node.localName === 'img' && relative(value)) {
+					node.setAttribute('data-kody-asset-path', value);
+				}
+				if (attr === 'srcset' && value) {
+					const rawPaths = parseSrcset(value).map((entry) => entry.path).filter(relative);
+					if (rawPaths.length) {
+						node.setAttribute('data-kody-srcset-candidates', JSON.stringify(rawPaths));
+					}
+				}
+				if (isDeferredAttr(attr, value)) stageDeferred(node, attr, value);
 			}
 		}
 		for (const node of parsed.querySelectorAll('style, [style]')) {
@@ -101,7 +146,74 @@ export const htmlPreviewLoader = String.raw`
 		}
 		await Promise.all(work);
 		const doctype = parsed.doctype ? new XMLSerializer().serializeToString(parsed.doctype) : '';
-		return doctype + parsed.documentElement.outerHTML;
+		return {html: doctype + parsed.documentElement.outerHTML, deferred};
+	}
+	function isLazyImage(node) {
+		return node?.localName === 'img' && (node.getAttribute('loading') ?? '').trim().toLowerCase() === 'lazy';
+	}
+	function lazyTarget(node) {
+		if (isLazyImage(node)) return node;
+		if (node.localName === 'source' && node.parentElement?.localName === 'picture') {
+			const img = node.parentElement.querySelector('img');
+			if (isLazyImage(img)) return img;
+		}
+		return null;
+	}
+	function hydrateNode(node, attrs) {
+		for (const {attr, value} of attrs) {
+			if (node.hasAttribute(attr)) continue;
+			void (async () => {
+				if (attr === 'srcset') {
+					const rewritten = await srcsetUrls(value);
+					if (node.hasAttribute(attr)) return;
+					if (Object.keys(rewritten.paths).length) {
+						node.setAttribute('data-kody-srcset-paths', JSON.stringify(rewritten.paths));
+					}
+					node.setAttribute(attr, rewritten.srcset || value);
+				} else {
+					const url = await assetUrl(value);
+					if (node.hasAttribute(attr)) return;
+					node.setAttribute(attr, url || value);
+				}
+				if (node.localName === 'source' && (node.parentElement?.localName === 'audio' || node.parentElement?.localName === 'video')) {
+					node.parentElement.load();
+				}
+			})();
+		}
+	}
+	function hydrateDeferred(deferred) {
+		if (deferred.size === 0) return;
+		const lazyTargets = new Map();
+		for (const node of document.querySelectorAll('[' + deferAttr + ']')) {
+			const id = node.getAttribute(deferAttr);
+			node.removeAttribute(deferAttr);
+			const attrs = deferred.get(id);
+			if (!attrs) continue;
+			const target = lazyTarget(node);
+			if (target && typeof IntersectionObserver === 'function') {
+				let tasks = lazyTargets.get(target);
+				if (!tasks) {
+					tasks = [];
+					lazyTargets.set(target, tasks);
+				}
+				tasks.push(() => hydrateNode(node, attrs));
+			} else {
+				hydrateNode(node, attrs);
+			}
+		}
+		deferred.clear();
+		if (lazyTargets.size === 0) return;
+		const observer = new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				if (!entry.isIntersecting) continue;
+				observer.unobserve(entry.target);
+				const tasks = lazyTargets.get(entry.target);
+				if (!tasks) continue;
+				lazyTargets.delete(entry.target);
+				for (const task of tasks) task();
+			}
+		}, {rootMargin: '200px 0px'});
+		for (const target of lazyTargets.keys()) observer.observe(target);
 	}
 	function installReaders() {
 		window.fetch = async (path, options) => {
@@ -225,11 +337,15 @@ export const htmlPreviewLoader = String.raw`
 	}
 	addEventListener('message', receiveAsset);
 	setTimeout(async () => {
-		const html = await rewrite(content);
+		const {html, deferred} = await rewrite(content);
 		document.open();
 		addEventListener('message', receiveAsset);
 		installReaders();
+		if (deferred.size > 0) {
+			document.addEventListener('DOMContentLoaded', () => hydrateDeferred(deferred), {once: true});
+		}
 		document.write(html);
 		document.close();
+		if (document.readyState !== 'loading') hydrateDeferred(deferred);
 	});
 `

@@ -222,21 +222,16 @@ async function startPackageAppHelper({
 			openInBrowser(url, { app, shell }).catch((error) =>
 				dialog.showErrorBox('Could not open link', error.message),
 			),
-		installAllowed: async (owner) => {
-			const response = await appSession.fetch(
-				`${appOrigin}/session?org=${encodeURIComponent(owner)}`,
-				{
-					credentials: 'include',
-					redirect: 'error',
-					cache: 'no-store',
-					signal: AbortSignal.timeout(10_000),
-				},
-			)
+		checkSession: async () => {
+			const response = await appSession.fetch(`${appOrigin}/session`, {
+				credentials: 'include',
+				redirect: 'error',
+				cache: 'no-store',
+				signal: AbortSignal.timeout(10_000),
+			})
 			if (!response.ok) return false
 			const result = await response.json()
-			return (
-				result.session?.featureFlags?.['desktop-install-package-apps'] === true
-			)
+			return result.ok === true ? true : null
 		},
 		remoteUninstall: () => request('uninstall'),
 		async remoteRename(name) {

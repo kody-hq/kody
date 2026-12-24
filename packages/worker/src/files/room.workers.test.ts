@@ -1673,6 +1673,24 @@ test('live socket edits relay without per-keystroke D1 or RPC round trips and su
 	for (const s of [typist, reader, late]) s.socket.close()
 })
 
+test('an oversized replacement of shared text is a caller error', async () => {
+	const f = await fixture()
+	const error = await f.room
+		.write(
+			f.request,
+			f.fileId,
+			crypto.randomUUID(),
+			f.revisionId,
+			'x'.repeat(65_537),
+		)
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(error)).toBe(true)
+	expect(error).toMatchObject({
+		message: expect.stringContaining('Text files may contain at most 64 KiB.'),
+	})
+	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
+})
+
 test('a live socket edit that breaks room limits is refused by the exact path', async () => {
 	const f = await fixture()
 	const typist = await liveSocket(f),

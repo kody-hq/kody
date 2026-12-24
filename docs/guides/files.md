@@ -43,10 +43,13 @@ Search for a tool before calling it, then call it from `execute`:
 ## Comments and presence
 
 Comment on a file in the browser, or with `fileComment` and
-`fileThreadCommentsGet`. Pages support live editing, so people and agents see
-each other while they work. An agent publishes its presence with
-`filePresenceSet` and edits the live page with `fileCollaborationGet` and
-`fileLiveUpdate`.
+`fileThreadCommentsGet`. In HTML previews, use **Comment on spot** or
+right-click a spot (including an image) to drop a pin anchored to the nearest
+element `id`, the relative image path when clicking an image, and normalized
+`x`/`y` coordinates; `fileCollaborationGet` returns those fields on the thread's
+`image` anchor. Pages support live editing, so people and agents see each other
+while they work. An agent publishes its presence with `filePresenceSet` and
+edits the live page with `fileCollaborationGet` and `fileLiveUpdate`.
 
 ## Sharing
 

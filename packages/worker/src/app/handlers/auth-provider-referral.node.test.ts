@@ -62,9 +62,6 @@ test.each([false, true, 'abandoned intent', 'reauth 2fa'] as const)(
 			sqlite.exec(`INSERT INTO verifications (type, target, secret, algorithm, digits, period, char_set)
 				VALUES ('2fa', '2', 'test-secret', 'SHA1', 6, 30, '0123456789')`)
 		}
-		sqlite.exec(
-			"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
-		)
 		const url = new URL('http://example.com/auth/google')
 		const activeCookie = (
 			await createAuthCookie({ ...active, rememberMe: false }, false)
@@ -181,9 +178,6 @@ test.each([false, true, 'abandoned intent', 'reauth 2fa'] as const)(
 test('a provider denial preserves the reauth row index so Start again works at the cap', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const env = createEnv(db)
-	sqlite.exec(
-		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
-	)
 	const active = await seedPerson(sqlite, 1, 'active-account', true)
 	const now = Date.now()
 	const url = new URL('http://example.com/auth/google')

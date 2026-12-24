@@ -1012,17 +1012,3 @@ export async function deleteStaleFeatureFlag(
 		repoOverrides: changes(repoOverrides),
 	}
 }
-
-export function isMissingFeatureFlagsTable(error: unknown) {
-	const message = error instanceof Error ? error.message : ''
-	const cause =
-		error instanceof Error && error.cause instanceof Error
-			? error.cause.message
-			: ''
-	const combined = `${message} ${cause}`
-	// Incomplete workers-unit / handler test DBs often omit flag tables.
-	return (
-		combined.includes('no such table: feature_flags') ||
-		combined.includes('no such table: feature_flag_user_overrides')
-	)
-}

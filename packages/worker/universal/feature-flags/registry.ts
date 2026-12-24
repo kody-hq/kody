@@ -95,19 +95,6 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 
 export const featureFlagDefinitions = [
 	{
-		key: 'browser-account-switching',
-		removeWhen: 'Browser account switching is available to everyone.',
-		defaultEnabled: false,
-		description: 'Keep multiple signed-in accounts in the same web browser.',
-	},
-	{
-		key: 'authuser-links',
-		defaultEnabled: false,
-		removeWhen: 'Account-targeted browser links are available to everyone.',
-		description:
-			'Allow account-targeted web links to switch an existing browser session.',
-	},
-	{
 		key: 'run-worker-logs',
 		removeWhen:
 			'Scoped Worker hop diagnostics are available to all org members.',
@@ -244,17 +231,6 @@ export const featureFlagDefinitions = [
 			'CI OIDC token exchange (trusted publishing): a CI job trades a short-lived OIDC JWT from its issuer for a short-lived profile token when a trust rule on that profile matches. Gates the exchange endpoint and the issuer and trust rule capabilities. Off by default; enable with audience experiments_opt_in.',
 		// Intentionally no successMetric: a credential authority boundary, not
 		// a product experiment.
-	},
-	{
-		key: 'desktop-install-package-apps',
-		removeWhen:
-			'Installing package apps as desktop apps is on for everyone, or we drop it; delete the flag and every gate site.',
-		reviewBy: '2027-02-25',
-		defaultEnabled: false,
-		description:
-			'Install package apps as desktop apps: the Install control on package pages and hosted apps, per-app windows and OS launchers in the Kody desktop shell, kody://app links, and the permissioned app desktop bridge. Off by default; dogfood with org overrides. Anonymous visitors always see it off. When off, Install is hidden, kody://app install links are ignored, and installed app windows get no desktop bridge.',
-		// Intentionally no successMetric yet: no usage event records installs.
-		// Add one when install is instrumented.
 	},
 	{
 		key: 'search-confident-match-detail',

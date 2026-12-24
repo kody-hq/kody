@@ -230,9 +230,6 @@ test('adding a deleted password account clears only the add intent', async () =>
 		stableUserId,
 		emailVerified: true,
 	})
-	sqlite.exec(
-		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
-	)
 	const activeCookie = getCookiePair(
 		await createAuthCookie(
 			{ stableUserId, email: activeEmail, rememberMe: false },
