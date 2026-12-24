@@ -88,15 +88,21 @@ function splitGraphemes(text: string) {
 		: Array.from(text)
 }
 
-/** First two letters or digits, keeping accents with their letter. */
-function twoInitials(name: string) {
-	const letters = name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]/gu, '')
-	const first = splitGraphemes(letters)
-		// A mark with no letter before it has nothing to attach to.
-		.filter((part) => /^[\p{L}\p{N}]/u.test(part))
-		.slice(0, 2)
-		.join('')
-	return first.toUpperCase() || '?'
+/**
+ * Avatar initials, by whole graphemes so accents and emoji stay intact. One
+ * initial is the first character of the name. Two are the first two letters
+ * or digits, which tells organization tiles apart: Overland is OV.
+ */
+export function avatarInitials(name: string, count: 1 | 2) {
+	const text = name.trim().normalize('NFC')
+	const parts =
+		count === 1
+			? splitGraphemes(text).slice(0, 1)
+			: splitGraphemes(text.replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
+					// A mark with no letter before it has nothing to attach to.
+					.filter((part) => /^[\p{L}\p{N}]/u.test(part))
+					.slice(0, 2)
+	return parts.join('').toUpperCase() || '?'
 }
 
 export function UserAvatar(props: UserAvatarProps) {
@@ -106,9 +112,7 @@ export function UserAvatar(props: UserAvatarProps) {
 	const { displayName, avatarUrl, size, testId, variant } = props
 	const well = variant === 'well'
 	const tile = variant === 'tile'
-	const initial = props.twoLetters
-		? twoInitials(displayName)
-		: displayName.trim().charAt(0).toUpperCase() || '?'
+	const initial = avatarInitials(displayName, props.twoLetters ? 2 : 1)
 	const intrinsic = intrinsicUserAvatarSize(size)
 	const sizeStyle = {
 		...avatarFaceSizeCss({ size, well }),
