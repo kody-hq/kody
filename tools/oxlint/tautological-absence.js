@@ -3,6 +3,7 @@ import path from 'node:path'
 import { cwd as processCwd } from 'node:process'
 
 const skipDirectoryNames = new Set([
+	'.generated',
 	'.git',
 	'.tmp',
 	'.wrangler',
