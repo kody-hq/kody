@@ -52,6 +52,21 @@ import { Checkbox } from '../components/choice-controls.tsx'
 const clampedCellCss = recordCellClamp(30)
 // The summary takes the room the short columns leave, so it fills its cell.
 const summaryCellCss = recordCellClamp(120)
+/**
+ * One line in the table. As a stacked card below 620px the text has room
+ * to wrap, so it gets two lines before the ellipsis instead of one.
+ */
+const twoLineCardCss = {
+	'@container (max-width: 620px)': {
+		display: '-webkit-box',
+		WebkitBoxOrient: 'vertical' as const,
+		WebkitLineClamp: 2,
+		maxWidth: '100%',
+		whiteSpace: 'normal' as const,
+	},
+}
+const twoLineCardCellCss = [clampedCellCss, twoLineCardCss]
+const twoLineSummaryCellCss = [summaryCellCss, twoLineCardCss]
 
 const accountMemoriesExportPath = routes.accountMemoriesExport.href()
 const memoriesRoute = createListDetailLinks('/account/memories')
@@ -411,7 +426,7 @@ export function AccountMemoriesPage({
 										currentHref,
 									),
 							cells: {
-								subject: <span css={clampedCellCss}>{item.subject}</span>,
+								subject: <span css={twoLineCardCellCss}>{item.subject}</span>,
 								status: (
 									<span css={{ color: statusColor(item.status) }}>
 										{statusLabel(item.status)}
@@ -419,7 +434,9 @@ export function AccountMemoriesPage({
 								),
 								category: item.category ?? '—',
 								tags: <RecordChips items={item.tags} empty="—" />,
-								summary: <span css={summaryCellCss}>{item.summary}</span>,
+								summary: (
+									<span css={twoLineSummaryCellCss}>{item.summary}</span>
+								),
 							},
 							values: {
 								subject: item.subject,
