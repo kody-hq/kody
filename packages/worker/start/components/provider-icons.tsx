@@ -425,7 +425,8 @@ function resolveProviderMarkSource(input: {
 
 /**
  * Provider identity for connect / integration headers: uploaded logo,
- * operator catalog mark, auto-favicon, or a letter fallback. Always sits
+ * operator catalog mark, auto-favicon, the built-in brand mark for a known
+ * provider, or a letter fallback. Always sits
  * on the white logo well so dark marks stay readable in dark mode.
  */
 export function ProviderMark(props: {
@@ -436,6 +437,8 @@ export function ProviderMark(props: {
 	catalogLogoPath?: string | null
 	host?: string | null
 	size?: string
+	/** Show Kody's built-in mark for a known provider key before the letter. */
+	brandFallback?: boolean
 }) {
 	const { label, logoPath, autoLogoPath, catalogLogoPath } = props
 	const wellSize = props.size ?? '3rem'
@@ -445,6 +448,16 @@ export function ProviderMark(props: {
 		catalogLogoPath,
 	})
 	const letter = label.trim().charAt(0).toUpperCase() || '?'
+	// With no logo on file, a provider Kody ships a mark for shows that mark
+	// (the one the setup list uses) before falling back to a letter. Opt-in:
+	// the key must name the provider, not be free text such as a server name.
+	const brandKey = props.providerKey.toLowerCase()
+	const brandIcon =
+		props.brandFallback &&
+		source === 'letter' &&
+		Object.hasOwn(providerIconRenderers, brandKey)
+			? providerIconRenderers[brandKey as ProviderIconId]
+			: undefined
 	const imagePath =
 		source === 'upload'
 			? logoPath
@@ -455,7 +468,7 @@ export function ProviderMark(props: {
 		<span
 			aria-hidden="true"
 			data-testid="provider-mark"
-			data-source={source}
+			data-source={brandIcon ? 'brand' : source}
 			css={{
 				...getLogoWellCss({
 					size: wellSize,
@@ -466,7 +479,9 @@ export function ProviderMark(props: {
 				lineHeight: 1,
 			}}
 		>
-			{source === 'letter' ? (
+			{brandIcon ? (
+				brandIcon(`calc(${wellSize} * 0.6)`)
+			) : source === 'letter' ? (
 				letter
 			) : (
 				<img
