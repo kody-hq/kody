@@ -591,3 +591,257 @@ for (const hasAssets of [false, true]) {
 		])
 	})
 }
+
+const oneByOnePngBytes = Array.from(
+	atob(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxX8AAAAASUVORK5CYII=',
+	),
+	(char) => char.charCodeAt(0),
+)
+
+test('HTML previews render immediately while slow images load progressively', async ({
+	page,
+}) => {
+	const content = `<!doctype html><html><head>
+		<meta charset="utf-8">
+		<link rel="stylesheet" href="styles.css">
+	</head><body>
+		<h1 id="heading">Preview ready immediately</h1>
+		<img id="fast" src="fast.png">
+		<img id="slow" src="slow.png">
+	</body></html>`
+	let releaseSlow!: () => void
+	const slowGate = new Promise<void>((resolve) => {
+		releaseSlow = resolve
+	})
+	const requested: Array<string> = []
+	await page.exposeFunction('readSlowFixtureAsset', async (path: string) => {
+		requested.push(path)
+		if (path === 'styles.css') {
+			return {
+				mediaType: 'text/css',
+				bytes: Array.from('#heading{color:rgb(10,20,30)}', (c) =>
+					c.charCodeAt(0),
+				),
+			}
+		}
+		if (path === 'fast.png') {
+			return { mediaType: 'image/png', bytes: oneByOnePngBytes }
+		}
+		if (path === 'slow.png') {
+			await slowGate
+			return { mediaType: 'image/png', bytes: oneByOnePngBytes }
+		}
+		return null
+	})
+	const requests: Array<string> = []
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		requests.push(url)
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<!doctype html><iframe title="preview" sandbox="allow-scripts" src="/wrapper"></iframe><script>
+				const frame = document.querySelector('iframe');
+				addEventListener('message', async (event) => {
+					const {type, id, path} = event.data;
+					if (event.source !== frame.contentWindow || event.origin !== 'null' || type !== 'kody-preview-asset') return;
+					const result = await readSlowFixtureAsset(path);
+					const bytes = result ? Uint8Array.from(result.bytes).buffer : undefined;
+					event.source.postMessage({type:'kody-preview-asset-response', id, ok: !!result, bytes, mediaType: result?.mediaType}, '*', bytes ? [bytes] : []);
+				});
+				frame.addEventListener('load', () => {
+					frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:true,content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+				});
+				</script>`,
+			})
+		}
+		if (url === 'https://preview.test/wrapper') {
+			return route.fulfill({
+				contentType: 'text/html',
+				headers: { 'Content-Security-Policy': htmlPreviewCsp },
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		await route.fulfill({ body: 'unexpected network request' })
+	})
+	await page.goto('https://preview.test/')
+	const doc = page
+		.frameLocator('iframe[title="preview"]')
+		.frameLocator('iframe')
+
+	// HTML and stylesheet must render before slow.png resolves
+	await expect(doc.locator('#heading')).toHaveText('Preview ready immediately')
+	await expect(doc.locator('#heading')).toHaveCSS('color', 'rgb(10, 20, 30)')
+	// Fast image arrives while slow image is still pending
+	await expect(doc.locator('#fast')).toHaveJSProperty('naturalWidth', 1)
+	await expect(doc.locator('#slow')).toHaveJSProperty('naturalWidth', 0)
+
+	// Releasing slow.png swaps it into the already-rendered document
+	releaseSlow()
+	await expect(doc.locator('#slow')).toHaveJSProperty('naturalWidth', 1)
+	expect(requests).toEqual([
+		'https://preview.test/',
+		'https://preview.test/wrapper',
+	])
+})
+
+test('HTML previews load more than 16 images progressively under the concurrency cap', async ({
+	page,
+}) => {
+	const count = 24
+	const imgs = Array.from(
+		{ length: count },
+		(_, index) => `<img id="img-${index}" src="shot-${index}.png">`,
+	).join('\n')
+	const content = `<!doctype html><html><body><h1 id="title">Gallery</h1>${imgs}</body></html>`
+
+	let inFlight = 0
+	let maxInFlight = 0
+	const queue: Array<() => void> = []
+	const concurrencyCap = 16
+	async function withConcurrencyCap<T>(fn: () => Promise<T>): Promise<T> {
+		if (inFlight >= concurrencyCap) {
+			await new Promise<void>((resolve) => queue.push(resolve))
+		}
+		inFlight++
+		maxInFlight = Math.max(maxInFlight, inFlight)
+		try {
+			return await fn()
+		} finally {
+			inFlight--
+			queue.shift()?.()
+		}
+	}
+
+	await page.exposeFunction('readManyFixtureAsset', async (_path: string) => {
+		return withConcurrencyCap(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 15))
+			return { mediaType: 'image/png', bytes: oneByOnePngBytes }
+		})
+	})
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<!doctype html><iframe title="preview" sandbox="allow-scripts" src="/wrapper"></iframe><script>
+				const frame = document.querySelector('iframe');
+				addEventListener('message', async (event) => {
+					const {type, id, path} = event.data;
+					if (event.source !== frame.contentWindow || event.origin !== 'null' || type !== 'kody-preview-asset') return;
+					const result = await readManyFixtureAsset(path);
+					const bytes = result ? Uint8Array.from(result.bytes).buffer : undefined;
+					event.source.postMessage({type:'kody-preview-asset-response', id, ok: !!result, bytes, mediaType: result?.mediaType}, '*', bytes ? [bytes] : []);
+				});
+				frame.addEventListener('load', () => {
+					frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:true,content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+				});
+				</script>`,
+			})
+		}
+		if (url === 'https://preview.test/wrapper') {
+			return route.fulfill({
+				contentType: 'text/html',
+				headers: { 'Content-Security-Policy': htmlPreviewCsp },
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		await route.fulfill({ body: 'unexpected network request' })
+	})
+	await page.goto('https://preview.test/')
+	const doc = page
+		.frameLocator('iframe[title="preview"]')
+		.frameLocator('iframe')
+
+	await expect(doc.locator('#title')).toHaveText('Gallery')
+	for (let index = 0; index < count; index++) {
+		await expect(doc.locator(`#img-${index}`)).toHaveJSProperty(
+			'naturalWidth',
+			1,
+		)
+	}
+	expect(maxInFlight).toBeLessThanOrEqual(concurrencyCap)
+})
+
+test('HTML previews respect loading="lazy" until scrolled into view', async ({
+	page,
+}) => {
+	const content = `<!doctype html><html><body style="margin:0">
+		<a id="jump" href="#bottom-section">Jump to bottom</a>
+		<img id="top-lazy" loading="lazy" src="top-lazy.png" width="40" height="40">
+		<div style="height: 3000px">Spacer</div>
+		<section id="bottom-section">
+			<img id="bottom-lazy" loading="lazy" src="bottom-lazy.png" width="40" height="40">
+			<picture>
+				<source srcset="bottom-source.png 1x">
+				<img id="bottom-picture" loading="lazy" src="bottom-picture.png" width="40" height="40">
+			</picture>
+		</section>
+	</body></html>`
+
+	const requested: Array<string> = []
+	await page.exposeFunction('readLazyFixtureAsset', async (path: string) => {
+		requested.push(path)
+		return { mediaType: 'image/png', bytes: oneByOnePngBytes }
+	})
+	const requests: Array<string> = []
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		requests.push(url)
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<!doctype html><iframe title="preview" sandbox="allow-scripts" src="/wrapper" style="width:600px;height:400px;border:0"></iframe><script>
+				const frame = document.querySelector('iframe');
+				addEventListener('message', async (event) => {
+					const {type, id, path} = event.data;
+					if (event.source !== frame.contentWindow || event.origin !== 'null' || type !== 'kody-preview-asset') return;
+					const result = await readLazyFixtureAsset(path);
+					const bytes = result ? Uint8Array.from(result.bytes).buffer : undefined;
+					event.source.postMessage({type:'kody-preview-asset-response', id, ok: !!result, bytes, mediaType: result?.mediaType}, '*', bytes ? [bytes] : []);
+				});
+				frame.addEventListener('load', () => {
+					frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:true,content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+				});
+				</script>`,
+			})
+		}
+		if (url === 'https://preview.test/wrapper') {
+			return route.fulfill({
+				contentType: 'text/html',
+				headers: { 'Content-Security-Policy': htmlPreviewCsp },
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		await route.fulfill({ body: 'unexpected network request' })
+	})
+	await page.goto('https://preview.test/')
+	const doc = page
+		.frameLocator('iframe[title="preview"]')
+		.frameLocator('iframe')
+
+	// Above-the-fold lazy image loads right away
+	await expect(doc.locator('#top-lazy')).toHaveJSProperty('naturalWidth', 1)
+	// Give any eager requests a chance to fire if broken
+	await page.waitForTimeout(150)
+	expect(requested).toEqual(['top-lazy.png'])
+
+	// Clicking the in-page anchor link scrolls to #bottom-section and triggers lazy images
+	await doc.locator('#jump').click()
+	await expect(doc.locator('#bottom-lazy')).toHaveJSProperty('naturalWidth', 1)
+	await expect(doc.locator('#bottom-picture')).toHaveJSProperty(
+		'naturalWidth',
+		1,
+	)
+	expect(requested.sort()).toEqual([
+		'bottom-lazy.png',
+		'bottom-picture.png',
+		'bottom-source.png',
+		'top-lazy.png',
+	])
+	expect(requests).toEqual([
+		'https://preview.test/',
+		'https://preview.test/wrapper',
+	])
+})
