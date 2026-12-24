@@ -178,6 +178,12 @@ for (const width of [1280, 390]) {
 			await expect(search, `${section} search is available`).toBeVisible({
 				timeout: 5_000,
 			})
+			// The Add server form scrolls itself into view and takes focus when
+			// it opens. Let that finish before measuring the scroll position.
+			if (section === 'mcp-servers/new')
+				await expect(
+					page.getByRole('textbox', { name: 'Server name' }),
+				).toBeFocused()
 			const check = await watchControl(page, search, false)
 			await search.fill('example')
 			await expect(page).toHaveURL(/q=example/)
