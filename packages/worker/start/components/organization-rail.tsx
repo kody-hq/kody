@@ -133,6 +133,7 @@ function OrganizationTile({
 						displayName={identity.avatarName}
 						avatarUrl={identity.avatarUrl}
 						tint={actorColor(org.slug)}
+						twoLetters={!org.personal}
 					/>
 				</SiteLink>
 			}

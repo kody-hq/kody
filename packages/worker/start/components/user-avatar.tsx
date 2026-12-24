@@ -33,6 +33,11 @@ export type UserAvatarProps = {
 	 * silently loses to whatever is declared here.
 	 */
 	variant?: 'plain' | 'well' | 'tile'
+	/**
+	 * Two letters instead of one when there is no photo. Organization tiles
+	 * sit in a column of similar shapes: Overland is OV, Lynxx is LY.
+	 */
+	twoLetters?: boolean
 }
 
 function intrinsicUserAvatarSize(size: UserAvatarSize) {
@@ -69,12 +74,24 @@ function avatarFaceSizeCss(input: {
 	}
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+let graphemes: Intl.Segmenter | null | undefined
+
+function splitGraphemes(text: string) {
+	// Created on first use: a browser without Segmenter splits by code point.
+	if (graphemes === undefined)
+		graphemes =
+			typeof Intl.Segmenter === 'function'
+				? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+				: null
+	return graphemes
+		? Array.from(graphemes.segment(text), (part) => part.segment)
+		: Array.from(text)
+}
 
 /** First two letters or digits, keeping accents with their letter. */
-function tileInitials(name: string) {
+function twoInitials(name: string) {
 	const letters = name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]/gu, '')
-	const first = Array.from(graphemes.segment(letters), (part) => part.segment)
+	const first = splitGraphemes(letters)
 		// A mark with no letter before it has nothing to attach to.
 		.filter((part) => /^[\p{L}\p{N}]/u.test(part))
 		.slice(0, 2)
@@ -89,10 +106,8 @@ export function UserAvatar(props: UserAvatarProps) {
 	const { displayName, avatarUrl, size, testId, variant } = props
 	const well = variant === 'well'
 	const tile = variant === 'tile'
-	// Tiles sit in a column of similar shapes, so two letters tell them apart:
-	// Overland is OV, Lynxx is LY.
-	const initial = tile
-		? tileInitials(displayName)
+	const initial = props.twoLetters
+		? twoInitials(displayName)
 		: displayName.trim().charAt(0).toUpperCase() || '?'
 	const intrinsic = intrinsicUserAvatarSize(size)
 	const sizeStyle = {
@@ -146,7 +161,7 @@ export function UserAvatar(props: UserAvatarProps) {
 				...initials,
 				fontFamily: well || tile ? typography.fontFamilyDisplay : undefined,
 				fontWeight: well || tile ? 700 : typography.fontWeight.semibold,
-				...(tile && { fontSize: '13px', letterSpacing: '0.02em' }),
+				...(props.twoLetters && { fontSize: '13px', letterSpacing: '0.02em' }),
 				lineHeight: 1,
 				userSelect: 'none',
 			}}
