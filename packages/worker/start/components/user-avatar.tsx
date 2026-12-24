@@ -74,9 +74,16 @@ export function UserAvatar(props: UserAvatarProps) {
 	// the account page swapping the avatar after an upload) re-render.
 
 	const { displayName, avatarUrl, size, testId, variant } = props
-	const initial = displayName.trim().charAt(0).toUpperCase() || '?'
 	const well = variant === 'well'
 	const tile = variant === 'tile'
+	// Tiles sit in a column of similar shapes, so two letters tell them apart:
+	// Overland is OV, Lynxx is LY.
+	const initial = tile
+		? Array.from(displayName.replace(/[^\p{L}\p{N}]/gu, ''))
+				.slice(0, 2)
+				.join('')
+				.toUpperCase() || '?'
+		: displayName.trim().charAt(0).toUpperCase() || '?'
 	const intrinsic = intrinsicUserAvatarSize(size)
 	const sizeStyle = {
 		...avatarFaceSizeCss({ size, well }),
@@ -129,6 +136,7 @@ export function UserAvatar(props: UserAvatarProps) {
 				...initials,
 				fontFamily: well || tile ? typography.fontFamilyDisplay : undefined,
 				fontWeight: well || tile ? 700 : typography.fontWeight.semibold,
+				...(tile && { fontSize: '13px', letterSpacing: '0.02em' }),
 				lineHeight: 1,
 				userSelect: 'none',
 			}}
