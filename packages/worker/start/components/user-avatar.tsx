@@ -69,6 +69,19 @@ function avatarFaceSizeCss(input: {
 	}
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** First two letters or digits, keeping accents with their letter. */
+function tileInitials(name: string) {
+	const letters = name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+	const first = Array.from(graphemes.segment(letters), (part) => part.segment)
+		// A mark with no letter before it has nothing to attach to.
+		.filter((part) => /^[\p{L}\p{N}]/u.test(part))
+		.slice(0, 2)
+		.join('')
+	return first.toUpperCase() || '?'
+}
+
 export function UserAvatar(props: UserAvatarProps) {
 	// Props must be read inside the render function so updates (for example
 	// the account page swapping the avatar after an upload) re-render.
@@ -79,10 +92,7 @@ export function UserAvatar(props: UserAvatarProps) {
 	// Tiles sit in a column of similar shapes, so two letters tell them apart:
 	// Overland is OV, Lynxx is LY.
 	const initial = tile
-		? Array.from(displayName.replace(/[^\p{L}\p{N}]/gu, ''))
-				.slice(0, 2)
-				.join('')
-				.toUpperCase() || '?'
+		? tileInitials(displayName)
 		: displayName.trim().charAt(0).toUpperCase() || '?'
 	const intrinsic = intrinsicUserAvatarSize(size)
 	const sizeStyle = {
