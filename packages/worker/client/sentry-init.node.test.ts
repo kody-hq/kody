@@ -121,7 +121,7 @@ test('beforeSend drops only the injected DarkReader reference error with the mat
 	const injected = {
 		type: 'ReferenceError',
 		value: "Can't find variable: DarkReader",
-		stacktrace: { frames: [frame] },
+		stacktrace: { frames: [{ ...frame, filename: '/example/guide' }] },
 	}
 	const hint = { originalException: new ReferenceError(injected.value) }
 	const event = (
@@ -132,12 +132,57 @@ test('beforeSend drops only the injected DarkReader reference error with the mat
 	})
 
 	expect(beforeSend(event([injected]), hint)).toBeNull()
+	expect(
+		beforeSend(
+			event([
+				{
+					...injected,
+					stacktrace: {
+						frames: [
+							{ ...frame, filename: 'https://kody.codes/example/guide' },
+						],
+					},
+				},
+			]),
+			hint,
+		),
+	).toBeNull()
 	for (const kept of [
 		event([]),
 		event([{ type: injected.type, value: injected.value }]),
 		event([{ ...injected, type: 'TypeError' }]),
 		event([{ ...injected, value: `${injected.value}Config` }]),
-		event([{ ...injected, stacktrace: { frames: [{ ...frame, lineno: 2 }] } }]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [{ ...injected.stacktrace.frames[0], lineno: 2 }],
+				},
+			},
+		]),
+		event([{ ...injected, stacktrace: { frames: [frame] } }]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [{ ...frame, filename: '  ', abs_path: '<anonymous code>' }],
+				},
+			},
+		]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [
+						{
+							...frame,
+							filename: '/assets/app.js',
+							abs_path: '/example/guide',
+						},
+					],
+				},
+			},
+		]),
 		event([
 			{
 				...injected,
