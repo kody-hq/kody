@@ -1,4 +1,7 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	type OwnerId,
+	ownerIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	decryptUserOauthAccessToken,
 	decryptUserOauthClientSecret,
@@ -10,6 +13,8 @@ import {
 	userOauthAppCredentialContext,
 } from '#worker/secrets/crypto.ts'
 import {
+	deleteIntegrationConnection,
+	deletePlatformConnectionForRevoke,
 	getIntegrationCredentialCiphertexts,
 	getIntegrationCredentialId,
 	getOauthAppClientSecretCiphertext,
@@ -31,6 +36,13 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+
+import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import type { JoinedIntegration } from './types.ts'
+import {
+	revokePlatformToken,
+	type UpstreamRevokeResult,
+} from './upstream-revoke.ts'
 
 type CredentialEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 
@@ -344,4 +356,74 @@ export async function resolveUserOauthAppClientSecret(input: {
 		encrypted,
 		userOauthAppCredentialContext(input.userId, input.app.slug),
 	)
+}
+
+/** Only a deliberate disconnect ends the grant. Credential moves use the repo directly. */
+export async function disconnectIntegrationConnection(input: {
+	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'SECRET_STORE_KEY'>>
+	existing: JoinedIntegration
+}): Promise<{ deleted: boolean; upstream?: UpstreamRevokeResult }> {
+	const { env, existing } = input
+	const { userId, name, credentialId } = existing.connection
+	const db = env.APP_DB
+	if (
+		existing.lane !== 'platform' ||
+		existing.app.flow !== 'confidential' ||
+		!existing.app.tokenOptions?.revocation
+	) {
+		return { deleted: await deleteIntegrationConnection({ db, userId, name }) }
+	}
+	const { app } = existing
+	const removed = await deletePlatformConnectionForRevoke({
+		db,
+		userId,
+		name,
+		credentialId,
+		platformAppSlug: app.slug,
+	})
+	if (!removed) return { deleted: false }
+
+	// Local removal and grant cleanup are committed. Never keep the connection
+	// alive because the provider or the encryption key is unavailable.
+	const ciphertext =
+		removed.refreshTokenEncrypted ?? removed.accessTokenEncrypted
+	if (!ciphertext)
+		return { deleted: true, upstream: { outcome: 'no_token', status: null } }
+	const failed = {
+		deleted: true,
+		upstream: { outcome: 'failed' as const, status: null },
+	}
+	if (!env.SECRET_STORE_KEY) return failed
+	try {
+		const keyed = { SECRET_STORE_KEY: env.SECRET_STORE_KEY }
+		const clientSecret = await getPlatformOauthAppClientSecret({
+			db,
+			env: keyed,
+			slug: app.slug,
+			expectedApp: app,
+		})
+		if (!clientSecret) return failed
+		const context = userIntegrationCredentialContext(
+			ownerIdFromStored(userId),
+			name,
+		)
+		const token = removed.refreshTokenEncrypted
+			? await decryptUserOauthRefreshToken(keyed, ciphertext, context)
+			: await decryptUserOauthAccessToken(keyed, ciphertext, context)
+		const upstream = await revokePlatformToken({
+			app,
+			clientSecret,
+			token,
+			tokenTypeHint: removed.refreshTokenEncrypted
+				? 'refresh_token'
+				: 'access_token',
+		})
+		return { deleted: true, upstream }
+	} catch {
+		reportHandledError(
+			'platform-disconnect',
+			'Unable to revoke the removed grant',
+		)
+		return failed
+	}
 }

@@ -260,6 +260,30 @@ export function PackageAppOauthConsentPage({
 					)
 					const missing = needIsMissing(need)
 					const wanted = describeWantedCredential(need)
+					const option = (credential: (typeof need.credentials)[number]) => (
+						<label key={credential.id} css={credentialChoiceCss}>
+							<Radio
+								name={`credential_need:${encodeURIComponent(need.key)}`}
+								value={credential.id}
+								form="package-app-oauth-consent-form"
+								checked={selected === credential.id}
+								onChange={() =>
+									setSelectedCredentialIds((current) => ({
+										...current,
+										[need.key]: credential.id,
+									}))
+								}
+							/>
+							<span>
+								<strong>{credential.name}</strong>
+								<span css={mutedCss}>
+									{credential.teamSlug ? ` in ${credential.teamSlug}.` : null}{' '}
+									Used by {credential.usedByApps}{' '}
+									{credential.usedByApps === 1 ? 'app' : 'apps'}
+								</span>
+							</span>
+						</label>
+					)
 					return (
 						<section
 							key={need.key}
@@ -280,72 +304,30 @@ export function PackageAppOauthConsentPage({
 									css={needMissingCss}
 								>
 									{need.required
-										? `Required: create ${wanted} to allow this app. Allow stays off until you choose one.`
+										? need.credentials.length > 0
+											? 'Choose the account you want to share with this app.'
+											: `Required: create ${wanted} to allow this app. Allow stays off until you choose one.`
 										: `Choose ${wanted} or turn off this optional permission to continue.`}
 								</p>
 							) : null}
 							{recommended ? (
-								<label css={credentialChoiceCss}>
-									<Radio
-										name={`credential_need:${encodeURIComponent(need.key)}`}
-										value={recommended.id}
-										form="package-app-oauth-consent-form"
-										checked={selected === recommended.id}
-										onChange={() =>
-											setSelectedCredentialIds((current) => ({
-												...current,
-												[need.key]: recommended.id,
-											}))
-										}
-									/>
-									<span>
-										<strong>{recommended.name}</strong>
-										<span css={mutedCss}>
-											{recommended.teamSlug
-												? ` in ${recommended.teamSlug}.`
-												: null}{' '}
-											Used by {recommended.usedByApps} apps
-										</span>
-									</span>
-								</label>
+								<>
+									{option(recommended)}
+									{otherCandidates.length > 0 ? (
+										<details css={alternatesCss}>
+											<summary>Choose another credential</summary>
+											{otherCandidates.map(option)}
+										</details>
+									) : null}
+								</>
+							) : need.credentials.length ? (
+								need.credentials.map(option)
 							) : (
 								<p css={mutedCss}>
 									No {need.provider} credential yet. Credentials without this
 									provider are not listed.
 								</p>
 							)}
-							{otherCandidates.length > 0 ? (
-								// A native disclosure so the alternates work without page
-								// JavaScript too.
-								<details css={alternatesCss}>
-									<summary>Choose another credential</summary>
-									{otherCandidates.map((credential) => (
-										<label key={credential.id} css={credentialChoiceCss}>
-											<Radio
-												name={`credential_need:${encodeURIComponent(need.key)}`}
-												value={credential.id}
-												form="package-app-oauth-consent-form"
-												checked={selected === credential.id}
-												onChange={() =>
-													setSelectedCredentialIds((current) => ({
-														...current,
-														[need.key]: credential.id,
-													}))
-												}
-											/>
-											<span>
-												<strong>{credential.name}</strong>
-												<span css={mutedCss}>
-													{credential.teamSlug
-														? ` in ${credential.teamSlug}.`
-														: null}{' '}
-													Used by {credential.usedByApps} apps
-												</span>
-											</span>
-										</label>
-									))}
-								</details>
-							) : null}
 							<p css={mutedCss}>
 								<a
 									href={need.createUrl}

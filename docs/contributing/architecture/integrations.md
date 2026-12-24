@@ -91,12 +91,41 @@ Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `secret_entries` so no credential reference, and no sandbox code, can reach it.
 
 **Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
-only decrypt accessor, called only by host-side refresh
-(`integrationTokenRefresh`) and the `/connect/oauth` `oauth_exchange` action for
-a discoverable app. That exchange takes every input from the app row, pins
-`client_id` and drops any caller `client_secret`, so the secret cannot be aimed
-at another token URL. The value never appears in outputs, loader payloads or
-logs; projections (`platform-app-shared.ts`) expose at most `hasClientSecret`.
+only decrypt accessor. Host-side callers handle refresh
+(`integrationTokenRefresh`), device and browser exchanges, and required
+revocation on disconnect. The browser exchange takes every input from the app
+row, pins `client_id` and drops any caller `client_secret`, so the secret cannot
+be aimed at another token URL. The value never appears in outputs, loader
+payloads or logs; projections (`platform-app-shared.ts`) expose at most
+`hasClientSecret`.
+
+### Token request options for built-ins
+
+Operators can configure a confidential client through
+`adminPlatformOauthAppSave` and inspect it with `adminPlatformOauthAppList`.
+Omitting `tokenOptions` preserves the existing settings. Pass `null` to remove
+them. A supplied object replaces all options. The following settings are
+independent.
+
+- `jsonBody: true` encodes grant fields and client credentials together as JSON
+  for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
+  selects body authentication. For HTTP Basic with JSON use `basic-json`.
+- `refresh: { path: "/oauth/refresh", omitGrantType: true }` selects a separate
+  refresh endpoint. Leave out `omitGrantType` to send the standard grant type.
+- `revocation: { path: "/oauth/revoke", clientAuth: "basic", token: "refresh-only" }`
+  enables an RFC 7009 request on disconnect. Use `body` for form credentials.
+  Use `prefer-refresh` when an access token is also acceptable as a fallback.
+
+These paths stay on the token URL’s HTTPS origin. They cannot specify a host,
+query or fragment. No option is read from a connect link, copied into the
+authorization query or sent to the public catalog. Credential requests reject
+redirects. Existing registrations need no changes.
+
+Disconnect removes the connection and its grants in one batch. When configured,
+Kody checks that the same client and settings still apply before using the
+removed row’s token. Only HTTP 200 confirms upstream revocation. The audit
+stores the outcome and status. Provider failure leaves the local connection
+deleted. Moving a connection between organizations does not revoke it.
 
 ### Scope menu
 
@@ -258,10 +287,12 @@ stores token ciphertext and upserts app + connection.
 
 - No `provider`: a chooser of saved connections startable by name, then
   undiscovered built-ins.
-- `?provider=<slug>&platform=<slug>`: built-in connect; scopes clamp to the
-  allowed menu; `oauth_exchange` / `connect_oauth` take endpoints, hosts and
-  credentials from the app row (`connect_oauth` re-validates scopes). A draft or
-  disabled `platformAppSlug` is 400.
+- `?provider=<slug>&platform=<slug>` opens a built-in. The connect page shows
+  the registered label and permission notes while preserving the connection
+  name. The link can suggest a login and scopes from the approved menu. The
+  browser, `oauth_exchange` and `connect_oauth` use the app's registered
+  endpoints and hosts. The server rechecks scopes and rejects draft or disabled
+  apps.
 - Connections on discoverable apps reconnect in-lane; on draft or disabled apps
   they stay listed and refreshing, but reconnect is bring-your-own
   (`?provider=<name>` prefills endpoints and scopes, asks for client

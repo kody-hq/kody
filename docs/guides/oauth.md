@@ -1,28 +1,51 @@
 ---
 id: oauth
-title: OAuth: bring your own app
+title: Connect an account with OAuth
 summary:
-  START HERE for third-party OAuth: hosted /connect/oauth, the exact
-  redirect URI (https://kody.codes/connect/oauth), required query params,
-  PKCE vs confidential, the post-connect copyable agent prompt, and how
-  it differs from MCP OAuth.
+  Connect through a built-in app or a team app, choose permissions, and
+  reconnect an account. Also covers registering your own app, redirect URLs,
+  query parameters, and the difference between provider and MCP OAuth.
 category: platform
 ---
 
-# OAuth: bring your own app
+# Connect an account with OAuth
 
-Use `/connect/oauth` to connect a third-party account. Check
-`integrationPlatformAppList` for a built-in app; otherwise register one with the
-provider. For provider-specific settings, see
-[Connect a provider](https://kody.codes/docs/connect). For API keys or PATs use
+Open [Connect an account](https://kody.codes/connect/oauth) and sign in to Kody.
+Choose your workspace if prompted. A built-in app lets you connect without
+creating a developer account or pasting a client ID or secret.
+
+1. Choose the service. If you see **Reconnect**, check which account it names.
+   Reconnecting replaces that account's authorization.
+2. Review the access requested. Choose only the permissions you need. Some
+   providers bundle read and write access even for a task that only reads data.
+3. Continue to the provider, check the signed-in account and approve access.
+   When Kody confirms the connection, return to the app or package that needs
+   it.
+
+To remove a connection, open
+[Integrations](https://kody.codes/account/integrations) in the same workspace,
+select the account and choose **Disconnect**, then **Confirm disconnect**. To
+revoke the grant at the provider, remove Kody in the provider's connected apps
+settings.
+
+If the service is missing, check for a
+[team app](#connect-your-own-account-through-an-orgs-app) or an
+[official hosted server](./packages-integrations-mcp.md#connect-a-hosted-mcp-server).
+See [provider guides](https://kody.codes/docs/connect) for service-specific
+steps. Register your own OAuth app when you need separate credentials or
+different permissions. For API keys and personal access tokens, use
 [Key setup](./account-secret-setup.md).
 
 ## Default path: `/connect/oauth`
 
-A signed-in visit with no `provider` lists reconnectable connections; anonymous
-visitors sign in and return. Built-in apps use
-`/connect/oauth?provider=<slug>&platform=<slug>` and limit scopes to the app's
-menu. Otherwise use
+For a direct link, call `integrationPlatformAppList` and use the matching app's
+**slug** in both parameters. For example, a package can declare
+`provider: "linear"` while the built-in link uses
+[`linear-platform`](https://kody.codes/connect/oauth?provider=linear-platform&platform=linear-platform).
+The provider name alone can lead to the manual setup form. Built-in apps limit
+scopes to the app's menu.
+
+For a user-registered app, use
 `https://kody.codes/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`.
 The hosted browser handles authorize, callback, exchange, and storage; no
 package app is needed.

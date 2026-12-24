@@ -143,6 +143,7 @@ const joinedSelectColumns = `
 	p.flow AS p_flow,
 	p.use_pkce AS p_use_pkce,
 	p.token_exchange_style AS p_token_exchange_style,
+	p.token_options_json AS p_token_options_json,
 	p.scope_separator AS p_scope_separator,
 	p.extra_authorize_params_json AS p_extra_authorize_params_json,
 	p.allowed_scopes_json AS p_allowed_scopes_json,
@@ -801,6 +802,51 @@ export async function deleteIntegrationConnection(input: {
 		integrationConnectionDeleteStatements(input),
 	)
 	return (results.at(-1)?.meta.changes ?? 0) > 0
+}
+
+/**
+ * Only explicit disconnects that require upstream revocation need token
+ * ciphertexts. Use the deleted row itself so a stale lookup cannot revoke
+ * a replacement connection, or remove its grants. Moves do not call this.
+ */
+export async function deletePlatformConnectionForRevoke(input: {
+	db: D1Database
+	userId: string
+	name: string
+	credentialId: string
+	platformAppSlug: string
+}) {
+	const row = `FROM user_integrations
+		WHERE user_id = ? AND name = ? AND id = ? AND platform_app_slug = ?
+		AND app_slug IS NULL${andLiveDeletedAtSql()}`
+	const bindings = [
+		input.userId,
+		input.name,
+		input.credentialId,
+		input.platformAppSlug,
+	]
+	const results = await input.db.batch<{
+		access_token_encrypted: string | null
+		refresh_token_encrypted: string | null
+	}>([
+		...credentialGrantCleanupStatements(input.db, {
+			ownerId: input.userId,
+			credentialIdSql: `SELECT id ${row}`,
+			credentialIdBindings: bindings,
+		}),
+		input.db
+			.prepare(
+				`DELETE ${row} RETURNING access_token_encrypted, refresh_token_encrypted`,
+			)
+			.bind(...bindings),
+	])
+	const removed = results.at(-1)?.results[0]
+	return removed
+		? {
+				accessTokenEncrypted: removed.access_token_encrypted,
+				refreshTokenEncrypted: removed.refresh_token_encrypted,
+			}
+		: null
 }
 
 type PendingIntegrationCredentialIdRequest = {
@@ -1635,6 +1681,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 				flow: row.p_flow ?? 'pkce',
 				use_pkce: row.p_use_pkce,
 				token_exchange_style: row.p_token_exchange_style,
+				token_options_json: row.p_token_options_json,
 				scope_separator: row.p_scope_separator,
 				extra_authorize_params_json: row.p_extra_authorize_params_json ?? '{}',
 				allowed_scopes_json: row.p_allowed_scopes_json ?? '[]',

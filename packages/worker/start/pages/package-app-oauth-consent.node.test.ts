@@ -246,6 +246,40 @@ function approveButtonOf(html: string) {
 	)?.[0]
 }
 
+test('ambiguous OAuth choices stay visible and require an explicit pick', async () => {
+	const html = await renderStartPage(
+		createElement(PackageAppOauthConsentPage, {
+			data: {
+				...loaderData,
+				executorNeeds: [
+					{
+						...optionalChatNeed,
+						required: true,
+						provider: 'google',
+						kindLabel: 'OAuth',
+						credentials: ['Drive app', 'Drive MCP'].map((name, i) => ({
+							id: 'drive-' + i,
+							name,
+							usedByApps: i,
+							teamSlug: null,
+						})),
+					},
+				],
+			},
+		}),
+		href,
+	)
+	const body = html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '')
+	expect(body).toContain('Drive app')
+	expect(body).toContain('Drive MCP')
+	expect(body).toContain('Choose the account you want to share with this app.')
+	expect(body).not.toContain('Required: create')
+	expect(body).not.toContain('Choose another credential')
+	expect(html.match(/<input\b[^>]*type="radio"[^>]*>/g)).toHaveLength(2)
+	expect(html).not.toMatch(/<input\b[^>]*type="radio"[^>]*checked/)
+	expect(approveButtonOf(html)).toContain('disabled=""')
+})
+
 test('package-app consent starts a new optional executor need unchecked', async () => {
 	const html = await renderStartPage(
 		createElement(PackageAppOauthConsentPage, {

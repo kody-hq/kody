@@ -727,7 +727,11 @@ async function loadExecutorNeedConsentData(input: {
 			const current = ranked.find((credential) =>
 				mappedIds.get(need.key)?.includes(credential.id),
 			)
-			const recommended = current ?? ranked[0]
+			// Usage in unrelated apps says nothing about which OAuth account or
+			// client this visitor intends to grant. Keep a valid prior choice.
+			const ambiguousAccount =
+				ranked.length > 1 && ranked.some(({ kind }) => kind === 'oauth')
+			const recommended = current ?? (ambiguousAccount ? null : ranked[0])
 			const createUrl = await buildNeedCreateUrl({
 				db: input.env.APP_DB,
 				baseUrl,

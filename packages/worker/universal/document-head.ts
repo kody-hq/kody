@@ -399,7 +399,7 @@ const routeDocumentHeads = {
 	docsConnect: ({ pathname }) => ({
 		title: 'Connect a provider | Kody Docs',
 		description:
-			'Verified walkthroughs for connecting Discord, GitHub, Google, Notion, Origin, Salesforce, Slack, or Spotify to Kody.',
+			'Connect an account through a built-in app, review permissions or set up your own credentials in Kody.',
 		canonicalPath: pathname,
 	}),
 	docDetail: docDetailHead,

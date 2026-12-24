@@ -108,6 +108,27 @@ export type OAuthCallback =
 	| { kind: 'error'; error: string; description: string | null }
 	| { kind: 'success'; code: string; state: string | null }
 
+export function connectOauthErrorStatus(
+	callback: Extract<OAuthCallback, { kind: 'error' }>,
+): { statusTone: ConnectOauthStatusTone; statusMessage: string } {
+	const description = callback.description?.trim()
+	if (
+		callback.error === 'user_denied' ||
+		(callback.error === 'access_denied' &&
+			(!description || /^the user denied the request\.?$/i.test(description)))
+	) {
+		return {
+			statusTone: 'warn',
+			statusMessage:
+				'Access wasn’t granted. You can close this tab or try connecting again.',
+		}
+	}
+	return {
+		statusTone: 'error',
+		statusMessage: description || `OAuth error: ${callback.error}`,
+	}
+}
+
 // These operations run imperatively during setup and callback completion.
 // Start owns redirects before the page's normal error handling sees failures.
 export function useConnectOauthOperations() {

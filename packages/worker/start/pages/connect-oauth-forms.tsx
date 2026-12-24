@@ -26,10 +26,11 @@ import {
 	insetCardCss,
 	listCss,
 } from '#universal/styles/style-primitives.ts'
-import type {
-	ConnectOauthConfig,
-	ConnectOauthNextSteps,
-	StoredIntegrationConfig,
+import {
+	connectOauthDisplayName,
+	type ConnectOauthConfig,
+	type ConnectOauthNextSteps,
+	type StoredIntegrationConfig,
 } from '#client/routes/connect-oauth-config.ts'
 import { renderProviderInstructions } from './connect-oauth-detail.tsx'
 import { renderReplaceConfirmation } from './connect-oauth-sections.tsx'
@@ -241,6 +242,7 @@ export function renderConnectStep(input: {
 	onEditCredentials?: () => void
 	connectLabel?: string
 }) {
+	const displayName = connectOauthDisplayName(input.config)
 	return (
 		<section css={cardCss}>
 			{renderReplaceConfirmation({
@@ -251,10 +253,14 @@ export function renderConnectStep(input: {
 				onConfirm: input.onConfirmReplace,
 			})}
 			<p css={{ margin: 0, color: colors.text }}>
-				Connecting authorizes your agent, and any code you run or install, to
-				act as you on {input.config.provider} with the access you grant. See the{' '}
+				Agents and code you run or install can act as you on {displayName} with
+				the permissions you grant. See Kody’s{' '}
 				<SiteLink href="/terms" target="_blank" rel="noreferrer noopener">
 					Terms
+				</SiteLink>{' '}
+				and{' '}
+				<SiteLink href="/privacy" target="_blank" rel="noreferrer noopener">
+					Privacy Policy
 				</SiteLink>
 				.
 			</p>
@@ -273,7 +279,7 @@ export function renderConnectStep(input: {
 					{input.connectLabel ??
 						(input.config.flow === 'device'
 							? 'Start device authorization'
-							: `Continue to ${input.config.provider}`)}
+							: `Continue to ${displayName}`)}
 				</Button>
 			)}
 			{input.onEditCredentials ? (
@@ -340,7 +346,8 @@ export function renderDeviceStep(input: {
 			) : (
 				<div css={{ display: 'grid', gap: spacing.md }}>
 					<p css={{ margin: 0, color: colors.text }}>
-						Enter this code at {input.config.provider} to authorize access.
+						Enter this code at {connectOauthDisplayName(input.config)} to
+						authorize access.
 					</p>
 					<div
 						css={{
@@ -381,7 +388,7 @@ export function renderDeviceStep(input: {
 						target="_blank"
 						rel="noreferrer noopener"
 					>
-						Open {input.config.provider} to enter the code
+						Open {connectOauthDisplayName(input.config)} to enter the code
 					</TextLink>
 					<Button
 						type="button"

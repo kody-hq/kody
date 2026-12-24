@@ -89,6 +89,7 @@ import {
 	readConnectOauthOrgSlug,
 	useConnectOauthOperations,
 	connectOauthCallbackHref,
+	connectOauthErrorStatus,
 	connectOauthDataWithChooserOrg,
 	withConnectOauthChooserOrg,
 	buildConnectOauthAuthorizeUrl,
@@ -107,6 +108,7 @@ import {
 	type ConnectOauthConfig,
 	type ConnectOauthNextSteps,
 	type StoredIntegrationConfig,
+	connectOauthDisplayName,
 	formatConnectOauthCaughtError,
 	formatMissingSetupFields,
 	mergeConnectOauthConfig,
@@ -765,9 +767,7 @@ export function ConnectOauthRoute({
 
 				if (callback.kind === 'error') {
 					update({
-						statusMessage:
-							callback.description || `OAuth error: ${callback.error}`,
-						statusTone: 'error',
+						...connectOauthErrorStatus(callback),
 						currentStep: 'connect',
 					})
 					return
@@ -945,7 +945,7 @@ export function ConnectOauthRoute({
 			<header css={connectOauthHeaderCss}>
 				<ProviderMark
 					providerKey={currentConfig.providerKey}
-					label={currentConfig.provider}
+					label={connectOauthDisplayName(currentConfig)}
 					logoPath={currentConfig.platformLogoPath ?? currentConfig.logoPath}
 					autoLogoPath={currentConfig.autoLogoPath}
 					catalogLogoPath={currentConfig.catalogLogoPath}
@@ -1074,7 +1074,7 @@ export function ConnectOauthRoute({
 					{...{
 						config: currentConfig,
 						connectLabel: reconnecting
-							? `Reconnect with ${currentConfig.provider}`
+							? `Reconnect with ${connectOauthDisplayName(currentConfig)}`
 							: undefined,
 						existingConnection,
 						replaceConfirmed,

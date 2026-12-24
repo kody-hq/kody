@@ -21,10 +21,7 @@ import {
 	getIntegrationCredentialCiphertexts,
 } from './repo.ts'
 import { resolveDeviceClientAuthFlow } from './device-flow.ts'
-import {
-	buildOAuthTokenExchangeRequest,
-	resolveTokenExchangeStyle,
-} from './oauth-token-exchange.ts'
+import { buildOAuthRefreshRequest } from './oauth-token-exchange.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
 import {
@@ -751,6 +748,7 @@ async function exchangeRefreshTokenWithLease({
 					db: input.env.APP_DB,
 					env: input.env,
 					slug: joined.app.slug,
+					expectedApp: joined.app,
 				})
 				break
 			}
@@ -778,22 +776,17 @@ async function exchangeRefreshTokenWithLease({
 		}
 	}
 
-	const params = new URLSearchParams()
-	params.set('grant_type', 'refresh_token')
-	params.set('refresh_token', refreshToken)
-	params.set('client_id', clientId)
-	const style = resolveTokenExchangeStyle({
+	const exchangeRequest = buildOAuthRefreshRequest({
 		tokenUrl: app.tokenUrl,
 		tokenExchangeStyle: app.tokenExchangeStyle,
-	})
-	const exchangeRequest = buildOAuthTokenExchangeRequest({
-		params,
+		tokenOptions: joined.lane === 'platform' ? joined.app.tokenOptions : null,
+		clientId,
+		refreshToken,
 		flow: resolveDeviceClientAuthFlow({
 			flow: app.flow,
 			clientSecret,
 		}),
 		clientSecret,
-		style,
 	})
 
 	// Bound the provider round trip: every integrationTokenRefresh caller
@@ -801,7 +794,7 @@ async function exchangeRefreshTokenWithLease({
 	// latency, so a stalled token endpoint must not hold the invocation open.
 	let response: Response
 	try {
-		response = await fetch(app.tokenUrl, {
+		response = await fetch(exchangeRequest.url, {
 			method: 'POST',
 			headers: exchangeRequest.headers,
 			body: exchangeRequest.body,

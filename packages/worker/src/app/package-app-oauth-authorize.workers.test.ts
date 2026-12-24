@@ -46,6 +46,7 @@ beforeEach(async () => {
 const usableCredentials = vi.hoisted(() =>
 	vi.fn(async (): Promise<Array<unknown>> => []),
 )
+const calendarKind = vi.hoisted(() => vi.fn(() => 'secret'))
 
 vi.mock(
 	'#worker/credentials/credential-needs-closure.ts',
@@ -56,7 +57,7 @@ vi.mock(
 			loadPublishedCredentialNeeds: async () => [
 				{
 					key: 'calendar',
-					kind: 'secret',
+					kind: calendarKind(),
 					provider: 'calendar',
 					description: 'Calendar access.',
 					multiple: false,
@@ -110,6 +111,14 @@ async function workerFetch(url: string | URL, init: RequestInit = {}) {
 }
 
 async function ensureOauthGrantSchema() {
+	await env.APP_DB.prepare(
+		`CREATE TABLE IF NOT EXISTS platform_oauth_apps (
+			slug TEXT PRIMARY KEY NOT NULL,
+			provider TEXT NOT NULL,
+			enabled INTEGER NOT NULL,
+			visibility TEXT NOT NULL
+		)`,
+	).run()
 	await env.APP_DB.prepare(
 		`CREATE TABLE IF NOT EXISTS package_app_oauth_grants (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -826,75 +835,94 @@ test('local inline package-app OAuth keeps its request origin through consent', 
 	}
 })
 
-test('renewed consent recommends the credential the grant already maps', async () => {
-	const calendarCredential = (id: string) => ({
-		id,
-		name: id,
-		kind: 'secret',
-		provider: 'calendar',
-		hosts: [],
-		scope: 'personal',
-		packageId: null,
-		expired: false,
-	})
-	usableCredentials.mockResolvedValue([
-		calendarCredential('cred-a'),
-		calendarCredential('cred-b'),
-	])
-	try {
-		const first = await loadRequiredExecutorConsent('renewed-credential')
-		const form = new URLSearchParams()
-		for (const [name, value] of Object.entries(first.consent.hiddenFields))
-			form.append(name, value)
-		form.append('selected_scopes', 'profile')
-		form.append('selected_scopes', 'need:calendar')
-		form.set('credential_need:calendar', 'cred-b')
-		form.set('decision', 'approve')
-		const approved = await workerFetch(first.url, {
-			method: 'POST',
-			headers: {
-				Cookie: first.cookie,
-				Origin: appOrigin,
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: form,
+test.each(['secret', 'oauth'])(
+	'consent selects the previous %s grant but never guesses between OAuth accounts',
+	async (kind) => {
+		calendarKind.mockReturnValue(kind)
+		const a = kind + '-a'
+		const b = kind + '-b'
+		const calendarCredential = (id: string) => ({
+			id,
+			name: id,
+			kind,
+			provider: 'calendar',
+			hosts: [],
+			scope: 'personal',
+			packageId: null,
+			expired: false,
 		})
-		if (!(approved instanceof Response)) throw new Error('Expected redirect')
-		expect(approved.status).toBe(302)
+		usableCredentials.mockResolvedValue([
+			calendarCredential(a),
+			calendarCredential(b),
+		])
+		try {
+			const slug = 'renewed-credential-' + kind
+			usableCredentials.mockResolvedValueOnce([calendarCredential(a)])
+			const single = await loadRequiredExecutorConsent(slug)
+			expect(single.consent.executorNeeds[0]?.recommendedCredentialId).toBe(a)
+			const first = await loadRequiredExecutorConsent(slug)
+			expect(first.consent.executorNeeds[0]?.recommendedCredentialId).toBe(
+				kind === 'oauth' ? null : a,
+			)
+			const form = new URLSearchParams()
+			for (const [name, value] of Object.entries(first.consent.hiddenFields))
+				form.append(name, value)
+			form.append('selected_scopes', 'profile')
+			form.append('selected_scopes', 'need:calendar')
+			form.set('credential_need:calendar', b)
+			form.set('decision', 'approve')
+			const approved = await workerFetch(first.url, {
+				method: 'POST',
+				headers: {
+					Cookie: first.cookie,
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: form,
+			})
+			if (!(approved instanceof Response)) throw new Error('Expected redirect')
+			expect(approved.status).toBe(302)
 
-		// cred-a is used by more apps, so it would rank first without the mapping.
-		const grant = await env.APP_DB.prepare(
-			`SELECT person_id FROM package_app_oauth_grants WHERE kody_id = ?`,
-		)
-			.bind('renewed-credential')
-			.first<{ person_id: string }>()
-		for (const other of ['other-app-1', 'other-app-2']) {
-			await env.APP_DB.prepare(
-				`INSERT OR REPLACE INTO package_app_oauth_grants
+			// Account A ranks first by usage, but the visitor chose B.
+			const grant = await env.APP_DB.prepare(
+				`SELECT person_id FROM package_app_oauth_grants WHERE kody_id = ?`,
+			)
+				.bind(slug)
+				.first<{ person_id: string }>()
+			for (const other of ['other-app-1', 'other-app-2']) {
+				await env.APP_DB.prepare(
+					`INSERT OR REPLACE INTO package_app_oauth_grants
 				 (id, person_id, org_username, kody_id, scopes, created_at)
 				 VALUES (?, ?, ?, ?, 'profile need:calendar', '2026-10-16T00:00:00.000Z')`,
-			)
-				.bind(`grant-${other}`, grant!.person_id, ownerUsername, other)
-				.run()
-			await env.APP_DB.prepare(
-				`INSERT OR REPLACE INTO package_app_grant_credential_mappings
+				)
+					.bind(
+						`grant-${kind}-${other}`,
+						grant!.person_id,
+						ownerUsername,
+						kind + other,
+					)
+					.run()
+				await env.APP_DB.prepare(
+					`INSERT OR REPLACE INTO package_app_grant_credential_mappings
 				 (grant_id, need_key, credential_ids_json, created_at, updated_at)
-				 VALUES (?, 'calendar', '["cred-a"]', '2026-10-16T00:00:00.000Z', '2026-10-16T00:00:00.000Z')`,
-			)
-				.bind(`grant-${other}`)
-				.run()
-		}
+				 VALUES (?, 'calendar', ?, '2026-10-16T00:00:00.000Z', '2026-10-16T00:00:00.000Z')`,
+				)
+					.bind(`grant-${kind}-${other}`, JSON.stringify([a]))
+					.run()
+			}
 
-		const renewed = await loadRequiredExecutorConsent('renewed-credential')
-		const need = renewed.consent.executorNeeds.find(
-			(item) => item.key === 'calendar',
-		)
-		expect(need?.credentials.map(({ id }) => id)).toEqual(['cred-a', 'cred-b'])
-		expect(need?.recommendedCredentialId).toBe('cred-b')
-	} finally {
-		usableCredentials.mockResolvedValue([])
-	}
-})
+			const renewed = await loadRequiredExecutorConsent(slug)
+			const need = renewed.consent.executorNeeds.find(
+				(item) => item.key === 'calendar',
+			)
+			expect(need?.credentials.map(({ id }) => id)).toEqual([a, b])
+			expect(need?.recommendedCredentialId).toBe(b)
+		} finally {
+			calendarKind.mockReset()
+			usableCredentials.mockResolvedValue([])
+		}
+	},
+)
 
 async function buildDemoAuthorizeUrl() {
 	const authorizeUrl = new URL(packageAppOauthPaths.authorize, appOrigin)

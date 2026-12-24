@@ -322,6 +322,10 @@ grant when using an already-open client. An absent grant mapping returns
 without a required credential fail before execution with `credential_required`.
 Only executor slots accept `required: false`.
 
+If several connections match an app's request and one is OAuth, choose which
+account to share. Kody keeps your previous choice for that app and need while
+the connection remains available. Check the account before approving.
+
 Use `kody.app.visitorNeeds` for capability needs; a credential entry may alias
 an executor need, never a publisher need. Executor needs already get the consent
 scope.
@@ -389,8 +393,10 @@ For vault-backed Keys see
 
 ### OAuth
 
-Use [`/connect/oauth`](./oauth.md), then `credential(key).fetch`. Bearer auth is
-fixed. A 401 triggers one refresh/retry.
+Choose a service at [Connect an account](https://kody.codes/connect/oauth). A
+built-in app handles client registration. See [OAuth setup](./oauth.md) for team
+apps and custom permissions. Use `credential(key).fetch` with the saved
+connection. Bearer auth is fixed. A 401 triggers one refresh/retry.
 
 ### MCP server
 
