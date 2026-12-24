@@ -31,6 +31,11 @@ for (const width of [390, 1280]) {
 				await mobile.locator(':scope > summary').click()
 			}
 			const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+			await expect(
+				page
+					.getByRole('complementary', { name: 'Workspace navigation' })
+					.getByRole('link', { name: 'Admin', exact: true }),
+			).toHaveCount(0)
 			const reveal = async (label: string) =>
 				rail.locator('summary').filter({ hasText: label }).click()
 			await reveal('Runs & activity')
@@ -84,6 +89,77 @@ for (const width of [390, 1280]) {
 		},
 	)
 }
+
+test('platform Admin stays at the bottom of the workspace rail', async ({
+	page,
+	login,
+	seedE2eUser,
+}, testInfo) => {
+	const admin = await seedE2eUser({
+		admin: true,
+		username: 'admin-' + randomUUID().slice(0, 5),
+	})
+	await login({ ...admin, mode: 'login' })
+	const home = '/@' + admin.username + '/-/home'
+	await page.setViewportSize({ width: 1280, height: 844 })
+	await page.goto(home)
+	await waitForClientHydration(page)
+
+	const rail = page.getByRole('complementary', { name: 'Workspace navigation' })
+	const link = rail.getByRole('link', { name: 'Admin', exact: true })
+	const expectRailBottom = async () => {
+		await expect(link).toBeVisible()
+		await expect(link).toHaveAttribute('href', '/admin/users')
+		await expect
+			.poll(() =>
+				link.evaluate((node) => {
+					const footer = node.parentElement!.getBoundingClientRect()
+					return (
+						node.closest('aside')!.getBoundingClientRect().bottom -
+						footer.bottom
+					)
+				}),
+			)
+			.toBeCloseTo(0, 0)
+	}
+	await expectRailBottom()
+	for (const colorScheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme })
+		await rail.screenshot({
+			path: testInfo.outputPath(`admin-rail-${colorScheme}.png`),
+		})
+	}
+
+	await page.setViewportSize({ width: 800, height: 844 })
+	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
+	await expectRailBottom()
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(link).toHaveCount(0)
+	const mobile = rail.locator('[data-account-navigation] > details')
+	await mobile.locator(':scope > summary').click()
+	await expect(
+		mobile.getByRole('link', { name: 'Admin', exact: true }),
+	).toBeVisible()
+	await link.click()
+	await expect(page).toHaveURL('/admin/users')
+	await mobile.locator(':scope > summary').click()
+	await expect(link).toHaveAttribute('aria-current', 'page')
+
+	await page.setViewportSize({ width: 1280, height: 844 })
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'kodyDesktop', {
+			value: {
+				version: 1,
+				navigation: { getState: async () => null, onChange: () => () => {} },
+			},
+		})
+	})
+	await page.goto(home)
+	await expect(
+		page.getByRole('navigation', { name: 'App navigation' }),
+	).toBeVisible()
+	await expectRailBottom()
+})
 
 test('an empty workspace with an agent goes straight to the starter prompts', async ({
 	page,

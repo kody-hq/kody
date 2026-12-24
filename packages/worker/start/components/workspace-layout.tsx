@@ -550,9 +550,6 @@ export function WorkspaceLayout() {
 									{resources}
 								</div>
 							</div>
-							<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
-								{adminLink}
-							</div>
 							<div
 								data-rail-mode-bar
 								css={{
@@ -631,6 +628,9 @@ export function WorkspaceLayout() {
 										Keep open
 									</Button>
 								</div>
+							</div>
+							<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
+								{adminLink}
 							</div>
 						</div>
 					</aside>
