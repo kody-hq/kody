@@ -2678,10 +2678,15 @@ export function FilesPage({
 														)}
 														<MenuItem
 															onClick={() => {
+																// Without the picker there is no way back from an
+																// old version, so closing returns to the current one.
+																if (historyOpen) setHistorical(null)
 																setHistoryOpen(!historyOpen)
 															}}
 														>
-															Version history
+															{historyOpen
+																? 'Close version history'
+																: 'Version history'}
 														</MenuItem>
 														<MenuItem
 															onClick={() => {
