@@ -30,6 +30,12 @@ in [Seed test account](./seeding.md).
   `tools/check-stale-local-migrations.ts` runs before each local apply and fails
   when `d1_migrations` records a filename that is no longer on disk, naming the
   stale file and the `rm -rf <state dir>` reset to run before retrying.
+- `npm run migrate:local` and the e2e server start an empty state directory from
+  a snapshot of an earlier fresh migration when one matches, then let Wrangler
+  apply the newer files. Snapshots are keyed by migration names and contents,
+  never include seeded rows, and live in
+  `${XDG_CACHE_HOME:-~/.cache}/kody/local-d1-migrations` (the last five are
+  kept). Set `VALIDATE_NO_CACHE=true` to replay every migration.
 - If a lower prefix still lands on `main` after a higher one (two migration PRs
   merged minutes apart), that merge's push Validate fails `migrations:check`
   because the file is new relative to the push-before commit. Do not rename the
