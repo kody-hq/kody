@@ -18,4 +18,6 @@ export type PackageRepoShell = {
 	viewerCanManageAccess: boolean
 	viewerCanSeeConnectedPeople: boolean
 	openMergeRequestCount?: number
+	/** False for plain repos that share package chrome. Defaults to true. */
+	hasPackage?: boolean
 }

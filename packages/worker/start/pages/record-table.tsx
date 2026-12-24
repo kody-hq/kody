@@ -489,10 +489,10 @@ const primaryCellCss: CSSObject = {
 const rowLinkCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	// As wide as the cell at most, so a long name inside can end in an
-	// ellipsis. Left to its content width, the cell cut the name off bare.
-	minWidth: 0,
+	// Bound the link to its cell so a clamped label inside it ellipsizes
+	// instead of painting over the next column.
 	maxWidth: '100%',
+	minWidth: 0,
 	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',

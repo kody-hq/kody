@@ -16,6 +16,13 @@ import {
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuSeparator,
+	MenuTrigger,
+} from '../components/menu.tsx'
 import { FileGlyph } from '../components/file-glyph.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { WorkspaceFileStatus } from './workspace-file-status.tsx'
@@ -226,25 +233,6 @@ const iconButton = {
 	width: 28,
 	...compactHeight,
 	padding: 0,
-}
-
-const menuCss = {
-	position: 'absolute' as const,
-	insetInlineEnd: 0,
-	top: 'calc(100% + 5px)',
-	zIndex: 3,
-	minWidth: 156,
-	background: colors.surface,
-	border: `1px solid ${colors.border}`,
-	borderRadius: 7,
-	padding: spacing.xs,
-	boxShadow: '0 8px 24px #0002',
-	display: 'grid',
-	'& > button, & > a': {
-		textAlign: 'start' as const,
-		justifyContent: 'start',
-		textDecoration: 'none',
-	},
 }
 
 const row = {
@@ -2534,235 +2522,190 @@ export function FilesPage({
 													</span>
 												)}
 											{selected && (
-												<div
-													css={{ position: 'relative' }}
-													onKeyDown={(event) => {
-														if (event.key === 'Escape') setActionsOpen(false)
-													}}
-												>
-													<Button
-														variant="secondary"
-														size="lg"
-														css={[button, iconButton]}
-														aria-label="More actions"
-														title="More actions"
-														aria-expanded={actionsOpen}
-														onClick={() => setActionsOpen(!actionsOpen)}
+												<Menu open={actionsOpen} onOpenChange={setActionsOpen}>
+													<MenuTrigger
+														render={
+															<Button
+																variant="secondary"
+																size="lg"
+																css={[button, iconButton]}
+																aria-label="More actions"
+																title="More actions"
+															/>
+														}
 													>
 														{renderIcon('dots-horizontal', { size: '16px' })}
-													</Button>
-													{actionsOpen && (
-														<div css={menuCss}>
-															{canImportAsPage(selected.file) && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	disabled={busy || dirty}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void importAsPage(
-																			selected.file,
-																			historical?.id,
-																		)
-																	}}
-																>
-																	Import as Page
-																</Button>
-															)}
-															{canImportPowerPoint(selected.file) && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	disabled={busy}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void importPowerPoint(
-																			selected.file,
-																			historical?.id,
-																		)
-																	}}
-																>
-																	Import as presentation
-																</Button>
-															)}
-															{binary && editable && !historical && (
-																<Button
-																	variant="secondary"
-																	size="lg"
-																	css={button}
-																	disabled={busy}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		replacementInput.current?.click()
-																	}}
-																>
-																	Replace file
-																</Button>
-															)}
-															{selected.access.write && (
-																<>
-																	<Button
-																		variant="secondary"
-																		size="lg"
-																		css={button}
-																		disabled={busy || dirty}
-																		onClick={() => {
-																			setActionsOpen(false)
-																			setContextAction({
-																				item: {
-																					...selected.file,
-																					access: selected.access,
-																				},
-																				action: 'rename',
-																			})
-																		}}
-																	>
-																		Rename
-																	</Button>
-																	<Button
-																		variant="secondary"
-																		size="lg"
-																		css={button}
-																		disabled={busy || dirty}
-																		onClick={() => {
-																			setActionsOpen(false)
-																			setContextAction({
-																				item: {
-																					...selected.file,
-																					access: selected.access,
-																				},
-																				action: 'move',
-																			})
-																		}}
-																	>
-																		Move to…
-																	</Button>
-																</>
-															)}
-															<Button
-																variant="secondary"
-																size="lg"
-																css={button}
+													</MenuTrigger>
+													<MenuContent
+														aria-label="File actions"
+														align="end"
+														// A page lists ten actions; the shared 280px cap would hide the last ones.
+														style={{ maxHeight: 'var(--available-height)' }}
+													>
+														{canImportAsPage(selected.file) && (
+															<MenuItem
+																disabled={busy || dirty}
 																onClick={() => {
-																	setActionsOpen(false)
-																	setHistoryOpen(!historyOpen)
+																	void importAsPage(
+																		selected.file,
+																		historical?.id,
+																	)
 																}}
 															>
-																Version history
-															</Button>
-															<Button
-																variant="secondary"
-																size="lg"
-																css={button}
+																Import as Page
+															</MenuItem>
+														)}
+														{canImportPowerPoint(selected.file) && (
+															<MenuItem
+																disabled={busy}
 																onClick={() => {
-																	setActionsOpen(false)
-																	setContextAction({
-																		item: {
-																			...selected.file,
-																			access: selected.access,
-																		},
-																		action: 'details',
-																	})
+																	void importPowerPoint(
+																		selected.file,
+																		historical?.id,
+																	)
 																}}
 															>
-																Details &amp; permissions
-															</Button>
-															{canDuplicatePage(selected.file) && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	disabled={busy || dirty}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void duplicatePage(
-																			selected.file,
-																			historical?.id,
-																		)
-																	}}
-																>
-																	Duplicate page content
-																</Button>
-															)}
-															{isPage && (
-																<Button
-																	variant="secondary"
-																	size="lg"
-																	css={button}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		exportMarkdown({
-																			name: selected.file.name,
-																			content: historical?.content ?? draft,
-																		})
-																	}}
-																>
-																	Export Markdown
-																</Button>
-															)}
-															{isPage && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void exportWord({
-																			name: selected.file.name,
-																			content: historical?.content ?? draft,
-																		})
-																	}}
-																>
-																	Download Word document
-																</Button>
-															)}
-															{isPage && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		printPage({
-																			name: selected.file.name,
-																			content: historical?.content ?? draft,
-																		})
-																	}}
-																>
-																	Print page
-																</Button>
-															)}
-															<Button
-																variant="secondary"
-																size="lg"
-																css={button}
+																Import as presentation
+															</MenuItem>
+														)}
+														{binary && editable && !historical && (
+															<MenuItem
+																disabled={busy}
 																onClick={() => {
-																	setActionsOpen(false)
-																	download()
+																	replacementInput.current?.click()
 																}}
 															>
-																{isPage ? 'Download JSON' : 'Download'}
-															</Button>
-															{selected.access.delete && (
-																<Button
-																	variant="secondary"
-																	size="lg"
-																	css={[button, { color: colors.danger }]}
+																Replace file
+															</MenuItem>
+														)}
+														{selected.access.write && (
+															<>
+																<MenuItem
 																	disabled={busy || dirty}
 																	onClick={() => {
-																		setActionsOpen(false)
 																		setContextAction({
 																			item: {
 																				...selected.file,
 																				access: selected.access,
 																			},
-																			action: 'trash',
+																			action: 'rename',
 																		})
 																	}}
 																>
-																	Move to trash
-																</Button>
-															)}
-														</div>
-													)}
-												</div>
+																	Rename
+																</MenuItem>
+																<MenuItem
+																	disabled={busy || dirty}
+																	onClick={() => {
+																		setContextAction({
+																			item: {
+																				...selected.file,
+																				access: selected.access,
+																			},
+																			action: 'move',
+																		})
+																	}}
+																>
+																	Move to…
+																</MenuItem>
+															</>
+														)}
+														<MenuItem
+															onClick={() => {
+																setHistoryOpen(!historyOpen)
+															}}
+														>
+															Version history
+														</MenuItem>
+														<MenuItem
+															onClick={() => {
+																setContextAction({
+																	item: {
+																		...selected.file,
+																		access: selected.access,
+																	},
+																	action: 'details',
+																})
+															}}
+														>
+															Details &amp; permissions
+														</MenuItem>
+														{canDuplicatePage(selected.file) && (
+															<MenuItem
+																disabled={busy || dirty}
+																onClick={() => {
+																	void duplicatePage(
+																		selected.file,
+																		historical?.id,
+																	)
+																}}
+															>
+																Duplicate page content
+															</MenuItem>
+														)}
+														{isPage && (
+															<MenuItem
+																onClick={() => {
+																	exportMarkdown({
+																		name: selected.file.name,
+																		content: historical?.content ?? draft,
+																	})
+																}}
+															>
+																Export Markdown
+															</MenuItem>
+														)}
+														{isPage && (
+															<MenuItem
+																onClick={() => {
+																	void exportWord({
+																		name: selected.file.name,
+																		content: historical?.content ?? draft,
+																	})
+																}}
+															>
+																Download Word document
+															</MenuItem>
+														)}
+														{isPage && (
+															<MenuItem
+																onClick={() => {
+																	printPage({
+																		name: selected.file.name,
+																		content: historical?.content ?? draft,
+																	})
+																}}
+															>
+																Print page
+															</MenuItem>
+														)}
+														<MenuItem
+															onClick={() => {
+																download()
+															}}
+														>
+															{isPage ? 'Download JSON' : 'Download'}
+														</MenuItem>
+														{selected.access.delete && <MenuSeparator />}
+														{selected.access.delete && (
+															<MenuItem
+																tone="danger"
+																disabled={busy || dirty}
+																onClick={() => {
+																	setContextAction({
+																		item: {
+																			...selected.file,
+																			access: selected.access,
+																		},
+																		action: 'trash',
+																	})
+																}}
+															>
+																Move to trash
+															</MenuItem>
+														)}
+													</MenuContent>
+												</Menu>
 											)}
 											{binary && editable && !historical && (
 												<>
