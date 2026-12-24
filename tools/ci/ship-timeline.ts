@@ -287,7 +287,16 @@ export async function collectEvents(
 			encodeURIComponent('>=' + pr.merged_at),
 	)
 	for (const latest of deploys) {
-		if (latest.display_title !== '🚀 Deploy ' + sha) continue
+		// An automatic run can start on a newer main. Its title identifies
+		// the Validate commit. A manual run deploys its own SHA and mode.
+		const automatic =
+			latest.event === 'workflow_run' &&
+			latest.display_title === '🚀 Deploy ' + sha
+		const manual =
+			latest.event === 'workflow_dispatch' &&
+			latest.head_sha === sha &&
+			latest.display_title === '🚀 Deploy ' + sha + ' (production)'
+		if (!automatic && !manual) continue
 		for await (const run of attempts('deploy', latest)) {
 			const details = {
 				...common,

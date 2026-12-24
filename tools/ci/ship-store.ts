@@ -36,7 +36,22 @@ export type ShipEvent = {
 	reused?: boolean
 	outcome?: string
 	url?: string
+	evidence?: string
 }
+
+export const manualMilestones = [
+	'local-started',
+	'local-passed',
+	'pushed',
+	'review-requested',
+	'approved',
+	'repair-started',
+	'repair-finished',
+	'blocked',
+	'failed',
+	'notified',
+]
+const timed = new Set([...manualMilestones, 'ready', 'checking'])
 
 // The common Git directory survives agent restarts and worktree removal.
 export function timelineFolder() {
@@ -77,13 +92,9 @@ export function eventsFor(root: string, id: string) {
 						event.commit,
 						event.tree,
 						event.outcome,
-						// Another repair or change of review state can happen on the
-						// same head. Replaying the same timestamp stays idempotent.
-						/^(ready|blocked|checking|repair-started|repair-finished|review-requested|approved)$/.test(
-							event.kind,
-						)
-							? time
-							: null,
+						// Manual milestones and readiness checks can recur on one head.
+						// GitHub runs already have a stable identity across repeated syncs.
+						timed.has(event.kind) ? time : null,
 					])
 		using db = database(root)
 		// Serialize the PR binding and insert so concurrent wakeups cannot splice
@@ -138,11 +149,13 @@ export function reserveMain(root: string, owner: string, now = Date.now()) {
 		.run('main', owner, expires, now)
 	return changes === 1 ? expires : null
 }
-export function releaseMain(root: string, owner: string) {
+export function releaseMain(root: string, owner: string, expires: number) {
 	using db = database(root)
 	return (
 		db
-			.prepare('DELETE FROM reservation WHERE branch=? AND owner=?')
-			.run('main', owner).changes === 1
+			.prepare(
+				'DELETE FROM reservation WHERE branch=? AND owner=? AND expires=?',
+			)
+			.run('main', owner, expires).changes === 1
 	)
 }

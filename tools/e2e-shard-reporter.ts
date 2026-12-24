@@ -25,7 +25,8 @@ export default class E2eShardReporter implements Reporter {
 	#groups = new Map<string, number>()
 	#tests = new Map<string, { state: string; retries: number }>()
 	#planned: Array<string> = []
-	#retries = 0
+	#suiteRetries = Number(process.env.KODY_BROWSER_SUITE_RETRY === '1')
+	#retries = this.#suiteRetries
 
 	onTestEnd(test: TestCase, result: TestResult) {
 		const key = this.#keys.get(test.id)
@@ -36,6 +37,9 @@ export default class E2eShardReporter implements Reporter {
 	}
 
 	onEnd(result: FullResult) {
+		// Playwright filters --last-failed after shard allocation. A diagnostic
+		// subset cannot supply a full shard's evidence or timing samples.
+		if (process.argv.includes('--last-failed')) return
 		// --list has no results. A successful execution must account for
 		// every planned ID, including tests skipped at runtime.
 		if (
@@ -48,7 +52,7 @@ export default class E2eShardReporter implements Reporter {
 			)
 			return Promise.resolve({ status: 'failed' as const })
 		}
-		if (process.env.CI) recordTests('test-e2e', this.#tests)
+		if (process.env.CI) recordTests('test-e2e', this.#tests, this.#suiteRetries)
 		if (!process.env.GITHUB_ACTIONS || !this.#groups.size) return
 		const groups = Object.fromEntries(
 			[...this.#groups].map(([key, ms]) => [key, ms / 1000]),

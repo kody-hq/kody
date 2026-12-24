@@ -6,6 +6,7 @@ import {
 	grantPath,
 	issueCacheGrants,
 	maxGrants,
+	verifyCacheGrant,
 	type CacheGrantRequest,
 } from '../../packages/nx-cache/grants.ts'
 import {
@@ -84,6 +85,88 @@ test('a failed or unexpected exchange disables sharing without exposing its outp
 		)
 	} finally {
 		warn.mockRestore()
+	}
+})
+
+test('a failed or truncated download becomes a miss and the next read can still hit', async () => {
+	const responses = [
+		new ReadableStream({
+			start(controller) {
+				controller.error(new Error('lost connection'))
+			},
+		}),
+		'short',
+		'complete',
+	]
+	const agent = await startAgentCache(
+		sign,
+		async () =>
+			new Response(responses.shift(), { headers: { 'content-length': '8' } }),
+	)
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	try {
+		const read = () =>
+			fetch(agent.env[nxRemoteCacheServerEnv] + '/v1/cache/1234', {
+				headers: {
+					authorization: 'Bearer ' + agent.env[nxRemoteCacheTokenEnv],
+				},
+			})
+		expect((await read()).status).toBe(404)
+		expect((await read()).status).toBe(404)
+		expect(await (await read()).text()).toBe('complete')
+		expect(warn).toHaveBeenCalledTimes(2)
+	} finally {
+		warn.mockRestore()
+		await agent.close()
+	}
+})
+
+test('a slow upload queue renews only the grants it still needs', async () => {
+	const tasks = Array.from({ length: 13 }, (_, i) => ({
+		hash: String(i + 1),
+		taskId: 'package' + i + ':typecheck',
+		status: 0,
+		cacheStatus: 'cache-miss' as const,
+		startTime: '',
+		endTime: '',
+	}))
+	const exchange = vi.fn(sign)
+	let now = Date.now()
+	const accepted: Array<string> = []
+	const agent = await startAgentCache(exchange, async (url, options) => {
+		const hash = String(url).split('/').at(-1)!
+		const token = new Headers(options?.headers).get('authorization')!.slice(7)
+		const verified = await verifyCacheGrant(token, writer, 'PUT', hash)
+		if (!verified) return new Response(null, { status: 401 })
+		accepted.push(hash)
+		if (accepted.length % 3 === 0) now += 29_000
+		return new Response(null)
+	})
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	try {
+		for (const { hash } of tasks) {
+			const response = await fetch(
+				agent.env[nxRemoteCacheServerEnv] + '/v1/cache/' + hash,
+				{
+					method: 'PUT',
+					headers: {
+						authorization: 'Bearer ' + agent.env[nxRemoteCacheTokenEnv],
+					},
+					body: hash,
+				},
+			)
+			expect(response.status).toBe(200)
+		}
+		const uploads = await agent.publish(tasks)
+		expect(
+			Object.values(uploads).filter((row) => row.result === 'uploaded'),
+		).toHaveLength(13)
+		expect(
+			exchange.mock.calls.map(([batch]) => batch.map((item) => item.hash)),
+		).toEqual([tasks.map((task) => task.hash), ['10', '11', '12', '13']])
+	} finally {
+		clock.mockRestore()
+		await agent.close()
 	}
 })
 

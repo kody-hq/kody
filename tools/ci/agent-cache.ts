@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+	grantLifetimeMs,
 	maxGrants,
 	type CacheGrantRequest,
 } from '../../packages/nx-cache/grants.ts'
@@ -17,6 +18,7 @@ import { cacheGrants, type GrantExchange } from './kody-cache-grants.ts'
 import type { readTaskEvidence } from './task-evidence.ts'
 
 type Entries = ReturnType<typeof readTaskEvidence>
+const uploadTimeoutMs = 30_000
 
 // Children only get a loopback token. Kody issues short-lived grants for
 // individual reads and, after the evidence checks, specific staged bytes.
@@ -44,7 +46,10 @@ export async function startAgentCache(
 							signal: AbortSignal.timeout(15_000),
 						},
 					)
-					if (reply.status === 404) return null
+					if (reply.status === 404) {
+						await reply.body?.cancel()
+						return null
+					}
 					const size = Number(reply.headers.get('content-length'))
 					if (
 						reply.status === 200 &&
@@ -52,9 +57,12 @@ export async function startAgentCache(
 						Number.isSafeInteger(size) &&
 						size > 0 &&
 						size <= MAX_ARTIFACT_BYTES
-					)
-						return { body: reply.body, size }
-					await reply.body?.cancel()
+					) {
+						// Headers can arrive before the connection drops. Only hand
+						// complete artifacts to the loopback server.
+						const body = await reply.arrayBuffer()
+						if (body.byteLength === size) return { body, size }
+					} else await reply.body?.cancel()
 				} catch {
 					// Fail open to execution, never to a passing verdict.
 				}
@@ -89,59 +97,59 @@ export async function startAgentCache(
 			// A slow test can outlive its read grant. Request fresh write grants
 			// only now, for misses we have bytes for, and transfer three at a time.
 			const misses = tasks.filter((task) => task.cacheStatus === 'cache-miss')
-			async function upload(
-				pending: Entries,
-				tokens: Map<string, string> | undefined,
-			) {
-				for (let task = pending.shift(); task; task = pending.shift()) {
-					const blob = await staging.get(task.hash)
-					const token = tokens?.get(task.hash)
-					let result = !blob ? 'missing' : grants ? 'unavailable' : 'local'
-					if (blob && token) {
-						try {
-							const body = await new Response(blob.body).arrayBuffer()
-							const response = await request(
-								`${defaultNxRemoteCacheServer}/v1/cache/${task.hash}`,
-								{
-									method: 'PUT',
-									body,
-									headers: {
-										Authorization: `Bearer ${token}`,
-										'Content-Type': 'application/octet-stream',
-									},
-									redirect: 'error',
-									signal: AbortSignal.timeout(30_000),
+			async function upload(hash: string, token?: string) {
+				const blob = await staging.get(hash)
+				let result = !blob ? 'missing' : grants ? 'unavailable' : 'local'
+				if (blob && token) {
+					try {
+						const body = await new Response(blob.body).arrayBuffer()
+						const response = await request(
+							`${defaultNxRemoteCacheServer}/v1/cache/${hash}`,
+							{
+								method: 'PUT',
+								body,
+								headers: {
+									Authorization: `Bearer ${token}`,
+									'Content-Type': 'application/octet-stream',
 								},
-							)
-							result =
-								response.status === 200
-									? 'uploaded'
-									: response.status === 409
-										? 'exists'
-										: 'rejected'
-							await response.body?.cancel()
-						} catch {
-							result = 'unavailable'
-						}
+								redirect: 'error',
+								signal: AbortSignal.timeout(uploadTimeoutMs),
+							},
+						)
+						result =
+							response.status === 200
+								? 'uploaded'
+								: response.status === 409
+									? 'exists'
+									: 'rejected'
+						await response.body?.cancel()
+					} catch {
+						result = 'unavailable'
 					}
-					outcomes[task.hash] = { result, at: new Date().toISOString() }
 				}
+				outcomes[hash] = { result, at: new Date().toISOString() }
 			}
 			while (misses.length) {
 				const pending = misses.splice(0, maxGrants)
-				const specs: Array<CacheGrantRequest> = []
-				if (grants) {
-					for (const { hash } of pending) {
-						const sha256 = await staging.checksum(hash)
-						if (sha256) specs.push({ method: 'PUT', hash, sha256 })
+				let tokens: Map<string, string> | undefined
+				let refreshAt = 0
+				while (pending.length) {
+					// Share one exchange on fast connections. Renew the remaining
+					// grants before a slow wave could consume their lifetime.
+					if (grants && (!tokens || Date.now() >= refreshAt)) {
+						const specs: Array<CacheGrantRequest> = []
+						for (const { hash } of pending) {
+							const sha256 = await staging.checksum(hash)
+							if (sha256) specs.push({ method: 'PUT', hash, sha256 })
+						}
+						refreshAt = Date.now() + grantLifetimeMs - uploadTimeoutMs
+						tokens = await grants.batch(specs)
 					}
+					const wave = pending.splice(0, 3)
+					await Promise.all(
+						wave.map(({ hash }) => upload(hash, tokens?.get(hash))),
+					)
 				}
-				const tokens = await grants?.batch(specs)
-				await Promise.all([
-					upload(pending, tokens),
-					upload(pending, tokens),
-					upload(pending, tokens),
-				])
 			}
 			return outcomes
 		},

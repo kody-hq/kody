@@ -23,6 +23,7 @@ import {
 	trustedOrigin,
 } from './prepare.ts'
 import { readTaskEvidence } from './task-evidence.ts'
+import { readTests } from './test-evidence.ts'
 
 test('projection uses the current base as first parent and leaves the checkout alone', () => {
 	using tmp = mkdtempDisposableSync(join(tmpdir(), 'prepare-fixture-'))
@@ -135,6 +136,49 @@ test('earlier, duplicate, malformed or unrelated Nx summaries cannot authorize a
 	]) {
 		record(tasks)
 		expect(readTaskEvidence(tmp.path, 1000, 'test-node')).toEqual([])
+	}
+})
+
+test('a browser restart survives the second reporter and a failed-only rerun supplies no shard evidence', async () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'browser-retry-'))
+	// Exercise the real crash wrapper and reporter in isolated processes.
+	const script = `
+		import Reporter from './tools/e2e-shard-reporter.ts'
+		process.chdir(process.env.RESULT_DIR)
+		const subset = process.argv.includes('--last-failed')
+		if (!subset && !process.env.KODY_BROWSER_SUITE_RETRY) {
+			console.error('E2eWebServerDeadError')
+			process.exit(1)
+		}
+		if (!subset && process.env.NX_SKIP_NX_CACHE !== 'true') process.exit(2)
+		const reporter = new Reporter()
+		const tests = ['one','two'].map(id => ({id, title: id, location: {file: 'test.ts'}}))
+		await reporter.preprocess({
+			config: { rootDir: '.', shard: {current: 1, total: 1} },
+			suite: { allTests: () => tests }, testRun: { skipSharding() {} },
+		})
+		for (const test of subset ? tests.slice(0,1) : tests)
+			reporter.onTestEnd(test, { status: 'passed', retry: 0, duration: 1 })
+		if ((await reporter.onEnd({status: 'passed'}))?.status === 'failed') process.exit(3)
+	`
+	const args = ['--input-type=module', '-e', script, '--']
+	const env = { ...agentEnvironment(process.env), RESULT_DIR: tmp.path }
+	execFileSync(process.execPath, [...args, '--last-failed'], { env })
+	expect(readTests(tmp.path, 'test-e2e')).toBeUndefined()
+	execFileSync(
+		'bash',
+		['tools/ci/run-browser-tests.sh', process.execPath, ...args],
+		{ env },
+	)
+	const report = readTests(tmp.path, 'test-e2e')
+	expect(report).toMatchObject({ count: 2, failures: 0, retries: 1 })
+	const cache = await startAgentCache()
+	try {
+		expect((await cache.publish([pass], report))[pass.hash]?.result).toBe(
+			'retried',
+		)
+	} finally {
+		await cache.close()
 	}
 })
 

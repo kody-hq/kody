@@ -90,10 +90,11 @@ migration prefixes and no freeze. For high risk the fast path requires Kent's
 approval of the exact head. Right before an authorized merge, fetch main and use
 `reserve` with the same arguments as `ready`. The reservation covers the final
 check and merge for up to 45 seconds on this machine. GitHub remains
-authoritative. Release in a finally block with
-`npm run ship:status -- release --id "$id"`. If a different agent merged,
-refresh the combination. Keep full validation on a miss. Investigate `checkMain`
-after 60 seconds using the
+authoritative. Save the returned `reservedUntil` as `reserved_until`. Release
+that reservation in a finally block with
+`npm run ship:status -- release --id "$id" --reserved-until "$reserved_until"`.
+If a different agent merged, refresh the combination. Keep full validation on a
+miss. Investigate `checkMain` after 60 seconds using the
 [main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
 dispatches.
 
@@ -104,10 +105,18 @@ npm run ship:status -- report --id "$id"
 
 Pick exact public text unique to the change. The check compares the ledger,
 health commit, merge ancestry and page build, then rechecks for a rollback or
-freeze. Without `--expect` it reports only the version and exits 2. For an API,
-flag or signed-in flow, verify the version and test that behavior directly. Keep
-the evidence on the factory card. Never substitute generic page text. Mark
-notification after telling the requester.
+freeze. Never substitute generic page text. For an API, flag or signed-in flow,
+run `verify` without `--expect` to get the serving `commit` (exit 2). Exercise
+the changed behavior on that commit. Record the result and commit on the factory
+card, then pass its URL and the full commit you tested.
+
+```bash
+npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --evidence "$card_url"
+```
+
+Use a link like `https://factory.kody.build/c/123`. This records your direct
+check and repeats the version checks. If the release changed, test the new
+version first. Mark `notified` after telling the requester.
 
 ## Check the rollout
 

@@ -9,7 +9,7 @@ export type CacheGrantRequest =
 
 export const grantPath = '/v1/grants'
 export const maxGrants = 32
-const lifetimeMs = 90_000
+export const grantLifetimeMs = 90_000
 const maxRequestBytes = 8192
 
 function validSpec(value: unknown): value is CacheGrantRequest {
@@ -76,7 +76,7 @@ export async function issueCacheGrants(request: Request, secret: string) {
 	const specs = await readBatch(request).catch(() => null)
 	if (!specs)
 		return new Response('Invalid cache grant request', { status: 400 })
-	const expires = Date.now() + lifetimeMs
+	const expires = Date.now() + grantLifetimeMs
 	const tokens = specs.map((spec) => {
 		const input = payload(spec, expires)
 		return input + '.' + sign(secret, input)
@@ -119,7 +119,7 @@ export async function verifyCacheGrant(
 		return null
 	const { spec, expires, signature } = grant
 	const now = Date.now()
-	if (expires <= now || expires > now + lifetimeMs) return null
+	if (expires <= now || expires > now + grantLifetimeMs) return null
 	const expected = sign(secret, payload(spec, expires))
 	if (!(await timingSafeEqualString(expected, signature))) return null
 	return spec

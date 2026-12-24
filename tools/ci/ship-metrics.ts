@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import type { readTaskEvidence } from './task-evidence.ts'
 import type { summarizeTests } from './test-evidence.ts'
@@ -205,8 +205,9 @@ export function cachePilot(
 export function readLogs(paths: Array<string>) {
 	const receipts = new Map<string, Receipt>()
 	const phases = new Map<string, Array<number>>()
+	const observed = new Set<string>()
 	let failures = 0
-	for (const path of paths) {
+	for (const path of new Set(paths.map((path) => resolve(path)))) {
 		for (const line of readFileSync(path, 'utf8').split('\n')) {
 			const match = /\bKODY_(CI_CACHE|RELEASE_PHASE) (\{.*\})\s*$/.exec(line)
 			if (!match) continue
@@ -220,6 +221,16 @@ export function readLogs(paths: Array<string>) {
 				typeof row.phase === 'string' &&
 				Number.isFinite(row.ms)
 			) {
+				// A job log and a run log have different prefixes but share the
+				// original Actions timestamp. Equal durations alone mean nothing.
+				const stamp = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/.exec(
+					line.slice(0, match.index),
+				)?.[0]
+				if (stamp) {
+					const key = stamp + ' ' + match[0].trimEnd()
+					if (observed.has(key)) continue
+					observed.add(key)
+				}
 				if (!row.ok) failures++
 				const values = phases.get(row.phase) ?? []
 				values.push(row.ms)

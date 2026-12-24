@@ -2,6 +2,7 @@ import {
 	releaseMain,
 	reserveMain,
 	eventsFor,
+	manualMilestones,
 	timelineFolder,
 } from './ship-store.ts'
 import { parseArgs } from 'node:util'
@@ -9,19 +10,6 @@ import { isExecutedDirectly } from '../node-runtime.ts'
 import { checkCapacity, checkReadiness } from './ship-readiness.ts'
 import { verifyRelease } from './ship-live.ts'
 import { collectEvents, pullDetails, summarizeTrip } from './ship-timeline.ts'
-
-const manual = [
-	'local-started',
-	'local-passed',
-	'pushed',
-	'review-requested',
-	'approved',
-	'repair-started',
-	'repair-finished',
-	'blocked',
-	'failed',
-	'notified',
-]
 
 async function main() {
 	const { positionals, values } = parseArgs({
@@ -33,6 +21,9 @@ async function main() {
 			at: { type: 'string' },
 			page: { type: 'string' },
 			expect: { type: 'string' },
+			'reserved-until': { type: 'string' },
+			'verified-commit': { type: 'string' },
+			evidence: { type: 'string' },
 		},
 	})
 	const [command] = positionals
@@ -51,8 +42,10 @@ async function main() {
 			throw new Error('Use --id with the same request ID across restarts.')
 		if (command !== 'report') {
 			const kind = command === 'start' ? 'request' : positionals[1]
-			if (!kind || (command === 'mark' && !manual.includes(kind)))
-				throw new Error('Allowed milestones include ' + manual.join(', '))
+			if (!kind || (command === 'mark' && !manualMilestones.includes(kind)))
+				throw new Error(
+					'Allowed milestones include ' + manualMilestones.join(', '),
+				)
 			if (
 				kind === 'notified' &&
 				!journal.events().some((e) => e.kind === 'live')
@@ -65,7 +58,15 @@ async function main() {
 	if (command === 'release') {
 		if (!values.id)
 			throw new Error('Pass the request ID that reserved this merge.')
-		return { released: releaseMain(timelineFolder(), values.id) }
+		const expires = Date.parse(values['reserved-until'] ?? '')
+		if (
+			!Number.isFinite(expires) ||
+			new Date(expires).toISOString() !== values['reserved-until']
+		)
+			throw new Error(
+				'Pass the reservedUntil value from reserve as --reserved-until.',
+			)
+		return { released: releaseMain(timelineFolder(), values.id, expires) }
 	}
 	if (!pr) throw new Error('Pass --pr and the PR number.')
 	if (command === 'ready' || command === 'reserve') {
@@ -113,7 +114,7 @@ async function main() {
 			process.exitCode = 2
 			return result
 		} finally {
-			if (expires && !keep) releaseMain(timelineFolder(), values.id!)
+			if (expires && !keep) releaseMain(timelineFolder(), values.id!, expires)
 		}
 	}
 	if (command !== 'sync' && command !== 'verify')
@@ -139,10 +140,17 @@ async function main() {
 	}
 	if (!details.merged_at || !details.merge_commit_sha)
 		throw new Error('The PR has not merged.')
+	if (
+		!journal &&
+		(values['verified-commit'] !== undefined || values.evidence !== undefined)
+	)
+		throw new Error('Pass --id to record direct verification.')
 	const result = await verifyRelease({
 		merge: details.merge_commit_sha,
 		path: values.page ?? '/',
 		expected: values.expect,
+		verifiedCommit: values['verified-commit'],
+		evidence: values.evidence,
 	})
 	if (result.recordedAt)
 		journal?.record({
@@ -161,6 +169,7 @@ async function main() {
 			commit: result.commit,
 			tree: result.tree,
 			url: result.url,
+			evidence: result.evidence,
 		})
 	} else process.exitCode = 2
 	return result

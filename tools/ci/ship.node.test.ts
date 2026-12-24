@@ -76,6 +76,41 @@ test('only a visible behavior on the recorded tree of a healthy serving release 
 		expect(() => publicPage(path)).toThrow('public')
 })
 
+test('direct checks need evidence for the same healthy release that is still serving', async () => {
+	const evidence = 'https://factory.kody.build/c/ship-42'
+	const direct = { merge, path: '/', verifiedCommit: merge, evidence }
+	const checks = { ...check, readPage: async () => ({ tree, visible: false }) }
+	const verified = await verifyRelease(direct, checks)
+	expect(verified).toMatchObject({ state: 'Live', commit: merge, evidence })
+	for (const invalid of [
+		{ verifiedCommit: undefined },
+		{ verifiedCommit: merge.slice(0, 8) },
+		{ evidence: undefined },
+		{ evidence: 'https://other.test/c/ship-42' },
+		{ evidence: evidence + '?secret=redacted' },
+	])
+		await expect(
+			verifyRelease({ ...direct, ...invalid }, checks),
+		).rejects.toThrow('--evidence')
+	await expect(
+		verifyRelease({ ...direct, verifiedCommit: head }, checks),
+	).rejects.toThrow('no longer live')
+	await expect(
+		verifyRelease({ ...direct, expected: 'unrelated' }, checks),
+	).rejects.toThrow('either --expect')
+	await expect(
+		verifyRelease(direct, { ...checks, contains: async () => false }),
+	).rejects.toThrow('contain')
+	let count = 0
+	await expect(
+		verifyRelease(direct, {
+			...checks,
+			production: async () =>
+				count++ ? { ...current, frozen: true } : current,
+		}),
+	).rejects.toThrow('rollback')
+})
+
 test('the current approval must belong to the current PR head', () => {
 	const pr = {
 		state: 'OPEN',
@@ -178,6 +213,94 @@ test('deduplicates observations across restarts, recovers deleted PR branches an
 	)
 	expect(() => eventsFor(tmp.path, '../escape')).toThrow('request ID')
 })
+
+test.each(['workflow_dispatch', 'workflow_run'])(
+	'records only the production deploy for the merged commit via %s',
+	async (event) => {
+		using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-deploy-'))
+		const journal = eventsFor(tmp.path, 'deploy')
+		const pull = {
+			number: 42,
+			created_at: iso(0),
+			head: { repo: { full_name: repository }, sha: head, ref: 'feature' },
+			base: { ref: 'main' },
+			merged_at: iso(10),
+			merge_commit_sha: merge,
+		}
+		const run = {
+			id: 42,
+			event,
+			head_sha: event === 'workflow_dispatch' ? merge : head,
+			display_title:
+				'🚀 Deploy ' +
+				merge +
+				(event === 'workflow_dispatch' ? ' (production)' : ''),
+			created_at: iso(15),
+			updated_at: iso(60),
+			status: 'completed',
+			conclusion: 'success',
+		}
+		const api = async <T>(path: string) => {
+			if (path.includes('/git/commits/')) return { tree: { sha: tree } } as T
+			if (path.includes('/deploy.yml/'))
+				return {
+					workflow_runs: [
+						run,
+						{
+							...run,
+							id: 43,
+							display_title: '🚀 Deploy ' + merge + ' (rehearsal)',
+						},
+						{
+							...run,
+							id: 44,
+							display_title: run.display_title.replace(merge, head),
+						},
+						{
+							...run,
+							id: 45,
+							event: 'workflow_dispatch',
+							head_sha: head,
+							display_title: '🚀 Deploy ' + merge + ' (production)',
+						},
+					],
+				} as T
+			if (path.includes('/jobs?')) {
+				expect(path).toContain('/runs/42/')
+				return {
+					jobs: [
+						{
+							started_at: iso(20),
+							steps: [
+								'Deploy and probe the isolated candidate',
+								'☁️ Release tested Worker bundles',
+								'Record successful production Worker tuple',
+							].map((name, i) => ({
+								name,
+								conclusion: 'success',
+								completed_at: iso(30 + i * 10),
+							})),
+						},
+					],
+				} as T
+			}
+			return { workflow_runs: [] } as T
+		}
+		for (let i = 0; i < 2; i++)
+			await collectEvents(pull, journal.record, api, journal.events())
+		const trip = summarizeTrip(journal.events())
+		expect(trip).toMatchObject({ productionMs: 30_000, deployQueueMs: 5000 })
+		expect(trip.events.map((e) => e.kind)).toEqual([
+			'merged',
+			'deploy-created',
+			'deploy-started',
+			'candidate',
+			'promoted',
+			'released',
+			'deploy-finished',
+		])
+	},
+)
 
 test('overlapping jobs cost runner time but only count once on the clock', () => {
 	const job = (start: number, end: number) => ({
@@ -296,6 +419,22 @@ test('revoked readiness, repeated repairs and a PR assigned later survive restar
 	expect(trip.events.filter((e) => e.kind === 'repair-started')).toHaveLength(2)
 })
 
+test('manual events can recur on the same head and replaying a timestamp is idempotent', () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-marks-'))
+	const journal = eventsFor(tmp.path, 'repeated')
+	journal.record({ kind: 'local-started', at: iso(0) })
+	for (const kind of ['local-passed', 'failed', 'pushed']) {
+		for (const time of [10, 40, 40]) journal.record({ kind, at: iso(time) })
+		expect(
+			journal
+				.events()
+				.filter((e) => e.kind === kind)
+				.map((e) => e.at),
+		).toEqual([iso(10), iso(40)])
+	}
+	expect(summarizeTrip(journal.events()).localMs).toBe(40_000)
+})
+
 test('the same head on a new main needs a distinct readiness observation', () => {
 	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-events-'))
 	const journal = eventsFor(tmp.path, 'updated')
@@ -332,7 +471,18 @@ test('two local agents cannot reserve main together and a late release cannot cl
 	expect(reserveMain(folder.path, 'a', 0)).toBe(45_000)
 	expect(reserveMain(folder.path, 'b', 4_000)).toBeNull()
 	expect(reserveMain(folder.path, 'b', 45_001)).toBe(90_001)
-	expect(releaseMain(folder.path, 'a')).toBe(false)
-	expect(releaseMain(folder.path, 'b')).toBe(true)
+	expect(releaseMain(folder.path, 'a', 45_000)).toBe(false)
+	expect(releaseMain(folder.path, 'b', 90_001)).toBe(true)
 	expect(reserveMain(folder.path, 'c', 46_000)).toBeTruthy()
+})
+
+test('late cleanup cannot release a replacement reservation for the same request', () => {
+	using folder = mkdtempDisposableSync(join(tmpdir(), 'reservation-'))
+	const first = reserveMain(folder.path, 'same', 0)
+	const next = reserveMain(folder.path, 'same', 45_001)
+	expect(first).toBe(45_000)
+	expect(next).toBe(90_001)
+	expect(releaseMain(folder.path, 'same', first!)).toBe(false)
+	expect(reserveMain(folder.path, 'other', 46_000)).toBeNull()
+	expect(releaseMain(folder.path, 'same', next!)).toBe(true)
 })

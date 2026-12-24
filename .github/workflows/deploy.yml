@@ -343,6 +343,14 @@ jobs:
           npm-cache: 'true'
           retry: 'true'
 
+      # The install cache only restores node_modules. The manual lookup
+      # needs the workspace CLI, which npm ci normally builds during prepare.
+      - name: Build CLI for manual Validate lookup
+        if: >-
+          steps.sha_guard.outputs.should_deploy == 'true' && github.event_name
+          == 'workflow_dispatch' && inputs.validate_run_id == ''
+        run: npm run build --workspace @kodycodes/cli
+
       - name: Desktop sign-in contract
         if: steps.sha_guard.outputs.deploy_main == 'true'
         uses: ./.github/actions/desktop-signin-contract

@@ -41,9 +41,11 @@ export function summarizeTests(tests: ReadonlyMap<string, Observation>) {
 export function recordTests(
 	target: string,
 	tests: ReadonlyMap<string, Observation>,
+	suiteRetries = 0,
 ) {
 	if (!tests.size) return
 	const report = summarizeTests(tests)
+	report.retries += suiteRetries
 	mkdirSync('.tmp/test-evidence', { recursive: true })
 	writeFileSync(`.tmp/test-evidence/${target}.json`, JSON.stringify(report))
 }

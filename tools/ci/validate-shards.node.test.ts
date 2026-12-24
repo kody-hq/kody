@@ -596,6 +596,30 @@ test('Nightly freezes on a failed gate or Windows Arm suite', () => {
 	)
 })
 
+test('manual Deploy builds the CLI before lookup even after a cached install', () => {
+	const steps = workflow('deploy').jobs.deploy!.steps
+	const install = steps.findIndex((s) => s.uses === './.github/actions/npm-ci')
+	const build = steps.findIndex(
+		(s) => s.run === 'npm run build --workspace @kodycodes/cli',
+	)
+	const lookup = steps.findIndex((s) =>
+		s.run?.includes('node packages/cli/dist/bin.js'),
+	)
+	expect(install).toBeGreaterThanOrEqual(0)
+	expect(build).toBeGreaterThan(install)
+	expect(build).toBeLessThan(lookup)
+	const needsCli = (event: string, id: string, deploy = 'true') =>
+		evaluate(steps[build]!.if!, {
+			github: { event_name: event },
+			steps: { sha_guard: { outputs: { should_deploy: deploy } } },
+			inputs: { validate_run_id: id },
+		})
+	expect(needsCli('workflow_dispatch', '')).toBe(true)
+	expect(needsCli('workflow_dispatch', '123')).toBe(false)
+	expect(needsCli('workflow_dispatch', '', 'false')).toBe(false)
+	expect(needsCli('workflow_run', '')).toBe(false)
+})
+
 test('only same-repo PRs can stamp a tree and deploy rechecks the freeze before the release', () => {
 	const steps = jobs.validate!.steps
 	expect(

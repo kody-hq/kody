@@ -65,6 +65,25 @@ test('an overlapping log download does not hide failed checks before a retry', (
 	])
 })
 
+test('overlapping release logs count the same phase once and preserve separate attempts', () => {
+	using dir = mkdtempDisposableSync(join(tmpdir(), 'ship-log-'))
+	const full = join(dir.path, 'full.log')
+	const job = join(dir.path, 'job.log')
+	const failure = 'KODY_RELEASE_PHASE {"phase":"publish","ms":100,"ok":false}'
+	const retry = 'KODY_RELEASE_PHASE {"phase":"publish","ms":250,"ok":true}'
+	const first = '2026-03-04T15:30:12.1234567Z ' + failure
+	const second = '2026-03-04T15:30:12.1234568Z ' + failure
+	writeFileSync(full, 'Deploy\tRelease\t' + first + '\r\n' + second)
+	writeFileSync(
+		job,
+		[first, second, at(30) + ' ' + retry, retry, retry].join('\n'),
+	)
+	expect(readLogs([full, full, job, job])).toMatchObject({
+		failures: 2,
+		phases: { publish: { samples: 5, p50Ms: 250 } },
+	})
+})
+
 test('a late upload, key match and actual restore are three separate observations', () => {
 	const missed = { ...ci, tasks: preparation.tasks }
 	expect(compareReceipt(missed, [preparation])).toMatchObject({

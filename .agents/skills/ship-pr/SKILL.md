@@ -31,10 +31,12 @@ fetch main and run
 `npm run ship:status -- reserve --pr "$pr" --risk "$risk" --id "$id"`. If
 another agent holds the reservation, wait for that merge and recheck. Resolve
 feedback and stale checks first. Merge only the checked head before the
-reservation expires. Release it even on error with
-`npm run ship:status -- release --id "$id"`. If exact reuse is unavailable, keep
-the usual reviews, checks and full verification on main. Turn
-`applySafeAutomations` on only for a tick authorized to merge.
+reservation expires. Save the returned `reservedUntil` as `reserved_until`.
+Release that reservation even on error with
+`npm run ship:status -- release --id "$id" --reserved-until "$reserved_until"`.
+If exact reuse is unavailable, keep the usual reviews, checks and full
+verification on main. Turn `applySafeAutomations` on only for a tick authorized
+to merge.
 
 ```bash
 npx @kodycodes/cli execute --org kody-ops \
@@ -71,9 +73,12 @@ On merge or restart, run `npm run ship:status -- sync --pr "$pr" --id "$id"`. If
 before any recovery. Verify the release and the changed behavior before calling
 it live. For public text, run
 `npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --expect "$text"`.
-Choose exact text specific to the change. Otherwise check the version and
-exercise the change directly. Include the ID, timings, evidence and any block or
-failure from `npm run ship:status -- report --id "$id"` in the summary.
+Choose exact text specific to the change. For other changes, omit `--expect` to
+get the current `commit` (exit 2). Exercise the behavior on that commit and save
+the evidence on the factory card. Repeat `verify` with
+`--verified-commit "$commit" --evidence "$card_url"`. If the release changed,
+test again. Include the ID, timings, evidence and any block or failure from
+`npm run ship:status -- report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via

@@ -113,11 +113,31 @@ async function contains(merge: string, commit: string) {
 }
 
 export async function verifyRelease(
-	input: { merge: string; path: string; expected?: string },
+	input: {
+		merge: string
+		path: string
+		expected?: string
+		verifiedCommit?: string
+		evidence?: string
+	},
 	checks = { production, readPage, contains },
 ) {
-	const { merge } = input
+	const { merge, verifiedCommit, evidence } = input
 	if (!oid.test(merge)) throw new Error('Use the full merge commit.')
+	const direct = verifiedCommit !== undefined || evidence !== undefined
+	if (direct) {
+		if (input.expected !== undefined)
+			throw new Error('Choose either --expect or direct verification.')
+		if (
+			!verifiedCommit ||
+			!oid.test(verifiedCommit) ||
+			!evidence ||
+			!/^https:\/\/factory\.kody\.build\/c\/[a-zA-Z0-9_-]+$/.test(evidence)
+		)
+			throw new Error(
+				'Pass the full --verified-commit and a factory card URL as --evidence.',
+			)
+	}
 	const url = publicPage(input.path)
 	const before = await checks.production()
 	const { release } = before
@@ -127,6 +147,10 @@ export async function verifyRelease(
 		)
 	if (!(await checks.contains(merge, release.commit)))
 		throw new Error('This release does not contain the merge.')
+	if (direct && verifiedCommit !== release.commit)
+		throw new Error(
+			'The tested commit is no longer live. Test the current release again.',
+		)
 	const page = await checks.readPage(url, input.expected?.trim() || undefined)
 	if (page.tree !== release.tree)
 		throw new Error('The page is serving a different build.')
@@ -141,7 +165,11 @@ export async function verifyRelease(
 	)
 		throw new Error('A new release or rollback interrupted verification.')
 	return {
-		state: input.expected?.trim() && page.visible ? 'Live' : 'Version verified',
+		state:
+			direct || (input.expected?.trim() && page.visible)
+				? 'Live'
+				: 'Version verified',
+		evidence,
 		url: url.href,
 		merge,
 		...release,
