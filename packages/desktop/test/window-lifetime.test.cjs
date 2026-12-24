@@ -2,6 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
 const { runInNewContext } = require('node:vm')
 const { createRequire } = require('node:module')
 const requireFromMain = createRequire(require.resolve('../main.cjs'))
@@ -252,7 +253,7 @@ function fixture(
 		},
 		'node:fs': {
 			readFileSync(path) {
-				if (path === '/unused/package-apps.json')
+				if (path === join('/unused', 'package-apps.json'))
 					return JSON.stringify({ apps: savedPackageApps })
 				throw Object.assign(new Error(), { code: 'ENOENT' })
 			},
@@ -261,7 +262,7 @@ function fixture(
 	const context = {
 		require: (name) => (name in mocks ? mocks[name] : requireFromMain(name)),
 		process: { platform, argv: [], env: {}, execPath: '/kody' },
-		__dirname: require('node:path').join(__dirname, '..'),
+		__dirname: join(__dirname, '..'),
 		URL,
 		AbortSignal,
 	}
