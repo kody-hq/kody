@@ -625,6 +625,24 @@ html.is-settled {
 	}
 }
 
+/*
+ * Form fields in the workspace follow its scale. Set on the root, not the
+ * workspace panel, because dialogs and popovers render outside the panel.
+ */
+:root:has([data-workspace-panel]) {
+	--control-font-size: var(--font-size-base);
+	--control-line-height: 1.5;
+	--control-padding-y: var(--workspace-control-padding, 0.375rem);
+	--control-padding-x: 0.625rem;
+}
+
+@media (pointer: coarse) {
+	:root:has([data-workspace-panel]) {
+		--control-font-size: 1rem;
+		--control-min-height: 44px;
+	}
+}
+
 .app-shell {
 	min-height: 100vh;
 	display: flex;

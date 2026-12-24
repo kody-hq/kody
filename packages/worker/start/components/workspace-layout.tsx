@@ -665,15 +665,6 @@ export function WorkspaceLayout() {
 							},
 							fontSize: typography.fontSize.base,
 							lineHeight: 1.5,
-							'--control-font-size': typography.fontSize.base,
-							'--control-line-height': '1.5',
-							'--control-padding-y':
-								'var(--workspace-control-padding, 0.375rem)',
-							'--control-padding-x': '0.625rem',
-							'@media (pointer: coarse)': {
-								'--control-font-size': '1rem',
-								'--control-min-height': '44px',
-							},
 							padding: fullPanel ? 0 : `clamp(1rem, 3vw, ${spacing.xl})`,
 							display: fullPanel ? 'flex' : undefined,
 						}}
