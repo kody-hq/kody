@@ -169,7 +169,7 @@ export function McpServerOAuthClientSection({
 							type="submit"
 							mobileFullWidth
 							disabled={isMutating || !clientId.trim() || !clientSecret.trim()}
-							variant="primary"
+							variant="secondary"
 						>
 							{saving
 								? 'Saving…'
