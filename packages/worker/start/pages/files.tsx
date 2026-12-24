@@ -47,6 +47,7 @@ import {
 import {
 	WorkspaceEmptyFolder,
 	WorkspaceEmptyPreview,
+	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
 import {
@@ -226,6 +227,9 @@ function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
 		</svg>
 	)
 }
+
+/** Explorer rows keep this much room for a chevron before the icon. */
+const treeChevronSlot = 20
 
 const iconButton = {
 	display: 'inline-grid',
@@ -2031,7 +2035,11 @@ export function FilesPage({
 										<Button
 											variant="secondary"
 											size="lg"
-											css={[button, iconButton, { width: 20, flexShrink: 0 }]}
+											css={[
+												button,
+												iconButton,
+												{ width: treeChevronSlot, flexShrink: 0 },
+											]}
 											aria-label={`${packagesExpanded ? 'Collapse' : 'Expand'} Apps & Packages`}
 											aria-expanded={packagesExpanded}
 											onClick={() => setPackagesExpanded(!packagesExpanded)}
@@ -2117,7 +2125,7 @@ export function FilesPage({
 													css={[
 														button,
 														iconButton,
-														{ width: 20, flexShrink: 0 },
+														{ width: treeChevronSlot, flexShrink: 0 },
 													]}
 													aria-label={`${collapsed.has(file.id) ? 'Expand' : 'Collapse'} ${file.name}`}
 													aria-expanded={!collapsed.has(file.id)}
@@ -2131,7 +2139,7 @@ export function FilesPage({
 													)}
 												</Button>
 											) : (
-												<span css={{ width: 20, flexShrink: 0 }} />
+												<span css={{ width: treeChevronSlot, flexShrink: 0 }} />
 											)}
 											<SiteLink
 												href={fileHref(file.id)}
@@ -2242,6 +2250,8 @@ export function FilesPage({
 										{
 											display: 'flex',
 											alignItems: 'center',
+											justifyContent: 'flex-start',
+											paddingInlineStart: treeChevronSlot,
 											gap: spacing.sm,
 											textDecoration: 'none',
 											marginTop: spacing.md,
@@ -2321,6 +2331,7 @@ export function FilesPage({
 									<TrashView
 										orgSlug={data.orgSlug}
 										files={data.trashed}
+										liveFiles={data.files}
 										search={search}
 										busy={busy}
 										onRestore={(file) => void manage(file, 'restore')}
@@ -3351,17 +3362,23 @@ function itemPath(files: Array<FileMetadata>, id: string) {
 function TrashView({
 	orgSlug,
 	files,
+	liveFiles,
 	search,
 	busy,
 	onRestore,
 }: {
 	orgSlug: string
 	files: PageData['trashed']
+	/** Items outside the trash, to name where a trashed item came from. */
+	liveFiles: PageData['files']
 	search: string
 	busy: boolean
 	onRestore: (file: FileMetadata) => void
 }) {
 	const ids = new Set(files.map((file) => file.id))
+	const names = new Map(
+		[...liveFiles, ...files].map((file) => [file.id, file.name]),
+	)
 	const visible = files.filter(
 		(file) =>
 			(search || !file.parentId || !ids.has(file.parentId)) &&
@@ -3377,52 +3394,99 @@ function TrashView({
 				/>
 			</WorkspaceHeader>
 			<ul css={{ listStyle: 'none', margin: 0, padding: 0 }}>
-				{visible.map((file) => (
-					<li
-						key={file.id}
-						data-workspace-item={file.id}
-						css={{
-							...row,
-							padding: `${spacing.sm} ${spacing.sm}`,
-							minHeight: 36,
-							borderBottom: `1px solid ${colors.borderSubtle}`,
-						}}
-					>
-						<FileGlyph mediaType={file.mediaType} name={file.name} />
-						<span
-							title={file.name}
+				{visible.map((file) => {
+					const from = trashedFrom(file, names)
+					return (
+						<li
+							key={file.id}
+							data-workspace-item={file.id}
 							css={{
-								flex: 1,
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
+								...row,
+								flexWrap: 'nowrap',
+								padding: `${spacing.sm} ${spacing.sm}`,
+								minHeight: 36,
+								borderBottom: `1px solid ${colors.borderSubtle}`,
 							}}
 						>
-							{file.name}
-						</span>
-						{file.access.delete && (
-							<Button
-								variant="secondary"
-								size="lg"
-								css={button}
-								aria-label={`Restore ${file.name}`}
-								disabled={busy}
-								onClick={() => onRestore(file)}
+							<FileGlyph mediaType={file.mediaType} name={file.name} />
+							<span
+								css={{
+									display: 'flex',
+									flexWrap: 'wrap',
+									alignItems: 'baseline',
+									columnGap: spacing.md,
+									flex: 1,
+									minWidth: 0,
+								}}
 							>
-								Restore
-							</Button>
-						)}
-					</li>
-				))}
+								<span
+									title={file.name}
+									css={{
+										flex: '1 1 12rem',
+										minWidth: 0,
+										overflow: 'hidden',
+										textOverflow: 'ellipsis',
+										whiteSpace: 'nowrap',
+									}}
+								>
+									{file.name}
+								</span>
+								<span
+									css={{
+										minWidth: 0,
+										overflow: 'hidden',
+										textOverflow: 'ellipsis',
+										whiteSpace: 'nowrap',
+										color: colors.textMuted,
+										fontSize: typography.fontSize.xs,
+									}}
+								>
+									{from}
+									{from && file.trashedAt && ' · '}
+									{file.trashedAt && (
+										<>
+											Trashed{' '}
+											<time dateTime={file.trashedAt} title={file.trashedAt}>
+												{fileDate.format(new Date(file.trashedAt))}
+											</time>
+										</>
+									)}
+								</span>
+							</span>
+							{file.access.delete && (
+								<Button
+									variant="secondary"
+									size="lg"
+									css={button}
+									aria-label={`Restore ${file.name}`}
+									disabled={busy}
+									onClick={() => onRestore(file)}
+								>
+									Restore
+								</Button>
+							)}
+						</li>
+					)
+				})}
 			</ul>
-			{!visible.length && (
-				<WorkspaceFileStatus
-					message={search ? 'No matches.' : 'Trash is empty.'}
-				/>
-			)}
+			{!visible.length &&
+				(search ? (
+					<WorkspaceFileStatus message="No matches." />
+				) : (
+					<WorkspaceEmptyTrash />
+				))}
 		</div>
 	)
+}
+
+/** Where a trashed item was, when the viewer can still see that place. */
+function trashedFrom(
+	file: Pick<FileMetadata, 'parentId'>,
+	names: ReadonlyMap<string, string>,
+) {
+	if (!file.parentId) return 'From Files'
+	const parent = names.get(file.parentId)
+	return parent ? `From ${parent}` : null
 }
 
 function WorkspaceRepoBrowser({
