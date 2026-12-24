@@ -751,7 +751,10 @@ export function AccountCredentialsRoute({
 					flexWrap: 'wrap',
 					gap: spacing.lg,
 					fontSize: typography.fontSize.sm,
-					'& a': { color: colors.textMuted },
+					'& a': {
+						color: colors.textMuted,
+						'@media (pointer: coarse)': { paddingBlock: spacing.sm },
+					},
 				}}
 			>
 				{orgSlug ? (

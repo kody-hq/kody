@@ -104,6 +104,15 @@ const switchCss = {
 	position: 'relative' as const,
 	cursor: 'pointer',
 	transition: 'background-color 120ms ease, border-color 120ms ease',
+	// The track is 25px tall. On touch, an invisible box around it takes the
+	// tap, so the hit area is 44px without changing how the switch looks.
+	'@media (pointer: coarse)': {
+		'&::before': {
+			content: '""',
+			position: 'absolute' as const,
+			inset: '-0.6rem -0.125rem',
+		},
+	},
 	'&::after': {
 		content: '""',
 		position: 'absolute' as const,
