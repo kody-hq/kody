@@ -7,6 +7,7 @@ import {
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
+import { ConfirmButton } from '../components/confirm-button.tsx'
 import {
 	inviteOrganizationMember,
 	setOrganizationMemberRole,
@@ -111,8 +112,7 @@ function OrgMembersContent({
 	} | null>(null)
 	const [invitee, setInvitee] = useState(''),
 		[inviteRole, setInviteRole] = useState<OrgRole>('member'),
-		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
-		[confirmed, setConfirmed] = useState<string | null>(null)
+		[invitePrompt, setInvitePrompt] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
 	const members = useListWindow(data.members, (member) =>
 		[member.displayName, member.username, member.roleLabel].join(' '),
@@ -271,18 +271,12 @@ function OrgMembersContent({
 													</option>
 												))}
 											</Select>
-											<Button
-												type="button"
+											<ConfirmButton
 												disabled={lastOwner || targetLocked || pending}
 												title={lockedTitle}
-												variant="danger"
-												onBlur={() => setConfirmed(null)}
-												onClick={() => {
-													if (confirmed !== member.userId) {
-														setConfirmed(member.userId)
-														return
-													}
-													setConfirmed(null)
+												icon={renderIcon('user-cross', { size: '1.05rem' })}
+												confirmLabel="Confirm remove"
+												onConfirm={() => {
 													post(
 														() =>
 															removeMutation.mutateAsync({
@@ -293,11 +287,8 @@ function OrgMembersContent({
 													)
 												}}
 											>
-												{renderIcon('user-cross', { size: '1.05rem' })}
-												{confirmed === member.userId
-													? 'Confirm remove'
-													: 'Remove'}
-											</Button>
+												Remove
+											</ConfirmButton>
 										</span>
 									) : (
 										<span css={rowActionsCss}>

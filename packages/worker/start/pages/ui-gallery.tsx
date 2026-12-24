@@ -11,6 +11,7 @@ import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { ConfirmButton } from '../components/confirm-button.tsx'
 import { renderCommunityEmptyState } from '../components/community-empty-state.tsx'
 import {
 	NativeAuth,
@@ -403,6 +404,23 @@ const uiGallerySections: ReadonlyArray<{
 					<Button type="button" pending pendingLabel="Saving…">
 						Save
 					</Button>
+				</GalleryRow>
+				<GalleryRow label="confirm">
+					<ConfirmButton
+						icon={renderIcon('user-cross', { size: '1.05rem' })}
+						confirmLabel="Confirm remove"
+						onConfirm={() => {}}
+					>
+						Remove
+					</ConfirmButton>
+					<ConfirmButton
+						confirmLabel="Confirm remove"
+						pending
+						pendingLabel="Removing…"
+						onConfirm={() => {}}
+					>
+						Remove
+					</ConfirmButton>
 				</GalleryRow>
 			</>
 		),

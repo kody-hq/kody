@@ -5,6 +5,7 @@ import { loadOrgTeamMemberOptions } from '#start/server/org-management'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
+import { ConfirmButton } from '../components/confirm-button.tsx'
 import { OrgTeamInviteLinks } from './org-teams-invite-links.tsx'
 import {
 	ListWindowMore,
@@ -97,7 +98,6 @@ function OrgTeamsContent({
 		enabled: data.canManage && openMemberPicker !== null,
 	})
 	const [addByTeam, setAddByTeam] = useState<Record<string, string>>({})
-	const [confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
 	async function post<T>(
 		perform: () => Promise<T>,
@@ -169,7 +169,6 @@ function OrgTeamsContent({
 									{team.members.length > 0 ? (
 										<ul css={memberListCss}>
 											{team.members.map((member) => {
-												const key = `${team.id}:${member.userId}`
 												const identity = orgIdentity(
 													{
 														slug: member.username ?? member.userId,
@@ -199,17 +198,13 @@ function OrgTeamsContent({
 																) : null}
 															</span>
 															{data.canRemoveMembers ? (
-																<Button
-																	type="button"
+																<ConfirmButton
 																	disabled={pending}
-																	variant="danger"
-																	onBlur={() => setConfirmed(null)}
-																	onClick={() => {
-																		if (confirmed !== key) {
-																			setConfirmed(key)
-																			return
-																		}
-																		setConfirmed(null)
+																	icon={renderIcon('user-cross', {
+																		size: '1.05rem',
+																	})}
+																	confirmLabel="Confirm remove"
+																	onConfirm={() => {
 																		post(
 																			() =>
 																				removeMutation.mutateAsync({
@@ -221,13 +216,8 @@ function OrgTeamsContent({
 																		)
 																	}}
 																>
-																	{renderIcon('user-cross', {
-																		size: '1.05rem',
-																	})}
-																	{confirmed === key
-																		? 'Confirm remove'
-																		: 'Remove'}
-																</Button>
+																	Remove
+																</ConfirmButton>
 															) : null}
 														</div>
 													</li>

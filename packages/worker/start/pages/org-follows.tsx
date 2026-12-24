@@ -2,6 +2,7 @@
 import { nativeDisclosureCss } from '#universal/styles/style-primitives.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { ConfirmButton } from '../components/confirm-button.tsx'
 import {
 	useIsMutating,
 	useMutation,
@@ -235,7 +236,6 @@ function FollowRow({
 	onUnfollow(): void
 	onResume(): void
 }) {
-	const [armed, setArmed] = useState(false)
 	const paused = describePausedFollow(follow)
 	const skipped = followSkipReasonCopy(follow.lastDeliverySkipReason)
 	return (
@@ -304,24 +304,15 @@ function FollowRow({
 							Resume
 						</Button>
 					) : null}
-					<Button
-						type="button"
+					<ConfirmButton
 						data-testid="org-follow-unfollow"
 						disabled={busy}
-						variant="danger"
-						onBlur={() => setArmed(false)}
-						onClick={() => {
-							if (!armed) {
-								setArmed(true)
-								return
-							}
-							setArmed(false)
-							onUnfollow()
-						}}
+						icon={renderIcon('close', { size: '1.05rem' })}
+						confirmLabel="Confirm unfollow"
+						onConfirm={onUnfollow}
 					>
-						{renderIcon('close', { size: '1.05rem' })}
-						{armed ? 'Confirm unfollow' : 'Unfollow'}
-					</Button>
+						Unfollow
+					</ConfirmButton>
 				</span>
 			</div>
 			<details
