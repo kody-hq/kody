@@ -423,7 +423,7 @@ export const htmlPreviewLoader = String.raw`
 				if (target?.localName !== 'img') return;
 				const id = target.getAttribute(deferAttr);
 				const svg = id ? placeholders.get(id) : activePlaceholders.get(target);
-				if (svg && target.getAttribute('src') === svg) {
+				if (svg && (target.currentSrc || target.getAttribute('src')) === svg) {
 					event.stopImmediatePropagation();
 				}
 			}, true);
