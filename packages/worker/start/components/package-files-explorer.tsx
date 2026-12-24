@@ -688,7 +688,9 @@ function FileContent({
 					{data.contentKind === 'markdown' ? (
 						<div
 							css={{
-								width: raw ? '4.75rem' : '6.75rem',
+								// Sized by its label: the control text is larger on touch,
+								// so a fixed width put the caret over the word.
+								width: 'max-content',
 								flexShrink: 0,
 								'& button[data-field-ring]': {
 									borderColor: 'transparent',
@@ -765,17 +767,10 @@ function FileContent({
 					{canWrap && (
 						<Menu>
 							<MenuTrigger
+								render={<Button variant="ghost" size="sm" iconOnly />}
 								type="button"
 								aria-label="Preview options"
 								title="Preview options"
-								css={[
-									openButtonCss,
-									{
-										width: '2rem',
-										padding: 0,
-										border: 0,
-									},
-								]}
 							>
 								{renderIcon('dots-horizontal', { size: '16px' })}
 							</MenuTrigger>
@@ -1075,6 +1070,9 @@ const contentToolbarCss = {
 	borderBottom: `1px solid ${colors.border}`,
 } satisfies CSSObject
 
+/** The smallest comfortable tap target. */
+const touchTargetSize = '2.75rem'
+
 const contentActionsCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
@@ -1103,6 +1101,11 @@ const contentActionsCss = {
 		width: '1.875rem',
 		padding: 0,
 	},
+	'@media (pointer: coarse)': {
+		height: touchTargetSize,
+		'& button, & a': { height: touchTargetSize },
+		'& > span > button, & > span > a': { width: touchTargetSize },
+	},
 } satisfies CSSObject
 
 const rawLinkCss = {
@@ -1112,6 +1115,7 @@ const rawLinkCss = {
 const openButtonCss = {
 	height: '2rem',
 	minHeight: 0,
+	'@media (pointer: coarse)': { height: touchTargetSize },
 	boxSizing: 'border-box',
 	padding: `0 ${spacing.sm}`,
 	...getControlCornerCss('xs'),
@@ -1129,6 +1133,9 @@ const contentHeadingWrapCss = {
 	gap: spacing.sm,
 	minWidth: 0,
 	color: colors.textMuted,
+	// The toolbar wraps on a phone; the name stays beside Open instead of
+	// drifting to the far edge of the first row.
+	[mq.mobile]: { flex: '1 1 auto' },
 } satisfies CSSObject
 
 const headingIconCss = {
