@@ -91,6 +91,14 @@
 		{
 			"caller": "kody",
 			"environment": "production",
+			"binding": "DESKTOP_ALERTS",
+			"script": "kody-platform",
+			"kind": "durable-object",
+			"contract": "packages/worker/src/platform-worker.ts:DesktopAlerts"
+		},
+		{
+			"caller": "kody",
+			"environment": "production",
 			"binding": "STRIPE_PLAN_REFRESH",
 			"script": "kody-platform",
 			"kind": "durable-object",
@@ -231,6 +239,14 @@
 			"script": "kody-platform",
 			"kind": "durable-object",
 			"contract": "packages/worker/src/platform-worker.ts:ChatRoom"
+		},
+		{
+			"caller": "kody",
+			"environment": "preview",
+			"binding": "DESKTOP_ALERTS",
+			"script": "kody-platform",
+			"kind": "durable-object",
+			"contract": "packages/worker/src/platform-worker.ts:DesktopAlerts"
 		},
 		{
 			"caller": "kody",
@@ -435,6 +451,14 @@
 		{
 			"caller": "kody-runtime",
 			"environment": "production",
+			"binding": "DESKTOP_ALERTS",
+			"script": "kody-platform",
+			"kind": "durable-object",
+			"contract": "packages/worker/src/platform-worker.ts:DesktopAlerts"
+		},
+		{
+			"caller": "kody-runtime",
+			"environment": "production",
 			"binding": "EXECUTION_CONTEXT_SESSION",
 			"script": "kody-platform",
 			"kind": "durable-object",
@@ -519,6 +543,14 @@
 			"script": "kody-platform",
 			"kind": "durable-object",
 			"contract": "packages/worker/src/platform-worker.ts:ChatRoom"
+		},
+		{
+			"caller": "kody-runtime",
+			"environment": "preview",
+			"binding": "DESKTOP_ALERTS",
+			"script": "kody-platform",
+			"kind": "durable-object",
+			"contract": "packages/worker/src/platform-worker.ts:DesktopAlerts"
 		},
 		{
 			"caller": "kody-runtime",
@@ -1884,6 +1916,16 @@
 			],
 			"upload": [
 				"(viewer: ChatViewer, input: ChatUploadInput): Promise<{ ok: true; value: { id: string; nextOffset: number; complete: boolean; }; message?: undefined; } | { ok: false; message: string; value?: undefined; }> /* resolves: packages/worker/src/chat/access.ts:ChatViewer, packages/worker/universal/chat-protocol.ts:ChatUploadInput */"
+			]
+		},
+		"packages/worker/src/platform-worker.ts:DesktopAlerts": {
+			"claim": [
+				"(id: string): { token: string; id: string; title: string; body: string; url: string; } | null"
+			],
+			"connected": ["(): boolean"],
+			"fetch": ["(request: Request): Response"],
+			"offer": [
+				"(alert: Alert, allowIdle: boolean): Promise<Receipt> /* resolves: packages/worker/src/push/desktop-alerts.ts:Receipt, packages/worker/src/push/desktop-alerts.ts:Alert */"
 			]
 		},
 		"packages/worker/src/platform-worker.ts:StripePlanRefresh": {
@@ -3432,6 +3474,12 @@
 		],
 		"packages/worker/src/publish-offload/types.ts:UploadedPublishBuildTarget": [
 			"export type UploadedPublishBuildTarget = {\n    target: PublishedPackageArtifactBuildTarget;\n    uploadedBytes: number;\n}; /* resolves: packages/worker/src/package-runtime/package-artifact-targets.ts:PublishedPackageArtifactBuildTarget */"
+		],
+		"packages/worker/src/push/desktop-alerts.ts:Alert": [
+			"type Alert = {\n    id: string;\n    title: string;\n    body: string;\n    url: string;\n};"
+		],
+		"packages/worker/src/push/desktop-alerts.ts:Receipt": [
+			"type Receipt = 'shown' | 'away' | 'unavailable';"
 		],
 		"packages/worker/src/repo/artifacts.ts:ArtifactBootstrapAccess": [
 			"export type ArtifactBootstrapAccess = {\n    defaultBranch: string;\n    remote: string;\n    token: string;\n    expiresAt: string;\n};"

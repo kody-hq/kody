@@ -152,3 +152,17 @@ export const unregisterAppPush = createServerFn({ method: 'POST' })
 			])
 		return unregisterAppPushDevice({ env: getStartRequestEnv(), ...data })
 	})
+
+export const claimDesktopAlert = createServerFn({ method: 'POST' })
+	.validator(z.object({ id: z.uuid(), person: z.string() }))
+	.handler(async ({ data }) => {
+		const { withWebsiteRead } = await import('./mutation-context.ts')
+		return withWebsiteRead({}, async ({ env, user }) => {
+			const person = user.mcpUser.userId
+			if (person !== data.person) return null
+			const alert = await env.DESKTOP_ALERTS.getByName(person).claim(data.id)
+			if (!alert) return null
+			const { id, title, body, url, token } = alert
+			return { id, title, body, url, token }
+		})
+	})

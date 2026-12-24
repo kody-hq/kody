@@ -216,6 +216,7 @@
 			"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 		},
 		{ "tag": "chat-rooms-v1", "new_sqlite_classes": ["ChatRoom"] },
+		{ "tag": "desktop-alerts-v1", "new_sqlite_classes": ["DesktopAlerts"] },
 	],
 	"observability": {
 		"enabled": true,
@@ -315,6 +316,7 @@
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
 					{ "class_name": "ChatRoom", "name": "CHAT_ROOM" },
+					{ "class_name": "DesktopAlerts", "name": "DESKTOP_ALERTS" },
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
@@ -540,6 +542,7 @@
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 				},
 				{ "tag": "chat-rooms-v1", "new_sqlite_classes": ["ChatRoom"] },
+				{ "tag": "desktop-alerts-v1", "new_sqlite_classes": ["DesktopAlerts"] },
 			],
 			"ratelimits": [
 				{
@@ -611,6 +614,7 @@
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
 					{ "class_name": "ChatRoom", "name": "CHAT_ROOM" },
+					{ "class_name": "DesktopAlerts", "name": "DESKTOP_ALERTS" },
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",

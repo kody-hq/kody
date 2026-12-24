@@ -1,7 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { lazy, Suspense, useState } from 'react'
 import { showAlertsEvent, type MobileAlert } from '../mobile-alerts.ts'
-import { useQuery } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { useMacAlerts, useMacSettings } from './mac-notifications.tsx'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import type { SessionInfo } from '#client/session.ts'
 import { inboxUnreadCount } from '#universal/chat-inbox.ts'
@@ -55,30 +57,66 @@ export function MobileAppTabBar({
 	workspaceHref: string
 }) {
 	const inApp = useInMobileApp()
+	const mac = useMacAlerts()
+	const { enabled } = useMacSettings(mac ? person : null)
+	const router = useRouter()
+	const client = useQueryClient()
+	useResourceLifetime(() => {
+		if (!mac || !person || !enabled) return () => {}
+		let ended = false
+		let close: (() => void) | undefined
+		void import('../desktop-alerts.ts')
+			.then(({ connectDesktopAlerts }) => {
+				if (!ended)
+					close = connectDesktopAlerts(
+						mac,
+						person,
+						client,
+						(href) => void router.navigate({ href }),
+					)
+			})
+			.catch((error: unknown) =>
+				console.warn('Could not start Mac notifications', error),
+			)
+		return () => {
+			ended = true
+			close?.()
+		}
+	}, [mac, person, enabled, router, client])
+	useResourceLifetime(
+		() => () => {
+			void mac?.badge(null, 0)
+		},
+		[mac],
+	)
 	const [panel, setPanel] = useState<{ person: string; item?: MobileAlert }>()
 	useResourceLifetime(() => {
 		function open(event: Event) {
-			if (inApp && person)
+			if ((inApp || mac) && person)
 				setPanel({ person, item: (event as CustomEvent<MobileAlert>).detail })
 		}
 		window.addEventListener(showAlertsEvent, open)
 		return () => window.removeEventListener(showAlertsEvent, open)
-	}, [inApp, person])
+	}, [inApp, mac, person])
 	const inbox = useQuery({
 		...chatInboxQuery(person, {}),
 		enabled:
-			inApp && person !== null && isFeatureFlagEnabled(session, 'kody-chat'),
+			Boolean(inApp || mac) &&
+			person !== null &&
+			isFeatureFlagEnabled(session, 'kody-chat'),
 		refetchInterval: 30_000,
+		refetchIntervalInBackground: Boolean(mac),
 		retry: false,
 	})
 	const unread = inboxUnreadCount(inbox.data?.rooms ?? [])
 	const known = inbox.data !== undefined
 	useExternalInstanceSync(() => {
+		if (mac) void mac.badge(person, unread)
 		if (known)
 			void mobileShell()
 				?.push?.setBadge(unread)
 				.catch(() => {}) // A missing badge is not worth an error.
-	}, [known, unread])
+	}, [known, unread, mac, person])
 	const tabs: Array<Tab> = [
 		{
 			id: 'chat',

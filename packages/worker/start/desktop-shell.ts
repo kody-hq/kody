@@ -81,6 +81,18 @@ export type DesktopArchitectureState = {
 	downloadUrl: string
 }
 export type DesktopShell = {
+	alerts?: {
+		badge: (person: string | null, count: number) => Promise<void>
+		show: (item: {
+			person: string
+			id: string
+			title: string
+			body: string
+			url: string
+			sound: boolean
+			allowIdle: boolean
+		}) => Promise<'shown' | 'away' | 'unavailable' | 'foreground'>
+	}
 	version: 1
 	/** Present when this build runs translated on a host with another architecture. */
 	architecture?: {

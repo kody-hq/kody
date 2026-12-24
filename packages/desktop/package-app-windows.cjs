@@ -901,7 +901,7 @@ function createPackageAppWindows(deps) {
 	async function startBackground({ atLogin }) {
 		// Drops a login item whose last grant no longer applies, without
 		// re-enabling one the person turned off in their OS settings.
-		if (!wantsStartAtLogin()) setStartAtLogin(false)
+		if (!wantsStartAtLogin()) setStartAtLogin(false, { reconcile: true })
 		const wanted = store
 			.list()
 			.map((app) => ({

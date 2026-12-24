@@ -9,6 +9,7 @@ import { loadVapidKeys, sendWebPush } from './web-push.ts'
 
 export type PushEnv = AppPushEnv & {
 	APP_DB: D1Database
+	DESKTOP_ALERTS?: Env['DESKTOP_ALERTS']
 	VAPID_PRIVATE_KEY?: string
 	VAPID_SUBJECT?: string
 }
@@ -36,7 +37,10 @@ type PushDelivery = PushNotification & {
 
 /** Whether any push channel is set up on this server. */
 export function pushConfigured(env: Omit<PushEnv, 'APP_DB'>): boolean {
-	return Boolean(env.VAPID_PRIVATE_KEY?.trim()) || appPushConfigured(env)
+	return (
+		Boolean(env.DESKTOP_ALERTS || env.VAPID_PRIVATE_KEY?.trim()) ||
+		appPushConfigured(env)
+	)
 }
 
 /**
@@ -47,13 +51,56 @@ export async function deliverPushNotification(
 	env: PushEnv,
 	input: PushDelivery,
 ): Promise<{ sent: number; removed: number }> {
+	// A focused or recently used Mac can take a Chat alert. A sleeping,
+	// disconnected or idle Mac must never swallow the phone or web push.
+	// Keep independent delivery for security and other non-Chat notices.
+	const desktop = await offerDesktop(env, input, !input.action)
+	if (input.action && desktop === 'shown') return { sent: 1, removed: 0 }
 	const [browser, app] = await Promise.all([
 		deliverBrowserNotification(env, input),
 		deliverAppNotification(env, input),
 	])
+	const sent = browser.sent + app.sent
+	const fallback =
+		!sent &&
+		desktop === 'away' &&
+		(await offerDesktop(env, input, true)) === 'shown'
 	return {
-		sent: browser.sent + app.sent,
+		sent: sent + Number(desktop === 'shown' || fallback),
 		removed: browser.removed + app.removed,
+	}
+}
+
+async function offerDesktop(
+	env: PushEnv,
+	input: PushDelivery,
+	allowIdle: boolean,
+) {
+	if (!env.DESKTOP_ALERTS) return 'unavailable'
+	try {
+		if (
+			!(await isNotificationEnabled(env.APP_DB, {
+				userId: input.userId,
+				kind: input.kind,
+				channel: 'app',
+			}))
+		)
+			return 'unavailable'
+		const url = withAccountHint(input.url ?? '/', input.userId)
+		return await env.DESKTOP_ALERTS.getByName(input.userId).offer(
+			{
+				id: input.action
+					? await sha256Hex(JSON.stringify([input.userId, url]))
+					: crypto.randomUUID(),
+				title: input.title,
+				body: input.body,
+				url,
+			},
+			allowIdle,
+		)
+	} catch (error) {
+		console.warn('desktop-alert-delivery-failed', error)
+		return 'unavailable'
 	}
 }
 
