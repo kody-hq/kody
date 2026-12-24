@@ -269,10 +269,10 @@ export async function callerFeatureFlagEvaluationFailure(
 
 /**
  * The error execute refuses with when the flag read failed. A D1 storage
- * unavailability cause (lock, export, network, overload, internal) reports
+ * unavailability cause (including a D1 storage timeout reset) reports
  * as a `d1_transient` infra hiccup and uses the shared "briefly unavailable"
  * message, which Sentry drops as a retryable D1 remap. Anything else,
- * including Durable Object resets, stays a generic, Sentry-visible failure.
+ * including generic Durable Object resets, stays a Sentry-visible failure.
  */
 export function callerFeatureFlagEvaluationError(cause: unknown): Error {
 	if (!isRetryableD1StorageUnavailabilityError(cause)) {

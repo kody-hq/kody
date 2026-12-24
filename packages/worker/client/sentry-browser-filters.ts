@@ -16,6 +16,7 @@ type SentryStackFrame = {
 	abs_path?: string
 	absPath?: string
 	function?: string
+	lineno?: number
 }
 
 type SentryExceptionValue = {
@@ -247,6 +248,44 @@ function filterBrowserInjectedGlobalNoiseSentryEvent<
 		return null
 	}
 	return event
+}
+
+const darkReaderMissingGlobalMessage =
+	/^(?:ReferenceError:\s*)?Can't find variable: DarkReader$/
+
+function filterDarkReaderMissingGlobalSentryEvent<
+	T extends SentryErrorEventLike,
+>(event: T): T | null {
+	const values = event.exception?.values
+	if (values?.length !== 1) return event
+	const [value] = values
+	if (
+		value?.type !== 'ReferenceError' ||
+		typeof value.value !== 'string' ||
+		!darkReaderMissingGlobalMessage.test(value.value.trim()) ||
+		(event.message !== undefined &&
+			!darkReaderMissingGlobalMessage.test(event.message.trim()))
+	) {
+		return event
+	}
+	const frames = value.stacktrace?.frames
+	const frame = frames?.[0]
+	if (
+		frames?.length !== 1 ||
+		frame?.function !== 'global code' ||
+		frame.lineno !== 1
+	) {
+		return event
+	}
+	const urls = stackFrameUrls(frame)
+		.map((url) => url.trim())
+		.filter((url) => !isInjectedAnonymousCodeStackFrameUrl(url))
+	return urls.length > 0 &&
+		!urls.some((url) =>
+			isFirstPartyKodyAssetStackFrameUrl(url, 'https://kody.codes'),
+		)
+		? null
+		: event
 }
 
 /**
@@ -1743,9 +1782,12 @@ function isSentrySdkStackFrameUrl(url: string) {
 	)
 }
 
-function isFirstPartyKodyAssetStackFrameUrl(url: string) {
+function isFirstPartyKodyAssetStackFrameUrl(
+	url: string,
+	baseUrl = 'https://sentry.invalid',
+) {
 	try {
-		const parsed = new URL(url, 'https://sentry.invalid')
+		const parsed = new URL(url, baseUrl)
 		const host = parsed.hostname
 		if (host !== 'kody.codes' && !host.endsWith('.kody.codes')) {
 			return false
@@ -1786,7 +1828,10 @@ function isAnonymousOrSentryOnlyReportedFrames(
 		// (KODY-8A pitfall). Recognize them by function name before treating
 		// the URL as a first-party keep signal.
 		const isSentryWrapped = frame.function === 'sentryWrapped'
-		if (!isSentryWrapped && urls.some(isFirstPartyKodyAssetStackFrameUrl)) {
+		if (
+			!isSentryWrapped &&
+			urls.some((url) => isFirstPartyKodyAssetStackFrameUrl(url))
+		) {
 			return false
 		}
 		if (
@@ -1907,7 +1952,8 @@ function isInjectedAnonymousCodeOnlyReportedFrames(
 	for (const frame of frames) {
 		const urls = stackFrameUrls(frame).filter((url) => url.trim().length > 0)
 		if (urls.length === 0) return false
-		if (urls.some(isFirstPartyKodyAssetStackFrameUrl)) return false
+		if (urls.some((url) => isFirstPartyKodyAssetStackFrameUrl(url)))
+			return false
 		if (!urls.every(isInjectedAnonymousCodeStackFrameUrl)) return false
 	}
 	return true
@@ -2033,6 +2079,7 @@ export function filterBrowserSentryEvent<T extends SentryErrorEventLike>(
 	) {
 		return null
 	}
+	if (filterDarkReaderMissingGlobalSentryEvent(event) === null) return null
 	if (filterFathomDomNullChildSentryEvent(event) === null) {
 		return null
 	}

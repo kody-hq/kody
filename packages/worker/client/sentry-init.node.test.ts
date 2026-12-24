@@ -107,6 +107,97 @@ test('browser Sentry hooks drop payloads that cannot be scrubbed safely', async 
 	})
 })
 
+test('beforeSend drops only the injected DarkReader reference error with the matching stack', async () => {
+	const { initBrowserSentry } = await import('./sentry-init.ts')
+	initBrowserSentry({
+		dsn: 'https://key@o1.ingest.sentry.io/2',
+		environment: 'production',
+		tunnel: '/sentry-tunnel',
+	})
+	const { beforeSend } = init.mock.calls[0]![0] as {
+		beforeSend: (event: ErrorEvent, hint: EventHint) => ErrorEvent | null
+	}
+	const frame = { function: 'global code', lineno: 1 }
+	const injected = {
+		type: 'ReferenceError',
+		value: "Can't find variable: DarkReader",
+		stacktrace: { frames: [{ ...frame, filename: '/example/guide' }] },
+	}
+	const hint = { originalException: new ReferenceError(injected.value) }
+	const event = (
+		values: NonNullable<ErrorEvent['exception']>['values'],
+	): ErrorEvent => ({
+		type: undefined,
+		exception: { values },
+	})
+
+	expect(beforeSend(event([injected]), hint)).toBeNull()
+	expect(
+		beforeSend(
+			event([
+				{
+					...injected,
+					stacktrace: {
+						frames: [
+							{ ...frame, filename: 'https://kody.codes/example/guide' },
+						],
+					},
+				},
+			]),
+			hint,
+		),
+	).toBeNull()
+	for (const kept of [
+		event([]),
+		event([{ type: injected.type, value: injected.value }]),
+		event([{ ...injected, type: 'TypeError' }]),
+		event([{ ...injected, value: `${injected.value}Config` }]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [{ ...injected.stacktrace.frames[0], lineno: 2 }],
+				},
+			},
+		]),
+		event([{ ...injected, stacktrace: { frames: [frame] } }]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [{ ...frame, filename: '  ', abs_path: '<anonymous code>' }],
+				},
+			},
+		]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [
+						{
+							...frame,
+							filename: '/assets/app.js',
+							abs_path: '/example/guide',
+						},
+					],
+				},
+			},
+		]),
+		event([
+			{
+				...injected,
+				stacktrace: {
+					frames: [{ ...frame, filename: 'https://kody.codes/assets/app.js' }],
+				},
+			},
+		]),
+		event([injected, { type: 'Error', value: 'application failure' }]),
+		{ ...event([injected]), message: 'application failure' },
+	]) {
+		expect(beforeSend(kept, hint)).toEqual(kept)
+	}
+})
+
 function installSessionStorage(store: Map<string, string>) {
 	Object.defineProperty(globalThis, 'sessionStorage', {
 		configurable: true,

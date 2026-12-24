@@ -571,6 +571,32 @@ test('persistent D1 overload refuses as a transient d1 hiccup, not a generic fai
 	})
 })
 
+test('an exhausted D1 storage timeout reset is remapped after three flag reads', async () => {
+	const env = createFlagResolveEnv(9)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockReset()
+	flagMocks.reportInfraHiccup.mockClear()
+	const timeout = new Error(
+		'D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.',
+	)
+	flagMocks.getFeatureFlagEvaluationsForUser.mockRejectedValue(timeout)
+
+	const context = flagCaller('flag-storage-timeout@example.com')
+	const failure = await callerFeatureFlagEvaluationFailure(env, context)
+
+	expect(failure).toEqual({ cause: timeout })
+	expect(flagMocks.getFeatureFlagEvaluationsForUser).toHaveBeenCalledTimes(3)
+	const error = callerFeatureFlagEvaluationError(failure?.cause)
+	expect(error.message).toBe(transientDatabaseUnavailableMessage)
+	expect(error.cause).toBe(timeout)
+	expect(isRetryableD1LockRemapError(error)).toBe(true)
+	expect(flagMocks.reportInfraHiccup).toHaveBeenCalledExactlyOnceWith({
+		kind: 'd1_transient',
+		operation: 'mcp_execute_feature_flags',
+		attempts: 3,
+		errorClass: 'do_reset',
+	})
+})
+
 test('an overloaded flag user lookup is retried too', async () => {
 	let lookups = 0
 	const env = {
