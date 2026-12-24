@@ -1,3 +1,4 @@
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { withAccountHint } from '#universal/authuser-link.ts'
 import type { NotificationKind } from '#universal/notification-catalog.ts'
@@ -9,6 +10,7 @@ import { loadVapidKeys, sendWebPush } from './web-push.ts'
 
 export type PushEnv = AppPushEnv & {
 	APP_DB: D1Database
+	DESKTOP_ALERTS?: Env['DESKTOP_ALERTS']
 	VAPID_PRIVATE_KEY?: string
 	VAPID_SUBJECT?: string
 }
@@ -36,7 +38,10 @@ type PushDelivery = PushNotification & {
 
 /** Whether any push channel is set up on this server. */
 export function pushConfigured(env: Omit<PushEnv, 'APP_DB'>): boolean {
-	return Boolean(env.VAPID_PRIVATE_KEY?.trim()) || appPushConfigured(env)
+	return (
+		Boolean(env.DESKTOP_ALERTS || env.VAPID_PRIVATE_KEY?.trim()) ||
+		appPushConfigured(env)
+	)
 }
 
 /**
@@ -47,13 +52,65 @@ export async function deliverPushNotification(
 	env: PushEnv,
 	input: PushDelivery,
 ): Promise<{ sent: number; removed: number }> {
+	// A focused or recently used Mac can take a Chat alert. A sleeping,
+	// disconnected or idle Mac must never swallow the phone or web push.
+	// Keep independent delivery for security and other non-Chat notices.
+	const delivery = offerDesktop(env, input, !input.action)
+	const desktop = input.action ? await delivery : 'unavailable'
+	if (input.action && desktop === 'shown') return { sent: 1, removed: 0 }
 	const [browser, app] = await Promise.all([
 		deliverBrowserNotification(env, input),
 		deliverAppNotification(env, input),
+		delivery,
 	])
+	const sent = browser.sent + app.sent
+	const fallback =
+		!sent &&
+		desktop === 'away' &&
+		(await offerDesktop(env, input, true)) === 'shown'
 	return {
-		sent: browser.sent + app.sent,
+		sent: sent + Number(fallback),
 		removed: browser.removed + app.removed,
+	}
+}
+
+async function offerDesktop(
+	env: PushEnv,
+	input: PushDelivery,
+	allowIdle: boolean,
+) {
+	if (!env.DESKTOP_ALERTS) return 'unavailable'
+	try {
+		if (
+			!(await isNotificationEnabled(env.APP_DB, {
+				userId: input.userId,
+				kind: input.kind,
+				channel: 'app',
+			}))
+		)
+			return 'unavailable'
+		const url = withAccountHint(input.url ?? '/', input.userId)
+		const stub = env.DESKTOP_ALERTS.getByName(input.userId)
+		const alert = {
+			id: input.action
+				? await sha256Hex(JSON.stringify([input.userId, url, input.tagScope]))
+				: crypto.randomUUID(),
+			title: input.title,
+			body: input.body,
+			url,
+		}
+		if (!input.action) {
+			await withDeadline({ label: 'desktop-notify', timeoutMs: 1000 }, () =>
+				stub.notify(alert),
+			)
+			return 'unavailable'
+		}
+		return await withDeadline({ label: 'desktop-offer', timeoutMs: 7000 }, () =>
+			stub.offer(alert, allowIdle),
+		)
+	} catch (error) {
+		console.warn('desktop-alert-delivery-failed', error)
+		return 'unavailable'
 	}
 }
 

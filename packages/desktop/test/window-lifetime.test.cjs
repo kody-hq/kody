@@ -6,7 +6,12 @@ const { runInNewContext } = require('node:vm')
 const { createRequire } = require('node:module')
 const requireFromMain = createRequire(require.resolve('../main.cjs'))
 
-function fixture(platform = 'darwin', background = false, nativeHost) {
+function fixture(
+	platform = 'darwin',
+	background = false,
+	nativeHost,
+	launch = false,
+) {
 	const windows = []
 	const errors = []
 	let ready
@@ -38,7 +43,10 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 			}),
 		getPath: () => '/unused',
 		getVersion: () => '1.2.3',
-		getLoginItemSettings: () => ({ wasOpenedAtLogin: false }),
+		getLoginItemSettings: () => ({ wasOpenedAtLogin: launch }),
+		setBadgeCount(value) {
+			this.count = value
+		},
 		dock: { setIcon() {} },
 		quit: () => {
 			quitting++
@@ -53,11 +61,11 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 				(window) => window.webContents === contents && !window.destroyed,
 			)
 		}
-		constructor() {
+		constructor(options) {
 			super()
 			if (failWindowCreation) throw new Error('Window creation failed')
 			this.loads = []
-			this.visible = true
+			this.visible = options.show !== false
 			this.destroyed = false
 			this.minimized = false
 			this.webContents = Object.assign(new EventEmitter(), {
@@ -221,6 +229,7 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 		'./presence.cjs': {
 			DesktopPresence: class {
 				background = background
+				launch = launch
 				start() {}
 				menuItems() {
 					return []
@@ -752,4 +761,26 @@ test('with the flag off a kody://app install link only shows Kody', async () => 
 	await new Promise((resolve) => setTimeout(resolve, 0))
 	await new Promise(setImmediate)
 	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
+})
+
+test('Mac login loads one hidden window and limits badge updates to its main frame', async () => {
+	const f = fixture('darwin', false, undefined, true)
+	await f.start()
+	await f.finish()
+	assert.equal(f.windows.length, 1)
+	const [window] = f.windows
+	assert.equal(window.visible, false)
+	assert.deepEqual(window.loads, ['https://kody.codes/account'])
+	const input = { person: 'a'.repeat(64), count: 3 }
+	assert.throws(
+		() =>
+			f.ipc('alerts', window, 'badge', input, {
+				url: 'https://kody.codes/account',
+			}),
+		/Kody window/,
+	)
+	f.ipc('alerts', window, 'badge', input)
+	assert.equal(f.app.count, 3)
+	window.webContents.emit('render-process-gone')
+	assert.equal(f.app.count, 0)
 })

@@ -291,6 +291,11 @@
 						"name": "CHAT_ROOM",
 						"script_name": "kody-platform",
 					},
+					{
+						"class_name": "DesktopAlerts",
+						"name": "DESKTOP_ALERTS",
+						"script_name": "kody-platform",
+					},
 					// Workflow steps with `execution` dispatch to the context's
 					// session DO, which the platform Worker owns (ADR 0086).
 					{
@@ -570,6 +575,11 @@
 					{
 						"class_name": "ChatRoom",
 						"name": "CHAT_ROOM",
+						"script_name": "kody-platform",
+					},
+					{
+						"class_name": "DesktopAlerts",
+						"name": "DESKTOP_ALERTS",
 						"script_name": "kody-platform",
 					},
 					// Workflow steps with `execution` dispatch to the context's

@@ -134,7 +134,11 @@ for (const platform of ['darwin', 'win32']) {
 				__dirname: desktopRoot,
 				process: { platform },
 			})
+			let loginChanges = 0
 			const options = {
+				loginChanged() {
+					loginChanges++
+				},
 				app,
 				dialog,
 				show: () => {
@@ -176,9 +180,18 @@ for (const platform of ['darwin', 'win32']) {
 				assert.equal(opened, 1)
 				tray.menu.find((item) => item.label === 'Quit Kody').click()
 				assert.equal(quit, 1)
+				const launch = tray.menu.find(
+					(item) => item.label === 'Open Kody at Login',
+				)
+				if (platform === 'darwin') {
+					assert.equal(launch.checked, false)
+					launch.click()
+					assert.equal(loginChanges, 1)
+				} else assert.equal(launch, undefined)
 				const reopened = new module.exports.DesktopPresence(options)
 				reopened.start()
 				await reopened.onboard()
+				assert.equal(reopened.launch, platform === 'darwin')
 				assert.equal(prompts, 1)
 				assert.equal(reopened.background, true)
 				let newSkipped

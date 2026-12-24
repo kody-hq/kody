@@ -87,6 +87,7 @@ async function people(
 	by: 'username' | 'team' | 'push',
 	values: Array<string>,
 	only?: Array<string>,
+	connected: Array<string> = [],
 ) {
 	if (!values.length || only?.length === 0) return []
 	const match = {
@@ -99,7 +100,7 @@ async function people(
 		// Avoid a full permissions compile per person without an enabled device.
 		// The push sender still checks the current preference and devices.
 		push: `u.stable_user_id IN (
-			SELECT value FROM json_each(?) WHERE EXISTS (
+			SELECT value FROM json_each(?) WHERE value IN (SELECT value FROM json_each(?)) OR EXISTS (
 				SELECT 1 FROM browser_push_subscriptions b
 				WHERE b.user_id = value AND b.enabled = 1
 			) OR EXISTS (
@@ -122,6 +123,7 @@ async function people(
 			orgId,
 			...(by === 'team' ? [orgId] : []),
 			JSON.stringify(values),
+			...(by === 'push' ? [JSON.stringify(connected)] : []),
 			...(only ? [JSON.stringify(only)] : []),
 			maxPeople,
 		)
@@ -255,12 +257,30 @@ export async function deliverChatAlerts(
 		const db = env.APP_DB
 		const room = await loadChatNoticeRoom({ db, orgId, roomId })
 		if (!room) return
+		// A Mac can be the only device. Check live connections before paying
+		// for full permission checks on everyone in a large conversation.
+		const connected = await mapWithConcurrency(
+			recipientUserIds.slice(0, maxPeople),
+			8,
+			async (id) => {
+				try {
+					return (await env.DESKTOP_ALERTS?.getByName(id).connected())
+						? id
+						: null
+				} catch (error) {
+					console.warn('desktop-alert-connection-check-failed', error)
+					// A desktop outage must not block registered phones or browsers.
+					return null
+				}
+			},
+		)
 		const candidates = await people(
 			db,
 			orgId,
 			'push',
 			recipientUserIds,
 			room.userIds,
+			connected.filter((id) => id !== null),
 		)
 		const ids = await readers(
 			env,

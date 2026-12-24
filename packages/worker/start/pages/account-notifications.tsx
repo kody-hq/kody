@@ -1,6 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 import { useState, type ReactNode } from 'react'
+import {
+	MacNotifications,
+	useMacAlerts,
+} from '../components/mac-notifications.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { Switch } from '../components/choice-controls.tsx'
@@ -379,6 +384,8 @@ export function AccountNotificationsPage({
 		setDevices(payload.devices)
 	}
 	const inApp = useInMobileApp()
+	const mac = useMacAlerts()
+	const { actorKey } = useMatchedPageScope()
 	const [feedback, setFeedback] = useState<UiFeedback | null>(null)
 	const [support, setSupport] = useState<BrowserPushSupport | null>(null)
 	const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null)
@@ -388,6 +395,7 @@ export function AccountNotificationsPage({
 	// Push permission and this browser's subscription live in the browser,
 	// not the loader, so read them once after hydration.
 	useResourceLifetime(() => {
+		if (window.kodyDesktop?.alerts || inApp) return () => {}
 		let active = true
 		setSupport(browserPushSupport())
 		currentBrowserPushEndpoint()
@@ -422,7 +430,7 @@ export function AccountNotificationsPage({
 		return () => {
 			active = false
 		}
-	}, [payload.vapidPublicKey, payload.devices])
+	}, [payload.vapidPublicKey, payload.devices, inApp])
 
 	function reportError(error: unknown, fallback: string) {
 		setFeedback(
@@ -459,6 +467,8 @@ export function AccountNotificationsPage({
 	) {
 		setFeedback(null)
 		const wantsThisBrowser =
+			!mac &&
+			!inApp &&
 			channel === 'browser' &&
 			enabled &&
 			support === 'supported' &&
@@ -543,7 +553,7 @@ export function AccountNotificationsPage({
 			<AccountPageHeader
 				title="Notifications"
 				actions={
-					inApp ? (
+					inApp || mac ? (
 						<Button size="sm" variant="ghost" onClick={() => showAlerts()}>
 							Recent alerts
 						</Button>
@@ -558,6 +568,7 @@ export function AccountNotificationsPage({
 						{feedback.message}
 					</AccountManagementMessage>
 				) : null}
+				{mac ? <MacNotifications person={actorKey} /> : null}
 				{notificationCategories.map((category) => {
 					if (category.id === 'chat' && !showChat) return null
 					const state = categoryState(category, settings)
@@ -616,7 +627,7 @@ export function AccountNotificationsPage({
 				})}
 
 				<PhonesPanel phones={payload.phones} onError={reportError} />
-				{inApp ? null : (
+				{inApp || mac ? null : (
 					<AccountManagementPanel
 						title="Browsers"
 						description="Web push is granted per browser, on each device. The Browser column above is the account-level switch; these controls are for the browsers this account has already allowed."

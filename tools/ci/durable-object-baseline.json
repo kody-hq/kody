@@ -252,6 +252,11 @@
 					"tag": "chat-rooms-v1",
 					"location": "env.test.migrations",
 					"new_sqlite_classes": ["ChatRoom"]
+				},
+				{
+					"tag": "desktop-alerts-v1",
+					"location": "env.test.migrations",
+					"new_sqlite_classes": ["DesktopAlerts"]
 				}
 			],
 			"protected_binding_sets": [
@@ -336,6 +341,11 @@
 						{
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM",
+							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS",
 							"script_name": "kody-platform"
 						}
 					]
@@ -422,6 +432,11 @@
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM",
 							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS",
+							"script_name": "kody-platform"
 						}
 					]
 				},
@@ -491,6 +506,10 @@
 						{
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS"
 						}
 					]
 				}
@@ -611,6 +630,11 @@
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM",
 							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS",
+							"script_name": "kody-platform"
 						}
 					]
 				},
@@ -678,6 +702,11 @@
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM",
 							"script_name": "kody-platform"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS",
+							"script_name": "kody-platform"
 						}
 					]
 				}
@@ -731,6 +760,10 @@
 					"new_sqlite_classes": ["ChatRoom"]
 				},
 				{
+					"tag": "desktop-alerts-v1",
+					"new_sqlite_classes": ["DesktopAlerts"]
+				},
+				{
 					"tag": "file-rooms-v1",
 					"new_sqlite_classes": ["FileRoom"],
 					"location": "env.preview.migrations"
@@ -743,6 +776,11 @@
 				{
 					"tag": "chat-rooms-v1",
 					"new_sqlite_classes": ["ChatRoom"],
+					"location": "env.preview.migrations"
+				},
+				{
+					"tag": "desktop-alerts-v1",
+					"new_sqlite_classes": ["DesktopAlerts"],
 					"location": "env.preview.migrations"
 				}
 			],
@@ -863,6 +901,10 @@
 						{
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS"
 						}
 					]
 				},
@@ -935,6 +977,10 @@
 						{
 							"class_name": "ChatRoom",
 							"name": "CHAT_ROOM"
+						},
+						{
+							"class_name": "DesktopAlerts",
+							"name": "DESKTOP_ALERTS"
 						}
 					]
 				}
