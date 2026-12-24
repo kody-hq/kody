@@ -1,7 +1,11 @@
 import { test, expect } from '@playwright/test'
+import { build } from 'esbuild'
+import { resolve } from 'node:path'
 import {
 	htmlPreviewCsp,
 	htmlPreviewBootstrap,
+	htmlPreviewPath,
+	htmlPreviewPermissions,
 	resolveFolderPreviewFile,
 } from '../packages/worker/universal/html-preview.ts'
 import { workspaceDirectoryMediaType } from '../packages/worker/universal/workspace-media-types.ts'
@@ -1102,4 +1106,179 @@ test('HTML previews respect loading="lazy" until scrolled into view', async ({
 		'https://preview.test/',
 		'https://preview.test/wrapper',
 	])
+})
+
+test('HtmlPreview preserves scroll position and DOM state when external link confirmation opens, cancels, or confirms', async ({
+	page,
+}) => {
+	const content = `<!doctype html><html><body style="margin:0"><div style="height:2400px">Top</div><a id="ext" href="https://example.com/">Example</a><div style="height:400px">Bottom</div><script>document.body.setAttribute('data-init', String(Math.random()));</script></body></html>`
+	const bundled = await build({
+		stdin: {
+			contents: `import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { HtmlPreview } from './packages/worker/start/pages/file-viewers/html-file-viewer.tsx';
+const content = ${JSON.stringify(content)};
+createRoot(document.getElementById('root')).render(
+	<div style={{ height: '600px', display: 'flex', flexDirection: 'column' }}>
+		<HtmlPreview content={content} orgSlug="jane" inline={false} fill={true} />
+	</div>,
+);`,
+			resolveDir: process.cwd(),
+			loader: 'tsx',
+		},
+		bundle: true,
+		write: false,
+		platform: 'browser',
+		format: 'iife',
+		jsx: 'automatic',
+		jsxImportSource: '@emotion/react',
+		alias: {
+			'#universal': resolve('packages/worker/universal'),
+			react: resolve('node_modules/@tanstack/redact/dist/react/index.js'),
+			'react-dom/client': resolve(
+				'node_modules/@tanstack/redact/dist/dom/client.js',
+			),
+			'react-dom': resolve('node_modules/@tanstack/redact/dist/dom/index.js'),
+			'react/jsx-runtime': resolve(
+				'node_modules/@tanstack/redact/dist/react/jsx-runtime.js',
+			),
+		},
+		define: {
+			'process.env.NODE_ENV': '"production"',
+			'import.meta.env.BASE_URL': '"/"',
+		},
+		plugins: [
+			{
+				name: 'html-preview-stubs',
+				setup(builder) {
+					builder.onResolve(
+						{ filter: /@tanstack\/react-router|site-link\.tsx$/ },
+						(args) => ({ path: args.path, namespace: 'stub' }),
+					)
+					builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
+						loader: 'tsx',
+						resolveDir: process.cwd(),
+						contents: args.path.includes('react-router')
+							? `export function useRouter(){return{navigate:({href})=>location.href=href}}`
+							: `export function SiteLink({href,children,reloadDocument,...props}){return <a href={href} {...props}>{children}</a>}`,
+					}))
+				},
+			},
+		],
+	})
+	const previewPath = htmlPreviewPath('jane')
+	let wrapperFetches = 0
+	await page.context().route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				body: '<!doctype html><html><body style="margin:0"><div id="root"></div><script src="/app.js"></script></body></html>',
+			})
+		}
+		if (url === 'https://preview.test/app.js') {
+			return route.fulfill({
+				contentType: 'application/javascript; charset=utf-8',
+				body: bundled.outputFiles[0]!.text,
+			})
+		}
+		if (url === `https://preview.test${previewPath}`) {
+			wrapperFetches++
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				headers: {
+					'Content-Security-Policy': htmlPreviewCsp,
+					'Permissions-Policy': htmlPreviewPermissions,
+				},
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		if (url === 'https://example.com/') {
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				body: '<!doctype html><pre id="info"></pre><script>document.getElementById("info").textContent = JSON.stringify({ opener: window.opener === null, referrer: document.referrer });</script>',
+			})
+		}
+		await route.abort()
+	})
+
+	await page.goto('https://preview.test/')
+	const outerFrame = page.locator('iframe[title="HTML preview"]')
+	await expect(outerFrame).toHaveAttribute('sandbox', 'allow-scripts')
+	await expect(outerFrame).toHaveAttribute('referrerpolicy', 'no-referrer')
+
+	const inner = outerFrame
+		.contentFrame()
+		.frameLocator('iframe[title="Interactive HTML document"]')
+	await expect(inner.locator('#ext')).toBeVisible()
+	const initialState = await inner.locator('body').evaluate((body) => {
+		body.setAttribute('data-runtime', 'alive')
+		return body.getAttribute('data-init')
+	})
+	expect(initialState).toBeTruthy()
+
+	await inner.locator('#ext').scrollIntoViewIfNeeded()
+	const scrolledY = await inner.locator('body').evaluate(() => window.scrollY)
+	expect(scrolledY).toBeGreaterThan(1000)
+
+	// Open confirmation bar: preview must not reload or jump to top
+	await inner.locator('#ext').click()
+	const confirmation = page.getByRole('region', {
+		name: 'External link confirmation',
+	})
+	await expect(confirmation).toBeVisible()
+	await expect(confirmation).toContainText('https://example.com/')
+	await page.waitForTimeout(200)
+	expect(wrapperFetches).toBe(1)
+	const afterOpen = await inner.locator('body').evaluate((body) => ({
+		init: body.getAttribute('data-init'),
+		runtime: body.getAttribute('data-runtime'),
+		scrollY: window.scrollY,
+	}))
+	expect(afterOpen).toEqual({
+		init: initialState,
+		runtime: 'alive',
+		scrollY: scrolledY,
+	})
+
+	// Cancel confirmation bar: preview must not reload or jump to top
+	await confirmation.getByRole('button', { name: 'Cancel' }).click()
+	await expect(confirmation).toBeHidden()
+	await page.waitForTimeout(200)
+	expect(wrapperFetches).toBe(1)
+	const afterCancel = await inner.locator('body').evaluate((body) => ({
+		init: body.getAttribute('data-init'),
+		runtime: body.getAttribute('data-runtime'),
+		scrollY: window.scrollY,
+	}))
+	expect(afterCancel).toEqual({
+		init: initialState,
+		runtime: 'alive',
+		scrollY: scrolledY,
+	})
+
+	// Open again and confirm: popup opens safely and preview does not reload or jump to top
+	await inner.locator('#ext').click()
+	await expect(confirmation).toBeVisible()
+	const popupPromise = page.waitForEvent('popup')
+	await confirmation.getByRole('link', { name: 'Open in new tab' }).click()
+	const popup = await popupPromise
+	await popup.waitForLoadState('domcontentloaded')
+	await expect(popup.locator('#info')).toHaveText(
+		JSON.stringify({ opener: true, referrer: '' }),
+	)
+	await popup.close()
+	await expect(confirmation).toBeHidden()
+	await page.waitForTimeout(200)
+	expect(wrapperFetches).toBe(1)
+	const afterConfirm = await inner.locator('body').evaluate((body) => ({
+		init: body.getAttribute('data-init'),
+		runtime: body.getAttribute('data-runtime'),
+		scrollY: window.scrollY,
+	}))
+	expect(afterConfirm).toEqual({
+		init: initialState,
+		runtime: 'alive',
+		scrollY: scrolledY,
+	})
 })
