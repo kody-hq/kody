@@ -66,7 +66,7 @@ async function setup() {
 			body: 'Something happened',
 			fetchImpl: fetchImpl as unknown as typeof fetch,
 		})
-	return { sqlite, db, laptop, phone, fetchImpl, deliver }
+	return { sqlite, db, laptop, phone, fetchImpl, deliver, env }
 }
 
 test('only push service endpoints are accepted', () => {
@@ -186,4 +186,90 @@ test('a late push response cannot remove or mark another account’s device as u
 	expect(await deliver('device_sign_in')).toEqual({ sent: 1, removed: 0 })
 	const devices = await listBrowserPushDevices(db, nextOwner)
 	expect(devices.map(({ lastUsedAt }) => lastUsedAt)).toEqual([null, null])
+})
+
+test('only a confirmed Mac delivery suppresses Chat push, and an idle Mac yields to other devices', async () => {
+	const { db, env, fetchImpl } = await setup()
+	await setNotificationPreferences(db, {
+		userId,
+		changes: [{ kind: 'chat_mention', channel: 'browser', enabled: true }],
+		source: 'settings',
+	})
+	const offer = vi
+		.fn()
+		.mockResolvedValueOnce('shown')
+		.mockResolvedValueOnce('away')
+		.mockResolvedValueOnce('unavailable')
+	const desktop = {
+		getByName: () => ({ offer }),
+	} as unknown as Env['DESKTOP_ALERTS']
+	const deliver = () =>
+		deliverPushNotification(
+			{ ...env, DESKTOP_ALERTS: desktop },
+			{
+				userId,
+				kind: 'chat_mention',
+				title: 'Kody Chat',
+				body: 'Message',
+				action: 'reply',
+				url: '/@home/-/chat?room=1',
+				fetchImpl: fetchImpl as unknown as typeof fetch,
+			},
+		)
+	expect((await deliver()).sent).toBe(1)
+	expect(fetchImpl).not.toHaveBeenCalled()
+	expect((await deliver()).sent).toBe(2)
+	expect((await deliver()).sent).toBe(2)
+	await setNotificationPreferences(db, {
+		userId,
+		changes: [{ kind: 'chat_mention', channel: 'app', enabled: false }],
+		source: 'settings',
+	})
+	expect((await deliver()).sent).toBe(2)
+	expect(offer).toHaveBeenCalledTimes(3)
+})
+
+test('a new invitation to the same room has a distinct delivery ID', async () => {
+	const { env } = await setup()
+	const offer = vi.fn().mockResolvedValue('shown')
+	const desktop = {
+		getByName: () => ({ offer }),
+	} as unknown as Env['DESKTOP_ALERTS']
+	for (const sequence of [4, 4, 8])
+		await deliverPushNotification(
+			{ ...env, DESKTOP_ALERTS: desktop },
+			{
+				userId,
+				kind: 'chat_invite',
+				action: 'invite',
+				title: 'Chat',
+				body: 'Invitation',
+				url: '/@home/-/chat?room=1',
+				tagScope: ['org', 'room', sequence],
+			},
+		)
+	const ids = offer.mock.calls.map(([alert]) => alert.id)
+	expect(ids).toHaveLength(3)
+	expect(ids[0]).toBe(ids[1])
+	expect(ids[1]).not.toBe(ids[2])
+})
+
+test('account notices enqueue desktop delivery independently of both browser pushes', async () => {
+	const { env, fetchImpl } = await setup()
+	const notify = vi.fn()
+	const desktop = {
+		getByName: () => ({ notify }),
+	} as unknown as Env['DESKTOP_ALERTS']
+	const result = await deliverPushNotification(
+		{ ...env, DESKTOP_ALERTS: desktop },
+		{
+			userId,
+			kind: 'device_sign_in',
+			title: 'Kody',
+			body: 'Sign in',
+			fetchImpl: fetchImpl as unknown as typeof fetch,
+		},
+	)
+	expect(notify).toHaveBeenCalledOnce()
+	expect(result.sent).toBe(2)
 })

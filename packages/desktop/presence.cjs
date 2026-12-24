@@ -9,16 +9,18 @@ const { join } = require('node:path')
 const { createTrayIcon } = require('./tray-icon.cjs')
 
 class DesktopPresence {
-	constructor({ app, dialog, show, windows, changed }) {
-		Object.assign(this, { app, dialog, show, windows, changed })
+	constructor({ app, dialog, show, windows, changed, loginChanged }) {
+		Object.assign(this, { app, dialog, show, windows, changed, loginChanged })
 		this.background = false
 		this.chosen = false
+		this.launch = false
 	}
 	start() {
 		if (!['darwin', 'win32'].includes(process.platform)) return
 		this.path = join(this.app.getPath('userData'), 'presence.json')
 		try {
 			const saved = JSON.parse(readFileSync(this.path, 'utf8'))
+			this.launch = process.platform === 'darwin' && saved?.launch === true
 			this.chosen =
 				saved?.chosen === true && typeof saved?.background === 'boolean'
 			this.background = this.chosen && saved.background
@@ -41,6 +43,16 @@ class DesktopPresence {
 	menuItems() {
 		if (!this.tray) return []
 		return [
+			...(process.platform === 'darwin'
+				? [
+						{
+							label: 'Open Kody at Login',
+							type: 'checkbox',
+							checked: this.launch,
+							click: () => this.save(this.background, !this.launch),
+						},
+					]
+				: []),
 			{
 				label: 'Run in background',
 				type: 'checkbox',
@@ -50,19 +62,25 @@ class DesktopPresence {
 		]
 	}
 	setBackground(value) {
+		this.save(value, this.launch)
+	}
+	save(value, launch) {
 		try {
 			mkdirSync(this.app.getPath('userData'), { recursive: true })
 			writeFileSync(
 				`${this.path}.tmp`,
-				JSON.stringify({ background: value, chosen: true }),
+				JSON.stringify({ background: value, chosen: true, launch }),
 				{ mode: 0o600 },
 			)
 			renameSync(`${this.path}.tmp`, this.path)
+			const loginChanged = launch !== this.launch
+			this.launch = launch
+			if (loginChanged) this.loginChanged()
 			this.background = value
 			this.chosen = true
 			this.apply()
 			this.changed()
-			if (!value) void this.show()
+			if (!value && !loginChanged) void this.show()
 		} catch (error) {
 			this.dialog.showErrorBox(
 				'Could not save background setting',

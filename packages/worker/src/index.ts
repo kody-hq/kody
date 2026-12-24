@@ -1,3 +1,4 @@
+import { DesktopAlerts } from './push/desktop-alerts.ts'
 import { ChatRoom } from '#worker/chat/room.ts'
 import { FileRoom } from '#worker/files/room.ts'
 import { FileStore } from '#worker/files/store.ts'
@@ -46,6 +47,7 @@ import { originWorkerHandler } from './origin-handler.ts'
  */
 export {
 	ChatRoom,
+	DesktopAlerts,
 	FileStore,
 	FileRoom,
 	RepoSession,

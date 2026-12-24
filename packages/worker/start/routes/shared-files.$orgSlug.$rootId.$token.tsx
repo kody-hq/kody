@@ -37,7 +37,10 @@ import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
-import { workspaceProse } from '../pages/workspace-prose.ts'
+import {
+	workspaceMarkdownCss,
+	workspaceProse,
+} from '../pages/workspace-prose.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { documentHead } from '../components/document-head.ts'
@@ -475,7 +478,7 @@ function PublicPreview({
 		return (
 			<article
 				css={{
-					...workspaceProse.body,
+					...workspaceMarkdownCss,
 					maxWidth: workspaceProse.width,
 					width: '100%',
 					marginInline: 'auto',

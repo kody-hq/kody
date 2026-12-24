@@ -236,8 +236,10 @@ export function ConversationList({
 												}))
 											}
 											css={{
+												// Match the heading of a section that cannot fold.
 												color: 'inherit',
-												fontSize: 'inherit',
+												font: 'inherit',
+												letterSpacing: 'inherit',
 												paddingInline: spacing.xs,
 											}}
 										>

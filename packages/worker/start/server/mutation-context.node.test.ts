@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { desktopAlertSocket } from './desktop-alerts.ts'
 const state = vi.hoisted(() => ({
 	authenticated: vi.fn(),
 	auth: vi.fn(),
@@ -50,6 +51,22 @@ beforeEach(() => {
 	state.lease.mockImplementation(
 		({ write }: { write: () => Promise<unknown> }) => write(),
 	)
+})
+
+test('Mac alert upgrades distinguish expired sessions from a different account', async () => {
+	const request = new Request(
+		'https://kody.test/desktop-alerts?person=another',
+		{
+			headers: {
+				Origin: 'https://kody.test',
+				Upgrade: 'websocket',
+				'Sec-WebSocket-Protocol': 'kody-alerts, ' + crypto.randomUUID(),
+			},
+		},
+	)
+	state.authenticated.mockResolvedValueOnce(null)
+	expect((await desktopAlertSocket({ request })).status).toBe(401)
+	expect((await desktopAlertSocket({ request })).status).toBe(403)
 })
 test('unauthenticated or suspended sessions fail before reading or writing', async () => {
 	state.authenticated.mockResolvedValue(null)

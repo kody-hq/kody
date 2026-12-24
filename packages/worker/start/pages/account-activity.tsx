@@ -492,12 +492,19 @@ export function AccountActivityPage({
 						}
 						columns={[
 							{ key: 'name', label: 'Run', primary: true },
-							{ key: 'surface', label: 'Surface' },
-							{ key: 'status', label: 'Status' },
-							{ key: 'ranOn', label: 'Ran on' },
+							// Short values get short columns, so all seven fit beside
+							// the sidebar and the run and its error keep the room.
+							{ key: 'surface', label: 'Surface', width: '7rem' },
+							{ key: 'status', label: 'Status', width: '6rem' },
+							{ key: 'ranOn', label: 'Ran on', width: '8rem' },
 							{ key: 'error', label: 'Error' },
-							{ key: 'started', label: 'Started' },
-							{ key: 'duration', label: 'Duration', align: 'end' },
+							{ key: 'started', label: 'Started', width: '11.5rem' },
+							{
+								key: 'duration',
+								label: 'Duration',
+								align: 'end',
+								width: '6rem',
+							},
 						]}
 						dataControls={{
 							// The server pages this list, so sorting would only

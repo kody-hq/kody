@@ -511,7 +511,7 @@ export function Conversation({
 											<MenuSeparator />
 											{room.kind === 'room' && room.canManage ? (
 												<MenuItem onClick={fromMenu(onInvite)}>
-													{chatIcon('invite', 16)}Invite people
+													{chatIcon('invite', 13)}Invite people
 												</MenuItem>
 											) : null}
 											<MenuItem onClick={fromMenu(onBot)}>
@@ -531,7 +531,7 @@ export function Conversation({
 											{canLeave || room.canDelete ? <MenuSeparator /> : null}
 											{canLeave ? (
 												<MenuItem onClick={fromMenu(() => setDialog('leave'))}>
-													Leave conversation
+													{chatIcon('leave', 13)}Leave conversation
 												</MenuItem>
 											) : null}
 											{room.canDelete ? (
@@ -539,7 +539,7 @@ export function Conversation({
 													tone="danger"
 													onClick={fromMenu(() => setDialog('delete'))}
 												>
-													Delete conversation
+													{chatIcon('trash', 13)}Delete conversation
 												</MenuItem>
 											) : null}
 										</MenuContent>

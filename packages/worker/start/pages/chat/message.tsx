@@ -211,12 +211,14 @@ function MessageHeading({
 						{mine ? <span css={{ ...muted, flex: 'none' }}>(you)</span> : null}
 					</Inline>
 					<Badge
+						data-message-meta=""
 						tone={agent ? 'accent' : 'neutral'}
 						title={actorDetails(actor)}
 					>
 						{agent ? 'Agent' : 'Human'}
 					</Badge>
 					<time
+						data-message-meta=""
 						title={at}
 						dateTime={at}
 						css={{ ...muted, fontSize: typography.fontSize.xs }}
@@ -263,6 +265,19 @@ function QuotedReply({
 	)
 }
 
+// A thread can run for days. A reply on the day the thread began shows only
+// its time, since the first message already shows the date.
+export function threadTime(at: string | number, rootAt?: string) {
+	const date = new Date(at)
+	const sameDay =
+		!!rootAt && new Date(rootAt).toDateString() === date.toDateString()
+	return date.toLocaleString(undefined, {
+		...(sameDay ? {} : { month: 'short', day: 'numeric' }),
+		hour: 'numeric',
+		minute: '2-digit',
+	})
+}
+
 // Local rows have no server sequence, so cannot receive links or reactions.
 export function OutgoingMessage({
 	item,
@@ -271,7 +286,10 @@ export function OutgoingMessage({
 	onOpen,
 	onEditRejected,
 	grouped = false,
+	rootAt,
 }: {
+	/** When the thread's first message was sent. */
+	rootAt?: string
 	item: PendingText
 	onOpen: (sequence: number) => void
 	onEditRejected: (item: PendingText) => void
@@ -284,15 +302,12 @@ export function OutgoingMessage({
 		!paused && (item.threadId ? room.actions.includes('thread') : room.canWrite)
 	const links = useMemo(() => chatLinks(item.text), [item.text])
 	const body = <MessageBody text={item.text} links={links} />
-	const date = new Date(item.at)
 	const time = item.threadId
-		? date.toLocaleString(undefined, {
-				month: 'short',
-				day: 'numeric',
+		? threadTime(item.at, rootAt)
+		: new Date(item.at).toLocaleTimeString(undefined, {
 				hour: 'numeric',
 				minute: '2-digit',
 			})
-		: date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 	return (
 		<div
 			role={item.error ? 'alert' : 'status'}
@@ -332,7 +347,7 @@ export function OutgoingMessage({
 					actor={self}
 					mine
 					grouped={grouped}
-					at={date.toISOString()}
+					at={new Date(item.at).toISOString()}
 					time={time}
 					body={body}
 				/>
@@ -569,6 +584,15 @@ export const Message = memo(function Message({
 						opacity: 0,
 						pointerEvents: 'none',
 					},
+					// The actions float over the end of the heading. They carry
+					// the time, so hide the copy and badge they would half cover.
+					...(editing
+						? {}
+						: {
+								'&:is(:hover, :focus-within) [data-message-meta]': {
+									visibility: 'hidden',
+								},
+							}),
 				},
 			}}
 		>
@@ -643,19 +667,20 @@ export const Message = memo(function Message({
 					}}
 					gap="xs"
 				>
-					{grouped ? (
-						<time
-							dateTime={message.at}
-							title={message.at}
-							css={{
-								...muted,
-								fontSize: typography.fontSize.xs,
-								paddingInline: spacing.xs,
-							}}
-						>
-							{time}
-						</time>
-					) : null}
+					{/* A touch row keeps the time in its heading. */}
+					<time
+						dateTime={message.at}
+						title={message.at}
+						css={{
+							...muted,
+							display: grouped ? undefined : 'none',
+							fontSize: typography.fontSize.xs,
+							paddingInline: spacing.xs,
+							[finePointer]: { display: 'inline' },
+						}}
+					>
+						{time}
+					</time>
 					{edit ? (
 						<Button
 							variant="ghost"
@@ -672,19 +697,7 @@ export const Message = memo(function Message({
 								setDeleting(message)
 							}}
 						>
-							<svg
-								aria-hidden="true"
-								width="16"
-								height="16"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.8"
-								strokeLinecap="round"
-								strokeLinejoin="round"
-							>
-								<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
-							</svg>
+							{chatIcon('trash', 16)}
 						</Button>
 					) : null}
 					{edit ? (

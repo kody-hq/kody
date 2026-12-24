@@ -504,7 +504,6 @@ export function Transcript({
 					key={event.sequence}
 					css={{
 						...muted,
-						fontSize: '0.8125rem',
 						padding: `${spacing.xs} ${spacing.lg}`,
 						display: 'flex',
 						alignItems: 'baseline',
@@ -518,7 +517,9 @@ export function Transcript({
 						</strong>
 						{describeControl(event, snapshot)}
 					</Inline>
-					<time dateTime={event.at}>{time}</time>
+					<time dateTime={event.at} css={{ fontSize: typography.fontSize.xs }}>
+						{time}
+					</time>
 				</p>,
 			)
 		} else if (event.type === 'media') {
