@@ -363,7 +363,7 @@ const htmlLinkBridge = `<script>(() => {
 		const idEl = (img ?? target).closest('[id]')
 		const elementId = idEl?.getAttribute('id')?.trim() || undefined
 		const imagePath = img ? imageAssetPath(img) || undefined : undefined
-		const anchorEl = img ?? idEl ?? document.documentElement
+		const anchorEl = (imagePath ? img : null) ?? idEl ?? document.documentElement
 		const rect = anchorEl.getBoundingClientRect()
 		const width = rect.width > 0 ? rect.width : innerWidth || 1
 		const height = rect.height > 0 ? rect.height : innerHeight || 1
