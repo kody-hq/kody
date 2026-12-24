@@ -235,6 +235,10 @@ jobs:
           intent-base:
             ${{ github.event.pull_request.base.sha ||
             github.event.merge_group.base_sha }}
+          # A pull request passes with a warning when the Actions token is
+          # out of GitHub API quota. The merge queue and Deploy still fail.
+          on-rate-limit:
+            ${{ github.event_name == 'pull_request' && 'skip' || 'fail' }}
 
       - name: 🧾 Generated worker types
         if: ${{ !cancelled() }}
