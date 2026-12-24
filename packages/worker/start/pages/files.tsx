@@ -2154,143 +2154,167 @@ export function FilesPage({
 											activeRepo={repo}
 										/>
 									)}
-									{explorerRows.map(({ file, depth, hasChildren }) => (
-										<div
-											key={file.id}
-											data-workspace-item={file.id}
-											css={{
-												display: 'flex',
-												height: 28,
-												minHeight: 28,
-												boxSizing: 'border-box',
-												alignItems: 'center',
-												minWidth: 0,
-												paddingInlineStart: depth * 12,
-												borderRadius: 5,
-												background:
-													file.id === selected?.file.id ? hover : 'transparent',
-												'&:hover': { background: hover },
-											}}
-										>
-											{hasChildren ? (
-												<Button
-													variant="secondary"
-													size="lg"
-													css={[
-														button,
-														iconButton,
-														{ width: treeChevronSlot, flexShrink: 0 },
-													]}
-													aria-label={`${collapsed.has(file.id) ? 'Expand' : 'Collapse'} ${file.name}`}
-													aria-expanded={!collapsed.has(file.id)}
-													onClick={() => onToggleBranch(file.id)}
-												>
-													{renderIcon(
-														collapsed.has(file.id)
-															? 'chevron-right'
-															: 'chevron-down',
-														{ size: '16px' },
-													)}
-												</Button>
-											) : (
-												<span css={{ width: treeChevronSlot, flexShrink: 0 }} />
-											)}
-											<SiteLink
-												href={fileHref(file.id)}
-												aria-expanded={
-													file.mediaType === workspaceDirectoryMediaType &&
-													hasChildren
-														? !collapsed.has(file.id)
-														: undefined
-												}
-												onClick={(event) => {
-													if (
-														file.mediaType !== workspaceDirectoryMediaType ||
-														event.detail === 0 ||
-														event.metaKey ||
-														event.ctrlKey ||
-														event.shiftKey ||
-														event.altKey
-													)
-														return
-													event.preventDefault()
-													if (event.detail === 1) onToggleBranch(file.id)
-												}}
-												onKeyDown={(event) => {
-													if (
-														file.mediaType === workspaceDirectoryMediaType &&
-														event.key === ' '
-													) {
-														event.preventDefault()
-														onToggleBranch(file.id)
-													}
-												}}
-												aria-current={
-													file.id === selected?.file.id ? 'page' : undefined
-												}
+									{explorerRows.map(
+										({ file, depth, hasChildren, location }) => (
+											<div
+												key={file.id}
+												data-workspace-item={file.id}
 												css={{
 													display: 'flex',
+													height: 28,
+													minHeight: 28,
+													boxSizing: 'border-box',
 													alignItems: 'center',
-													gap: spacing.sm,
 													minWidth: 0,
-													padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
-													flex: 1,
+													paddingInlineStart: depth * 12,
 													borderRadius: 5,
-													fontSize: typography.fontSize.xs,
-													lineHeight: 1.4,
-													color: colors.text,
-
-													fontWeight: file.id === selected?.file.id ? 650 : 450,
-													textDecoration: 'none',
-													'& svg': { flexShrink: 0, color: colors.textMuted },
+													background:
+														file.id === selected?.file.id
+															? hover
+															: 'transparent',
+													'&:hover': { background: hover },
 												}}
 											>
-												<FileGlyph
-													mediaType={file.mediaType}
-													name={file.name}
-												/>
-												<span
-													title={file.name}
-													css={{
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
-												>
-													{file.name}
-												</span>
-											</SiteLink>
-											{isWorkspaceContainer(file.mediaType) &&
-												data.can_create &&
-												data.writes_enabled &&
-												file.access.write && (
+												{hasChildren ? (
 													<Button
 														variant="secondary"
 														size="lg"
 														css={[
 															button,
 															iconButton,
-															{
-																flexShrink: 0,
-																// Takes no room until it shows, so a long folder
-																// name runs as far as a file name does.
-																'div:not(:hover) > &:not(:focus-visible)': {
-																	width: 0,
-																	minWidth: 0,
-																	overflow: 'hidden',
-																	opacity: 0,
-																},
-															},
+															{ width: treeChevronSlot, flexShrink: 0 },
 														]}
-														aria-label={`New subpage in ${file.name}`}
-														title="New subpage"
-														href={`/@${data.orgSlug}/-/files?new=page&parent=${file.id}`}
+														aria-label={`${collapsed.has(file.id) ? 'Expand' : 'Collapse'} ${file.name}`}
+														aria-expanded={!collapsed.has(file.id)}
+														onClick={() => onToggleBranch(file.id)}
 													>
-														{renderIcon('plus', { size: '16px' })}
+														{renderIcon(
+															collapsed.has(file.id)
+																? 'chevron-right'
+																: 'chevron-down',
+															{ size: '16px' },
+														)}
 													</Button>
+												) : (
+													<span
+														css={{ width: treeChevronSlot, flexShrink: 0 }}
+													/>
 												)}
-										</div>
-									))}
+												<SiteLink
+													href={fileHref(file.id)}
+													aria-expanded={
+														file.mediaType === workspaceDirectoryMediaType &&
+														hasChildren
+															? !collapsed.has(file.id)
+															: undefined
+													}
+													onClick={(event) => {
+														if (
+															file.mediaType !== workspaceDirectoryMediaType ||
+															event.detail === 0 ||
+															event.metaKey ||
+															event.ctrlKey ||
+															event.shiftKey ||
+															event.altKey
+														)
+															return
+														event.preventDefault()
+														if (event.detail === 1) onToggleBranch(file.id)
+													}}
+													onKeyDown={(event) => {
+														if (
+															file.mediaType === workspaceDirectoryMediaType &&
+															event.key === ' '
+														) {
+															event.preventDefault()
+															onToggleBranch(file.id)
+														}
+													}}
+													aria-current={
+														file.id === selected?.file.id ? 'page' : undefined
+													}
+													css={{
+														display: 'flex',
+														alignItems: 'center',
+														gap: spacing.sm,
+														minWidth: 0,
+														padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
+														flex: 1,
+														borderRadius: 5,
+														fontSize: typography.fontSize.xs,
+														lineHeight: 1.4,
+														color: colors.text,
+
+														fontWeight:
+															file.id === selected?.file.id ? 650 : 450,
+														textDecoration: 'none',
+														'& svg': { flexShrink: 0, color: colors.textMuted },
+													}}
+												>
+													<FileGlyph
+														mediaType={file.mediaType}
+														name={file.name}
+													/>
+													<span
+														title={file.name}
+														css={{
+															overflow: 'hidden',
+															textOverflow: 'ellipsis',
+															whiteSpace: 'nowrap',
+														}}
+													>
+														{file.name}
+													</span>
+													{location && (
+														<span
+															title={`In ${location}`}
+															css={{
+																marginInlineStart: 'auto',
+																flexShrink: 0,
+																maxWidth: '40%',
+																overflow: 'hidden',
+																textOverflow: 'ellipsis',
+																whiteSpace: 'nowrap',
+																color: colors.textMuted,
+																fontWeight: 450,
+															}}
+														>
+															{location}
+														</span>
+													)}
+												</SiteLink>
+												{isWorkspaceContainer(file.mediaType) &&
+													data.can_create &&
+													data.writes_enabled &&
+													file.access.write && (
+														<Button
+															variant="secondary"
+															size="lg"
+															css={[
+																button,
+																iconButton,
+																{
+																	flexShrink: 0,
+																	// Takes no room until it shows, so a long folder
+																	// name runs as far as a file name does.
+																	'div:not(:hover) > &:not(:focus-visible)': {
+																		width: 0,
+																		minWidth: 0,
+																		overflow: 'hidden',
+																		opacity: 0,
+																	},
+																},
+															]}
+															aria-label={`New subpage in ${file.name}`}
+															title="New subpage"
+															href={`/@${data.orgSlug}/-/files?new=page&parent=${file.id}`}
+														>
+															{renderIcon('plus', { size: '16px' })}
+														</Button>
+													)}
+											</div>
+										),
+									)}
 									{explorerRows.length === 0 && !packagesListed && (
 										<WorkspaceFileStatus
 											message={
@@ -4217,8 +4241,16 @@ function WorkspaceHome({
 				}}
 			>
 				<WorkspaceHeader>
-					{view === 'columns' ? (
+					{view === 'columns' &&
+					(repoBrowser || flat || !byId.has(columnParent ?? '')) ? (
 						<h1 css={{ margin: 0, fontSize: 16, fontWeight: 650 }}>Files</h1>
+					) : view === 'columns' ? (
+						// A folder is selected in the columns: name it in the path.
+						<WorkspaceBreadcrumbs
+							files={files}
+							directory={byId.get(columnParent ?? '')}
+							orgSlug={orgSlug}
+						/>
 					) : (
 						<WorkspaceBreadcrumbs
 							files={files}
@@ -4903,6 +4935,7 @@ function treeRows(
 		file: PageData['files'][number]
 		depth: number
 		hasChildren: boolean
+		location?: string
 	}> = []
 	function visit(parent: string | undefined, depth: number) {
 		const siblings = children.get(parent) ?? []
@@ -4913,7 +4946,19 @@ function treeRows(
 				a.name.localeCompare(b.name),
 		)) {
 			if (file.name.toLowerCase().includes(search.toLowerCase()))
-				rows.push({ file, depth, hasChildren: children.has(file.id) })
+				rows.push(
+					search
+						? {
+								// Matches come from any depth, so indenting them by their
+								// own depth scatters the list. Name the folder instead.
+								file,
+								depth: 0,
+								hasChildren: false,
+								location:
+									parent && files.find((item) => item.id === parent)?.name,
+							}
+						: { file, depth, hasChildren: children.has(file.id) },
+				)
 			if (search || !collapsed.has(file.id)) visit(file.id, depth + 1)
 		}
 	}
