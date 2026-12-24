@@ -133,15 +133,22 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	await expect(viewer.locator('video')).toHaveJSProperty('controls', true)
 	await expect(clip).toHaveJSProperty('paused', true)
 	const expanded = await viewer.locator('video').elementHandle()
+	// Swipe across the video, clear of the navigation arrows and scrubber.
+	const bounds = await expanded!.boundingBox()
+	if (!bounds) throw new Error('The expanded video is not visible')
+	const point = (fraction: number) => ({
+		x: bounds.x + bounds.width * fraction,
+		y: bounds.y + bounds.height / 3,
+	})
 	const touch = await page.context().newCDPSession(page)
 	await touch.send('Input.dispatchTouchEvent', {
 		type: 'touchStart',
-		touchPoints: [{ x: 270, y: 190 }],
+		touchPoints: [point(0.75)],
 	})
-	for (const x of [240, 190, 130, 60]) {
+	for (const x of [0.65, 0.5, 0.35, 0.2]) {
 		await touch.send('Input.dispatchTouchEvent', {
 			type: 'touchMove',
-			touchPoints: [{ x, y: 190 }],
+			touchPoints: [point(x)],
 		})
 	}
 	await touch.send('Input.dispatchTouchEvent', {
@@ -157,6 +164,10 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 		)
 		.toBe(true)
 	await expect(viewer.getByText('2 / 2')).toBeVisible()
+	// The counter changes at the start of the slide animation.
+	await expect(
+		viewer.getByRole('img', { name: 'kody-app-icon.png' }),
+	).toBeInViewport({ ratio: 1 })
 	await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
 	await expect(viewer).toBeHidden()
 
