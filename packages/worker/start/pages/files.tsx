@@ -4187,6 +4187,28 @@ function WorkspaceHome({
 					flex: 1,
 					width: '100%',
 					maxWidth: undefined,
+					// On a phone the Detailed list keeps the name and when it changed.
+					// The other columns pushed the row wider than the screen, and the
+					// name ran off the edge without an ellipsis.
+					'@container (max-width: 620px)': {
+						'& table[aria-label="Workspace items"]': {
+							minWidth: 0,
+							'&, & thead, & tbody': { display: 'block' },
+							'& tr': {
+								display: 'grid',
+								gridTemplateColumns: 'minmax(0, 1fr) auto',
+							},
+							// Stretched cells share one height, so the row rule under
+							// them is a single line.
+							'& td[data-label]': { display: 'flex', alignItems: 'center' },
+							'& th:not(:first-of-type), & td[data-label]:not([data-primary], [data-label="Modified"])':
+								{ display: 'none' },
+							'& td[data-label="Modified"]': {
+								whiteSpace: 'nowrap',
+								color: colors.textMuted,
+							},
+						},
+					},
 				}}
 			>
 				<WorkspaceHeader>
@@ -4520,6 +4542,7 @@ function WorkspaceHome({
 												/>
 												<span
 													css={{
+														minWidth: 0,
 														overflow: 'hidden',
 														textOverflow: 'ellipsis',
 														whiteSpace: 'nowrap',
