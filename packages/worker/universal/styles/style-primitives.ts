@@ -1175,7 +1175,7 @@ export function getTextareaControlCss(options: FieldControlStyleOptions = {}) {
 	}
 }
 
-/** The field look with a small solid caret inset from the right edge. */
+/** The field look with a thin chevron inset from the right edge. */
 export function getSelectControlCss(options: FieldControlStyleOptions = {}) {
 	const caretInset = controlSizes[options.size ?? 'md'].paddingX
 	return {
@@ -1183,11 +1183,11 @@ export function getSelectControlCss(options: FieldControlStyleOptions = {}) {
 		appearance: 'none' as const,
 		WebkitAppearance: 'none' as const,
 		cursor: 'pointer',
-		paddingRight: `calc(${caretInset} + 16px)`,
+		paddingRight: `calc(${caretInset} + 18px)`,
 		backgroundImage: 'var(--select-caret)',
 		backgroundRepeat: 'no-repeat',
 		backgroundPosition: `right ${caretInset} center`,
-		backgroundSize: '8px 5px',
+		backgroundSize: '10px 6px',
 	}
 }
 
