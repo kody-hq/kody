@@ -749,9 +749,11 @@ export function IdValue(props: {
 					</span>
 				)}
 			</code>
+			{/* Icon first: the id sits right beside it, and the label names
+			    which id it takes for screen readers and the hover hint. */}
 			<CopyTextButton
 				value={props.value}
-				variant="chip"
+				iconOnly
 				ariaLabel={`Copy ${props.label}`}
 			/>
 		</span>
