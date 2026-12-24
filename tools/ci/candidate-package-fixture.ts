@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { loginToApp } from '../mcp-oauth-client.ts'
 import { mintCliToken } from '../preview-rehearsal/cli-token.ts'
 import { openRehearsalSession } from '../preview-rehearsal/kody-session.ts'
 import { measureRelease } from './release-timing.ts'
 import { deploymentProbeResult } from './deploy-package-probe.ts'
+import { waitForCandidateOrigin } from './worker-release-health.ts'
 
 const org = 'deploy-probe'
 const importer = 'probe-importer'
@@ -58,7 +60,13 @@ export async function seedCandidateProbe(input: {
 	api: string
 	config: string
 	broken: boolean
+	expectedCommit: string | null
 }) {
+	const { expectedCommit } = input
+	if (expectedCommit !== null)
+		await measureRelease('origin-ready', () =>
+			waitForCandidateOrigin({ url: input.origin, expectedCommit }),
+		)
 	const credentials = {
 		email: 'release-probe@example.com',
 		username: 'release-probe',
@@ -90,9 +98,13 @@ export async function seedCandidateProbe(input: {
 				{ stdio: 'ignore' },
 			),
 		)
-		const session = await measureRelease('sign-in', () =>
+		const cookieHeader = await measureRelease('sign-in', () =>
+			loginToApp(input.origin, credentials),
+		)
+		const session = await measureRelease('connect-mcp', () =>
 			openRehearsalSession(input.origin, credentials, {
 				orgSlug: org,
+				cookieHeader,
 			}),
 		)
 		try {

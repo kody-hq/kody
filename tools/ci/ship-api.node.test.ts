@@ -81,6 +81,59 @@ test('an independent API deployment can go live without the product ledger or a 
 	expect(fetch).toHaveBeenCalledTimes(4)
 })
 
+test.each(['jobs', 'highlight', 'push-queue'])(
+	'verifies %s and the API without requiring a site deploy',
+	async (worker) => {
+		const { state, fetch } = fixture()
+		state.files.push({ filename: `packages/${worker}-worker/src/index.ts` })
+		const change = { ...direct, pull: { ...pull, changed_files: 2 } }
+		for (const apiOnly of [true, false]) {
+			await expect(
+				verifyRelease({ ...change, apiOnly }),
+			).resolves.toMatchObject({
+				state: 'Live',
+				target: 'api',
+				commit: serving,
+				url: health,
+			})
+		}
+		expect(fetch).toHaveBeenCalledTimes(4)
+		state.checkpoint = merge
+		await expect(verifyRelease(change)).rejects.toThrow('checkpoint')
+	},
+)
+
+test.each(['jobs', 'highlight', 'push-queue'])(
+	'checks an independent %s change against the successful checkpoint and direct evidence',
+	async (worker) => {
+		const { state, fetch, frozen } = fixture()
+		state.files = [{ filename: `packages/${worker}-worker/src/index.ts` }]
+		state.checkpoint = serving
+		const change = { ...direct, apiOnly: false }
+		await expect(verifyRelease({ pull })).resolves.toMatchObject({
+			state: 'Version verified',
+			target: 'workers',
+			commit: serving,
+		})
+		await expect(
+			verifyRelease({ pull, expected: 'unrelated' }),
+		).rejects.toThrow('direct evidence')
+		await expect(verifyRelease(direct)).rejects.toThrow('independent API')
+		await expect(verifyRelease(change)).resolves.toMatchObject({
+			state: 'Live',
+			commit: serving,
+			evidence: change.evidence,
+		})
+		frozen.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+		await expect(verifyRelease(change)).rejects.toThrow('rollback')
+		state.containsMerge = false
+		await expect(verifyRelease(change)).rejects.toThrow('contain the merge')
+		state.checkpoint = 'invalid'
+		await expect(verifyRelease(change)).rejects.toThrow('production commit')
+		expect(fetch).not.toHaveBeenCalled()
+	},
+)
+
 test('the API must include the merge and be covered by a successful deployment', async () => {
 	const { state } = fixture()
 	state.containsMerge = false

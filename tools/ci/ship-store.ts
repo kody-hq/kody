@@ -28,6 +28,7 @@ export type ShipEvent = {
 	pr?: number
 	commit?: string
 	tree?: string
+	target?: 'product' | 'api' | 'workers'
 	apiCommit?: string
 	apiTree?: string
 	run?: number

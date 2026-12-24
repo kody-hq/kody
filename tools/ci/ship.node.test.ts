@@ -14,7 +14,12 @@ import {
 	repository,
 	reviewState,
 } from './ship-readiness.ts'
-import { collectEvents, jobTiming, summarizeTrip } from './ship-timeline.ts'
+import {
+	collectDeployEvents,
+	collectEvents,
+	jobTiming,
+	summarizeTrip,
+} from './ship-timeline.ts'
 
 const head = 'c'.repeat(40),
 	base = 'a'.repeat(40),
@@ -122,7 +127,7 @@ test('a working page cannot hide a pending, failed or changing API deployment', 
 	const checks = {
 		...check,
 		deployTargets: async () => 'both' as const,
-		production: async (target: 'product' | 'api') =>
+		production: async (target: 'product' | 'api' | 'workers') =>
 			target === 'api' ? api : current,
 	}
 	await expect(
@@ -215,6 +220,96 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 })
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+
+test.each([
+	{ site: head, api: head, siteAt: 50, end: 66 },
+	{ site: head, api: base, siteAt: 50, end: 66 },
+	{ site: base, api: head, siteAt: 72, end: 72 },
+])(
+	'recovers the serving releases across restarts when the site finishes at $siteAt and the API at 66',
+	async ({ site, api, siteAt, end }) => {
+		using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-superseded-'))
+		const journal = () => eventsFor(tmp.path, 'superseded')
+		const details = { ...pull, merged_at: iso(10) }
+		journal().record({ kind: 'api-released', commit: merge, at: iso(15) })
+		journal().record({
+			kind: 'live',
+			commit: site,
+			apiCommit: api,
+			at: iso(90),
+		})
+		const run = (id: number, sha: string) => ({
+			id,
+			event: 'workflow_run',
+			head_sha: tree,
+			display_title: '🚀 Deploy ' + sha,
+			created_at: iso(19),
+			status: 'completed',
+			conclusion: 'success',
+			updated_at: iso(80),
+		})
+		let checkpoint = 'failure'
+		const read = async <T>(path: string) => {
+			if (path.includes('/deploy.yml/')) {
+				if (!path.includes('&page=2'))
+					return {
+						workflow_runs: Array.from({ length: 100 }, (_, i) =>
+							run(i + 10, tree),
+						),
+					} as T
+				return {
+					workflow_runs:
+						site === api ? [run(1, site)] : [run(1, site), run(2, api)],
+				} as T
+			}
+			expect(path).toMatch(/\/runs\/[12]\/attempts\/1\/jobs/)
+			const product = path.includes('/runs/1/')
+			const apiRan = !product || site === api
+			return {
+				jobs: [
+					{
+						started_at: iso(20),
+						steps: [
+							{
+								name: 'Record successful production Worker tuple',
+								conclusion: product ? 'success' : 'skipped',
+								completed_at: iso(siteAt),
+							},
+							{
+								name: '🩺 Healthcheck (API worker)',
+								conclusion: apiRan ? 'success' : 'skipped',
+								completed_at: iso(60),
+							},
+							{
+								name: 'Advance checkpoint',
+								conclusion: checkpoint,
+								completed_at: iso(66),
+							},
+						],
+					},
+				],
+			} as T
+		}
+		const sync = async () => {
+			await collectDeployEvents(
+				details,
+				journal().record,
+				journal().events(),
+				read,
+			)
+			return summarizeTrip(journal().events())
+		}
+		expect((await sync()).pageCheckMs).toBeNull()
+		checkpoint = 'success'
+		const report = await sync()
+		expect(report).toMatchObject({
+			productionMs: (end - 20) * 1000,
+			pageCheckMs: (90 - end) * 1000,
+		})
+		expect((await sync()).events).toEqual(report.events)
+	},
+)
+
 test('the journal keeps distinct evidence on one release and deduplicates retries across restarts', () => {
 	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-evidence-'))
 	const journal = () => eventsFor(tmp.path, 'evidence')
@@ -313,7 +408,7 @@ test.each([
 		product: true,
 		api: 'success',
 		checkpoint: 'success',
-		ms: 30_000,
+		ms: 38_000,
 	},
 	{
 		event: 'workflow_run',
@@ -343,9 +438,25 @@ test.each([
 		checkpoint: 'success',
 		ms: null,
 	},
+	{
+		event: 'workflow_run',
+		product: false,
+		api: 'skipped',
+		worker: 'jobs',
+		checkpoint: 'success',
+		ms: 38_000,
+	},
+	{
+		event: 'workflow_run',
+		product: false,
+		api: 'failure',
+		worker: 'highlight',
+		checkpoint: 'skipped',
+		ms: null,
+	},
 ])(
-	'records the merged production deploy via $event with product=$product, API=$api and checkpoint=$checkpoint',
-	async ({ event, product, api: apiResult, checkpoint, ms }) => {
+	'records the merged production deploy via $event with product=$product, API=$api, worker=$worker and checkpoint=$checkpoint',
+	async ({ event, product, api: apiResult, checkpoint, ms, worker }) => {
 		using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-deploy-'))
 		const journal = eventsFor(tmp.path, 'deploy')
 		const pull = {
@@ -401,14 +512,25 @@ test.each([
 						{
 							started_at: iso(20),
 							steps: [
-								'Deploy and probe the isolated candidate',
-								'☁️ Release tested Worker bundles',
-								'Record successful production Worker tuple',
-							].map((name, i) => ({
-								name,
-								conclusion: product ? 'success' : 'skipped',
-								completed_at: iso(30 + i * 10),
-							})),
+								...(worker
+									? [
+											{
+												name: `🩺 Healthcheck (${worker} worker)`,
+												conclusion: 'success',
+												completed_at: iso(28),
+											},
+										]
+									: []),
+								...[
+									'Deploy and probe the isolated candidate',
+									'☁️ Release tested Worker bundles',
+									'Record successful production Worker tuple',
+								].map((name, i) => ({
+									name,
+									conclusion: product ? 'success' : 'skipped',
+									completed_at: iso(30 + i * 10),
+								})),
+							],
 						},
 						{
 							started_at: iso(51),
@@ -450,6 +572,18 @@ test.each([
 			'deploy-finished',
 		])
 		if (mixed) {
+			// A later combined deploy can also ship an independent API PR.
+			expect(
+				summarizeTrip([
+					...trip.events,
+					{
+						kind: 'live',
+						at: iso(62),
+						commit: merge,
+						target: 'api',
+					},
+				]),
+			).toMatchObject({ productionMs: 38_000, pageCheckMs: 4000 })
 			journal.record({
 				kind: 'live',
 				at: iso(62),

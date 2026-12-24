@@ -5,6 +5,44 @@ import { runRegionalHealthCheck } from './regional-health-check.ts'
 type HealthTarget = { url: string; expectedCommit: string }
 type HealthTargets = Record<'origin' | 'platform' | 'runtime', HealthTarget>
 
+// A successful promotion can precede the new route and its storage bindings.
+// Only repeat the read-only probe. Never retry a login to wait for propagation.
+export async function waitForCandidateOrigin(
+	{ url, expectedCommit }: HealthTarget,
+	fetchImpl = fetch,
+	pause: (ms: number) => Promise<void> = wait,
+) {
+	const endpoint = new URL('/health/components', url)
+	let reason = 'unavailable'
+	// Component results are cached for ten seconds inside the Worker.
+	for (let attempt = 0; attempt < 6; attempt++) {
+		if (attempt) await pause(2500)
+		try {
+			const response = await fetchImpl(endpoint, {
+				headers: { accept: 'application/json' },
+				cache: 'no-store',
+				redirect: 'error',
+				signal: AbortSignal.timeout(7000),
+			})
+			if (!response.ok) {
+				reason = `HTTP ${response.status}`
+				await response.body?.cancel()
+				if (response.status === 401 || response.status === 403) break
+				continue
+			}
+			const health = (await response.json()) as {
+				ok?: unknown
+				commitSha?: unknown
+			} | null
+			if (health?.ok === true && health.commitSha === expectedCommit) return
+			reason = health?.ok === true ? 'wrong commit' : 'unhealthy bindings'
+		} catch {
+			reason = 'unreachable or invalid health response'
+		}
+	}
+	throw new Error(`Candidate origin was not ready (${reason}).`)
+}
+
 async function checkWorkerEndpoints(
 	targets: HealthTargets,
 	fetchImpl: typeof fetch,

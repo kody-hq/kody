@@ -9,7 +9,12 @@ import { parseArgs } from 'node:util'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { checkCapacity, checkReadiness } from './ship-readiness.ts'
 import { verifyRelease } from './ship-live.ts'
-import { collectEvents, pullDetails, summarizeTrip } from './ship-timeline.ts'
+import {
+	collectDeployEvents,
+	collectEvents,
+	pullDetails,
+	summarizeTrip,
+} from './ship-timeline.ts'
 
 async function main() {
 	const { positionals, values } = parseArgs({
@@ -179,6 +184,7 @@ async function main() {
 			kind: 'live',
 			at: result.verifiedAt,
 			pr,
+			target: result.target,
 			commit: result.commit,
 			tree: result.tree,
 			apiCommit: result.apiCommit,
@@ -187,6 +193,15 @@ async function main() {
 			expected: result.expected,
 			evidence: result.evidence,
 		})
+		if (journal && (result.apiCommit || result.target !== 'product')) {
+			try {
+				await collectDeployEvents(details, journal.record, journal.events())
+			} catch {
+				console.error(
+					'Could not load deployment timings. Run sync to recover them.',
+				)
+			}
+		}
 	} else process.exitCode = 2
 	return result
 }

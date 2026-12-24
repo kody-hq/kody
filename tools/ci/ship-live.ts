@@ -15,14 +15,14 @@ type Pull = {
 	changed_files: number
 	merge_commit_sha: string | null
 }
-type Target = 'product' | 'api'
+type Target = 'product' | 'api' | 'workers'
 type Release = {
 	commit: string
 	tree: string
 	recordedAt?: string
 	runId?: string
 }
-type Production = { release: Release; health: string; frozen: boolean }
+type Production = { release: Release; health?: string; frozen: boolean }
 type PageEvidence = { tree: string; visible: boolean }
 
 export function publicPage(path: string) {
@@ -56,18 +56,35 @@ async function deployTargets(pr: Pull): Promise<Target | 'both'> {
 	}
 	if (!files || files !== pr.changed_files)
 		throw new Error('Could not confirm all changed files for this PR.')
-	if (!shouldDeployApiWorker(paths)) return 'product'
-	return Object.values(classifyProductionDeployPaths(paths)).some(Boolean)
-		? 'both'
-		: 'api'
+	const lanes = classifyProductionDeployPaths(paths)
+	// Only these three lanes run the product promotion and write its ledger.
+	// Jobs, highlight and the push queue finish before the Worker checkpoint.
+	const product =
+		lanes.deployMain || lanes.deployPlatform || lanes.deployRuntime
+	if (shouldDeployApiWorker(paths)) return product ? 'both' : 'api'
+	if (
+		!product &&
+		(lanes.deployJobs || lanes.deployHighlight || lanes.deployPushQueue)
+	)
+		return 'workers'
+	return 'product'
 }
 
-async function releaseRecord(content: string, api: boolean, serving: string) {
-	if (api) {
+async function releaseRecord(
+	content: string,
+	target: Target,
+	serving?: string,
+) {
+	if (target === 'workers') return { commit: content.trim() }
+	if (target === 'api') {
 		// The checkpoint advances on unrelated deploys too. It must cover
 		// the version serving the API, but need not equal that version.
 		const checkpoint = content.trim()
-		if (!oid.test(checkpoint) || !(await contains(serving, checkpoint)))
+		if (
+			!serving ||
+			!oid.test(checkpoint) ||
+			!(await contains(serving, checkpoint))
+		)
 			throw new Error(
 				'The successful Worker checkpoint does not cover the API version.',
 			)
@@ -78,21 +95,15 @@ async function releaseRecord(content: string, api: boolean, serving: string) {
 	return record
 }
 
-async function production(target: Target): Promise<Production> {
+async function publicVersion(target: Target) {
+	if (target === 'workers') return undefined
 	const api = target === 'api'
-	const source = api
-		? `${checkpointFile}?ref=${encodeURIComponent(checkpointBranch)}`
-		: 'release.json?ref=deploy-state%2Fproduction'
-	const [data, health, freeze] = await Promise.all([
-		github<{ content: string }>(`/repos/${repository}/contents/${source}`),
-		fetch(api ? apiHealth : new URL('/health', origin), {
-			headers: { Accept: 'application/json' },
-			cache: 'no-store',
-			redirect: 'error',
-			signal: AbortSignal.timeout(10_000),
-		}),
-		frozen(),
-	])
+	const health = await fetch(api ? apiHealth : new URL('/health', origin), {
+		headers: { Accept: 'application/json' },
+		cache: 'no-store',
+		redirect: 'error',
+		signal: AbortSignal.timeout(10_000),
+	})
 	if (!health.ok) throw new Error('Public health failed.')
 	const status = (await health.json()) as {
 		ok?: boolean
@@ -102,9 +113,22 @@ async function production(target: Target): Promise<Production> {
 	const serving = api ? status?.commit : status?.commitSha
 	if (status?.ok !== true || typeof serving !== 'string' || !oid.test(serving))
 		throw new Error('Public health did not confirm the running version.')
+	return serving
+}
+
+async function production(target: Target): Promise<Production> {
+	const source =
+		target === 'product'
+			? 'release.json?ref=deploy-state%2Fproduction'
+			: `${checkpointFile}?ref=${encodeURIComponent(checkpointBranch)}`
+	const [data, serving, freeze] = await Promise.all([
+		github<{ content: string }>(`/repos/${repository}/contents/${source}`),
+		publicVersion(target),
+		frozen(),
+	])
 	const record: Partial<Release> = await releaseRecord(
 		Buffer.from(data.content, 'base64').toString(),
-		api,
+		target,
 		serving,
 	)
 	if (!record.commit || !oid.test(record.commit))
@@ -207,11 +231,11 @@ export async function verifyRelease(
 	if (input.apiOnly && targets !== 'api')
 		throw new Error('Use --target api only for independent API Worker changes.')
 	if (
-		targets === 'api' &&
+		(targets === 'api' || targets === 'workers') &&
 		(input.path !== undefined || input.expected !== undefined)
 	)
 		throw new Error(
-			'API verification uses direct evidence without --page or --expect.',
+			'Independent Worker verification uses direct evidence without --page or --expect.',
 		)
 	if (verifiedApiCommit !== undefined && targets !== 'both')
 		throw new Error('Only mixed releases take --verified-api-commit.')
@@ -226,14 +250,14 @@ export async function verifyRelease(
 
 	// Deploy records the product tuple before the dependent API job runs.
 	// A mixed release needs independent evidence for both serving versions.
-	const primary = targets === 'api' ? 'api' : 'product'
-	const url = primary === 'api' ? apiHealth : publicPage(input.path ?? '/')
+	const primary = targets === 'both' ? 'product' : targets
 	const read = async (target: Target, previous?: Release) => {
 		const { release, health, frozen } = await checks.production(target)
+		const unhealthy =
+			frozen || (target !== 'workers' && health !== release.commit)
 		if (previous) {
 			if (
-				frozen ||
-				health !== previous.commit ||
+				unhealthy ||
 				release.commit !== previous.commit ||
 				release.tree !== previous.tree ||
 				release.runId !== previous.runId ||
@@ -241,13 +265,13 @@ export async function verifyRelease(
 			)
 				throw new Error('A new release or rollback interrupted verification.')
 		} else {
-			if (frozen || health !== release.commit)
+			if (unhealthy)
 				throw new Error(
 					'Production is frozen or the release record differs from health.',
 				)
 			if (!(await checks.contains(merge, release.commit)))
 				throw new Error(
-					`The ${target === 'api' ? 'API' : 'product'} release does not contain the merge.`,
+					`The ${target === 'api' ? 'API' : target} release does not contain the merge.`,
 				)
 		}
 		return release
@@ -265,12 +289,18 @@ export async function verifyRelease(
 			'The tested commit is no longer live. Test the current release again.',
 		)
 	let visible = false
+	let url: string | undefined
 	if (primary === 'product') {
-		const page = await checks.readPage(url, input.expected?.trim() || undefined)
+		const pageUrl = publicPage(input.path ?? '/')
+		url = pageUrl.href
+		const page = await checks.readPage(
+			pageUrl,
+			input.expected?.trim() || undefined,
+		)
 		if (page.tree !== release.tree)
 			throw new Error('The page is serving a different build.')
 		visible = !!input.expected?.trim() && page.visible
-	}
+	} else if (primary === 'api') url = apiHealth.href
 	await Promise.all([
 		read(primary, release),
 		apiRelease && read('api', apiRelease),
@@ -279,7 +309,8 @@ export async function verifyRelease(
 		state: direct || visible ? 'Live' : 'Version verified',
 		expected: visible ? input.expected?.trim() : undefined,
 		evidence,
-		url: url.href,
+		url,
+		target: primary,
 		merge,
 		...release,
 		apiCommit: apiRelease?.commit,

@@ -118,17 +118,23 @@ Use a link like `https://factory.kody.build/c/123`. This records your direct
 check and repeats the version checks. If the release changed, test the new
 version first. Mark `notified` after telling the requester.
 
-For an independent API Worker change, use `--target api` on both calls. The site
-can still be on an older release. The API check reads
-`https://api.kody.codes/health`, confirms the serving commit includes the merge
-and checks that a successful Worker deployment covers that commit. Test the
-changed API behavior and save the result on the factory card before the second
-call.
+When the API Worker ships without the site, use `--target api` on both calls.
+This includes changes that also deploy Jobs, Highlight or the push queue. The
+API check reads `https://api.kody.codes/health`, confirms the serving commit
+includes the merge and checks that a successful Worker deployment covers that
+commit. Test the changed behavior of each affected Worker and save the results
+on the factory card before the second call.
 
 ```bash
 npm run ship:status -- verify --pr "$pr" --id "$id" --target api
 npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
 ```
+
+If only Jobs, Highlight or the push queue changed, omit `--target`, `--page` and
+`--expect`. The returned `commit` is the last successful Worker checkpoint. It
+can include later changes to other Workers. Test the affected behavior and pass
+that checkpoint with `--verified-commit` and the card with `--evidence`. If the
+checkpoint moves, verify again.
 
 If a PR deploys both the site and the API, use the site command. It checks both
 serving versions against the merge and requires a successful API deployment. If

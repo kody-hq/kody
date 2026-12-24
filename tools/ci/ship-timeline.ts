@@ -1,13 +1,36 @@
 import { github, repository } from './ship-readiness.ts'
 import type { ShipEvent as Event } from './ship-store.ts'
 
+function servingRelease(events: ReadonlyArray<Event>, live: Event) {
+	// A checkpoint on a different commit cannot date the version we tested.
+	// The site and API can also advance in separate deploys before verification.
+	const observed = events.filter((e) => Date.parse(e.at) <= Date.parse(live.at))
+	const released = observed.find(
+		(e) => e.kind === 'released' && e.commit === live.commit,
+	)
+	const apiCommit = live.target === 'api' ? live.commit : live.apiCommit
+	if (!apiCommit) return released
+	const apiReleased = observed.find(
+		(e) =>
+			(e.kind === 'api-released' && e.commit === apiCommit) ||
+			(e.kind === 'released' && e.apiCommit === apiCommit),
+	)
+	if (live.target === 'api') return apiReleased
+	if (!apiReleased) return undefined
+	return released && Date.parse(released.at) > Date.parse(apiReleased.at)
+		? released
+		: apiReleased
+}
+
 export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 	const first = (kind: string) => events.find((e) => e.kind === kind)
 	const last = (kind: string) => events.findLast((e) => e.kind === kind)
 	const request = first('request')
 	const merge = first('merged')
 	const live = first('live')
-	const released = first(live?.apiCommit ? 'api-released' : 'released')
+	const productionEnd = live
+		? servingRelease(events, live)
+		: (first('api-released') ?? first('released'))
 	const ready = events.findLast(
 		(e) =>
 			['ready', 'blocked', 'checking'].includes(e.kind) &&
@@ -53,11 +76,11 @@ export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 		mainActiveMs: main?.activeMs ?? null,
 		mainUnoccupiedMs: main?.unoccupiedMs ?? null,
 		mainReused: main?.reused ?? null,
-		pageCheckMs: elapsed(released, live),
+		pageCheckMs: elapsed(productionEnd, live),
 		notificationMs: elapsed(live, first('notified')),
 		mainWaitMs: elapsed(merge, first('main-started')),
 		deployQueueMs: elapsed(first('deploy-created'), first('deploy-started')),
-		productionMs: elapsed(first('deploy-started'), released),
+		productionMs: elapsed(first('deploy-started'), productionEnd),
 		approvalMs: intervals('review-requested', 'approved'),
 		repairMs: intervals('repair-started', 'repair-finished'),
 		checkMain:
@@ -155,45 +178,53 @@ export async function pullDetails(pr: number) {
 	return result
 }
 
+const prefix = `/repos/${repository}/actions`
+
+// GitHub's run list contains only the latest attempt. Reconstruct the
+// ones missed during a restart so a rerun cannot hide its earlier cost.
+async function* attempts(
+	phase: string,
+	latest: Run,
+	previous: ReadonlyArray<Event>,
+	api: typeof github,
+) {
+	for (let i = 1; i < (latest.run_attempt ?? 1); i++) {
+		if (
+			previous.some(
+				(e) =>
+					e.kind === phase + '-finished' &&
+					e.run === latest.id &&
+					e.attempt === i,
+			)
+		)
+			continue
+		const older = await api<Run>(`${prefix}/runs/${latest.id}/attempts/${i}`)
+		if (
+			older.id !== latest.id ||
+			older.run_attempt !== i ||
+			older.head_sha !== latest.head_sha
+		)
+			throw new Error('Inconsistent workflow attempt.')
+		yield older
+	}
+	yield latest
+}
+
+const created = (run: Run) =>
+	(run.run_attempt ?? 1) > 1 && run.run_started_at
+		? run.run_started_at
+		: run.created_at
+
 export async function collectEvents(
 	pr: Pull,
 	record: (event: Event) => void,
 	api = github,
 	previous: ReadonlyArray<Event> = [],
 ) {
-	const prefix = `/repos/${repository}/actions`
 	const common = { pr: pr.number }
 	const validate = prefix + '/workflows/validate.yml/runs?'
-	// GitHub's run list contains only the latest attempt. Reconstruct the
-	// ones missed during a restart so a rerun cannot hide its earlier cost.
-	async function* attempts(phase: string, latest: Run) {
-		for (let i = 1; i < (latest.run_attempt ?? 1); i++) {
-			if (
-				previous.some(
-					(e) =>
-						e.kind === phase + '-finished' &&
-						e.run === latest.id &&
-						e.attempt === i,
-				)
-			)
-				continue
-			const older = await api<Run>(`${prefix}/runs/${latest.id}/attempts/${i}`)
-			if (
-				older.id !== latest.id ||
-				older.run_attempt !== i ||
-				older.head_sha !== latest.head_sha
-			)
-				throw new Error('Inconsistent workflow attempt.')
-			yield older
-		}
-		yield latest
-	}
-	const created = (run: Run) =>
-		(run.run_attempt ?? 1) > 1 && run.run_started_at
-			? run.run_started_at
-			: run.created_at
 	const observe = async (phase: string, latest: Run) => {
-		for await (const run of attempts(phase, latest)) {
+		for await (const run of attempts(phase, latest, previous, api)) {
 			const details = {
 				...common,
 				run: run.id,
@@ -284,25 +315,54 @@ export async function collectEvents(
 			['push', 'workflow_dispatch'].includes(run.event)
 		)
 			await observe('main', run)
-	const { workflow_runs: deploys } = await api<Runs>(
-		prefix +
-			'/workflows/deploy.yml/runs?branch=main&per_page=100&created=' +
-			encodeURIComponent('>=' + pr.merged_at),
+	await collectDeployEvents(pr, record, previous, api)
+}
+
+function productionCommit(run: Run) {
+	// An automatic run can start on a newer main. Its title identifies
+	// the Validate commit. A manual run deploys its own SHA and mode.
+	if (run.event === 'workflow_run')
+		return /^🚀 Deploy ([0-9a-f]{40})$/.exec(run.display_title)?.[1]
+	if (
+		run.event === 'workflow_dispatch' &&
+		run.display_title === '🚀 Deploy ' + run.head_sha + ' (production)'
 	)
-	for (const latest of deploys) {
-		// An automatic run can start on a newer main. Its title identifies
-		// the Validate commit. A manual run deploys its own SHA and mode.
-		const automatic =
-			latest.event === 'workflow_run' &&
-			latest.display_title === '🚀 Deploy ' + sha
-		const manual =
-			latest.event === 'workflow_dispatch' &&
-			latest.head_sha === sha &&
-			latest.display_title === '🚀 Deploy ' + sha + ' (production)'
-		if (!automatic && !manual) continue
-		for await (const run of attempts('deploy', latest)) {
+		return run.head_sha
+}
+
+async function* productionRuns(mergedAt: string, api: typeof github) {
+	const url =
+		prefix +
+		'/workflows/deploy.yml/runs?branch=main&per_page=100&created=' +
+		encodeURIComponent('>=' + mergedAt)
+	for (let page = 1; ; page++) {
+		const { workflow_runs } = await api<Runs>(
+			page === 1 ? url : url + '&page=' + page,
+		)
+		yield* workflow_runs
+		if (workflow_runs.length < 100) return
+	}
+}
+
+export async function collectDeployEvents(
+	pr: Pick<Pull, 'number' | 'merged_at' | 'merge_commit_sha'>,
+	record: (event: Event) => void,
+	previous: ReadonlyArray<Event>,
+	api = github,
+) {
+	if (!pr.merged_at || !pr.merge_commit_sha) return
+	const commits = new Set([pr.merge_commit_sha])
+	for (const event of previous) {
+		if (event.kind !== 'live') continue
+		if (event.commit) commits.add(event.commit)
+		if (event.apiCommit) commits.add(event.apiCommit)
+	}
+	for await (const latest of productionRuns(pr.merged_at, api)) {
+		const sha = productionCommit(latest)
+		if (!sha || !commits.has(sha)) continue
+		for await (const run of attempts('deploy', latest, previous, api)) {
 			const details = {
-				...common,
+				pr: pr.number,
 				run: run.id,
 				attempt: run.run_attempt,
 				commit: sha,
@@ -347,15 +407,24 @@ export async function collectEvents(
 			const step = (name: string) => steps.find((s) => s.name === name)
 			const product = step(productRelease)?.conclusion
 			const checkpoint = step('Advance checkpoint')
+			const apiHealth = step('🩺 Healthcheck (API worker)')?.conclusion
+			const workerOnly =
+				product === 'skipped' &&
+				(!apiHealth || apiHealth === 'skipped') &&
+				['jobs', 'highlight', 'push queue'].some(
+					(worker) =>
+						step(`🩺 Healthcheck (${worker} worker)`)?.conclusion === 'success',
+				)
 			if (
 				(product === 'skipped' || product === 'success') &&
-				step('🩺 Healthcheck (API worker)')?.conclusion === 'success' &&
+				(apiHealth === 'success' || workerOnly) &&
 				checkpoint?.conclusion === 'success' &&
 				checkpoint.completed_at
 			)
 				record({
 					...details,
 					kind: product === 'skipped' ? 'released' : 'api-released',
+					apiCommit: apiHealth === 'success' ? sha : undefined,
 					outcome: 'success',
 					at: checkpoint.completed_at,
 				})
