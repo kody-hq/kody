@@ -1,4 +1,3 @@
-import { executeE2eD1Command } from './d1-utils.ts'
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
 import {
 	expect,
@@ -38,9 +37,6 @@ test('adds a password account, scopes organizations to the active account, and s
 	login,
 }) => {
 	test.setTimeout(90_000)
-	executeE2eD1Command(
-		"INSERT INTO feature_flags (key, enabled, updated_at) VALUES ('browser-account-switching', 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET enabled = 1",
-	)
 	const suffix = Date.now()
 	const first = await seedE2eUser({
 		email: `browser-first-${suffix}@example.test`,
@@ -116,14 +112,6 @@ test('adds a password account, scopes organizations to the active account, and s
 		await page.goto(hinted)
 		await expect(page).toHaveURL(/\/account\?keep=1#details$/)
 		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
-			new RegExp(first.username, 'i'),
-		)
-		executeE2eD1Command(
-			"INSERT INTO feature_flags (key, enabled, updated_at) VALUES ('authuser-links', 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET enabled = 1",
-		)
-		await page.goto(hinted)
-		await expect(page).toHaveURL(/\/account\?keep=1#details$/)
-		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
 			new RegExp(second.username, 'i'),
 		)
 		await expect(otherTab.getByTestId('account-menu')).toHaveAccessibleName(
@@ -149,9 +137,6 @@ test('adds a password account, scopes organizations to the active account, and s
 		)
 	} finally {
 		await otherTab.close()
-		executeE2eD1Command(
-			"DELETE FROM feature_flags WHERE key = 'authuser-links'",
-		)
 	}
 
 	const menu = await openAccountMenu(page)
@@ -185,9 +170,6 @@ test('caps the picker at five accounts and switches from the mobile menu', async
 	login,
 }) => {
 	test.setTimeout(180_000)
-	executeE2eD1Command(
-		"INSERT INTO feature_flags (key, enabled, updated_at) VALUES ('browser-account-switching', 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET enabled = 1",
-	)
 	const suffix = Date.now()
 	const users = []
 	for (let index = 0; index < maxBrowserAccounts; index++) {
@@ -233,9 +215,6 @@ test('continues as a background account after the active session disappears', as
 	login,
 }) => {
 	test.setTimeout(90_000)
-	executeE2eD1Command(
-		"INSERT INTO feature_flags (key, enabled, updated_at) VALUES ('browser-account-switching', 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET enabled = 1",
-	)
 	const suffix = Date.now()
 	const background = await seedE2eUser({
 		email: `continue-saved-${suffix}@example.test`,

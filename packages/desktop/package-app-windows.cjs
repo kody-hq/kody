@@ -52,7 +52,7 @@ function appPath(value) {
  * Installed package apps: one sandboxed window per app on the app's hosted
  * origin, sharing the Kody session so the Open app handoff signs it in.
  * The app preload exposes `window.kodyDesktopApp` only to the main frame on
- * the app's origin while the session flag is on, and every call is checked
+ * the app's origin when signed in, and every call is checked
  * again here against the sending frame.
  */
 const unavailableDetail = {
@@ -73,7 +73,7 @@ function createPackageAppWindows(deps) {
 		openBrowser,
 		launcherContext,
 		fetchIcon,
-		installAllowed,
+		checkSession,
 		fs,
 		platform = process.platform,
 		partition = 'persist:kody',
@@ -94,7 +94,7 @@ function createPackageAppWindows(deps) {
 	const windows = new Map()
 	const extras = new Map()
 	const records = new Map()
-	const flags = new Map()
+	let cachedSession
 	const badges = new Map()
 	const trays = new Map()
 	const shortcuts = new Map()
@@ -241,8 +241,8 @@ function createPackageAppWindows(deps) {
 			kodyOrigin,
 			allowLoopback,
 		})
-		if (!(await installAllowed(app.owner)))
-			throw new Error('Installing apps is not available for this account yet.')
+		if (!(await checkSession()))
+			throw new Error('Sign in to install package apps.')
 		const launcher = await reconcileLauncher(
 			app,
 			store.get(app.owner, app.packageName),
@@ -360,33 +360,29 @@ function createPackageAppWindows(deps) {
 
 	/**
 	 * Where a link for an app that is not installed goes: `{ path }` to the
-	 * package page that offers to install it, `{ signIn: true }` when the shell
-	 * has no session to check the owner's flag, or null when the flag is off.
+	 * package page that offers to install it, `{ signIn: true }` when signed
+	 * out, or null if the app is already installed or the session check fails.
 	 * Checks the session fresh, so an earlier signed-out answer is never reused.
 	 */
 	async function installPagePath(link) {
 		if (store.get(link.owner, link.packageName)) return null
-		const allowed = await installAllowed(link.owner)
-		if (allowed === null) return { signIn: true }
-		flags.set(link.owner, { on: allowed === true, at: Date.now() })
-		if (allowed !== true) return null
+		const signedIn = await checkSession()
+		cachedSession = { signedIn: signedIn === true, at: Date.now() }
+		if (signedIn === null) return { signIn: true }
+		if (!signedIn) return null
 		return { path: `/@${link.owner}/${link.packageName}?install=desktop` }
 	}
 
-	const flagMaxAge = 60_000
-	/** The owner's session flag, rechecked once it is a minute old. */
-	async function refreshFlag(owner) {
-		const on = (await installAllowed(owner).catch(() => false)) === true
-		flags.set(owner, { on, at: Date.now() })
-		return on
+	const sessionMaxAge = 60_000
+	async function refreshSession() {
+		const signedIn = (await checkSession().catch(() => false)) === true
+		cachedSession = { signedIn, at: Date.now() }
+		return signedIn
 	}
-	function flagOn(owner) {
-		return flags.get(owner)?.on === true
-	}
-	async function currentFlag(owner) {
-		const cached = flags.get(owner)
-		if (cached && Date.now() - cached.at < flagMaxAge) return cached.on
-		return refreshFlag(owner)
+	async function hasCurrentSession() {
+		if (cachedSession && Date.now() - cachedSession.at < sessionMaxAge)
+			return cachedSession.signedIn
+		return refreshSession()
 	}
 
 	function open(app, path, { navigate = false, hidden = false } = {}) {
@@ -414,7 +410,7 @@ function createPackageAppWindows(deps) {
 	}
 
 	function load(app, window, path) {
-		void refreshFlag(app.owner)
+		void refreshSession()
 			.then(() => {
 				if (!window.isDestroyed())
 					return window.loadURL(packageAppUrl(app, path))
@@ -534,8 +530,8 @@ function createPackageAppWindows(deps) {
 		contents.on('did-start-navigation', (event) => {
 			if (!event.isMainFrame) return
 			lastHop = event.url
-			// Signing in through the handoff can turn the owner's flag on.
-			if (frameOrigin(event.url) === kodyOrigin) void refreshFlag(app.owner)
+			// The handoff may sign the user in.
+			if (frameOrigin(event.url) === kodyOrigin) void refreshSession()
 		})
 		contents.on('did-navigate', () => {
 			if (window.isFocused?.()) menuChanged()
@@ -620,7 +616,7 @@ function createPackageAppWindows(deps) {
 		}
 	}
 
-	/** Sync check from the app preload: main frame, app origin, flag on. */
+	/** Sync check from the app preload: main frame, app origin, signed in. */
 	function bridgeAllowed(contents, frame, origin) {
 		const record = recordFor(contents)
 		return Boolean(
@@ -629,7 +625,7 @@ function createPackageAppWindows(deps) {
 			!frame.parent &&
 			frame.origin === origin &&
 			record.origins.includes(origin) &&
-			flagOn(record.app.owner),
+			cachedSession?.signedIn,
 		)
 	}
 
@@ -644,7 +640,7 @@ function createPackageAppWindows(deps) {
 		if (!record || !bridgeAllowed(contents, frame, frame?.origin))
 			throw new Error('Desktop features are only available in installed apps.')
 		const { window } = record
-		if (!(await currentFlag(record.app.owner)))
+		if (!(await hasCurrentSession()))
 			throw new Error('Desktop features are only available in installed apps.')
 		const app = store.get(record.app.owner, record.app.packageName)
 		if (!app) throw new Error('This app is not installed.')
@@ -773,7 +769,7 @@ function createPackageAppWindows(deps) {
 			if (!window.isDestroyed())
 				window.webContents.send('kody:package-app-shortcut', accelerator)
 		}
-		// A reopened window starts loading only after the flag check.
+		// A reopened window starts loading only after the session check.
 		if (!existing || window.webContents.isLoading())
 			window.webContents.once('did-finish-load', send)
 		else send()
@@ -895,7 +891,7 @@ function createPackageAppWindows(deps) {
 
 	/**
 	 * At launch: restore granted menu-bar items, and after a login start open
-	 * granted start-at-login apps hidden. Only while the owner's flag is on.
+	 * granted start-at-login apps hidden if signed in.
 	 * Resolves how many apps opened hidden.
 	 */
 	async function startBackground({ atLogin }) {
@@ -910,15 +906,9 @@ function createPackageAppWindows(deps) {
 				start: atLogin && stillGranted(app, app.startAtLogin, 'startAtLogin'),
 			}))
 			.filter(({ tray, start }) => tray || start)
-		const owners = new Map(
-			[...new Set(wanted.map(({ app }) => app.owner))].map((owner) => [
-				owner,
-				refreshFlag(owner),
-			]),
-		)
+		if (wanted.length === 0 || !(await refreshSession())) return 0
 		let opened = 0
 		for (const { app, tray, start } of wanted) {
-			if (!(await owners.get(app.owner))) continue
 			if (nativeHost) {
 				nativeHost.route(app, {
 					path: '/',
@@ -942,7 +932,7 @@ function createPackageAppWindows(deps) {
 		app,
 		{ path, hidden, background, start, declaredMenuBar },
 	) {
-		if (background && (await currentFlag(app.owner))) showTray(app)
+		if (background && (await hasCurrentSession())) showTray(app)
 		if (declaredMenuBar === null && (!app.menuBar || app.menuBar.declared))
 			removeTray(app)
 		if (!background || start) open(app, path, { hidden })
@@ -975,7 +965,7 @@ function createPackageAppWindows(deps) {
 			app &&
 			normalized &&
 			record.origins.includes(normalized) &&
-			flagOn(app.owner) &&
+			cachedSession?.signedIn &&
 			permissionState(app, normalized, 'notifications') === 'granted',
 		)
 	}

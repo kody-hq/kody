@@ -121,17 +121,10 @@ export const loadShell = createServerFn({ method: 'GET' })
 					: undefined,
 			])
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
-		const accountSwitching = session
-			? await import('#app/browser-account-switch.ts').then(
-					({ browserAccountSwitchingEnabled }) =>
-						browserAccountSwitchingEnabled(appEnv, request),
-				)
-			: false
 		return {
 			actorKey:
 				session && resolvedAuth.user ? resolvedAuth.user.mcpUser.userId : null,
 			session,
-			accountSwitching,
 			buildId: normalizeDeploySkewBuildId(
 				appEnv.APP_BUILD_SHA ?? appEnv.APP_COMMIT_SHA,
 			),

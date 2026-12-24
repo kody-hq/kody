@@ -113,7 +113,7 @@ class FakeTray {
 	}
 }
 
-async function setup({ flag = true, answers = [], store: given } = {}) {
+async function setup({ signedIn = true, answers = [], store: given } = {}) {
 	const store = given ?? newStore().store
 	store.put(app)
 	const asked = []
@@ -126,7 +126,7 @@ async function setup({ flag = true, answers = [], store: given } = {}) {
 		dialog: {},
 		store,
 		kodyOrigin,
-		installAllowed: async () => flag,
+		checkSession: async () => signedIn,
 		openBrowser: async () => {},
 		launcherContext: {
 			home: dirname(store.path),
@@ -220,7 +220,7 @@ test('grants survive a reinstall and a reload from disk', async () => {
 	)
 })
 
-test('the bridge is only for the main frame on the app origin with the flag on', async () => {
+test('the bridge is only for the main frame on the app origin while signed in', async () => {
 	const { apps, window } = await setup()
 	const contents = window.webContents
 	assert.equal(window.options.webPreferences.preload, '/preload.cjs')
@@ -243,10 +243,14 @@ test('the bridge is only for the main frame on the app origin with the flag on',
 		apps.call(contents, iframe, 'permission-query', ['notifications']),
 		/only available in installed apps/,
 	)
-	const off = await setup({ flag: false })
-	const offContents = off.window.webContents
+	const signedOut = await setup({ signedIn: null })
+	const signedOutContents = signedOut.window.webContents
 	assert.equal(
-		off.apps.bridgeAllowed(offContents, offContents.mainFrame, appOrigin),
+		signedOut.apps.bridgeAllowed(
+			signedOutContents,
+			signedOutContents.mainFrame,
+			appOrigin,
+		),
 		false,
 	)
 })
@@ -481,7 +485,7 @@ test('a login start restores menu-bar items and opens start-at-login apps hidden
 	assert.equal(await apps.startBackground({ atLogin: true }), 0)
 })
 
-test('an install link offers the install page only for a missing app with the flag on', async () => {
+test('an install link offers the install page for a missing app while signed in', async () => {
 	const { apps } = await setup()
 	assert.equal(
 		await apps.installPagePath({
@@ -499,7 +503,7 @@ test('an install link offers the install page only for a missing app with the fl
 		}),
 		{ path: '/@kent/notes?install=desktop' },
 	)
-	const signedOut = await setup({ flag: null })
+	const signedOut = await setup({ signedIn: null })
 	assert.deepEqual(
 		await signedOut.apps.installPagePath({
 			owner: 'ann',
@@ -508,9 +512,9 @@ test('an install link offers the install page only for a missing app with the fl
 		}),
 		{ signIn: true },
 	)
-	const off = await setup({ flag: false })
+	const unavailable = await setup({ signedIn: false })
 	assert.equal(
-		await off.apps.installPagePath({
+		await unavailable.apps.installPagePath({
 			owner: 'ann',
 			packageName: 'notes',
 			path: '/',

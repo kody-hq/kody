@@ -6,13 +6,12 @@ window and add a launcher on this computer.
 ## Install and launch
 
 The [package page control](../worker/start/components/package-app-install.tsx)
-shows **Install** when `desktop-install-package-apps` is enabled for the
-signed-in viewer in the package owner's org. The main Kody window's
-[`window.kodyDesktop.apps` bridge](preload.cjs) provides `install`, `list`, and
-`uninstall`. When the bridge is absent, the page uses the browser handoff. The
-shell checks `/session?org=<owner>` and
-[installs only when the package owner's flag is on](test/package-apps.test.cjs).
-Installing a package app:
+shows **Install** to signed-in viewers for eligible hosted apps. The main Kody
+window's [`window.kodyDesktop.apps` bridge](preload.cjs) provides `install`,
+`list`, and `uninstall`. When the bridge is absent, the page uses the browser
+handoff. The shell checks `/session` and
+[installs only while signed in](test/package-apps.test.cjs). Installing a
+package app:
 
 - Saves it and its remembered window bounds to the
   [local `package-apps.json` store](package-apps.cjs).
@@ -46,18 +45,17 @@ launchers, notification clicks, and links. The scheme is registered from
 Info.plist on macOS, from the MSIX manifest on Windows, and on first launch on
 Linux. For an app that isn't installed, the
 [install link handler](package-app-windows.cjs) offers the package page with
-`?install=desktop` when the owner's flag is on, sign-in when signed out, or the
-normal Kody window when the flag is off. In a browser, the package page's
-Install dialog offers **Open in Kody** (the same `kody://` link) or **Download
-Kody** through `/download`.
+`?install=desktop` when signed in. If signed out, the shell offers the page
+after sign-in. In a browser, the package page's Install dialog offers **Open in
+Kody** (the same `kody://` link) or **Download Kody** through `/download`.
 
 ## Desktop bridge
 
 The [installed app preload](package-app-preload.cjs) exposes
 `window.kodyDesktopApp` after the main process accepts the window's main frame,
-an allowed app origin, and the owner's cached feature flag. The
+an allowed app origin, and a signed-in session. The
 [bridge dispatcher](package-app-windows.cjs) checks those again on every call
-and refreshes the flag if its cached value is at least a minute old. The bridge
+and refreshes the session check if it is at least a minute old. The bridge
 exposes the following actions:
 
 - `permissions.query(kind)` and `permissions.request(kind)` resolve `granted`,
@@ -80,8 +78,7 @@ exposes the following actions:
   handle presses. Up to eight global shortcuts per app, each with a modifier and
   one key. A press opens the app if needed and calls `onPress`.
 - `startAtLogin.set(on)` needs `startAtLogin`. At system login, Kody opens
-  opted-in apps hidden when their grant and the owner's feature flag still
-  apply.
+  opted-in apps hidden when their grant still applies and Kody is signed in.
 
 ## Manifest settings and permissions
 

@@ -5,7 +5,6 @@ import {
 } from '@kody-internal/shared/public-urls.ts'
 import type { PublicCommunityListing } from '#app/community-public.ts'
 import type { PackagePageAccess } from '#app/package-page.ts'
-import { loadRequestFeatureFlags } from '#app/request-feature-flags-cache.ts'
 import { loadSessionViewer } from '#app/session-info.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
@@ -397,33 +396,15 @@ export async function buildPackageRepoActionsForPage(
 	if (!links) return actions
 	let packageAppInstall: PackageAppInstallTarget | null = null
 	if (links.packageAppHref && page.loggedIn && getPackageAppBaseUrl({ env })) {
-		const [enabled, target] = await Promise.all([
-			packageAppInstallEnabled(request, env, page.username),
-			resolvePackageAppInstallTarget(page, env),
-		])
-		if (enabled) packageAppInstall = target
+		const { user } = await loadSessionViewer(request, env)
+		if (user)
+			packageAppInstall = await resolvePackageAppInstallTarget(page, env)
 	}
 	return {
 		...actions,
 		...links,
 		packageAppInstall,
 	}
-}
-
-async function packageAppInstallEnabled(
-	request: Request,
-	env: Env,
-	owner: string,
-) {
-	const { user } = await loadSessionViewer(request, env)
-	if (!user) return false
-	const flags = await loadRequestFeatureFlags(
-		request,
-		env,
-		{ userId: user.userId, stableUserId: user.mcpUser.userId },
-		`/@${encodeURIComponent(owner)}`,
-	)
-	return flags['desktop-install-package-apps']
 }
 
 async function resolvePackageAppInstallTarget(

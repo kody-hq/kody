@@ -5,10 +5,7 @@ import {
 	readAuthSessionResult,
 } from '#app/auth-session.ts'
 import { loadSessionInfo } from '#app/session-info.ts'
-import {
-	browserAccountSwitchingEnabled,
-	loadBrowserAccountPicker,
-} from '#app/browser-account-switch.ts'
+import { loadBrowserAccountPicker } from '#app/browser-account-switch.ts'
 
 export function createSessionHandler(env: Env) {
 	return async ({ request }: { request: Request }) => {
@@ -37,12 +34,11 @@ export function createSessionHandler(env: Env) {
 		}
 
 		const includeAccounts = new URL(request.url).searchParams.has('accounts')
-		const backgroundAccounts =
-			includeAccounts && (await browserAccountSwitchingEnabled(env, request))
-				? (await loadBrowserAccountPicker(request, env)).rows
-						.filter((row) => row.status === 'ready')
-						.map((row) => row.username)
-				: []
+		const backgroundAccounts = includeAccounts
+			? (await loadBrowserAccountPicker(request, env)).rows
+					.filter((row) => row.status === 'ready')
+					.map((row) => row.username)
+			: []
 		const headers = new Headers()
 		if (includeAccounts) headers.set('Cache-Control', 'private, no-store')
 		const cookie = setCookie ?? loaded.setCookie
@@ -50,7 +46,14 @@ export function createSessionHandler(env: Env) {
 		return jsonResponse(
 			{
 				ok: true,
-				session: loaded.session,
+				session: {
+					...loaded.session,
+					featureFlags: {
+						...loaded.session.featureFlags,
+						// Only for older published desktop builds. Remove once they are retired.
+						'desktop-install-package-apps': true,
+					},
+				},
 				...(includeAccounts
 					? { activeAccountId: session.stableUserId, backgroundAccounts }
 					: {}),
@@ -60,11 +63,7 @@ export function createSessionHandler(env: Env) {
 	}
 }
 
-/**
- * `?org=<slug>` evaluates feature flags with that org as the page org, the
- * same as a page under `/@<slug>`. The desktop shell uses it to check a
- * package owner's flags before installing that owner's app.
- */
+/** Evaluate session flags in the same org context as a page under /@<slug>. */
 function sessionOrgPathname(request: Request) {
 	const org = new URL(request.url).searchParams.get('org')
 	return org && /^[a-zA-Z0-9_-]+$/.test(org) ? `/@${org}` : undefined

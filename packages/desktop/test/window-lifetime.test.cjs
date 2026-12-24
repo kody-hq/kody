@@ -129,7 +129,6 @@ function fixture(
 			}
 		}
 	}
-	let installFlag = false
 	let signedIn = true
 	const mocks = {
 		electron: {
@@ -147,14 +146,7 @@ function fixture(
 					setPermissionCheckHandler() {},
 					fetch: async () => ({
 						ok: true,
-						json: async () => ({
-							ok: signedIn,
-							session: {
-								featureFlags: {
-									'desktop-install-package-apps': installFlag,
-								},
-							},
-						}),
+						json: async () => ({ ok: signedIn }),
 					}),
 				}),
 			},
@@ -275,9 +267,6 @@ function fixture(
 		app,
 		windows,
 		errors,
-		setInstallFlag: (on) => {
-			installFlag = on
-		},
 		signOut: () => {
 			signedIn = false
 		},
@@ -722,7 +711,6 @@ test('a kody://app link for an app that is not installed offers to install it', 
 	const f = fixture()
 	await f.start()
 	await f.finish()
-	f.setInstallFlag(true)
 	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather/today'])
 	await new Promise((resolve) => setTimeout(resolve, 0))
 	await new Promise(setImmediate)
@@ -736,7 +724,6 @@ test('a signed-out shell offers a kody://app install link after desktop sign-in'
 	const f = fixture()
 	await f.start()
 	await f.finish()
-	f.setInstallFlag(true)
 	f.signOut()
 	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather'])
 	await new Promise((resolve) => setTimeout(resolve, 0))
@@ -751,16 +738,6 @@ test('a signed-out shell offers a kody://app install link after desktop sign-in'
 		f.windows[0].loads.at(-1),
 		'https://kody.codes/@kent/weather?install=desktop',
 	)
-})
-
-test('with the flag off a kody://app install link only shows Kody', async () => {
-	const f = fixture()
-	await f.start()
-	await f.finish()
-	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather'])
-	await new Promise((resolve) => setTimeout(resolve, 0))
-	await new Promise(setImmediate)
-	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
 })
 
 test('Mac login loads one hidden window and limits badge updates to its main frame', async () => {

@@ -1,5 +1,4 @@
 import { expect, test } from 'vitest'
-import { setFeatureFlagGlobalState } from '#worker/feature-flags/service.ts'
 import {
 	createAppEnv,
 	createMigratedDb,
@@ -166,15 +165,6 @@ test('valid signed roster targets switch by ID or current username and share nor
 			},
 		},
 	})
-	for (const key of ['browser-account-switching', 'authuser-links'] as const) {
-		await setFeatureFlagGlobalState(db, {
-			key,
-			enabled: true,
-			audience: 'everyone',
-			rolloutPercent: null,
-			updatedBy: 1,
-		})
-	}
 	setAuthSessionSecret(testCookieSecret)
 	const now = Date.now()
 	const toRequest = (url: string, cookies: Array<string>) =>
