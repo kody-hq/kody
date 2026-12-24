@@ -763,6 +763,9 @@ export const Message = memo(function Message({
 									<Popover.Popup
 										ref={reactionPicker}
 										aria-label="Choose reaction"
+										// The popup is a React child of the message, so a held
+										// choice would otherwise start the message's long press.
+										onPointerDown={(event) => event.stopPropagation()}
 										css={{
 											...overlayPopupCss,
 											display: 'flex',
