@@ -13,6 +13,7 @@ import {
 	htmlPreviewPermissions,
 } from '#universal/html-preview.ts'
 import { prefersMarkdown, withVaryAccept } from './markdown-negotiation.ts'
+import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import {
 	buildNotFoundMarkdown,
 	withAgentDiscoveryLinkHeaders,
@@ -136,8 +137,18 @@ export function secureNativeResponse(
 		headers.delete('Content-Length')
 		headers.delete('Content-Encoding')
 	}
-	for (const [name, value] of Object.entries(firstPartySecurityHeaders))
+	const deviceJson =
+		url.pathname === packageAppOauthPaths.device &&
+		headers.get('Content-Type')?.startsWith('application/json')
+	for (const [name, value] of Object.entries(firstPartySecurityHeaders)) {
+		if (
+			deviceJson &&
+			name === 'Referrer-Policy' &&
+			headers.get(name) === 'no-referrer'
+		)
+			continue
 		headers.set(name, value)
+	}
 	headers.set(
 		'Content-Security-Policy',
 		headers.get('Content-Type')?.split(';')[0] === 'image/svg+xml'

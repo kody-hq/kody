@@ -52,6 +52,7 @@ import {
 	type DeviceAuthorizationRow,
 } from '#worker/oauth-device/store.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'
+import { wantsJson } from '#worker/utils.ts'
 import { oauthPaths } from '#universal/oauth-paths.ts'
 import {
 	packageAppDeviceIntentCookieName,
@@ -234,6 +235,59 @@ function seeOther(location: string, setCookies: Array<string> = []) {
 	return new Response(null, { status: 303, headers })
 }
 
+function jsonResponse(
+	body: object,
+	{
+		status = 200,
+		setCookies = [],
+	}: { status?: number; setCookies?: Array<string> } = {},
+) {
+	const headers = new Headers({
+		'Content-Type': 'application/json; charset=utf-8',
+		'Cache-Control': 'private, no-store',
+		'Referrer-Policy': 'no-referrer',
+		Vary: 'Accept',
+	})
+	for (const cookie of setCookies) headers.append('Set-Cookie', cookie)
+	return Response.json(body, { status, headers })
+}
+
+function deviceCodeDetails(
+	request: Request,
+	env: Env,
+	userCodeRaw: string,
+	expiresAt: number,
+) {
+	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
+	const userCode = formatUserCode(userCodeRaw)
+	const verificationUri = new URL(oauthPaths.device, appOrigin)
+	const verificationUriComplete = new URL(verificationUri)
+	verificationUriComplete.searchParams.set('user_code', userCode)
+	return {
+		userCode,
+		verificationUri: verificationUri.href,
+		verificationUriComplete: verificationUriComplete.href,
+		expiresAt,
+	}
+}
+
+function pendingJson(
+	request: Request,
+	env: Env,
+	userCode: string,
+	expiresAt: number,
+	init?: Parameters<typeof jsonResponse>[1],
+) {
+	return jsonResponse(
+		{
+			status: 'pending',
+			...deviceCodeDetails(request, env, userCode, expiresAt),
+			intervalSeconds: packageAppDeviceRefreshSeconds,
+		},
+		init,
+	)
+}
+
 function devicePagePath(error?: 'rate_limited' | 'invalid_request') {
 	return error
 		? `${packageAppOauthPaths.device}?error=${error}`
@@ -251,27 +305,33 @@ export async function startPackageAppDeviceSignIn(input: {
 	env: Env
 }): Promise<Response> {
 	const { request, env } = input
+	const json = wantsJson(request)
 	if (!isSameOriginPost(request, env)) {
+		if (json) return jsonResponse({ error: 'forbidden' }, { status: 403 })
 		return new Response('Cross-origin sign-in requests are not allowed.', {
 			status: 403,
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
 	const contentType = mediaType(request.headers.get('Content-Type'))
-	const form =
-		contentType === 'application/x-www-form-urlencoded'
-			? await request.formData().catch((error: unknown) => {
-					reportHandledError(
-						'start-package-app-device-sign-in-form-read',
-						error,
-					)
-					return null
-				})
-			: null
+	let authorize: unknown
+	if (contentType === 'application/x-www-form-urlencoded') {
+		const form = await request.formData().catch((error: unknown) => {
+			reportHandledError('start-package-app-device-sign-in-form-read', error)
+			return null
+		})
+		authorize = form?.get('authorize')
+	} else if (json && contentType === 'application/json') {
+		const body = await request
+			.json<{ authorize?: unknown } | null>()
+			.catch((error: unknown) => {
+				reportHandledError('start-package-app-device-sign-in-json-read', error)
+				return null
+			})
+		authorize = body?.authorize
+	}
 	const target = normalizeRedirectTo(
-		typeof form?.get('authorize') === 'string'
-			? String(form?.get('authorize'))
-			: null,
+		typeof authorize === 'string' ? authorize : null,
 	)
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const targetUrl = target ? new URL(target, appOrigin) : null
@@ -282,13 +342,19 @@ export async function startPackageAppDeviceSignIn(input: {
 			requestUrl: request.url,
 			request,
 		})
-		if (!validated.ok) return validated.response
+		if (!validated.ok) {
+			return json
+				? jsonResponse({ error: 'invalid_request' }, { status: 400 })
+				: validated.response
+		}
 		return await createPackageAppDeviceSignIn({
 			request,
 			env,
 			authorize: validated,
+			json,
 		})
 	}
+	if (json) return jsonResponse({ error: 'invalid_request' }, { status: 400 })
 	const packagePath = targetUrl ? parsePackageAppPath(targetUrl.pathname) : null
 	if (!targetUrl || !packagePath) {
 		return seeOther(devicePagePath('invalid_request'))
@@ -377,17 +443,23 @@ async function createPackageAppDeviceSignIn(input: {
 		scopes: ReadonlyArray<PackageAppOauthScope>
 	}
 	clearIntent?: boolean
+	json?: boolean
 }): Promise<Response> {
-	const { request, env, authorize } = input
+	const { request, env, authorize, json } = input
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = await checkRateLimit(
 		env.APP_DB,
 		`oauth-device:start:ip:${ip}`,
 		deviceAuthorizationStartRateLimit,
 	)
-	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
+	if (!limit.allowed) {
+		return json
+			? jsonResponse({ error: 'rate_limited' }, { status: 429 })
+			: seeOther(devicePagePath('rate_limited'))
+	}
 
 	const now = nowSeconds()
+	const expiresAt = now + deviceCodeTtlSeconds
 	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
@@ -399,24 +471,27 @@ async function createPackageAppDeviceSignIn(input: {
 		rememberMe: true,
 		...(input.clearIntent ? { unverifiedClient: true } : {}),
 	}
-	let inserted = false
-	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
-		inserted = await insertDeviceAuthorization(env.APP_DB, {
+	let userCode: string | null = null
+	for (let attempt = 0; attempt < 5 && userCode === null; attempt += 1) {
+		const candidate = generateUserCode()
+		const inserted = await insertDeviceAuthorization(env.APP_DB, {
 			id: crypto.randomUUID(),
 			device_code_hash: deviceCodeHash,
-			user_code: generateUserCode(),
+			user_code: candidate,
 			client_id: authorize.client.clientId,
 			scope: authorize.scopes.join(' '),
 			resource: authorize.redirectUri,
 			requested_org_slug: null,
 			interval_seconds: devicePollIntervalSeconds,
 			created_at: now,
-			expires_at: now + deviceCodeTtlSeconds,
+			expires_at: expiresAt,
 			kind: 'package_app',
 			request_json: JSON.stringify(requestJson),
 		})
+		if (inserted) userCode = candidate
 	}
-	if (!inserted) {
+	if (userCode === null) {
+		if (json) return jsonResponse({ error: 'unavailable' }, { status: 503 })
 		return new Response('Could not allocate a sign-in code. Try again.', {
 			status: 503,
 			headers: { 'Cache-Control': 'no-store' },
@@ -431,12 +506,18 @@ async function createPackageAppDeviceSignIn(input: {
 		clientId: authorize.client.clientId,
 	})
 	const secure = isSecureRequest(request)
-	return seeOther(devicePagePath(), [
+	const setCookies = [
 		await serializeDeviceCookie({ env, secure, deviceCode }),
 		...(input.clearIntent
 			? [await serializeDeviceIntentCookie({ env, secure, clientId: null })]
 			: []),
-	])
+	]
+	return json
+		? pendingJson(request, env, userCode, expiresAt, {
+				status: 201,
+				setCookies,
+			})
+		: seeOther(devicePagePath(), setCookies)
 }
 
 async function readDeviceRow(request: Request, env: Env) {
@@ -538,23 +619,18 @@ export async function loadPackageAppDeviceSignInView(input: {
 			startAgainUrl: appSignInStartUrl(row, unverifiedClient),
 		}
 	}
-	const appOrigin = getAppBaseUrl({
-		env: input.env,
-		requestUrl: input.request.url,
-	})
-	const userCode = formatUserCode(row.user_code)
-	const verificationUri = new URL(oauthPaths.device, appOrigin)
-	const verificationUriComplete = new URL(verificationUri)
-	verificationUriComplete.searchParams.set('user_code', userCode)
+	const details = deviceCodeDetails(
+		input.request,
+		input.env,
+		row.user_code,
+		row.expires_at,
+	)
 	return {
 		kind: 'pending',
 		appName,
 		appDomain: packageAppOauthAppDomain(row.resource),
-		userCode,
-		verificationUri: verificationUri.href,
-		verificationUriComplete: verificationUriComplete.href,
-		qr: buildQrCodePath(verificationUriComplete.href),
-		expiresAt: row.expires_at,
+		...details,
+		qr: buildQrCodePath(details.verificationUriComplete),
 		refreshSeconds: packageAppDeviceRefreshSeconds,
 	}
 }
@@ -571,17 +647,28 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	env: Env
 }): Promise<Response | { pending: boolean }> {
 	const { request, env } = input
+	const json = wantsJson(request)
+	const stopped = () =>
+		json ? jsonResponse({ status: 'none' }) : { pending: false }
 	const row = await readDeviceRow(request, env)
-	if (!row) return { pending: false }
+	if (!row || row.status === 'consumed') return stopped()
 	const now = nowSeconds()
 	if (row.status === 'pending' && row.expires_at > now) {
-		return { pending: true }
+		return json
+			? pendingJson(request, env, row.user_code, row.expires_at)
+			: { pending: true }
 	}
-	if (row.status !== 'approved') return { pending: false }
-	if (!mayCompleteDeviceSignIn(request)) return { pending: false }
+	if (json && row.status === 'denied') return jsonResponse({ status: 'denied' })
+	if (json && row.expires_at <= now) return jsonResponse({ status: 'expired' })
+	if (row.status !== 'approved') return stopped()
+	if (!mayCompleteDeviceSignIn(request)) {
+		return json
+			? jsonResponse({ error: 'forbidden' }, { status: 403 })
+			: stopped()
+	}
 	const secure = isSecureRequest(request)
 	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
-		return { pending: false }
+		return stopped()
 	}
 	const ip = getRequestIp(request) ?? undefined
 	const fail = (reason: string) => {
@@ -594,7 +681,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 			clientId: row.client_id,
 			reason,
 		})
-		return { pending: false }
+		return stopped()
 	}
 	const details = parsePackageAppDeviceRequest(row)
 	const parsedClient = parsePackageAppOauthClientId(row.client_id)
@@ -641,7 +728,9 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	const target = new URL(row.resource)
 	target.searchParams.set('code', minted.code)
 	if (details.state) target.searchParams.set('state', details.state)
-	return seeOther(target.toString(), [
-		await destroyPackageAppDeviceCookie({ env, secure }),
-	])
+	const setCookies = [await destroyPackageAppDeviceCookie({ env, secure })]
+	const callbackUrl = target.toString()
+	return json
+		? jsonResponse({ status: 'approved', callbackUrl }, { setCookies })
+		: seeOther(callbackUrl, setCookies)
 }

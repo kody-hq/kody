@@ -253,7 +253,10 @@ const appHandler = withCors({
 			'Access-Control-Allow-Origin': origin,
 			'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 			'Access-Control-Allow-Headers': 'content-type, authorization',
-			Vary: 'Origin',
+			Vary:
+				url.pathname === packageAppOauthPaths.device
+					? 'Origin, Accept'
+					: 'Origin',
 		}
 	},
 	async handler(request, env, ctx) {
