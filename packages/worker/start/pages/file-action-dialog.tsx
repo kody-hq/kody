@@ -7,6 +7,7 @@ import type { FileMetadata } from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { readFileMovePreview } from '#start/server/file-collaboration'
 import { Input, Select } from '../components/input.tsx'
+import { getCompactFieldsCss } from '#universal/styles/style-primitives.ts'
 
 export function FileActionDialog({
 	item,
@@ -72,6 +73,7 @@ export function FileActionDialog({
 			aria-label={`${title} ${item.name}`}
 			onClose={onClose}
 			size="sm"
+			css={getCompactFieldsCss('lg')}
 		>
 			<form
 				onSubmit={async (event) => {
