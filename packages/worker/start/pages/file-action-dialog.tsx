@@ -76,6 +76,9 @@ export function FileActionDialog({
 			aria-label={`${title} ${item.name}`}
 			onClose={onClose}
 			size="sm"
+			// Fields sit beside `lg` buttons here, so they get a little more height
+			// than the compact scale gives them.
+			css={{ '@media (pointer: fine)': { '--control-padding-y': '0.4375rem' } }}
 		>
 			<form
 				onSubmit={async (event) => {
