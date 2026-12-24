@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, onTestFinished, test } from 'vitest'
 import { e2eD1File } from './local-d1-persist.ts'
 import {
+	currentManifest,
 	restoreMigrationSnapshot,
 	saveMigrationSnapshot,
 } from './local-migration-snapshots.ts'
@@ -56,12 +57,14 @@ test('a new state directory starts from the longest snapshot its migrations exte
 	saveMigrationSnapshot({
 		root,
 		targets,
+		manifest: currentManifest(targets),
 		persistTo: migrated('one', 'CREATE TABLE a (id)'),
 	})
 	writeMigration('0002-b.sql', 'CREATE TABLE b (id)')
 	saveMigrationSnapshot({
 		root,
 		targets,
+		manifest: currentManifest(targets),
 		persistTo: migrated('two', 'CREATE TABLE a (id)', 'CREATE TABLE b (id)'),
 	})
 	writeMigration('0003-c.sql', 'CREATE TABLE c (id)')
@@ -76,12 +79,24 @@ test('a new state directory starts from the longest snapshot its migrations exte
 	expect(tables(edited)).toEqual(['a'])
 })
 
+test('nothing is saved when a migration file changed during the run', () => {
+	const { directory, root, targets, writeMigration, migrated } = workspace()
+	writeMigration('0001-a.sql', 'CREATE TABLE a (id)')
+	const manifest = currentManifest(targets)
+	const persistTo = migrated('one', 'CREATE TABLE a (id)')
+	writeMigration('0001-a.sql', 'CREATE TABLE a (id, name)')
+	saveMigrationSnapshot({ root, targets, manifest, persistTo })
+	const fresh = path.join(directory, 'fresh')
+	expect(restoreMigrationSnapshot({ root, targets, persistTo: fresh })).toBe(0)
+})
+
 test('restoring never replaces existing local data', () => {
 	const { root, targets, writeMigration, migrated, tables } = workspace()
 	writeMigration('0001-a.sql', 'CREATE TABLE a (id)')
 	saveMigrationSnapshot({
 		root,
 		targets,
+		manifest: currentManifest(targets),
 		persistTo: migrated('one', 'CREATE TABLE a (id)'),
 	})
 	const persistTo = migrated('mine', 'CREATE TABLE personal (id)')
@@ -94,7 +109,12 @@ test('pruning keeps the newest snapshots', () => {
 	const persistTo = migrated('one', 'CREATE TABLE a (id)')
 	for (let i = 1; i <= 7; i++) {
 		writeMigration(`000${i}-a.sql`, `SELECT ${i}`)
-		saveMigrationSnapshot({ root, targets, persistTo })
+		saveMigrationSnapshot({
+			root,
+			targets,
+			manifest: currentManifest(targets),
+			persistTo,
+		})
 	}
 	expect(readdirSync(root)).toHaveLength(5)
 	const restore = () =>

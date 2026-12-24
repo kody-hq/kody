@@ -45,7 +45,7 @@ function migrationSnapshotRoot(env: NodeJS.ProcessEnv = process.env) {
 	return path.join(cacheHome, 'kody', 'local-d1-migrations')
 }
 
-function currentManifest(
+export function currentManifest(
 	targets: ReadonlyArray<MigrationTarget>,
 ): SnapshotManifest {
 	const { version } = createRequire(import.meta.url)(
@@ -146,14 +146,20 @@ export function restoreMigrationSnapshot(input: {
 	return best.count
 }
 
-/** Call only for a directory that was empty before its migrations ran. */
+/**
+ * Call only for a directory that was empty before its migrations ran.
+ * `manifest` is `currentManifest` from before that run: when a migration file
+ * changed since, the snapshot is not saved, because either version may have run.
+ */
 export function saveMigrationSnapshot(input: {
 	persistTo: string
 	targets: ReadonlyArray<MigrationTarget>
+	manifest: SnapshotManifest
 	root?: string
 }) {
 	const root = input.root ?? migrationSnapshotRoot()
 	const manifest = currentManifest(input.targets)
+	if (snapshotName(manifest) !== snapshotName(input.manifest)) return
 	const destination = path.join(root, snapshotName(manifest))
 	if (existsSync(destination)) return
 	const staging = path.join(root, `staging-${randomUUID()}`)

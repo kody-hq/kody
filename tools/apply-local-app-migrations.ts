@@ -12,6 +12,7 @@ import {
 	resolveLocalD1PersistPath,
 } from './local-d1-persist.ts'
 import {
+	currentManifest,
 	hasLocalD1State,
 	restoreMigrationSnapshot,
 	saveMigrationSnapshot,
@@ -232,6 +233,7 @@ function main() {
 	)
 	const snapshots = usesMigrationSnapshots(process.env)
 	const wasEmpty = !hasLocalD1State(persistTo)
+	const manifest = currentManifest(localMigrationTargets)
 	if (snapshots && wasEmpty) {
 		try {
 			const count = restoreMigrationSnapshot({
@@ -279,7 +281,11 @@ function main() {
 	}
 	if (snapshots && wasEmpty) {
 		try {
-			saveMigrationSnapshot({ persistTo, targets: localMigrationTargets })
+			saveMigrationSnapshot({
+				persistTo,
+				targets: localMigrationTargets,
+				manifest,
+			})
 		} catch (error) {
 			console.warn('Could not save the local D1 migration snapshot:', error)
 		}
