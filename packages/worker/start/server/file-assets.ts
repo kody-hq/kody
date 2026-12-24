@@ -66,14 +66,14 @@ export async function fileAssetHttp({
 					'Referrer-Policy': 'no-referrer',
 				})
 
-				if (notModified) {
-					return new Response(null, { status: 304, headers })
-				}
-
 				headers.set(
 					'Content-Disposition',
 					`${url.searchParams.get('download') === 'true' || !inlineFileType(type) ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name).replaceAll("'", '%27')}`,
 				)
+
+				if (notModified) {
+					return new Response(null, { status: 304, headers })
+				}
 				if (range === false) {
 					headers.set('Content-Range', `bytes */${current.bytes}`)
 					return new Response(null, { status: 416, headers })
