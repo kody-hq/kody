@@ -409,6 +409,83 @@ test('web notification requests follow the local grant; other windows are not de
 	)
 })
 
+for (const source of ['install link', 'background refresh']) {
+	test(`an older ${source} cannot overwrite a newer sign-in refresh`, async () => {
+		const older = Promise.withResolvers()
+		let session = true
+		const { apps, window, store } = await setup({
+			checkSession: async () => session,
+		})
+		store.setPermission(
+			'kent',
+			'weather',
+			appOrigin,
+			'notifications',
+			'granted',
+		)
+		session = older.promise
+		const staleCheck =
+			source === 'install link'
+				? apps.installPagePath({ owner: 'kent', packageName: 'notes' })
+				: apps.refreshSession()
+		session = true
+		assert.equal(await apps.refreshSession(), true)
+		older.resolve(null)
+		await staleCheck
+		assert.equal(
+			apps.permissionCheck(window.webContents, 'notifications', appOrigin),
+			true,
+		)
+	})
+}
+
+test('expired notification requests refresh before checking a saved grant', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	let signedIn = null
+	const { apps, window, store } = await setup({
+		checkSession: async () => signedIn,
+	})
+	const details = { isMainFrame: true, requestingUrl: `${appOrigin}/` }
+	const request = () =>
+		apps.permissionRequest(window.webContents, 'notifications', details)
+	store.setPermission('kent', 'weather', appOrigin, 'notifications', 'granted')
+	assert.equal(await request(), false)
+
+	signedIn = true
+	t.mock.timers.tick(60_000)
+	assert.equal(await request(), true)
+
+	signedIn = null
+	t.mock.timers.tick(60_000)
+	assert.equal(await request(), false)
+})
+
+test('sync notification checks deny while refreshing an expired session in the background', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	const pending = Promise.withResolvers()
+	let session = true
+	let checks = 0
+	const { apps, window, store } = await setup({
+		checkSession: async () => {
+			checks++
+			return session
+		},
+	})
+	store.setPermission('kent', 'weather', appOrigin, 'notifications', 'granted')
+	const check = () =>
+		apps.permissionCheck(window.webContents, 'notifications', appOrigin)
+	assert.equal(check(), true)
+
+	session = pending.promise
+	t.mock.timers.tick(60_000)
+	assert.equal(check(), false)
+	assert.equal(check(), false)
+	assert.equal(checks, 2)
+	pending.resolve(true)
+	await new Promise(setImmediate)
+	assert.equal(check(), true)
+})
+
 test('revoking from the App menu stops floating and clears the badge', async () => {
 	const { apps, window, badges } = await setup({ answers: [true, true] })
 	const contents = window.webContents

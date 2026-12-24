@@ -95,6 +95,8 @@ function createPackageAppWindows(deps) {
 	const extras = new Map()
 	const records = new Map()
 	let cachedSession
+	let sessionGeneration = 0
+	let pendingSession
 	const badges = new Map()
 	const trays = new Map()
 	const shortcuts = new Map()
@@ -366,23 +368,45 @@ function createPackageAppWindows(deps) {
 	 */
 	async function installPagePath(link) {
 		if (store.get(link.owner, link.packageName)) return null
-		const signedIn = await checkSession()
-		cachedSession = { signedIn: signedIn === true, at: Date.now() }
+		const signedIn = await checkAndCacheSession()
 		if (signedIn === null) return { signIn: true }
 		if (!signedIn) return null
 		return { path: `/@${link.owner}/${link.packageName}?install=desktop` }
 	}
 
 	const sessionMaxAge = 60_000
+	function checkAndCacheSession() {
+		const generation = ++sessionGeneration
+		function cache(signedIn) {
+			if (generation !== sessionGeneration) return
+			cachedSession = { signedIn: signedIn === true, at: Date.now() }
+			pendingSession = undefined
+		}
+		pendingSession = checkSession().then(
+			(signedIn) => {
+				cache(signedIn)
+				return signedIn
+			},
+			(error) => {
+				cache(false)
+				throw error
+			},
+		)
+		return pendingSession
+	}
+
 	async function refreshSession() {
-		const signedIn = (await checkSession().catch(() => false)) === true
-		cachedSession = { signedIn, at: Date.now() }
-		return signedIn
+		return (await checkAndCacheSession().catch(() => false)) === true
+	}
+	function hasFreshSession() {
+		return (
+			cachedSession != null && Date.now() - cachedSession.at < sessionMaxAge
+		)
 	}
 	async function hasCurrentSession() {
-		if (cachedSession && Date.now() - cachedSession.at < sessionMaxAge)
-			return cachedSession.signedIn
-		return refreshSession()
+		if (!hasFreshSession())
+			await (pendingSession ?? checkAndCacheSession()).catch(() => false)
+		return hasFreshSession() && cachedSession.signedIn
 	}
 
 	function open(app, path, { navigate = false, hidden = false } = {}) {
@@ -947,15 +971,15 @@ function createPackageAppWindows(deps) {
 		if (!record) return undefined
 		if (permission !== 'notifications' || !details?.isMainFrame) return false
 		const origin = frameOrigin(details.requestingUrl)
-		if (
-			!origin ||
-			!bridgeAllowed(contents, contents.mainFrame, origin) ||
-			!cachedSession?.signedIn
-		)
+		if (!origin || !bridgeAllowed(contents, contents.mainFrame, origin))
 			return false
-		return gate
-			.request(record.app, origin, 'notifications')
-			.then((state) => state === 'granted')
+		return hasCurrentSession().then(async (signedIn) => {
+			if (!signedIn || !bridgeAllowed(contents, contents.mainFrame, origin))
+				return false
+			return (
+				(await gate.request(record.app, origin, 'notifications')) === 'granted'
+			)
+		})
 	}
 
 	function permissionCheck(contents, permission, origin) {
@@ -963,13 +987,20 @@ function createPackageAppWindows(deps) {
 		if (!record) return undefined
 		const app = store.get(record.app.owner, record.app.packageName)
 		const normalized = frameOrigin(origin)
-		return Boolean(
-			permission === 'notifications' &&
-			app &&
-			normalized &&
-			record.origins.includes(normalized) &&
-			cachedSession?.signedIn &&
-			permissionState(app, normalized, 'notifications') === 'granted',
+		if (
+			permission !== 'notifications' ||
+			!app ||
+			!normalized ||
+			!record.origins.includes(normalized)
+		)
+			return false
+		if (!hasFreshSession()) {
+			void hasCurrentSession()
+			return false
+		}
+		return (
+			cachedSession.signedIn &&
+			permissionState(app, normalized, 'notifications') === 'granted'
 		)
 	}
 

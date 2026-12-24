@@ -112,6 +112,7 @@ function fixture(
 		isFullScreen() {
 			return false
 		}
+		setAppDetails() {}
 		hide() {
 			this.visible = false
 		}
