@@ -136,7 +136,7 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 	vi.spyOn(
 		integrationPackageAccess,
 		'assertCanUseIntegration',
-	).mockResolvedValue(undefined)
+	).mockResolvedValue(null)
 	vi.spyOn(
 		integrationCredentials,
 		'resolveIntegrationAccessToken',
