@@ -7,7 +7,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 
-type AlertTone = 'info' | 'error'
+type AlertTone = 'info' | 'warning' | 'error'
 
 const alertCss = {
 	margin: 0,
@@ -22,6 +22,12 @@ const toneCss = {
 	info: {
 		borderColor: colors.primary,
 		backgroundColor: colors.primarySoftest,
+		color: colors.text,
+	},
+	warning: {
+		borderColor: colors.warning,
+		backgroundColor:
+			'color-mix(in srgb, var(--color-warning) 10%, var(--color-surface))',
 		color: colors.text,
 	},
 	error: {

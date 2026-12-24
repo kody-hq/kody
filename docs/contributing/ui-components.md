@@ -463,7 +463,9 @@ depends on timing:
 - `role="status"` for a polite update, such as "Saved".
 - No role for a message that is part of the page when it loads.
 
-`tone`: `info` (default) | `error`. Forwards native `div` attributes.
+`tone`: `info` (default) | `warning` (a state that needs attention but is not a
+failure, such as a paused conversation) | `error`. Forwards native `div`
+attributes.
 
 ## Table
 

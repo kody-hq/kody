@@ -637,6 +637,7 @@ export function Conversation({
 					) : null}
 					{paused ? (
 						<Alert
+							tone="warning"
 							role="status"
 							css={{ margin: spacing.sm, padding: spacing.sm }}
 						>
