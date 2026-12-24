@@ -237,7 +237,8 @@
 				"logs": {
 					"enabled": true,
 					"head_sampling_rate": 1,
-					"invocation_logs": true,
+					// One record per Durable Object call: half of all stored log events.
+					"invocation_logs": false,
 				},
 				"traces": {
 					"enabled": true,

@@ -4,7 +4,11 @@ import { parseJsonc } from './resource-utils.ts'
 
 type Observability = {
 	enabled?: boolean
-	logs?: { enabled?: boolean; head_sampling_rate?: number }
+	logs?: {
+		enabled?: boolean
+		head_sampling_rate?: number
+		invocation_logs?: boolean
+	}
 	traces?: { enabled?: boolean; head_sampling_rate?: number }
 }
 type WranglerConfig = {
@@ -50,6 +54,18 @@ test.each(productionSampling)(
 		}
 	},
 )
+
+// These two own the Durable Objects, so an invocation log is one record per
+// internal RPC call: half of all stored events. `console.*` logs still arrive.
+test.each([
+	'packages/platform-worker/wrangler.jsonc',
+	'packages/runtime-worker/wrangler.jsonc',
+])('%s stores no invocation logs in production', async (path) => {
+	const config = await readConfig(path)
+	expect(config.env?.production?.observability?.logs?.invocation_logs).toBe(
+		false,
+	)
+})
 
 test.each([
 	'packages/status/wrangler.jsonc',
