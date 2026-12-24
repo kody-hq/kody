@@ -127,17 +127,13 @@ function OrganizationTile({
 					onKeyDown={moveTileFocus}
 					css={tileCss}
 				>
-					{org.personal ? (
-						renderIcon('user', { size: '20px' })
-					) : (
-						<UserAvatar
-							variant="tile"
-							size={tileSize}
-							displayName={identity.avatarName}
-							avatarUrl={identity.avatarUrl}
-							tint={actorColor(org.slug)}
-						/>
-					)}
+					<UserAvatar
+						variant="tile"
+						size={tileSize}
+						displayName={identity.avatarName}
+						avatarUrl={identity.avatarUrl}
+						tint={actorColor(org.slug)}
+					/>
 				</SiteLink>
 			}
 		>
@@ -202,7 +198,11 @@ function OrganizationActions({ inviteCount }: { inviteCount: number }) {
 }
 
 export function OrganizationRail({ data }: { data: WorkspaceSwitcherData }) {
-	const { organizations } = switcherOrganizations(data)
+	// Grant-only orgs (shared work, no membership) have no workspace to open;
+	// they stay on the Organizations page.
+	const organizations = switcherOrganizations(data).organizations.filter(
+		(org) => org.role !== null,
+	)
 	return (
 		<nav
 			aria-label="Organizations"
