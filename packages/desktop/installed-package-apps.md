@@ -52,10 +52,10 @@ Kody** (the same `kody://` link) or **Download Kody** through `/download`.
 ## Desktop bridge
 
 The [installed app preload](package-app-preload.cjs) exposes
-`window.kodyDesktopApp` after the main process accepts the window's main frame,
-an allowed app origin, and a signed-in session. The
-[bridge dispatcher](package-app-windows.cjs) checks those again on every call
-and refreshes the session check if it is at least a minute old. The bridge
+`window.kodyDesktopApp` after the main process accepts the window's main frame
+and app origin. The [bridge dispatcher](package-app-windows.cjs) checks those
+again on every call and requires a signed-in session. It refreshes the session
+check when the cached result is missing or at least a minute old. The bridge
 exposes the following actions:
 
 - `permissions.query(kind)` and `permissions.request(kind)` resolve `granted`,

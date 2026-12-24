@@ -374,6 +374,10 @@ function createPackageAppWindows(deps) {
 	}
 
 	const sessionMaxAge = 60_000
+	function invalidateSession() {
+		cachedSession = undefined
+	}
+
 	async function refreshSession() {
 		const signedIn = (await checkSession().catch(() => false)) === true
 		cachedSession = { signedIn, at: Date.now() }
@@ -616,7 +620,7 @@ function createPackageAppWindows(deps) {
 		}
 	}
 
-	/** Sync check from the app preload: main frame, app origin, signed in. */
+	/** Sync check from the app preload: main frame and app origin. */
 	function bridgeAllowed(contents, frame, origin) {
 		const record = recordFor(contents)
 		return Boolean(
@@ -624,8 +628,7 @@ function createPackageAppWindows(deps) {
 			frame &&
 			!frame.parent &&
 			frame.origin === origin &&
-			record.origins.includes(origin) &&
-			cachedSession?.signedIn,
+			record.origins.includes(origin),
 		)
 	}
 
@@ -948,7 +951,11 @@ function createPackageAppWindows(deps) {
 		if (!record) return undefined
 		if (permission !== 'notifications' || !details?.isMainFrame) return false
 		const origin = frameOrigin(details.requestingUrl)
-		if (!origin || !bridgeAllowed(contents, contents.mainFrame, origin))
+		if (
+			!origin ||
+			!bridgeAllowed(contents, contents.mainFrame, origin) ||
+			!cachedSession?.signedIn
+		)
 			return false
 		return gate
 			.request(record.app, origin, 'notifications')
@@ -1070,6 +1077,7 @@ function createPackageAppWindows(deps) {
 		openLink,
 		bridgeAllowed,
 		call,
+		invalidateSession,
 		permissionRequest,
 		permissionCheck,
 		menuFor,

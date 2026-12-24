@@ -113,7 +113,12 @@ class FakeTray {
 	}
 }
 
-async function setup({ signedIn = true, answers = [], store: given } = {}) {
+async function setup({
+	signedIn = true,
+	checkSession = async () => signedIn,
+	answers = [],
+	store: given,
+} = {}) {
 	const store = given ?? newStore().store
 	store.put(app)
 	const asked = []
@@ -126,7 +131,7 @@ async function setup({ signedIn = true, answers = [], store: given } = {}) {
 		dialog: {},
 		store,
 		kodyOrigin,
-		checkSession: async () => signedIn,
+		checkSession,
 		openBrowser: async () => {},
 		launcherContext: {
 			home: dirname(store.path),
@@ -220,7 +225,7 @@ test('grants survive a reinstall and a reload from disk', async () => {
 	)
 })
 
-test('the bridge is only for the main frame on the app origin while signed in', async () => {
+test('the bridge is only exposed to the main frame on an installed app origin', async () => {
 	const { apps, window } = await setup()
 	const contents = window.webContents
 	assert.equal(window.options.webPreferences.preload, '/preload.cjs')
@@ -251,8 +256,60 @@ test('the bridge is only for the main frame on the app origin while signed in', 
 			signedOutContents.mainFrame,
 			appOrigin,
 		),
-		false,
+		true,
 	)
+	await assert.rejects(
+		signedOut.apps.call(
+			signedOutContents,
+			signedOutContents.mainFrame,
+			'permission-query',
+			['notifications'],
+		),
+		/only available in installed apps/,
+	)
+})
+
+test('an open app bridge recovers after another app caches sign-out', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	let signedIn = true
+	const { apps, window, store } = await setup({
+		checkSession: async () => signedIn,
+	})
+	const contents = window.webContents
+	const call = () =>
+		apps.call(contents, contents.mainFrame, 'permission-query', [
+			'notifications',
+		])
+	assert.equal(await call(), 'prompt')
+
+	const otherApp = {
+		...app,
+		packageName: 'notes',
+		name: 'Notes',
+		appOrigin: 'https://notes--example.kody.run',
+		openUrl: 'https://kody.codes/@kent/packages/notes/open',
+	}
+	store.put(otherApp)
+	async function openOtherAppSignedOut() {
+		signedIn = null
+		assert.equal(apps.openLink({ ...otherApp, path: '/' }), true)
+		const otherWindow = FakeWindow.all.at(-1)
+		assert.notEqual(otherWindow, window)
+		await new Promise((resolve) => setImmediate(resolve))
+		return otherWindow
+	}
+	const otherWindow = await openOtherAppSignedOut()
+	await assert.rejects(call(), /only available in installed apps/)
+	signedIn = true
+	await assert.rejects(call(), /only available in installed apps/)
+	t.mock.timers.tick(60_000)
+	assert.equal(await call(), 'prompt')
+
+	otherWindow.destroy()
+	await openOtherAppSignedOut()
+	signedIn = true
+	apps.invalidateSession()
+	assert.equal(await call(), 'prompt')
 })
 
 test('installed windows use the authored options and keep the publisher menu separate', async () => {

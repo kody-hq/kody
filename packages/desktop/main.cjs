@@ -492,6 +492,7 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 				})
 	try {
 		await loginAttempt.result
+		packageApps?.invalidateSession()
 		const resume = pendingInstallLink
 		const path = (resume && (await installPagePath(resume))) || '/account'
 		if (!quitting && !window.isDestroyed()) await showApp(path, window)
