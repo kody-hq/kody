@@ -466,6 +466,7 @@ jobs:
           steps.sha_guard.outputs.deploy_platform == 'true' ||
           steps.sha_guard.outputs.deploy_runtime == 'true'
         env:
+          KODY_RELEASE_TIMING: '1'
           CLOUDFLARE_ENV: preview
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

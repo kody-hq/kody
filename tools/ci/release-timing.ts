@@ -28,10 +28,9 @@ export async function measureRelease<T>(
 		ok = valid(result)
 		return result
 	} finally {
-		if (
-			process.env.GITHUB_ACTIONS === 'true' ||
-			process.env.KODY_RELEASE_TIMING === '1'
-		)
+		// Unit tests deliberately fail these probes in Actions too. Only the
+		// candidate and rehearsal steps opt in to recording release timings.
+		if (process.env.KODY_RELEASE_TIMING === '1')
 			console.log(
 				'KODY_RELEASE_PHASE ' +
 					JSON.stringify({

@@ -2,6 +2,23 @@ import { expect, test, vi } from 'vitest'
 import { uploadSentryDirectories } from '../sentry-upload-sourcemaps.ts'
 import { measureRelease } from './release-timing.ts'
 
+test('simulated probe failures in an Actions test job do not count as release failures', async () => {
+	vi.stubEnv('GITHUB_ACTIONS', 'true')
+	vi.stubEnv('KODY_RELEASE_TIMING', undefined)
+	const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+	try {
+		await measureRelease(
+			'probe-api',
+			() => false,
+			(ok) => ok,
+		)
+		expect(log).not.toHaveBeenCalled()
+	} finally {
+		log.mockRestore()
+		vi.unstubAllEnvs()
+	}
+})
+
 test('phase evidence reports thrown errors and wrong responses without leaking input, output or credentials', async () => {
 	vi.stubEnv('KODY_RELEASE_TIMING', '1')
 	const log = vi.spyOn(console, 'log').mockImplementation(() => {})

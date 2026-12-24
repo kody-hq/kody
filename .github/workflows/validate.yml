@@ -1037,6 +1037,7 @@ jobs:
       - name: Run isolated rehearsal deploy and probes
         id: rehearse
         env:
+          KODY_RELEASE_TIMING: '1'
           CLOUDFLARE_ENV: preview
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

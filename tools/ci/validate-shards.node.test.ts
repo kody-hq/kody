@@ -490,6 +490,26 @@ test('Nightly can start every nested job even when its condition will be false',
 	}
 })
 
+test.each([
+	['deploy', 'candidate_probe'],
+	['validate', 'rehearse'],
+	['worker-release-rehearsal', 'Exercise the candidate-only release path'],
+])(
+	'only the real candidate step in %s emits release metrics',
+	(file, expected) => {
+		const config = workflow(file)
+		expect(config.env?.KODY_RELEASE_TIMING).toBeUndefined()
+		const timed = []
+		for (const job of Object.values(config.jobs)) {
+			expect(job.env?.KODY_RELEASE_TIMING).toBeUndefined()
+			for (const step of job.steps ?? [])
+				if (step.env?.KODY_RELEASE_TIMING === '1')
+					timed.push(step.id ?? step.name)
+		}
+		expect(timed).toEqual([expected])
+	},
+)
+
 test('only a trusted PR can use the rehearsal write permission', () => {
 	const repository = 'kody-hq/kody'
 	const rehearsal = jobs.deploy_rehearsal!
