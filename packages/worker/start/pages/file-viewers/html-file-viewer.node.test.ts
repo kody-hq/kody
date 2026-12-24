@@ -21,7 +21,79 @@ test('stops after 100 reads and allows reads after the content budget is reset',
 	expect(await budget.read(read)).toBe(sample)
 })
 
-test('holds concurrent slots across content resets and releases failed reads', async () => {
+test('queues burst reads above 16 under the concurrency cap without dropping them', async () => {
+	const budget = createHtmlPreviewAssetBudget('gallery')
+	let active = 0
+	let maxActive = 0
+	const resolvers: Array<() => void> = []
+	const read = vi.fn(
+		() =>
+			new Promise<typeof sample>((resolve) => {
+				active++
+				maxActive = Math.max(maxActive, active)
+				resolvers.push(() => {
+					active--
+					resolve(sample)
+				})
+			}),
+	)
+
+	const resultsPromise = Promise.all(
+		Array.from({ length: 70 }, () => budget.read(read)),
+	)
+
+	expect(read).toHaveBeenCalledTimes(16)
+	expect(maxActive).toBe(16)
+
+	while (resolvers.length > 0) {
+		const next = resolvers.splice(0)
+		for (const finish of next) finish()
+		await Promise.resolve()
+	}
+
+	const results = await resultsPromise
+	expect(read).toHaveBeenCalledTimes(70)
+	expect(maxActive).toBe(16)
+	expect(results).toEqual(Array.from({ length: 70 }, () => sample))
+})
+
+test('still enforces the 100-request total cap on a larger burst', async () => {
+	const budget = createHtmlPreviewAssetBudget('huge-gallery')
+	let active = 0
+	let maxActive = 0
+	const resolvers: Array<() => void> = []
+	const read = vi.fn(
+		() =>
+			new Promise<typeof sample>((resolve) => {
+				active++
+				maxActive = Math.max(maxActive, active)
+				resolvers.push(() => {
+					active--
+					resolve(sample)
+				})
+			}),
+	)
+
+	const resultsPromise = Promise.all(
+		Array.from({ length: 120 }, () => budget.read(read)),
+	)
+
+	while (resolvers.length > 0) {
+		const next = resolvers.splice(0)
+		for (const finish of next) finish()
+		await Promise.resolve()
+	}
+
+	const results = await resultsPromise
+	expect(read).toHaveBeenCalledTimes(100)
+	expect(maxActive).toBe(16)
+	expect(results.slice(0, 100)).toEqual(
+		Array.from({ length: 100 }, () => sample),
+	)
+	expect(results.slice(100)).toEqual(Array.from({ length: 20 }, () => null))
+})
+
+test('holds concurrent slots across content resets, cancels stale queued reads, and releases failed reads', async () => {
 	const budget = createHtmlPreviewAssetBudget('original')
 	let fail!: (error: Error) => void
 	const pending = new Promise<never>((_, reject) => {
@@ -29,14 +101,34 @@ test('holds concurrent slots across content resets and releases failed reads', a
 	})
 	const read = vi.fn(() => pending)
 	const inFlight = Array.from({ length: 16 }, () => budget.read(read))
+	const staleQueued = budget.read(read)
 	budget.setContent('updated')
-	expect(await budget.read(read)).toBeNull()
+	expect(await staleQueued).toBeNull()
+	const afterReset = budget.read(async () => sample)
 	expect(read).toHaveBeenCalledTimes(16)
 	fail(new Error('Asset unavailable'))
 	expect(await Promise.all(inFlight)).toEqual(
 		Array.from({ length: 16 }, () => null),
 	)
-	expect(await budget.read(async () => sample)).toBe(sample)
+	expect(await afterReset).toBe(sample)
+})
+
+test('cancels queued reads when cleared', async () => {
+	const budget = createHtmlPreviewAssetBudget('original')
+	let finish!: (value: typeof sample) => void
+	const pending = new Promise<typeof sample>((resolve) => {
+		finish = resolve
+	})
+	const inFlight = Array.from({ length: 16 }, () => budget.read(() => pending))
+	const queuedRead = vi.fn(async () => sample)
+	const queued = budget.read(queuedRead)
+	budget.clear()
+	expect(await queued).toBeNull()
+	expect(queuedRead).not.toHaveBeenCalled()
+	finish(sample)
+	expect(await Promise.all(inFlight)).toEqual(
+		Array.from({ length: 16 }, () => sample),
+	)
 })
 
 function mockAsset(body: BodyInit | null, contentLength?: string) {
