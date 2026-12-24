@@ -29,7 +29,6 @@ type Pull = {
 	isDraft: boolean
 	isCrossRepository: boolean
 	baseRefName: string
-	baseRefOid: string
 	headRefOid: string
 	mergeStateStatus: string
 	reviewDecision: string
@@ -46,9 +45,26 @@ type Pull = {
 	}>
 }
 const fields =
-	'state,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefOid,mergeStateStatus,reviewDecision,reviews,statusCheckRollup'
-const pull = (pr: number) =>
-	gh<Pull>(['pr', 'view', String(pr), '--repo', repository, '--json', fields])
+	'state,isDraft,isCrossRepository,baseRefName,headRefOid,mergeStateStatus,reviewDecision,reviews,statusCheckRollup'
+async function pull(pr: number) {
+	// The PR's baseRefOid can stay on an earlier commit even after GitHub
+	// rebuilds the test merge. Compare the projection to the live main ref.
+	const [details, main] = await Promise.all([
+		gh<Pull>([
+			'pr',
+			'view',
+			String(pr),
+			'--repo',
+			repository,
+			'--json',
+			fields,
+		]),
+		github<{ object: { sha: string } }>(
+			`/repos/${repository}/git/ref/heads/main`,
+		),
+	])
+	return { ...details, mainSha: main.object.sha }
+}
 
 export async function frozen() {
 	const refs = await github<Array<{ ref: string }>>(
@@ -60,7 +76,7 @@ export async function frozen() {
 }
 
 export function reviewState(
-	pr: Pull,
+	pr: Pull & { mainSha: string },
 	expected: { head: string; base: string },
 	highRisk: boolean,
 ) {
@@ -71,7 +87,7 @@ export function reviewState(
 		pr.baseRefName !== 'main'
 	)
 		return 'Use an open, same-repository PR to main.'
-	if (pr.headRefOid !== expected.head || pr.baseRefOid !== expected.base)
+	if (pr.headRefOid !== expected.head || pr.mainSha !== expected.base)
 		return 'Head or main changed. Refresh the merge and checks.'
 	if (
 		pr.reviewDecision === 'CHANGES_REQUESTED' ||
@@ -162,17 +178,9 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		['tools/check-migration-prefix-against-main.ts', inputs.base],
 		{ cwd, stdio: 'pipe' },
 	)
-	const [after, freeze, main] = await Promise.all([
-		pull(pr),
-		frozen(),
-		github<{ object: { sha: string } }>(
-			`/repos/${repository}/git/ref/heads/main`,
-		),
-	])
+	const [after, freeze] = await Promise.all([pull(pr), frozen()])
 	assertCurrent(cwd, inputs)
 	if (freeze) return blocked('Production merges are frozen.')
-	if (main.object.sha !== inputs.base)
-		return blocked('Main moved during verification.')
 	const changed = reviewState(after, inputs, highRisk)
 	if (changed) return blocked(changed)
 	return {

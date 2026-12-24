@@ -111,14 +111,16 @@ test('direct checks need evidence for the same healthy release that is still ser
 	).rejects.toThrow('rollback')
 })
 
-test('the current approval must belong to the current PR head', () => {
+test('readiness uses the live main ref and requires approval on the exact PR head', () => {
 	const pr = {
 		state: 'OPEN',
 		isDraft: false,
 		isCrossRepository: false,
 		baseRefName: 'main',
 		headRefOid: head,
-		baseRefOid: base,
+		// A stale PR snapshot can coexist with a refreshed test merge.
+		baseRefOid: merge,
+		mainSha: base,
 		mergeStateStatus: 'CLEAN',
 		reviewDecision: 'APPROVED',
 		reviews: [
@@ -137,7 +139,7 @@ test('the current approval must belong to the current PR head', () => {
 	)
 	for (const override of [
 		{ headRefOid: base },
-		{ baseRefOid: merge },
+		{ mainSha: merge, baseRefOid: base },
 		{ mergeStateStatus: 'DIRTY' },
 		{ isDraft: true },
 		{ isCrossRepository: true },
