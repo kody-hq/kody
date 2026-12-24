@@ -464,9 +464,29 @@ export function Participants({
 										size={32}
 										online={live ? online && !stopped : undefined}
 									/>
-									<Stack gap="xs" css={{ flex: 1, minWidth: 0 }}>
+									<Stack
+										gap="xs"
+										css={{
+											flex: 1,
+											minWidth: 0,
+											// On touch a name is one line tall but keeps its 36px
+											// target, so the three lines sit together.
+											'@media (any-pointer: coarse)': {
+												'& button': {
+													position: 'relative',
+													minHeight: 0,
+													'&::after': {
+														content: '""',
+														position: 'absolute',
+														insetInline: 0,
+														insetBlock: 'calc((1lh - 2.25rem) / 2)',
+													},
+												},
+											},
+										}}
+									>
 										<Inline gap="xs">
-											<strong>
+											<strong css={{ fontSize: typography.fontSize.base }}>
 												<MentionName actor={actor} />
 											</strong>
 											{mine ? <span css={muted}>(you)</span> : null}
