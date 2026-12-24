@@ -17,6 +17,7 @@ import { keyframes, type CSSObject } from '@emotion/react'
 import {
 	documentDeepLinkFocus,
 	recordHighlightMs,
+	revealCreateRecord,
 	revealDeepLinkedRecord,
 } from './record-deep-link.ts'
 import {
@@ -1087,6 +1088,13 @@ export function RecordTable(props: RecordTableProps) {
 										key={`${row.id}-record`}
 										id={recordRowId}
 										data-record-row="true"
+										// The function itself, so the ref is stable and the form
+										// is revealed once, when it mounts.
+										ref={
+											row.id === recordTableCreateId
+												? revealCreateRecord
+												: undefined
+										}
 										css={recordRowCss}
 									>
 										<td colSpan={colSpan}>{props.record}</td>
