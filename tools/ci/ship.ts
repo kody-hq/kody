@@ -185,6 +185,7 @@ async function main() {
 			at: result.verifiedAt,
 			pr,
 			target: result.target,
+			mergeCommit: result.merge,
 			commit: result.commit,
 			tree: result.tree,
 			apiCommit: result.apiCommit,

@@ -221,6 +221,39 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
 
+test.each([true, false])(
+	'checking newer builds days later preserves the original deploy duration (synced=$0)',
+	(synced) => {
+		const events = [
+			...(synced ? [{ kind: 'merged', commit: merge, at: iso(2) }] : []),
+			{ kind: 'deploy-started', commit: merge, at: iso(20) },
+			{ kind: 'released', commit: merge, at: iso(50) },
+			{ kind: 'api-released', commit: merge, at: iso(58) },
+		]
+		expect(summarizeTrip(events).productionMs).toBe(38_000)
+		const later = [
+			{ kind: 'api-released', commit: base, at: iso(86_400) },
+			{ kind: 'released', commit: head, at: iso(172_800) },
+			{
+				kind: 'live',
+				mergeCommit: merge,
+				commit: head,
+				apiCommit: base,
+				at: iso(172_804),
+			},
+		]
+		expect(summarizeTrip([...events, ...later])).toMatchObject({
+			productionMs: 38_000,
+			pageCheckMs: 4000,
+		})
+		// A site tuple alone cannot complete a mixed release.
+		expect(summarizeTrip([...events.slice(0, -1), ...later])).toMatchObject({
+			productionMs: (172_800 - 20) * 1000,
+			pageCheckMs: 4000,
+		})
+	},
+)
+
 test.each([
 	{ site: head, api: head, siteAt: 50, end: 66 },
 	{ site: head, api: base, siteAt: 50, end: 66 },
@@ -231,9 +264,10 @@ test.each([
 		using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-superseded-'))
 		const journal = () => eventsFor(tmp.path, 'superseded')
 		const details = { ...pull, merged_at: iso(10) }
-		journal().record({ kind: 'api-released', commit: merge, at: iso(15) })
+		journal().record({ kind: 'api-released', commit: tree, at: iso(15) })
 		journal().record({
 			kind: 'live',
+			mergeCommit: merge,
 			commit: site,
 			apiCommit: api,
 			at: iso(90),

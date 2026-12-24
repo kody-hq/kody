@@ -28,9 +28,18 @@ export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 	const request = first('request')
 	const merge = first('merged')
 	const live = first('live')
-	const productionEnd = live
-		? servingRelease(events, live)
-		: (first('api-released') ?? first('released'))
+	const serving = live && servingRelease(events, live)
+	// A later verification may see days of unrelated releases. Keep the first
+	// complete deploy of the PR, even when a newer build is now serving it.
+	const mergeCommit = merge?.commit ?? live?.mergeCommit
+	const original = events.filter((e) =>
+		mergeCommit ? e.commit === mergeCommit : !live,
+	)
+	const needsApi = live?.target === 'api' || !!live?.apiCommit
+	const productionEnd =
+		original.find((e) => e.kind === 'api-released') ??
+		original.find((e) => e.kind === 'released' && (!needsApi || e.apiCommit)) ??
+		serving
 	const ready = events.findLast(
 		(e) =>
 			['ready', 'blocked', 'checking'].includes(e.kind) &&
@@ -76,7 +85,7 @@ export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 		mainActiveMs: main?.activeMs ?? null,
 		mainUnoccupiedMs: main?.unoccupiedMs ?? null,
 		mainReused: main?.reused ?? null,
-		pageCheckMs: elapsed(productionEnd, live),
+		pageCheckMs: elapsed(serving, live),
 		notificationMs: elapsed(live, first('notified')),
 		mainWaitMs: elapsed(merge, first('main-started')),
 		deployQueueMs: elapsed(first('deploy-created'), first('deploy-started')),
