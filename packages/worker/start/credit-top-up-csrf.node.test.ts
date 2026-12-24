@@ -55,7 +55,7 @@ test.each([
 		const result = await server({
 			request,
 			pathname: new URL(request.url).pathname,
-			context: undefined,
+			context: { nonce: '' },
 			handlerType,
 			next: next as Parameters<typeof server>[0]['next'],
 		})

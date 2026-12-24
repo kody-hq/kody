@@ -43,7 +43,7 @@ test.each(['/account/usage', '/@example/-/usage'])(
 			const result = await server({
 				request,
 				pathname,
-				context: undefined,
+				context: { nonce: '' },
 				handlerType: 'router',
 				next: next as Parameters<typeof server>[0]['next'],
 			})
