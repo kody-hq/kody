@@ -4,6 +4,10 @@ import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
 import { useState } from 'react'
 import type { FileMetadata } from '#universal/files.ts'
+import {
+	workspaceDirectoryMediaType,
+	workspacePageMediaType,
+} from '#universal/workspace-media-types.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { readFileMovePreview } from '#start/server/file-collaboration'
 import { Input, Select } from '../components/input.tsx'
@@ -119,6 +123,18 @@ export function FileActionDialog({
 					<Input
 						autoFocus
 						aria-label="New name"
+						// Typing replaces the name and keeps the extension, and a long
+						// name shows its start instead of its end.
+						onFocus={(event) => {
+							const input = event.currentTarget
+							const extension = input.value.lastIndexOf('.')
+							input.setSelectionRange(
+								0,
+								extension > 0 ? extension : input.value.length,
+								'backward',
+							)
+							input.scrollLeft = 0
+						}}
 						value={name}
 						maxLength={200}
 						onChange={(event) => setName(event.target.value)}
@@ -142,8 +158,10 @@ export function FileActionDialog({
 					</Select>
 				) : (
 					<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
-						Move “{item.name}” and its contents to trash? You can restore them
-						later.
+						{item.mediaType === workspaceDirectoryMediaType ||
+						item.mediaType === workspacePageMediaType
+							? `Move “${item.name}” and everything inside it to trash? You can restore it later.`
+							: `Move “${item.name}” to trash? You can restore it later.`}
 					</p>
 				)}
 				{action === 'move' && collaborationEnabled && (
