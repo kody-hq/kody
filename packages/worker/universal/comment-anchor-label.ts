@@ -6,7 +6,11 @@ export function commentAnchorLabel(anchor: CommentAnchor): string {
 		case 'audio':
 			return videoTime(anchor.timeMs, true)
 		case 'image':
-			return 'Image pin'
+			return anchor.imagePath
+				? anchor.imagePath
+				: anchor.elementId
+					? `#${anchor.elementId}`
+					: 'Image pin'
 		case 'json':
 			return anchor.pointer || 'JSON root'
 		case 'csv':

@@ -591,3 +591,261 @@ for (const hasAssets of [false, true]) {
 		])
 	})
 }
+
+for (const hasAssets of [false, true]) {
+	test(`HTML preview spot comments track element id, image path, scroll, resize, and reload (hasAssets=${hasAssets})`, async ({
+		page,
+	}) => {
+		const wrapper = htmlPreviewBootstrap('https://kody.test')
+		const pngBytes = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+			'base64',
+		)
+		const content = `<!doctype html><meta charset="utf-8"><style>
+			body { margin: 0; font: 14px sans-serif; }
+			#review-section { margin: 20px; width: 400px; height: 120px; background: #eef; }
+			#spacer { height: 260px; }
+			#shot-card { margin: 20px; width: 320px; }
+			#shot-card img { display: block; width: 200px; height: 100px; background: #ddd; }
+		</style>
+		<section id="review-section"><p>Review body</p></section>
+		<div id="spacer"></div>
+		<figure id="shot-card"><img id="shot-img" src="screenshots/hero.png" alt="Hero"></figure>
+		<div style="height: 800px"></div>
+		<script>
+			// Forged unprompted spot pick on load must be ignored by trusted parent
+			addEventListener('load', () => {
+				parent.postMessage({ type: 'kody-preview-spot-pick', x: 0.1, y: 0.1, elementId: 'forged' }, '*');
+			});
+		</script>`
+
+		await page.route('https://kody.test/**', (route) => {
+			const path = new URL(route.request().url()).pathname
+			if (path === '/')
+				return route.fulfill({
+					contentType: 'text/html; charset=utf-8',
+					body: `<!doctype html><meta charset="utf-8"><body style="margin:0">
+						<div id="stage" style="position:relative;width:600px;height:320px">
+							<iframe title="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/wrapper" style="width:100%;height:100%;border:0;display:block"></iframe>
+							<div id="overlay" style="position:absolute;inset:0;overflow:hidden;pointer-events:none"></div>
+						</div>
+						<script>
+							const frame = document.querySelector('iframe');
+							const overlay = document.getElementById('overlay');
+							const png = new Uint8Array(${JSON.stringify(Array.from(pngBytes))});
+							window.__picks = [];
+							window.__contextPicks = [];
+							window.__pins = [];
+							window.__pinMode = false;
+							window.__positions = {};
+							window.__syncConfig = () => {
+								frame.contentWindow.postMessage({
+									type: 'kody-preview-spot-config',
+									enabled: true,
+									pinMode: window.__pinMode,
+									pins: window.__pins,
+								}, '*');
+							};
+							window.__setPinMode = (enabled) => {
+								window.__pinMode = enabled;
+								window.__syncConfig();
+							};
+							window.__reloadPreview = () => {
+								frame.contentWindow.postMessage({
+									type: 'kody-html-preview',
+									hasAssets: ${hasAssets},
+									content: ${JSON.stringify(content).replaceAll('<', '\\u003c')},
+								}, '*');
+							};
+							window.addEventListener('message', (event) => {
+								if (event.source !== frame.contentWindow || event.origin !== 'null') return;
+								const data = event.data;
+								if (data?.type === 'kody-preview-asset' && data.path === 'screenshots/hero.png') {
+									const bytes = png.slice().buffer;
+									frame.contentWindow.postMessage({ type: 'kody-preview-asset-response', id: data.id, ok: true, bytes, mediaType: 'image/png' }, '*', [bytes]);
+									return;
+								}
+								if (data?.type === 'kody-preview-spot-pick') {
+									if (!window.__pinMode || !navigator.userActivation?.isActive) return;
+									const id = 'pin-' + (window.__picks.length + 1);
+									const pick = { id, x: data.x, y: data.y, elementId: data.elementId, imagePath: data.imagePath };
+									window.__picks.push(pick);
+									window.__pins.push(pick);
+									window.__syncConfig();
+									return;
+								}
+								if (data?.type === 'kody-preview-spot-contextmenu') {
+									if (!navigator.userActivation?.isActive) return;
+									window.__contextPicks.push({ x: data.x, y: data.y, elementId: data.elementId, imagePath: data.imagePath });
+									return;
+								}
+								if (data?.type === 'kody-preview-pin-positions' && Array.isArray(data.positions)) {
+									overlay.innerHTML = '';
+									window.__positions = {};
+									for (const pos of data.positions) {
+										window.__positions[pos.id] = pos;
+										if (!pos.visible) continue;
+										const el = document.createElement('button');
+										el.dataset.pinId = pos.id;
+										el.style.position = 'absolute';
+										el.style.left = pos.left + 'px';
+										el.style.top = pos.top + 'px';
+										el.textContent = pos.id;
+										overlay.appendChild(el);
+									}
+								}
+							});
+							frame.addEventListener('load', () => {
+								window.__reloadPreview();
+								window.__syncConfig();
+							});
+						</script>
+					</body>`,
+				})
+			if (path === '/wrapper')
+				return route.fulfill({
+					contentType: 'text/html; charset=utf-8',
+					headers: { 'Content-Security-Policy': htmlPreviewCsp },
+					body: wrapper,
+				})
+			return route.abort()
+		})
+
+		await page.goto('https://kody.test/')
+		const doc = page
+			.frameLocator('iframe[title="preview"]')
+			.frameLocator('iframe')
+		await expect(doc.locator('#review-section')).toBeVisible()
+		await page.waitForTimeout(150)
+
+		type SpotPick = {
+			id?: string
+			x: number
+			y: number
+			elementId?: string
+			imagePath?: string
+		}
+		type SpotWindow = Window & {
+			__picks: Array<SpotPick>
+			__contextPicks: Array<SpotPick>
+			__positions: Record<
+				string,
+				{ id: string; left: number; top: number; visible: boolean }
+			>
+			__reloadPreview: () => void
+			__setPinMode: (enabled: boolean) => void
+		}
+
+		// Forged unprompted spot pick on load must be ignored when pin mode is off
+		expect(
+			await page.evaluate(() => (window as unknown as SpotWindow).__picks),
+		).toEqual([])
+
+		// Enable pin mode and click center of #review-section
+		await page.evaluate(() =>
+			(window as unknown as SpotWindow).__setPinMode(true),
+		)
+		await doc.locator('#review-section').click({ position: { x: 100, y: 60 } })
+		await expect
+			.poll(() =>
+				page.evaluate(() => (window as unknown as SpotWindow).__picks.length),
+			)
+			.toBe(1)
+		const firstPick = await page.evaluate(
+			() => (window as unknown as SpotWindow).__picks[0]!,
+		)
+		expect(firstPick.elementId).toBe('review-section')
+		expect(firstPick.imagePath).toBeUndefined()
+		expect(firstPick.x).toBeCloseTo(0.25, 1)
+		expect(firstPick.y).toBeCloseTo(0.5, 1)
+
+		// Scroll down to image and click a spot on the image
+		await doc.locator('#shot-img').scrollIntoViewIfNeeded()
+		await doc.locator('#shot-img').click({ position: { x: 100, y: 50 } })
+		await expect
+			.poll(() =>
+				page.evaluate(() => (window as unknown as SpotWindow).__picks.length),
+			)
+			.toBe(2)
+		const imagePick = await page.evaluate(
+			() => (window as unknown as SpotWindow).__picks[1]!,
+		)
+		expect(imagePick.elementId).toBe('shot-img')
+		expect(imagePick.imagePath).toBe('screenshots/hero.png')
+		expect(imagePick.x).toBeCloseTo(0.5, 1)
+		expect(imagePick.y).toBeCloseTo(0.5, 1)
+
+		// Right-click also reports spot metadata
+		await doc
+			.locator('#shot-img')
+			.click({ button: 'right', position: { x: 40, y: 20 } })
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() => (window as unknown as SpotWindow).__contextPicks.length,
+				),
+			)
+			.toBe(1)
+		const ctxPick = await page.evaluate(
+			() => (window as unknown as SpotWindow).__contextPicks[0]!,
+		)
+		expect(ctxPick.elementId).toBe('shot-img')
+		expect(ctxPick.imagePath).toBe('screenshots/hero.png')
+
+		// Pin position matches image center before scroll
+		const imgBoxBefore = await doc.locator('#shot-img').boundingBox()
+		expect(imgBoxBefore).not.toBeNull()
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() => (window as unknown as SpotWindow).__positions['pin-2']?.top,
+				),
+			)
+			.toBeCloseTo(imgBoxBefore!.y + imgBoxBefore!.height / 2, 0)
+
+		// Pin moves accurately when scrolling the preview
+		await doc.locator('body').evaluate(() => window.scrollBy(0, 60))
+		const imgBoxAfterScroll = await doc.locator('#shot-img').boundingBox()
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() => (window as unknown as SpotWindow).__positions['pin-2']?.top,
+				),
+			)
+			.toBeCloseTo(imgBoxAfterScroll!.y + imgBoxAfterScroll!.height / 2, 0)
+
+		// Pin stays aligned after resizing the preview stage
+		await page.evaluate(() => {
+			const stage = document.getElementById('stage')!
+			stage.style.width = '480px'
+			stage.style.height = '260px'
+		})
+		const imgBoxAfterResize = await doc.locator('#shot-img').boundingBox()
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() => (window as unknown as SpotWindow).__positions['pin-2']?.left,
+				),
+			)
+			.toBeCloseTo(imgBoxAfterResize!.x + imgBoxAfterResize!.width / 2, 0)
+
+		// Pin reappears in the right place after reloading the preview
+		await page.evaluate(() =>
+			(window as unknown as SpotWindow).__reloadPreview(),
+		)
+		await expect(doc.locator('#review-section')).toBeVisible()
+		const sectionBoxAfterReload = await doc
+			.locator('#review-section')
+			.boundingBox()
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() => (window as unknown as SpotWindow).__positions['pin-1']?.top,
+				),
+			)
+			.toBeCloseTo(
+				sectionBoxAfterReload!.y + sectionBoxAfterReload!.height / 2,
+				0,
+			)
+	})
+}

@@ -89,6 +89,9 @@ export const htmlPreviewLoader = String.raw`
 		]) {
 			for (const node of parsed.querySelectorAll(selector)) {
 				const value = node.getAttribute(attr);
+				if (attr === 'src' && node.localName === 'img' && relative(value)) {
+					node.setAttribute('data-kody-asset-path', value);
+				}
 				work.push((async () => {
 					const url = attr === 'srcset' ? await srcsetUrls(value) : await assetUrl(value, attr === 'href');
 					if (url) node.setAttribute(attr, url);
