@@ -209,12 +209,14 @@ function MessageHeading({
 						{mine ? <span css={{ ...muted, flex: 'none' }}>(you)</span> : null}
 					</Inline>
 					<Badge
+						data-message-meta=""
 						tone={agent ? 'accent' : 'neutral'}
 						title={actorDetails(actor)}
 					>
 						{agent ? 'Agent' : 'Human'}
 					</Badge>
 					<time
+						data-message-meta=""
 						title={at}
 						dateTime={at}
 						css={{ ...muted, fontSize: typography.fontSize.xs }}
@@ -570,6 +572,16 @@ export const Message = memo(function Message({
 							opacity: 0,
 							pointerEvents: 'none',
 						},
+					// The actions float over the end of the heading. They carry
+					// the time, so hide the copy and badge they would half cover.
+					...(editing
+						? {}
+						: {
+								'&:is(:hover, :focus-within, [data-choosing]) [data-message-meta]':
+									{
+										visibility: 'hidden',
+									},
+							}),
 				},
 			}}
 		>
@@ -644,19 +656,20 @@ export const Message = memo(function Message({
 					}}
 					gap="xs"
 				>
-					{grouped ? (
-						<time
-							dateTime={message.at}
-							title={message.at}
-							css={{
-								...muted,
-								fontSize: typography.fontSize.xs,
-								paddingInline: spacing.xs,
-							}}
-						>
-							{time}
-						</time>
-					) : null}
+					{/* A touch row keeps the time in its heading. */}
+					<time
+						dateTime={message.at}
+						title={message.at}
+						css={{
+							...muted,
+							display: grouped ? undefined : 'none',
+							fontSize: typography.fontSize.xs,
+							paddingInline: spacing.xs,
+							[finePointer]: { display: 'inline' },
+						}}
+					>
+						{time}
+					</time>
 					{edit ? (
 						<Button
 							variant="ghost"
@@ -673,19 +686,7 @@ export const Message = memo(function Message({
 								setDeleting(message)
 							}}
 						>
-							<svg
-								aria-hidden="true"
-								width="16"
-								height="16"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.8"
-								strokeLinecap="round"
-								strokeLinejoin="round"
-							>
-								<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
-							</svg>
+							{chatIcon('trash', 16)}
 						</Button>
 					) : null}
 					{edit ? (

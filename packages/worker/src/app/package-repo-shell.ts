@@ -40,5 +40,6 @@ export async function buildPackageRepoShell(
 		viewerCanManageAccess: page.viewerCanManageAccess,
 		viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
 		openMergeRequestCount: page.openMergeRequestCount,
+		hasPackage: page.hasPackage,
 	}
 }

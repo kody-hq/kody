@@ -164,6 +164,9 @@ export function MessageSheet({
 							copy(text),
 						)
 					: null}
+				{row(renderIcon('link', { size: '18px' }), 'Copy link', () =>
+					copy(href()),
+				)}
 				{onDelete ? (
 					<Button
 						variant="ghost"
@@ -173,12 +176,10 @@ export function MessageSheet({
 							onDelete()
 						}}
 					>
+						{chatIcon('trash')}
 						Delete message
 					</Button>
 				) : null}
-				{row(renderIcon('link', { size: '18px' }), 'Copy link', () =>
-					copy(href()),
-				)}
 			</Stack>
 		</Dialog>
 	)

@@ -3,6 +3,11 @@
 import { Badge } from '../components/badge.tsx'
 import type { CSSProperties, ReactNode } from 'react'
 import { SiteLink } from './site-link.tsx'
+import { CopyTextButton } from './copy-text-button.tsx'
+import {
+	buildRepositoryStartPrompt,
+	repositoryCloneUrl,
+} from '#universal/repository-create.ts'
 import type { PublicCommunityListing } from '#universal/community-public-types.ts'
 import { communityPackageCategoryCopy } from '#universal/community-categories.ts'
 import { buildCommunityIndexHref } from '#universal/community-search.ts'
@@ -59,6 +64,8 @@ export type CommunityDetailContentProps = {
 	packageShaped?: boolean
 	iconUrl?: string | null
 	openMergeRequestCount?: number
+	/** Site origin, for the plain repo clone address. */
+	origin?: string
 }
 
 export function CommunityDetailContent(props: CommunityDetailContentProps) {
@@ -79,6 +86,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 		packageShaped,
 		iconUrl,
 		openMergeRequestCount,
+		origin,
 		children,
 	} = props
 	const markUrl = listing?.iconUrl ?? iconUrl ?? null
@@ -127,7 +135,9 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 
 				{showPlainRepoOwnerHints
 					? renderPlainRepoOwnerHints({
+							username,
 							kodyId,
+							origin,
 							packageShaped: packageShaped === true,
 						})
 					: null}
@@ -280,14 +290,24 @@ function buildPromoteToPackagePrompt(kodyId: string) {
 }
 
 /**
- * Plain repos have no public smart-HTTP clone URL (that lane is packages /
- * listings only). Owners mint a short-lived Artifacts remote via MCP.
- * Promote is MCP/Open API only — no website mutate endpoint.
+ * Plain repos clone and push at `/@owner/name.git` once git holds a Kody
+ * credential (docs/guides/auth-setup-git.md); only anonymous reads are
+ * refused. The page cannot tell an empty repo from a filled one, so the way
+ * in is always shown to its owner. Promote is MCP/Open API only — no website
+ * mutate endpoint.
  */
 function renderPlainRepoOwnerHints(input: {
+	username: string
 	kodyId: string
+	origin?: string
 	packageShaped: boolean
 }) {
+	const repository = input.origin
+		? { origin: input.origin, owner: input.username, name: input.kodyId }
+		: null
+	const cloneCommand = repository
+		? `git clone ${repositoryCloneUrl(repository)}`
+		: null
 	return (
 		<section
 			data-rise
@@ -321,10 +341,31 @@ function renderPlainRepoOwnerHints(input: {
 					</div>
 				</details>
 			) : null}
+			{repository && cloneCommand ? (
+				<div css={plainRepoCloneRowCss}>
+					<code data-testid="plain-repo-clone-command" css={plainRepoCloneCss}>
+						{cloneCommand}
+					</code>
+					<CopyTextButton
+						variant="chip"
+						value={cloneCommand}
+						title="Copy clone command"
+						ariaLabel="Copy clone command"
+					/>
+					<CopyTextButton
+						variant="secondary"
+						size="sm"
+						value={buildRepositoryStartPrompt({
+							...repository,
+							existing: true,
+						})}
+						idleLabel="Copy prompt for your agent"
+					/>
+				</div>
+			) : null}
 			<p data-testid="plain-repo-git-remote-hint" css={plainRepoHintTextCss}>
-				Clone or push with a short-lived remote from{' '}
-				<code>repoGetGitRemote</code> (plain repos are not on public{' '}
-				<code>.git</code> smart HTTP).
+				Run <code>npx @kodycodes/cli@latest auth setup-git</code> once so git
+				can sign in to Kody. Pushes to <code>main</code> go live right away.
 			</p>
 		</section>
 	)
@@ -334,6 +375,19 @@ const plainRepoHintsCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	gap: spacing.sm,
+}
+
+const plainRepoCloneRowCss = {
+	display: 'flex',
+	flexWrap: 'wrap' as const,
+	alignItems: 'center',
+	gap: spacing.sm,
+}
+
+const plainRepoCloneCss = {
+	font: '500 0.84rem/1.4 ui-monospace, "SF Mono", Menlo, monospace',
+	color: colors.text,
+	overflowWrap: 'anywhere' as const,
 }
 
 const plainRepoPromoteCss = {

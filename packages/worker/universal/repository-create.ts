@@ -65,6 +65,8 @@ export function buildRepositoryStartPrompt(input: {
 	origin: string
 	owner: string
 	name: string
+	/** The repository page cannot tell whether anything was pushed yet. */
+	existing?: boolean
 }): string {
 	const ref = `@${input.owner}/${input.name}`
 	const cloneUrl = repositoryCloneUrl(input)
@@ -76,7 +78,9 @@ export function buildRepositoryStartPrompt(input: {
 		orgScopedKodyCommand(`npx @kodycodes/cli@latest ${args}`, input.owner)
 	return orgScopedAgentPrompt(
 		[
-			`You're working in my Kody repository ${ref}. It's new, empty, and private.`,
+			input.existing
+				? `You're working in my Kody repository ${ref}.`
+				: `You're working in my Kody repository ${ref}. It's new, empty, and private.`,
 			'',
 			'With a shell and git (Node 22.19 or newer):',
 			`1. Sign in with \`${command('login')}\`, then run \`npx @kodycodes/cli@latest auth setup-git\` once so git can use my Kody credentials.`,

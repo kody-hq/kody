@@ -5,6 +5,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as AccessCompileModule from '#worker/authorization/access-compile.ts'
 import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
+import { buildRepositoryStartPrompt } from '#universal/repository-create.ts'
 
 const state = vi.hoisted(() => ({
 	organizations: [] as Array<{
@@ -297,4 +298,16 @@ test('unexpected failures are not swallowed', async () => {
 	await expect(
 		createWebsiteRepository({ ...context(), ownerSlug: 'jane', name: 'notes' }),
 	).rejects.toThrow('D1 down')
+})
+
+test('the repository page prompt makes no claim that the repository is empty', () => {
+	const prompt = buildRepositoryStartPrompt({
+		origin: 'https://kody.test',
+		owner: 'jane',
+		name: 'notes',
+		existing: true,
+	})
+	expect(prompt).toContain("You're working in my Kody repository @jane/notes.")
+	expect(prompt).not.toContain('new, empty')
+	expect(prompt).toContain('git clone https://kody.test/@jane/notes.git')
 })

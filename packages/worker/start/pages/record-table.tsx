@@ -103,9 +103,23 @@ export type RecordTableColumn = {
 	primary?: boolean
 	/**
 	 * Column width, for example `'30%'`. The layout is fixed, so columns
-	 * without one share what is left evenly.
+	 * without one share what is left evenly. A `rem` width also replaces the
+	 * 10rem the column otherwise adds to the table's minimum width, so short
+	 * columns (a status, a duration) let a wide table fit without scrolling.
 	 */
 	width?: string
+}
+
+const defaultColumnMinRem = 10
+
+/** Below this the table scrolls sideways instead of squeezing its columns. */
+function tableMinWidthRem(columns: Array<Pick<RecordTableColumn, 'width'>>) {
+	let total = 0
+	for (const column of columns) {
+		const rem = /^(\d+(?:\.\d+)?)rem$/.exec(column.width ?? '')
+		total += rem ? Number(rem[1]) : defaultColumnMinRem
+	}
+	return Math.max(24, total)
 }
 
 export type RecordTableRow = {
@@ -489,6 +503,10 @@ const primaryCellCss: CSSObject = {
 const rowLinkCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
+	// Bound the link to its cell so a clamped label inside it ellipsizes
+	// instead of painting over the next column.
+	maxWidth: '100%',
+	minWidth: 0,
 	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',
@@ -896,7 +914,7 @@ export function RecordTable(props: RecordTableProps) {
 				aria-rowcount={virtualMode ? rows.length + 1 : undefined}
 				css={[
 					tableCss,
-					!stacked && { minWidth: `${Math.max(24, columns.length * 10)}rem` },
+					!stacked && { minWidth: `${tableMinWidthRem(columns)}rem` },
 				]}
 			>
 				<thead>
