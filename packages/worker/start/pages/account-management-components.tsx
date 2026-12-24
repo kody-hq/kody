@@ -278,6 +278,11 @@ export function ShellNavigation({
 		rail.groups,
 		workSelected ? undefined : pageNavigation?.item,
 	)
+	const pageTitle = useMatches({
+		select: (matches) =>
+			matches.at(-1)?.meta?.find((entry) => typeof entry?.title === 'string')
+				?.title,
+	})
 	return (
 		<div
 			data-account-navigation
@@ -296,6 +301,7 @@ export function ShellNavigation({
 				// keep the drawer copy so narrow viewports still get a switcher.
 				workspaceSwitcherPlacement={shellRail ? 'drawer' : 'both'}
 				label={admin ? 'Admin sections' : rail.label}
+				currentFallback={pageTitle}
 				heading={admin || shellRail ? undefined : rail.heading}
 				groups={
 					admin

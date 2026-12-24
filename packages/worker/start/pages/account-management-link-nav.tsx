@@ -80,6 +80,11 @@ type AccountManagementLinkNavProps = {
 	 */
 	workspaceSwitcherPlacement?: 'both' | 'rail' | 'drawer'
 	groups: Array<AccountManagementLinkNavGroup>
+	/**
+	 * Names the open page in the phone menu bar when no link is selected,
+	 * such as Settings in a personal organization, which has no rail link.
+	 */
+	currentFallback?: string
 }
 
 type AccountManagementInlineLinkNavProps = {
@@ -666,9 +671,11 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 	const target = guide?.step?.target
 	const closeOnNavigation = useCloseOnNavigation(closeDetails)
 	{
-		const current = props.groups
-			.flatMap((group) => group.items)
-			.find((item) => item.active)
+		const current =
+			props.groups
+				.flatMap((group) => group.items)
+				.find((item) => item.active) ??
+			(props.currentFallback ? { label: props.currentFallback } : undefined)
 		const switcherPlacement = props.workspaceSwitcherPlacement ?? 'both'
 		const showRailSwitcher =
 			Boolean(props.workspaceSwitcher) &&
