@@ -12,7 +12,7 @@ lastVerified: 2026-08
 # Connect Notion
 
 Open
-[Connect Notion](https://kody.codes/connect/oauth?provider=notion-platform&platform=notion-platform)
+[Connect Notion](/connect/oauth?provider=notion-platform&platform=notion-platform)
 to use Kody's built-in app. Choose your Kody workspace, continue to Notion,
 check the Notion workspace and select the pages you want to share. Child pages
 inherit access. Return to Kody and [verify the connection](#verify).
@@ -24,10 +24,9 @@ The built-in link works when Kody has published and enabled the Notion app. If
 you see a form for a client ID, use an internal connection token (Lane A) or
 your own public OAuth connection (Lane B) below.
 
-To change which pages you share, open
-[Connect an account](https://kody.codes/connect/oauth) and reconnect the
-existing Notion account. The steps below are for creating a separate connection
-in your own Notion developer account.
+To change which pages you share, open [Connect an account](/connect/oauth) and
+reconnect the existing Notion account. The steps below are for creating a
+separate connection in your own Notion developer account.
 
 ## Before you start
 

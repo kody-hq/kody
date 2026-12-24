@@ -30,11 +30,11 @@ integration or an MCP connection.
 
 ## Connect a hosted MCP server
 
-Open [Integrations](https://kody.codes/account/integrations) and find **Tools
-hosted by providers**. Select a provider or follow a link below. The links open
-your personal workspace. To connect tools for a team, select its workspace in
-the workspace switcher. Check the workspace in the heading, the server address
-and the permissions before you choose **Add server**. These connections use the
+Open [Integrations](/account/integrations) and find **Tools hosted by
+providers**. Select a provider or follow a link below. The links open your
+personal workspace. To connect tools for a team, select its workspace in the
+workspace switcher. Check the workspace in the heading, the server address and
+the permissions before you choose **Add server**. These connections use the
 provider’s sign-in page. You don’t need a bearer token or a developer account.
 
 By default, tools are available to packages and agents in this workspace. To
@@ -42,47 +42,50 @@ limit access, choose specific packages under **Usage** and save before you
 authorize. Select **Authorize** and review the provider’s permissions. Cancel if
 the requested access is broader than you want.
 
+The example callbacks below use the hosted Kody origin. If you self-host, use
+your deployment’s origin with the same callback path.
+
 If you already added the address, choose **Open server** to manage it. If a
 different address uses the same name, choose **Choose another name**. Confirm
 the prefilled address and leave the bearer token empty.
 
-- [Jira and Confluence](https://kody.codes/account/mcp-servers/new?name=atlassian&url=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp).
+- [Jira and Confluence](/account/mcp-servers/new?name=atlassian&url=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp).
   Choose the site. For a lookup, clear **Write** and **Search**, expand **Read**
   and select just Jira or Confluence. If the domain is blocked, an administrator
   can add `https://kody.codes/account/mcp-servers/oauth/callback` under
   **Connectors → Atlassian MCP server** in Atlassian Administration.
-- [Tally](https://kody.codes/account/mcp-servers/new?name=tally&url=https%3A%2F%2Fapi.tally.so%2Fmcp).
+- [Tally](/account/mcp-servers/new?name=tally&url=https%3A%2F%2Fapi.tally.so%2Fmcp).
   Tally may show an unverified client warning. Check the workspace before
   granting access. Even a form lookup can request permission to read responses,
   publish forms and delete data. Cancel if you only want read access.
-- [RescueTime](https://kody.codes/account/mcp-servers/new?name=rescuetime&url=https%3A%2F%2Fwww.rescuetime.com%2Fmcp).
+- [RescueTime](/account/mcp-servers/new?name=rescuetime&url=https%3A%2F%2Fwww.rescuetime.com%2Fmcp).
   Check the permissions for your account. A daily total needs less information
   than an activity timeline. Tools can also expose team reports or start and
   stop timers. Restrict usage to packages you trust.
-- [Trello](https://kody.codes/account/mcp-servers/new?name=trello&url=https%3A%2F%2Fmcp.trello.com%2Fv1).
+- [Trello](/account/mcp-servers/new?name=trello&url=https%3A%2F%2Fmcp.trello.com%2Fv1).
   Choose the workspace. For a board lookup, leave **Read** on and turn **Write**
   off.
-- [Miro](https://kody.codes/account/mcp-servers/new?name=miro&url=https%3A%2F%2Fmcp.miro.com%2F).
+- [Miro](/account/mcp-servers/new?name=miro&url=https%3A%2F%2Fmcp.miro.com%2F).
   Check the team. The requested access includes editing boards and reading your
   profile.
-- [ClickUp](https://kody.codes/account/mcp-servers/new?name=clickup&url=https%3A%2F%2Fmcp.clickup.com%2Fmcp).
+- [ClickUp](/account/mcp-servers/new?name=clickup&url=https%3A%2F%2Fmcp.clickup.com%2Fmcp).
   Choose the workspace carefully. The server includes tools that can change
   tasks and other workspace data.
-- [monday.com](https://kody.codes/account/mcp-servers/new?name=mondaycom&url=https%3A%2F%2Fmcp.monday.com%2Fmcp).
+- [monday.com](/account/mcp-servers/new?name=mondaycom&url=https%3A%2F%2Fmcp.monday.com%2Fmcp).
   Check the account and the redirect to
   `https://kody.codes/account/mcp-servers/oauth/callback`. An administrator may
   need to approve this connector. It can read and change the boards, documents
   and workflows you can access. Cancel if you only want read access.
-- [DigitalOcean](https://kody.codes/account/mcp-servers/new?name=digitalocean&url=https%3A%2F%2Fmcp.digitalocean.com%2Fmcp).
+- [DigitalOcean](/account/mcp-servers/new?name=digitalocean&url=https%3A%2F%2Fmcp.digitalocean.com%2Fmcp).
   Choose the team and check the selected permissions. **Full access** can create
   billable resources. To list App Platform apps, choose **Custom permissions**,
   expand **app**, select only **read** and save. Check that `app: read` is the
   only permission before you authorize.
-- [Wix](https://kody.codes/account/mcp-servers/new?name=wix&url=https%3A%2F%2Fmcp.wix.com%2Fmcp).
-  Wix may identify Kody as an unverified client. Check the account and the
-  `kody.codes` domain. Even a site lookup requests permission to edit and
-  publish sites. Cancel if you only want to grant read access.
-- [Datadog US1](https://kody.codes/account/mcp-servers/new?name=datadog&url=https%3A%2F%2Fmcp.datadoghq.com%2Fv1%2Fmcp).
+- [Wix](/account/mcp-servers/new?name=wix&url=https%3A%2F%2Fmcp.wix.com%2Fmcp).
+  Wix may identify Kody as an unverified client. Check the account and your Kody
+  domain. Even a site lookup requests permission to edit and publish sites.
+  Cancel if you only want to grant read access.
+- [Datadog US1](/account/mcp-servers/new?name=datadog&url=https%3A%2F%2Fmcp.datadoghq.com%2Fv1%2Fmcp).
   For another region, use the
   [server for your Datadog site](https://docs.datadoghq.com/mcp_server/setup/).
   An administrator can add
@@ -92,7 +95,7 @@ the prefilled address and leave the bearer token empty.
   lookups and confirm the summary shows zero writes.
 
 If the server is already connected, manage it in
-[MCP servers](https://kody.codes/account/mcp-servers). You can
+[MCP servers](/account/mcp-servers). You can
 [restrict it to a saved package](./locked-mcp-server.md). If a package needs
 direct API access through `credential(key).fetch`, use
 [an OAuth connection](./oauth.md) or the credential the package requests.

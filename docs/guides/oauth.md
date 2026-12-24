@@ -10,9 +10,9 @@ category: platform
 
 # Connect an account with OAuth
 
-Open [Connect an account](https://kody.codes/connect/oauth) and sign in to Kody.
-Choose your workspace if prompted. A built-in app lets you connect without
-creating a developer account or pasting a client ID or secret.
+Open [Connect an account](/connect/oauth) and sign in to Kody. Choose your
+workspace if prompted. A built-in app lets you connect without creating a
+developer account or pasting a client ID or secret.
 
 1. Choose the service. If you see **Reconnect**, check which account it names.
    Reconnecting replaces that account's authorization.
@@ -22,37 +22,35 @@ creating a developer account or pasting a client ID or secret.
    When Kody confirms the connection, return to the app or package that needs
    it.
 
-To remove a connection, open
-[Integrations](https://kody.codes/account/integrations) in the same workspace,
-select the account and choose **Disconnect**, then **Confirm disconnect**. To
-revoke the grant at the provider, remove Kody in the provider's connected apps
-settings.
+To remove a connection, open [Integrations](/account/integrations) in the same
+workspace, select the account and choose **Disconnect**, then **Confirm
+disconnect**. To revoke the grant at the provider, remove Kody in the provider's
+connected apps settings.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an
 [official hosted server](./packages-integrations-mcp.md#connect-a-hosted-mcp-server).
-See [provider guides](https://kody.codes/docs/connect) for service-specific
-steps. Register your own OAuth app when you need separate credentials or
-different permissions. For API keys and personal access tokens, use
-[Key setup](./account-secret-setup.md).
+See [provider guides](/docs/connect) for service-specific steps. Register your
+own OAuth app when you need separate credentials or different permissions. For
+API keys and personal access tokens, use [Key setup](./account-secret-setup.md).
 
 ## Default path: `/connect/oauth`
 
-For a direct link, call `integrationPlatformAppList` and set `platform` to the
-matching app's **slug**. Set `provider` to an unused connection name in the
-destination workspace. Use the app slug when available. A saved name opens that
-connection even if the link specifies a different app.
+Build each link on the origin of the Kody deployment where you want to save the
+connection. Call `integrationPlatformAppList` and set `platform` to the matching
+app's **slug**. Set `provider` to an unused connection name in the destination
+workspace. Use the app slug when available. A saved name opens that connection
+even if the link specifies a different app.
 
 For example, a package can declare `provider: "linear"` and use the built-in app
 `linear-platform`. If that name is taken, choose another available name, such as
-[`linear-work`](https://kody.codes/connect/oauth?provider=linear-work&platform=linear-platform).
+[`linear-work`](/connect/oauth?provider=linear-work&platform=linear-platform).
 For a team, append `&org=<destination>` with the workspace slug. Built-in apps
 limit scopes to the app's menu.
 
 For a user-registered app, use
-`https://kody.codes/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`.
-The hosted browser handles authorize, callback, exchange, and storage; no
-package app is needed.
+`/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`. The hosted browser
+handles authorize, callback, exchange, and storage; no package app is needed.
 
 ## Choosing the organization (`org`)
 
@@ -147,7 +145,7 @@ button. A self-hosted deployment uses its own origin plus `/connect/oauth`.
 
 Register the [callback](#redirect-uri), enable the provider's APIs and scopes,
 then paste the client ID and (for confidential flows) secret into
-`/connect/oauth`. See [provider setup](https://kody.codes/docs/connect).
+`/connect/oauth`. See [provider setup](/docs/connect).
 
 When editing an app with a saved client secret, re-enter the secret if you
 change its client ID, authorization URL, device authorization URL, token URL, or

@@ -13,7 +13,7 @@ lastVerified: 2026-11
 # Connect GitHub
 
 Open
-[Connect GitHub](https://kody.codes/connect/oauth?provider=github-platform&platform=github-platform)
+[Connect GitHub](/connect/oauth?provider=github-platform&platform=github-platform)
 to use Kody's built-in OAuth app. Choose your Kody workspace, review the
 permissions, then authorize the intended account on GitHub. You can
 [verify the connection](#verify) without creating your own OAuth App.

@@ -20,9 +20,8 @@ not need a Zoom developer account.
 
 ## Connect your account
 
-1. Sign in to Kody and open
-   [Connect an account](https://kody.codes/connect/oauth). Choose the workspace
-   where you use the app.
+1. Sign in to Kody and open [Connect an account](/connect/oauth). Choose the
+   workspace where you use the app.
 2. Select **Zoom**. If you already connected Zoom, choose the account you want
    to reconnect.
 3. Continue to Zoom. Check the email address and review the request to list your
@@ -39,7 +38,7 @@ start time with **Meetings → Upcoming** in Zoom.
 An empty list can be correct. Meetings another person hosts may appear on your
 calendar without appearing in your own Zoom schedule. Check the account, date
 and time zone. If the authorization has expired, reconnect through
-[Integrations](https://kody.codes/account/integrations) and try again.
+[Integrations](/account/integrations) and try again.
 
 ## What the app can access
 
@@ -59,10 +58,10 @@ retention and deletion options.
 1. Sign in to the [Zoom App Marketplace](https://marketplace.zoom.us/). Open
    **Manage → Added Apps**, find **Kody**, choose **Remove** and confirm. This
    revokes the authorization in Zoom.
-2. Open [Integrations](https://kody.codes/account/integrations). Use the
-   workspace switcher to select the Kody workspace where you connected Zoom.
-   Select Zoom and the connected account. Choose **Disconnect**, then **Confirm
-   disconnect**. This removes the saved connection and its tokens from Kody.
+2. Open [Integrations](/account/integrations). Use the workspace switcher to
+   select the Kody workspace where you connected Zoom. Select Zoom and the
+   connected account. Choose **Disconnect**, then **Confirm disconnect**. This
+   removes the saved connection and its tokens from Kody.
 3. Stop or update scheduled jobs that use this connection. Delete any saved
    copies of meeting details separately. Removing the connection leaves the
    original meetings in Zoom.

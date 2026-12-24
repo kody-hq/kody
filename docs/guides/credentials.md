@@ -393,10 +393,10 @@ For vault-backed Keys see
 
 ### OAuth
 
-Choose a service at [Connect an account](https://kody.codes/connect/oauth). A
-built-in app handles client registration. See [OAuth setup](./oauth.md) for team
-apps and custom permissions. Use `credential(key).fetch` with the saved
-connection. Bearer auth is fixed. A 401 triggers one refresh/retry.
+Choose a service at [Connect an account](/connect/oauth). A built-in app handles
+client registration. See [OAuth setup](./oauth.md) for team apps and custom
+permissions. Use `credential(key).fetch` with the saved connection. Bearer auth
+is fixed. A 401 triggers one refresh/retry.
 
 ### MCP server
 
