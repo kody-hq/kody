@@ -6,7 +6,8 @@ const mockModule = vi.hoisted(() => ({
 	getUserRolesAndPermissions: vi.fn(),
 }))
 
-vi.mock('#worker/identity/permissions-db.ts', () => ({
+vi.mock('#worker/identity/permissions-db.ts', async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	getUserRolesAndPermissions: (...args: Array<unknown>) =>
 		mockModule.getUserRolesAndPermissions(...args),
 }))
@@ -254,11 +255,7 @@ test('MCP auth reads verification and suspension from the account row', async ()
 	])
 })
 
-test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row and org binding in one D1 batch', async () => {
-	mockModule.getUserRolesAndPermissions.mockResolvedValue({
-		roles: ['user'],
-		permissions: [],
-	})
+test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row, roles, and org binding in one D1 batch', async () => {
 	const row = account(9, 'stable-member', 'member@example.com', 'member', {
 		email_verified_at: '2026-01-01T00:00:00.000Z',
 	})
@@ -281,7 +278,9 @@ test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row and org
 					const normalized = sql.replace(/\s+/g, ' ').toLowerCase()
 					let result: unknown = null
 					if (normalized.includes('from users')) result = row
-					else if (
+					else if (normalized.includes('from user_roles')) {
+						result = { role_name: 'user' }
+					} else if (
 						normalized.includes('from org_memberships') ||
 						normalized.includes('join org_memberships')
 					) {
@@ -315,9 +314,11 @@ test('buildMcpUserContextWithOrgBindingFromGrantProps reads the user row and org
 		role: 'member',
 	})
 	expect(batches).toHaveLength(1)
-	expect(batches[0]).toHaveLength(3)
+	expect(batches[0]).toHaveLength(4)
 	expect(batches[0]?.[0]).toContain('FROM users')
-	expect(batches[0]?.[1]).toContain('FROM org_memberships')
+	expect(batches[0]?.[1]).toContain('FROM user_roles')
+	expect(batches[0]?.[2]).toContain('FROM org_memberships')
+	expect(bound?.context.user.roles).toEqual(['user'])
 
 	// Membership gone in the same snapshot: no role is granted.
 	const unbound = await buildMcpUserContextWithOrgBindingFromGrantProps(

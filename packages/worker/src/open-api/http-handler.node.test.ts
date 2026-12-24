@@ -11,6 +11,7 @@ import {
 	apiTokenPolicy,
 	PersonalApiTokenCapError,
 } from '#worker/api-tokens/service.ts'
+import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
 import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
 import { recordPreviewRun } from '#worker/package-previews/repo.ts'
 import * as packageOwner from '#worker/package-registry/package-owner.ts'
@@ -19,7 +20,10 @@ import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
 } from '#worker/test-support/open-api-http.ts'
-import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
+import {
+	auditEventSummaries,
+	logAuditEventSpy,
+} from '#worker/test-support/audit-log-spy.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 
 afterEach(() => {
@@ -1409,6 +1413,129 @@ test('mirrors the /mcp account gates', async () => {
 	})
 	expect(deletingResponse.status).toBe(401)
 })
+
+/** Counts D1 calls that each cost one network trip; a batch is one. */
+function countD1RoundTrips(db: D1Database) {
+	const raw = new WeakMap<object, D1PreparedStatement>()
+	const counter = { trips: 0, db: undefined as unknown as D1Database }
+	const count = (statement: D1PreparedStatement): D1PreparedStatement => {
+		const counted = {
+			bind: (...values: Array<unknown>) => count(statement.bind(...values)),
+			first: () => (counter.trips++, statement.first()),
+			all: () => (counter.trips++, statement.all()),
+			run: () => (counter.trips++, statement.run()),
+		} as unknown as D1PreparedStatement
+		raw.set(counted, statement)
+		return counted
+	}
+	counter.db = {
+		prepare: (sql: string) => count(db.prepare(sql)),
+		batch: (statements: Array<D1PreparedStatement>) => {
+			counter.trips++
+			return db.batch(statements.map((statement) => raw.get(statement)!))
+		},
+	} as unknown as D1Database
+	return counter
+}
+
+test.each([
+	{ name: 'org-bound', orgBinding: 'org', createdVia: 'api', trips: 2 },
+	{ name: 'user-bound', orgBinding: 'user', createdVia: 'api', trips: 3 },
+	{ name: 'CLI login', orgBinding: 'user', createdVia: 'cli-login', trips: 3 },
+	{
+		name: 'CLI login with a profile',
+		orgBinding: 'org',
+		createdVia: 'cli-login',
+		profile: true,
+		trips: 3,
+	},
+] as const)(
+	'$name token signs in with $trips D1 round trips and rereads access every time',
+	async ({ orgBinding, createdVia, trips, ...options }) => {
+		const api = await createApi()
+		const now = new Date().toISOString()
+		const profileId = 'profile' in options ? 'profile-1' : null
+		if (profileId) {
+			api.sqlite
+				.prepare(
+					`INSERT INTO profiles (
+						id, org_id, owner_kind, acting_user_id, name, depth,
+						created_by_user_id, created_at, updated_at
+					) VALUES (?, ?, 'person', ?, 'agent', 1, ?, ?, ?)`,
+				)
+				.run(profileId, api.userId, api.userId, api.userId, now, now)
+		}
+		const { token } = await mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'trips',
+			scopes: ['org:read'],
+			...apiTokenLifetimeAliases.short,
+			createdVia,
+			orgBinding,
+			profileId,
+		})
+		// Recently used, so the debounced last-used write stays out of the count.
+		api.sqlite.prepare('UPDATE api_tokens SET last_used_at = ?').run(now)
+		const signIn = async () => {
+			const counter = countD1RoundTrips(api.db)
+			const ctx = await authenticateApiRequest({
+				request: new Request('https://api.kody.test/v1/me', {
+					headers: { Authorization: `Bearer ${token}` },
+				}),
+				env: { ...api.env, APP_DB: counter.db },
+				appOrigin,
+				waitUntil: () => {},
+			})
+			return { ctx, trips: counter.trips }
+		}
+
+		const signedIn = await signIn()
+		expect(signedIn.trips).toBe(trips)
+		expect(signedIn.ctx.callerContext).toMatchObject({
+			orgBinding: { org: { id: api.userId }, role: 'owner' },
+			user: { roles: [] },
+		})
+
+		api.sqlite.exec(
+			`INSERT INTO user_roles (user_id, role_id)
+			 SELECT 1, id FROM roles WHERE name = 'admin'`,
+		)
+		expect((await signIn()).ctx.callerContext.user.roles).toEqual(['admin'])
+
+		for (const [table, column] of [
+			['org_memberships', 'deleted_at'],
+			['orgs', 'suspended_at'],
+			['orgs', 'deleted_at'],
+		] as const) {
+			logAuditEventSpy.mockClear()
+			api.sqlite.prepare(`UPDATE ${table} SET ${column} = ?`).run(now)
+			await expect(signIn()).rejects.toMatchObject({
+				status: 401,
+				code: 'unauthorized',
+				message: expect.stringContaining(
+					orgBinding === 'user'
+						? 'API token cannot access that org.'
+						: 'API token is not bound to an org you can access.',
+				),
+			})
+			expect(auditEventSummaries()).toEqual([
+				'api_token_principal_denied:failure',
+			])
+			api.sqlite.exec(`UPDATE ${table} SET ${column} = NULL`)
+		}
+
+		// A suspended account is refused before its missing org is mentioned.
+		api.sqlite.prepare('UPDATE org_memberships SET deleted_at = ?').run(now)
+		api.sqlite.prepare('UPDATE users SET suspended_at = ?').run(now)
+		await expect(signIn()).rejects.toMatchObject({ code: 'account_suspended' })
+		api.sqlite.prepare('UPDATE users SET deleted_at = ?').run(now)
+		await expect(signIn()).rejects.toMatchObject({
+			status: 401,
+			message: 'Invalid API token.',
+		})
+	},
+)
 
 test('local-execute package-graph requires scope and meters as api_call prep', async () => {
 	const points: Array<{
