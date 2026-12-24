@@ -249,6 +249,9 @@ export function AccountMemoriesPage({
 	const search = filters.q?.trim() ?? ''
 	const includeDeleted = filters.includeDeleted
 	const filteredMemories = filterMemories(memories, search)
+	// Deleted memories load only on request, so "Include deleted" keeps its
+	// toolbar even with nothing listed.
+	const memoriesEmpty = memories.length === 0 && !search && !includeDeleted
 	const detailMemory = selectedMemory?.id === selectedId ? selectedMemory : null
 	const showMemoryNotFound = selectedId !== null && !detailMemory
 
@@ -305,10 +308,28 @@ export function AccountMemoriesPage({
 							showMessage(null)
 						}}
 						countLabel={`${filteredMemories.length} of ${memories.length} shown`}
+						collectionEmpty={memoriesEmpty}
 						emptyLabel={
 							memories.length === 0
 								? 'No memories yet. Your agents save them as they work.'
 								: 'No memories match the current filters.'
+						}
+						emptyAction={
+							// The toolbar is gone with nothing to list, and deleted
+							// memories would have no way back without it.
+							memoriesEmpty ? (
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={isMutating}
+									onClick={() => {
+										updateFilters({ includeDeleted: true })
+									}}
+								>
+									Show deleted memories
+								</Button>
+							) : undefined
 						}
 						toolbar={
 							<>

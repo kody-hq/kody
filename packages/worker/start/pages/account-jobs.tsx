@@ -310,6 +310,15 @@ export function AccountJobsPage({
 					showMessage(null)
 				}}
 				countLabel={`${filteredJobs.length} of ${jobs.length} shown`}
+				// A package filter or a later page can be empty while jobs exist.
+				// A search or view in the address keeps its control, to clear it.
+				collectionEmpty={
+					jobs.length === 0 &&
+					!filters.work &&
+					!search &&
+					view === 'active' &&
+					payload.page === 1
+				}
 				emptyLabel={listEmptyMessage ?? 'No jobs match the current filters.'}
 				toolbar={
 					<>

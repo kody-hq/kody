@@ -233,6 +233,13 @@ type RecordTableProps = {
 	recordLoading?: boolean
 	emptyLabel?: string
 	emptyContent?: ReactNode
+	/**
+	 * The collection itself has nothing in it: no search, filter, view, or
+	 * page is hiding rows. With no rows the toolbar and count are then left
+	 * out, because a search box and "0 of 0 shown" over nothing only add
+	 * noise. Leave it false when any control could bring rows back.
+	 */
+	collectionEmpty?: boolean
 	/** Actions under the empty copy, e.g. the screen's create link. */
 	emptyAction?: Slot
 	/** Below the table, inside its pane: the infinite-list "Load more" control. */
@@ -1101,7 +1108,8 @@ export function RecordTable(props: RecordTableProps) {
 		// The count pushes the icons to the right edge. Without one, the first
 		// icon control does.
 		const iconGroupMargin = props.countLabel ? undefined : 'auto'
-		const controls =
+		const nothingToControl = Boolean(props.collectionEmpty) && rows.length === 0
+		const toolbarControls =
 			props.toolbar ||
 			props.countLabel ||
 			// An empty grid with no toolbar of its own has nothing to control.
@@ -1210,6 +1218,8 @@ export function RecordTable(props: RecordTableProps) {
 					</span>
 				</div>
 			) : null
+
+		const controls = nothingToControl ? null : toolbarControls
 
 		return (
 			<section
@@ -1416,7 +1426,7 @@ export function RecordTable(props: RecordTableProps) {
 								!props.dataControls.manual &&
 								!props.dataControls.state?.pagination
 							}
-							hideWhenEmpty={!props.toolbar}
+							hideWhenEmpty={!props.toolbar || nothingToControl}
 						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}

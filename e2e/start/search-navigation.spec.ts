@@ -148,10 +148,23 @@ for (const width of [1280, 390]) {
 		})
 		await login({ ...user, mode: 'login' })
 		await page.setViewportSize({ width, height: 350 })
+		// A list with nothing in it and no filter shows only its empty message.
+		for (const [section, label, empty] of [
+			['jobs', 'Search jobs', 'No scheduled jobs yet.'],
+			['workflows', 'Search workflows', 'No workflow runs yet.'],
+			['memories', 'Search memories', 'No memories yet.'],
+		] as const) {
+			await page.goto(`/@${user.username}/-/${section}`)
+			await waitForClientHydration(page)
+			await expect(page.getByText(empty)).toBeVisible()
+			await expect(page.getByRole('searchbox', { name: label })).toHaveCount(0)
+			await expect(page.getByText('0 of 0 shown')).toHaveCount(0)
+		}
 		for (const [section, label] of [
-			['jobs', 'Search jobs'],
-			['workflows', 'Search workflows'],
-			['memories', 'Search memories'],
+			// This user has none of these, and a filter keeps the toolbar.
+			['jobs?view=all', 'Search jobs'],
+			['workflows?view=all', 'Search workflows'],
+			['memories?includeDeleted=true', 'Search memories'],
 			['credentials', 'Search credentials'],
 			['mcp-servers', 'Search credentials'],
 			['mcp-servers/new', 'Search servers'],
