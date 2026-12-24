@@ -301,6 +301,7 @@ export function AccountMemoriesPage({
 					) : null}
 					<RecordTable
 						mode="expand"
+						stackWhenNarrow
 						ariaLabel="Saved memories"
 						selectedId={selectedId}
 						onNavigate={() => {
