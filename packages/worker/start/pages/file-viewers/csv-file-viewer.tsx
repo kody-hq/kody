@@ -36,16 +36,30 @@ export function CsvPreview({ content }: { content: string }) {
 			<table
 				aria-label="CSV preview"
 				css={{
-					width: '100%',
+					// Columns keep their content width and the box scrolls sideways, so
+					// a narrow screen does not break every cell onto several lines.
+					width: 'max-content',
+					minWidth: '100%',
 					borderSpacing: 0,
 					fontSize: typography.fontSize.xs,
 					'& th, & td': {
 						textAlign: 'start',
+						verticalAlign: 'top',
 						padding: `${spacing.xs} ${spacing.sm}`,
 						whiteSpace: 'pre-wrap',
+						overflowWrap: 'anywhere',
+						// Long text wraps inside its own column instead of widening the table forever.
+						maxWidth: 'min(72ch, 80vw)',
 						borderBottom: `1px solid ${colors.borderSubtle}`,
 					},
-					'& th': { position: 'sticky', top: 0, background: colors.background },
+					'& th': {
+						position: 'sticky',
+						top: 0,
+						zIndex: 1,
+						whiteSpace: 'nowrap',
+						background: colors.background,
+						borderBottomColor: colors.border,
+					},
 					'& tr:last-child td': { borderBottom: 0 },
 					'& tbody tr:hover': { background: hover },
 				}}
