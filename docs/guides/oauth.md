@@ -38,12 +38,16 @@ different permissions. For API keys and personal access tokens, use
 
 ## Default path: `/connect/oauth`
 
-For a direct link, call `integrationPlatformAppList` and use the matching app's
-**slug** in both parameters. For example, a package can declare
-`provider: "linear"` while the built-in link uses
-[`linear-platform`](https://kody.codes/connect/oauth?provider=linear-platform&platform=linear-platform).
-The provider name alone can lead to the manual setup form. Built-in apps limit
-scopes to the app's menu.
+For a direct link, call `integrationPlatformAppList` and set `platform` to the
+matching app's **slug**. Set `provider` to an unused connection name in the
+destination workspace. Use the app slug when available. A saved name opens that
+connection even if the link specifies a different app.
+
+For example, a package can declare `provider: "linear"` and use the built-in app
+`linear-platform`. If that name is taken, choose another available name, such as
+[`linear-work`](https://kody.codes/connect/oauth?provider=linear-work&platform=linear-platform).
+For a team, append `&org=<destination>` with the workspace slug. Built-in apps
+limit scopes to the app's menu.
 
 For a user-registered app, use
 `https://kody.codes/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`.
@@ -155,9 +159,10 @@ without a replacement secret.
 
 | Param          | Purpose                                                                                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`     | Required. Short integration label used to derive stored names.                                                                                                   |
-| `authorizeUrl` | Provider authorization endpoint URL. Required for a new provider setup; omitted on reconnect.                                                                    |
-| `tokenUrl`     | Provider token endpoint URL. Required for a new provider setup; omitted on reconnect.                                                                            |
+| `provider`     | Connection name. Choose an unused name for a new connection. A saved name takes precedence over `platform` and opens a reconnect.                                |
+| `platform`     | Slug of the published built-in app from `integrationPlatformAppList`. Keep this slug when changing the connection name.                                          |
+| `authorizeUrl` | Provider authorization endpoint URL for a new custom OAuth app. Omit for built-ins and reconnects.                                                               |
+| `tokenUrl`     | Provider token endpoint URL for a new custom OAuth app. Omit for built-ins and reconnects.                                                                       |
 | `mode`         | `personal` with `org` and `app`: [connect your own account](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app) through that org's app. |
 
 For reconnects, `/connect/oauth?provider=<name>` alone is enough - the page

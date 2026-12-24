@@ -301,12 +301,13 @@ stores token ciphertext and upserts app + connection.
 
 - No `provider`: a chooser of saved connections startable by name, then
   undiscovered built-ins.
-- `?provider=<slug>&platform=<slug>` opens a built-in. The connect page shows
-  the registered label and permission notes while preserving the connection
-  name. The link can suggest a login and scopes from the approved menu. The
-  browser, `oauth_exchange` and `connect_oauth` use the app's registered
-  endpoints and hosts. The server rechecks scopes and rejects draft or disabled
-  apps.
+- `?provider=<name>&platform=<slug>` opens a built-in when the connection name
+  is available. A saved name takes precedence and opens a reconnect in the
+  selected workspace, even if the app slug differs. The connect page shows the
+  registered label and permission notes while preserving the connection name.
+  The link can suggest a login and scopes from the approved menu. The browser,
+  `oauth_exchange` and `connect_oauth` use the app's registered endpoints and
+  hosts. The server rechecks scopes and rejects draft or disabled apps.
 - Connections on discoverable apps reconnect in-lane; on draft or disabled apps
   they stay listed and refreshing, but reconnect is bring-your-own
   (`?provider=<name>` prefills endpoints and scopes, asks for client

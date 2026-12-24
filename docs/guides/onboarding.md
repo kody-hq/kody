@@ -62,11 +62,13 @@ repeats. Prefer an event or webhook when it matches the task.
 ## Connect only what the task needs
 
 Check `integrationPlatformAppList` for a built-in app that covers the task. Send
-`/connect/oauth?provider=<slug>&platform=<slug>` using the app's slug in both
-places. Explain the requested permissions before the user connects. An official
-remote MCP server may also support sign-in without developer setup. Check the
-[provider guide](/docs/connect) when a task needs a separate OAuth app, a
-personal access token, or an API key.
+`/connect/oauth?provider=<name>&platform=<slug>` with the built-in app's slug in
+`platform`. Use the slug for `provider` if available, or choose an unused name
+in the [destination workspace](./oauth.md#choosing-the-organization-org). A
+saved name opens that connection. Explain the requested permissions before the
+user connects. An official remote MCP server may also support sign-in without
+developer setup. Check the [provider guide](/docs/connect) when a task needs a
+separate OAuth app, a personal access token, or an API key.
 
 For a [saved secret](./account-secret-setup.md) or [OAuth](./oauth.md), send the
 setup URL on this deployment. Let the user enter the secret and confirm the

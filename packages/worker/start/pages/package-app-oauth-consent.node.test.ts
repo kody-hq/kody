@@ -292,7 +292,7 @@ test('ambiguous OAuth choices stay visible and require an explicit pick', async 
 	)
 })
 
-test('package-app consent starts a new optional executor need unchecked', async () => {
+test('package-app consent cannot opt into an optional need with no accounts', async () => {
 	const html = await renderStartPage(
 		createElement(PackageAppOauthConsentPage, {
 			data: {
@@ -307,13 +307,69 @@ test('package-app consent starts a new optional executor need unchecked', async 
 		href,
 	)
 
-	const checkbox = html.match(
-		/<input\b[^>]*value="need:chat"[^>]*>|<input\b[^>]*name="need:chat"[^>]*>/,
-	)?.[0]
-	expect(checkbox).toBeDefined()
-	expect(checkbox).not.toContain('checked')
+	expect(html.replace(/<!--.*?-->/g, '')).toContain(
+		'No chat-provider credential yet.',
+	)
+	expect(html).not.toContain('value="need:chat"')
+	expect(html).not.toContain('name="allow_credential:chat"')
 	expect(approveButtonOf(html)).not.toContain('disabled=""')
 })
+
+test.each([null, 'work'])(
+	'new optional account access is one native choice even with recommendation %s',
+	async (recommendedCredentialId) => {
+		const html = await renderStartPage(
+			createElement(PackageAppOauthConsentPage, {
+				data: {
+					...loaderData,
+					optionalScopes: [
+						...loaderData.optionalScopes,
+						{ scope: 'need:chat', label: optionalChatNeed.description },
+						{ scope: 'need:theme', label: 'Choose a color' },
+					],
+					executorNeeds: [
+						{
+							...optionalChatNeed,
+							recommendedCredentialId,
+							credentials: ['work', 'personal'].map((id) => ({
+								id,
+								name: id,
+								usedByApps: 0,
+								teamSlug: null,
+							})),
+						},
+					],
+				},
+			}),
+			href,
+		)
+		const radios =
+			html.match(/<input\b[^>]*name="allow_credential:chat"[^>]*>/g) ?? []
+		expect(radios).toHaveLength(3)
+		expect(
+			radios.every(
+				(tag) =>
+					tag.includes('type="radio"') &&
+					tag.includes('form="package-app-oauth-consent-form"'),
+			),
+		).toBe(true)
+		expect(radios.filter((tag) => tag.includes('checked=""'))).toEqual([
+			expect.stringContaining('value=""'),
+		])
+		expect(radios.map((tag) => tag.match(/value="([^"]*)"/)?.[1])).toEqual([
+			'',
+			'work',
+			'personal',
+		])
+		expect(html).not.toContain('value="need:chat"')
+		expect(html).not.toContain('name="credential_need:chat"')
+		expect(html).toContain('Do not share an account')
+		expect(html).toMatch(
+			/<input[^>]*name="selected_scopes"[^>]*value="need:theme"/,
+		)
+		expect(approveButtonOf(html)).not.toContain('disabled=""')
+	},
+)
 
 test('package-app consent blocks Allow when an already allowed optional need lost its credential', async () => {
 	const html = await renderStartPage(

@@ -14,6 +14,7 @@ import {
 	isPackageAppOauthHostAuthPath,
 } from '#app/package-app-oauth-host-auth.ts'
 import { handlePackageAppOauthAuthorizeRequest } from '#app/package-app-oauth-authorize.ts'
+import { consumePackageAppOauthCode } from '#app/package-app-oauth-codes.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { createS256CodeChallenge } from '#app/package-app-oauth-pkce-cookie.ts'
 import {
@@ -47,6 +48,7 @@ const usableCredentials = vi.hoisted(() =>
 	vi.fn(async (): Promise<Array<unknown>> => []),
 )
 const calendarKind = vi.hoisted(() => vi.fn(() => 'secret'))
+const calendarRequired = vi.hoisted(() => vi.fn(() => true))
 
 vi.mock(
 	'#worker/credentials/credential-needs-closure.ts',
@@ -62,7 +64,7 @@ vi.mock(
 					description: 'Calendar access.',
 					multiple: false,
 					supplier: 'executor',
-					required: true,
+					required: calendarRequired(),
 				},
 			],
 		}
@@ -218,7 +220,7 @@ async function seedOwnerSessionCookie(secure = true) {
 	return setCookie.split(';')[0] ?? ''
 }
 
-async function loadRequiredExecutorConsent(slug: string) {
+async function loadExecutorConsent(slug: string) {
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
 	await seedOwnerPackageApp(slug)
@@ -520,8 +522,102 @@ test('package-app consent rejects chosen scopes that were not requested', async 
 	expect(response.status).toBe(403)
 })
 
+test.each([
+	{ choice: '', expected: 'profile', status: 302 },
+	{ choice: 'work', expected: 'need:calendar profile', status: 302 },
+	{ choice: 'unavailable', expected: null, status: 400 },
+	{ choice: 'unchecked', expected: 'profile', status: 302 },
+	{ choice: 'checked', expected: 'need:calendar profile', status: 302 },
+	{ choice: 'missing', expected: null, status: 400 },
+])(
+	'optional account consent uses only an explicit choice ($choice)',
+	async ({ choice, expected, status }) => {
+		calendarRequired.mockReturnValue(false)
+		calendarKind.mockReturnValue('oauth')
+		usableCredentials.mockResolvedValue(
+			['home', 'work'].map((id) => ({
+				id,
+				name: id,
+				kind: 'oauth',
+				provider: 'calendar',
+				hosts: [],
+				scope: 'personal',
+				packageId: null,
+				expired: false,
+			})),
+		)
+		const slug = 'optional-calendar-' + (choice || 'declined')
+		try {
+			const { url, cookie, consent } = await loadExecutorConsent(slug)
+			expect(consent.optionalScopes.map((x) => x.scope)).toContain(
+				'need:calendar',
+			)
+			const form = new URLSearchParams({
+				...consent.hiddenFields,
+				selected_scopes: 'profile',
+				decision: 'approve',
+			})
+			if (choice === 'checked' || choice === 'unchecked') {
+				// Previously rendered forms sent the recommended ID either way.
+				form.set('credential_need:calendar', 'work')
+				if (choice === 'checked')
+					form.append('selected_scopes', 'need:calendar')
+			} else if (choice === 'missing') {
+				form.append('selected_scopes', 'need:calendar')
+			} else form.set('allow_credential:calendar', choice)
+			// An opt-in outside the requested needs must never become a scope.
+			form.set('allow_credential:unrequested', 'home')
+			const response = await workerFetch(url, {
+				method: 'POST',
+				headers: {
+					Cookie: cookie,
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: form,
+			})
+			if (!(response instanceof Response))
+				throw Error('Expected consent decision')
+			expect(response.status).toBe(status)
+			if (expected) {
+				const location = new URL(response.headers.get('Location') ?? '')
+				const code = await consumePackageAppOauthCode({
+					env,
+					code: location.searchParams.get('code') ?? '',
+					redirectUri: consent.redirectUri,
+					codeVerifier: 'oauth-workers-test-verifier-32chars!!',
+				})
+				expect(code?.scopes.sort().join(' ')).toBe(expected)
+			}
+			const row = await env.APP_DB.prepare(
+				`SELECT g.scopes,m.credential_ids_json FROM package_app_oauth_grants g
+			LEFT JOIN package_app_grant_credential_mappings m ON m.grant_id=g.id AND m.need_key='calendar'
+			WHERE g.kody_id=?`,
+			)
+				.bind(slug)
+				.first<{ scopes: string; credential_ids_json: string | null }>()
+			expect(row?.scopes ?? null).toBe(expected)
+			expect(JSON.parse(row?.credential_ids_json ?? '[]')).toEqual(
+				expected?.includes('need:calendar') ? ['work'] : [],
+			)
+		} finally {
+			calendarRequired.mockReset()
+			calendarKind.mockReset()
+			usableCredentials.mockReset()
+			await env.APP_DB.batch([
+				env.APP_DB.prepare(
+					'DELETE FROM package_app_grant_credential_mappings WHERE grant_id IN (SELECT id FROM package_app_oauth_grants WHERE kody_id = ?)',
+				).bind(slug),
+				env.APP_DB.prepare(
+					'DELETE FROM package_app_oauth_grants WHERE kody_id = ?',
+				).bind(slug),
+			])
+		}
+	},
+)
+
 test('package-app consent rejects a forged credential id on approval', async () => {
-	const scenario = await loadRequiredExecutorConsent('forged-credential')
+	const scenario = await loadExecutorConsent('forged-credential')
 	const form = new URLSearchParams()
 	for (const [name, value] of Object.entries(scenario.consent.hiddenFields))
 		form.append(name, value)
@@ -549,7 +645,7 @@ test('package-app consent rejects a forged credential id on approval', async () 
 })
 
 test('package-app consent keeps a required executor scope selected on approval', async () => {
-	const scenario = await loadRequiredExecutorConsent('required-credential')
+	const scenario = await loadExecutorConsent('required-credential')
 	const form = new URLSearchParams()
 	for (const [name, value] of Object.entries(scenario.consent.hiddenFields))
 		form.append(name, value)
@@ -858,9 +954,9 @@ test.each(['secret', 'oauth'])(
 		try {
 			const slug = 'renewed-credential-' + kind
 			usableCredentials.mockResolvedValueOnce([calendarCredential(a)])
-			const single = await loadRequiredExecutorConsent(slug)
+			const single = await loadExecutorConsent(slug)
 			expect(single.consent.executorNeeds[0]?.recommendedCredentialId).toBe(a)
-			const first = await loadRequiredExecutorConsent(slug)
+			const first = await loadExecutorConsent(slug)
 			expect(first.consent.executorNeeds[0]?.recommendedCredentialId).toBe(
 				kind === 'oauth' ? null : a,
 			)
@@ -911,7 +1007,7 @@ test.each(['secret', 'oauth'])(
 					.run()
 			}
 
-			const renewed = await loadRequiredExecutorConsent(slug)
+			const renewed = await loadExecutorConsent(slug)
 			const need = renewed.consent.executorNeeds.find(
 				(item) => item.key === 'calendar',
 			)

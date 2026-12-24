@@ -18,6 +18,9 @@ to use Kody's built-in OAuth app. Choose your Kody workspace, review the
 permissions, then authorize the intended account on GitHub. You can
 [verify the connection](#verify) without creating your own OAuth App.
 
+If you see **Reconnect**, check the account before continuing. To keep that
+connection and add a new one, [use an unused connection name](../oauth.md).
+
 The built-in link works when Kody has published and enabled the GitHub app. If
 you see a form for a client ID, use the fine-grained token or your own OAuth App
 instead.

@@ -45,6 +45,7 @@ import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import type { PackageAppOauthConsentLoaderData } from '#universal/loader-data.ts'
 import {
+	optionalCredentialConsentField,
 	packageAppOauthLoginAttemptParam,
 	packageAppOauthPaths,
 } from '#universal/package-app-oauth-paths.ts'
@@ -138,7 +139,6 @@ export type AuthorizeQuery = {
 	scopeRaw: string | null
 	responseType: string | null
 	selectedScopesRaw?: string
-	credentialSelections?: Record<string, string>
 }
 
 export function readAuthorizeQuery(url: URL): AuthorizeQuery {
@@ -880,14 +880,6 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		? {
 				...baseQuery,
 				selectedScopesRaw: form.getAll('selected_scopes').map(String).join(' '),
-				credentialSelections: Object.fromEntries(
-					[...form.entries()]
-						.filter(([name]) => name.startsWith('credential_need:'))
-						.map(([name, value]) => [
-							name.slice('credential_need:'.length),
-							String(value),
-						]),
-				),
 				decision: String(form.get('decision') ?? ''),
 			}
 		: { ...baseQuery, decision: '' }
@@ -1056,20 +1048,25 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			'profile',
 			...chosen.scopes,
 		])
-		for (const need of executorNeeds) {
-			if (need.required) selectedScopes.add(need.scope as PackageAppOauthScope)
-		}
 		const mappings: Array<{ needKey: string; credentialIds: Array<string> }> =
 			[]
 		for (const need of executorNeeds) {
-			const selectedId =
-				query.credentialSelections?.[encodeURIComponent(need.key)] ??
-				query.credentialSelections?.[need.key]
-			if (!selectedScopes.has(need.scope as PackageAppOauthScope)) {
+			// Only the explicit opt-in field can add an optional scope. A
+			// preselected credential can accompany an unchecked permission.
+			const optIn = need.required
+				? null
+				: form?.get(optionalCredentialConsentField(need.key))
+			const choice = typeof optIn === 'string' ? optIn : null
+			if (need.required || choice) selectedScopes.add(need.scope)
+			if (!selectedScopes.has(need.scope)) {
 				mappings.push({ needKey: need.key, credentialIds: [] })
 				continue
 			}
-			if (!selectedId) {
+			const selectedId =
+				choice ??
+				form?.get(`credential_need:${encodeURIComponent(need.key)}`) ??
+				form?.get(`credential_need:${need.key}`)
+			if (typeof selectedId !== 'string' || !selectedId) {
 				return new Response(
 					`Choose a credential for the ${need.key} need or turn off its optional scope.`,
 					{ status: 400, headers: { 'Cache-Control': 'no-store' } },

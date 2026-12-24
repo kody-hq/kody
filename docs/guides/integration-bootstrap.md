@@ -27,9 +27,12 @@ workflow. A rendered app is not proof of authenticated access.
    `search({ entity: "secret:{id}" })` to inspect one. If missing, check
    `integrationPlatformAppList` for a built-in app with the required access.
    When one fits, send the user
-   `https://kody.codes/connect/oauth?provider=<slug>&platform=<slug>`. Use the
-   selected app's slug in both places. Append `&org=<destination>` with the
-   workspace slug for a team. If the list is empty or no app fits, use the
+   `https://kody.codes/connect/oauth?provider=<name>&platform=<slug>`. Keep the
+   selected app's slug in `platform`. For `provider`, use the same slug if
+   available in the destination workspace. A saved name opens that connection,
+   so if the slug is taken, choose an unused name such as
+   `?provider=linear-work&platform=linear-platform`. For a team, append
+   `&org=<destination>` with the workspace slug. If no app fits, use the
    [team app or custom OAuth setup](./oauth.md). Wait for the user to authorize
    before testing. For API keys and PATs, follow
    [Secret-backed integrations](./secret-backed-integration.md).

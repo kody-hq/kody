@@ -17,6 +17,9 @@ to use Kody's built-in app. Choose your Kody workspace, continue to Notion,
 check the Notion workspace and select the pages you want to share. Child pages
 inherit access. Return to Kody and [verify the connection](#verify).
 
+If you see **Reconnect**, check the account before continuing. To keep that
+connection and add a new one, [use an unused connection name](../oauth.md).
+
 The built-in link works when Kody has published and enabled the Notion app. If
 you see a form for a client ID, use an internal connection token (Lane A) or
 your own public OAuth connection (Lane B) below.
