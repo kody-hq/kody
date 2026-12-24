@@ -40,7 +40,7 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 	).toBeVisible()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Details & permissions', exact: true })
+		.getByRole('menuitem', { name: 'Details & permissions', exact: true })
 		.click()
 	const panel = page.getByRole('dialog')
 	await panel
