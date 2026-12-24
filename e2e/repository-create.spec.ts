@@ -161,7 +161,7 @@ test('Repositories shows open merge request badges and a cross-package tab', asy
 		repositoryPanel.getByText('1 open merge request', { exact: true }),
 	).toBeVisible()
 	const tracker = repositoryPanel
-		.getByRole('listitem')
+		.getByRole('row')
 		.filter({ hasText: `@${owner.username}/tracker` })
 	await expect(tracker).toBeVisible()
 	await expect(tracker.getByText(/open merge requests?/)).toHaveCount(0)

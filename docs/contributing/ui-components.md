@@ -528,6 +528,11 @@ datagrid: sortable headers, a Columns menu, paging, and the options below.
 Columns share the width evenly. Give a column with long text a `width` (for
 example `'32%'`), and the rest split what is left.
 
+With `stackWhenNarrow`, a column's `stacked` says how its cell shows in the
+phone cards: `bare` drops the label, `hidden` leaves the cell out, and `only`
+shows it there and nowhere else. Use one `only` summary line in place of several
+`hidden` columns so a card stays a few lines tall.
+
 - State is partly controlled. Pass a piece in `dataControls.state` when the
   screen owns it (a URL search param, a server query) and report changes with
   `onStateChange`; the table owns every piece you leave out. `dataControls={{}}`

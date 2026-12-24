@@ -108,14 +108,25 @@ export type RecordTableColumn = {
 	 * columns (a status, a duration) let a wide table fit without scrolling.
 	 */
 	width?: string
+	/**
+	 * How the cell shows when rows stack into cards on a narrow screen:
+	 * `bare` drops its label (a description, or a cell whose icon already
+	 * says what it is), `hidden` leaves it out, and `only` shows it there and
+	 * nowhere else. Use `only` for one summary line that replaces several
+	 * `hidden` columns, so a card stays a few lines tall.
+	 */
+	stacked?: 'bare' | 'hidden' | 'only'
 }
 
 const defaultColumnMinRem = 10
 
 /** Below this the table scrolls sideways instead of squeezing its columns. */
-function tableMinWidthRem(columns: Array<Pick<RecordTableColumn, 'width'>>) {
+function tableMinWidthRem(
+	columns: Array<Pick<RecordTableColumn, 'width' | 'stacked'>>,
+) {
 	let total = 0
 	for (const column of columns) {
+		if (column.stacked === 'only') continue
 		const rem = /^(\d+(?:\.\d+)?)rem$/.exec(column.width ?? '')
 		total += rem ? Number(rem[1]) : defaultColumnMinRem
 	}
@@ -345,6 +356,7 @@ const tableCss: CSSObject = {
 	tableLayout: 'fixed' as const,
 	borderCollapse: 'collapse' as const,
 	fontSize: typography.fontSize.sm,
+	'& td[data-stacked="only"], & th[data-stacked="only"]': { display: 'none' },
 }
 
 const headCellCss: CSSObject = {
@@ -411,6 +423,12 @@ const cardFallbackCss: CSSObject = {
 		marginBottom: spacing.xs,
 	},
 	'& td[data-primary]::before': { content: 'none' },
+	// One element more specific than the table's own rule that hides it.
+	'& table td[data-stacked="only"]': { display: 'flex' },
+	'& td[data-stacked="hidden"]': { display: 'none' },
+	'& td[data-stacked="bare"]::before, & td[data-stacked="only"]::before': {
+		content: 'none',
+	},
 	'& tbody tr[data-row-menu]': { position: 'relative' },
 	'& td[data-row-actions]': {
 		position: 'absolute',
@@ -521,6 +539,11 @@ const primaryCellContentCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.xs,
 	minWidth: 0,
+	// Bound the pair to the cell: a long name ellipsizes and the accessory
+	// (a count, a badge) stays whole instead of being cut off at the edge.
+	maxWidth: '100%',
+	'& > a': { flex: '0 1 auto' },
+	'& > :not(a)': { flexShrink: 0 },
 }
 
 const recordRowCss: CSSObject = {
@@ -688,6 +711,7 @@ const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 						key={column.key}
 						data-label={column.label}
 						data-primary={column.primary ? 'true' : undefined}
+						data-stacked={column.stacked}
 						css={[
 							column.primary ? primaryCellCss : cellCss,
 							...columnCss(column),
@@ -946,6 +970,7 @@ export function RecordTable(props: RecordTableProps) {
 								<th
 									key={column.key}
 									scope="col"
+									data-stacked={column.stacked}
 									aria-sort={
 										sorted === 'asc'
 											? 'ascending'
