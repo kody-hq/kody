@@ -109,12 +109,15 @@ export async function startProviderFlow(
 	env: Env,
 	provider: string,
 	url: string,
+	cookie?: string,
 ) {
 	const startResponse = await startWebsiteOAuth({
 		env,
 		provider,
 		url: new URL(url),
-		request: new Request(url),
+		request: new Request(url, {
+			headers: cookie ? { Cookie: cookie } : undefined,
+		}),
 		body: {},
 	})
 	expect(startResponse.status).toBe(200)

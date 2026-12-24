@@ -220,7 +220,7 @@ async function setupTwoFactor({ seedUser = true } = {}) {
 }
 
 test('password add cannot complete two-factor sign-in after its intent is gone', async () => {
-	const { enable, login, verify, sqlite } = await setupTwoFactor()
+	const { enable, login, verify } = await setupTwoFactor()
 	const row = await enable()
 	const active = (await createAuthCookie(session, false)).split(';')[0]!
 	const intent = (
