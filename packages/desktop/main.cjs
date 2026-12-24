@@ -321,23 +321,16 @@ function installedApps() {
 			openInBrowser(url, { app, shell }).catch((error) =>
 				dialog.showErrorBox('Could not open link', error.message),
 			),
-		installAllowed: async (owner) => {
-			const response = await kodySession.fetch(
-				`${appOrigin}/session?org=${encodeURIComponent(owner)}`,
-				{
-					credentials: 'include',
-					redirect: 'error',
-					cache: 'no-store',
-					signal: AbortSignal.timeout(10_000),
-				},
-			)
+		checkSession: async () => {
+			const response = await kodySession.fetch(`${appOrigin}/session`, {
+				credentials: 'include',
+				redirect: 'error',
+				cache: 'no-store',
+				signal: AbortSignal.timeout(10_000),
+			})
 			if (!response.ok) return false
 			const result = await response.json()
-			// null: signed out, so the owner's org flag cannot be evaluated yet.
-			if (result.ok !== true) return null
-			return (
-				result.session?.featureFlags?.['desktop-install-package-apps'] === true
-			)
+			return result.ok === true ? true : null
 		},
 		// No redirects: an icon URL checked against its origin stays there.
 		fetchIcon: async (url) =>
@@ -366,8 +359,7 @@ function installedApps() {
 	})
 	return packageApps
 }
-// Only the main Kody document installs apps; the page shows Install only
-// when the session's `desktop-install-package-apps` flag is on.
+// Only the main Kody document installs apps.
 ipcMain.handle('kody:package-apps', async (event, action, input) => {
 	if (!navigationFor(event))
 		throw new Error('Apps are only managed from the main Kody document.')
@@ -500,6 +492,7 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 				})
 	try {
 		await loginAttempt.result
+		await packageApps?.refreshSession()
 		const resume = pendingInstallLink
 		const path = (resume && (await installPagePath(resume))) || '/account'
 		if (!quitting && !window.isDestroyed()) await showApp(path, window)

@@ -7,7 +7,6 @@ import { getStartRequestEnv } from './request-env.ts'
 import { withWebsiteRead, withWebsiteMutation } from './mutation-context.ts'
 import { publicAuthContext } from './auth-mutation-context.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { browserAccountSwitchingEnabled } from '#app/browser-account-switch.ts'
 import {
 	readParsedAuthSession,
 	getAuthSessionExpiresAtMs,
@@ -30,9 +29,7 @@ export const loadDesktopLogin = createServerFn({ method: 'GET' })
 		return withWebsiteRead({}, async ({ user }) => ({
 			email: user.email,
 			personId: user.sessionUserId,
-			canChooseAccount:
-				data.adding === '1' &&
-				(await browserAccountSwitchingEnabled(env, request)),
+			canChooseAccount: data.adding === '1',
 		}))
 	})
 export const approveDesktopLogin = createServerFn({ method: 'POST' })

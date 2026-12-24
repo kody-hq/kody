@@ -241,16 +241,18 @@ test('signed-in unverified accounts cannot link a provider; verified accounts st
 		emailVerified: true,
 	})
 	const linkGithub = async (email: string) => {
+		const cookie = await sessionCookieFor(email)
 		const start = await startProviderFlow(
 			env,
 			'github',
 			'http://example.com/auth/github',
+			cookie,
 		)
 		return runHandler(
 			createAuthProviderCallbackHandler(env),
 			new Request(start.location, {
 				headers: {
-					Cookie: `${start.stateCookie}; ${await sessionCookieFor(email)}`,
+					Cookie: `${start.stateCookie}; ${cookie}`,
 				},
 			}),
 			{ provider: 'github' },

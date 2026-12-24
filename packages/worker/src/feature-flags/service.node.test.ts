@@ -396,42 +396,6 @@ test('global on/off and percentage rollout evaluation', async () => {
 	expect(db.globals.get('demo-indicator')?.note).toBe('')
 })
 
-test('browser account switching honors actor overrides without enabling signed-out browsers', async () => {
-	const db = createFeatureFlagsTestDb()
-	const key = 'browser-account-switching'
-	const evaluate = (userId: number | null = null) =>
-		evaluateFeatureFlag(db, key, userId)
-	await expect(evaluate()).resolves.toEqual({
-		enabled: false,
-		source: 'default',
-	})
-	await setFeatureFlagUserOverride(db, {
-		key,
-		userId: 42,
-		enabled: true,
-		updatedBy: 1,
-	})
-	await expect(evaluate(42)).resolves.toEqual({
-		enabled: true,
-		source: 'override',
-	})
-	await expect(evaluate(43)).resolves.toEqual({
-		enabled: false,
-		source: 'default',
-	})
-	await expect(evaluate()).resolves.toEqual({
-		enabled: false,
-		source: 'default',
-	})
-	await setGlobal(db, true, { key })
-	await expect(evaluate()).resolves.toEqual({ enabled: true, source: 'global' })
-	await setGlobal(db, false, { key })
-	await expect(evaluate()).resolves.toEqual({
-		enabled: false,
-		source: 'global',
-	})
-})
-
 test('percentage rollout is deterministic per user and both outcomes appear', async () => {
 	const db = createFeatureFlagsTestDb()
 	await setGlobal(db, true, { rolloutPercent: 50 })

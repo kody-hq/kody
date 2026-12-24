@@ -136,6 +136,7 @@ export function desktopSignInClient(source?: string) {
 				net: { fetch },
 				navigationFor: () => true,
 				BrowserWindow: { fromWebContents: () => browserWindow },
+				packageApps: undefined,
 				quitting: false,
 				showApp: () => {},
 				app: {},

@@ -7,10 +7,7 @@ import {
 	clearAddAccountIntent,
 	hasAddAccountIntent,
 } from '#app/account-switch-cookies.ts'
-import {
-	browserAccountSwitchingEnabled,
-	withBrowserAccountAdd,
-} from '#app/browser-account-switch.ts'
+import { withBrowserAccountAdd } from '#app/browser-account-switch.ts'
 import {
 	oauthLoginErrorMessages,
 	type OauthLoginErrorCode,
@@ -115,9 +112,7 @@ async function beginWebsiteOAuth({
 							? { reauthIndex }
 							: {}),
 					}
-				: session || (await browserAccountSwitchingEnabled(env, request))
-					? { linkPersonId: session?.stableUserId ?? null }
-					: {}),
+				: { linkPersonId: session?.stableUserId ?? null }),
 		},
 		isSecureRequest(request),
 		env.APP_DB,
