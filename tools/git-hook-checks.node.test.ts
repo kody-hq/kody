@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import { expect, test } from 'vitest'
 import {
 	hookScriptBatches,
@@ -110,14 +111,17 @@ test('a pre-push batch reports every failure and stops later batches', async () 
 		}),
 		provenance: { read: () => ({ version: 1, checks: {} }), write: () => {} },
 		log: (line) => logs.push(line),
-		runScript: (script) => {
+		runScript: async (script) => {
+			if (script === 'knip') throw new Error('disk full')
+			if (script === 'typecheck') await setTimeout(5)
 			finished.push(script)
-			return script === 'lint' || script === 'knip' ? 1 : 0
+			return script === 'lint' ? 1 : 0
 		},
 	})
 	expect(status).toBe(1)
 	expect(finished).toContain('typecheck')
 	expect(finished.some((script) => script.startsWith('vitest'))).toBe(false)
+	expect(logs).toContain('hook: npm run knip threw: Error: disk full')
 	expect(logs).toContain('hook: failed npm run lint, npm run knip')
 })
 

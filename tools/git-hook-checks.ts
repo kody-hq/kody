@@ -818,7 +818,13 @@ export async function runGitHookChecks(input: {
 		const output = batch.length > 1 ? 'grouped' : 'inherit'
 		// Let the whole batch finish so one push reports every failure in it.
 		const statuses = await Promise.all(
-			batch.map((script) => runOne(script, output)),
+			batch.map((script) =>
+				// A check that throws must not end the hook while others still run.
+				runOne(script, output).catch((error: unknown) => {
+					log(`hook: ${hookCommandLabel(script)} threw: ${String(error)}`)
+					return 1
+				}),
+			),
 		)
 		const failed = batch.filter((_, index) => statuses[index] !== 0)
 		if (failed.length > 0) {
