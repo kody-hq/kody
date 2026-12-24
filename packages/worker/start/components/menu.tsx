@@ -199,10 +199,9 @@ const menuPopupCss = {
 		translate: '0 -6px',
 	},
 	'@media (prefers-reduced-motion: reduce)': { transition: 'none' },
-	// Touch rows are 44px tall. Fit as many of them as a pointer menu fits.
-	'@media (pointer: coarse)': {
-		maxHeight: 'min(385px, var(--available-height))',
-	},
+	// A menu is a short list of actions, so show all of them while the screen
+	// has room. The cap only stops a very long menu from filling the window.
+	maxHeight: 'min(560px, var(--available-height))',
 } as const
 
 const menuItemCss = {
