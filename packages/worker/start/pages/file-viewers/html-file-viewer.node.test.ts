@@ -1,8 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
+import { commentAnchorExists } from '#universal/comment-anchor.ts'
 import {
 	createHtmlPreviewAssetBudget,
 	readHtmlPreviewAsset,
 	resolveHtmlPreviewExternalLinkRequest,
+	resolveHtmlPreviewSpotRequest,
 } from './html-file-viewer.tsx'
 
 const sample = { bytes: new ArrayBuffer(1), mediaType: 'image/png' }
@@ -205,4 +209,42 @@ test('resolves external preview link requests only with user activation and an h
 			userActive: true,
 		}),
 	).toBe('https://example.com/docs')
+})
+
+test('resolves HTML preview spot requests only with user activation and validates image anchors on text/html', () => {
+	expect(
+		resolveHtmlPreviewSpotRequest(
+			{ x: 0.4, y: 0.6, elementId: 'hero', imagePath: 'shots/a.png' },
+			{ userActive: false },
+		),
+	).toBeNull()
+	expect(
+		resolveHtmlPreviewSpotRequest(
+			{ x: 0.4, y: 0.6, elementId: 'hero', imagePath: 'shots/a.png' },
+			{ userActive: true },
+		),
+	).toEqual({ x: 0.4, y: 0.6, elementId: 'hero', imagePath: 'shots/a.png' })
+
+	const doc = new Y.Doc()
+	const anchor = {
+		kind: 'image' as const,
+		x: 0.4,
+		y: 0.6,
+		revisionId: 'rev-1',
+		elementId: 'hero',
+		imagePath: 'shots/a.png',
+	}
+	expect(commentAnchorExists(doc, 'text/html', anchor, 'rev-1')).toBe(true)
+	expect(commentAnchorExists(doc, 'text/html', anchor, 'rev-2')).toBe(false)
+	expect(commentAnchorExists(doc, 'text/plain', anchor, 'rev-1')).toBe(false)
+	expect(commentAnchorLabel(anchor)).toBe('shots/a.png')
+	expect(
+		commentAnchorLabel({
+			kind: 'image',
+			x: 0.5,
+			y: 0.5,
+			revisionId: 'rev-1',
+			elementId: 'summary',
+		}),
+	).toBe('#summary')
 })

@@ -28,6 +28,111 @@ export const htmlPreviewPermissions =
 	'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), payment=(), usb=(), serial=(), hid=()'
 
 const MAX_EXTERNAL_PREVIEW_URL_LENGTH = 8192
+const MAX_SPOT_ELEMENT_ID_LENGTH = 200
+const MAX_SPOT_IMAGE_PATH_LENGTH = 1024
+
+export type HtmlPreviewSpotPick = {
+	x: number
+	y: number
+	elementId?: string
+	imagePath?: string
+	clientX?: number
+	clientY?: number
+}
+
+export type HtmlPreviewPinPosition = {
+	id: string
+	left: number
+	top: number
+	visible: boolean
+}
+
+function clamp01(value: number) {
+	return Math.max(0, Math.min(1, value))
+}
+
+export function parseHtmlPreviewSpotAnchor(
+	raw: unknown,
+): HtmlPreviewSpotPick | null {
+	if (!raw || typeof raw !== 'object') return null
+	const record = raw as Record<string, unknown>
+	if (
+		typeof record.x !== 'number' ||
+		!Number.isFinite(record.x) ||
+		typeof record.y !== 'number' ||
+		!Number.isFinite(record.y)
+	)
+		return null
+	let elementId: string | undefined
+	if (typeof record.elementId === 'string') {
+		let stripped = ''
+		for (const ch of record.elementId) {
+			const code = ch.charCodeAt(0)
+			if (code >= 32 && code !== 127) stripped += ch
+		}
+		const cleaned = stripped.trim()
+		if (cleaned.length > 0 && cleaned.length <= MAX_SPOT_ELEMENT_ID_LENGTH) {
+			elementId = cleaned
+		}
+	}
+	let imagePath: string | undefined
+	if (typeof record.imagePath === 'string') {
+		const segments = resolveRelativePreviewPath(record.imagePath)
+		const normalized = segments?.join('/')
+		if (normalized && normalized.length <= MAX_SPOT_IMAGE_PATH_LENGTH) {
+			imagePath = normalized
+		}
+	}
+	const clientX =
+		typeof record.clientX === 'number' && Number.isFinite(record.clientX)
+			? record.clientX
+			: undefined
+	const clientY =
+		typeof record.clientY === 'number' && Number.isFinite(record.clientY)
+			? record.clientY
+			: undefined
+	return {
+		x: clamp01(record.x),
+		y: clamp01(record.y),
+		...(elementId ? { elementId } : {}),
+		...(imagePath ? { imagePath } : {}),
+		...(clientX !== undefined && clientY !== undefined
+			? { clientX, clientY }
+			: {}),
+	}
+}
+
+export function parseHtmlPreviewPinPositions(
+	raw: unknown,
+	allowedIds: ReadonlySet<string>,
+): Array<HtmlPreviewPinPosition> | null {
+	if (!Array.isArray(raw)) return null
+	const positions: Array<HtmlPreviewPinPosition> = []
+	const seen = new Set<string>()
+	for (const entry of raw) {
+		if (!entry || typeof entry !== 'object') continue
+		const record = entry as Record<string, unknown>
+		if (
+			typeof record.id !== 'string' ||
+			!allowedIds.has(record.id) ||
+			seen.has(record.id) ||
+			typeof record.left !== 'number' ||
+			!Number.isFinite(record.left) ||
+			typeof record.top !== 'number' ||
+			!Number.isFinite(record.top) ||
+			typeof record.visible !== 'boolean'
+		)
+			continue
+		seen.add(record.id)
+		positions.push({
+			id: record.id,
+			left: record.left,
+			top: record.top,
+			visible: record.visible,
+		})
+	}
+	return positions
+}
 
 export function parseExternalPreviewUrl(rawUrl: string): string | null {
 	const trimmed = rawUrl.trim()
@@ -222,11 +327,299 @@ const htmlLinkBridge = `<script>(() => {
 		removeEventListener('click', onClick)
 		addEventListener('click', onClick)
 	}
+	let spotCommentsEnabled = false
+	let spotPinMode = false
+	let spotPins = []
+	let pinReportFrame = 0
+	function normalizeRelativePath(value) {
+		if (typeof value !== 'string') return ''
+		const trimmed = value.split(/[?#]/, 1)[0].trim()
+		if (!trimmed || /^[a-z][a-z0-9+.-]*:|^[/\\\\]/i.test(trimmed)) return ''
+		const segments = []
+		for (const rawSegment of trimmed.split('/')) {
+			let segment
+			try {
+				segment = decodeURIComponent(rawSegment)
+			} catch {
+				return ''
+			}
+			if (!segment || segment === '.') continue
+			if (segment === '..' || segment.includes('/') || segment.includes('\\\\')) {
+				if (segment === '..' && segments.length) {
+					segments.pop()
+					continue
+				}
+				return ''
+			}
+			segments.push(segment)
+		}
+		return segments.join('/')
+	}
+	function srcsetNodes(img) {
+		const nodes = [img]
+		if (img.parentElement?.localName === 'picture') {
+			for (const child of img.parentElement.children) {
+				if (child.localName === 'source') nodes.push(child)
+			}
+		}
+		return nodes
+	}
+	function readSrcsetMap(node) {
+		const raw = node.getAttribute('data-kody-srcset-paths')
+		if (!raw) return null
+		try {
+			const parsed = JSON.parse(raw)
+			return parsed && typeof parsed === 'object' ? parsed : null
+		} catch {
+			return null
+		}
+	}
+	function parseRawSrcsetPaths(node) {
+		const out = []
+		const saved = node.getAttribute('data-kody-srcset-candidates')
+		if (saved) {
+			try {
+				const parsed = JSON.parse(saved)
+				if (Array.isArray(parsed)) {
+					for (const candidate of parsed) {
+						const normalized = normalizeRelativePath(candidate)
+						if (normalized) out.push(normalized)
+					}
+				}
+			} catch {}
+		}
+		const raw = node.getAttribute('srcset')
+		if (!raw) return out
+		let remaining = raw
+		while ((remaining = remaining.replace(/^[\\s,]+/, ''))) {
+			const match = remaining.match(/^\\S+/)
+			if (!match) break
+			const token = match[0]
+			remaining = remaining.slice(token.length)
+			const candidate = token.replace(/,+$/, '')
+			const descriptor = token === candidate ? remaining.split(',', 1)[0] : ''
+			remaining = remaining.slice(descriptor.length)
+			const normalized = normalizeRelativePath(candidate)
+			if (normalized) out.push(normalized)
+		}
+		return out
+	}
+	function imageAssetPath(img) {
+		const current = typeof img.currentSrc === 'string' ? img.currentSrc : ''
+		if (/^data:/i.test(current)) return ''
+		if (current) {
+			for (const node of srcsetNodes(img)) {
+				const map = readSrcsetMap(node)
+				if (map && typeof map[current] === 'string') {
+					const mapped = normalizeRelativePath(map[current])
+					if (mapped) return mapped
+				}
+			}
+		}
+		const direct = normalizeRelativePath(
+			img.getAttribute('data-kody-asset-path') ?? img.getAttribute('src') ?? '',
+		)
+		if (direct) return direct
+		for (const node of srcsetNodes(img)) {
+			const map = readSrcsetMap(node)
+			if (map) {
+				for (const val of Object.values(map)) {
+					const normalized = normalizeRelativePath(val)
+					if (normalized) return normalized
+				}
+			}
+			const rawCandidates = parseRawSrcsetPaths(node)
+			if (rawCandidates.length) return rawCandidates[0]
+		}
+		return ''
+	}
+	function imageMatchesPath(img, expected) {
+		if (imageAssetPath(img) === expected) return true
+		const direct = normalizeRelativePath(
+			img.getAttribute('data-kody-asset-path') ?? img.getAttribute('src') ?? '',
+		)
+		if (direct === expected) return true
+		for (const node of srcsetNodes(img)) {
+			const map = readSrcsetMap(node)
+			if (map) {
+				for (const val of Object.values(map)) {
+					if (normalizeRelativePath(val) === expected) return true
+				}
+			}
+			for (const candidate of parseRawSrcsetPaths(node)) {
+				if (candidate === expected) return true
+			}
+		}
+		return false
+	}
+	function resolveSpot(event) {
+		const target = event.target instanceof Element ? event.target : null
+		if (!target) return null
+		const img =
+			target.localName === 'img' &&
+			target.namespaceURI === 'http://www.w3.org/1999/xhtml'
+				? target
+				: target.closest('img')
+		const idEl = (img ?? target).closest('[id]')
+		const elementId = idEl?.getAttribute('id')?.trim() || undefined
+		const imagePath = img ? imageAssetPath(img) || undefined : undefined
+		const anchorEl = (imagePath ? img : null) ?? idEl ?? document.documentElement
+		const rect = anchorEl.getBoundingClientRect()
+		const width = rect.width > 0 ? rect.width : innerWidth || 1
+		const height = rect.height > 0 ? rect.height : innerHeight || 1
+		const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / width))
+		const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / height))
+		return {
+			x,
+			y,
+			...(elementId ? { elementId } : {}),
+			...(imagePath ? { imagePath } : {}),
+			clientX: event.clientX,
+			clientY: event.clientY,
+		}
+	}
+	function findPinTarget(pin) {
+		if (pin.imagePath) {
+			const expected = normalizeRelativePath(pin.imagePath)
+			let fallback = null
+			for (const img of document.querySelectorAll('img')) {
+				if (!imageMatchesPath(img, expected)) continue
+				if (pin.elementId) {
+					const nearestId = img.closest('[id]')?.getAttribute('id')?.trim()
+					if (nearestId === pin.elementId) return img
+					if (!fallback) fallback = img
+				} else {
+					return img
+				}
+			}
+			if (fallback) return fallback
+		}
+		if (pin.elementId) {
+			const byId = document.getElementById(pin.elementId)
+			if (byId) return byId
+		}
+		return document.documentElement
+	}
+	function reportPinPositions() {
+		pinReportFrame = 0
+		if (!spotPins.length) {
+			parent.postMessage(
+				{ type: 'kody-preview-pin-positions', positions: [] },
+				'*',
+			)
+			return
+		}
+		const positions = []
+		for (const pin of spotPins) {
+			const target = findPinTarget(pin)
+			const rect = target.getBoundingClientRect()
+			const left = rect.left + pin.x * rect.width
+			const top = rect.top + pin.y * rect.height
+			const visible =
+				rect.width > 0 &&
+				rect.height > 0 &&
+				left >= 0 &&
+				left <= innerWidth &&
+				top >= 0 &&
+				top <= innerHeight
+			positions.push({ id: pin.id, left, top, visible })
+		}
+		parent.postMessage({ type: 'kody-preview-pin-positions', positions }, '*')
+	}
+	function schedulePinReport() {
+		if (!spotCommentsEnabled || pinReportFrame) return
+		pinReportFrame = requestAnimationFrame(reportPinPositions)
+	}
+	addEventListener(
+		'click',
+		(event) => {
+			if (!spotCommentsEnabled || !spotPinMode) return
+			if (!event.isTrusted || event.button !== 0) return
+			const spot = resolveSpot(event)
+			if (!spot) return
+			event.preventDefault()
+			event.stopPropagation()
+			parent.postMessage({ type: 'kody-preview-spot-pick', ...spot }, '*')
+		},
+		true,
+	)
+	addEventListener(
+		'contextmenu',
+		(event) => {
+			if (!spotCommentsEnabled || !event.isTrusted) return
+			const spot = resolveSpot(event)
+			if (!spot) return
+			event.preventDefault()
+			parent.postMessage(
+				{ type: 'kody-preview-spot-contextmenu', ...spot },
+				'*',
+			)
+		},
+		true,
+	)
+	addEventListener('message', (event) => {
+		if (event.source !== parent) return
+		const data = event.data
+		if (data?.type === 'kody-preview-spot-config') {
+			spotCommentsEnabled = data.enabled === true
+			spotPinMode = data.pinMode === true
+			spotPins = Array.isArray(data.pins) ? data.pins : []
+			document.documentElement.style.cursor =
+				spotCommentsEnabled && spotPinMode ? 'crosshair' : ''
+			schedulePinReport()
+			return
+		}
+		if (data?.type === 'kody-preview-scroll-to-pin' && typeof data.id === 'string') {
+			const pin = spotPins.find((item) => item.id === data.id)
+			if (!pin) return
+			const target = findPinTarget(pin)
+			for (let el = target.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+				const style = getComputedStyle(el)
+				const canScrollY =
+					(style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+					el.scrollHeight > el.clientHeight
+				const canScrollX =
+					(style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+					el.scrollWidth > el.clientWidth
+				if (!canScrollY && !canScrollX) continue
+				const tRect = target.getBoundingClientRect()
+				const eRect = el.getBoundingClientRect()
+				if (canScrollY) {
+					const pinY = tRect.top + pin.y * tRect.height
+					el.scrollTop += pinY - (eRect.top + el.clientHeight / 2)
+				}
+				if (canScrollX) {
+					const pinX = tRect.left + pin.x * tRect.width
+					el.scrollLeft += pinX - (eRect.left + el.clientWidth / 2)
+				}
+			}
+			const rect = target.getBoundingClientRect()
+			const pinTop = scrollY + rect.top + pin.y * rect.height
+			const pinLeft = scrollX + rect.left + pin.x * rect.width
+			scrollTo({
+				top: Math.max(0, pinTop - innerHeight / 2),
+				left: Math.max(0, pinLeft - innerWidth / 2),
+				behavior: 'auto',
+			})
+			schedulePinReport()
+		}
+	})
+	addEventListener('scroll', schedulePinReport, true)
+	addEventListener('resize', schedulePinReport)
+	addEventListener('load', schedulePinReport, true)
+	if (typeof ResizeObserver !== 'undefined') {
+		const ro = new ResizeObserver(schedulePinReport)
+		ro.observe(document.documentElement)
+	}
 	install()
 	addEventListener('DOMContentLoaded', () => queueMicrotask(install), {
 		once: true,
 	})
-	addEventListener('load', () => queueMicrotask(install), { once: true })
+	addEventListener('load', () => {
+		queueMicrotask(install)
+		schedulePinReport()
+	}, { once: true })
+	parent.postMessage({ type: 'kody-preview-spot-ready' }, '*')
 })()</script>`
 
 const htmlTimelineBridge = `<style>
@@ -295,6 +688,7 @@ export function htmlPreviewBootstrap(origin: string) {
 	let time;
 	let viewport;
 	let hasAssets = false;
+	let spotConfig = null;
 	let nextAssetId = 0;
 	const pendingAssets = new Map();
 	function fit() {
@@ -314,12 +708,42 @@ export function htmlPreviewBootstrap(origin: string) {
 		if (time !== undefined)
 			frame.contentWindow.postMessage({ type: 'kody-timeline-seek', time }, '*');
 	}
-	frame.addEventListener('load', seek);
+	function syncSpotConfig() {
+		if (spotConfig)
+			frame.contentWindow.postMessage({ type: 'kody-preview-spot-config', ...spotConfig }, '*');
+	}
+	frame.addEventListener('load', () => {
+		seek();
+		syncSpotConfig();
+	});
 	addEventListener('message', (event) => {
 		const data = event.data;
 		if (event.source === frame.contentWindow) {
+			if (data?.type === 'kody-preview-spot-ready') {
+				syncSpotConfig();
+				return;
+			}
 			if (data?.type === 'kody-preview-open-link' && typeof data.url === 'string') {
 				parent.postMessage({ type: 'kody-preview-open-link', url: data.url }, ${trustedOrigin});
+				return;
+			}
+			if (data?.type === 'kody-preview-spot-pick' || data?.type === 'kody-preview-spot-contextmenu') {
+				parent.postMessage(
+					{
+						type: data.type,
+						x: data.x,
+						y: data.y,
+						elementId: data.elementId,
+						imagePath: data.imagePath,
+						clientX: data.clientX,
+						clientY: data.clientY,
+					},
+					${trustedOrigin},
+				);
+				return;
+			}
+			if (data?.type === 'kody-preview-pin-positions' && Array.isArray(data.positions)) {
+				parent.postMessage({ type: 'kody-preview-pin-positions', positions: data.positions }, ${trustedOrigin});
 				return;
 			}
 			if (!hasAssets || data?.type !== 'kody-preview-asset' ||
@@ -330,6 +754,19 @@ export function htmlPreviewBootstrap(origin: string) {
 			return;
 		}
 		if (event.source !== parent || event.origin !== ${trustedOrigin}) return;
+		if (data?.type === 'kody-preview-spot-config') {
+			spotConfig = {
+				enabled: data.enabled === true,
+				pinMode: data.pinMode === true,
+				pins: Array.isArray(data.pins) ? data.pins : [],
+			};
+			syncSpotConfig();
+			return;
+		}
+		if (data?.type === 'kody-preview-scroll-to-pin' && typeof data.id === 'string') {
+			frame.contentWindow.postMessage({ type: 'kody-preview-scroll-to-pin', id: data.id }, '*');
+			return;
+		}
 		if (data?.type === 'kody-preview-asset-response') {
 			const id = pendingAssets.get(data.id);
 			if (id === undefined) return;

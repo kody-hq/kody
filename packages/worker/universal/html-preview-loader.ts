@@ -79,9 +79,13 @@ export const htmlPreviewLoader = String.raw`
 		return entries;
 	}
 	async function srcsetUrls(srcset) {
+		const paths = {};
 		const candidates = parseSrcset(srcset).map(({path, descriptor}) =>
-			assetUrl(path).then((url) => (url ?? path) + descriptor));
-		return (await Promise.all(candidates)).join(', ');
+			assetUrl(path).then((url) => {
+				if (url && relative(path)) paths[url] = path;
+				return (url ?? path) + descriptor;
+			}));
+		return {srcset: (await Promise.all(candidates)).join(', '), paths};
 	}
 	function isDeferredAttr(attr, value) {
 		if (!value) return false;
@@ -124,6 +128,15 @@ export const htmlPreviewLoader = String.raw`
 		]) {
 			for (const node of parsed.querySelectorAll(selector)) {
 				const value = node.getAttribute(attr);
+				if (attr === 'src' && node.localName === 'img' && relative(value)) {
+					node.setAttribute('data-kody-asset-path', value);
+				}
+				if (attr === 'srcset' && value) {
+					const rawPaths = parseSrcset(value).map((entry) => entry.path).filter(relative);
+					if (rawPaths.length) {
+						node.setAttribute('data-kody-srcset-candidates', JSON.stringify(rawPaths));
+					}
+				}
 				if (isDeferredAttr(attr, value)) stageDeferred(node, attr, value);
 			}
 		}
@@ -150,9 +163,18 @@ export const htmlPreviewLoader = String.raw`
 		for (const {attr, value} of attrs) {
 			if (node.hasAttribute(attr)) continue;
 			void (async () => {
-				const url = attr === 'srcset' ? await srcsetUrls(value) : await assetUrl(value);
-				if (node.hasAttribute(attr)) return;
-				node.setAttribute(attr, url || value);
+				if (attr === 'srcset') {
+					const rewritten = await srcsetUrls(value);
+					if (node.hasAttribute(attr)) return;
+					if (Object.keys(rewritten.paths).length) {
+						node.setAttribute('data-kody-srcset-paths', JSON.stringify(rewritten.paths));
+					}
+					node.setAttribute(attr, rewritten.srcset || value);
+				} else {
+					const url = await assetUrl(value);
+					if (node.hasAttribute(attr)) return;
+					node.setAttribute(attr, url || value);
+				}
 				if (node.localName === 'source' && (node.parentElement?.localName === 'audio' || node.parentElement?.localName === 'video')) {
 					node.parentElement.load();
 				}
