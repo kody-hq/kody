@@ -91,18 +91,57 @@ export async function logOrgAuditEvent(input: LogOrgAuditEventInput) {
 	)
 }
 
+/**
+ * Rowids one redaction statement may cover. D1 runs one statement at a time
+ * and stops it at 30 seconds, so a statement over the whole table blocks every
+ * audit write while it runs and stops working once the table is large enough.
+ */
+export const orgAuditRedactionWindowRows = 50_000
+
+/**
+ * No index covers `actor_user_id`, so every row is read once, in bounded rowid
+ * windows, and then the rows that arrived meanwhile.
+ *
+ * SQLite gives a new row the highest rowid plus one, and rows are never
+ * replaced and the newest never deleted, so a row inserted after `lastRowId`
+ * was read has a higher rowid. The last statement has no upper bound: it reads
+ * the live end of the table itself, so no insert can fall between reading an
+ * end and updating up to it.
+ *
+ * Every window is idempotent. A failure throws before the account is deleted,
+ * and the retried purge starts again from the first window.
+ */
 async function redactOrgAuditEventsActorIds(
 	auditDb: D1Database,
 	userId: string,
 ) {
+	const newest = await runD1WithRetry(() =>
+		auditDb
+			.prepare(`SELECT MAX(rowid) AS row_id FROM org_audit_events`)
+			.first<{ row_id: number | null }>(),
+	)
+	const lastRowId = newest?.row_id ?? 0
+	for (let after = 0; after < lastRowId; after += orgAuditRedactionWindowRows) {
+		const through = Math.min(after + orgAuditRedactionWindowRows, lastRowId)
+		await runD1WithRetry(() =>
+			auditDb
+				.prepare(
+					`UPDATE org_audit_events
+					SET actor_user_id = 'deleted-user'
+					WHERE rowid > ? AND rowid <= ? AND actor_user_id = ?`,
+				)
+				.bind(after, through, userId)
+				.run(),
+		)
+	}
 	await runD1WithRetry(() =>
 		auditDb
 			.prepare(
 				`UPDATE org_audit_events
 				SET actor_user_id = 'deleted-user'
-				WHERE actor_user_id = ?`,
+				WHERE rowid > ? AND actor_user_id = ?`,
 			)
-			.bind(userId)
+			.bind(lastRowId, userId)
 			.run(),
 	)
 }
@@ -112,13 +151,13 @@ export async function redactOrgAuditActorIdsForDeletedUser(input: {
 	userId: string
 }) {
 	const db = auditDatabaseFromEnvOrThrow(input.env)
-	// Outbox first so a concurrent drain re-read picks up deleted-user.
+	// Outbox first so a concurrent drain re-read picks up deleted-user. A drain
+	// that already read the old payload is caught by the audit pass, which ends
+	// with the rows inserted since it began.
 	await redactOrgAuditOutboxActorIdsForDeletedUser({
 		appDb: input.env.APP_DB,
 		userId: input.userId,
 	})
-	await redactOrgAuditEventsActorIds(db, input.userId)
-	// Catch a drain that delivered a pre-redaction payload mid-purge.
 	await redactOrgAuditEventsActorIds(db, input.userId)
 }
 

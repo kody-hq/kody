@@ -39,9 +39,10 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 		.prepare(
 			`SELECT org_id, details_json
 			 FROM org_audit_events
-			 WHERE action = ? AND created_at >= ?`,
+			 WHERE action = '${billingSeatQuantitySyncedAction}' AND created_at >= ?`,
 		)
-		.bind(billingSeatQuantitySyncedAction, since)
+		// The action is a literal so SQLite can use the partial index on it.
+		.bind(since)
 		.all<{ org_id: string; details_json: string | null }>()
 	const orgs = new Set<string>()
 	const changes = new Map<
