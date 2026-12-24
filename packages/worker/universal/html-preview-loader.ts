@@ -167,7 +167,6 @@ export const htmlPreviewLoader = String.raw`
 			node.removeAttribute(deferAttr);
 			const attrs = deferred.get(id);
 			if (!attrs) continue;
-			deferred.delete(id);
 			const target = lazyTarget(node);
 			if (target && typeof IntersectionObserver === 'function') {
 				let tasks = lazyTargets.get(target);
@@ -180,6 +179,7 @@ export const htmlPreviewLoader = String.raw`
 				hydrateNode(node, attrs);
 			}
 		}
+		deferred.clear();
 		if (lazyTargets.size === 0) return;
 		const observer = new IntersectionObserver((entries) => {
 			for (const entry of entries) {
