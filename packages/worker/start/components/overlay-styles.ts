@@ -14,6 +14,8 @@ export const overlayPopupCss = {
 	background: colors.surface,
 	color: colors.text,
 	fontSize: 13,
+	// Popups portal to <body>, whose line height is set for prose.
+	lineHeight: 1.5,
 	outline: 'none',
 } as const
 
