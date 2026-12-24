@@ -721,8 +721,12 @@ export function checkMigrationFilenames(
 }
 
 export function hashMigrationContent(value: string | Uint8Array): string {
+	// TextDecoder removes one leading UTF-8 BOM. Git callers that already
+	// decoded the file as a string need the same normalization.
 	const text =
-		typeof value === 'string' ? value : new TextDecoder().decode(value)
+		typeof value === 'string'
+			? value.replace(/^\uFEFF/, '')
+			: new TextDecoder().decode(value)
 	const canonicalLfText = text.replace(/\r\n?/g, '\n')
 	return createHash('sha256').update(canonicalLfText).digest('hex')
 }
@@ -1126,7 +1130,7 @@ async function readTrustedMigrationFiles(ref: string) {
 		offset = end + 1
 		return {
 			filename,
-			sha256: hashMigrationContent(batch.toString('utf8', start, end)),
+			sha256: hashMigrationContent(batch.subarray(start, end)),
 		}
 	})
 	return sortLedgerEntries(files)

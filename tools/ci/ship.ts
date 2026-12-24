@@ -184,6 +184,7 @@ async function main() {
 			apiCommit: result.apiCommit,
 			apiTree: result.apiTree,
 			url: result.url,
+			expected: result.expected,
 			evidence: result.evidence,
 		})
 	} else process.exitCode = 2

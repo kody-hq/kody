@@ -277,6 +277,7 @@ export async function verifyRelease(
 	])
 	return {
 		state: direct || visible ? 'Live' : 'Version verified',
+		expected: visible ? input.expected?.trim() : undefined,
 		evidence,
 		url: url.href,
 		merge,

@@ -215,6 +215,34 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 })
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+test('the journal keeps distinct evidence on one release and deduplicates retries across restarts', () => {
+	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-evidence-'))
+	const journal = () => eventsFor(tmp.path, 'evidence')
+	journal().record({ kind: 'request', at: iso(1), pr: 42 })
+	const live = {
+		kind: 'live',
+		pr: 42,
+		commit: merge,
+		tree,
+		url: 'https://kody.codes/files',
+	}
+	const card = 'https://factory.kody.build/c/'
+	const checks = [
+		{ ...live, expected: 'Preview asset' },
+		{ ...live, evidence: card + 'first' },
+		{ ...live, evidence: card + 'second' },
+		{ ...live, url: 'https://kody.codes/chats', evidence: card + 'second' },
+		{ ...live, expected: 'Download asset' },
+		{ ...live, evidence: card + 'second', apiCommit: head, apiTree: base },
+	]
+	const first = checks.map((event, i) => ({ ...event, at: iso(2 + i) }))
+	for (const event of first) journal().record(event)
+	for (const event of first) journal().record({ ...event, at: iso(12) })
+	const report = summarizeTrip(journal().events())
+	expect(report.events.filter((event) => event.kind === 'live')).toEqual(first)
+	expect(report.requestToLiveMs).toBe(1000)
+})
+
 test('deduplicates observations across restarts, recovers deleted PR branches and reports a missing main run', async () => {
 	using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-events-'))
 	const id = 'request-42'

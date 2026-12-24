@@ -294,7 +294,18 @@ test('trusted history allows a listed migration-repairs digest rewrite', async (
 	expect(wrongDestination.ok).toBe(false)
 })
 
-test('migration content hashing canonicalizes CRLF to LF', () => {
+test('migration text and bytes handle one leading UTF-8 BOM and line endings alike', () => {
+	for (const sql of [
+		'\uFEFFSELECT 1;\r\n',
+		'\uFEFF\uFEFFSELECT 1;',
+		"SELECT '\uFEFF';",
+	])
+		expect(hashMigrationContent(sql)).toBe(
+			hashMigrationContent(Buffer.from(sql)),
+		)
+	expect(hashMigrationContent('\uFEFFSELECT 1;')).toBe(
+		hashMigrationContent('SELECT 1;'),
+	)
 	expect(hashMigrationContent('CREATE TABLE example (id TEXT);\r\n')).toBe(
 		hashMigrationContent('CREATE TABLE example (id TEXT);\n'),
 	)
@@ -401,7 +412,7 @@ test('trusted history preserves byte boundaries and duplicate blobs in a batch l
 		['0001-first.sql', large],
 		['0002-empty.sql', ''],
 		['0003-repeat.sql', large],
-		['0004-last.sql', 'SELECT 1;\n\n'],
+		['0004-last.sql', '\uFEFFSELECT 1;\n\n'],
 	] as const
 	try {
 		await mkdir(dir, { recursive: true })
@@ -428,7 +439,7 @@ test('trusted history preserves byte boundaries and duplicate blobs in a batch l
 		expect(JSON.parse(result)).toEqual(
 			migrations.map(([filename, sql]) => ({
 				filename,
-				sha256: hashMigrationContent(sql),
+				sha256: hashMigrationContent(Buffer.from(sql)),
 			})),
 		)
 	} finally {

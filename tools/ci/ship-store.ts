@@ -38,6 +38,7 @@ export type ShipEvent = {
 	reused?: boolean
 	outcome?: string
 	url?: string
+	expected?: string
 	evidence?: string
 }
 
@@ -97,7 +98,17 @@ export function eventsFor(root: string, id: string) {
 						// Manual milestones and readiness checks can recur on one head.
 						// GitHub runs already have a stable identity across repeated syncs.
 						timed.has(event.kind) ? time : null,
-						...(event.apiCommit ? [event.apiCommit] : []),
+						// Different pages, public checks and factory cards can verify
+						// one release. Replaying the same evidence keeps its first time.
+						...(event.kind === 'live'
+							? [
+									event.apiCommit,
+									event.apiTree,
+									event.url,
+									event.expected,
+									event.evidence,
+								]
+							: []),
 					])
 		using db = database(root)
 		// Serialize the PR binding and insert so concurrent wakeups cannot splice
