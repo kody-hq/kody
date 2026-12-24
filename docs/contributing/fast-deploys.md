@@ -119,16 +119,29 @@ check and repeats the version checks. If the release changed, test the new
 version first. Mark `notified` after telling the requester.
 
 When the API Worker ships without the site, use `--target api` on both calls.
-This includes changes that also deploy Jobs, Highlight or the push queue. The
-API check reads `https://api.kody.codes/health`, confirms the serving commit
-includes the merge and checks that a successful Worker deployment covers that
-commit. Test the changed behavior of each affected Worker and save the results
-on the factory card before the second call.
+The check reads `https://api.kody.codes/health`, confirms the serving commit
+includes the merge and checks that a successful Worker deployment covers it. For
+API-only changes, other Workers can deploy without invalidating the API check.
 
 ```bash
 npm run ship:status -- verify --pr "$pr" --id "$id" --target api
 npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
 ```
+
+When Jobs, Highlight or the push queue ship alongside the API or site, omit
+`--expect`. The first call also returns `workerCheckpoint`. Test each affected
+Worker and record the checkpoint, serving commits and results on the factory
+card. Add `--verified-worker-checkpoint "$workerCheckpoint"` to the second call.
+For example, when Jobs and the API ship together without the site, use
+
+```bash
+npm run ship:status -- verify --pr "$pr" --id "$id" --target api
+npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --evidence "$card_url"
+```
+
+The check reads the checkpoint again before recording the result. If the
+checkpoint or any serving commit changes, get the current versions and test
+again, even if the API commit stayed the same.
 
 If only Jobs, Highlight or the push queue changed, omit `--target`, `--page` and
 `--expect`. The returned `commit` is the last successful Worker checkpoint. It

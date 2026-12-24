@@ -28,7 +28,7 @@ const head = 'c'.repeat(40),
 const release = { commit: merge, tree, runId: '4' }
 const current = { health: merge, release, frozen: false }
 const check = {
-	deployTargets: async () => 'product' as const,
+	deployTargets: async () => ({ product: true, api: false, workers: false }),
 	production: async () => current,
 	contains: async () => true,
 	readPage: async () => ({ tree, visible: true }),
@@ -126,7 +126,7 @@ test('a working page cannot hide a pending, failed or changing API deployment', 
 	}
 	const checks = {
 		...check,
-		deployTargets: async () => 'both' as const,
+		deployTargets: async () => ({ product: true, api: true, workers: false }),
 		production: async (target: 'product' | 'api' | 'workers') =>
 			target === 'api' ? api : current,
 	}
@@ -179,6 +179,60 @@ test('a working page cannot hide a pending, failed or changing API deployment', 
 	).resolves.toMatchObject(both)
 })
 
+test.each([true, false])(
+	'site changes with background Workers bind the checkpoint too (API=$0)',
+	async (api) => {
+		let checkpoint = head
+		const checks = {
+			...check,
+			deployTargets: async () => ({ product: true, api, workers: true }),
+			production: async (target: 'product' | 'api' | 'workers') => {
+				if (target === 'product') return current
+				if (target === 'api')
+					return {
+						...current,
+						release: { ...release, workerCheckpoint: checkpoint },
+					}
+				return { frozen: false, release: { commit: checkpoint, tree } }
+			},
+		}
+		const direct = {
+			pull,
+			verifiedCommit: merge,
+			verifiedApiCommit: api ? merge : undefined,
+			evidence: 'https://factory.kody.build/c/check-workers',
+		}
+		await expect(verifyRelease(input, checks)).rejects.toThrow(
+			'direct evidence',
+		)
+		await expect(verifyRelease({ pull }, checks)).resolves.toMatchObject({
+			state: 'Version verified',
+			commit: merge,
+			workerCheckpoint: head,
+		})
+		await expect(verifyRelease(direct, checks)).rejects.toThrow(
+			'--verified-worker-checkpoint',
+		)
+		const proof = { ...direct, verifiedWorkerCheckpoint: head }
+		await expect(verifyRelease(proof, checks)).resolves.toMatchObject({
+			state: 'Live',
+			commit: merge,
+			workerCheckpoint: head,
+			superseded: true,
+		})
+		await expect(
+			verifyRelease(proof, {
+				...checks,
+				readPage: async () => {
+					checkpoint = tree
+					return { tree, visible: true }
+				},
+			}),
+		).rejects.toThrow('interrupted verification')
+		await expect(verifyRelease(proof, checks)).rejects.toThrow('no longer live')
+	},
+)
+
 test('readiness uses the live main ref and requires approval on the exact PR head', () => {
 	const pr = {
 		state: 'OPEN',
@@ -220,6 +274,96 @@ test('readiness uses the live main ref and requires approval on the exact PR hea
 })
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+
+test.each([54, 170])(
+	'a manual redeploy of the same commit cannot replace a site release verified at %i',
+	(verifiedAt) => {
+		const first = [
+			{ kind: 'merged', commit: merge, at: iso(2) },
+			{ kind: 'deploy-started', commit: merge, run: 1, at: iso(20) },
+			{ kind: 'released', commit: merge, run: 1, at: iso(50) },
+		]
+		const redeploy = [
+			{ kind: 'deploy-started', commit: merge, run: 2, at: iso(120) },
+			{ kind: 'released', commit: merge, run: 2, at: iso(150) },
+			{ kind: 'api-released', commit: merge, run: 2, at: iso(158) },
+		]
+		const live = {
+			kind: 'live',
+			target: 'product' as const,
+			commit: merge,
+			at: iso(verifiedAt),
+		}
+		expect(summarizeTrip([...first, ...redeploy]).productionMs).toBe(30_000)
+		const events = [...first, ...redeploy, live].sort(
+			(a, b) => Date.parse(a.at) - Date.parse(b.at),
+		)
+		expect(summarizeTrip(events)).toMatchObject({
+			productionMs: 30_000,
+			pageCheckMs: (verifiedAt - 50) * 1000,
+		})
+	},
+)
+
+test('an independent API release counts before a later combined deploy of the same commit', () => {
+	const events = [
+		{ kind: 'merged', commit: merge, at: iso(2) },
+		{ kind: 'deploy-started', commit: merge, run: 1, at: iso(20) },
+		{ kind: 'released', commit: merge, apiCommit: merge, run: 1, at: iso(50) },
+		{ kind: 'released', commit: merge, run: 2, at: iso(150) },
+		{ kind: 'api-released', commit: merge, run: 2, at: iso(158) },
+	]
+	const live = {
+		kind: 'live',
+		target: 'api' as const,
+		commit: merge,
+		at: iso(160),
+	}
+	expect(summarizeTrip([...events, live])).toMatchObject({
+		productionMs: 30_000,
+		pageCheckMs: 110_000,
+	})
+	const mixed = { ...live, target: 'product' as const, apiCommit: merge }
+	expect(summarizeTrip([...events, mixed])).toMatchObject({
+		productionMs: 138_000,
+		pageCheckMs: 2000,
+	})
+})
+
+test('a later Worker checkpoint dates the evidence without changing the first API deploy time', () => {
+	const events = [
+		{ kind: 'merged', commit: merge, at: iso(2) },
+		{ kind: 'deploy-started', commit: merge, at: iso(20) },
+		{
+			kind: 'released',
+			commit: merge,
+			apiCommit: merge,
+			workerCheckpoint: merge,
+			at: iso(50),
+		},
+	]
+	const live = {
+		kind: 'live',
+		target: 'api' as const,
+		commit: merge,
+		workerCheckpoint: head,
+		at: iso(100),
+	}
+	expect(summarizeTrip([...events, live])).toMatchObject({
+		productionMs: 30_000,
+		pageCheckMs: null,
+	})
+	const newer = {
+		kind: 'released',
+		commit: head,
+		workerCheckpoint: head,
+		at: iso(94),
+	}
+	expect(summarizeTrip([...events, newer, live])).toMatchObject({
+		productionMs: 30_000,
+		pageCheckMs: 6000,
+	})
+})
 
 test.each([true, false])(
 	'checking newer builds days later preserves the original deploy duration (synced=$0)',
@@ -363,6 +507,8 @@ test('the journal keeps distinct evidence on one release and deduplicates retrie
 		{ ...live, url: 'https://kody.codes/chats', evidence: card + 'second' },
 		{ ...live, expected: 'Download asset' },
 		{ ...live, evidence: card + 'second', apiCommit: head, apiTree: base },
+		{ ...live, evidence: card + 'second', workerCheckpoint: head },
+		{ ...live, evidence: card + 'second', workerCheckpoint: base },
 	]
 	const first = checks.map((event, i) => ({ ...event, at: iso(2 + i) }))
 	for (const event of first) journal().record(event)
@@ -603,8 +749,19 @@ test.each([
 			...(product ? ['candidate', 'promoted'] : []),
 			...(ms === null ? [] : ['released']),
 			...(mixed ? ['api-released'] : []),
+			...(checkpoint === 'success' && apiResult === 'skipped' && !worker
+				? ['worker-checkpoint']
+				: []),
 			'deploy-finished',
 		])
+		if (checkpoint === 'success') {
+			expect(trip.events.find((event) => event.workerCheckpoint)).toMatchObject(
+				{
+					at: iso(58),
+					workerCheckpoint: merge,
+				},
+			)
+		}
 		if (mixed) {
 			// A later combined deploy can also ship an independent API PR.
 			expect(

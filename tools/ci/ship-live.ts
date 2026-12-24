@@ -19,6 +19,7 @@ type Target = 'product' | 'api' | 'workers'
 type Release = {
 	commit: string
 	tree: string
+	workerCheckpoint?: string
 	recordedAt?: string
 	runId?: string
 }
@@ -40,7 +41,7 @@ export function publicPage(path: string) {
 	return url
 }
 
-async function deployTargets(pr: Pull): Promise<Target | 'both'> {
+async function deployTargets(pr: Pull) {
 	const paths: Array<string> = []
 	let files = 0
 	for (let page = 1; files < pr.changed_files; page++) {
@@ -61,13 +62,10 @@ async function deployTargets(pr: Pull): Promise<Target | 'both'> {
 	// Jobs, highlight and the push queue finish before the Worker checkpoint.
 	const product =
 		lanes.deployMain || lanes.deployPlatform || lanes.deployRuntime
-	if (shouldDeployApiWorker(paths)) return product ? 'both' : 'api'
-	if (
-		!product &&
-		(lanes.deployJobs || lanes.deployHighlight || lanes.deployPushQueue)
-	)
-		return 'workers'
-	return 'product'
+	const api = shouldDeployApiWorker(paths)
+	const workers =
+		lanes.deployJobs || lanes.deployHighlight || lanes.deployPushQueue
+	return { product: product || (!api && !workers), api, workers }
 }
 
 async function releaseRecord(
@@ -88,7 +86,7 @@ async function releaseRecord(
 			throw new Error(
 				'The successful Worker checkpoint does not cover the API version.',
 			)
-		return { commit: serving }
+		return { commit: serving, workerCheckpoint: checkpoint }
 	}
 	const record = JSON.parse(content) as Partial<Release> & { versions: unknown }
 	readLedgerTuple(record.versions)
@@ -145,6 +143,7 @@ async function production(target: Target): Promise<Production> {
 		release: {
 			commit: record.commit,
 			tree: tree.sha,
+			workerCheckpoint: target === 'api' ? record.workerCheckpoint : undefined,
 			recordedAt: record.recordedAt,
 			runId: record.runId,
 		},
@@ -203,16 +202,23 @@ export async function verifyRelease(
 		expected?: string
 		verifiedCommit?: string
 		verifiedApiCommit?: string
+		verifiedWorkerCheckpoint?: string
 		evidence?: string
 	},
 	checks = { deployTargets, production, readPage, contains },
 ) {
-	const { verifiedCommit, verifiedApiCommit, evidence } = input
+	const {
+		verifiedCommit,
+		verifiedApiCommit,
+		verifiedWorkerCheckpoint,
+		evidence,
+	} = input
 	const merge = input.pull.merge_commit_sha
 	if (!merge || !oid.test(merge)) throw new Error('Use the full merge commit.')
 	const direct =
 		verifiedCommit !== undefined ||
 		verifiedApiCommit !== undefined ||
+		verifiedWorkerCheckpoint !== undefined ||
 		evidence !== undefined
 	if (direct) {
 		if (input.expected !== undefined)
@@ -227,32 +233,48 @@ export async function verifyRelease(
 				'Pass the full --verified-commit and a factory card URL as --evidence.',
 			)
 	}
-	const targets = await checks.deployTargets(input.pull)
-	if (input.apiOnly && targets !== 'api')
+	const { product, api, workers } = await checks.deployTargets(input.pull)
+	const primary: Target = product ? 'product' : api ? 'api' : 'workers'
+	const needsApiCommit = product && api
+	const needsCheckpoint = workers && primary !== 'workers'
+	if (input.apiOnly && primary !== 'api')
 		throw new Error('Use --target api only for independent API Worker changes.')
-	if (
-		(targets === 'api' || targets === 'workers') &&
-		(input.path !== undefined || input.expected !== undefined)
-	)
+	if (!product && (input.path !== undefined || input.expected !== undefined))
 		throw new Error(
 			'Independent Worker verification uses direct evidence without --page or --expect.',
 		)
-	if (verifiedApiCommit !== undefined && targets !== 'both')
+	if (verifiedApiCommit !== undefined && !needsApiCommit)
 		throw new Error('Only mixed releases take --verified-api-commit.')
 	if (
-		targets === 'both' &&
+		needsApiCommit &&
 		direct &&
 		(!verifiedApiCommit || !oid.test(verifiedApiCommit))
 	)
 		throw new Error(
 			'Pass the full --verified-api-commit for the API version you tested.',
 		)
+	if (verifiedWorkerCheckpoint !== undefined && !needsCheckpoint)
+		throw new Error(
+			'Only mixed Worker releases take --verified-worker-checkpoint.',
+		)
+	if (needsCheckpoint && input.expected !== undefined)
+		throw new Error(
+			'Use direct evidence to verify the affected Workers instead of --expect.',
+		)
+	if (
+		needsCheckpoint &&
+		direct &&
+		(!verifiedWorkerCheckpoint || !oid.test(verifiedWorkerCheckpoint))
+	)
+		throw new Error(
+			'Pass the full --verified-worker-checkpoint for the Workers you tested.',
+		)
 
-	// Deploy records the product tuple before the dependent API job runs.
-	// A mixed release needs independent evidence for both serving versions.
-	const primary = targets === 'both' ? 'product' : targets
 	const read = async (target: Target, previous?: Release) => {
 		const { release, health, frozen } = await checks.production(target)
+		const checkWorkers = target === 'api' && workers
+		if (checkWorkers && !release.workerCheckpoint)
+			throw new Error('Missing successful Worker checkpoint.')
 		const unhealthy =
 			frozen || (target !== 'workers' && health !== release.commit)
 		if (previous) {
@@ -260,6 +282,8 @@ export async function verifyRelease(
 				unhealthy ||
 				release.commit !== previous.commit ||
 				release.tree !== previous.tree ||
+				(checkWorkers &&
+					release.workerCheckpoint !== previous.workerCheckpoint) ||
 				release.runId !== previous.runId ||
 				release.recordedAt !== previous.recordedAt
 			)
@@ -276,14 +300,21 @@ export async function verifyRelease(
 		}
 		return release
 	}
-	const [release, apiRelease] = await Promise.all([
+	// The API read already verified the checkpoint covers its serving commit.
+	// Reuse that same snapshot when Jobs, Highlight or the push queue also ship.
+	const [release, apiRelease, workerRelease] = await Promise.all([
 		read(primary),
-		targets === 'both' ? read('api') : undefined,
+		needsApiCommit ? read('api') : undefined,
+		product && workers && !api ? read('workers') : undefined,
 	])
+	const workerCheckpoint = needsCheckpoint
+		? (workerRelease?.commit ?? (apiRelease ?? release).workerCheckpoint)
+		: undefined
 	if (
 		direct &&
 		(verifiedCommit !== release.commit ||
-			verifiedApiCommit !== apiRelease?.commit)
+			verifiedApiCommit !== apiRelease?.commit ||
+			verifiedWorkerCheckpoint !== workerCheckpoint)
 	)
 		throw new Error(
 			'The tested commit is no longer live. Test the current release again.',
@@ -304,6 +335,7 @@ export async function verifyRelease(
 	await Promise.all([
 		read(primary, release),
 		apiRelease && read('api', apiRelease),
+		workerRelease && read('workers', workerRelease),
 	])
 	return {
 		state: direct || visible ? 'Live' : 'Version verified',
@@ -313,11 +345,13 @@ export async function verifyRelease(
 		target: primary,
 		merge,
 		...release,
+		workerCheckpoint,
 		apiCommit: apiRelease?.commit,
 		apiTree: apiRelease?.tree,
 		superseded:
 			merge !== release.commit ||
-			(apiRelease !== undefined && merge !== apiRelease.commit),
+			(apiRelease !== undefined && merge !== apiRelease.commit) ||
+			(workerCheckpoint !== undefined && merge !== workerCheckpoint),
 		verifiedAt: new Date().toISOString(),
 	}
 }

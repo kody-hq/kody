@@ -86,7 +86,21 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 	async (worker) => {
 		const { state, fetch } = fixture()
 		state.files.push({ filename: `packages/${worker}-worker/src/index.ts` })
-		const change = { ...direct, pull: { ...pull, changed_files: 2 } }
+		const mixed = { ...pull, changed_files: 2 }
+		const change = { ...direct, pull: mixed, verifiedWorkerCheckpoint: later }
+		await expect(verifyRelease({ pull: mixed })).resolves.toMatchObject({
+			state: 'Version verified',
+			target: 'api',
+			commit: serving,
+			workerCheckpoint: later,
+		})
+		for (const verifiedWorkerCheckpoint of [undefined, 'invalid'])
+			await expect(
+				verifyRelease({ ...change, verifiedWorkerCheckpoint }),
+			).rejects.toThrow('--verified-worker-checkpoint')
+		await expect(
+			verifyRelease({ ...change, verifiedWorkerCheckpoint: serving }),
+		).rejects.toThrow('no longer live')
 		for (const apiOnly of [true, false]) {
 			await expect(
 				verifyRelease({ ...change, apiOnly }),
@@ -94,14 +108,33 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 				state: 'Live',
 				target: 'api',
 				commit: serving,
+				workerCheckpoint: later,
 				url: health,
 			})
 		}
-		expect(fetch).toHaveBeenCalledTimes(4)
+		expect(fetch).toHaveBeenCalledTimes(7)
 		state.checkpoint = merge
 		await expect(verifyRelease(change)).rejects.toThrow('checkpoint')
 	},
 )
+
+test('a checkpoint change during verification invalidates only evidence that depends on it', async () => {
+	const { state } = fixture()
+	let reads = 0
+	Object.defineProperty(state, 'checkpoint', {
+		get: () => (reads++ % 2 === 0 ? serving : later),
+	})
+	const proof = { ...direct, verifiedWorkerCheckpoint: serving }
+	await expect(verifyRelease(proof)).rejects.toThrow(
+		'--verified-worker-checkpoint',
+	)
+	await expect(verifyRelease(direct)).resolves.toMatchObject({ state: 'Live' })
+	state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
+	await expect(
+		verifyRelease({ ...proof, pull: { ...pull, changed_files: 2 } }),
+	).rejects.toThrow('interrupted verification')
+	expect(reads).toBe(4)
+})
 
 test.each(['jobs', 'highlight', 'push-queue'])(
 	'checks an independent %s change against the successful checkpoint and direct evidence',

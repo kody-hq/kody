@@ -30,6 +30,7 @@ async function main() {
 			'reserved-until': { type: 'string' },
 			'verified-commit': { type: 'string' },
 			'verified-api-commit': { type: 'string' },
+			'verified-worker-checkpoint': { type: 'string' },
 			evidence: { type: 'string' },
 		},
 	})
@@ -158,6 +159,7 @@ async function main() {
 		!journal &&
 		(values['verified-commit'] !== undefined ||
 			values['verified-api-commit'] !== undefined ||
+			values['verified-worker-checkpoint'] !== undefined ||
 			values.evidence !== undefined)
 	)
 		throw new Error('Pass --id to record direct verification.')
@@ -168,6 +170,7 @@ async function main() {
 		expected: values.expect,
 		verifiedCommit: values['verified-commit'],
 		verifiedApiCommit: values['verified-api-commit'],
+		verifiedWorkerCheckpoint: values['verified-worker-checkpoint'],
 		evidence: values.evidence,
 	})
 	if (result.recordedAt && !result.apiCommit)
@@ -190,11 +193,17 @@ async function main() {
 			tree: result.tree,
 			apiCommit: result.apiCommit,
 			apiTree: result.apiTree,
+			workerCheckpoint: result.workerCheckpoint,
 			url: result.url,
 			expected: result.expected,
 			evidence: result.evidence,
 		})
-		if (journal && (result.apiCommit || result.target !== 'product')) {
+		if (
+			journal &&
+			(result.apiCommit ||
+				result.workerCheckpoint ||
+				result.target !== 'product')
+		) {
 			try {
 				await collectDeployEvents(details, journal.record, journal.events())
 			} catch {

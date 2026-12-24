@@ -1,25 +1,70 @@
 import { github, repository } from './ship-readiness.ts'
 import type { ShipEvent as Event } from './ship-store.ts'
 
-function servingRelease(events: ReadonlyArray<Event>, live: Event) {
-	// A checkpoint on a different commit cannot date the version we tested.
-	// The site and API can also advance in separate deploys before verification.
-	const observed = events.filter((e) => Date.parse(e.at) <= Date.parse(live.at))
-	const released = observed.find(
-		(e) => e.kind === 'released' && e.commit === live.commit,
+// Find the first completion of each required target. Site, API and Worker
+// versions can advance separately between the merge and the direct check.
+function completedRelease(
+	events: ReadonlyArray<Event>,
+	live: Event,
+	original?: string,
+) {
+	const commit = original ?? live.commit
+	const required: Array<Event | undefined> = []
+	if (live.target !== 'api' && live.target !== 'workers')
+		required.push(
+			events.find(
+				(e) =>
+					e.kind === 'released' &&
+					e.commit === commit &&
+					!e.apiCommit &&
+					!e.workerCheckpoint,
+			),
+		)
+	if (live.target === 'api' || live.apiCommit) {
+		const apiCommit = original ?? live.apiCommit ?? live.commit
+		// On a combined deploy the API runs after the site. A previous
+		// independent API release of that SHA cannot complete this run.
+		const combined = live.apiCommit && commit === apiCommit
+		required.push(
+			events.find(
+				(e) =>
+					(e.kind === 'api-released' && e.commit === apiCommit) ||
+					(!combined && e.kind === 'released' && e.apiCommit === apiCommit),
+			),
+		)
+	}
+	if (live.target === 'workers' || live.workerCheckpoint) {
+		const checkpoint = original ?? live.workerCheckpoint ?? live.commit
+		required.push(
+			events.find(
+				(e) => e.kind !== 'live' && e.workerCheckpoint === checkpoint,
+			),
+		)
+	}
+	let last: Event | undefined
+	for (const event of required) {
+		if (!event) return undefined
+		if (!last || Date.parse(event.at) > Date.parse(last.at)) last = event
+	}
+	return last
+}
+
+function firstDeployment(events: ReadonlyArray<Event>) {
+	const first = events.find(
+		(e) => e.kind === 'released' || e.kind === 'api-released',
 	)
-	const apiCommit = live.target === 'api' ? live.commit : live.apiCommit
-	if (!apiCommit) return released
-	const apiReleased = observed.find(
-		(e) =>
-			(e.kind === 'api-released' && e.commit === apiCommit) ||
-			(e.kind === 'released' && e.apiCommit === apiCommit),
+	if (!first) return
+	// Until the live check identifies the targets, count a dependent API job
+	// only within the first deployment attempt.
+	return (
+		events.find(
+			(e) =>
+				e.kind === 'api-released' &&
+				e.run === first.run &&
+				e.attempt === first.attempt &&
+				e.commit === first.commit,
+		) ?? first
 	)
-	if (live.target === 'api') return apiReleased
-	if (!apiReleased) return undefined
-	return released && Date.parse(released.at) > Date.parse(apiReleased.at)
-		? released
-		: apiReleased
 }
 
 export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
@@ -28,18 +73,18 @@ export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 	const request = first('request')
 	const merge = first('merged')
 	const live = first('live')
-	const serving = live && servingRelease(events, live)
+	const observed = live
+		? events.filter((e) => Date.parse(e.at) <= Date.parse(live.at))
+		: events
+	const serving = live && completedRelease(observed, live)
 	// A later verification may see days of unrelated releases. Keep the first
 	// complete deploy of the PR, even when a newer build is now serving it.
 	const mergeCommit = merge?.commit ?? live?.mergeCommit
-	const original = events.filter((e) =>
-		mergeCommit ? e.commit === mergeCommit : !live,
-	)
-	const needsApi = live?.target === 'api' || !!live?.apiCommit
-	const productionEnd =
-		original.find((e) => e.kind === 'api-released') ??
-		original.find((e) => e.kind === 'released' && (!needsApi || e.apiCommit)) ??
-		serving
+	const productionEnd = live
+		? (completedRelease(observed, live, mergeCommit) ?? serving)
+		: firstDeployment(
+				events.filter((e) => !mergeCommit || e.commit === mergeCommit),
+			)
 	const ready = events.findLast(
 		(e) =>
 			['ready', 'blocked', 'checking'].includes(e.kind) &&
@@ -365,6 +410,7 @@ export async function collectDeployEvents(
 		if (event.kind !== 'live') continue
 		if (event.commit) commits.add(event.commit)
 		if (event.apiCommit) commits.add(event.apiCommit)
+		if (event.workerCheckpoint) commits.add(event.workerCheckpoint)
 	}
 	for await (const latest of productionRuns(pr.merged_at, api)) {
 		const sha = productionCommit(latest)
@@ -417,26 +463,34 @@ export async function collectDeployEvents(
 			const product = step(productRelease)?.conclusion
 			const checkpoint = step('Advance checkpoint')
 			const apiHealth = step('🩺 Healthcheck (API worker)')?.conclusion
-			const workerOnly =
-				product === 'skipped' &&
-				(!apiHealth || apiHealth === 'skipped') &&
-				['jobs', 'highlight', 'push queue'].some(
-					(worker) =>
-						step(`🩺 Healthcheck (${worker} worker)`)?.conclusion === 'success',
-				)
+			const worker = ['jobs', 'highlight', 'push queue'].some(
+				(worker) =>
+					step(`🩺 Healthcheck (${worker} worker)`)?.conclusion === 'success',
+			)
 			if (
 				(product === 'skipped' || product === 'success') &&
-				(apiHealth === 'success' || workerOnly) &&
 				checkpoint?.conclusion === 'success' &&
 				checkpoint.completed_at
-			)
+			) {
+				// A checkpoint can advance even when no affected Worker ran.
+				// Keep its timestamp separate from the product release.
+				let kind = 'worker-checkpoint'
+				if (
+					product === 'skipped' &&
+					(apiHealth === 'success' ||
+						(worker && (!apiHealth || apiHealth === 'skipped')))
+				)
+					kind = 'released'
+				else if (apiHealth === 'success') kind = 'api-released'
 				record({
 					...details,
-					kind: product === 'skipped' ? 'released' : 'api-released',
+					kind,
+					workerCheckpoint: sha,
 					apiCommit: apiHealth === 'success' ? sha : undefined,
 					outcome: 'success',
 					at: checkpoint.completed_at,
 				})
+			}
 			if (run.status === 'completed' && run.conclusion)
 				record({
 					...details,
