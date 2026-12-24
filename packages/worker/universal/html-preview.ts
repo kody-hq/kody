@@ -95,6 +95,101 @@ export function resolveFolderPreviewFile<
 	return null
 }
 
+const htmlFragmentBridge = `<script>(() => {
+	document.currentScript?.remove()
+	function decodeFragment(value) {
+		return value.replace(/(?:%[0-9a-f]{2})+/gi, (seq) => {
+			try {
+				return decodeURIComponent(seq)
+			} catch {
+				return seq
+			}
+		})
+	}
+	function findTarget(name) {
+		if (!name) return null
+		const byId = document.getElementById(name)
+		if (byId) return byId
+		for (const el of document.getElementsByName(name)) {
+			if (
+				el.localName === 'a' &&
+				el.namespaceURI === 'http://www.w3.org/1999/xhtml'
+			)
+				return el
+		}
+		return null
+	}
+	function onClick(event) {
+		if (
+			event.defaultPrevented ||
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey
+		)
+			return
+		let link = null
+		let rawHref = null
+		for (const node of event.composedPath()) {
+			if (!(node instanceof Element)) continue
+			const isHtmlLink =
+				(node.localName === 'a' || node.localName === 'area') &&
+				node.namespaceURI === 'http://www.w3.org/1999/xhtml'
+			const isSvgLink =
+				node.localName === 'a' &&
+				node.namespaceURI === 'http://www.w3.org/2000/svg'
+			if (!isHtmlLink && !isSvgLink) continue
+			const href =
+				node.getAttribute('href') ??
+				(isSvgLink
+					? node.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+					: null)
+			if (href !== null) {
+				link = node
+				rawHref = href
+				break
+			}
+		}
+		if (!link || rawHref === null) return
+		const targetAttr = (link.getAttribute('target') ?? '').trim().toLowerCase()
+		if ((targetAttr && targetAttr !== '_self') || link.hasAttribute('download'))
+			return
+		const trimmed = rawHref.trim()
+		if (!trimmed.startsWith('#')) return
+		event.preventDefault()
+		const fragment = trimmed.slice(1)
+		if (!fragment) {
+			try {
+				if (location.hash) location.hash = ''
+			} catch {}
+			scrollTo(0, 0)
+			return
+		}
+		const decoded = decodeFragment(fragment)
+		const target =
+			findTarget(fragment) ??
+			(decoded !== fragment ? findTarget(decoded) : null)
+		try {
+			location.hash = '#' + fragment
+		} catch {}
+		if (target) {
+			target.scrollIntoView()
+		} else if (decoded.toLowerCase() === 'top') {
+			scrollTo(0, 0)
+		}
+	}
+	function install() {
+		removeEventListener('click', onClick)
+		addEventListener('click', onClick)
+	}
+	install()
+	addEventListener('DOMContentLoaded', () => queueMicrotask(install), {
+		once: true,
+	})
+	addEventListener('load', () => queueMicrotask(install), { once: true })
+})()</script>`
+
 const htmlTimelineBridge = `<style>
 	[data-kody-timeline-inactive] { opacity: 0 !important; pointer-events: none !important; }
 </style><script>
@@ -150,6 +245,10 @@ const htmlTimelineBridge = `<style>
  * constrains navigations of the inner frame, including window.location changes. */
 export function htmlPreviewBootstrap(origin: string) {
 	const trustedOrigin = JSON.stringify(origin).replaceAll('<', '\\u003c')
+	const fragmentBridge = JSON.stringify(htmlFragmentBridge).replaceAll(
+		'<',
+		'\\u003c',
+	)
 	const timelineBridge = JSON.stringify(htmlTimelineBridge).replaceAll(
 		'<',
 		'\\u003c',
@@ -214,7 +313,7 @@ export function htmlPreviewBootstrap(origin: string) {
 		viewport = data.timeline === true && Number.isInteger(size?.width) && Number.isInteger(size?.height) &&
 			size.width > 0 && size.width <= 8192 && size.height > 0 && size.height <= 8192 ? size : undefined;
 		fit();
-		const content = data.content + (data.timeline === true ? ${timelineBridge} : '');
+		const content = data.content + ${fragmentBridge} + (data.timeline === true ? ${timelineBridge} : '');
 		hasAssets = data.hasAssets === true;
 		pendingAssets.clear();
 		frame.srcdoc = hasAssets

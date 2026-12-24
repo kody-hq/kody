@@ -209,3 +209,198 @@ test('HTML previews load folder assets without gaining network access', async ({
 		'https://preview.test/wrapper',
 	])
 })
+
+for (const hasAssets of [false, true]) {
+	test(`HTML preview in-page fragment links scroll without violating CSP (hasAssets=${hasAssets})`, async ({
+		page,
+	}) => {
+		const content = `<!doctype html><html><head>
+			<meta charset="utf-8">
+			<base href="https://example.test/docs/" target="_blank">
+			<style>
+				body { margin: 0; font-family: sans-serif; }
+				.spacer { height: 1400px; }
+				#details:target { color: rgb(200, 10, 20); }
+			</style>
+		</head><body>
+			<nav>
+				<a href="#details"><span>Details</span></a>
+				<a href="#section%20one">Encoded Space</a>
+				<a href="#caf%C3%A9">Encoded Accent</a>
+				<a href="#literal%20id">Literal Encoded</a>
+				<a href="#legacy-anchor">Legacy Anchor</a>
+				<a href="#missing-section">Missing Section</a>
+				<a id="prevented" href="#details">Prevented</a>
+				<a id="window-prevented" href="#details">Window Prevented</a>
+				<a id="load-prevented" href="#details">Load Prevented</a>
+				<svg width="240" height="40" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+					<a id="svg-href" href="#svg-target"><rect x="0" y="0" width="100" height="30" fill="blue" /></a>
+					<a id="svg-xlink" xlink:href="#xlink-target"><rect x="120" y="0" width="100" height="30" fill="green" /></a>
+				</svg>
+				<div id="dynamic-slot"></div>
+			</nav>
+			<div class="spacer"></div>
+			<section id="details">Details section</section>
+			<div class="spacer"></div>
+			<section id="section one">Section One</section>
+			<div class="spacer"></div>
+			<section id="café">Cafe Section</section>
+			<div class="spacer"></div>
+			<section id="literal%20id">Literal Encoded Section</section>
+			<div class="spacer"></div>
+			<input name="legacy-anchor" value="not-a-link" />
+			<div class="spacer"></div>
+			<a name="legacy-anchor">Legacy Anchor Target</a>
+			<div class="spacer"></div>
+			<section id="svg-target">SVG Target</section>
+			<div class="spacer"></div>
+			<section id="xlink-target">XLink Target</section>
+			<div class="spacer"></div>
+			<section id="dynamic-target">Dynamic Target</section>
+			<a href="#">Back to Hash</a>
+			<a href="#TOP">Back to Top</a>
+			<div class="spacer"></div>
+			<pre id="prevented-count">0</pre>
+			<script>
+				let preventedClicks = 0;
+				document.getElementById('prevented').addEventListener('click', (event) => {
+					event.preventDefault();
+					preventedClicks += 1;
+					document.getElementById('prevented-count').textContent = String(preventedClicks);
+				});
+				window.addEventListener('click', (event) => {
+					if (event.target && event.target.id === 'window-prevented') {
+						event.preventDefault();
+						preventedClicks += 1;
+						document.getElementById('prevented-count').textContent = String(preventedClicks);
+					}
+				});
+				window.addEventListener('load', () => {
+					window.addEventListener('click', (event) => {
+						if (event.target && event.target.id === 'load-prevented') {
+							event.preventDefault();
+							preventedClicks += 1;
+							document.getElementById('prevented-count').textContent = String(preventedClicks);
+						}
+					});
+					const link = document.createElement('a');
+					link.href = '#dynamic-target';
+					link.textContent = 'Dynamic Jump';
+					document.getElementById('dynamic-slot').appendChild(link);
+				});
+			</script>
+		</body></html>`
+		const consoleErrors: Array<string> = []
+		page.on('console', (message) => {
+			if (message.type() === 'error') consoleErrors.push(message.text())
+		})
+		const requests: Array<string> = []
+		await page.route('https://preview.test/**', async (route) => {
+			const path = new URL(route.request().url()).pathname
+			requests.push(path)
+			if (path === '/')
+				return route.fulfill({
+					contentType: 'text/html; charset=utf-8',
+					body: `<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe title="preview" sandbox="allow-scripts" src="/wrapper" style="width:640px;height:360px;border:0"></iframe><script>
+						const frame = document.querySelector('iframe');
+						frame.addEventListener('load', () => {
+							frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:${hasAssets},content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+						});
+					</script></body>`,
+				})
+			if (path === '/wrapper')
+				return route.fulfill({
+					contentType: 'text/html; charset=utf-8',
+					headers: { 'Content-Security-Policy': htmlPreviewCsp },
+					body: htmlPreviewBootstrap('https://preview.test'),
+				})
+			return route.fulfill({ body: 'escaped' })
+		})
+		await page.goto('https://preview.test/')
+		const doc = page
+			.frameLocator('iframe[title="preview"]')
+			.frameLocator('iframe')
+
+		await expect(doc.getByRole('link', { name: 'Dynamic Jump' })).toBeVisible()
+
+		const topInViewport = (selector: string) =>
+			doc
+				.locator(selector)
+				.evaluate((el) => Math.abs(el.getBoundingClientRect().top))
+		const scrollY = () => doc.locator('body').evaluate(() => window.scrollY)
+
+		// Page scripts calling preventDefault (on element or window) must prevent scrolling
+		await doc.locator('#prevented').click()
+		await expect(doc.locator('#prevented-count')).toHaveText('1')
+		expect(await scrollY()).toBe(0)
+		await doc.locator('#window-prevented').click()
+		await expect(doc.locator('#prevented-count')).toHaveText('2')
+		expect(await scrollY()).toBe(0)
+		await doc.locator('#load-prevented').click()
+		await expect(doc.locator('#prevented-count')).toHaveText('3')
+		expect(await scrollY()).toBe(0)
+
+		// Missing fragment target must not break the preview or scroll
+		await doc.getByRole('link', { name: 'Missing Section' }).click()
+		expect(await scrollY()).toBe(0)
+
+		// Basic fragment link with nested child element + :target styling
+		await doc.getByRole('link', { name: 'Details' }).click()
+		expect(await topInViewport('#details')).toBeLessThan(10)
+		await expect(doc.locator('#details')).toHaveCSS('color', 'rgb(200, 10, 20)')
+
+		// Re-clicking same fragment after scrolling away still scrolls back
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		expect(await scrollY()).toBe(0)
+		await doc.getByRole('link', { name: 'Details' }).click()
+		expect(await topInViewport('#details')).toBeLessThan(10)
+
+		// Encoded IDs (percent-encoded space, UTF-8, and literal percent-encoded id)
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.getByRole('link', { name: 'Encoded Space' }).click()
+		expect(await topInViewport('[id="section one"]')).toBeLessThan(10)
+
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.getByRole('link', { name: 'Encoded Accent' }).click()
+		expect(await topInViewport('[id="café"]')).toBeLessThan(10)
+
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.getByRole('link', { name: 'Literal Encoded' }).click()
+		expect(await topInViewport('[id="literal%20id"]')).toBeLessThan(10)
+
+		// a[name] target (must skip input[name="legacy-anchor"])
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.getByRole('link', { name: 'Legacy Anchor', exact: true }).click()
+		expect(await topInViewport('a[name="legacy-anchor"]')).toBeLessThan(10)
+
+		// SVG <a href> and <a xlink:href>
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.locator('#svg-href').click()
+		expect(await topInViewport('#svg-target')).toBeLessThan(10)
+
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.locator('#svg-xlink').click()
+		expect(await topInViewport('#xlink-target')).toBeLessThan(10)
+
+		// Link added dynamically after load
+		await doc.locator('body').evaluate(() => window.scrollTo(0, 0))
+		await doc.getByRole('link', { name: 'Dynamic Jump' }).click()
+		expect(await topInViewport('#dynamic-target')).toBeLessThan(10)
+
+		// href="#" scrolls to top
+		await doc.getByRole('link', { name: 'Back to Hash' }).click()
+		expect(await scrollY()).toBe(0)
+
+		// href="#TOP" (case-insensitive) scrolls to top
+		await doc.getByRole('link', { name: 'Dynamic Jump' }).click()
+		expect(await scrollY()).toBeGreaterThan(1000)
+		await doc.getByRole('link', { name: 'Back to Top' }).click()
+		expect(await scrollY()).toBe(0)
+
+		// Only the author's blocked <base> may log base-uri; never frame-src
+		expect(
+			consoleErrors.filter((error) => error.includes('frame-src')),
+		).toEqual([])
+		expect(requests).toEqual(['/', '/wrapper'])
+	})
+}
