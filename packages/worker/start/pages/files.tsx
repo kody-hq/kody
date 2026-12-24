@@ -1677,21 +1677,16 @@ export function FilesPage({
 		},
 	)
 
+	// A page or folder names itself in the document. A file's name is already
+	// in the path above its text.
 	const documentTitle =
 		fullMediaPreview ||
 		(embedded && !isPage) ||
-		((currentType === 'text/markdown' || currentType === 'text/csv') &&
-			(preview || historical)) ? null : (
+		!(isPage || isDirectory) ? null : (
 			<h2
 				css={{
-					margin:
-						isPage || currentType === 'text/markdown'
-							? '20px auto 0'
-							: '20px 0 0',
-					maxWidth:
-						isPage || currentType === 'text/markdown'
-							? workspaceProse.width
-							: undefined,
+					margin: isPage ? '20px auto 0' : '20px 0 0',
+					maxWidth: isPage ? workspaceProse.width : undefined,
 					overflowWrap: 'anywhere',
 					flexBasis: '100%',
 					fontSize: 'clamp(1.5rem, 3.3vw, 2.3rem)',
