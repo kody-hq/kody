@@ -935,12 +935,17 @@ test('HTML previews render immediately while slow images load progressively', as
 	// HTML and stylesheet must render before slow.png resolves
 	await expect(doc.locator('#heading')).toHaveText('Preview ready immediately')
 	await expect(doc.locator('#heading')).toHaveCSS('color', 'rgb(10, 20, 30)')
-	// Fast image arrives while slow image is still pending
+	// Fast image arrives while slow image is still pending with a transparent placeholder
+	await expect(doc.locator('#fast')).toHaveAttribute('src', /^blob:/)
 	await expect(doc.locator('#fast')).toHaveJSProperty('naturalWidth', 1)
-	await expect(doc.locator('#slow')).toHaveJSProperty('naturalWidth', 0)
+	await expect(doc.locator('#slow')).toHaveAttribute(
+		'src',
+		/^data:image\/svg\+xml,/,
+	)
 
 	// Releasing slow.png swaps it into the already-rendered document
 	releaseSlow()
+	await expect(doc.locator('#slow')).toHaveAttribute('src', /^blob:/)
 	await expect(doc.locator('#slow')).toHaveJSProperty('naturalWidth', 1)
 	expect(requests).toEqual([
 		'https://preview.test/',
@@ -1106,6 +1111,179 @@ test('HTML previews respect loading="lazy" until scrolled into view', async ({
 		'https://preview.test/',
 		'https://preview.test/wrapper',
 	])
+})
+
+test('HTML previews render neutral transparent placeholders for pending lazy images, srcset, and picture without hiding failed loads', async ({
+	page,
+}) => {
+	const content = `<!doctype html><html><body style="margin:0">
+		<a id="jump" href="#gallery">Jump to gallery</a>
+		<div style="height: 3000px">Spacer</div>
+		<section id="gallery">
+			<img id="lazy-sized" loading="lazy" src="lazy-sized.png" alt="Sized lazy screenshot" width="240" height="120" style="display:block">
+			<img id="lazy-unsized" loading="lazy" src="lazy-unsized.png" alt="Unsized lazy screenshot" style="display:block">
+			<img id="lazy-srcset" loading="lazy" srcset="srcset-1x.png 1x, srcset-2x.png 2x" alt="Srcset lazy screenshot" width="160" height="80" style="display:block">
+			<picture>
+				<source id="pic-source" srcset="pic-source.png 1x">
+				<img id="lazy-picture-nosrc" loading="lazy" alt="Picture source only" width="180" height="90" style="display:block">
+			</picture>
+			<img id="missing-src" loading="lazy" src="missing.png" alt="Missing screenshot" width="120" height="60" style="display:block">
+			<img id="missing-srcset" loading="lazy" srcset="missing-srcset.png 1x" alt="Missing srcset screenshot" width="120" height="60" style="display:block">
+			<picture>
+				<source id="missing-pic-source" srcset="missing-pic.png 1x">
+				<img id="missing-picture" loading="lazy" alt="Missing picture screenshot" width="120" height="60" style="display:block">
+			</picture>
+		</section>
+	</body></html>`
+
+	const requested: Array<string> = []
+	let releaseAssets!: () => void
+	const assetGate = new Promise<void>((resolve) => {
+		releaseAssets = resolve
+	})
+	await page.exposeFunction(
+		'readPlaceholderFixtureAsset',
+		async (path: string) => {
+			requested.push(path)
+			await assetGate
+			if (path.startsWith('missing')) return null
+			return { mediaType: 'image/png', bytes: oneByOnePngBytes }
+		},
+	)
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<!doctype html><iframe title="preview" sandbox="allow-scripts" src="/wrapper" style="width:600px;height:600px;border:0"></iframe><script>
+				const frame = document.querySelector('iframe');
+				addEventListener('message', async (event) => {
+					const {type, id, path} = event.data;
+					if (event.source !== frame.contentWindow || event.origin !== 'null' || type !== 'kody-preview-asset') return;
+					const result = await readPlaceholderFixtureAsset(path);
+					const bytes = result ? Uint8Array.from(result.bytes).buffer : undefined;
+					event.source.postMessage({type:'kody-preview-asset-response', id, ok: !!result, bytes, mediaType: result?.mediaType}, '*', bytes ? [bytes] : []);
+				});
+				frame.addEventListener('load', () => {
+					frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:true,content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+				});
+				</script>`,
+			})
+		}
+		if (url === 'https://preview.test/wrapper') {
+			return route.fulfill({
+				contentType: 'text/html',
+				headers: { 'Content-Security-Policy': htmlPreviewCsp },
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		await route.fulfill({ body: 'unexpected network request' })
+	})
+	await page.goto('https://preview.test/')
+	const doc = page
+		.frameLocator('iframe[title="preview"]')
+		.frameLocator('iframe')
+
+	await expect(doc.locator('#jump')).toBeVisible()
+	await page.waitForTimeout(150)
+	expect(requested).toEqual([])
+
+	const expectedImages = [
+		['lazy-sized', 'Sized lazy screenshot', 240, 120],
+		['lazy-unsized', 'Unsized lazy screenshot', 1, 1],
+		['lazy-srcset', 'Srcset lazy screenshot', 160, 80],
+		['lazy-picture-nosrc', 'Picture source only', 180, 90],
+		['missing-src', 'Missing screenshot', 120, 60],
+		['missing-srcset', 'Missing srcset screenshot', 120, 60],
+		['missing-picture', 'Missing picture screenshot', 120, 60],
+	] as const
+
+	// Phase 1: While offscreen, every lazy image has a transparent SVG placeholder src,
+	// preserves its declared dimensions, and keeps accessible alt text.
+	for (const [id, alt] of expectedImages) {
+		const img = doc.locator(`#${id}`)
+		await expect(img).toHaveAttribute('src', /^data:image\/svg\+xml,/)
+		await expect(img).toHaveAttribute('alt', alt)
+		await expect(doc.getByRole('img', { name: alt, exact: true })).toHaveCount(
+			1,
+		)
+	}
+	const sizedBoxOffscreen = await doc.locator('#lazy-sized').boundingBox()
+	expect(sizedBoxOffscreen).toMatchObject({ width: 240, height: 120 })
+
+	// Phase 2: Scroll to the gallery while asset reads are still in flight.
+	// Every image decodes its transparent SVG placeholder (not broken, exact size, no alt flash).
+	await doc.locator('#jump').click()
+	for (const [id, alt, width, height] of expectedImages) {
+		const img = doc.locator(`#${id}`)
+		await expect(img).toHaveAttribute('src', /^data:image\/svg\+xml,/)
+		await expect(img).toHaveAttribute('alt', alt)
+		await expect(img).toHaveJSProperty('complete', true)
+		await expect(img).toHaveJSProperty('naturalWidth', width)
+		await expect(img).toHaveJSProperty('naturalHeight', height)
+	}
+	const sizedBoxPending = await doc.locator('#lazy-sized').boundingBox()
+	expect(sizedBoxPending).toMatchObject({ width: 240, height: 120 })
+
+	// Phase 3: Release asset reads. Valid images swap to blob URLs with no layout jump;
+	// missing images genuinely fail instead of staying on the transparent placeholder.
+	releaseAssets()
+
+	// Valid images swap to blob URLs and render with no layout jump on sized elements
+	await expect(doc.locator('#lazy-sized')).toHaveAttribute('src', /^blob:/)
+	await expect(doc.locator('#lazy-sized')).toHaveJSProperty('naturalWidth', 1)
+	const sizedBoxAfter = await doc.locator('#lazy-sized').boundingBox()
+	expect(sizedBoxAfter).toMatchObject({ width: 240, height: 120 })
+
+	await expect(doc.locator('#lazy-unsized')).toHaveAttribute('src', /^blob:/)
+	await expect(doc.locator('#lazy-unsized')).toHaveJSProperty('naturalWidth', 1)
+
+	await expect(doc.locator('#lazy-srcset')).toHaveAttribute('srcset', /blob:/)
+	await expect(doc.locator('#lazy-srcset')).not.toHaveAttribute('src')
+	await expect(doc.locator('#lazy-srcset')).toHaveJSProperty('naturalWidth', 1)
+
+	await expect(doc.locator('#pic-source')).toHaveAttribute('srcset', /blob:/)
+	await expect(doc.locator('#lazy-picture-nosrc')).not.toHaveAttribute('src')
+	await expect(doc.locator('#lazy-picture-nosrc')).toHaveJSProperty(
+		'naturalWidth',
+		1,
+	)
+
+	// Genuinely failed images must not stay on the transparent placeholder
+	await expect(doc.locator('#missing-src')).toHaveAttribute(
+		'src',
+		'missing.png',
+	)
+	await expect(doc.locator('#missing-src')).toHaveJSProperty('complete', true)
+	await expect(doc.locator('#missing-src')).toHaveJSProperty('naturalWidth', 0)
+
+	await expect(doc.locator('#missing-srcset')).toHaveAttribute(
+		'srcset',
+		'missing-srcset.png 1x',
+	)
+	await expect(doc.locator('#missing-srcset')).not.toHaveAttribute('src')
+	await expect(doc.locator('#missing-srcset')).toHaveJSProperty(
+		'complete',
+		true,
+	)
+	await expect(doc.locator('#missing-srcset')).toHaveJSProperty(
+		'naturalWidth',
+		0,
+	)
+
+	await expect(doc.locator('#missing-pic-source')).toHaveAttribute(
+		'srcset',
+		'missing-pic.png 1x',
+	)
+	await expect(doc.locator('#missing-picture')).not.toHaveAttribute('src')
+	await expect(doc.locator('#missing-picture')).toHaveJSProperty(
+		'complete',
+		true,
+	)
+	await expect(doc.locator('#missing-picture')).toHaveJSProperty(
+		'naturalWidth',
+		0,
+	)
 })
 
 test('HtmlPreview preserves scroll position and DOM state when external link confirmation opens, cancels, or confirms', async ({
