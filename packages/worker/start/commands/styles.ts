@@ -53,13 +53,19 @@ export const compactSelectCss: CSSObject = {
 	...getControlCornerCss('xs'),
 	border: `1px solid ${colors.border}`,
 	padding: `${spacing.xs} ${spacing.sm}`,
-	background: 'transparent',
+	// Room for the caret, which the color-only background below keeps.
+	paddingRight: `calc(${spacing.sm} + ${spacing.md})`,
+	backgroundColor: 'transparent',
+	backgroundPosition: `right ${spacing.sm} center`,
 	color: 'inherit',
 	font: 'inherit',
 	fontSize: 12,
 	cursor: 'pointer',
+	width: 'auto',
 	maxWidth: 230,
-	'&:hover': { background: colors.primarySoft },
+	'&:hover': { backgroundColor: colors.primarySoft },
+	// Matches the filter buttons beside it on touch.
+	'@media (pointer: coarse)': { minHeight: 36 },
 }
 
 export const pressedCss: CSSObject = {
