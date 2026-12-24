@@ -77,7 +77,8 @@ function avatarFaceSizeCss(input: {
 let graphemes: Intl.Segmenter | null | undefined
 
 function splitGraphemes(text: string) {
-	// Created on first use: a browser without Segmenter splits by code point.
+	// Created on first use. Browsers without Segmenter split by character and
+	// its marks.
 	if (graphemes === undefined)
 		graphemes =
 			typeof Intl.Segmenter === 'function'
@@ -85,7 +86,8 @@ function splitGraphemes(text: string) {
 				: null
 	return graphemes
 		? Array.from(graphemes.segment(text), (part) => part.segment)
-		: Array.from(text)
+		: // Keep combining marks with the character before them.
+			(text.match(/\P{M}\p{M}*|\p{M}+/gu) ?? [])
 }
 
 /**
