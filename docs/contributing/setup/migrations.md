@@ -32,8 +32,9 @@ in [Seed test account](./seeding.md).
   stale file and the `rm -rf <state dir>` reset to run before retrying.
 - `npm run migrate:local` and the e2e server start an empty state directory from
   a snapshot of an earlier fresh migration when one matches, then let Wrangler
-  apply the newer files. Snapshots are keyed by migration names and contents,
-  never include seeded rows, and live in
+  apply the newer files. Snapshots are keyed by migration names and contents.
+  They are taken before anything is seeded, so don't seed a new directory while
+  its migrations are still running. They live in
   `${XDG_CACHE_HOME:-~/.cache}/kody/local-d1-migrations` (the last five are
   kept). Set `VALIDATE_NO_CACHE=true` to replay every migration.
 - If a lower prefix still lands on `main` after a higher one (two migration PRs

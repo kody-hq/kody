@@ -137,8 +137,12 @@ export function restoreMigrationSnapshot(input: {
 		rmSync(staging, { recursive: true, force: true })
 		return 0
 	}
-	const now = new Date()
-	utimesSync(path.join(best.directory, 'manifest.json'), now, now)
+	try {
+		const now = new Date()
+		utimesSync(path.join(best.directory, 'manifest.json'), now, now)
+	} catch {
+		// Another checkout pruned it after the copy. The copy is complete.
+	}
 	return best.count
 }
 

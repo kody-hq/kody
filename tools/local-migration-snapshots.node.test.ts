@@ -89,12 +89,24 @@ test('restoring never replaces existing local data', () => {
 	expect(tables(persistTo)).toEqual(['personal'])
 })
 
-test('old snapshots are pruned', () => {
-	const { root, targets, writeMigration, migrated } = workspace()
+test('pruning keeps the newest snapshots', () => {
+	const { directory, root, targets, writeMigration, migrated } = workspace()
 	const persistTo = migrated('one', 'CREATE TABLE a (id)')
 	for (let i = 1; i <= 7; i++) {
 		writeMigration(`000${i}-a.sql`, `SELECT ${i}`)
 		saveMigrationSnapshot({ root, targets, persistTo })
 	}
 	expect(readdirSync(root)).toHaveLength(5)
+	const restore = () =>
+		restoreMigrationSnapshot({
+			root,
+			targets,
+			persistTo: mkdtempSync(path.join(directory, 'fresh-')),
+		})
+	expect(restore()).toBe(7)
+	// Only the third snapshot onwards is left, so nothing fits two migrations.
+	for (let i = 3; i <= 7; i++) {
+		rmSync(path.join(targets[0]!.migrationsDir, `000${i}-a.sql`))
+	}
+	expect(restore()).toBe(0)
 })

@@ -233,12 +233,16 @@ function main() {
 	const snapshots = usesMigrationSnapshots(process.env)
 	const wasEmpty = !hasLocalD1State(persistTo)
 	if (snapshots && wasEmpty) {
-		const count = restoreMigrationSnapshot({
-			persistTo,
-			targets: localMigrationTargets,
-		})
-		if (count > 0) {
-			console.log(`Restored ${count} local D1 migrations from a snapshot.`)
+		try {
+			const count = restoreMigrationSnapshot({
+				persistTo,
+				targets: localMigrationTargets,
+			})
+			if (count > 0) {
+				console.log(`Restored ${count} local D1 migrations from a snapshot.`)
+			}
+		} catch (error) {
+			console.warn('Could not restore a local D1 migration snapshot:', error)
 		}
 	}
 	if (
