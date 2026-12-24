@@ -131,6 +131,12 @@ export const htmlPreviewLoader = String.raw`
 				if (attr === 'src' && node.localName === 'img' && relative(value)) {
 					node.setAttribute('data-kody-asset-path', value);
 				}
+				if (attr === 'srcset' && value) {
+					const rawPaths = parseSrcset(value).map((entry) => entry.path).filter(relative);
+					if (rawPaths.length) {
+						node.setAttribute('data-kody-srcset-candidates', JSON.stringify(rawPaths));
+					}
+				}
 				if (isDeferredAttr(attr, value)) stageDeferred(node, attr, value);
 			}
 		}

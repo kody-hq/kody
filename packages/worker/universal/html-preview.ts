@@ -375,9 +375,21 @@ const htmlLinkBridge = `<script>(() => {
 		}
 	}
 	function parseRawSrcsetPaths(node) {
-		const raw = node.getAttribute('srcset')
-		if (!raw) return []
 		const out = []
+		const saved = node.getAttribute('data-kody-srcset-candidates')
+		if (saved) {
+			try {
+				const parsed = JSON.parse(saved)
+				if (Array.isArray(parsed)) {
+					for (const candidate of parsed) {
+						const normalized = normalizeRelativePath(candidate)
+						if (normalized) out.push(normalized)
+					}
+				}
+			} catch {}
+		}
+		const raw = node.getAttribute('srcset')
+		if (!raw) return out
 		let remaining = raw
 		while ((remaining = remaining.replace(/^[\\s,]+/, ''))) {
 			const match = remaining.match(/^\\S+/)
