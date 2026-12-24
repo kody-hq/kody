@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
 import { matchesSearchQuery } from '#client/search-filter.ts'
@@ -224,8 +225,10 @@ export function AccountMemoriesPage({
 			})
 			if (!isCurrentSubmitter()) return
 			clearDeleteMode()
-			showMessage(
-				input.force ? 'Permanently deleted memory.' : 'Soft-deleted memory.',
+			// The list route remounts this page, so an inline message would be
+			// lost on the way back; a toast survives the navigation.
+			toast.success(
+				input.force ? 'Memory permanently deleted.' : 'Memory soft-deleted.',
 			)
 			await navigate(memoriesRoute.buildListHref(getCurrentSearch()))
 		} catch (error) {
@@ -240,9 +243,11 @@ export function AccountMemoriesPage({
 		}
 	}
 
-	const [lastPayload, setLastPayload] = useState(payload)
-	if (lastPayload !== payload) {
-		setLastPayload(payload)
+	// A background refresh of the same memory keeps the confirmation open;
+	// only moving to another memory (or the list) dismisses it.
+	const [lastSelectedId, setLastSelectedId] = useState(selectedId)
+	if (lastSelectedId !== selectedId) {
+		setLastSelectedId(selectedId)
 		clearDeleteMode()
 	}
 
@@ -557,57 +562,68 @@ export function AccountMemoriesPage({
 												disabled={
 													isMutating || detailMemory.status === 'deleted'
 												}
-												onClick={() => {
-													if (deleteMode !== 'soft') {
-														setDeleteMode('soft')
-														return
-													}
-													void postDelete({
-														memoryId: detailMemory.id,
-														force: false,
-													})
-												}}
+												onClick={() => setDeleteMode('soft')}
 												variant="danger"
 											>
-												{actionState === 'busy' && deleteMode === 'soft'
-													? 'Deleting...'
-													: deleteMode === 'soft'
-														? 'Confirm soft delete'
-														: 'Soft delete'}
+												Soft delete
 											</Button>
 											<Button
 												type="button"
 												disabled={isMutating}
-												onClick={() => {
-													if (deleteMode !== 'hard') {
-														setDeleteMode('hard')
-														return
-													}
-													void postDelete({
-														memoryId: detailMemory.id,
-														force: true,
-													})
-												}}
+												onClick={() => setDeleteMode('hard')}
 												variant="danger"
 											>
-												{actionState === 'busy' && deleteMode === 'hard'
-													? 'Deleting...'
-													: deleteMode === 'hard'
-														? 'Confirm permanent delete'
-														: 'Delete permanently'}
+												Delete permanently
 											</Button>
-											{deleteMode ? (
-												<Button
-													type="button"
-													disabled={isMutating}
-													onClick={() => {
-														setDeleteMode(null)
-													}}
-													variant="secondary"
-												>
-													Cancel
-												</Button>
-											) : null}
+											<Dialog
+												open={deleteMode !== null}
+												onClose={() => {
+													if (!isMutating) setDeleteMode(null)
+												}}
+												role="alertdialog"
+												title={
+													deleteMode === 'soft'
+														? 'Soft delete this memory?'
+														: 'Delete this memory permanently?'
+												}
+												data-testid="memory-delete-dialog"
+											>
+												<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
+													{deleteMode === 'soft'
+														? `Agents stop using "${detailMemory.subject}". It stays in this list under Include deleted until you delete it permanently.`
+														: `This removes "${detailMemory.subject}" for good. You cannot undo this.`}
+												</p>
+												<DialogActions>
+													<Button
+														type="button"
+														variant="secondary"
+														size="sm"
+														disabled={isMutating}
+														onClick={() => setDeleteMode(null)}
+													>
+														Cancel
+													</Button>
+													<Button
+														type="button"
+														variant="danger"
+														size="sm"
+														disabled={isMutating}
+														data-testid="memory-delete-confirm"
+														onClick={() => {
+															void postDelete({
+																memoryId: detailMemory.id,
+																force: deleteMode === 'hard',
+															})
+														}}
+													>
+														{isMutating
+															? 'Deleting...'
+															: deleteMode === 'soft'
+																? 'Soft delete'
+																: 'Delete permanently'}
+													</Button>
+												</DialogActions>
+											</Dialog>
 										</div>
 									)}
 								</section>
