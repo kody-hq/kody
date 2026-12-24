@@ -67,6 +67,7 @@ export const htmlPreviewLoader = String.raw`
 	}
 	async function srcsetUrls(srcset) {
 		const candidates = [];
+		const paths = {};
 		let remaining = srcset;
 		while ((remaining = remaining.replace(/^[\s,]+/, ''))) {
 			const token = remaining.match(/^\S+/)[0];
@@ -74,9 +75,12 @@ export const htmlPreviewLoader = String.raw`
 			const path = token.replace(/,+$/, '');
 			const descriptor = token === path ? remaining.split(',', 1)[0] : '';
 			remaining = remaining.slice(descriptor.length);
-			candidates.push(assetUrl(path).then((url) => (url ?? path) + descriptor));
+			candidates.push(assetUrl(path).then((url) => {
+				if (url && relative(path)) paths[url] = path;
+				return (url ?? path) + descriptor;
+			}));
 		}
-		return (await Promise.all(candidates)).join(', ');
+		return { srcset: (await Promise.all(candidates)).join(', '), paths };
 	}
 	async function rewrite(content) {
 		const parsed = new DOMParser().parseFromString(content, 'text/html');
@@ -93,7 +97,15 @@ export const htmlPreviewLoader = String.raw`
 					node.setAttribute('data-kody-asset-path', value);
 				}
 				work.push((async () => {
-					const url = attr === 'srcset' ? await srcsetUrls(value) : await assetUrl(value, attr === 'href');
+					if (attr === 'srcset') {
+						const rewritten = await srcsetUrls(value);
+						if (rewritten.srcset) node.setAttribute(attr, rewritten.srcset);
+						if (Object.keys(rewritten.paths).length) {
+							node.setAttribute('data-kody-srcset-paths', JSON.stringify(rewritten.paths));
+						}
+						return;
+					}
+					const url = await assetUrl(value, attr === 'href');
 					if (url) node.setAttribute(attr, url);
 				})());
 			}

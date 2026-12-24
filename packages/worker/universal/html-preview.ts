@@ -355,10 +355,89 @@ const htmlLinkBridge = `<script>(() => {
 		}
 		return segments.join('/')
 	}
+	function srcsetNodes(img) {
+		const nodes = [img]
+		if (img.parentElement?.localName === 'picture') {
+			for (const child of img.parentElement.children) {
+				if (child.localName === 'source') nodes.push(child)
+			}
+		}
+		return nodes
+	}
+	function readSrcsetMap(node) {
+		const raw = node.getAttribute('data-kody-srcset-paths')
+		if (!raw) return null
+		try {
+			const parsed = JSON.parse(raw)
+			return parsed && typeof parsed === 'object' ? parsed : null
+		} catch {
+			return null
+		}
+	}
+	function parseRawSrcsetPaths(node) {
+		const raw = node.getAttribute('srcset')
+		if (!raw) return []
+		const out = []
+		let remaining = raw
+		while ((remaining = remaining.replace(/^[\\s,]+/, ''))) {
+			const match = remaining.match(/^\\S+/)
+			if (!match) break
+			const token = match[0]
+			remaining = remaining.slice(token.length)
+			const candidate = token.replace(/,+$/, '')
+			const descriptor = token === candidate ? remaining.split(',', 1)[0] : ''
+			remaining = remaining.slice(descriptor.length)
+			const normalized = normalizeRelativePath(candidate)
+			if (normalized) out.push(normalized)
+		}
+		return out
+	}
 	function imageAssetPath(img) {
-		return normalizeRelativePath(
+		const current = typeof img.currentSrc === 'string' ? img.currentSrc : ''
+		if (current) {
+			for (const node of srcsetNodes(img)) {
+				const map = readSrcsetMap(node)
+				if (map && typeof map[current] === 'string') {
+					const mapped = normalizeRelativePath(map[current])
+					if (mapped) return mapped
+				}
+			}
+		}
+		const direct = normalizeRelativePath(
 			img.getAttribute('data-kody-asset-path') ?? img.getAttribute('src') ?? '',
 		)
+		if (direct) return direct
+		for (const node of srcsetNodes(img)) {
+			const map = readSrcsetMap(node)
+			if (map) {
+				for (const val of Object.values(map)) {
+					const normalized = normalizeRelativePath(val)
+					if (normalized) return normalized
+				}
+			}
+			const rawCandidates = parseRawSrcsetPaths(node)
+			if (rawCandidates.length) return rawCandidates[0]
+		}
+		return ''
+	}
+	function imageMatchesPath(img, expected) {
+		if (imageAssetPath(img) === expected) return true
+		const direct = normalizeRelativePath(
+			img.getAttribute('data-kody-asset-path') ?? img.getAttribute('src') ?? '',
+		)
+		if (direct === expected) return true
+		for (const node of srcsetNodes(img)) {
+			const map = readSrcsetMap(node)
+			if (map) {
+				for (const val of Object.values(map)) {
+					if (normalizeRelativePath(val) === expected) return true
+				}
+			}
+			for (const candidate of parseRawSrcsetPaths(node)) {
+				if (candidate === expected) return true
+			}
+		}
+		return false
 	}
 	function resolveSpot(event) {
 		const target = event.target instanceof Element ? event.target : null
@@ -391,7 +470,7 @@ const htmlLinkBridge = `<script>(() => {
 			const expected = normalizeRelativePath(pin.imagePath)
 			let fallback = null
 			for (const img of document.querySelectorAll('img')) {
-				if (imageAssetPath(img) !== expected) continue
+				if (!imageMatchesPath(img, expected)) continue
 				if (pin.elementId) {
 					const nearestId = img.closest('[id]')?.getAttribute('id')?.trim()
 					if (nearestId === pin.elementId) return img
