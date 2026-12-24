@@ -1,19 +1,18 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
+import { readConnectOauthCallback } from '#universal/oauth-connect.ts'
 import { renderStatusCallout } from './connect-oauth-sections.tsx'
-import {
-	connectOauthErrorStatus,
-	readConnectOauthCallback,
-} from './connect-oauth-shared.ts'
+import { connectOauthErrorStatus } from './connect-oauth-shared.ts'
 
 function readStatus(query: string) {
-	const callback = readConnectOauthCallback(query)
+	const callback = readConnectOauthCallback(new URLSearchParams(query))
 	if (callback.kind !== 'error')
 		throw new Error('Expected OAuth error callback')
 	return connectOauthErrorStatus(callback)
 }
 
 test.each([
+	'?success=0',
 	'?error=user_denied',
 	'?error=access_denied',
 	'?error=access_denied&error_description=The+user+denied+the+request.',
@@ -44,4 +43,19 @@ test('provider errors and administrative denials retain their explanations', () 
 		statusTone: 'error',
 		statusMessage: 'OAuth error: invalid_scope',
 	})
+})
+
+test('an explicit failure takes precedence over a code and preserves any provider error', () => {
+	expect(readStatus('?success=0&code=ignored')).toMatchObject({
+		statusTone: 'warn',
+	})
+	expect(readStatus('?success=0&error=invalid_scope')).toMatchObject({
+		statusTone: 'error',
+		statusMessage: 'OAuth error: invalid_scope',
+	})
+	expect(
+		readConnectOauthCallback(
+			new URLSearchParams('success=1&code=returned&state=nonce'),
+		),
+	).toEqual({ kind: 'success', code: 'returned', state: 'nonce' })
 })

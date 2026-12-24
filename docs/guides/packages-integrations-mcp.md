@@ -50,6 +50,14 @@ the prefilled address and leave the bearer token empty.
   and select just Jira or Confluence. If the domain is blocked, an administrator
   can add `https://kody.codes/account/mcp-servers/oauth/callback` under
   **Connectors → Atlassian MCP server** in Atlassian Administration.
+- [Tally](https://kody.codes/account/mcp-servers/new?name=tally&url=https%3A%2F%2Fapi.tally.so%2Fmcp).
+  Tally may show an unverified client warning. Check the workspace before
+  granting access. Even a form lookup can request permission to read responses,
+  publish forms and delete data. Cancel if you only want read access.
+- [RescueTime](https://kody.codes/account/mcp-servers/new?name=rescuetime&url=https%3A%2F%2Fwww.rescuetime.com%2Fmcp).
+  Check the permissions for your account. A daily total needs less information
+  than an activity timeline. Tools can also expose team reports or start and
+  stop timers. Restrict usage to packages you trust.
 - [Trello](https://kody.codes/account/mcp-servers/new?name=trello&url=https%3A%2F%2Fmcp.trello.com%2Fv1).
   Choose the workspace. For a board lookup, leave **Read** on and turn **Write**
   off.

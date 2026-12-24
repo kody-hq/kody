@@ -16,6 +16,12 @@ test('hosted connections stay in the selected org and ask for consent without a 
 	const tools = page.getByRole('region', { name: 'Tools hosted by providers' })
 	const wix = tools.getByRole('link', { name: /Connect Wix/ })
 	await expect(wix).toContainText('publish')
+	await expect(
+		tools.getByRole('link', { name: /Connect Tally/ }),
+	).toContainText('deleting data')
+	await expect(
+		tools.getByRole('link', { name: /Connect RescueTime/ }),
+	).toContainText('timers')
 	const trello = tools.getByRole('link', { name: /Connect Trello/ })
 	await expect(trello).toHaveAttribute(
 		'href',

@@ -34,6 +34,7 @@ import {
 import {
 	buildConnectOauthHref,
 	isConnectOauthCallbackUrl,
+	readConnectOauthCallback,
 } from '#universal/oauth-connect.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
@@ -99,7 +100,6 @@ import {
 	getConnectOauthRedirectUri,
 	getConnectOauthStateKey,
 	persistConnectOauthConfig,
-	readConnectOauthCallback,
 	readConnectOauthQueryConfig,
 	readStoredConnectOauthConfig,
 	validateConnectOauthState,
@@ -194,9 +194,7 @@ function initialOauthState(
 		ssrRedirectUri = routeData.redirectUri ?? null
 		existingConnection = routeData.existingConnection ?? null
 		chooserOptions = routeData.chooser?.options ?? []
-		if (url.searchParams.get('code') || url.searchParams.get('error')) {
-			return
-		}
+		if (isConnectOauthCallbackUrl(url)) return
 		if (routeData.pinnedConnectError || routeData.chooser?.pinnedOnly) return
 		const pinnedProvider = routeData.pinnedConnect ? routeData.provider : null
 		requestedProvider =
@@ -387,7 +385,10 @@ export function ConnectOauthRoute({
 						return { type: 'EDIT', data: connectOauthStepContext(view).data }
 					switch (view.status) {
 						case 'setup':
-							return { type: 'SETUP', data: connectOauthStepContext(view).data }
+							return {
+								type: 'SETUP',
+								data: connectOauthStepContext(view).data,
+							}
 						case 'connect':
 							return {
 								type: 'CONNECT',
@@ -700,7 +701,7 @@ export function ConnectOauthRoute({
 	useResourceLifetime(() => {
 		if (callbackStarted.current) return () => {}
 		const callback = readConnectOauthCallback(
-			new URL(currentHref, 'https://kody.local').search,
+			new URL(currentHref, 'https://kody.local').searchParams,
 		)
 		if (callback.kind === 'none') {
 			persistConnectOauthOrgSlug(

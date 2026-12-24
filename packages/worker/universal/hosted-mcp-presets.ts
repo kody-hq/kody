@@ -44,6 +44,20 @@ export const hostedMcpPresets = {
 		description:
 			'These tools inherit your access, including changes to boards and documents.',
 	},
+	rescuetime: {
+		name: 'rescuetime',
+		label: 'RescueTime',
+		url: 'https://www.rescuetime.com/mcp',
+		description:
+			'Check access to activity details and team reports. Some tools can start and stop timers.',
+	},
+	tally: {
+		name: 'tally',
+		label: 'Tally',
+		url: 'https://api.tally.so/mcp',
+		description:
+			'Tally may flag Kody as unverified. Access includes reading responses, publishing forms and deleting data.',
+	},
 	trello: {
 		name: 'trello',
 		label: 'Trello',
