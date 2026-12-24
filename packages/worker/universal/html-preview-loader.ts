@@ -195,10 +195,11 @@ export const htmlPreviewLoader = String.raw`
 			? !node.hasAttribute(attr)
 			: node.getAttribute(attr) === placeholder;
 	}
-	function hydrateNode(node, attrs, placeholder, releaseSynthetic) {
+	function hydrateNode(node, attrs, placeholder, activePlaceholders, releaseSynthetic) {
 		for (const {attr, value} of attrs) {
 			const attrPlaceholder = attr === 'src' ? placeholder : null;
 			if (!isStillStaged(node, attr, attrPlaceholder)) {
+				if (attrPlaceholder != null) activePlaceholders.delete(node);
 				releaseSynthetic?.();
 				continue;
 			}
@@ -214,6 +215,7 @@ export const htmlPreviewLoader = String.raw`
 					} else {
 						const url = await assetUrl(value);
 						if (!isStillStaged(node, attr, attrPlaceholder)) return;
+						if (attrPlaceholder != null) activePlaceholders.delete(node);
 						node.setAttribute(attr, url || value);
 					}
 					if (node.localName === 'source' && (node.parentElement?.localName === 'audio' || node.parentElement?.localName === 'video')) {
@@ -225,7 +227,7 @@ export const htmlPreviewLoader = String.raw`
 			})();
 		}
 	}
-	function hydrateDeferred(deferred, placeholders) {
+	function hydrateDeferred(deferred, placeholders, activePlaceholders) {
 		if (deferred.size === 0) return;
 		const items = [];
 		const syntheticHolders = new WeakMap();
@@ -235,6 +237,9 @@ export const htmlPreviewLoader = String.raw`
 			const attrs = deferred.get(id);
 			if (!attrs) continue;
 			const placeholder = placeholders.get(id) ?? null;
+			if (placeholder && node.getAttribute('src') === placeholder) {
+				activePlaceholders.set(node, placeholder);
+			}
 			if (placeholder && !attrs.some((entry) => entry.attr === 'src')) {
 				syntheticHolders.set(node, {placeholder, remaining: 0});
 			}
@@ -249,8 +254,11 @@ export const htmlPreviewLoader = String.raw`
 				holder.remaining += item.attrs.length;
 				item.releaseSynthetic = () => {
 					holder.remaining -= 1;
-					if (holder.remaining === 0 && img.getAttribute('src') === holder.placeholder) {
-						img.removeAttribute('src');
+					if (holder.remaining === 0) {
+						activePlaceholders.delete(img);
+						if (img.getAttribute('src') === holder.placeholder) {
+							img.removeAttribute('src');
+						}
 					}
 				};
 			}
@@ -265,9 +273,9 @@ export const htmlPreviewLoader = String.raw`
 					tasks = [];
 					lazyTargets.set(target, tasks);
 				}
-				tasks.push(() => hydrateNode(node, attrs, placeholder, releaseSynthetic));
+				tasks.push(() => hydrateNode(node, attrs, placeholder, activePlaceholders, releaseSynthetic));
 			} else {
-				hydrateNode(node, attrs, placeholder, releaseSynthetic);
+				hydrateNode(node, attrs, placeholder, activePlaceholders, releaseSynthetic);
 			}
 		}
 		if (lazyTargets.size === 0) return;
@@ -406,14 +414,26 @@ export const htmlPreviewLoader = String.raw`
 	addEventListener('message', receiveAsset);
 	setTimeout(async () => {
 		const {html, deferred, placeholders} = await rewrite(content);
+		const activePlaceholders = new WeakMap();
 		document.open();
 		addEventListener('message', receiveAsset);
+		if (placeholders.size > 0) {
+			document.addEventListener('load', (event) => {
+				const target = event.target;
+				if (target?.localName !== 'img') return;
+				const id = target.getAttribute(deferAttr);
+				const svg = id ? placeholders.get(id) : activePlaceholders.get(target);
+				if (svg && target.getAttribute('src') === svg) {
+					event.stopImmediatePropagation();
+				}
+			}, true);
+		}
 		installReaders();
 		if (deferred.size > 0) {
-			document.addEventListener('DOMContentLoaded', () => hydrateDeferred(deferred, placeholders), {once: true});
+			document.addEventListener('DOMContentLoaded', () => hydrateDeferred(deferred, placeholders, activePlaceholders), {once: true});
 		}
 		document.write(html);
 		document.close();
-		if (document.readyState !== 'loading') hydrateDeferred(deferred, placeholders);
+		if (document.readyState !== 'loading') hydrateDeferred(deferred, placeholders, activePlaceholders);
 	});
 `

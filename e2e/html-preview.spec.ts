@@ -1134,6 +1134,14 @@ test('HTML previews render neutral transparent placeholders for pending lazy ima
 				<img id="missing-picture" loading="lazy" alt="Missing picture screenshot" width="120" height="60" style="display:block">
 			</picture>
 		</section>
+		<pre id="load-log"></pre>
+		<script>
+			const log = [];
+			document.getElementById('lazy-sized').addEventListener('load', (event) => {
+				log.push(event.currentTarget.getAttribute('src')?.slice(0, 5) ?? '');
+				document.getElementById('load-log').textContent = JSON.stringify(log);
+			}, { once: true });
+		</script>
 	</body></html>`
 
 	const requested: Array<string> = []
@@ -1224,6 +1232,8 @@ test('HTML previews render neutral transparent placeholders for pending lazy ima
 	}
 	const sizedBoxPending = await doc.locator('#lazy-sized').boundingBox()
 	expect(sizedBoxPending).toMatchObject({ width: 240, height: 120 })
+	// Transparent placeholder decode must not fire page load listeners
+	await expect(doc.locator('#load-log')).toHaveText('')
 
 	// Phase 3: Release asset reads. Valid images swap to blob URLs with no layout jump;
 	// missing images genuinely fail instead of staying on the transparent placeholder.
@@ -1232,6 +1242,7 @@ test('HTML previews render neutral transparent placeholders for pending lazy ima
 	// Valid images swap to blob URLs and render with no layout jump on sized elements
 	await expect(doc.locator('#lazy-sized')).toHaveAttribute('src', /^blob:/)
 	await expect(doc.locator('#lazy-sized')).toHaveJSProperty('naturalWidth', 1)
+	await expect(doc.locator('#load-log')).toHaveText('["blob:"]')
 	const sizedBoxAfter = await doc.locator('#lazy-sized').boundingBox()
 	expect(sizedBoxAfter).toMatchObject({ width: 240, height: 120 })
 
