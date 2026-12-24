@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { renderBreakableName } from '../components/breakable-name.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 
 import { css } from '@emotion/react'
@@ -550,7 +551,7 @@ export function renderCredentialDetail(input: {
 							{ overflowWrap: 'anywhere', flex: '1 1 12rem' },
 						]}
 					>
-						{credential.name}
+						{renderBreakableName(credential.name)}
 					</h1>
 					<CredentialEditAction
 						key={credential.id}

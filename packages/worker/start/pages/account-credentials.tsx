@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { renderBreakableName } from '../components/breakable-name.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
@@ -450,7 +451,7 @@ export function AccountCredentialsRoute({
 						<span css={nameCellCss}>
 							{renderIcon(credentialIcons[credential.kind], { size: '1rem' })}
 							<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-								{credential.name}
+								{renderBreakableName(credential.name)}
 							</span>
 						</span>
 					),

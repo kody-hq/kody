@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { renderBreakableName } from '../components/breakable-name.tsx'
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { CredentialSection } from './credential-presentation.tsx'
@@ -47,7 +48,9 @@ export function renderVaultCredentialDetail(input: {
 		<section aria-label={`${name} details`} css={{ minWidth: 0 }}>
 			<div css={{ display: 'grid', gap: spacing.md, marginBottom: spacing.lg }}>
 				<p css={mutedCss}>Custom secret provider · Org</p>
-				<h1 css={pageTitleCss}>{name}</h1>
+				<h1 css={[pageTitleCss, { overflowWrap: 'anywhere' }]}>
+					{renderBreakableName(name)}
+				</h1>
 				<p css={descriptionCss}>
 					Provider connection: The unlock token{' '}
 					<strong>{binding.doorSecretName}</strong> in {input.packageName}{' '}
