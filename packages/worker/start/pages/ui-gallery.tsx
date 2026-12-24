@@ -907,6 +907,11 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="info">
 					<Alert role="status">Check your email for a sign-in link.</Alert>
 				</GalleryRow>
+				<GalleryRow label="warning">
+					<Alert tone="warning" role="status">
+						Conversation paused. You can still read the history.
+					</Alert>
+				</GalleryRow>
 				<GalleryRow label="error">
 					<Alert tone="error" role="alert">
 						That code expired. Request a new one.
