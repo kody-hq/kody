@@ -631,7 +631,7 @@ function AgentMark({ icon }: { icon: string | null }) {
 					css={markImageCss}
 				/>
 			) : (
-				renderIcon('dots-horizontal', { size: '18' })
+				renderIcon('robot', { size: '18' })
 			)}
 		</span>
 	)
