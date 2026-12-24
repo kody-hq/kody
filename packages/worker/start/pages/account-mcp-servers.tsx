@@ -437,6 +437,7 @@ export function AccountMcpServersPage({
 						showMessage(null)
 					}}
 					countLabel={`${filteredServers.length} of ${servers.length} shown`}
+					collectionEmpty={servers.length === 0 && !search}
 					emptyLabel={
 						servers.length === 0
 							? 'No MCP servers yet. Add one to get started.'
