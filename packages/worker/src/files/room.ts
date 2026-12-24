@@ -27,6 +27,7 @@ import * as Y from 'yjs'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { fileStoreRpc } from './client.ts'
+import { textFileLimitMessage } from './input-validation.ts'
 import { fileRoomRpc } from './room-client.ts'
 import {
 	filesTransferState,
@@ -1625,12 +1626,15 @@ export class FileRoom extends DurableObject<Env> {
 		candidate: Y.Doc,
 		actor: CollaborationActor,
 		revisionId: string,
+		requireCheckpoint = false,
 	) {
 		if (state.mediaType === workspacePageMediaType)
 			initializePageBlockRanks(candidate)
 		const content = collaborativeContent(candidate, state.mediaType),
 			bytes = new TextEncoder().encode(content)
 		const update = Y.encodeStateAsUpdate(candidate)
+		if (requireCheckpoint && bytes.byteLength > 65536)
+			throw new McpCallerError(textFileLimitMessage)
 		if (
 			bytes.byteLength > 65536 ||
 			update.byteLength > collaborationLimits.stateBytes
@@ -1736,6 +1740,7 @@ export class FileRoom extends DurableObject<Env> {
 			candidate,
 			actor,
 			revisionId,
+			requireCheckpoint,
 		)
 		await this.ctx.storage.transaction(async (tx) => {
 			await tx.put({

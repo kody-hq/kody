@@ -12,6 +12,8 @@ import {
 import { beforeAll, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { fileStoreRpc, fileStoreName } from './client.ts'
@@ -60,6 +62,70 @@ function workspace() {
 	}
 	return { ownerId, store, input }
 }
+
+test.each([
+	{ kind: 'ASCII', content: 'x'.repeat(65_537) },
+	{ kind: 'multibyte', content: 'é'.repeat(32_769) },
+])(
+	'oversized $kind text crosses the store RPC as a readable 400',
+	async ({ content }) => {
+		const { store, input } = workspace()
+		const error = await store
+			.write({ ...input, content })
+			.catch((error: unknown) => error)
+
+		expect(isMcpCallerError(error)).toBe(true)
+		const apiError = toApiError(error)
+		expect(apiError).toMatchObject({ status: 400, code: 'invalid_request' })
+		expect(apiError.message).toBe(
+			'Text files may contain at most 64 KiB. Split editable text across files, or create a new file with encoding set to base64 for up to 16 MiB of raw bytes.',
+		)
+	},
+)
+
+test('the store accepts empty and limit-sized text, and larger raw bytes as base64', async () => {
+	const { store, input } = workspace()
+	for (const [content, encoding] of [
+		['', 'utf8'],
+		['x'.repeat(65_536), 'utf8'],
+		[btoa('x'.repeat(65_537)), 'base64'],
+	] as const) {
+		await expect(
+			store.write({
+				...input,
+				fileId: crypto.randomUUID(),
+				writeId: crypto.randomUUID(),
+				content,
+				maxBytes: 1_000_000,
+				create: { ...input.create, encoding },
+			}),
+		).resolves.toMatchObject({ ok: true, file: { content } })
+	}
+})
+
+test('the store reports invalid rename input as a caller error', async () => {
+	const { ownerId, store, input } = workspace()
+	await store.write(input)
+	const error = await store
+		.manage({
+			ownerId,
+			fileId: input.fileId,
+			operationId: crypto.randomUUID(),
+			expectedVersion: 0,
+			action: 'rename',
+			name: ' ',
+			allowedIds: [input.fileId],
+			writableParents: [],
+			canCreate: true,
+		})
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(error)).toBe(true)
+	expect(toApiError(error)).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: 'File name must have between 1 and 200 characters.',
+	})
+})
 
 test('immutable revisions survive retries and conflicting concurrent writes', async () => {
 	const { store, input, ownerId } = workspace()

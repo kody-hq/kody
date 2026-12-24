@@ -35,6 +35,7 @@ import {
 } from './transfer-fence.ts'
 import { fileRoomRpc } from './room-client.ts'
 import { fileStoreRpc } from './client.ts'
+import { textFileLimitMessage, validateFileInput } from './input-validation.ts'
 import { fileBlobPrefix, fileBlobKey as blobKey } from './object-keys.ts'
 import {
 	isWorkspaceContainer,
@@ -1276,13 +1277,26 @@ export class FileStore extends DurableObject<Env> {
 	}) {
 		return this.serial(async () => {
 			await this.writable(input.ownerId)
-			fileIdSchema.parse(input.fileId)
-			fileIdSchema.parse(input.writeId)
+			validateFileInput(
+				() => fileIdSchema.parse(input.fileId),
+				'File ID must be a UUID.',
+			)
+			validateFileInput(
+				() => fileIdSchema.parse(input.writeId),
+				'Write ID must be a UUID.',
+			)
 			if (await this.ctx.storage.get(`deleted:${input.fileId}`))
 				throw new Error('This file has been deleted. Create a new file id.')
-			if (input.create) {
-				input.create.name = fileNameSchema.parse(input.create.name)
-				fileMetadataSchema.shape.mediaType.parse(input.create.mediaType)
+			const create = input.create
+			if (create) {
+				create.name = validateFileInput(
+					() => fileNameSchema.parse(create.name),
+					'File name must have between 1 and 200 characters.',
+				)
+				validateFileInput(
+					() => fileMetadataSchema.shape.mediaType.parse(create.mediaType),
+					'Use a valid file media type, such as text/plain.',
+				)
 			}
 			let file = this.catalog().get(input.fileId)
 			if (!file && this.catalog().transferMetadata(input.fileId, true))
@@ -1295,8 +1309,14 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error('This file id is already in use.')
 			const content =
 				encoding === 'base64'
-					? filePayloadSchema.parse(input.content)
-					: fileContentSchema.parse(input.content)
+					? validateFileInput(
+							() => filePayloadSchema.parse(input.content),
+							'Supply base64 content for a file of at most 16 MiB.',
+						)
+					: validateFileInput(
+							() => fileContentSchema.parse(input.content),
+							textFileLimitMessage,
+						)
 			const mediaType = file?.mediaType ?? input.create?.mediaType
 			const page =
 				mediaType === workspacePageMediaType && encoding === 'utf8'
@@ -1306,12 +1326,19 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error('Invalid workspace page contents.')
 			if (mediaType === workspacePresentationMediaType) {
 				if (encoding !== 'utf8')
-					throw new Error('Invalid presentation encoding.')
-				readWorkspacePresentation(content)
+					throw new McpCallerError('Presentations must use UTF-8 encoding.')
+				validateFileInput(
+					() => readWorkspacePresentation(content),
+					'Invalid workspace presentation contents. Supply valid presentation JSON.',
+				)
 			}
 			if (mediaType === workspaceWorkbookMediaType) {
-				if (encoding !== 'utf8') throw new Error('Invalid workbook encoding.')
-				readWorkspaceWorkbook(content)
+				if (encoding !== 'utf8')
+					throw new McpCallerError('Workbooks must use UTF-8 encoding.')
+				validateFileInput(
+					() => readWorkspaceWorkbook(content),
+					'Invalid workspace workbook contents. Supply valid workbook JSON.',
+				)
 			}
 			if (
 				mediaType === workspaceDirectoryMediaType &&
@@ -1320,8 +1347,11 @@ export class FileStore extends DurableObject<Env> {
 				throw new Error(
 					'Invalid directory contents. Directories contain items, not document text.',
 				)
-			if (!file && input.create?.parentId) {
-				const parentId = fileIdSchema.parse(input.create.parentId)
+			if (!file && create?.parentId) {
+				const parentId = validateFileInput(
+					() => fileIdSchema.parse(create.parentId),
+					'Parent ID must be a UUID.',
+				)
 				const parent = this.catalog().get(parentId)
 				if (
 					!parent?.revisionId ||
@@ -1609,7 +1639,10 @@ export class FileStore extends DurableObject<Env> {
 	}) {
 		return this.serial(async () => {
 			await this.writable(input.ownerId)
-			fileIdSchema.parse(input.operationId)
+			validateFileInput(
+				() => fileIdSchema.parse(input.operationId),
+				'Operation ID must be a UUID.',
+			)
 			const files = await this.files()
 			const byId = new Map(files.map((file) => [file.id, file]))
 			const file = byId.get(input.fileId)
@@ -1661,7 +1694,10 @@ export class FileStore extends DurableObject<Env> {
 				if (file.trashedAt)
 					throw new Error('This file is in trash. Restore it first.')
 				if (input.action === 'rename')
-					update(file).name = fileNameSchema.parse(input.name)
+					update(file).name = validateFileInput(
+						() => fileNameSchema.parse(input.name),
+						'File name must have between 1 and 200 characters.',
+					)
 				else {
 					const parent = input.parentId ? byId.get(input.parentId) : undefined
 					if (
