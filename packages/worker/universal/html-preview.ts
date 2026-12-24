@@ -560,6 +560,26 @@ const htmlLinkBridge = `<script>(() => {
 			const pin = spotPins.find((item) => item.id === data.id)
 			if (!pin) return
 			const target = findPinTarget(pin)
+			for (let el = target.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+				const style = getComputedStyle(el)
+				const canScrollY =
+					(style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+					el.scrollHeight > el.clientHeight
+				const canScrollX =
+					(style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+					el.scrollWidth > el.clientWidth
+				if (!canScrollY && !canScrollX) continue
+				const tRect = target.getBoundingClientRect()
+				const eRect = el.getBoundingClientRect()
+				if (canScrollY) {
+					const pinY = tRect.top + pin.y * tRect.height
+					el.scrollTop += pinY - (eRect.top + el.clientHeight / 2)
+				}
+				if (canScrollX) {
+					const pinX = tRect.left + pin.x * tRect.width
+					el.scrollLeft += pinX - (eRect.left + el.clientWidth / 2)
+				}
+			}
 			const rect = target.getBoundingClientRect()
 			const pinTop = scrollY + rect.top + pin.y * rect.height
 			const pinLeft = scrollX + rect.left + pin.x * rect.width
