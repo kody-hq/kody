@@ -1,8 +1,27 @@
 /** @jsxImportSource @emotion/react */
-import { useLayoutMeasure } from '../../lib/primitives.ts'
+import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { useCallback, useRef } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
 import { htmlPreviewPath } from '#universal/html-preview.ts'
+
+export type HtmlPreviewAssetResolver = (
+	relativePath: string,
+) => Promise<{ bytes: ArrayBuffer; mediaType: string } | null>
+
+export async function readHtmlPreviewAsset(
+	url: string,
+	credentials: 'same-origin' | 'omit',
+) {
+	const response = await fetch(url, { credentials, redirect: 'error' })
+	if (!response.ok || response.headers.get('X-Kody-File-Asset') !== '1')
+		return null
+	return {
+		bytes: await response.arrayBuffer(),
+		mediaType:
+			response.headers.get('Content-Type') ?? 'application/octet-stream',
+	}
+}
+
 export function HtmlPreview({
 	content,
 	orgSlug,
@@ -12,6 +31,7 @@ export function HtmlPreview({
 	title = 'HTML preview',
 	timelineTime,
 	viewport,
+	resolveAsset,
 }: {
 	content: string
 	orgSlug: string
@@ -21,12 +41,14 @@ export function HtmlPreview({
 	title?: string
 	timelineTime?: number
 	viewport?: { width: number; height: number }
+	resolveAsset?: HtmlPreviewAssetResolver
 }) {
 	const frame = useRef<HTMLIFrameElement>(null)
 	const timeline = timelineTime !== undefined
+	const hasAssets = Boolean(resolveAsset)
 	const sendContent = () =>
 		frame.current?.contentWindow?.postMessage(
-			{ type: 'kody-html-preview', content, timeline, viewport },
+			{ type: 'kody-html-preview', content, timeline, viewport, hasAssets },
 			'*',
 		)
 	const sendTime = () => {
@@ -40,13 +62,44 @@ export function HtmlPreview({
 		(node: HTMLIFrameElement | null) => {
 			frame.current = node
 			node?.contentWindow?.postMessage(
-				{ type: 'kody-html-preview', content, timeline, viewport },
+				{ type: 'kody-html-preview', content, timeline, viewport, hasAssets },
 				'*',
 			)
 		},
-		[content, timeline, viewport],
+		[content, timeline, viewport, hasAssets],
 	)
 	useLayoutMeasure(sendTime, [timelineTime])
+	useResourceLifetime(() => {
+		if (!resolveAsset) return () => {}
+		async function onMessage(event: MessageEvent) {
+			const source = frame.current?.contentWindow
+			const data = event.data
+			if (
+				!resolveAsset ||
+				!source ||
+				event.source !== source ||
+				event.origin !== 'null' ||
+				data?.type !== 'kody-preview-asset' ||
+				!Number.isSafeInteger(data.id) ||
+				typeof data.path !== 'string'
+			)
+				return
+			const asset = await resolveAsset(data.path).catch(() => null)
+			if (frame.current?.contentWindow !== source) return
+			source.postMessage(
+				{
+					type: 'kody-preview-asset-response',
+					id: data.id,
+					ok: !!asset,
+					...asset,
+				},
+				'*',
+				asset ? [asset.bytes] : [],
+			)
+		}
+		window.addEventListener('message', onMessage)
+		return () => window.removeEventListener('message', onMessage)
+	}, [resolveAsset])
 
 	return (
 		<>

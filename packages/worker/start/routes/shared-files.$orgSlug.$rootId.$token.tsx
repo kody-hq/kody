@@ -27,7 +27,11 @@ import { WorkspaceWorkbookGrid } from '../pages/lazy-workspace-workbook-grid.tsx
 import { parseUuid } from '#universal/uuid.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { FileViewer } from '../pages/file-viewers/file-viewer.tsx'
-import { HtmlPreview } from '../pages/file-viewers/html-file-viewer.tsx'
+import {
+	HtmlPreview,
+	readHtmlPreviewAsset,
+} from '../pages/file-viewers/html-file-viewer.tsx'
+import { resolveFolderPreviewFile } from '#universal/html-preview.ts'
 import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
@@ -396,7 +400,8 @@ function PublicPreview({
 }) {
 	const params = Route.useParams(),
 		file = result.file
-	const src = `/shared-file-assets/${params.orgSlug}/${params.rootId}/${params.token}/${file.id}`
+	const assetBase = `/shared-file-assets/${params.orgSlug}/${params.rootId}/${params.token}`
+	const src = `${assetBase}/${file.id}`
 	if (file.mediaType === workspacePresentationMediaType)
 		return <PublicPresentation key={file.id} file={file} />
 	if (file.mediaType === workspaceWorkbookMediaType)
@@ -441,15 +446,29 @@ function PublicPreview({
 				</Suspense>
 			</div>
 		)
-	if (file.mediaType === 'text/html')
+	if (file.mediaType === 'text/html') {
+		const metadata = result.files.find((item) => item.id === file.id)
 		return (
 			<HtmlPreview
+				key={src + ':' + (metadata?.parentId ?? '')}
 				orgSlug={params.orgSlug}
 				content={file.content}
 				inline={depth > 0}
 				fill={depth === 0}
+				resolveAsset={async (path) => {
+					if (!metadata) return null
+					const target = resolveFolderPreviewFile(
+						result.files,
+						metadata.parentId,
+						path,
+					)
+					return target
+						? readHtmlPreviewAsset(`${assetBase}/${target.id}`, 'omit')
+						: null
+				}}
 			/>
 		)
+	}
 	if (file.mediaType === 'text/csv')
 		return <CsvPreview content={file.content} />
 	if (file.mediaType === 'text/markdown')
