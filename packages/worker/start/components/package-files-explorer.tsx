@@ -20,6 +20,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 	Fragment,
 } from 'react'
 import { LoadingIndicator } from './loading-indicator.tsx'
@@ -51,6 +52,7 @@ import { PackageRepoTabPanel, PackageRepoHeader } from './package-repo-nav.tsx'
 import { renderIcon } from './icon.tsx'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import {
+	breakpoints,
 	colors,
 	mq,
 	radius,
@@ -149,7 +151,10 @@ function PackageFilesExplorerContent({
 	}
 	const canOpen =
 		!hideExplorer && data.kind === 'file' && Boolean(data.selectedPath)
-	const fullView = canOpen && fullPath === data.selectedPath
+	// A phone has no room for the columns beside a file, so a selected file
+	// takes the whole width there and the breadcrumb leads back to the tree.
+	const phone = usePhoneWidth()
+	const fullView = canOpen && (phone || fullPath === data.selectedPath)
 	const wasFullView = useRef(false)
 
 	// The explorer stays mounted while the preview comes and goes, so it owns
@@ -160,7 +165,13 @@ function PackageFilesExplorerContent({
 			if (!node || wasFullView.current === fullView) return
 			wasFullView.current = fullView
 			if (fullView) {
-				fileView.current?.focus({ preventScroll: true })
+				// A phone opens the file by itself, so a fresh page load has no
+				// focus to hand over and would only show a focus ring.
+				if (
+					fullPath === data.selectedPath ||
+					columns.current?.contains(document.activeElement)
+				)
+					fileView.current?.focus({ preventScroll: true })
 				return
 			}
 			const frame = requestAnimationFrame(() => {
@@ -172,7 +183,7 @@ function PackageFilesExplorerContent({
 			})
 			return () => cancelAnimationFrame(frame)
 		},
-		[data.selectedPath, fullView],
+		[data.selectedPath, fullPath, fullView],
 	)
 
 	useHotkeys(
@@ -203,6 +214,13 @@ function PackageFilesExplorerContent({
 						return
 					event.preventDefault()
 					setFullPath(null)
+					// Closing the full view alone would reopen it on a phone.
+					if (phone) {
+						const href = hrefForFile(
+							directoryOfPackageFilePath(data.selectedPath),
+						)
+						if (href !== '#') void router.navigate({ href, resetScroll: false })
+					}
 				},
 			},
 		],
@@ -499,6 +517,26 @@ function PackageFilesExplorerContent({
 	)
 }
 
+const phoneQuery = `(max-width: ${breakpoints.mobile})`
+
+function subscribePhoneWidth(listener: () => void) {
+	const media = window.matchMedia(phoneQuery)
+	media.addEventListener('change', listener)
+	return () => media.removeEventListener('change', listener)
+}
+
+/**
+ * The server renders the columns: the full view's path measures itself in
+ * the browser, so it cannot be rendered ahead of time.
+ */
+function usePhoneWidth() {
+	return useSyncExternalStore(
+		subscribePhoneWidth,
+		() => window.matchMedia(phoneQuery).matches,
+		() => false,
+	)
+}
+
 /** A new file starts at its first line, even when the preview column was reused. */
 function resetPreviewScroll(node: HTMLElement | null) {
 	node?.closest('[data-workspace-item]')?.scrollTo({ top: 0, left: 0 })
@@ -658,6 +696,9 @@ function FileContent({
 						Boolean(fullBreadcrumbs) && {
 							flex: '1 1 22rem',
 							alignItems: 'baseline',
+							// The path keeps room for a toolbar in its own row. Here the
+							// toolbar sits outside this box, so the name gets all of it.
+							[mq.mobile]: { '& > nav': { maxWidth: '100%' } },
 						},
 					]}
 				>
