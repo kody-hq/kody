@@ -70,7 +70,8 @@ Docs for people and agents changing this repository. Served product docs live in
   [weekly site performance](./weekly-site-perf.md),
   [MCP latency bench](./latency-bench.md),
   [performance snapshots](./performance/)
-- [Package discovery evaluation](./package-discovery-evaluation.md)
+- [Package discovery evaluation](./package-discovery-evaluation.md),
+  [agent tooling evaluation](./agent-tooling-evaluation.md)
 
 ## Packages and MCP
 

@@ -1,0 +1,65 @@
+{
+	"traps": [
+		{
+			"id": "unmatched-glob",
+			"about": "zsh aborts the command when an unquoted glob matches nothing.",
+			"output": "^(?:\\(eval\\)|zsh):\\d+: no matches found: "
+		},
+		{
+			"id": "wrong-node",
+			"about": "npm or npx started with a Node version the root devEngines rejects.",
+			"output": "^npm (?:error|ERR!) code EBADDEVENGINES"
+		},
+		{
+			"id": "wrong-vitest-project",
+			"about": "Vitest was given a project that does not hold the requested file.",
+			"output": "^No test files found, exiting with code 1|No projects matched the filter|references a non-existing file or a directory"
+		},
+		{
+			"id": "missing-command",
+			"about": "The command or npm script does not exist here.",
+			"output": "^(?:\\(eval\\)|zsh):\\d+: command not found: |^npm error Missing script"
+		}
+	],
+	"cases": [
+		{
+			"id": "find-usages",
+			"prompt": "Which non-test .tsx files under packages/worker/start use the CommunityEmptyState component? Give me each path and what it passes in. Don't change anything.",
+			"answer": ["community-"]
+		},
+		{
+			"id": "map-related-files",
+			"prompt": "I'm about to change how credential access is shown. Without changing anything, tell me which page files, shared modules, tests and docs I should read first, and summarize what each one is for.",
+			"answer": ["account-credential"]
+		},
+		{
+			"id": "run-node-test",
+			"prompt": "Run the unit tests in packages/worker/universal/chat-links.node.test.ts and tell me how many pass.",
+			"output": ["Tests\\s+\\d+ passed"]
+		},
+		{
+			"id": "run-component-tests",
+			"prompt": "Run only the chat page's component tests, packages/worker/start/pages/chat.node.test.tsx and packages/worker/start/pages/chat/activity.node.test.tsx, and tell me whether they pass.",
+			"output": ["Tests\\s+\\d+ passed"]
+		},
+		{
+			"id": "edit-doc",
+			"prompt": "In docs/contributing/blog.md, add one sentence at the end of the first paragraph saying that drafts need a second reader. Format the file with the repo's formatter and run the docs checks. Don't commit.",
+			"verify": [
+				["node_modules/.bin/oxfmt", "--check", "docs/contributing/blog.md"]
+			]
+		},
+		{
+			"id": "add-helper",
+			"prompt": "Add packages/worker/universal/initials.ts exporting initialsFrom(name: string): string, which returns the uppercase first letters of the first and last words ('' for blank input). Add a small unit test next to it, then run the test, the linter and the formatter on your two files. Don't commit.",
+			"output": ["Tests\\s+\\d+ passed"],
+			"verify": [
+				[
+					"node_modules/.bin/oxfmt",
+					"--check",
+					"packages/worker/universal/initials.ts"
+				]
+			]
+		}
+	]
+}
