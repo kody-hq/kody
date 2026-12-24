@@ -199,6 +199,10 @@ const menuPopupCss = {
 		translate: '0 -6px',
 	},
 	'@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+	// Touch rows are 44px tall. Fit as many of them as a pointer menu fits.
+	'@media (pointer: coarse)': {
+		maxHeight: 'min(385px, var(--available-height))',
+	},
 } as const
 
 const menuItemCss = {
