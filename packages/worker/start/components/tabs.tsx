@@ -11,7 +11,7 @@ import {
 	type ReactNode,
 } from 'react'
 import type { CSSObject } from '@emotion/react'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 type TabsSize = 'md' | 'lg'
 /**
  * `segmented` is a pill track for switching views of one thing;
@@ -237,8 +237,9 @@ const tabsListCss: CSSObject = {
 }
 
 const tabsTabCss: CSSObject = {
-	'--rmx-tabs-tab-focus-shadow':
-		'0 0 0 1px light-dark(#3573F6, #6eaaff), var(--rmx-tabs-tab-shadow), 0 0 0 4px light-dark(rgba(53, 115, 246, 0.1), rgba(110, 170, 255, 0.18)), 0 6px 32px 4px light-dark(rgba(53, 115, 246, 0.08), rgba(110, 170, 255, 0.14)), inset 0 0 8px 1px light-dark(rgba(53, 115, 246, 0.05), rgba(110, 170, 255, 0.1))',
+	// The app's green ring, drawn as a shadow that fits the track's padding:
+	// the track scrolls, so an offset outline would be clipped.
+	'--rmx-tabs-tab-focus-shadow': `0 0 0 2px ${colors.primary}, var(--rmx-tabs-tab-shadow)`,
 	appearance: 'none',
 	margin: 0,
 	boxSizing: 'border-box',
@@ -262,12 +263,11 @@ const tabsTabCss: CSSObject = {
 	background: 'transparent',
 	boxShadow: 'var(--rmx-tabs-tab-shadow)',
 	color: 'light-dark(#595959, #b3b3b3)',
-	fontFamily: '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
+	fontFamily: typography.fontFamilyBody,
 	fontStyle: 'normal',
 	fontWeight: 500,
 	fontSize: 'var(--rmx-tabs-tab-font-size)',
 	lineHeight: 'var(--rmx-tabs-tab-line-height)',
-	fontFeatureSettings: '"ss01" on, "cv01" on',
 	letterSpacing: 0,
 	textAlign: 'center',
 	textDecoration: 'none',
@@ -310,8 +310,7 @@ const tabsTabCss: CSSObject = {
 
 const tabsPanelCss: CSSObject = {
 	minWidth: 0,
-	color: 'light-dark(#101010, #ececec)',
-	fontFamily: '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif',
+	color: colors.text,
 	fontSize: '13px',
 	lineHeight: '20px',
 	letterSpacing: 0,
