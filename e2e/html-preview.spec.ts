@@ -475,25 +475,34 @@ for (const hasAssets of [false, true]) {
 			if (path === '/')
 				return route.fulfill({
 					contentType: 'text/html; charset=utf-8',
-					body: `<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe title="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/wrapper" style="width:640px;height:360px;border:0"></iframe><script>
+					body: `<!doctype html><meta charset="utf-8"><body style="margin:0"><div id="confirm" style="display:none"><span id="confirm-url"></span><a id="confirm-open" target="_blank" rel="noopener noreferrer">Open in new tab</a><button id="confirm-cancel" type="button">Cancel</button></div><iframe title="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/wrapper" style="width:640px;height:360px;border:0"></iframe><script>
 						function parseExternalPreviewUrl(rawUrl) {
 							const trimmed = rawUrl.trim();
 							if (!trimmed || trimmed.length > 8192) return null;
 							try {
 								const parsed = new URL(trimmed);
-								return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+								if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.href.length > 8192) return null;
+								return parsed.href;
 							} catch {
 								return null;
 							}
 						}
 						const frame = document.querySelector('iframe');
+						const confirmBar = document.getElementById('confirm');
+						const confirmUrl = document.getElementById('confirm-url');
+						const confirmOpen = document.getElementById('confirm-open');
+						const confirmCancel = document.getElementById('confirm-cancel');
+						confirmOpen.addEventListener('click', () => { confirmBar.style.display = 'none'; });
+						confirmCancel.addEventListener('click', () => { confirmBar.style.display = 'none'; });
 						window.addEventListener('message', (event) => {
 							if (event.source !== frame.contentWindow || event.origin !== 'null') return;
 							if (event.data?.type !== 'kody-preview-open-link' || typeof event.data.url !== 'string') return;
 							if (!navigator.userActivation?.isActive) return;
 							const url = parseExternalPreviewUrl(event.data.url);
 							if (!url) return;
-							window.open(url, '_blank', 'noopener,noreferrer');
+							confirmUrl.textContent = url;
+							confirmOpen.href = url;
+							confirmBar.style.display = 'block';
 						});
 						frame.addEventListener('load', () => {
 							frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:${hasAssets},content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
@@ -516,20 +525,27 @@ for (const hasAssets of [false, true]) {
 		await expect(doc.locator('#dynamic')).toBeVisible()
 		await page.waitForTimeout(150)
 
-		// Programmatic click and unprompted postMessage on load must not have opened any tab
+		// Programmatic click and unprompted postMessage on load must not show confirmation or open any tab
+		await expect(page.locator('#confirm')).toBeHidden()
 		expect(context.pages()).toHaveLength(1)
 		expect(externalRequests).toEqual([])
 
 		async function expectOpensInNewTab(selector: string, expectedUrl: string) {
+			await doc.locator(selector).click()
+			// Must show the address for user confirmation first, without auto-navigating
+			await expect(page.locator('#confirm')).toBeVisible()
+			await expect(page.locator('#confirm-url')).toHaveText(expectedUrl)
+			expect(context.pages()).toHaveLength(1)
 			const [popup] = await Promise.all([
 				context.waitForEvent('page'),
-				doc.locator(selector).click(),
+				page.locator('#confirm-open').click(),
 			])
 			await popup.waitForLoadState('domcontentloaded')
 			expect(popup.url()).toBe(expectedUrl)
 			expect(await popup.evaluate(() => window.opener)).toBeNull()
 			await expect(popup.locator('#ext-ok')).toHaveText('ok')
 			await popup.close()
+			await expect(page.locator('#confirm')).toBeHidden()
 			await expect(doc.locator('#sentinel')).toHaveText('preview-alive')
 		}
 

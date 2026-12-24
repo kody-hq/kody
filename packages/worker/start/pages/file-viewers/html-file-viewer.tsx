@@ -5,7 +5,8 @@ import {
 	useResourceLifetime,
 } from '../../lib/primitives.ts'
 import { useCallback, useRef, useState } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
+import { Button } from '../../components/button.tsx'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	htmlPreviewPath,
 	parseExternalPreviewUrl,
@@ -126,23 +127,17 @@ export async function readHtmlPreviewAsset(
 	}
 }
 
-export function openHtmlPreviewExternalLink(
+export function resolveHtmlPreviewExternalLinkRequest(
 	rawUrl: unknown,
 	{
 		userActive = typeof navigator !== 'undefined' &&
 			Boolean(navigator.userActivation?.isActive),
-		open = (url: string, target: string, features: string) =>
-			window.open(url, target, features),
 	}: {
 		userActive?: boolean
-		open?: (url: string, target: string, features: string) => unknown
 	} = {},
 ) {
-	if (!userActive || typeof rawUrl !== 'string') return false
-	const url = parseExternalPreviewUrl(rawUrl)
-	if (!url) return false
-	open(url, '_blank', 'noopener,noreferrer')
-	return true
+	if (!userActive || typeof rawUrl !== 'string') return null
+	return parseExternalPreviewUrl(rawUrl)
 }
 
 export function HtmlPreview({
@@ -168,6 +163,12 @@ export function HtmlPreview({
 }) {
 	const frame = useRef<HTMLIFrameElement>(null)
 	const [assetBudget] = useState(() => createHtmlPreviewAssetBudget(content))
+	const [pendingExternalUrl, setPendingExternalUrl] = useState<{
+		content: string
+		url: string
+	} | null>(null)
+	const externalUrl =
+		pendingExternalUrl?.content === content ? pendingExternalUrl.url : null
 	const timeline = timelineTime !== undefined
 	const hasAssets = Boolean(resolveAsset)
 	const sendContent = () =>
@@ -203,7 +204,8 @@ export function HtmlPreview({
 			const data = event.data
 			if (!source || event.source !== source || event.origin !== 'null') return
 			if (data?.type === 'kody-preview-open-link') {
-				openHtmlPreviewExternalLink(data.url)
+				const url = resolveHtmlPreviewExternalLinkRequest(data.url)
+				if (url) setPendingExternalUrl({ content, url })
 				return
 			}
 			if (
@@ -228,10 +230,74 @@ export function HtmlPreview({
 		}
 		window.addEventListener('message', onMessage)
 		return () => window.removeEventListener('message', onMessage)
-	}, [assetBudget, resolveAsset])
+	}, [assetBudget, content, resolveAsset])
 
 	return (
-		<>
+		<div
+			css={{
+				display: 'flex',
+				flexDirection: 'column',
+				width: '100%',
+				flex: fill ? 1 : undefined,
+				minHeight: fill ? 0 : undefined,
+				height: fill ? '100%' : undefined,
+				gap: fill ? 0 : spacing.xs,
+			}}
+		>
+			{externalUrl && (
+				<div
+					role="region"
+					aria-label="External link confirmation"
+					css={{
+						display: 'flex',
+						alignItems: 'center',
+						gap: spacing.sm,
+						padding: `${spacing.xs} ${spacing.sm}`,
+						background: colors.surface,
+						border: fill ? 0 : `1px solid ${colors.border}`,
+						borderBottom: `1px solid ${colors.border}`,
+						borderRadius: fill ? 0 : 8,
+						fontSize: typography.fontSize.xs,
+						flexShrink: 0,
+					}}
+				>
+					<span
+						css={{
+							flex: 1,
+							minWidth: 0,
+							overflow: 'hidden',
+							textOverflow: 'ellipsis',
+							whiteSpace: 'nowrap',
+							color: colors.textMuted,
+						}}
+						title={externalUrl}
+					>
+						Open external link:{' '}
+						<strong css={{ color: colors.text, fontWeight: 500 }}>
+							{externalUrl}
+						</strong>
+					</span>
+					<Button
+						href={externalUrl}
+						reloadDocument
+						target="_blank"
+						rel="noopener noreferrer"
+						variant="primary"
+						size="xs"
+						onClick={() => setPendingExternalUrl(null)}
+					>
+						Open in new tab
+					</Button>
+					<Button
+						type="button"
+						variant="ghost"
+						size="xs"
+						onClick={() => setPendingExternalUrl(null)}
+					>
+						Cancel
+					</Button>
+				</div>
+			)}
 			<iframe
 				ref={frameRef}
 				src={htmlPreviewPath(orgSlug)}
@@ -254,6 +320,6 @@ export function HtmlPreview({
 					background: backdrop,
 				}}
 			/>
-		</>
+		</div>
 	)
 }

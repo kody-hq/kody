@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
 	createHtmlPreviewAssetBudget,
-	openHtmlPreviewExternalLink,
 	readHtmlPreviewAsset,
+	resolveHtmlPreviewExternalLinkRequest,
 } from './html-file-viewer.tsx'
 
 const sample = { bytes: new ArrayBuffer(1), mediaType: 'image/png' }
@@ -184,37 +184,25 @@ test('rejects a known oversized response and cancels oversized streams', async (
 	expect(cancel).toHaveBeenCalledTimes(2)
 })
 
-test('opens external preview links only with user activation, http(s) URL, and noopener/noreferrer', () => {
-	const open = vi.fn()
+test('resolves external preview link requests only with user activation and an http(s) URL', () => {
 	expect(
-		openHtmlPreviewExternalLink('https://example.com', {
+		resolveHtmlPreviewExternalLinkRequest('https://example.com', {
 			userActive: false,
-			open,
 		}),
-	).toBe(false)
+	).toBeNull()
 	expect(
-		openHtmlPreviewExternalLink('javascript:alert(1)', {
+		resolveHtmlPreviewExternalLinkRequest('javascript:alert(1)', {
 			userActive: true,
-			open,
 		}),
-	).toBe(false)
+	).toBeNull()
 	expect(
-		openHtmlPreviewExternalLink(42, {
+		resolveHtmlPreviewExternalLinkRequest(42, {
 			userActive: true,
-			open,
 		}),
-	).toBe(false)
-	expect(open).not.toHaveBeenCalled()
-
+	).toBeNull()
 	expect(
-		openHtmlPreviewExternalLink('https://example.com/docs', {
+		resolveHtmlPreviewExternalLinkRequest('https://example.com/docs', {
 			userActive: true,
-			open,
 		}),
-	).toBe(true)
-	expect(open).toHaveBeenCalledWith(
-		'https://example.com/docs',
-		'_blank',
-		'noopener,noreferrer',
-	)
+	).toBe('https://example.com/docs')
 })
