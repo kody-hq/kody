@@ -555,8 +555,9 @@ export function HtmlPreview({
 						aria-label="Spot comment actions"
 						css={{
 							position: 'absolute',
-							left: Math.max(8, contextSpot.clientX ?? 8),
-							top: Math.max(8, contextSpot.clientY ?? 8),
+							left: `clamp(8px, ${Math.max(8, contextSpot.clientX ?? 8)}px, max(8px, calc(100% - 200px)))`,
+							top: `clamp(8px, ${Math.max(8, contextSpot.clientY ?? 8)}px, max(8px, calc(100% - 48px)))`,
+							maxWidth: 'calc(100% - 16px)',
 							zIndex: 4,
 							display: 'flex',
 							alignItems: 'center',
