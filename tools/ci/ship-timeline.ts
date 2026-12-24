@@ -7,6 +7,7 @@ export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 	const request = first('request')
 	const merge = first('merged')
 	const live = first('live')
+	const released = first(live?.apiCommit ? 'api-released' : 'released')
 	const ready = events.findLast(
 		(e) =>
 			['ready', 'blocked', 'checking'].includes(e.kind) &&
@@ -52,11 +53,11 @@ export function summarizeTrip(events: ReadonlyArray<Event>, now = Date.now()) {
 		mainActiveMs: main?.activeMs ?? null,
 		mainUnoccupiedMs: main?.unoccupiedMs ?? null,
 		mainReused: main?.reused ?? null,
-		pageCheckMs: elapsed(first('released'), live),
+		pageCheckMs: elapsed(released, live),
 		notificationMs: elapsed(live, first('notified')),
 		mainWaitMs: elapsed(merge, first('main-started')),
 		deployQueueMs: elapsed(first('deploy-created'), first('deploy-started')),
-		productionMs: elapsed(first('deploy-started'), first('released')),
+		productionMs: elapsed(first('deploy-started'), released),
 		approvalMs: intervals('review-requested', 'approved'),
 		repairMs: intervals('repair-started', 'repair-finished'),
 		checkMain:
@@ -340,20 +341,21 @@ export async function collectEvents(
 					})
 				}
 			}
-			// An independent API deploy has no product release timestamp.
-			// Use the checkpoint from this attempt, never a later deployment.
+			// A product tuple can precede a dependent API deploy. Keep the
+			// checkpoint from this attempt so mixed requests use the later time.
 			const steps = jobs.flatMap((job) => job.steps)
 			const step = (name: string) => steps.find((s) => s.name === name)
+			const product = step(productRelease)?.conclusion
 			const checkpoint = step('Advance checkpoint')
 			if (
-				step(productRelease)?.conclusion === 'skipped' &&
+				(product === 'skipped' || product === 'success') &&
 				step('🩺 Healthcheck (API worker)')?.conclusion === 'success' &&
 				checkpoint?.conclusion === 'success' &&
 				checkpoint.completed_at
 			)
 				record({
 					...details,
-					kind: 'released',
+					kind: product === 'skipped' ? 'released' : 'api-released',
 					outcome: 'success',
 					at: checkpoint.completed_at,
 				})

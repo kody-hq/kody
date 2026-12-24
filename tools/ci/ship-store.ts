@@ -28,6 +28,8 @@ export type ShipEvent = {
 	pr?: number
 	commit?: string
 	tree?: string
+	apiCommit?: string
+	apiTree?: string
 	run?: number
 	attempt?: number
 	runnerMs?: number
@@ -95,6 +97,7 @@ export function eventsFor(root: string, id: string) {
 						// Manual milestones and readiness checks can recur on one head.
 						// GitHub runs already have a stable identity across repeated syncs.
 						timed.has(event.kind) ? time : null,
+						...(event.apiCommit ? [event.apiCommit] : []),
 					])
 		using db = database(root)
 		// Serialize the PR binding and insert so concurrent wakeups cannot splice

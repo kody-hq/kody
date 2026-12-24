@@ -123,11 +123,22 @@ can still be on an older release. The API check reads
 `https://api.kody.codes/health`, confirms the serving commit includes the merge
 and checks that a successful Worker deployment covers that commit. Test the
 changed API behavior and save the result on the factory card before the second
-call. If the PR also changes a product Worker, use the site checks above.
+call.
 
 ```bash
 npm run ship:status -- verify --pr "$pr" --id "$id" --target api
 npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
+```
+
+If a PR deploys both the site and the API, use the site command. It checks both
+serving versions against the merge and requires a successful API deployment. If
+the API job is pending or failed, verification stops even when the page looks
+right. For a direct check, run without `--expect` first. Test the returned
+`commit` and `apiCommit` and record both on the factory card. If either changed,
+test again.
+
+```bash
+npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --verified-api-commit "$apiCommit" --evidence "$card_url"
 ```
 
 ## Check the rollout

@@ -23,11 +23,13 @@ const head = 'c'.repeat(40),
 const release = { commit: merge, tree, runId: '4' }
 const current = { health: merge, release, frozen: false }
 const check = {
+	deployTargets: async () => 'product' as const,
 	production: async () => current,
 	contains: async () => true,
 	readPage: async () => ({ tree, visible: true }),
 }
-const input = { merge, path: '/files', expected: 'Preview asset' }
+const pull = { number: 42, changed_files: 1, merge_commit_sha: merge }
+const input = { pull, path: '/files', expected: 'Preview asset' }
 
 test('only a visible behavior on the recorded tree of a healthy serving release counts as live', async () => {
 	expect((await verifyRelease(input, check)).state).toBe('Live')
@@ -78,7 +80,7 @@ test('only a visible behavior on the recorded tree of a healthy serving release 
 
 test('direct checks need evidence for the same healthy release that is still serving', async () => {
 	const evidence = 'https://factory.kody.build/c/ship-42'
-	const direct = { merge, path: '/', verifiedCommit: merge, evidence }
+	const direct = { pull, path: '/', verifiedCommit: merge, evidence }
 	const checks = { ...check, readPage: async () => ({ tree, visible: false }) }
 	const verified = await verifyRelease(direct, checks)
 	expect(verified).toMatchObject({ state: 'Live', commit: merge, evidence })
@@ -109,6 +111,67 @@ test('direct checks need evidence for the same healthy release that is still ser
 				count++ ? { ...current, frozen: true } : current,
 		}),
 	).rejects.toThrow('rollback')
+})
+
+test('a working page cannot hide a pending, failed or changing API deployment', async () => {
+	const api = {
+		health: head,
+		release: { commit: head, tree: base },
+		frozen: false,
+	}
+	const checks = {
+		...check,
+		deployTargets: async () => 'both' as const,
+		production: async (target: 'product' | 'api') =>
+			target === 'api' ? api : current,
+	}
+	await expect(
+		verifyRelease(input, {
+			...checks,
+			contains: async (_merge, commit) => commit === merge,
+		}),
+	).rejects.toThrow('API release does not contain')
+	await expect(
+		verifyRelease(input, {
+			...checks,
+			production: async (target) => {
+				if (target === 'api') throw new Error('Missing checkpoint')
+				return current
+			},
+		}),
+	).rejects.toThrow('checkpoint')
+	let apiReads = 0
+	await expect(
+		verifyRelease(input, {
+			...checks,
+			production: async (target) =>
+				target === 'api' && apiReads++ === 0 ? api : current,
+		}),
+	).rejects.toThrow('rollback')
+	expect(apiReads).toBe(2)
+	const both = {
+		state: 'Live',
+		commit: merge,
+		tree,
+		apiCommit: head,
+		apiTree: base,
+		superseded: true,
+	}
+	await expect(verifyRelease(input, checks)).resolves.toMatchObject(both)
+	const direct = {
+		pull,
+		verifiedCommit: merge,
+		evidence: 'https://factory.kody.build/c/mixed',
+	}
+	await expect(verifyRelease(direct, checks)).rejects.toThrow(
+		'--verified-api-commit',
+	)
+	await expect(
+		verifyRelease({ ...direct, verifiedApiCommit: merge }, checks),
+	).rejects.toThrow('no longer live')
+	await expect(
+		verifyRelease({ ...direct, verifiedApiCommit: head }, checks),
+	).resolves.toMatchObject(both)
 })
 
 test('readiness uses the live main ref and requires approval on the exact PR head', () => {
@@ -348,14 +411,28 @@ test.each([
 			await collectEvents(pull, journal.record, api, journal.events())
 		const trip = summarizeTrip(journal.events())
 		expect(trip).toMatchObject({ productionMs: ms, deployQueueMs: 5000 })
+		const mixed = product && apiResult === 'success' && checkpoint === 'success'
 		expect(trip.events.map((e) => e.kind)).toEqual([
 			'merged',
 			'deploy-created',
 			'deploy-started',
 			...(product ? ['candidate', 'promoted'] : []),
 			...(ms === null ? [] : ['released']),
+			...(mixed ? ['api-released'] : []),
 			'deploy-finished',
 		])
+		if (mixed) {
+			journal.record({
+				kind: 'live',
+				at: iso(62),
+				commit: merge,
+				apiCommit: merge,
+			})
+			expect(summarizeTrip(journal.events())).toMatchObject({
+				productionMs: 38_000,
+				pageCheckMs: 4000,
+			})
+		}
 	},
 )
 

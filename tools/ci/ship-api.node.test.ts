@@ -8,8 +8,8 @@ const later = 'c'.repeat(40)
 const tree = 'd'.repeat(40)
 const health = 'https://api.kody.codes/health'
 const apiFile = { filename: 'packages/api-worker/src/index.ts' }
-const apiPull = { number: 42, changed_files: 1 }
-const input = { merge, apiPull }
+const pull = { number: 42, changed_files: 1, merge_commit_sha: merge }
+const input = { pull, apiOnly: true }
 const direct = {
 	...input,
 	verifiedCommit: serving,
@@ -122,14 +122,20 @@ test('an API check cannot substitute for a page check or skip product files on a
 	const product = 'packages/worker/src/index.ts'
 	state.files = [{ ...apiFile, previous_filename: product }]
 	await expect(verifyRelease(direct)).rejects.toThrow('independent')
+	await expect(verifyRelease({ ...direct, apiOnly: false })).rejects.toThrow(
+		'--verified-api-commit',
+	)
 	state.files = [{ filename: 'docs/contributing/index.md' }]
 	await expect(verifyRelease(direct)).rejects.toThrow('independent')
-	const large = { ...direct, apiPull: { ...apiPull, changed_files: 101 } }
+	const large = { ...direct, pull: { ...pull, changed_files: 101 } }
 	state.files = Array.from({ length: 100 }, (_, i) => ({
 		filename: 'packages/api-worker/' + i,
 	}))
-	await expect(verifyRelease(large)).rejects.toThrow('independent')
+	await expect(verifyRelease(large)).rejects.toThrow('all changed files')
 	state.files.push({ filename: product })
 	await expect(verifyRelease(large)).rejects.toThrow('independent')
+	await expect(verifyRelease({ ...large, apiOnly: false })).rejects.toThrow(
+		'--verified-api-commit',
+	)
 	expect(fetch).not.toHaveBeenCalled()
 })

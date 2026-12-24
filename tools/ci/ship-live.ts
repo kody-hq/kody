@@ -10,7 +10,12 @@ import { frozen, github, repository } from './ship-readiness.ts'
 const origin = 'https://kody.codes'
 const apiHealth = new URL('https://api.kody.codes/health')
 const oid = /^[0-9a-f]{40}$/
-type ApiPull = { number: number; changed_files: number }
+type Pull = {
+	number: number
+	changed_files: number
+	merge_commit_sha: string | null
+}
+type Target = 'product' | 'api'
 type Release = {
 	commit: string
 	tree: string
@@ -35,7 +40,7 @@ export function publicPage(path: string) {
 	return url
 }
 
-async function requireIndependentApiChange(pr: ApiPull) {
+async function deployTargets(pr: Pull): Promise<Target | 'both'> {
 	const paths: Array<string> = []
 	let files = 0
 	for (let page = 1; files < pr.changed_files; page++) {
@@ -49,12 +54,12 @@ async function requireIndependentApiChange(pr: ApiPull) {
 		files += batch.length
 		if (batch.length < 100) break
 	}
-	if (
-		files !== pr.changed_files ||
-		!shouldDeployApiWorker(paths) ||
-		Object.values(classifyProductionDeployPaths(paths)).some(Boolean)
-	)
-		throw new Error('Use --target api only for independent API Worker changes.')
+	if (!files || files !== pr.changed_files)
+		throw new Error('Could not confirm all changed files for this PR.')
+	if (!shouldDeployApiWorker(paths)) return 'product'
+	return Object.values(classifyProductionDeployPaths(paths)).some(Boolean)
+		? 'both'
+		: 'api'
 }
 
 async function releaseRecord(content: string, api: boolean, serving: string) {
@@ -73,7 +78,8 @@ async function releaseRecord(content: string, api: boolean, serving: string) {
 	return record
 }
 
-async function production(api: boolean): Promise<Production> {
+async function production(target: Target): Promise<Production> {
+	const api = target === 'api'
 	const source = api
 		? `${checkpointFile}?ref=${encodeURIComponent(checkpointBranch)}`
 		: 'release.json?ref=deploy-state%2Fproduction'
@@ -167,18 +173,23 @@ async function contains(merge: string, commit: string) {
 
 export async function verifyRelease(
 	input: {
-		merge: string
-		apiPull?: ApiPull
+		pull: Pull
+		apiOnly?: boolean
 		path?: string
 		expected?: string
 		verifiedCommit?: string
+		verifiedApiCommit?: string
 		evidence?: string
 	},
-	checks = { production, readPage, contains },
+	checks = { deployTargets, production, readPage, contains },
 ) {
-	const { merge, verifiedCommit, evidence } = input
-	if (!oid.test(merge)) throw new Error('Use the full merge commit.')
-	const direct = verifiedCommit !== undefined || evidence !== undefined
+	const { verifiedCommit, verifiedApiCommit, evidence } = input
+	const merge = input.pull.merge_commit_sha
+	if (!merge || !oid.test(merge)) throw new Error('Use the full merge commit.')
+	const direct =
+		verifiedCommit !== undefined ||
+		verifiedApiCommit !== undefined ||
+		evidence !== undefined
 	if (direct) {
 		if (input.expected !== undefined)
 			throw new Error('Choose either --expect or direct verification.')
@@ -192,51 +203,89 @@ export async function verifyRelease(
 				'Pass the full --verified-commit and a factory card URL as --evidence.',
 			)
 	}
-	const api = input.apiPull !== undefined
-	if (input.apiPull) {
-		if (input.path !== undefined || input.expected !== undefined)
-			throw new Error(
-				'API verification uses direct evidence without --page or --expect.',
-			)
-		await requireIndependentApiChange(input.apiPull)
-	}
-	const url = api ? apiHealth : publicPage(input.path ?? '/')
-	const before = await checks.production(api)
-	const { release } = before
-	if (before.frozen || before.health !== release.commit)
+	const targets = await checks.deployTargets(input.pull)
+	if (input.apiOnly && targets !== 'api')
+		throw new Error('Use --target api only for independent API Worker changes.')
+	if (
+		targets === 'api' &&
+		(input.path !== undefined || input.expected !== undefined)
+	)
 		throw new Error(
-			'Production is frozen or the release record differs from health.',
+			'API verification uses direct evidence without --page or --expect.',
 		)
-	if (!(await checks.contains(merge, release.commit)))
-		throw new Error('This release does not contain the merge.')
-	if (direct && verifiedCommit !== release.commit)
+	if (verifiedApiCommit !== undefined && targets !== 'both')
+		throw new Error('Only mixed releases take --verified-api-commit.')
+	if (
+		targets === 'both' &&
+		direct &&
+		(!verifiedApiCommit || !oid.test(verifiedApiCommit))
+	)
+		throw new Error(
+			'Pass the full --verified-api-commit for the API version you tested.',
+		)
+
+	// Deploy records the product tuple before the dependent API job runs.
+	// A mixed release needs independent evidence for both serving versions.
+	const primary = targets === 'api' ? 'api' : 'product'
+	const url = primary === 'api' ? apiHealth : publicPage(input.path ?? '/')
+	const read = async (target: Target, previous?: Release) => {
+		const { release, health, frozen } = await checks.production(target)
+		if (previous) {
+			if (
+				frozen ||
+				health !== previous.commit ||
+				release.commit !== previous.commit ||
+				release.tree !== previous.tree ||
+				release.runId !== previous.runId ||
+				release.recordedAt !== previous.recordedAt
+			)
+				throw new Error('A new release or rollback interrupted verification.')
+		} else {
+			if (frozen || health !== release.commit)
+				throw new Error(
+					'Production is frozen or the release record differs from health.',
+				)
+			if (!(await checks.contains(merge, release.commit)))
+				throw new Error(
+					`The ${target === 'api' ? 'API' : 'product'} release does not contain the merge.`,
+				)
+		}
+		return release
+	}
+	const [release, apiRelease] = await Promise.all([
+		read(primary),
+		targets === 'both' ? read('api') : undefined,
+	])
+	if (
+		direct &&
+		(verifiedCommit !== release.commit ||
+			verifiedApiCommit !== apiRelease?.commit)
+	)
 		throw new Error(
 			'The tested commit is no longer live. Test the current release again.',
 		)
 	let visible = false
-	if (!api) {
+	if (primary === 'product') {
 		const page = await checks.readPage(url, input.expected?.trim() || undefined)
 		if (page.tree !== release.tree)
 			throw new Error('The page is serving a different build.')
 		visible = !!input.expected?.trim() && page.visible
 	}
-	const after = await checks.production(api)
-	if (
-		after.frozen ||
-		after.release.commit !== release.commit ||
-		after.health !== release.commit ||
-		after.release.tree !== release.tree ||
-		after.release.runId !== release.runId ||
-		after.release.recordedAt !== release.recordedAt
-	)
-		throw new Error('A new release or rollback interrupted verification.')
+	await Promise.all([
+		read(primary, release),
+		apiRelease && read('api', apiRelease),
+	])
 	return {
 		state: direct || visible ? 'Live' : 'Version verified',
 		evidence,
 		url: url.href,
 		merge,
 		...release,
-		superseded: merge !== release.commit,
+		apiCommit: apiRelease?.commit,
+		apiTree: apiRelease?.tree,
+		superseded:
+			merge !== release.commit ||
+			(apiRelease !== undefined && merge !== apiRelease.commit),
 		verifiedAt: new Date().toISOString(),
 	}
 }

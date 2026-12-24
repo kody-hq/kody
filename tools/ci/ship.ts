@@ -24,6 +24,7 @@ async function main() {
 			expect: { type: 'string' },
 			'reserved-until': { type: 'string' },
 			'verified-commit': { type: 'string' },
+			'verified-api-commit': { type: 'string' },
 			evidence: { type: 'string' },
 		},
 	})
@@ -150,18 +151,21 @@ async function main() {
 		throw new Error('The PR has not merged.')
 	if (
 		!journal &&
-		(values['verified-commit'] !== undefined || values.evidence !== undefined)
+		(values['verified-commit'] !== undefined ||
+			values['verified-api-commit'] !== undefined ||
+			values.evidence !== undefined)
 	)
 		throw new Error('Pass --id to record direct verification.')
 	const result = await verifyRelease({
-		merge: details.merge_commit_sha,
-		apiPull: values.target === 'api' ? details : undefined,
+		pull: details,
+		apiOnly: values.target === 'api',
 		path: values.page,
 		expected: values.expect,
 		verifiedCommit: values['verified-commit'],
+		verifiedApiCommit: values['verified-api-commit'],
 		evidence: values.evidence,
 	})
-	if (result.recordedAt)
+	if (result.recordedAt && !result.apiCommit)
 		journal?.record({
 			pr,
 			kind: 'released',
@@ -177,6 +181,8 @@ async function main() {
 			pr,
 			commit: result.commit,
 			tree: result.tree,
+			apiCommit: result.apiCommit,
+			apiTree: result.apiTree,
 			url: result.url,
 			evidence: result.evidence,
 		})

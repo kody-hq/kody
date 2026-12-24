@@ -4,7 +4,7 @@
 		"ship-pr": {
 			"source": "./.agents/skills/ship-pr",
 			"sourceType": "local",
-			"computedHash": "54eedbacad7a15f55ad0b9d524c08311eccac7001f9ed5413ab1154310a0d7ca"
+			"computedHash": "ebdd6745bbb55d1ba5058b8a13ee728a54f97355bb87a64200abdd39bc438a95"
 		}
 	}
 }
