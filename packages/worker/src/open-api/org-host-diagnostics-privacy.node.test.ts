@@ -7,7 +7,7 @@ import { handleOpenApiRequest } from './http-handler.ts'
 import { runWithApiRequestProgress } from './request-progress.ts'
 import { buildSentryOptions } from '../sentry-options.ts'
 
-// Load the real @sentry/cloudflare SDK (bypassing vitest.node.config.ts's stub
+// Load the real @sentry/cloudflare SDK (bypassing vitest.node-forks.config.ts's stub
 // alias) so this test exercises the actual HttpServer integration, beforeSend
 // pipeline, and wire-format Sentry envelope serializer against an in-memory
 // transport with zero external network calls.
