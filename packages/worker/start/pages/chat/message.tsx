@@ -1,13 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { MessageEditor, useMessageEdit } from './edit-message.tsx'
-import {
-	memo,
-	useCallback,
-	useMemo,
-	useRef,
-	useState,
-	type ReactNode,
-} from 'react'
+import { memo, useMemo, useRef, useState, type ReactNode } from 'react'
 import { chatLinks } from '#universal/chat-links.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import { ChatLinkCard, PreviewCard } from './link-card.tsx'
@@ -17,6 +10,11 @@ import { useHydrated } from '../../components/use-hydrated.ts'
 import { Badge } from '../../components/badge.tsx'
 import { MentionName, MentionDetails } from './mention-name.tsx'
 import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import { Popover } from '@base-ui/react/popover'
+import {
+	overlayPopupCss,
+	overlayPositionerCss,
+} from '../../components/overlay-styles.ts'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
@@ -419,23 +417,21 @@ export const Message = memo(function Message({
 	const [showTools, setShowTools] = useState(false)
 	const toolsTrigger = useRef<HTMLButtonElement>(null)
 	const reactionTrigger = useRef<HTMLButtonElement>(null)
-	const focusFirstReaction = useCallback((button: HTMLButtonElement | null) => {
-		button?.focus()
-	}, [])
+	const reactionPicker = useRef<HTMLDivElement>(null)
 	const [choosing, setChoosing] = useState(false)
 	const [deleting, setDeleting] = useState<ChatMessage | null>(null)
 	const [sheet, setSheet] = useState(false)
 	const longPress = useLongPress(() => setSheet(true))
 	useResourceLifetime(() => {
-		if (!showTools && !choosing) return () => {}
+		if (!showTools) return () => {}
 		function dismiss(event: Event) {
+			// The reaction picker floats outside the article and closes itself.
 			if (
 				event.target instanceof Node &&
-				!article.current?.contains(event.target)
-			) {
+				!article.current?.contains(event.target) &&
+				!reactionPicker.current?.contains(event.target)
+			)
 				setShowTools(false)
-				setChoosing(false)
-			}
 		}
 		document.addEventListener('pointerdown', dismiss, true)
 		document.addEventListener('focusin', dismiss, true)
@@ -443,7 +439,7 @@ export const Message = memo(function Message({
 			document.removeEventListener('pointerdown', dismiss, true)
 			document.removeEventListener('focusin', dismiss, true)
 		}
-	}, [showTools, choosing])
+	}, [showTools])
 	const [pendingReaction, setPendingReaction] = useState<{
 		emoji: string
 		active: boolean
@@ -548,12 +544,15 @@ export const Message = memo(function Message({
 			}
 			tabIndex={-1}
 			data-link-target
+			data-choosing={choosing ? '' : undefined}
 			{...(editing ? {} : longPress)}
 			ref={article}
 			aria-label={`${actor.name}, ${actor.kind}${mine ? ', you' : ''}, ${time}`}
 			css={{
 				...rowStyle(grouped),
-				'&:focus-within, &:target': { background: colors.primarySoftest },
+				'&:focus-within, &:target, &[data-choosing]': {
+					background: colors.primarySoftest,
+				},
 				'@media (hover: hover)': {
 					'&:hover': { background: colors.primarySoftest },
 				},
@@ -565,10 +564,12 @@ export const Message = memo(function Message({
 				},
 				'&:focus-visible': { outlineOffset: -2 },
 				[finePointer]: {
-					'&:not(:hover):not(:focus-within) [data-message-tools]': {
-						opacity: 0,
-						pointerEvents: 'none',
-					},
+					// The open reaction picker holds focus outside the article.
+					'&:not(:hover, :focus-within, [data-choosing]) [data-message-tools]':
+						{
+							opacity: 0,
+							pointerEvents: 'none',
+						},
 				},
 			}}
 		>
@@ -729,18 +730,68 @@ export const Message = memo(function Message({
 						</Button>
 					) : null}
 					{canReact ? (
-						<Button
-							ref={reactionTrigger}
-							variant="ghost"
-							size="xs"
-							iconOnly
-							aria-label="Add reaction"
-							title="Add reaction"
-							aria-expanded={choosing}
-							onClick={() => setChoosing(!choosing)}
+						<Popover.Root
+							open={choosing}
+							onOpenChange={(open, details) => {
+								// Escape closes only the picker, not the thread around it.
+								if (!open && details.reason === 'escape-key')
+									details.event.preventDefault()
+								setChoosing(open)
+							}}
 						>
-							{chatIcon('smile', 17)}
-						</Button>
+							<Popover.Trigger
+								render={
+									<Button
+										ref={reactionTrigger}
+										variant="ghost"
+										size="xs"
+										iconOnly
+										aria-label="Add reaction"
+										title="Add reaction"
+									/>
+								}
+							>
+								{chatIcon('smile', 17)}
+							</Popover.Trigger>
+							<Popover.Portal>
+								<Popover.Positioner
+									side="top"
+									align="end"
+									sideOffset={6}
+									css={overlayPositionerCss}
+								>
+									<Popover.Popup
+										ref={reactionPicker}
+										aria-label="Choose reaction"
+										css={{
+											...overlayPopupCss,
+											display: 'flex',
+											gap: spacing.xs,
+										}}
+									>
+										{emojiChoices.map(([emoji, label]) => (
+											<Button
+												key={emoji}
+												size="sm"
+												iconOnly
+												variant="ghost"
+												title={label}
+												aria-label={label}
+												aria-pressed={reactions.some(
+													(item) =>
+														item.emoji === emoji && item.by.includes(self.id),
+												)}
+												disabled={task.pending}
+												css={{ [touchOnly]: { minWidth: 40, minHeight: 40 } }}
+												onClick={() => react(emoji)}
+											>
+												{emoji}
+											</Button>
+										))}
+									</Popover.Popup>
+								</Popover.Positioner>
+							</Popover.Portal>
+						</Popover.Root>
 					) : null}
 					<MessageLink room={room} message={message} />
 				</Inline>
@@ -935,42 +986,6 @@ export const Message = memo(function Message({
 							</span>
 							{lastReply ? <ReplyPreview message={lastReply} /> : null}
 						</Button>
-					</Inline>
-				) : null}
-				{choosing && canReact ? (
-					<Inline
-						role="group"
-						aria-label="Choose reaction"
-						gap="xs"
-						onKeyDown={(event) => {
-							if (event.key !== 'Escape') return
-							event.preventDefault()
-							event.stopPropagation()
-							setChoosing(false)
-							reactionTrigger.current?.focus()
-						}}
-					>
-						{emojiChoices.map(([emoji, label], index) => (
-							<Button
-								key={emoji}
-								ref={index === 0 ? focusFirstReaction : undefined}
-								size="sm"
-								iconOnly
-								variant="ghost"
-								title={label}
-								aria-label={label}
-								aria-pressed={reactions.some(
-									(item) => item.emoji === emoji && item.by.includes(self.id),
-								)}
-								disabled={task.pending}
-								onClick={() => {
-									react(emoji)
-									reactionTrigger.current?.focus()
-								}}
-							>
-								{emoji}
-							</Button>
-						))}
 					</Inline>
 				) : null}
 				{task.error ? (
