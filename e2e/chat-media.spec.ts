@@ -103,6 +103,47 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 		true,
 	)
 
+	// A later message belongs to the same gallery. Audio stays inline.
+	await page
+		.locator('input[type=file]')
+		.setInputFiles('packages/worker/public/images/kody-app-icon.png')
+	await page.getByRole('button', { name: 'Send message' }).tap()
+	const photo = history.getByRole('button', { name: 'View kody-app-icon.png' })
+	await photo.tap()
+	const viewer = page.getByRole('dialog', { name: 'Chat media' })
+	await expect(viewer).toBeVisible()
+	await expect(viewer).toHaveCSS('height', '440px')
+	await expect(viewer.getByText('2 / 2')).toBeVisible()
+	const zoom = viewer.getByRole('button', { name: 'Zoom in' })
+	await zoom.tap()
+	await expect(viewer.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+	await viewer.getByRole('button', { name: 'Zoom out' }).tap()
+	await page.keyboard.press('Escape')
+	await expect(viewer).toBeHidden()
+	await clip.tap()
+	await expect(viewer.getByText('1 / 2')).toBeVisible()
+	await expect(viewer.locator('video')).toHaveJSProperty('controls', true)
+	await expect(clip).toHaveJSProperty('paused', true)
+	const touch = await page.context().newCDPSession(page)
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchStart',
+		touchPoints: [{ x: 270, y: 190 }],
+	})
+	for (const x of [240, 190, 130, 60]) {
+		await touch.send('Input.dispatchTouchEvent', {
+			type: 'touchMove',
+			touchPoints: [{ x, y: 190 }],
+		})
+	}
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchEnd',
+		touchPoints: [],
+	})
+	await touch.detach()
+	await expect(viewer.getByText('2 / 2')).toBeVisible()
+	await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
+	await expect(viewer).toBeHidden()
+
 	// The original element must give up the private response even if the
 	// browser keeps it alive after the room disappears.
 	const original = await clip.elementHandle()

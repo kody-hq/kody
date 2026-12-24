@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import {
 	useCallback,
+	useContext,
 	useRef,
 	useState,
 	useImperativeHandle,
@@ -23,6 +24,7 @@ import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { MediaPlayer } from '../../components/media-player.tsx'
 import { useResourceLifetime } from '../../lib/primitives.ts'
+import { MediaContext, attachmentUrl, previewImage } from './media-gallery.tsx'
 import { performChatAction } from './session.ts'
 import { clipped, muted } from './shared.tsx'
 
@@ -83,13 +85,13 @@ function formatSize(bytes: number) {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const previewImage = /^image\/(png|jpeg|gif|webp|avif)$/i
-
 function Preview({
+	open,
 	src,
 	type,
 	name,
 }: {
+	open?: (video?: HTMLMediaElement) => void
 	src: string
 	type: string
 	name: string
@@ -102,8 +104,8 @@ function Preview({
 		maxWidth: '100%',
 		borderRadius: radius.md,
 	}
-	if (previewImage.test(type))
-		return (
+	if (previewImage.test(type)) {
+		const image = (
 			<img
 				src={src}
 				alt={name}
@@ -113,9 +115,40 @@ function Preview({
 				onError={() => setFailed(true)}
 			/>
 		)
+		return open ? (
+			<Button
+				variant="ghost"
+				type="button"
+				aria-label={`View ${name}`}
+				css={{
+					display: 'block',
+					padding: 0,
+					border: 0,
+					background: 'transparent',
+					maxWidth: '100%',
+					cursor: 'zoom-in',
+					height: 'auto',
+					borderRadius: radius.md,
+				}}
+				onClick={() => open()}
+			>
+				{image}
+			</Button>
+		) : (
+			image
+		)
+	}
 	const audio = /^audio\//i.test(type)
 	if (audio || /^video\//i.test(type))
-		return <MediaPlayer key={src} name={name} src={src} audio={audio} />
+		return (
+			<MediaPlayer
+				key={src}
+				name={name}
+				src={src}
+				audio={audio}
+				onExpand={audio ? undefined : open}
+			/>
+		)
 	return null
 }
 
@@ -126,6 +159,7 @@ export function Attachment({
 	room: ChatRoomSummary
 	file: ChatAttachment
 }) {
+	const view = useContext(MediaContext)
 	if (!room.actions.includes('download'))
 		return (
 			<Inline gap="xs" css={{ ...muted, overflowWrap: 'anywhere' }}>
@@ -133,10 +167,15 @@ export function Attachment({
 				<bdi>{file.name}</bdi> · {formatSize(file.bytes)} · Download restricted
 			</Inline>
 		)
-	const href = `/chat-assets/${encodeURIComponent(room.orgSlug)}/${encodeURIComponent(room.id)}/${encodeURIComponent(file.id)}`
+	const href = attachmentUrl(room, file)
 	return (
 		<Stack gap="xs" align="start">
-			<Preview src={href} type={file.mediaType} name={file.name} />
+			<Preview
+				open={view ? (video) => view(file, video) : undefined}
+				src={href}
+				type={file.mediaType}
+				name={file.name}
+			/>
 			<Button
 				href={href}
 				download={file.name}

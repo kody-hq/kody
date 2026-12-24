@@ -73,6 +73,7 @@ type MediaPlayerProps = {
 	primary?: boolean
 	maxVideoHeight?: number | string
 	mediaRef?: RefObject<HTMLMediaElement | null>
+	onExpand?: (video: HTMLMediaElement) => void
 	playFromRef?: Ref<(ms: number) => Promise<void>>
 	fallback?: ReactNode
 	renderExtras?: (state: {
@@ -93,6 +94,7 @@ export function MediaPlayer({
 	primary = false,
 	maxVideoHeight = primary ? '65vh' : 'min(40dvh, 360px)',
 	mediaRef,
+	onExpand,
 	playFromRef,
 	fallback,
 	renderExtras,
@@ -212,6 +214,7 @@ export function MediaPlayer({
 	}
 
 	async function toggleFullscreen() {
+		if (onExpand && media.current) return onExpand(media.current)
 		const host = player.current
 		if (!host) return
 		setError('')
@@ -368,7 +371,13 @@ export function MediaPlayer({
 				playsInline={!audio}
 				preload={primary && !live ? 'metadata' : 'none'}
 				poster={!primary && !audio ? playPoster : undefined}
-				onClick={!primary && !audio ? togglePlayback : undefined}
+				onClick={
+					!primary && !audio
+						? onExpand
+							? toggleFullscreen
+							: togglePlayback
+						: undefined
+				}
 				onError={() => {
 					setFailed(true)
 					setPlaying(false)
