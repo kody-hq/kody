@@ -1118,7 +1118,9 @@ export function RecordTable(props: RecordTableProps) {
 		 * With no rows there is nothing to export, hide, or stack. Without a
 		 * page toolbar the controls go; beside a page's own search they keep
 		 * their space, so a search with no matches does not widen the box
-		 * being typed into.
+		 * being typed into. A narrow toolbar with no search box has nothing to
+		 * protect, and there the reserved space strands the last filter on a
+		 * line of its own, so the controls collapse.
 		 */
 		const gridEmpty = !virtualMode && resolved.rows.length === 0
 		const emptyControlsCss = gridEmpty
@@ -1147,6 +1149,13 @@ export function RecordTable(props: RecordTableProps) {
 							flexWrap: 'nowrap',
 							minWidth: 0,
 						},
+						gridEmpty && {
+							'@container (max-width: 620px)': {
+								'&:not(:has([role="searchbox"])) > [data-empty-hidden]': {
+									display: 'none',
+								},
+							},
+						},
 					]}
 				>
 					{props.toolbar}
@@ -1172,6 +1181,7 @@ export function RecordTable(props: RecordTableProps) {
 					{dataControls ? (
 						<div
 							inert={gridEmpty}
+							data-empty-hidden={gridEmpty ? '' : undefined}
 							css={[{ marginInlineStart: iconGroupMargin }, emptyControlsCss]}
 						>
 							<RecordTableDataControls
@@ -1187,6 +1197,7 @@ export function RecordTable(props: RecordTableProps) {
 							<Button
 								hidden={virtualMode || (gridEmpty && !props.toolbar)}
 								inert={gridEmpty}
+								data-empty-hidden={gridEmpty ? '' : undefined}
 								type="button"
 								variant="ghost"
 								size="sm"
