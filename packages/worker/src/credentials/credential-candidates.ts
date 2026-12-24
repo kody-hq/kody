@@ -232,16 +232,21 @@ async function loadRows(input: {
 	 * connection pinned to an org app loads only in runs of that org.
 	 */
 	runOrgId?: string
+	/** Read every kind in one round trip instead of one after another. */
+	batch?: boolean
 }) {
 	const secretScope: SecretScopeFilter = input.secretScope ?? {
 		includeUserScope: true,
 		packageIds: [],
 	}
 	const families = new Set(input.families ?? ['secret', 'integration'])
-	const rows: Array<Row & { family: 'secret' | 'integration' }> = []
+	const statements: Array<{
+		family: 'secret' | 'integration'
+		statement: D1PreparedStatement
+	}> = []
 	const uniqueIds = input.ids === null ? null : [...new Set(input.ids)]
 
-	const pushQuery = async (
+	const pushQuery = (
 		query: (typeof usableRowQueries)[number],
 		scope: SecretScopeFilter,
 		idChunk: ReadonlyArray<string> | null,
@@ -249,18 +254,36 @@ async function loadRows(input: {
 		if (idChunk?.length === 0) return
 		const filter = (column: string) =>
 			idChunk ? ` AND ${column} IN (${idChunk.map(() => '?').join(', ')})` : ''
-		const result = await input.db
-			.prepare(query.sql(filter, scope))
-			.bind(
-				input.ownerId,
-				...query.binds(input.now, scope, input.runOrgId ?? input.ownerId),
-				...(idChunk ?? []),
+		statements.push({
+			family: query.family,
+			statement: input.db
+				.prepare(query.sql(filter, scope))
+				.bind(
+					input.ownerId,
+					...query.binds(input.now, scope, input.runOrgId ?? input.ownerId),
+					...(idChunk ?? []),
+				),
+		})
+	}
+
+	const readRows = async () => {
+		const results: Array<D1Result<Row>> = []
+		if (input.batch && statements.length > 1) {
+			results.push(
+				...(await input.db.batch<Row>(
+					statements.map(({ statement }) => statement),
+				)),
 			)
-			.all<Row>()
-		for (const row of result.results ?? []) {
-			if (!needKinds.has(row.kind)) continue
-			rows.push({ ...row, family: query.family })
+		} else {
+			for (const { statement } of statements) {
+				results.push(await statement.all<Row>())
+			}
 		}
+		return statements.flatMap(({ family }, index) =>
+			(results[index]?.results ?? [])
+				.filter((row) => needKinds.has(row.kind))
+				.map((row) => ({ ...row, family })),
+		)
 	}
 
 	// Integrations never bind package ids — keep their id-chunk budget at
@@ -273,20 +296,20 @@ async function loadRows(input: {
 		for (const idChunk of idChunks) {
 			for (const query of usableRowQueries) {
 				if (query.family !== 'integration') continue
-				await pushQuery(query, secretScope, idChunk)
+				pushQuery(query, secretScope, idChunk)
 			}
 		}
 	}
 
-	if (!families.has('secret')) return rows
+	if (!families.has('secret')) return await readRows()
 
 	const secretQuery = usableRowQueries.find(
 		(query) => query.family === 'secret',
 	)
-	if (!secretQuery) return rows
+	if (!secretQuery) return await readRows()
 
 	const packageIds = [...new Set(secretScope.packageIds)]
-	const runSecret = async (scope: SecretScopeFilter) => {
+	const runSecret = (scope: SecretScopeFilter) => {
 		if (!scope.includeUserScope && scope.packageIds.length === 0) return
 		// ownerId + package binding keys; leave room for an id IN-list when
 		// filtering by credential id (findCredentialById).
@@ -300,7 +323,7 @@ async function loadRows(input: {
 				maxD1BoundParameters - 2,
 			)) {
 				for (const idChunk of chunkArray(uniqueIds, 1)) {
-					await pushQuery(
+					pushQuery(
 						secretQuery,
 						{ includeUserScope: scope.includeUserScope, packageIds: pkgChunk },
 						idChunk,
@@ -312,7 +335,7 @@ async function loadRows(input: {
 		const idChunks =
 			uniqueIds === null ? [null] : chunkArray(uniqueIds, Math.max(1, idLimit))
 		for (const idChunk of idChunks) {
-			await pushQuery(secretQuery, scope, idChunk)
+			pushQuery(secretQuery, scope, idChunk)
 		}
 	}
 
@@ -327,13 +350,13 @@ async function loadRows(input: {
 		1 + combinedPackageBindCount + combinedIdReserve <= maxD1BoundParameters
 
 	if (combinedFits) {
-		await runSecret({
+		runSecret({
 			includeUserScope: true,
 			packageIds,
 		})
 	} else {
 		if (secretScope.includeUserScope) {
-			await runSecret({ includeUserScope: true, packageIds: [] })
+			runSecret({ includeUserScope: true, packageIds: [] })
 		}
 		if (packageIds.length > 0) {
 			const packageChunkSize =
@@ -341,14 +364,14 @@ async function loadRows(input: {
 					? maxD1BoundParameters - 1
 					: Math.max(1, maxD1BoundParameters - 2)
 			for (const pkgChunk of chunkArray(packageIds, packageChunkSize)) {
-				await runSecret({
+				runSecret({
 					includeUserScope: false,
 					packageIds: pkgChunk,
 				})
 			}
 		}
 	}
-	return rows
+	return await readRows()
 }
 
 function toUsable(
@@ -392,6 +415,7 @@ export async function findCredentialById(input: {
 	const now = (input.now ?? new Date()).toISOString()
 	const [row] = await loadRows({
 		db: input.db,
+		batch: true,
 		runOrgId: input.runOrgId,
 		ownerId: input.ownerId,
 		ids: [input.id],

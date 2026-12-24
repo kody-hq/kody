@@ -83,6 +83,7 @@ import {
 } from './secret-resolvers.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { assertSelfPublishedPackageResolvesNothing } from './self-published-package-guard.ts'
+import { startRead } from './start-read.ts'
 import {
 	assertCredentialUsesDeclared,
 	type CredentialNeedReference,
@@ -199,13 +200,27 @@ async function resolveWith<U extends CredentialUse>(
 	}
 	let result
 	try {
-		await assertActorHasOrgAccess(input)
-		await assertSelfPublishedPackageResolvesNothing({
-			env: input.env,
-			request: input.actor,
-			packageId: input.packageStamp?.packageId ?? input.runPackageId,
-			credentialName: subject.name,
-		})
+		const call = { input, credential, subject }
+		const assertGuard = () =>
+			assertSelfPublishedPackageResolvesNothing({
+				env: input.env,
+				request: input.actor,
+				packageId: input.packageStamp?.packageId ?? input.runPackageId,
+				credentialName: subject.name,
+			})
+		// These reads do not depend on each other, so they overlap. Each check is
+		// still awaited in order, so a person without access gets that denial and
+		// nothing else, and no value is read before `authorize` passes. A request
+		// for another org starts nothing.
+		const orgAccess = startRead(assertActorHasOrgAccess(input))
+		const overlap = input.actor?.org.id === input.orgId
+		const guard = overlap ? startRead(assertGuard()) : null
+		const started =
+			overlap && resolver.resolveOnlyReads
+				? startRead(resolver.resolve(call))
+				: null
+		await orgAccess
+		await (guard ?? assertGuard())
 		const packageId = input.packageStamp?.packageId ?? null
 		const reference = credentialUseNeedReference(credential)
 		if (packageId && reference) {
@@ -217,7 +232,7 @@ async function resolveWith<U extends CredentialUse>(
 				references: [reference],
 			})
 		}
-		const handle = await resolver.resolve({ input, credential, subject })
+		const handle = await (started ?? resolver.resolve(call))
 		await handle.authorize()
 		result = await handle.apply()
 	} catch (error) {

@@ -184,7 +184,7 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	vi.spyOn(
 		integrationPackageAccess,
 		'assertCanUseIntegration',
-	).mockResolvedValue(undefined)
+	).mockResolvedValue(null)
 	vi.spyOn(
 		integrationCredentials,
 		'resolveIntegrationAccessToken',
@@ -194,13 +194,18 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	})
 	vi.spyOn(
 		integrationCredentials,
-		'findIntegrationCredentialId',
-	).mockResolvedValue(integrationCredentialId)
-	vi.spyOn(integrationService, 'getJoinedIntegration').mockResolvedValue({
-		lane: 'user',
-		app: { apiBaseUrl: 'https://example.com' },
-		connection: { requiredHosts: ['example.com'] },
-	} as never)
+		'findIntegrationCredentialRef',
+	).mockResolvedValue({
+		credentialId: integrationCredentialId,
+		pinnedOrgId: null,
+	})
+	vi.spyOn(integrationService, 'getJoinedIntegrationFromRow').mockResolvedValue(
+		{
+			lane: 'user',
+			app: { apiBaseUrl: 'https://example.com' },
+			connection: { requiredHosts: ['example.com'] },
+		} as never,
+	)
 
 	const secretRequest = () =>
 		new Request('https://example.com/api', {
@@ -883,20 +888,29 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 	vi.spyOn(
 		integrationPackageAccess,
 		'assertCanUseIntegration',
-	).mockResolvedValue(undefined)
-	vi.spyOn(integrationService, 'getJoinedIntegration').mockResolvedValue({
-		lane: 'user',
-		app: { apiBaseUrl: 'https://api.resend.com' },
-		connection: { requiredHosts: ['api.resend.com'] },
-	} as never)
+	).mockResolvedValue(null)
+	vi.spyOn(integrationService, 'getJoinedIntegrationFromRow').mockResolvedValue(
+		{
+			lane: 'user',
+			app: { apiBaseUrl: 'https://api.resend.com' },
+			connection: { requiredHosts: ['api.resend.com'] },
+		} as never,
+	)
 	// A legacy connection (no placement) whose owner opted in to every part.
 	vi.spyOn(
 		integrationCredentials,
-		'findIntegrationCredentialId',
-	).mockResolvedValue(integrationCredentialId)
-	vi.spyOn(integrationsRepo, 'getIntegrationFillPlacement').mockResolvedValue(
-		null,
-	)
+		'findIntegrationCredentialRef',
+	).mockResolvedValue({
+		credentialId: integrationCredentialId,
+		pinnedOrgId: null,
+	})
+	vi.spyOn(
+		integrationsRepo,
+		'getIntegrationFillPlacementWithOptIn',
+	).mockResolvedValue({
+		stored: null,
+		optIn: { query: true, path: true, body: true },
+	})
 	const { expandAsPackage } = await setupDeclaredPackage({
 		username: 'ownerp',
 		packageName: '@ownerp/mailer',
@@ -916,7 +930,9 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 		body: 'grant_type=x&access_token={{integration-token:GOOGLE}}',
 	})
 	expect(await body.text()).toBe('grant_type=x&access_token=google-access')
-	vi.mocked(integrationService.getJoinedIntegration).mockResolvedValueOnce(null)
+	vi.mocked(
+		integrationService.getJoinedIntegrationFromRow,
+	).mockResolvedValueOnce(null)
 	const missingBody = 'token={{integration-token:GOOGLE}}'
 	expect(
 		await (
@@ -926,7 +942,9 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 			})
 		).text(),
 	).toBe(missingBody)
-	vi.mocked(integrationService.getJoinedIntegration).mockResolvedValueOnce(null)
+	vi.mocked(
+		integrationService.getJoinedIntegrationFromRow,
+	).mockResolvedValueOnce(null)
 	await expect(
 		expandAsPackage('https://api.resend.com/oauth/token', {
 			headers: { Authorization: 'Bearer {{integration-token:GOOGLE}}' },

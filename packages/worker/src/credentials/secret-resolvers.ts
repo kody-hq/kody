@@ -149,6 +149,7 @@ async function authorizeSecretNameUse(
 				env: call.input.env,
 				actor: call.input.actor,
 				orgId: call.input.orgId,
+				actorPersonalOrgId: lookup.ownerId,
 				credentialId: found.credentialId,
 				name: call.subject.name,
 				permission: 'secret:use',

@@ -884,11 +884,15 @@ test('fetch gateway gates integration tokens by the connection grant and require
 			credentialId: 'cred-integration',
 			accessToken: 'oauth-access',
 		})
+	vi.spyOn(
+		integrationCredentials,
+		'findIntegrationCredentialRef',
+	).mockResolvedValue({ credentialId: 'cred-integration', pinnedOrgId: null })
 	const grantSpy = vi
 		.spyOn(integrationPackageAccess, 'assertCanUseIntegration')
-		.mockResolvedValue(undefined)
+		.mockResolvedValue(null)
 	const joinedSpy = vi
-		.spyOn(integrationService, 'getJoinedIntegration')
+		.spyOn(integrationService, 'getJoinedIntegrationFromRow')
 		.mockResolvedValue({
 			lane: 'user',
 			app: { apiBaseUrl: 'https://example.com' },

@@ -162,6 +162,7 @@ function assertRequestOnHosts(
 }
 
 export const clientKeyResolver: CredentialResolver<'client-key'> = {
+	resolveOnlyReads: true,
 	auditSubject: (credential) => ({
 		use: credential.use,
 		resourceType: 'secret',
@@ -511,6 +512,7 @@ async function authorizeOauthConnection(
 			env: call.input.env,
 			actor: call.input.actor,
 			orgId: call.input.orgId,
+			actorPersonalOrgId: found.owner,
 			credentialId: connection.id,
 			name: connection.name,
 			permission: permissionForUse(call.credential.use),
@@ -520,9 +522,9 @@ async function authorizeOauthConnection(
 }
 
 /**
- * Tokens are read by name, so a connection replaced after the Use check
- * could hand over the replacement's token. Refuse when the name no longer
- * names the authorized connection.
+ * A refresh goes by name, so a connection replaced after the Use check could
+ * be refreshed for the old grant. Refuse when the name no longer names the
+ * authorized connection. A token read compares its own row's id instead.
  */
 async function assertConnectionUnchanged(
 	call: ResolverCall,
@@ -610,8 +612,13 @@ function oauthHandle(
 				userId: found!.owner,
 				name: found!.connection.name,
 			})
-			await assertConnectionUnchanged(call, found!)
-			if (!resolved?.accessToken) {
+			// Tokens are read by name, so a connection replaced after the Use check
+			// could hand over the replacement's token. The id comes from the row the
+			// token was read from.
+			if (
+				resolved?.credentialId !== found!.connection.id ||
+				!resolved.accessToken
+			) {
 				throw new Error(
 					createMissingIntegrationAccessTokenMessage(found!.connection.name),
 				)
@@ -625,6 +632,7 @@ function oauthHandle(
 }
 
 export const clientOauthResolver: CredentialResolver<'client-oauth'> = {
+	resolveOnlyReads: true,
 	auditSubject: (credential) => ({
 		use: credential.use,
 		resourceType: 'integration',
@@ -643,6 +651,7 @@ export const clientOauthResolver: CredentialResolver<'client-oauth'> = {
 
 export const clientOauthRefreshResolver: CredentialResolver<'client-oauth-refresh'> =
 	{
+		resolveOnlyReads: true,
 		auditSubject: (credential) => ({
 			use: credential.use,
 			resourceType: 'integration',

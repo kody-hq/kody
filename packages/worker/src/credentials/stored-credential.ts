@@ -76,6 +76,7 @@ export async function authorizeStoredCredential(
 				env: call.input.env,
 				actor: call.input.actor,
 				orgId: call.input.orgId,
+				actorPersonalOrgId: found.ownerId,
 				credentialId: found.credentialId,
 				name: found.name,
 				permission: permissionForUse(call.credential.use),

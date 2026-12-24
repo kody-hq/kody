@@ -37,6 +37,7 @@ import {
 	integrationConnectedSql,
 	integrationUsableInOrgSql,
 } from '#worker/integrations/connected.ts'
+import { startRead } from './start-read.ts'
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 import {
 	credentialPermissionFamily,
@@ -146,12 +147,14 @@ async function loadPersonalCredentials(
 	ids: ReadonlyArray<string>,
 	now: Date,
 	orgId: OwnerId,
+	knownOwnerOrgId?: OwnerId,
 ): Promise<Map<string, OrgCredential>> {
-	const ownerOrgId = await loadPersonalOrgIdForPerson(db, ownerPersonId)
-	if (ids.length === 0 || !(await isOrgActive(db, ownerOrgId))) {
-		return new Map()
-	}
-	const credentials = await listOrgCredentialsByIds(db, ownerOrgId, ids)
+	const ownerOrgId =
+		knownOwnerOrgId ?? (await loadPersonalOrgIdForPerson(db, ownerPersonId))
+	if (ids.length === 0) return new Map()
+	const listed = startRead(listOrgCredentialsByIds(db, ownerOrgId, ids))
+	if (!(await isOrgActive(db, ownerOrgId))) return new Map()
+	const credentials = await listed
 	const usableIds = new Set<string>()
 	const nowIso = now.toISOString()
 	for (const [kind, query] of Object.entries(usableQueries)) {
@@ -473,6 +476,49 @@ export async function listPersonalCredentialCandidates(input: {
 }
 
 /**
+ * `listPersonalCredentialCandidates` for one credential: the same live
+ * binding, org grant, and usability, without reading the actor's other
+ * grants.
+ */
+async function findPersonalCredentialCandidate(input: {
+	db: D1Database
+	actorPersonId: PersonId
+	actorPersonalOrgId: OwnerId
+	orgId: OwnerId
+	credentialId: string
+	now: Date
+}): Promise<PersonalCredential | null> {
+	const { db, actorPersonId, actorPersonalOrgId, orgId, credentialId } = input
+	if (orgId === actorPersonalOrgId) return null
+	const binding = startRead(loadOrgBindingForOrg(db, actorPersonId, orgId))
+	const grant = startRead(
+		db
+			.prepare(
+				`SELECT 1 AS ok FROM credential_org_grants
+				WHERE org_id = ? AND user_id = ? AND credential_id = ?`,
+			)
+			.bind(orgId, actorPersonId, credentialId)
+			.first<{ ok: number }>(),
+	)
+	const credentials = startRead(
+		loadPersonalCredentials(
+			db,
+			actorPersonId,
+			[credentialId],
+			input.now,
+			orgId,
+			actorPersonalOrgId,
+		),
+	)
+	if (!(await binding)) return null
+	if (!(await grant)) return null
+	const credential = (await credentials).get(credentialId)
+	return credential
+		? { ...credential, ownerKind: 'user', ownerPersonId: actorPersonId }
+		: null
+}
+
+/**
  * Use check for a personal credential in a run of `orgId`: it passes only
  * for the owner, through a live org grant. Throws the same denial whether
  * the credential is missing, someone else's, or not granted to the org.
@@ -480,23 +526,31 @@ export async function listPersonalCredentialCandidates(input: {
 export async function authorizePersonalCredentialUse(input: {
 	db: D1Database
 	actorPersonId: PersonId | null
+	/** The actor's personal org, when this resolution already read it. */
+	actorPersonalOrgId?: OwnerId
 	orgId: OwnerId
 	credentialId: string
 	now?: Date
 }): Promise<PersonalCredential> {
-	const candidates = await listPersonalCredentialCandidates(input)
-	const credential = candidates.find(
-		(candidate) => candidate.id === input.credentialId,
-	)
+	const { actorPersonId } = input
+	const actorPersonalOrgId = actorPersonId
+		? (input.actorPersonalOrgId ??
+			(await loadPersonalOrgIdForPerson(input.db, actorPersonId)))
+		: null
+	const credential =
+		actorPersonId && actorPersonalOrgId
+			? await findPersonalCredentialCandidate({
+					...input,
+					actorPersonId,
+					actorPersonalOrgId,
+					now: input.now ?? new Date(),
+				})
+			: null
 	if (credential) return credential
 	// Only the actor's own personal org is read, so the denial says nothing
 	// about anyone else's credentials.
-	const own = input.actorPersonId
-		? await getOrgCredential(
-				input.db,
-				await loadPersonalOrgIdForPerson(input.db, input.actorPersonId),
-				input.credentialId,
-			)
+	const own = actorPersonalOrgId
+		? await getOrgCredential(input.db, actorPersonalOrgId, input.credentialId)
 		: null
 	const family = credentialPermissionFamily(own?.kind ?? 'secret')
 	throw new AuthorizationError({

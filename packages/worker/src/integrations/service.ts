@@ -343,6 +343,27 @@ export async function getJoinedIntegration(input: {
 	)
 }
 
+/**
+ * `getJoinedIntegration` for a caller that already read the row by this
+ * exact name: the same result without a second read.
+ */
+export async function getJoinedIntegrationFromRow(input: {
+	env: Pick<Env, 'APP_DB'>
+	userId: string
+	name: string
+	row: JoinedIntegration | null
+}): Promise<JoinedIntegration | null> {
+	// Another spelling of the name was not what that read looked up.
+	if (canonicalIntegrationName(input.name) !== input.name) {
+		return await getJoinedIntegration(input)
+	}
+	if (!input.row) return null
+	return await refreshPlatformIntegrationRequiredHosts(
+		input.env.APP_DB,
+		input.row,
+	)
+}
+
 async function refreshPlatformIntegrationRequiredHosts(
 	db: D1Database | null,
 	joined: JoinedIntegration,

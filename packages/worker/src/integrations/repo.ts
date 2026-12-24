@@ -33,6 +33,7 @@ import {
 	readCredentialFillPlacement,
 	serializeCredentialFillPlacement,
 } from '#worker/credentials/fill-placement.ts'
+import type { FillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
@@ -639,6 +640,44 @@ export async function getIntegrationFillPlacement(input: {
 	return readCredentialFillPlacement(row?.placement_json)
 }
 
+/**
+ * `getIntegrationFillPlacement` with the owner opt-in of `credentialId` from
+ * the same round trip.
+ */
+export async function getIntegrationFillPlacementWithOptIn(input: {
+	db: D1Database
+	userId: string
+	name: string
+	credentialId: string | null
+}): Promise<{
+	stored: CredentialFillPlacement | null
+	optIn: FillPlacementOptIn
+}> {
+	const row = await input.db
+		.prepare(
+			`SELECT i.placement_json, o.query, o.path, o.body
+			FROM user_integrations i
+			LEFT JOIN credential_fill_placement_opt_ins o ON o.credential_id = ?
+			WHERE i.user_id = ? AND i.name = ?${andLiveDeletedAtSql('i')}
+			LIMIT 1`,
+		)
+		.bind(input.credentialId, input.userId, input.name)
+		.first<{
+			placement_json: string | null
+			query: number | null
+			path: number | null
+			body: number | null
+		}>()
+	return {
+		stored: readCredentialFillPlacement(row?.placement_json),
+		optIn: {
+			query: row?.query === 1,
+			path: row?.path === 1,
+			body: row?.body === 1,
+		},
+	}
+}
+
 export async function upsertIntegrationConnection(input: {
 	db: D1Database
 	row: Omit<UserIntegrationRow, 'id' | 'created_at' | 'updated_at'> & {
@@ -888,14 +927,38 @@ export async function deletePlatformConnectionForRevoke(input: {
 	}
 }
 
+export type IntegrationCredentialRef = {
+	credentialId: string
+	/**
+	 * The org a personal connection is pinned to: the owner of the app it was
+	 * made through, when that is not the connection's own org.
+	 */
+	pinnedOrgId: string | null
+}
+
 type PendingIntegrationCredentialIdRequest = {
 	userId: string
 	name: string
-	resolve: (credentialId: PromiseLike<string | null>) => void
+	resolve: (ref: PromiseLike<IntegrationCredentialRef | null>) => void
+}
+
+const integrationCredentialRefColumns = `id,
+				CASE WHEN app_slug IS NOT NULL AND app_owner_id <> user_id
+					THEN app_owner_id END AS pinned_org_id`
+
+type IntegrationCredentialRefRow = {
+	id: string
+	pinned_org_id: string | null
+}
+
+function toIntegrationCredentialRef(
+	row: IntegrationCredentialRefRow,
+): IntegrationCredentialRef {
+	return { credentialId: row.id, pinnedOrgId: row.pinned_org_id }
 }
 
 /**
- * Concurrent `getIntegrationCredentialId` calls against the same `APP_DB` in
+ * Concurrent `getIntegrationCredentialRef` calls against the same `APP_DB` in
  * one isolate turn share one batched `IN (…)` read per owner (KODY-AT). The
  * fetch gateway resolves N `{{integration-token}}` placeholders via
  * `Promise.all`, and each `resolveCredential` looked the id up one name at a
@@ -912,8 +975,17 @@ export async function getIntegrationCredentialId(input: {
 	userId: string
 	name: string
 }): Promise<string | null> {
+	return (await getIntegrationCredentialRef(input))?.credentialId ?? null
+}
+
+/** The connection's credential id and app pin, from one row. */
+export async function getIntegrationCredentialRef(input: {
+	db: D1Database
+	userId: string
+	name: string
+}): Promise<IntegrationCredentialRef | null> {
 	const db = input.db
-	return await new Promise<string | null>((resolve) => {
+	return await new Promise<IntegrationCredentialRef | null>((resolve) => {
 		const pending = pendingIntegrationCredentialIdBatches.get(db)
 		if (pending) {
 			pending.push({
@@ -938,19 +1010,19 @@ export async function getIntegrationCredentialId(input: {
 	})
 }
 
-async function loadIntegrationCredentialId(input: {
+async function loadIntegrationCredentialRef(input: {
 	db: D1Database
 	userId: string
 	name: string
-}): Promise<string | null> {
+}): Promise<IntegrationCredentialRef | null> {
 	const row = await input.db
 		.prepare(
-			`SELECT id FROM user_integrations
+			`SELECT ${integrationCredentialRefColumns} FROM user_integrations
 			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()} LIMIT 1`,
 		)
 		.bind(input.userId, input.name)
-		.first<{ id: string }>()
-	return row?.id ?? null
+		.first<IntegrationCredentialRefRow>()
+	return row ? toIntegrationCredentialRef(row) : null
 }
 
 /**
@@ -958,25 +1030,25 @@ async function loadIntegrationCredentialId(input: {
  * owner. Chunks to stay within D1's bound-parameter cap (one binding for
  * user id). Missing and soft-deleted names are omitted from the map.
  */
-async function loadIntegrationCredentialIdsByNames(input: {
+async function loadIntegrationCredentialRefsByNames(input: {
 	db: D1Database
 	userId: string
 	names: ReadonlyArray<string>
-}): Promise<Map<string, string>> {
-	const byName = new Map<string, string>()
+}): Promise<Map<string, IntegrationCredentialRef>> {
+	const byName = new Map<string, IntegrationCredentialRef>()
 	if (input.names.length === 0) return byName
 	const nameChunks = chunkArray([...input.names], maxD1BoundParameters - 1)
 	for (const names of nameChunks) {
 		const placeholders = names.map(() => '?').join(', ')
 		const { results } = await input.db
 			.prepare(
-				`SELECT id, name FROM user_integrations
+				`SELECT ${integrationCredentialRefColumns}, name FROM user_integrations
 				WHERE user_id = ? AND name IN (${placeholders})${andLiveDeletedAtSql()}`,
 			)
 			.bind(input.userId, ...names)
-			.all<{ id: string; name: string }>()
+			.all<IntegrationCredentialRefRow & { name: string }>()
 		for (const row of results ?? []) {
-			byName.set(row.name, row.id)
+			byName.set(row.name, toIntegrationCredentialRef(row))
 		}
 	}
 	return byName
@@ -1003,22 +1075,20 @@ async function flushIntegrationCredentialIdBatch(db: D1Database) {
 		[...byUserId.entries()].map(([userId, requests]) => {
 			const uniqueNames = [...new Set(requests.map((request) => request.name))]
 			const [singleName] = uniqueNames
-			const byName: Promise<ReadonlyMap<string, string | null>> =
+			const byName: Promise<
+				ReadonlyMap<string, IntegrationCredentialRef | null>
+			> =
 				uniqueNames.length === 1 && singleName
-					? loadIntegrationCredentialId({ db, userId, name: singleName }).then(
-							(credentialId) => new Map([[singleName, credentialId]]),
+					? loadIntegrationCredentialRef({ db, userId, name: singleName }).then(
+							(ref) => new Map([[singleName, ref]]),
 						)
-					: loadIntegrationCredentialIdsByNames({
+					: loadIntegrationCredentialRefsByNames({
 							db,
 							userId,
 							names: uniqueNames,
 						})
 			for (const request of requests) {
-				request.resolve(
-					byName.then(
-						(credentialIds) => credentialIds.get(request.name) ?? null,
-					),
-				)
+				request.resolve(byName.then((refs) => refs.get(request.name) ?? null))
 			}
 			return byName
 		}),

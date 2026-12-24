@@ -363,6 +363,12 @@ export type CredentialHandle<Result> = {
 
 export type CredentialResolver<U extends CredentialUse> = {
 	auditSubject(credential: CredentialTargetFor<U>): CredentialAuditSubject
+	/**
+	 * True when `resolve` only reads metadata: no write, no change to the audit
+	 * subject, no outbound call. The door may then start it beside the org
+	 * access check. It still awaits that check first and returns its error.
+	 */
+	resolveOnlyReads?: true
 	/** Finds the credential by metadata; never reads a value. */
 	resolve(
 		call: ResolverCall<CredentialTargetFor<U>>,
@@ -451,6 +457,8 @@ export async function authorizeActorPersonalUse(input: {
 	env: Env
 	actor: RequestContext | null | undefined
 	orgId: OwnerId
+	/** The actor's personal org, as this resolution's lookup just read it. */
+	actorPersonalOrgId?: OwnerId
 	credentialId: string | null
 	name: string
 	permission: OrgPermission
@@ -459,6 +467,7 @@ export async function authorizeActorPersonalUse(input: {
 	await authorizePersonalCredentialUse({
 		db: input.env.APP_DB,
 		actorPersonId: input.actor?.actor?.userId ?? null,
+		actorPersonalOrgId: input.actorPersonalOrgId,
 		orgId: input.orgId,
 		credentialId: input.credentialId ?? '',
 	})

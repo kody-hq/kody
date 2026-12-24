@@ -2,6 +2,7 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { buildIntegrationAccountUrl } from './account-identity.ts'
 import { getJoinedIntegrationByName } from './repo.ts'
+import type { JoinedIntegration } from './types.ts'
 import { normalizeIntegrationUsageMode } from './usage-mode.ts'
 
 export class IntegrationPackageAccessDeniedError extends McpCallerError {
@@ -60,6 +61,8 @@ export function createIntegrationExecuteAccessDeniedMessage(input: {
  * `any` is execute plus every package. `packages` is only the listed ids —
  * execute (no packageId) is denied. Unlike user secrets, self-authored
  * packages do not auto-pass.
+ *
+ * Returns the connection it checked, null when none has this name.
  */
 export async function assertCanUseIntegration(input: {
 	env: Pick<Env, 'APP_DB'>
@@ -69,15 +72,15 @@ export async function assertCanUseIntegration(input: {
 	packageId?: string | null
 	packageKodyId?: string | null
 	orgSlug?: string
-}): Promise<void> {
+}): Promise<JoinedIntegration | null> {
 	const joined = await getJoinedIntegrationByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
 	})
-	if (!joined) return
+	if (!joined) return null
 	const usageMode = normalizeIntegrationUsageMode(joined.connection.usageMode)
-	if (usageMode === 'any') return
+	if (usageMode === 'any') return joined
 	const packageId = input.packageId?.trim() ?? ''
 	if (!packageId) {
 		throw new IntegrationPackageAccessDeniedError(
@@ -86,7 +89,7 @@ export async function assertCanUseIntegration(input: {
 			}),
 		)
 	}
-	if (joined.connection.allowedPackageIds.includes(packageId)) return
+	if (joined.connection.allowedPackageIds.includes(packageId)) return joined
 	const approvalUrl = buildIntegrationPackageApprovalUrl({
 		baseUrl: input.baseUrl,
 		orgSlug:

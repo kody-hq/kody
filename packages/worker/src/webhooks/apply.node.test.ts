@@ -50,12 +50,18 @@ vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 vi.mock('#worker/integrations/service.ts', () => ({
 	getJoinedIntegration: (...args: Array<unknown>) =>
 		integrationMocks.getJoinedIntegration(...args),
+	getJoinedIntegrationFromRow: (...args: Array<unknown>) =>
+		integrationMocks.getJoinedIntegration(...args),
 }))
 
 vi.mock('#worker/integrations/credentials.ts', () => ({
 	resolveIntegrationAccessToken: (...args: Array<unknown>) =>
 		integrationMocks.resolveIntegrationAccessToken(...args),
 	findIntegrationCredentialId: async () => 'cred-integration',
+	findIntegrationCredentialRef: async () => ({
+		credentialId: 'cred-integration',
+		pinnedOrgId: null,
+	}),
 }))
 
 vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
@@ -132,7 +138,7 @@ function mockIntegration(name = 'github', host = 'api.github.com') {
 	integrationMocks.resolveIntegrationAccessToken.mockResolvedValue(
 		storedToken('ghs_test'),
 	)
-	integrationMocks.assertCanUseIntegration.mockResolvedValue(undefined)
+	integrationMocks.assertCanUseIntegration.mockResolvedValue(null)
 }
 
 function mockSecret(value: string, host = 'api.github.com') {

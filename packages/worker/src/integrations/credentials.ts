@@ -17,6 +17,7 @@ import {
 	deletePlatformConnectionForRevoke,
 	getIntegrationCredentialCiphertexts,
 	getIntegrationCredentialId,
+	getIntegrationCredentialRef,
 	getOauthAppClientSecretCiphertext,
 	clearIntegrationAuthFailure,
 	getIntegrationRefreshTokenCiphertextForLease,
@@ -24,6 +25,7 @@ import {
 	renameIntegrationConnectionRow,
 	updateIntegrationCredentialCiphertexts,
 	updateOauthAppClientSecretCiphertext,
+	type IntegrationCredentialRef,
 	type OauthClientSecretBinding,
 } from './repo.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
@@ -287,6 +289,19 @@ export async function findIntegrationCredentialId(input: {
 	name: string
 }): Promise<string | null> {
 	return await getIntegrationCredentialId({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		name: input.name,
+	})
+}
+
+/** `findIntegrationCredentialId`, with the org the connection is pinned to. */
+export async function findIntegrationCredentialRef(input: {
+	env: Pick<Env, 'APP_DB'>
+	userId: OwnerId
+	name: string
+}): Promise<IntegrationCredentialRef | null> {
+	return await getIntegrationCredentialRef({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,

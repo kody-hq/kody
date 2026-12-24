@@ -8,11 +8,12 @@ import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	createMissingIntegrationAccessTokenMessage,
 	findIntegrationCredentialId,
+	findIntegrationCredentialRef,
 	resolveIntegrationAccessToken,
 } from '#worker/integrations/credentials.ts'
 import { assertCanUseIntegration } from '#worker/integrations/package-access.ts'
-import { getIntegrationFillPlacement } from '#worker/integrations/repo.ts'
-import { getJoinedIntegration } from '#worker/integrations/service.ts'
+import { getIntegrationFillPlacementWithOptIn } from '#worker/integrations/repo.ts'
+import { getJoinedIntegrationFromRow } from '#worker/integrations/service.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { assertIntegrationAllowsHost } from '#worker/integrations/integration-host-allowlist.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -25,13 +26,14 @@ import {
 } from './credential-resolver.ts'
 import { rememberFetchFillPlacement } from './fetch-fill-placement-cache.ts'
 import {
+	effectiveFillPlacement,
 	enforceFillPlacement,
-	resolveEffectiveFillPlacement,
 	type FillPlacementRefusalLinks,
 	refusalLinkOrgSlug,
 } from './fill-placement-enforcement.ts'
-import { loadPinnedOrgId } from './personal-credentials.ts'
 import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
+import { placementNeedsOptIn } from './fill-placement-opt-ins.ts'
+import { startRead } from './start-read.ts'
 
 export class IntegrationTokenUnavailableError extends Error {}
 
@@ -50,6 +52,7 @@ export async function authorizePersonalIntegrationLookup(input: {
 	env: Env
 	orgId: OwnerId
 	actor: RequestContext | null | undefined
+	actorPersonalOrgId?: OwnerId
 	credentialId: string | null
 	name: string
 }) {
@@ -62,7 +65,7 @@ async function authorizeIntegrationUse(
 	>,
 	lookup: IntegrationNameLookup,
 ) {
-	const { input, credential } = call
+	const { input } = call
 	switch (lookup.owner) {
 		case 'org':
 			await authorizeActorUse(call, lookup.credentialId)
@@ -73,6 +76,7 @@ async function authorizeIntegrationUse(
 				env: input.env,
 				orgId: input.orgId,
 				actor: input.actor,
+				actorPersonalOrgId: lookup.ownerId,
 				credentialId: lookup.credentialId,
 				name: call.subject.name,
 			})
@@ -82,7 +86,17 @@ async function authorizeIntegrationUse(
 			throw new Error(`Unhandled integration owner: ${String(exhaustive)}`)
 		}
 	}
-	await assertCanUseIntegration({
+}
+
+/** The package's usage mode. Returns the connection row it checked. */
+function assertPackageMayUseIntegration(
+	call: ResolverCall<
+		CredentialTargetFor<'integration-token' | 'integration-refresh'>
+	>,
+	lookup: IntegrationNameLookup,
+) {
+	const { input, credential } = call
+	return assertCanUseIntegration({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		// Package allowlists live on the credential's owning org (run org or
@@ -95,9 +109,10 @@ async function authorizeIntegrationUse(
 }
 
 /**
- * Tokens are read by name, so a connection replaced after the Use check
- * could hand over the replacement's token. Refuse when the name no longer
- * names the credential that was authorized.
+ * A refresh goes by name, so a connection replaced after the Use check could
+ * be refreshed for the old grant. Refuse when the name no longer names the
+ * credential that was authorized. A token read compares its own row's id
+ * instead.
  */
 async function assertIntegrationUnchanged(
 	call: ResolverCall<
@@ -143,18 +158,19 @@ export async function findIntegrationLookupByName(input: {
 	actor: RequestContext | null | undefined
 	name: string
 }): Promise<IntegrationNameLookup> {
-	const orgCredentialId = await findIntegrationCredentialId({
+	const org = await findIntegrationCredentialRef({
 		env: input.env,
 		userId: input.orgId,
 		name: input.name,
 	})
 	// A personal connection pinned to another org's app is never an org
 	// credential of its own (personal) org; the personal path decides.
-	if (
-		orgCredentialId &&
-		!(await loadPinnedOrgId(input.env.APP_DB, input.orgId, orgCredentialId))
-	) {
-		return { owner: 'org', ownerId: input.orgId, credentialId: orgCredentialId }
+	if (org && !org.pinnedOrgId) {
+		return {
+			owner: 'org',
+			ownerId: input.orgId,
+			credentialId: org.credentialId,
+		}
 	}
 	const person = input.actor?.actor?.userId
 	if (!person) {
@@ -181,6 +197,7 @@ export async function findIntegrationLookupByName(input: {
 
 export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 	{
+		resolveOnlyReads: true,
 		auditSubject: (credential) => ({
 			use: credential.use,
 			resourceType: 'integration',
@@ -194,16 +211,24 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 			return {
 				async authorize() {
 					await authorizeIntegrationUse(call, lookup)
-					if (credential.fillSites && credential.fillSites.length > 0) {
-						const placement = await resolveEffectiveFillPlacement({
-							db: input.env.APP_DB,
-							credentialId: lookup.credentialId,
-							stored: await getIntegrationFillPlacement({
-								db: input.env.APP_DB,
-								userId: lookup.ownerId,
-								name: credential.name,
-							}),
-						})
+					const fillSites = credential.fillSites ?? []
+					const placementRead =
+						fillSites.length > 0
+							? startRead(
+									getIntegrationFillPlacementWithOptIn({
+										db: input.env.APP_DB,
+										userId: lookup.ownerId,
+										name: credential.name,
+										credentialId: lookup.credentialId,
+									}),
+								)
+							: null
+					const row = await assertPackageMayUseIntegration(call, lookup)
+					if (placementRead) {
+						const { stored, optIn } = await placementRead
+						const placement = placementNeedsOptIn(stored)
+							? effectiveFillPlacement(stored, optIn)
+							: stored
 						const refusalLinks: FillPlacementRefusalLinks | null =
 							lookup.owner === 'org'
 								? {
@@ -229,40 +254,51 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 							credentialId: lookup.credentialId,
 							slot: credential.name,
 							placement,
-							sites: credential.fillSites,
+							sites: fillSites,
 							surface: 'placeholder',
 							links: refusalLinks,
 						})
 					}
 					if (!credential.requestHost) return
-					const joined = await getJoinedIntegration({
+					const joined = await getJoinedIntegrationFromRow({
 						env: input.env,
 						userId: lookup.ownerId,
 						name: credential.name,
+						row,
 					})
 					if (!joined) {
 						throw new IntegrationTokenUnavailableError(
 							createMissingIntegrationAccessTokenMessage(credential.name),
 						)
 					}
-					assertIntegrationAllowsHost(
-						credential.name,
-						{
-							requiredHosts: joined.connection.requiredHosts,
-							apiBaseUrl: joined.app.apiBaseUrl,
-							editHostsHref: lookup.credentialId
-								? await resolveOAuthHostEditHref({
-										db: input.env.APP_DB,
-										ownerId: lookup.ownerId,
-										credentialId: lookup.credentialId,
-										request: input.actor,
-										baseUrl: input.baseUrl,
-										builtIn: joined.lane === 'platform',
-									})
-								: undefined,
-						},
-						credential.requestHost,
-					)
+					const hosts = {
+						requiredHosts: joined.connection.requiredHosts,
+						apiBaseUrl: joined.app.apiBaseUrl,
+					}
+					try {
+						assertIntegrationAllowsHost(
+							credential.name,
+							hosts,
+							credential.requestHost,
+						)
+					} catch (error) {
+						if (!lookup.credentialId) throw error
+						// Only a refusal needs the edit link, so only a refusal reads it.
+						const editHostsHref = await resolveOAuthHostEditHref({
+							db: input.env.APP_DB,
+							ownerId: lookup.ownerId,
+							credentialId: lookup.credentialId,
+							request: input.actor,
+							baseUrl: input.baseUrl,
+							builtIn: joined.lane === 'platform',
+						})
+						assertIntegrationAllowsHost(
+							credential.name,
+							{ ...hosts, editHostsHref },
+							credential.requestHost,
+						)
+						throw error
+					}
 				},
 				async apply() {
 					const resolved = await resolveIntegrationAccessToken({
@@ -270,7 +306,14 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 						userId: lookup.ownerId,
 						name: credential.name,
 					})
-					await assertIntegrationUnchanged(call, lookup)
+					// Tokens are read by name, so a connection replaced after the Use
+					// check could hand over the replacement's token. The id comes from
+					// the row the token was read from.
+					if ((resolved?.credentialId ?? null) !== lookup.credentialId) {
+						throw new Error(
+							createMissingIntegrationAccessTokenMessage(credential.name),
+						)
+					}
 					return resolved?.accessToken ?? null
 				},
 			}
@@ -280,6 +323,7 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 
 export const integrationRefreshResolver: CredentialResolver<'integration-refresh'> =
 	{
+		resolveOnlyReads: true,
 		auditSubject: (credential) => ({
 			use: credential.use,
 			resourceType: 'integration',
@@ -290,7 +334,10 @@ export const integrationRefreshResolver: CredentialResolver<'integration-refresh
 			const { input, credential } = call
 			const lookup = await findIntegrationByName(call)
 			return {
-				authorize: () => authorizeIntegrationUse(call, lookup),
+				async authorize() {
+					await authorizeIntegrationUse(call, lookup)
+					await assertPackageMayUseIntegration(call, lookup)
+				},
 				async apply() {
 					// A refresh hands back no token. Checking first keeps an old
 					// grant from refreshing a replacement connection; checking
