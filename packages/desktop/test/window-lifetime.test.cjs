@@ -28,6 +28,8 @@ function fixture(
 	let machineContext = null
 	let login
 	let finishLogin
+	let checkPermission
+	const savedPackageApps = []
 	const capability = new Promise((resolve) => {
 		capabilities = resolve
 	})
@@ -69,6 +71,7 @@ function fixture(
 			this.destroyed = false
 			this.minimized = false
 			this.webContents = Object.assign(new EventEmitter(), {
+				id: windows.length + 1,
 				mainFrame: { url: 'https://kody.codes/account' },
 				navigationHistory: {
 					canGoBack: () => false,
@@ -143,7 +146,9 @@ function fixture(
 			session: {
 				fromPartition: () => ({
 					setPermissionRequestHandler() {},
-					setPermissionCheckHandler() {},
+					setPermissionCheckHandler(handler) {
+						checkPermission = handler
+					},
 					fetch: async () => ({
 						ok: true,
 						json: async () => ({ ok: signedIn }),
@@ -246,7 +251,9 @@ function fixture(
 			},
 		},
 		'node:fs': {
-			readFileSync() {
+			readFileSync(path) {
+				if (path === '/unused/package-apps.json')
+					return JSON.stringify({ apps: savedPackageApps })
 				throw Object.assign(new Error(), { code: 'ENOENT' })
 			},
 		},
@@ -267,6 +274,8 @@ function fixture(
 		app,
 		windows,
 		errors,
+		savedPackageApps,
+		checkPermission: (...args) => checkPermission(...args),
 		signOut: () => {
 			signedIn = false
 		},
@@ -738,6 +747,38 @@ test('a signed-out shell offers a kody://app install link after desktop sign-in'
 		f.windows[0].loads.at(-1),
 		'https://kody.codes/@kent/weather?install=desktop',
 	)
+})
+
+test('sign-in restores a saved package app notification grant without a bridge call', async () => {
+	const f = fixture()
+	const origin = 'https://notes.example.com'
+	f.savedPackageApps.push({
+		owner: 'example',
+		packageName: 'notes',
+		name: 'Notes',
+		appOrigin: origin,
+		openUrl: origin,
+		launcherVersion: 1,
+		permissions: { [origin]: { notifications: 'granted' } },
+	})
+	f.signOut()
+	await f.start()
+	await f.finish()
+	f.app.emit('second-instance', {}, ['kody', 'kody://app/example/notes'])
+	await new Promise(setImmediate)
+	const [dashboard, installed] = f.windows
+	assert.deepEqual(installed.loads, [`${origin}/`])
+	const check = () =>
+		f.checkPermission(installed.webContents, 'notifications', origin, {
+			isMainFrame: true,
+		})
+	assert.equal(check(), false)
+
+	const pending = f.ipc('authentication', dashboard, 'login')
+	f.signIn()
+	f.finishLogin()
+	await pending
+	assert.equal(check(), true)
 })
 
 test('Mac login loads one hidden window and limits badge updates to its main frame', async () => {

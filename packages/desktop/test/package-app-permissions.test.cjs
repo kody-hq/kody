@@ -308,7 +308,7 @@ test('an open app bridge recovers after another app caches sign-out', async (t) 
 	otherWindow.destroy()
 	await openOtherAppSignedOut()
 	signedIn = true
-	apps.invalidateSession()
+	await apps.refreshSession()
 	assert.equal(await call(), 'prompt')
 })
 

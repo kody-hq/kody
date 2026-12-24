@@ -374,10 +374,6 @@ function createPackageAppWindows(deps) {
 	}
 
 	const sessionMaxAge = 60_000
-	function invalidateSession() {
-		cachedSession = undefined
-	}
-
 	async function refreshSession() {
 		const signedIn = (await checkSession().catch(() => false)) === true
 		cachedSession = { signedIn, at: Date.now() }
@@ -1077,7 +1073,7 @@ function createPackageAppWindows(deps) {
 		openLink,
 		bridgeAllowed,
 		call,
-		invalidateSession,
+		refreshSession,
 		permissionRequest,
 		permissionCheck,
 		menuFor,
