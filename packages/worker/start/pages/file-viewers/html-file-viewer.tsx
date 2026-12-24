@@ -1,6 +1,10 @@
 /** @jsxImportSource @emotion/react */
-import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
-import { useCallback, useRef } from 'react'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../../lib/primitives.ts'
+import { useCallback, useRef, useState } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
 import { htmlPreviewPath } from '#universal/html-preview.ts'
 
@@ -8,15 +12,86 @@ export type HtmlPreviewAssetResolver = (
 	relativePath: string,
 ) => Promise<{ bytes: ArrayBuffer; mediaType: string } | null>
 
+const MAX_PREVIEW_ASSET_REQUESTS = 100
+const MAX_CONCURRENT_PREVIEW_ASSET_READS = 16
+const MAX_PREVIEW_ASSET_BYTES = 25 * 1024 * 1024
+
+export function createHtmlPreviewAssetBudget(initialContent: string) {
+	let content = initialContent
+	let requests = 0
+	let inFlight = 0
+	return {
+		setContent(nextContent: string) {
+			if (nextContent === content) return
+			content = nextContent
+			requests = 0
+		},
+		async read(resolve: () => ReturnType<HtmlPreviewAssetResolver>) {
+			if (
+				requests >= MAX_PREVIEW_ASSET_REQUESTS ||
+				inFlight >= MAX_CONCURRENT_PREVIEW_ASSET_READS
+			)
+				return null
+			requests++
+			inFlight++
+			try {
+				return await resolve()
+			} catch {
+				return null
+			} finally {
+				inFlight--
+			}
+		},
+	}
+}
+
+async function readPreviewAssetBytes(response: Response) {
+	if (
+		Number(response.headers.get('Content-Length')) > MAX_PREVIEW_ASSET_BYTES
+	) {
+		await response.body?.cancel().catch(() => {})
+		return null
+	}
+	if (!response.body) return new ArrayBuffer(0)
+	const reader = response.body.getReader()
+	const chunks: Array<Uint8Array> = []
+	let size = 0
+	try {
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			size += value.byteLength
+			if (size > MAX_PREVIEW_ASSET_BYTES) {
+				await reader.cancel().catch(() => {})
+				return null
+			}
+			chunks.push(value)
+		}
+	} finally {
+		reader.releaseLock()
+	}
+	const bytes = new Uint8Array(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return bytes.buffer
+}
+
 export async function readHtmlPreviewAsset(
 	url: string,
 	credentials: 'same-origin' | 'omit',
 ) {
 	const response = await fetch(url, { credentials, redirect: 'error' })
-	if (!response.ok || response.headers.get('X-Kody-File-Asset') !== '1')
+	if (!response.ok || response.headers.get('X-Kody-File-Asset') !== '1') {
+		await response.body?.cancel().catch(() => {})
 		return null
+	}
+	const bytes = await readPreviewAssetBytes(response)
+	if (!bytes) return null
 	return {
-		bytes: await response.arrayBuffer(),
+		bytes,
 		mediaType:
 			response.headers.get('Content-Type') ?? 'application/octet-stream',
 	}
@@ -44,6 +119,7 @@ export function HtmlPreview({
 	resolveAsset?: HtmlPreviewAssetResolver
 }) {
 	const frame = useRef<HTMLIFrameElement>(null)
+	const [assetBudget] = useState(() => createHtmlPreviewAssetBudget(content))
 	const timeline = timelineTime !== undefined
 	const hasAssets = Boolean(resolveAsset)
 	const sendContent = () =>
@@ -69,6 +145,9 @@ export function HtmlPreview({
 		[content, timeline, viewport, hasAssets],
 	)
 	useLayoutMeasure(sendTime, [timelineTime])
+	useExternalInstanceSync(() => {
+		assetBudget.setContent(content)
+	}, [assetBudget, content])
 	useResourceLifetime(() => {
 		if (!resolveAsset) return () => {}
 		async function onMessage(event: MessageEvent) {
@@ -84,7 +163,7 @@ export function HtmlPreview({
 				typeof data.path !== 'string'
 			)
 				return
-			const asset = await resolveAsset(data.path).catch(() => null)
+			const asset = await assetBudget.read(() => resolveAsset(data.path))
 			if (frame.current?.contentWindow !== source) return
 			source.postMessage(
 				{
@@ -99,7 +178,7 @@ export function HtmlPreview({
 		}
 		window.addEventListener('message', onMessage)
 		return () => window.removeEventListener('message', onMessage)
-	}, [resolveAsset])
+	}, [assetBudget, resolveAsset])
 
 	return (
 		<>
