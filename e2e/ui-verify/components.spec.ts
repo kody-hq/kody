@@ -77,6 +77,30 @@ test.describe('shared form controls', () => {
 	})
 })
 
+test('gallery account menus show only the supported account actions', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#account-switcher')
+	await waitForClientHydration(page)
+	const phone = page.getByTestId('site-menu-account')
+	await page.getByTestId('account-menu').click()
+	const avatar = page.getByTestId('account-menu-panel')
+	for (const menu of [avatar, phone]) {
+		const account = menu.getByRole('group', { name: 'Your account' })
+		for (const label of [
+			'Account settings',
+			'Feedback',
+			'Organizations',
+			'Log out',
+		]) {
+			await expect(account.getByText(label, { exact: true })).toBeVisible()
+		}
+		for (const label of ['Public profile', 'Usage & credits']) {
+			await expect(menu.getByText(label, { exact: true })).toHaveCount(0)
+		}
+	}
+})
+
 test('gallery account menus open the sample picker', async ({ page }) => {
 	await page.goto('/dev/ui#account-switcher')
 	await waitForClientHydration(page)
