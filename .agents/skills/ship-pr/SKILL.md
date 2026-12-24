@@ -74,11 +74,12 @@ before any recovery. Verify the release and the changed behavior before calling
 it live. For public text, run
 `npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --expect "$text"`.
 Choose exact text specific to the change. For other changes, omit `--expect` to
-get the current `commit` (exit 2). Exercise the behavior on that commit and save
-the evidence on the factory card. Repeat `verify` with
-`--verified-commit "$commit" --evidence "$card_url"`. If the release changed,
-test again. Include the ID, timings, evidence and any block or failure from
-`npm run ship:status -- report --id "$id"` in the summary.
+get the current `commit` (exit 2). If the API Worker ships independently, use
+`--target api` instead of `--page` on both calls to `verify`. Exercise the
+behavior on that commit and save the evidence on the factory card. Repeat
+`verify` with `--verified-commit "$commit" --evidence "$card_url"`. If the
+release changed, test again. Include the ID, timings, evidence and any block or
+failure from `npm run ship:status -- report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via

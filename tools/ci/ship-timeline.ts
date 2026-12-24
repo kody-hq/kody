@@ -146,7 +146,9 @@ export function jobTiming(
 }
 
 export async function pullDetails(pr: number) {
-	const result = await github<Pull>(`/repos/${repository}/pulls/${pr}`)
+	const result = await github<Pull & { changed_files: number }>(
+		`/repos/${repository}/pulls/${pr}`,
+	)
 	if (result.number !== pr || result.base.ref !== 'main')
 		throw new Error('Expected a Kody PR targeting main.')
 	return result
@@ -308,12 +310,13 @@ export async function collectEvents(
 			const { jobs } = await api<{ jobs: Array<Job> }>(
 				`${prefix}/runs/${run.id}/attempts/${run.run_attempt ?? 1}/jobs?per_page=100`,
 			)
+			const productRelease = 'Record successful production Worker tuple'
+			const milestones: Record<string, string> = {
+				'Deploy and probe the isolated candidate': 'candidate',
+				'☁️ Release tested Worker bundles': 'promoted',
+				[productRelease]: 'released',
+			}
 			for (const job of jobs) {
-				const milestones: Record<string, string> = {
-					'Deploy and probe the isolated candidate': 'candidate',
-					'☁️ Release tested Worker bundles': 'promoted',
-					'Record successful production Worker tuple': 'released',
-				}
 				if (!job.steps.some((step) => Object.hasOwn(milestones, step.name)))
 					continue
 				if (job.started_at)
@@ -337,6 +340,23 @@ export async function collectEvents(
 					})
 				}
 			}
+			// An independent API deploy has no product release timestamp.
+			// Use the checkpoint from this attempt, never a later deployment.
+			const steps = jobs.flatMap((job) => job.steps)
+			const step = (name: string) => steps.find((s) => s.name === name)
+			const checkpoint = step('Advance checkpoint')
+			if (
+				step(productRelease)?.conclusion === 'skipped' &&
+				step('🩺 Healthcheck (API worker)')?.conclusion === 'success' &&
+				checkpoint?.conclusion === 'success' &&
+				checkpoint.completed_at
+			)
+				record({
+					...details,
+					kind: 'released',
+					outcome: 'success',
+					at: checkpoint.completed_at,
+				})
 			if (run.status === 'completed' && run.conclusion)
 				record({
 					...details,

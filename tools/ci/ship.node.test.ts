@@ -216,9 +216,45 @@ test('deduplicates observations across restarts, recovers deleted PR branches an
 	expect(() => eventsFor(tmp.path, '../escape')).toThrow('request ID')
 })
 
-test.each(['workflow_dispatch', 'workflow_run'])(
-	'records only the production deploy for the merged commit via %s',
-	async (event) => {
+test.each([
+	{
+		event: 'workflow_dispatch',
+		product: true,
+		api: 'success',
+		checkpoint: 'success',
+		ms: 30_000,
+	},
+	{
+		event: 'workflow_run',
+		product: true,
+		api: 'skipped',
+		checkpoint: 'success',
+		ms: 30_000,
+	},
+	{
+		event: 'workflow_run',
+		product: false,
+		api: 'success',
+		checkpoint: 'success',
+		ms: 38_000,
+	},
+	{
+		event: 'workflow_run',
+		product: false,
+		api: 'success',
+		checkpoint: 'failure',
+		ms: null,
+	},
+	{
+		event: 'workflow_run',
+		product: false,
+		api: 'skipped',
+		checkpoint: 'success',
+		ms: null,
+	},
+])(
+	'records the merged production deploy via $event with product=$product, API=$api and checkpoint=$checkpoint',
+	async ({ event, product, api: apiResult, checkpoint, ms }) => {
 		using tmp = mkdtempDisposableSync(join(tmpdir(), 'ship-deploy-'))
 		const journal = eventsFor(tmp.path, 'deploy')
 		const pull = {
@@ -240,7 +276,7 @@ test.each(['workflow_dispatch', 'workflow_run'])(
 			created_at: iso(15),
 			updated_at: iso(60),
 			status: 'completed',
-			conclusion: 'success',
+			conclusion: checkpoint,
 		}
 		const api = async <T>(path: string) => {
 			if (path.includes('/git/commits/')) return { tree: { sha: tree } } as T
@@ -279,9 +315,29 @@ test.each(['workflow_dispatch', 'workflow_run'])(
 								'Record successful production Worker tuple',
 							].map((name, i) => ({
 								name,
-								conclusion: 'success',
+								conclusion: product ? 'success' : 'skipped',
 								completed_at: iso(30 + i * 10),
 							})),
+						},
+						{
+							started_at: iso(51),
+							steps: [
+								{
+									name: '🩺 Healthcheck (API worker)',
+									conclusion: apiResult,
+									completed_at: iso(55),
+								},
+							],
+						},
+						{
+							started_at: iso(56),
+							steps: [
+								{
+									name: 'Advance checkpoint',
+									conclusion: checkpoint,
+									completed_at: iso(58),
+								},
+							],
 						},
 					],
 				} as T
@@ -291,14 +347,13 @@ test.each(['workflow_dispatch', 'workflow_run'])(
 		for (let i = 0; i < 2; i++)
 			await collectEvents(pull, journal.record, api, journal.events())
 		const trip = summarizeTrip(journal.events())
-		expect(trip).toMatchObject({ productionMs: 30_000, deployQueueMs: 5000 })
+		expect(trip).toMatchObject({ productionMs: ms, deployQueueMs: 5000 })
 		expect(trip.events.map((e) => e.kind)).toEqual([
 			'merged',
 			'deploy-created',
 			'deploy-started',
-			'candidate',
-			'promoted',
-			'released',
+			...(product ? ['candidate', 'promoted'] : []),
+			...(ms === null ? [] : ['released']),
 			'deploy-finished',
 		])
 	},

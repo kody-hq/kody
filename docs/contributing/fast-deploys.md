@@ -118,6 +118,18 @@ Use a link like `https://factory.kody.build/c/123`. This records your direct
 check and repeats the version checks. If the release changed, test the new
 version first. Mark `notified` after telling the requester.
 
+For an independent API Worker change, use `--target api` on both calls. The site
+can still be on an older release. The API check reads
+`https://api.kody.codes/health`, confirms the serving commit includes the merge
+and checks that a successful Worker deployment covers that commit. Test the
+changed API behavior and save the result on the factory card before the second
+call. If the PR also changes a product Worker, use the site checks above.
+
+```bash
+npm run ship:status -- verify --pr "$pr" --id "$id" --target api
+npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
+```
+
 ## Check the rollout
 
 Run an independent control with

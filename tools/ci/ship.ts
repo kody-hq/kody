@@ -19,6 +19,7 @@ async function main() {
 			pr: { type: 'string' },
 			risk: { type: 'string' },
 			at: { type: 'string' },
+			target: { type: 'string' },
 			page: { type: 'string' },
 			expect: { type: 'string' },
 			'reserved-until': { type: 'string' },
@@ -27,6 +28,13 @@ async function main() {
 		},
 	})
 	const [command] = positionals
+	if (
+		values.target !== undefined &&
+		(command !== 'verify' || values.target !== 'api')
+	)
+		throw new Error(
+			'Use --target api only with verify for an independent API Worker change.',
+		)
 	if (values.at && !/(Z|[+-]\d\d:\d\d)$/i.test(values.at))
 		throw new Error('Use an event timestamp with its time zone.')
 	const pr = Number(values.pr)
@@ -147,7 +155,8 @@ async function main() {
 		throw new Error('Pass --id to record direct verification.')
 	const result = await verifyRelease({
 		merge: details.merge_commit_sha,
-		path: values.page ?? '/',
+		apiPull: values.target === 'api' ? details : undefined,
+		path: values.page,
 		expected: values.expect,
 		verifiedCommit: values['verified-commit'],
 		evidence: values.evidence,
