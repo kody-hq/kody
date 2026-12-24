@@ -2289,9 +2289,10 @@ export function FilesPage({
 								'--workspace-panel-gutter': fullMediaPreview
 									? '12px'
 									: 'clamp(18px, 3vw, 32px)',
+								'--workspace-panel-end': fullMediaPreview ? '0px' : '24px',
 								padding: fullMediaPreview
 									? 0
-									: '10px clamp(18px, 3vw, 32px) 24px',
+									: '10px clamp(18px, 3vw, 32px) var(--workspace-panel-end)',
 								...(fullMediaPreview
 									? {
 											display: 'flex',

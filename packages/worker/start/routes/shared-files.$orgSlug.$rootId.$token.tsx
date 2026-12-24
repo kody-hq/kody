@@ -473,7 +473,19 @@ function PublicPreview({
 		)
 	}
 	if (file.mediaType === 'text/csv')
-		return <CsvPreview content={file.content} />
+		return depth ? (
+			<CsvPreview content={file.content} />
+		) : (
+			<div
+				css={{
+					// The same side gutter as the header above, at both widths.
+					padding: spacing.lg,
+					'@media(max-width:600px)': { padding: spacing.md },
+				}}
+			>
+				<CsvPreview content={file.content} />
+			</div>
+		)
 	if (file.mediaType === 'text/markdown')
 		return (
 			<article
