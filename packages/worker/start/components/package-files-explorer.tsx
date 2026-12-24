@@ -485,7 +485,13 @@ function PackageFilesExplorerContent({
 									/>
 								</div>
 							) : (
-								<p css={emptyCss}>No published files.</p>
+								<p css={emptyCss}>
+									{data.hasPackage === false
+										? data.viewerCanManage
+											? 'No files yet. Push a commit to add some.'
+											: 'No files yet.'
+										: 'No published files.'}
+								</p>
 							)}
 						</div>
 					)}
