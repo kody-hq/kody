@@ -1,19 +1,59 @@
 /** @jsxImportSource @emotion/react */
-import { createContext, lazy, Suspense, useState, type ReactNode } from 'react'
+import {
+	Component,
+	createContext,
+	lazy,
+	Suspense,
+	useState,
+	type ReactNode,
+} from 'react'
 import type { ChatAttachment, ChatRoomSummary } from '#universal/kody-chat.ts'
+import { Button } from '../../components/button.tsx'
+import { Dialog, DialogActions } from '../../components/dialog.tsx'
+import { useLayoutMeasure } from '../../lib/primitives.ts'
 
-const MediaViewer = lazy(async () => ({
-	default: (await import('./media-viewer.tsx')).MediaViewer,
-}))
+class ViewerBoundary extends Component<
+	{ selection: GallerySelection; close: () => void },
+	{ failed: boolean }
+> {
+	override state = { failed: false }
+	// A rejected lazy import is cached. Give each new attempt its own loader.
+	private Viewer = lazy(async () => ({
+		default: (await import('./media-viewer.tsx')).MediaViewer,
+	}))
+
+	static getDerivedStateFromError() {
+		return { failed: true }
+	}
+
+	override render() {
+		const { close } = this.props
+		if (this.state.failed)
+			return (
+				<Dialog open title="Couldn’t open media" onClose={close}>
+					<DialogActions>
+						<Button onClick={close}>Close</Button>
+					</DialogActions>
+				</Dialog>
+			)
+		return (
+			<Suspense fallback={null}>
+				<this.Viewer {...this.props} />
+			</Suspense>
+		)
+	}
+}
+
 export const previewImage = /^image\/(png|jpeg|gif|webp|avif)$/i
 
 export function attachmentUrl(room: ChatRoomSummary, file: ChatAttachment) {
 	return `/chat-assets/${encodeURIComponent(room.orgSlug)}/${encodeURIComponent(room.id)}/${encodeURIComponent(file.id)}`
 }
 
-export const MediaContext = createContext<
-	((file: ChatAttachment, video?: HTMLMediaElement) => void) | null
->(null)
+export const MediaContext = createContext<{
+	open: (file: ChatAttachment, video?: HTMLMediaElement) => void
+	viewing: boolean
+} | null>(null)
 
 export type GallerySelection = {
 	items: Array<{ file: ChatAttachment; src: string }>
@@ -32,7 +72,10 @@ export function MediaGallery({
 	children: ReactNode
 }) {
 	const [selection, setSelection] = useState<GallerySelection | null>(null)
-	if (!room.actions.includes('download')) return children
+	const canDownload = room.actions.includes('download')
+	useLayoutMeasure(() => {
+		if (!canDownload) setSelection(null)
+	}, [canDownload])
 
 	function open(file: ChatAttachment, video?: HTMLMediaElement) {
 		video?.pause()
@@ -51,12 +94,13 @@ export function MediaGallery({
 		})
 	}
 	return (
-		<MediaContext value={open}>
+		<MediaContext value={canDownload ? { open, viewing: !!selection } : null}>
 			{children}
-			{selection && (
-				<Suspense fallback={null}>
-					<MediaViewer selection={selection} close={() => setSelection(null)} />
-				</Suspense>
+			{canDownload && selection && (
+				<ViewerBoundary
+					selection={selection}
+					close={() => setSelection(null)}
+				/>
 			)}
 		</MediaContext>
 	)

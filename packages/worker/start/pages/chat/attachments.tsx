@@ -23,7 +23,7 @@ import { FileGlyph } from '../../components/file-glyph.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { Inline, Stack } from '../../components/layout.tsx'
 import { MediaPlayer } from '../../components/media-player.tsx'
-import { useResourceLifetime } from '../../lib/primitives.ts'
+import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { MediaContext, attachmentUrl, previewImage } from './media-gallery.tsx'
 import { performChatAction } from './session.ts'
 import { clipped, muted } from './shared.tsx'
@@ -97,6 +97,11 @@ function Preview({
 	name: string
 }) {
 	const [failed, setFailed] = useState(false)
+	const video = useRef<HTMLMediaElement>(null)
+	const viewing = useContext(MediaContext)?.viewing
+	useLayoutMeasure(() => {
+		if (viewing) video.current?.pause()
+	}, [viewing])
 	if (failed) return <span css={muted}>Preview unavailable</span>
 	const layout = {
 		display: 'block',
@@ -146,6 +151,7 @@ function Preview({
 				name={name}
 				src={src}
 				audio={audio}
+				mediaRef={audio ? undefined : video}
 				onExpand={audio ? undefined : open}
 			/>
 		)
@@ -159,7 +165,7 @@ export function Attachment({
 	room: ChatRoomSummary
 	file: ChatAttachment
 }) {
-	const view = useContext(MediaContext)
+	const view = useContext(MediaContext)?.open
 	if (!room.actions.includes('download'))
 		return (
 			<Inline gap="xs" css={{ ...muted, overflowWrap: 'anywhere' }}>

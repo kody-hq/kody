@@ -11,17 +11,30 @@ import Lightbox, {
 	type Plugin,
 	type Slide,
 } from 'yet-another-react-lightbox'
-import {
-	Counter,
-	Download,
-	Video,
-	Zoom,
-} from 'yet-another-react-lightbox/plugins'
+import { Counter, Download, Zoom } from 'yet-another-react-lightbox/plugins'
 import 'yet-another-react-lightbox/styles.css'
 import 'yet-another-react-lightbox/plugins/counter.css'
+import { releaseMedia } from '../../components/media-player.tsx'
 import { Dialog } from '../../components/dialog.tsx'
 import { useResourceLifetime } from '../../lib/primitives.ts'
 import type { GallerySelection } from './media-gallery.tsx'
+
+declare module 'yet-another-react-lightbox' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- The lightbox registers custom slides through interface merging.
+	interface SlideTypes {
+		chatVideo: {
+			type: 'chatVideo'
+			download: { url: string; filename: string }
+			src: string
+			autoPlay: boolean
+			muted: boolean
+		}
+	}
+}
+
+function bindVideo(node: HTMLVideoElement | null) {
+	if (node) return () => releaseMedia(node)
+}
 
 // Keep focus, scroll locking and nested Escape handling in the app's dialog stack.
 function ViewerDialog({ close, children }: ComponentProps) {
@@ -80,18 +93,11 @@ export function MediaViewer({
 					return { src, alt: file.name, download }
 				const tapped = index === selection.index
 				return {
-					type: 'video',
+					type: 'chatVideo',
 					download,
-					sources: [
-						{
-							src:
-								tapped && selection.time ? src + '#t=' + selection.time : src,
-							type: file.mediaType,
-						},
-					],
+					src: tapped && selection.time ? src + '#t=' + selection.time : src,
 					autoPlay: tapped,
 					muted: tapped && selection.muted,
-					preload: 'metadata',
 				}
 			}),
 		[selection],
@@ -103,13 +109,7 @@ export function MediaViewer({
 			close={close}
 			slides={slides}
 			index={selection.index}
-			plugins={[
-				dialogPlugin,
-				Video,
-				Zoom,
-				Download,
-				...(multiple ? [Counter] : []),
-			]}
+			plugins={[dialogPlugin, Zoom, Download, ...(multiple ? [Counter] : [])]}
 			carousel={{ finite: true, preload: 1, padding: 0 }}
 			controller={{
 				aria: true,
@@ -118,9 +118,33 @@ export function MediaViewer({
 				closeOnEscape: false,
 			}}
 			zoom={{ maxZoomPixelRatio: 4, scrollToZoom: true }}
-			render={
-				multiple ? {} : { buttonPrev: () => null, buttonNext: () => null }
-			}
+			render={{
+				...(!multiple && { buttonPrev: () => null, buttonNext: () => null }),
+				// Only the active slide should hold a private video response.
+				slide: ({ slide, offset }) =>
+					slide.type === 'chatVideo' && offset === 0 ? (
+						// oxlint-disable-next-line jsx-a11y/media-has-caption -- Chat uploads have no sidecar captions.
+						<video
+							ref={bindVideo}
+							src={slide.src}
+							aria-label={slide.download.filename}
+							controls
+							playsInline
+							autoPlay={slide.autoPlay}
+							muted={slide.muted}
+							preload="metadata"
+							onPointerDown={(event) => {
+								// Leave scrubbing to the native controls.
+								if (
+									event.currentTarget.getBoundingClientRect().bottom -
+										event.clientY <
+									48
+								)
+									event.stopPropagation()
+							}}
+						/>
+					) : null,
+			}}
 		/>
 	)
 }

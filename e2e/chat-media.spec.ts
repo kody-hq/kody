@@ -109,7 +109,15 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 		.setInputFiles('packages/worker/public/images/kody-app-icon.png')
 	await page.getByRole('button', { name: 'Send message' }).tap()
 	const photo = history.getByRole('button', { name: 'View kody-app-icon.png' })
+	// Keep the short clip running until opening the photo pauses it.
+	await clip.evaluate(async (node: HTMLVideoElement) => {
+		node.loop = true
+		node.muted = false
+		await node.play()
+	})
+	await expect(clip).toHaveJSProperty('paused', false)
 	await photo.tap()
+	await expect(clip).toHaveJSProperty('paused', true)
 	const viewer = page.getByRole('dialog', { name: 'Chat media' })
 	await expect(viewer).toBeVisible()
 	await expect(viewer).toHaveCSS('height', '440px')
@@ -124,6 +132,7 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	await expect(viewer.getByText('1 / 2')).toBeVisible()
 	await expect(viewer.locator('video')).toHaveJSProperty('controls', true)
 	await expect(clip).toHaveJSProperty('paused', true)
+	const expanded = await viewer.locator('video').elementHandle()
 	const touch = await page.context().newCDPSession(page)
 	await touch.send('Input.dispatchTouchEvent', {
 		type: 'touchStart',
@@ -140,6 +149,13 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 		touchPoints: [],
 	})
 	await touch.detach()
+	await expect
+		.poll(() =>
+			expanded!.evaluate(
+				(node) => !node.isConnected && !node.hasAttribute('src'),
+			),
+		)
+		.toBe(true)
 	await expect(viewer.getByText('2 / 2')).toBeVisible()
 	await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
 	await expect(viewer).toBeHidden()

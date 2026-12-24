@@ -64,6 +64,17 @@ function usePlayerHasKeyboard(
 	)
 }
 
+export function releaseMedia(node: HTMLMediaElement) {
+	if (!node.paused) node.pause()
+	// Release buffered private media and stop live requests on removal.
+	// Strict Mode can reattach the very same element before this runs.
+	queueMicrotask(() => {
+		if (node.isConnected) return
+		node.removeAttribute('src')
+		node.load()
+	})
+}
+
 type MediaPlayerProps = {
 	src: string
 	name: string
@@ -117,14 +128,7 @@ export function MediaPlayer({
 			return () => {
 				media.current = null
 				if (mediaRef) mediaRef.current = null
-				if (!node.paused) node.pause()
-				// Release buffered private media and stop live requests on removal.
-				// Strict Mode can reattach the very same element before this runs.
-				queueMicrotask(() => {
-					if (node.isConnected) return
-					node.removeAttribute('src')
-					node.load()
-				})
+				releaseMedia(node)
 			}
 		},
 		[mediaRef],
