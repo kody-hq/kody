@@ -232,6 +232,7 @@ for (const hasAssets of [false, true]) {
 				<a href="#missing-section">Missing Section</a>
 				<a id="prevented" href="#details">Prevented</a>
 				<a id="window-prevented" href="#details">Window Prevented</a>
+				<a id="load-prevented" href="#details">Load Prevented</a>
 				<svg width="240" height="40" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 					<a id="svg-href" href="#svg-target"><rect x="0" y="0" width="100" height="30" fill="blue" /></a>
 					<a id="svg-xlink" xlink:href="#xlink-target"><rect x="120" y="0" width="100" height="30" fill="green" /></a>
@@ -275,6 +276,13 @@ for (const hasAssets of [false, true]) {
 					}
 				});
 				window.addEventListener('load', () => {
+					window.addEventListener('click', (event) => {
+						if (event.target && event.target.id === 'load-prevented') {
+							event.preventDefault();
+							preventedClicks += 1;
+							document.getElementById('prevented-count').textContent = String(preventedClicks);
+						}
+					});
 					const link = document.createElement('a');
 					link.href = '#dynamic-target';
 					link.textContent = 'Dynamic Jump';
@@ -327,6 +335,9 @@ for (const hasAssets of [false, true]) {
 		expect(await scrollY()).toBe(0)
 		await doc.locator('#window-prevented').click()
 		await expect(doc.locator('#prevented-count')).toHaveText('2')
+		expect(await scrollY()).toBe(0)
+		await doc.locator('#load-prevented').click()
+		await expect(doc.locator('#prevented-count')).toHaveText('3')
 		expect(await scrollY()).toBe(0)
 
 		// Missing fragment target must not break the preview or scroll

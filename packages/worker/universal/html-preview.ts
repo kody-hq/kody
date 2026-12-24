@@ -119,7 +119,7 @@ const htmlFragmentBridge = `<script>(() => {
 		}
 		return null
 	}
-	addEventListener('click', (event) => {
+	function onClick(event) {
 		if (
 			event.defaultPrevented ||
 			event.button !== 0 ||
@@ -178,7 +178,16 @@ const htmlFragmentBridge = `<script>(() => {
 		} else if (decoded.toLowerCase() === 'top') {
 			scrollTo(0, 0)
 		}
+	}
+	function install() {
+		removeEventListener('click', onClick)
+		addEventListener('click', onClick)
+	}
+	install()
+	addEventListener('DOMContentLoaded', () => queueMicrotask(install), {
+		once: true,
 	})
+	addEventListener('load', () => queueMicrotask(install), { once: true })
 })()</script>`
 
 const htmlTimelineBridge = `<style>
