@@ -265,6 +265,19 @@ function QuotedReply({
 	)
 }
 
+// A thread can run for days. A reply on the day the thread began shows only
+// its time, since the first message already shows the date.
+export function threadTime(at: string | number, rootAt?: string) {
+	const date = new Date(at)
+	const sameDay =
+		!!rootAt && new Date(rootAt).toDateString() === date.toDateString()
+	return date.toLocaleString(undefined, {
+		...(sameDay ? {} : { month: 'short', day: 'numeric' }),
+		hour: 'numeric',
+		minute: '2-digit',
+	})
+}
+
 // Local rows have no server sequence, so cannot receive links or reactions.
 export function OutgoingMessage({
 	item,
@@ -273,7 +286,10 @@ export function OutgoingMessage({
 	onOpen,
 	onEditRejected,
 	grouped = false,
+	rootAt,
 }: {
+	/** When the thread's first message was sent. */
+	rootAt?: string
 	item: PendingText
 	onOpen: (sequence: number) => void
 	onEditRejected: (item: PendingText) => void
@@ -286,15 +302,12 @@ export function OutgoingMessage({
 		!paused && (item.threadId ? room.actions.includes('thread') : room.canWrite)
 	const links = useMemo(() => chatLinks(item.text), [item.text])
 	const body = <MessageBody text={item.text} links={links} />
-	const date = new Date(item.at)
 	const time = item.threadId
-		? date.toLocaleString(undefined, {
-				month: 'short',
-				day: 'numeric',
+		? threadTime(item.at, rootAt)
+		: new Date(item.at).toLocaleTimeString(undefined, {
 				hour: 'numeric',
 				minute: '2-digit',
 			})
-		: date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 	return (
 		<div
 			role={item.error ? 'alert' : 'status'}
@@ -334,7 +347,7 @@ export function OutgoingMessage({
 					actor={self}
 					mine
 					grouped={grouped}
-					at={date.toISOString()}
+					at={new Date(item.at).toISOString()}
 					time={time}
 					body={body}
 				/>

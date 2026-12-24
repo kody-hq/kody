@@ -211,6 +211,10 @@ const chipCss: CSSObject = {
 	fontSize: typography.fontSize.xs,
 	lineHeight: '1.5rem',
 	whiteSpace: 'nowrap' as const,
+	// A chip longer than its column ends in an ellipsis, not a cut edge.
+	maxWidth: '100%',
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
 }
 
 const activeChipCss: CSSObject = {

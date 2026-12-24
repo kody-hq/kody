@@ -19,6 +19,7 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
 	colors,
+	mq,
 	radius,
 	spacing,
 	transitions,
@@ -96,6 +97,9 @@ const accountSectionLedeCss: CSSObject = {
 	fontSize: typography.fontSize.base,
 	maxWidth: '60ch',
 	textWrap: 'balance' as const,
+	// A phone wraps a lede over three or more lines, where balancing
+	// leaves a quarter of the card empty beside every line.
+	[mq.mobile]: { textWrap: 'pretty' },
 }
 
 /** `.verified` — the little green status pill next to the account email. */

@@ -49,22 +49,23 @@ import {
 import { Checkbox } from '../components/choice-controls.tsx'
 
 const clampedCellCss = recordCellClamp(30)
+// The summary takes the room the short columns leave, so it fills its cell.
+const summaryCellCss = recordCellClamp(120)
 /**
  * One line in the table. As a stacked card below 620px the text has room
  * to wrap, so it gets two lines before the ellipsis instead of one.
  */
-const twoLineCardCellCss = [
-	clampedCellCss,
-	{
-		'@container (max-width: 620px)': {
-			display: '-webkit-box',
-			WebkitBoxOrient: 'vertical' as const,
-			WebkitLineClamp: 2,
-			maxWidth: '100%',
-			whiteSpace: 'normal' as const,
-		},
+const twoLineCardCss = {
+	'@container (max-width: 620px)': {
+		display: '-webkit-box',
+		WebkitBoxOrient: 'vertical' as const,
+		WebkitLineClamp: 2,
+		maxWidth: '100%',
+		whiteSpace: 'normal' as const,
 	},
-]
+}
+const twoLineCardCellCss = [clampedCellCss, twoLineCardCss]
+const twoLineSummaryCellCss = [summaryCellCss, twoLineCardCss]
 
 const accountMemoriesExportPath = routes.accountMemoriesExport.href()
 const memoriesRoute = createListDetailLinks('/account/memories')
@@ -392,10 +393,12 @@ export function AccountMemoriesPage({
 							</>
 						}
 						columns={[
-							{ key: 'subject', label: 'Subject', primary: true },
-							{ key: 'status', label: 'Status' },
-							{ key: 'category', label: 'Category' },
-							{ key: 'tags', label: 'Tags' },
+							// One-word columns stay narrow; the subject and summary,
+							// which are sentences, take what is left.
+							{ key: 'subject', label: 'Subject', primary: true, width: '26%' },
+							{ key: 'status', label: 'Status', width: '7rem' },
+							{ key: 'category', label: 'Category', width: '8rem' },
+							{ key: 'tags', label: 'Tags', width: '18%' },
 							{ key: 'summary', label: 'Summary' },
 						]}
 						dataControls={{
@@ -426,7 +429,9 @@ export function AccountMemoriesPage({
 								),
 								category: item.category ?? '—',
 								tags: <RecordChips items={item.tags} empty="—" />,
-								summary: <span css={twoLineCardCellCss}>{item.summary}</span>,
+								summary: (
+									<span css={twoLineSummaryCellCss}>{item.summary}</span>
+								),
 							},
 							values: {
 								subject: item.subject,
