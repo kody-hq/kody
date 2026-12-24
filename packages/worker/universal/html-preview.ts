@@ -472,7 +472,15 @@ const htmlLinkBridge = `<script>(() => {
 		if (data?.type === 'kody-preview-scroll-to-pin' && typeof data.id === 'string') {
 			const pin = spotPins.find((item) => item.id === data.id)
 			if (!pin) return
-			findPinTarget(pin).scrollIntoView({ block: 'center', inline: 'nearest' })
+			const target = findPinTarget(pin)
+			const rect = target.getBoundingClientRect()
+			const pinTop = scrollY + rect.top + pin.y * rect.height
+			const pinLeft = scrollX + rect.left + pin.x * rect.width
+			scrollTo({
+				top: Math.max(0, pinTop - innerHeight / 2),
+				left: Math.max(0, pinLeft - innerWidth / 2),
+				behavior: 'auto',
+			})
 			schedulePinReport()
 		}
 	})
