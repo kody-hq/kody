@@ -105,7 +105,15 @@ export function WorkspaceExplorerLayout({
 	const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
 		closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 	const maximum = Math.max(180, Math.min(360, Math.floor(available * 0.45)))
-	const width = Math.max(180, Math.min(maximum, dragWidth ?? preferences.width))
+	// On a phone the explorer opens over the document instead of beside it, so
+	// it takes most of the screen and leaves an edge of the document to tap.
+	const overlayWidth =
+		hidden && available <= 600
+			? Math.max(180, Math.min(320, Math.floor(available) - 56))
+			: null
+	const width =
+		overlayWidth ??
+		Math.max(180, Math.min(maximum, dragWidth ?? preferences.width))
 	const visible = !browsing && (!hidden || flyout)
 	const root = useCallback((element: HTMLDivElement | null) => {
 		if (!element) return
