@@ -48,6 +48,7 @@ import {
 	handle,
 	muted,
 	useChatTask,
+	narrowChat,
 } from './shared.tsx'
 
 export type RecordingRenderer = (
@@ -504,7 +505,19 @@ export function Transcript({
 					key={event.sequence}
 					css={{
 						...muted,
-						padding: `${spacing.xs} ${spacing.lg}`,
+						// Follow a message row: the same edges, and on touch the
+						// same room at the end that a message leaves for its
+						// actions button, so the times line up.
+						'--notice-edge': spacing.lg,
+						'--notice-actions': `calc(${spacing.xl} + ${spacing.xs})`,
+						[narrowChat]: { '--notice-edge': spacing.sm },
+						'@media (hover: hover) and (pointer: fine)': {
+							'--notice-actions': '0px',
+						},
+						paddingBlock: spacing.xs,
+						paddingInlineStart: 'var(--notice-edge)',
+						paddingInlineEnd:
+							'calc(var(--notice-edge) + var(--notice-actions))',
 						display: 'flex',
 						alignItems: 'baseline',
 						gap: spacing.sm,
