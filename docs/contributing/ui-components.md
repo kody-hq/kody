@@ -108,10 +108,6 @@ to the control win.
 - `Input` accepts text-like `type`s only. Use `Checkbox`, `Radio`, or `Button`
   for the others. Native `hidden`, `file`, `range`, and `color` inputs stay raw.
 - Never render an unstyled `<select>`. For a searchable list use `Combobox`.
-- Fields inside the workspace panel are compact on mouse and trackpad. A dialog
-  renders outside the panel, so its fields stay form-sized beside compact
-  buttons. Pass `css={getCompactFieldsCss()}` to the `Dialog` (or
-  `getCompactFieldsCss('lg')` beside `lg` buttons) to match them.
 
 ## InputGroup, InputAddon
 

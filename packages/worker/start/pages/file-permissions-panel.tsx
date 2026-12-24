@@ -10,7 +10,6 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { getCompactFieldsCss } from '#universal/styles/style-primitives.ts'
 import {
 	assetCacheControls,
 	defaultFileAssetSettings,
@@ -394,7 +393,6 @@ export default function FilePermissionsPanel({
 			size="md"
 			placement="side"
 			flush
-			css={getCompactFieldsCss()}
 		>
 			<header
 				css={{

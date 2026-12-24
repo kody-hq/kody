@@ -7,7 +7,6 @@ import type { FileMetadata } from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { readFileMovePreview } from '#start/server/file-collaboration'
 import { Input, Select } from '../components/input.tsx'
-import { getCompactFieldsCss } from '#universal/styles/style-primitives.ts'
 
 export function FileActionDialog({
 	item,
@@ -73,7 +72,9 @@ export function FileActionDialog({
 			aria-label={`${title} ${item.name}`}
 			onClose={onClose}
 			size="sm"
-			css={getCompactFieldsCss('lg')}
+			// Fields sit beside `lg` buttons here, so they get a little more height
+			// than the compact scale gives them.
+			css={{ '@media (pointer: fine)': { '--control-padding-y': '0.4375rem' } }}
 		>
 			<form
 				onSubmit={async (event) => {

@@ -1106,26 +1106,6 @@ export function getFieldControlCss(options: FieldControlStyleOptions = {}) {
 }
 
 /**
- * Compact fields for a workspace surface outside the workspace panel, such as
- * a dialog. Buttons there are already compact on mouse and trackpad; this
- * brings the fields down to match. `beside` is the Button size the fields sit
- * next to. Touch keeps form-sized fields.
- */
-export function getCompactFieldsCss(beside: 'sm' | 'lg' = 'sm') {
-	return {
-		'@media (pointer: fine)': {
-			'--control-font-size': typography.fontSize.base,
-			'--control-line-height': '1.5',
-			'--control-padding-y':
-				beside === 'lg'
-					? '0.4375rem'
-					: 'var(--workspace-control-padding, 0.375rem)',
-			'--control-padding-x': '0.625rem',
-		},
-	}
-}
-
-/**
  * One joined control: an addon (`kody.codes/@`) and an input inside a single
  * bordered, rounded box. The group owns the border, corners, background, and
  * focus ring; the input inside draws none of them.
