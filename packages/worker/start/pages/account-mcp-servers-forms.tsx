@@ -25,30 +25,6 @@ const callbackValueCss = {
 } as const
 import { Input } from '../components/input.tsx'
 
-/**
- * The form opens under the page header, the OAuth card and the table
- * toolbar, which is below the fold on a phone. Bring it into view and put
- * the cursor in the first field, as "Add server" promised. Module scope
- * keeps the ref stable, so this runs once when the form mounts.
- */
-function revealAddServerForm(form: HTMLFormElement | null) {
-	if (!form) return
-	// After the router's own scroll restoration has run.
-	requestAnimationFrame(() =>
-		requestAnimationFrame(() => {
-			if (!form.isConnected) return
-			const rect = form.getBoundingClientRect()
-			if (rect.top < 0 || rect.bottom > window.innerHeight) {
-				// Instant: an animated scroll keeps moving the page after the
-				// person has started typing in another field.
-				form.scrollIntoView({ block: 'start', behavior: 'instant' })
-			}
-			const name = form.elements.namedItem('name')
-			if (name instanceof HTMLInputElement) name.focus({ preventScroll: true })
-		}),
-	)
-}
-
 export type OauthCallbackSectionProps = {
 	oauthClientOrigin: string
 	oauthCallbackUrl: string
@@ -129,7 +105,6 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 	} = props
 	return (
 		<form
-			ref={revealAddServerForm}
 			method="post"
 			noValidate
 			onSubmit={(event) => {

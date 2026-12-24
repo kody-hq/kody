@@ -178,11 +178,16 @@ for (const width of [1280, 390]) {
 			await expect(search, `${section} search is available`).toBeVisible({
 				timeout: 5_000,
 			})
-			// The Add server form scrolls itself into view and takes focus when
-			// it opens. Let that finish before measuring the scroll position.
-			if (section === 'mcp-servers/new')
+			// A create form scrolls itself into view and takes focus when it
+			// opens. Let that finish before measuring the scroll position.
+			const firstFields: Record<string, RegExp> = {
+				'mcp-servers/new': /^Server name\b/,
+				'secrets/new': /^Name\b/,
+			}
+			const firstField = section ? firstFields[section] : undefined
+			if (firstField)
 				await expect(
-					page.getByRole('textbox', { name: 'Server name' }),
+					page.getByRole('textbox', { name: firstField }),
 				).toBeFocused()
 			const check = await watchControl(page, search, false)
 			await search.fill('example')
