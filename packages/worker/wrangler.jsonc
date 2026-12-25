@@ -917,7 +917,10 @@
 			},
 		},
 		"preview": {
-			// Experiment marker (no-op): placement measurement on a preview.
+			// Experiment (preview only, never merge): run the default fetch
+			// handler near the preview D1 primary (WNAM-LAX). GCP us-west2 is
+			// Los Angeles.
+			"placement": { "region": "gcp:us-west2" },
 			"browser": { "binding": "PRESENTATION_BROWSER" },
 			// Previews: traces off, 10% of logs (Workers Observability cost).
 			// `wrangler tail` still streams every log line live.
