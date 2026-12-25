@@ -241,7 +241,9 @@ one-second debounce.
 
 - Page loads carry metadata, never base64 bodies. `/file-assets/:org/:file`
   streams immutable revisions with byte ranges (HEAD, 416) under the same
-  resource-grant authorization. Binary restore copies server-side.
+  resource-grant authorization. Responses send `private, no-cache` with an
+  `ETag`, so browsers revalidate each read and authorization still runs before
+  a 304. Binary restore copies server-side.
 - PDF, SVG, audio, video render natively; SVG stays in image context and direct
   SVG responses are sandboxed.
 - DOCX, XLSX, PPTX use separate content-addressed scripts fetched per format,

@@ -300,6 +300,7 @@ export async function getFileAsset(
 	rangeHeader?: string | null,
 	head = false,
 	ifNoneMatch?: string | null,
+	ifRange?: string | null,
 ) {
 	const s = await scope(ctx, fileId),
 		descriptor = await describeFile(s, fileId, revisionId)
@@ -319,7 +320,11 @@ export async function getFileAsset(
 			...descriptor,
 		}
 	}
-	const range = parseFileRange(rangeHeader ?? null, revision.bytes)
+	// A range of a newer revision must never complete an older cached part.
+	const range =
+		ifRange && ifRange !== etag
+			? null
+			: parseFileRange(rangeHeader ?? null, revision.bytes)
 	const object =
 		head || range === false
 			? null

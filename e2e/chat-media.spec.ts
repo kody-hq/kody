@@ -103,6 +103,98 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 		true,
 	)
 
+	// A later message belongs to the same gallery. Audio stays inline.
+	await page
+		.locator('input[type=file]')
+		.setInputFiles('packages/worker/public/images/kody-app-icon.png')
+	await page.getByRole('button', { name: 'Send message' }).tap()
+	const photo = history.getByRole('button', { name: 'View kody-app-icon.png' })
+	// Keep the short clip running until opening the photo pauses it.
+	await clip.evaluate(async (node: HTMLVideoElement) => {
+		node.loop = true
+		node.muted = false
+		await node.play()
+	})
+	await expect(clip).toHaveJSProperty('paused', false)
+	await photo.tap()
+	await expect(clip).toHaveJSProperty('paused', true)
+	const viewer = page.getByRole('dialog', { name: 'Chat media' })
+	await expect(viewer).toBeVisible()
+	await expect(viewer).toHaveCSS('height', '440px')
+	await expect(viewer.getByText('2 / 2')).toBeVisible()
+	const zoom = viewer.getByRole('button', { name: 'Zoom in' })
+	await zoom.tap()
+	await expect(viewer.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+	await viewer.getByRole('button', { name: 'Zoom out' }).tap()
+	await page.keyboard.press('Escape')
+	await expect(viewer).toBeHidden()
+	await clip.tap()
+	await expect(viewer.getByText('1 / 2')).toBeVisible()
+	await expect(viewer.locator('video')).toHaveJSProperty('controls', true)
+	await expect(clip).toHaveJSProperty('paused', true)
+	const activeVideo = viewer.locator('video')
+	await expect
+		.poll(() =>
+			activeVideo.evaluate((node: HTMLVideoElement) => node.readyState),
+		)
+		.toBeGreaterThan(0)
+	await activeVideo.evaluate((node: HTMLVideoElement) => {
+		node.pause()
+		node.muted = true
+		node.playbackRate = 1.5
+		node.currentTime = 0.42
+	})
+	await viewer.getByRole('button', { name: 'Next' }).tap()
+	await expect(activeVideo).toHaveCount(0)
+	await viewer.getByRole('button', { name: 'Previous' }).tap()
+	await expect(activeVideo).toHaveJSProperty('muted', true)
+	await expect(activeVideo).toHaveJSProperty('playbackRate', 1.5)
+	await expect(activeVideo).toHaveJSProperty('paused', true)
+	await expect
+		.poll(() =>
+			activeVideo.evaluate((node: HTMLVideoElement) => node.currentTime),
+		)
+		.toBeCloseTo(0.42)
+	await activeVideo.tap({ trial: true })
+	const expanded = await activeVideo.elementHandle()
+	// Swipe across the video, clear of the navigation arrows and scrubber.
+	const bounds = await expanded!.boundingBox()
+	if (!bounds) throw new Error('The expanded video is not visible')
+	const point = (fraction: number) => ({
+		x: bounds.x + bounds.width * fraction,
+		y: bounds.y + bounds.height / 3,
+	})
+	const touch = await page.context().newCDPSession(page)
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchStart',
+		touchPoints: [point(0.75)],
+	})
+	for (const x of [0.65, 0.5, 0.35, 0.2]) {
+		await touch.send('Input.dispatchTouchEvent', {
+			type: 'touchMove',
+			touchPoints: [point(x)],
+		})
+	}
+	await touch.send('Input.dispatchTouchEvent', {
+		type: 'touchEnd',
+		touchPoints: [],
+	})
+	await touch.detach()
+	await expect
+		.poll(() =>
+			expanded!.evaluate(
+				(node) => !node.isConnected && !node.hasAttribute('src'),
+			),
+		)
+		.toBe(true)
+	await expect(viewer.getByText('2 / 2')).toBeVisible()
+	// The counter changes at the start of the slide animation.
+	await expect(
+		viewer.getByRole('img', { name: 'kody-app-icon.png' }),
+	).toBeInViewport({ ratio: 1 })
+	await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
+	await expect(viewer).toBeHidden()
+
 	// The original element must give up the private response even if the
 	// browser keeps it alive after the room disappears.
 	const original = await clip.elementHandle()

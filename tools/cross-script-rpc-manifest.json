@@ -2661,7 +2661,7 @@
 			"export type ProfileChainAccess = {\n    inactive: {\n        id: string;\n        name: string;\n        self: boolean;\n        reason: 'revoked' | 'expired';\n    } | null;\n    layers: ReadonlyArray<ProfileChainLayer>;\n}; /* resolves: packages/worker/src/authorization/authorize.ts:ProfileChainLayer */"
 		],
 		"packages/worker/src/authorization/authorize.ts:ProfileChainLayer": [
-			"export type ProfileChainLayer = {\n    id: string;\n    name: string;\n    self: boolean;\n    orgPermissions: ReadonlySet<OrgPermission>;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
+			"export type ProfileChainLayer = {\n    id: string;\n    name: string;\n    self: boolean;\n    packageAppId?: string | null;\n    orgPermissions: ReadonlySet<OrgPermission>;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
 		],
 		"packages/worker/src/authorization/authorize.ts:SurfacePermission": [
 			"export type SurfacePermission = OrgPermission | 'none' | readonly [\n    OrgPermission,\n    OrgPermission,\n    ...Array<OrgPermission>\n]; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
