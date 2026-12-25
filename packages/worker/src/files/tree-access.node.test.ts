@@ -171,3 +171,26 @@ test('a restricted ancestor denies with the authorizer error naming that ancesto
 		denialMessage(fileTreeAccess(access, files, 'file:write', 'leaf')),
 	).toBe('Missing file:write on file "child". An org Owner can grant it.')
 })
+
+test('a package app cannot inherit through a restricted folder even if its publisher is an owner', () => {
+	const { files, access } = fixture()
+	access.isOwner = true
+	access.profileChain = {
+		inactive: null,
+		layers: [
+			{
+				id: 'profile',
+				name: 'app profile',
+				self: true,
+				packageAppId: 'app',
+				orgPermissions: new Set(),
+				resourcePermissions: new Map([['file:root', new Set(['file:read'])]]),
+			},
+		],
+	}
+	expect(fileTreePermission(access, files, 'file:read', 'leaf')).toBe(true)
+	files.set('child', { ...files.get('child')!, accessMode: 'restricted' })
+	const denied = fileTreeAccess(access, files, 'file:read', 'leaf')
+	expect('error' in denied && denied.error.code).toBe('profile_grant')
+	expect(denialMessage(denied)).toContain('must be declared')
+})

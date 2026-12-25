@@ -76,7 +76,10 @@ function entryRow(
 				...common,
 				group: 'app access grant',
 				label: 'App access',
-				description: describeCapabilityReviewAppAccess(entry.profileGrant),
+				description: describeCapabilityReviewAppAccess(
+					entry.profileGrant,
+					entry.name,
+				),
 				grantTarget: grant && {
 					resourceType: grant.resourceType,
 					resourceId: grant.resourceId,

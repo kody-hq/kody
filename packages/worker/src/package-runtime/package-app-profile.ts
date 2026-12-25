@@ -30,6 +30,7 @@ import {
 import { loadPinnedConnectionPermissions } from '#worker/authorization/pinned-connection-policy.ts'
 import { resourceGrantKey } from '#worker/authorization/access-compile.ts'
 import { credentialPermissionFamily } from '#worker/credentials/credential-ids.ts'
+import { packageAppFolderLabel } from '#universal/capability-review-app-access.ts'
 import { listPersonalCredentialCandidates } from '#worker/credentials/personal-credentials.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getActiveStableUserRolesAndPermissions } from '#worker/identity/permissions-db.ts'
@@ -52,6 +53,10 @@ import {
 import { loadProfileChain, loadProfileGrants } from '#worker/profiles/store.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import {
+	canReadPackageAppFolder,
+	type PackageAppReadFolders,
+} from './package-app-folders.ts'
 
 /** One grant the app's profile needs, with what to call it in errors. */
 export type PackageAppProfileNeed = RequestedProfileGrant & {
@@ -81,6 +86,7 @@ export function packageAppProfileNeeds(input: {
 	surfacePermissionOf: (name: string) => SurfacePermission | null
 	capabilityEntries: ReadonlyArray<CapabilitySetEntry>
 	importedPackages: ReadonlyArray<{ packageId: string; label: string }>
+	readFolders?: PackageAppReadFolders
 }): Array<PackageAppProfileNeed> {
 	const needs: Array<PackageAppProfileNeed> = []
 	for (const name of input.capabilities) {
@@ -136,6 +142,15 @@ export function packageAppProfileNeeds(input: {
 			label: `package ${imported.label}`,
 		})
 	}
+	for (const [id, folder] of input.readFolders ?? []) {
+		needs.push({
+			resourceType: 'file',
+			resourceId: id,
+			orgId: input.orgId,
+			permissions: ['file:read'],
+			label: packageAppFolderLabel(id, folder.name),
+		})
+	}
 	return needs
 }
 
@@ -157,6 +172,7 @@ export type PackageAppProfileMissing = {
 export function resolvePackageAppProfileNeeds(input: {
 	needs: ReadonlyArray<PackageAppProfileNeed>
 	publisherAccess: EffectivePermissions
+	readFolders?: PackageAppReadFolders
 }): {
 	grants: Array<RequestedProfileGrant>
 	missing: Array<PackageAppProfileMissing>
@@ -193,9 +209,16 @@ export function resolvePackageAppProfileNeeds(input: {
 			label: need.label,
 		} as OrgResource
 		for (const permission of need.permissions) {
-			if (
-				checkPermission(input.publisherAccess, permission, resource).allowed
-			) {
+			const allowed =
+				need.resourceType === 'file'
+					? permission === 'file:read' &&
+						canReadPackageAppFolder(
+							input.readFolders,
+							input.publisherAccess,
+							need.resourceId,
+						)
+					: checkPermission(input.publisherAccess, permission, resource).allowed
+			if (allowed) {
 				add(need.resourceType, need.resourceId, permission)
 			} else {
 				missing.push({ label: need.label, permission })
@@ -241,20 +264,35 @@ export function packageAppProfileGrantsMissing(input: {
 	grants: ReadonlyArray<RequestedProfileGrant>
 	access: EffectivePermissions
 	labelPrefix?: string
+	readFolders?: PackageAppReadFolders
 }): Array<PackageAppProfileMissing> {
 	const missing: Array<PackageAppProfileMissing> = []
 	for (const grant of input.grants) {
-		const label = `${input.labelPrefix ?? ''}${grant.resourceType} ${grant.resourceId}`
+		const resourceLabel =
+			grant.resourceType === 'file'
+				? packageAppFolderLabel(
+						grant.resourceId,
+						input.readFolders?.get(grant.resourceId)?.name,
+					)
+				: `${grant.resourceType} ${grant.resourceId}`
+		const label = `${input.labelPrefix ?? ''}${resourceLabel}`
 		for (const permission of grant.permissions) {
 			const allowed =
 				grant.resourceType === 'org'
 					? checkOrgWide(input.access, permission).allowed
-					: checkPermission(input.access, permission, {
-							type: grant.resourceType,
-							id: grant.resourceId,
-							orgId: input.orgId as OwnerId,
-							label,
-						} as OrgResource).allowed
+					: grant.resourceType === 'file'
+						? permission === 'file:read' &&
+							canReadPackageAppFolder(
+								input.readFolders,
+								input.access,
+								grant.resourceId,
+							)
+						: checkPermission(input.access, permission, {
+								type: grant.resourceType,
+								id: grant.resourceId,
+								orgId: input.orgId as OwnerId,
+								label,
+							} as OrgResource).allowed
 			if (!allowed) missing.push({ label, permission })
 		}
 	}
@@ -792,6 +830,30 @@ export async function loadPackageAppProfileSiteRole(input: {
 
 const appProfileGrantScope =
 	"org_id = ? AND subject_type = 'profile' AND subject_id = ?"
+
+export async function removeUndeclaredPackageAppFolderGrants(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+	readFolders: PackageAppReadFolders
+	now: string
+}) {
+	const ids = [...input.readFolders.keys()]
+	await input.db
+		.prepare(
+			`UPDATE grants SET deleted_at = ?, updated_at = ?
+			 WHERE ${appProfileGrantScope} AND resource_type = 'file' AND deleted_at IS NULL
+			 AND resource_id NOT IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(
+			input.now,
+			input.now,
+			input.orgId,
+			input.profileId,
+			JSON.stringify(ids),
+		)
+		.run()
+}
 
 async function loadAppProfileGrantRows(input: {
 	db: D1Database

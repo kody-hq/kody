@@ -459,7 +459,7 @@ export function buildWaitingItems(
 			id: `app-access-approval:${app.id}`,
 			kind: 'app-access-approval',
 			title: `${app.name} waits for you to approve its access`,
-			why: 'Kody could not check statically what its latest version calls, so the access it asks for beyond what it already has waits for approval. Until then, its calls that need that access fail.',
+			why: 'The latest version asks for new app access that requires approval. Until then, its calls that need that access fail.',
 			who: 'you',
 			doLabel: 'Review and approve',
 			href: routes.communityPackageApproveCapabilities.href({

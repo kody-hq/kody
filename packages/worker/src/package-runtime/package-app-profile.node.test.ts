@@ -2,6 +2,8 @@ import type * as RepoModule from '#worker/package-registry/repo.ts'
 import type * as ComputePackageCapabilitySetModule from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import type { FileMetadata } from '#universal/files.ts'
+import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import {
 	auditEventSummaries,
 	logAuditEventSpy,
@@ -11,17 +13,25 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import {
+	authorizeSurface,
 	checkPermission,
 	computeEffectivePermissions,
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
+import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import { isMcpCallerError } from '#worker/errors/caller-error.ts'
+import { getFile } from '#worker/files/service.ts'
+import { loadFileAncestors } from '#worker/files/tree-access.ts'
 import { assertTriggeredRunCanAccessSiteCapability } from '#worker/mcp/capabilities/triggered-site-access.ts'
 import { defineCapability } from '#worker/mcp/capabilities/define-capability.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import {
+	getPackageAppDefinitionSchema,
+	type AuthoredPackageJson,
+} from '#worker/package-registry/types.ts'
 import {
 	grantPackageToProfile,
 	listPackageProfileGrants,
@@ -54,6 +64,7 @@ import {
 } from './package-app-profile.ts'
 import {
 	applyApprovedPackageAppProfileGrants,
+	reconcilePackageAppProfile,
 	scanPackageAppForProfile,
 } from './package-app-profile-publish.ts'
 
@@ -167,6 +178,191 @@ function appManifest(capabilities: Array<string>) {
 }
 
 const noPackages = async () => null
+
+test('a clean private app needs owner approval for folder access, which tracks live Files ancestry', async () => {
+	consoleError.mockImplementation(() => {})
+	const t = await setup()
+	savedApp.hasApp = true
+	const files = new Map<string, FileMetadata>()
+	const add = (
+		name: string,
+		parentId?: string,
+		mediaType = workspaceDirectoryMediaType,
+	) => {
+		const id = crypto.randomUUID()
+		files.set(id, {
+			id,
+			name,
+			parentId,
+			mediaType,
+			revisionId: null,
+			createdAt: now,
+			updatedAt: now,
+			revisions: [],
+		})
+		return id
+	}
+	const root = add('Projects')
+	const folder = add('Reports', root)
+	const other = add('Archive', root)
+	const looseFile = add('memo.txt', root, 'text/plain')
+	const store = {
+		ancestors: async (_orgId: string, id: string) => [
+			...(
+				await loadFileAncestors(async (key) => files.get(key) ?? null, id)
+			).values(),
+		],
+		read: async (_orgId: string, id: string) => ({
+			...files.get(id),
+			content: 'report',
+		}),
+	}
+	Object.assign(t.env, {
+		FILE_STORE: { idFromName: (name: string) => name, get: () => store },
+		FILES_COLLABORATION_ENABLED: 'false',
+	})
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: t.scope,
+		personId: t.member,
+	})
+	const publish = (commit: string, ids: Array<string>) =>
+		reconcilePackageAppProfile({
+			env: t.env,
+			source: {
+				id: 'source-1',
+				user_id: t.orgId,
+				entity_id: t.scope.packageId,
+				manifest_path: 'package.json',
+				source_root: '',
+			},
+			publishedCommit: commit,
+			publisherId: t.member,
+			files: {
+				'package.json': JSON.stringify({
+					...appManifest(['fileGet']),
+					kody: {
+						description: 'Board.',
+						app: {
+							entry: 'src/index.ts',
+							capabilities: ['fileGet'],
+							files: {
+								readFolders: ids.map((id) => ({ id, name: 'Author hint' })),
+							},
+						},
+					},
+				}),
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async (id) => kody.fileGet({ file_id: id })",
+			},
+			baseUrl: 'https://example.com',
+		})
+	const approve = (commit: string, approver = t.owner) =>
+		applyApprovedPackageAppProfileGrants({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit,
+			approvedByUserId: approver,
+		})
+	const held = async (profileId: string) =>
+		(
+			await loadProfileGrants(t.db, { orgId: t.orgId, profileIds: [profileId] })
+		).get(profileId) ?? []
+
+	expect(await publish('missing-access', [folder])).toMatchObject({
+		status: 'missing',
+		missing: [
+			{
+				permission: 'file:read',
+				label: expect.stringContaining('Projects / Reports'),
+			},
+		],
+	})
+	t.sqlite
+		.prepare(
+			`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+		 VALUES ('publisher-file-grant', ?, 'file', ?, 'user', ?, ?, ?, ?)`,
+		)
+		.run(t.orgId, root, t.member, t.owner, now, now)
+	t.sqlite.exec(
+		"INSERT INTO grant_permissions (grant_id, permission) VALUES ('publisher-file-grant', 'file:read')",
+	)
+	await bumpAccessEpochStatement(t.db, t.orgId).run()
+	expect(await publish('not-a-folder', [looseFile])).toMatchObject({
+		status: 'missing',
+	})
+	expect(await publish('missing-folder', [crypto.randomUUID()])).toMatchObject({
+		status: 'missing',
+	})
+
+	const first = await publish('first', [folder, folder])
+	expect(first).toMatchObject({
+		status: 'needs-approval',
+		reasons: [expect.stringContaining('Projects / Reports')],
+	})
+	if (first.status !== 'needs-approval') throw new Error('expected a review')
+	const { profileId } = first
+	expect(await held(profileId)).toEqual([])
+	expect(await approve('first', t.member)).toMatchObject({ status: 'missing' })
+	expect(await held(profileId)).toEqual([])
+	expect(await approve('first')).toEqual({ status: 'granted', added: 1 })
+	expect(await held(profileId)).toMatchObject([
+		{ resourceType: 'file', resourceId: folder, permissions: ['file:read'] },
+	])
+
+	const runsAs = await t.runsAs()
+	if (runsAs.status !== 'ready') throw new Error('expected a ready app')
+	await authorizeSurface({ env: t.env, request: runsAs.request }, 'file:read')
+	const ctx = {
+		env: t.env,
+		callerContext: {
+			user: { userId: runsAs.personId },
+			request: runsAs.request,
+		},
+	} as CapabilityContext
+	const late = add('late.txt', folder, 'text/plain')
+	const nested = add('Nested', folder)
+	const descendant = add('nested.txt', nested, 'text/plain')
+	const restricted = add('private.txt', folder, 'text/plain')
+	files.set(restricted, { ...files.get(restricted)!, accessMode: 'restricted' })
+	await expect(getFile(ctx, late)).resolves.toMatchObject({
+		file: { id: late, content: 'report' },
+	})
+	await expect(getFile(ctx, descendant)).resolves.toMatchObject({
+		file: { id: descendant },
+	})
+	await expect(getFile(ctx, restricted)).rejects.toThrow(/file:read/)
+	await expect(getFile(ctx, looseFile)).rejects.toThrow(/file:read/)
+	files.set(nested, { ...files.get(nested)!, accessMode: 'restricted' })
+	await expect(getFile(ctx, descendant)).rejects.toThrow(/file:read/)
+
+	expect(await publish('republished', [folder])).toMatchObject({
+		status: 'granted',
+		added: 0,
+	})
+	expect(await held(profileId)).toMatchObject([{ resourceId: folder }])
+	expect(await publish('new-folder', [other])).toMatchObject({
+		status: 'needs-approval',
+		reasons: [expect.stringContaining('Projects / Archive')],
+	})
+	expect(await held(profileId)).toEqual([])
+	expect(await approve('new-folder')).toEqual({ status: 'granted', added: 1 })
+	expect(await publish('removed', [])).toMatchObject({
+		status: 'granted',
+		added: 0,
+	})
+	expect(await held(profileId)).toEqual([])
+})
+
+test('the app manifest rejects a folder path in place of its ID', () => {
+	expect(
+		getPackageAppDefinitionSchema().safeParse({
+			entry: 'src/index.ts',
+			files: { readFolders: [{ id: 'Projects/Reports' }] },
+		}).success,
+	).toBe(false)
+})
 
 test('a clean scan names the declared capabilities the app calls', async () => {
 	expect(
