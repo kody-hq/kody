@@ -14,7 +14,7 @@ import { RetryableInboundStorageError } from './email-raw-mime-store.ts'
 const inboundStorageRetryTtlSeconds = 5 * 24 * 60 * 60
 
 /** The first deferral of an email. The sender is expected to redeliver it. */
-export class FirstInboundStorageDeferralError extends RetryableInboundStorageError {
+class FirstInboundStorageDeferralError extends RetryableInboundStorageError {
 	override name = 'FirstInboundStorageDeferralError'
 }
 
