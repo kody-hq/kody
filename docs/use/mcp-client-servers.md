@@ -33,6 +33,28 @@ rotation shares one exchange. Reconnect tries refresh first. Reauthorization
 clears stale token state and callback replay reuses the first result. Kody emits
 `mcp.server.disconnected` when it parks a connection that was ready.
 
+## Check what a server can do
+
+Some connections in **Integrations** request a specific set of permissions.
+Compare the list on Kody's confirmation screen with the provider's request.
+Cancel if the provider asks for more. You can see the requested and granted
+permissions in the server details after signing in. A tool can appear in the
+list even if you didn't grant permission to use it.
+
+For a custom connection, you can supply `oauthScopes` to `mcpServerAdd`. Use the
+exact names the provider offers. For example, with a provider that advertises
+both permissions, `["tasks:read", "tasks:create"]` requests access to read and
+create tasks. Include `offline_access` only when the provider offers it and your
+workflow needs it. Leave out `bearerToken`.
+
+Check `mcpServerList` for `oauthScopes.requested` and `oauthScopes.granted`. A
+null grant means Kody has no verified permissions to show. If the provider omits
+permissions on the first grant or reports extra access, Kody refuses to save the
+new token. Check and revoke unwanted access at the provider, including after a
+failed sign-in. Use a new server name to change the request. Reconnecting
+retains the original list. Leaving out `oauthScopes` uses the server's normal
+sign-in flow.
+
 ## Lock a server to a package
 
 See [Lock an MCP server to a package](../guides/locked-mcp-server.md) for

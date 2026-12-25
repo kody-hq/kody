@@ -96,6 +96,12 @@ import {
 	writeMcpOAuthAttemptIdentity,
 	type McpOAuthAttemptActor,
 } from './oauth-attempt.ts'
+import {
+	mcpOAuthScopeLimitKey,
+	mcpOAuthScopeSummary,
+	mcpOAuthScopesSchema,
+	readMcpOAuthScopeLimit,
+} from './oauth-scopes.ts'
 import { assertCallbackIssuerMatchesDiscovery } from './oauth-issuer-endpoints.ts'
 import { extractMcpServerIdFromOAuthState } from './oauth-state.ts'
 import {
@@ -121,6 +127,7 @@ import {
 	type McpServerConnectionEvent,
 } from './connection-episodes.ts'
 import type {
+	McpHubAddServer,
 	McpHubConnectResult,
 	McpHubOAuthClientChange,
 	McpClientHubReadSnapshot,
@@ -591,6 +598,7 @@ class McpClientHubBase extends DurableObject<Env> {
 			instructions: connection?.instructions ?? null,
 			tools,
 			oauthClientId: this.preRegisteredClientIds.get(row.id) ?? null,
+			oauthScopes: this.tokenPresence.get(row.id)?.oauthScopes,
 		}
 	}
 
@@ -625,22 +633,37 @@ class McpClientHubBase extends DurableObject<Env> {
 	 * result is `state: "authenticating"` with an `authUrl` the user must
 	 * open; `handleOAuthCallback` completes the flow.
 	 */
-	async addServer(input: {
-		serverId: string
-		name: string
-		url: string
-		callbackUrl: string
-		actor?: McpOAuthAttemptActor | null
-		/**
-		 * Optional static request headers (for example Authorization: Bearer …).
-		 * Persisted in the Agents SDK `server_options` blob alongside the server
-		 * row; never returned in snapshots.
-		 */
-		headers?: Record<string, string>
-	}): Promise<McpHubConnectResult> {
+	async addServer(input: McpHubAddServer): Promise<McpHubConnectResult> {
+		return this.registerServer(input, null)
+	}
+	/** Use a dedicated RPC so older workers cannot silently drop a scope limit. */
+	async addScopedServer(
+		input: McpHubAddServer & { oauthScopes: Array<string> },
+	): Promise<McpHubConnectResult> {
+		if (input.headers)
+			throw new Error('Choose either OAuth permissions or a static credential.')
+		return this.registerServer(
+			input,
+			mcpOAuthScopesSchema.parse(input.oauthScopes),
+		)
+	}
+
+	private async registerServer(
+		input: McpHubAddServer,
+		limit: Array<string> | null,
+	): Promise<McpHubConnectResult> {
 		await this.ensureRestored()
 		return this.withOAuthActor(input.actor, () =>
 			this.serializeServerOperation(input.serverId, async () => {
+				// Never replace an existing grant or its policy in place.
+				const scopeKey = mcpOAuthScopeLimitKey(input.serverId)
+				if (
+					(limit &&
+						this.manager.listServers().some((s) => s.id === input.serverId)) ||
+					(await this.ctx.storage.get(scopeKey)) !== undefined
+				)
+					throw new Error('Use a new server to change OAuth permissions.')
+				if (limit) await this.ctx.storage.put(scopeKey, limit)
 				await this.forgetLegacyHandshakeFallback(input.serverId)
 				this.clearIncompleteDiscoverStamp(input.serverId)
 				this.tokenPresence.delete(input.serverId)
@@ -776,6 +799,7 @@ class McpClientHubBase extends DurableObject<Env> {
 				mcpOAuthRefreshTokenStorageKey(input.serverId),
 				mcpOAuthRefreshGrantOmittedStorageKey(input.serverId),
 				mcpPreRegisteredOAuthClientStorageKey(input.serverId),
+				mcpOAuthScopeLimitKey(input.serverId),
 				mcpOAuthAttemptStorageKey(input.serverId),
 				mcpOAuthAttemptVerifiedStorageKey(input.serverId),
 			])
@@ -914,11 +938,17 @@ class McpClientHubBase extends DurableObject<Env> {
 		if (!row?.auth_url || !URL.canParse(row.auth_url)) return null
 		if (this.connectionStateFor(row.id) !== 'authenticating') return null
 		const preRegistered = await this.readSealedPreRegisteredOAuthClient(row.id)
+		const limit = await readMcpOAuthScopeLimit(this.ctx.storage, row.id)
+		if (limit) {
+			const scopes = new URL(row.auth_url).searchParams.getAll('scope')
+			if (scopes.length !== 1 || scopes[0] !== limit.join(' ')) return null
+		}
 		return {
 			serverId: row.id,
 			name: row.name,
 			serverUrl: row.server_url,
 			authorizationUrl: row.auth_url,
+			...(limit ? { oauthScopes: limit } : {}),
 			clientMode: resolveMcpOAuthClientMode({
 				authorizationUrl: row.auth_url,
 				callbackUrl: row.callback_url,
@@ -2399,7 +2429,14 @@ class McpClientHubBase extends DurableObject<Env> {
 		}
 		if (typeof tokensFn === 'function') {
 			try {
-				presence = readMcpOAuthTokenPresence(await tokensFn.call(authProvider))
+				const tokens = await tokensFn.call(authProvider)
+				presence = readMcpOAuthTokenPresence(tokens)
+				const limit = await readMcpOAuthScopeLimit(
+					this.ctx.storage,
+					serverId,
+					authProvider,
+				)
+				if (limit) presence.oauthScopes = mcpOAuthScopeSummary(limit, tokens)
 			} catch (error) {
 				reportHandledError('read-token-presence-tokens', error)
 				presence = { hasAccessToken: false, hasRefreshToken: false }

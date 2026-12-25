@@ -19,6 +19,7 @@ export function HostedMcpSetup(props: {
 	currentHref: string
 	existingHref: string | null
 	nameTaken: boolean
+	alternateName?: string
 	busy: boolean
 	error: string | null
 	onAdd: () => void
@@ -49,10 +50,17 @@ export function HostedMcpSetup(props: {
 					</p>
 				) : (
 					<Stack gap="sm">
+						{props.alternateName ? (
+							<p css={descriptionCss}>
+								“{preset.name}” is already in use. Kody will add “
+								{props.alternateName}” with the reviewed permissions and leave
+								your existing server unchanged.
+							</p>
+						) : null}
 						<p css={descriptionCss}>
 							After adding the server, choose{' '}
-							<strong>Authorize {preset.name}</strong> to sign in and review
-							permissions.
+							<strong>Authorize {props.alternateName ?? preset.name}</strong> to
+							sign in and review permissions.
 						</p>
 						<p css={descriptionCss}>
 							By default, authorized tools are available to every package and

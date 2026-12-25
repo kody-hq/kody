@@ -256,16 +256,19 @@ async function handleAddAction(input: {
 	url: string
 	bearerToken?: string
 	hostedRevision?: number
+	hostedName?: string
 	request: Request
 }) {
+	let oauthScopes: Array<string> | undefined
 	// An old tab can still show a retired URL or an earlier permission notice.
-	if (input.hostedRevision !== undefined) {
+	if (input.hostedRevision !== undefined || input.hostedName !== undefined) {
 		const current = await getPublishedHostedMcpPreset(
 			input.env.APP_DB,
-			input.name,
+			input.hostedName ?? input.name,
 		)
 		if (
 			!current ||
+			(input.name !== current.name && !current.oauthScopes) ||
 			current.url !== input.url ||
 			current.revision !== input.hostedRevision ||
 			input.bearerToken !== undefined
@@ -279,12 +282,15 @@ async function handleAddAction(input: {
 				409,
 			)
 		}
+		// The exact reviewed list comes from the directory, never a form field.
+		oauthScopes = current.oauthScopes
 	}
 	const bearerToken = input.bearerToken?.trim()
 	const added = await callCapabilityAsWebsite(input, mcpServerAddCapability, {
 		name: input.name.trim(),
 		url: input.url.trim(),
 		...(bearerToken ? { bearerToken } : {}),
+		...(oauthScopes ? { oauthScopes } : {}),
 	})
 	return operationResult({
 		ok: true as const,

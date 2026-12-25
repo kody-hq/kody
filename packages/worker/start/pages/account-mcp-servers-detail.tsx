@@ -396,6 +396,28 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 									? `${server.toolCount} discovered`
 									: 'Available once connected',
 					},
+					...(server.oauthScopes
+						? [
+								{
+									label: 'Requested permissions',
+									value: (
+										<code css={mcpCodeCss}>
+											{server.oauthScopes.requested.join(', ')}
+										</code>
+									),
+								},
+								{
+									label: 'Granted permissions',
+									value: server.oauthScopes.granted ? (
+										<code css={mcpCodeCss}>
+											{server.oauthScopes.granted.join(', ')}
+										</code>
+									) : (
+										'No verified grant'
+									),
+								},
+							]
+						: []),
 				]}
 			/>
 

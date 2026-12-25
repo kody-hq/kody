@@ -2,6 +2,7 @@ import {
 	buildMcpServerLastError,
 	sanitizePublicUrl,
 } from './oauth-settle-error.ts'
+import type { McpOAuthScopeSummary } from '@kody-internal/shared/mcp-servers.ts'
 import type { McpServerLastError } from './types.ts'
 
 export const mcpOAuthTokenRecoveryStoragePrefix = 'mcp-oauth-token-recovery/'
@@ -10,6 +11,7 @@ const mcpOAuthRefreshGrantOmittedStoragePrefix =
 	'mcp-oauth-refresh-grant-omitted/'
 
 export type McpOAuthTokenPresence = {
+	oauthScopes?: McpOAuthScopeSummary
 	hasAccessToken: boolean
 	hasRefreshToken: boolean
 }

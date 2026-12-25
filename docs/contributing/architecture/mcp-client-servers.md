@@ -66,23 +66,52 @@ event.
    public HTTPS `url`, a plain language `description` and `visibility: "draft"`.
    Omit `expectedRevision` only for a new entry. Include the permission and cost
    risks in the description. Keep credentials, signed URLs and
-   workspace-specific data out of this table.
+   workspace-specific data out of this table. For providers that report granted
+   scopes, set the optional `oauthScopes` list and explain the requested actions
+   in the description.
 2. Confirm distribution rights. In an isolated workspace, add the exact address
-   as a custom server. Restrict **Usage** to the reviewed package. Check
-   cancellation, consent, an actual task with synthetic data, removal and
-   provider revocation. A tool list alone cannot verify access.
-3. Read back the draft. Send those same four fields with
-   `visibility: "published"` and `expectedRevision` set to the draft revision. A
-   stale revision or a change to the reviewed text or address fails. To withdraw
-   or edit a listing, save a draft with the current revision. This leaves saved
-   servers and grants intact.
+   as a custom server with the same `oauthScopes` in `mcpServerAdd`. Restrict
+   **Usage** to the reviewed package. Check cancellation, consent, an actual
+   task with synthetic data, removal and provider revocation. A tool list alone
+   cannot verify access.
+3. Read back the draft. Send the same fields, including the exact permission
+   list in the same order, with `visibility: "published"` and `expectedRevision`
+   set to the draft revision. A stale revision or a change to the reviewed text
+   or address fails. To withdraw or edit a listing, save a draft with the
+   current revision. This leaves saved servers and grants intact.
 
 Integrations includes published entries in its deferred catalog read. The setup
 page looks up the requested name and checks the exact URL. It opens an existing
-server for the same address or warns about a conflicting name. Before adding a
-listed server, the website rechecks the address and revision and rejects a
-static bearer token. Custom setup remains available separately. Listing and
+server for the same address. For a listing with a permission limit, it checks
+that the saved request matches before offering to open that server. A name
+collision can use a separate local name while keeping the reviewed listing.
+Before adding a listed server, the website rechecks the address and revision,
+loads the permission list from D1 and rejects static credentials. Listing and
 publishing never contact a provider or grant access.
+
+### Optional permissions on hosted servers
+
+`addScopedServer` uses a distinct hub method so an older worker cannot silently
+ignore the request. The hub stores the public names with the server ID. They
+survive restarts, reconnects and workspace transfers. A different permission
+request needs a new server. Removing a server deletes its list. Existing
+listings and connections without a list continue to use SDK discovery.
+
+The MCP SDK can select every protected-resource scope or use a challenge, then
+add `offline_access`. The registration fetch wrapper narrows Kody's dynamic
+client registration at the discovered endpoint. The redirect hook checks the
+same selection for every client mode. Both require the SDK's offer to contain
+each requested permission. The consent page checks the pending URL and displays
+the requested names. A provider can still present additional choices on its own
+screen.
+
+The first token response must explicitly report a nonempty subset. A renewal can
+narrow that grant. An omitted renewal scope retains the last grant. An
+unexpected permission rejects the new response before persistence. The summary
+reports only known identifiers. These checks rely on the provider's report and
+do not constrain tool discovery or prove what individual tools can do. Check the
+real operation, limit package access, and verify revocation at the provider
+separately.
 
 ## OAuth flow
 

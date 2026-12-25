@@ -20,6 +20,7 @@ export function projectMcpReadSnapshot(
 			instructions: server.instructions,
 			tools: server.tools,
 			oauthClientId: server.oauthClientId,
+			oauthScopes: server.oauthScopes,
 		})),
 	}
 }

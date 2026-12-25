@@ -60,6 +60,37 @@ test.each([preset])(
 	},
 )
 
+test('a limited listing never opens a broader connection or loses permissions to a name conflict', () => {
+	const request = { ...preset, oauthScopes: ['lists:read'] }
+	const broad = {
+		...saved,
+		name: request.name,
+		oauthScopes: { requested: ['lists:read', 'publish'] },
+	}
+	const taken = { ...custom, name: request.name + '-2' }
+	expect(resolveHostedMcpSetup(request, request, [broad, taken])).toMatchObject(
+		{ alternateName: 'checklists-3', existingId: null, nameTaken: false },
+	)
+	expect(resolveHostedMcpSetup(request, request, [saved])).toMatchObject({
+		existingId: null,
+		nameTaken: false,
+	})
+	const limited = {
+		...saved,
+		id: 'precise',
+		oauthScopes: { requested: ['lists:read'] },
+	}
+	expect(
+		resolveHostedMcpSetup(request, request, [broad, taken, limited])
+			?.existingId,
+	).toBe('precise')
+	const long = { ...request, name: 'a'.repeat(64) }
+	expect(
+		resolveHostedMcpSetup(long, long, [{ ...broad, name: long.name }])
+			?.alternateName,
+	).toBe('a'.repeat(62) + '-2')
+})
+
 test('open an existing endpoint even under a different name and never replace a custom server', () => {
 	expect(resolveHostedMcpSetup(preset, preset, [custom, saved])).toEqual({
 		preset,

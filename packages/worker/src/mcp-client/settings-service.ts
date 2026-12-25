@@ -33,6 +33,7 @@ import {
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import { mcpOAuthScopesSchema } from './oauth-scopes.ts'
 import { mcpOAuthAttemptActorFromIds } from './oauth-attempt.ts'
 import { scheduleMcpServerFaviconFill } from './mcp-server-favicon.ts'
 import { deleteMcpServerLogoAsset } from './mcp-server-logo.ts'
@@ -230,6 +231,7 @@ export async function addMcpServer(input: {
 	 * D1 — only forwarded into the hub DO's Agents SDK server options.
 	 */
 	bearerToken?: string | null
+	oauthScopes?: Array<string>
 	waitUntil?: (promise: Promise<unknown>) => void
 	audit: OrgAuditWriter | null
 }): Promise<{
@@ -248,6 +250,16 @@ export async function addMcpServer(input: {
 		)
 	}
 	const headers = mcpServerAuthorizationHeaders(tokenValidation.authorization)
+	if (input.oauthScopes !== undefined) {
+		if (headers)
+			throw new McpCallerError(
+				'Choose either OAuth permissions or a static credential.',
+			)
+		if (!mcpOAuthScopesSchema.safeParse(input.oauthScopes).success)
+			throw new McpCallerError(
+				'Provide a non-empty list of distinct OAuth permission names.',
+			)
+	}
 	const existing = await getMcpServerSettingRowByName({
 		db: input.env.APP_DB,
 		userId: input.userId,
@@ -279,6 +291,10 @@ export async function addMcpServer(input: {
 		env: input.env,
 		userId: input.userId,
 	})
+	const rollback = () =>
+		hub
+			.removeServer({ serverId: row.id })
+			.catch((error) => reportHandledError('mcp-server-add-rollback', error))
 	let connection: McpServerConnectResult
 	try {
 		connection = await hub.addServer({
@@ -291,8 +307,11 @@ export async function addMcpServer(input: {
 				personId: input.personId,
 			}),
 			...(headers ? { headers } : {}),
+			...(input.oauthScopes ? { oauthScopes: input.oauthScopes } : {}),
 		})
 	} catch (error) {
+		// A rejected registration can already have written its scope limit.
+		if (input.oauthScopes) await rollback()
 		const message = getErrorMessage(error)
 		throw new Error(`Unable to connect to MCP server: ${message}`)
 	}
@@ -302,7 +321,7 @@ export async function addMcpServer(input: {
 		// Roll back the hub registration so a failed insert does not leave
 		// orphaned connection state (or OAuth data) with no D1 record to
 		// manage it.
-		await hub.removeServer({ serverId: row.id }).catch(() => {})
+		await rollback()
 		throw error
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })

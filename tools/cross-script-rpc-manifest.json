@@ -940,8 +940,11 @@
 		},
 		"packages/worker/src/platform-worker.ts:McpClientHub": {
 			"ackConnectionEvents": ["(eventIds: Array<string>): Promise<void>"],
+			"addScopedServer": [
+				"(input: McpHubAddServer & { oauthScopes: Array<string>; }): Promise<McpHubConnectResult> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult, packages/worker/src/mcp-client/types.ts:McpHubAddServer */"
+			],
 			"addServer": [
-				"(input: { serverId: string; name: string; url: string; callbackUrl: string; actor?: McpOAuthAttemptActor | null; headers?: Record<string, string>; }): Promise<McpHubConnectResult> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult, packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor */"
+				"(input: McpHubAddServer): Promise<McpHubConnectResult> /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult, packages/worker/src/mcp-client/types.ts:McpHubAddServer */"
 			],
 			"bindOAuthAttemptActor": [
 				"(input: { serverId: string; actor: McpOAuthAttemptActor; }): Promise<{ ok: boolean; }> /* resolves: packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor */"
@@ -2528,6 +2531,9 @@
 		"packages/shared/src/mcp-servers.ts:McpOAuthClientMode": [
 			"export type McpOAuthClientMode = 'cimd' | 'dcr' | 'pre-registered';"
 		],
+		"packages/shared/src/mcp-servers.ts:McpOAuthScopeSummary": [
+			"export type McpOAuthScopeSummary = {\n    requested: Array<string>;\n    granted: Array<string> | null;\n};"
+		],
 		"packages/shared/src/org-permissions.ts:CreatePermission": [
 			"type CreatePermission = `${(typeof creatableResourceTypes)[number]}:create` | 'chat:dm'; /* resolves: typeof packages/shared/src/org-permissions.ts:creatableResourceTypes */"
 		],
@@ -3203,6 +3209,9 @@
 		"packages/worker/src/mcp-client/types.ts:McpClientHubReadSnapshot": [
 			"export type McpClientHubReadSnapshot = {\n    servers: Array<McpServerReadSnapshot>;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerReadSnapshot */"
 		],
+		"packages/worker/src/mcp-client/types.ts:McpHubAddServer": [
+			"export type McpHubAddServer = {\n    serverId: string;\n    name: string;\n    url: string;\n    callbackUrl: string;\n    actor?: McpOAuthAttemptActor | null;\n    headers?: Record<string, string>;\n}; /* resolves: packages/worker/src/mcp-client/oauth-attempt.ts:McpOAuthAttemptActor */"
+		],
 		"packages/worker/src/mcp-client/types.ts:McpHubConnectResult": [
 			"export type McpHubConnectResult = {\n    serverId: string;\n    state: McpServerConnectionState;\n    authUrl: string | null;\n    error: string | null;\n    toolCount: number;\n    lastError?: McpServerLastError | null;\n    hasRefreshToken?: boolean;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerConnectionState, packages/worker/src/mcp-client/types.ts:McpServerLastError */"
 		],
@@ -3210,7 +3219,7 @@
 			"export type McpHubOAuthClientChange = {\n    changed: boolean;\n    previousClientId: string | null;\n    connection: McpHubConnectResult;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpHubConnectResult */"
 		],
 		"packages/worker/src/mcp-client/types.ts:McpHubServerSnapshot": [
-			"export type McpHubServerSnapshot = {\n    serverId: string;\n    name: string;\n    url: string;\n    state: McpServerConnectionState;\n    authUrl: string | null;\n    error: string | null;\n    lastError?: McpServerLastError | null;\n    hasRefreshToken?: boolean;\n    instructions: string | null;\n    tools: Array<McpServerToolDescriptor>;\n    oauthClientId?: string | null;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerConnectionState, packages/worker/src/mcp-client/types.ts:McpServerLastError, packages/worker/src/mcp-client/types.ts:McpServerToolDescriptor */"
+			"export type McpHubServerSnapshot = {\n    serverId: string;\n    name: string;\n    url: string;\n    state: McpServerConnectionState;\n    authUrl: string | null;\n    error: string | null;\n    lastError?: McpServerLastError | null;\n    hasRefreshToken?: boolean;\n    instructions: string | null;\n    tools: Array<McpServerToolDescriptor>;\n    oauthClientId?: string | null;\n    oauthScopes?: McpOAuthScopeSummary;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerConnectionState, packages/worker/src/mcp-client/types.ts:McpServerLastError, packages/worker/src/mcp-client/types.ts:McpServerToolDescriptor, packages/shared/src/mcp-servers.ts:McpOAuthScopeSummary */"
 		],
 		"packages/worker/src/mcp-client/types.ts:McpHubSnapshot": [
 			"export type McpHubSnapshot = {\n    servers: Array<McpHubServerSnapshot>;\n    connectionEvents?: Array<McpServerConnectionEvent>;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpHubServerSnapshot, packages/worker/src/mcp-client/connection-episodes.ts:McpServerConnectionEvent */"
@@ -3228,7 +3237,7 @@
 			"export type McpServerOAuthCallbackOutcome = {\n    serverId: string | null;\n    authSuccess: boolean;\n    authError: string | null;\n    serverName: string | null;\n    authorizationNeeded: boolean;\n    lastError: McpServerLastError | null;\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerLastError */"
 		],
 		"packages/worker/src/mcp-client/types.ts:McpServerPendingAuthorization": [
-			"export type McpServerPendingAuthorization = {\n    serverId: string;\n    name: string;\n    serverUrl: string;\n    authorizationUrl: string;\n    clientMode: McpOAuthClientMode;\n}; /* resolves: packages/shared/src/mcp-servers.ts:McpOAuthClientMode */"
+			"export type McpServerPendingAuthorization = {\n    serverId: string;\n    name: string;\n    serverUrl: string;\n    authorizationUrl: string;\n    clientMode: McpOAuthClientMode;\n    oauthScopes?: Array<string>;\n}; /* resolves: packages/shared/src/mcp-servers.ts:McpOAuthClientMode */"
 		],
 		"packages/worker/src/mcp-client/types.ts:McpServerReadSnapshot": [
 			"export type McpServerReadSnapshot = Omit<McpServerSnapshot, 'state'> & {\n    state: McpServerSnapshot['state'] | 'unknown';\n}; /* resolves: packages/worker/src/mcp-client/types.ts:McpServerSnapshot, packages/worker/src/mcp-client/types.ts:McpServerSnapshot */"

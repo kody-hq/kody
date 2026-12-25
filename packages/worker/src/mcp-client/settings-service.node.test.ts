@@ -236,6 +236,39 @@ test('addMcpServer refuses a private address as McpCallerError without contactin
 	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
 })
 
+test('a limited sign-in is exclusive with static credentials and failed setup removes its new server', async () => {
+	const input = {
+		env,
+		userId: ownerIdFromStored('user-1'),
+		name: 'lists',
+		url: 'https://lists.example/mcp',
+		baseUrl: 'https://kody.codes',
+		audit: null,
+		oauthScopes: ['lists:read'],
+	}
+	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
+	mockModule.hubClient.addServer.mockClear()
+	mockModule.hubClient.removeServer.mockResolvedValueOnce(undefined)
+	await expect(
+		addMcpServer({ ...input, bearerToken: 'sample' }),
+	).rejects.toThrow(McpCallerError)
+	await expect(addMcpServer({ ...input, oauthScopes: [] })).rejects.toThrow(
+		McpCallerError,
+	)
+	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
+	mockModule.hubClient.addServer.mockRejectedValueOnce(
+		new Error('registration failed'),
+	)
+	await expect(addMcpServer(input)).rejects.toThrow(/registration failed/)
+	expect(mockModule.hubClient.addServer).toHaveBeenCalledWith(
+		expect.objectContaining({ oauthScopes: input.oauthScopes }),
+	)
+	const newId = mockModule.hubClient.addServer.mock.calls[0]![0].serverId
+	expect(mockModule.hubClient.removeServer).toHaveBeenCalledWith({
+		serverId: newId,
+	})
+})
+
 test('addMcpServer keeps connection failures as plain Errors for Sentry', async () => {
 	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
 	mockModule.hubClient.addServer.mockRejectedValueOnce(

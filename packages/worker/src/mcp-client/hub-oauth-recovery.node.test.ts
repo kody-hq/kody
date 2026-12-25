@@ -1,4 +1,5 @@
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
+import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
 import { outboundMcpVersionNegotiation } from './reconnect.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -500,6 +501,53 @@ function addServer(hub: Hub, input: { name?: string; url?: string } = {}) {
 		callbackUrl,
 	})
 }
+
+test('the hub keeps a scoped registration through reconnect and refuses a different consent URL', async () => {
+	const { hub, manager, values } = createHub()
+	manager.connectBehavior = 'oauth'
+	const input = {
+		serverId: 'server-1',
+		url: 'https://lists.example/mcp',
+		name: 'lists',
+		callbackUrl,
+		oauthScopes: ['lists:read', 'lists:create'],
+	}
+	const key = mcpOAuthScopeLimitKey(input.serverId)
+	await expect(
+		hub.addScopedServer({
+			...input,
+			headers: { Authorization: 'Bearer test' },
+		}),
+	).rejects.toThrow(/static credential/)
+	expect(values.has(key)).toBe(false)
+	await hub.addScopedServer(input)
+	expect(values.get(key)).toEqual(input.oauthScopes)
+	await expect(
+		hub.addScopedServer({ ...input, oauthScopes: ['publish'] }),
+	).rejects.toThrow(/new server/)
+	await expect(addServer(hub)).rejects.toThrow(/new server/)
+	const read = () => hub.readPendingAuthorization({ serverId: input.serverId })
+	const row = manager.rows[0]!
+	const url = row.auth_url!
+	for (const suffix of [
+		'',
+		'&scope=publish',
+		'&scope=lists:read+lists:create&scope=publish',
+	]) {
+		row.auth_url = url + suffix
+		expect(await read()).toBeNull()
+	}
+	row.auth_url = url + '&scope=lists:read+lists:create'
+	expect(await read()).toMatchObject({ oauthScopes: input.oauthScopes })
+	expect((await hub.getSnapshot()).servers[0]?.oauthScopes).toEqual({
+		requested: input.oauthScopes,
+		granted: null,
+	})
+	await reconnect(hub)
+	expect(values.get(key)).toEqual(input.oauthScopes)
+	await hub.removeServer({ serverId: input.serverId })
+	expect(values.has(key)).toBe(false)
+})
 
 function acceptCallback(manager: FakeManager) {
 	manager.callbackMatches = true
