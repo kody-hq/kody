@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
+import { updateRunningRunRecordMetadata } from '#worker/run-records/service.ts'
 import { ExecutionContextError } from './errors.ts'
 import {
 	type ExecuteRoutingArgs,
@@ -134,6 +135,18 @@ export async function routeExecuteForCaller(input: {
 				apiUrl: input.callerContext.baseUrl,
 				waitMs: input.waitMs,
 				signal: input.signal,
+				onRoutingUpdate: async (metadata) => {
+					const runRecord = input.runRecord
+					if (!runRecord) return
+					runRecord.context.metadata = {
+						...runRecord.context.metadata,
+						executionContext: metadata,
+					}
+					await updateRunningRunRecordMetadata({
+						env: input.env,
+						handle: runRecord,
+					})
+				},
 			}),
 	)
 }

@@ -64,6 +64,17 @@ function usePlayerHasKeyboard(
 	)
 }
 
+export function releaseMedia(node: HTMLMediaElement) {
+	if (!node.paused) node.pause()
+	// Release buffered private media and stop live requests on removal.
+	// Strict Mode can reattach the very same element before this runs.
+	queueMicrotask(() => {
+		if (node.isConnected) return
+		node.removeAttribute('src')
+		node.load()
+	})
+}
+
 type MediaPlayerProps = {
 	src: string
 	name: string
@@ -73,6 +84,7 @@ type MediaPlayerProps = {
 	primary?: boolean
 	maxVideoHeight?: number | string
 	mediaRef?: RefObject<HTMLMediaElement | null>
+	onExpand?: (video: HTMLMediaElement) => void
 	playFromRef?: Ref<(ms: number) => Promise<void>>
 	fallback?: ReactNode
 	renderExtras?: (state: {
@@ -93,6 +105,7 @@ export function MediaPlayer({
 	primary = false,
 	maxVideoHeight = primary ? '65vh' : 'min(40dvh, 360px)',
 	mediaRef,
+	onExpand,
 	playFromRef,
 	fallback,
 	renderExtras,
@@ -115,14 +128,7 @@ export function MediaPlayer({
 			return () => {
 				media.current = null
 				if (mediaRef) mediaRef.current = null
-				if (!node.paused) node.pause()
-				// Release buffered private media and stop live requests on removal.
-				// Strict Mode can reattach the very same element before this runs.
-				queueMicrotask(() => {
-					if (node.isConnected) return
-					node.removeAttribute('src')
-					node.load()
-				})
+				releaseMedia(node)
 			}
 		},
 		[mediaRef],
@@ -368,7 +374,15 @@ export function MediaPlayer({
 				playsInline={!audio}
 				preload={primary && !live ? 'metadata' : 'none'}
 				poster={!primary && !audio ? playPoster : undefined}
-				onClick={!primary && !audio ? togglePlayback : undefined}
+				onClick={
+					primary || audio
+						? undefined
+						: (event) => {
+								if (onExpand && !player.current?.matches(':fullscreen'))
+									onExpand(event.currentTarget)
+								else togglePlayback()
+							}
+				}
 				onError={() => {
 					setFailed(true)
 					setPlaying(false)

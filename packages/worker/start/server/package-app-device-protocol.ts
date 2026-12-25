@@ -23,6 +23,7 @@ export async function packageAppDeviceSignInDocument<T>({
 	if (result instanceof Response) return result
 	setResponseHeader('Cache-Control', 'private, no-store')
 	setResponseHeader('Referrer-Policy', 'no-referrer')
+	setResponseHeader('Vary', 'Accept')
 	if (result.pending) {
 		// A plain HTTP refresh keeps checking without any page JavaScript.
 		const { packageAppDeviceRefreshSeconds } =

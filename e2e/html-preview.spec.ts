@@ -1,7 +1,11 @@
 import { test, expect } from '@playwright/test'
+import { build } from 'esbuild'
+import { resolve } from 'node:path'
 import {
 	htmlPreviewCsp,
 	htmlPreviewBootstrap,
+	htmlPreviewPath,
+	htmlPreviewPermissions,
 	resolveFolderPreviewFile,
 } from '../packages/worker/universal/html-preview.ts'
 import { workspaceDirectoryMediaType } from '../packages/worker/universal/workspace-media-types.ts'
@@ -931,12 +935,17 @@ test('HTML previews render immediately while slow images load progressively', as
 	// HTML and stylesheet must render before slow.png resolves
 	await expect(doc.locator('#heading')).toHaveText('Preview ready immediately')
 	await expect(doc.locator('#heading')).toHaveCSS('color', 'rgb(10, 20, 30)')
-	// Fast image arrives while slow image is still pending
+	// Fast image arrives while slow image is still pending with a transparent placeholder
+	await expect(doc.locator('#fast')).toHaveAttribute('src', /^blob:/)
 	await expect(doc.locator('#fast')).toHaveJSProperty('naturalWidth', 1)
-	await expect(doc.locator('#slow')).toHaveJSProperty('naturalWidth', 0)
+	await expect(doc.locator('#slow')).toHaveAttribute(
+		'src',
+		/^data:image\/svg\+xml,/,
+	)
 
 	// Releasing slow.png swaps it into the already-rendered document
 	releaseSlow()
+	await expect(doc.locator('#slow')).toHaveAttribute('src', /^blob:/)
 	await expect(doc.locator('#slow')).toHaveJSProperty('naturalWidth', 1)
 	expect(requests).toEqual([
 		'https://preview.test/',
@@ -1102,4 +1111,363 @@ test('HTML previews respect loading="lazy" until scrolled into view', async ({
 		'https://preview.test/',
 		'https://preview.test/wrapper',
 	])
+})
+
+test('HTML previews render neutral transparent placeholders for pending lazy images, srcset, and picture without hiding failed loads', async ({
+	page,
+}) => {
+	const content = `<!doctype html><html><body style="margin:0">
+		<a id="jump" href="#gallery">Jump to gallery</a>
+		<div style="height: 3000px">Spacer</div>
+		<section id="gallery">
+			<img id="lazy-sized" loading="lazy" src="lazy-sized.png" alt="Sized lazy screenshot" width="240" height="120" style="display:block">
+			<img id="lazy-unsized" loading="lazy" src="lazy-unsized.png" alt="Unsized lazy screenshot" style="display:block">
+			<img id="lazy-srcset" loading="lazy" srcset="srcset-1x.png 1x, srcset-2x.png 2x" alt="Srcset lazy screenshot" width="160" height="80" style="display:block">
+			<picture>
+				<source id="pic-source" srcset="pic-source.png 1x">
+				<img id="lazy-picture-nosrc" loading="lazy" alt="Picture source only" width="180" height="90" style="display:block">
+			</picture>
+			<img id="missing-src" loading="lazy" src="missing.png" alt="Missing screenshot" width="120" height="60" style="display:block">
+			<img id="missing-srcset" loading="lazy" srcset="missing-srcset.png 1x" alt="Missing srcset screenshot" width="120" height="60" style="display:block">
+			<picture>
+				<source id="missing-pic-source" srcset="missing-pic.png 1x">
+				<img id="missing-picture" loading="lazy" alt="Missing picture screenshot" width="120" height="60" style="display:block">
+			</picture>
+		</section>
+		<pre id="load-log"></pre>
+		<script>
+			const log = [];
+			document.getElementById('lazy-sized').addEventListener('load', (event) => {
+				log.push(event.currentTarget.getAttribute('src')?.slice(0, 5) ?? '');
+				document.getElementById('load-log').textContent = JSON.stringify(log);
+			}, { once: true });
+		</script>
+	</body></html>`
+
+	const requested: Array<string> = []
+	let releaseAssets!: () => void
+	const assetGate = new Promise<void>((resolve) => {
+		releaseAssets = resolve
+	})
+	await page.exposeFunction(
+		'readPlaceholderFixtureAsset',
+		async (path: string) => {
+			requested.push(path)
+			await assetGate
+			if (path.startsWith('missing')) return null
+			return { mediaType: 'image/png', bytes: oneByOnePngBytes }
+		},
+	)
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<!doctype html><iframe title="preview" sandbox="allow-scripts" src="/wrapper" style="width:600px;height:600px;border:0"></iframe><script>
+				const frame = document.querySelector('iframe');
+				addEventListener('message', async (event) => {
+					const {type, id, path} = event.data;
+					if (event.source !== frame.contentWindow || event.origin !== 'null' || type !== 'kody-preview-asset') return;
+					const result = await readPlaceholderFixtureAsset(path);
+					const bytes = result ? Uint8Array.from(result.bytes).buffer : undefined;
+					event.source.postMessage({type:'kody-preview-asset-response', id, ok: !!result, bytes, mediaType: result?.mediaType}, '*', bytes ? [bytes] : []);
+				});
+				frame.addEventListener('load', () => {
+					frame.contentWindow.postMessage({type:'kody-html-preview',hasAssets:true,content:${JSON.stringify(content).replaceAll('<', '\\u003c')}}, '*');
+				});
+				</script>`,
+			})
+		}
+		if (url === 'https://preview.test/wrapper') {
+			return route.fulfill({
+				contentType: 'text/html',
+				headers: { 'Content-Security-Policy': htmlPreviewCsp },
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		await route.fulfill({ body: 'unexpected network request' })
+	})
+	await page.goto('https://preview.test/')
+	const doc = page
+		.frameLocator('iframe[title="preview"]')
+		.frameLocator('iframe')
+
+	await expect(doc.locator('#jump')).toBeVisible()
+	await page.waitForTimeout(150)
+	expect(requested).toEqual([])
+
+	const expectedImages = [
+		['lazy-sized', 'Sized lazy screenshot', 240, 120],
+		['lazy-unsized', 'Unsized lazy screenshot', 1, 1],
+		['lazy-srcset', 'Srcset lazy screenshot', 160, 80],
+		['lazy-picture-nosrc', 'Picture source only', 180, 90],
+		['missing-src', 'Missing screenshot', 120, 60],
+		['missing-srcset', 'Missing srcset screenshot', 120, 60],
+		['missing-picture', 'Missing picture screenshot', 120, 60],
+	] as const
+
+	// Phase 1: While offscreen, every lazy image has a transparent SVG placeholder src,
+	// preserves its declared dimensions, and keeps accessible alt text.
+	for (const [id, alt] of expectedImages) {
+		const img = doc.locator(`#${id}`)
+		await expect(img).toHaveAttribute('src', /^data:image\/svg\+xml,/)
+		await expect(img).toHaveAttribute('alt', alt)
+		await expect(doc.getByRole('img', { name: alt, exact: true })).toHaveCount(
+			1,
+		)
+	}
+	const sizedBoxOffscreen = await doc.locator('#lazy-sized').boundingBox()
+	expect(sizedBoxOffscreen).toMatchObject({ width: 240, height: 120 })
+
+	// Phase 2: Scroll to the gallery while asset reads are still in flight.
+	// Every image decodes its transparent SVG placeholder (not broken, exact size, no alt flash).
+	await doc.locator('#jump').click()
+	for (const [id, alt, width, height] of expectedImages) {
+		const img = doc.locator(`#${id}`)
+		await expect(img).toHaveAttribute('src', /^data:image\/svg\+xml,/)
+		await expect(img).toHaveAttribute('alt', alt)
+		await expect(img).toHaveJSProperty('complete', true)
+		await expect(img).toHaveJSProperty('naturalWidth', width)
+		await expect(img).toHaveJSProperty('naturalHeight', height)
+	}
+	const sizedBoxPending = await doc.locator('#lazy-sized').boundingBox()
+	expect(sizedBoxPending).toMatchObject({ width: 240, height: 120 })
+	// Transparent placeholder decode must not fire page load listeners
+	await expect(doc.locator('#load-log')).toHaveText('')
+
+	// Phase 3: Release asset reads. Valid images swap to blob URLs with no layout jump;
+	// missing images genuinely fail instead of staying on the transparent placeholder.
+	releaseAssets()
+
+	// Valid images swap to blob URLs and render with no layout jump on sized elements
+	await expect(doc.locator('#lazy-sized')).toHaveAttribute('src', /^blob:/)
+	await expect(doc.locator('#lazy-sized')).toHaveJSProperty('naturalWidth', 1)
+	await expect(doc.locator('#load-log')).toHaveText('["blob:"]')
+	const sizedBoxAfter = await doc.locator('#lazy-sized').boundingBox()
+	expect(sizedBoxAfter).toMatchObject({ width: 240, height: 120 })
+
+	await expect(doc.locator('#lazy-unsized')).toHaveAttribute('src', /^blob:/)
+	await expect(doc.locator('#lazy-unsized')).toHaveJSProperty('naturalWidth', 1)
+
+	await expect(doc.locator('#lazy-srcset')).toHaveAttribute('srcset', /blob:/)
+	await expect(doc.locator('#lazy-srcset')).not.toHaveAttribute('src')
+	await expect(doc.locator('#lazy-srcset')).toHaveJSProperty('naturalWidth', 1)
+
+	await expect(doc.locator('#pic-source')).toHaveAttribute('srcset', /blob:/)
+	await expect(doc.locator('#lazy-picture-nosrc')).not.toHaveAttribute('src')
+	await expect(doc.locator('#lazy-picture-nosrc')).toHaveJSProperty(
+		'naturalWidth',
+		1,
+	)
+
+	// Genuinely failed images must not stay on the transparent placeholder
+	await expect(doc.locator('#missing-src')).toHaveAttribute(
+		'src',
+		'missing.png',
+	)
+	await expect(doc.locator('#missing-src')).toHaveJSProperty('complete', true)
+	await expect(doc.locator('#missing-src')).toHaveJSProperty('naturalWidth', 0)
+
+	await expect(doc.locator('#missing-srcset')).toHaveAttribute(
+		'srcset',
+		'missing-srcset.png 1x',
+	)
+	await expect(doc.locator('#missing-srcset')).not.toHaveAttribute('src')
+	await expect(doc.locator('#missing-srcset')).toHaveJSProperty(
+		'complete',
+		true,
+	)
+	await expect(doc.locator('#missing-srcset')).toHaveJSProperty(
+		'naturalWidth',
+		0,
+	)
+
+	await expect(doc.locator('#missing-pic-source')).toHaveAttribute(
+		'srcset',
+		'missing-pic.png 1x',
+	)
+	await expect(doc.locator('#missing-picture')).not.toHaveAttribute('src')
+	await expect(doc.locator('#missing-picture')).toHaveJSProperty(
+		'complete',
+		true,
+	)
+	await expect(doc.locator('#missing-picture')).toHaveJSProperty(
+		'naturalWidth',
+		0,
+	)
+})
+
+test('HtmlPreview preserves scroll position and DOM state when external link confirmation opens, cancels, or confirms', async ({
+	page,
+}) => {
+	const content = `<!doctype html><html><body style="margin:0"><div style="height:2400px">Top</div><a id="ext" href="https://example.com/">Example</a><div style="height:400px">Bottom</div><script>document.body.setAttribute('data-init', String(Math.random()));</script></body></html>`
+	const bundled = await build({
+		stdin: {
+			contents: `import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { HtmlPreview } from './packages/worker/start/pages/file-viewers/html-file-viewer.tsx';
+const content = ${JSON.stringify(content)};
+createRoot(document.getElementById('root')).render(
+	<div style={{ height: '600px', display: 'flex', flexDirection: 'column' }}>
+		<HtmlPreview content={content} orgSlug="jane" inline={false} fill={true} />
+	</div>,
+);`,
+			resolveDir: process.cwd(),
+			loader: 'tsx',
+		},
+		bundle: true,
+		write: false,
+		platform: 'browser',
+		format: 'iife',
+		jsx: 'automatic',
+		jsxImportSource: '@emotion/react',
+		alias: {
+			'#universal': resolve('packages/worker/universal'),
+			react: resolve('node_modules/@tanstack/redact/dist/react/index.js'),
+			'react-dom/client': resolve(
+				'node_modules/@tanstack/redact/dist/dom/client.js',
+			),
+			'react-dom': resolve('node_modules/@tanstack/redact/dist/dom/index.js'),
+			'react/jsx-runtime': resolve(
+				'node_modules/@tanstack/redact/dist/react/jsx-runtime.js',
+			),
+		},
+		define: {
+			'process.env.NODE_ENV': '"production"',
+			'import.meta.env.BASE_URL': '"/"',
+		},
+		plugins: [
+			{
+				name: 'html-preview-stubs',
+				setup(builder) {
+					builder.onResolve(
+						{ filter: /@tanstack\/react-router|site-link\.tsx$/ },
+						(args) => ({ path: args.path, namespace: 'stub' }),
+					)
+					builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
+						loader: 'tsx',
+						resolveDir: process.cwd(),
+						contents: args.path.includes('react-router')
+							? `export function useRouter(){return{navigate:({href})=>location.href=href}}`
+							: `export function SiteLink({href,children,reloadDocument,...props}){return <a href={href} {...props}>{children}</a>}`,
+					}))
+				},
+			},
+		],
+	})
+	const previewPath = htmlPreviewPath('jane')
+	let wrapperFetches = 0
+	await page.context().route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url === 'https://preview.test/') {
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				body: '<!doctype html><html><body style="margin:0"><div id="root"></div><script src="/app.js"></script></body></html>',
+			})
+		}
+		if (url === 'https://preview.test/app.js') {
+			return route.fulfill({
+				contentType: 'application/javascript; charset=utf-8',
+				body: bundled.outputFiles[0]!.text,
+			})
+		}
+		if (url === `https://preview.test${previewPath}`) {
+			wrapperFetches++
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				headers: {
+					'Content-Security-Policy': htmlPreviewCsp,
+					'Permissions-Policy': htmlPreviewPermissions,
+				},
+				body: htmlPreviewBootstrap('https://preview.test'),
+			})
+		}
+		if (url === 'https://example.com/') {
+			return route.fulfill({
+				contentType: 'text/html; charset=utf-8',
+				body: '<!doctype html><pre id="info"></pre><script>document.getElementById("info").textContent = JSON.stringify({ opener: window.opener === null, referrer: document.referrer });</script>',
+			})
+		}
+		await route.abort()
+	})
+
+	await page.goto('https://preview.test/')
+	const outerFrame = page.locator('iframe[title="HTML preview"]')
+	await expect(outerFrame).toHaveAttribute('sandbox', 'allow-scripts')
+	await expect(outerFrame).toHaveAttribute('referrerpolicy', 'no-referrer')
+
+	const inner = outerFrame
+		.contentFrame()
+		.frameLocator('iframe[title="Interactive HTML document"]')
+	await expect(inner.locator('#ext')).toBeVisible()
+	const initialState = await inner.locator('body').evaluate((body) => {
+		body.setAttribute('data-runtime', 'alive')
+		return body.getAttribute('data-init')
+	})
+	expect(initialState).toBeTruthy()
+
+	await inner.locator('#ext').scrollIntoViewIfNeeded()
+	const scrolledY = await inner.locator('body').evaluate(() => window.scrollY)
+	expect(scrolledY).toBeGreaterThan(1000)
+
+	// Open confirmation bar: preview must not reload or jump to top
+	await inner.locator('#ext').click()
+	const confirmation = page.getByRole('region', {
+		name: 'External link confirmation',
+	})
+	await expect(confirmation).toBeVisible()
+	await expect(confirmation).toContainText('https://example.com/')
+	await page.waitForTimeout(200)
+	expect(wrapperFetches).toBe(1)
+	const afterOpen = await inner.locator('body').evaluate((body) => ({
+		init: body.getAttribute('data-init'),
+		runtime: body.getAttribute('data-runtime'),
+		scrollY: window.scrollY,
+	}))
+	expect(afterOpen).toEqual({
+		init: initialState,
+		runtime: 'alive',
+		scrollY: scrolledY,
+	})
+
+	// Cancel confirmation bar: preview must not reload or jump to top
+	await confirmation.getByRole('button', { name: 'Cancel' }).click()
+	await expect(confirmation).toBeHidden()
+	await page.waitForTimeout(200)
+	expect(wrapperFetches).toBe(1)
+	const afterCancel = await inner.locator('body').evaluate((body) => ({
+		init: body.getAttribute('data-init'),
+		runtime: body.getAttribute('data-runtime'),
+		scrollY: window.scrollY,
+	}))
+	expect(afterCancel).toEqual({
+		init: initialState,
+		runtime: 'alive',
+		scrollY: scrolledY,
+	})
+
+	// Open again and confirm: popup opens safely and preview does not reload or jump to top
+	await inner.locator('#ext').click()
+	await expect(confirmation).toBeVisible()
+	const popupPromise = page.waitForEvent('popup')
+	await confirmation.getByRole('link', { name: 'Open in new tab' }).click()
+	const popup = await popupPromise
+	await popup.waitForLoadState('domcontentloaded')
+	await expect(popup.locator('#info')).toHaveText(
+		JSON.stringify({ opener: true, referrer: '' }),
+	)
+	await popup.close()
+	await expect(confirmation).toBeHidden()
+	await page.waitForTimeout(200)
+	expect(wrapperFetches).toBe(1)
+	const afterConfirm = await inner.locator('body').evaluate((body) => ({
+		init: body.getAttribute('data-init'),
+		runtime: body.getAttribute('data-runtime'),
+		scrollY: window.scrollY,
+	}))
+	expect(afterConfirm).toEqual({
+		init: initialState,
+		runtime: 'alive',
+		scrollY: scrolledY,
+	})
 })

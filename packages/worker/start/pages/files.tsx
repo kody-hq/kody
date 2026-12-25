@@ -5,6 +5,7 @@ import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.ts
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
+import { useFileStorageUsage } from './file-storage-usage.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
@@ -105,9 +106,9 @@ import {
 	withLatestFileMetadata,
 } from '../files-query.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
-	loadFilesPage,
+	type loadFilesPage,
 	saveFile,
 	importWorkspacePowerPoint,
 	appendWorkbookSheet,
@@ -351,7 +352,6 @@ export function FilesPage({
 	const dragDepth = useRef(0)
 	const [explorerVisible, setExplorerVisible] = useState(true)
 	const [storageOpen, setStorageOpen] = useState(false)
-	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const refresh = usePageInvalidation(filesPageResources)
 	const refreshAccess = usePageInvalidation(filesAccessResources)
@@ -359,26 +359,14 @@ export function FilesPage({
 		refetchType: 'none',
 		restartPendingReads: true,
 	})
-	const storageUsage = useQuery({
-		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
-		queryFn: async () => {
-			const page = await loadFilesPage({ data: { orgSlug: data.orgSlug } })
-			if (!page.enabled) throw new Error('Files is off for this account.')
-			return page.storage
-		},
-		initialData: data.storage,
-		enabled: false,
-		meta: { actorKey },
+	const storage = useFileStorageUsage({
+		actorKey,
+		orgSlug: data.orgSlug,
+		loaded: data.storage,
 	})
-	useExternalInstanceSync(() => {
-		queryClient.setQueryData(
-			['file-storage-usage', actorKey, data.orgSlug],
-			data.storage,
-		)
-	}, [queryClient, actorKey, data.orgSlug, data.storage])
 	const storageControls = embedded ? undefined : (
 		<WorkspaceStorageControls
-			usage={storageUsage.data}
+			usage={storage.usage}
 			writesEnabled={data.writes_enabled}
 			onOpenSettings={
 				data.canManageStorage ? () => setStorageOpen(true) : undefined
@@ -3145,7 +3133,7 @@ export function FilesPage({
 												revisionId={selected.file.revisionId!}
 												onVersionChange={() => {
 													if (binary) void refresh()
-													else void storageUsage.refetch()
+													else storage.refreshAfterEdit()
 												}}
 												title={documentTitle}
 												pageChildren={

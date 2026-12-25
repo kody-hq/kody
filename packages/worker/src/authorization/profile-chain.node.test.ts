@@ -456,7 +456,7 @@ test('a profile credential denial names the profile and the credential by name',
 	expect(denied.allowed).toBe(false)
 	if (denied.allowed) return
 	expect(denied.error.message).toBe(
-		'Profile "helper" was not granted secret:use on credential "notes-api-key". The person it acts for can grant it under Agent profiles (/account/profiles) or with accessGrant (resource_type "credential", subject_type "profile", subject_id the profile id).',
+		'Profile "helper" was not granted secret:use on credential "notes-api-key". The person it acts for can grant it under Agent profiles (/account/profiles) or with accessGrant (resource_type "credential", subject_type "profile", subject_id "prf_helper").',
 	)
 	expect(denied.error.mintScopes).toBeNull()
 
@@ -507,4 +507,91 @@ test('a profile denial on a token that also lacks the scope says both', () => {
 			'This token is also not scoped for secret:use',
 		)
 	}
+})
+
+test.each([
+	['file:read', 'file', false],
+	['file:create', 'org', true],
+	['package:read', 'package', true],
+	['secret:use', 'credential', true],
+	['integration:read', 'credential', false],
+	['job:read', 'job', false],
+] as const)(
+	'surface denial for %s points at %s (not org for resource-family permissions) and includes the profile id',
+	(permission, expectedResourceType, offersProfilesPage) => {
+		const effective = access({
+			inactive: null,
+			layers: [layer('helper', true, {})],
+		})
+		const denied = checkPermission(effective, permission)
+		expect(denied.allowed).toBe(false)
+		if (denied.allowed) return
+		expect(denied.error.code).toBe('profile_grant')
+		expect(denied.error.message).toContain(
+			`resource_type "${expectedResourceType}"`,
+		)
+		expect(denied.error.message).toContain('subject_id "prf_helper"')
+		if (offersProfilesPage) {
+			expect(denied.error.message).toContain('/account/profiles')
+		} else {
+			expect(denied.error.message).not.toContain('/account/profiles')
+		}
+		if (expectedResourceType !== 'org') {
+			expect(denied.error.message).toContain(
+				`resource_id the ${expectedResourceType} ID`,
+			)
+		}
+	},
+)
+
+test('package app profile denial identifies the profile id and does not point at /account/profiles or accessGrant', () => {
+	const effective = access({
+		inactive: null,
+		layers: [
+			{
+				...layer('app pkg-1 2026-12-12T17:29:36.265Z', true, {}),
+				id: 'prf_app_123',
+				packageAppId: 'pkg-1',
+			},
+		],
+	})
+	const fileDenied = checkPermission(effective, 'file:read')
+	expect(fileDenied.allowed).toBe(false)
+	if (!fileDenied.allowed) {
+		expect(fileDenied.error.code).toBe('profile_grant')
+		expect(fileDenied.error.message).toContain('prf_app_123')
+		expect(fileDenied.error.message).toContain('was not granted file:read')
+		expect(fileDenied.error.message).toContain(
+			'profiles cannot hold org-wide file:read',
+		)
+		expect(fileDenied.error.message).not.toContain('/account/profiles')
+		expect(fileDenied.error.message).not.toContain('accessGrant')
+	}
+
+	const orgDenied = checkPermission(effective, 'org:read')
+	expect(orgDenied.allowed).toBe(false)
+	if (!orgDenied.allowed) {
+		expect(orgDenied.error.code).toBe('profile_grant')
+		expect(orgDenied.error.message).toContain('prf_app_123')
+		expect(orgDenied.error.message).toContain('was not granted org:read')
+		expect(orgDenied.error.message).not.toContain('/account/profiles')
+		expect(orgDenied.error.message).not.toContain('accessGrant')
+	}
+})
+
+test('org-wide denial for a non-org-level permission does not suggest a single-resource grant', () => {
+	const effective = access({
+		inactive: null,
+		layers: [layer('helper', true, { 'package:pkg-1': ['package:read'] })],
+	})
+	const denied = checkOrgWide(effective, 'package:write')
+	expect(denied.allowed).toBe(false)
+	if (denied.allowed) return
+	expect(denied.error.code).toBe('profile_grant')
+	expect(denied.error.message).toContain('prf_helper')
+	expect(denied.error.message).toContain(
+		'cannot use package:write across this org',
+	)
+	expect(denied.error.message).not.toContain('accessGrant')
+	expect(denied.error.message).not.toContain('/account/profiles')
 })

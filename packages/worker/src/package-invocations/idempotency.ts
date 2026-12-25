@@ -30,6 +30,9 @@ function markStoredResponseAsReplayed(
 	return {
 		status: response.status,
 		body,
+		...(response.executionContext
+			? { executionContext: response.executionContext }
+			: {}),
 	} satisfies PackageInvocationStoredResponse
 }
 

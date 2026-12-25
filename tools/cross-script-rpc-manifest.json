@@ -1664,6 +1664,9 @@
 			"activateCollaboration": [
 				"(ownerId: OwnerId, fileId: string): Promise<void> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
+			"ancestors": [
+				"(ownerId: OwnerId, fileId: string): Promise<{ id: string; name: string; mediaType: string; revisionId: string | null; createdAt: string; updatedAt: string; revisions: { id: string; bytes: number; sha256: string; createdAt: string; author: string; storageId?: string | undefined; collaborationBytes?: number | undefined; collaborationSha256?: string | undefined; }[]; encoding?: \"utf8\" | \"base64\" | undefined; parentId?: string | undefined; metadataVersion?: number | undefined; collaboration?: boolean | undefined; headVersion?: string | undefined; headBytes?: number | undefined; accessMode?: \"inherit\" | \"restricted\" | undefined; trashedAt?: string | undefined; historyCursor?: string | null | undefined; revisionCount?: number | undefined; }[]> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
 			"assetSettings": [
 				"(ownerId: OwnerId, fileId: string): Promise<FileAssetSettings | null> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
@@ -1807,7 +1810,7 @@
 			],
 			"fetch": ["(request: Request): Promise<Response>"],
 			"flushForRead": [
-				"(request: RequestContext, fileId: string): Promise<void> /* resolves: packages/shared/src/request-context.ts:RequestContext */"
+				"(request: RequestContext, fileId: string): Promise<boolean> /* resolves: packages/shared/src/request-context.ts:RequestContext */"
 			],
 			"issueAudienceTicket": [
 				"(subscription: AudienceSubscription, knownRevision?: string): Promise<`${string}-${string}-${string}-${string}-${string}`> /* resolves: packages/worker/src/files/room.ts:AudienceSubscription */"
@@ -2658,7 +2661,7 @@
 			"export type ProfileChainAccess = {\n    inactive: {\n        id: string;\n        name: string;\n        self: boolean;\n        reason: 'revoked' | 'expired';\n    } | null;\n    layers: ReadonlyArray<ProfileChainLayer>;\n}; /* resolves: packages/worker/src/authorization/authorize.ts:ProfileChainLayer */"
 		],
 		"packages/worker/src/authorization/authorize.ts:ProfileChainLayer": [
-			"export type ProfileChainLayer = {\n    id: string;\n    name: string;\n    self: boolean;\n    orgPermissions: ReadonlySet<OrgPermission>;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
+			"export type ProfileChainLayer = {\n    id: string;\n    name: string;\n    self: boolean;\n    packageAppId?: string | null;\n    orgPermissions: ReadonlySet<OrgPermission>;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
 		],
 		"packages/worker/src/authorization/authorize.ts:SurfacePermission": [
 			"export type SurfacePermission = OrgPermission | 'none' | readonly [\n    OrgPermission,\n    OrgPermission,\n    ...Array<OrgPermission>\n]; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"

@@ -386,6 +386,7 @@ export function HtmlPreview({
 		>
 			{spotCommentsEnabled && (comments?.onComment || spotPins.length > 0) && (
 				<div
+					key="spot-toolbar"
 					css={{
 						display: 'flex',
 						alignItems: 'center',
@@ -426,6 +427,7 @@ export function HtmlPreview({
 			)}
 			{externalUrl && (
 				<div
+					key="external-link-bar"
 					role="region"
 					aria-label="External link confirmation"
 					css={{
@@ -479,6 +481,7 @@ export function HtmlPreview({
 				</div>
 			)}
 			<div
+				key="preview-stage"
 				css={{
 					position: 'relative',
 					width: '100%',
@@ -490,6 +493,7 @@ export function HtmlPreview({
 				}}
 			>
 				<iframe
+					key="preview-frame"
 					ref={frameRef}
 					src={htmlPreviewPath(orgSlug)}
 					onLoad={() => {
@@ -514,6 +518,7 @@ export function HtmlPreview({
 				/>
 				{visiblePositions.length > 0 && (
 					<div
+						key="spot-markers"
 						aria-label="HTML preview comment markers"
 						css={{
 							position: 'absolute',
@@ -551,6 +556,7 @@ export function HtmlPreview({
 				)}
 				{contextSpot && comments?.onComment && (
 					<div
+						key="spot-context-menu"
 						role="region"
 						aria-label="Spot comment actions"
 						css={{

@@ -423,6 +423,11 @@ preview (see the TEST ONLY rule below).
   plus text such as `Ran on build-box (your machine).` or
   `Ran on Kody cloud after build-box was busy.` `runGet` adds `metadata.ranOn`;
   `executionContextRunList` rows carry `{ kind, id, name }` or null.
+  `routeExecute` persists `metadata.executionContext` onto still-running rows
+  when a machine takes or queues a run (and updates if routing moves to cloud),
+  and webhook delivery rows copy `executionContext` from the bound export
+  invocation so `runList`, `runGet`, and `execution_context_id` filtering match
+  both while running and after completion.
 
 **Daemon runs**
 

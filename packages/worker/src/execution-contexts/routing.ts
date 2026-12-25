@@ -573,6 +573,14 @@ export async function routeExecute(input: {
 	 */
 	automationHandler?: AutomationInternalHandler | null
 	automationPackageName?: string | null
+	/**
+	 * Called whenever routing settles on a target (machine takes the run, run is
+	 * queued on an offline/busy context, or routing moves to Kody cloud) so the
+	 * caller's running record reflects where the run is before it finishes.
+	 */
+	onRoutingUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 }): Promise<RoutingOutcome> {
 	const requires = [...new Set(input.args.requires ?? [])]
 	const db = input.env.APP_DB
@@ -635,14 +643,16 @@ export async function routeExecute(input: {
 		id: row?.id ?? null,
 		name: row?.name ?? null,
 		...(row ? { yours: row.operator_user_id === input.request.userId } : {}),
-		attempts,
+		attempts: attempts.map((attempt) => ({ ...attempt })),
 		fellBackToCloud,
 	})
 	const onlyCloud = targets.every((t) => t.kind === 'cloud')
 	if (onlyCloud && targets.length > 0) {
+		const cloudMetadata = attempts.length > 0 ? metadata(null, true) : null
+		if (cloudMetadata) await input.onRoutingUpdate?.(cloudMetadata)
 		return {
 			kind: 'cloud',
-			metadata: attempts.length > 0 ? metadata(null, true) : null,
+			metadata: cloudMetadata,
 		}
 	}
 	const waitUntil = Date.now() + input.waitMs
@@ -673,7 +683,9 @@ export async function routeExecute(input: {
 	let unsettledLoss: (() => Promise<RoutingOutcome>) | null = null
 	for (const [index, target] of targets.entries()) {
 		if (target.kind === 'cloud') {
-			return { kind: 'cloud', metadata: metadata(lastTried, true) }
+			const cloudMetadata = metadata(lastTried, true)
+			await input.onRoutingUpdate?.(cloudMetadata)
+			return { kind: 'cloud', metadata: cloudMetadata }
 		}
 		if (!loaded || Date.now() - loaded.loadedAt > chainLoadMaxAgeMs) {
 			loaded = await loadFrom(index)
@@ -920,6 +932,7 @@ export async function routeExecute(input: {
 		}
 		attempts.push(ranAttempt)
 		const ran = metadata(row, false)
+		await input.onRoutingUpdate?.(ran)
 		const cancel = (reason: EcpCancelReason) =>
 			withDeadline(
 				{ label: 'stub.cancel', timeoutMs: outboundTimeoutMs.durableObject },
@@ -934,7 +947,7 @@ export async function routeExecute(input: {
 				`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
 				'execution_context_lost',
 			),
-			metadata: ran,
+			metadata: metadata(row, false),
 		})
 		let cancelling: Promise<unknown> | null = null
 		const onAbort = () => {
@@ -1072,6 +1085,7 @@ export async function routeExecute(input: {
 					expiresAt: input.queue!.expiresAt,
 				}),
 		)
+		await input.onRoutingUpdate?.(queuedMetadata)
 		return {
 			kind: 'queued',
 			runId: input.runId,
