@@ -344,6 +344,7 @@ export default function FilePermissionsPanel({
 			id: `team:${team.id}`,
 			label: team.name,
 			keywords: ['team'],
+			description: 'Team',
 		})) ?? []),
 		...(options?.members.flatMap((person) => {
 			const label = person.displayName || person.username
@@ -353,6 +354,10 @@ export default function FilePermissionsPanel({
 							id: `user:${person.userId}`,
 							label,
 							keywords: person.username ? [person.username] : [],
+							description:
+								person.username && person.displayName
+									? `@${person.username}`
+									: undefined,
 						},
 					]
 				: []
