@@ -118,7 +118,7 @@ export function anonymousHtmlStaleRefreshEnabled(
 	const now = Date.now()
 	// Workers can drop a read whose request already answered; such a read
 	// never settles, so one older than the interval is started again.
-	if (now - state.startedAt > flagTtlMs) {
+	if (now - state.startedAt >= flagTtlMs) {
 		// Deferred so the read outlives a response that finishes first.
 		void deferWork('anonymous-html-stale-refresh-flag-read-failed', () =>
 			readFlag(db),
@@ -131,7 +131,7 @@ export function anonymousHtmlStaleRefreshEnabled(
 	// from its last good value while that read is out.
 	if (
 		state.pendingSince !== 0 &&
-		now - state.pendingSince > flagReadDeadlineMs
+		now - state.pendingSince >= flagReadDeadlineMs
 	) {
 		return false
 	}

@@ -220,13 +220,13 @@ over 10 seconds, and when the last good read is over 5 minutes old.
 - Turn on: the same call without `rolloutPercent`.
 - Roll back:
   `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
-  An isolate that is serving pages stops within 40 seconds: it starts a read at
-  most 30 seconds after the last one, and a read that fails, or has not answered
-  after 10 seconds, means off. An idle one answers the old way only until the
-  read its next document request starts has landed or has been out for 10
-  seconds, and never later than 5 minutes after the switch. From then on a copy
-  older than 60 seconds is a miss, including copies stored while the flag was
-  on.
+  An isolate that serves pages without a pause stops within 40 seconds: it
+  starts a read 30 seconds after the last one, and a read that fails, or has not
+  answered after 10 seconds, means off. One that serves them less often answers
+  the old way only until the read its next document request starts has landed or
+  has been out for 10 seconds, and never later than 5 minutes after the switch.
+  From then on a copy older than 60 seconds is a miss, including copies stored
+  while the flag was on.
 
 Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
 `MISS` for a visit that arrives 60 to 120 seconds after the copy was rendered,

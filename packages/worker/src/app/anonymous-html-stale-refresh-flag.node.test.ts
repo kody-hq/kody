@@ -148,10 +148,10 @@ test('a read that hangs turns the flag off after 10 seconds, so a rollback reach
 		if (anonymousHtmlStaleRefreshEnabled(db.env, page())) onForSeconds = second
 	}
 	await settled()
-	// The read started at second 31; ten seconds later the answer is off.
-	expect(onForSeconds).toBe(41)
+	// The read started at second 30; at second 40 the answer is off.
+	expect(onForSeconds).toBe(39)
 	// It is started again every 30 seconds, and stays off while none lands.
-	expect(db.reads).toHaveLength(2)
+	expect(db.reads).toHaveLength(3)
 	advance(5)
 	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(false)
 	await settled()
