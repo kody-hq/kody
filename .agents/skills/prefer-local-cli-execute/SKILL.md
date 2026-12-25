@@ -7,8 +7,8 @@ description: >
 
 # Prefer local CLI execute
 
-Use `execute` with Node 22.19+ and the CLI. In this repo, `npm install` prepares
-the workspace CLI. Local CPU is not billed as hosted compute; proxied
+Use `execute` with Node 22.19+ and the CLI. In this repo, `pnpm install`
+prepares the workspace CLI. Local CPU is not billed as hosted compute; proxied
 capabilities still meter. See
 [`guide:local_execute`](../../../docs/guides/local-execute.md).
 

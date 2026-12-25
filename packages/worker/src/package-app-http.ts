@@ -54,7 +54,7 @@ export function fetchRuntimeWorkerRequest(
 			runWithDeferredWork(
 				(promise) => ctx.waitUntil(promise),
 				() =>
-					respondToRuntimeStorageUnavailable(() =>
+					respondToRuntimeStorageUnavailable(request, () =>
 						runWithDynamicWorkerEvaluationBudget(serve),
 					),
 			),

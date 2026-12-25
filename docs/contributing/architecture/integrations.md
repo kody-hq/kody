@@ -83,6 +83,12 @@ Onboarding features an ordered allowlist
 the account catalog shows every discoverable app. Both drop apps already
 connected or whose slug is already a connection name.
 
+For package credential needs, the
+[built-in default lookup](../../../packages/worker/src/integrations/platform-apps.ts)
+considers enabled, published apps for the named provider. It prefers an app
+whose slug matches the provider; otherwise it preselects an app only if there is
+exactly one match.
+
 ### Shared client secret stays server-side
 
 Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
@@ -90,14 +96,16 @@ Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `decryptPlatformOauthClientSecret`, `secrets/crypto.ts`), deliberately outside
 `secret_entries` so no credential reference, and no sandbox code, can reach it.
 
-**Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
-only decrypt accessor. Host-side callers handle refresh
-(`integrationTokenRefresh`), device and browser exchanges, and required
-revocation on disconnect. The browser exchange takes every input from the app
-row, pins `client_id` and drops any caller `client_secret`, so the secret cannot
-be aimed at another token URL. The value never appears in outputs, loader
-payloads or logs; projections (`platform-app-shared.ts`) expose at most
-`hasClientSecret`.
+Host-side refresh, device and browser exchanges, and configured revocation read
+the secret through
+[`getPlatformOauthAppClientSecret`](../../../packages/worker/src/integrations/platform-apps.ts).
+The same module also decrypts it in `renamePlatformOauthApp` to re-encrypt it
+under the new slug. The
+[browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
+uses the registered token URL and client ID and drops any caller-supplied
+`client_secret`. The
+[public app projection](../../../packages/worker/src/mcp/capabilities/integrations/platform-app-shared.ts)
+omits the shared secret and token options.
 
 ### Token request options for built-ins
 
@@ -117,10 +125,15 @@ settings are independent.
   enables an RFC 7009 request on disconnect. Use `body` for form credentials.
   Use `prefer-refresh` when an access token is also acceptable as a fallback.
 
-These paths stay on the token URL’s HTTPS origin. They cannot specify a host,
-query or fragment. No option is read from a connect link, copied into the
-authorization query or sent to the public catalog. Credential requests reject
-redirects. Existing registrations need no changes.
+The
+[path validator and endpoint builder](../../../packages/worker/src/integrations/platform-token-options.ts)
+accept paths without a host, query or fragment and keep the token URL's HTTPS
+origin. The
+[browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
+reads token options from the app registration. It does not follow redirects, and
+neither do [refresh](../../../packages/worker/src/integrations/token-refresh.ts)
+nor [revocation](../../../packages/worker/src/integrations/upstream-revoke.ts)
+requests. These options are optional.
 
 Disconnect removes the connection and its grants in one batch. For configured
 revocation, the batch matches the credential and its OAuth grant version. A
@@ -159,7 +172,9 @@ transfers copy the report with the access token during sync and finalization.
 
 `integrationTokenRefresh` (`refreshIntegrationTokens`,
 `integrations/token-refresh.ts`) resolves refresh token and client secret
-server-side, POSTs the token URL, persists rotations and returns only
+server-side, POSTs to the token URL or the
+[configured same-origin refresh endpoint](../../../packages/worker/src/integrations/oauth-token-exchange.ts),
+persists rotations and returns only
 `{ ok, refreshed, skippedReason, refreshedAt, refreshTokenRotated }`. Platform
 connections must use it; user-lane may. It enforces `requiredHosts` against the
 token host. `integrationSave` cannot add hosts or retarget `tokenUrl` to an

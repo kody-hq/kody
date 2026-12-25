@@ -23,7 +23,7 @@ export function getEnv(env: Env): Env {
 }
 
 /**
- * Real production only. Local `npm run dev` copies production wrangler vars
+ * Real production only. Local `pnpm run dev` copies production wrangler vars
  * (including `SENTRY_ENVIRONMENT=production`) into
  * `wrangler-local-dev.generated.json` but also sets `WRANGLER_IS_LOCAL_DEV=true`,
  * which `isNonProductionRuntime` treats as non-production so a fresh

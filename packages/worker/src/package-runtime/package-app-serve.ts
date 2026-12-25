@@ -541,7 +541,7 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 			cause: input.error.message,
 		})
 	}
-	return resolveRuntimeStorageUnavailable(input.error)
+	return resolveRuntimeStorageUnavailable(input.error, input.request)
 }
 
 type PackageAppFailureKind =
@@ -1716,7 +1716,7 @@ async function servePackageAppRequestWithId(input: {
 			})
 			return attachPackageAppServerTiming(filtered.response, serverTiming)
 		} catch (error) {
-			const unavailable = resolveRuntimeStorageUnavailable(error)
+			const unavailable = resolveRuntimeStorageUnavailable(error, request)
 			if (unavailable) {
 				return attachPackageAppServerTiming(unavailable, serverTiming)
 			}

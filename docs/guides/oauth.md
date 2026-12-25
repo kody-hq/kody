@@ -24,8 +24,10 @@ developer account or pasting a client ID or secret.
 
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
-disconnect**. To revoke the grant at the provider, remove Kody in the provider's
-connected apps settings.
+disconnect**. Some built-in apps also
+[request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
+To end the grant at the provider, remove Kody in the provider's connected apps
+settings.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an
@@ -45,8 +47,7 @@ even if the link specifies a different app.
 For example, a package can declare `provider: "linear"` and use the built-in app
 `linear-platform`. If that name is taken, choose another available name, such as
 [`linear-work`](/connect/oauth?provider=linear-work&platform=linear-platform).
-For a team, append `&org=<destination>` with the workspace slug. Built-in apps
-limit scopes to the app's menu.
+For a team, append `&org=<destination>` with the workspace slug.
 
 For a user-registered app, use
 `/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`. The hosted browser
@@ -170,13 +171,19 @@ When those URLs are unknown, look them up in the provider's official docs before
 building `/connect/oauth`. Verify that every `authorizeUrl` and `tokenUrl`
 belongs to the provider's own domain.
 
-The token endpoint host is always included for host approval. Add more API hosts
-with `allowedHosts` when setting up a connection. For an existing OAuth
-connection, send the **Edit hosts** link from the error or use
+The token endpoint host is included for host approval. For custom OAuth setup,
+add more API hosts with `allowedHosts`. For an existing OAuth connection, send
+the **Edit hosts** link from the error or use
 `/@<org-slug>/-/credentials/<credential-id>#edit-hosts` for that exact
 connection. The `/connect/secrets` host-approval link is only for Keys.
 
 ## Common optional parameters
+
+For built-in apps, use `org` to select the workspace and `loginHint` and
+`scopes` to suggest the login and requested access. The
+[built-in configuration](../../packages/worker/start/connect-oauth-provider-guides.node.test.ts)
+uses the registered setup and filters requested scopes to the app's menu. The
+other setup parameters below apply to custom apps.
 
 | Param                       | Purpose                                                                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

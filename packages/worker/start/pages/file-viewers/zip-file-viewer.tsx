@@ -29,8 +29,10 @@ export default function ZipFileViewer({
 	useExternalInstanceSync(() => {
 		const controller = new AbortController()
 		void fetch(src, { signal: controller.signal })
+			// A dropped connection rejects with the browser's own "Failed to fetch".
+			.catch(() => null)
 			.then(async (response) => {
-				if (!response.ok) throw new Error('Could not load this archive.')
+				if (!response?.ok) throw new Error('Could not load this archive.')
 				const files = zipDirectory(await response.arrayBuffer())
 				if (!controller.signal.aborted) setEntries(files)
 			})

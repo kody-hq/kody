@@ -485,28 +485,42 @@ export class FileRoomClient {
 		} else if (message.type === 'presence')
 			this.presence(message.presence, message.recent)
 		else {
+			const waiting = message.operationId
+				? this.awaiting.get(message.operationId)
+				: undefined
 			if (message.operationId) {
-				this.awaiting
-					.get(message.operationId)
-					?.reject(new Error(message.message))
+				waiting?.reject(new Error(message.message))
 				this.awaiting.delete(message.operationId)
 			}
-			const rejectedDecision = this.pendingComments.some(
-				(command) =>
-					command.operationId === message.operationId &&
-					command.kind === 'decide-suggestion',
+			const rejected = this.pendingComments.find(
+				(command) => command.operationId === message.operationId,
 			)
-			if (rejectedDecision) {
+			if (
+				rejected &&
+				(rejected.kind === 'decide-suggestion' || message.code !== 'forbidden')
+			) {
+				// The room refused this command, so it would fail the same way on
+				// every reconnect. Kept in the queue it holds the file in an error
+				// state, and document edits stop syncing.
 				this.pendingComments = this.pendingComments.filter(
 					(command) => command.operationId !== message.operationId,
 				)
-				this.set({
-					status:
-						this.pending.size || this.pendingComments.length
-							? 'pending'
-							: 'saved',
-					message: '',
-				})
+				// A document edit that failed earlier keeps its own error.
+				if (this.value.status !== 'error' && this.value.status !== 'forbidden')
+					this.set({
+						status:
+							this.pending.size || this.pendingComments.length
+								? 'pending'
+								: 'saved',
+						// Nobody is waiting on a command queued while offline, so say
+						// here that it was dropped.
+						message:
+							waiting ||
+							rejected.kind === 'read' ||
+							rejected.kind === 'decide-suggestion'
+								? ''
+								: `A comment change made while offline was not saved. ${message.message}`,
+					})
 			} else {
 				this.set({
 					status: message.code === 'forbidden' ? 'forbidden' : 'error',

@@ -41,7 +41,7 @@ Declare a flat XState machine next to the domain, with named operation events an
 genuinely terminal states marked \`type: 'final'\`. Register its machine and source path
 in the package's \`state-machines.ts\` registry. The tooling-only aggregate at
 \`tools/state-machines.ts\` includes each package registry without adding runtime
-dependencies between packages. Run \`npm run state-machines:generate\`
+dependencies between packages. Run \`pnpm run state-machines:generate\`
 and add focused graph tests. Existing stored values and wire contracts stay unchanged.
 
 Server and desktop machines export a \`LifecycleStateOf<typeof machine>\` alias for stored
@@ -122,7 +122,7 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (process.argv.includes('--check')) {
 		if (readFileSync(path, 'utf8') !== rendered)
 			throw new Error(
-				'State-machine reference is stale. Run npm run state-machines:generate.',
+				'State-machine reference is stale. Run pnpm run state-machines:generate.',
 			)
 		console.log('State-machine reference is up to date.')
 	} else {

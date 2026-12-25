@@ -1,6 +1,6 @@
-diff --git a/node_modules/yet-another-react-lightbox/dist/index.js b/node_modules/yet-another-react-lightbox/dist/index.js
---- a/node_modules/yet-another-react-lightbox/dist/index.js
-+++ b/node_modules/yet-another-react-lightbox/dist/index.js
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
 @@ -637,7 +637,8 @@
      const notifySubscribers = React.useCallback((type, event) => {
          var _a;
@@ -20,9 +20,9 @@ diff --git a/node_modules/yet-another-react-lightbox/dist/index.js b/node_module
          pointers.current.push(event);
      }, [clearPointer]);
      const lookupPointer = React.useCallback((event) => pointers.current.find(({ pointerId }) => event.pointerId === pointerId), []);
-diff --git a/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js b/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js
---- a/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js
-+++ b/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js
+diff --git a/dist/plugins/zoom/index.js b/dist/plugins/zoom/index.js
+--- a/dist/plugins/zoom/index.js
++++ b/dist/plugins/zoom/index.js
 @@ -226,7 +226,7 @@
      }, []);
      const replacePointer = React.useCallback((event) => {

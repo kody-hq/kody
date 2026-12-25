@@ -2,14 +2,6 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { oauthBasicAuthorization } from './oauth-token-exchange.ts'
 import { platformTokenEndpoint } from './platform-token-options.ts'
 import type { PlatformOauthApp } from './platform-apps.ts'
-/**
- * Upstream revocation for an OAuth connection being wiped (ADR 0068
- * amendment 2026-10-29). GitHub OAuth Apps revoke through
- * `DELETE /applications/{client_id}/token`; providers with a known RFC 7009
- * revocation endpoint get a revoke request. Anything else is skipped and
- * reported as `unsupported`. Callers wipe locally whatever this returns; it
- * never throws and never logs a token.
- */
 
 type UpstreamRevokeOutcome =
 	| 'revoked'
@@ -184,6 +176,11 @@ export async function revokePlatformToken(input: {
 	})
 }
 
+/**
+ * Provider-based revocation for member connections (ADR 0068). Uses GitHub's
+ * token delete API or a known RFC 7009 endpoint; otherwise reports unsupported.
+ * Request failures are reported as failed so local cleanup can proceed.
+ */
 export async function revokeOauthTokensUpstream(input: {
 	app: UpstreamRevokeApp
 	clientSecret: string | null

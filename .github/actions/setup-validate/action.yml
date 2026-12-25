@@ -1,5 +1,5 @@
 name: 🧰 Setup validate
-description: Shared Node/npm setup for parallel validate jobs
+description: Shared Node/pnpm setup for parallel validate jobs
 
 inputs:
   playwright:
@@ -12,10 +12,10 @@ inputs:
     default: 'false'
   no_cache:
     description: >
-      When true, disable setup-node package-manager-cache (no npm Actions cache
-      restore), skip Playwright actions/cache restore/save, and skip the Nx
-      remote-cache probe (caller must also clear the remote-cache token and set
-      NX_SKIP_NX_CACHE). Always runs a fresh npm ci.
+      When true, skip the pnpm store Actions cache, skip Playwright
+      actions/cache restore/save, and skip the Nx remote-cache probe (caller
+      must also clear the remote-cache token and set NX_SKIP_NX_CACHE). Always
+      runs a fresh pnpm install against the registry.
     required: false
     default: 'false'
 
@@ -39,16 +39,13 @@ runs:
           else
             echo "- NX_SELF_HOSTED_REMOTE_CACHE_SERVER: unset"
           fi
-          echo "- setup-node: package-manager-cache=false (no npm Actions cache)"
+          echo "- pnpm store Actions cache: skipped"
           echo "- actions/cache (Playwright): skipped"
-          echo "- npm ci: fresh (--prefer-online)"
+          echo "- pnpm install: fresh (--prefer-online)"
         } | tee -a "$GITHUB_STEP_SUMMARY"
 
-    # setup-node@v6 auto-caches npm when package.json has packageManager;
-    # package-manager-cache: false is required or no_cache still restores
-    # ~/.npm from the Actions cache (seen on the first ubuntu baseline).
-    # Cached runs restore node_modules in 📥 Install Dependencies instead and
-    # only fetch ~/.npm on a node_modules miss.
+    # The pnpm store cache lives in 📥 Install Dependencies, so setup-node
+    # caches nothing.
     - name: 🟢 Setup Node
       uses: actions/setup-node@v6
       with:
@@ -61,7 +58,7 @@ runs:
       uses: actions/cache@v5.0.3
       with:
         path: ~/.cache/ms-playwright
-        key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+        key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
         restore-keys: |
           ${{ runner.os }}-playwright-
 
@@ -73,32 +70,21 @@ runs:
       # Sets NX_SELF_HOSTED_REMOTE_CACHE_SERVER only when the server is
       # reachable and the token reads (Nx treats a configured-but-unauthorized
       # cache as fatal), and warns when the token cannot write, because Nx
-      # itself never reports a rejected upload. Runs before `npm ci`: the
+      # itself never reports a rejected upload. Runs before `pnpm install`: the
       # probe uses only Node built-ins.
       run: node tools/nx-remote-cache-probe.ts --github-env
 
-    # Restores and verifies node_modules from the Actions cache. A miss
-    # restores ~/.npm, runs npm ci, and saves node_modules
-    # once for the sibling jobs. npm ci talks to the public registry even with
-    # a warm ~/.npm, and a single ECONNRESET would fail the whole Validate
-    # job, so it runs through
-    # tools/ci/npm-ci-with-retry.ts: retry only registry transport blips;
-    # lockfile/engine errors stay terminal. The helper is Node built-ins only
-    # so it can run before node_modules.
+    # pnpm install talks to the registry for anything the restored store
+    # lacks, and a single ECONNRESET would fail the whole Validate job, so it
+    # runs through tools/ci/pnpm-install-with-retry.ts: retry only registry
+    # transport blips; lockfile/engine errors stay terminal. The helper is
+    # Node built-ins only so it can run before node_modules.
     - name: 📥 Install Dependencies
-      if: inputs.no_cache != 'true'
-      uses: ./.github/actions/npm-ci
+      uses: ./.github/actions/pnpm-install
       with:
-        cache-node-modules: 'true'
-        npm-cache: 'true'
+        cache: ${{ inputs.no_cache != 'true' }}
         retry: 'true'
-
-    - name: 📥 Install Dependencies (no cache)
-      if: inputs.no_cache == 'true'
-      shell: bash
-      run: |
-        echo "npm-cache=disabled (fresh npm ci --prefer-online)"
-        node tools/ci/npm-ci-with-retry.ts --prefer-online --no-audit --no-fund
+        args: ${{ inputs.no_cache == 'true' && '--prefer-online' || '' }}
 
     - name: 📝 Prepare worker env
       if: inputs.worker-env == 'true'
@@ -116,4 +102,4 @@ runs:
         fi
         # Cache hit: ensure is a no-op (executable already on disk).
         # Cache miss / no_cache: download Chromium only — no apt --with-deps.
-        npm run test:e2e:ensure
+        pnpm run test:e2e:ensure

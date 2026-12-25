@@ -393,7 +393,7 @@ type DisconnectRevocation =
 			status: number | null
 	  }
 
-/** Only a deliberate disconnect ends the grant. Credential moves use the repo directly. */
+/** Explicit disconnects may attempt upstream revocation. Credential moves use the repo directly. */
 export async function disconnectIntegrationConnection(input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'SECRET_STORE_KEY'>>
 	existing: JoinedIntegration

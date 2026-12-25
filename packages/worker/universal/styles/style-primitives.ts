@@ -441,7 +441,9 @@ export function getAccentEdgeCss(edge: AccentEdge): CSSObject {
  * Accent-bar callout: a quiet labeled aside with a solid accent edge on its
  * left side, square against the bar and rounded away from it.
  */
-export function getAccentCalloutCss(options?: { accentColor?: string }) {
+export function getAccentCalloutCss(options?: {
+	accentColor?: string
+}): CSSObject {
 	const accent =
 		options?.accentColor ?? `oklch(from ${colors.primary} l c h / 0.45)`
 	return {

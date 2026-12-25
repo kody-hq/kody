@@ -23,14 +23,14 @@ cross-run cache: Nx 23 keeps the local cache under `~/.nx/<workspace>/cache`, so
 an `actions/cache` step on `.nx/cache` never had anything to save and was
 removed. Test hashes include `{env:CI}` and CI pins `CI=1` so agent `validate` /
 `test:push` and GitHub Actions share keys. Typecheck and build hashes ignore
-`CI` because nothing they run reads it, so `npm run typecheck` from validate or
+`CI` because nothing they run reads it, so `pnpm run typecheck` from validate or
 the pre-commit hook (which do not set `CI=1`) shares keys with CI too.
 
 ## Consequences
 
 Remote hits require the access token in GitHub Actions and in Cursor Cloud Agent
 environments; without it, tasks run locally as before. Cloud Agent VMs compose
-Husky through Cursor's hook dispatcher (`npm run hooks:ensure`) so `pre-push`
+Husky through Cursor's hook dispatcher (`pnpm run hooks:ensure`) so `pre-push`
 can upload `test:push` artifacts before GitHub sees the commit. Validate jobs
 probe `GET /health` and an authorized `GET /v1/cache/{hash}` before setting the
 server URL because Nx treats an unreachable or unauthorized self-hosted cache as

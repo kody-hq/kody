@@ -1,7 +1,7 @@
-diff --git a/node_modules/zod/v4/classic/external.cjs b/node_modules/zod/v4/classic/external.cjs
+diff --git a/v4/classic/external.cjs b/v4/classic/external.cjs
 index 15a0faa..fa4b284 100644
---- a/node_modules/zod/v4/classic/external.cjs
-+++ b/node_modules/zod/v4/classic/external.cjs
+--- a/v4/classic/external.cjs
++++ b/v4/classic/external.cjs
 @@ -26,7 +26,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
      for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
  };
@@ -31,10 +31,10 @@ index 15a0faa..fa4b284 100644
  // Types and values both, from one module — re-exporting the types from core would collide.
  var in_out_js_1 = require("./in-out.cjs");
  Object.defineProperty(exports, "input", { enumerable: true, get: function () { return in_out_js_1.input; } });
-diff --git a/node_modules/zod/v4/classic/external.d.ts b/node_modules/zod/v4/classic/external.d.ts
+diff --git a/v4/classic/external.d.ts b/v4/classic/external.d.ts
 index 8b5af44..2b03bf5 100644
---- a/node_modules/zod/v4/classic/external.d.ts
-+++ b/node_modules/zod/v4/classic/external.d.ts
+--- a/v4/classic/external.d.ts
++++ b/v4/classic/external.d.ts
 @@ -6,11 +6,8 @@ export * from "./parse.js";
  export * from "./compat.js";
  export type { infer } from "../core/index.js";
@@ -48,10 +48,10 @@ index 8b5af44..2b03bf5 100644
  export { input, output } from "./in-out.js";
  export * as locales from "../locales/index.js";
  export { ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration } from "./iso.js";
-diff --git a/node_modules/zod/v4/classic/external.js b/node_modules/zod/v4/classic/external.js
+diff --git a/v4/classic/external.js b/v4/classic/external.js
 index 435be16..4bff288 100644
---- a/node_modules/zod/v4/classic/external.js
-+++ b/node_modules/zod/v4/classic/external.js
+--- a/v4/classic/external.js
++++ b/v4/classic/external.js
 @@ -4,10 +4,8 @@ export * from "./checks.js";
  export * from "./errors.js";
  export * from "./parse.js";
@@ -64,10 +64,10 @@ index 435be16..4bff288 100644
  // Types and values both, from one module — re-exporting the types from core would collide.
  export { input, output } from "./in-out.js";
  export * as locales from "../locales/index.js";
-diff --git a/node_modules/zod/v4/core/index.cjs b/node_modules/zod/v4/core/index.cjs
+diff --git a/v4/core/index.cjs b/v4/core/index.cjs
 index 26253ee..6c493c5 100644
---- a/node_modules/zod/v4/core/index.cjs
-+++ b/node_modules/zod/v4/core/index.cjs
+--- a/v4/core/index.cjs
++++ b/v4/core/index.cjs
 @@ -41,7 +41,6 @@ exports.regexes = __importStar(require("./regexes.cjs"));
  exports.locales = __importStar(require("../locales/index.cjs"));
  __exportStar(require("./registries.cjs"), exports);
@@ -76,10 +76,10 @@ index 26253ee..6c493c5 100644
  __exportStar(require("./api.cjs"), exports);
  __exportStar(require("./to-json-schema.cjs"), exports);
  var json_schema_processors_js_1 = require("./json-schema-processors.cjs");
-diff --git a/node_modules/zod/v4/core/index.d.ts b/node_modules/zod/v4/core/index.d.ts
+diff --git a/v4/core/index.d.ts b/v4/core/index.d.ts
 index f5bc49e..4f113b6 100644
---- a/node_modules/zod/v4/core/index.d.ts
-+++ b/node_modules/zod/v4/core/index.d.ts
+--- a/v4/core/index.d.ts
++++ b/v4/core/index.d.ts
 @@ -11,7 +11,6 @@ export * as regexes from "./regexes.js";
  export * as locales from "../locales/index.js";
  export * from "./registries.js";
@@ -88,10 +88,10 @@ index f5bc49e..4f113b6 100644
  export * from "./api.js";
  export * from "./to-json-schema.js";
  export { toJSONSchema } from "./json-schema-processors.js";
-diff --git a/node_modules/zod/v4/core/index.js b/node_modules/zod/v4/core/index.js
+diff --git a/v4/core/index.js b/v4/core/index.js
 index f5bc49e..4f113b6 100644
---- a/node_modules/zod/v4/core/index.js
-+++ b/node_modules/zod/v4/core/index.js
+--- a/v4/core/index.js
++++ b/v4/core/index.js
 @@ -11,7 +11,6 @@ export * as regexes from "./regexes.js";
  export * as locales from "../locales/index.js";
  export * from "./registries.js";
@@ -100,10 +100,10 @@ index f5bc49e..4f113b6 100644
  export * from "./api.js";
  export * from "./to-json-schema.js";
  export { toJSONSchema } from "./json-schema-processors.js";
-diff --git a/node_modules/zod/v4/locales/index.cjs b/node_modules/zod/v4/locales/index.cjs
+diff --git a/v4/locales/index.cjs b/v4/locales/index.cjs
 index 25672aa..0a5ba21 100644
---- a/node_modules/zod/v4/locales/index.cjs
-+++ b/node_modules/zod/v4/locales/index.cjs
+--- a/v4/locales/index.cjs
++++ b/v4/locales/index.cjs
 @@ -1,152 +1,15 @@
  "use strict";
 -var __importDefault = (this && this.__importDefault) || function (mod) {
@@ -271,10 +271,10 @@ index 25672aa..0a5ba21 100644
 +		return __importDefault(en_js_1).default
 +	},
 +})
-diff --git a/node_modules/zod/v4/locales/index.js b/node_modules/zod/v4/locales/index.js
+diff --git a/v4/locales/index.js b/v4/locales/index.js
 index 0870717..9f25ff7 100644
---- a/node_modules/zod/v4/locales/index.js
-+++ b/node_modules/zod/v4/locales/index.js
+--- a/v4/locales/index.js
++++ b/v4/locales/index.js
 @@ -1,63 +1 @@
 -export { default as ar } from "./ar.js";
 -export { default as az } from "./az.js";
@@ -339,10 +339,10 @@ index 0870717..9f25ff7 100644
 -export { default as zhCN } from "./zh-CN.js";
 -export { default as zhTW } from "./zh-TW.js";
 -export { default as yo } from "./yo.js";
-diff --git a/node_modules/zod/v4/mini/external.cjs b/node_modules/zod/v4/mini/external.cjs
+diff --git a/v4/mini/external.cjs b/v4/mini/external.cjs
 index 935d793..ff825d3 100644
---- a/node_modules/zod/v4/mini/external.cjs
-+++ b/node_modules/zod/v4/mini/external.cjs
+--- a/v4/mini/external.cjs
++++ b/v4/mini/external.cjs
 @@ -26,13 +26,11 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
      for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
  };
@@ -371,10 +371,10 @@ index 935d793..ff825d3 100644
  Object.defineProperty(exports, "getDiscriminatedOption", { enumerable: true, get: function () { return index_js_1.getDiscriminatedOption; } });
  var json_schema_processors_js_1 = require("../core/json-schema-processors.cjs");
  Object.defineProperty(exports, "toJSONSchema", { enumerable: true, get: function () { return json_schema_processors_js_1.toJSONSchema; } });
-diff --git a/node_modules/zod/v4/mini/external.d.ts b/node_modules/zod/v4/mini/external.d.ts
+diff --git a/v4/mini/external.d.ts b/v4/mini/external.d.ts
 index 4ee7717..5a014c1 100644
---- a/node_modules/zod/v4/mini/external.d.ts
-+++ b/node_modules/zod/v4/mini/external.d.ts
+--- a/v4/mini/external.d.ts
++++ b/v4/mini/external.d.ts
 @@ -2,12 +2,10 @@ export * as core from "../core/index.js";
  export * from "./parse.js";
  export * from "./schemas.js";
@@ -389,10 +389,10 @@ index 4ee7717..5a014c1 100644
  export { toJSONSchema } from "../core/json-schema-processors.js";
  export * as locales from "../locales/index.js";
  /** A special constant with type `never` */
-diff --git a/node_modules/zod/v4/mini/external.js b/node_modules/zod/v4/mini/external.js
+diff --git a/v4/mini/external.js b/v4/mini/external.js
 index 9a3f8ea..74ad4c2 100644
---- a/node_modules/zod/v4/mini/external.js
-+++ b/node_modules/zod/v4/mini/external.js
+--- a/v4/mini/external.js
++++ b/v4/mini/external.js
 @@ -2,9 +2,8 @@ export * as core from "../core/index.js";
  export * from "./parse.js";
  export * from "./schemas.js";
