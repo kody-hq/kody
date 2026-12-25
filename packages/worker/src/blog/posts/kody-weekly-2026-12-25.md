@@ -72,9 +72,11 @@ Docs: [Kody Chat](https://kody.codes/docs/chat) · PRs:
 
 ### What shipped
 
-When you approve an MCP OAuth login or a CLI device login, the consent screen
-now lets you scope the connection to **All workspaces**, **Specific
-workspaces**, or an **Agent profile**. The profile picker lists your active
+When you approve an MCP OAuth login, the consent screen now lets you scope the
+connection to **All workspaces**, **Specific workspaces** (or **One workspace**
+when multi-workspace selection is not enabled), or an **Agent profile**. The CLI
+device-login page (`kody login --device`) offers **All workspaces**, **One
+workspace**, or an **Agent profile**. The profile picker lists your active
 profiles (with sub-profiles indented, grant counts, and expiries) and defaults
 to your full account. Every call from that connection runs narrowed to the
 profile you chose and routes to the workspace you approved. The binding survives
@@ -89,10 +91,11 @@ workspace and agent profile it should act as.
 
 ### Example
 
-1. Start an MCP OAuth login from your client or run `kody login --device` from
-   the CLI.
+1. Start an MCP OAuth login from your client (or run `kody login --device` from
+   the CLI).
 2. On the **Approve this connection?** screen, pick **All workspaces**,
-   **Specific workspaces**, or **Agent profile**.
+   **Specific workspaces** (MCP OAuth) or **One workspace** (CLI device login),
+   or **Agent profile**.
 3. Approve the connection; manage or disconnect it anytime from your Kody
    account.
 
