@@ -23,7 +23,11 @@ import {
 	describeChildExit,
 	hasCurrentE2eMigrations,
 } from './apply-local-app-migrations.ts'
-import { spawnChildProcess, stopChildProcessTree } from './dev-process-utils.ts'
+import {
+	signalChildProcessTree,
+	spawnChildProcess,
+	stopChildProcessTree,
+} from './dev-process-utils.ts'
 import { workerOriginForPort } from './dev-server.ts'
 import {
 	createDefaultEnsureDevDeps,
@@ -478,7 +482,12 @@ async function startE2eWebServer() {
 	})
 	if (!useDevServer) {
 		try {
-			await buildE2eBundle(viteEnv, outDir, (child) => (vite = child))
+			await buildE2eBundle(viteEnv, outDir, (child) => {
+				vite = child
+				// A stop signal can land before the build starts, when `shutdown` has
+				// no child to stop yet.
+				if (shuttingDown) signalChildProcessTree(child, 'SIGKILL')
+			})
 		} catch (error) {
 			if (shuttingDown) return
 			console.error(error instanceof Error ? error.message : error)
