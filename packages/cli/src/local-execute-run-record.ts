@@ -78,9 +78,10 @@ function resultErrorMessage(result: ToolCallResult): string | undefined {
 }
 
 /**
- * Report local CLI execute as a run that ran on this machine: begin a
- * RunLog record (`ranOn.kind` `local`) before the module runs and finish it
- * with the outcome. Reporting is best effort and never changes the result.
+ * Report local CLI execute as a run that ran on this machine: send the begin
+ * of a RunLog record (`ranOn.kind` `local`), run the module without waiting for
+ * the answer, and finish the record with the outcome once begin has settled.
+ * Reporting is best effort and never changes the result.
  */
 export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 	client: LocalExecuteRunRecordClient,
@@ -95,19 +96,6 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 			`Could not report this local run to Kody Activity (${error instanceof Error ? error.message : String(error)}). The run is unaffected.`,
 		)
 	}
-	let runId: string | null = null
-	try {
-		const begun = await post(
-			client,
-			localExecuteRunBeginPath,
-			client.conversationId !== undefined
-				? { conversationId: client.conversationId }
-				: {},
-		)
-		runId = typeof begun.runId === 'string' ? begun.runId : null
-	} catch (error) {
-		warn(error)
-	}
 	let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 	let heartbeatInFlight = false
 	const stopHeartbeat = () => {
@@ -115,12 +103,11 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 		clearInterval(heartbeatTimer)
 		heartbeatTimer = null
 	}
-	if (runId) {
-		const activeRunId = runId
+	const startHeartbeat = (runId: string) => {
 		heartbeatTimer = setInterval(() => {
 			if (!heartbeatTimer || heartbeatInFlight) return
 			heartbeatInFlight = true
-			void post(client, localExecuteRunHeartbeatPath, { runId: activeRunId })
+			void post(client, localExecuteRunHeartbeatPath, { runId })
 				.catch((error) => {
 					if (
 						error instanceof LocalExecuteRunReportStatusError &&
@@ -135,7 +122,26 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 		}, localExecuteRunHeartbeatIntervalMs)
 		heartbeatTimer.unref?.()
 	}
+	// Never rejects, so it is safe to leave pending while the module runs.
+	const begin = post(
+		client,
+		localExecuteRunBeginPath,
+		client.conversationId !== undefined
+			? { conversationId: client.conversationId }
+			: {},
+	).then(
+		(begun) => {
+			if (typeof begun.runId !== 'string' || !begun.runId) return null
+			startHeartbeat(begun.runId)
+			return begun.runId
+		},
+		(error: unknown) => {
+			warn(error)
+			return null
+		},
+	)
 	const finish = async (body: Record<string, unknown>) => {
+		const runId = await begin
 		stopHeartbeat()
 		if (!runId) return
 		try {
@@ -157,8 +163,6 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 			).slice(0, 4000),
 		})
 		throw error
-	} finally {
-		stopHeartbeat()
 	}
 	const errorMessage = result.isError ? resultErrorMessage(result) : undefined
 	await finish(
