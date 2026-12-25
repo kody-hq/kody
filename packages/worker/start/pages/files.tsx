@@ -1799,7 +1799,15 @@ export function FilesPage({
 							else setTitleDraft(null)
 						}}
 						onKeyDown={(event) => {
-							if (event.key === 'Enter') event.currentTarget.blur()
+							if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+								event.preventDefault()
+								event.currentTarget.blur()
+								// Enter carries on into the page, as it does between
+								// blocks, instead of leaving focus nowhere.
+								fileSurface.current
+									?.querySelector<HTMLElement>('.ProseMirror')
+									?.focus()
+							}
 							if (event.key === 'Escape' && !creating) {
 								setTitleDraft(null)
 								event.preventDefault()
@@ -2586,7 +2594,10 @@ export function FilesPage({
 														)}
 												</>
 											)}
-											<span css={{ flex: 1 }} />
+											<span
+												css={{ flex: 1 }}
+												data-toolbar-break={isDirectory ? undefined : ''}
+											/>
 											{collaboration && (
 												<div
 													data-collaboration-toolbar=""
@@ -5066,7 +5077,9 @@ function FilePreview({
 		)
 	if (mediaType === 'text/csv') return <CsvPreview content={content} />
 	if (
-		(mediaType === 'text/markdown' || mediaType === 'text/plain') &&
+		(mediaType === 'text/markdown' ||
+			mediaType === 'text/plain' ||
+			mediaType === 'text/html') &&
 		!content.trim()
 	)
 		return <WorkspaceFileStatus message="This file is empty." />

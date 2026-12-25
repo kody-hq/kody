@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
+import { useHydrated } from '../../components/use-hydrated.ts'
 import { useState } from 'react'
 export default function NativeFileViewer({
 	kind,
@@ -15,6 +16,16 @@ export default function NativeFileViewer({
 	inline?: boolean
 }) {
 	const [error, setError] = useState(false)
+	// Android Chrome, and desktop browsers set to download PDFs, have no inline
+	// viewer: the frame would stay blank. Known only in the browser.
+	const hydrated = useHydrated()
+	if (kind === 'pdf' && hydrated && navigator.pdfViewerEnabled === false)
+		return (
+			<WorkspaceFileStatus
+				message="This browser cannot show PDFs here."
+				action={{ label: 'Download', href: download }}
+			/>
+		)
 	if (error)
 		return (
 			<WorkspaceFileStatus
