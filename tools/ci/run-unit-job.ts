@@ -77,13 +77,13 @@ if (isExecutedDirectly(import.meta.url)) {
 	const timeoutSeconds = Math.max(60, start + limit - now())
 	const attemptStart = performance.now()
 	const result = spawnSync(
-		suite === 'workers' ? 'timeout' : 'npm',
+		suite === 'workers' ? 'timeout' : 'pnpm',
 		suite === 'workers'
 			? [
 					'--signal=TERM',
 					'--kill-after=60s',
 					`${timeoutSeconds}s`,
-					'npm',
+					'pnpm',
 					'run',
 					suiteScripts.workers,
 				]

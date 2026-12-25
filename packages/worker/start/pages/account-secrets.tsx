@@ -502,6 +502,12 @@ export function AccountSecretsPage({
 					isRefreshingForLocationChange,
 				)}
 				countLabel={`${filteredSecrets.length} of ${secrets.length} shown`}
+				collectionEmpty={
+					secrets.length === 0 &&
+					!filters.search &&
+					filters.scope === 'all' &&
+					!filters.packageId
+				}
 				emptyLabel={
 					secrets.length === 0
 						? 'No secrets yet. Create one to get started.'

@@ -326,9 +326,6 @@ test('the code screen saves Keep this browser signed in on the request', async (
 
 test('device sign-in only starts and finishes on a signed-out browser', async () => {
 	await clearApproveLimit()
-	await env.APP_DB.prepare(
-		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
-	).run()
 	const activeEmail = 'device-active@example.com'
 	await seedAccount({
 		db: env.APP_DB,

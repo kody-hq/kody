@@ -57,7 +57,7 @@ GitHub Actions deploys this Worker to the DR Cloudflare account from
 ```sh
 CLOUDFLARE_ACCOUNT_ID=<DR_ACCOUNT_ID> \
   CLOUDFLARE_API_TOKEN=<DR_DEPLOY_TOKEN> \
-  npm run backup:deploy -- --var "BUILD_COMMIT:$(git rev-parse HEAD)"
+  pnpm run backup:deploy --var "BUILD_COMMIT:$(git rev-parse HEAD)"
 ```
 
 Worker secrets (`CLOUDFLARE_API_TOKEN`, `DRILL_API_TOKEN`, signing key, restore

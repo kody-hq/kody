@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import {
+	MacNotifications,
+	useMacAlerts,
+} from '../../components/mac-notifications.tsx'
 import { PhoneDevices } from '../account-notifications-phones.tsx'
 import { useInMobileApp } from '../../use-in-mobile-app.ts'
 import { useState } from 'react'
@@ -53,11 +57,12 @@ export function ChatNotificationSettings({
 	const settings = useQuery(preferences(actorKey, {}))
 	const task = useChatTask()
 	const inApp = useInMobileApp()
-	const channel = inApp ? 'app' : 'browser'
+	const mac = useMacAlerts()
+	const channel = inApp || mac ? 'app' : 'browser'
 	const [endpoint, setEndpoint] = useState<string | null>()
 	const [support, setSupport] = useState(browserPushSupport)
 	useResourceLifetime(() => {
-		if (inApp) return () => {}
+		if (inApp || mac) return () => {}
 		let active = true
 		function check() {
 			setSupport(browserPushSupport())
@@ -76,7 +81,7 @@ export function ChatNotificationSettings({
 			active = false
 			window.removeEventListener('focus', check)
 		}
-	}, [inApp])
+	}, [inApp, mac])
 	if (settings.isError)
 		return (
 			<Stack gap="sm">
@@ -86,7 +91,7 @@ export function ChatNotificationSettings({
 				</Button>
 			</Stack>
 		)
-	if (!settings.data || (!inApp && endpoint === undefined))
+	if (!settings.data || (!mac && !inApp && endpoint === undefined))
 		return <LoadingIndicator label="Checking notifications" />
 	const {
 		devices,
@@ -115,7 +120,9 @@ export function ChatNotificationSettings({
 	}
 	return (
 		<Stack gap="lg">
-			{inApp ? (
+			{mac ? (
+				<MacNotifications person={actorKey} />
+			) : inApp ? (
 				<Stack gap="xs">
 					<strong>Phone notifications</strong>
 					<PhoneDevices
@@ -169,8 +176,8 @@ export function ChatNotificationSettings({
 				}}
 			>
 				<strong>
-					{inApp
-						? 'Chat alerts on enabled phones'
+					{inApp || mac
+						? 'Chat alerts in Kody apps'
 						: 'Chat alerts on enabled browsers'}
 				</strong>
 				{kinds.map((kind) => (

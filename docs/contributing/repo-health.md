@@ -1,7 +1,7 @@
 # Repo health
 
 Budgets for this repository are enforced in CI and in-repo checkers. Agents run
-`npm run validate` (and ship-pr for review-bot sort). There is no separate
+`pnpm run validate` (and ship-pr for review-bot sort). There is no separate
 package gate.
 
 | Budget                    | Where it fails                                                                                                                                                                                                                                                                                                                                          |

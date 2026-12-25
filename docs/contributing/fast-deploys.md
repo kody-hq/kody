@@ -8,12 +8,12 @@ started cold. Keep the approval rules in
 
 ## While the change is under review
 
-Run `npm run validate` while editing. Keep local-only work local. Once a push is
-authorized, start review and GitHub checks together as soon as the change
+Run `pnpm run validate` while editing. Keep local-only work local. Once a push
+is authorized, start review and GitHub checks together as soon as the change
 settles. Keep related edits in one reviewable PR when practical. Never hold a
 requested ship to fill a batch.
 
-For speculative work, check `npm run ship:status -- capacity --at "$queued_at"`.
+For speculative work, check `pnpm run ship:status capacity --at "$queued_at"`.
 Use the original queue time. When 16 jobs are active, defer background starts
 for up to ten minutes. Continue requested ships, recovery and main. Investigate
 a Mac job waiting over a minute. A failing test needs a fix.
@@ -26,8 +26,8 @@ worktree.
 
 ```bash
 git fetch origin main
-npm run --silent ci:prepare -- --plan
-npm run ci:prepare
+pnpm --silent run ci:prepare --plan
+pnpm run ci:prepare
 ```
 
 The second command prints the head, base, merged tree, lockfile, workflow and
@@ -47,10 +47,10 @@ four browser shards. Pin delayed assignments to the plan with
 `--head "$head" --base "$base" --tree "$tree"`.
 
 ```bash
-npm run ci:prepare:kody
-npm run ci:prepare:kody -- --suite node --shard 1/2
-npm run ci:prepare:kody -- --suite workers --shard 1/2
-npm run ci:prepare:kody -- --suite e2e --shard 1/4
+pnpm run ci:prepare:kody
+pnpm run ci:prepare:kody --suite node --shard 1/2
+pnpm run ci:prepare:kody --suite workers --shard 1/2
+pnpm run ci:prepare:kody --suite e2e --shard 1/4
 ```
 
 Only run the writer on reviewed code under the same trust policy as CI. The
@@ -73,13 +73,13 @@ a PR exists by omitting `--pr`. The journal lives under the common Git directory
 so a second local worktree can resume.
 
 ```bash
-npm run ship:status -- ready --pr "$pr" --risk "$risk" --id "$id"
-npm run ship:status -- start --id "$id" --pr "$pr" --at "$requested_at"
-npm run ship:status -- sync --pr "$pr" --id "$id"
+pnpm run ship:status ready --pr "$pr" --risk "$risk" --id "$id"
+pnpm run ship:status start --id "$id" --pr "$pr" --at "$requested_at"
+pnpm run ship:status sync --pr "$pr" --id "$id"
 ```
 
 Use `mark` for events GitHub cannot supply, for example
-`npm run ship:status -- mark local-passed --id "$id"`. Other milestones include
+`pnpm run ship:status mark local-passed --id "$id"`. Other milestones include
 `local-started`, `pushed`, `review-requested`, `approved`, `repair-started`,
 `repair-finished`, `blocked`, `failed` and `notified`. Use `--at` to recover the
 event time after a restart. Record failures too.
@@ -92,15 +92,15 @@ approval of the exact head. Right before an authorized merge, fetch main and use
 check and merge for up to 45 seconds on this machine. GitHub remains
 authoritative. Save the returned `reservedUntil` as `reserved_until`. Release
 that reservation in a finally block with
-`npm run ship:status -- release --id "$id" --reserved-until "$reserved_until"`.
-If a different agent merged, refresh the combination. Keep full validation on a
+`pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
+a different agent merged, refresh the combination. Keep full validation on a
 miss. Investigate `checkMain` after 60 seconds using the
 [main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
 dispatches.
 
 ```bash
-npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --expect "$text"
-npm run ship:status -- report --id "$id"
+pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --expect "$text"
+pnpm run ship:status report --id "$id"
 ```
 
 Pick exact public text unique to the change. The check compares the ledger,
@@ -111,7 +111,7 @@ the changed behavior on that commit. Record the result and commit on the factory
 card, then pass its URL and the full commit you tested.
 
 ```bash
-npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --evidence "$card_url"
 ```
 
 Use a link like `https://factory.kody.build/c/123`. This records your direct
@@ -124,8 +124,8 @@ includes the merge and checks that a successful Worker deployment covers it. For
 API-only changes, other Workers can deploy without invalidating the API check.
 
 ```bash
-npm run ship:status -- verify --pr "$pr" --id "$id" --target api
-npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
 ```
 
 When Jobs, Highlight or the push queue ship alongside the API or site, omit
@@ -135,8 +135,8 @@ card. Add `--verified-worker-checkpoint "$workerCheckpoint"` to the second call.
 For example, when Jobs and the API ship together without the site, use
 
 ```bash
-npm run ship:status -- verify --pr "$pr" --id "$id" --target api
-npm run ship:status -- verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --evidence "$card_url"
 ```
 
 The check reads the checkpoint again before recording the result. If the
@@ -157,23 +157,23 @@ right. For a direct check, run without `--expect` first. Test the returned
 test again.
 
 ```bash
-npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --verified-api-commit "$apiCommit" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --verified-api-commit "$apiCommit" --evidence "$card_url"
 ```
 
 ## Check the rollout
 
 Run an independent control with
-`npm run ci:prepare -- --fresh --suite e2e --shard 1/4` or the equivalent
-command for the selected task. Keep the matching `.tmp/ci-preparation` reports
-in the checkout running `npm run ship:metrics -- "$validate_log" "$deploy_log"`.
-Supply text logs from GitHub Actions. The report separates matching keys,
-uploads, late writes and actual hits. A missing control needs investigation. A
-mismatch or test failure exits nonzero. Check coverage, skips, retries and
-failures against fresh runs across 30 eligible PRs before expanding. The pilot
-counts each PR once. A result counts when an upload finished before the CI task
-started, CI restored that key and an independent fresh run agreed. A second
-attempt cannot erase a mismatch. `readyForReview` only reports the evidence. It
-never changes routing or cache access.
+`pnpm run ci:prepare --fresh --suite e2e --shard 1/4` or the equivalent command
+for the selected task. Keep the matching `.tmp/ci-preparation` reports in the
+checkout running `pnpm run ship:metrics "$validate_log" "$deploy_log"`. Supply
+text logs from GitHub Actions. The report separates matching keys, uploads, late
+writes and actual hits. A missing control needs investigation. A mismatch or
+test failure exits nonzero. Check coverage, skips, retries and failures against
+fresh runs across 30 eligible PRs before expanding. The pilot counts each PR
+once. A result counts when an upload finished before the CI task started, CI
+restored that key and an independent fresh run agreed. A second attempt cannot
+erase a mismatch. `readyForReview` only reports the evidence. It never changes
+routing or cache access.
 
 - Compare the first 20 production runs by phase. Keep the fresh candidate
   account, dependency-first saves, both execution probes, ordered promotions,
@@ -186,8 +186,8 @@ never changes routing or cache access.
   Compare the complete Playwright test list before and after.
 - Reconcile 30 requests with the actual released change. Require zero false live
   reports. Target 95% ready on request and 90 of 100 requests verified in ten
-  minutes including cold starts and busy periods. Run `npm run ship:metrics` for
-  the local journal. Track missed requests and runner minutes alongside that
+  minutes including cold starts and busy periods. Run `pnpm run ship:metrics`
+  for the local journal. Track missed requests and runner minutes alongside that
   count. Runner minutes add up parallel jobs and retries. Main idle time counts
   gaps between active jobs, including scheduling overhead. If the 90th
   percentile for main still exceeds one minute, test a single hosted job for
@@ -195,8 +195,9 @@ never changes routing or cache access.
 
 Set the repository variable `VALIDATE_NO_CACHE=true` to force fresh checks and
 skip tested-tree and previous bundle reuse. Set `BASE_BUNDLE_REUSE=off` or
-`PRODUCTION_INSTALL_CACHE=off` to disable either optimization separately. Clear
-`VALIDATE_RUNNER` to return to the existing runner setting. Keep
+`PRODUCTION_INSTALL_CACHE=off` to disable either optimization separately. Deploy
+uses a separate pnpm store cache and always installs from the frozen lockfile.
+Clear `VALIDATE_RUNNER` to return to the existing runner setting. Keep
 [GitHub recovery](./rollback.md) available if Kody is down.
 
 ## Compare Kody compute
@@ -206,19 +207,20 @@ Use a dedicated disposable Ubuntu 24.04 x64
 alongside GitHub. Build Providers accept sealed package builds. For tests,
 install the [named command](../../tools/ci/kody-ci-shadow.json) only on an
 approved machine with a clean trusted checkout at `/srv/kody`, the planned head
-and origin/main and pinned Node. Give it no writer, package upload ticket or
-deploy credential.
+and origin/main, plus the pinned Node and pnpm versions on PATH. Give it no
+writer, package upload ticket or deploy credential.
 
 Use a non-personal context with bubblewrap. The Linux command has a private
 loopback and no external network. Provision Chromium and its headless shell from
 the lockfile in `/srv/kody-browsers`. Give each disposable slot a copy of the
-npm cache from a trusted install of that lockfile at `/srv/kody-ci/npm-cache`.
-The source and browser files stay read-only. Linux requires `writeGit` for the
-writable scratch folder `/srv/kody-ci`. Keep that folder separate from the
-source checkout. Discard the slot after collecting its report. A missing
-dependency fails the shadow check offline.
+pnpm store from a trusted install of that lockfile. Install with
+`--store-dir /srv/kody-ci/pnpm-store` when preparing the image. The source and
+browser files stay read-only. Linux requires `writeGit` for the writable scratch
+folder `/srv/kody-ci`. Keep that folder separate from the source checkout.
+Discard the slot after collecting its report. A missing dependency fails the
+shadow check offline.
 
-Run `npm run --silent ci:provider -- plan "$input"` with a JSON object. Set
+Run `pnpm --silent run ci:provider plan "$input"` with a JSON object. Set
 `request` to the plan's head, base, tree, workflow, lock and node fields plus
 `suite` (node or e2e), `shard`, `expectedIds` (the matching test ID digest) and
 `deadline` (Unix milliseconds, at most 30 minutes away). Include `githubMs`,
@@ -234,7 +236,7 @@ changes with no false passes, a two-minute improvement at the 90th percentile or
 a 25% reduction in peak GitHub demand with no slowdown, and an agreed cost limit
 before expanding capacity.
 
-Run `npm run ci:provider -- compare "$pairs"` with `maxCents` for the entire
+Run `pnpm run ci:provider compare "$pairs"` with `maxCents` for the entire
 experiment and a `samples` array. Use one assignment per distinct tree and
 include the original `request`, the fresh `KODY_CI_CACHE` row as `github`, and
 the named command result as `shadow`. Omit `shadow` on host loss. Include these

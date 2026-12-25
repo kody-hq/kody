@@ -130,6 +130,7 @@ async function completeProviderFlow(
 		env,
 		provider,
 		options.startUrl ?? `http://example.com/auth/${provider}`,
+		options.cookie,
 	)
 	const url = options.mockMode
 		? start.location

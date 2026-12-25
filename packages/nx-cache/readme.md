@@ -54,7 +54,7 @@ so every cached script ends with one line next to Nx's own hit count, for
 example
 `Nx remote cache enabled (https://nx-cache.kody.codes) READ-ONLY: PUT returned 403 ... Cache: 0/12 hit (0%)`.
 A read-only or failed write never fails the run; it is the signal that the token
-or the worker secret needs fixing before any hit can happen. Cached npm scripts
+or the worker secret needs fixing before any hit can happen. Cached pnpm scripts
 (`test:node`, `test:workers`, `test:e2e:run`, `test:mcp`, `test`, and
 `typecheck`) run through `tools/run-nx.ts`. Before Nx starts, that wrapper
 probes the cache the same way CI does and unsets
@@ -68,7 +68,7 @@ treated as success even when Nx then lists that task under `Failed tasks`. The
 same failure before tasks finish retries once with `--skipRemoteCache` and
 without `NX_SELF_HOSTED_REMOTE_CACHE_SERVER`.
 
-`npm run nx-cache:smoke` (also part of `test:node`) starts a local HTTP cache,
+`pnpm run nx-cache:smoke` (also part of `test:node`) starts a local HTTP cache,
 runs `nx-cache:smoke-probe` twice with an isolated local cache wiped in between,
 and asserts the second run is a `[remote cache]` hit that restores outputs
 without re-running the command.
@@ -111,7 +111,7 @@ not block production.
 
 Deploy the Worker before relying on agent uploads. A Worker without `/v1/grants`
 returns 404 and agents continue locally. After deployment, run
-`npm run ci:prepare:kody` twice on one clean, trusted revision. Check that the
+`pnpm run ci:prepare:kody` twice on one clean, trusted revision. Check that the
 second run reports shared hits. If you rotate the GitHub writer, update the Kody
 Key too. The Worker rejects grants signed with the previous writer as soon as
 its secret changes.

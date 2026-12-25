@@ -96,10 +96,11 @@ callbacks on loopback. CLI API tokens do not work on `/mcp`.
 ### MCP Tasks pilot
 
 Eligible cloud `execute` calls can return a task that the client polls for the
-result. The pilot is off by default.
+result. It is an [experiment](../guides/mcp-tasks.md) and is off by default.
 
-- **Opt in:** The account needs an explicit `mcp-tasks` user override, the flag
-  must not be globally disabled, and the modern OAuth client must declare Tasks.
+- **Opt in:** Turn on MCP Tasks at `/account/experiments` or with
+  `experimentSet`. The flag must not be globally disabled, and the modern OAuth
+  client must declare Tasks.
 - **Follow the result:** Tasks expire after one hour. A
   [different OAuth grant gets the same response as an unknown task ID](../../packages/worker/src/mcp/tasks/tasks-wire.node.test.ts).
   Cancellation attempts to terminate the workflow; work already running in the

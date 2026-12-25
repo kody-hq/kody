@@ -260,6 +260,8 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 			}}
 			css={{
 				marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
+				// Columns run to the bottom edge, as they do to the sides.
+				marginBlockEnd: 'calc(-1 * var(--workspace-panel-end, 0px))',
 				backgroundColor: `light-dark(${colors.surface}, color-mix(in srgb, ${colors.surface} 40%, ${colors.background}))`,
 				display: 'flex',
 				overflowX: 'auto',

@@ -113,7 +113,7 @@ export function renderAddMcpServerForm(props: AddMcpServerFormProps) {
 					onSubmit(event.currentTarget)
 				}
 			}}
-			css={recordBodyCss}
+			css={[recordBodyCss, { scrollMarginTop: spacing.md }]}
 		>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
 				<h2 css={cardTitleCss}>Add MCP server</h2>

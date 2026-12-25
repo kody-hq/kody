@@ -91,12 +91,55 @@ Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `secret_entries` so no credential reference, and no sandbox code, can reach it.
 
 **Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
-only decrypt accessor, called only by host-side refresh
-(`integrationTokenRefresh`) and the `/connect/oauth` `oauth_exchange` action for
-a discoverable app. That exchange takes every input from the app row, pins
-`client_id` and drops any caller `client_secret`, so the secret cannot be aimed
-at another token URL. The value never appears in outputs, loader payloads or
-logs; projections (`platform-app-shared.ts`) expose at most `hasClientSecret`.
+only decrypt accessor. Host-side callers handle refresh
+(`integrationTokenRefresh`), device and browser exchanges, and required
+revocation on disconnect. The browser exchange takes every input from the app
+row, pins `client_id` and drops any caller `client_secret`, so the secret cannot
+be aimed at another token URL. The value never appears in outputs, loader
+payloads or logs; projections (`platform-app-shared.ts`) expose at most
+`hasClientSecret`.
+
+### Token request options for built-ins
+
+Operators can configure a confidential client through
+`adminPlatformOauthAppSave` and inspect it with `adminPlatformOauthAppList`.
+Omitting `tokenOptions` preserves the existing settings. Pass `null` to remove
+them. A supplied object replaces all options. If a concurrent edit changes the
+registration during a save, reload its settings before retrying. The following
+settings are independent.
+
+- `jsonBody: true` encodes grant fields and client credentials together as JSON
+  for exchange and refresh. It requires `tokenExchangeStyle: "form"`, which
+  selects body authentication. For HTTP Basic with JSON use `basic-json`.
+- `refresh: { path: "/oauth/refresh", omitGrantType: true }` selects a separate
+  refresh endpoint. Leave out `omitGrantType` to send the standard grant type.
+- `revocation: { path: "/oauth/revoke", clientAuth: "basic", token: "refresh-only" }`
+  enables an RFC 7009 request on disconnect. Use `body` for form credentials.
+  Use `prefer-refresh` when an access token is also acceptable as a fallback.
+
+These paths stay on the token URL’s HTTPS origin. They cannot specify a host,
+query or fragment. No option is read from a connect link, copied into the
+authorization query or sent to the public catalog. Credential requests reject
+redirects. Existing registrations need no changes.
+
+Disconnect removes the connection and its grants in one batch. For configured
+revocation, the batch matches the credential and its OAuth grant version. A
+reconnect supersedes a pending disconnect. Kody gives an in-flight refresh up to
+32 seconds to save the rotated token, then removes the local connection even if
+the refresh or provider fails. Kody checks the client and settings again before
+submitting the removed token.
+
+The audit records the HTTP status and outcome. An RFC 7009 response of 200 means
+the submitted token is invalid (`token_invalidated`). Other tokens may still be
+valid. If a refresh lease remains at deletion, a 200 is `unconfirmed` because a
+successor token may exist. For that outcome or a failed request, remove Kody in
+the provider's connected apps settings to ensure the grant has ended. Moving a
+connection between organizations does not revoke it.
+
+Keep these options unset until all Workers support them and deployment health
+checks pass. Once configured, follow the
+[rollback handoff](../rollback.md#3-when-path-a-is-not-safe) before reverting
+any Worker that handles connections.
 
 ### Scope menu
 
@@ -258,10 +301,13 @@ stores token ciphertext and upserts app + connection.
 
 - No `provider`: a chooser of saved connections startable by name, then
   undiscovered built-ins.
-- `?provider=<slug>&platform=<slug>`: built-in connect; scopes clamp to the
-  allowed menu; `oauth_exchange` / `connect_oauth` take endpoints, hosts and
-  credentials from the app row (`connect_oauth` re-validates scopes). A draft or
-  disabled `platformAppSlug` is 400.
+- `?provider=<name>&platform=<slug>` opens a built-in when the connection name
+  is available. A saved name takes precedence and opens a reconnect in the
+  selected workspace, even if the app slug differs. The connect page shows the
+  registered label and permission notes while preserving the connection name.
+  The link can suggest a login and scopes from the approved menu. The browser,
+  `oauth_exchange` and `connect_oauth` use the app's registered endpoints and
+  hosts. The server rechecks scopes and rejects draft or disabled apps.
 - Connections on discoverable apps reconnect in-lane; on draft or disabled apps
   they stay listed and refreshing, but reconnect is bring-your-own
   (`?provider=<name>` prefills endpoints and scopes, asks for client

@@ -9,36 +9,41 @@ this document covers Cloud Agent VM gotchas only.
 
 The repo requires Node **>=26**. Root `package.json` declares it in
 `devEngines.runtime` with `onFail: "error"` (and the same range in
-`engines.node`), so `npm ci`, `npm install`, and `npm run` stop with
-`EBADDEVENGINES` on any older Node, including Node 24. `.nvmrc` pins the same
-Node 26 patch as Validate.
+`engines.node`), so installs and scripts stop on any older Node, including
+Node 24. `.nvmrc` pins the same Node 26 patch as Validate and Deploy.
+
+Installs and scripts use pnpm. Root `package.json` pins it in `packageManager`
+(`pnpm@12.30.1`), and `devEngines.packageManager` fails older pnpm versions. Any
+recent pnpm on `PATH` switches itself to the pinned version.
 
 Cloud Agent VMs may ship Node 22 at `/exec-daemon/node`, which takes precedence
-over nvm unless nvm's Node 26 bin directory is prepended to `PATH`. Node 22 also
-ships npm 10, which is below the root `devEngines.packageManager` range (npm 10
-misreads this lockfile). Put Node 26 first before installing or running scripts:
+over nvm unless nvm's Node 26 bin directory is prepended to `PATH`. Put Node 26
+first, install pnpm, then install the repo:
 
 ```bash
 source "$NVM_DIR/nvm.sh"
-nvm install 26
-export PATH="$NVM_DIR/versions/node/$(nvm version 26)/bin:$PATH"
-node --version   # expect v26.x
-npm --version    # expect 11.11.1 or newer
-npm ci
+nvm install
+nvm use
+export PATH="$NVM_DIR/versions/node/$(nvm current)/bin:$PATH"
+node --version   # match .nvmrc
+npm install --global pnpm@12.30.1
+pnpm --version   # expect 12.30.1
+pnpm install --frozen-lockfile
 ```
 
-The Cursor dashboard install command for this repo must do the same `PATH` step
-before `npm ci`, or the snapshot install fails with `EBADDEVENGINES`. Do not
-fall back to `npm install` and do not commit the lockfile it rewrites.
+The Cursor dashboard install command for this repo must do the same `PATH` and
+pnpm steps before `pnpm install --frozen-lockfile`, or the snapshot install
+fails. Do not fall back to a plain `pnpm install` and do not commit the lockfile
+it rewrites.
 
 ## Playwright browsers
 
 Chromium is pre-installed in `~/.cache/ms-playwright`. `playwright install`
 **hangs** on this VM kernel (its zip extractor stalls on an `io_uring` write;
 `UV_USE_IO_URING=0` does not help). When browsers are missing, run
-`npm run test:e2e:ensure`, which downloads the `browsers.json` revision and
+`pnpm run test:e2e:ensure`, which downloads the `browsers.json` revision and
 extracts with native `unzip` (`tools/install-playwright-browsers-unzip.ts`).
-Snapshot installs should run it after `npm install`. `control-kody doctor`
+Snapshot installs should run it after `pnpm install`. `control-kody doctor`
 checks both `chromium-<rev>` and `chromium_headless_shell-<rev>`
 `INSTALLATION_COMPLETE` markers and prints manual unzip steps on failure.
 
@@ -46,7 +51,7 @@ checks both `chromium-<rev>` and `chromium_headless_shell-<rev>`
 
 Use [prepare checks and verify a release](./fast-deploys.md) for the clean merge
 checkout, Kody access, exact shard commands and fresh comparisons. Ordinary
-validation works locally without a credential. Use `npm run ci:prepare:kody`
+validation works locally without a credential. Use `pnpm run ci:prepare:kody`
 from a trusted checkout to share results without installing the Nx key on the
 machine. Leave local reads off. A fork or other untrusted run gets no writer.
 
@@ -59,33 +64,33 @@ task can warm the corresponding CI check.
 
 ## Git hooks
 
-Cursor sets `core.hooksPath` to `~/.cursor/agent-hooks/`. `npm run hooks:ensure`
-(run by `prepare`, and in environment `start`) composes that dispatcher with
-Husky via `.cursor-original-hooks-path`. Hook processes, `tools/run-nx.ts` and
-`tools/run-tsc.ts` raise the heap to 8 GB unless `NODE_OPTIONS` sets one (#4114,
-#4531).
+Cursor sets `core.hooksPath` to `~/.cursor/agent-hooks/`.
+`pnpm run hooks:ensure` (run by `prepare`, and in environment `start`) composes
+that dispatcher with Husky via `.cursor-original-hooks-path`. Hook processes,
+`tools/run-nx.ts` and `tools/run-tsc.ts` raise the heap to 8 GB unless
+`NODE_OPTIONS` sets one (#4114, #4531).
 
 - Pre-commit: lint-staged, `install:check`, `migrations:check` (no typecheck).
 - Pre-push: typecheck, Knip and related node and workers tests for changed paths
-  (falls back to full `npm run test:push` for global inputs); docs-only pushes
+  (falls back to full `pnpm run test:push` for global inputs); docs-only pushes
   skip them. Skills changes still run `tools/check-skills-lock.ts`. Details:
   [checks](./setup/checks.md).
-- Playwright is not in the push hook; run `npm run test:e2e:run` or
-  `npm run validate`. `wrangler-env.ts` defaults `X_LOCAL_EXPLORER=false` on
+- Playwright is not in the push hook; run `pnpm run test:e2e:run` or
+  `pnpm run validate`. `wrangler-env.ts` defaults `X_LOCAL_EXPLORER=false` on
   `dev` because the local explorer causes a reload loop on these VMs.
 
 ## Dependency install
 
 A snapshot built before a lockfile bump keeps old `node_modules`;
-`npm run install:check` and `control-kody doctor` fail with `run npm ci`. Do not
-treat a cached typecheck as proof the install matches. `npm run deps:check`
-rejects lockfile peer drift. A boot may already show `package-lock.json`
-modified (often a `workers-types` bump): leave it unstaged or
-`git restore package-lock.json` unless you changed dependencies.
+`pnpm run install:check` and `control-kody doctor` fail with
+`run pnpm install --frozen-lockfile`. Do not treat a cached typecheck as proof
+the install matches. `pnpm run deps:check` rejects lockfile peer drift. A boot
+may already show `pnpm-lock.yaml` modified (often a `workers-types` bump): leave
+it unstaged or `git restore pnpm-lock.yaml` unless you changed dependencies.
 
 ## Git worktrees
 
-A worktree lets one VM work on several branches without a second `npm install`.
+A worktree lets one VM work on several branches without a second `pnpm install`.
 Do not symlink the whole `node_modules` directory into the worktree.
 `node_modules/@kody/*` and `node_modules/@kody-internal/shared` are relative
 links to `../../packages/*`. Through a whole-directory symlink they resolve to
@@ -105,7 +110,7 @@ git worktree add ~/wt/my-branch -b cursor/my-branch origin/main
 cd ~/wt/my-branch
 mkdir node_modules
 for entry in "$main"/node_modules/* "$main"/node_modules/.bin \
-  "$main"/node_modules/.package-lock.json; do
+  "$main"/node_modules/.pnpm-lock.yaml; do
   if [ -d "$entry" ] &&
     find "$entry" -maxdepth 1 -type l -lname '../../packages/*' | grep -q .; then
     cp -PR "$entry" node_modules/
@@ -119,18 +124,20 @@ ln -s "$main/packages/worker/node_modules" packages/worker/node_modules
 `realpath node_modules/@kody-internal/shared` should print the worktree path.
 Tool caches (`node_modules/.vite`, `.mf`, `.tmp`) stay per worktree. The
 worktree's `node_modules` holds only links, copied scope links, and those
-caches. After `npm ci` in the main checkout adds or removes a package, run
-`rm -rf node_modules` in the worktree and redo the loop. A worktree whose
-`package-lock.json` differs from the main checkout's needs its own `npm ci`.
+caches. After `pnpm install --frozen-lockfile` in the main checkout adds or
+removes a package, run `rm -rf node_modules` in the worktree and redo the loop.
+A worktree whose `pnpm-lock.yaml` differs from the main checkout's needs its own
+`pnpm install --frozen-lockfile`.
 
 Git hooks are shared. The Cursor dispatcher's `.cursor-original-hooks-path`
 names one Husky directory for every checkout, so `git push` from the worktree
 runs the main checkout's `.husky` scripts with the worktree as the working
-directory (`test:push` tests the worktree). `npm run hooks:ensure`, `npm ci`,
-and `npm install` (through `prepare`) rewrite that file to the checkout they run
-in. After running one of them in a worktree, run `npm run hooks:ensure` in the
-main checkout before `git worktree remove ~/wt/my-branch`, or the main
-checkout's commits and pushes lose their Husky hooks.
+directory (`test:push` tests the worktree). `pnpm run hooks:ensure`,
+`pnpm install --frozen-lockfile`, and `pnpm install` (through `prepare`) rewrite
+that file to the checkout they run in. After running one of them in a worktree,
+run `pnpm run hooks:ensure` in the main checkout before
+`git worktree remove ~/wt/my-branch`, or the main checkout's commits and pushes
+lose their Husky hooks.
 
 ## GitHub CLI
 
@@ -191,8 +198,8 @@ Run one file from the repo root. Pass `--project 'node-unit*'` for
 repo-relative path:
 
 ```sh
-npx vitest run --project 'node-unit*' packages/worker/universal/compute-overage.node.test.ts
-npx vitest run --project 'workers-unit*' packages/worker/src/billing/credit-wallet.workers.test.ts
+pnpm exec vitest run --project 'node-unit*' packages/worker/universal/compute-overage.node.test.ts
+pnpm exec vitest run --project 'workers-unit*' packages/worker/src/billing/credit-wallet.workers.test.ts
 ```
 
 A command started in `packages/worker` exits with
@@ -203,32 +210,32 @@ the full error are in [Running one file](./test-runners.md#running-one-file).
 
 ## Quick commands
 
-| Task               | Command                                                                                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install deps       | `npm ci` after pulling a lockfile bump; `npm run install:check` / `control-kody doctor` say so when `node_modules` lags                                                     |
-| Start or reuse dev | `npm run dev:ensure` (prints the resolved URL)                                                                                                                              |
-| Migrate local D1   | `npm run migrate:local`                                                                                                                                                     |
-| Seed test login    | `node tools/seed-test-data.ts --local` (see seeding note below)                                                                                                             |
-| Full validate gate | `npm run validate` (CI runs the same checks as parallel jobs)                                                                                                               |
-| One Vitest file    | Repo root: `npx vitest run --project 'node-unit*'` or `--project 'workers-unit*'` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))                   |
-| Manual PR preview  | `npm run preview:manual-test` (see preview-manual-testing.md)                                                                                                               |
-| App verification   | `npm run control-kody -- doctor` then `login` / `request` (`--dump` / `--contains` for HTML) / `map --check` / `preview` / `health` (see [control-kody](./control-kody.md)) |
+| Task               | Command                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install deps       | `pnpm install --frozen-lockfile` after pulling a lockfile bump; `pnpm run install:check` / `control-kody doctor` say so when `node_modules` lags                          |
+| Start or reuse dev | `pnpm run dev:ensure` (prints the resolved URL)                                                                                                                           |
+| Migrate local D1   | `pnpm run migrate:local`                                                                                                                                                  |
+| Seed test login    | `node tools/seed-test-data.ts --local` (see seeding note below)                                                                                                           |
+| Full validate gate | `pnpm run validate` (CI runs the same checks as parallel jobs)                                                                                                            |
+| One Vitest file    | Repo root: `pnpm exec vitest run --project 'node-unit*'` or `--project 'workers-unit*'` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))           |
+| Manual PR preview  | `pnpm run preview:manual-test` (see preview-manual-testing.md)                                                                                                            |
+| App verification   | `pnpm run control-kody doctor` then `login` / `request` (`--dump` / `--contains` for HTML) / `map --check` / `preview` / `health` (see [control-kody](./control-kody.md)) |
 
 ## Dev server
 
-- `npm run dev:ensure` is the agent entry point: it reuses a healthy origin on
-  3742 to 3751 or starts `npm run dev`, waits for `/health`, prints
+- `pnpm run dev:ensure` is the agent entry point: it reuses a healthy origin on
+  3742 to 3751 or starts `pnpm run dev`, waits for `/health`, prints
   `App running at http://localhost:<port>` and the `.tmp/dev-server.log` path,
   copies `.env` if missing, and exits fast with a hint on
   `Invalid environment variables` or missing binding errors (bindings come from
   `wrangler.jsonc`, not `.env`).
-- `npm run dev` runs the Cloudflare API mock, then Vite with platform and
+- `pnpm run dev` runs the Cloudflare API mock, then Vite with platform and
   runtime as auxiliary workers plus jobs and highlight. Use tmux for long
   interactive runs.
 - `curl http://localhost:<port>/health` returns `{"ok":true,"commitSha":...}`.
   `/__platform/health` and `/__runtime/health` 404 on the origin port. After
-  `npm ci` under a running server, `/health` can hang; stop that PID before
-  `npm run test:e2e:run`.
+  `pnpm install --frozen-lockfile` under a running server, `/health` can hang;
+  stop that PID before `pnpm run test:e2e:run`.
 - UI evidence uses the real origin (`control-kody browse --screenshot`), never a
   `renderToString` dump or a `file://` fixture; use a PR preview only when
   [local cannot](#local-limitations).
@@ -249,7 +256,7 @@ commented Cloudflare always-pass test values in `.env.example` are enough.
 
 Prefer `npx @kodycodes/cli execute` over hosted MCP `execute` for one-off
 modules and smoke tests, including static `kody:@...` imports. The workspace CLI
-builds `dist/bin.js` during `npm install`; use `npx @kodycodes/cli@latest` for
+builds `dist/bin.js` during `pnpm install`; use `npx @kodycodes/cli@latest` for
 the published build against production. Credentials: `cliCredentialBootstrap` or
 `kody login`; Cloud Agents without login may put a scoped `KODY_API_TOKEN` in
 environment secrets (never the prompt). Mint with `tokenCreate` only as a last
@@ -284,14 +291,14 @@ A preview deploys the Open API edge as its own worker,
 HTML 404, so `auth bootstrap` against it fails with
 `Bootstrap redeem failed (HTTP 404)`. That 404 comes before redemption, so the
 code is still unused; retry it against the API host instead of minting a new
-one. `npm run control-kody -- preview --pr <n>` prints the host as `API:` plus
-an `export KODY_API_URL=…` line (`snapshot.apiUrl` with `--json`). Mint the
+one. `pnpm run control-kody preview --pr <n>` prints the host as `API:` plus an
+`export KODY_API_URL=…` line (`snapshot.apiUrl` with `--json`). Mint the
 bootstrap code on the same preview with `control-kody api` (seed login, no
 browser device approval), then pass the host with `--api-url` or the exported
 `KODY_API_URL`:
 
 ```bash
-npm run control-kody -- api --origin https://kody-pr-<n>.kody-a99.workers.dev \
+pnpm run control-kody api --origin https://kody-pr-<n>.kody-a99.workers.dev \
   --operation cliCredentialBootstrap --json
 export KODY_API_URL=https://kody-pr-<n>-api.kody-a99.workers.dev
 npx @kodycodes/cli auth bootstrap --code 'kody_bc_…' --lifetime short
@@ -302,7 +309,7 @@ npx @kodycodes/cli auth bootstrap --code 'kody_bc_…' --lifetime short
 
 ### Changing the CLI
 
-`@kodycodes/cli` lives in `packages/cli`. `npm run cli:validate` typechecks,
+`@kodycodes/cli` lives in `packages/cli`. `pnpm run cli:validate` typechecks,
 tests, and builds it. `kody api` resolves routes from the API's live
 `/openapi.json` (cached on disk by ETag), so API route changes do not need a CLI
 release.
@@ -364,7 +371,7 @@ commands for a publishable commit without writing to npm, run
 
 ## Seeding a test account
 
-After `npm run migrate:local`, seed the local fixture logins per
+After `pnpm run migrate:local`, seed the local fixture logins per
 [`seeding`](./setup/seeding.md): `kody@example.com` / `ilikecode` (seeded with
 the `admin` role) and `jane@example.com` / `ilikecode` (regular account). These
 credentials are local test fixtures only. The seed script resolves the worker
@@ -375,7 +382,8 @@ seed write D1 under `.wrangler/state`, the directory Vite persists.
 ## Local limitations
 
 - Vectorize bindings are not emulated locally; capability search uses the
-  offline ranker when `WRANGLER_IS_LOCAL_DEV` is set (normal for `npm run dev`).
+  offline ranker when `WRANGLER_IS_LOCAL_DEV` is set (normal for
+  `pnpm run dev`).
 - `/mcp` returns **401** without OAuth; use browser login or MCP E2E tests for
   authenticated MCP checks.
 - Package repo storage uses Cloudflare Artifacts. The native `ARTIFACTS` binding
@@ -385,9 +393,9 @@ seed write D1 under `.wrangler/state`, the directory Vite persists.
   fall through to the mock Artifacts REST client that `cli.ts` starts for local
   dev (same path MCP E2E uses). Local Artifacts REST refuses
   `https://api.cloudflare.com` so `dev:vite` / `SKIP_CLOUDFLARE_MOCK=1` with
-  live tokens cannot write the production namespace — run `npm run dev` (or set
+  live tokens cannot write the production namespace — run `pnpm run dev` (or set
   `CLOUDFLARE_API_BASE_URL` to a mock). Prefer local verification:
-  `npm run migrate:local && node tools/seed-test-data.ts --local`, then
+  `pnpm run migrate:local && node tools/seed-test-data.ts --local`, then
   `control-kody dev` / `execute` (admin seed `kody@example.com` for admin-owned
   automation). Mock repo remotes are real git: `cli.ts` serves them from bare
   repos under `.wrangler/state/mock-artifacts-git`

@@ -2,6 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { devRuntimeContractTag } from '../packages/cli/src/dev/runtime-contract.ts'
 import {
 	clientReleaseIntents,
@@ -175,11 +176,43 @@ function latestCliTag(dryRun: boolean) {
 		: { name: ensureBaselineTag(dryRun), version: cliBaselineVersion }
 }
 
-function runNpm(args: Array<string>): Promise<void> {
+/**
+ * The repo uses pnpm workspaces, so npm has no `-w`. Release commands keep the
+ * `-w <name>` form and run npm in that package's directory instead.
+ */
+function workspaceDir(name: string) {
+	const config = parseYaml(
+		readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8'),
+	) as { packages?: Array<string> }
+	for (const dir of config.packages ?? []) {
+		if (dir.includes('*')) continue
+		try {
+			const manifest = JSON.parse(
+				readFileSync(join(repoRoot, dir, 'package.json'), 'utf8'),
+			) as { name?: string }
+			if (manifest.name === name) return join(repoRoot, dir)
+		} catch {}
+	}
+	throw new Error(`No workspace package named ${name}.`)
+}
+
+export function npmWorkspaceInvocation(args: Array<string>) {
+	const flag = args.indexOf('-w')
+	if (flag === -1) return { args, cwd: repoRoot }
+	const name = args[flag + 1]
+	if (!name) throw new Error(`npm ${args.join(' ')} names no workspace.`)
+	return {
+		args: [...args.slice(0, flag), ...args.slice(flag + 2)],
+		cwd: workspaceDir(name),
+	}
+}
+
+function runNpm(input: Array<string>): Promise<void> {
+	const { args, cwd } = npmWorkspaceInvocation(input)
 	return new Promise((resolve, reject) => {
 		const capture = args[0] === 'publish'
 		const child = spawn('npm', args, {
-			cwd: repoRoot,
+			cwd,
 			stdio: capture ? ['inherit', 'pipe', 'pipe'] : 'inherit',
 		})
 		let stdout = ''
@@ -498,16 +531,8 @@ async function decideRelease({
 		const packed = JSON.parse(
 			execFileSync(
 				'npm',
-				[
-					'pack',
-					'-w',
-					name,
-					'--ignore-scripts',
-					'--json',
-					'--pack-destination',
-					packDir,
-				],
-				{ cwd: repoRoot, encoding: 'utf8' },
+				['pack', '--ignore-scripts', '--json', '--pack-destination', packDir],
+				{ cwd: workspaceDir(name), encoding: 'utf8' },
 			),
 		) as Array<{ filename: string }>
 		const filename = packed[0]?.filename

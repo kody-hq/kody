@@ -40,7 +40,7 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 	).toBeVisible()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Details & permissions', exact: true })
+		.getByRole('menuitem', { name: 'Details & permissions', exact: true })
 		.click()
 	const panel = page.getByRole('dialog')
 	await panel
@@ -260,4 +260,51 @@ test('collaborative Markdown opens as a padded preview without a duplicate title
 	const source = document.getByLabel('Document text', { exact: true })
 	await expect(source).toHaveValue(/Ready to share\./)
 	await expect(source).toHaveCSS('padding-left', '12px')
+})
+
+test('typing refreshes the storage meter without reloading the file list', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const owner = await seedE2eUser({
+		username: `typing-owner-${id}`,
+		email: `typing-owner-${id}@example.com`,
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.clock.install()
+	await page.goto(`/@${owner.username}/-/files?new=true&page=true`)
+	await waitForClientHydration(page)
+	await page.getByRole('textbox', { name: 'Page title' }).fill('Typing')
+	const editor = page.getByLabel('Page content', { exact: true })
+	await editor.pressSequentially('Start')
+	await expect(page).toHaveURL(/\?file=/)
+	const saved = page
+		.getByRole('status', { name: '', exact: true })
+		.filter({ hasText: /^Saved$/ })
+	await expect(saved).toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(editor).toHaveAttribute('contenteditable', 'true')
+	await page.waitForLoadState('networkidle')
+
+	const lists: Array<string> = []
+	const meters: Array<string> = []
+	page.on('response', async (response) => {
+		if (!response.url().includes('_serverFn')) return
+		const body = await response.text().catch(() => '')
+		if (body.includes('writes_enabled')) lists.push(response.url())
+		else if (body.includes('includedBytes')) meters.push(response.url())
+	})
+	await editor.click()
+	await editor.press('End')
+	await editor.pressSequentially(' and keep typing', { delay: 120 })
+	await expect(saved).toBeVisible()
+	await page.clock.fastForward(10_000)
+	await expect.poll(() => meters.length).toBeGreaterThan(0)
+	await page.clock.fastForward(10_000)
+	await page.waitForLoadState('networkidle')
+	expect(meters.length).toBeLessThanOrEqual(2)
+	expect(lists).toEqual([])
 })

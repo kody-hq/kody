@@ -408,7 +408,7 @@ and `tsconfig.browser.json` typechecks the modules against DOM types.
 ## Deploy
 
 Deployed by `.github/workflows/deploy.yml` (path-filtered job, like the backup
-control plane) with `npm run status:deploy`. The `CLOUDFLARE_API_TOKEN` Worker
+control plane) with `pnpm run status:deploy`. The `CLOUDFLARE_API_TOKEN` Worker
 secret is synced at deploy time from the Email Sending-only
 `CLOUDFLARE_STATUS_API_TOKEN` GitHub secret (never the deploy token); the deploy
 fails when that secret is unset. Without the Worker secret, alert emails are

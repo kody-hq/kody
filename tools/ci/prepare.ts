@@ -9,7 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isExecutedDirectly, resolveNpmCommand } from '../node-runtime.ts'
+import { isExecutedDirectly, resolvePnpmCommand } from '../node-runtime.ts'
 import { readTests } from './test-evidence.ts'
 import { readTaskEvidence } from './task-evidence.ts'
 import {
@@ -67,7 +67,7 @@ function git(cwd: string, ...args: Array<string>) {
 export function currentInputs(repo: string) {
 	if (git(repo, 'status', '--porcelain', '--untracked-files=normal'))
 		throw new Error(
-			'Preparation needs a clean, committed change. Use npm run validate while editing.',
+			'Preparation needs a clean, committed change. Use pnpm run validate while editing.',
 		)
 	return {
 		head: git(repo, 'rev-parse', 'HEAD'),
@@ -141,7 +141,12 @@ function run(
 	args: Array<string>,
 ) {
 	return new Promise<void>((resolve, reject) => {
-		const child = spawn(command, args, { cwd, env, stdio: 'inherit' })
+		const child = spawn(command, args, {
+			cwd,
+			env,
+			stdio: 'inherit',
+			shell: process.platform === 'win32' && command === resolvePnpmCommand(),
+		})
 		child.once('error', reject)
 		child.once('close', (status, signal) =>
 			status === 0
@@ -215,7 +220,7 @@ async function main() {
 				{
 					...merge,
 					workflow: git(cwd, 'rev-parse', 'HEAD:.github'),
-					lock: git(cwd, 'rev-parse', 'HEAD:package-lock.json'),
+					lock: git(cwd, 'rev-parse', 'HEAD:pnpm-lock.yaml'),
 					node,
 					tasks: [
 						{ suite: 'typecheck' },
@@ -242,8 +247,6 @@ async function main() {
 		...agentEnvironment(process.env),
 		...(reportKey && {
 			HOME: temp.path,
-			npm_config_cache: join(slot, 'npm-cache'),
-			npm_config_offline: 'true',
 			PLAYWRIGHT_BROWSERS_PATH: resolve(repo, '../kody-browsers'),
 		}),
 		MIGRATION_VALIDATION_BASE: merge.base,
@@ -286,10 +289,10 @@ async function main() {
 	)
 	try {
 		await run(cwd, task.env, process.execPath, [
-			'tools/ci/npm-ci-with-retry.ts',
-			reportKey ? '--offline' : '--prefer-offline',
-			'--no-audit',
-			'--no-fund',
+			'tools/ci/pnpm-install-with-retry.ts',
+			...(reportKey
+				? ['--offline', '--store-dir', join(slot, 'pnpm-store')]
+				: ['--prefer-offline']),
 		])
 		copyFileSync(
 			join(cwd, 'packages/worker/.env.example'),
@@ -310,17 +313,17 @@ async function main() {
 			const env = cache
 				? { ...task.env, ...cache.env }
 				: { ...task.env, NX_SKIP_NX_CACHE: 'true' }
-			const npm = resolveNpmCommand()
+			const pnpm = resolvePnpmCommand()
 			mkdirSync(join(cwd, '.nx/cache'), { recursive: true })
 			taskStarted = Date.now()
 			if (suite === 'e2e')
 				await run(cwd, env, 'bash', [
 					'tools/ci/run-browser-tests.sh',
-					npm,
+					pnpm,
 					'run',
 					task.script,
 				])
-			else await run(cwd, env, npm, ['run', task.script])
+			else await run(cwd, env, pnpm, ['run', task.script])
 			assertCurrent(repo, merge)
 			if (
 				git(cwd, 'status', '--porcelain') ||

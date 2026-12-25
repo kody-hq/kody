@@ -1,9 +1,8 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron')
 
 // Installed package app windows only. The main process answers whether this
-// document may have the bridge (main frame, the app's exact origin, flag on)
-// and checks the sender again on every call, so a frame or a page that
-// navigated away cannot use it.
+// document may have the bridge (main frame and app origin) and checks the
+// sender and signed-in session on every call.
 const allowed =
 	process.isMainFrame &&
 	ipcRenderer.sendSync('kody:package-app-bridge', location.origin) === true

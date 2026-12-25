@@ -1193,6 +1193,7 @@ export async function handleWebhookIngressRequest(
 				startedAt: receivedAt,
 				waitUntil,
 				request: response.request,
+				executionContext: response.executionContext,
 			})
 			return jsonResponse(response.body, { status: 409 })
 		}
@@ -1218,6 +1219,7 @@ export async function handleWebhookIngressRequest(
 			startedAt: receivedAt,
 			waitUntil,
 			request: response.request,
+			executionContext: response.executionContext,
 		})
 		if (!ok) {
 			return jsonResponse(

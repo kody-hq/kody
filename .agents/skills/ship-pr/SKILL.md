@@ -16,27 +16,26 @@ merge.
 
 ```bash
 git fetch origin main
-npm run ship:status -- ready --pr "$pr" --risk "$risk" --id "$id"
+pnpm run ship:status ready --pr "$pr" --risk "$risk" --id "$id"
 ```
 
 On "ship it", use the original message time including its time zone for
 `requested_at`. Continue any checks already in progress.
 
 ```bash
-npm run ship:status -- start --pr "$pr" --id "$id" --at "$requested_at"
+pnpm run ship:status start --pr "$pr" --id "$id" --at "$requested_at"
 ```
 
 Resume on GitHub events. Before an authorized merge or a tick that can merge,
 fetch main and run
-`npm run ship:status -- reserve --pr "$pr" --risk "$risk" --id "$id"`. If
-another agent holds the reservation, wait for that merge and recheck. Resolve
-feedback and stale checks first. Merge only the checked head before the
-reservation expires. Save the returned `reservedUntil` as `reserved_until`.
-Release that reservation even on error with
-`npm run ship:status -- release --id "$id" --reserved-until "$reserved_until"`.
-If exact reuse is unavailable, keep the usual reviews, checks and full
-verification on main. Turn `applySafeAutomations` on only for a tick authorized
-to merge.
+`pnpm run ship:status reserve --pr "$pr" --risk "$risk" --id "$id"`. If another
+agent holds the reservation, wait for that merge and recheck. Resolve feedback
+and stale checks first. Merge only the checked head before the reservation
+expires. Save the returned `reservedUntil` as `reserved_until`. Release that
+reservation even on error with
+`pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
+exact reuse is unavailable, keep the usual reviews, checks and full verification
+on main. Turn `applySafeAutomations` on only for a tick authorized to merge.
 
 ```bash
 npx @kodycodes/cli execute --org kody-ops \
@@ -68,11 +67,11 @@ leaves it stuck. If the kody-ops tick errors, the old
 `kody:@kentcdodds/ship-pr/*` (run with `--org kentcdodds`, same params) still
 works: run the loop there, and file friction on `@kody-ops/kody-factory`.
 
-On merge or restart, run `npm run ship:status -- sync --pr "$pr" --id "$id"`. If
+On merge or restart, run `pnpm run ship:status sync --pr "$pr" --id "$id"`. If
 `checkMain` is true, investigate the main watchdog and check for an existing run
 before any recovery. Verify the release and the changed behavior before calling
 it live. For public text, run
-`npm run ship:status -- verify --pr "$pr" --id "$id" --page "$page" --expect "$text"`.
+`pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --expect "$text"`.
 Choose exact text specific to the change. For other changes, omit `--expect` to
 get the current `commit` (exit 2). If the API Worker ships without the site, use
 `--target api` instead of `--page` on both calls to `verify`. If only Jobs,
@@ -85,7 +84,7 @@ Repeat `verify` with `--verified-commit "$commit" --evidence "$card_url"`. Add
 `--verified-worker-checkpoint "$workerCheckpoint"` whenever the first call
 returned it. If the recheck finds a new commit or checkpoint, get the current
 versions and test again. Include the ID, timings, evidence and any block or
-failure from `npm run ship:status -- report --id "$id"` in the summary.
+failure from `pnpm run ship:status report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via

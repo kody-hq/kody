@@ -220,9 +220,6 @@ test('completeOauthPendingSignup rejects taken and reserved usernames without cr
 test('a taken username ends OAuth add and links back to restart', async () => {
 	const { sqlite, db } = createMigratedDb()
 	const env = createAppEnv(db)
-	sqlite.exec(
-		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
-	)
 	const email = 'active@example.test'
 	const stableUserId = testStableUserIdFromEmail(email)
 	await seedUser(sqlite, {

@@ -627,6 +627,7 @@ const filterSummaryCss = {
 	letterSpacing: '0.04em',
 	width: 'fit-content',
 	lineHeight: '1.75rem',
+	'@media (pointer: coarse)': { lineHeight: '2.5rem' },
 } satisfies CSSObject
 
 const filterToolbarCss = {
@@ -645,6 +646,7 @@ const filterNavCss = {
 		display: 'inline-flex',
 		alignItems: 'center',
 		minHeight: '1.75rem',
+		'@media (pointer: coarse)': { minHeight: '2.25rem' },
 		backgroundColor: colors.surface,
 		border: `1px solid ${colors.border}`,
 		...getControlCornerCss('xs'),
@@ -666,6 +668,7 @@ const filterLinkCss = {
 	alignItems: 'center',
 	justifyContent: 'center',
 	minHeight: '1.75rem',
+	'@media (pointer: coarse)': { minHeight: '2.25rem' },
 	padding: `0.1rem ${spacing.sm}`,
 	...getControlCornerCss('xs'),
 	color: colors.textMuted,

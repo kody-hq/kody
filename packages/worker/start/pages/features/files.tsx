@@ -31,8 +31,9 @@ export function FilesFeature(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 					</p>
 					<FeatureCtaLink href="/onboarding">Connect your agent</FeatureCtaLink>
 					<FeatureAvailability>
-						Files is in early access behind a feature flag. Ask for access in
-						the <SiteLink href="/discord">Kody Discord</SiteLink>.
+						Files is an experiment. Turn it on in{' '}
+						<SiteLink href="/account/experiments">Experiments</SiteLink> or read
+						the <SiteLink href="/docs/files">Files guide</SiteLink>.
 					</FeatureAvailability>
 				</div>
 				<div>

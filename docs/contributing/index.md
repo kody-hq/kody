@@ -7,8 +7,8 @@ Docs for people and agents changing this repository. Served product docs live in
 
 ## Start here
 
-- Run it and verify: [getting started](./getting-started.md) (`npm run validate`
-  is the gate), [setup](./setup/index.md),
+- Run it and verify: [getting started](./getting-started.md)
+  (`pnpm run validate` is the gate), [setup](./setup/index.md),
   [Cloud Agent notes](./cloud-agents.md).
 - What and why: [project intent](./project-intent.md),
   [principles](../principles/index.md), [decision records](./decisions/index.md)
@@ -28,7 +28,7 @@ Docs for people and agents changing this repository. Served product docs live in
   [execution context e2e](./execution-context-e2e.md),
   [preview migration rehearsal](./preview-migration-rehearsal.md)
 - UI: [control-kody](./control-kody.md), [UI verify](./ui-verify.md)
-  (`npm run ui:verify`), [UI audit](./ui-audit.md),
+  (`pnpm run ui:verify`), [UI audit](./ui-audit.md),
   [UI components](./ui-components.md),
   [UI mockups](../../packages/worker/start/mockups/README.md)
 - Process: [harness engineering](./harness-engineering.md),

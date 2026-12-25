@@ -194,7 +194,10 @@ export function CommunityDetailRoute({
 				: null}
 			{data.readmeContent
 				? renderReadmeSection(readme, agentsDocsHref)
-				: renderEmptyReadme(agentsDocsHref)}
+				: renderEmptyReadme(
+						agentsDocsHref,
+						data.hasPackage === false ? 'repository' : 'package',
+					)}
 			{data.securityAudit ? (
 				<PublicPackageSecurityAuditSection audit={data.securityAudit} />
 			) : null}
@@ -226,6 +229,7 @@ export function CommunityDetailRoute({
 				<article css={detailArticleCss}>
 					<CommunityDetailContent
 						{...header}
+						origin={data.invocationUrlOrigin}
 						installOrg={packageInstall.org}
 						listing={
 							header.listing

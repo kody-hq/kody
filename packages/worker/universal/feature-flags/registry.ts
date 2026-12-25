@@ -74,6 +74,12 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 	defaultEnabled: boolean
 	globalOnly?: boolean
 	/**
+	 * On only through a per-user or per-org override. Audience, rollout, and
+	 * the experiments opt-in never enable it, and a disabled global row turns
+	 * it off for everyone, overrides included.
+	 */
+	optInOnly?: boolean
+	/**
 	 * Audience used when no global row exists, and as the first-insert
 	 * default when an operator enables the flag without an explicit
 	 * audience. Omit for `everyone`.
@@ -88,19 +94,6 @@ export type FeatureFlagDefinition = FeatureFlagLifecycle & {
 }
 
 export const featureFlagDefinitions = [
-	{
-		key: 'browser-account-switching',
-		removeWhen: 'Browser account switching is available to everyone.',
-		defaultEnabled: false,
-		description: 'Keep multiple signed-in accounts in the same web browser.',
-	},
-	{
-		key: 'authuser-links',
-		defaultEnabled: false,
-		removeWhen: 'Account-targeted browser links are available to everyone.',
-		description:
-			'Allow account-targeted web links to switch an existing browser session.',
-	},
 	{
 		key: 'run-worker-logs',
 		removeWhen:
@@ -187,8 +180,9 @@ export const featureFlagDefinitions = [
 			'The MCP Tasks compatibility pilot ends or the extension is generally available.',
 		reviewBy: '2027-03-01',
 		defaultEnabled: false,
+		optInOnly: true,
 		description:
-			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Requires an explicit user override; global disable overrides all user opt-ins.',
+			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Self-serve experiment that requires a user or org override; global disable overrides every opt-in.',
 	},
 	{
 		key: 'execution-contexts',
@@ -237,17 +231,6 @@ export const featureFlagDefinitions = [
 			'CI OIDC token exchange (trusted publishing): a CI job trades a short-lived OIDC JWT from its issuer for a short-lived profile token when a trust rule on that profile matches. Gates the exchange endpoint and the issuer and trust rule capabilities. Off by default; enable with audience experiments_opt_in.',
 		// Intentionally no successMetric: a credential authority boundary, not
 		// a product experiment.
-	},
-	{
-		key: 'desktop-install-package-apps',
-		removeWhen:
-			'Installing package apps as desktop apps is on for everyone, or we drop it; delete the flag and every gate site.',
-		reviewBy: '2027-02-25',
-		defaultEnabled: false,
-		description:
-			'Install package apps as desktop apps: the Install control on package pages and hosted apps, per-app windows and OS launchers in the Kody desktop shell, kody://app links, and the permissioned app desktop bridge. Off by default; dogfood with org overrides. Anonymous visitors always see it off. When off, Install is hidden, kody://app install links are ignored, and installed app windows get no desktop bridge.',
-		// Intentionally no successMetric yet: no usage event records installs.
-		// Add one when install is instrumented.
 	},
 	{
 		key: 'search-confident-match-detail',
@@ -344,6 +327,12 @@ export function isFeatureFlagKey(value: string): value is FeatureFlagKey {
 export function isGlobalOnlyFeatureFlag(key: string) {
 	return (
 		isFeatureFlagKey(key) && getFeatureFlagDefinition(key).globalOnly === true
+	)
+}
+
+export function isOptInOnlyFeatureFlag(key: string) {
+	return (
+		isFeatureFlagKey(key) && getFeatureFlagDefinition(key).optInOnly === true
 	)
 }
 

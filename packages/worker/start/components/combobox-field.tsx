@@ -19,6 +19,7 @@ export type ComboboxFieldProps = {
 	hideLabel?: boolean
 	placeholder?: string
 	minListWidth?: number
+	/** Keep a `SelectCombobox` trigger at toolbar height on touch. */
 	compact?: boolean
 	value: string
 	options: Array<ComboboxOption>

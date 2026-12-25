@@ -1743,6 +1743,49 @@ test('platform-lane oauth exchange and connect reject apps that are not discover
 	vi.unstubAllGlobals()
 })
 
+test('a built-in can send JSON body credentials only under operator configuration', async () => {
+	const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+		Response.json({ access_token: 'fixture-access' }),
+	)
+	vi.stubGlobal('fetch', fetchMock)
+	const app = {
+		...publishedGithubPlatformApp,
+		tokenUrl: 'https://api.example.com/token',
+		tokenExchangeStyle: 'form' as const,
+		tokenOptions: { jsonBody: true },
+	}
+	mockModule.getAvailablePlatformApp.mockResolvedValue(app)
+	mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(
+		'shared-platform-secret',
+	)
+	const call = createHandler()
+	const response = await call(
+		postRequest({
+			action: 'oauth_exchange',
+			platformAppSlug: app.slug,
+			tokenUrl: 'https://other.example/token',
+			params:
+				'grant_type=authorization_code&code=auth-code&client_id=other&client_secret=other&code_verifier=proof',
+		}),
+	)
+	expect(response.status).toBe(200)
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	const [url, init] = fetchMock.mock.calls[0]!
+	expect(url).toBe(app.tokenUrl)
+	expect(init?.redirect).toBe('manual')
+	expect(init?.headers).toEqual({
+		'Content-Type': 'application/json',
+		Accept: 'application/json',
+	})
+	expect(JSON.parse(String(init?.body))).toEqual({
+		client_id: app.clientId,
+		client_secret: 'shared-platform-secret',
+		grant_type: 'authorization_code',
+		code: 'auth-code',
+		code_verifier: 'proof',
+	})
+})
+
 test('published platform apps exchange with the app row credentials and connect in the platform lane', async () => {
 	const fetchMock = vi.fn(
 		async (_url: string, _init?: RequestInit) =>

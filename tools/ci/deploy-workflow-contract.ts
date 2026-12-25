@@ -15,7 +15,7 @@
  *   values in the same commit. Compatible older commits that already carry the
  *   new version still deploy; commits that predate it fail with a plain error.
  *
- * `npm run workflows:check` rejects drift between the YAML expected value and
+ * `pnpm run workflows:check` rejects drift between the YAML expected value and
  * this constant so a one-sided bump cannot land on main.
  */
 import { readFile } from 'node:fs/promises'

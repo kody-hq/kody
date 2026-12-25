@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
 import {
+	fileAssetEtag,
+	fileAssetEtagMatches,
 	fileAssetUrl,
 	parseFileRange,
 	inlineFileType,
@@ -76,4 +78,16 @@ test('PDF native styles do not enable scripts or weaken SVG isolation', () => {
 	expect(fileAssetPolicy('application/pdf')).not.toContain('script-src')
 	expect(fileAssetPolicy('image/svg+xml')).toContain('; sandbox')
 	expect(fileAssetPolicy('image/svg+xml')).not.toContain('unsafe-inline')
+})
+
+test('fileAssetEtag and fileAssetEtagMatches handle strong, weak, list, and wildcard headers', () => {
+	const etag = fileAssetEtag('abc123')
+	expect(etag).toBe('"abc123"')
+	expect(fileAssetEtagMatches(null, etag)).toBe(false)
+	expect(fileAssetEtagMatches('', etag)).toBe(false)
+	expect(fileAssetEtagMatches('"abc123"', etag)).toBe(true)
+	expect(fileAssetEtagMatches('W/"abc123"', etag)).toBe(true)
+	expect(fileAssetEtagMatches('"other", W/"abc123"', etag)).toBe(true)
+	expect(fileAssetEtagMatches('*', etag)).toBe(true)
+	expect(fileAssetEtagMatches('"other"', etag)).toBe(false)
 })

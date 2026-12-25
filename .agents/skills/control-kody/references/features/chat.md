@@ -2,7 +2,7 @@
 
 ## Seed / reach
 
-Sign in with `npm run control-kody -- login` on the local app. Open
+Sign in with `pnpm run control-kody login` on the local app. Open
 `/@{$orgSlug}/-/chat`, create a room and copy its `room` query parameter. Use a
 second seeded user or a `profileHandoff` with `chat:read` and `chat:write` on
 this room to test the other side. For previews, use the app and API origins from

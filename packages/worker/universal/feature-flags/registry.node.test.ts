@@ -1,18 +1,8 @@
 import { expect, test } from 'vitest'
 import {
 	featureFlagDefinitions,
-	getFeatureFlagDefaultAudience,
-	getFeatureFlagDefinition,
 	type FeatureFlagDefinition,
 } from './registry.ts'
-
-test('desktop-install-package-apps starts off and targets the everyone audience', () => {
-	const definition = getFeatureFlagDefinition('desktop-install-package-apps')
-	expect(definition.defaultEnabled).toBe(false)
-	expect(getFeatureFlagDefaultAudience('desktop-install-package-apps')).toBe(
-		'everyone',
-	)
-})
 
 test('declared successMetric targets are finite non-negative numbers in measure units', () => {
 	const problems = featureFlagDefinitions.flatMap(

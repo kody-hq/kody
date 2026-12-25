@@ -215,6 +215,7 @@ function UsageResourceName({
 			}}
 		>
 			<span
+				data-usage-resource-label=""
 				css={{
 					fontWeight: typography.fontWeight.medium,
 					color: colors.text,
@@ -503,6 +504,64 @@ export function AccountUsagePage({
 }
 
 const usageLimitsQuery = createPageQuery('loadUsageLimits', loadUsageLimits)
+
+/** "0 of 10 · 0%": In use, Limit and Used on one line for a phone row. */
+function usageCompactLines(item: AccountUsageEntitlementConsumption) {
+	if (item.kind === 'per_unit_max') return [`Up to ${formatLimitValue(item)}`]
+	if (item.week) {
+		return [
+			`${formatCurrentValue(item)} of ${formatLimitValue(item)} today · ${formatUsagePercent(item.percentOfLimit)}`,
+			`${formatIntegerNumber(item.week.current)} of ${formatIntegerNumber(item.week.limit)} this week · ${formatUsagePercent(item.week.percentOfLimit)}`,
+		]
+	}
+	return [
+		`${formatCurrentValue(item)} of ${formatLimitValue(item)} · ${formatUsagePercent(item.percentOfLimit)}`,
+	]
+}
+
+/**
+ * Below 620px the table stacks. Four labeled lines for each of about twenty
+ * resources is a very long page, so a resource becomes one row instead: its
+ * name, the numbers on one line, and the bar underneath. `&&` outranks the
+ * table's own stacked-card rules.
+ */
+const compactLimitRowsCss: CSSObject = {
+	'& [data-usage-compact]': { display: 'none' },
+	'@container (max-width: 620px)': {
+		'&& tbody tr:has(> td[data-primary])': {
+			display: 'grid',
+			gridTemplateColumns: 'minmax(0, 1fr) auto',
+			columnGap: spacing.md,
+			rowGap: spacing.xs,
+			alignItems: 'center',
+			padding: `${spacing.sm} ${spacing.md}`,
+		},
+		'&& tbody tr > td': { gridColumn: 'auto', gridRow: 'auto', padding: 0 },
+		'&& tbody tr > td::before': { content: 'none' },
+		'&& tbody tr > td[data-label="In use"], && tbody tr > td[data-label="Limit"], && tbody tr > td[data-label="Progress"]:empty':
+			{ display: 'none' },
+		'&& tbody tr > td[data-primary]': {
+			gridColumn: 1,
+			marginBottom: 0,
+			fontSize: typography.fontSize.sm,
+		},
+		'&& [data-usage-resource-label]': { whiteSpace: 'normal' },
+		'&& tbody tr > td[data-label="Used"]': {
+			display: 'block',
+			gridColumn: 2,
+			textAlign: 'right',
+			whiteSpace: 'nowrap',
+			color: colors.textMuted,
+			fontVariantNumeric: 'tabular-nums',
+		},
+		'&& tbody tr > td[data-label="Progress"]': {
+			display: 'block',
+			gridColumn: '1 / -1',
+		},
+		'&& [data-usage-wide]': { display: 'none' },
+		'&& [data-usage-compact]': { display: 'grid' },
+	},
+}
 function UsageLimitsPanels({
 	limits,
 	warningAction,
@@ -552,90 +611,99 @@ function UsageLimitsPanels({
 				</AccountManagementPanel>
 			) : null}
 			<AccountManagementPanel title="Plan limits" description={limitsNote}>
-				<RecordTable
-					mode="none"
-					surface="plain"
-					ariaLabel="Plan limits"
-					// Part of a scrolling page; a nested scroller would only hide rows.
-					scrollHeight="none"
-					// Five columns cannot share a phone row; stack each resource
-					// into a card instead of hiding Limit and Progress off-screen.
-					stackWhenNarrow
-					rowGroup={(row) => String(row.values?.group ?? '')}
-					dataControls={{
-						// Sorting across groups would split them up.
-						sorting: false,
-						pageSize: false,
-						search: { label: 'Search limits' },
-						visibilityKey: 'plan-limits',
-						exportName: 'plan-limits',
-						defaultHidden: ['group'],
-					}}
-					columns={[
-						// Resource names run long; the numbers are short.
-						{
-							key: 'resource',
-							label: 'Resource',
-							primary: true,
-							width: '32%',
-						},
-						{ key: 'current', label: 'In use', align: 'end' },
-						{ key: 'limit', label: 'Limit', align: 'end' },
-						{ key: 'used', label: 'Used', align: 'end' },
-						// A bar of the Used column, so it has nothing to search or export.
-						{
-							key: 'progress',
-							label: 'Progress',
-							sortable: false,
-							searchable: false,
-						},
-						// The group headers show this; search and the CSV need it too.
-						{ key: 'group', label: 'Category', exportWhenHidden: true },
-					]}
-					rows={groupedRows.flatMap(({ group, rows }) =>
-						rows.map((item) => ({
-							id: item.resource,
-							values: {
-								group: entitlementGroupLabels[group],
-								resource: item.label,
-								used: formatEntitlementUsedPercent(item),
+				<div css={compactLimitRowsCss}>
+					<RecordTable
+						mode="none"
+						surface="plain"
+						ariaLabel="Plan limits"
+						// Part of a scrolling page; a nested scroller would only hide rows.
+						scrollHeight="none"
+						// Five columns cannot share a phone row; stack each resource
+						// into a card instead of hiding Limit and Progress off-screen.
+						stackWhenNarrow
+						rowGroup={(row) => String(row.values?.group ?? '')}
+						dataControls={{
+							// Sorting across groups would split them up.
+							sorting: false,
+							pageSize: false,
+							search: { label: 'Search limits' },
+							visibilityKey: 'plan-limits',
+							exportName: 'plan-limits',
+							defaultHidden: ['group'],
+						}}
+						columns={[
+							// Resource names run long; the numbers are short.
+							{
+								key: 'resource',
+								label: 'Resource',
+								primary: true,
+								width: '32%',
 							},
-							cells: {
-								group: entitlementGroupLabels[group],
-								resource: (
-									<UsageResourceName
-										id={item.resource}
-										label={item.label}
-										whatCounts={item.whatCounts}
-										howToReduce={item.howToReduce}
-										note={item.week ? weeklyUsageNote : undefined}
-									/>
-								),
-								current: item.week
-									? `${formatCurrentValue(item)} today · ${formatIntegerNumber(item.week.current)} this week`
-									: formatCurrentValue(item),
-								limit: item.week
-									? `${formatLimitValue(item)} / day · ${formatIntegerNumber(item.week.limit)} / week`
-									: formatLimitValue(item),
-								used: (
-									<span
-										css={
-											item.overEightyPercent
-												? {
-														color: chartColor.amber,
-														fontWeight: typography.fontWeight.semibold,
-													}
-												: {}
-										}
-									>
-										{formatEntitlementUsedPercent(item)}
-									</span>
-								),
-								progress: renderUsageProgressBar(item),
+							{ key: 'current', label: 'In use', align: 'end' },
+							{ key: 'limit', label: 'Limit', align: 'end' },
+							{ key: 'used', label: 'Used', align: 'end' },
+							// A bar of the Used column, so it has nothing to search or export.
+							{
+								key: 'progress',
+								label: 'Progress',
+								sortable: false,
+								searchable: false,
 							},
-						})),
-					)}
-				/>
+							// The group headers show this; search and the CSV need it too.
+							{ key: 'group', label: 'Category', exportWhenHidden: true },
+						]}
+						rows={groupedRows.flatMap(({ group, rows }) =>
+							rows.map((item) => ({
+								id: item.resource,
+								values: {
+									group: entitlementGroupLabels[group],
+									resource: item.label,
+									used: formatEntitlementUsedPercent(item),
+								},
+								cells: {
+									group: entitlementGroupLabels[group],
+									resource: (
+										<UsageResourceName
+											id={item.resource}
+											label={item.label}
+											whatCounts={item.whatCounts}
+											howToReduce={item.howToReduce}
+											note={item.week ? weeklyUsageNote : undefined}
+										/>
+									),
+									current: item.week
+										? `${formatCurrentValue(item)} today · ${formatIntegerNumber(item.week.current)} this week`
+										: formatCurrentValue(item),
+									limit: item.week
+										? `${formatLimitValue(item)} / day · ${formatIntegerNumber(item.week.limit)} / week`
+										: formatLimitValue(item),
+									used: (
+										<span
+											css={
+												item.overEightyPercent
+													? {
+															color: chartColor.amber,
+															fontWeight: typography.fontWeight.semibold,
+														}
+													: {}
+											}
+										>
+											<span data-usage-wide="">
+												{formatEntitlementUsedPercent(item)}
+											</span>
+											<span data-usage-compact="">
+												{usageCompactLines(item).map((line) => (
+													<span key={line}>{line}</span>
+												))}
+											</span>
+										</span>
+									),
+									progress: renderUsageProgressBar(item),
+								},
+							})),
+						)}
+					/>
+				</div>
 			</AccountManagementPanel>
 		</div>
 	)

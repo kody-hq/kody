@@ -57,6 +57,7 @@ import {
 } from './repo.ts'
 import { summarizeInvocationError } from './invocation-error-summary.ts'
 import { isRetryablePackageInvocationInfrastructureCode } from './infrastructure-codes.ts'
+import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
 
 export const packageInvocationStaleAfterMs = 15 * 60 * 1000
 /**
@@ -182,6 +183,9 @@ export async function invokeSavedPackageModule(input: {
 	executionRouting?: AutomationRouting | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
+	onExecutionContextUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 }) {
 	// Before the ledger: a suspended owner must neither replay a stored
 	// response nor leave a terminal denial that outlives the suspension.
@@ -534,6 +538,9 @@ export async function invokeSavedPackageModule(input: {
 		externalRunRecordHandle: claimed.handle,
 		executionRouting: input.executionRouting ?? null,
 		executionTarget: input.executionTarget ?? null,
+		...(input.onExecutionContextUpdate
+			? { onExecutionContextUpdate: input.onExecutionContextUpdate }
+			: {}),
 	})
 	input.signal?.removeEventListener('abort', onCallerDisconnect)
 	if (disconnectFinish) {

@@ -21,6 +21,7 @@ import { Route as BrandGuideRouteImport } from './routes/brand-guide'
 import { Route as CaseStudiesRouteImport } from './routes/case-studies'
 import { Route as CommunityRouteImport } from './routes/community'
 import { Route as ContactRouteImport } from './routes/contact'
+import { Route as DesktopAlertsRouteImport } from './routes/desktop-alerts'
 import { Route as DeviceRouteImport } from './routes/device'
 import { Route as DiscordRouteImport } from './routes/discord'
 import { Route as DocsDotmdRouteImport } from './routes/docs[.]md'
@@ -405,6 +406,11 @@ const CommunityRoute = CommunityRouteImport.update({
 const ContactRoute = ContactRouteImport.update({
   id: '/contact',
   path: '/contact',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DesktopAlertsRoute = DesktopAlertsRouteImport.update({
+  id: '/desktop-alerts',
+  path: '/desktop-alerts',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DeviceRoute = DeviceRouteImport.update({
@@ -2227,6 +2233,7 @@ export interface FileRoutesByFullPath {
   '/case-studies': typeof CaseStudiesRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
+  '/desktop-alerts': typeof DesktopAlertsRoute
   '/device': typeof DeviceRoute
   '/discord': typeof DiscordRoute
   '/docs.md': typeof DocsDotmdRoute
@@ -2566,6 +2573,7 @@ export interface FileRoutesByTo {
   '/case-studies': typeof CaseStudiesRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
+  '/desktop-alerts': typeof DesktopAlertsRoute
   '/device': typeof DeviceRoute
   '/discord': typeof DiscordRoute
   '/docs.md': typeof DocsDotmdRoute
@@ -2906,6 +2914,7 @@ export interface FileRoutesById {
   '/case-studies': typeof CaseStudiesRoute
   '/community': typeof CommunityRoute
   '/contact': typeof ContactRoute
+  '/desktop-alerts': typeof DesktopAlertsRoute
   '/device': typeof DeviceRoute
   '/discord': typeof DiscordRoute
   '/docs.md': typeof DocsDotmdRoute
@@ -3247,6 +3256,7 @@ export interface FileRouteTypes {
     | '/case-studies'
     | '/community'
     | '/contact'
+    | '/desktop-alerts'
     | '/device'
     | '/discord'
     | '/docs.md'
@@ -3586,6 +3596,7 @@ export interface FileRouteTypes {
     | '/case-studies'
     | '/community'
     | '/contact'
+    | '/desktop-alerts'
     | '/device'
     | '/discord'
     | '/docs.md'
@@ -3925,6 +3936,7 @@ export interface FileRouteTypes {
     | '/case-studies'
     | '/community'
     | '/contact'
+    | '/desktop-alerts'
     | '/device'
     | '/discord'
     | '/docs.md'
@@ -4266,6 +4278,7 @@ export interface RootRouteChildren {
   CaseStudiesRoute: typeof CaseStudiesRoute
   CommunityRoute: typeof CommunityRoute
   ContactRoute: typeof ContactRoute
+  DesktopAlertsRoute: typeof DesktopAlertsRoute
   DeviceRoute: typeof DeviceRoute
   DiscordRoute: typeof DiscordRoute
   DocsDotmdRoute: typeof DocsDotmdRoute
@@ -4501,6 +4514,13 @@ declare module '@tanstack/react-router' {
       path: '/contact'
       fullPath: '/contact'
       preLoaderRoute: typeof ContactRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/desktop-alerts': {
+      id: '/desktop-alerts'
+      path: '/desktop-alerts'
+      fullPath: '/desktop-alerts'
+      preLoaderRoute: typeof DesktopAlertsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/device': {
@@ -7276,6 +7296,7 @@ const rootRouteChildren: RootRouteChildren = {
   CaseStudiesRoute: CaseStudiesRoute,
   CommunityRoute: CommunityRoute,
   ContactRoute: ContactRoute,
+  DesktopAlertsRoute: DesktopAlertsRoute,
   DeviceRoute: DeviceRoute,
   DiscordRoute: DiscordRoute,
   DocsDotmdRoute: DocsDotmdRoute,

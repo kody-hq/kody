@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Select } from '@base-ui/react/select'
 import { ComboboxField, type ComboboxFieldProps } from './combobox-field.tsx'
-import { spacing } from '#universal/styles/tokens.ts'
+import { spacing, typography } from '#universal/styles/tokens.ts'
 import { getSelectControlCss } from '#universal/styles/style-primitives.ts'
 import { renderIcon } from './icon.tsx'
 import {
@@ -9,6 +9,15 @@ import {
 	overlayPopupCss,
 	overlayPositionerCss,
 } from './overlay-styles.ts'
+
+// A compact trigger sits in a toolbar whose buttons stay 28px on touch.
+const compactTriggerCss = {
+	'@media (pointer: coarse)': {
+		minHeight: 28,
+		paddingBlock: spacing.xs,
+		fontSize: typography.fontSize.sm,
+	},
+}
 
 export function SelectCombobox(props: ComboboxFieldProps) {
 	const selected =
@@ -41,6 +50,7 @@ export function SelectCombobox(props: ComboboxFieldProps) {
 							...getSelectControlCss(),
 							textAlign: 'left',
 							userSelect: 'none',
+							...(props.compact && compactTriggerCss),
 						}}
 					>
 						<Select.Value placeholder={props.placeholder} />

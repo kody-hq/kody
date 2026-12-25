@@ -1452,7 +1452,7 @@ function filterSyntaxHighlightCoreDynamicImportFailureSentryEvent<
 }
 
 /**
- * Local `npm run dev` Vite / wrangler sessions (KODY-6Z, KODY-6T, KODY-6Y).
+ * Local `pnpm run dev` Vite / wrangler sessions (KODY-6Z, KODY-6T, KODY-6Y).
  * Production wrangler vars copy `SENTRY_ENVIRONMENT=production` into local
  * Vite, so HMR identity/CSS-binding crashes report as production. Match only
  * loopback stack URLs or Vite dependency URLs. Production failures stay visible.

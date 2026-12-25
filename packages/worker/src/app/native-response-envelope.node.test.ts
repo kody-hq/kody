@@ -143,6 +143,51 @@ test('private asset envelopes preserve streaming ranges while keeping SVG script
 	expect(response.headers.get('Content-Range')).toBe('bytes 0-3/100')
 	expect(response.headers.get('Content-Security-Policy')).toContain('sandbox')
 	expect(response.headers.get('X-Frame-Options')).toBe('SAMEORIGIN')
+	expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+})
+
+test('private asset envelopes preserve private no-cache and 304 responses when ETag is present', () => {
+	const request = new Request(
+		'https://kody.test/file-assets/jane/00000000-0000-4000-8000-000000000001',
+	)
+	const ok = secureNativeResponse(
+		request,
+		new Response('{"ok":true}', {
+			status: 200,
+			headers: {
+				'X-Kody-File-Asset': '1',
+				'Content-Type': 'application/json',
+				'Cache-Control': 'private, no-cache',
+				ETag: '"sha256-1"',
+			},
+		}),
+		env,
+		'nonce',
+	)
+	expect(ok.status).toBe(200)
+	expect(ok.headers.get('Cache-Control')).toBe('private, no-cache')
+	expect(ok.headers.get('ETag')).toBe('"sha256-1"')
+
+	const notModified = secureNativeResponse(
+		request,
+		new Response(null, {
+			status: 304,
+			headers: {
+				'X-Kody-File-Asset': '1',
+				'Content-Type': 'application/json',
+				'Cache-Control': 'private, no-cache',
+				ETag: '"sha256-1"',
+			},
+		}),
+		env,
+		'nonce',
+	)
+	expect(notModified.status).toBe(304)
+	expect(notModified.headers.get('Cache-Control')).toBe('private, no-cache')
+	expect(notModified.headers.get('ETag')).toBe('"sha256-1"')
+	expect(notModified.headers.get('Content-Security-Policy')).toContain(
+		"default-src 'none'",
+	)
 })
 
 test('README SVG responses retain an isolated policy instead of the app document policy', () => {

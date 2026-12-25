@@ -663,9 +663,6 @@ test('a completed signup directs the user to sign in if its add intent expires',
 		username: 'active-signup',
 		emailVerified: true,
 	})
-	sqlite.exec(
-		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
-	)
 	const url = 'http://example.com/auth'
 	const active = getCookiePair(
 		await createAuthCookie(

@@ -23,6 +23,24 @@ const wranglerBin = join(
 	'bin/wrangler.js',
 )
 
+/**
+ * `startDevRuntime` starts again on new ports when another process takes a
+ * fresh port between picking it and Wrangler binding it. Each restart reports
+ * the collision, then the migration and worker lines again.
+ */
+function withoutPortRetries(statuses: ReadonlyArray<string>) {
+	const kept: Array<string> = []
+	for (let index = 0; index < statuses.length; index++) {
+		const restarted =
+			/^A local Kody port was taken while starting/.test(statuses[index]!) &&
+			statuses[index + 1] === 'Applying local D1 migrations...' &&
+			statuses[index + 2] === 'Starting local Kody workers...'
+		if (restarted) index += 2
+		else kept.push(statuses[index]!)
+	}
+	return kept
+}
+
 test(
 	'node:sqlite D1 migrations match Wrangler/Miniflare layout and emit startup status',
 	{ skip: !existsSync(distIndex) && 'build @kodycodes/dev-runtime first' },
@@ -39,9 +57,11 @@ test(
 				username: 'd1check',
 				onStatus: (message) => statuses.push(message),
 			})
-			assert.equal(statuses[0], 'Applying local D1 migrations (first run)...')
-			assert.equal(statuses[1], 'Starting local Kody workers...')
-			assert.equal(statuses[2], `Local Kody serving at ${runtime.origin}.`)
+			assert.deepEqual(withoutPortRetries(statuses), [
+				'Applying local D1 migrations (first run)...',
+				'Starting local Kody workers...',
+				`Local Kody serving at ${runtime.origin}.`,
+			])
 			await runtime.close()
 			runtime = null
 

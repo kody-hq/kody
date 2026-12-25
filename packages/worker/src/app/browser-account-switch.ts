@@ -1,5 +1,4 @@
 import {
-	accountSwitchingFlag,
 	maxBrowserAccounts,
 	type AccountPickerData,
 	type AccountPickerRow,
@@ -37,10 +36,6 @@ import {
 	readLiveAuthSession,
 } from '#app/request-auth-cache.ts'
 import {
-	evaluateFeatureFlag,
-	isMissingFeatureFlagsTable,
-} from '#worker/feature-flags/service.ts'
-import {
 	resolveDisplayName,
 	resolveStoredDisplayName,
 	normalizeUsername,
@@ -63,25 +58,6 @@ type AccountUser = {
 	deleting_at: string | null
 	suspended_at: string | null
 	password_changed_at: string | null
-}
-
-export async function browserAccountSwitchingEnabled(
-	env: Env,
-	request: Request,
-) {
-	try {
-		setAuthSessionSecret(env.COOKIE_SECRET)
-		const { user } = await loadResolvedRequestAuth(request, env)
-		const actor =
-			user && !user.accountSuspended && !user.accountDeleting
-				? user.userId
-				: null
-		return (await evaluateFeatureFlag(env.APP_DB, accountSwitchingFlag, actor))
-			.enabled
-	} catch (error) {
-		if (isMissingFeatureFlagsTable(error)) return false
-		throw error
-	}
 }
 
 export function parseAccountHint(values: Array<string>) {
@@ -299,17 +275,6 @@ export async function switchToHintedBrowserAccount(
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const { user: actor } = await loadResolvedRequestAuth(request, env)
 	if (actor?.accountDeleting || actor?.accountSuspended) return []
-	const actorId = actor?.userId ?? null
-	try {
-		const [browserSwitch, links] = await Promise.all([
-			evaluateFeatureFlag(env.APP_DB, accountSwitchingFlag, actorId),
-			evaluateFeatureFlag(env.APP_DB, 'authuser-links', actorId),
-		])
-		if (!browserSwitch.enabled || !links.enabled) return []
-	} catch (error) {
-		if (isMissingFeatureFlagsTable(error)) return []
-		throw error
-	}
 
 	const [{ parsed }, background] = await Promise.all([
 		readLiveAuthSession(request, env),
@@ -388,8 +353,7 @@ export async function signOutBrowserAccount(
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
 	const stored = await readBackgroundAccounts(request, env.COOKIE_SECRET)
-	const background =
-		all || !(await browserAccountSwitchingEnabled(env, request)) ? [] : stored
+	const background = all ? [] : stored
 	await revokeAuthSessions(
 		env.APP_DB,
 		[...(current ? [current] : []), ...(all ? stored : [])].map(sessionKey),
@@ -458,8 +422,7 @@ export async function startBrowserAccountAdd(
 export async function browserAccountAddState(request: Request, env: Env) {
 	if (!hasAddAccountIntent(request)) return 'absent'
 	const current = await readActive(request, env)
-	if (!current || !(await browserAccountSwitchingEnabled(env, request)))
-		return 'invalid'
+	if (!current) return 'invalid'
 	return (await readAddAccountIntent(
 		request,
 		env.COOKIE_SECRET,

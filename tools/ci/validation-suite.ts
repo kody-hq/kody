@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { parseCiShard } from '../ci-shard.ts'
-import { isExecutedDirectly, resolveNpmCommand } from '../node-runtime.ts'
+import { isExecutedDirectly, resolvePnpmCommand } from '../node-runtime.ts'
 
 export const shardCounts = { node: 2, workers: 2, e2e: 4 } as const
 export type ValidationSuite = keyof typeof shardCounts
@@ -68,7 +68,7 @@ export async function runValidationSuite(
 	source = process.env,
 ) {
 	const run = (script: string, env: NodeJS.ProcessEnv) => {
-		const result = spawnSync(resolveNpmCommand(), ['run', script], {
+		const result = spawnSync(resolvePnpmCommand(), ['run', script], {
 			stdio: 'inherit',
 			env,
 			shell: process.platform === 'win32',

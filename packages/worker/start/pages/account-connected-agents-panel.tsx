@@ -526,20 +526,15 @@ function AgentApiTokenList({
 
 function ConnectedAgentMark({ icon }: { icon: string | null }) {
 	if (!icon) {
+		// A generic agent glyph in the same well as a known host's logo. Three
+		// dots here read as a row menu that does nothing.
 		return (
 			<span
 				aria-hidden="true"
 				data-testid="connected-agent-mark-fallback"
-				css={{
-					display: 'grid',
-					placeItems: 'center',
-					flex: 'none',
-					width: '1.75rem',
-					height: '1.75rem',
-					color: colors.textMuted,
-				}}
+				css={getLogoWellCss({ size: '1.75rem', radius: radius.md })}
 			>
-				{renderIcon('dots-horizontal', { size: '18' })}
+				{renderIcon('robot', { size: '1rem' })}
 			</span>
 		)
 	}

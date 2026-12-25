@@ -301,10 +301,10 @@ function renderManageGroup(input: {
 function useAccountPicker(menu = false) {
 	const [open, setOpen] = useState(false)
 	const preview = useContext(AccountPickerPreview)
-	const { accountSwitching } = useShellData()
+	const { session } = useShellData()
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const hydrated = useHydrated()
-	const enabled = Boolean(preview) || (accountSwitching && hydrated)
+	const enabled = Boolean(preview) || (Boolean(session) && hydrated)
 	const trigger = useRef<HTMLButtonElement>(null)
 	return {
 		open: enabled && open,

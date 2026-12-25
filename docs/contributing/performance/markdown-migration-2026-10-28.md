@@ -198,7 +198,7 @@ baseline_dir=$(mktemp -d /tmp/kody-markdown-before-XXXXXX)
 git archive "$baseline_ref" | tar -x -C "$baseline_dir"
 (
   cd "$baseline_dir"
-  npm ci --include=dev --ignore-scripts --legacy-peer-deps=false
+  pnpm install --frozen-lockfile --include=dev --ignore-scripts --legacy-peer-deps=false
   node node_modules/patch-package/index.js
 )
 node tools/markdown-perf/run.mjs \

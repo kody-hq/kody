@@ -54,7 +54,7 @@ test('CI and agents run the same shards and the required live suite runs without
 	const registry = manifest.jobs.checks.steps.find(
 		(s: { id?: string }) => s.id === 'registry',
 	)
-	expect(registry.run).toContain('npm run test:workers:registry')
+	expect(registry.run).toContain('pnpm run test:workers:registry')
 	expect(registry['continue-on-error']).toBeUndefined()
 	expect(registry.if).toContain('!cancelled()')
 	expect(manifest.jobs.validate.needs).toContain('checks')

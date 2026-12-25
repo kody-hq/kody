@@ -13,7 +13,8 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
-    "@kody-internal/shared": "file:../shared",
+    "@kody-internal/shared": "workspace:*",
+    "@sentry/cloudflare": "^10.76.0",
     "xstate": "6.0.0-beta.1"
   }
 }

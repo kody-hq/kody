@@ -301,10 +301,9 @@ test('the native task plan tracks installed code and isolates Node-only tests', 
 	const inspector = new HashPlanInspector(graph)
 	await inspector.init()
 	const installFiles = [
-		'.npmrc',
-		'package-lock.json',
+		'pnpm-workspace.yaml',
+		'pnpm-lock.yaml',
 		'packages/worker/package.json',
-		'tools/restore-stale-patches.ts',
 		...readdirSync('patches')
 			.filter((file) => file.endsWith('.patch'))
 			.map((file) => `patches/${file}`),
@@ -352,7 +351,7 @@ test.each(['test-e2e', 'test-mcp', 'test-workers'])(
 			'packages/worker/src/example.ts',
 			'tools/ci/test-runtime.ts',
 			'docs/guides/secrets.md',
-			'package-lock.json',
+			'pnpm-lock.yaml',
 		])
 			expect(changes(path)).toBe(true)
 	},

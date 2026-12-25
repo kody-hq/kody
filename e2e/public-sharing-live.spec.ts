@@ -49,7 +49,7 @@ test('a shared file stays viewable without an account and can be copied into a d
 			.getByRole('button', { name: 'More actions', exact: true })
 			.click()
 		await page
-			.getByRole('button', { name: 'Details & permissions', exact: true })
+			.getByRole('menuitem', { name: 'Details & permissions', exact: true })
 			.click()
 		return page.getByRole('dialog', { name: /Details and permissions/ })
 	}

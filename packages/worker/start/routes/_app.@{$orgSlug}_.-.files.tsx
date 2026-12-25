@@ -8,6 +8,7 @@ import type { loadFilesPage } from '#start/server/files'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { filesPageQuery } from '../files-query.ts'
 import { FilesPage } from '../pages/files.tsx'
+import { FilesExperiment } from '../pages/files-experiment.tsx'
 import { documentHead } from '../components/document-head.ts'
 import type { PageHeadSelectionProps } from '../components/page-head.tsx'
 import {
@@ -135,6 +136,7 @@ function FilesPageHead({
 		queryClient.getQueryData<Awaited<ReturnType<typeof loadFilesPage>>>(
 			queryKey,
 		)
+	if (data && !data.enabled) return children()
 	const opened = data?.selected?.file
 	if (opened && opened.mediaType !== workspaceDirectoryMediaType)
 		return children()
@@ -149,6 +151,19 @@ function FilesPageHead({
 	)
 }
 function Page() {
+	const { actorKey, pageQueryInput } = Route.useRouteContext()
+	const data = usePageQuery({
+		...filesPageQuery(actorKey, pageQueryInput),
+		refetchOnMount: false,
+	}).data
+	if (!data.enabled) return <FilesExperiment />
+	return <EnabledFiles data={data} />
+}
+function EnabledFiles({
+	data,
+}: {
+	data: Extract<Awaited<ReturnType<typeof loadFilesPage>>, { enabled: true }>
+}) {
 	const { orgSlug } = Route.useParams()
 	const { newPageDraft } = Route.useLoaderData()
 	const navigate = Route.useNavigate()
@@ -168,11 +183,6 @@ function Page() {
 		parent,
 		trash,
 	} = Route.useSearch()
-	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	const data = usePageQuery({
-		...filesPageQuery(actorKey, pageQueryInput),
-		refetchOnMount: false,
-	}).data
 	const byId = new Map(data.files.map((item) => [item.id, item]))
 	const ancestors: Array<string> = []
 	const seen = new Set<string>()

@@ -348,7 +348,7 @@ function formatBrowseLaunchError(
 		/ffmpeg/i.test(message) &&
 		!/browse --record needs Playwright's ffmpeg/i.test(message)
 	) {
-		return `${message}\nbrowse --record needs Playwright's ffmpeg. On Cloud Agents prefer: npx playwright install ffmpeg (small download; do not run playwright install chromium). Then retry browse --record.`
+		return `${message}\nbrowse --record needs Playwright's ffmpeg. On Cloud Agents prefer: pnpm exec playwright install ffmpeg (small download; do not run playwright install chromium). Then retry browse --record.`
 	}
 	return message
 }

@@ -7,6 +7,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { setSelfServeExperimentForUser } from '#worker/feature-flags/self-serve-experiments.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -100,10 +101,13 @@ vi.mock('../register-tools.ts', () => ({
 test('pinned SDK preserves task wire and ordinary execute output validation', async () => {
 	using sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
-		CREATE TABLE users (id INTEGER PRIMARY KEY, stable_user_id TEXT, deleted_at TEXT, deleting_at TEXT);
-		CREATE TABLE feature_flags (key TEXT PRIMARY KEY, enabled INTEGER);
+		CREATE TABLE users (id INTEGER PRIMARY KEY, stable_user_id TEXT, deleted_at TEXT, deleting_at TEXT, experiments_opt_in INTEGER, personal_org_id TEXT);
+		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, deleting_at TEXT, suspended_at TEXT);
+		CREATE TABLE org_memberships (org_id TEXT, user_id TEXT, deleted_at TEXT, deleting_at TEXT);
+		CREATE TABLE feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER);
+		CREATE TABLE feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT);
 		CREATE TABLE feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER);
-		INSERT INTO users VALUES (1, 'user', NULL, NULL);
+		INSERT INTO users VALUES (1, 'user', NULL, NULL, 0, NULL);
 	`)
 	sqlite.exec(
 		readFileSync(
@@ -295,7 +299,9 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 			blobs: expect.arrayContaining(['extension:tasks', 'cancel-acknowledged']),
 		}),
 	)
-	sqlite.exec("INSERT INTO feature_flags VALUES ('mcp-tasks', 0)")
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('mcp-tasks', 0)",
+	)
 	expect((await rpc('tasks/get', task)).error.code).toBe(-32601)
 	expect((await rpc('tasks/cancel', task)).error.code).toBe(-32601)
 	expect(
@@ -325,113 +331,141 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	})
 })
 
-test('ambiguous Tasks use the execute workspace and check live access on poll and cancel', async () => {
-	const { sqlite, userId, env } = await createOpenApiTestHarness()
-	sqlite.exec(`
+test.each(['user', 'org'] as const)(
+	'ambiguous Tasks with a %s override use the execute workspace and check live access',
+	async (override) => {
+		const { sqlite, userId, env } = await createOpenApiTestHarness()
+		sqlite.exec(`
 		INSERT INTO orgs (id, slug, created_at, updated_at)
 		VALUES ('task-team', 'task-team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-		INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-		VALUES ('mcp-tasks', 1, 1);
 	`)
-	sqlite
-		.prepare(`
+		sqlite.exec(
+			override === 'user'
+				? `INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+				VALUES ('mcp-tasks', 1, 1)`
+				: `INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled)
+				VALUES ('mcp-tasks', 'task-team', 1)`,
+		)
+		sqlite
+			.prepare(`
 		INSERT INTO org_memberships (org_id, user_id, role, created_at)
 		VALUES ('task-team', ?, 'member', CURRENT_TIMESTAMP)
 	`)
-		.run(userId)
-	const callerContext = createMcpCallerContext({
-		baseUrl: 'http://localhost',
-		source: { kind: 'mcp-oauth' },
-		user: {
-			userId: personIdFromStored(userId),
-			email: 'api-user@example.com',
-			displayName: 'API User',
-		},
-		orgRouting: { mode: 'all' },
-	})
-	const taskEnv = {
-		...env,
-		OAUTH_KV: {
-			get: async (key: string) =>
-				key === `grant:${userId}:grant` ? '{}' : null,
-		},
-	} as unknown as Env
-	expect(callerContext.request).toBeNull()
-	results.executeCaller = await resolveMcpCallWorkspace(
-		taskEnv,
-		callerContext,
-		'task-team',
-	)
-	async function rpc(
-		method: string,
-		params: Record<string, unknown> = {},
-		name?: string,
-	) {
-		const body = {
-			jsonrpc: '2.0',
-			id: 1,
-			method,
-			params: {
-				...params,
-				_meta: {
-					[PROTOCOL_VERSION_META_KEY]: '2026-07-28',
-					[CLIENT_CAPABILITIES_META_KEY]: {
-						extensions: { [mcpTasksExtensionId]: {} },
+			.run(userId)
+		const callerContext = createMcpCallerContext({
+			baseUrl: 'http://localhost',
+			source: { kind: 'mcp-oauth' },
+			user: {
+				userId: personIdFromStored(userId),
+				email: 'api-user@example.com',
+				displayName: 'API User',
+			},
+			orgRouting: { mode: 'all' },
+		})
+		const taskEnv = {
+			...env,
+			OAUTH_KV: {
+				get: async (key: string) =>
+					key === `grant:${userId}:grant` ? '{}' : null,
+			},
+		} as unknown as Env
+		expect(callerContext.request).toBeNull()
+		results.executeCaller = await resolveMcpCallWorkspace(
+			taskEnv,
+			callerContext,
+			'task-team',
+		)
+		async function rpc(
+			method: string,
+			params: Record<string, unknown> = {},
+			name?: string,
+		) {
+			const body = {
+				jsonrpc: '2.0',
+				id: 1,
+				method,
+				params: {
+					...params,
+					_meta: {
+						[PROTOCOL_VERSION_META_KEY]: '2026-07-28',
+						[CLIENT_CAPABILITIES_META_KEY]: {
+							extensions: { [mcpTasksExtensionId]: {} },
+						},
 					},
 				},
-			},
+			}
+			const reply = await handleStatelessMcpRequest({
+				request: new Request('http://localhost/mcp', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Accept: 'application/json, text/event-stream',
+						'Mcp-Method': method,
+						'Mcp-Protocol-Version': '2026-07-28',
+						...(name && { 'Mcp-Name': name }),
+					},
+					body: JSON.stringify(body),
+				}),
+				parsedBody: body,
+				env: taskEnv,
+				ctx: { waitUntil() {} } as unknown as ExecutionContext,
+				callerContext,
+				taskGrant: { grantId: 'grant', userId, clientId: 'client' },
+			})
+			const wire = await reply.text()
+			return JSON.parse(
+				wire
+					.split('\n')
+					.find((line) => line.startsWith('data: '))
+					?.slice(6) ?? wire,
+			)
 		}
-		const reply = await handleStatelessMcpRequest({
-			request: new Request('http://localhost/mcp', {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Accept: 'application/json, text/event-stream',
-					'Mcp-Method': method,
-					'Mcp-Protocol-Version': '2026-07-28',
-					...(name && { 'Mcp-Name': name }),
-				},
-				body: JSON.stringify(body),
-			}),
-			parsedBody: body,
-			env: taskEnv,
-			ctx: { waitUntil() {} } as unknown as ExecutionContext,
-			callerContext,
-			taskGrant: { grantId: 'grant', userId, clientId: 'client' },
+		const discovered = async () =>
+			(await rpc('server/discover')).result.capabilities.extensions?.[
+				mcpTasksExtensionId
+			]
+		// Without a workspace on the request, only a user override applies.
+		expect(await discovered()).toEqual(override === 'user' ? {} : undefined)
+		const executeInTeam = () =>
+			rpc(
+				'tools/call',
+				{ name: 'execute', arguments: { slow: true, org: 'task-team' } },
+				'execute',
+			)
+		const { result: issued } = await executeInTeam()
+		expect(issued).toMatchObject({ resultType: 'task', status: 'working' })
+		const { taskId } = issued
+		expect(
+			sqlite
+				.prepare('SELECT org_id FROM mcp_tasks WHERE task_id = ?')
+				.get(taskId),
+		).toMatchObject({ org_id: 'task-team' })
+		expect((await rpc('tasks/get', { taskId }, taskId)).result).toMatchObject({
+			status: 'working',
 		})
-		const wire = await reply.text()
-		return JSON.parse(
-			wire
-				.split('\n')
-				.find((line) => line.startsWith('data: '))
-				?.slice(6) ?? wire,
+		const { id } = sqlite
+			.prepare('SELECT id FROM users WHERE stable_user_id = ?')
+			.get(userId) as { id: number }
+		await setSelfServeExperimentForUser(taskEnv.APP_DB, {
+			userId: id,
+			id: 'mcp-tasks',
+			enabled: false,
+		})
+		expect((await executeInTeam()).result.resultType).toBe('complete')
+		expect((await rpc('tasks/get', { taskId }, taskId)).error.code).toBe(-32601)
+		await setSelfServeExperimentForUser(taskEnv.APP_DB, {
+			userId: id,
+			id: 'mcp-tasks',
+			enabled: true,
+		})
+		sqlite.exec(
+			"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'task-team'",
 		)
-	}
-	expect(
-		(await rpc('server/discover')).result.capabilities.extensions,
-	).toMatchObject({ [mcpTasksExtensionId]: {} })
-	const { result: issued } = await rpc(
-		'tools/call',
-		{ name: 'execute', arguments: { slow: true } },
-		'execute',
-	)
-	expect(issued).toMatchObject({ resultType: 'task', status: 'working' })
-	const { taskId } = issued
-	expect(
-		sqlite
-			.prepare('SELECT org_id FROM mcp_tasks WHERE task_id = ?')
-			.get(taskId),
-	).toMatchObject({ org_id: 'task-team' })
-	expect((await rpc('tasks/get', { taskId }, taskId)).result).toMatchObject({
-		status: 'working',
-	})
-	sqlite.exec(
-		"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'task-team'",
-	)
-	for (const method of ['tasks/get', 'tasks/cancel']) {
-		expect((await rpc(method, { taskId }, taskId)).error).toMatchObject({
-			code: -32602,
-			message: 'Invalid task ID',
-		})
-	}
-})
+		for (const method of ['tasks/get', 'tasks/cancel']) {
+			expect((await rpc(method, { taskId }, taskId)).error).toMatchObject({
+				code: -32602,
+				message: 'Invalid task ID',
+			})
+		}
+	},
+)

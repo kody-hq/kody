@@ -200,7 +200,8 @@ const searchFormCss = {
 
 const searchFieldCss = {
 	display: 'flex',
-	flex: '1 1 16rem',
+	// A 12rem basis keeps Search beside the field on a phone-width profile.
+	flex: '1 1 12rem',
 	minWidth: '12rem',
 } satisfies CSSObject
 

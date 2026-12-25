@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { resolveHostedMcpSetup } from '#universal/hosted-mcp-presets.ts'
+import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
@@ -179,15 +181,16 @@ export function AccountMcpServersPage({
 	const [addName, setAddName] = useState(creating ? prefill.name : '')
 	const [addUrl, setAddUrl] = useState(creating ? prefill.url : '')
 	const prefillKey = creating ? `${prefill.name}\n${prefill.url}` : null
+	const [addBearerToken, setAddBearerToken] = useState('')
 	const [seenPrefill, setSeenPrefill] = useState(prefillKey)
 	if (prefillKey !== seenPrefill) {
 		setSeenPrefill(prefillKey)
+		setAddBearerToken('')
 		if (creating) {
 			setAddName(prefill.name)
 			setAddUrl(prefill.url)
 		}
 	}
-	const [addBearerToken, setAddBearerToken] = useState('')
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(
 			readOAuthResultFromHref(currentHref)?.message ?? null,
@@ -301,6 +304,10 @@ export function AccountMcpServersPage({
 		setAddUrl(url)
 		const token = String(formData.get('bearerToken') ?? '')
 		setAddBearerToken(token)
+		await submitServer(name, url, token.trim())
+	}
+
+	async function submitServer(name: string, url: string, bearerToken?: string) {
 		if (!name) {
 			showMessage('Server name is required.', 'error')
 			return
@@ -309,7 +316,6 @@ export function AccountMcpServersPage({
 			showMessage('Server URL is required.', 'error')
 			return
 		}
-		const bearerToken = token.trim()
 		await postAction({
 			write: () =>
 				addMutation.mutateAsync({
@@ -336,7 +342,7 @@ export function AccountMcpServersPage({
 				navigate(
 					mcpServersRoute.buildDetailHref(
 						payload.selectedServerId,
-						getCurrentSearch(),
+						hosted ? '' : getCurrentSearch(),
 						currentHref,
 					),
 				)
@@ -372,6 +378,33 @@ export function AccountMcpServersPage({
 	const server =
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
+	const hosted = creating ? resolveHostedMcpSetup(prefill, servers) : undefined
+	if (hosted && orgSlug) {
+		const { preset, existingId, nameTaken } = hosted
+		return (
+			<AccountManagementShell
+				ref={finishOAuthReturn}
+				layout="form"
+				currentHref={currentHref}
+				busy={isMutating}
+			>
+				<HostedMcpSetup
+					preset={preset}
+					orgSlug={orgSlug}
+					currentHref={currentHref}
+					existingHref={
+						existingId
+							? mcpServersRoute.buildDetailHref(existingId, '', currentHref)
+							: null
+					}
+					nameTaken={nameTaken}
+					busy={isMutating}
+					error={messageTone === 'error' ? message : null}
+					onAdd={() => void submitServer(preset.name, preset.url)}
+				/>
+			</AccountManagementShell>
+		)
+	}
 
 	return (
 		<AccountManagementShell
@@ -397,7 +430,13 @@ export function AccountMcpServersPage({
 								mcpServersRoute.buildNewHref(getCurrentSearch(), currentHref),
 							)
 						}}
-						variant="primary"
+						// An open record has its own solid button: the form's submit,
+						// or the server's Reconnect.
+						variant={
+							selection.isCreating || selection.selectedId
+								? 'secondary'
+								: 'primary'
+						}
 					>
 						Add server
 					</Button>
@@ -437,6 +476,7 @@ export function AccountMcpServersPage({
 						showMessage(null)
 					}}
 					countLabel={`${filteredServers.length} of ${servers.length} shown`}
+					collectionEmpty={servers.length === 0 && !search}
 					emptyLabel={
 						servers.length === 0
 							? 'No MCP servers yet. Add one to get started.'
@@ -572,6 +612,12 @@ export function AccountMcpServersPage({
 								isMutating,
 								closeHref: mcpServerViewHref(server.id, currentHref),
 								deleteArmed,
+								deleting:
+									deleteMutation.isPending &&
+									deleteMutation.variables?.id === server.id,
+								oauthClientSaving:
+									oauthMutation.isPending &&
+									oauthMutation.variables?.id === server.id,
 								onDeleteArm: () => setDeleteArmed(true),
 								onDeleteReset: () => setDeleteArmed(false),
 								onUsageDraftChange: (draft) => {
@@ -670,9 +716,12 @@ export function AccountMcpServersPage({
 												orgSlug: orgSlug ?? undefined,
 												id: server.id,
 											}),
-										successMessage: () => 'Removed MCP server.',
+										// The list this returns to remounts the page, so an
+										// inline message would never be seen; use a toast.
+										successMessage: () => null,
 										failureMessage: 'Unable to remove MCP server.',
 										afterSuccess: () => {
+											toast.success(`Removed MCP server ${server.name}.`)
 											navigate(
 												mcpServersRoute.buildListHref(
 													getCurrentSearch(),

@@ -8,16 +8,16 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isExecutedDirectly } from '../node-runtime.ts'
+import { isExecutedDirectly, resolvePnpmCommand } from '../node-runtime.ts'
 
 /**
- * Production dependency audit (`npm run audit:prod`).
+ * Production dependency audit (`pnpm run audit:prod`).
  *
- * Runs `npm audit --omit=dev --json` and decides whether moderate, high, or
+ * Runs `pnpm audit --prod --json` and decides whether moderate, high, or
  * critical findings fail:
  * - `enforce`: findings fail (exit 1). Used when the change touches a
- *   dependency manifest (`package.json`, `package-lock.json`, or
- *   `npm-shrinkwrap.json` outside test/fixture trees), so a dependency PR
+ *   dependency manifest (`package.json`, `pnpm-lock.yaml`, or
+ *   `pnpm-workspace.yaml` outside test/fixture trees), so a dependency PR
  *   cannot add or worsen a known advisory. In `auto` mode, findings that
  *   already exist at the same or higher severity on the merge-base are
  *   reported as warnings instead of blocking unrelated lockfile PRs or
@@ -61,8 +61,8 @@ const severityRank: Record<AuditSeverity, number> = {
 
 const dependencyManifestNames = new Set([
 	'package.json',
-	'package-lock.json',
-	'npm-shrinkwrap.json',
+	'pnpm-lock.yaml',
+	'pnpm-workspace.yaml',
 ])
 
 export function isDependencyManifestPath(filePath: string) {
@@ -91,81 +91,89 @@ function isSeverity(value: unknown): value is AuditSeverity {
 	return typeof value === 'string' && value in severityRank
 }
 
-/** Moderate-or-worse findings from an `npm audit --json` (v2) report. */
+/**
+ * Moderate-or-worse findings from a `pnpm audit --json` report, one per
+ * vulnerable package. `viaPackages` lists the packages that depend on it
+ * directly (the parent of the vulnerable package on each install path), so a
+ * change that pulls the same advisory in through a new dependent still counts
+ * as introduced.
+ */
 export function parseAuditFindings(report: unknown): Array<AuditFinding> {
 	if (!report || typeof report !== 'object') {
-		throw new Error('npm audit returned no JSON report')
+		throw new Error('pnpm audit returned no JSON report')
 	}
 	const record = report as Record<string, unknown>
 	if (record.error) {
-		throw new Error(`npm audit failed: ${JSON.stringify(record.error)}`)
+		throw new Error(`pnpm audit failed: ${JSON.stringify(record.error)}`)
 	}
-	const vulnerabilities = record.vulnerabilities
-	if (!vulnerabilities || typeof vulnerabilities !== 'object') {
-		throw new Error('npm audit report has no vulnerabilities map')
+	const advisories = record.advisories
+	if (!advisories || typeof advisories !== 'object') {
+		throw new Error('pnpm audit report has no advisories map')
 	}
-	const vulnerabilitiesMap = vulnerabilities as Record<
+	const byName = new Map<
 		string,
-		{ severity?: unknown } | undefined
-	>
-	const findings: Array<AuditFinding> = []
-	for (const [name, raw] of Object.entries(vulnerabilities)) {
-		const entry = raw as {
+		{
+			severity: AuditSeverity
+			advisories: Array<AuditAdvisory>
+			viaPackages: Set<string>
+			fixAvailable: boolean
+		}
+	>()
+	for (const raw of Object.values(advisories)) {
+		const advisory = raw as {
+			module_name?: unknown
 			severity?: unknown
-			via?: Array<unknown>
-			fixAvailable?: unknown
+			title?: unknown
+			url?: unknown
+			patched_versions?: unknown
+			findings?: Array<{ paths?: Array<unknown> }>
 		}
-		if (!isSeverity(entry.severity)) continue
-		if (severityRank[entry.severity] < severityRank.moderate) continue
-		const advisories: AuditFinding['advisories'] = []
-		const viaPackages: Array<string> = []
-		const allViaPackages: Array<string> = []
-		for (const via of entry.via ?? []) {
-			if (typeof via === 'string') {
-				allViaPackages.push(via)
-				const viaSeverity = vulnerabilitiesMap[via]?.severity
-				if (
-					!isSeverity(viaSeverity) ||
-					severityRank[viaSeverity] >= severityRank.moderate
-				) {
-					viaPackages.push(via)
+		if (typeof advisory.module_name !== 'string') continue
+		if (!isSeverity(advisory.severity)) continue
+		if (severityRank[advisory.severity] < severityRank.moderate) continue
+		const entry = byName.get(advisory.module_name) ?? {
+			severity: advisory.severity,
+			advisories: [],
+			viaPackages: new Set<string>(),
+			fixAvailable: true,
+		}
+		if (severityRank[advisory.severity] > severityRank[entry.severity]) {
+			entry.severity = advisory.severity
+		}
+		entry.advisories.push({
+			title:
+				typeof advisory.title === 'string'
+					? advisory.title
+					: advisory.module_name,
+			url: typeof advisory.url === 'string' ? advisory.url : '',
+			severity: advisory.severity,
+		})
+		// The registry reports `<0.0.0` when no release fixes the advisory.
+		if (advisory.patched_versions === '<0.0.0') entry.fixAvailable = false
+		for (const finding of advisory.findings ?? []) {
+			for (const installPath of finding.paths ?? []) {
+				if (typeof installPath !== 'string') continue
+				const parent = installPath.split('>').at(-2)
+				if (parent && !parent.startsWith('.') && !parent.includes('__')) {
+					entry.viaPackages.add(parent)
 				}
-				continue
-			}
-			const advisory = via as {
-				title?: unknown
-				url?: unknown
-				severity?: unknown
-			}
-			if (typeof advisory.title === 'string') {
-				advisories.push({
-					title: advisory.title,
-					url: typeof advisory.url === 'string' ? advisory.url : '',
-					...(isSeverity(advisory.severity)
-						? { severity: advisory.severity }
-						: {}),
-				})
 			}
 		}
-		if (advisories.length === 0 && allViaPackages.length > 0) {
-			advisories.push({
-				title: `depends on vulnerable ${allViaPackages.join(', ')}`,
-				url: '',
-			})
-		}
-		findings.push({
+		byName.set(advisory.module_name, entry)
+	}
+	return [...byName]
+		.map(([name, entry]) => ({
 			name,
 			severity: entry.severity,
-			advisories,
-			viaPackages,
-			fixAvailable: entry.fixAvailable !== false,
-		})
-	}
-	return findings.sort(
-		(a, b) =>
-			severityRank[b.severity] - severityRank[a.severity] ||
-			a.name.localeCompare(b.name),
-	)
+			advisories: entry.advisories,
+			viaPackages: [...entry.viaPackages].toSorted(),
+			fixAvailable: entry.fixAvailable,
+		}))
+		.sort(
+			(a, b) =>
+				severityRank[b.severity] - severityRank[a.severity] ||
+				a.name.localeCompare(b.name),
+		)
 }
 
 function describeFinding(finding: AuditFinding) {
@@ -210,12 +218,6 @@ function directAdvisoryKeys(finding: AuditFinding): Array<string> {
 			if (
 				advisory.severity !== undefined &&
 				severityRank[advisory.severity] < severityRank.moderate
-			) {
-				return false
-			}
-			if (
-				advisory.url === '' &&
-				advisory.title.startsWith('depends on vulnerable ')
 			) {
 				return false
 			}
@@ -289,17 +291,18 @@ function changedPathsSinceMergeBase(mergeBase: string): Array<string> | null {
 		.filter((line) => line.length > 0)
 }
 
-function runNpmAudit(options: { cwd?: string; packageLockOnly?: boolean }) {
+function runPnpmAudit(options: { cwd?: string }) {
+	// pnpm audits pnpm-lock.yaml; it needs no node_modules.
 	const args = [
 		'audit',
-		'--omit=dev',
+		'--prod',
 		'--json',
-		'--fetch-timeout=60000',
-		'--fetch-retries=1',
+		'--config.fetch-timeout=60000',
+		'--config.fetch-retries=1',
 	]
-	if (options.packageLockOnly) args.push('--package-lock-only')
-	return spawnSync('npm', args, {
+	return spawnSync(resolvePnpmCommand(), args, {
 		cwd: options.cwd,
+		shell: process.platform === 'win32',
 		encoding: 'utf8',
 		maxBuffer: 64 * 1024 * 1024,
 	})
@@ -315,10 +318,11 @@ function auditCommit(commit: string): Array<AuditFinding> | null {
 		.split('\n')
 		.map((line) => line.trim())
 		.filter((line) => line.length > 0 && isDependencyManifestPath(line))
-	if (!manifests.includes('package.json')) return null
+	// A base from before the pnpm migration has no pnpm lockfile to audit.
 	if (
-		!manifests.includes('package-lock.json') &&
-		!manifests.includes('npm-shrinkwrap.json')
+		!manifests.includes('package.json') ||
+		!manifests.includes('pnpm-lock.yaml') ||
+		!manifests.includes('pnpm-workspace.yaml')
 	) {
 		return null
 	}
@@ -333,7 +337,7 @@ function auditCommit(commit: string): Array<AuditFinding> | null {
 			mkdirSync(dirname(target), { recursive: true })
 			writeFileSync(target, show.stdout)
 		}
-		const audit = runNpmAudit({ cwd: dir, packageLockOnly: true })
+		const audit = runPnpmAudit({ cwd: dir })
 		return parseAuditFindings(JSON.parse(audit.stdout || 'null'))
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
@@ -366,9 +370,9 @@ function main(argv: Array<string> = process.argv.slice(2)) {
 	})
 	const markdownPath = readFlag(argv, 'markdown')
 
-	// npm's default 5 minute fetch timeout once stalled the Static job; a slow
+	// The registry's default 5 minute fetch timeout once stalled the Static job; a slow
 	// registry now fails within a minute (enforce fails, report warns).
-	const audit = runNpmAudit({})
+	const audit = runPnpmAudit({})
 	let findings: Array<AuditFinding>
 	try {
 		findings = parseAuditFindings(JSON.parse(audit.stdout || 'null'))
@@ -379,7 +383,7 @@ function main(argv: Array<string> = process.argv.slice(2)) {
 			if (audit.stderr) console.error(audit.stderr)
 			return 1
 		}
-		console.log(`::warning title=npm audit::${escapeAnnotation(message)}`)
+		console.log(`::warning title=pnpm audit::${escapeAnnotation(message)}`)
 		return 0
 	}
 
@@ -398,7 +402,7 @@ function main(argv: Array<string> = process.argv.slice(2)) {
 	if (mode === 'report') {
 		for (const finding of findings) {
 			console.log(
-				`::warning title=npm audit (${finding.severity})::${escapeAnnotation(describeFinding(finding))}`,
+				`::warning title=pnpm audit (${finding.severity})::${escapeAnnotation(describeFinding(finding))}`,
 			)
 		}
 		console.log(
@@ -420,7 +424,7 @@ function main(argv: Array<string> = process.argv.slice(2)) {
 
 	for (const finding of preexisting) {
 		console.log(
-			`::warning title=npm audit pre-existing (${finding.severity})::${escapeAnnotation(describeFinding(finding))}`,
+			`::warning title=pnpm audit pre-existing (${finding.severity})::${escapeAnnotation(describeFinding(finding))}`,
 		)
 	}
 	if (introduced.length === 0) {
@@ -433,7 +437,7 @@ function main(argv: Array<string> = process.argv.slice(2)) {
 		console.error(describeFinding(finding))
 	}
 	console.error(
-		`audit:prod (enforce): ${introduced.length} moderate-or-worse production advisory finding(s)${baseFindings !== null ? ' introduced or worsened by this change' : ''}. This change touches dependency manifests, so it must not ship new known advisories. Fix with \`npm audit fix\` or a documented override (docs/contributing/dependency-overrides.md).`,
+		`audit:prod (enforce): ${introduced.length} moderate-or-worse production advisory finding(s)${baseFindings !== null ? ' introduced or worsened by this change' : ''}. This change touches dependency manifests, so it must not ship new known advisories. Fix with \`pnpm audit --fix update\` or a documented override (docs/contributing/dependency-overrides.md).`,
 	)
 	return 1
 }

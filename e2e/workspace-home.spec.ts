@@ -447,6 +447,92 @@ test('a first project leads into a real library, including tools without apps', 
 	await expect(rail.getByRole('group', { name: 'Pinned' })).toHaveCount(0)
 })
 
+test('pinned sidebar shortcuts reorder by mouse drag, touch hold and keyboard', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'pins-' + randomUUID().slice(0, 5),
+	})
+	const owner = seedStableUserIdFromEmail(user.email)
+	const names = ['first-pin', 'second-pin', 'third-pin']
+	executeE2eD1Command(
+		names
+			.map((kodyId) => {
+				const id = randomUUID()
+				return `INSERT INTO saved_packages
+		(id, user_id, name, kody_id, description, source_id, has_app, is_private)
+		VALUES ('${id}', '${owner}', '@${user.username}/${kodyId}',
+			'${kodyId}', '', 'source-${id}', 1, 1);`
+			})
+			.join('\n'),
+	)
+	await login({ ...user, mode: 'login' })
+	await page.setViewportSize({ width: 1120, height: 780 })
+	const base = '/@' + user.username + '/-/'
+	await page.goto(base + 'jobs')
+	await page.evaluate(
+		({ key, slug, names }) =>
+			localStorage.setItem(
+				key,
+				JSON.stringify(
+					Object.fromEntries(
+						names.map((kodyId, index) => [
+							`repository:${slug}:${kodyId}`,
+							{ count: 1, lastUsed: 1, pinned: true, pinOrder: index },
+						]),
+					),
+				),
+			),
+		{ key: 'kody:commands:v2:' + user.username, slug: user.username, names },
+	)
+	await page.reload()
+	await waitForClientHydration(page)
+	const pins = page
+		.getByRole('navigation', { name: 'Workspace sections' })
+		.getByRole('group', { name: 'Pinned' })
+		.getByRole('link')
+	await expect(pins).toHaveText([/First pin$/, /Second pin$/, /Third pin$/])
+	const from = (await pins.nth(2).boundingBox())!
+	const to = (await pins.nth(0).boundingBox())!
+	await page.mouse.move(from.x + 20, from.y + from.height / 2)
+	await page.mouse.down()
+	await page.mouse.move(from.x + 20, from.y + from.height / 2 - 10, {
+		steps: 4,
+	})
+	await page.mouse.move(to.x + 20, to.y + 4, { steps: 8 })
+	await page.mouse.up()
+	await expect(pins).toHaveText([/Third pin$/, /First pin$/, /Second pin$/])
+	// The drop isn't a click: the page stays where it was.
+	await expect(page).toHaveURL(base + 'jobs')
+	await pins.nth(0).focus()
+	await page.keyboard.press('Alt+ArrowDown')
+	await expect(pins).toHaveText([/First pin$/, /Third pin$/, /Second pin$/])
+
+	// Touch: a still hold starts the drag, then the finger moves the pin.
+	const cdp = await page.context().newCDPSession(page)
+	const touch = (
+		type: 'touchStart' | 'touchMove' | 'touchEnd',
+		x: number,
+		y: number,
+	) =>
+		cdp.send('Input.dispatchTouchEvent', {
+			type,
+			touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
+		})
+	const last = (await pins.nth(2).boundingBox())!
+	const first = (await pins.nth(0).boundingBox())!
+	const x = last.x + 20
+	await touch('touchStart', x, last.y + last.height / 2)
+	await page.waitForTimeout(500)
+	for (const y of [last.y, first.y + last.height, first.y + 4])
+		await touch('touchMove', x, y)
+	await touch('touchEnd', x, first.y + 4)
+	await expect(pins).toHaveText([/Second pin$/, /First pin$/, /Third pin$/])
+	await expect(page).toHaveURL(base + 'jobs')
+})
+
 for (const width of [390, 800, 1280]) {
 	test(
 		'the navigation tour follows the live sidebar at width ' + width,

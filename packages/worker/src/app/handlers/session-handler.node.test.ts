@@ -10,7 +10,6 @@ import { executePreparedD1Batch } from '#worker/test-support/d1-prepared-batch.t
 import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 
 const accounts = vi.hoisted(() => ({
-	browserAccountSwitchingEnabled: vi.fn(async () => true),
 	loadBrowserAccountPicker: vi.fn(async () => ({
 		rows: [
 			{ username: 'current-user', status: 'current' },
@@ -105,7 +104,10 @@ test('session handler only renews remembered sessions after the renewal window',
 				avatarUrl: null,
 				roles: [],
 				permissions: [],
-				featureFlags: featureFlagMap(),
+				featureFlags: {
+					...featureFlagMap(),
+					'desktop-install-package-apps': true,
+				},
 				organizations: [],
 				inviteCount: 0,
 			},
@@ -116,6 +118,11 @@ test('session handler only renews remembered sessions after the renewal window',
 			setCookie: renewed ? expect.stringContaining('Max-Age=2592000') : null,
 		})
 	}
+})
+
+test('an anonymous session has no desktop compatibility field', async () => {
+	const response = await setupSession()('')
+	expect(await response.json()).toEqual({ ok: false })
 })
 
 test('session handler clears cookies for unknown stable user ids', async () => {

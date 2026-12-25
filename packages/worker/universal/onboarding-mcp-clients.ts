@@ -310,8 +310,8 @@ export function onboardingAgentLabel(
 		switch (id) {
 			case 'claude-desktop':
 				return 'Claude'
-			case 'copilot-app':
-				return 'Copilot'
+			// Copilot App keeps its full name: the phone list also shows
+			// Copilot, and two tiles named "Copilot" cannot be told apart.
 			case 'grok':
 				return 'Grok'
 			default:

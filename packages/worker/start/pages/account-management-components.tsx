@@ -19,6 +19,7 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
 	colors,
+	mq,
 	radius,
 	spacing,
 	transitions,
@@ -96,6 +97,9 @@ const accountSectionLedeCss: CSSObject = {
 	fontSize: typography.fontSize.base,
 	maxWidth: '60ch',
 	textWrap: 'balance' as const,
+	// A phone wraps a lede over three or more lines, where balancing
+	// leaves a quarter of the card empty beside every line.
+	[mq.mobile]: { textWrap: 'pretty' },
 }
 
 /** `.verified` — the little green status pill next to the account email. */
@@ -278,6 +282,11 @@ export function ShellNavigation({
 		rail.groups,
 		workSelected ? undefined : pageNavigation?.item,
 	)
+	const pageTitle = useMatches({
+		select: (matches) =>
+			matches.at(-1)?.meta?.find((entry) => typeof entry?.title === 'string')
+				?.title,
+	})
 	return (
 		<div
 			data-account-navigation
@@ -296,6 +305,7 @@ export function ShellNavigation({
 				// keep the drawer copy so narrow viewports still get a switcher.
 				workspaceSwitcherPlacement={shellRail ? 'drawer' : 'both'}
 				label={admin ? 'Admin sections' : rail.label}
+				currentFallback={pageTitle}
 				heading={admin || shellRail ? undefined : rail.heading}
 				groups={
 					admin
@@ -739,9 +749,11 @@ export function IdValue(props: {
 					</span>
 				)}
 			</code>
+			{/* Icon first: the id sits right beside it, and the label names
+			    which id it takes for screen readers and the hover hint. */}
 			<CopyTextButton
 				value={props.value}
-				variant="chip"
+				iconOnly
 				ariaLabel={`Copy ${props.label}`}
 			/>
 		</span>

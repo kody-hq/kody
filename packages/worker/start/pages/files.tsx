@@ -5,6 +5,7 @@ import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.ts
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
+import { useFileStorageUsage } from './file-storage-usage.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
@@ -16,6 +17,13 @@ import {
 import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { Button } from '../components/button.tsx'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuSeparator,
+	MenuTrigger,
+} from '../components/menu.tsx'
 import { FileGlyph } from '../components/file-glyph.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { WorkspaceFileStatus } from './workspace-file-status.tsx'
@@ -40,7 +48,9 @@ import {
 import {
 	WorkspaceEmptyFolder,
 	WorkspaceEmptyPreview,
+	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
+import { FilesExplorerRows } from './files-explorer-rows.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
 import {
 	WorkspaceBreadcrumbs,
@@ -97,9 +107,9 @@ import {
 	withLatestFileMetadata,
 } from '../files-query.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
-	loadFilesPage,
+	type loadFilesPage,
 	saveFile,
 	importWorkspacePowerPoint,
 	appendWorkbookSheet,
@@ -167,12 +177,47 @@ import { Input, Select } from '../components/input.tsx'
 
 const loadLinkTitle = (url: string) => readPageLinkTitle({ data: { url } })
 
-type PageData = Awaited<ReturnType<typeof loadFilesPage>>
+type PageData = Extract<
+	Awaited<ReturnType<typeof loadFilesPage>>,
+	{ enabled: true }
+>
 const fileDate = new Intl.DateTimeFormat('en-US', {
 	month: 'short',
 	day: 'numeric',
 	timeZone: 'UTC',
 })
+
+/**
+ * Version labels to the minute, in the viewer's time zone. Versions saved in
+ * the same minute keep their seconds so they can be told apart.
+ */
+function labelVersionTimes(
+	revisions: Array<{ id: string; createdAt: string }>,
+) {
+	const thisYear = new Date().getFullYear()
+	const format = (createdAt: string, seconds: boolean) => {
+		const date = new Date(createdAt)
+		return date.toLocaleString(undefined, {
+			month: 'short',
+			day: 'numeric',
+			year: date.getFullYear() === thisYear ? undefined : 'numeric',
+			hour: 'numeric',
+			minute: '2-digit',
+			second: seconds ? '2-digit' : undefined,
+		})
+	}
+	const perMinute = new Map<string, number>()
+	for (const { createdAt } of revisions) {
+		const minute = format(createdAt, false)
+		perMinute.set(minute, (perMinute.get(minute) ?? 0) + 1)
+	}
+	return new Map(
+		revisions.map(({ id, createdAt }) => {
+			const minute = format(createdAt, false)
+			return [id, perMinute.get(minute)! > 1 ? format(createdAt, true) : minute]
+		}),
+	)
+}
 
 // Dense explorer rows are a fixed 28px, so touch keeps the same height.
 const compactHeight = {
@@ -220,31 +265,15 @@ function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
 	)
 }
 
+/** Explorer rows keep this much room for a chevron before the icon. */
+const treeChevronSlot = 20
+
 const iconButton = {
 	display: 'inline-grid',
 	placeItems: 'center',
 	width: 28,
 	...compactHeight,
 	padding: 0,
-}
-
-const menuCss = {
-	position: 'absolute' as const,
-	insetInlineEnd: 0,
-	top: 'calc(100% + 5px)',
-	zIndex: 3,
-	minWidth: 156,
-	background: colors.surface,
-	border: `1px solid ${colors.border}`,
-	borderRadius: 7,
-	padding: spacing.xs,
-	boxShadow: '0 8px 24px #0002',
-	display: 'grid',
-	'& > button, & > a': {
-		textAlign: 'start' as const,
-		justifyContent: 'start',
-		textDecoration: 'none',
-	},
 }
 
 const row = {
@@ -324,7 +353,6 @@ export function FilesPage({
 	const dragDepth = useRef(0)
 	const [explorerVisible, setExplorerVisible] = useState(true)
 	const [storageOpen, setStorageOpen] = useState(false)
-	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const refresh = usePageInvalidation(filesPageResources)
 	const refreshAccess = usePageInvalidation(filesAccessResources)
@@ -332,23 +360,14 @@ export function FilesPage({
 		refetchType: 'none',
 		restartPendingReads: true,
 	})
-	const storageUsage = useQuery({
-		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
-		queryFn: async () =>
-			(await loadFilesPage({ data: { orgSlug: data.orgSlug } })).storage,
-		initialData: data.storage,
-		enabled: false,
-		meta: { actorKey },
+	const storage = useFileStorageUsage({
+		actorKey,
+		orgSlug: data.orgSlug,
+		loaded: data.storage,
 	})
-	useExternalInstanceSync(() => {
-		queryClient.setQueryData(
-			['file-storage-usage', actorKey, data.orgSlug],
-			data.storage,
-		)
-	}, [queryClient, actorKey, data.orgSlug, data.storage])
 	const storageControls = embedded ? undefined : (
 		<WorkspaceStorageControls
-			usage={storageUsage.data}
+			usage={storage.usage}
 			writesEnabled={data.writes_enabled}
 			onOpenSettings={
 				data.canManageStorage ? () => setStorageOpen(true) : undefined
@@ -462,6 +481,20 @@ export function FilesPage({
 	} | null>(null)
 	const [search, setSearch] = useState('')
 	const explorerRows = treeRows(data.files, search.trim(), collapsed)
+	const explorerQuery = search.trim().toLowerCase()
+	// Repositories load only while the row is open, so a closed row has nothing
+	// to match and stays out of search results unless its own name matches.
+	const packagesRowVisible =
+		!explorerQuery ||
+		'apps & packages'.includes(explorerQuery) ||
+		(packagesExpanded &&
+			(!packageDirectory.data ||
+				packageDirectory.data.packages.some(
+					(item) =>
+						item.canOpenDetail !== false &&
+						item.name.toLowerCase().includes(explorerQuery),
+				)))
+	const packagesListed = packagesExpanded && packagesRowVisible
 	const explorerSearch = useRef<HTMLInputElement>(null)
 	const [actionsOpen, setActionsOpen] = useState(false)
 	const [templateDestination, setTemplateDestination] = useState<{
@@ -501,6 +534,9 @@ export function FilesPage({
 			(olderHistory[selected.file.id] ? null : selected.file.historyCursor))
 		: null
 	const collaborationToolbar = useRef<HTMLDivElement | null>(null)
+	const versionTimes = historyOpen
+		? labelVersionTimes(historyRows)
+		: new Map<string, string>()
 	const collaboration =
 		!!selected &&
 		!historical &&
@@ -1984,7 +2020,8 @@ export function FilesPage({
 									css={{
 										minHeight: 28,
 										fontSize: typography.fontSize.xs,
-										padding: `${spacing.xs} ${spacing.xl} ${spacing.xs} ${spacing.lg}`,
+										// Both sides clear a 14px icon: search at the start, clear at the end.
+										padding: `${spacing.xs} ${spacing.xl}`,
 										borderColor: 'transparent',
 										background: hover,
 									}}
@@ -2032,7 +2069,7 @@ export function FilesPage({
 									<div
 										data-system-directory="packages"
 										css={{
-											display: 'flex',
+											display: packagesRowVisible ? 'flex' : 'none',
 											alignItems: 'center',
 											borderRadius: 5,
 											background: showPackages ? hover : 'transparent',
@@ -2042,7 +2079,11 @@ export function FilesPage({
 										<Button
 											variant="secondary"
 											size="lg"
-											css={[button, iconButton, { width: 20, flexShrink: 0 }]}
+											css={[
+												button,
+												iconButton,
+												{ width: treeChevronSlot, flexShrink: 0 },
+											]}
 											aria-label={`${packagesExpanded ? 'Collapse' : 'Expand'} Apps & Packages`}
 											aria-expanded={packagesExpanded}
 											onClick={() => setPackagesExpanded(!packagesExpanded)}
@@ -2094,7 +2135,7 @@ export function FilesPage({
 											Apps &amp; Packages
 										</SiteLink>
 									</div>
-									{packagesExpanded && (
+									{packagesListed && (
 										<WorkspacePackages
 											orgSlug={data.orgSlug}
 											query={packageDirectory}
@@ -2102,140 +2143,171 @@ export function FilesPage({
 											activeRepo={repo}
 										/>
 									)}
-									{explorerRows.map(({ file, depth, hasChildren }) => (
-										<div
-											key={file.id}
-											data-workspace-item={file.id}
-											css={{
-												display: 'flex',
-												height: 28,
-												minHeight: 28,
-												boxSizing: 'border-box',
-												alignItems: 'center',
-												minWidth: 0,
-												paddingInlineStart: depth * 12,
-												borderRadius: 5,
-												background:
-													file.id === selected?.file.id ? hover : 'transparent',
-												'&:hover': { background: hover },
-											}}
-										>
-											{hasChildren ||
-											file.mediaType === workspaceDirectoryMediaType ? (
-												<Button
-													variant="secondary"
-													size="lg"
-													css={[
-														button,
-														iconButton,
-														{ width: 20, flexShrink: 0 },
-													]}
-													aria-label={`${collapsed.has(file.id) ? 'Expand' : 'Collapse'} ${file.name}`}
-													aria-expanded={!collapsed.has(file.id)}
-													onClick={() => onToggleBranch(file.id)}
-												>
-													{renderIcon(
-														collapsed.has(file.id)
-															? 'chevron-right'
-															: 'chevron-down',
-														{ size: '16px' },
-													)}
-												</Button>
-											) : (
-												<span css={{ width: 20, flexShrink: 0 }} />
-											)}
-											<SiteLink
-												href={fileHref(file.id)}
-												aria-expanded={
-													file.mediaType === workspaceDirectoryMediaType
-														? !collapsed.has(file.id)
-														: undefined
-												}
-												onClick={(event) => {
-													if (
-														file.mediaType !== workspaceDirectoryMediaType ||
-														event.detail === 0 ||
-														event.metaKey ||
-														event.ctrlKey ||
-														event.shiftKey ||
-														event.altKey
-													)
-														return
-													event.preventDefault()
-													if (event.detail === 1) onToggleBranch(file.id)
-												}}
-												onKeyDown={(event) => {
-													if (
-														file.mediaType === workspaceDirectoryMediaType &&
-														event.key === ' '
-													) {
-														event.preventDefault()
-														onToggleBranch(file.id)
-													}
-												}}
-												aria-current={
-													file.id === selected?.file.id ? 'page' : undefined
-												}
+									<FilesExplorerRows
+										rows={explorerRows}
+										fileCount={data.files.length}
+										currentId={selected?.file.id}
+										renderRow={({ file, depth, hasChildren, location }) => (
+											<div
+												key={file.id}
+												data-workspace-item={file.id}
 												css={{
 													display: 'flex',
+													height: 28,
+													minHeight: 28,
+													boxSizing: 'border-box',
 													alignItems: 'center',
-													gap: spacing.sm,
 													minWidth: 0,
-													padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
-													flex: 1,
+													paddingInlineStart: depth * 12,
 													borderRadius: 5,
-													fontSize: typography.fontSize.xs,
-													lineHeight: 1.4,
-													color: colors.text,
-
-													fontWeight: file.id === selected?.file.id ? 650 : 450,
-													textDecoration: 'none',
-													'& svg': { flexShrink: 0, color: colors.textMuted },
+													background:
+														file.id === selected?.file.id
+															? hover
+															: 'transparent',
+													'&:hover': { background: hover },
 												}}
 											>
-												<FileGlyph
-													mediaType={file.mediaType}
-													name={file.name}
-												/>
-												<span
-													title={file.name}
-													css={{
-														overflow: 'hidden',
-														textOverflow: 'ellipsis',
-														whiteSpace: 'nowrap',
-													}}
-												>
-													{file.name}
-												</span>
-											</SiteLink>
-											{isWorkspaceContainer(file.mediaType) &&
-												data.can_create &&
-												data.writes_enabled &&
-												file.access.write && (
+												{hasChildren ? (
 													<Button
 														variant="secondary"
 														size="lg"
 														css={[
 															button,
 															iconButton,
-															{
-																flexShrink: 0,
-																opacity: 0,
-																'div:hover > &, &:focus-visible': {
-																	opacity: 1,
-																},
-															},
+															{ width: treeChevronSlot, flexShrink: 0 },
 														]}
-														aria-label={`New subpage in ${file.name}`}
-														title="New subpage"
-														href={`/@${data.orgSlug}/-/files?new=page&parent=${file.id}`}
+														aria-label={`${collapsed.has(file.id) ? 'Expand' : 'Collapse'} ${file.name}`}
+														aria-expanded={!collapsed.has(file.id)}
+														onClick={() => onToggleBranch(file.id)}
 													>
-														{renderIcon('plus', { size: '16px' })}
+														{renderIcon(
+															collapsed.has(file.id)
+																? 'chevron-right'
+																: 'chevron-down',
+															{ size: '16px' },
+														)}
 													</Button>
+												) : (
+													<span
+														css={{ width: treeChevronSlot, flexShrink: 0 }}
+													/>
 												)}
-										</div>
-									))}
-									{explorerRows.length === 0 && !packagesExpanded && (
+												<SiteLink
+													href={fileHref(file.id)}
+													aria-expanded={
+														file.mediaType === workspaceDirectoryMediaType &&
+														hasChildren
+															? !collapsed.has(file.id)
+															: undefined
+													}
+													onClick={(event) => {
+														if (
+															file.mediaType !== workspaceDirectoryMediaType ||
+															event.detail === 0 ||
+															event.metaKey ||
+															event.ctrlKey ||
+															event.shiftKey ||
+															event.altKey
+														)
+															return
+														event.preventDefault()
+														if (event.detail === 1) onToggleBranch(file.id)
+													}}
+													onKeyDown={(event) => {
+														if (
+															file.mediaType === workspaceDirectoryMediaType &&
+															event.key === ' '
+														) {
+															event.preventDefault()
+															onToggleBranch(file.id)
+														}
+													}}
+													aria-current={
+														file.id === selected?.file.id ? 'page' : undefined
+													}
+													css={{
+														display: 'flex',
+														alignItems: 'center',
+														gap: spacing.sm,
+														minWidth: 0,
+														padding: `${spacing.xs} ${spacing.xs} ${spacing.xs} 0`,
+														flex: 1,
+														borderRadius: 5,
+														fontSize: typography.fontSize.xs,
+														lineHeight: 1.4,
+														color: colors.text,
+
+														fontWeight:
+															file.id === selected?.file.id ? 650 : 450,
+														textDecoration: 'none',
+														'& svg': { flexShrink: 0, color: colors.textMuted },
+													}}
+												>
+													<FileGlyph
+														mediaType={file.mediaType}
+														name={file.name}
+													/>
+													<span
+														title={file.name}
+														css={{
+															overflow: 'hidden',
+															textOverflow: 'ellipsis',
+															whiteSpace: 'nowrap',
+														}}
+													>
+														{file.name}
+													</span>
+													{location && (
+														<span
+															title={`In ${location}`}
+															css={{
+																marginInlineStart: 'auto',
+																flexShrink: 0,
+																maxWidth: '40%',
+																overflow: 'hidden',
+																textOverflow: 'ellipsis',
+																whiteSpace: 'nowrap',
+																color: colors.textMuted,
+																fontWeight: 450,
+															}}
+														>
+															{location}
+														</span>
+													)}
+												</SiteLink>
+												{isWorkspaceContainer(file.mediaType) &&
+													data.can_create &&
+													data.writes_enabled &&
+													file.access.write && (
+														<Button
+															variant="secondary"
+															size="lg"
+															css={[
+																button,
+																iconButton,
+																{
+																	flexShrink: 0,
+																	// Takes no room until it shows, so a long folder
+																	// name runs as far as a file name does.
+																	'div:not(:hover) > &:not(:focus-visible)': {
+																		width: 0,
+																		minWidth: 0,
+																		overflow: 'hidden',
+																		opacity: 0,
+																	},
+																},
+															]}
+															aria-label={`New subpage in ${file.name}`}
+															title="New subpage"
+															href={`/@${data.orgSlug}/-/files?new=page&parent=${file.id}`}
+														>
+															{renderIcon('plus', { size: '16px' })}
+														</Button>
+													)}
+											</div>
+										)}
+									/>
+									{explorerRows.length === 0 && !packagesListed && (
 										<WorkspaceFileStatus
 											message={
 												search.trim() ? 'No matching files.' : 'No files yet.'
@@ -2253,6 +2325,8 @@ export function FilesPage({
 										{
 											display: 'flex',
 											alignItems: 'center',
+											justifyContent: 'flex-start',
+											paddingInlineStart: treeChevronSlot,
 											gap: spacing.sm,
 											textDecoration: 'none',
 											marginTop: spacing.md,
@@ -2300,9 +2374,10 @@ export function FilesPage({
 								'--workspace-panel-gutter': fullMediaPreview
 									? '12px'
 									: 'clamp(18px, 3vw, 32px)',
+								'--workspace-panel-end': fullMediaPreview ? '0px' : '24px',
 								padding: fullMediaPreview
 									? 0
-									: '10px clamp(18px, 3vw, 32px) 24px',
+									: '10px clamp(18px, 3vw, 32px) var(--workspace-panel-end)',
 								...(fullMediaPreview
 									? {
 											display: 'flex',
@@ -2332,6 +2407,7 @@ export function FilesPage({
 									<TrashView
 										orgSlug={data.orgSlug}
 										files={data.trashed}
+										liveFiles={data.files}
 										search={search}
 										busy={busy}
 										onRestore={(file) => void manage(file, 'restore')}
@@ -2533,235 +2609,190 @@ export function FilesPage({
 													</span>
 												)}
 											{selected && (
-												<div
-													css={{ position: 'relative' }}
-													onKeyDown={(event) => {
-														if (event.key === 'Escape') setActionsOpen(false)
-													}}
-												>
-													<Button
-														variant="secondary"
-														size="lg"
-														css={[button, iconButton]}
-														aria-label="More actions"
-														title="More actions"
-														aria-expanded={actionsOpen}
-														onClick={() => setActionsOpen(!actionsOpen)}
+												<Menu open={actionsOpen} onOpenChange={setActionsOpen}>
+													<MenuTrigger
+														render={
+															<Button
+																variant="secondary"
+																size="lg"
+																css={[button, iconButton]}
+																aria-label="More actions"
+																title="More actions"
+															/>
+														}
 													>
 														{renderIcon('dots-horizontal', { size: '16px' })}
-													</Button>
-													{actionsOpen && (
-														<div css={menuCss}>
-															{canImportAsPage(selected.file) && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	disabled={busy || dirty}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void importAsPage(
-																			selected.file,
-																			historical?.id,
-																		)
-																	}}
-																>
-																	Import as Page
-																</Button>
-															)}
-															{canImportPowerPoint(selected.file) && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	disabled={busy}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void importPowerPoint(
-																			selected.file,
-																			historical?.id,
-																		)
-																	}}
-																>
-																	Import as presentation
-																</Button>
-															)}
-															{binary && editable && !historical && (
-																<Button
-																	variant="secondary"
-																	size="lg"
-																	css={button}
-																	disabled={busy}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		replacementInput.current?.click()
-																	}}
-																>
-																	Replace file
-																</Button>
-															)}
-															{selected.access.write && (
-																<>
-																	<Button
-																		variant="secondary"
-																		size="lg"
-																		css={button}
-																		disabled={busy || dirty}
-																		onClick={() => {
-																			setActionsOpen(false)
-																			setContextAction({
-																				item: {
-																					...selected.file,
-																					access: selected.access,
-																				},
-																				action: 'rename',
-																			})
-																		}}
-																	>
-																		Rename
-																	</Button>
-																	<Button
-																		variant="secondary"
-																		size="lg"
-																		css={button}
-																		disabled={busy || dirty}
-																		onClick={() => {
-																			setActionsOpen(false)
-																			setContextAction({
-																				item: {
-																					...selected.file,
-																					access: selected.access,
-																				},
-																				action: 'move',
-																			})
-																		}}
-																	>
-																		Move to…
-																	</Button>
-																</>
-															)}
-															<Button
-																variant="secondary"
-																size="lg"
-																css={button}
+													</MenuTrigger>
+													<MenuContent aria-label="File actions" align="end">
+														{canImportAsPage(selected.file) && (
+															<MenuItem
+																disabled={busy || dirty}
 																onClick={() => {
-																	setActionsOpen(false)
-																	setHistoryOpen(!historyOpen)
+																	void importAsPage(
+																		selected.file,
+																		historical?.id,
+																	)
 																}}
 															>
-																Version history
-															</Button>
-															<Button
-																variant="secondary"
-																size="lg"
-																css={button}
+																Import as Page
+															</MenuItem>
+														)}
+														{canImportPowerPoint(selected.file) && (
+															<MenuItem
+																disabled={busy}
 																onClick={() => {
-																	setActionsOpen(false)
-																	setContextAction({
-																		item: {
-																			...selected.file,
-																			access: selected.access,
-																		},
-																		action: 'details',
-																	})
+																	void importPowerPoint(
+																		selected.file,
+																		historical?.id,
+																	)
 																}}
 															>
-																Details &amp; permissions
-															</Button>
-															{canDuplicatePage(selected.file) && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	disabled={busy || dirty}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void duplicatePage(
-																			selected.file,
-																			historical?.id,
-																		)
-																	}}
-																>
-																	Duplicate page content
-																</Button>
-															)}
-															{isPage && (
-																<Button
-																	variant="secondary"
-																	size="lg"
-																	css={button}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		exportMarkdown({
-																			name: selected.file.name,
-																			content: historical?.content ?? draft,
-																		})
-																	}}
-																>
-																	Export Markdown
-																</Button>
-															)}
-															{isPage && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		void exportWord({
-																			name: selected.file.name,
-																			content: historical?.content ?? draft,
-																		})
-																	}}
-																>
-																	Download Word document
-																</Button>
-															)}
-															{isPage && (
-																<Button
-																	variant="ghost"
-																	css={button}
-																	onClick={() => {
-																		setActionsOpen(false)
-																		printPage({
-																			name: selected.file.name,
-																			content: historical?.content ?? draft,
-																		})
-																	}}
-																>
-																	Print page
-																</Button>
-															)}
-															<Button
-																variant="secondary"
-																size="lg"
-																css={button}
+																Import as presentation
+															</MenuItem>
+														)}
+														{binary && editable && !historical && (
+															<MenuItem
+																disabled={busy}
 																onClick={() => {
-																	setActionsOpen(false)
-																	download()
+																	replacementInput.current?.click()
 																}}
 															>
-																{isPage ? 'Download JSON' : 'Download'}
-															</Button>
-															{selected.access.delete && (
-																<Button
-																	variant="secondary"
-																	size="lg"
-																	css={[button, { color: colors.danger }]}
+																Replace file
+															</MenuItem>
+														)}
+														{selected.access.write && (
+															<>
+																<MenuItem
 																	disabled={busy || dirty}
 																	onClick={() => {
-																		setActionsOpen(false)
 																		setContextAction({
 																			item: {
 																				...selected.file,
 																				access: selected.access,
 																			},
-																			action: 'trash',
+																			action: 'rename',
 																		})
 																	}}
 																>
-																	Move to trash
-																</Button>
-															)}
-														</div>
-													)}
-												</div>
+																	Rename
+																</MenuItem>
+																<MenuItem
+																	disabled={busy || dirty}
+																	onClick={() => {
+																		setContextAction({
+																			item: {
+																				...selected.file,
+																				access: selected.access,
+																			},
+																			action: 'move',
+																		})
+																	}}
+																>
+																	Move to…
+																</MenuItem>
+															</>
+														)}
+														<MenuItem
+															onClick={() => {
+																// Without the picker there is no way back from an
+																// old version, so closing returns to the current one.
+																if (historyOpen) setHistorical(null)
+																setHistoryOpen(!historyOpen)
+															}}
+														>
+															{historyOpen
+																? 'Close version history'
+																: 'Version history'}
+														</MenuItem>
+														<MenuItem
+															onClick={() => {
+																setContextAction({
+																	item: {
+																		...selected.file,
+																		access: selected.access,
+																	},
+																	action: 'details',
+																})
+															}}
+														>
+															Details &amp; permissions
+														</MenuItem>
+														{canDuplicatePage(selected.file) && (
+															<MenuItem
+																disabled={busy || dirty}
+																onClick={() => {
+																	void duplicatePage(
+																		selected.file,
+																		historical?.id,
+																	)
+																}}
+															>
+																Duplicate page content
+															</MenuItem>
+														)}
+														{isPage && (
+															<MenuItem
+																onClick={() => {
+																	exportMarkdown({
+																		name: selected.file.name,
+																		content: historical?.content ?? draft,
+																	})
+																}}
+															>
+																Export Markdown
+															</MenuItem>
+														)}
+														{isPage && (
+															<MenuItem
+																onClick={() => {
+																	void exportWord({
+																		name: selected.file.name,
+																		content: historical?.content ?? draft,
+																	})
+																}}
+															>
+																Download Word document
+															</MenuItem>
+														)}
+														{isPage && (
+															<MenuItem
+																onClick={() => {
+																	printPage({
+																		name: selected.file.name,
+																		content: historical?.content ?? draft,
+																	})
+																}}
+															>
+																Print page
+															</MenuItem>
+														)}
+														<MenuItem
+															onClick={() => {
+																download()
+															}}
+														>
+															{isPage ? 'Download JSON' : 'Download'}
+														</MenuItem>
+														{selected.access.delete && <MenuSeparator />}
+														{selected.access.delete && (
+															<MenuItem
+																tone="danger"
+																disabled={busy || dirty}
+																onClick={() => {
+																	setContextAction({
+																		item: {
+																			...selected.file,
+																			access: selected.access,
+																		},
+																		action: 'trash',
+																	})
+																}}
+															>
+																Move to trash
+															</MenuItem>
+														)}
+													</MenuContent>
+												</Menu>
 											)}
 											{binary && editable && !historical && (
 												<>
@@ -2803,26 +2834,35 @@ export function FilesPage({
 										<section
 											aria-label="Version history"
 											css={{
-												...panel,
-												marginBottom: spacing.md,
 												display: 'flex',
 												flexWrap: 'wrap',
-												alignItems: 'end',
+												alignItems: 'center',
 												gap: spacing.sm,
+												minWidth: 0,
+												paddingBlock: spacing.sm,
+												marginBottom: spacing.md,
+												borderBottom: `1px solid ${colors.border}`,
 											}}
 										>
 											<label
 												css={{
-													display: 'grid',
-													gap: spacing.xs,
+													display: 'flex',
+													alignItems: 'center',
+													gap: spacing.sm,
 													flex: '1 1 230px',
 													minWidth: 0,
-													maxWidth: 440,
-													fontSize: 12,
-													color: colors.textMuted,
+													maxWidth: 520,
 												}}
 											>
-												Version
+												<span
+													css={{
+														flexShrink: 0,
+														fontSize: typography.fontSize.sm,
+														fontWeight: typography.fontWeight.semibold,
+													}}
+												>
+													Version history
+												</span>
 												<Select
 													css={{
 														minWidth: 0,
@@ -2862,8 +2902,14 @@ export function FilesPage({
 														{dirty ? 'Current draft' : 'Current version'}
 													</option>
 													{[...historyRows].reverse().map((revision) => (
-														<option key={revision.id} value={revision.id}>
-															{new Date(revision.createdAt).toLocaleString()} ·{' '}
+														<option
+															key={revision.id}
+															value={revision.id}
+															title={new Date(
+																revision.createdAt,
+															).toLocaleString()}
+														>
+															{versionTimes.get(revision.id)} ·{' '}
 															{revision.author}
 														</option>
 													))}
@@ -2907,6 +2953,21 @@ export function FilesPage({
 													Load older versions
 												</Button>
 											)}
+											<Button
+												variant="ghost"
+												size="xs"
+												iconOnly
+												css={{ marginInlineStart: 'auto' }}
+												aria-label="Close version history"
+												title="Close version history"
+												disabled={busy}
+												onClick={() => {
+													setHistoryOpen(false)
+													setHistorical(null)
+												}}
+											>
+												{renderIcon('close', { size: '16px' })}
+											</Button>
 										</section>
 									)}
 									{conflict && (
@@ -3062,6 +3123,7 @@ export function FilesPage({
 												personId={data.personId}
 												name={selected.file.name}
 												mediaType={currentType}
+												binary={binary}
 												content={draft}
 												files={assetFiles}
 												linkFiles={data.files}
@@ -3075,7 +3137,7 @@ export function FilesPage({
 												revisionId={selected.file.revisionId!}
 												onVersionChange={() => {
 													if (binary) void refresh()
-													else void storageUsage.refetch()
+													else storage.refreshAfterEdit()
 												}}
 												title={documentTitle}
 												pageChildren={
@@ -3411,17 +3473,23 @@ function itemPath(files: Array<FileMetadata>, id: string) {
 function TrashView({
 	orgSlug,
 	files,
+	liveFiles,
 	search,
 	busy,
 	onRestore,
 }: {
 	orgSlug: string
 	files: PageData['trashed']
+	/** Items outside the trash, to name where a trashed item came from. */
+	liveFiles: PageData['files']
 	search: string
 	busy: boolean
 	onRestore: (file: FileMetadata) => void
 }) {
 	const ids = new Set(files.map((file) => file.id))
+	const names = new Map(
+		[...liveFiles, ...files].map((file) => [file.id, file.name]),
+	)
 	const visible = files.filter(
 		(file) =>
 			(search || !file.parentId || !ids.has(file.parentId)) &&
@@ -3437,52 +3505,99 @@ function TrashView({
 				/>
 			</WorkspaceHeader>
 			<ul css={{ listStyle: 'none', margin: 0, padding: 0 }}>
-				{visible.map((file) => (
-					<li
-						key={file.id}
-						data-workspace-item={file.id}
-						css={{
-							...row,
-							padding: `${spacing.sm} ${spacing.sm}`,
-							minHeight: 36,
-							borderBottom: `1px solid ${colors.borderSubtle}`,
-						}}
-					>
-						<FileGlyph mediaType={file.mediaType} name={file.name} />
-						<span
-							title={file.name}
+				{visible.map((file) => {
+					const from = trashedFrom(file, names)
+					return (
+						<li
+							key={file.id}
+							data-workspace-item={file.id}
 							css={{
-								flex: 1,
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								whiteSpace: 'nowrap',
+								...row,
+								flexWrap: 'nowrap',
+								padding: `${spacing.sm} ${spacing.sm}`,
+								minHeight: 36,
+								borderBottom: `1px solid ${colors.borderSubtle}`,
 							}}
 						>
-							{file.name}
-						</span>
-						{file.access.delete && (
-							<Button
-								variant="secondary"
-								size="lg"
-								css={button}
-								aria-label={`Restore ${file.name}`}
-								disabled={busy}
-								onClick={() => onRestore(file)}
+							<FileGlyph mediaType={file.mediaType} name={file.name} />
+							<span
+								css={{
+									display: 'flex',
+									flexWrap: 'wrap',
+									alignItems: 'baseline',
+									columnGap: spacing.md,
+									flex: 1,
+									minWidth: 0,
+								}}
 							>
-								Restore
-							</Button>
-						)}
-					</li>
-				))}
+								<span
+									title={file.name}
+									css={{
+										flex: '1 1 12rem',
+										minWidth: 0,
+										overflow: 'hidden',
+										textOverflow: 'ellipsis',
+										whiteSpace: 'nowrap',
+									}}
+								>
+									{file.name}
+								</span>
+								<span
+									css={{
+										minWidth: 0,
+										overflow: 'hidden',
+										textOverflow: 'ellipsis',
+										whiteSpace: 'nowrap',
+										color: colors.textMuted,
+										fontSize: typography.fontSize.xs,
+									}}
+								>
+									{from}
+									{from && file.trashedAt && ' · '}
+									{file.trashedAt && (
+										<>
+											Trashed{' '}
+											<time dateTime={file.trashedAt} title={file.trashedAt}>
+												{fileDate.format(new Date(file.trashedAt))}
+											</time>
+										</>
+									)}
+								</span>
+							</span>
+							{file.access.delete && (
+								<Button
+									variant="secondary"
+									size="lg"
+									css={button}
+									aria-label={`Restore ${file.name}`}
+									disabled={busy}
+									onClick={() => onRestore(file)}
+								>
+									Restore
+								</Button>
+							)}
+						</li>
+					)
+				})}
 			</ul>
-			{!visible.length && (
-				<WorkspaceFileStatus
-					message={search ? 'No matches.' : 'Trash is empty.'}
-				/>
-			)}
+			{!visible.length &&
+				(search ? (
+					<WorkspaceFileStatus message="No matches." />
+				) : (
+					<WorkspaceEmptyTrash />
+				))}
 		</div>
 	)
+}
+
+/** Where a trashed item was, when the viewer can still see that place. */
+function trashedFrom(
+	file: Pick<FileMetadata, 'parentId'>,
+	names: ReadonlyMap<string, string>,
+) {
+	if (!file.parentId) return 'From Files'
+	const parent = names.get(file.parentId)
+	return parent ? `From ${parent}` : null
 }
 
 function WorkspaceRepoBrowser({
@@ -4093,11 +4208,41 @@ function WorkspaceHome({
 					flex: 1,
 					width: '100%',
 					maxWidth: undefined,
+					// On a phone the Detailed list keeps the name and when it changed.
+					// The other columns pushed the row wider than the screen, and the
+					// name ran off the edge without an ellipsis.
+					'@container (max-width: 620px)': {
+						'& table[aria-label="Workspace items"]': {
+							minWidth: 0,
+							'&, & thead, & tbody': { display: 'block' },
+							'& tr': {
+								display: 'grid',
+								gridTemplateColumns: 'minmax(0, 1fr) auto',
+							},
+							// Stretched cells share one height, so the row rule under
+							// them is a single line.
+							'& td[data-label]': { display: 'flex', alignItems: 'center' },
+							'& th:not(:first-of-type), & td[data-label]:not([data-primary], [data-label="Modified"])':
+								{ display: 'none' },
+							'& td[data-label="Modified"]': {
+								whiteSpace: 'nowrap',
+								color: colors.textMuted,
+							},
+						},
+					},
 				}}
 			>
 				<WorkspaceHeader>
-					{view === 'columns' ? (
+					{view === 'columns' &&
+					(repoBrowser || flat || !byId.has(columnParent ?? '')) ? (
 						<h1 css={{ margin: 0, fontSize: 16, fontWeight: 650 }}>Files</h1>
+					) : view === 'columns' ? (
+						// A folder is selected in the columns: name it in the path.
+						<WorkspaceBreadcrumbs
+							files={files}
+							directory={byId.get(columnParent ?? '')}
+							orgSlug={orgSlug}
+						/>
 					) : (
 						<WorkspaceBreadcrumbs
 							files={files}
@@ -4426,6 +4571,7 @@ function WorkspaceHome({
 												/>
 												<span
 													css={{
+														minWidth: 0,
 														overflow: 'hidden',
 														textOverflow: 'ellipsis',
 														whiteSpace: 'nowrap',
@@ -4768,11 +4914,11 @@ function treeRows(
 	search: string,
 	collapsed: ReadonlySet<string>,
 ) {
-	const ids = new Set(files.map((file) => file.id))
+	const names = new Map(files.map((file) => [file.id, file.name]))
 	const children = new Map<string | undefined, PageData['files']>()
 	for (const file of files) {
 		const parent =
-			file.parentId && ids.has(file.parentId) ? file.parentId : undefined
+			file.parentId && names.has(file.parentId) ? file.parentId : undefined
 		const siblings = children.get(parent) ?? []
 		siblings.push(file)
 		children.set(parent, siblings)
@@ -4781,6 +4927,7 @@ function treeRows(
 		file: PageData['files'][number]
 		depth: number
 		hasChildren: boolean
+		location?: string
 	}> = []
 	function visit(parent: string | undefined, depth: number) {
 		const siblings = children.get(parent) ?? []
@@ -4791,7 +4938,18 @@ function treeRows(
 				a.name.localeCompare(b.name),
 		)) {
 			if (file.name.toLowerCase().includes(search.toLowerCase()))
-				rows.push({ file, depth, hasChildren: children.has(file.id) })
+				rows.push(
+					search
+						? {
+								// Matches come from any depth, so indenting them by their
+								// own depth scatters the list. Name the folder instead.
+								file,
+								depth: 0,
+								hasChildren: false,
+								location: parent && names.get(parent),
+							}
+						: { file, depth, hasChildren: children.has(file.id) },
+				)
 			if (search || !collapsed.has(file.id)) visit(file.id, depth + 1)
 		}
 	}

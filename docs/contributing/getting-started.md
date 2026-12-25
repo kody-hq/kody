@@ -10,26 +10,27 @@ Run `kody` locally, verify a change, and know what deploys. Purpose of the repo:
 
 ## Quick start (local only)
 
-Node 26 is required (`.nvmrc`; root `devEngines` fails older Node or npm with
-`EBADDEVENGINES`). Run from the repo root. Local dev needs no remote D1 or KV.
+Node 26 and pnpm 12.30.1 are required (`.nvmrc` and `packageManager`; root
+`devEngines` fails older Node or pnpm). Run from the repo root. Local dev needs
+no remote D1 or KV.
 
 ```bash
-npm install
+pnpm install
 cp packages/worker/.env.example packages/worker/.env   # COOKIE_SECRET, SECRET_STORE_KEY placeholders work locally
-npm run migrate:local       # APP_DB, AUDIT_DB, JOBS_DB under .wrangler/state; copies .env if missing
-npm run dev:ensure          # reuses a healthy origin or starts `npm run dev`; prints the URL (default port 3742)
+pnpm run migrate:local       # APP_DB, AUDIT_DB, JOBS_DB under .wrangler/state; copies .env if missing
+pnpm run dev:ensure          # reuses a healthy origin or starts `pnpm run dev`; prints the URL (default port 3742)
 curl http://localhost:<port>/health
 node tools/seed-test-data.ts --local   # deterministic test login (see setup/seeding.md)
 ```
 
-Use `npm run dev` instead of `dev:ensure` for an interactive session. More:
+Use `pnpm run dev` instead of `dev:ensure` for an interactive session. More:
 [local development](./setup/local-development.md),
 [seeding](./setup/seeding.md).
 
 ## Verify a change
 
 ```bash
-npm run validate
+pnpm run validate
 ```
 
 The single authoritative gate: format, lint, typecheck, unit, Playwright and MCP
@@ -59,8 +60,8 @@ this phase from a failure during build, upload or publish finalization.
 From a clean checkout with Node 26, reproduce locally without a login or deploy.
 
 ```sh
-npm ci
-npx vitest run --project 'node-unit*' isolated-artifact-rebuild.node.test.ts package-check-run.node.test.ts package-artifact-rebuild.node.test.ts
+pnpm install --frozen-lockfile
+pnpm exec vitest run --project 'node-unit*' isolated-artifact-rebuild.node.test.ts package-check-run.node.test.ts package-artifact-rebuild.node.test.ts
 ```
 
 The 65-export fixture makes five comparison calls, seven when one group hits a
@@ -86,12 +87,12 @@ runner change through a forward PR. This scan writes no serving state.
 - `node tools/ci/production-resources.ts ensure` creates or resolves D1 and KV
   and writes `packages/worker/wrangler-production.generated.json`. The
   checked-in `packages/worker/wrangler.jsonc` never commits remote ids.
-- `npm run deploy` from a laptop uploads the origin script only; it is not a
+- `pnpm run deploy` from a laptop uploads the origin script only; it is not a
   production ship.
 - Required secrets and variables: [setup manifest](./setup-manifest.md)
   (`CLOUDFLARE_API_TOKEN`, `COOKIE_SECRET`, and the optional list). Optional
   Cloudflare products: [Cloudflare offerings](./cloudflare-offerings.md). Check
-  account access with `npx wrangler whoami`.
+  account access with `pnpm exec wrangler whoami`.
 
 To scaffold a new project from the epicflare template instead, run
 `npx create-epicflare`.

@@ -194,6 +194,8 @@ export function FindMessages({
 										...muted,
 										marginInlineStart: 'auto',
 										fontSize: typography.fontSize.xs,
+										// The row is a button, which would make this bold.
+										fontWeight: 400,
 									}}
 								>
 									{new Date(item.at).toLocaleString(undefined, {

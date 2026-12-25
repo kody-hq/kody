@@ -1187,6 +1187,9 @@ export async function dispatchSyntheticWebhookForUser(input: {
 		result?: unknown
 		errorBody?: { code: string; message: string }
 		request?: Awaited<ReturnType<typeof dispatchWebhookInvocation>>['request']
+		executionContext?: Awaited<
+			ReturnType<typeof dispatchWebhookInvocation>
+		>['executionContext']
 	}): Promise<SyntheticWebhookDispatchResult> => {
 		const record = await recordWebhookDelivery({
 			...(inputFinish.errorBody
@@ -1206,6 +1209,7 @@ export async function dispatchSyntheticWebhookForUser(input: {
 			requirePersistence: true,
 			synthetic: true,
 			request: inputFinish.request,
+			executionContext: inputFinish.executionContext,
 		})
 		if (!record) {
 			throw new Error('Webhook synthetic delivery record was not persisted.')
@@ -1281,6 +1285,7 @@ export async function dispatchSyntheticWebhookForUser(input: {
 			outcome: 'delivered',
 			result,
 			request: response.request,
+			executionContext: response.executionContext,
 		})
 	}
 	const errorRecord =
@@ -1299,6 +1304,7 @@ export async function dispatchSyntheticWebhookForUser(input: {
 			? credentialPlacementRefusedCode
 			: `invocation_status_${response.status}`,
 		request: response.request,
+		executionContext: response.executionContext,
 		result,
 		errorBody: {
 			code: placementRefused

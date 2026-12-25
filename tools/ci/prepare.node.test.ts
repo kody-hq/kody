@@ -75,7 +75,7 @@ test('projection uses the current base as first parent and leaves the checkout a
 	expect(() => currentInputs(repo)).toThrow('clean')
 })
 
-test('only fixed npm tasks can run, without the writer or an inherited server', () => {
+test('only fixed pnpm tasks can run, without the writer or an inherited server', () => {
 	const env = agentEnvironment({
 		[nxRemoteCacheServerEnv]: 'https://other.invalid',
 		[nxRemoteCacheTokenEnv]: 'private',

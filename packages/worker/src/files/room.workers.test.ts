@@ -1673,6 +1673,24 @@ test('live socket edits relay without per-keystroke D1 or RPC round trips and su
 	for (const s of [typist, reader, late]) s.socket.close()
 })
 
+test('an oversized replacement of shared text is a caller error', async () => {
+	const f = await fixture()
+	const error = await f.room
+		.write(
+			f.request,
+			f.fileId,
+			crypto.randomUUID(),
+			f.revisionId,
+			'x'.repeat(65_537),
+		)
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(error)).toBe(true)
+	expect(error).toMatchObject({
+		message: expect.stringContaining('Text files may contain at most 64 KiB.'),
+	})
+	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
+})
+
 test('a live socket edit that breaks room limits is refused by the exact path', async () => {
 	const f = await fixture()
 	const typist = await liveSocket(f),
@@ -1694,4 +1712,34 @@ test('a live socket edit that breaks room limits is refused by the exact path', 
 	expect(reader.messages.some((m) => m.type === 'update')).toBe(false)
 	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
 	for (const s of [typist, reader]) s.socket.close()
+})
+
+test('flushForRead skips room binding when clean and checkpoints when dirty', async () => {
+	const f = await fixture()
+	expect(await f.room.flushForRead(f.request, f.fileId)).toBe(false)
+	const stub = env.FILE_ROOM.get(
+		env.FILE_ROOM.idFromName(`${f.ownerId}:file:${f.fileId}:v1`),
+	)
+	await runInDurableObject(stub, async (_instance, { storage }) => {
+		expect(await storage.get('room')).toBeUndefined()
+	})
+	const typist = await liveSocket(f)
+	const before = Y.encodeStateVector(typist.doc)
+	typist.doc.getText('content').insert(0, 'Hi ')
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: crypto.randomUUID(),
+			update: encodeCollaborationBytes(
+				Y.encodeStateAsUpdate(typist.doc, before),
+			),
+		}),
+	)
+	await typist.next('ack')
+	expect(await f.room.flushForRead(f.request, f.fileId)).toBe(true)
+	expect((await f.store.read(f.ownerId, f.fileId)).content).toBe(
+		'Hi Hello team',
+	)
+	expect(await f.room.flushForRead(f.request, f.fileId)).toBe(false)
+	typist.socket.close()
 })

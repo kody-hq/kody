@@ -40,9 +40,12 @@ export function createIntegrationLogoHandler(env: Env) {
 		if (!user) {
 			return new Response('Not found', { status: 404 })
 		}
+		// User-managed OAuth apps belong to the workspace. A new account's
+		// personal org has a different id from the signed-in person.
+		const userId = user.request.org.id
 		const app = await getOauthApp({
 			env,
-			userId: user.mcpUser.userId,
+			userId,
 			slug: params.integrationSlug,
 		})
 		if (!app?.logoKey) {
@@ -51,7 +54,7 @@ export function createIntegrationLogoHandler(env: Env) {
 		const logo = await loadFittedUserOauthAppLogo({
 			db: env.APP_DB,
 			env,
-			userId: user.mcpUser.userId,
+			userId,
 			app,
 		})
 		if (!logo) {

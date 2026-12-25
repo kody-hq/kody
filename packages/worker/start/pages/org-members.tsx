@@ -219,11 +219,14 @@ function OrgMembersContent({
 										<span css={rowNameCss} title={memberName(member)}>
 											{memberName(member)}
 										</span>
-										<span css={rowDetailCss}>
-											{member.username
-												? `@${member.username} · ${member.roleLabel}`
-												: member.roleLabel}
-										</span>
+										{/*
+										 * The role is in the control at the end of the row, and
+										 * a member with no display name is already named by
+										 * their handle.
+										 */}
+										{member.username && member.displayName?.trim() ? (
+											<span css={rowDetailCss}>@{member.username}</span>
+										) : null}
 									</span>
 									{member.hasFullAccess ? null : (
 										<Button
@@ -300,7 +303,7 @@ function OrgMembersContent({
 											</Button>
 										</span>
 									) : (
-										<span css={rowActionsCss}>
+										<span css={roleBadgeCss}>
 											<Badge>{member.roleLabel}</Badge>
 										</span>
 									)}
@@ -499,6 +502,8 @@ const rowTextCss: CSSObject = {
 	[mq.mobile]: {
 		flex: '1 1 0%',
 		maxWidth: '100%',
+		// A name with no detail line sits level with the avatar.
+		alignSelf: 'center',
 	},
 }
 
@@ -533,6 +538,13 @@ const rowActionsCss: CSSObject = {
 		maxWidth: '100%',
 		minWidth: 0,
 	},
+}
+
+// A lone role badge fits beside the name on a phone, so it does not take
+// the full-width row the role select and Remove button need.
+const roleBadgeCss: CSSObject = {
+	flexShrink: 0,
+	[mq.mobile]: { alignSelf: 'center' },
 }
 
 const selectCss: CSSObject = {

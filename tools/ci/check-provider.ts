@@ -368,7 +368,7 @@ function shadow(key: string, request: Request) {
 	try {
 		const seconds = Math.floor((request.deadline - Date.now()) / 1000)
 		if (seconds < 1) throw new Error('Expired shadow check.')
-		// GNU timeout also stops the npm and test processes in the group.
+		// GNU timeout also stops the pnpm and test processes in the group.
 		execFileSync(
 			'timeout',
 			[

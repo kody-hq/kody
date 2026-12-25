@@ -20,9 +20,9 @@ on:
       no_cache:
         description: >
           Skip every Validate cache layer (Nx remote token unbound,
-          NX_SKIP_NX_CACHE, setup-node npm cache, Playwright actions/cache) and
-          run a fresh npm ci. Default true on manual dispatch; push/PR runs
-          ignore this and keep normal caching.
+          NX_SKIP_NX_CACHE, pnpm store Actions cache, Playwright actions/cache)
+          and run a fresh pnpm install. Default true on manual dispatch; push/PR
+          runs ignore this and keep normal caching.
         type: boolean
         default: true
   workflow_call:
@@ -44,7 +44,7 @@ permissions:
 # if a reader is available. A missing reader never falls through to the writer.
 # Refer to each secret by name to avoid exposing the whole secrets context.
 # Nx treats an unreachable self-hosted cache as a fatal error, so setup-validate
-# probes before setting the server URL. Cached npm scripts then run
+# probes before setting the server URL. Cached pnpm scripts then run
 # through tools/run-nx.ts so a rejected token or a mid-run /v1/cache
 # transport flake cannot fail the job after tasks already succeeded.
 # Manual no_cache and repository VALIDATE_NO_CACHE clear the remote token
@@ -177,7 +177,7 @@ jobs:
           'true'
         env:
           AUDIT_MODE: report
-        run: npm run audit:prod
+        run: pnpm run audit:prod
 
   static:
     runs-on: *linux
@@ -257,51 +257,51 @@ jobs:
 
       - name: 🧾 Generated worker types
         if: ${{ !cancelled() }}
-        run: npm run generate-types:check
+        run: pnpm run generate-types:check
 
       - name: 🌳 Generated Start route tree
         if: ${{ !cancelled() }}
-        run: npm run routes:generate:check
+        run: pnpm run routes:generate:check
 
       - name: 🏗️ Backup build
         if: ${{ !cancelled() }}
-        run: npm run backup:build
+        run: pnpm run backup:build
 
       - name: 📟 Status build
         if: ${{ !cancelled() }}
-        run: npm run status:build
+        run: pnpm run status:build
 
       - name: 🧊 Nx cache build
         if: ${{ !cancelled() }}
-        run: npm run nx-cache:build
+        run: pnpm run nx-cache:build
 
       - name: 🗓️ Jobs build
         if: ${{ !cancelled() }}
-        run: npm run jobs:build
+        run: pnpm run jobs:build
 
       - name: 🏃 Runtime build
         if: ${{ !cancelled() }}
-        run: npm run runtime:build
+        run: pnpm run runtime:build
 
       - name: 🧱 Platform build
         if: ${{ !cancelled() }}
-        run: npm run platform:build
+        run: pnpm run platform:build
 
       - name: 🖍️ Highlight build
         if: ${{ !cancelled() }}
-        run: npm run highlight:build
+        run: pnpm run highlight:build
 
       - name: 📮 Push queue build
         if: ${{ !cancelled() }}
-        run: npm run push-queue:build
+        run: pnpm run push-queue:build
 
       - name: 🔌 API build
         if: ${{ !cancelled() }}
-        run: npm run api:build
+        run: pnpm run api:build
 
       - name: 📚 API docs build
         if: ${{ !cancelled() }}
-        run: npm run api-docs:build
+        run: pnpm run api-docs:build
 
       - name: 📦 Worker startup bundles
         id: worker_bundles
@@ -350,7 +350,12 @@ jobs:
           comparison_base="$base"
           install_previous() (
             cd "$old"
-            npm ci --prefer-offline
+            # A base from before the pnpm migration still installs with npm.
+            if [[ -f pnpm-lock.yaml ]]; then
+              pnpm install --frozen-lockfile --prefer-offline
+            else
+              npm ci --prefer-offline
+            fi
           )
           build_previous() (
             cd "$old" || exit 1
@@ -430,36 +435,36 @@ jobs:
       - name: ⏱️ Worker startup time
         if: ${{ !cancelled() && steps.worker_bundles.outcome == 'success' }}
         run:
-          npm run worker-startup-time:check -- --origin-build-dir
+          pnpm run worker-startup-time:check --origin-build-dir
           .tmp/worker-release/origin
 
       - name: 🚚 Origin production exports
         if: ${{ !cancelled() }}
-        run: npm run origin-production-exports:check
+        run: pnpm run origin-production-exports:check
 
       - name: Cross-script RPC contracts
         if: ${{ !cancelled() }}
-        run: npm run cross-script-rpc:check
+        run: pnpm run cross-script-rpc:check
 
       - name: 📬 Queue consumers
         if: ${{ !cancelled() }}
-        run: npm run queue-consumers:check
+        run: pnpm run queue-consumers:check
 
       - name: 🧽 Slop ratchet
         if: ${{ !cancelled() }}
-        run: npm run slop-ratchet:check
+        run: pnpm run slop-ratchet:check
 
       - name: 🗺️ Primitives
         if: ${{ !cancelled() }}
-        run: npm run primitives:check
+        run: pnpm run primitives:check
 
       - name: 🗺️ Feature Map
         if: ${{ !cancelled() }}
-        run: npm run feature-map:check
+        run: pnpm run feature-map:check
 
       - name: 🗄️ Migrations
         if: ${{ !cancelled() }}
-        run: npm run migrations:check
+        run: pnpm run migrations:check
         env:
           # Advisory open-PR migration prefix scan. Missing auth skips it and
           # does not fail this step.
@@ -471,33 +476,33 @@ jobs:
 
       - name: 📚 Docs
         if: ${{ !cancelled() }}
-        run: npm run docs:check
+        run: pnpm run docs:check
         env:
           GH_TOKEN: ${{ github.token }}
 
       - name: 📦 Deps
         if: ${{ !cancelled() }}
-        run: npm run deps:check
+        run: pnpm run deps:check
 
       - name: 🗑️ Soft-delete read filter
         if: ${{ !cancelled() }}
-        run: npm run soft-delete-read-filter:check
+        run: pnpm run soft-delete-read-filter:check
 
       - name: 🔐 Raw role comparisons
         if: ${{ !cancelled() }}
-        run: npm run raw-role-comparison:check
+        run: pnpm run raw-role-comparison:check
 
       - name: 🩹 Error agent prompt
         if: ${{ !cancelled() }}
-        run: npm run error-agent-prompt:check
+        run: pnpm run error-agent-prompt:check
 
       - name: 🛡️ Deploy guardrails
         if: ${{ !cancelled() }}
-        run: npm run deploy-guardrails:check
+        run: pnpm run deploy-guardrails:check
 
       - name: 🧾 Workflow refs
         if: ${{ !cancelled() }}
-        run: npm run workflows:check
+        run: pnpm run workflows:check
         env:
           # PRs and merge groups compare server.json to the fetched base SHA; main pushes
           # compare to the pre-push SHA so a multi-commit bump is one change.
@@ -509,14 +514,14 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           # tools/ci/audit-gate.ts blocks on moderate+ advisories only when the
-          # change touches a package.json or package-lock.json (diffed against
+          # change touches a package.json or pnpm lockfile/workspace (diffed against
           # the PR base). Main pushes and other changes report findings as
           # warnings; the scheduled 🔐 Audit bump workflow opens the fix PR.
           AUDIT_MODE: ${{ github.event_name == 'push' && 'report' || 'auto' }}
           AUDIT_BASE: >-
             ${{ github.event.pull_request.base.sha ||
             github.event.merge_group.base_sha || '' }}
-        run: npm run audit:prod
+        run: pnpm run audit:prod
 
   checks:
     runs-on: *linux
@@ -540,7 +545,7 @@ jobs:
 
       # Report independent failures together.
       - name: ✨ Format
-        run: npm run format:check
+        run: pnpm run format:check
 
       - name: 🔍 Lint
         if: ${{ !cancelled() }}
@@ -550,7 +555,7 @@ jobs:
           report=$(mktemp)
           trap 'rm -f "$report"' EXIT
           status=0
-          npm run lint -- --format=github > "$report" || status=$?
+          pnpm run lint --format=github > "$report" || status=$?
           cat "$report"
           node tools/ci/lint-warning-summary.ts < "$report" >> "$GITHUB_STEP_SUMMARY" ||
             echo "::warning::Could not summarize lint findings. See the lint log."
@@ -558,11 +563,11 @@ jobs:
 
       - name: 🧠 Typecheck
         if: ${{ !cancelled() }}
-        run: npm run typecheck
+        run: pnpm run typecheck
 
       - name: 🪓 Knip
         if: ${{ !cancelled() }}
-        run: npm run knip
+        run: pnpm run knip
 
       # These two files fetch real npm packages. A cached unit result must
       # never stand in for the registry checks. Share the existing runner.
@@ -572,7 +577,7 @@ jobs:
         env:
           KODY_TEST_MODULE_MAP_OUT: .tmp/test-module-map/workers-unit.json
         run: |
-          npm run test:workers:registry
+          pnpm run test:workers:registry
           node tools/ci/unit-report.ts
 
       - name: 🗺️ Upload live npm test module map
@@ -586,7 +591,7 @@ jobs:
 
       - name: 🔌 MCP E2E
         if: ${{ !cancelled() }}
-        run: npm run test:mcp
+        run: pnpm run test:mcp
 
   node:
     runs-on: *linux
@@ -724,7 +729,7 @@ jobs:
       - name: 🎭 Playwright E2E
         env:
           VITE_KODY_PERF_PROBE: '1'
-        run: bash tools/ci/run-browser-tests.sh npm run test:e2e:run
+        run: bash tools/ci/run-browser-tests.sh pnpm run test:e2e:run
 
       # Diagnostic only: GitHub's FinalizeArtifact can return an HTML error
       # page after the zip already uploaded (Validate #42065690831: 26 tests
@@ -765,8 +770,8 @@ jobs:
       - *worker-setup
       - *browser-state
 
-      - name: 🖼️ npm run ui:verify
-        run: bash tools/ci/run-browser-tests.sh npm run ui:verify
+      - name: 🖼️ pnpm run ui:verify
+        run: bash tools/ci/run-browser-tests.sh pnpm run ui:verify
 
       - name: 📝 Report summary
         if: ${{ !cancelled() }}
@@ -809,10 +814,7 @@ jobs:
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        uses: ./.github/actions/npm-ci
-        with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
+        uses: ./.github/actions/pnpm-install
 
       # actions/download-artifact stream-unzips with unzip-stream, which
       # rejects some valid archives ("unexpected end of file"); gh reads the
@@ -847,7 +849,7 @@ jobs:
           fi
           # Cached shards can come from different checkout paths. Resolve
           # every report against this checkout's e2e directory.
-          npx playwright merge-reports --config ./playwright.config.ts --reporter html ./all-blob-reports
+          pnpm exec playwright merge-reports --config ./playwright.config.ts --reporter html ./all-blob-reports
 
       # Same FinalizeArtifact HTML-error flake as the shard blob upload.
       # Missing HTML is inconvenient; failing ✅ Validate is not.
@@ -921,25 +923,25 @@ jobs:
           playwright: 'true'
 
       - name: State machine reference check
-        run: npm run state-machines:check
+        run: pnpm run state-machines:check
 
       # Includes keyring, host-commands and real execution-context tests on Linux.
       - name: 🧪 CLI validate
-        run: npm run cli:validate
+        run: pnpm run cli:validate
 
       - name: Desktop validate
-        run: npm run desktop:validate
+        run: pnpm run desktop:validate
 
       - name: 🖥️ Desktop execution UI smoke
-        run: npm run test:execution-ui --workspace @kodycodes/desktop
+        run: pnpm --filter @kodycodes/desktop run test:execution-ui
 
       - name: 🧪 Build and test local Kody and exercise the CLI against it
         id: dev_runtime
         if: needs.tested_tree.outputs.dev_runtime != 'false'
         run: |
-          npm run build -w @kodycodes/dev-runtime
-          npm test -w @kodycodes/dev-runtime
-          npm run test:cli-runtime
+          pnpm --filter @kodycodes/dev-runtime run build
+          pnpm --filter @kodycodes/dev-runtime test
+          pnpm run test:cli-runtime
 
   cli_windows:
     # Windows paths, shells, keyring, and installers (kody daemon, host
@@ -961,7 +963,7 @@ jobs:
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
       # Package scripts use POSIX env prefixes and globs; run them in Git Bash.
-      NPM_CONFIG_SCRIPT_SHELL: C:\Program Files\Git\bin\bash.exe
+      PNPM_CONFIG_SCRIPT_SHELL: C:\Program Files\Git\bin\bash.exe
       # TAP prints each failure (and the test still running at a timeout)
       # inline; spec only prints details after every file finishes.
       NODE_OPTIONS: --test-reporter=tap

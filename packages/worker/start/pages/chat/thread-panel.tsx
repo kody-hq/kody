@@ -11,8 +11,9 @@ import { Inline, Stack } from '../../components/layout.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { useLayoutMeasure, useResourceLifetime } from '../../lib/primitives.ts'
 import { Composer, useComposerDrop, type ComposerHandle } from './composer.tsx'
+import { MediaGallery } from './media-gallery.tsx'
 import { MentionProvider } from './mention-name.tsx'
-import { Message, OutgoingMessage } from './message.tsx'
+import { Message, OutgoingMessage, threadTime } from './message.tsx'
 import { TranscriptBrowsing } from './captions.tsx'
 import type { MediaPart } from './meetings.ts'
 import { bottomPosition, observeChatLayout, pinToBottom } from './scroll.ts'
@@ -187,12 +188,7 @@ export function ThreadPanel({
 				message={item}
 				session={session}
 				self={self}
-				time={new Date(item.at).toLocaleString(undefined, {
-					month: 'short',
-					day: 'numeric',
-					hour: 'numeric',
-					minute: '2-digit',
-				})}
+				time={threadTime(item.at, original ? undefined : root?.at)}
 				room={room}
 				paused={paused}
 				original={
@@ -206,7 +202,7 @@ export function ThreadPanel({
 		)
 	}
 
-	return (
+	const panelContent = (
 		<MentionProvider snapshot={snapshot} composer={composer} thread>
 			{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape belongs to this non-modal dialog only while focus is inside. */}
 			<div
@@ -412,6 +408,7 @@ export function ThreadPanel({
 										item={item}
 										session={session}
 										snapshot={snapshot}
+										rootAt={root?.at}
 									/>
 								))}
 							</div>
@@ -455,5 +452,15 @@ export function ThreadPanel({
 				{drop.overlay}
 			</div>
 		</MentionProvider>
+	)
+	return (
+		<MediaGallery
+			room={room}
+			files={[root, earlier, ...messages].flatMap((item) =>
+				item?.type === 'message' ? item.attachments : [],
+			)}
+		>
+			{panelContent}
+		</MediaGallery>
 	)
 }

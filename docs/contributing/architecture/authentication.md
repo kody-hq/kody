@@ -31,10 +31,8 @@ compares the hint with the active session and looks for targets only in the
 A missing or unusable match opens the clean destination normally, including the
 usual login redirect when required.
 
-The switch handler evaluates `browser-account-switching` and `authuser-links`
-for the current actor, or without an actor if there is no active user. With both
-flags enabled, an eligible top-level GET can promote a ready roster account
-before opening the destination. The
+An eligible top-level GET can promote a ready roster account before opening the
+destination, even if there is no active session. The
 [navigation resolver](../../../packages/worker/src/app/authuser-navigation.ts)
 attempts automatic switching under `/account` and `/@<slug>`, excluding `.git`
 paths and `approve` or `authorize` segments (including hyphenated variants). The

@@ -512,6 +512,11 @@
 						"script_name": "kody-platform",
 					},
 					{
+						"class_name": "DesktopAlerts",
+						"name": "DESKTOP_ALERTS",
+						"script_name": "kody-platform",
+					},
+					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",
 						"script_name": "kody-platform",
@@ -847,7 +852,7 @@
 				// package-app zone); DNS placeholder records are ensured
 				// separately. The routes deliberately do not live here, because
 				// Wrangler resolves *local dev* request URLs against the first
-				// configured route — every `npm run dev` request would arrive
+				// configured route — every `pnpm run dev` request would arrive
 				// as https://kody.run/... and send local logins to the real
 				// domain. See docs/contributing/setup-manifest.md.
 				"PACKAGE_APP_BASE_URL": "https://kody.run",
@@ -1207,6 +1212,11 @@
 						"script_name": "kody-platform",
 					},
 					{
+						"class_name": "DesktopAlerts",
+						"name": "DESKTOP_ALERTS",
+						"script_name": "kody-platform",
+					},
+					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",
 						"script_name": "kody-platform",
@@ -1555,6 +1565,7 @@
 					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 				},
 				{ "tag": "chat-rooms-v1", "new_sqlite_classes": ["ChatRoom"] },
+				{ "tag": "desktop-alerts-v1", "new_sqlite_classes": ["DesktopAlerts"] },
 			],
 			"worker_loaders": [
 				{
@@ -1640,6 +1651,7 @@
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
 					{ "class_name": "ChatRoom", "name": "CHAT_ROOM" },
+					{ "class_name": "DesktopAlerts", "name": "DESKTOP_ALERTS" },
 					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",

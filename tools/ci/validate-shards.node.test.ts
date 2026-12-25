@@ -543,7 +543,7 @@ test('only a trusted PR can use the rehearsal write permission', () => {
 
 test('native coverage uses the CLI install on Linux and Windows and an alternate macOS pool only on abandonment', () => {
 	expect(
-		jobs.cli!.steps.some((step) => step.run === 'npm run cli:validate'),
+		jobs.cli!.steps.some((step) => step.run === 'pnpm run cli:validate'),
 	).toBe(true)
 	const mac = jobs.host_commands_macos!
 	const fallback = jobs.host_commands_macos_fallback!
@@ -618,9 +618,11 @@ test('Nightly freezes on a failed gate or Windows Arm suite', () => {
 
 test('manual Deploy builds the CLI before lookup even after a cached install', () => {
 	const steps = workflow('deploy').jobs.deploy!.steps
-	const install = steps.findIndex((s) => s.uses === './.github/actions/npm-ci')
-	const build = steps.findIndex(
-		(s) => s.run === 'npm run build --workspace @kodycodes/cli',
+	const install = steps.findIndex(
+		(s) => s.uses === './.github/actions/pnpm-install',
+	)
+	const build = steps.findIndex((s) =>
+		s.run?.includes('pnpm --filter @kodycodes/cli run build'),
 	)
 	const lookup = steps.findIndex((s) =>
 		s.run?.includes('node packages/cli/dist/bin.js'),
@@ -628,6 +630,7 @@ test('manual Deploy builds the CLI before lookup even after a cached install', (
 	expect(install).toBeGreaterThanOrEqual(0)
 	expect(build).toBeGreaterThan(install)
 	expect(build).toBeLessThan(lookup)
+	expect(steps[build]!.run).toContain('if [[ ! -f packages/cli/dist/bin.js ]]')
 	const needsCli = (event: string, id: string, deploy = 'true') =>
 		evaluate(steps[build]!.if!, {
 			github: { event_name: event },
@@ -683,7 +686,7 @@ test.each([
 			'::warning file=app.ts,line=1,col=2,title=no-debugger::app.ts:1:2: Unexpected debugger'
 		const lint = jobs.checks!.steps.find((step) => step.name === '🔍 Lint')!
 		const script = [
-			'npm() { echo "$ANNOTATION"; return "$LINT_STATUS"; }',
+			'pnpm() { echo "$ANNOTATION"; return "$LINT_STATUS"; }',
 			brokenReporter ? 'node() { return 134; }' : '',
 			lint.run,
 		].join('\n')
@@ -714,7 +717,7 @@ test('browser jobs run the full CI checks and keep their diagnostics', () => {
 		expect(
 			job.steps.some(
 				(step) =>
-					step.run === `bash tools/ci/run-browser-tests.sh npm run ${script}`,
+					step.run === `bash tools/ci/run-browser-tests.sh pnpm run ${script}`,
 			),
 		).toBe(true)
 		expect(

@@ -1,19 +1,19 @@
 # Checks
 
-Husky hooks, `npm run validate`, and the test commands that gate commits and
+Husky hooks, `pnpm run validate`, and the test commands that gate commits and
 pushes. See the [setup index](./index.md) for the other setup pages.
 
 - `git commit` runs lint-staged: `oxlint --fix` on staged JavaScript/TypeScript,
   then `oxfmt` on staged code, JSON, Markdown, CSS and YAML (including
   workflows). For non-docs changes, `node tools/git-hook-checks.ts pre-commit`
-  then runs `npm run install:check` and `npm run migrations:check`. It does not
-  typecheck. An unreadable staged diff runs both checks. Docs-only means every
-  path is under `docs/`, ends in `.md`, `.mdx` or `.mdc`, or is a LICENSE /
-  LICENCE / COPYING / NOTICE text file. Source renames to markdown still count
+  then runs `pnpm run install:check` and `pnpm run migrations:check`. It does
+  not typecheck. An unreadable staged diff runs both checks. Docs-only means
+  every path is under `docs/`, ends in `.md`, `.mdx` or `.mdc`, or is a LICENSE
+  / LICENCE / COPYING / NOTICE text file. Source renames to markdown still count
   as code.
 - `git push` runs `node tools/git-hook-checks.ts pre-push`. Non-docs pushes run
-  CI's `npm run lint` and `npm run format:check` (a few seconds each, and they
-  parse every file without the Nx cache), `npm run typecheck`, `npm run knip`,
+  CI's `pnpm run lint` and `pnpm run format:check` (a few seconds each, and they
+  parse every file without the Nx cache), `pnpm run typecheck`, `pnpm run knip`,
   then related unit tests separately for `node-unit` and `workers-unit`, with
   `CI=1`. Related inputs are the pushed, non-deleted JavaScript/TypeScript
   source and test paths changed since the remote tip (all updated refs, not just
@@ -31,12 +31,12 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   ones to CI's full suites. Pushes touching `packages/worker/src` or
   `packages/jobs-worker/src` scripts also run CI Static's
   `node tools/soft-delete-read-filter.ts` (under a second). Projects with no
-  related tests pass. CI and `npm run validate` remain the full gates; local
+  related tests pass. CI and `pnpm run validate` remain the full gates; local
   `test:node` runs once and validate uses CI shards when a shared cache is set
   or `KODY_CI_SHARDS=1`.
-- Global pushed paths fall back to full `npm run test:push`: any package.json,
-  package-lock.json, vitest*.ts, vite.config.ts, tsconfig*, nx.json,
-  project.json, wrangler*.jsonc, migrations directory, `patches/**`, or
+- Global pushed paths fall back to full `pnpm run test:push`: any package.json,
+  pnpm-lock.yaml, pnpm-workspace.yaml, vitest*.ts, vite.config.ts, tsconfig*,
+  nx.json, project.json, wrangler*.jsonc, migrations directory, `patches/**`, or
   `tools/vitest-global-setup*`. Without a map, a pushed
   `packages/worker/src/test-support/**` path relates to the whole project (still
   capped). Deleted globals also force full tests. The hook logs why it chose the
@@ -50,7 +50,7 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   imports can escape dependency selection: related tests are fast feedback, not
   proof equivalent to the complete CI gate.
 - Knip and full `test:push` retain independent tree-SHA provenance skips from
-  `npm run validate` or successful full pre-push checks, stored in
+  `pnpm run validate` or successful full pre-push checks, stored in
   `.tmp/git-hook-provenance.json`. Related tests **never** record full
   `test:push` provenance. Typecheck still runs on non-docs pushes, even when
   provenance skips Knip/tests. The tested worktree must remain unchanged and
@@ -71,28 +71,29 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   watch 620s / hard 780s attempt budget and one timeout retry.
   `KODY_VALIDATE_LOAD=1` only lowers Workers concurrency during local validate;
   it is not hashed by Nx because it changes neither assertions nor budgets. Keep
-  `npm run hooks:ensure` wired through the Cloud Agent dispatcher (see
+  `pnpm run hooks:ensure` wired through the Cloud Agent dispatcher (see
   [cloud-agents.md](../cloud-agents.md#git-hooks)).
-- Push-time hooks intentionally stop short of `npm run validate`; Playwright
+- Push-time hooks intentionally stop short of `pnpm run validate`; Playwright
   E2E, MCP E2E, and repo-wide format checks remain explicit checks because they
   are heavier than the push gate.
-- `npm run validate` is the single authoritative local gate. It is read-only.
+- `pnpm run validate` is the single authoritative local gate. It is read-only.
   `prevalidate` runs `install:check`, then builds the worker-bundler and
   guide-catalog modules, so a snapshot whose `node_modules` lags
-  `package-lock.json` fails with `run npm ci` instead of type/bundle errors, and
-  validate sees current generated catalog sources. The check list lives in
-  `tools/validate-gate.ts` and `tools/run-validate.ts` runs it. Sibling checks
-  are not aborted on the first failure. Suite legs (typecheck, node unit,
-  workers unit, Playwright, MCP) are sized like a dedicated CI job. On a machine
-  with at most 8 cores, or with less than 48 GiB of RAM, the gate runs one suite
-  leg and one build leg (worker dry-runs, knip) at a time. Starting all of them
-  together exhausts a 4-core 16GB VM (#3147). Larger machines run independent
-  checks together. The MCP and production startup builds share Vite's project
-  lock, so they run one at a time on every machine. They share the suite slot on
-  smaller machines. `worker-startup-time:check` reuses the checked production
-  bundle after the other checks finish, keeping CPU measurements free of build
-  contention (#2475, #2759). The unit-test and Playwright legs set `CI=1` so
-  timeouts, worker limits, and Nx cache hashes match GitHub Actions.
+  `pnpm-lock.yaml` fails with `run pnpm install --frozen-lockfile` instead of
+  type/bundle errors, and validate sees current generated catalog sources. The
+  check list lives in `tools/validate-gate.ts` and `tools/run-validate.ts` runs
+  it. Sibling checks are not aborted on the first failure. Suite legs
+  (typecheck, node unit, workers unit, Playwright, MCP) are sized like a
+  dedicated CI job. On a machine with at most 8 cores, or with less than 48 GiB
+  of RAM, the gate runs one suite leg and one build leg (worker dry-runs, knip)
+  at a time. Starting all of them together exhausts a 4-core 16GB VM (#3147).
+  Larger machines run independent checks together. The MCP and production
+  startup builds share Vite's project lock, so they run one at a time on every
+  machine. They share the suite slot on smaller machines.
+  `worker-startup-time:check` reuses the checked production bundle after the
+  other checks finish, keeping CPU measurements free of build contention (#2475,
+  #2759). The unit-test and Playwright legs set `CI=1` so timeouts, worker
+  limits, and Nx cache hashes match GitHub Actions.
 - GitHub Actions requires one `✅ Validate` verdict. To limit demand on free
   runners, lint, typecheck and MCP share a job, and the Linux CLI job covers
   desktop, host commands and any required dev-runtime tests. Windows CLI and
@@ -108,7 +109,7 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   (including the runner label) match a trusted, passing run. Otherwise it runs
   the full main suite.
 - Agents can [prepare checks](../fast-deploys.md) with
-  `npm run ci:prepare:kody`. Kody brokers short-lived cache access. Leave local
+  `pnpm run ci:prepare:kody`. Kody brokers short-lived cache access. Leave local
   reads off and keep the shared key out of the agent environment.
 - Direct clients such as same-repo Validate set
   `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and the write token so Nx uploads task
@@ -121,58 +122,52 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   cached scripts run through `tools/run-nx.ts` so a rejected remote-cache token
   or a mid-run transport flake cannot fail validate after the tasks already
   succeeded. A token the probe cannot read is unset before Nx starts.
-- `npm run install:check` (`tools/check-installed-lockfile.ts`, also
-  `control-kody doctor`'s `deps` check) fails when a root or workspace
-  dependency's installed version does not match `package-lock.json`, including
-  nested workspace installs (for example `packages/worker/node_modules/satori`).
-  The CLI also fails when a `patches/*.patch` file is not applied to
-  `node_modules` (`git apply --reverse --check`), because patches run only on
-  install. Use `npm install` after changing branches: when a patch matches
-  neither the installed files nor their reverse, postinstall restores the
-  package from its locked tarball before applying the patch. `npm ci` also works
-  and replaces the whole dependency tree.
-- `npm run docs:check` (`tools/run-check-group.ts docs`) runs temporal language,
-  decision-record numbers, markdown file refs, no hosted-execute fallback, and
-  mermaid syntax. It continues after a failure and lists each failed member by
-  name. File refs fail when markdown cites a repo file that is not in the tree.
-  Inline code paths under `packages/`, `docs/`, `tools/`, `e2e/`, `.agents/`, or
-  `.github/` are checked when their parent directory exists, and relative links
-  are checked always. Generated Wrangler configs (`wrangler-*.generated.json`
-  and anything under `.wrangler/`) and local `.env` files are ignored. A path
-  the same line names as absent is ignored. Example trees whose parent directory
-  is not in the repo are ignored.
-- `npm run deps:check` (`tools/run-check-group.ts deps`) runs lockfile peer
-  drift, dependency overrides, skills-lock, and the npm floor. Lockfile peer
-  drift fails when a locked direct dependency sits inside its declared range but
-  outside a peer range that range can still reach; `npm install` rewrites
-  `package-lock.json` for that drift (including an optional peer). Overrides
-  fail when a root `package.json` override is not documented in
+- `pnpm run install:check` (`tools/check-installed-lockfile.ts`, also
+  `control-kody doctor`'s `deps` check) fails when the lockfile pnpm last
+  installed (`node_modules/.pnpm/lock.yaml`) differs from `pnpm-lock.yaml` in
+  its importers, packages, overrides, catalogs, or patched dependencies. pnpm
+  applies `patches/*.patch` itself through `patchedDependencies`, so a changed
+  patch shows up there too. Run `pnpm install` after changing branches.
+- `pnpm run docs:check` (`tools/run-check-group.ts docs`) runs temporal
+  language, decision-record numbers, markdown file refs, no hosted-execute
+  fallback, and mermaid syntax. It continues after a failure and lists each
+  failed member by name. File refs fail when markdown cites a repo file that is
+  not in the tree. Inline code paths under `packages/`, `docs/`, `tools/`,
+  `e2e/`, `.agents/`, or `.github/` are checked when their parent directory
+  exists, and relative links are checked always. Generated Wrangler configs
+  (`wrangler-*.generated.json` and anything under `.wrangler/`) and local `.env`
+  files are ignored. A path the same line names as absent is ignored. Example
+  trees whose parent directory is not in the repo are ignored.
+- `pnpm run deps:check` (`tools/run-check-group.ts deps`) runs dependency
+  overrides, skills-lock, the package-manager floor, and dependency patches.
+  Overrides fail when a `pnpm-workspace.yaml` override is not documented in
   [dependency overrides](../dependency-overrides.md), when that doc keeps a
-  section for a removed override, or when `package.json` repeats a key (JSON
-  keeps only the last value). Skills-lock (`tools/check-skills-lock.ts`) fails
-  when `skills-lock.json` drifts from the committed skill folders it records.
-  The npm floor (`tools/check-npm-install-floor.ts`) fails when root
-  `package.json` lacks `devEngines.runtime` (node, `onFail: "error"`) or
-  `devEngines.packageManager` (npm, `onFail: "error"`), when `engines.node`
-  differs from the runtime range, when the running Node, `.nvmrc`, or any
-  `actions/setup-node` `node-version` under `.github` falls outside the runtime
-  range, or when the `packageManager` pin falls outside the npm range. In CI (or
-  with `--install`) it also runs `npm ci --dry-run` with the lowest npm that
-  range allows, so a lockfile only a newer npm can read fails there instead of
-  in a fresh clone. `ship-pr` must stay a repo-owned local skill (so
-  `skills update` does not reinstall it from kentcdodds/kcd-skills) and its
-  `computedHash` must match the folder hash. Edit the skill and refresh
+  section for a removed override, or when `pnpm-workspace.yaml` repeats a key.
+  Skills-lock (`tools/check-skills-lock.ts`) fails when `skills-lock.json`
+  drifts from the committed skill folders it records. The package-manager floor
+  (`tools/check-package-manager-floor.ts`) fails when root `package.json` lacks
+  `devEngines.runtime` (node, `onFail: "error"`) or `devEngines.packageManager`
+  (pnpm, `onFail: "error"`), when `engines.node` differs from the runtime range,
+  when the running Node, `.nvmrc`, or any `actions/setup-node` `node-version`
+  under `.github` falls outside the runtime range, when the `packageManager` pin
+  falls outside the pnpm range, or when `pnpm-lock.yaml` pins a different pnpm.
+  Dependency patches (`tools/check-dependency-patches.ts`) fail when a
+  `patches/*.patch` file is missing from `patchedDependencies` in
+  `pnpm-workspace.yaml`, or still uses patch-package `a/node_modules/...` paths;
+  pnpm skips both without a warning. `ship-pr` must stay a repo-owned local
+  skill (so `skills update` does not reinstall it from kentcdodds/kcd-skills)
+  and its `computedHash` must match the folder hash. Edit the skill and refresh
   `computedHash`, or the check fails. `install:check` stays on the git hooks /
   `prevalidate` path and is not part of this group.
-- `npm run soft-delete-read-filter:check`, `npm run raw-role-comparison:check`
+- `pnpm run soft-delete-read-filter:check`, `pnpm run raw-role-comparison:check`
   (no org role comparisons outside `src/authorization/` and `src/orgs/`; ADR
-  0062), and `npm run error-agent-prompt:check` run in local `validate` and the
+  0062), and `pnpm run error-agent-prompt:check` run in local `validate` and the
   CI static job (they are not part of the docs or deps groups).
-- `npm run deploy-guardrails:check` protects reviewed Durable Object migration
+- `pnpm run deploy-guardrails:check` protects reviewed Durable Object migration
   history and bindings in both Wrangler configs, requires exact allowlisting for
   class deletion, and rejects destructive Cloudflare CLI operations in
   automatically triggered GitHub Actions jobs.
-- `npm run workflows:check` (`tools/check-workflow-refs.ts`) parses workflow
+- `pnpm run workflows:check` (`tools/check-workflow-refs.ts`) parses workflow
   YAML, resolves shared steps and conditions in each job, and rejects
   `steps.<id>.outputs` and `needs.<id>` references in `.github/workflows/*.yml`
   that do not name an existing step or job id. GitHub resolves those
@@ -188,25 +183,25 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   job. CI passes the PR base SHA or the pre-push `github.event.before` as
   `MCP_REGISTRY_VALIDATION_BASE` so a multi-commit main push that already bumped
   the version is one change.
-- `npm run validate:fix` runs `lint:fix` then `format` (formatting last, as in
+- `pnpm run validate:fix` runs `lint:fix` then `format` (formatting last, as in
   the pre-commit hook) and is the explicit opt-in for mutating auto-fixes. It is
   never required to pass `validate`.
-- `npm run format` applies formatting updates on its own.
-- `npm run test:push` runs the full `test:node` and `test:workers` suites. Husky
-  uses it for global/unreadable-path fallbacks; CI always runs full coverage
-  (Node split across two shards).
-- `npm run test:e2e:run` ensures Playwright Chromium is installed before the
-  suite starts, so `npm run validate` self-heals on a fresh machine.
-- Use `npm run test:e2e:ensure` when you want to prefetch Playwright browsers
+- `pnpm run format` applies formatting updates on its own.
+- `pnpm run test:push` runs the full `test:node` and `test:workers` suites.
+  Husky uses it for global/unreadable-path fallbacks; CI always runs full
+  coverage (Node split across two shards).
+- `pnpm run test:e2e:run` ensures Playwright Chromium is installed before the
+  suite starts, so `pnpm run validate` self-heals on a fresh machine.
+- Use `pnpm run test:e2e:ensure` when you want to prefetch Playwright browsers
   ahead of time instead of waiting for the first E2E run. On Cloud Agent Linux
   it uses native `unzip` because `playwright install` hangs on that kernel.
   Other machines still run `playwright install` (`--with-deps` is local-only).
   CI caches `~/.cache/ms-playwright` and runs `test:e2e:ensure`, so a
   lockfile-matching cache hit skips the download and never runs `apt-get`
   (`apt-get update` can exhaust the job timeout).
-- `npm run test:e2e:run` runs the Playwright suite through Nx and depends on an
+- `pnpm run test:e2e:run` runs the Playwright suite through Nx and depends on an
   uncached `worker:prepare-e2e-env` target for `.env` bootstrap plus an uncached
   `worker:prepare-playwright` target that checks the local Chromium install.
-- `npm run test:mcp` runs MCP server E2E tests and also depends on the uncached
+- `pnpm run test:mcp` runs MCP server E2E tests and also depends on the uncached
   `worker:prepare-e2e-env` target, which writes `packages/worker/.env` from
   `.env.example` when needed and backfills `COOKIE_SECRET` before the test run.

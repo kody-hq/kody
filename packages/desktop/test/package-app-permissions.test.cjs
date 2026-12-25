@@ -113,7 +113,12 @@ class FakeTray {
 	}
 }
 
-async function setup({ flag = true, answers = [], store: given } = {}) {
+async function setup({
+	signedIn = true,
+	checkSession = async () => signedIn,
+	answers = [],
+	store: given,
+} = {}) {
 	const store = given ?? newStore().store
 	store.put(app)
 	const asked = []
@@ -126,7 +131,7 @@ async function setup({ flag = true, answers = [], store: given } = {}) {
 		dialog: {},
 		store,
 		kodyOrigin,
-		installAllowed: async () => flag,
+		checkSession,
 		openBrowser: async () => {},
 		launcherContext: {
 			home: dirname(store.path),
@@ -220,7 +225,7 @@ test('grants survive a reinstall and a reload from disk', async () => {
 	)
 })
 
-test('the bridge is only for the main frame on the app origin with the flag on', async () => {
+test('the bridge is only exposed to the main frame on an installed app origin', async () => {
 	const { apps, window } = await setup()
 	const contents = window.webContents
 	assert.equal(window.options.webPreferences.preload, '/preload.cjs')
@@ -243,12 +248,68 @@ test('the bridge is only for the main frame on the app origin with the flag on',
 		apps.call(contents, iframe, 'permission-query', ['notifications']),
 		/only available in installed apps/,
 	)
-	const off = await setup({ flag: false })
-	const offContents = off.window.webContents
+	const signedOut = await setup({ signedIn: null })
+	const signedOutContents = signedOut.window.webContents
 	assert.equal(
-		off.apps.bridgeAllowed(offContents, offContents.mainFrame, appOrigin),
-		false,
+		signedOut.apps.bridgeAllowed(
+			signedOutContents,
+			signedOutContents.mainFrame,
+			appOrigin,
+		),
+		true,
 	)
+	await assert.rejects(
+		signedOut.apps.call(
+			signedOutContents,
+			signedOutContents.mainFrame,
+			'permission-query',
+			['notifications'],
+		),
+		/only available in installed apps/,
+	)
+})
+
+test('an open app bridge recovers after another app caches sign-out', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	let signedIn = true
+	const { apps, window, store } = await setup({
+		checkSession: async () => signedIn,
+	})
+	const contents = window.webContents
+	const call = () =>
+		apps.call(contents, contents.mainFrame, 'permission-query', [
+			'notifications',
+		])
+	assert.equal(await call(), 'prompt')
+
+	const otherApp = {
+		...app,
+		packageName: 'notes',
+		name: 'Notes',
+		appOrigin: 'https://notes--example.kody.run',
+		openUrl: 'https://kody.codes/@kent/packages/notes/open',
+	}
+	store.put(otherApp)
+	async function openOtherAppSignedOut() {
+		signedIn = null
+		assert.equal(apps.openLink({ ...otherApp, path: '/' }), true)
+		const otherWindow = FakeWindow.all.at(-1)
+		assert.notEqual(otherWindow, window)
+		await new Promise((resolve) => setImmediate(resolve))
+		return otherWindow
+	}
+	const otherWindow = await openOtherAppSignedOut()
+	await assert.rejects(call(), /only available in installed apps/)
+	signedIn = true
+	await assert.rejects(call(), /only available in installed apps/)
+	t.mock.timers.tick(60_000)
+	assert.equal(await call(), 'prompt')
+
+	otherWindow.destroy()
+	await openOtherAppSignedOut()
+	signedIn = true
+	await apps.refreshSession()
+	assert.equal(await call(), 'prompt')
 })
 
 test('installed windows use the authored options and keep the publisher menu separate', async () => {
@@ -346,6 +407,83 @@ test('web notification requests follow the local grant; other windows are not de
 		apps.permissionCheck({ id: -1 }, 'notifications', appOrigin),
 		undefined,
 	)
+})
+
+for (const source of ['install link', 'background refresh']) {
+	test(`an older ${source} cannot overwrite a newer sign-in refresh`, async () => {
+		const older = Promise.withResolvers()
+		let session = true
+		const { apps, window, store } = await setup({
+			checkSession: async () => session,
+		})
+		store.setPermission(
+			'kent',
+			'weather',
+			appOrigin,
+			'notifications',
+			'granted',
+		)
+		session = older.promise
+		const staleCheck =
+			source === 'install link'
+				? apps.installPagePath({ owner: 'kent', packageName: 'notes' })
+				: apps.refreshSession()
+		session = true
+		assert.equal(await apps.refreshSession(), true)
+		older.resolve(null)
+		await staleCheck
+		assert.equal(
+			apps.permissionCheck(window.webContents, 'notifications', appOrigin),
+			true,
+		)
+	})
+}
+
+test('expired notification requests refresh before checking a saved grant', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	let signedIn = null
+	const { apps, window, store } = await setup({
+		checkSession: async () => signedIn,
+	})
+	const details = { isMainFrame: true, requestingUrl: `${appOrigin}/` }
+	const request = () =>
+		apps.permissionRequest(window.webContents, 'notifications', details)
+	store.setPermission('kent', 'weather', appOrigin, 'notifications', 'granted')
+	assert.equal(await request(), false)
+
+	signedIn = true
+	t.mock.timers.tick(60_000)
+	assert.equal(await request(), true)
+
+	signedIn = null
+	t.mock.timers.tick(60_000)
+	assert.equal(await request(), false)
+})
+
+test('sync notification checks deny while refreshing an expired session in the background', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	const pending = Promise.withResolvers()
+	let session = true
+	let checks = 0
+	const { apps, window, store } = await setup({
+		checkSession: async () => {
+			checks++
+			return session
+		},
+	})
+	store.setPermission('kent', 'weather', appOrigin, 'notifications', 'granted')
+	const check = () =>
+		apps.permissionCheck(window.webContents, 'notifications', appOrigin)
+	assert.equal(check(), true)
+
+	session = pending.promise
+	t.mock.timers.tick(60_000)
+	assert.equal(check(), false)
+	assert.equal(check(), false)
+	assert.equal(checks, 2)
+	pending.resolve(true)
+	await new Promise(setImmediate)
+	assert.equal(check(), true)
 })
 
 test('revoking from the App menu stops floating and clears the badge', async () => {
@@ -481,7 +619,7 @@ test('a login start restores menu-bar items and opens start-at-login apps hidden
 	assert.equal(await apps.startBackground({ atLogin: true }), 0)
 })
 
-test('an install link offers the install page only for a missing app with the flag on', async () => {
+test('an install link offers the install page for a missing app while signed in', async () => {
 	const { apps } = await setup()
 	assert.equal(
 		await apps.installPagePath({
@@ -499,7 +637,7 @@ test('an install link offers the install page only for a missing app with the fl
 		}),
 		{ path: '/@kent/notes?install=desktop' },
 	)
-	const signedOut = await setup({ flag: null })
+	const signedOut = await setup({ signedIn: null })
 	assert.deepEqual(
 		await signedOut.apps.installPagePath({
 			owner: 'ann',
@@ -508,9 +646,9 @@ test('an install link offers the install page only for a missing app with the fl
 		}),
 		{ signIn: true },
 	)
-	const off = await setup({ flag: false })
+	const unavailable = await setup({ signedIn: false })
 	assert.equal(
-		await off.apps.installPagePath({
+		await unavailable.apps.installPagePath({
 			owner: 'ann',
 			packageName: 'notes',
 			path: '/',

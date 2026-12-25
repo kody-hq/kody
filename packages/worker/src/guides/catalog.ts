@@ -32,6 +32,7 @@ import openapiIntegrations from '../../../../docs/guides/openapi-integrations.md
 import packageAuthoring from '../../../../docs/guides/package-authoring.md'
 import organizations from '../../../../docs/guides/organizations.md'
 import chat from '../../../../docs/guides/chat.md'
+import files from '../../../../docs/guides/files.md'
 import packageSharing from '../../../../docs/guides/package-sharing.md'
 import sharedPackages from '../../../../docs/guides/shared-packages.md'
 import packageSkills from '../../../../docs/guides/package-skills.md'
@@ -50,6 +51,7 @@ import apiVersioning from '../../../../docs/guides/api-versioning.md'
 import packagesIntegrationsMcp from '../../../../docs/guides/packages-integrations-mcp.md'
 import packageSubscriptions from '../../../../docs/guides/package-subscriptions.md'
 import mcpEvents from '../../../../docs/guides/mcp-events.md'
+import mcpTasks from '../../../../docs/guides/mcp-tasks.md'
 import executionContexts from '../../../../docs/guides/execution-contexts.md'
 import profiles from '../../../../docs/guides/profiles.md'
 import agentApps from '../../../../docs/guides/agent-apps.md'
@@ -69,6 +71,7 @@ import providerOrigin from '../../../../docs/guides/providers/origin.md'
 import providerSalesforce from '../../../../docs/guides/providers/salesforce.md'
 import providerSlack from '../../../../docs/guides/providers/slack.md'
 import providerSpotify from '../../../../docs/guides/providers/spotify.md'
+import providerZoom from '../../../../docs/guides/providers/zoom.md'
 import secretBackedIntegration from '../../../../docs/guides/secret-backed-integration.md'
 import secretProviders from '../../../../docs/guides/secret-providers.md'
 import credentials from '../../../../docs/guides/credentials.md'
@@ -108,6 +111,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'packages-integrations-mcp', raw: packagesIntegrationsMcp },
 	{ slug: 'organizations', raw: organizations },
 	{ slug: 'chat', raw: chat },
+	{ slug: 'files', raw: files },
 	{ slug: 'text-your-agent', raw: textYourAgent },
 	{ slug: 'openmuse', raw: openmuse },
 	{ slug: 'triggers', raw: triggers },
@@ -133,6 +137,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'package-app-custom-domains', raw: packageAppCustomDomains },
 	{ slug: 'package-subscriptions', raw: packageSubscriptions },
 	{ slug: 'mcp-events', raw: mcpEvents },
+	{ slug: 'mcp-tasks', raw: mcpTasks },
 	{ slug: 'execution-contexts', raw: executionContexts },
 	{ slug: 'profiles', raw: profiles },
 	{ slug: 'ci-oidc', raw: ciOidc },
@@ -159,6 +164,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'salesforce', raw: providerSalesforce },
 	{ slug: 'slack', raw: providerSlack },
 	{ slug: 'spotify', raw: providerSpotify },
+	{ slug: 'zoom', raw: providerZoom },
 	{ slug: 'limited-browser-sign-in', raw: limitedBrowserSignIn },
 	{ slug: 'cant-open-or-get-mail', raw: cantOpenOrGetMail },
 	{ slug: 'platform-friction', raw: platformFriction },

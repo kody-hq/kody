@@ -57,6 +57,90 @@ const baseGithubApp = {
 	requiredHosts: ['api.github.com', 'github.com'],
 }
 
+test('a partial save cannot overwrite a concurrent policy change in the same millisecond', async () => {
+	const { sqlite, upsert, db } = createHarness()
+	await upsert(baseGithubApp)
+	// The SQLite adapter reads the snapshot synchronously. Change the policy
+	// before the save resumes, deliberately keeping updated_at unchanged.
+	const stale = upsert({ ...coreGithubApp, label: 'Stale' })
+	const tokenOptions = {
+		revocation: { path: '/revoke', clientAuth: 'basic', token: 'refresh-only' },
+	}
+	sqlite
+		.prepare(
+			'UPDATE platform_oauth_apps SET token_options_json = ? WHERE slug = ?',
+		)
+		.run(JSON.stringify(tokenOptions), coreGithubApp.slug)
+	await expect(stale).rejects.toThrow('changed while saving')
+	await expect(
+		getPlatformOauthAppBySlug({ db, slug: coreGithubApp.slug }),
+	).resolves.toMatchObject({ tokenOptions, label: null })
+	await expect(
+		upsert({ ...coreGithubApp, label: 'Retry' }),
+	).resolves.toMatchObject({ tokenOptions, label: 'Retry' })
+})
+
+test.each([
+	['client_secret_encrypted', 'replacement-ciphertext'],
+	['token_url', 'https://example.com/changed'],
+	['default_scopes_json', '[]'],
+	['description', 'New description'],
+	['enabled', 0],
+] as const)(
+	'a concurrent edit to %s survives a save with the same timestamp',
+	async (column, value) => {
+		const { sqlite, upsert } = createHarness()
+		await upsert(baseGithubApp)
+		const stale = upsert({ ...coreGithubApp, label: 'Stale' })
+		sqlite
+			.prepare(`UPDATE platform_oauth_apps SET ${column} = ? WHERE slug = ?`)
+			.run(value, coreGithubApp.slug)
+		await expect(stale).rejects.toThrow('changed while saving')
+		expect(
+			sqlite.prepare('SELECT * FROM platform_oauth_apps').get(),
+		).toMatchObject({
+			[column]: value,
+			label: null,
+		})
+	},
+)
+
+test('a stale registration save cannot recreate a deleted app or overwrite a concurrent create', async () => {
+	const { sqlite, upsert } = createHarness()
+	await upsert(baseGithubApp)
+	const stale = upsert(coreGithubApp)
+	sqlite
+		.prepare('DELETE FROM platform_oauth_apps WHERE slug = ?')
+		.run(coreGithubApp.slug)
+	await expect(stale).rejects.toThrow('changed while saving')
+	const create = upsert(baseGithubApp)
+	sqlite
+		.prepare(`INSERT INTO platform_oauth_apps
+		(slug, provider, client_id, token_url, authorize_url, flow, enabled)
+		VALUES (?, 'github', 'current', ?, ?, 'confidential', 0)`)
+		.run(coreGithubApp.slug, coreGithubApp.tokenUrl, coreGithubApp.authorizeUrl)
+	await expect(create).rejects.toThrow('changed while saving')
+	expect(
+		sqlite.prepare('SELECT client_id FROM platform_oauth_apps').all(),
+	).toEqual([{ client_id: 'current' }])
+})
+
+test('a partial save leaves unrecognized stored token options intact until explicitly replaced', async () => {
+	const { sqlite, upsert } = createHarness()
+	await upsert(baseGithubApp)
+	const raw = JSON.stringify({ futureOption: true })
+	sqlite
+		.prepare('UPDATE platform_oauth_apps SET token_options_json = ?')
+		.run(raw)
+	await expect(upsert(coreGithubApp)).rejects.toThrow('Cannot preserve invalid')
+	expect(
+		sqlite.prepare('SELECT token_options_json FROM platform_oauth_apps').get(),
+	).toEqual({ token_options_json: raw })
+	await expect(
+		upsert({ ...coreGithubApp, tokenOptions: null }),
+	).resolves.toMatchObject({ tokenOptions: null })
+})
+
 test('upsert lifecycle encrypts secrets, omits retain fields, null clears, and partial disable preserves data', async () => {
 	const { sqlite, db, upsert, readSecret } = createHarness()
 	await upsert({ ...baseGithubApp, description: 'Send-only Gmail, no inbox.' })

@@ -44,7 +44,7 @@ test('local validation runs the two Vite builds one at a time and profiles the c
 			'--keep-outdir .tmp/validate-test',
 		)
 		expect(legs.find((leg) => leg.name === 'cli')?.command).toContain(
-			'KODY_VALIDATE_LOAD=1 npm run cli:validate',
+			'KODY_VALIDATE_LOAD=1 pnpm run cli:validate',
 		)
 		expect(startupTime).toContain(
 			'--origin-build-dir .tmp/validate-test/origin',

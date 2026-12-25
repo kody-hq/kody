@@ -830,7 +830,7 @@ export async function listBranchPullRequests(input: {
 
 /**
  * The scheduled job has a 40-minute timeout; this leaves room for
- * `npm ci`, the account-wide listing calls, and GitHub API reads, while
+ * `pnpm install --frozen-lockfile`, the account-wide listing calls, and GitHub API reads, while
  * still budgeting for at least one more `previewCleanupBudgetMsDefault`-sized
  * cleanup before starting it. Both the PR and branch loops share this one
  * deadline, since a run that spends its whole budget on PR cleanups should
