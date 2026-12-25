@@ -1,10 +1,10 @@
 import { startStripeMock } from '../e2e/stripe-mock-server.ts'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isRetryableD1LockMessage } from '@kody-internal/shared/d1-retry.ts'
 import { startCloudflareMock } from '#worker/test-support/cloudflare-mock-server.ts'
@@ -217,6 +217,62 @@ function runMigrateE2e(persistTo: string): E2eMigrateRunResult {
 	}
 }
 
+function runViteBuild(
+	env: NodeJS.ProcessEnv,
+	onSpawn: (child: ChildProcess) => void,
+) {
+	return new Promise<void>((done, fail) => {
+		const child = spawnChildProcess(
+			process.execPath,
+			[
+				'--env-file=packages/worker/.env',
+				'node_modules/vite/bin/vite.js',
+				'build',
+				'--logLevel',
+				'error',
+			],
+			{ stdio: 'inherit', env },
+		)
+		onSpawn(child)
+		child.once('error', fail)
+		child.once('exit', (status, signal) => {
+			if (status === 0) return done()
+			fail(new Error(describeChildExit('`vite build`', { status, signal })))
+		})
+	})
+}
+
+/**
+ * Specs load a bundle because the unbundled dev server sends every module as
+ * its own request on each navigation. `NODE_ENV=development` keeps full
+ * hydration messages, `import.meta.env.DEV` tooling and the perf probe.
+ */
+async function buildE2eBundle(
+	env: NodeJS.ProcessEnv,
+	outDir: string,
+	onSpawn: (child: ChildProcess) => void,
+) {
+	const startedAt = Date.now()
+	await rm(outDir, { recursive: true, force: true })
+	await runViteBuild({ ...env, NODE_ENV: 'development' }, onSpawn)
+	// The Cloudflare plugin writes one repo-root deploy redirect. Wrangler
+	// commands would follow it, and parallel servers would share it, so give
+	// this build its own copy (read by the `isPreview` branch of `vite.config.ts`).
+	await rm(join('.wrangler', 'deploy', 'config.json'), { force: true })
+	const deployDir = join(outDir, '.wrangler', 'deploy')
+	await mkdir(deployDir, { recursive: true })
+	await writeFile(
+		join(deployDir, 'config.json'),
+		JSON.stringify({
+			configPath: '../../server/wrangler.json',
+			auxiliaryWorkers: ['kody_jobs', 'kody_highlight'].map((name) => ({
+				configPath: `../../${name}/wrangler.json`,
+			})),
+		}),
+	)
+	console.log(`Built the E2E bundle in ${Date.now() - startedAt}ms.`)
+}
+
 async function startE2eWebServer() {
 	const staleOrigin = await findUnhealthyOriginDevServerMessage(
 		createDefaultEnsureDevDeps(),
@@ -286,6 +342,8 @@ async function startE2eWebServer() {
 		throw error
 	})
 	const extraArgs = process.argv.slice(2)
+	const useDevServer = process.env.KODY_E2E_DEV_SERVER === '1'
+	const outDir = resolve('dist', `e2e-${port}`)
 	// Isolate from a concurrent healthy `dev:ensure` origin: own persist dir,
 	// dedicated e2e flag (disables the Vite Cloudflare inspector), and the
 	// Playwright port (default 3847). PLAYWRIGHT_BASE_URL still opts into
@@ -304,6 +362,7 @@ async function startE2eWebServer() {
 		USER_EMAIL_DOMAIN: 'inbox.localhost',
 		SYSTEM_EMAIL_DOMAIN: 'localhost',
 		WRANGLER_PERSIST_TO: persistTo,
+		...(useDevServer ? {} : { KODY_VITE_OUTDIR: outDir }),
 		X_LOCAL_EXPLORER: 'false',
 		KODY_E2E_WEB_SERVER: '1',
 		// Select wrangler env=test (loads .dev.vars.test, not .env) even when
@@ -321,6 +380,7 @@ async function startE2eWebServer() {
 			[
 				'--env-file=packages/worker/.env',
 				'node_modules/vite/bin/vite.js',
+				...(useDevServer ? [] : ['preview']),
 				'--host',
 				'127.0.0.1',
 				// Fail on a busy port rather than testing another checkout's server.
@@ -338,13 +398,13 @@ async function startE2eWebServer() {
 
 	let shuttingDown = false
 	let servedHealth = false
-	let vite = spawnVite()
+	let vite: ChildProcess | undefined
 	const healthUrl = resolveE2eWebServerHealthUrl(extraArgs)
 
 	async function shutdown(exitCode: number) {
 		if (shuttingDown) return
 		shuttingDown = true
-		await stopChildProcessTree(vite)
+		if (vite) await stopChildProcessTree(vite)
 		await stripe.close()
 		await mock[Symbol.asyncDispose]()
 		await disposeGitBackend()
@@ -410,14 +470,24 @@ async function startE2eWebServer() {
 		})
 	}
 
-	watchVite(vite, true)
-	void watchFirstStartHealth()
 	process.once('SIGINT', () => {
 		void shutdown(0)
 	})
 	process.once('SIGTERM', () => {
 		void shutdown(0)
 	})
+	if (!useDevServer) {
+		try {
+			await buildE2eBundle(viteEnv, outDir, (child) => (vite = child))
+		} catch (error) {
+			if (shuttingDown) return
+			console.error(error instanceof Error ? error.message : error)
+			await shutdown(1)
+		}
+		if (shuttingDown) return
+	}
+	watchVite(spawnVite(), true)
+	void watchFirstStartHealth()
 }
 
 if (isExecutedDirectly(import.meta.url)) {

@@ -2,8 +2,8 @@
  * Local measurement probe: records every binding round trip (D1, Durable
  * Objects, R2, KV, queues) against the HTTP request that caused it.
  *
- * Dev server only and opt-in (`VITE_KODY_PERF_PROBE=1`); `http-entry.ts` drops
- * the import from production builds. Read the records with
+ * Development builds only and opt-in (`VITE_KODY_PERF_PROBE=1`); `http-entry.ts`
+ * drops the import from production builds. Read the records with
  * `npm run app-perf -- ssr`. See docs/contributing/app-performance.md.
  */
 import { env as globalEnv } from 'cloudflare:workers'
@@ -51,7 +51,9 @@ const unattributed: ProbeRecord = {
 function unwrap(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(unwrap)
 	if (value && (typeof value === 'object' || typeof value === 'function')) {
-		return originals.get(value) ?? value
+		// Sentry can patch a wrapped binding, which wraps its results once more.
+		const original = originals.get(value)
+		return original ? unwrap(original) : value
 	}
 	return value
 }
@@ -118,6 +120,9 @@ function wrap<T>(target: T, binding: string, label: string, sql?: string): T {
 					Promise.resolve(result).then(settle, settle)
 					return result
 				}
+				// Durable Object IDs make no round trip, and native methods such as
+				// `ctx.id.equals()` reject a wrapped one.
+				if (/^(?:idFrom|newUniqueId)/.test(prop)) return result
 				// Statements, stubs, and namespaces: keep following until the call
 				// that actually crosses the binding.
 				if (result && typeof result === 'object') {

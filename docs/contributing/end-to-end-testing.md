@@ -59,12 +59,22 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
 
 ## Server and routing
 
-- The test server is started via Playwright `webServer` using Vite.
 - `playwright.config.ts` starts the E2E server with
   `npm run e2e:web-server -- --port 3847` (D1 migrations + the local Cloudflare
-  API mock + Vite with `CLOUDFLARE_ENV=test`) and waits on `/health`. The test
-  env keeps jobs and highlight as Vite auxiliary workers; platform/runtime
-  auxiliary workers are skipped.
+  API mock + a Vite build with `CLOUDFLARE_ENV=test`, served by `vite preview`)
+  and waits on `/health`. The test env keeps jobs and highlight as Vite
+  auxiliary workers; platform/runtime auxiliary workers are skipped.
+- Specs run against a bundle in `dist/e2e-<port>` because the unbundled dev
+  server sends every client module as its own request on each navigation. The
+  build uses `NODE_ENV=development`, so hydration errors keep their full text
+  and `import.meta.env.DEV` code such as the perf probe still runs. Server
+  function IDs keep the dev server's readable format, which some specs decode. A
+  source edit needs a server restart: to iterate with live reload, or to debug
+  unbundled source, set `KODY_E2E_DEV_SERVER=1`. Nx does not key its cache on
+  that variable, so run `npx playwright test` directly or pass
+  `--skip-nx-cache`.
+- To hold a lazy chunk in a spec, match its name without the source extension
+  (`**/file-storage-settings*`), so the pattern also matches the bundled chunk.
 - The E2E server checks the migration names in all three local D1 databases
   against their SQL directories. A complete match avoids starting Wrangler again
   on a restored database. Missing, renamed or unreadable records go through the
@@ -115,9 +125,9 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   gets its own `.wrangler/state/e2e-<port>` so local runs do not share D1. When
   reusing a server with `PLAYWRIGHT_BASE_URL`, set the same `PLAYWRIGHT_PORT` so
   spec helpers open its D1. `KODY_E2E_WEB_SERVER=1` disables the Cloudflare
-  inspector and gives Playwright a separate Vite cache and server lock in
-  `node_modules/.vite-e2e` (or `node_modules/.vite-e2e-<port>` on another
-  `PLAYWRIGHT_PORT`) plus per-port generated Wrangler configs
+  inspector and gives a `KODY_E2E_DEV_SERVER=1` run a separate Vite cache and
+  lock in `node_modules/.vite-e2e` (or `node_modules/.vite-e2e-<port>` on
+  another `PLAYWRIGHT_PORT`) plus per-port generated Wrangler configs
   (`wrangler-local-e2e[-<port>].generated.json`) so `dev:ensure` and parallel
   Playwright servers on different ports can keep running during validation
   (#3731). The wrapper restarts Vite once if the first process exits before
