@@ -3608,6 +3608,27 @@ test('a nonce is refused for its whole window, across sweeps, a restart and the 
 	})
 })
 
+test('the alarm drops an expired nonce even right after a call swept', async () => {
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_nonce_alarm'),
+	)
+	const start = Date.now()
+	vi.useFakeTimers({ now: start, toFake: ['Date'] })
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+	await runInDurableObject(stub, async (instance, { storage: { sql } }) => {
+		await instance.consumeMachineNonce({ nonce: 'n' })
+		vi.setSystemTime(start + 118_000)
+		await instance.consumeMachineNonce({ nonce: 'late' })
+		vi.setSystemTime(start + 123_000)
+		await instance.alarm()
+		expect(sql.exec(`SELECT nonce FROM nonces`).toArray()).toEqual([
+			{ nonce: 'late' },
+		])
+	})
+})
+
 test.each([
 	{ traffic: 'busy', everyMs: 100 },
 	{ traffic: 'quiet', everyMs: 15_000 },
@@ -3649,7 +3670,7 @@ test.each([
 			const perCall = (key: 'rowsRead' | 'rowsWritten') =>
 				cursors.reduce((sum, cursor) => sum + cursor[key], 0) / calls
 			expect(perCall('rowsWritten')).toBeLessThanOrEqual(2.1)
-			// A row is scanned once per 10 s sweep while it is stored (130 s).
+			// A row is scanned once per 10 s sweep while it is stored (about 120 s).
 			expect(perCall('rowsRead')).toBeLessThanOrEqual(16)
 		})
 	},

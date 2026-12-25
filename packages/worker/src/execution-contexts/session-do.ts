@@ -644,14 +644,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		)
 	}
 
-	/** Drops rows that expired at least one sweep interval ago. */
+	/** Drops expired rows, at most once per sweep interval. */
 	#sweepNonces(now: number) {
 		if (now - this.#noncesSweptAt < nonceSweepEveryMs) return
 		this.#noncesSweptAt = now
-		this.ctx.storage.sql.exec(
-			`DELETE FROM nonces WHERE expires_at <= ?`,
-			now - nonceSweepEveryMs,
-		)
+		this.ctx.storage.sql.exec(`DELETE FROM nonces WHERE expires_at <= ?`, now)
 	}
 
 	override async fetch(request: Request): Promise<Response> {
@@ -3783,7 +3780,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		const now = Date.now()
 		this.ctx.storage.sql.exec(`DELETE FROM tickets WHERE expires_at <= ?`, now)
-		this.#sweepNonces(now)
+		// Not throttled: a quiet session may have no later wake to clean up.
+		this.ctx.storage.sql.exec(`DELETE FROM nonces WHERE expires_at <= ?`, now)
 		const stale = this.ctx.storage.sql
 			.exec<RunRow>(
 				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
