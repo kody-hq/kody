@@ -32,6 +32,7 @@ import {
 	accessFixture,
 	accessFixtureOrigin,
 	packageAppSessionCookieFor,
+	seedAgentApiToken,
 	seedPackageAppAccessFixture,
 } from '#worker/test-support/package-app-access-fixture.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -40,6 +41,7 @@ import {
 	ensureRbacTestSchema,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
+import { revokeApiToken } from '#worker/api-tokens/service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
@@ -2295,6 +2297,105 @@ test('an admission snapshot read before approval invalidation cannot restore the
 		expect((await workerFetch(wildcard + asset)).status).toBe(403)
 	} finally {
 		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+/**
+ * Every statement fails with the production overload error for `durationMs`
+ * from the first visit token read.
+ */
+function overloadedD1(db: D1Database, durationMs: number) {
+	let endsAt: number | null = null
+	let refused = 0
+	const guard =
+		<Args extends Array<unknown>, Result>(
+			sql: string,
+			call: (...args: Args) => Promise<Result>,
+		) =>
+		async (...args: Args) => {
+			if (sql.includes('FROM api_tokens')) endsAt ??= Date.now() + durationMs
+			if (endsAt !== null && Date.now() < endsAt) {
+				refused++
+				throw new Error(
+					'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
+				)
+			}
+			return await call(...args)
+		}
+	const wrapStatement = (
+		sql: string,
+		statement: D1PreparedStatement,
+	): D1PreparedStatement =>
+		({
+			...statement,
+			bind: (...values: Array<unknown>) =>
+				wrapStatement(sql, statement.bind(...values)),
+			first: guard(sql, (column: string) => statement.first(column)),
+			all: guard(sql, () => statement.all()),
+			run: guard(sql, () => statement.run()),
+		}) as D1PreparedStatement
+	return {
+		db: {
+			...db,
+			prepare: (sql: string) => wrapStatement(sql, db.prepare(sql)),
+		} as D1Database,
+		refused: () => refused,
+	}
+}
+
+test('a burst of asset reads on an agent visit survives a short D1 overload with one access check', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { orgSlug, publicApp, wildcard, asset, invalidate } = fixture
+	const commit = await publishAdmissionRefreshFixture(fixture)
+	const stableUserId = testStableUserIdFromEmail(
+		accessFixture.people.owner.email,
+	)
+	const token = await seedAgentApiToken('owner')
+	const [setCookie] = await createPackageAppSessionCookie({
+		env,
+		session: {
+			stableUserId,
+			username: orgSlug,
+			credential: { kind: 'api-token', id: token.id, scopes: ['app:execute'] },
+			host: new URL(wildcard).host,
+		},
+		slug: publicApp.slug,
+		secure: true,
+		expiresAt: Date.now() + 60 * 60 * 1000,
+	})
+	const Cookie = setCookie?.split(';')[0] ?? ''
+	const counted = createCountingD1(env.APP_DB)
+	const tokenReads = () =>
+		counted.statements.filter((sql) => sql.includes('FROM api_tokens'))
+	const overload = overloadedD1(counted.db, 400)
+	const bindings = { ...env, APP_DB: overload.db }
+	const fetchAsset = () =>
+		handlePackageAppOriginRequest(
+			new Request(wildcard + asset, { headers: { Cookie } }),
+			bindings,
+		)
+	try {
+		invalidatePackageAppOwnerCache({ stableUserId })
+		const burst = await Promise.all(Array.from({ length: 64 }, fetchAsset))
+		expect(new Set(burst.map((response) => response?.status))).toEqual(
+			new Set([200]),
+		)
+		await expect(burst[0]?.json()).resolves.toMatchObject({
+			publishedCommit: commit,
+		})
+		expect(overload.refused()).toBeGreaterThan(0)
+		expect(tokenReads()).toHaveLength(1)
+
+		// Nothing outlives the burst: a revoked token is refused on the next read.
+		await revokeApiToken({
+			db: env.APP_DB,
+			userId: stableUserId,
+			tokenId: token.id,
+		})
+		await fetchAsset()
+		expect(tokenReads()).toHaveLength(2)
+	} finally {
 		invalidate()
 	}
 })

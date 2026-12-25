@@ -16,6 +16,7 @@ import {
 	type AppVisitAuthorization,
 } from '#worker/app-visit/authorize.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
 
 /**
@@ -174,6 +175,35 @@ export function packageAppVisitSessionFor(input: {
 		kodyId: input.kodyId,
 		credential: parsed.session.credential ?? null,
 	}
+}
+
+const inFlightAssetAuthorizations =
+	createPromiseLruCacheByBinding<AuthorizedPackageAppServe>({
+		retainSettled: false,
+		// Joiners share the owner's answer, including an overload error it
+		// already retried. Only an ended owner request hands the read over.
+		retryInFlightRejection: 'ended-request',
+	})
+
+/**
+ * {@link authorizePackageAppVisitorForOrg} for a static `/_assets` read. One
+ * page load asks for many assets at once and each needs the same decision, so
+ * concurrent reads of one visit session share a single check. Nothing is kept
+ * after the check settles: the next request reads the live session again.
+ */
+export function authorizePackageAppAssetVisitorForOrg(
+	input: Parameters<typeof authorizePackageAppVisitorForOrg>[0],
+): Promise<AuthorizedPackageAppServe> {
+	return inFlightAssetAuthorizations.for(input.env.APP_DB).getOrCreate({
+		cacheKey: JSON.stringify([
+			input.stableUserId,
+			input.issuedAt,
+			input.handle,
+			input.kodyId ?? null,
+			input.credential ?? null,
+		]),
+		create: () => authorizePackageAppVisitorForOrg(input),
+	})
 }
 
 export type PackageAppVisitSessionStatus = 'live' | 'expired' | 'revoked'

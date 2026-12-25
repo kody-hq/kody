@@ -1,3 +1,4 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -20,12 +21,14 @@ export async function needsPackageAppRunConsent(input: {
 	if (!visitor || visitor.role !== null) return false
 	// Read from D1 on each outside visit, including visits with a cached access
 	// ticket. Removing approval takes effect on the next request.
-	const approved = await db
-		.prepare(
-			'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
-		)
-		.bind(visitor.userId, packageId)
-		.first()
+	const approved = await retryAuthorizationRead(() =>
+		db
+			.prepare(
+				'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+			)
+			.bind(visitor.userId, packageId)
+			.first(),
+	)
 	return approved === null
 }
 
