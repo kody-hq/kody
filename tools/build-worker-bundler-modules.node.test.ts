@@ -49,21 +49,34 @@ test('both compiler builds fail closed when the upstream pin or loader changes',
 	}
 })
 
-test('the bundler module routes esbuild message hops through the scheduler the Worker installs', async () => {
+test('the bundler module routes esbuild message hops and build starts through the scheduler the Worker installs', async () => {
 	const hop = 'postMessage: (data) => setTimeout(() => {'
+	const buildStart =
+		'function buildOrContextImpl(callName, buildKey, sendRequest, sendResponse, refs, streamIn, requestCallbacks, options, isTTY, defaultWD, callback) {'
+	const scheduler = `globalThis[Symbol.for("${esbuildMessageSchedulerKey}")]`
 	const routed = routeEsbuildMessageHopThroughScheduler(
-		`before; worker = { ${hop} deliver(data) }) }; after`,
+		`${buildStart} build() } worker = { ${hop} deliver(data) }) }; after`,
 	)
 	expect(routed).toBe(
-		`before; worker = { postMessage: (data) => (globalThis[Symbol.for("${esbuildMessageSchedulerKey}")] ?? setTimeout)(() => { deliver(data) }) }; after`,
+		`${buildStart}
+  if (${scheduler}) [sendRequest, sendResponse] = ${scheduler}.sendsForBuild(options, sendRequest, sendResponse); build() } worker = { postMessage: (data) => (${scheduler}?.schedule ?? setTimeout)(() => { deliver(data) }) }; after`,
 	)
-	// An esbuild-wasm whose hop changed fails the build; it is not skipped.
+	// An esbuild-wasm whose hop or build start changed fails the build; it
+	// is not skipped.
 	expect(() =>
-		routeEsbuildMessageHopThroughScheduler('postMessage: (data) => later()'),
-	).toThrow('esbuild-wasm changed')
-	expect(() => routeEsbuildMessageHopThroughScheduler(`${hop}${hop}`)).toThrow(
-		'found 2',
+		routeEsbuildMessageHopThroughScheduler(
+			`${buildStart} postMessage: (data) => later()`,
+		),
+	).toThrow('Expected one message hop')
+	expect(() =>
+		routeEsbuildMessageHopThroughScheduler(`${buildStart}${hop}${hop}`),
+	).toThrow('found 2')
+	expect(() => routeEsbuildMessageHopThroughScheduler(hop)).toThrow(
+		'Expected one build start',
 	)
+	expect(() =>
+		routeEsbuildMessageHopThroughScheduler(`${buildStart}${buildStart}${hop}`),
+	).toThrow('found 2')
 
 	await ensureWorkerBundlerModules()
 	const bundler = await readFile(
@@ -71,11 +84,9 @@ test('the bundler module routes esbuild message hops through the scheduler the W
 		'utf8',
 	)
 	// One hop, and with no scheduler installed it is still `setTimeout`.
-	expect(
-		bundler.split(
-			`(globalThis[Symbol.for("${esbuildMessageSchedulerKey}")]??setTimeout)(`,
-		),
-	).toHaveLength(2)
+	expect(bundler.split(`(${scheduler}?.schedule??setTimeout)(`)).toHaveLength(2)
+	// One build start, which leaves the send functions alone with no scheduler.
+	expect(bundler.split(`${scheduler}.sendsForBuild(`)).toHaveLength(2)
 })
 
 test('ensureWorkerBundlerModules writes bundler artifacts outside the src watch root', async () => {

@@ -255,7 +255,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-02-15',
 		defaultEnabled: false,
 		description:
-			'Hosted execute builds a module that imports npm packages with the messages to the bundler delivered in batches from microtasks, not one timer each, so a build of a package with many files stops waiting between timers. The built code is the same. Off (the default): one timer for each message, as before. The global switch, rollout percent (by org) and org overrides apply; audience and user overrides are ignored. A change takes up to 30 seconds to reach every Worker instance. Dogfood with org overrides.',
+			'Hosted execute builds a module that imports npm packages with the messages of that build to the bundler delivered in batches from microtasks, not one timer each, so a build of a package with many files stops waiting between timers. The built code is the same. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
 		// Intentionally no successMetric: judged by the execute `bundle`
 		// Server-Timing entry, which no usage event stream records.
 	},

@@ -7,16 +7,21 @@ import { resetExecuteBundleMessageBatchingFlagCache } from './esbuild-message-ba
 import {
 	esbuildMessageSchedulerKey,
 	esbuildMessagesPerTurn,
+	type EsbuildMessageScheduler,
 } from './esbuild-message-batching.ts'
 import { bundleWorkerFiles } from './module-graph-bundle-builders.ts'
 import { buildKodyModuleBundle } from './module-graph.ts'
 
 const baseUrl = 'https://kody.dev'
 const orgId = ownerIdFromStored('org-esbuild-message-batching')
+const otherOrgId = ownerIdFromStored('org-esbuild-message-batching-other')
 const moduleCount = 150
 
-/** One entry that reaches `moduleCount` files, each importing the one before. */
-function createSourceFiles(entryPath: string) {
+/**
+ * One entry that reaches `moduleCount` files, each importing the one before.
+ * `first` is the first module's value, so two builds can differ in source.
+ */
+function createSourceFiles(entryPath: string, first = 1) {
 	const files: Record<string, string> = {
 		[entryPath]: `import { value } from './lib/module-${moduleCount - 1}.ts'
 import * as first from './lib/module-0.ts'
@@ -28,7 +33,7 @@ export default async function main() {
 	for (let index = 0; index < moduleCount; index += 1) {
 		files[`lib/module-${index}.ts`] =
 			index === 0
-				? `export const value: number = 1`
+				? `export const value: number = ${first}`
 				: `import { value as previous } from './module-${index - 1}.ts'
 export const value: number = previous + ${index}`
 	}
@@ -38,7 +43,39 @@ export const value: number = previous + ${index}`
 function installedScheduler() {
 	return (globalThis as { [key: symbol]: unknown })[
 		Symbol.for(esbuildMessageSchedulerKey)
-	]
+	] as EsbuildMessageScheduler | undefined
+}
+
+/**
+ * Watch esbuild builds start in this isolate. `batched` records, for each,
+ * whether the build was given batched send functions or esbuild's own.
+ */
+function observeBuildStarts(onStart?: (started: number) => void) {
+	const scheduler = installedScheduler()!
+	const original = scheduler.sendsForBuild
+	const batched: Array<boolean> = []
+	scheduler.sendsForBuild = (options, sendRequest, sendResponse) => {
+		const sends = original(options, sendRequest, sendResponse)
+		batched.push(sends[1] !== sendResponse)
+		onStart?.(batched.length)
+		return sends
+	}
+	return {
+		batched,
+		restore() {
+			scheduler.sendsForBuild = original
+		},
+	}
+}
+
+/** What an npm import adds; no dependency, so nothing is installed. */
+function withPackageJson(files: Record<string, string>) {
+	return { ...files, 'package.json': JSON.stringify({ dependencies: {} }) }
+}
+
+/** The most timers a batched build of `messages` messages may set. */
+function batchedTimerLimit(messages: number) {
+	return Math.ceil(messages / esbuildMessagesPerTurn) + 2
 }
 
 /** Timers set with no delay: esbuild's message hop, or the scheduler's turn. */
@@ -64,6 +101,9 @@ async function setFlag(enabled: boolean | null) {
 		env.APP_DB.prepare(`DELETE FROM feature_flags WHERE key = ?`).bind(
 			executeBundleMessageBatchingFlagKey,
 		),
+		env.APP_DB.prepare(
+			`DELETE FROM feature_flag_org_overrides WHERE flag_key = ?`,
+		).bind(executeBundleMessageBatchingFlagKey),
 	])
 	if (enabled !== null) {
 		await env.APP_DB.prepare(
@@ -75,11 +115,33 @@ async function setFlag(enabled: boolean | null) {
 	resetExecuteBundleMessageBatchingFlagCache()
 }
 
-function buildAdHocExecute(sourceFiles: Record<string, string>) {
+/** Write the global row and leave what each isolate has cached alone. */
+async function writeFlagRow(enabled: boolean) {
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flags (key, enabled) VALUES (?, ?)
+		 ON CONFLICT (key) DO UPDATE SET enabled = excluded.enabled`,
+	)
+		.bind(executeBundleMessageBatchingFlagKey, enabled ? 1 : 0)
+		.run()
+}
+
+async function setOrgOverride(org: string, enabled: boolean) {
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled) VALUES (?, ?, ?)`,
+	)
+		.bind(executeBundleMessageBatchingFlagKey, org, enabled ? 1 : 0)
+		.run()
+	resetExecuteBundleMessageBatchingFlagCache()
+}
+
+function buildAdHocExecute(
+	sourceFiles: Record<string, string>,
+	org: string = orgId,
+) {
 	return buildKodyModuleBundle({
 		env,
 		baseUrl,
-		userId: orgId,
+		userId: org,
 		sourceFiles,
 		entryPoint: 'entry.ts',
 		bundleContext: 'ad-hoc-execute',
@@ -96,11 +158,7 @@ test(
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const sourceFiles = {
-			...createSourceFiles('entry.ts'),
-			// What an npm import adds; no dependency, so nothing is installed.
-			'package.json': JSON.stringify({ dependencies: {} }),
-		}
+		const sourceFiles = withPackageJson(createSourceFiles('entry.ts'))
 
 		await setFlag(null)
 		// The first build in an isolate also starts esbuild (one more message).
@@ -114,11 +172,9 @@ test(
 
 		await setFlag(true)
 		const on = await countingMessageTimers(() => buildAdHocExecute(sourceFiles))
-		expect(installedScheduler()).toBeTypeOf('function')
+		expect(installedScheduler()?.schedule).toBeTypeOf('function')
 		expect(on.result).toEqual(off.result)
-		expect(on.timers).toBeLessThanOrEqual(
-			Math.ceil(off.timers / esbuildMessagesPerTurn) + 2,
-		)
+		expect(on.timers).toBeLessThanOrEqual(batchedTimerLimit(off.timers))
 
 		// Turning the flag off again is a complete return to one timer each.
 		await setFlag(false)
@@ -147,6 +203,165 @@ test(
 			).toBe(false)
 		} finally {
 			prepare.mockRestore()
+		}
+	},
+)
+
+test(
+	'two orgs build at once, one with the flag on: the other org is delivered exactly as with the flag off',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const flaggedFiles = withPackageJson(createSourceFiles('entry.ts', 11))
+		const plainFiles = withPackageJson(createSourceFiles('entry.ts', 12))
+		await setFlag(null)
+		const flaggedOff = await countingMessageTimers(() =>
+			buildAdHocExecute(flaggedFiles, orgId),
+		)
+		const plainOff = await countingMessageTimers(() =>
+			buildAdHocExecute(plainFiles, otherOrgId),
+		)
+
+		await setOrgOverride(orgId, true)
+		const settled = new Set<string>()
+		const overlapAtBuildStart: Array<boolean> = []
+		const starts = observeBuildStarts(() => {
+			overlapAtBuildStart.push(settled.size === 0)
+		})
+		try {
+			const together = await countingMessageTimers(() =>
+				Promise.all([
+					buildAdHocExecute(flaggedFiles, orgId).finally(() =>
+						settled.add('flagged'),
+					),
+					buildAdHocExecute(plainFiles, otherOrgId).finally(() =>
+						settled.add('plain'),
+					),
+				]),
+			)
+			expect(together.result[0]).toEqual(flaggedOff.result)
+			expect(together.result[1]).toEqual(plainOff.result)
+			// Both builds were inside esbuild at the same time.
+			expect(overlapAtBuildStart).toEqual([true, true])
+			// One build got esbuild's own send functions, one got batched ones.
+			expect([...starts.batched].sort()).toEqual([false, true])
+			// The org with the flag off set one timer for each of its messages,
+			// as it did alone; the flagged org added only its turns.
+			expect(together.timers).toBeGreaterThan(plainOff.timers)
+			expect(together.timers).toBeLessThanOrEqual(
+				plainOff.timers + batchedTimerLimit(flaggedOff.timers),
+			)
+		} finally {
+			starts.restore()
+		}
+	},
+)
+
+test(
+	'the flag is turned off while a batched build runs: that build stays batched and the next one is plain',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const runningFiles = withPackageJson(createSourceFiles('entry.ts', 21))
+		const nextFiles = withPackageJson(createSourceFiles('entry.ts', 22))
+		await setFlag(null)
+		const runningOff = await countingMessageTimers(() =>
+			buildAdHocExecute(runningFiles),
+		)
+		const nextOff = await countingMessageTimers(() =>
+			buildAdHocExecute(nextFiles),
+		)
+
+		// This isolate has read the flag as on; then it is turned off.
+		await setFlag(true)
+		await buildAdHocExecute(withPackageJson(createSourceFiles('entry.ts', 23)))
+		await writeFlagRow(false)
+
+		let next: Promise<unknown> | null = null
+		let runningSettled = false
+		let overlapped = false
+		const starts = observeBuildStarts((started) => {
+			if (started === 1) {
+				// The running build has just started inside esbuild. Now this
+				// isolate's cached answer runs out and the next build begins.
+				resetExecuteBundleMessageBatchingFlagCache()
+				next = buildAdHocExecute(nextFiles)
+			} else {
+				overlapped = !runningSettled
+			}
+		})
+		try {
+			const both = await countingMessageTimers(async () => {
+				const running = await buildAdHocExecute(runningFiles).finally(() => {
+					runningSettled = true
+				})
+				return { running, next: await next }
+			})
+			expect(starts.batched).toEqual([true, false])
+			expect(both.result.running).toEqual(runningOff.result)
+			expect(both.result.next).toEqual(nextOff.result)
+			// The next build: one timer for each message. The running build:
+			// only its turns, to its end.
+			expect(both.timers).toBeGreaterThanOrEqual(nextOff.timers)
+			expect(both.timers).toBeLessThanOrEqual(
+				nextOff.timers + batchedTimerLimit(runningOff.timers),
+			)
+			console.info(JSON.stringify({ event: 'flag_off_mid_build', overlapped }))
+		} finally {
+			starts.restore()
+		}
+	},
+)
+
+test(
+	'the flag is turned on while a plain build runs: that build keeps one timer for each message',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const runningFiles = withPackageJson(createSourceFiles('entry.ts', 31))
+		const nextFiles = withPackageJson(createSourceFiles('entry.ts', 32))
+		await setFlag(null)
+		const runningOff = await countingMessageTimers(() =>
+			buildAdHocExecute(runningFiles),
+		)
+		const nextOff = await countingMessageTimers(() =>
+			buildAdHocExecute(nextFiles),
+		)
+
+		// This isolate has read the flag as off; then it is turned on.
+		await setFlag(false)
+		await buildAdHocExecute(withPackageJson(createSourceFiles('entry.ts', 33)))
+		await writeFlagRow(true)
+
+		let next: Promise<unknown> | null = null
+		let runningSettled = false
+		let overlapped = false
+		const starts = observeBuildStarts((started) => {
+			if (started === 1) {
+				resetExecuteBundleMessageBatchingFlagCache()
+				next = buildAdHocExecute(nextFiles)
+			} else {
+				overlapped = !runningSettled
+			}
+		})
+		try {
+			const both = await countingMessageTimers(async () => {
+				const running = await buildAdHocExecute(runningFiles).finally(() => {
+					runningSettled = true
+				})
+				return { running, next: await next }
+			})
+			expect(starts.batched).toEqual([false, true])
+			// The batched build started and ran while the plain one was running.
+			expect(overlapped).toBe(true)
+			expect(both.result.running).toEqual(runningOff.result)
+			expect(both.result.next).toEqual(nextOff.result)
+			expect(both.timers).toBeGreaterThanOrEqual(runningOff.timers)
+			expect(both.timers).toBeLessThanOrEqual(
+				runningOff.timers + batchedTimerLimit(nextOff.timers),
+			)
+		} finally {
+			starts.restore()
 		}
 	},
 )
@@ -189,7 +404,7 @@ test(
 		const plainFailure = await failure(false)
 		expect(plainFailure).not.toBe('built')
 		expect(await failure(true)).toBe(plainFailure)
-		// The failed build ended its batching: the next build is plain again.
+		// The failed build left nothing behind: the next build is plain.
 		const after = await countingMessageTimers(() => build(false))
 		expect(after.result).toEqual(plain)
 		expect(after.timers).toBeGreaterThan(moduleCount * 2)

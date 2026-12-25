@@ -130,27 +130,48 @@ Values: `everyone` (default) | `experiments_opt_in`.
 exercised. Experiments are removed by deleting the definition and every gate.
 
 **`execute-bundle-message-batching`** (default **off**). Hosted `execute` builds
-a module that imports npm packages with the messages to the bundler delivered in
-batches from microtasks (`package-runtime/esbuild-message-batching.ts`), not one
-`setTimeout` each. The built modules are the same bytes either way; only the
-waiting between messages goes. Off: the bundler calls `setTimeout` for every
-message, as before the flag existed. Other builds (publish, saved packages, an
-execute module with no npm import) never read the flag.
+a module that imports npm packages with that build's messages to the bundler
+delivered in batches from microtasks
+(`package-runtime/esbuild-message-batching.ts`), not one `setTimeout` each. The
+built modules are the same bytes either way; only the waiting between messages
+goes. Off: the bundler calls `setTimeout` for every message, as before the flag
+existed. Other builds (publish, saved packages, an execute module with no npm
+import) never read the flag.
 
-It is evaluated with `isFeatureEnabledForAnonymousOrg` against the request org:
-an org override wins, then the global row (on, or its rollout percent bucketed
-by org), then the registry default. Audience and user overrides never apply. The
-result is read at most once per org every 30 seconds in each isolate. A failed
-read, or one slower than 2 seconds, means off.
+It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
+global row that is off is off for every org, whatever its org overrides say;
+otherwise an org override wins, then the global row (on, or its rollout percent
+bucketed by org), then the registry default. Audience and user overrides never
+apply: a global row limited to `experiments_opt_in` counts as on. A failed read,
+or one slower than 2 seconds, means off.
+
+What the flag promises:
+
+- **Each build goes by its own org.** The answer is taken once, when a build
+  starts, and holds for that build. The bundler is one service for every build
+  in an isolate, but a build with the flag off sets one timer for each of its
+  messages even while a build with the flag on runs beside it, and a build with
+  the flag on is batched even while a plain build runs beside it. Their messages
+  can reach the bundler in a different order from the one they were sent in; the
+  messages of one build always keep their order.
+- **How long after a change.** An isolate keeps an org's answer for 30 seconds
+  and overlapping builds share one read, so a build that starts up to 30 seconds
+  after the change can still use the old answer. A build that started batched
+  stays batched until it ends. After that, no build of that org is batched.
+- **Reads.** One read per org every 30 seconds in each isolate. The cache holds
+  256 orgs; an isolate that builds for more than that within 30 seconds reads
+  again for an org it dropped.
+- **The event loop.** A batched build gives the event loop a turn after every 64
+  messages. On a laptop that left other work in the isolate waiting as long as
+  it waits with the flag off (longest wait 72 to 92 ms either way, set by one
+  long step inside the bundler).
 
 - Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
 - Roll out:
   `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
 - Roll back:
-  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: false })`,
-  and remove any org override that is on, because an org override wins over the
-  global row. Within 30 seconds new builds use one timer for each message again.
-  A build already running finishes as it started.
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: false })`.
+  That is complete on its own: org overrides that are on stop applying.
 
 Judge it by the `bundle` entry of execute's `serverTiming` for calls with new
 source that import an npm package with many files (`date-fns`, `lodash-es`).

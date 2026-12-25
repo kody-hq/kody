@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
 	resetExecuteBundleMessageBatchingFlagCache,
 	shouldBatchExecuteBundleMessages,
@@ -24,6 +24,21 @@ beforeEach(() => {
 	resetExecuteBundleMessageBatchingFlagCache()
 })
 
+afterEach(() => {
+	vi.useRealTimers()
+})
+
+/** Ask at a time on the clock the cache reads. */
+async function askAt(
+	time: number,
+	env: { APP_DB?: D1Database },
+	orgId: string,
+) {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(time)
+	return await shouldBatchExecuteBundleMessages({ env, orgId })
+}
+
 test('off without a flag row, and the read names the flag and the org', async () => {
 	const { database, bind } = createFlagDatabase(async () => null)
 	expect(
@@ -44,17 +59,9 @@ test('on with the global row on, and off again when it is turned off', async () 
 		org_enabled: null,
 	}))
 	const env = { APP_DB: database }
-	expect(
-		await shouldBatchExecuteBundleMessages({ env, orgId: 'org-a', now: 0 }),
-	).toBe(true)
+	expect(await askAt(0, env, 'org-a')).toBe(true)
 	enabled = 0
-	expect(
-		await shouldBatchExecuteBundleMessages({
-			env,
-			orgId: 'org-a',
-			now: 30_001,
-		}),
-	).toBe(false)
+	expect(await askAt(30_001, env, 'org-a')).toBe(false)
 })
 
 test('an org override turns it on for that org alone', async () => {
@@ -72,15 +79,133 @@ test('an org override turns it on for that org alone', async () => {
 	).toBe(true)
 })
 
+test('audience is ignored: a global row limited to experiment opt-in still turns it on', async () => {
+	const { database } = createFlagDatabase(async () => ({
+		enabled: 1,
+		rollout_percent: null,
+		audience: 'experiments_opt_in',
+		org_enabled: null,
+	}))
+	expect(
+		await shouldBatchExecuteBundleMessages({
+			env: { APP_DB: database },
+			orgId: 'org-a',
+		}),
+	).toBe(true)
+})
+
+test('a global row that is off wins over an org override that is on', async () => {
+	const { database } = createFlagDatabase(async () => ({
+		enabled: 0,
+		rollout_percent: null,
+		audience: null,
+		org_enabled: 1,
+	}))
+	expect(
+		await shouldBatchExecuteBundleMessages({
+			env: { APP_DB: database },
+			orgId: 'org-a',
+		}),
+	).toBe(false)
+})
+
+test('an org override that is off wins over a global row that is on', async () => {
+	const { database } = createFlagDatabase(async () => ({
+		enabled: 1,
+		rollout_percent: null,
+		audience: null,
+		org_enabled: 0,
+	}))
+	expect(
+		await shouldBatchExecuteBundleMessages({
+			env: { APP_DB: database },
+			orgId: 'org-a',
+		}),
+	).toBe(false)
+})
+
+test('a rollout percent of zero is off and of one hundred is on', async () => {
+	let rolloutPercent = 0
+	const { database } = createFlagDatabase(async () => ({
+		enabled: 1,
+		rollout_percent: rolloutPercent,
+		audience: null,
+		org_enabled: null,
+	}))
+	const env = { APP_DB: database }
+	expect(await askAt(0, env, 'org-a')).toBe(false)
+	rolloutPercent = 100
+	expect(await askAt(0, env, 'org-b')).toBe(true)
+})
+
+test('calls for one org that overlap share one read', async () => {
+	let answer: (row: FlagRow | null) => void = () => {}
+	const { database, first } = createFlagDatabase(
+		() => new Promise<FlagRow | null>((resolve) => (answer = resolve)),
+	)
+	const env = { APP_DB: database }
+	const calls = [
+		askAt(0, env, 'org-a'),
+		askAt(1, env, 'org-a'),
+		askAt(2, env, 'org-a'),
+	]
+	await vi.waitFor(() => expect(first).toHaveBeenCalled())
+	await new Promise((resolve) => setTimeout(resolve, 5))
+	expect(first).toHaveBeenCalledTimes(1)
+	answer({
+		enabled: 1,
+		rollout_percent: null,
+		audience: null,
+		org_enabled: null,
+	})
+	expect(await Promise.all(calls)).toEqual([true, true, true])
+	// The shared answer is cached from when its read began.
+	await askAt(29_999, env, 'org-a')
+	expect(first).toHaveBeenCalledTimes(1)
+	const later = askAt(30_000, env, 'org-a')
+	await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2))
+	answer(null)
+	expect(await later).toBe(false)
+})
+
+test('calls that overlap a failed read are all off, and the next call reads again', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	let fail: (error: Error) => void = () => {}
+	const { database, first } = createFlagDatabase(
+		() => new Promise<FlagRow | null>((_resolve, reject) => (fail = reject)),
+	)
+	const env = { APP_DB: database }
+	const calls = [askAt(0, env, 'org-a'), askAt(0, env, 'org-a')]
+	await vi.waitFor(() => expect(first).toHaveBeenCalled())
+	fail(new Error('D1 is unavailable'))
+	expect(await Promise.all(calls)).toEqual([false, false])
+	expect(first).toHaveBeenCalledTimes(1)
+	expect(warn).toHaveBeenCalledTimes(1)
+	warn.mockRestore()
+})
+
+test('the cache holds 256 orgs: one more drops the oldest, which is read again', async () => {
+	const { database, first } = createFlagDatabase(async () => null)
+	const env = { APP_DB: database }
+	for (let index = 0; index < 257; index += 1) {
+		await askAt(0, env, `org-${index}`)
+	}
+	expect(first).toHaveBeenCalledTimes(257)
+	await askAt(1, env, 'org-256')
+	expect(first).toHaveBeenCalledTimes(257)
+	await askAt(1, env, 'org-0')
+	expect(first).toHaveBeenCalledTimes(258)
+})
+
 test('reads the flag once per org every 30 seconds', async () => {
 	const { database, first } = createFlagDatabase(async () => null)
 	const env = { APP_DB: database }
-	await shouldBatchExecuteBundleMessages({ env, orgId: 'org-a', now: 0 })
-	await shouldBatchExecuteBundleMessages({ env, orgId: 'org-a', now: 29_999 })
+	await askAt(0, env, 'org-a')
+	await askAt(29_999, env, 'org-a')
 	expect(first).toHaveBeenCalledTimes(1)
-	await shouldBatchExecuteBundleMessages({ env, orgId: 'org-b', now: 29_999 })
+	await askAt(29_999, env, 'org-b')
 	expect(first).toHaveBeenCalledTimes(2)
-	await shouldBatchExecuteBundleMessages({ env, orgId: 'org-a', now: 30_000 })
+	await askAt(30_000, env, 'org-a')
 	expect(first).toHaveBeenCalledTimes(3)
 })
 

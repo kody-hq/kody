@@ -205,24 +205,48 @@ const externalsPlugin: Plugin = {
  */
 const esbuildMessageSchedulerKey = 'kody.esbuild.message-scheduler'
 const esbuildMessageHop = 'postMessage: (data) => setTimeout(() => {'
+const esbuildBuildStart =
+	'function buildOrContextImpl(callName, buildKey, sendRequest, sendResponse, refs, streamIn, requestCallbacks, options, isTTY, defaultWD, callback) {'
+
+function replaceOnce(input: {
+	source: string
+	find: string
+	replacement: string
+	what: string
+}) {
+	const parts = input.source.split(input.find)
+	if (parts.length !== 2) {
+		throw new Error(
+			`Expected one ${input.what} (${JSON.stringify(input.find)}) in esbuild-wasm/lib/browser.js, found ${parts.length - 1}. esbuild-wasm changed; update routeEsbuildMessageHopThroughScheduler in tools/build-worker-bundler-modules.ts.`,
+		)
+	}
+	return parts.join(input.replacement)
+}
 
 /**
  * esbuild-wasm delivers each JavaScript-to-Go message from its own
- * `setTimeout`. Let the Worker put a scheduler in front of that hop; with
- * none installed the hop is still a plain `setTimeout` call. Fails when
- * esbuild's source no longer has exactly that hop, so an upgrade cannot drop
- * the change unnoticed.
+ * `setTimeout`. Let the Worker put a scheduler in front of that hop, and let
+ * the scheduler see each build start so it can tell one build's messages from
+ * another's. With none installed the hop is still a plain `setTimeout` call
+ * and a build uses the send functions it was given. Fails when esbuild's
+ * source no longer has exactly that hop and that build start, so an upgrade
+ * cannot drop the change unnoticed.
  */
 export function routeEsbuildMessageHopThroughScheduler(source: string) {
-	const parts = source.split(esbuildMessageHop)
-	if (parts.length !== 2) {
-		throw new Error(
-			`Expected one message hop (${JSON.stringify(esbuildMessageHop)}) in esbuild-wasm/lib/browser.js, found ${parts.length - 1}. esbuild-wasm changed; update routeEsbuildMessageHopThroughScheduler in tools/build-worker-bundler-modules.ts.`,
-		)
-	}
-	return parts.join(
-		`postMessage: (data) => (globalThis[Symbol.for(${JSON.stringify(esbuildMessageSchedulerKey)})] ?? setTimeout)(() => {`,
-	)
+	const scheduler = `globalThis[Symbol.for(${JSON.stringify(esbuildMessageSchedulerKey)})]`
+	const hopRouted = replaceOnce({
+		source,
+		find: esbuildMessageHop,
+		replacement: `postMessage: (data) => (${scheduler}?.schedule ?? setTimeout)(() => {`,
+		what: 'message hop',
+	})
+	return replaceOnce({
+		source: hopRouted,
+		find: esbuildBuildStart,
+		replacement: `${esbuildBuildStart}
+  if (${scheduler}) [sendRequest, sendResponse] = ${scheduler}.sendsForBuild(options, sendRequest, sendResponse);`,
+		what: 'build start',
+	})
 }
 
 const esbuildMessageSchedulerPlugin: Plugin = {
@@ -577,7 +601,7 @@ export async function ensureWorkerBundlerModules() {
 		path.join(workerBundlerGeneratedDir, 'worker-bundler.mjs'),
 		'utf8',
 	)
-	if (!bundlerModule.includes(esbuildMessageSchedulerKey)) {
+	if (bundlerModule.split(esbuildMessageSchedulerKey).length !== 4) {
 		throw new Error(
 			'worker-bundler.mjs was built without the esbuild message scheduler hop. @cloudflare/worker-bundler no longer loads esbuild-wasm/lib/browser.js; update esbuildMessageSchedulerPlugin in tools/build-worker-bundler-modules.ts.',
 		)
