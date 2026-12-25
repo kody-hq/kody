@@ -7,6 +7,7 @@ import { colors, spacing } from '#universal/styles/tokens.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
 import { SiteLink } from '../components/site-link.tsx'
+import { FileGlyph } from '../components/file-glyph.tsx'
 import {
 	PublicShareActions,
 	ShareIcon,
@@ -241,13 +242,7 @@ export function PublicFileShell({
 										}}
 									>
 										<span css={{ display: 'flex', color: colors.textMuted }}>
-											<ShareIcon
-												kind={
-													item.mediaType === workspaceDirectoryMediaType
-														? 'folder'
-														: 'file'
-												}
-											/>
+											<FileGlyph name={item.name} mediaType={item.mediaType} />
 										</span>
 										<span
 											css={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
@@ -298,13 +293,7 @@ export function PublicFileShell({
 											fontSize: 14,
 										}}
 									>
-										<ShareIcon
-											kind={
-												item.mediaType === workspaceDirectoryMediaType
-													? 'folder'
-													: 'file'
-											}
-										/>
+										<FileGlyph name={item.name} mediaType={item.mediaType} />
 										{item.name}
 									</SiteLink>
 								))}
