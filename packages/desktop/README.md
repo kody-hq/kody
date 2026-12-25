@@ -3,7 +3,7 @@
 Kody Desktop loads the Kody website in Electron and runs the CLI execution
 context daemon. Website releases update the UI; desktop releases update the
 shell and bundled CLI. [Download Kody](https://kody.codes/download), or run
-`npm install && npm run desktop:dev` from this checkout.
+`pnpm install && pnpm run desktop:dev` from this checkout.
 
 - **Set up this machine** after onboarding. Approve the personal CLI login,
   register or adopt the device, then optionally add it to the team chain.
@@ -26,10 +26,12 @@ page; Windows and Linux quit unless background mode is supported and enabled.
 
 In **Account > Notifications**, turn on **Notifications on this Mac**. The App
 column applies to enabled Macs and phones. Use the conversation bell for
-mentions, every message, or mute. In Kody, an alert opens as a toast with a
-quick reply for Chat. Switch apps or close the last window to receive macOS
-notifications instead. Allow Kody in System Settings > Notifications to see
-banners or hear sounds. The Dock badge counts unread Chat alerts.
+mentions, every message, or mute. A focused Kody window can show a toast with a
+quick reply for Chat. **Recent alerts** in Chats or Account > Notifications
+opens the same temporary alert list as the phone app. Switch apps or close the
+last window to receive macOS notifications instead. Allow Kody in System
+Settings > Notifications to see banners or hear sounds. The Dock badge counts
+unread Chat messages.
 
 **File > Open Kody at Login** starts Kody hidden. **Run in background** also
 hides the Dock icon. Quit stops Mac alerts until the next launch.
@@ -67,9 +69,9 @@ approval. Turning it off stops background commands too. The CLI equivalent is
 ## Packaging and checks
 
 ```sh
-npm run desktop:validate
-npm run desktop:pack
-npm run test:smoke --workspace @kodycodes/desktop
+pnpm run desktop:validate
+pnpm run desktop:pack
+pnpm --filter @kodycodes/desktop run test:smoke
 ```
 
 `desktop:pack` writes an unpacked app under `artifacts/desktop/`. The smoke test
@@ -79,7 +81,7 @@ enroll a device. Pass a packaged executable after `--` to check it.
 For local UI, start the website with control-kody and use its printed origin:
 
 ```sh
-npm start --workspace @kodycodes/desktop -- --app-url=http://localhost:3743
+pnpm --filter @kodycodes/desktop start --app-url=http://localhost:3743
 control-kody login --origin http://localhost:3743
 ```
 
@@ -114,9 +116,9 @@ triggers a fresh decision, up to four total attempts. A newer run or a real
 build failure stops the retries.
 
 ```sh
-npm run build --workspace @kodycodes/cli
-npm run dist --workspace @kodycodes/desktop
-npm run test:packaged-cli --workspace @kodycodes/desktop
+pnpm --filter @kodycodes/cli run build
+pnpm --filter @kodycodes/desktop run dist
+pnpm --filter @kodycodes/desktop run test:packaged-cli
 ```
 
 Build on the target OS. The packaged CLI check accepts an absolute output

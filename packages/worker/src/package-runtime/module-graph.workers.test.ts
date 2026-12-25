@@ -317,7 +317,7 @@ test('a published workflow facade links without a shared workflow creator', asyn
 
 test(
 	'saved package bundles and executes npm dependencies declared in package.json',
-	// Contended `npm run validate` on Cloud Agent VMs can spend ~20s here
+	// Contended `pnpm run validate` on Cloud Agent VMs can spend ~20s here
 	// (Friction #2760), and a busy CI Workers shard has passed 40s.
 	// Isolated run is ~14s for the whole file.
 	{ timeout: 90_000 },

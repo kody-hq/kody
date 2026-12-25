@@ -34,7 +34,7 @@ import {
 	savedPackageViewerAllows,
 } from '#worker/authorization/package-viewer-access.ts'
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
-import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import { readPackageAppsRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
 import { packageAppUsageReachesBreakerThreshold } from '#worker/package-runtime/package-app-usage-breaker.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
@@ -760,26 +760,30 @@ async function appsWithoutRunsAs(
 	orgId: string,
 	apps: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
 ) {
-	const resolved = await Promise.all(
-		apps.map(async (pkg) => ({
-			pkg,
-			runsAs: await loadPackageAppRunsAs({
-				env,
-				scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
-			}).catch((error: unknown) => {
-				console.warn(
-					'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
-					error,
-				)
-				return null
-			}),
-		})),
-	)
-	return resolved.flatMap(({ pkg, runsAs }) =>
-		runsAs?.status === 'unavailable'
-			? [{ id: pkg.id, name: pkg.name, message: runsAs.message }]
-			: [],
-	)
+	const runsAsByApp = await readPackageAppsRunsAs(env.APP_DB, {
+		orgId: ownerIdFromStored(orgId),
+		packageIds: apps.map((pkg) => pkg.id),
+	}).catch((error: unknown) => {
+		console.warn(
+			'waiting: could not read who apps run as, so their app-runs-as items are omitted',
+			error,
+		)
+		return null
+	})
+	if (!runsAsByApp) return []
+	return apps.flatMap((pkg) => {
+		const read = runsAsByApp.get(pkg.id)
+		if (read?.status === 'rejected') {
+			console.warn(
+				'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
+				read.reason,
+			)
+			return []
+		}
+		return read?.value.status === 'unavailable'
+			? [{ id: pkg.id, name: pkg.name, message: read.value.message }]
+			: []
+	})
 }
 
 const appCallDeniedWindowDays = 7

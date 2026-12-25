@@ -45,10 +45,10 @@ export async function checkWorkerConfigurationTypes() {
 	const drift = workerConfigurationTypesDrift(committed, normalized)
 	if (!drift) return
 	console.error(
-		`${workerConfigurationTypesPath} does not match \`npm run generate-types\`.`,
+		`${workerConfigurationTypesPath} does not match \`pnpm run generate-types\`.`,
 	)
 	console.error(
-		'Run `npm run generate-types` and commit that file. Do not hand-edit it.',
+		'Run `pnpm run generate-types` and commit that file. Do not hand-edit it.',
 	)
 	for (const sample of drift) console.error(sample)
 	process.exitCode = 1

@@ -21,7 +21,7 @@ test.each([
 	['packages/runtime-worker/wrangler.jsonc', false, true],
 	['.github/actions/cli-windows/action.yml', true, true],
 	['patches/vite+1.0.0.patch', true, true],
-	['package-lock.json', true, true],
+	['pnpm-lock.yaml', true, true],
 ] as const)(
 	'selects native host and dev-runtime lanes for %s',
 	(path, native, dev_runtime) => {

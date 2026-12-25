@@ -6,7 +6,7 @@
 			"executor": "nx:run-commands",
 			"inputs": [
 				"{workspaceRoot}/package.json",
-				"{workspaceRoot}/package-lock.json",
+				"{workspaceRoot}/pnpm-lock.yaml",
 				"{workspaceRoot}/tsconfig*.json",
 				"{workspaceRoot}/*.ts",
 				"{workspaceRoot}/tools/**/*",

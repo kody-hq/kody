@@ -8,7 +8,7 @@ on:
       - 'packages/cli/**'
       - 'packages/shared/**'
       - 'package.json'
-      - 'package-lock.json'
+      - 'pnpm-lock.yaml'
       - '.github/workflows/desktop-binaries.yml'
       - '.github/workflows/desktop-release.yml'
       - '.github/actions/apt-install/**'
@@ -76,7 +76,6 @@ jobs:
         with:
           node-version: 26
           architecture: ${{ matrix.arch }}
-          cache: npm
       - name: Install Linux runtime libraries
         if: runner.os == 'Linux'
         timeout-minutes: 15
@@ -99,14 +98,14 @@ jobs:
             ~/AppData/Local/electron-builder/Cache
           key:
             electron-${{ runner.os }}-${{ matrix.arch }}-${{
-            hashFiles('package-lock.json') }}
+            hashFiles('pnpm-lock.yaml') }}
           restore-keys: electron-${{ runner.os }}-${{ matrix.arch }}-
-      - name: Run npm ci
-        uses: ./.github/actions/npm-ci
+      - name: 📥 pnpm install
+        uses: ./.github/actions/pnpm-install
       - name: Build bundled CLI
-        run: npm run build --workspace @kodycodes/cli
+        run: pnpm --filter @kodycodes/cli run build
       - name: Validate desktop
-        run: npm run desktop:validate
+        run: pnpm run desktop:validate
       # MSIX installs only when signed by a trusted certificate, so CI signs
       # with a disposable one to install and launch the real package.
       - name: Create a disposable MSIX signing certificate
@@ -121,16 +120,16 @@ jobs:
           "WIN_CSC_KEY_PASSWORD=$password" >> $env:GITHUB_ENV
       - name: Build installers
         run:
-          npm run dist --workspace @kodycodes/desktop -- --${{ matrix.platform
-          }} --${{ matrix.arch }}
+          pnpm --filter @kodycodes/desktop run dist --${{ matrix.platform }}
+          --${{ matrix.arch }}
       - name: Verify packaged CLI and native bindings
-        run: npm run test:packaged-cli --workspace @kodycodes/desktop
+        run: pnpm --filter @kodycodes/desktop run test:packaged-cli
       - name: Electron smoke (menus, register, Start/Stop/Start runner)
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a npm run test:smoke --workspace @kodycodes/desktop
+            xvfb-run -a pnpm --filter @kodycodes/desktop run test:smoke
           else
-            npm run test:smoke --workspace @kodycodes/desktop
+            pnpm --filter @kodycodes/desktop run test:smoke
           fi
       - name: Verify signatures and install the MSIX
         if: runner.os == 'Windows'
@@ -141,7 +140,7 @@ jobs:
       - name: Smoke the installed MSIX (app starts, main window loads)
         if: runner.os == 'Windows'
         run:
-          npm run test:smoke --workspace @kodycodes/desktop --
+          pnpm --filter @kodycodes/desktop run test:smoke
           "$KODY_MSIX_EXECUTABLE"
       - name: Write the App Installer file
         if: runner.os == 'Windows'

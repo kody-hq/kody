@@ -81,14 +81,12 @@ jobs:
       # Only bundled workspace modules changed: build the CLI at both commits
       # and skip when the bundles match. If install fails, the build
       # comparison does not run and the decision below releases.
-      - name: Run npm ci
+      - name: 📥 pnpm install
         id: install
         if: steps.inputs.outputs.reason == 'bundled-only'
         continue-on-error: true
-        uses: ./.github/actions/npm-ci
+        uses: ./.github/actions/pnpm-install
         with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
           retry: 'true'
       - name: Compare CLI builds with the published source
         id: built
@@ -176,7 +174,6 @@ jobs:
         with:
           node-version: 26
           architecture: ${{ matrix.arch }}
-          cache: npm
       - name: Install Linux runtime libraries
         if: runner.os == 'Linux'
         timeout-minutes: 15
@@ -185,20 +182,19 @@ jobs:
           packages:
             libgtk-3-0t64 libnss3 libxss1 libasound2t64 libgbm1 libsecret-1-0
             libfuse2t64 xvfb
-      # Installs before the version bump rewrites package-lock.json, so the
-      # node_modules cache key (Windows on Arm) matches across releases. The
-      # bump touches only the packages/desktop version, which node_modules
-      # links to rather than copies.
-      - name: Run npm ci
-        uses: ./.github/actions/npm-ci
+      # Installs before the version bump touches packages/desktop/package.json;
+      # pnpm-lock.yaml does not record workspace versions, so the frozen
+      # install and the pnpm store cache key match across releases.
+      - name: 📥 pnpm install
+        uses: ./.github/actions/pnpm-install
       - name: Set release version
         env:
           RELEASE_VERSION: ${{ needs.credentials.outputs.version }}
         run:
           node packages/desktop/scripts/release-version.cjs --apply
           "$RELEASE_VERSION"
-      - run: npm run build --workspace @kodycodes/cli
-      - run: npm run desktop:validate
+      - run: pnpm --filter @kodycodes/cli run build
+      - run: pnpm run desktop:validate
       - name: Restore Apple API key
         if: runner.os == 'macOS'
         env:
@@ -222,7 +218,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run: |
-          node packages/desktop/scripts/release-retry.cjs --mac-packaging npm run dist:release --workspace @kodycodes/desktop -- --mac --${{ matrix.arch }} --dir
+          node packages/desktop/scripts/release-retry.cjs --mac-packaging pnpm --filter @kodycodes/desktop run dist:release --mac --${{ matrix.arch }} --dir
           if [ "$KODY_DESKTOP_ARCH" = arm64 ]; then bundle=artifacts/desktop/mac-arm64/Kody.app; else bundle=artifacts/desktop/mac/Kody.app; fi
           echo "KODY_MAC_APP=$PWD/$bundle" >> "$GITHUB_ENV"
       # Notarize, staple, and package are separate steps so an Apple network
@@ -250,8 +246,8 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run:
-          node packages/desktop/scripts/release-retry.cjs --mac-packaging npm
-          run dist:release --workspace @kodycodes/desktop -- --mac --${{
+          node packages/desktop/scripts/release-retry.cjs --mac-packaging pnpm
+          --filter @kodycodes/desktop run dist:release -- --mac --${{
           matrix.arch }} --prepackaged "$KODY_MAC_APP"
       - name: Build signed installers
         if: runner.os != 'macOS'
@@ -278,7 +274,7 @@ jobs:
           KODY_AZURE_ACCOUNT: ${{ vars.DESKTOP_AZURE_ACCOUNT }}
           KODY_AZURE_PROFILE: ${{ vars.DESKTOP_AZURE_PROFILE }}
         run:
-          npm run dist:release --workspace @kodycodes/desktop -- --${{
+          pnpm --filter @kodycodes/desktop run dist:release --${{
           matrix.platform }} --${{ matrix.arch }}
       - name: Verify Apple signature and notarization ticket
         if: runner.os == 'macOS'
@@ -312,12 +308,12 @@ jobs:
       - name: Smoke the installed MSIX (app starts, main window loads)
         if: runner.os == 'Windows'
         run:
-          npm run test:smoke --workspace @kodycodes/desktop --
+          pnpm --filter @kodycodes/desktop run test:smoke
           "$KODY_MSIX_EXECUTABLE"
       - name: Write the App Installer file
         if: runner.os == 'Windows'
         run: node packages/desktop/scripts/win-appinstaller.cjs
-      - run: npm run test:packaged-cli --workspace @kodycodes/desktop
+      - run: pnpm --filter @kodycodes/desktop run test:packaged-cli
       - name:
           Smoke the AppImage and installed .deb (app starts, main window loads)
         if: runner.os == 'Linux'

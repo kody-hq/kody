@@ -36,7 +36,7 @@ eviction) clears leftover chunks on start, and those callers retry.
 - `wrangler.jsonc` — committed config (script name `kody-push-queue`). Class
   names are versioned: a breaking change adds `RepoPushQueueV2` in a new
   migration tag instead of editing V1.
-- Build check: `npm run push-queue:build` (part of `npm run validate`).
+- Build check: `pnpm run push-queue:build` (part of `pnpm run validate`).
 - Deploys/previews: `.github/workflows/deploy.yml` (before origin, so the
   service binding resolves) and `preview.yml`.
 - Origin routes every plain-repo push here; see

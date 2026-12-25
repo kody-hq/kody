@@ -1,7 +1,7 @@
-diff --git a/node_modules/acorn/package.json b/node_modules/acorn/package.json
+diff --git a/package.json b/package.json
 index 7984614..9577eb4 100644
---- a/node_modules/acorn/package.json
-+++ b/node_modules/acorn/package.json
+--- a/package.json
++++ b/package.json
 @@ -17,6 +17,7 @@
      "./package.json": "./package.json"
    },

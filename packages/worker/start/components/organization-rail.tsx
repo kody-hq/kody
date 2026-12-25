@@ -205,8 +205,7 @@ export function OrganizationRail({
 	data: WorkspaceSwitcherData
 	showAdminLink?: boolean
 }) {
-	// Grant-only orgs (shared work, no membership) have no workspace to open;
-	// they stay on the Organizations page.
+	// Grant-only orgs are omitted from the tiles but remain in the dropdown.
 	const organizations = switcherOrganizations(data).organizations.filter(
 		(org) => org.role !== null,
 	)

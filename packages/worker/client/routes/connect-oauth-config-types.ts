@@ -54,6 +54,8 @@ export type ConnectOauthConfig = {
 	 * with the shared secret, and the client-credential setup step is skipped.
 	 */
 	platformAppSlug: string | null
+	/** Display only. The connection remains keyed by providerKey. */
+	platformLabel?: string | null
 	/**
 	 * Set when a member connects their own account through the scoped org's
 	 * OAuth app: the org owns the client registration and exchange runs
@@ -103,6 +105,7 @@ export type StoredIntegrationConfig = Omit<
 	/** Platform (built-in) app slug when the record is a platform connection or prefill. */
 	pinnedAppSlug?: string | null
 	platformAppSlug?: string | null
+	platformLabel?: string | null
 	/** Operator-verified scope menu for platform apps; requested scopes are clamped to it. */
 	platformAllowedScopes?: Array<string>
 	/** Relative path of the operator-uploaded provider logo. */

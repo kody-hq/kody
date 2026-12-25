@@ -5,6 +5,7 @@ import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.ts
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
+import { useFileStorageUsage } from './file-storage-usage.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
@@ -49,6 +50,7 @@ import {
 	WorkspaceEmptyPreview,
 	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
+import { FilesExplorerRows } from './files-explorer-rows.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
 import {
 	WorkspaceBreadcrumbs,
@@ -105,9 +107,9 @@ import {
 	withLatestFileMetadata,
 } from '../files-query.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
-	loadFilesPage,
+	type loadFilesPage,
 	saveFile,
 	importWorkspacePowerPoint,
 	appendWorkbookSheet,
@@ -351,7 +353,6 @@ export function FilesPage({
 	const dragDepth = useRef(0)
 	const [explorerVisible, setExplorerVisible] = useState(true)
 	const [storageOpen, setStorageOpen] = useState(false)
-	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const refresh = usePageInvalidation(filesPageResources)
 	const refreshAccess = usePageInvalidation(filesAccessResources)
@@ -359,26 +360,14 @@ export function FilesPage({
 		refetchType: 'none',
 		restartPendingReads: true,
 	})
-	const storageUsage = useQuery({
-		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
-		queryFn: async () => {
-			const page = await loadFilesPage({ data: { orgSlug: data.orgSlug } })
-			if (!page.enabled) throw new Error('Files is off for this account.')
-			return page.storage
-		},
-		initialData: data.storage,
-		enabled: false,
-		meta: { actorKey },
+	const storage = useFileStorageUsage({
+		actorKey,
+		orgSlug: data.orgSlug,
+		loaded: data.storage,
 	})
-	useExternalInstanceSync(() => {
-		queryClient.setQueryData(
-			['file-storage-usage', actorKey, data.orgSlug],
-			data.storage,
-		)
-	}, [queryClient, actorKey, data.orgSlug, data.storage])
 	const storageControls = embedded ? undefined : (
 		<WorkspaceStorageControls
-			usage={storageUsage.data}
+			usage={storage.usage}
 			writesEnabled={data.writes_enabled}
 			onOpenSettings={
 				data.canManageStorage ? () => setStorageOpen(true) : undefined
@@ -2154,8 +2143,11 @@ export function FilesPage({
 											activeRepo={repo}
 										/>
 									)}
-									{explorerRows.map(
-										({ file, depth, hasChildren, location }) => (
+									<FilesExplorerRows
+										rows={explorerRows}
+										fileCount={data.files.length}
+										currentId={selected?.file.id}
+										renderRow={({ file, depth, hasChildren, location }) => (
 											<div
 												key={file.id}
 												data-workspace-item={file.id}
@@ -2313,8 +2305,8 @@ export function FilesPage({
 														</Button>
 													)}
 											</div>
-										),
-									)}
+										)}
+									/>
 									{explorerRows.length === 0 && !packagesListed && (
 										<WorkspaceFileStatus
 											message={
@@ -3145,7 +3137,7 @@ export function FilesPage({
 												revisionId={selected.file.revisionId!}
 												onVersionChange={() => {
 													if (binary) void refresh()
-													else void storageUsage.refetch()
+													else storage.refreshAfterEdit()
 												}}
 												title={documentTitle}
 												pageChildren={
@@ -4922,11 +4914,11 @@ function treeRows(
 	search: string,
 	collapsed: ReadonlySet<string>,
 ) {
-	const ids = new Set(files.map((file) => file.id))
+	const names = new Map(files.map((file) => [file.id, file.name]))
 	const children = new Map<string | undefined, PageData['files']>()
 	for (const file of files) {
 		const parent =
-			file.parentId && ids.has(file.parentId) ? file.parentId : undefined
+			file.parentId && names.has(file.parentId) ? file.parentId : undefined
 		const siblings = children.get(parent) ?? []
 		siblings.push(file)
 		children.set(parent, siblings)
@@ -4954,8 +4946,7 @@ function treeRows(
 								file,
 								depth: 0,
 								hasChildren: false,
-								location:
-									parent && files.find((item) => item.id === parent)?.name,
+								location: parent && names.get(parent),
 							}
 						: { file, depth, hasChildren: children.has(file.id) },
 				)

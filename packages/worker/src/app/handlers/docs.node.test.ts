@@ -114,6 +114,13 @@ test('docs connect markdown stays separate from doc slugs', async () => {
 	)
 	expect(markdown.status).toBe(200)
 	expect(markdown.headers.get('content-type')).toBe(markdownType)
+	const index = await markdown.text()
+	expect(index).toContain(
+		'[Connect an account](https://kody.example/connect/oauth)',
+	)
+	expect(index).toContain(
+		'/docs/packages-integrations-mcp.md#connect-a-hosted-mcp-server',
+	)
 
 	expect(
 		(
@@ -122,6 +129,22 @@ test('docs connect markdown stays separate from doc slugs', async () => {
 			})
 		).status,
 	).toBe(404)
+})
+
+test('the Zoom review guide opens by direct link and stays out of public indexes', async () => {
+	const guide = await call(createDocDetailMarkdownHandler, '/docs/zoom.md', {
+		slug: 'zoom',
+	})
+	expect(guide.status).toBe(200)
+	expect(await guide.text()).toContain('meeting:read:list_meetings')
+	expect(await readDetail('zoom')).toMatchObject({ ok: true, slug: 'zoom' })
+	for (const index of [
+		await call(createDocsConnectMarkdownHandler, '/docs/connect.md'),
+		await call(createDocsMarkdownHandler, '/docs.md'),
+		await call(createLlmsTxtHandler, '/llms.txt'),
+	]) {
+		expect(await index.text()).not.toContain('/docs/zoom')
+	}
 })
 
 test('doc detail handlers serve published docs and return 404 for unknown slugs', async () => {

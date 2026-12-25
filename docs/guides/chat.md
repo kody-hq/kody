@@ -71,6 +71,8 @@ Choose **@** beside the message field to mention a person, bot or team. Choose
 **+** to attach files, ask a question or record a clip. The choices depend on
 your access. On a keyboard, Shift+Enter adds a line. On a touchscreen, tap the
 arrow to send. Select an attached image or clip to preview it before sending.
+You can also paste files or images directly into the message field. Plain text
+that exceeds the space left in the field becomes a text attachment.
 
 Text appears in the conversation as soon as you send it. A clock beside the
 message means Chat is confirming delivery. You can keep typing and sending.
@@ -96,6 +98,15 @@ phone app keeps them until it closes or reloads.
 Hover over a message, tab to its actions or tap **…** to reply, start a thread,
 react or copy a link to that exact message. Opening a link still requires access
 to the conversation.
+
+To revise a sent message, choose **Edit message** from its actions. On a
+keyboard, press Up Arrow in an empty composer to edit the latest editable
+message in that conversation or thread. Choose **Save** to apply the edit, or
+press Escape to cancel.
+
+Select a sent image or video to open the media viewer. Browse images and videos
+from the conversation or thread, zoom in on images, or download the current
+item. Video plays on the active slide; audio attachments play inline.
 
 Select the conversation name and choose **Find messages**. Search by text,
 sender or filename. Filter by files, questions or threads. **Load older

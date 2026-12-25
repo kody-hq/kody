@@ -161,7 +161,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			'Bring your own keys, OAuth apps, OpenAPI documents, and MCP servers, and lock them to the code that should use them.',
 		items: [
 			{ slug: 'integration-bootstrap', label: 'Integration bootstrap' },
-			{ slug: 'oauth', label: 'OAuth (bring your own app)' },
+			{ slug: 'oauth', label: 'Connect with OAuth' },
 			{ slug: 'google-oauth', label: 'Google OAuth walkthrough' },
 			{
 				slug: 'secret-backed-integration',
@@ -180,8 +180,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 	{
 		id: 'providers',
 		label: 'Connect a provider',
-		description:
-			'Verified, console-by-console walkthroughs for connecting a specific service.',
+		description: 'Sign in to a service and choose what Kody can access.',
 		items: [
 			{ slug: 'discord', label: 'Discord' },
 			{ slug: 'dropbox', label: 'Dropbox' },
@@ -223,7 +222,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
  * of the sidebar, indexes, sitemap, and search advertisements. Matches the
  * frontmatter `unadvertised: true` flag on each file.
  */
-export const unadvertisedDocSlugs: ReadonlyArray<string> = []
+export const unadvertisedDocSlugs: ReadonlyArray<string> = ['zoom']
 
 /**
  * Old slugs that no longer exist as their own page. The legacy `/guides/*`
