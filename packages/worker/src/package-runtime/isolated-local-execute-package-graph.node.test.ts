@@ -1,6 +1,6 @@
 import { serialize } from 'node:v8'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterAll, beforeEach, expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
 import type * as LocalExecutePackageGraphModule from './local-execute-package-graph.ts'
@@ -210,8 +210,17 @@ async function serve(
 	}
 }
 
+function setGraphBuilder(fingerprint: string | undefined) {
+	vi.stubGlobal('__KODY_PACKAGE_GRAPH_FINGERPRINT__', fingerprint)
+}
+
+afterAll(() => {
+	vi.unstubAllGlobals()
+})
+
 beforeEach(() => {
 	vi.clearAllMocks()
+	setGraphBuilder('builder-1')
 	vi.spyOn(console, 'info').mockImplementation(() => {})
 	packages = new Map()
 	mocks.resolveSavedPackageImport.mockImplementation(
@@ -314,6 +323,106 @@ test('a client holding the current revision gets only the freshly signed runtime
 	expect(again.packageBindings['pkg-hub']).not.toBe(
 		first.packageBindings['pkg-hub'],
 	)
+})
+
+test('a cached graph and a client revision survive a deploy that leaves the graph code alone', async () => {
+	addPackage('@acme/hub')
+	const { env, store } = createEnv()
+	const first = await serve(env, hubCode)
+
+	Object.assign(env, { CF_VERSION_METADATA: { id: 'worker-version-2' } })
+	const again = await serve(env, hubCode, 'actor-1', first.revision)
+
+	expect(again.unchanged).toBe(true)
+	expect(again.revision).toBe(first.revision)
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
+	expect([...store.keys()].some((key) => key.includes(first.revision!))).toBe(
+		true,
+	)
+})
+
+test('a change to the graph code retires cached graphs and client revisions', async () => {
+	addPackage('@acme/hub')
+	const { env } = createEnv()
+	const first = await serve(env, hubCode)
+
+	setGraphBuilder('builder-2')
+	const again = await serve(env, hubCode, 'actor-1', first.revision)
+
+	expect(again.unchanged).toBeUndefined()
+	expect(again.revision).not.toBe(first.revision)
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(2)
+})
+
+test('another org or base URL never shares a cached graph', async () => {
+	addPackage('@acme/hub')
+	const { env } = createEnv()
+	const input = {
+		env,
+		baseUrl,
+		userId,
+		actorUserId: null,
+		code: hubCode,
+		request: null,
+	}
+	const revisions = new Set<string | undefined>()
+	for (const scope of [
+		{},
+		{ userId: ownerIdFromStored('user-2') },
+		{ baseUrl: 'https://other.example.com' },
+	]) {
+		const { response } = await serveLocalExecutePackageGraph({
+			...input,
+			...scope,
+		})
+		const graph = (await response.json()) as LocalExecutePackageGraphResponse
+		revisions.add(graph.revision)
+	}
+
+	expect(revisions.size).toBe(3)
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(3)
+})
+
+test('an isolate running other graph code neither reads nor stores the graph', async () => {
+	addPackage('@acme/hub')
+	let isolateBuilder = 'builder-1'
+	const { env, store } = createEnv(async (input) => {
+		// An isolate from before this field knew only `cache`.
+		expect(input).not.toHaveProperty('cache')
+		setGraphBuilder(isolateBuilder)
+		try {
+			return await runIsolatedLocalExecutePackageGraphServe(env, input)
+		} finally {
+			setGraphBuilder('builder-1')
+		}
+	})
+	const first = await serve(env, hubCode)
+	expect(first.revision).toBeDefined()
+
+	isolateBuilder = 'builder-2'
+	const skewed = await serve(env, hubCode, 'actor-1', first.revision)
+	expect(skewed.unchanged).toBeUndefined()
+	expect(skewed.revision).toBeUndefined()
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(2)
+
+	store.clear()
+	await serve(env, hubCode)
+	expect(store.size).toBe(0)
+})
+
+test('a build without a fingerprint serves graphs but never caches them', async () => {
+	addPackage('@acme/hub')
+	setGraphBuilder(undefined)
+	const { env, store } = createEnv()
+
+	const graph = await serve(env, hubCode)
+
+	expect(graph.imports).toEqual(['kody:@acme/hub/run'])
+	expect(graph.revision).toBeUndefined()
+	expect(store.size).toBe(0)
+	await expect(
+		serve(env, `import gone from 'kody:@acme/gone/run'`),
+	).rejects.toMatchObject({ code: 'package_import_unresolved' })
 })
 
 test('graph signing resolves apps against the origin deployment configuration', async () => {

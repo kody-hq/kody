@@ -19,6 +19,10 @@ import {
 	publishBuilderDigestDefine,
 } from './vite-publish-builder.ts'
 import { ensureGuideCatalogModules } from './build-guide-catalog-modules.ts'
+import {
+	packageGraphFingerprint,
+	packageGraphFingerprintDefine,
+} from './package-graph-fingerprint.ts'
 import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
 import { isExecutedDirectly, resolveLocalBinary } from './node-runtime.ts'
 import { writeRuntimeDryRunConfig } from './local-runtime-dry-run-config.ts'
@@ -516,10 +520,30 @@ async function readOriginStartupEntry(build: {
 	}
 }
 
+/**
+ * Origin and platform cache a package graph only when both carry the same
+ * fingerprint. Without this check a lost define would only show up as slow
+ * runs.
+ */
+async function assertServerCarriesGraphFingerprint(
+	serverDir: string,
+	graphFingerprint: string,
+) {
+	for (const file of await readdir(serverDir, { recursive: true })) {
+		if (!file.endsWith('.js')) continue
+		const code = await readFile(path.join(serverDir, file), 'utf8')
+		if (code.includes(graphFingerprint)) return
+	}
+	throw new Error(
+		`No server module in ${serverDir} carries the package graph fingerprint`,
+	)
+}
+
 async function inspectViteOriginStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
 	builderDigest: string,
+	graphFingerprint: string,
 ) {
 	const build = await buildOriginProductionViteBundle(
 		path.join(outputRoot, definition.name),
@@ -530,6 +554,10 @@ async function inspectViteOriginStartupBundle(
 	])
 	await stat(
 		path.join(build.clientDir, publishBuilderArtifactPath(builderDigest)),
+	)
+	await assertServerCarriesGraphFingerprint(
+		path.dirname(build.entryPath),
+		graphFingerprint,
 	)
 	const sources = entry.sourceMapTexts.flatMap((text) =>
 		readSourceMapSources(text, definition.name),
@@ -566,6 +594,7 @@ async function inspectWranglerStartupBundle(
 	outputRoot: string,
 	wranglerBinary: string,
 	builderDigest: string,
+	graphFingerprint: string,
 ) {
 	const outputDir = path.join(outputRoot, definition.name)
 	const cwd = path.join(repoRoot, definition.packageDir)
@@ -592,6 +621,8 @@ async function inspectWranglerStartupBundle(
 			'production',
 			'--define',
 			`${publishBuilderDigestDefine}:${JSON.stringify(builderDigest)}`,
+			'--define',
+			`${packageGraphFingerprintDefine}:${JSON.stringify(graphFingerprint)}`,
 		],
 		{
 			cwd,
@@ -611,6 +642,9 @@ async function inspectWranglerStartupBundle(
 			`${definition.name} bundle is missing the published builder digest`,
 		)
 	}
+	if (definition.name === 'platform') {
+		await assertServerCarriesGraphFingerprint(outputDir, graphFingerprint)
+	}
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	await assertWranglerAdditionalModules(outputDir, definition.name)
 	await assertRelativeDynamicImportsResolve(entryPath, definition.name)
@@ -629,6 +663,7 @@ async function inspectStartupBundle(
 	outputRoot: string,
 	wranglerBinary: string,
 	builderDigest: string,
+	graphFingerprint: string,
 ) {
 	switch (definition.bundler) {
 		case 'vite':
@@ -636,6 +671,7 @@ async function inspectStartupBundle(
 				definition,
 				outputRoot,
 				builderDigest,
+				graphFingerprint,
 			)
 		case 'wrangler':
 			return inspectWranglerStartupBundle(
@@ -643,6 +679,7 @@ async function inspectStartupBundle(
 				outputRoot,
 				wranglerBinary,
 				builderDigest,
+				graphFingerprint,
 			)
 		default: {
 			const exhaustive: never = definition.bundler
@@ -665,7 +702,10 @@ export async function checkWorkerStartupBundles(
 	},
 ) {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
-	const { digest: builderDigest } = await buildServedPublishBuilder()
+	const [{ digest: builderDigest }, graphFingerprint] = await Promise.all([
+		buildServedPublishBuilder(),
+		packageGraphFingerprint(),
+	])
 	const budget = await readStartupBundleBudget()
 	const compareOutdir = await resolveCompareOutdir(options)
 	const outputRoot = options.keepOutdir
@@ -691,6 +731,7 @@ export async function checkWorkerStartupBundles(
 					outputRoot,
 					wranglerBinary,
 					builderDigest,
+					graphFingerprint,
 				),
 			),
 		)

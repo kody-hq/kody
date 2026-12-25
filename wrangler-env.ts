@@ -10,6 +10,10 @@ import {
 	stopChildProcessTree,
 } from './tools/dev-process-utils.ts'
 import { resolveLocalBinary } from './tools/node-runtime.ts'
+import {
+	packageGraphFingerprint,
+	packageGraphFingerprintDefine,
+} from './tools/package-graph-fingerprint.ts'
 import { ensureWorkerBundlerModules } from './tools/build-worker-bundler-modules.ts'
 import { ensureGuideCatalogModules } from './tools/build-guide-catalog-modules.ts'
 import { ensureWranglerFiltersKodyGeneratedWatch } from './tools/wrangler-filter-kody-generated-watch.ts'
@@ -162,10 +166,15 @@ if (
 	(isRuntimeWorkerConfig || isPlatformWorkerConfig) &&
 	(args[0] === 'deploy' || (args[0] === 'versions' && args[1] === 'upload'))
 ) {
-	const { digest } = await buildServedPublishBuilder()
+	const [{ digest }, fingerprint] = await Promise.all([
+		buildServedPublishBuilder(),
+		packageGraphFingerprint(),
+	])
 	commandArgs.push(
 		'--define',
 		`${publishBuilderDigestDefine}:${JSON.stringify(digest)}`,
+		'--define',
+		`${packageGraphFingerprintDefine}:${JSON.stringify(fingerprint)}`,
 	)
 }
 

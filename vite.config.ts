@@ -27,6 +27,10 @@ import { writeLocalSiblingDevConfig } from './tools/local-sibling-dev-config.ts'
 import { resolveLocalD1PersistPath } from './tools/local-d1-persist.ts'
 import { ensureGuideCatalogModules } from './tools/build-guide-catalog-modules.ts'
 import { ensureWorkerBundlerModules } from './tools/build-worker-bundler-modules.ts'
+import {
+	packageGraphFingerprint,
+	packageGraphFingerprintDefine,
+} from './tools/package-graph-fingerprint.ts'
 import { inlineCssText } from './tools/vite-inline-css-text.ts'
 import { markdownAsText } from './tools/vite-markdown-as-text.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
@@ -82,12 +86,17 @@ function clientChunkFileName({ name }: { name: string }) {
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
-	const [publishBuilder, originEngines] = await Promise.all([
+	const [publishBuilder, originEngines, graphFingerprint] = await Promise.all([
 		buildServedPublishBuilder(),
 		command === 'build' ? buildOriginEngineBundles() : Promise.resolve(null),
+		// Not for the dev server: its code changes while the define would not.
+		command === 'build' ? packageGraphFingerprint() : Promise.resolve(null),
 	])
-	const publishBuilderDefines = {
+	const builtSourceDefines = {
 		[publishBuilderDigestDefine]: JSON.stringify(publishBuilder.digest),
+		...(graphFingerprint
+			? { [packageGraphFingerprintDefine]: JSON.stringify(graphFingerprint) }
+			: {}),
 	}
 	const ssrOriginEngineDefines = originEngines
 		? {
@@ -224,7 +233,7 @@ export default defineConfig(async ({ command }) => {
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
 			__KODY_ORG_HOST_SOURCE__: JSON.stringify(await buildOrgHost()),
-			...publishBuilderDefines,
+			...builtSourceDefines,
 		},
 		environments: {
 			client: {

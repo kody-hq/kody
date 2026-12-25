@@ -230,7 +230,10 @@ Order: bearer (401), then for `kody_at_` only `org:execute` via `authorize` (403
   is Artifacts git). Larger modules and `kody dev` bundles pass `imports` alone
   and origin synthesizes the entry.
 - For package imports, the API computes the cache key from the direct imports'
-  serving commits and artifact identities. A throwaway
+  serving commits and artifact identities, plus a build-time
+  [fingerprint](../../../tools/package-graph-fingerprint.ts) of the code that
+  builds graphs. Deploys that leave that code alone keep cached graphs. To drop
+  every graph at once, bump `cacheKeyVersion`. A throwaway
   [`RepoSession` isolate](../../../packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts)
   reads the cached unsigned graph or builds it, signs it for the caller, and
   serializes the JSON response. The API forwards the response body as a stream.
