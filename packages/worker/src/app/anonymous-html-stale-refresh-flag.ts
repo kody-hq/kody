@@ -12,10 +12,21 @@ import { deferWork } from '#worker/deferred-work.ts'
  * this flag. Each isolate reads the flag's global row in the background, at
  * most once every {@link flagTtlMs}, started by a document request and kept
  * alive past its response. Until the first read lands, after a failed read,
- * and once the last good read is older than {@link flagMaxAgeMs}, the answer
- * is off.
+ * while a read has been out for longer than {@link flagReadDeadlineMs}, and
+ * once the last good read is older than {@link flagMaxAgeMs}, the answer is
+ * off.
+ *
+ * So an isolate that keeps serving documents stops acting on a switch that
+ * was turned off within {@link flagTtlMs} plus {@link flagReadDeadlineMs},
+ * whether the next read answers, fails or hangs.
  */
 const flagTtlMs = 30_000
+/**
+ * A read still unanswered after this long counts as failed until a read
+ * lands. Without it an isolate whose reads hang would keep its previous
+ * answer for {@link flagMaxAgeMs}.
+ */
+const flagReadDeadlineMs = 10_000
 /**
  * A value this old is no longer trusted. An isolate that served no document
  * for this long could otherwise act once more on a switch that has since
@@ -30,6 +41,11 @@ type FlagState = {
 	valueAt: number
 	/** When the latest read started; 0 before the first. */
 	startedAt: number
+	/**
+	 * When the oldest read started since the last one that set the flag; 0
+	 * while none is out. A replacement for a hung read does not move it.
+	 */
+	pendingSince: number
 	/** Identity of the latest read; an older one that settles is ignored. */
 	latest: object | null
 }
@@ -38,6 +54,7 @@ const flag = isolateState<FlagState>(() => ({
 	value: null,
 	valueAt: 0,
 	startedAt: 0,
+	pendingSince: 0,
 	latest: null,
 }))
 
@@ -48,6 +65,7 @@ function readFlag(db: FlagDatabase): Promise<void> {
 	const state = flag.current
 	const startedAt = Date.now()
 	state.startedAt = startedAt
+	if (state.pendingSince === 0) state.pendingSince = startedAt
 	const read = {}
 	state.latest = read
 	return (async () => {
@@ -80,6 +98,7 @@ function readFlag(db: FlagDatabase): Promise<void> {
 		if (state.latest !== read) return
 		state.value = value
 		state.valueAt = startedAt
+		state.pendingSince = 0
 	})()
 }
 
@@ -107,6 +126,15 @@ export function anonymousHtmlStaleRefreshEnabled(
 	}
 	const value = state.value
 	if (!value?.enabled || now - state.valueAt > flagMaxAgeMs) return false
+	// A read that has not answered in time is a failed read: off. The read
+	// just started above is inside its deadline, so an idle isolate answers
+	// from its last good value while that read is out.
+	if (
+		state.pendingSince !== 0 &&
+		now - state.pendingSince > flagReadDeadlineMs
+	) {
+		return false
+	}
 	if (value.percent === null) return true
 	const { pathname } = new URL(request.url)
 	return (

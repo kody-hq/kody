@@ -589,6 +589,59 @@ test('a refresh that finishes without a storeable page removes the stale copy, a
 	)
 })
 
+test('a refresh that finishes without a storeable page leaves a newer copy stored meanwhile', async () => {
+	const advance = freezeClock()
+	const url = `https://test.kody.dev/pricing?newer=${crypto.randomUUID()}`
+	const first = await visit(new Request(url), () => htmlFor('marketing', 'old'))
+	const oldRenderedAt = (await first.entry())?.headers.get('X-Kody-Rendered-At')
+
+	// The last second of the stale window: a visitor gets the old copy and a
+	// background render starts, which is slow and ends in an error page.
+	advance(119)
+	let finishRefresh = () => {}
+	const refreshHeld = new Promise<void>((resolve) => {
+		finishRefresh = resolve
+	})
+	const stale = await visit(
+		new Request(url),
+		async () => {
+			await refreshHeld
+			return new Response('<html>down</html>', {
+				status: 500,
+				headers: { 'Content-Type': 'text/html; charset=utf-8' },
+			})
+		},
+		{ settle: false },
+	)
+	expect(stale.lookup).toBe('STALE')
+	await renderStarted()
+	expect(stale.refreshRequests).toHaveLength(1)
+
+	// The window ends while it renders: the next visitor waits for a render
+	// of their own, and that one is stored.
+	advance(2)
+	const miss = await visit(new Request(url), () =>
+		htmlFor('marketing', 'newer'),
+	)
+	expect(miss.lookup).toBe('MISS')
+	const newerRenderedAt = (await first.entry())?.headers.get(
+		'X-Kody-Rendered-At',
+	)
+	expect(newerRenderedAt).toBeTruthy()
+	expect(newerRenderedAt).not.toBe(oldRenderedAt)
+
+	// The refresh fails only now. It set out to replace the old copy, so the
+	// newer one stays and the next visitor does not wait.
+	finishRefresh()
+	await stale.settled
+	const kept = await first.entry()
+	expect(kept?.headers.get('X-Kody-Rendered-At')).toBe(newerRenderedAt)
+	await kept?.body?.cancel()
+	const next = await visit(new Request(url), neverRendered)
+	expect(next.lookup).toBe('HIT')
+	expect(next.text).toContain('newer')
+})
+
 test('a refresh that throws leaves the old copy to expire on its original schedule', async () => {
 	const advance = freezeClock()
 	const url = `https://test.kody.dev/pricing?threw=${crypto.randomUUID()}`

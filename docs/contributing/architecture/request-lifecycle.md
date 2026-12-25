@@ -181,18 +181,22 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
   a miss and the visitor waits for the render. The
   [`anonymous-html-stale-refresh`](./feature-flags.md) flag (default off) makes
   the Worker serve a shorter window itself, for marketing pages only. On: a copy
-  is stored for 120 seconds with its render time. Younger than 60 seconds it is
-  a `HIT`. From 60 to 120 seconds it is served at once as `X-Kody-Cache: STALE`
-  with `Cache-Control: private, no-store`, and one background render per isolate
+  is stored for 120 seconds with its render time, and its age counts from that
+  render whatever is read in between. Younger than 60 seconds it is a `HIT`.
+  From 60 to 120 seconds it is served at once as `X-Kody-Cache: STALE` with
+  `Cache-Control: private, no-store`, and one background render per isolate
   replaces it. Later it is a miss. `Age` reports the copy's age on both. The
   background render is a new `GET` for the same URL with none of the visitor's
   headers, run through `handleRequest`, and it stores under the same rules as a
   miss. A render that finishes without storing (an error page, a redirect, a
   cookie, a truncated body) deletes the stale copy, so the next visitor gets a
-  render of their own; one that throws or hangs leaves the copy to run out its
-  120 seconds. The Worker version in the key keeps a stale copy from crossing a
-  deploy. Off: the store and the lookup are the ones from before the window
-  existed, and a copy stored while the flag was on is a miss after 60 seconds.
+  render of their own. It deletes only the copy it set out to replace: it reads
+  the entry again and leaves one with another render time, such as a copy a
+  visitor's miss stored meanwhile. A render that throws or hangs leaves the copy
+  to run out its 120 seconds. The Worker version in the key keeps a stale copy
+  from crossing a deploy. Off: the store and the lookup are the ones from before
+  the window existed, and a copy stored while the flag was on is a miss after 60
+  seconds.
 - Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
   bypasses the store, because workerd honors SWR and persists `caches.default`
   under `.wrangler/state`, replaying stale pages for minutes; `workers-unit`

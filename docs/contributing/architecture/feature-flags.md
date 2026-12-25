@@ -195,23 +195,29 @@ Anonymous pages answer without a database read, so
 `app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row
 only, in the background, at most once every 30 seconds in each isolate, started
 by a document request. Audience and user or org overrides never apply. A rollout
-percent selects pages by path, so a page is in or out for every visitor. Until
-the first read lands, after a failed read, and when the last good read is over 5
-minutes old, it is off.
+percent selects pages by path, so a page is in or out for every visitor. It is
+off until the first read lands, after a failed read, while a read has gone
+unanswered for over 10 seconds, and when the last good read is over 5 minutes
+old.
 
 - Try on some pages:
   `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: true, rolloutPercent: 10 })`.
 - Turn on: the same call without `rolloutPercent`.
 - Roll back:
   `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
-  An isolate that is serving pages stops within 30 seconds. An idle one answers
-  the old way only until the read its next document request starts has landed,
-  and never later than 5 minutes after the switch. From then on a copy older
-  than 60 seconds is a miss, including copies stored while the flag was on.
+  An isolate that is serving pages stops within 40 seconds: it starts a read at
+  most 30 seconds after the last one, and a read that fails, or has not answered
+  after 10 seconds, means off. An idle one answers the old way only until the
+  read its next document request starts has landed or has been out for 10
+  seconds, and never later than 5 minutes after the switch. From then on a copy
+  older than 60 seconds is a miss, including copies stored while the flag was
+  on.
 
 Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
-`MISS` for visits 60 to 120 seconds after the last one in the same location.
-Watch for `serve-anonymous-html-from-cache-refresh` errors.
+`MISS` for a visit that arrives 60 to 120 seconds after the copy was rendered,
+by a visitor's miss or a background render, in the same location. A hit does not
+restart that window: after a render at 0 seconds and a hit at 59, a visit at 125
+is a `MISS`. Watch for `serve-anonymous-html-from-cache-refresh` errors.
 
 ## Success metrics
 

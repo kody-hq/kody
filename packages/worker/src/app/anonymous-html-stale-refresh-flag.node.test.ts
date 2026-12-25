@@ -133,36 +133,74 @@ test('a failed read turns the flag off', async () => {
 	expect(warn).toHaveBeenCalledTimes(1)
 })
 
-test('reads that never settle are started again, and an answer older than 5 minutes is off', async () => {
+test('a read that hangs turns the flag off after 10 seconds, so a rollback reaches a serving isolate within 40', async () => {
 	const db = flagDatabase()
 	anonymousHtmlStaleRefreshEnabled(db.env, page())
 	await settled()
 	db.reads[0]!.land({ enabled: 1, rollout_percent: null })
 	await settled()
 
-	// Every later read hangs, as one does when Workers drops it.
-	advance(31)
-	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(true)
-	advance(31)
-	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(true)
+	// The switch is turned off right after that read. The isolate keeps
+	// serving; its next read starts 30 seconds later and never answers.
+	let onForSeconds = 0
+	for (let second = 1; second <= 60; second += 1) {
+		advance(1)
+		if (anonymousHtmlStaleRefreshEnabled(db.env, page())) onForSeconds = second
+	}
+	await settled()
+	// The read started at second 31; ten seconds later the answer is off.
+	expect(onForSeconds).toBe(41)
+	// It is started again every 30 seconds, and stays off while none lands.
+	expect(db.reads).toHaveLength(2)
+	advance(5)
+	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(false)
 	await settled()
 	expect(db.reads).toHaveLength(3)
 
-	// An isolate that sat idle keeps its last good answer for 5 minutes only.
-	advance(237)
-	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(true)
-	advance(2)
-	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(false)
-
 	// A hung read that settles after its replacement does not set the flag.
-	await settled()
-	const latest = db.reads.length - 1
 	db.reads[1]!.land({ enabled: 1, rollout_percent: null })
 	await settled()
 	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(false)
-	db.reads[latest]!.land({ enabled: 1, rollout_percent: null })
+	// The latest one does, and the flag answers again.
+	db.reads[2]!.land({ enabled: 1, rollout_percent: null })
 	await settled()
 	expect(anonymousHtmlStaleRefreshEnabled(db.env, page())).toBe(true)
+})
+
+test('an idle isolate answers from its last good read while the next one is out, for 5 minutes at most', async () => {
+	const visitAfterIdle = async (idleSeconds: number) => {
+		resetIsolateState()
+		const db = flagDatabase()
+		anonymousHtmlStaleRefreshEnabled(db.env, page())
+		await settled()
+		db.reads[0]!.land({ enabled: 1, rollout_percent: null })
+		await settled()
+		advance(idleSeconds)
+		const first = anonymousHtmlStaleRefreshEnabled(db.env, page())
+		await settled()
+		expect(db.reads).toHaveLength(2)
+		return { db, first }
+	}
+
+	// Visits a little over a minute apart keep their answer between reads.
+	const minute = await visitAfterIdle(70)
+	expect(minute.first).toBe(true)
+	minute.db.reads[1]!.land({ enabled: 0, rollout_percent: null })
+	await settled()
+	expect(anonymousHtmlStaleRefreshEnabled(minute.db.env, page())).toBe(false)
+
+	// The read that visit started is dropped by Workers and never answers:
+	// the next visit is off, and on again once a read lands.
+	const dropped = await visitAfterIdle(70)
+	advance(70)
+	expect(anonymousHtmlStaleRefreshEnabled(dropped.db.env, page())).toBe(false)
+	await settled()
+	dropped.db.reads[2]!.land({ enabled: 1, rollout_percent: null })
+	await settled()
+	expect(anonymousHtmlStaleRefreshEnabled(dropped.db.env, page())).toBe(true)
+
+	expect((await visitAfterIdle(300)).first).toBe(true)
+	expect((await visitAfterIdle(301)).first).toBe(false)
 })
 
 test('a rollout percent selects pages by path, the same for every visitor and query string', async () => {

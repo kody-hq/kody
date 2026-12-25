@@ -153,7 +153,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-02-15',
 		defaultEnabled: false,
 		description:
-			'An anonymous visitor to a marketing page (home, pricing, docs, blog, /community, login, signup, llms.txt) whose cached copy is 60 to 120 seconds old gets that copy at once while one background render replaces it. Off (the default): a copy older than 60 seconds is rendered again while the visitor waits, as before. Profile and package pages are never served stale. Only the global switch and rollout percent apply (the percent selects pages by path; audience and per-user or per-org overrides are ignored). A change takes up to 30 seconds to reach a Worker instance that is serving pages.',
+			'An anonymous visitor to a marketing page (home, pricing, docs, blog, /community, login, signup, llms.txt) whose cached copy is 60 to 120 seconds old gets that copy at once while one background render replaces it. Off (the default): a copy older than 60 seconds is rendered again while the visitor waits, as before. Profile and package pages are never served stale. Only the global switch and rollout percent apply (the percent selects pages by path; audience and per-user or per-org overrides are ignored). A change reaches a Worker instance that is serving pages within 40 seconds: it reads the flag every 30 seconds, and a read that fails or takes longer than 10 seconds counts as off.',
 		// Intentionally no successMetric: judged by the `X-Kody-Cache` response
 		// header of anonymous page loads, which no usage event stream records.
 	},

@@ -40,10 +40,11 @@ const renderedAtStorageHeader = 'X-Kody-Rendered-At'
 const anonymousHtmlFreshSeconds = 60
 /**
  * Seconds past the fresh minute a marketing copy may still be served while
- * it is replaced, so no copy is served older than two minutes. The pattern
+ * it is replaced, so no copy is served older than two minutes. The window
+ * counts from the copy's render and a hit does not restart it. The pattern
  * this answers is one visit per page and location a little over a minute
- * after the last (measured at 70 seconds); every gap from 60 to 120 seconds
- * is covered. The policy header declares 300. Nothing measured needs more
+ * after the one that rendered the copy (measured at 70 seconds); every such
+ * gap from 60 to 120 seconds is covered. The policy header declares 300. Nothing measured needs more
  * than this, and a shorter window is a fresher page.
  */
 const anonymousHtmlStaleSeconds = 60
@@ -106,12 +107,16 @@ function buildAnonymousHtmlRefreshRequest(request: Request) {
  * response that sets a cookie or is no longer public, a truncated body)
  * removes the stale entry: the page may have changed for good, so the next
  * visitor gets a render of their own, as they would have without the stale
- * window. A render that throws or never settles proves nothing and leaves
- * the entry to run out its original lifetime.
+ * window. Only the copy this refresh set out to replace is removed
+ * ({@link deleteAnonymousHtmlRenderedAt}). A render that throws or never
+ * settles proves nothing and leaves the entry to run out its original
+ * lifetime.
  */
 function refreshStaleAnonymousHtml(
 	cache: Cache,
 	cacheKey: Request,
+	/** The stored render time of the stale copy being replaced. */
+	staleRenderedAt: string,
 	request: Request,
 	render: (request: Request) => Promise<unknown>,
 ): Promise<void> | undefined {
@@ -140,7 +145,9 @@ function refreshStaleAnonymousHtml(
 			await refreshStorage.run(refresh, () =>
 				render(buildAnonymousHtmlRefreshRequest(request)),
 			)
-			if (!refresh.stored) await cache.delete(cacheKey)
+			if (!refresh.stored) {
+				await deleteAnonymousHtmlRenderedAt(cache, cacheKey, staleRenderedAt)
+			}
 		} catch (error) {
 			reportHandledError('serve-anonymous-html-from-cache-refresh', error)
 		} finally {
@@ -152,6 +159,31 @@ function refreshStaleAnonymousHtml(
 			}
 		}
 	})()
+}
+
+/**
+ * Remove the entry only while it is still the copy rendered at `renderedAt`.
+ * While a refresh renders, a visitor's miss (in this isolate once the stale
+ * window ends, or in another isolate of the same location at any time) or
+ * another isolate's refresh can store a newer copy under the same key, and
+ * that copy must outlive a refresh that failed to replace the older one.
+ *
+ * The Cache API has no conditional delete, so this reads the entry and then
+ * deletes it. A copy stored between those two calls is still removed; the
+ * cost is one render a visitor waits for, never a wrong page.
+ */
+async function deleteAnonymousHtmlRenderedAt(
+	cache: Cache,
+	cacheKey: Request,
+	renderedAt: string,
+) {
+	const current = await cache.match(cacheKey)
+	if (!current) return
+	// Only the headers are needed. Not awaited: nothing here depends on the
+	// body being released first.
+	void current.body?.cancel().catch(() => {})
+	if (current.headers.get(renderedAtStorageHeader) !== renderedAt) return
+	await cache.delete(cacheKey)
 }
 
 type AnonymousHtmlCacheEnv = {
@@ -336,7 +368,12 @@ async function storeCompleteAnonymousHtml(
 type AnonymousHtmlCacheEntryRead = {
 	lookup: 'HIT' | 'STALE'
 	/** Present on a copy stored with its render time. */
-	timed?: { ageSeconds: number; cacheControl: string }
+	timed?: {
+		ageSeconds: number
+		cacheControl: string
+		/** The stored render time, as written. */
+		renderedAt: string
+	}
 }
 
 /**
@@ -344,7 +381,7 @@ type AnonymousHtmlCacheEntryRead = {
  *
  * A plain copy (stored with the stale window off) is whatever the Cache API
  * still returns, as before the window existed. A timed copy answers to its
- * own render time: fresh for a minute, then stale for the marketing window
+ * own render time, which no later hit moves: fresh for a minute, then stale for the marketing window
  * when `staleWindow` is on, then a miss. With the window off a timed copy
  * past its fresh minute is a miss, which is what ends stale serving when the
  * flag is turned off while such copies are still in the cache.
@@ -362,7 +399,7 @@ function readAnonymousHtmlCacheEntry(
 		return null
 	}
 	const ageSeconds = Math.max(0, Math.floor((Date.now() - renderedAt) / 1000))
-	const timed = { ageSeconds, cacheControl }
+	const timed = { ageSeconds, cacheControl, renderedAt: renderedAtHeader }
 	if (ageSeconds < anonymousHtmlFreshSeconds) return { lookup: 'HIT', timed }
 	const staleSeconds =
 		staleWindow && policy === 'marketing'
@@ -477,10 +514,11 @@ export async function serveAnonymousHtmlFromCache(
 			? readAnonymousHtmlCacheEntry(cached, options.policy, staleWindow)
 			: null
 		if (cached && entry) {
-			if (entry.lookup === 'STALE' && options.refresh) {
+			if (entry.lookup === 'STALE' && entry.timed && options.refresh) {
 				const refreshing = refreshStaleAnonymousHtml(
 					cache,
 					cacheKey,
+					entry.timed.renderedAt,
 					request,
 					options.refresh,
 				)
