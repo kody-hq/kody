@@ -118,6 +118,7 @@ import {
 	publishedPackageArtifactTargetsReusableForFiles,
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import { shouldBatchPublishBundleMessages } from '#worker/package-runtime/esbuild-message-batching-flag.ts'
 import type { PreparedKodyGraphCache } from '#worker/package-runtime/module-graph.ts'
 import {
 	buildPublishedPackageArtifactTargetBundle,
@@ -4216,6 +4217,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			undefined,
 			input.source.manifest_path,
 		)?.manifest
+		// Decided once for this target's build (see esbuild-message-batching.ts).
+		const batching = (await shouldBatchPublishBundleMessages({
+			env: this.env,
+			orgId: input.userId,
+		}))
+			? ({ batchEsbuildMessages: true } as const)
+			: {}
 		return await persistPublishedPackageArtifactTarget({
 			env: this.env,
 			userId: input.userId,
@@ -4233,6 +4241,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					rootPackageId: input.savedPackage.id,
 					cacheKey: null,
 					prepareCache,
+					...batching,
 				}),
 			buildAppClientBundle: async ({ entryPoint }) =>
 				await buildKodyAppClientBundle({
@@ -4240,6 +4249,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					sourceFiles: input.sourceFiles,
 					rootManifest,
 					entryPoint,
+					...batching,
 				}),
 			buildModuleBundle: async ({ entryPoint }) =>
 				await buildKodyModuleBundle({
@@ -4251,6 +4261,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					entryPoint,
 					rootPackageId: input.savedPackage.id,
 					prepareCache,
+					...batching,
 				}),
 			buildImportableModuleBundle: async ({ entryPoint }) =>
 				await buildKodyImportableModuleBundle({
@@ -4262,6 +4273,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					entryPoint,
 					rootPackageId: input.savedPackage.id,
 					prepareCache,
+					...batching,
 				}),
 		})
 	}
@@ -4297,6 +4309,14 @@ class RepoSessionBase extends DurableObject<Env> {
 			? readRootPackage(input.sourceFiles, undefined, input.manifestPath)
 					?.manifest
 			: undefined
+		// Decided once for these builders; each build they start is batched
+		// or not as a whole (see esbuild-message-batching.ts).
+		const batching = (await shouldBatchPublishBundleMessages({
+			env: this.env,
+			orgId: input.userId,
+		}))
+			? ({ batchEsbuildMessages: true } as const)
+			: {}
 		const shared = {
 			env: this.env,
 			baseUrl: input.baseUrl,
@@ -4309,6 +4329,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			onCredentialSourceFallback: input.onCredentialSourceFallback,
 			recordCredentialImports: true as const,
 			sharedModules: new Map() as SharedNpmModuleCache,
+			...batching,
 		}
 		return memoizePublishedPackageArtifactBuilders({
 			buildAppBundle: async ({ entryPoint }) =>
@@ -4319,6 +4340,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					sourceFiles: input.sourceFiles,
 					rootManifest,
 					entryPoint,
+					...batching,
 				}),
 			buildModuleBundle: async ({ entryPoint }) =>
 				await buildKodyModuleBundle({ ...shared, entryPoint }),

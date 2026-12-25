@@ -260,6 +260,17 @@ export const featureFlagDefinitions = [
 		// Server-Timing entry, which no usage event stream records.
 	},
 	{
+		key: 'publish-bundle-message-batching',
+		removeWhen:
+			'The `rebuild_ms` and `checks_bundle_ms` phase timings of package publishes stay lower for two weeks at 100 percent with no rise in publish build failures or artifact rebuilds; batch every bundler build and delete the flag and its read. Not before `execute-bundle-message-batching` is on for everyone.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'A package publish builds its artifacts, and a package check bundles its targets, with the messages of each build to the bundler delivered in batches from microtasks, not one timer each, so a build that reaches many files (npm packages above all) stops waiting between timers. The stored artifacts are the same bytes. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
+		// Intentionally no successMetric: judged by the publish phase timings
+		// in the publish result, which no usage event stream records.
+	},
+	{
 		key: 'capability-proxy-cpu-budget-enforce',
 		removeWhen:
 			'Remove after the proxy CPU policy decision and any rollout are complete (wi_ba579457583f427b).',
@@ -286,6 +297,9 @@ export const executeWarmBundlerPoolFlagKey =
 
 export const executeBundleMessageBatchingFlagKey =
 	'execute-bundle-message-batching' satisfies FeatureFlagKey
+
+export const publishBundleMessageBatchingFlagKey =
+	'publish-bundle-message-batching' satisfies FeatureFlagKey
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey

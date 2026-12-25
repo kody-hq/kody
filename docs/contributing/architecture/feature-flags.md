@@ -135,8 +135,8 @@ delivered in batches from microtasks
 (`package-runtime/esbuild-message-batching.ts`), not one `setTimeout` each. The
 built modules are the same bytes either way; only the waiting between messages
 goes. Off: the bundler calls `setTimeout` for every message. Other builds
-(publish, saved packages, an execute module with no npm import) never read the
-flag.
+(publish, saved packages, an execute module with no npm import) never read this
+flag; publish builds have `publish-bundle-message-batching`, below.
 
 It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
 global row that is off is off for every org, whatever its org overrides say;
@@ -177,6 +177,34 @@ What the flag promises:
 
 Judge it by the `bundle` entry of execute's `serverTiming` for calls with new
 source that import an npm package with many files (`date-fns`, `lodash-es`).
+
+**`publish-bundle-message-batching`** (default **off**). The same delivery for
+the builds of a package publish: the artifact builds of the publish rebuild
+(`RepoSession`'s `publishedPackageArtifactBuilders` and its one-target rebuild)
+and the bundle check (`validatePackageBundles`, which `packageCheck` and session
+publish run in `RepoSession` objects of their own). The stored artifacts are the
+same bytes either way. It is a flag of its own so that publish, which writes
+durable artifacts, can be turned on and off apart from execute; neither flag
+batches the other's builds. Evaluation, the 30 second cache, the read deadline
+and the promises above are those of `execute-bundle-message-batching`. The
+answer is read once for a set of builders or a chunk of check targets, and every
+build they start is batched or not as a whole. Builds that never read it: the
+publish builder the CLI runs (`publish-offload/builder-entry.ts`), a saved
+package's first build on a call, previews, jobs and the import probe.
+
+Each batched build has a queue and a turn timer of its own, so two builds that
+overlap in two Durable Objects of one isolate each deliver their messages from
+their own object.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "publish-bundle-message-batching", enabled: false })`.
+
+Judge it by `rebuild_ms` and `checks_bundle_ms` in the `phase_timings` of a
+publish result, for a package with npm dependencies, against the same publish
+from an org with the flag off.
 
 **`mcp-events-extension`** (default **off**,
 `defaultAudience: experiments_opt_in`;
