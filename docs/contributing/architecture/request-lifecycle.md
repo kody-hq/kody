@@ -315,9 +315,13 @@ throws `McpCallerError` for a path missing at the restore commit;
 [MCP observability](../../../packages/worker/src/mcp/observability.ts)
 classifies it by error name rather than matching the restore message.
 
-Auth denials are **not** `McpCallerError`: `/mcp` rejects anonymous callers
-first, so a handler-level denial is a defect; attack visibility is the audit log
-([security](../security.md)).
+The
+[`/mcp` admission check](../../../packages/worker/src/mcp-auth.workers.test.ts)
+rejects anonymous protocol requests before dispatch. A permission refusal during
+dispatch can be an
+[`AuthorizationError`](../../../packages/worker/src/authorization/authorize.ts),
+a `McpCallerError` subclass with its own
+[Open API mapping](../../../packages/worker/src/open-api/errors.ts).
 
 ### Workers native tracing (OpenTelemetry)
 
@@ -368,12 +372,12 @@ is set and production deploys pass
 `--outdir` against the config directory, so sibling maps land in
 `packages/platform-worker/.wrangler/sentry-bundle` and
 `packages/runtime-worker/.wrangler/sentry-bundle`; origin maps come from
-`vite build` (`dist/ssr`, `dist/client`). Laptop `npm run deploy` is
+`vite build` (`dist/ssr`, `dist/client`). Laptop `pnpm run deploy` is
 origin-only.
 
 For Sentry symbolication
 ([guide](https://docs.sentry.io/platforms/javascript/guides/cloudflare/sourcemaps/)):
 GitHub repo variables `SENTRY_ORG`, `SENTRY_PROJECT` and secret
 `SENTRY_AUTH_TOKEN` (release upload scopes); CI then runs
-`npm run sentry:upload-sourcemaps` after deploy with release `APP_COMMIT_SHA`.
+`pnpm run sentry:upload-sourcemaps` after deploy with release `APP_COMMIT_SHA`.
 Sibling-only deploys upload existing worker bundles and skip client maps.

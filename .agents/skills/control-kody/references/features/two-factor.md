@@ -5,8 +5,8 @@
 Signed-in local user:
 
 ```bash
-npm run control-kody -- login
-npm run control-kody -- request GET /account/two-factor --contains 'Two-factor'
+pnpm run control-kody login
+pnpm run control-kody request GET /account/two-factor --contains 'Two-factor'
 ```
 
 ## Assert

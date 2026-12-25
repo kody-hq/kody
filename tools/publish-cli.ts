@@ -2,6 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { devRuntimeContractTag } from '../packages/cli/src/dev/runtime-contract.ts'
 import {
 	clientReleaseIntents,
@@ -59,20 +60,17 @@ type NpmVersion = {
 
 function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 	const spec = `${name}@${version}`
-	const result = spawnSync(
-		'npm',
-		[
-			'view',
-			spec,
-			'version',
-			'gitHead',
-			'dist',
-			'--json',
-			'--prefer-online',
-			'--loglevel=silent',
-		],
-		{ cwd: repoRoot, encoding: 'utf8' },
-	)
+	const { args, cwd } = npmWorkspaceInvocation([
+		'view',
+		spec,
+		'version',
+		'gitHead',
+		'dist',
+		'--json',
+		'--prefer-online',
+		'--loglevel=silent',
+	])
+	const result = spawnSync('npm', args, { cwd, encoding: 'utf8' })
 	if (result.error) throw result.error
 	type Metadata = {
 		version?: string
@@ -175,11 +173,46 @@ function latestCliTag(dryRun: boolean) {
 		: { name: ensureBaselineTag(dryRun), version: cliBaselineVersion }
 }
 
-function runNpm(args: Array<string>): Promise<void> {
+/**
+ * The repo uses pnpm workspaces and enforces `devEngines.packageManager = pnpm`
+ * at the root, so npm 11 has no `-w` and rejects any command run at the repo
+ * root (`EBADDEVENGINES`). Package-scoped commands (`-w <name>`) run in that
+ * package's directory, and registry-only commands (`view`, `dist-tag`) run from
+ * `tmpdir()`.
+ */
+function workspaceDir(name: string) {
+	const config = parseYaml(
+		readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8'),
+	) as { packages?: Array<string> }
+	for (const dir of config.packages ?? []) {
+		if (dir.includes('*')) continue
+		try {
+			const manifest = JSON.parse(
+				readFileSync(join(repoRoot, dir, 'package.json'), 'utf8'),
+			) as { name?: string }
+			if (manifest.name === name) return join(repoRoot, dir)
+		} catch {}
+	}
+	throw new Error(`No workspace package named ${name}.`)
+}
+
+export function npmWorkspaceInvocation(args: Array<string>) {
+	const flag = args.indexOf('-w')
+	if (flag === -1) return { args, cwd: tmpdir() }
+	const name = args[flag + 1]
+	if (!name) throw new Error(`npm ${args.join(' ')} names no workspace.`)
+	return {
+		args: [...args.slice(0, flag), ...args.slice(flag + 2)],
+		cwd: workspaceDir(name),
+	}
+}
+
+function runNpm(input: Array<string>): Promise<void> {
+	const { args, cwd } = npmWorkspaceInvocation(input)
 	return new Promise((resolve, reject) => {
 		const capture = args[0] === 'publish'
 		const child = spawn('npm', args, {
-			cwd: repoRoot,
+			cwd,
 			stdio: capture ? ['inherit', 'pipe', 'pipe'] : 'inherit',
 		})
 		let stdout = ''
@@ -498,16 +531,8 @@ async function decideRelease({
 		const packed = JSON.parse(
 			execFileSync(
 				'npm',
-				[
-					'pack',
-					'-w',
-					name,
-					'--ignore-scripts',
-					'--json',
-					'--pack-destination',
-					packDir,
-				],
-				{ cwd: repoRoot, encoding: 'utf8' },
+				['pack', '--ignore-scripts', '--json', '--pack-destination', packDir],
+				{ cwd: workspaceDir(name), encoding: 'utf8' },
 			),
 		) as Array<{ filename: string }>
 		const filename = packed[0]?.filename

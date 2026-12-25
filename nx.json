@@ -7,7 +7,7 @@
 	"namedInputs": {
 		"sharedGlobals": [
 			"{workspaceRoot}/package.json",
-			"{workspaceRoot}/package-lock.json",
+			"{workspaceRoot}/pnpm-lock.yaml",
 			"{workspaceRoot}/tsconfig*.json"
 		],
 		"default": ["{projectRoot}/**/*", "sharedGlobals"],

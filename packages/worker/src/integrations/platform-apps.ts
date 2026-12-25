@@ -58,10 +58,9 @@ type PlatformOauthAppVisibility =
  * The client secret is stored encrypted in `platform_oauth_apps` and is
  * deliberately outside the user secret store: no `{{secret:...}}` placeholder
  * can reference it, so sandboxed code has no resolution path to the shared
- * credential. `getPlatformOauthAppClientSecret` is the only decrypt accessor;
- * its callers are host-side token exchange, refresh and provider-required
- * revocation on disconnect. Never expose the
- * decrypted value in capability outputs, loader payloads, or logs.
+ * credential. Host-side exchange, refresh and configured revocation read it
+ * via `getPlatformOauthAppClientSecret`. App renames decrypt it to re-encrypt
+ * it under the new slug. Never expose it in outputs, loader payloads, or logs.
  */
 export type PlatformOauthApp = {
 	slug: string
@@ -693,8 +692,8 @@ export async function countConnectionsForPlatformApp(input: {
 }
 
 /**
- * Only decrypt path for host-side exchange, refresh and provider-required
- * revocation. Never place the value in a response, capability output or log.
+ * Decrypts the secret for host-side exchange, refresh and configured revocation.
+ * Never place the value in a response, capability output or log.
  */
 export async function getPlatformOauthAppClientSecret(input: {
 	db: D1Database

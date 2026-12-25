@@ -2,7 +2,7 @@
  * Regenerate browser-tab favicons from the mark path helpers:
  * transparent edge-to-edge SVG, light/dark PNGs, and a multi-size ICO.
  *
- * Usage: `npx tsx tools/generate-tab-favicons.ts`
+ * Usage: `pnpm exec tsx tools/generate-tab-favicons.ts`
  */
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'

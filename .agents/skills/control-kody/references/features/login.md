@@ -5,9 +5,9 @@
 Use the [seed login](./README.md#seed-users) for the target origin.
 
 ```bash
-npm run control-kody -- login
-npm run control-kody -- request GET /session --contains '"email"'
-npm run control-kody -- request GET /login --skip-login --contains 'Sign in'
+pnpm run control-kody login
+pnpm run control-kody request GET /session --contains '"email"'
+pnpm run control-kody request GET /login --skip-login --contains 'Sign in'
 ```
 
 ## Assert
@@ -27,7 +27,7 @@ the anti-phishing line, then picks Approve or Deny.
 ```bash
 curl -s -X POST "$ORIGIN/oauth/device_authorization" \
   -d client_id="$ORIGIN/oauth/cli-client-metadata.json" -d scope='openid profile email'
-npm run control-kody -- request GET '/device?user_code=BCDF-GHJK' --contains 'Approve this device?'
+pnpm run control-kody request GET '/device?user_code=BCDF-GHJK' --contains 'Approve this device?'
 ```
 
 - Anonymous `/device` shows "Sign in to continue" with `redirectTo` back.

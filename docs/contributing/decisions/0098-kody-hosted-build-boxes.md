@@ -42,9 +42,10 @@ Kent decided on 2026-11-06:
 
 - Packages without a build step see no change in behavior or cost.
 - The box gets no Kody secrets or package credentials, a committed lockfile with
-  `npm ci`, outbound network limited to the package registry, and hard time and
-  memory caps. Kody's manifest, identity, and size checks still run. Kody does
-  not rebuild an uploaded build (the sample rebuild was removed).
+  `pnpm install --frozen-lockfile`, outbound network limited to the package
+  registry, and hard time and memory caps. Kody's manifest, identity, and size
+  checks still run. Kody does not rebuild an uploaded build (the sample rebuild
+  was removed).
 - Kody pays for box time it then bills; build-cache hits on an unchanged source
   and lockfile hash cost nothing.
 - **Revisit if** box cost or abuse outgrows the credit price, a community

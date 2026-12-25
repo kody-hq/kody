@@ -46,7 +46,7 @@ plus lexical), and its `Capability[]`.
    [`capability-manifest-module.ts`](../../packages/worker/src/capability-manifest-module.ts)
    loads the slices, and
    [`generated-capability-manifest.d.ts`](../../packages/worker/src/generated-capability-manifest.d.ts)
-   declares their module exports. Run `npm run capabilities:manifest` after any
+   declares their module exports. Run `pnpm run capabilities:manifest` after any
    builtin change; `capability-manifest.node.test.ts` fails on drift.
 
 5. **`registry.ts`**: `getStaticCapabilityIndexRegistry()` memoizes the index
@@ -268,7 +268,7 @@ domain when it fits; add one for a new system boundary (`calendar/`, `email/`,
    and the origin, platform and runtime Wrangler module allowlists. Add its
    filename to `committedGeneratedEsModuleNames` in
    [`tools/worker-additional-module-allowlist.ts`](../../tools/worker-additional-module-allowlist.ts)
-   and run `npm run capabilities:manifest`.
+   and run `pnpm run capabilities:manifest`.
 5. Add the implementation module to the coverage map in
    [`builtin-domains-lazy.node.test.ts`](../../packages/worker/src/mcp/capabilities/builtin-domains-lazy.node.test.ts).
 
@@ -280,7 +280,7 @@ Routine additions never edit `registry.ts`.
    `defineDomainCapability(capabilityDomainNames.<domain>, { ... })`, with
    `tags` / `keywords` when they help search.
 2. Add it to `capabilities: [...]` in `domain.ts` and run
-   `npm run capabilities:manifest`.
+   `pnpm run capabilities:manifest`.
 3. Test beside the implementation ([Testing](#testing)).
 4. Name, description, keyword or schema changes refresh builtin vectors on
    production deploy via `POST /__maintenance/reindex-capabilities`

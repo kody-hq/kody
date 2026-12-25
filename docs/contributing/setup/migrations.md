@@ -5,13 +5,13 @@ Naming, ledger rules, and what not to edit after a migration lands. See the
 in [Seed test account](./seeding.md).
 
 - New migration files live in `packages/worker/migrations/` and are applied in
-  lexicographic filename order by Wrangler (`npm run migrate:local`,
+  lexicographic filename order by Wrangler (`pnpm run migrate:local`,
   `migrate:e2e`, and the documented `d1 migrations apply APP_DB --remote`
   invocations in [Seed test account](./seeding.md)).
 - Name new files `NNNN-kebab-case-description.sql` (four-digit prefix, hyphen,
   kebab-case slug). Pick the next prefix as `(max numeric prefix) + 1`,
   zero-padded to four digits (for example, if the highest prefix is `0075`, use
-  `0076-my-change.sql`). `npm run migrations:check` prints that prefix. When
+  `0076-my-change.sql`). `pnpm run migrations:check` prints that prefix. When
   `GH_TOKEN` or `GITHUB_TOKEN` is set, or the `gh` CLI is logged in, it also
   lists prefixes claimed by other open pull requests against the base branch
   (`GITHUB_BASE_REF`, otherwise `main`) and prints the lowest prefix that is
@@ -49,7 +49,7 @@ in [Seed test account](./seeding.md).
   `tools/migration-repairs.json` (`filename`, `fromSha256`, `toSha256`,
   `reason`). That allowlist is one-shot per exact rewrite; remove the entry
   after the repair lands on `main` if you want a tidy tree.
-- `npm run migrations:check` (also run by `npm run validate`, and by the
+- `pnpm run migrations:check` (also run by `pnpm run validate`, and by the
   pre-commit hook when the staged diff is not docs-only) enforces the naming
   rules above against the checked-in, append-only `tools/migration-ledger/`
   directory: one `<migration>.sql.sha256` file per migration holding its SHA-256

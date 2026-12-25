@@ -35,10 +35,10 @@ export async function checkStartRouteTree() {
 	const drift = startRouteTreeDrift(committed, generated)
 	if (!drift) return
 	console.error(
-		`${startRouteTreePath} does not match \`npm run routes:generate\`.`,
+		`${startRouteTreePath} does not match \`pnpm run routes:generate\`.`,
 	)
 	console.error(
-		'Run `npm run routes:generate` and commit that file. Do not hand-edit it.',
+		'Run `pnpm run routes:generate` and commit that file. Do not hand-edit it.',
 	)
 	for (const sample of drift) console.error(sample)
 	process.exitCode = 1

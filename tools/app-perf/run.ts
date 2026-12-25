@@ -30,7 +30,7 @@ import {
 } from './round-trip-budget.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const usage = `Usage: npm run app-perf -- <command> [options]
+const usage = `Usage: pnpm run app-perf <command> [options]
 
   ssr       Binding round trips, sequential depth, and repeats per document request
             --org <slug> [--package <org>/<name>] [--routes <file>] [--out <file>]
@@ -583,7 +583,7 @@ async function bundle(argv: Array<string>) {
 		.sort((a, b) => b[1].length - a[1].length)[0]?.[0]
 	if (!entry)
 		throw new Error(
-			`No index-*.js entry in ${values.assets}. Run npm run build.`,
+			`No index-*.js entry in ${values.assets}. Run pnpm run build.`,
 		)
 	const kb = (bytes: number) => (bytes / 1024).toFixed(1).padStart(7)
 	const largest = (chunks: Iterable<string>, count: number) =>
