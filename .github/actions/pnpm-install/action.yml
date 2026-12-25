@@ -1,0 +1,60 @@
+name: 📥 pnpm install
+description: >-
+  Installs the pnpm version root package.json pins in packageManager, restores
+  the pnpm store from the Actions cache (keyed on pnpm-lock.yaml), and runs pnpm
+  install --frozen-lockfile. pnpm links node_modules from the store, so a warm
+  store makes the install mostly linking. Run after actions/checkout and
+  actions/setup-node.
+
+inputs:
+  cache:
+    description: >-
+      Restore and save the pnpm store in the Actions cache. Skipped when
+      VALIDATE_NO_CACHE is true.
+    required: false
+    default: 'true'
+  retry:
+    description: >-
+      Run pnpm install through tools/ci/pnpm-install-with-retry.ts so registry
+      transport blips retry. Lockfile and engine errors stay terminal.
+    required: false
+    default: 'false'
+  args:
+    description: Extra pnpm install flags, such as --ignore-scripts.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: 🔑 pnpm store cache mode
+      id: mode
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+      run: |
+        if [ "$CACHE" = true ] && [ "${VALIDATE_NO_CACHE:-false}" != true ]; then
+          echo "cache=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "cache=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: 📦 Setup pnpm
+      uses: pnpm/action-setup@v6.1.1
+      with:
+        cache: ${{ steps.mode.outputs.cache }}
+
+    - name: 📥 pnpm install
+      shell: bash
+      env:
+        RETRY: ${{ inputs.retry }}
+        ARGS: ${{ inputs.args }}
+      # ARGS holds fixed flags from workflow files, never user input.
+      run: |
+        if [ "$RETRY" = true ]; then
+          # shellcheck disable=SC2086
+          node tools/ci/pnpm-install-with-retry.ts $ARGS
+        else
+          # shellcheck disable=SC2086
+          pnpm install --frozen-lockfile $ARGS
+        fi

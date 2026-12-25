@@ -33,6 +33,8 @@ const OTHER_ACCOUNT_FORK_TOOLTIP =
 	'This was built by another user. Verify it before using.'
 const READABLE_PACKAGE_FORK_TOOLTIP =
 	'Fork the source into your own Kody. It runs and bills there, and gives you no new access to this package.'
+const OWN_PACKAGE_FORK_TOOLTIP =
+	'Make a separate copy of this package in one of your workspaces.'
 const FORK_LABEL = 'Fork'
 const OPEN_FORK_LABEL = 'Open fork'
 const COPY_SETUP_PROMPT_LABEL = 'Copy setup prompt'
@@ -77,7 +79,9 @@ export function renderPackageRepoActions(
 	if (!actions || !hasPackageRepoActions(actions)) return null
 	const install = actions.fork?.viewerInstall ?? null
 	const publishIsPrimary = Boolean(
-		actions.publishHref && !actions.packageAppHref && !actions.fork,
+		actions.publishHref &&
+		!actions.packageAppHref &&
+		(!actions.fork || actions.fork.viewerIsOwner),
 	)
 	return (
 		<>
@@ -226,9 +230,12 @@ function renderStatusControl(fork: PackageRepoForkAction) {
 		...fork,
 		icon: 'git-fork',
 		label: FORK_LABEL,
-		tooltip: fork.source
-			? READABLE_PACKAGE_FORK_TOOLTIP
-			: OTHER_ACCOUNT_FORK_TOOLTIP,
+		tooltip: fork.viewerIsOwner
+			? OWN_PACKAGE_FORK_TOOLTIP
+			: fork.source
+				? READABLE_PACKAGE_FORK_TOOLTIP
+				: OTHER_ACCOUNT_FORK_TOOLTIP,
+		primary: !fork.viewerIsOwner,
 	})
 }
 
@@ -280,6 +287,7 @@ function renderInstallControl(input: {
 	loginHref: string
 	trusted: boolean
 	listingId: string | null
+	primary: boolean
 }) {
 	return <InstallControl input={input} />
 }
@@ -294,6 +302,7 @@ function InstallControl({
 		loginHref: string
 		trusted: boolean
 		listingId: string | null
+		primary: boolean
 	}
 }) {
 	const install = useContext(PackageInstallContext) ?? emptyInstallContext
@@ -366,7 +375,7 @@ function InstallControl({
 				type="button"
 				{...shared}
 				aria-haspopup={install.choosesForkTarget ? 'dialog' : undefined}
-				variant="primary"
+				variant={input.primary ? 'primary' : 'secondary'}
 				css={packageActionCss}
 				disabled={spinning}
 				onClick={install.onInstall}

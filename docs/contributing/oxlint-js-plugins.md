@@ -50,5 +50,5 @@ Repo-wide syntactic bans that do not need a custom visitor live in the same
 config as built-in rules: `typescript/no-explicit-any` and
 `eslint/no-warning-comments` for `TODO` / `FIXME` / `HACK`. File-size allowlists
 and decorative comment banners stay a separate `validate` script
-(`npm run slop-ratchet:check`) because they are allowlist / inventory checks,
+(`pnpm run slop-ratchet:check`) because they are allowlist / inventory checks,
 not per-file lint rules.

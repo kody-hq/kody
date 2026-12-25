@@ -33,6 +33,11 @@ export type UserAvatarProps = {
 	 * silently loses to whatever is declared here.
 	 */
 	variant?: 'plain' | 'well' | 'tile'
+	/**
+	 * Use up to two letters or numbers when there is no photo.
+	 * Organization tiles sit in a column of similar shapes: Overland is OV.
+	 */
+	twoLetters?: boolean
 }
 
 function intrinsicUserAvatarSize(size: UserAvatarSize) {
@@ -69,14 +74,47 @@ function avatarFaceSizeCss(input: {
 	}
 }
 
+let graphemes: Intl.Segmenter | null | undefined
+
+function splitGraphemes(text: string) {
+	// Created on first use. Browsers without Segmenter split by character and
+	// its marks.
+	if (graphemes === undefined)
+		graphemes =
+			typeof Intl.Segmenter === 'function'
+				? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+				: null
+	return graphemes
+		? Array.from(graphemes.segment(text), (part) => part.segment)
+		: // Keep combining marks with the character before them.
+			(text.match(/\P{M}\p{M}*|\p{M}+/gu) ?? [])
+}
+
+/**
+ * Use the first grapheme of the trimmed name, or up to two letter or number
+ * graphemes for a tile. Without Intl.Segmenter, the fallback keeps combining
+ * marks with their base but can split compound emoji.
+ */
+export function avatarInitials(name: string, count: 1 | 2) {
+	const text = name.trim().normalize('NFC')
+	const parts =
+		count === 1
+			? splitGraphemes(text).slice(0, 1)
+			: splitGraphemes(text.replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
+					// A mark with no letter before it has nothing to attach to.
+					.filter((part) => /^[\p{L}\p{N}]/u.test(part))
+					.slice(0, 2)
+	return parts.join('').toUpperCase() || '?'
+}
+
 export function UserAvatar(props: UserAvatarProps) {
 	// Props must be read inside the render function so updates (for example
 	// the account page swapping the avatar after an upload) re-render.
 
 	const { displayName, avatarUrl, size, testId, variant } = props
-	const initial = displayName.trim().charAt(0).toUpperCase() || '?'
 	const well = variant === 'well'
 	const tile = variant === 'tile'
+	const initial = avatarInitials(displayName, props.twoLetters ? 2 : 1)
 	const intrinsic = intrinsicUserAvatarSize(size)
 	const sizeStyle = {
 		...avatarFaceSizeCss({ size, well }),
@@ -129,6 +167,7 @@ export function UserAvatar(props: UserAvatarProps) {
 				...initials,
 				fontFamily: well || tile ? typography.fontFamilyDisplay : undefined,
 				fontWeight: well || tile ? 700 : typography.fontWeight.semibold,
+				...(props.twoLetters && { fontSize: '13px', letterSpacing: '0.02em' }),
 				lineHeight: 1,
 				userSelect: 'none',
 			}}

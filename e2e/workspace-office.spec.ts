@@ -2949,7 +2949,7 @@ test('a live audience follows muted media and sees only the data it can read', a
 				.getByRole('button', { name: 'More actions', exact: true })
 				.click()
 			await page
-				.getByRole('button', { name: 'Details & permissions', exact: true })
+				.getByRole('menuitem', { name: 'Details & permissions', exact: true })
 				.click()
 			const dialog = page.getByRole('dialog')
 			await dialog
@@ -8981,7 +8981,7 @@ test('round trips a Page through Word and opens its print preview', async ({
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	const pendingWord = page.waitForEvent('download')
 	await page
-		.getByRole('button', { name: 'Download Word document', exact: true })
+		.getByRole('menuitem', { name: 'Download Word document', exact: true })
 		.click()
 	const wordDownload = await pendingWord
 	expect(wordDownload.suggestedFilename()).toMatch(/\.docx$/)
@@ -8997,7 +8997,7 @@ test('round trips a Page through Word and opens its print preview', async ({
 		await archive.file('word/_rels/document.xml.rels')?.async('string'),
 	).toContain('https://example.com/launch')
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
-	await page.getByRole('button', { name: 'Print page', exact: true }).click()
+	await page.getByRole('menuitem', { name: 'Print page', exact: true }).click()
 	const dialog = page.getByRole('dialog', { name: 'Print page', exact: true })
 	const paper = dialog.frameLocator('iframe[title="Page print preview"]')
 	await expect(paper.locator('main')).toContainText(
@@ -9052,7 +9052,7 @@ test('round trips a Page through Word and opens its print preview', async ({
 	const sourceUrl = page.url()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Import as Page', exact: true })
+		.getByRole('menuitem', { name: 'Import as Page', exact: true })
 		.click()
 	await expect(page).not.toHaveURL(sourceUrl)
 	await expect(editor).toContainText('Print the launch checklist.')
@@ -9105,7 +9105,7 @@ test('round trips a Page through Word and opens its print preview', async ({
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	const pendingReexport = page.waitForEvent('download')
 	await page
-		.getByRole('button', { name: 'Download Word document', exact: true })
+		.getByRole('menuitem', { name: 'Download Word document', exact: true })
 		.click()
 	const reexport = await JSZip.loadAsync(
 		await readFile(await (await pendingReexport).path()),
@@ -9158,7 +9158,7 @@ test('round trips Page pictures through Word', async ({
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	const pending = page.waitForEvent('download')
 	await page
-		.getByRole('button', { name: 'Download Word document', exact: true })
+		.getByRole('menuitem', { name: 'Download Word document', exact: true })
 		.click()
 	const { default: JSZip } = await import('jszip')
 	const archive = await JSZip.loadAsync(
@@ -9197,7 +9197,7 @@ test('round trips Page pictures through Word', async ({
 	).toBeVisible()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Import as Page', exact: true })
+		.getByRole('menuitem', { name: 'Import as Page', exact: true })
 		.click()
 	const editor = page.getByRole('textbox', {
 		name: 'Page content',
@@ -9214,7 +9214,7 @@ test('round trips Page pictures through Word', async ({
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	const pendingReexport = page.waitForEvent('download')
 	await page
-		.getByRole('button', { name: 'Download Word document', exact: true })
+		.getByRole('menuitem', { name: 'Download Word document', exact: true })
 		.click()
 	const reexport = await JSZip.loadAsync(
 		await readFile(await (await pendingReexport).path()),
@@ -9283,7 +9283,7 @@ test('imports a PowerPoint with media and notes', async ({
 	await expect(page).toHaveURL(/\?file=/)
 	const sourceUrl = page.url()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
-	await page.getByRole('button', { name: 'Import as presentation' }).click()
+	await page.getByRole('menuitem', { name: 'Import as presentation' }).click()
 	await expect(page).not.toHaveURL(sourceUrl)
 	await page.getByRole('button', { name: 'Slides', exact: true }).click()
 	const rail = page.getByRole('navigation', { name: 'Slides', exact: true })
@@ -9988,7 +9988,7 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	})
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Details & permissions', exact: true })
+		.getByRole('menuitem', { name: 'Details & permissions', exact: true })
 		.click()
 	const permissions = page.getByRole('dialog')
 	await permissions
@@ -10292,7 +10292,7 @@ test('imports Markdown as an editable Page', async ({
 	const sourceUrl = page.url()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Import as Page', exact: true })
+		.getByRole('menuitem', { name: 'Import as Page', exact: true })
 		.click()
 	await expect(page).not.toHaveURL(sourceUrl)
 	const editor = page.getByRole('textbox', {
@@ -10320,7 +10320,7 @@ test('imports Markdown as an editable Page', async ({
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	const wordDownload = page.waitForEvent('download')
 	await page
-		.getByRole('button', { name: 'Download Word document', exact: true })
+		.getByRole('menuitem', { name: 'Download Word document', exact: true })
 		.click()
 	const { default: JSZip } = await import('jszip')
 	const zip = await JSZip.loadAsync(
@@ -10330,7 +10330,7 @@ test('imports Markdown as an editable Page', async ({
 	expect(wordDocument).toMatch(/<w:ilvl w:val="1"\/>[^]*?Notify reviewers/)
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
 	await page
-		.getByRole('button', { name: 'Duplicate page content', exact: true })
+		.getByRole('menuitem', { name: 'Duplicate page content', exact: true })
 		.click()
 	await expect(page).not.toHaveURL(originalPageUrl)
 	await expect(

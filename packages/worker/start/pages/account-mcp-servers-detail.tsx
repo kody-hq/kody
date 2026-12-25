@@ -180,7 +180,7 @@ function McpServerUsageForm(props: {
 					data-testid="save-mcp-server-usage"
 					disabled={saving}
 					onClick={onSave}
-					variant="primary"
+					variant="secondary"
 					mobileFullWidth
 				>
 					{saving ? 'Saving…' : 'Save usage'}
@@ -244,6 +244,9 @@ export type McpServerDetailProps = {
 	/** The server's read-only view, where Close and Escape return. */
 	closeHref: string
 	deleteArmed: boolean
+	/** The remove request for this server is in flight. */
+	deleting: boolean
+	oauthClientSaving: boolean
 	onDeleteArm: () => void
 	onDeleteReset: () => void
 	onUsageDraftChange: (draft: McpServerUsageDraft) => void
@@ -321,6 +324,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		isMutating,
 		closeHref,
 		deleteArmed,
+		deleting,
+		oauthClientSaving,
 		onDeleteArm,
 		onDeleteReset,
 		onUsageDraftChange,
@@ -333,6 +338,13 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onOAuthClientRemove,
 	} = props
 	const host = hostFromUrl(server.url)
+	const needsAuthorization = Boolean(
+		server.authUrl && server.state === 'authenticating',
+	)
+	// One solid button per view: an Authorize or Approve step outranks Reconnect.
+	const stepIsPrimary =
+		needsAuthorization ||
+		Boolean(packageApproval && !packageApproval.alreadyGranted)
 	return (
 		<section aria-label={`${server.name} details`} css={recordBodyCss}>
 			<header
@@ -409,7 +421,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</div>
 			) : null}
 
-			{server.authUrl && server.state === 'authenticating' ? (
+			{server.authUrl && needsAuthorization ? (
 				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
 					<p css={{ margin: 0, color: colors.text }}>
 						Authorization needed. Approve access before this server&apos;s tools
@@ -486,6 +498,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				key={server.id}
 				server={server}
 				isMutating={isMutating}
+				saving={oauthClientSaving}
 				onSave={onOAuthClientSave}
 				onRemove={onOAuthClientRemove}
 			/>
@@ -495,7 +508,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					type="button"
 					disabled={isMutating}
 					onClick={onReconnect}
-					variant="primary"
+					variant={stepIsPrimary ? 'secondary' : 'primary'}
 					mobileFullWidth
 				>
 					Reconnect
@@ -523,13 +536,18 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					disabled={isMutating}
 					variant="danger"
 					mobileFullWidth
+					title={
+						deleteArmed
+							? `Click again to remove ${server.name}. Packages and agents lose its tools.`
+							: `Remove ${server.name} and its tools from this workspace.`
+					}
 					onBlur={onDeleteReset}
 					onClick={() => {
 						if (deleteArmed) onDelete()
 						else onDeleteArm()
 					}}
 				>
-					{deleteArmed ? 'Confirm remove' : 'Remove'}
+					{deleting ? 'Removing…' : deleteArmed ? 'Confirm remove' : 'Remove'}
 				</Button>
 				<RecordCloseAction href={closeHref} />
 			</div>

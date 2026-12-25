@@ -17,6 +17,7 @@ import { keyframes, type CSSObject } from '@emotion/react'
 import {
 	documentDeepLinkFocus,
 	recordHighlightMs,
+	revealCreateRecord,
 	revealDeepLinkedRecord,
 } from './record-deep-link.ts'
 import {
@@ -103,9 +104,23 @@ export type RecordTableColumn = {
 	primary?: boolean
 	/**
 	 * Column width, for example `'30%'`. The layout is fixed, so columns
-	 * without one share what is left evenly.
+	 * without one share what is left evenly. A `rem` width also replaces the
+	 * 10rem the column otherwise adds to the table's minimum width, so short
+	 * columns (a status, a duration) let a wide table fit without scrolling.
 	 */
 	width?: string
+}
+
+const defaultColumnMinRem = 10
+
+/** Below this the table scrolls sideways instead of squeezing its columns. */
+function tableMinWidthRem(columns: Array<Pick<RecordTableColumn, 'width'>>) {
+	let total = 0
+	for (const column of columns) {
+		const rem = /^(\d+(?:\.\d+)?)rem$/.exec(column.width ?? '')
+		total += rem ? Number(rem[1]) : defaultColumnMinRem
+	}
+	return Math.max(24, total)
 }
 
 export type RecordTableRow = {
@@ -233,6 +248,13 @@ type RecordTableProps = {
 	recordLoading?: boolean
 	emptyLabel?: string
 	emptyContent?: ReactNode
+	/**
+	 * The collection itself has nothing in it: no search, filter, view, or
+	 * page is hiding rows. With no rows the toolbar and count are then left
+	 * out, because a search box and "0 of 0 shown" over nothing only add
+	 * noise. Leave it false when any control could bring rows back.
+	 */
+	collectionEmpty?: boolean
 	/** Actions under the empty copy, e.g. the screen's create link. */
 	emptyAction?: Slot
 	/** Below the table, inside its pane: the infinite-list "Load more" control. */
@@ -371,6 +393,9 @@ const cardFallbackCss: CSSObject = {
 		alignItems: 'baseline',
 	},
 	'& td:not([data-label])::before': { content: 'none' },
+	// A draft row has a name and nothing else; a label with no value beside
+	// it is noise.
+	'& td[data-label]:empty': { display: 'none' },
 	'& td::before': {
 		content: 'attr(data-label)',
 		flex: 'none',
@@ -482,6 +507,10 @@ const primaryCellCss: CSSObject = {
 const rowLinkCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
+	// Bound the link to its cell so a clamped label inside it ellipsizes
+	// instead of painting over the next column.
+	maxWidth: '100%',
+	minWidth: 0,
 	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',
@@ -889,7 +918,7 @@ export function RecordTable(props: RecordTableProps) {
 				aria-rowcount={virtualMode ? rows.length + 1 : undefined}
 				css={[
 					tableCss,
-					!stacked && { minWidth: `${Math.max(24, columns.length * 10)}rem` },
+					!stacked && { minWidth: `${tableMinWidthRem(columns)}rem` },
 				]}
 			>
 				<thead>
@@ -1059,6 +1088,13 @@ export function RecordTable(props: RecordTableProps) {
 										key={`${row.id}-record`}
 										id={recordRowId}
 										data-record-row="true"
+										// The function itself, so the ref is stable and the form
+										// is revealed once, when it mounts.
+										ref={
+											row.id === recordTableCreateId
+												? revealCreateRecord
+												: undefined
+										}
 										css={recordRowCss}
 									>
 										<td colSpan={colSpan}>{props.record}</td>
@@ -1090,7 +1126,9 @@ export function RecordTable(props: RecordTableProps) {
 		 * With no rows there is nothing to export, hide, or stack. Without a
 		 * page toolbar the controls go; beside a page's own search they keep
 		 * their space, so a search with no matches does not widen the box
-		 * being typed into.
+		 * being typed into. A narrow toolbar with no search box has nothing to
+		 * protect, and there the reserved space strands the last filter on a
+		 * line of its own, so the controls collapse.
 		 */
 		const gridEmpty = !virtualMode && resolved.rows.length === 0
 		const emptyControlsCss = gridEmpty
@@ -1101,7 +1139,8 @@ export function RecordTable(props: RecordTableProps) {
 		// The count pushes the icons to the right edge. Without one, the first
 		// icon control does.
 		const iconGroupMargin = props.countLabel ? undefined : 'auto'
-		const controls =
+		const nothingToControl = Boolean(props.collectionEmpty) && rows.length === 0
+		const toolbarControls =
 			props.toolbar ||
 			props.countLabel ||
 			// An empty grid with no toolbar of its own has nothing to control.
@@ -1117,6 +1156,13 @@ export function RecordTable(props: RecordTableProps) {
 							flex: 1,
 							flexWrap: 'nowrap',
 							minWidth: 0,
+						},
+						gridEmpty && {
+							'@container (max-width: 620px)': {
+								'&:not(:has([role="searchbox"])) > [data-empty-hidden]': {
+									display: 'none',
+								},
+							},
 						},
 					]}
 				>
@@ -1143,6 +1189,7 @@ export function RecordTable(props: RecordTableProps) {
 					{dataControls ? (
 						<div
 							inert={gridEmpty}
+							data-empty-hidden={gridEmpty ? '' : undefined}
 							css={[{ marginInlineStart: iconGroupMargin }, emptyControlsCss]}
 						>
 							<RecordTableDataControls
@@ -1158,6 +1205,7 @@ export function RecordTable(props: RecordTableProps) {
 							<Button
 								hidden={virtualMode || (gridEmpty && !props.toolbar)}
 								inert={gridEmpty}
+								data-empty-hidden={gridEmpty ? '' : undefined}
 								type="button"
 								variant="ghost"
 								size="sm"
@@ -1210,6 +1258,8 @@ export function RecordTable(props: RecordTableProps) {
 					</span>
 				</div>
 			) : null
+
+		const controls = nothingToControl ? null : toolbarControls
 
 		return (
 			<section
@@ -1416,7 +1466,7 @@ export function RecordTable(props: RecordTableProps) {
 								!props.dataControls.manual &&
 								!props.dataControls.state?.pagination
 							}
-							hideWhenEmpty={!props.toolbar}
+							hideWhenEmpty={!props.toolbar || nothingToControl}
 						/>
 					) : null}
 					{props.footer ? <div css={footerCss}>{props.footer}</div> : null}

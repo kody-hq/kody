@@ -146,6 +146,8 @@ export default function CollaborativeFileView(props: {
 	name: string
 	personId: string
 	mediaType: string
+	/** An uploaded binary: this view shows it and never edits its bytes. */
+	binary?: boolean
 	revisionId: string
 	onVersionChange?: () => void
 	onSharePresentation?: () => void
@@ -771,8 +773,10 @@ function CollaborationView({
 	})
 	useLayoutMeasure(scrollToActiveAnchor, [active, open])
 
+	// "Saved" answers a question only for someone who can change the file here.
+	const savable = !!access?.write && !props.binary
 	const syncStatusLabel = {
-		saved: 'Saved',
+		saved: savable ? 'Saved' : '',
 		offline: state.locallySaved ? 'Saved on this device' : 'Changes pending',
 		pending: 'Saving…',
 		forbidden: 'Access changed',
@@ -901,6 +905,8 @@ function CollaborationView({
 							css={{
 								fontSize: typography.fontSize.xs,
 								color: colors.textMuted,
+								// Stays rendered so a later status is announced; gives back the row gap.
+								'&:empty': { marginInlineStart: `calc(-1 * ${spacing.sm})` },
 							}}
 						>
 							{state.message ? (

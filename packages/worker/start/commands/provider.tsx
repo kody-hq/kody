@@ -255,13 +255,19 @@ function CommandController({ children }: { children: ReactNode }) {
 		</CommandContext>
 	)
 }
-export function CommandTrigger() {
+export function CommandTrigger({ iconSize = '18px' }: { iconSize?: string }) {
 	const context = useContext(CommandContext)
 	if (!context) return null
-	return <CommandTriggerButton onClick={context.open} />
+	return <CommandTriggerButton onClick={context.open} iconSize={iconSize} />
 }
 
-function CommandTriggerButton({ onClick }: { onClick: () => void }) {
+function CommandTriggerButton({
+	onClick,
+	iconSize,
+}: {
+	onClick: () => void
+	iconSize: string
+}) {
 	const shortcuts = useAppHotkeys()
 	const formatForAria = useFormatForAria()
 	return (
@@ -275,7 +281,7 @@ function CommandTriggerButton({ onClick }: { onClick: () => void }) {
 			title="Search and commands"
 			onClick={onClick}
 		>
-			{renderIcon('search', { size: '18px' })}
+			{renderIcon('search', { size: iconSize })}
 		</Button>
 	)
 }

@@ -34,7 +34,10 @@ import {
 	connectOauthChooserOptionMarkSize,
 	filterConnectOauthChooserOptions,
 } from '#client/routes/connect-oauth-chooser-list.ts'
-import type { ConnectOauthConfig } from '#client/routes/connect-oauth-config.ts'
+import {
+	connectOauthDisplayName,
+	type ConnectOauthConfig,
+} from '#client/routes/connect-oauth-config.ts'
 import type {
 	ConnectOauthChooserOption,
 	ConnectOauthStatusTone,
@@ -445,6 +448,13 @@ export function renderStatusCallout(input: {
 		input.statusMessage.startsWith('Loading ')
 	)
 		return <LoadingIndicator label={input.statusMessage} />
+	if (input.statusTone === 'warn') {
+		return (
+			<p role="status" css={pageDescriptionCss}>
+				{input.statusMessage}
+			</p>
+		)
+	}
 	if (input.statusTone === 'error') {
 		return (
 			<div
@@ -606,7 +616,7 @@ export function connectOauthHeaderTitle(input: {
 	statusTone: ConnectOauthStatusTone
 	href: string
 }) {
-	if (input.config) return `Connect ${input.config.provider}`
+	if (input.config) return `Connect ${connectOauthDisplayName(input.config)}`
 	if (input.requestedProvider) return `Connect ${input.requestedProvider}`
 	if (
 		input.statusTone !== 'error' &&
@@ -647,5 +657,8 @@ export function connectOauthHeaderDescription(input: {
 	if (input.currentStep === 'setup') {
 		return `Create an OAuth app on ${input.config.provider}, register the redirect URL, and paste the credentials below.`
 	}
-	return `Continue to ${input.config.provider} to approve access.`
+	if (input.config.platformAppSlug && input.config.platformDescription) {
+		return input.config.platformDescription
+	}
+	return `Continue to ${connectOauthDisplayName(input.config)} to approve access.`
 }

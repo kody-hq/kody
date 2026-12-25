@@ -412,6 +412,8 @@ export function AccountWorkflowsPage({
 				selectedId={selectedId}
 				onNavigate={clearSelectionFeedback}
 				countLabel={`${filteredWorkflows.length} of ${workflows.length} shown`}
+				// A search or view in the address keeps its control, to clear it.
+				collectionEmpty={workflows.length === 0 && !search && view === 'active'}
 				emptyLabel={
 					listEmptyMessage ?? 'No workflows match the current filters.'
 				}

@@ -395,6 +395,16 @@ function publish(
 
 test.each([
 	['McpCallerError', 'Use a build context for generated assets.', true],
+	[
+		'AuthorizationError',
+		'This version imports @acme/github, which the publishing profile cannot run.',
+		true,
+	],
+	[
+		'PackageAppProfileGrantsMissingError',
+		'This app version needs access its publisher (you) does not have, so it was not published.',
+		true,
+	],
 	['Error', 'The generated assets were not sealed.', false],
 ] as const)(
 	'a durable publish preserves clone RPC failure classification (%s)',

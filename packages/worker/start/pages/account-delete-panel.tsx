@@ -130,16 +130,12 @@ export function AccountDeletePanel() {
 					<Dialog
 						open
 						role="alertdialog"
-						flush
-						aria-label="Delete your Kody account?"
+						title="Delete your Kody account?"
 						size="md"
 						data-testid="delete-account-dialog"
 						onClose={closeDialog}
 					>
 						<form css={deleteDialogFormCss} onSubmit={handleDeleteSubmit}>
-							<h3 id="delete-account-title" css={deleteDialogTitleCss}>
-								Delete your Kody account?
-							</h3>
 							<div
 								css={getAccentCalloutCss({
 									accentColor: colors.error,
@@ -237,13 +233,4 @@ export function AccountDeletePanel() {
 const deleteDialogFormCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.md,
-	padding: spacing.lg,
-}
-
-const deleteDialogTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
 }

@@ -32,8 +32,6 @@ async function accountSwitchContext(mutation: boolean) {
 	const env = getStartRequestEnv()
 	if (mutation && !isSameOriginFormPost(request))
 		throw new Error('Cross-origin account changes are not allowed.')
-	if (!(await operations.browserAccountSwitchingEnabled(env, request)))
-		throw new Error('Account switching is unavailable.')
 	setResponseHeader('Cache-Control', 'private, no-store')
 	const publish = (cookies: Array<string>) =>
 		setResponseHeader('Set-Cookie', cookies)

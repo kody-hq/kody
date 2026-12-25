@@ -368,12 +368,12 @@ is set and production deploys pass
 `--outdir` against the config directory, so sibling maps land in
 `packages/platform-worker/.wrangler/sentry-bundle` and
 `packages/runtime-worker/.wrangler/sentry-bundle`; origin maps come from
-`vite build` (`dist/ssr`, `dist/client`). Laptop `npm run deploy` is
+`vite build` (`dist/ssr`, `dist/client`). Laptop `pnpm run deploy` is
 origin-only.
 
 For Sentry symbolication
 ([guide](https://docs.sentry.io/platforms/javascript/guides/cloudflare/sourcemaps/)):
 GitHub repo variables `SENTRY_ORG`, `SENTRY_PROJECT` and secret
 `SENTRY_AUTH_TOKEN` (release upload scopes); CI then runs
-`npm run sentry:upload-sourcemaps` after deploy with release `APP_COMMIT_SHA`.
+`pnpm run sentry:upload-sourcemaps` after deploy with release `APP_COMMIT_SHA`.
 Sibling-only deploys upload existing worker bundles and skip client maps.

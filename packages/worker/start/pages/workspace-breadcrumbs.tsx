@@ -3,6 +3,7 @@ import { Global } from '@emotion/react'
 import { useRef, useState } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
+import { useHydrated } from '../components/use-hydrated.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
@@ -31,6 +32,11 @@ const separator = (
 		/>
 	</svg>
 )
+
+// Below this width the header wraps its toolbar onto a second row, so the
+// path keeps the first row and leaves room for the two icon buttons beside it.
+const narrowHeader = '(max-width: 600px)'
+const narrowReserve = 80
 
 export function workspaceFileAncestors(
 	entry: BreadcrumbEntry | undefined,
@@ -79,32 +85,72 @@ export function WorkspaceBreadcrumbs({
 	const measure = useRef<HTMLSpanElement>(null)
 	const [start, setStart] = useState(1)
 	const key = crumbs.map((crumb) => `${crumb.id}:${crumb.name}`).join('|')
+	// Collapsing crumbs while the server markup is still being adopted leaves
+	// the client expecting an ellipsis the server never rendered.
+	const hydrated = useHydrated()
 	useLayoutMeasure(() => {
 		const element = host.current
 		const sizing = measure.current
-		if (!element?.parentElement || !sizing) return
+		if (!hydrated || !element?.parentElement || !sizing) return
 		const update = () => {
 			const widths = Array.from(
 				sizing.children,
 				(child) => child.getBoundingClientRect().width,
 			)
-			const budget = element.parentElement!.clientWidth * 0.5
+			const header = element.parentElement!
+			const headerStyle = getComputedStyle(header)
+			const row =
+				header.clientWidth -
+				parseFloat(headerStyle.paddingInlineStart) -
+				parseFloat(headerStyle.paddingInlineEnd)
+			// In a header that keeps one row the toolbar beside the path does not
+			// shrink, so the path gets what the toolbar leaves, up to half the row.
+			let beside = 0
+			for (const item of header.children) {
+				if (item === element) continue
+				beside += parseFloat(headerStyle.columnGap) || 0
+				// A growing spacer only holds the room the path leaves free.
+				if (getComputedStyle(item).flexGrow === '0')
+					beside += item.getBoundingClientRect().width
+			}
+			const budget = matchMedia(narrowHeader).matches
+				? row - narrowReserve
+				: headerStyle.flexWrap === 'nowrap'
+					? Math.min(row * 0.5, row - beside)
+					: row * 0.5
+			// A separator is its 14px chevron with the row gap on both sides.
+			const gap = parseFloat(getComputedStyle(sizing).columnGap) || 0
+			const step = 14 + gap * 2
+			const collapsed = step + 16
 			let first = widths.length - 1
-			let used = (widths[0] ?? 0) + (widths[first] ?? 0) + 22
+			let used = (widths[0] ?? 0) + (widths[first] ?? 0) + step
 			while (
 				first > 1 &&
-				used + widths[first - 1]! + 22 + (first > 2 ? 44 : 0) <= budget
+				used + widths[first - 1]! + step + (first > 2 ? collapsed : 0) <= budget
 			) {
-				used += widths[--first]! + 22
+				used += widths[--first]! + step
 			}
 			setStart(Math.max(1, first))
 		}
 		update()
+		const header = element.parentElement
 		const observer = new ResizeObserver(update)
-		observer.observe(element.parentElement)
-		observer.observe(sizing)
-		return () => observer.disconnect()
-	}, [key])
+		// Toolbar items mount and resize after the path does.
+		const watch = () => {
+			observer.disconnect()
+			observer.observe(header)
+			observer.observe(sizing)
+			for (const item of header.children)
+				if (item !== element) observer.observe(item)
+		}
+		watch()
+		const items = new MutationObserver(watch)
+		items.observe(header, { childList: true })
+		return () => {
+			observer.disconnect()
+			items.disconnect()
+		}
+	}, [key, hydrated])
 	const visible = [crumbs[0]!, ...crumbs.slice(start)]
 	return (
 		<nav
@@ -113,6 +159,9 @@ export function WorkspaceBreadcrumbs({
 			css={{
 				position: 'relative',
 				maxWidth: '50%',
+				[`@media ${narrowHeader}`]: {
+					maxWidth: `calc(100% - ${narrowReserve}px)`,
+				},
 				minWidth: 0,
 				flexShrink: 1,
 				fontSize: 16,
@@ -140,6 +189,7 @@ export function WorkspaceBreadcrumbs({
 					pointerEvents: 'none',
 					whiteSpace: 'nowrap',
 					display: 'flex',
+					columnGap: spacing.sm,
 				}}
 			>
 				{crumbs.map((crumb) => (

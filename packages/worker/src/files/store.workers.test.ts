@@ -12,6 +12,9 @@ import {
 import { beforeAll, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
+import { workspacePageMediaType } from '#universal/workspace-page.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { fileStoreRpc, fileStoreName } from './client.ts'
@@ -60,6 +63,86 @@ function workspace() {
 	}
 	return { ownerId, store, input }
 }
+
+test.each([
+	{ kind: 'ASCII', content: 'x'.repeat(65_537) },
+	{ kind: 'multibyte', content: 'é'.repeat(32_769) },
+])(
+	'oversized $kind text crosses the store RPC as a readable 400',
+	async ({ content }) => {
+		const { store, input } = workspace()
+		const error = await store
+			.write({ ...input, content })
+			.catch((error: unknown) => error)
+
+		expect(isMcpCallerError(error)).toBe(true)
+		const apiError = toApiError(error)
+		expect(apiError).toMatchObject({ status: 400, code: 'invalid_request' })
+		expect(apiError.message).toBe(
+			'Text files may contain at most 64 KiB. Split editable text across files, or create a new file with encoding set to base64 for up to 16 MiB of raw bytes.',
+		)
+	},
+)
+
+test('oversized pages are told to split the content without base64 advice', async () => {
+	const { store, input } = workspace()
+	const error = await store
+		.write({
+			...input,
+			content: 'x'.repeat(65_537),
+			create: { name: 'Page', mediaType: workspacePageMediaType },
+		})
+		.catch((error: unknown) => error)
+	expect(error).toMatchObject({
+		name: 'McpCallerError',
+		message:
+			'Text files may contain at most 64 KiB. Split the content across multiple files.',
+	})
+})
+
+test('the store accepts empty and limit-sized text, and larger raw bytes as base64', async () => {
+	const { store, input } = workspace()
+	for (const [content, encoding] of [
+		['', 'utf8'],
+		['x'.repeat(65_536), 'utf8'],
+		[btoa('x'.repeat(65_537)), 'base64'],
+	] as const) {
+		await expect(
+			store.write({
+				...input,
+				fileId: crypto.randomUUID(),
+				writeId: crypto.randomUUID(),
+				content,
+				maxBytes: 1_000_000,
+				create: { ...input.create, encoding },
+			}),
+		).resolves.toMatchObject({ ok: true, file: { content } })
+	}
+})
+
+test('the store reports invalid rename input as a caller error', async () => {
+	const { ownerId, store, input } = workspace()
+	await store.write(input)
+	const error = await store
+		.manage({
+			ownerId,
+			fileId: input.fileId,
+			operationId: crypto.randomUUID(),
+			expectedVersion: 0,
+			action: 'rename',
+			name: ' ',
+			allowedIds: [input.fileId],
+			writableParents: [],
+			canCreate: true,
+		})
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(error)).toBe(true)
+	expect(toApiError(error)).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: 'File name must have between 1 and 200 characters.',
+	})
+})
 
 test('immutable revisions survive retries and conflicting concurrent writes', async () => {
 	const { store, input, ownerId } = workspace()
@@ -1601,4 +1684,55 @@ test('live storage quotas apply to new writes and preserve an admitted checkpoin
 			.bind(ownerId)
 			.run()
 	}
+})
+
+test('ancestors returns a nested file and its parent chain in one RPC', async () => {
+	const ownerId = ownerIdFromStored('c'.repeat(64))
+	const store = fileStoreRpc(env, ownerId)
+	const rootId = crypto.randomUUID()
+	const subId = crypto.randomUUID()
+	const leafId = crypto.randomUUID()
+	const baseWrite = {
+		ownerId,
+		baseRevisionId: null,
+		maxBytes: 1024,
+		actorId: ownerId,
+		profileId: null,
+		author: 'tester',
+	}
+	await store.write({
+		...baseWrite,
+		fileId: rootId,
+		writeId: crypto.randomUUID(),
+		content: '',
+		create: {
+			name: 'root',
+			mediaType: 'application/vnd.kody.directory',
+		},
+	})
+	await store.write({
+		...baseWrite,
+		fileId: subId,
+		writeId: crypto.randomUUID(),
+		content: '',
+		create: {
+			name: 'sub',
+			mediaType: 'application/vnd.kody.directory',
+			parentId: rootId,
+		},
+	})
+	await store.write({
+		...baseWrite,
+		fileId: leafId,
+		writeId: crypto.randomUUID(),
+		content: 'hello',
+		create: {
+			name: 'data.json',
+			mediaType: 'application/json',
+			parentId: subId,
+		},
+	})
+	const chain = await store.ancestors(ownerId, leafId)
+	expect(chain.map((file) => file.id)).toEqual([leafId, subId, rootId])
+	expect(await store.ancestors(ownerId, crypto.randomUUID())).toEqual([])
 })

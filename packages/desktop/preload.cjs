@@ -9,6 +9,15 @@ const origin = process.argv
 if (process.isMainFrame && location.origin === origin) {
 	contextBridge.exposeInMainWorld('kodyDesktop', {
 		version: 1,
+		...(process.argv.includes('--kody-mac-alerts')
+			? {
+					alerts: {
+						badge: (person, count) =>
+							ipcRenderer.invoke('kody:alerts', 'badge', { person, count }),
+						show: (input) => ipcRenderer.invoke('kody:alerts', 'show', input),
+					},
+				}
+			: {}),
 		...(process.argv.includes('--kody-browser-login')
 			? {
 					authentication: {

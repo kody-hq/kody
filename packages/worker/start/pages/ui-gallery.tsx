@@ -18,6 +18,7 @@ import {
 	NativeAuthUpdateRequired,
 } from '../components/native-auth.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
+import { MacNotificationControls } from '../components/mac-notifications.tsx'
 import { DesktopMachineCard } from '../components/desktop-machine-panel.tsx'
 import {
 	Dialog,
@@ -66,6 +67,7 @@ import {
 	PackageAppInstallDialog,
 } from '../components/package-app-install.tsx'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
+import { ProviderMark } from '../components/provider-icons.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
@@ -195,6 +197,9 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 	avatarUrl: null,
 }
 
+// Exercise image errors locally without a network request.
+const unreadableImage = 'data:image/png;base64,AA=='
+
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
@@ -256,6 +261,25 @@ const uiGallerySections: ReadonlyArray<{
 					<NativeAuthUpdateRequired />
 				</GalleryRow>
 			</NativeAuthPreview.Provider>
+		),
+	},
+	{
+		id: 'mac-notifications',
+		title: 'Mac notifications',
+		render: () => (
+			<Stack gap="md">
+				{(['off', 'sound', 'silent'] as const).map((mode) => (
+					<MacNotificationControls
+						key={mode}
+						settings={{
+							enabled: mode !== 'off',
+							sound: mode === 'sound',
+							pending: false,
+							save: async () => {},
+						}}
+					/>
+				))}
+			</Stack>
 		),
 	},
 	{
@@ -684,6 +708,45 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'provider-mark',
+		title: 'Provider mark',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Uploaded logo">
+					<ProviderMark
+						providerKey="kody"
+						label="Kody"
+						logoPath="/images/kody-app-icon.png"
+					/>
+				</GalleryRow>
+				<GalleryRow label="Catalog fallback">
+					<ProviderMark
+						providerKey="sample"
+						label="Sample"
+						logoPath={unreadableImage}
+						catalogLogoPath={samplePoster}
+					/>
+				</GalleryRow>
+				<GalleryRow label="Brand fallback">
+					<ProviderMark
+						providerKey="github"
+						label="GitHub"
+						autoLogoPath={unreadableImage}
+						brandFallback
+					/>
+				</GalleryRow>
+				<GalleryRow label="Letter fallback">
+					<ProviderMark
+						providerKey="sample"
+						label="Sample"
+						logoPath={unreadableImage}
+						brandFallback
+					/>
+				</GalleryRow>
+			</Stack>
+		),
+	},
+	{
 		id: 'identity-icon-mark',
 		title: 'Identity icon',
 		render: () => (
@@ -887,6 +950,11 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="info">
 					<Alert role="status">Check your email for a sign-in link.</Alert>
 				</GalleryRow>
+				<GalleryRow label="warning">
+					<Alert tone="warning" role="status">
+						Conversation paused. You can still read the history.
+					</Alert>
+				</GalleryRow>
 				<GalleryRow label="error">
 					<Alert tone="error" role="alert">
 						That code expired. Request a new one.
@@ -1001,7 +1069,7 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => (
 			<Stack>
 				<GalleryRow label="Video">
-					<MediaPlayer src={sampleVideo} name="Launch" />
+					<GalleryVideo />
 				</GalleryRow>
 				<GalleryRow label="Audio">
 					<MediaPlayer audio src={sampleAudio} name="Test tone" />
@@ -1379,6 +1447,35 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+function GalleryVideo() {
+	const [expanded, setExpanded] = useState(false)
+	return (
+		<>
+			<MediaPlayer
+				src={sampleVideo}
+				name="Launch"
+				onExpand={(video) => {
+					video.pause()
+					setExpanded(true)
+				}}
+			/>
+			{expanded && (
+				<Dialog
+					open
+					size="lg"
+					title="Launch"
+					onClose={() => setExpanded(false)}
+				>
+					<MediaPlayer primary src={sampleVideo} name="Launch" />
+					<DialogActions>
+						<Button onClick={() => setExpanded(false)}>Close</Button>
+					</DialogActions>
+				</Dialog>
+			)}
+		</>
 	)
 }
 

@@ -13,8 +13,12 @@ export function resolveLocalBinary(binaryName: string) {
 	return existsSync(localBinaryPath) ? localBinaryPath : binaryName
 }
 
-export function resolveNpmCommand() {
-	return process.platform === 'win32' ? 'npm.cmd' : 'npm'
+/**
+ * pnpm may be a native `pnpm.exe` or a `pnpm.cmd` shim on Windows; spawn it
+ * with `shell: true` there so either resolves.
+ */
+export function resolvePnpmCommand() {
+	return 'pnpm'
 }
 
 /** Default Cloud Agent / CI typecheck heap. Node's ~2GB default OOMs here. */

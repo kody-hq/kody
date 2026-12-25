@@ -20,8 +20,14 @@ part changes.
   `openAppInBrowser` with the Kody `/@owner/packages/name/open` path. Both
   shells validate the path and use their configured origin. Older shells keep
   ordinary links until updated.
-- Two events come back, both cancelable: `kody:open` (a tapped notification or
-  link) and `kody:back` (Android's back button).
+- The bridge sends two cancelable events: `kody:open` (a tapped notification or
+  link) and `kody:back` (Android's back button). An arriving push is a separate,
+  non-cancelable `kody:notification` event with `{ id, title, body, url }` in
+  `detail`.
+- [`startMobileApp`](../worker/start/mobile-app-events.ts) handles opens and
+  back presses and uses the page's query client to refresh the Chat inbox on
+  incoming Chat alerts for the signed-in person. The foreground alert listener
+  stops when the app handler is torn down.
 
 | Native piece                     | iOS                     | Android           |
 | -------------------------------- | ----------------------- | ----------------- |
@@ -40,9 +46,17 @@ The app sells nothing and shows no prices, because both stores take a cut of
 plans sold inside an app and reject links around that. `AppPurchaseGate` hides
 those pages.
 
+## Foreground alerts
+
+Alerts can appear as toasts while Kody is visible. Open **Recent alerts** from
+Chats or Account → Notifications to reopen or dismiss an alert, choose **Reply**
+when offered, or **Clear all**. Quick reply opens a reply field without
+navigating away. This panel is shared with the Mac app and keeps a temporary
+list for the current session, not notification history.
+
 ## Run it
 
-Needs Node 26. Run Kody locally first (`npm run dev` at the repo root), then:
+Use Node 26 and run `pnpm run dev` at the repo root. The mobile app uses npm.
 
 ```bash
 cd packages/mobile

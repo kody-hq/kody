@@ -32,7 +32,7 @@ test('focusing and leaving an inline page title does not undo a rename', async (
 	const title = page.getByRole('textbox', { name: 'Page title' })
 	await expect(title).toHaveValue('Original title')
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
-	await page.getByRole('button', { name: 'Rename', exact: true }).click()
+	await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
 	const dialog = page.getByRole('dialog', { name: 'Rename Original title' })
 	await dialog.getByRole('textbox', { name: 'New name' }).fill('Renamed title')
 	await dialog.getByRole('button', { name: 'Rename', exact: true }).click()
@@ -49,7 +49,7 @@ test('focusing and leaving an inline page title does not undo a rename', async (
 		columns.getByRole('link', { name: 'Trimmed title', exact: true }),
 	).toBeVisible()
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
-	await page.getByRole('button', { name: 'Rename', exact: true }).click()
+	await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
 	const trimmedDialog = page.getByRole('dialog', {
 		name: 'Rename Trimmed title',
 	})
@@ -169,7 +169,7 @@ test('switching workspace files keeps the previous file readable while the next 
 	expect(filesPageRequests).toBe(0)
 
 	await page.getByRole('button', { name: 'More actions', exact: true }).click()
-	await page.getByRole('button', { name: 'Rename', exact: true }).click()
+	await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
 	const rename = page.getByRole('dialog', { name: 'Rename Second.md' })
 	const newName = rename.getByRole('textbox', { name: 'New name', exact: true })
 	await newName.fill('Renamed.md')

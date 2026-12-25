@@ -39,7 +39,7 @@ Use the [OAuth app console](https://www.figma.com/developers/apps) or
 Open the prefilled connect URL while signed in to Kody:
 
 ```text
-https://kody.codes/connect/oauth?provider=figma&authorizeUrl=https%3A%2F%2Fwww.figma.com%2Foauth&tokenUrl=https%3A%2F%2Fapi.figma.com%2Fv1%2Foauth%2Ftoken&apiBaseUrl=https%3A%2F%2Fapi.figma.com&scopes=current_user%3Aread%20file_content%3Aread%20file_metadata%3Aread%20file_comments%3Aread%20file_comments%3Awrite%20file_versions%3Aread%20library_content%3Aread%20library_assets%3Aread%20folders%3Aread&flow=confidential&pkce=true&allowedHosts=api.figma.com&dashboardUrl=https%3A%2F%2Fwww.figma.com%2Fdevelopers%2Fapps
+https://kody.codes/connect/oauth?provider=figma&authorizeUrl=https%3A%2F%2Fwww.figma.com%2Foauth&tokenUrl=https%3A%2F%2Fapi.figma.com%2Fv1%2Foauth%2Ftoken&apiBaseUrl=https%3A%2F%2Fapi.figma.com&scopes=current_user%3Aread%20file_content%3Aread%20file_metadata%3Aread%20file_comments%3Aread%20file_comments%3Awrite%20file_versions%3Aread%20library_content%3Aread%20library_assets%3Aread%20folders%3Aread&flow=confidential&pkce=true&tokenExchangeStyle=basic-form&allowedHosts=api.figma.com&dashboardUrl=https%3A%2F%2Fwww.figma.com%2Fdevelopers%2Fapps
 ```
 
 For team setup add `&org=<team-slug>`
@@ -48,8 +48,10 @@ For team setup add `&org=<team-slug>`
 Paste the client ID and client secret into the setup form (never into chat),
 then authorize. Approve host `api.figma.com` if the form still asks.
 
-Reconnect at `https://kody.codes/connect/oauth?provider=figma`. For a second
-OAuth account use a distinct `provider` and pass the same `integrationName`.
+Figma uses a separate URL for token renewal. With your own OAuth app, reconnect
+at `https://kody.codes/connect/oauth?provider=figma` when access expires. For a
+second OAuth account use a distinct `provider` and pass the same
+`integrationName`.
 
 ## Lane B: personal or plan access token
 

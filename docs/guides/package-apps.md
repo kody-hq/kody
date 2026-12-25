@@ -207,6 +207,39 @@ Keep sending visitors to `/-/auth/login`; nothing changes for the app.
 
 The result is the same per-app session and consent as a normal sign-in.
 
+#### Cross-device sign-in from an embedded or headless client
+
+Use a cookie jar that keeps cookies scoped to the host that sets them. You do
+not need to load or parse the Kody sign-in page.
+
+1. On the package-app host, request `GET /-/auth/login?app={leaf}` without
+   following redirects. Keep the PKCE cookie for that host. Read the authorize
+   URL from `Location` and keep its path and query.
+2. Send `POST https://kody.codes/oauth/package-app/device` with
+   `Accept: application/json`, `Origin: https://kody.codes` and an `authorize`
+   field containing that path and query (not the full URL). Use
+   `application/json` with a JSON object or `application/x-www-form-urlencoded`.
+   The `201` response sets a device cookie on `kody.codes` and returns
+   `status: "pending"`, `userCode`, `verificationUri`,
+   `verificationUriComplete`, `expiresAt` (Unix seconds), and `intervalSeconds`.
+3. Show the verification URL and code, or make a QR code from
+   `verificationUriComplete`. The visitor opens the URL on another device, signs
+   in to Kody, and approves the app's normal consent screen.
+4. Poll `GET https://kody.codes/oauth/package-app/device` with the device cookie
+   and `Accept: application/json`, waiting at least `intervalSeconds` between
+   checks. A `200` response stays `pending` until it reports `approved`,
+   `denied`, `expired`, or `none` (no usable request). Stop on any of those four
+   statuses. An `approved` response includes a one-time `callbackUrl` and clears
+   the device cookie.
+5. Request `callbackUrl` on the app host with the PKCE cookie from step 1. The
+   normal callback exchanges the code and sets the usual package-app session
+   cookie. Keep that cookie for subsequent app requests.
+
+Start errors are JSON: `400` (`invalid_request`), `403` (`forbidden`), `429`
+(`rate_limited`), or `503` (`unavailable`). An approved request cannot be
+completed by a cross-origin browser fetch. This is not the official CLI's OAuth
+device grant, which cannot mint a package-app session.
+
 ### Who is visiting, from server code
 
 The platform checks the session before app code runs, then forwards only cookies

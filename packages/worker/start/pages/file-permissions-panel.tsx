@@ -136,13 +136,7 @@ function AccessSelect({
 			aria-label={label}
 			value={value}
 			disabled={disabled}
-			css={{
-				width: 'auto',
-				minWidth: 130,
-				maxWidth: '100%',
-				padding: `${spacing.sm} ${spacing.xl} ${spacing.sm} ${spacing.sm}`,
-				fontSize: typography.fontSize.sm,
-			}}
+			css={{ width: 'auto', minWidth: 130, maxWidth: '100%' }}
 			onChange={(event) => onChange(event.target.value)}
 		>
 			{!presets.some((option) => option.value === value) && (
@@ -806,7 +800,7 @@ export default function FilePermissionsPanel({
 											})
 										}}
 									>
-										<div css={{ flex: '1 1 180px', minWidth: 0 }}>
+										<div css={{ flex: '1 1 220px', minWidth: 0 }}>
 											<Combobox
 												key={recipientKey}
 												id="file-permission-recipient"

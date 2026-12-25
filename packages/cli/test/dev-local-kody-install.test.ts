@@ -169,7 +169,7 @@ for (const scenario of Object.keys(npmStderr) as Array<
 						)
 						assert.match(
 							error.fix ?? '',
-							/npm run build -w @kodycodes\/dev-runtime/,
+							/pnpm --filter @kodycodes\/dev-runtime run build/,
 						)
 						assert.match(error.fix ?? '', /KODY_DEV_RUNTIME_DIR/)
 					} else if (scenario === '404' || scenario === 'version missing') {

@@ -62,6 +62,9 @@ test('three memberships put the switcher beside the sidebar on wide screens', as
 	const personal = tiles.getByRole('link', { name: /Personal/ })
 	const team = tiles.getByRole('link', { name: new RegExp(alpha) })
 	await expect(personal).toHaveAttribute('aria-current', 'true')
+	// The signup organization shows the person, not a generic icon.
+	await expect(personal.locator('[data-icon="user"]')).toHaveCount(0)
+	await expect(personal).toContainText(owner.username.charAt(0).toUpperCase())
 	await personal.press('ArrowDown')
 	await expect(team).toBeFocused()
 	await team.press('Enter')
@@ -131,6 +134,15 @@ test('three memberships put the switcher beside the sidebar on wide screens', as
 	await expect(
 		sidebar.getByRole('button', { name: 'Keep sidebar open' }),
 	).toHaveAttribute('aria-pressed', 'true')
+
+	// Pages outside an organization keep the tiles, on the signup organization.
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	await expect(tiles).toBeVisible()
+	await expect(personal).toHaveAttribute('aria-current', 'true')
+	await expect(tiles.locator('[aria-current="true"]')).toHaveCount(1)
+	await page.goto(`/@${beta}/-/library`)
+	await waitForClientHydration(page)
 
 	await page.setViewportSize({ width: 390, height: 844 })
 	await expect(tiles).toBeHidden()

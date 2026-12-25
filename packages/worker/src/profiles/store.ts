@@ -24,6 +24,21 @@ const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_pro
 	created_by_profile_id, created_at, updated_at`
 const profileColumns = `${profileInsertColumns}, assigned_team_id, package_app_id`
 
+/** Walk up from every profile `start` picks, within one org. Binds: start, org, depth. */
+function profileChainSql(start: string) {
+	return `WITH RECURSIVE chain(leaf_id, ${profileColumns}, hop) AS (
+				SELECT id, ${profileColumns}, 0 FROM profiles WHERE ${start} AND org_id = ?
+				UNION ALL
+				SELECT chain.leaf_id, p.id, p.org_id, p.owner_kind, p.acting_user_id,
+					p.parent_profile_id, p.name, p.depth, p.expires_at, p.revoked_at,
+					p.revoked_by_user_id, p.created_by_user_id, p.created_by_profile_id,
+					p.created_at, p.updated_at, p.assigned_team_id, p.package_app_id,
+					chain.hop + 1
+				FROM profiles p JOIN chain ON p.id = chain.parent_profile_id
+				WHERE chain.hop < ? AND p.org_id = chain.org_id
+			)`
+}
+
 /**
  * The chain from the root down to `profileId` (root first), in one recursive
  * query. Empty when the profile is missing or outside `orgId`.
@@ -34,22 +49,38 @@ export async function loadProfileChain(
 ): Promise<Array<ProfileRow>> {
 	const result = await db
 		.prepare(
-			`WITH RECURSIVE chain(${profileColumns}, hop) AS (
-				SELECT ${profileColumns}, 0 FROM profiles WHERE id = ? AND org_id = ?
-				UNION ALL
-				SELECT p.id, p.org_id, p.owner_kind, p.acting_user_id,
-					p.parent_profile_id, p.name, p.depth, p.expires_at, p.revoked_at,
-					p.revoked_by_user_id, p.created_by_user_id, p.created_by_profile_id,
-					p.created_at, p.updated_at, p.assigned_team_id, p.package_app_id,
-					chain.hop + 1
-				FROM profiles p JOIN chain ON p.id = chain.parent_profile_id
-				WHERE chain.hop < ? AND p.org_id = chain.org_id
-			)
+			`${profileChainSql('id = ?')}
 			SELECT ${profileColumns} FROM chain ORDER BY depth ASC`,
 		)
 		.bind(input.profileId, input.orgId, maxProfileDepth)
 		.all<ProfileRow>()
 	return result.results
+}
+
+/** {@link loadProfileChain} for many profiles in one query, by profile id. */
+export async function loadProfileChains(
+	db: D1Database,
+	input: { orgId: string; profileIds: ReadonlyArray<string> },
+): Promise<Map<string, Array<ProfileRow>>> {
+	const chains = new Map<string, Array<ProfileRow>>()
+	if (input.profileIds.length === 0) return chains
+	const result = await db
+		.prepare(
+			`${profileChainSql('id IN (SELECT value FROM json_each(?))')}
+			SELECT leaf_id, ${profileColumns} FROM chain ORDER BY depth ASC`,
+		)
+		.bind(
+			JSON.stringify([...new Set(input.profileIds)]),
+			input.orgId,
+			maxProfileDepth,
+		)
+		.all<ProfileRow & { leaf_id: string }>()
+	for (const { leaf_id: leafId, ...row } of result.results) {
+		const chain = chains.get(leafId)
+		if (chain) chain.push(row)
+		else chains.set(leafId, [row])
+	}
+	return chains
 }
 
 /** Find profiles with a revoked or expired ancestor, including themselves. */

@@ -288,6 +288,14 @@ compare leaf sizes across a hierarchy.
   existing parents, no cycles, and finite nonnegative leaf sizes with a positive
   total. The chart supports branch drill-down and breadcrumb navigation.
 
+## ProviderMark
+
+Use `ProviderMark` beside a visible provider name on connection screens. It
+tries the uploaded logo, the catalog logo and the favicon in order. If no image
+loads, it shows the first letter of the label. Set `brandFallback` for a known
+provider key to try its built-in mark before the letter. Leave that option off
+for user-chosen names. The mark is decorative and hidden from screen readers.
+
 ## Tooltip
 
 `start/components/tooltip.tsx`
@@ -322,7 +330,10 @@ it stays visible at the edge. The hint opens below the control by default. Use
 destinations and invite count. At 1,280px and wider, people who belong to at
 least three organizations get a column of tiles beside the sidebar. The personal
 workspace counts toward three. Guest access does not. Keep the drawer switcher
-available on mobile.
+available on mobile. When the tile rail is visible, it replaces the sidebar
+switcher. The tiles use `UserAvatar` with the `tile` variant: without a photo,
+organization tiles show up to two initials from letters or numbers, and the
+personal tile uses one.
 
 ## Tabs
 
@@ -463,7 +474,9 @@ depends on timing:
 - `role="status"` for a polite update, such as "Saved".
 - No role for a message that is part of the page when it loads.
 
-`tone`: `info` (default) | `error`. Forwards native `div` attributes.
+`tone`: `info` (default) | `warning` (a state that needs attention but is not a
+failure, such as a paused conversation) | `error`. Forwards native `div`
+attributes.
 
 ## Table
 

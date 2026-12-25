@@ -1,4 +1,5 @@
 import { uniqueOauthScopes } from '#universal/oauth-scopes.ts'
+import { oauthTokenEndpointDefaults } from '#universal/oauth-token-endpoint.ts'
 
 export type {
 	OAuthFlow,
@@ -104,6 +105,7 @@ export function toStoredIntegrationConfig(
 		...(integration.platform === true
 			? {
 					platformAppSlug: integration.appSlug,
+					platformLabel: integration.appLabel?.trim() || null,
 					platformAllowedScopes: integration.platformAllowedScopes ?? [],
 					platformLogoPath: integration.platformLogoPath ?? null,
 					platformDescription: integration.platformDescription ?? null,
@@ -181,6 +183,10 @@ function parseStoredIntegrationConfig(
 			...(platformAppSlug
 				? {
 						platformAppSlug,
+						platformLabel:
+							typeof parsed.platformLabel === 'string'
+								? parsed.platformLabel.trim() || null
+								: null,
 						platformAllowedScopes,
 						platformLogoPath,
 						platformDescription,
@@ -253,6 +259,12 @@ function parseStoredIntegrationAuthorization(
 	}
 }
 
+export function connectOauthDisplayName(config: ConnectOauthConfig) {
+	return (
+		(config.platformAppSlug && config.platformLabel?.trim()) || config.provider
+	)
+}
+
 export function mergeConnectOauthConfig(input: {
 	queryConfig: ConnectOauthQueryConfig
 	storedIntegration: StoredIntegrationConfig | null
@@ -262,25 +274,28 @@ export function mergeConnectOauthConfig(input: {
 	const providerKey = normalizeProviderKey(
 		provider || input.queryConfig.providerKey,
 	)
+	// The built-in name and consent notes describe the registered app. Only
+	// the connection name, login hint and allowed scopes can come from a link.
+	const platformAppSlug = input.storedIntegration?.platformAppSlug ?? null
+	const setup = platformAppSlug ? null : input.queryConfig
 	const authorizeUrl =
-		input.queryConfig.authorizeUrl ??
+		setup?.authorizeUrl ??
 		input.storedIntegration?.authorization?.authorizeUrl ??
 		null
 	const deviceAuthorizationUrl =
-		input.queryConfig.deviceAuthorizationUrl ??
+		setup?.deviceAuthorizationUrl ??
 		input.storedIntegration?.deviceAuthorizationUrl ??
 		null
 	// Empty string means "family prefill could not agree" — fall through to
 	// the query/default rather than wiping a known endpoint.
 	const tokenUrl =
-		input.storedIntegration?.tokenUrl?.trim() ||
-		input.queryConfig.tokenUrl ||
-		null
+		input.storedIntegration?.tokenUrl?.trim() || setup?.tokenUrl || null
 	const tokenHost = tokenUrl ? safeParseHost(tokenUrl) : null
+	const defaults = tokenUrl ? oauthTokenEndpointDefaults(tokenUrl) : null
 	const flow =
 		input.storedIntegration?.flow ??
-		input.queryConfig.flow ??
-		(tokenUrl ? defaultConnectOauthFlow(tokenUrl) : 'pkce')
+		setup?.flow ??
+		(defaults?.confidentialWithPkce ? 'confidential' : 'pkce')
 	const isDevice = flow === 'device'
 	if (isDevice) {
 		if (
@@ -314,10 +329,10 @@ export function mergeConnectOauthConfig(input: {
 		? safeParseHost(deviceAuthorizationUrl)
 		: null
 	const usePkce =
-		input.queryConfig.usePkce ??
+		setup?.usePkce ??
 		input.storedIntegration?.usePkce ??
-		defaultConnectOauthUsePkce({ flow, tokenUrl })
-	const platformAppSlug = input.storedIntegration?.platformAppSlug ?? null
+		(flow === 'pkce' ||
+			(flow === 'confidential' && defaults?.confidentialWithPkce === true))
 	const platformAllowedScopes = platformAppSlug
 		? (input.storedIntegration?.platformAllowedScopes ?? [])
 		: null
@@ -334,17 +349,20 @@ export function mergeConnectOauthConfig(input: {
 	const storedAppSlug = input.storedIntegration?.appSlug
 	const storedAuthorizeParams =
 		input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
-	const queryAuthorizeParams = input.queryConfig.extraAuthorizeParams
+	const queryAuthorizeParams = setup?.extraAuthorizeParams
 	const allowedHosts = normalizeHosts([
 		tokenHost,
 		...(deviceHost ? [deviceHost] : []),
-		...input.queryConfig.allowedHosts,
+		...(setup?.allowedHosts ?? []),
 		...(input.storedIntegration?.requiredHosts ?? []),
 	])
 	if (allowedHosts.length === 0) return null
 	return {
 		appSlug: storedAppSlug,
 		platformAppSlug,
+		platformLabel: platformAppSlug
+			? input.storedIntegration?.platformLabel?.trim() || null
+			: null,
 		pinnedAppSlug: input.storedIntegration?.pinnedAppSlug ?? null,
 		...(input.storedIntegration?.memberConnectionName
 			? { memberConnectionName: input.storedIntegration.memberConnectionName }
@@ -367,17 +385,17 @@ export function mergeConnectOauthConfig(input: {
 		deviceAuthorizationUrl,
 		tokenUrl,
 		apiBaseUrl:
-			input.storedIntegration?.apiBaseUrl ?? input.queryConfig.apiBaseUrl,
+			input.storedIntegration?.apiBaseUrl ?? setup?.apiBaseUrl ?? null,
 		scopes,
 		flow,
 		usePkce,
-		tokenExchangeStyle: resolveConnectOauthTokenExchangeStyle({
-			tokenUrl,
-			queryStyle: input.queryConfig.tokenExchangeStyle,
-			storedStyle: input.storedIntegration?.tokenExchangeStyle ?? null,
-		}),
+		tokenExchangeStyle:
+			setup?.tokenExchangeStyle ??
+			input.storedIntegration?.tokenExchangeStyle ??
+			defaults?.style ??
+			'form',
 		scopeSeparator:
-			input.queryConfig.scopeSeparator ??
+			setup?.scopeSeparator ??
 			input.storedIntegration?.authorization?.scopeSeparator ??
 			' ',
 		extraAuthorizeParams: {
@@ -391,8 +409,8 @@ export function mergeConnectOauthConfig(input: {
 			? { authorizeParamOverrides: queryAuthorizeParams }
 			: {}),
 		...(loginHint ? { loginHint } : {}),
-		providerSetupInstructions: input.queryConfig.providerSetupInstructions,
-		dashboardUrl: input.queryConfig.dashboardUrl,
+		providerSetupInstructions: setup?.providerSetupInstructions ?? null,
+		dashboardUrl: setup?.dashboardUrl ?? null,
 		clientId: input.storedIntegration?.clientId?.trim() || '',
 		hasClientSecret: input.storedIntegration?.hasClientSecret === true,
 		allowedHosts,
@@ -493,6 +511,10 @@ export function parseSessionConnectOauthConfig(
 		(record.platformAppSlug == null ||
 			typeof record.platformAppSlug === 'string')
 	if (!isValid) return null
+	const platformAppSlug =
+		typeof record.platformAppSlug === 'string'
+			? record.platformAppSlug.trim() || null
+			: null
 	return {
 		...(record as unknown as ConnectOauthConfig),
 		authorizeUrl:
@@ -503,9 +525,10 @@ export function parseSessionConnectOauthConfig(
 				: null,
 		hasClientSecret: record.hasClientSecret === true,
 		appSlug: typeof record.appSlug === 'string' ? record.appSlug : undefined,
-		platformAppSlug:
-			typeof record.platformAppSlug === 'string'
-				? record.platformAppSlug
+		platformAppSlug,
+		platformLabel:
+			platformAppSlug && typeof record.platformLabel === 'string'
+				? record.platformLabel.trim() || null
 				: null,
 		pinnedAppSlug:
 			typeof record.pinnedAppSlug === 'string' ? record.pinnedAppSlug : null,
@@ -518,6 +541,7 @@ export function parseSessionConnectOauthConfig(
 		autoLogoPath: parsePlatformLogoPath(record.autoLogoPath),
 		catalogLogoPath: parseCatalogLogoPath(record.catalogLogoPath),
 		platformDescription:
+			platformAppSlug &&
 			typeof record.platformDescription === 'string' &&
 			record.platformDescription.trim()
 				? record.platformDescription.trim()
@@ -606,36 +630,6 @@ export function formatConnectOauthCaughtError(
 	const message = error instanceof Error ? error.message.trim() : ''
 	if (message) return message
 	return fallback
-}
-
-function resolveConnectOauthTokenExchangeStyle(input: {
-	tokenUrl: string
-	queryStyle: TokenExchangeStyle | null
-	storedStyle: TokenExchangeStyle | null
-}): TokenExchangeStyle {
-	if (input.queryStyle) return input.queryStyle
-	if (input.storedStyle) return input.storedStyle
-	const host = safeParseHost(input.tokenUrl)
-	if (host === 'api.notion.com') return 'basic-json'
-	if (host === 'api.canva.com') return 'basic-form'
-	return 'form'
-}
-
-/**
- * Hosts that require a confidential client even though the default flow is
- * PKCE-only. Canva requires both S256 PKCE and a client secret.
- */
-function defaultConnectOauthFlow(tokenUrl: string): OAuthFlow {
-	return safeParseHost(tokenUrl) === 'api.canva.com' ? 'confidential' : 'pkce'
-}
-
-function defaultConnectOauthUsePkce(input: {
-	flow: OAuthFlow
-	tokenUrl: string
-}): boolean {
-	if (input.flow === 'device') return false
-	if (input.flow === 'pkce') return true
-	return safeParseHost(input.tokenUrl) === 'api.canva.com'
 }
 
 export function parseTokenExchangeStyle(

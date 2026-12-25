@@ -416,11 +416,11 @@ sockets keep the pin and caps.
 - **Production fails closed** with `500` before running package code when
   `PACKAGE_APP_BASE_URL` is missing, invalid, equal to `APP_BASE_URL` or on the
   same registrable domain. No inline fallback.
-- **Non-production inline** (preview, tests, E2E, `npm run dev`) is
+- **Non-production inline** (preview, tests, E2E, `pnpm run dev`) is
   credential-stripped but same-origin: **not representative of production
   isolation**. To test two origins locally set
   `PACKAGE_APP_BASE_URL=http://packages.localhost:<port>` in
-  `packages/worker/.env`; `npm run dev` forwards it to the runtime Worker
+  `packages/worker/.env`; `pnpm run dev` forwards it to the runtime Worker
   (`tools/local-sibling-dev-config.ts`).
 - **Handoff:**
   [authentication](./architecture/authentication.md#package-app-origin-handoff).

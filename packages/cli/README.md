@@ -425,8 +425,8 @@ kody execute --target mock --invoke ./greet --params '{"name":"Sam"}'
 `dev` defaults to `--target mock`; `execute` and `search` default to prod. Mock
 runs the local registry with fake credentials and scratch storage, not a shared
 preview. For a CLI built from this repo, run
-`npm run build -w @kodycodes/dev-runtime` or set `KODY_DEV_RUNTIME_DIR` to a
-directory containing `dist/index.js`. Unimplemented mock routes return
+`pnpm --filter @kodycodes/dev-runtime run build` or set `KODY_DEV_RUNTIME_DIR`
+to a directory containing `dist/index.js`. Unimplemented mock routes return
 `not_implemented_in_mock`.
 
 Build Git-ignored `kody.app.assets` before running `dev` or `dev check`. The dev
@@ -595,7 +595,7 @@ runs report zero Worker units; local and mock runs have no hosted usage. Use
 
 ## Benchmark
 
-Run `npm run build && npm run bench` from the CLI directory. The
+Run `pnpm run build && pnpm run bench` from the CLI directory. The
 [budget](./scripts/bench-budgets.json) tracks p50 above bare Node startup.
 
 ## Releases

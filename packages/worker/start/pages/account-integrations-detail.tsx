@@ -149,6 +149,7 @@ export function renderNamedProvider(input: {
 				catalogLogoPath={input.catalogLogoPath}
 				host={input.host}
 				size="1.75rem"
+				brandFallback
 			/>
 			<span css={clampedCellCss}>{input.label}</span>
 			{input.builtIn ? renderBuiltInIndicator() : null}
@@ -298,6 +299,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 					autoLogoPath={selectedApp.autoLogoPath}
 					catalogLogoPath={selectedApp.catalogLogoPath}
 					host={hostFromUrl(selectedApp.authorizeUrl ?? selectedApp.tokenUrl)}
+					brandFallback
 				/>
 				<div css={{ display: 'grid', gap: spacing.xs }}>
 					<h2

@@ -35,6 +35,8 @@ import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
 import { workspaceTextureCss } from '#universal/styles/style-primitives.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { organizationsWithSignupFallback } from '#universal/org-pages.ts'
+import { getSessionDisplayName } from '#client/session.ts'
 
 function WorkspaceProviders({
 	slug,
@@ -100,10 +102,24 @@ export function WorkspaceLayout() {
 	if (!navigation || !session) return <Outlet />
 	const shellRail = pageRail({ session, navigation })
 	const switcher = shellRail.workspaceSwitcher
+	// Pages outside an organization (account settings and the like) keep the
+	// organization tiles, with the signup organization selected.
+	const organizations = organizationsWithSignupFallback({
+		organizations: session.organizations ?? [],
+		username: session.username,
+	})
+	const tileData = switcher ?? {
+		currentSlug:
+			organizations.find((org) => org.personal)?.slug ?? session.username,
+		organizations,
+		inviteCount: session.inviteCount ?? 0,
+		username: session.username,
+		displayName: getSessionDisplayName(session),
+		avatarUrl: session.avatarUrl,
+	}
 	// Guest access stays available in the list, but doesn't count as membership.
 	const tiles =
-		switcher &&
-		switcher.organizations.filter((org) => org.role !== null).length >= 3
+		tileData.organizations.filter((org) => org.role !== null).length >= 3
 	const columns = `${rail.compact ? compactRailWidth : railWidth}px minmax(0, 1fr)`
 	const resources = (
 		<nav
@@ -236,7 +252,7 @@ export function WorkspaceLayout() {
 						},
 					}}
 				>
-					{tiles ? <OrganizationRail data={switcher} /> : null}
+					{tiles ? <OrganizationRail data={tileData} /> : null}
 					<aside
 						aria-label="Workspace navigation"
 						ref={rail.element}
@@ -516,7 +532,7 @@ export function WorkspaceLayout() {
 										</SiteLink>
 									</BrandContextMenu>
 								</div>
-								{tiles ? <OrganizationTitle data={switcher} /> : null}
+								{tiles ? <OrganizationTitle data={tileData} /> : null}
 								<div
 									data-rail-tools
 									data-rail-label
@@ -527,7 +543,7 @@ export function WorkspaceLayout() {
 										gap: spacing.xs,
 									}}
 								>
-									<CommandTrigger />
+									<CommandTrigger iconSize="16px" />
 									<AccountMenu
 										placement="sidebar"
 										organizations={session.organizations ?? []}
@@ -691,15 +707,6 @@ export function WorkspaceLayout() {
 							},
 							fontSize: typography.fontSize.base,
 							lineHeight: 1.5,
-							'--control-font-size': typography.fontSize.base,
-							'--control-line-height': '1.5',
-							'--control-padding-y':
-								'var(--workspace-control-padding, 0.375rem)',
-							'--control-padding-x': '0.625rem',
-							'@media (pointer: coarse)': {
-								'--control-font-size': '1rem',
-								'--control-min-height': '44px',
-							},
 							padding: fullPanel ? 0 : `clamp(1rem, 3vw, ${spacing.xl})`,
 							display: fullPanel ? 'flex' : undefined,
 						}}

@@ -42,7 +42,8 @@ management from an agent, see
   [pricing](https://kody.codes/pricing).
 - **Experiments:** [Execution contexts](./execution-contexts.md),
   [profiles](./profiles.md), [package skills](./package-skills.md),
-  [MCP Events](./mcp-events.md). Toggle at `/account/experiments` or with
+  [MCP Events](./mcp-events.md), [Files](./files.md),
+  [MCP Tasks](./mcp-tasks.md). Toggle at `/account/experiments` or with
   `experimentList` / `experimentSet`.
 - **Get help:** [Troubleshooting](./troubleshooting.md),
   [Discord](https://kody.codes/discord) (Kody account required),

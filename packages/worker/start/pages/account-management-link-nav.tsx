@@ -8,16 +8,21 @@ import type { CSSObject } from '@emotion/react'
 import {
 	Fragment,
 	useContext,
+	useRef,
 	useState,
 	type ReactNode,
 	type ContextType,
-	type DragEvent,
+	type PointerEvent,
 } from 'react'
 import type { AppLauncher } from '../app-launch.ts'
 import { WorkspaceGuideContext } from '../workspace-guide.ts'
 import { NavigationTip } from './workspace-navigation-guide.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
 import {
@@ -77,6 +82,11 @@ type AccountManagementLinkNavProps = {
 	 */
 	workspaceSwitcherPlacement?: 'both' | 'rail' | 'drawer'
 	groups: Array<AccountManagementLinkNavGroup>
+	/**
+	 * Names the open page in the phone menu bar when no link is selected,
+	 * such as Settings in a personal organization, which has no rail link.
+	 */
+	currentFallback?: string
 }
 
 type AccountManagementInlineLinkNavProps = {
@@ -244,12 +254,15 @@ const reorderItemCss: CSSObject = {
 	},
 	'&[data-drop="before"]::before': { display: 'block', top: -1 },
 	'&[data-drop="after"]::before': { display: 'block', bottom: -1 },
-}
-
-/** Before item `index` in its upper half, after it in its lower half. */
-function dropSlot(event: DragEvent<HTMLElement>, index: number) {
-	const box = event.currentTarget.getBoundingClientRect()
-	return event.clientY < box.top + box.height / 2 ? index : index + 1
+	// Keep the iOS link callout and text selection out of a hold.
+	'& > a': { WebkitTouchCallout: 'none', userSelect: 'none' },
+	'&[data-dragging]': {
+		position: 'relative',
+		zIndex: 1,
+		opacity: 0.85,
+		cursor: 'grabbing',
+		'& > a': { backgroundColor: colors.surface },
+	},
 }
 
 function moveKey(keys: Array<string>, key: string, to: number) {
@@ -258,7 +271,46 @@ function moveKey(keys: Array<string>, key: string, to: number) {
 	return next
 }
 
-/** Rail links the person can drag, or move with Alt+Up/Down, into their own order. */
+/** Mouse drags start after this much movement. */
+const mouseDragDistance = 4
+/** Touch drags start after a still hold this long; moving first scrolls. */
+const touchHoldMs = 350
+const touchSlop = 8
+
+type ReorderGesture = {
+	pointerId: number
+	key: string
+	touch: boolean
+	startX: number
+	startY: number
+	active: boolean
+	timer: ReturnType<typeof setTimeout> | undefined
+	element: HTMLElement
+	list: HTMLElement
+	stop: () => void
+}
+
+/**
+ * The slot a pointer at `y` would drop into, counted in the current list:
+ * before every item whose middle is below it.
+ */
+function slotAt(list: HTMLElement, y: number) {
+	const items = list.querySelectorAll<HTMLElement>(
+		':scope > [data-reorder-item]',
+	)
+	let slot = 0
+	for (const item of items) {
+		const box = item.getBoundingClientRect()
+		if (y > box.top + box.height / 2) slot++
+	}
+	return slot
+}
+
+/**
+ * Rail links the person can drag with a mouse, hold and drag on touch, or
+ * move with Alt+Up/Down, into their own order. Pointer events rather than
+ * native drag and drop, which links and touch screens don't reliably fire.
+ */
 function ReorderableNavLinks({
 	items,
 	linkCss,
@@ -271,15 +323,141 @@ function ReorderableNavLinks({
 	const [dragging, setDragging] = useState<string | null>(null)
 	// The slot the dragged item would land in: before item `index`.
 	const [slot, setSlot] = useState<number | null>(null)
+	const gesture = useRef<ReorderGesture | null>(null)
+	// Window listeners outlive the render that started the gesture.
+	const latestReorder = useRef(onReorder)
+	useExternalInstanceSync(() => {
+		latestReorder.current = onReorder
+	}, [onReorder])
+	// A refresh can remove the list mid-gesture: drop it with the list.
+	useResourceLifetime(
+		() => () => {
+			const current = gesture.current
+			if (!current) return
+			gesture.current = null
+			clearTimeout(current.timer)
+			current.stop()
+			current.element.style.transform = ''
+		},
+		[],
+	)
 	const keys = items.map((item) => item.reorderKey ?? item.href)
-	const finish = () => {
+	const commit = (from: Array<string>, key: string, to: number) => {
+		const next = moveKey(from, key, to)
+		if (next.some((other, index) => other !== from[index]))
+			latestReorder.current(next)
+	}
+
+	function end(drop: { y: number } | null) {
+		const current = gesture.current
+		if (!current) return
+		gesture.current = null
+		clearTimeout(current.timer)
+		current.stop()
+		current.element.style.transform = ''
+		if (current.active) {
+			// The pointer is released over a link; that click is the drop.
+			const swallow = (event: MouseEvent) => {
+				event.preventDefault()
+				event.stopPropagation()
+			}
+			window.addEventListener('click', swallow, { capture: true, once: true })
+			setTimeout(() => window.removeEventListener('click', swallow, true), 0)
+			if (drop) {
+				// Read the list as it is now: a refresh may have changed it.
+				const latest = Array.from(
+					current.list.querySelectorAll<HTMLElement>(
+						':scope > [data-reorder-item]',
+					),
+					(item) => item.dataset.reorderKey ?? '',
+				)
+				const from = latest.indexOf(current.key)
+				const to = slotAt(current.list, drop.y)
+				if (from !== -1) commit(latest, current.key, to > from ? to - 1 : to)
+			}
+		}
 		setDragging(null)
 		setSlot(null)
 	}
-	const commit = (key: string, to: number) => {
-		const next = moveKey(keys, key, to)
-		if (next.some((other, index) => other !== keys[index])) onReorder(next)
+
+	function activate(current: ReorderGesture) {
+		current.active = true
+		setDragging(current.key)
+		setSlot(slotAt(current.list, current.startY))
 	}
+
+	function start(event: PointerEvent<HTMLAnchorElement>, key: string) {
+		if (event.button !== 0 || gesture.current) return
+		const element = event.currentTarget.parentElement
+		const list = element?.parentElement
+		if (!element || !list) return
+		const touch = event.pointerType !== 'mouse'
+		const move = (next: globalThis.PointerEvent) => {
+			const current = gesture.current
+			if (!current || next.pointerId !== current.pointerId) return
+			const dx = next.clientX - current.startX
+			const dy = next.clientY - current.startY
+			if (!current.active) {
+				const distance = Math.hypot(dx, dy)
+				if (current.touch) {
+					// Moving before the hold ends is a scroll.
+					if (distance > touchSlop) end(null)
+					return
+				}
+				if (distance < mouseDragDistance) return
+				activate(current)
+			}
+			next.preventDefault()
+			// Measure where it sits, as the drop does, not where it's drawn.
+			current.element.style.transform = ''
+			const slot = slotAt(current.list, next.clientY)
+			current.element.style.transform = `translateY(${dy}px)`
+			setSlot(slot)
+		}
+		const up = (next: globalThis.PointerEvent) => {
+			if (next.pointerId === gesture.current?.pointerId)
+				end({ y: next.clientY })
+		}
+		const cancel = (next: globalThis.PointerEvent) => {
+			if (next.pointerId === gesture.current?.pointerId) end(null)
+		}
+		// Once a touch drag starts, keep the page from scrolling under it.
+		const holdScroll = (next: TouchEvent) => {
+			if (gesture.current?.active) next.preventDefault()
+		}
+		const escape = (next: KeyboardEvent) => {
+			if (next.key === 'Escape') end(null)
+		}
+		window.addEventListener('pointermove', move, { passive: false })
+		window.addEventListener('pointerup', up)
+		window.addEventListener('pointercancel', cancel)
+		window.addEventListener('touchmove', holdScroll, { passive: false })
+		window.addEventListener('keydown', escape)
+		const current: ReorderGesture = {
+			pointerId: event.pointerId,
+			key,
+			touch,
+			startX: event.clientX,
+			startY: event.clientY,
+			active: false,
+			timer: undefined,
+			element,
+			list,
+			stop: () => {
+				window.removeEventListener('pointermove', move)
+				window.removeEventListener('pointerup', up)
+				window.removeEventListener('pointercancel', cancel)
+				window.removeEventListener('touchmove', holdScroll)
+				window.removeEventListener('keydown', escape)
+			},
+		}
+		if (touch)
+			current.timer = setTimeout(() => {
+				if (gesture.current === current) activate(current)
+			}, touchHoldMs)
+		gesture.current = current
+	}
+
 	return items.map((item, index) => {
 		const key = keys[index]!
 		const draggingThis = dragging === key
@@ -287,22 +465,8 @@ function ReorderableNavLinks({
 			<div
 				key={item.href}
 				data-reorder-item
-				onDragOver={(event) => {
-					if (dragging === null) return
-					event.preventDefault()
-					event.dataTransfer.dropEffect = 'move'
-					setSlot(dropSlot(event, index))
-				}}
-				onDrop={(event) => {
-					if (dragging === null) return
-					event.preventDefault()
-					// Read the slot from where it lands: a refresh can change the
-					// list after the last dragover, or drop the dragged pin.
-					const to = dropSlot(event, index)
-					const from = keys.indexOf(dragging)
-					if (from !== -1) commit(dragging, to > from ? to - 1 : to)
-					finish()
-				}}
+				data-reorder-key={key}
+				data-dragging={draggingThis || undefined}
 				data-drop={
 					dragging === null || draggingThis
 						? undefined
@@ -313,18 +477,17 @@ function ReorderableNavLinks({
 								: undefined
 				}
 				css={reorderItemCss}
-				style={draggingThis ? { opacity: 0.5 } : undefined}
 			>
 				<SiteLink
 					{...navLinkProps(item)}
 					aria-current={item.active ? 'page' : undefined}
 					aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-					draggable
-					onDragStart={(event) => {
-						event.dataTransfer.effectAllowed = 'move'
-						setDragging(key)
+					draggable={false}
+					onPointerDown={(event) => start(event, key)}
+					onContextMenu={(event) => {
+						// A touch hold reorders instead of opening the link menu.
+						if (gesture.current?.touch) event.preventDefault()
 					}}
-					onDragEnd={finish}
 					onKeyDown={(event) => {
 						if (
 							!event.altKey ||
@@ -335,7 +498,7 @@ function ReorderableNavLinks({
 						)
 							return
 						event.preventDefault()
-						commit(key, index + (event.key === 'ArrowUp' ? -1 : 1))
+						commit(keys, key, index + (event.key === 'ArrowUp' ? -1 : 1))
 					}}
 					css={linkCss}
 				>
@@ -517,9 +680,11 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 	const target = guide?.step?.target
 	const closeOnNavigation = useCloseOnNavigation(closeDetails)
 	{
-		const current = props.groups
-			.flatMap((group) => group.items)
-			.find((item) => item.active)
+		const current =
+			props.groups
+				.flatMap((group) => group.items)
+				.find((item) => item.active) ??
+			(props.currentFallback ? { label: props.currentFallback } : undefined)
 		const switcherPlacement = props.workspaceSwitcherPlacement ?? 'both'
 		const showRailSwitcher =
 			Boolean(props.workspaceSwitcher) &&

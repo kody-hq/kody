@@ -29,12 +29,13 @@ legacy-lane requests from real clients), not on a calendar date.
 
 ### MCP Tasks compatibility pilot
 
-The modern OAuth lane can advertise SEP-2663 under `mcp-tasks` for explicitly
-selected users. The flag defaults off. To opt in a test user, add an enabled
-user override in the admin feature flag UI. If a global disabled row exists,
-restore global enabled with a 0 percent rollout to clear the kill switch first.
-Global disabled suppresses advertisement and rejects all task methods, including
-for tasks already issued. Do not use a public experiment opt-in for this pilot.
+The modern OAuth lane can advertise SEP-2663 under `mcp-tasks` for people who
+opt in. The flag defaults off and is opt-in only: a self-serve experiment
+toggle, or a user or org override in the admin feature flag UI, turns it on.
+Rollout, audience and the experiments opt-in do not. If a global disabled row
+exists, restore global enabled to clear the kill switch first. Global disabled
+suppresses advertisement and rejects all task methods, including for tasks
+already issued.
 
 A client must declare Tasks on its request. An eligible direct cloud execute
 prepares its module graph within the ordinary response budget, reserves a

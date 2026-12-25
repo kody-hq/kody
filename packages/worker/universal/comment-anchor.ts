@@ -49,8 +49,12 @@ export function commentAnchorExists(
 		anchor.kind === 'csv'
 	) {
 		if (anchor.revisionId !== revisionId) return false
-		if (anchor.kind === 'audio' || anchor.kind === 'image')
-			return fileViewerKind('', mediaType) === anchor.kind
+		if (anchor.kind === 'audio')
+			return fileViewerKind('', mediaType) === 'audio'
+		if (anchor.kind === 'image')
+			return (
+				fileViewerKind('', mediaType) === 'image' || mediaType === 'text/html'
+			)
 		const source = doc.getText('content').toString()
 		if (anchor.kind === 'csv')
 			return (

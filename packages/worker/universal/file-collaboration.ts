@@ -59,6 +59,8 @@ const commentAnchorSchema = z.discriminatedUnion('kind', [
 		x: z.number().min(0).max(1),
 		y: z.number().min(0).max(1),
 		revisionId: fileIdSchema,
+		elementId: z.string().min(1).max(200).optional(),
+		imagePath: z.string().min(1).max(1024).optional(),
 	}),
 	z.object({
 		kind: z.literal('json'),

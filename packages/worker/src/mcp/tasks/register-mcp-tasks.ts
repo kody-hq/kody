@@ -7,12 +7,16 @@ import {
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { oauthGrantExists } from '#worker/oauth-grants.ts'
 import { ApiError } from '#worker/open-api/errors.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { resolveMcpCallWorkspace } from '../call-workspace.ts'
+import {
+	mcpWorkspaceField,
+	resolveMcpCallWorkspace,
+} from '../call-workspace.ts'
 import { installMcpTasksAdapter } from './adapter.ts'
 import {
 	cancelMcpTaskWorkflow,
@@ -87,31 +91,6 @@ export async function registerMcpTasks(input: {
 	const { callerContext } = input
 	const boundOrgId = callerContext.request?.org.id
 	if (!boundOrgId && !callerContext.orgRouting) return
-	// The shared flag resolver caches evaluations and gives user overrides
-	// precedence over global off. This gate needs a fresh hard-off check.
-	const selected = await runOnD1Primary(() =>
-		db
-			.prepare(
-				`SELECT o.enabled FROM feature_flag_user_overrides o
-			 JOIN users u ON u.id = o.user_id${andLiveDeletedAtSql('u')}
-			 LEFT JOIN feature_flags f ON f.key = o.flag_key
-			 WHERE o.flag_key = ? AND u.stable_user_id = ? AND o.enabled = 1
-			   AND (f.enabled IS NULL OR f.enabled = 1)`,
-			)
-			.bind(flag, grant.userId)
-			.first(),
-	).catch((error: unknown) => {
-		reportHandledError('mcp-task-flag', error)
-		return null
-	})
-	if (!selected) return
-
-	input.server.server.registerCapabilities({
-		extensions: { [mcpTasksExtensionId]: {} },
-	})
-	if (wantsTask) recordTasksEvent(input.env, 'declared')
-	const grantExists = () =>
-		oauthGrantExists(input.env, grant.userId, grant.grantId)
 	async function authorizedOrgId(taskId: string) {
 		if (!callerContext.orgRouting) return boundOrgId
 		const orgId = await readMcpTaskWorkspace(db, grant, taskId)
@@ -129,6 +108,61 @@ export async function registerMcpTasks(input: {
 			if (!(error instanceof ApiError)) throw error
 		}
 	}
+	/** The workspace whose org override applies to this request. */
+	async function flagOrgId() {
+		if (!callerContext.orgRouting) return boundOrgId
+		const params = (input.parsedBody as { params?: unknown } | null)?.params
+		if (method?.startsWith('tasks/')) {
+			const task = z.object({ taskId: z.string() }).safeParse(params)
+			const orgId = task.success && (await authorizedOrgId(task.data.taskId))
+			return orgId || boundOrgId
+		}
+		const call = z
+			.object({
+				arguments: z.object({
+					org: mcpWorkspaceField,
+					code: z.string().optional(),
+				}),
+			})
+			.safeParse(params)
+		if (!wantsTask || !call.success) return boundOrgId
+		try {
+			const routed = await resolveMcpCallWorkspace(
+				input.env,
+				callerContext,
+				call.data.arguments.org,
+				true,
+				call.data.arguments.code,
+			)
+			return routed.request?.org.id
+		} catch (error) {
+			if (!(error instanceof ApiError)) throw error
+			return boundOrgId
+		}
+	}
+	// Primary reads, so a global disable or an opt-out applies at once.
+	const selected = await runOnD1Primary(async () => {
+		const user = await db
+			.prepare(
+				`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(grant.userId)
+			.first<{ id: number }>()
+		if (!user) return false
+		const orgId = await flagOrgId()
+		return isFeatureEnabled(db, flag, user.id, orgId ? { orgId } : null)
+	}).catch((error: unknown) => {
+		reportHandledError('mcp-task-flag', error)
+		return false
+	})
+	if (!selected) return
+
+	input.server.server.registerCapabilities({
+		extensions: { [mcpTasksExtensionId]: {} },
+	})
+	if (wantsTask) recordTasksEvent(input.env, 'declared')
+	const grantExists = () =>
+		oauthGrantExists(input.env, grant.userId, grant.grantId)
 	async function lookup(taskId: string, context: ServerContext) {
 		if (!declaresTasks(context.mcpReq.envelope)) {
 			throw new ProtocolError(-32021, 'Missing Required Client Capability', {

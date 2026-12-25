@@ -43,14 +43,10 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		let adding = false
 		let addExpectedActor: string | null = null
 		if (data.addAccount) {
-			const { browserAccountAddState, browserAccountSwitchingEnabled } =
+			const { browserAccountAddState } =
 				await import('#app/browser-account-switch.ts')
 			adding = (await browserAccountAddState(request, appEnv)) === 'valid'
-			if (
-				user &&
-				(adding || (await browserAccountSwitchingEnabled(appEnv, request)))
-			)
-				addExpectedActor = user.mcpUser.userId
+			if (user) addExpectedActor = user.mcpUser.userId
 			if (!adding) {
 				const { clearAddAccountIntent } =
 					await import('#app/account-switch-cookies.ts')
@@ -81,14 +77,12 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				request.headers.get('Cookie') ?? '',
 			)
 		) {
-			const { browserAccountSwitchingEnabled, loadBrowserAccountPicker } =
+			const { loadBrowserAccountPicker } =
 				await import('#app/browser-account-switch.ts')
-			if (await browserAccountSwitchingEnabled(appEnv, request)) {
-				continueAccounts = await loadBrowserAccountPicker(request, appEnv)
-				continueAccounts.rows = continueAccounts.rows.filter(
-					(row) => row.status === 'ready',
-				)
-			}
+			continueAccounts = await loadBrowserAccountPicker(request, appEnv)
+			continueAccounts.rows = continueAccounts.rows.filter(
+				(row) => row.status === 'ready',
+			)
 		}
 		return {
 			adding,

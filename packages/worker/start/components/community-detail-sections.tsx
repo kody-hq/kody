@@ -113,12 +113,15 @@ export function renderReadmeSection(
 	)
 }
 
-export function renderEmptyReadme(agentsDocsHref?: string | null) {
+export function renderEmptyReadme(
+	agentsDocsHref?: string | null,
+	noun: 'package' | 'repository' = 'package',
+) {
 	return (
 		<section aria-labelledby="readme-title" css={readmeSectionCss}>
 			{renderReadmeHeading(agentsDocsHref)}
 			<p data-testid="community-readme-empty" css={mutedTextCss}>
-				This package has no README yet.
+				This {noun} has no README yet.
 			</p>
 		</section>
 	)

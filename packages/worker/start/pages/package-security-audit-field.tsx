@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
-import { useCallback, useState, useId } from 'react'
+import { useCallback, useState } from 'react'
 import type { CSSObject } from '@emotion/react'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
@@ -41,7 +41,6 @@ export function PackageSecurityAuditField({
 	hasPausedPublish: boolean
 }) {
 	const [open, setOpen] = useState(false)
-	const dialogTitleId = useId()
 	function openDialog() {
 		setOpen(true)
 	}
@@ -112,23 +111,19 @@ export function PackageSecurityAuditField({
 			{open && audit.status !== 'unpublished' && (
 				<Dialog
 					open
-					aria-label={
+					title={
 						audit.status === 'not_audited'
 							? 'Ask your agent for a security audit'
 							: 'Security audit'
 					}
 					data-testid="package-security-audit-dialog"
 					size="lg"
-					flush
 					dismissOnOutsideClick
 					onClose={closeDialog}
 				>
 					<div css={dialogBodyCss}>
 						{audit.status === 'not_audited' ? (
 							<>
-								<h3 id={dialogTitleId} css={dialogTitleCss}>
-									Ask your agent for a security audit
-								</h3>
 								<p css={dialogTextCss}>
 									Copy this prompt into your agent. It reviews this exact
 									version of {packageName} and records the result here. The
@@ -160,9 +155,6 @@ export function PackageSecurityAuditField({
 							</>
 						) : (
 							<>
-								<h3 id={dialogTitleId} css={dialogTitleCss}>
-									Security audit
-								</h3>
 								<p css={auditedRowCss}>
 									<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
 									<span css={dialogTextCss}>
@@ -280,16 +272,7 @@ const auditedRowCss: CSSObject = {
 const dialogBodyCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.md,
-	padding: spacing.lg,
 	minWidth: 0,
-}
-
-const dialogTitleCss: CSSObject = {
-	margin: 0,
-	fontSize: '1.2rem',
-	fontWeight: 720,
-	letterSpacing: '-0.014em',
-	lineHeight: 1.2,
 }
 
 const dialogTextCss: CSSObject = {

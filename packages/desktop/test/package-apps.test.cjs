@@ -459,21 +459,19 @@ test('writing a Windows launcher creates the shortcut with the app icon', async 
 	assert.equal(written.get(plan.iconPath).readUInt16LE(2), 1)
 })
 
-test('install is refused unless the session flag is on for the app owner', async () => {
+test('install requires a signed-in session', async () => {
 	const path = join(
 		mkdtempSync(join(tmpdir(), 'kody-apps-')),
 		'package-apps.json',
 	)
 	const store = new PackageAppStore({ path, fs })
-	const owners = []
 	const windows = createPackageAppWindows({
 		store,
 		kodyOrigin,
-		installAllowed: async (owner) => (owners.push(owner), false),
+		checkSession: async () => null,
 		launcherContext: {},
 	})
-	await assert.rejects(windows.install(app), /not available/)
-	assert.deepEqual(owners, ['kent'])
+	await assert.rejects(windows.install(app), /Sign in/)
 	assert.equal(store.list().length, 0)
 })
 
@@ -487,7 +485,7 @@ test('a launcher that fails to write leaves no install record or files', async (
 	const windows = createPackageAppWindows({
 		store,
 		kodyOrigin,
-		installAllowed: async () => true,
+		checkSession: async () => true,
 		fetchIcon: async () => Buffer.from('png'),
 		platform: 'linux',
 		launcherContext: { home: '/home/k', iconDirectory: '/i', io: {} },
@@ -721,7 +719,7 @@ test('native launch removes withdrawn publisher menu bars but preserves app-crea
 				},
 			},
 			launcherContext: {},
-			installAllowed: async () => true,
+			checkSession: async () => true,
 			trayIcon: () => ({}),
 			Tray: class {
 				on() {}

@@ -1,6 +1,8 @@
 const {
 	app,
 	BrowserWindow,
+	Notification,
+	powerMonitor,
 	Menu,
 	dialog,
 	shell,
@@ -188,6 +190,21 @@ ipcMain.handle('kody:navigation', (event, command) => {
 		throw new Error('Navigation is only available to the main Kody document.')
 	return navigation.command(command)
 })
+const alerts = require('./alerts.cjs').createAlerts({
+	origin: appOrigin,
+	Notification,
+	open: showWindow,
+	setBadge: (count) => app.setBadgeCount(count),
+	idleSeconds: () => powerMonitor.getSystemIdleTime(),
+})
+ipcMain.handle('kody:alerts', (event, action, input) => {
+	if (process.platform !== 'darwin' || !navigationFor(event))
+		throw new Error('Alerts require a Kody window.')
+	const window = BrowserWindow.fromWebContents(event.sender)
+	if (action === 'badge') return alerts.badge(window, input.person, input.count)
+	if (action === 'show') return alerts.show(window, input)
+	throw new Error('Unknown alert action.')
+})
 let packageApps
 let nativeHost
 function installedApps() {
@@ -252,7 +269,7 @@ function installedApps() {
 			})
 			return response === 0
 		},
-		setBadge: (count) => app.setBadgeCount(count),
+		setBadge: alerts.packageBadge,
 		menuChanged: () => updateMenu(),
 		Tray,
 		nativeImage,
@@ -270,10 +287,12 @@ function installedApps() {
 				? createTrayIcon(nativeImage, nativeTheme)
 				: icon.resize({ width: 18, height: 18 })
 		},
-		setStartAtLogin(open) {
+		setStartAtLogin(open, { reconcile = false } = {}) {
+			if (reconcile && process.platform === 'darwin' && presence.launch) return
 			if (process.platform !== 'linux') {
 				app.setLoginItemSettings({
-					openAtLogin: open,
+					openAtLogin:
+						open || (process.platform === 'darwin' && presence.launch),
 					openAsHidden: true,
 					args: [startHiddenArgument],
 				})
@@ -303,23 +322,16 @@ function installedApps() {
 			openInBrowser(url, { app, shell }).catch((error) =>
 				dialog.showErrorBox('Could not open link', error.message),
 			),
-		installAllowed: async (owner) => {
-			const response = await kodySession.fetch(
-				`${appOrigin}/session?org=${encodeURIComponent(owner)}`,
-				{
-					credentials: 'include',
-					redirect: 'error',
-					cache: 'no-store',
-					signal: AbortSignal.timeout(10_000),
-				},
-			)
+		checkSession: async () => {
+			const response = await kodySession.fetch(`${appOrigin}/session`, {
+				credentials: 'include',
+				redirect: 'error',
+				cache: 'no-store',
+				signal: AbortSignal.timeout(10_000),
+			})
 			if (!response.ok) return false
 			const result = await response.json()
-			// null: signed out, so the owner's org flag cannot be evaluated yet.
-			if (result.ok !== true) return null
-			return (
-				result.session?.featureFlags?.['desktop-install-package-apps'] === true
-			)
+			return result.ok === true ? true : null
 		},
 		// No redirects: an icon URL checked against its origin stays there.
 		fetchIcon: async (url) =>
@@ -348,8 +360,7 @@ function installedApps() {
 	})
 	return packageApps
 }
-// Only the main Kody document installs apps; the page shows Install only
-// when the session's `desktop-install-package-apps` flag is on.
+// Only the main Kody document installs apps.
 ipcMain.handle('kody:package-apps', async (event, action, input) => {
 	if (!navigationFor(event))
 		throw new Error('Apps are only managed from the main Kody document.')
@@ -482,6 +493,7 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 				})
 	try {
 		await loginAttempt.result
+		await packageApps?.refreshSession()
 		const resume = pendingInstallLink
 		const path = (resume && (await installPagePath(resume))) || '/account'
 		if (!quitting && !window.isDestroyed()) await showApp(path, window)
@@ -619,6 +631,7 @@ const presence = new DesktopPresence({
 	show: () => showApp(),
 	windows: () => [...windows.keys()],
 	changed: () => updateMenu(),
+	loginChanged: () => installedApps().updateStartAtLogin(),
 })
 let state = { ecid: null, enabled: false }
 function statePath() {
@@ -1033,7 +1046,7 @@ async function supportsBrowserLogin() {
 		return false
 	}
 }
-async function createWindow(path = '/account') {
+async function createWindow(path = '/account', hidden = false) {
 	const [integratedTitlebar, browserAuthentication] = await Promise.all([
 		process.platform === 'darwin'
 			? supportsIntegratedTitlebar(appOrigin, net.fetch)
@@ -1047,6 +1060,7 @@ async function createWindow(path = '/account') {
 		minWidth: 720,
 		minHeight: 480,
 		title: 'Kody',
+		show: !hidden,
 		icon: join(__dirname, 'assets/icon.png'),
 		...(integratedTitlebar
 			? { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 8 } }
@@ -1062,6 +1076,7 @@ async function createWindow(path = '/account') {
 			additionalArguments: [
 				`--kody-app-origin=${appOrigin}`,
 				...(browserAuthentication ? ['--kody-browser-login'] : []),
+				...(process.platform === 'darwin' ? ['--kody-mac-alerts'] : []),
 			],
 		},
 	})
@@ -1140,12 +1155,24 @@ async function createWindow(path = '/account') {
 	window.webContents.on('did-finish-load', () => {
 		record.failedLoadUrl = undefined
 	})
+	window.webContents.on(
+		'did-start-navigation',
+		(_event, url, inPlace, mainFrame) => {
+			if (mainFrame && !inPlace) alerts.navigate(window, url)
+		},
+	)
+	window.webContents.on('render-process-gone', () => alerts.forget(window))
 	window.on('closed', () => {
+		alerts.forget(window)
 		windows.delete(window)
 		if (lastWindow === window) lastWindow = Array.from(windows.keys()).at(-1)
 		if (loginWindow === window) loginAttempt?.cancel()
 	})
-	showWindow(window, path)
+	if (hidden)
+		void window.loadURL(appOrigin + path).catch(() => {
+			if (!window.isDestroyed()) record.failedLoadUrl = appOrigin + path
+		})
+	else showWindow(window, path)
 	return window
 }
 runner.on('change', () => {
@@ -1287,8 +1314,7 @@ else {
 				process.argv.includes(startHiddenArgument) ||
 				(process.platform === 'darwin' &&
 					app.getLoginItemSettings().wasOpenedAtLogin)
-			// Login items exist only for installed apps, so a login start never
-			// shows the dashboard, even when no app could open.
+			// A package login grant alone must not start the signed-in dashboard.
 			const background = installedApps().startBackground({ atLogin })
 			if (atLogin) await background
 			else
@@ -1304,6 +1330,8 @@ else {
 					launchLink ??
 						(notInstalled ? await installPagePath(notInstalled) : undefined),
 				)
+			else if (atLogin && presence.launch && !brokerOnly)
+				await createWindow('/account', true)
 			for (const path of moreLinks) void newWindow(path)
 			await presence.onboard()
 			if (!quitting) void execution.request('state').catch(() => {})

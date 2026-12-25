@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 
 const repoRoot = new URL('..', import.meta.url)
@@ -16,11 +18,14 @@ test('client optimizeDeps prebundles events so first PowerPoint export cannot re
 		.filter(Boolean)
 	expect(include).toContain('events')
 
+	// pnpm keeps transitive deps out of the root, so resolve the copy that
+	// pptxgenjs reaches through jszip.
+	const fromRoot = createRequire(
+		fileURLToPath(new URL('package.json', repoRoot)),
+	)
+	const fromJszip = createRequire(fromRoot.resolve('jszip/package.json'))
 	const streamBrowser = await readFile(
-		new URL(
-			'node_modules/readable-stream/lib/internal/streams/stream-browser.js',
-			repoRoot,
-		),
+		fromJszip.resolve('readable-stream/lib/internal/streams/stream-browser.js'),
 		'utf8',
 	)
 	expect(streamBrowser).toContain("require('events')")

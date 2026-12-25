@@ -7,6 +7,12 @@ export type PackageRepoForkAction = {
 	 * shared with Read or more). Forks through the package, not a listing.
 	 */
 	source?: { username: string; kodyId: string } | null
+	/**
+	 * The viewer owns this package. Forking their own package is a side
+	 * action, so Fork draws outlined and leaves the filled button to
+	 * Publish changes or Open app.
+	 */
+	viewerIsOwner?: boolean
 	trusted: boolean
 	loggedIn: boolean
 	loginHref: string

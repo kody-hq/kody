@@ -22,6 +22,7 @@ import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 import {
 	colors,
+	mq,
 	radius,
 	spacing,
 	transitions,
@@ -99,6 +100,9 @@ const accountSectionLedeCss: CSSObject = {
 	fontSize: typography.fontSize.base,
 	maxWidth: '60ch',
 	textWrap: 'balance' as const,
+	// A phone wraps a lede over three or more lines, where balancing
+	// leaves a quarter of the card empty beside every line.
+	[mq.mobile]: { textWrap: 'pretty' },
 }
 
 /** `.verified` — the little green status pill next to the account email. */
@@ -284,6 +288,11 @@ export function ShellNavigation({
 		rail.groups,
 		workSelected ? undefined : pageNavigation?.item,
 	)
+	const pageTitle = useMatches({
+		select: (matches) =>
+			matches.at(-1)?.meta?.find((entry) => typeof entry?.title === 'string')
+				?.title,
+	})
 	return (
 		<div
 			data-account-navigation
@@ -302,6 +311,7 @@ export function ShellNavigation({
 				// keep the drawer copy so narrow viewports still get a switcher.
 				workspaceSwitcherPlacement={shellRail ? 'drawer' : 'both'}
 				label={admin ? 'Admin sections' : rail.label}
+				currentFallback={pageTitle}
 				heading={admin || shellRail ? undefined : rail.heading}
 				groups={
 					admin
@@ -443,7 +453,7 @@ export function pageRail(input: {
 	// Prefer the session role when the org is listed. Collaborators keep
 	// `null`. When the list is stale on a team URL, use member-shaped links
 	// (Settings/Members/Teams/Grants/Collaborators, no Billing) so chrome
-	// stays on the URL org without inventing Owner-only Billing.
+	// stays on the URL org without assuming a role that shows billing links.
 	const role =
 		org !== undefined
 			? org.role
@@ -745,9 +755,10 @@ export function IdValue(props: {
 					</span>
 				)}
 			</code>
+			{/* The icon follows the ID; the label names what it copies. */}
 			<CopyTextButton
 				value={props.value}
-				variant="chip"
+				iconOnly
 				ariaLabel={`Copy ${props.label}`}
 			/>
 		</span>

@@ -45,8 +45,8 @@ always off, and a storage failure falls back to the default.
   `sendGatedTransactionalEmail` to the person the notice is for (the grantee for
   access warnings, the operator for misconfiguration and open shell), which also
   sends the web push for accounts with Browser on.
-- App: notices that reach Browser also reach phones running the Kody app. The
-  desktop app doesn't show them yet.
+- App: notices that reach Browser also reach phones running the Kody app.
+  Enabled Macs use the same App preferences.
 
 The Waiting page is not part of this system.
 
@@ -83,3 +83,57 @@ The Waiting page is not part of this system.
   account the alert was for.
 - The number on the iOS icon is the inbox's unread count while Kody is open, and
   goes up by one per alert while it is closed.
+
+## Foreground alerts
+
+Phones and enabled Macs share the
+[foreground alert listener](../../../packages/worker/start/mobile-alerts.ts).
+The phone bridge dispatches `kody:notification` when a push arrives; the Mac
+renderer dispatches the same event when the native bridge selects foreground
+delivery. The
+[alert parser tests](../../../packages/worker/start/mobile-alerts.node.test.ts)
+cover rejecting external URLs and alerts without a matching account hint before
+they reach foreground UI. The listener skips hidden pages and duplicates,
+refreshes the Chat inbox for Chat alerts, and skips the toast if the target
+message is already fully visible in the conversation.
+
+The
+[Recent alerts panel](../../../packages/worker/start/components/mobile-alert-panel.tsx)
+uses the same
+[row controls](../../../packages/worker/start/components/notification-row.tsx)
+as an actionable toast: open, dismiss, and Reply when offered. **Clear all**
+empties the panel. **Quick reply** opens the message and reply field in the
+panel without leaving the current page. The list holds up to 40 foreground
+alerts in memory and is cleared when the listener stops; it is not notification
+history.
+
+## Mac delivery
+
+The
+[signed-in desktop connector](../../../packages/worker/start/desktop-alerts.ts)
+connects to `/desktop-alerts` while alerts are enabled on the Mac. Turning on
+alerts registers an installation for the signed-in person. The
+[DesktopAlerts Durable Object](../../../packages/worker/src/push/desktop-alerts.ts)
+stores a hash of the installation's random ID and checks it on each connection.
+Turning alerts off removes the registration and closes its sockets. Registration
+records consent; it does not verify the hardware.
+
+The per-person object offers a random ID to one socket at a time, preferring the
+focused window. The
+[claim endpoint](../../../packages/worker/start/server/notification-settings.ts)
+checks the authenticated person before returning the alert and receipt token.
+The
+[receipt test](../../../packages/worker/src/push/desktop-alerts.workers.test.ts)
+checks that only the selected socket with that token can acknowledge the offer.
+Each offer expires after three seconds. Pending alert data is held in memory;
+only installation hashes are persisted by the object.
+
+For Chat, a `shown` receipt suppresses duplicate phone and browser pushes. For
+foreground delivery, that receipt means the renderer dispatched the in-app
+event, not that a toast was visibly confirmed. The object can try a second
+connected window after a non-`shown` receipt. After a minute of Mac inactivity,
+other enabled devices get priority. The
+[push dispatcher](../../../packages/worker/src/push/deliver.ts) offers the alert
+to idle Macs again only if the desktop result was `away` and neither phone nor
+browser push reported a send. Account notices keep independent delivery. The Mac
+app must be running to receive these alerts; its window can be hidden.

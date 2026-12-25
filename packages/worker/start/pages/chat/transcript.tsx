@@ -35,6 +35,7 @@ import type { PendingText } from './drafts.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
 import { DismissOnMention, MentionName } from './mention-name.tsx'
 import { isCaption, roomTimeline } from './meetings.ts'
+import { MediaGallery } from './media-gallery.tsx'
 import { FindMessages } from './find-messages.tsx'
 import { MessageEdits } from './edit-message.tsx'
 import { Message, OutgoingMessage } from './message.tsx'
@@ -48,6 +49,7 @@ import {
 	handle,
 	muted,
 	useChatTask,
+	narrowChat,
 } from './shared.tsx'
 
 export type RecordingRenderer = (
@@ -168,26 +170,28 @@ function LinkedMessage({
 					{message === 'failed' ? (
 						<ChatError message="Couldn’t open this message. Check the link and try again." />
 					) : message ? (
-						<Message
-							message={message}
-							session={session}
-							self={snapshot.self}
-							time={new Date(message.at).toLocaleString()}
-							room={snapshot.room}
-							paused={snapshot.paused}
-							onThread={(id) => {
-								onClose()
-								onThread(id)
-							}}
-							onReply={
-								message.threadId
-									? undefined
-									: (original) => {
-											onClose()
-											requestAnimationFrame(() => onReply(original))
-										}
-							}
-						/>
+						<MediaGallery room={snapshot.room} files={message.attachments}>
+							<Message
+								message={message}
+								session={session}
+								self={snapshot.self}
+								time={new Date(message.at).toLocaleString()}
+								room={snapshot.room}
+								paused={snapshot.paused}
+								onThread={(id) => {
+									onClose()
+									onThread(id)
+								}}
+								onReply={
+									message.threadId
+										? undefined
+										: (original) => {
+												onClose()
+												requestAnimationFrame(() => onReply(original))
+											}
+								}
+							/>
+						</MediaGallery>
 					) : (
 						<LoadingIndicator label="Opening earlier message" />
 					)}
@@ -504,8 +508,19 @@ export function Transcript({
 					key={event.sequence}
 					css={{
 						...muted,
-						fontSize: '0.8125rem',
-						padding: `${spacing.xs} ${spacing.lg}`,
+						// Follow a message row: the same edges, and on touch the
+						// same room at the end that a message leaves for its
+						// actions button, so the times line up.
+						'--notice-edge': spacing.lg,
+						'--notice-actions': `calc(${spacing.xl} + ${spacing.xs})`,
+						[narrowChat]: { '--notice-edge': spacing.sm },
+						'@media (hover: hover) and (pointer: fine)': {
+							'--notice-actions': '0px',
+						},
+						paddingBlock: spacing.xs,
+						paddingInlineStart: 'var(--notice-edge)',
+						paddingInlineEnd:
+							'calc(var(--notice-edge) + var(--notice-actions))',
 						display: 'flex',
 						alignItems: 'baseline',
 						gap: spacing.sm,
@@ -518,7 +533,9 @@ export function Transcript({
 						</strong>
 						{describeControl(event, snapshot)}
 					</Inline>
-					<time dateTime={event.at}>{time}</time>
+					<time dateTime={event.at} css={{ fontSize: typography.fontSize.xs }}>
+						{time}
+					</time>
 				</p>,
 			)
 		} else if (event.type === 'media') {
@@ -700,7 +717,16 @@ export function Transcript({
 									: null}
 						</ChatEmpty>
 					) : null}
-					{rows}
+					<MediaGallery
+						room={room}
+						files={visible.flatMap((event) =>
+							event.type === 'message' && !event.threadId
+								? event.attachments
+								: [],
+						)}
+					>
+						{rows}
+					</MediaGallery>
 					{seenError ? (
 						<Inline justify="center" css={muted}>
 							Couldn’t mark as read.

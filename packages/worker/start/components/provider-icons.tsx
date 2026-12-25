@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { publicAsset } from '../public-assets.ts'
-import type { JSX } from 'react'
+import { useState, type JSX } from 'react'
 import { getLogoWellCss } from '#universal/styles/style-primitives.ts'
 
 /**
@@ -425,7 +425,8 @@ function resolveProviderMarkSource(input: {
 
 /**
  * Provider identity for connect / integration headers: uploaded logo,
- * operator catalog mark, auto-favicon, or a letter fallback. Always sits
+ * operator catalog mark, auto-favicon, the built-in brand mark for a known
+ * provider, or a letter fallback. Always sits
  * on the white logo well so dark marks stay readable in dark mode.
  */
 export function ProviderMark(props: {
@@ -436,26 +437,44 @@ export function ProviderMark(props: {
 	catalogLogoPath?: string | null
 	host?: string | null
 	size?: string
+	/** Show Kody's built-in mark for a known provider key before the letter. */
+	brandFallback?: boolean
 }) {
 	const { label, logoPath, autoLogoPath, catalogLogoPath } = props
 	const wellSize = props.size ?? '3rem'
+	const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
 	const source = resolveProviderMarkSource({
-		logoPath,
-		autoLogoPath,
-		catalogLogoPath,
+		logoPath: logoPath && !failed.has(logoPath) ? logoPath : null,
+		autoLogoPath:
+			autoLogoPath && !failed.has(autoLogoPath) ? autoLogoPath : null,
+		catalogLogoPath:
+			catalogLogoPath && !failed.has(catalogLogoPath) ? catalogLogoPath : null,
 	})
 	const letter = label.trim().charAt(0).toUpperCase() || '?'
+	// With no logo on file, a provider Kody ships a mark for shows that mark
+	// (the one the setup list uses) before falling back to a letter. Opt-in:
+	// the key must name the provider, not be free text such as a server name.
+	const brandKey = props.providerKey.toLowerCase()
+	const brandIcon =
+		props.brandFallback &&
+		source === 'letter' &&
+		Object.hasOwn(providerIconRenderers, brandKey)
+			? providerIconRenderers[brandKey as ProviderIconId]
+			: undefined
 	const imagePath =
 		source === 'upload'
 			? logoPath
 			: source === 'favicon'
 				? autoLogoPath
 				: catalogLogoPath
+	function markFailed() {
+		if (imagePath) setFailed((paths) => new Set(paths).add(imagePath))
+	}
 	return (
 		<span
 			aria-hidden="true"
 			data-testid="provider-mark"
-			data-source={source}
+			data-source={brandIcon ? 'brand' : source}
 			css={{
 				...getLogoWellCss({
 					size: wellSize,
@@ -466,11 +485,24 @@ export function ProviderMark(props: {
 				lineHeight: 1,
 			}}
 		>
-			{source === 'letter' ? (
+			{brandIcon ? (
+				brandIcon(`calc(${wellSize} * 0.6)`)
+			) : source === 'letter' ? (
 				letter
 			) : (
 				<img
+					key={imagePath}
 					src={publicAsset(imagePath ?? '')}
+					onError={markFailed}
+					ref={(image) => {
+						// A server-rendered image can fail before its handler is bound.
+						// Let hydration finish matching the image before replacing it.
+						if (image?.complete && !image.naturalWidth) {
+							queueMicrotask(() => {
+								if (image.isConnected) markFailed()
+							})
+						}
+					}}
 					alt=""
 					width={40}
 					height={40}

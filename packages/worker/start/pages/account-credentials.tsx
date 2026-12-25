@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { renderBreakableName } from '../components/breakable-name.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
@@ -411,6 +412,14 @@ export function AccountCredentialsRoute({
 	].filter(Boolean).length
 	const filteredList = Boolean(filterCount || filters.q)
 	const empty = !credentials.length && !payload.providers?.length
+	// The MCP view with no servers is an empty collection, not a filter miss:
+	// removing the last server lands here.
+	const noMcpServers =
+		filterCount === 1 &&
+		!filters.q &&
+		filters.kinds?.length === 1 &&
+		filters.kinds[0] === 'mcp' &&
+		!credentials.some((credential) => credential.kind === 'mcp')
 	const packageName = (id: string) => packagesById.get(id)?.kodyId ?? id
 	function accessLabel(credential: CredentialListItem) {
 		if (credential.packageId) return packageName(credential.packageId)
@@ -450,7 +459,7 @@ export function AccountCredentialsRoute({
 						<span css={nameCellCss}>
 							{renderIcon(credentialIcons[credential.kind], { size: '1rem' })}
 							<span css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-								{credential.name}
+								{renderBreakableName(credential.name)}
 							</span>
 						</span>
 					),
@@ -578,7 +587,23 @@ export function AccountCredentialsRoute({
 					exportName: 'credentials',
 				}}
 				countLabel={`${rows.length} of ${credentials.length + (payload.providers?.length ?? 0)}`}
-				emptyLabel="No credentials match your search or filters."
+				emptyLabel={
+					noMcpServers
+						? 'No MCP servers yet. Connect one to use its tools as kody.mcp capabilities.'
+						: 'No credentials match your search or filters.'
+				}
+				emptyAction={
+					noMcpServers ? (
+						<Button
+							href={buildCredentialCreateHref({ orgSlug, kind: 'mcp' })}
+							variant="secondary"
+							size="sm"
+							data-testid="credentials-mcp-empty-connect"
+						>
+							Connect a remote MCP server
+						</Button>
+					) : undefined
+				}
 				emptyContent={
 					empty ? (
 						<div
@@ -750,7 +775,10 @@ export function AccountCredentialsRoute({
 					flexWrap: 'wrap',
 					gap: spacing.lg,
 					fontSize: typography.fontSize.sm,
-					'& a': { color: colors.textMuted },
+					'& a': {
+						color: colors.textMuted,
+						'@media (pointer: coarse)': { paddingBlock: spacing.sm },
+					},
 				}}
 			>
 				{orgSlug ? (

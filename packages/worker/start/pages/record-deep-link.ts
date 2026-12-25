@@ -47,3 +47,44 @@ export function revealDeepLinkedRecord(
 		),
 	)
 }
+
+function isEditable(element: Element | null) {
+	return (
+		element instanceof HTMLElement &&
+		(element.isContentEditable ||
+			element.matches('input, textarea, select, [role="combobox"]'))
+	)
+}
+
+/**
+ * A create form (`/new`) unfolds under the page header and the table
+ * toolbar, which is below the fold on a phone. Bring it into view and put
+ * the cursor in its first field. Pass this function itself as the `ref` of
+ * the element that holds the form: a stable ref runs once, when the form
+ * mounts, and not again when the URL's search changes.
+ */
+export function revealCreateRecord(record: HTMLElement | null) {
+	if (!record) return
+	// After the router's own scroll restoration has run.
+	requestAnimationFrame(() =>
+		requestAnimationFrame(() => {
+			if (!record.isConnected) return
+			const active = document.activeElement
+			// The person is already typing somewhere, such as the page's search.
+			if (isEditable(active)) return
+			// A form that starts in the top half of the window already shows its
+			// first fields, so the page header stays where it is.
+			const top = record.getBoundingClientRect().top
+			if (top < 0 || top > window.innerHeight / 2) {
+				// Instant: an animated scroll keeps moving the page after the
+				// person has started typing in another field.
+				record.scrollIntoView({ block: 'start', behavior: 'instant' })
+			}
+			record
+				.querySelector<HTMLElement>(
+					'input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"], [disabled]), textarea:not([disabled])',
+				)
+				?.focus({ preventScroll: true })
+		}),
+	)
+}

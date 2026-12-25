@@ -11,10 +11,11 @@ const PROBE_OUTPUT = '.tmp/nx-cache-smoke-probe.txt'
 function runNxSmokeProbe(env: NodeJS.ProcessEnv) {
 	return new Promise<{ code: number; output: string }>((resolve, reject) => {
 		const child = spawn(
-			'npx',
-			['nx', 'run', 'nx-cache:smoke-probe', '--skip-nx-cache=false'],
+			'pnpm',
+			['exec', 'nx', 'run', 'nx-cache:smoke-probe', '--skip-nx-cache=false'],
 			{
 				env,
+				shell: process.platform === 'win32',
 				stdio: ['ignore', 'pipe', 'pipe'],
 			},
 		)

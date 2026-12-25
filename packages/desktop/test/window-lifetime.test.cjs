@@ -2,11 +2,17 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
 const { runInNewContext } = require('node:vm')
 const { createRequire } = require('node:module')
 const requireFromMain = createRequire(require.resolve('../main.cjs'))
 
-function fixture(platform = 'darwin', background = false, nativeHost) {
+function fixture(
+	platform = 'darwin',
+	background = false,
+	nativeHost,
+	launch = false,
+) {
 	const windows = []
 	const errors = []
 	let ready
@@ -23,6 +29,8 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 	let machineContext = null
 	let login
 	let finishLogin
+	let checkPermission
+	const savedPackageApps = []
 	const capability = new Promise((resolve) => {
 		capabilities = resolve
 	})
@@ -38,7 +46,10 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 			}),
 		getPath: () => '/unused',
 		getVersion: () => '1.2.3',
-		getLoginItemSettings: () => ({ wasOpenedAtLogin: false }),
+		getLoginItemSettings: () => ({ wasOpenedAtLogin: launch }),
+		setBadgeCount(value) {
+			this.count = value
+		},
 		dock: { setIcon() {} },
 		quit: () => {
 			quitting++
@@ -53,14 +64,15 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 				(window) => window.webContents === contents && !window.destroyed,
 			)
 		}
-		constructor() {
+		constructor(options) {
 			super()
 			if (failWindowCreation) throw new Error('Window creation failed')
 			this.loads = []
-			this.visible = true
+			this.visible = options.show !== false
 			this.destroyed = false
 			this.minimized = false
 			this.webContents = Object.assign(new EventEmitter(), {
+				id: windows.length + 1,
 				mainFrame: { url: 'https://kody.codes/account' },
 				navigationHistory: {
 					canGoBack: () => false,
@@ -100,6 +112,7 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 		isFullScreen() {
 			return false
 		}
+		setAppDetails() {}
 		hide() {
 			this.visible = false
 		}
@@ -121,7 +134,6 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 			}
 		}
 	}
-	let installFlag = false
 	let signedIn = true
 	const mocks = {
 		electron: {
@@ -136,17 +148,12 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 			session: {
 				fromPartition: () => ({
 					setPermissionRequestHandler() {},
-					setPermissionCheckHandler() {},
+					setPermissionCheckHandler(handler) {
+						checkPermission = handler
+					},
 					fetch: async () => ({
 						ok: true,
-						json: async () => ({
-							ok: signedIn,
-							session: {
-								featureFlags: {
-									'desktop-install-package-apps': installFlag,
-								},
-							},
-						}),
+						json: async () => ({ ok: signedIn }),
 					}),
 				}),
 			},
@@ -221,6 +228,7 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 		'./presence.cjs': {
 			DesktopPresence: class {
 				background = background
+				launch = launch
 				start() {}
 				menuItems() {
 					return []
@@ -245,7 +253,9 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 			},
 		},
 		'node:fs': {
-			readFileSync() {
+			readFileSync(path) {
+				if (path === join('/unused', 'package-apps.json'))
+					return JSON.stringify({ apps: savedPackageApps })
 				throw Object.assign(new Error(), { code: 'ENOENT' })
 			},
 		},
@@ -253,7 +263,7 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 	const context = {
 		require: (name) => (name in mocks ? mocks[name] : requireFromMain(name)),
 		process: { platform, argv: [], env: {}, execPath: '/kody' },
-		__dirname: require('node:path').join(__dirname, '..'),
+		__dirname: join(__dirname, '..'),
 		URL,
 		AbortSignal,
 	}
@@ -266,9 +276,8 @@ function fixture(platform = 'darwin', background = false, nativeHost) {
 		app,
 		windows,
 		errors,
-		setInstallFlag: (on) => {
-			installFlag = on
-		},
+		savedPackageApps,
+		checkPermission: (...args) => checkPermission(...args),
 		signOut: () => {
 			signedIn = false
 		},
@@ -713,7 +722,6 @@ test('a kody://app link for an app that is not installed offers to install it', 
 	const f = fixture()
 	await f.start()
 	await f.finish()
-	f.setInstallFlag(true)
 	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather/today'])
 	await new Promise((resolve) => setTimeout(resolve, 0))
 	await new Promise(setImmediate)
@@ -727,7 +735,6 @@ test('a signed-out shell offers a kody://app install link after desktop sign-in'
 	const f = fixture()
 	await f.start()
 	await f.finish()
-	f.setInstallFlag(true)
 	f.signOut()
 	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather'])
 	await new Promise((resolve) => setTimeout(resolve, 0))
@@ -744,12 +751,56 @@ test('a signed-out shell offers a kody://app install link after desktop sign-in'
 	)
 })
 
-test('with the flag off a kody://app install link only shows Kody', async () => {
+test('sign-in restores a saved package app notification grant without a bridge call', async () => {
 	const f = fixture()
+	const origin = 'https://notes.example.com'
+	f.savedPackageApps.push({
+		owner: 'example',
+		packageName: 'notes',
+		name: 'Notes',
+		appOrigin: origin,
+		openUrl: origin,
+		launcherVersion: 1,
+		permissions: { [origin]: { notifications: 'granted' } },
+	})
+	f.signOut()
 	await f.start()
 	await f.finish()
-	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather'])
-	await new Promise((resolve) => setTimeout(resolve, 0))
+	f.app.emit('second-instance', {}, ['kody', 'kody://app/example/notes'])
 	await new Promise(setImmediate)
-	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
+	const [dashboard, installed] = f.windows
+	assert.deepEqual(installed.loads, [`${origin}/`])
+	const check = () =>
+		f.checkPermission(installed.webContents, 'notifications', origin, {
+			isMainFrame: true,
+		})
+	assert.equal(check(), false)
+
+	const pending = f.ipc('authentication', dashboard, 'login')
+	f.signIn()
+	f.finishLogin()
+	await pending
+	assert.equal(check(), true)
+})
+
+test('Mac login loads one hidden window and limits badge updates to its main frame', async () => {
+	const f = fixture('darwin', false, undefined, true)
+	await f.start()
+	await f.finish()
+	assert.equal(f.windows.length, 1)
+	const [window] = f.windows
+	assert.equal(window.visible, false)
+	assert.deepEqual(window.loads, ['https://kody.codes/account'])
+	const input = { person: 'a'.repeat(64), count: 3 }
+	assert.throws(
+		() =>
+			f.ipc('alerts', window, 'badge', input, {
+				url: 'https://kody.codes/account',
+			}),
+		/Kody window/,
+	)
+	f.ipc('alerts', window, 'badge', input)
+	assert.equal(f.app.count, 3)
+	window.webContents.emit('render-process-gone')
+	assert.equal(f.app.count, 0)
 })

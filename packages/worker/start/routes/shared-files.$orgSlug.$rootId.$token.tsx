@@ -37,7 +37,10 @@ import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
-import { workspaceProse } from '../pages/workspace-prose.ts'
+import {
+	workspaceMarkdownCss,
+	workspaceProse,
+} from '../pages/workspace-prose.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { documentHead } from '../components/document-head.ts'
@@ -470,12 +473,24 @@ function PublicPreview({
 		)
 	}
 	if (file.mediaType === 'text/csv')
-		return <CsvPreview content={file.content} />
+		return depth ? (
+			<CsvPreview content={file.content} />
+		) : (
+			<div
+				css={{
+					// The same side gutter as the header above, at both widths.
+					padding: spacing.lg,
+					'@media(max-width:600px)': { padding: spacing.md },
+				}}
+			>
+				<CsvPreview content={file.content} />
+			</div>
+		)
 	if (file.mediaType === 'text/markdown')
 		return (
 			<article
 				css={{
-					...workspaceProse.body,
+					...workspaceMarkdownCss,
 					maxWidth: workspaceProse.width,
 					width: '100%',
 					marginInline: 'auto',
