@@ -471,7 +471,7 @@ test('gallery profile picker keeps the focused row in view', async ({
 			element.style.minHeight = '20rem'
 			element.focus({ preventScroll: true })
 			const list = element.closest('[role="tree"]')!.parentElement!
-			list.scrollTop = element.offsetHeight
+			list.scrollTop = element.clientHeight
 		})
 		await page.keyboard.press('ArrowLeft')
 		const parent = tree.getByRole('treeitem', { name: 'CI', exact: true })
