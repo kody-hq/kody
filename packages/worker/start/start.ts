@@ -17,6 +17,7 @@ import {
 	documentActorHeader,
 	documentDestinationHeader,
 } from './session-identity.ts'
+import { yieldToSignOut } from './sign-out-departure.ts'
 
 const documentIdentity = createMiddleware({ type: 'function' })
 	.client(async ({ next }) => {
@@ -24,12 +25,14 @@ const documentIdentity = createMiddleware({ type: 'function' })
 		const actor = readDocumentActor()
 		const router: { latestLocation: { href: string } } =
 			await getRouterInstance()
-		return next({
-			headers: {
-				[documentActorHeader]: actor,
-				[documentDestinationHeader]: router.latestLocation.href,
-			},
-		})
+		return yieldToSignOut(() =>
+			next({
+				headers: {
+					[documentActorHeader]: actor,
+					[documentDestinationHeader]: router.latestLocation.href,
+				},
+			}),
+		)
 	})
 	.server(async ({ next, serverFnMeta }) => {
 		await verifyBrowserDocument(serverFnMeta)

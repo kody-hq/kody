@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { spacing } from '#universal/styles/tokens.ts'
 import { createContext, useContext, type ReactNode, type Ref } from 'react'
@@ -15,6 +15,7 @@ import {
 	type AccountPickerRow,
 } from '#universal/account-switching.ts'
 import { navigateAfterAccountChange } from '../account-change.ts'
+import { leaveAfterSignOut } from '../sign-out-departure.ts'
 import { renderIcon } from './icon.tsx'
 import { MenuItem } from './menu.tsx'
 import {
@@ -114,6 +115,7 @@ function usePickerActions(
 	const add = useServerFn(startAddAccount)
 	const activate = useServerFn(switchAccount)
 	const signOut = useServerFn(signOutAllAccounts)
+	const queryClient = useQueryClient()
 	return useMutation({
 		mutationFn: async (action: PickerAction) => {
 			switch (action.type) {
@@ -136,6 +138,10 @@ function usePickerActions(
 			}
 		},
 		onSuccess: ({ location }, action) => {
+			if (action.type === 'sign-out')
+				return leaveAfterSignOut(queryClient, () =>
+					navigateAfterAccountChange(location),
+				)
 			if (action.type === 'add') window.location.assign(location)
 			else navigateAfterAccountChange(location)
 		},
