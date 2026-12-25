@@ -277,12 +277,59 @@ export function isMcpOAuthMissingRefreshGrantLastError(
 	return lastError.message.toLowerCase().includes('advertised refresh tokens')
 }
 
+// A provider may expose tool discovery anonymously and challenge the first
+// protected operation. Preserve only our explanation, never provider text,
+// request metadata, tool names, arguments or a callback URL.
+const blockedSignInMessage =
+	'Kody found tools but could not verify sign-in. Public tools may still work. Check the provider’s sign-in settings and permissions before reconnecting.'
+
+export function buildMcpOAuthBlockedSignInError(): McpServerLastError {
+	return {
+		message: blockedSignInMessage,
+		phase: 'resource metadata',
+		attemptId: crypto.randomUUID(),
+		at: new Date().toISOString(),
+		authServer: null,
+		resource: null,
+		mcpEndpoint: null,
+		httpStatus: null,
+		httpBodySnippet: null,
+	}
+}
+
+export function isMcpOAuthBlockedSignIn(error: McpServerLastError | null) {
+	return (
+		error?.phase === 'resource metadata' &&
+		error.message === blockedSignInMessage
+	)
+}
+
+/** Keep tool transport state intact. Only the account and capability views
+ * distinguish public discovery from a refused sign-in. */
+export function mcpServerDisplayState(result: {
+	state: string
+	lastError?: McpServerLastError | null
+}) {
+	return result.state === 'ready' &&
+		isMcpOAuthBlockedSignIn(result.lastError ?? null)
+		? 'authorization_failed'
+		: result.state
+}
+
+// Both warnings survive a successful public tools/list response.
+export function isMcpOAuthReadyWarning(error: McpServerLastError | null) {
+	return (
+		isMcpOAuthMissingRefreshGrantLastError(error) ||
+		isMcpOAuthBlockedSignIn(error)
+	)
+}
+
 export function isMcpOAuthGrantIssueLastError(
 	lastError: McpServerLastError | null,
 ): boolean {
 	return (
 		isMcpOAuthTokenRecoveryLastError(lastError) ||
-		isMcpOAuthMissingRefreshGrantLastError(lastError)
+		isMcpOAuthReadyWarning(lastError)
 	)
 }
 

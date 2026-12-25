@@ -162,10 +162,14 @@ export function AccountMcpServersPage({
 					kind: 'action',
 					icon: 'refresh',
 					run: async () => {
-						await refreshMutation.mutateAsync({
+						const result = await refreshMutation.mutateAsync({
 							orgSlug: orgSlug ?? undefined,
 							id: server.id,
 						})
+						if (result.state === 'authorization_failed') {
+							toast.error(result.error ?? 'Sign-in blocked')
+							return
+						}
 						toast.success('Refreshed server tools')
 					},
 				})),
@@ -649,8 +653,9 @@ export function AccountMcpServersPage({
 												orgSlug: orgSlug ?? undefined,
 												id: server.id,
 											}),
-										successMessage: (payload) => {
-											const reconnected = payload
+										successMessage: (reconnected) => {
+											if (reconnected.state === 'authorization_failed')
+												return null
 											return reconnected?.authUrl
 												? 'Authorization needed. Open the new authorization link and approve access once more.'
 												: 'Reconnected MCP server.'
@@ -665,7 +670,10 @@ export function AccountMcpServersPage({
 												orgSlug: orgSlug ?? undefined,
 												id: server.id,
 											}),
-										successMessage: () => 'Refreshed server tools.',
+										successMessage: (result) =>
+											result.state === 'authorization_failed'
+												? null
+												: 'Refreshed server tools.',
 										failureMessage: 'Unable to refresh MCP server tools.',
 									})
 								},

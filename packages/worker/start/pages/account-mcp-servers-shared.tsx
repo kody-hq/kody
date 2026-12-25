@@ -137,6 +137,8 @@ export function stateLabel(
 			return 'Status unknown'
 		case 'ready':
 			return 'Connected'
+		case 'authorization_failed':
+			return 'Sign-in blocked'
 		case 'authenticating':
 			return 'Authorization required'
 		case 'connecting':
@@ -155,7 +157,11 @@ export function stateColor(
 	server: Pick<McpServerListItem, 'state' | 'enabled' | 'error'>,
 ) {
 	if (!server.enabled) return colors.textMuted
-	if (isIncompleteToolDiscovery(server) || server.state === 'failed') {
+	if (
+		isIncompleteToolDiscovery(server) ||
+		server.state === 'failed' ||
+		server.state === 'authorization_failed'
+	) {
 		return colors.error
 	}
 	switch (server.state) {

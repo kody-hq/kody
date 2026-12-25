@@ -338,6 +338,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onOAuthClientRemove,
 	} = props
 	const host = hostFromUrl(server.url)
+	const showDiscoveredTools =
+		server.connected || server.state === 'authorization_failed'
 	const needsAuthorization = Boolean(
 		server.authUrl && server.state === 'authenticating',
 	)
@@ -392,7 +394,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 						value:
 							props.statusPending && server.enabled
 								? 'Checking…'
-								: server.connected
+								: showDiscoveredTools
 									? `${server.toolCount} discovered`
 									: 'Available once connected',
 					},
@@ -482,7 +484,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</p>
 			</div>
 
-			{server.connected && server.tools.length > 0 ? (
+			{showDiscoveredTools && server.tools.length > 0 ? (
 				<McpServerDiscoveredTools key={server.id} tools={server.tools} />
 			) : null}
 

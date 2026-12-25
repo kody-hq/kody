@@ -46,6 +46,9 @@ import {
 } from './oauth-settle-error.ts'
 import {
 	buildMcpOAuthMissingRefreshGrantLastError,
+	buildMcpOAuthBlockedSignInError,
+	isMcpOAuthReadyWarning,
+	isMcpOAuthBlockedSignIn,
 	buildMcpOAuthTokenRecoveryLastError,
 	isMcpOAuthGrantIssueLastError,
 	isMcpOAuthMissingRefreshGrantLastError,
@@ -96,7 +99,10 @@ import {
 	writeMcpOAuthAttemptIdentity,
 	type McpOAuthAttemptActor,
 } from './oauth-attempt.ts'
-import { assertCallbackIssuerMatchesDiscovery } from './oauth-issuer-endpoints.ts'
+import {
+	assertCallbackIssuerMatchesDiscovery,
+	McpOAuthFailedError,
+} from './oauth-issuer-endpoints.ts'
 import { extractMcpServerIdFromOAuthState } from './oauth-state.ts'
 import {
 	createSealedMcpOAuthStorage,
@@ -642,7 +648,8 @@ class McpClientHubBase extends DurableObject<Env> {
 		return this.withOAuthActor(input.actor, () =>
 			this.serializeServerOperation(input.serverId, async () => {
 				await this.forgetLegacyHandshakeFallback(input.serverId)
-				this.clearIncompleteDiscoverStamp(input.serverId)
+				// A replacement endpoint cannot inherit the old provider’s warning.
+				this.lastDiscoverErrors.delete(input.serverId)
 				this.tokenPresence.delete(input.serverId)
 				await this.persistTokenRecoveryLastError(input.serverId, null)
 				const existing = this.manager.mcpConnections[input.serverId]
@@ -1448,7 +1455,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		) {
 			return
 		}
-		if (isMcpOAuthMissingRefreshGrantLastError(existing)) {
+		if (isMcpOAuthReadyWarning(existing)) {
 			return
 		}
 		const connection = this.manager.mcpConnections[serverId]
@@ -1677,7 +1684,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		if (!isIncompleteDiscoverState(result.state)) {
 			if (result.state === 'ready') {
 				const existing = this.lastDiscoverErrors.get(serverId) ?? null
-				if (isMcpOAuthMissingRefreshGrantLastError(existing)) {
+				if (isMcpOAuthReadyWarning(existing)) {
 					return {
 						result: {
 							...this.buildConnectResult(serverId),
@@ -2096,6 +2103,36 @@ class McpClientHubBase extends DurableObject<Env> {
 				arguments: input.args,
 			})) as CallToolResult
 		} catch (error) {
+			if (
+				error instanceof McpOAuthFailedError &&
+				row &&
+				beforeTokens &&
+				!beforeTokens.hasAccessToken &&
+				!beforeTokens.hasRefreshToken &&
+				!this.staticTransportHeaders.has(input.serverId)
+			) {
+				const warning = buildMcpOAuthBlockedSignInError()
+				await this.serializeServerOperation(input.serverId, async () => {
+					// A late failure must not mark a replacement connection or
+					// overwrite an intervening grant. Anonymous tools may still work.
+					if (
+						this.manager.mcpConnections[input.serverId] !== connection ||
+						connection.connectionState !== 'ready' ||
+						this.staticTransportHeaders.has(input.serverId)
+					)
+						return
+					const tokens = await this.readTokenPresence(input.serverId)
+					if (
+						tokens.hasAccessToken ||
+						tokens.hasRefreshToken ||
+						this.lastDiscoverErrors.has(input.serverId)
+					)
+						return
+					this.lastDiscoverErrors.set(input.serverId, warning)
+					await this.persistTokenRecoveryLastError(input.serverId, warning)
+				})
+				throw new McpOAuthFailedError(warning.message)
+			}
 			if (
 				!row ||
 				!(
@@ -2573,6 +2610,12 @@ class McpClientHubBase extends DurableObject<Env> {
 
 	private async stampMissingRefreshGrantIfReady(serverId: string) {
 		const presence = await this.readTokenPresence(serverId)
+		if (
+			!presence.hasAccessToken &&
+			!presence.hasRefreshToken &&
+			isMcpOAuthBlockedSignIn(this.lastDiscoverErrors.get(serverId) ?? null)
+		)
+			return
 		if (presence.hasRefreshToken) {
 			await this.ctx.storage.delete(
 				mcpOAuthRefreshGrantOmittedStorageKey(serverId),

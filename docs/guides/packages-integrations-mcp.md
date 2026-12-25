@@ -103,6 +103,15 @@ workspace. You can [restrict it to a saved package](./locked-mcp-server.md). If
 a package needs direct API access through `credential(key).fetch`, use
 [an OAuth connection](./oauth.md) or the credential the package requests.
 
+### If a tool needs sign-in after setup
+
+Some services show a list of tools before sign-in. Test a small read that needs
+the selected account. If Kody shows **Sign-in blocked**, it could not verify the
+provider’s OAuth sign-in settings. Public tools may still work. Refreshing the
+tool list cannot confirm access to a private account. Check the provider’s setup
+instructions or choose an available direct connection for that task. Keep
+credentials out of chat.
+
 ## One example that uses all three
 
 Connect Slack at `/@<slug>/-/integrations`. A saved helper package uses the
