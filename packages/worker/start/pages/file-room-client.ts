@@ -728,10 +728,11 @@ export class FileRoomClient {
 			throw new Error('Comment access is required.')
 		}
 		this.pendingComments.push(command)
-		this.set({
-			status:
-				this.socket?.readyState === WebSocket.OPEN ? 'pending' : 'offline',
-		})
+		const open = this.socket?.readyState === WebSocket.OPEN
+		// Opening a discussion marks it read. That is not a save the reader
+		// made, so it does not show as "Saving…".
+		if (command.kind !== 'read' || !open)
+			this.set({ status: open ? 'pending' : 'offline' })
 		await this.persist()
 		if (this.socket?.readyState === WebSocket.OPEN) {
 			await new Promise<void>((resolve, reject) => {
