@@ -1549,7 +1549,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 
 	private scheduleVisitEnd(nonce: string) {
 		this.pendingVisitEnds.add(nonce)
-		this.pendingVisitEndFlush ??= Promise.resolve().then(async () => {
+		if (this.pendingVisitEndFlush) return this.pendingVisitEndFlush
+		const flush = Promise.resolve().then(async () => {
 			try {
 				while (this.pendingVisitEnds.size) {
 					const nonces = [...this.pendingVisitEnds]
@@ -1560,7 +1561,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				this.pendingVisitEndFlush = null
 			}
 		})
-		return this.pendingVisitEndFlush
+		this.pendingVisitEndFlush = flush
+		this.ctx.waitUntil(flush)
+		return flush
 	}
 
 	private async resolveRealtimeHookResult(input: {
@@ -1630,9 +1633,10 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					visit.pending.then(
 						(result) => {
 							if (!result.nonce) return
-							return result.lazy
-								? endPackageAppVisit(this.env.APP_DB, result.nonce, result)
-								: this.scheduleVisitEnd(result.nonce)
+							if (result.lazy) {
+								return endPackageAppVisit(this.env.APP_DB, result.nonce, result)
+							}
+							this.scheduleVisitEnd(result.nonce)
 						},
 						(error: unknown) => {
 							reportHandledError('package-realtime-visit-mint', error)
