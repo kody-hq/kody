@@ -105,6 +105,71 @@ test('admin preview shows the workspace and deadline, records them and clears on
 	expect(closed.app.visibility).toBe('draft')
 })
 
+test('failed renames and logo imports cannot open, extend or close a preview', async () => {
+	const { sqlite, ctx, auditSqlite } = createHarness()
+	sqlite.exec(
+		"INSERT INTO orgs (id,slug,created_at,updated_at) VALUES ('workspace-1','workshop',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const save = adminPlatformOauthAppSaveCapability.handler
+	const preview = {
+		orgId: 'workspace-1',
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	const invalidLogo = 'aGVsbG8='
+	await expect(
+		save({ ...saveInput, preview, logoBase64: invalidLogo }, ctx),
+	).rejects.toThrow(/must be SVG/)
+	expect(sqlite.prepare('SELECT slug FROM platform_oauth_apps').all()).toEqual(
+		[],
+	)
+	await save({ ...saveInput, preview }, ctx)
+	const read = () => sqlite.prepare('SELECT * FROM platform_oauth_apps').all()
+	const previous = read()
+	for (const edit of [
+		{ newSlug: 'renamed', clientSecret: null },
+		{ newSlug: 'renamed', logoBase64: invalidLogo },
+		{ logoBase64: invalidLogo },
+		{
+			logoBase64: invalidLogo,
+			preview: {
+				...preview,
+				expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+			},
+		},
+	]) {
+		await expect(save({ ...saveInput, ...edit }, ctx)).rejects.toThrow(
+			/client secret|must be SVG/i,
+		)
+		expect(read()).toEqual(previous)
+	}
+	const rows = auditSqlite
+		.prepare(
+			"SELECT result,reason FROM audit_events WHERE action='adminPlatformOauthAppSave' AND result='success'",
+		)
+		.all()
+	expect(rows).toEqual([
+		{
+			result: 'success',
+			reason: `platform_oauth_app=github preview_org=workspace-1 preview_until=${preview.expiresAt}`,
+		},
+	])
+	const changed = await save(
+		{ ...saveInput, newSlug: 'renamed', clientSecret: undefined },
+		ctx,
+	)
+	expect(changed.app).toMatchObject({
+		slug: 'renamed',
+		preview: null,
+	})
+	await expect(
+		getPlatformOauthAppClientSecret({
+			db: ctx.env.APP_DB,
+			env: ctx.env,
+			slug: 'renamed',
+		}),
+	).resolves.toBe(saveInput.clientSecret)
+})
+
 test('save/list/delete platform OAuth apps never expose the client secret and write audit rows', async () => {
 	const { auditSqlite, ctx, env } = createHarness()
 
