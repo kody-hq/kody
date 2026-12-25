@@ -374,7 +374,9 @@ function CommentComposer({
 					value={value}
 					maxLength={8000}
 					onBlur={() => setMention(null)}
-					disabled={sending}
+					// Read-only, not disabled: a disabled field drops focus to the page
+					// and the keyboard loses the panel.
+					readOnly={sending}
 					rows={1}
 					onChange={(event) =>
 						change(event.target.value, event.target.selectionStart)
@@ -1568,6 +1570,24 @@ function ThreadComments({
 	const [clipboardError, setClipboardError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const lock = useRef(false)
+	const list = useRef<HTMLDivElement>(null)
+	const edited = useRef<string | null>(null)
+	useExternalInstanceSync(() => {
+		if (editing) {
+			edited.current = editing
+			return
+		}
+		const id = edited.current
+		edited.current = null
+		// Saving or cancelling removes the focused editor. Hand focus to the
+		// comment's menu so the keyboard keeps its place in the thread.
+		if (id && document.activeElement === document.body)
+			list.current
+				?.querySelector<HTMLElement>(
+					`[data-comment-id="${CSS.escape(id)}"] [aria-haspopup="menu"]`,
+				)
+				?.focus({ preventScroll: true })
+	}, [editing])
 	async function change(command: CommentCommand) {
 		if (lock.current) return false
 		lock.current = true
@@ -1624,7 +1644,7 @@ function ThreadComments({
 	}
 	return (
 		<ContextMenuSurface resolve={actions}>
-			<div>
+			<div ref={list}>
 				{[...comments]
 					.sort(
 						(a, b) =>
