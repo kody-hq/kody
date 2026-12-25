@@ -1162,6 +1162,12 @@ function CollaborationView({
 						<div
 							ref={documentRoot}
 							css={{
+								// A viewer's loading mark takes the whole pane, so it stays
+								// in the middle, where "Connecting to file" was before it.
+								...(viewerKind &&
+									props.renderPreview && {
+										'& > .kody-loading': { height: '100%' },
+									}),
 								minWidth: 0,
 								width: '100%',
 								marginInline: 'auto',
