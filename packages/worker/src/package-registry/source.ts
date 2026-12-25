@@ -8,12 +8,14 @@ import { deferWork } from '#worker/deferred-work.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
+	listEntitySourcesWithArtifactPublicationForUser,
 } from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	loadPublishedEntityManifest,
 	loadPublishedEntitySource,
 } from '#worker/repo/published-source.ts'
+import { loadPublishedSourceManifestSnapshots } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	createPublishedPackageCacheKey,
 	packageArtifactCacheBudget,
@@ -439,6 +441,80 @@ export async function loadPackageManifestBySourceId(input: {
 	})
 }
 
+/**
+ * {@link loadPackageManifestBySourceId} for many of one owner's packages, for
+ * listing what they declare. The source rows come from one D1 read and the
+ * stored manifests from one KV bulk read per 100 not already cached, whatever
+ * the number of packages. Rejects when the shared source read fails; a
+ * package that fails on its own is a rejected entry beside the others.
+ */
+export async function loadPackageManifestsBySourceIds(input: {
+	env: Env
+	userId: string
+	sourceIds: ReadonlyArray<string>
+}): Promise<Map<string, PromiseSettledResult<LoadedPackageManifest>>> {
+	if (!canResolveRepoBackedPackageSource(input.env)) {
+		throw new Error('Saved package source bindings are not available.')
+	}
+	const sourceIds = [...new Set(input.sourceIds)]
+	const rows = new Map(
+		(
+			await runD1WithRetry(() =>
+				listEntitySourcesWithArtifactPublicationForUser(input.env.APP_DB, {
+					userId: input.userId,
+					ids: sourceIds.filter(
+						(sourceId) =>
+							!stagedTransferPackageBySource(input.userId, sourceId),
+					),
+				}),
+			)
+		).map((row) => [row.id, row]),
+	)
+	const pending = sourceIds.map((sourceId) => {
+		const row =
+			stagedTransferPackageBySource(input.userId, sourceId)?.source ??
+			rows.get(sourceId)
+		if (!row) return null
+		const source = toUnheldSourceView(row)
+		const cacheKey = createPackageSourceCacheKey({
+			userId: input.userId,
+			source,
+		})
+		// Taken now: loading the others can evict it before its turn.
+		const cached = cacheKey ? packageManifestCache.get(cacheKey) : null
+		return { source, cached }
+	})
+	const snapshots = await loadPublishedSourceManifestSnapshots({
+		env: input.env,
+		sources: pending.flatMap((entry) =>
+			entry && !entry.cached && entry.source.user_id === input.userId
+				? [entry.source]
+				: [],
+		),
+	})
+	const settled = await Promise.allSettled(
+		pending.map(async (entry, index) => {
+			if (!entry) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
+				throw new Error(
+					`Saved package source "${sourceIds[index]}" was not found.`,
+				)
+			}
+			const { source, cached } = entry
+			if (cached) return Object.freeze({ source, manifest: await cached })
+			return await loadPackageManifestForSource({
+				env: input.env,
+				userId: input.userId,
+				source,
+				manifestContent: snapshots.get(source.id)?.manifestContent,
+			})
+		}),
+	)
+	return new Map(
+		sourceIds.map((sourceId, index) => [sourceId, settled[index]!]),
+	)
+}
+
 /** {@link loadPackageManifestBySourceId} at the serving commit. */
 export async function loadServingPackageManifestBySourceId(input: {
 	env: Env
@@ -472,6 +548,8 @@ export async function loadPackageManifestForSource(input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
+	/** The stored manifest, when the caller already read it for this commit. */
+	manifestContent?: string
 }): Promise<LoadedPackageManifest> {
 	const source = input.source
 	const cacheKey = createPackageSourceCacheKey({
@@ -479,6 +557,9 @@ export async function loadPackageManifestForSource(input: {
 		source,
 	})
 	const loadManifest = async () => {
+		if (input.manifestContent !== undefined) {
+			return parsePackageManifest({ source, content: input.manifestContent })
+		}
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,

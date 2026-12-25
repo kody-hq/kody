@@ -19,7 +19,10 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
-import { listEnablementsForInstance } from '#worker/enablements/repo.ts'
+import {
+	listEnablementsForInstance,
+	listInstanceIdsWithLiveEnablement,
+} from '#worker/enablements/repo.ts'
 import {
 	resolvePublicHandleForOwner,
 	resolvePublicUsername,
@@ -31,7 +34,10 @@ import {
 } from '#worker/package-registry/manifest.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
-import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
+import {
+	loadPackageManifestBySourceId,
+	loadPackageManifestsBySourceIds,
+} from '#worker/package-registry/source.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	dispatchWebhookUrlApply,
@@ -314,37 +320,39 @@ export async function listWebhooksForUser(input: {
 		)
 	}
 
-	const manifests = await Promise.all(
-		filteredPackages.map((savedPackage) =>
-			loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: savedPackage.sourceId,
-			}).catch((error) => {
-				console.warn('Failed to load package manifest for webhooks', {
-					packageId: savedPackage.id,
-					sourceId: savedPackage.sourceId,
-					error,
-				})
-				return null
-			}),
+	// Two set-based reads, whatever the number of packages and minted URLs.
+	const listedPackageIds = new Set(filteredPackages.map((entry) => entry.id))
+	const allMints = [...mintedByPackageName.values()]
+		.flat()
+		.filter((mint) => listedPackageIds.has(mint.packageId))
+	const [loadedManifests, approvedEndpointIds] = await Promise.all([
+		loadPackageManifestsBySourceIds({
+			env: input.env,
+			userId: input.userId,
+			sourceIds: filteredPackages.map((savedPackage) => savedPackage.sourceId),
+		}).then(
+			(bySourceId) => ({ ok: true as const, bySourceId }),
+			(error: unknown) => ({ ok: false as const, error }),
 		),
-	)
-
-	const allMints = [...mintedByPackageName.values()].flat()
-	const approvedEndpointIds = new Set<string>()
-	await Promise.all(
-		allMints.map(async (mint) => {
-			const enablements = await listEnablementsForInstance({
-				db: input.env.APP_DB,
-				orgId: mint.userId,
-				triggerKind: 'webhook',
-				instanceId: mint.id,
-			})
-			if (enablements.length > 0) approvedEndpointIds.add(mint.id)
+		listInstanceIdsWithLiveEnablement({
+			db: input.env.APP_DB,
+			orgId: input.userId,
+			triggerKind: 'webhook',
+			instanceIds: allMints.map((mint) => mint.id),
 		}),
-	)
+	])
+	const manifests = filteredPackages.map((savedPackage) => {
+		const loaded = loadedManifests.ok
+			? loadedManifests.bySourceId.get(savedPackage.sourceId)
+			: undefined
+		if (loaded?.status === 'fulfilled') return loaded.value
+		console.warn('Failed to load package manifest for webhooks', {
+			packageId: savedPackage.id,
+			sourceId: savedPackage.sourceId,
+			error: loadedManifests.ok ? loaded?.reason : loadedManifests.error,
+		})
+		return null
+	})
 
 	const listed: Array<ListedWebhook> = []
 	const orphanedEndpoints: Array<OrphanedWebhookEndpoint> = []
