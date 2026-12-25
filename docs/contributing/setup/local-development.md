@@ -1,24 +1,28 @@
 # Local development
 
-Prerequisites, install, and `npm run dev` notes. See the
+Prerequisites, install, and `pnpm run dev` notes. See the
 [setup index](./index.md) for checks, migrations, seeding, and preview deploys.
 
 ## Prerequisites
 
-- Node 26 and npm 11.11.1 or newer (used for installs and scripts). Root
-  `package.json` enforces both through `devEngines` with `onFail: "error"`, so
-  older versions stop with `EBADDEVENGINES`. `.nvmrc` pins `26` for `nvm use`.
+- Node 26 and pnpm 12.30.1 (used for installs and scripts). Root `package.json`
+  enforces both through `devEngines` with `onFail: "error"`, so older versions
+  stop with an error. `.nvmrc` pins `26` for `nvm use`. Install pnpm with
+  `npm install --global pnpm@12.30.1`; any recent pnpm switches itself to the
+  `packageManager` pin.
+- Each worktree's `node_modules` links into pnpm's shared content-addressable
+  store, so extra worktrees cost little disk.
 
 ## Install
 
-- `npm install`
+- `pnpm install`
 - The repo root hosts the Nx workspace metadata; runtime packages live under
   `packages/`.
 
 ## Local development
 
 - **Cloudflare D1 and KV**: Local development does **not** require creating or
-  linking remote D1 databases or KV namespaces. `npm run dev` runs the worker
+  linking remote D1 databases or KV namespaces. `pnpm run dev` runs the worker
   with local Wrangler persistence for D1/KV emulation.
 - **Production and preview deploys**: GitHub Actions do not rely on IDs baked
   into the repo. They run `node tools/ci/production-resources.ts ensure`
@@ -31,25 +35,25 @@ Prerequisites, install, and `npm run dev` notes. See the
   `JOBS_DB`. KV titles follow the worker name: production defaults to
   `<worker-name>-oauth`; preview uses `<preview-worker-name>-oauth-kv` (see
   `tools/ci/preview-resources.ts`).
-- **Local schema and fixtures**: use `npm run migrate:local` then
+- **Local schema and fixtures**: use `pnpm run migrate:local` then
   `node tools/seed-test-data.ts --local` (see
   [Seed test account](./seeding.md)). Do not copy a remote D1 database onto a
   laptop for local work.
-- `packages/worker/.env` supplies local secrets for `npm run dev`. Copy it from
+- `packages/worker/.env` supplies local secrets for `pnpm run dev`. Copy it from
   `packages/worker/.env.example`, then update secrets as needed. The example
   includes placeholder values for `COOKIE_SECRET` and `SECRET_STORE_KEY`; all
   environments must set both secrets (see
   [`docs/contributing/secret-rotation.md`](../secret-rotation.md)).
-  `npm run dev:ensure` and `npm run migrate:local` perform that copy when the
+  `pnpm run dev:ensure` and `pnpm run migrate:local` perform that copy when the
   file is missing.
-- `npm run dev:ensure` reuses a healthy origin `/health` on 3742–3751 (prints
+- `pnpm run dev:ensure` reuses a healthy origin `/health` on 3742–3751 (prints
   `App running at http://localhost:<port>` and exits 0), waits for a stale
   kody/workerd leftover that is listening but not serving before replacing it,
-  then starts `npm run dev` and waits until `/health` is ok. A started server
+  then starts `pnpm run dev` and waits until `/health` is ok. A started server
   writes `.tmp/dev-server.log` (printed as `Dev server log: <path>`). Agents
   should call this instead of reconstructing a startup playbook from terminal
   files.
-- `npm run dev` starts the Cloudflare API mock, then Vite (TanStack Start +
+- `pnpm run dev` starts the Cloudflare API mock, then Vite (TanStack Start +
   `@cloudflare/vite-plugin`) so origin SSR runs inside workerd with client HMR.
   Jobs and highlight join as Vite auxiliary workers in every serve, including
   `CLOUDFLARE_ENV=test`. Platform and runtime join only outside the test env.
@@ -69,14 +73,14 @@ Prerequisites, install, and `npm run dev` notes. See the
   Both send from `kody@<SYSTEM_EMAIL_DOMAIN>` (falling back to the
   `APP_BASE_URL` hostname) and put that same sending domain on action and asset
   links when `SYSTEM_EMAIL_DOMAIN` is set, so a stale `APP_BASE_URL` cannot pin
-  a retired hostname into the message. Local `npm run dev` keeps those action
+  a retired hostname into the message. Local `pnpm run dev` keeps those action
   and asset links on the request origin so they stay clickable. Set
   `SKIP_CLOUDFLARE_MOCK=1` to skip the local Cloudflare mock entirely. Vite
   streams origin logs live; the background mock buffers logs and only prints
   them if that child process exits with an error.
 - MCP **`search`** uses a deterministic offline ranker in tests and when
   `WRANGLER_IS_LOCAL_DEV` is set (no Vectorize, embedding, or Jev Score calls
-  required for `npm run test` or unauthenticated local runs). Production uses
+  required for `pnpm run test` or unauthenticated local runs). Production uses
   Vectorize plus the Workers AI `@cf/baai/bge-small-en-v1.5` embedding model
   through the `AI` binding, optionally routed through AI Gateway. Ranked search
   can also call `typesafe/jev` for paid plans; see
@@ -84,8 +88,8 @@ Prerequisites, install, and `npm run dev` notes. See the
   [Search](../../use/search.md#ranked-search-scoring).
 - Add new mock API servers by following
   [`mock-api-servers.md`](../mock-api-servers.md).
-- `npm run dev:client`, `npm run dev:vite`, and `npm run dev:worker` all start
-  the same Vite origin (client + worker in one workerd graph).
+- `pnpm run dev:client`, `pnpm run dev:vite`, and `pnpm run dev:worker` all
+  start the same Vite origin (client + worker in one workerd graph).
 - Worker-side HMR: the browser graph hot-swaps components as usual. In the
   Worker environments, an edit that touches a component module (or a module a
   component module imports) reloads the whole worker graph
@@ -109,7 +113,7 @@ under `<name>-<env>`, and treats a secondary config's `ai` binding as
 always-remote (dev fails with "Failed to start the remote proxy session";
 `"remote": false` is not enough).
 
-On each `npm run dev` start:
+On each `pnpm run dev` start:
 
 - `tools/local-origin-dev-config.ts` writes
   `packages/worker/wrangler-local-dev.generated.json` and injects
@@ -125,9 +129,9 @@ On each `npm run dev` start:
   `PackageServiceInstance` are elided), and injects `APP_BASE_URL`,
   `COOKIE_SECRET`, `SECRET_STORE_KEY`, `ECP_FRAME_SIGNING_KEYS`,
   `PACKAGE_APP_BASE_URL`, and `WRANGLER_IS_LOCAL_DEV` from the process env
-  (`npm run dev` loads `packages/worker/.env` into it; `.dev.vars` never reaches
-  siblings). It also rewrites remaining `script_name: "kody"` refs to the
-  primary's dev name (`kody-<env>`).
+  (`pnpm run dev` loads `packages/worker/.env` into it; `.dev.vars` never
+  reaches siblings). It also rewrites remaining `script_name: "kody"` refs to
+  the primary's dev name (`kody-<env>`).
 - Jobs and highlight get the same name pin via
   `tools/local-auxiliary-dev-config.ts` (`kody-jobs` / `kody-highlight`, not
   `kody-jobs-production`) so origin `JOBS` / `HIGHLIGHT` bindings resolve.
@@ -142,7 +146,8 @@ serves `GET /health` on their own workers.
 
 ### Migration dry-run and PackageServiceInstance
 
-If `npm run dev` or `npm run runtime:build` / startup-bundle dry-run fails with
+If `pnpm run dev` or `pnpm run runtime:build` / startup-bundle dry-run fails
+with
 `Cannot apply deleted_classes migration to non-existent class PackageServiceInstance`,
 the config still has the production transfer+delete chain. Wrangler 4.131+
 applies that local sqlite-class map on `deploy --dry-run` as well as `dev`.
@@ -152,12 +157,12 @@ checks. `wrangler check startup` ignores `--config` and loads cwd
 `wrangler.jsonc`, so `check-worker-startup-time.ts` snapshots a localized config
 into a temp directory. Confirm `localizeMigrations` ran and that the generated
 file's **top-level** `migrations` (not only `env.production.migrations`) has no
-`PackageServiceInstance` delete. For `npm run dev`, confirm
+`PackageServiceInstance` delete. For `pnpm run dev`, confirm
 `wrangler-local-dev.generated.json` instead.
 
 ### Origin must not create JobManager
 
-Local `npm run dev` uses `--env production`. The top-level migrations chain in
+Local `pnpm run dev` uses `--env production`. The top-level migrations chain in
 `packages/worker/wrangler.jsonc` must not create `JobManager` (or JobRunner):
 that class lives on `packages/jobs-worker` (ADR 0016) and is not exported from
 `packages/worker/src/index.ts`. The committed top-level and preview/test chains
@@ -167,7 +172,7 @@ with `Class extends value undefined is not a constructor` while wrapping
 
 ### Verifying runtime forwarding
 
-- Binding status in the `npm run dev` output is the reliable signal:
+- Binding status in the `pnpm run dev` output is the reliable signal:
   `env.RUNTIME_WORKER (...) Worker local [connected]` vs `[not connected]`. A
   `/login` redirect on an unauthenticated package-app path is **not** proof of
   forwarding — origin falls through to in-process handlers when the binding is

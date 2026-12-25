@@ -7,13 +7,13 @@
 		"build": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run api-docs:build"
+				"command": "pnpm run api-docs:build"
 			}
 		},
 		"deploy": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run api-docs:deploy"
+				"command": "pnpm run api-docs:deploy"
 			}
 		},
 		"typecheck": {

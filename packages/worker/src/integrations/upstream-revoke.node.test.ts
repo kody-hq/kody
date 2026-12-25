@@ -24,7 +24,7 @@ test('GitHub OAuth apps revoke through the application token endpoint with app c
 	await expect(
 		revokeOauthTokensUpstream({
 			app: github,
-			clientSecret: 'fixture-client-secret',
+			clientSecret: 'fixture+client:secret',
 			accessToken: 'fixture-access-token',
 			refreshToken: null,
 			fetchImpl,
@@ -38,7 +38,7 @@ test('GitHub OAuth apps revoke through the application token endpoint with app c
 	expect(calls[0]!.init.redirect).toBe('manual')
 	const headers = new Headers(calls[0]!.init.headers)
 	expect(headers.get('authorization')).toBe(
-		`Basic ${btoa('fixture-client-id:fixture-client-secret')}`,
+		`Basic ${btoa('fixture-client-id:fixture+client:secret')}`,
 	)
 	expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
 		access_token: 'fixture-access-token',

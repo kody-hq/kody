@@ -1,4 +1,7 @@
-import { serveExternalAsset } from './package-app-external-assets.ts'
+import {
+	resolveAssetByteRange,
+	serveExternalAsset,
+} from './package-app-external-assets.ts'
 import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
@@ -318,6 +321,7 @@ function createAssetResponse(input: {
 		'Cache-Control': input.cacheControl,
 		'Content-Type': input.contentType,
 		'X-Content-Type-Options': 'nosniff',
+		'Accept-Ranges': 'bytes',
 		...input.extraHeaders,
 	})
 	if (input.etag) {
@@ -335,6 +339,26 @@ function createAssetResponse(input: {
 			? new TextEncoder().encode(input.body)
 			: input.body
 	) as Uint8Array<ArrayBuffer>
+	const resolved = resolveAssetByteRange({
+		request: input.request,
+		size: bytes.byteLength,
+		etag: input.etag,
+	})
+	if (resolved.kind === 'unsatisfiable') {
+		headers.set('Content-Range', resolved.contentRange)
+		return new Response(null, { status: 416, headers })
+	}
+	if (resolved.kind === 'partial') {
+		headers.set('Content-Range', resolved.contentRange)
+		headers.set('Content-Length', String(resolved.length))
+		return new Response(
+			bytes.subarray(resolved.offset, resolved.offset + resolved.length),
+			{
+				status: 206,
+				headers,
+			},
+		)
+	}
 	headers.set('Content-Length', String(bytes.byteLength))
 	return new Response(input.request.method === 'HEAD' ? null : bytes, {
 		status: 200,

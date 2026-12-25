@@ -31,6 +31,56 @@ export class McpCallerError extends Error {
 
 const mcpCallerErrorName = 'McpCallerError'
 
+/**
+ * Error `name` values for `McpCallerError` and every custom-named subclass in
+ * `packages/worker/src`. Durable Object and service-binding RPC rebuilds thrown
+ * errors as plain `Error` instances while `enhanced_error_serialization` keeps
+ * `error.name`, so recognizing subclass names here keeps caller refusals typed
+ * across RPC boundaries without importing each domain module.
+ */
+export const mcpCallerErrorNames: ReadonlySet<string> = new Set([
+	mcpCallerErrorName,
+	'AccountDeletionWritersActiveError',
+	'AdminOrgLimitOverrideError',
+	'AppConsentRequiredError',
+	'AppStarterError',
+	'AuthorizationError',
+	'CommunityActionError',
+	'CommunityForkClaimLostError',
+	'CommunityForkInProgressError',
+	'CredentialClientError',
+	'CredentialNeedUndeclaredError',
+	'ExecuteBundleResourceLimitError',
+	'ExecuteLoopDetectedError',
+	'ExecuteRateLimitedError',
+	'ExecutionContextError',
+	'FollowNotFoundError',
+	'FollowRateLimitError',
+	'FollowTargetNotFoundError',
+	'IntegrationPackageAccessDeniedError',
+	'LivePersonRequiredError',
+	'MappingChangedSinceResolve',
+	'McpServerPackageAccessDeniedError',
+	'PackageAppProfileGrantsMissingError',
+	'PackageSecretAccessDeniedError',
+	'PackageSecretMissingError',
+	'PackageSecretMountError',
+	'ProfileError',
+	'QuarantinedInboundReplyError',
+	'ReplyAllNotAllowedError',
+	'ReplyAllThreadLimitError',
+	'SecretPlacementError',
+	'SecretProviderError',
+	'SecretProviderGrantDeniedError',
+	'SecretProviderUnavailableError',
+	'TriggerEnablementError',
+	'UpgradeRequiredError',
+])
+
+export function isMcpCallerErrorName(name: unknown): boolean {
+	return typeof name === 'string' && mcpCallerErrorNames.has(name)
+}
+
 export function restoreMcpCallerError(wire: RuntimeCallError): McpCallerError {
 	const error = new McpCallerError(wire.message, { code: wire.code })
 	error.name = wire.name
@@ -42,7 +92,7 @@ export function serializeMcpCallerError(
 ): RuntimeCallError | undefined {
 	if (
 		!(error instanceof Error) ||
-		(!(error instanceof McpCallerError) && error.name !== mcpCallerErrorName)
+		(!(error instanceof McpCallerError) && !isMcpCallerErrorName(error.name))
 	) {
 		return undefined
 	}
@@ -52,15 +102,15 @@ export function serializeMcpCallerError(
 }
 
 /**
- * Durable Object and service-binding RPC rebuilds a thrown McpCallerError as a
- * plain Error, and `enhanced_error_serialization` keeps its `name`, so a
- * refusal raised inside a RepoSession or publish isolate is still recognized.
- * Permanent: RPC does not carry the class across the boundary.
+ * Durable Object and service-binding RPC rebuilds a thrown McpCallerError or
+ * subclass as a plain Error, and `enhanced_error_serialization` keeps its
+ * `name`, so a refusal raised inside a RepoSession or publish isolate is still
+ * recognized. Permanent: RPC does not carry the class across the boundary.
  */
 export function isMcpCallerError(error: unknown) {
 	return getErrorCauseChain(error).some(
 		(entry) =>
 			entry instanceof McpCallerError ||
-			(entry instanceof Error && entry.name === mcpCallerErrorName),
+			(entry instanceof Error && isMcpCallerErrorName(entry.name)),
 	)
 }

@@ -12,5 +12,5 @@ Successful `/highlight` responses include `x-kody-highlight-cache: hit|miss` so
 origin can attribute `Server-Timing` `highlight` as `worker` vs `miss`.
 
 - `wrangler.jsonc` — committed config (script name `kody-highlight`).
-- Build check: `npm run highlight:build` (part of `npm run validate`).
+- Build check: `pnpm run highlight:build` (part of `pnpm run validate`).
 - Deploys/previews: see `.github/workflows/deploy.yml` and `preview.yml`.

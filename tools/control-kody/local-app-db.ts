@@ -1,4 +1,4 @@
-const migrateLocalCommand = 'npm run migrate:local'
+const migrateLocalCommand = 'pnpm run migrate:local'
 const seedTestDataCommand = 'node tools/seed-test-data.ts --local'
 
 export function formatLocalAppDbRemediation() {

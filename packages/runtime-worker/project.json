@@ -17,7 +17,7 @@
 			],
 			"outputs": ["{projectRoot}/.wrangler/runtime-dry-run"],
 			"options": {
-				"command": "npm run runtime:build"
+				"command": "pnpm run runtime:build"
 			}
 		}
 	}

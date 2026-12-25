@@ -6,6 +6,16 @@ import {
 	isConnectOauthCallbackUrl,
 } from './oauth-connect.ts'
 
+test('a negative authorization result is a callback, but a success flag alone never establishes a connection', () => {
+	const visit = (query: string) =>
+		isConnectOauthCallbackUrl(
+			new URL('/connect/oauth?' + query, 'https://example.com'),
+		)
+	expect(visit('success=0')).toBe(true)
+	expect(visit('success=1')).toBe(false)
+	expect(visit('success=1&code=abc&state=1')).toBe(true)
+})
+
 test('connect chooser lists reconnectable connections and hides unused built-ins', () => {
 	expect(
 		isConnectOauthCallbackUrl(

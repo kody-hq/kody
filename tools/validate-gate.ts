@@ -1,5 +1,5 @@
 /**
- * Local `npm run validate` check list and how many legs may run at once.
+ * Local `pnpm run validate` check list and how many legs may run at once.
  *
  * GitHub Actions runs the same checks as separate jobs, each on its own
  * runner. This module is the local gate. Suite legs are sized like those
@@ -34,26 +34,26 @@ const saturatedSuiteMemoryBytes = 48 * 1024 * 1024 * 1024
  * Runs before the pools: the cli leg's tests launch Chromium too, and
  * would race the e2e leg's first-run browser download on a fresh machine.
  */
-export const prepareValidateCommand = 'npm run test:e2e:ensure'
+export const prepareValidateCommand = 'pnpm run test:e2e:ensure'
 
 const parallelValidateLegs = [
-	{ name: 'format', command: 'npm run format:check', weight: 'check' },
-	{ name: 'lint', command: 'npm run lint', weight: 'check' },
-	{ name: 'typecheck', command: 'npm run typecheck', weight: 'suite' },
+	{ name: 'format', command: 'pnpm run format:check', weight: 'check' },
+	{ name: 'lint', command: 'pnpm run lint', weight: 'check' },
+	{ name: 'typecheck', command: 'pnpm run typecheck', weight: 'suite' },
 	{
 		name: 'worker-types',
-		command: 'npm run generate-types:check',
+		command: 'pnpm run generate-types:check',
 		weight: 'check',
 	},
 	{
 		name: 'start-routes',
-		command: 'npm run routes:generate:check',
+		command: 'pnpm run routes:generate:check',
 		weight: 'check',
 	},
-	{ name: 'test-node', command: 'CI=1 npm run test:node', weight: 'suite' },
+	{ name: 'test-node', command: 'CI=1 pnpm run test:node', weight: 'suite' },
 	{
 		name: 'test-workers',
-		command: 'CI=1 KODY_VALIDATE_LOAD=1 npm run test:workers',
+		command: 'CI=1 KODY_VALIDATE_LOAD=1 pnpm run test:workers',
 		weight: 'suite',
 	},
 	// Locally the desktop smoke runs after e2e so it reuses the
@@ -61,127 +61,127 @@ const parallelValidateLegs = [
 	{
 		name: 'e2e',
 		command:
-			'CI=1 VITE_KODY_PERF_PROBE=1 npm run test:e2e:run && npm run test:execution-ui --workspace @kodycodes/desktop',
+			'CI=1 VITE_KODY_PERF_PROBE=1 pnpm run test:e2e:run && pnpm --filter @kodycodes/desktop run test:execution-ui',
 		weight: 'suite',
 	},
-	{ name: 'mcp', command: 'CI=1 npm run test:mcp', weight: 'vite' },
-	{ name: 'backup-build', command: 'npm run backup:build', weight: 'build' },
-	{ name: 'status-build', command: 'npm run status:build', weight: 'build' },
+	{ name: 'mcp', command: 'CI=1 pnpm run test:mcp', weight: 'vite' },
+	{ name: 'backup-build', command: 'pnpm run backup:build', weight: 'build' },
+	{ name: 'status-build', command: 'pnpm run status:build', weight: 'build' },
 	{
 		name: 'nx-cache-build',
-		command: 'npm run nx-cache:build',
+		command: 'pnpm run nx-cache:build',
 		weight: 'build',
 	},
-	{ name: 'jobs-build', command: 'npm run jobs:build', weight: 'build' },
+	{ name: 'jobs-build', command: 'pnpm run jobs:build', weight: 'build' },
 	{
 		name: 'highlight-build',
-		command: 'npm run highlight:build',
+		command: 'pnpm run highlight:build',
 		weight: 'build',
 	},
 	{
 		name: 'push-queue-build',
-		command: 'npm run push-queue:build',
+		command: 'pnpm run push-queue:build',
 		weight: 'build',
 	},
-	{ name: 'api-build', command: 'npm run api:build', weight: 'build' },
+	{ name: 'api-build', command: 'pnpm run api:build', weight: 'build' },
 	{
 		name: 'api-docs-build',
-		command: 'npm run api-docs:build',
+		command: 'pnpm run api-docs:build',
 		weight: 'build',
 	},
 	{
 		name: 'runtime-build',
-		command: 'npm run runtime:build',
+		command: 'pnpm run runtime:build',
 		weight: 'build',
 	},
 	{
 		name: 'platform-build',
-		command: 'npm run platform:build',
+		command: 'pnpm run platform:build',
 		weight: 'build',
 	},
 	{
 		name: 'startup',
-		command: 'npm run worker-startup-bundles:check',
+		command: 'pnpm run worker-startup-bundles:check',
 		weight: 'vite',
 	},
 	{
 		name: 'primitives',
-		command: 'npm run primitives:check',
+		command: 'pnpm run primitives:check',
 		weight: 'check',
 	},
 	{
 		name: 'feature-map',
-		command: 'npm run feature-map:check',
+		command: 'pnpm run feature-map:check',
 		weight: 'check',
 	},
 	{
 		name: 'migrations',
-		command: 'npm run migrations:check',
+		command: 'pnpm run migrations:check',
 		weight: 'check',
 	},
 	{
 		name: 'deploy-guardrails',
-		command: 'npm run deploy-guardrails:check',
+		command: 'pnpm run deploy-guardrails:check',
 		weight: 'check',
 	},
-	{ name: 'workflows', command: 'npm run workflows:check', weight: 'check' },
+	{ name: 'workflows', command: 'pnpm run workflows:check', weight: 'check' },
 	{
 		name: 'origin-production-exports',
-		command: 'npm run origin-production-exports:check',
+		command: 'pnpm run origin-production-exports:check',
 		weight: 'check',
 	},
 	{
 		name: 'cross-script-rpc',
-		command: 'npm run cross-script-rpc:check',
+		command: 'pnpm run cross-script-rpc:check',
 		weight: 'check',
 	},
 	{
 		name: 'queue-consumers',
-		command: 'npm run queue-consumers:check',
+		command: 'pnpm run queue-consumers:check',
 		weight: 'check',
 	},
 	{
 		name: 'docs',
-		command: 'npm run docs:check',
+		command: 'pnpm run docs:check',
 		weight: 'check',
 	},
 	{
 		name: 'deps',
-		command: 'npm run deps:check',
+		command: 'pnpm run deps:check',
 		weight: 'check',
 	},
 	{
 		name: 'soft-delete-filter',
-		command: 'npm run soft-delete-read-filter:check',
+		command: 'pnpm run soft-delete-read-filter:check',
 		weight: 'check',
 	},
 	{
 		name: 'raw-role-comparison',
-		command: 'npm run raw-role-comparison:check',
+		command: 'pnpm run raw-role-comparison:check',
 		weight: 'check',
 	},
 	{
 		name: 'error-agent-prompt',
-		command: 'npm run error-agent-prompt:check',
+		command: 'pnpm run error-agent-prompt:check',
 		weight: 'check',
 	},
 	{
 		name: 'slop-ratchet',
-		command: 'npm run slop-ratchet:check',
+		command: 'pnpm run slop-ratchet:check',
 		weight: 'check',
 	},
-	{ name: 'knip', command: 'npm run knip', weight: 'build' },
+	{ name: 'knip', command: 'pnpm run knip', weight: 'build' },
 	{
 		name: 'cli',
-		command: 'npm run cli:validate && npm run desktop:validate',
+		command: 'pnpm run cli:validate && pnpm run desktop:validate',
 		weight: 'build',
 	},
 	{
 		name: 'state-machines',
-		command: 'npm run state-machines:check',
+		command: 'pnpm run state-machines:check',
 		weight: 'check',
 	},
-	{ name: 'audit', command: 'npm run audit:prod', weight: 'check' },
+	{ name: 'audit', command: 'pnpm run audit:prod', weight: 'check' },
 ] as const satisfies ReadonlyArray<ValidateLeg>
 
 const legNames = new Set<string>()
@@ -248,7 +248,7 @@ export function validatePlan(slots: ValidateSlots, bundleDirectory: string) {
 			{ legs: groups.check, maxProcesses: slots.check },
 			{ legs: groups.vite, maxProcesses: 1 },
 		].filter(({ legs }) => legs.length > 0),
-		startupTime: `npm run worker-startup-time:check -- --origin-build-dir ${bundleDirectory}/origin`,
+		startupTime: `pnpm run worker-startup-time:check --origin-build-dir ${bundleDirectory}/origin`,
 	}
 }
 

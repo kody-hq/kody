@@ -64,6 +64,6 @@ runs the selection from the search field or Open submit button. The default
 normally. Rebinding Open to a different key skips this control check.
 
 The media player has the keyboard while focus is inside the player or on nothing
-at all, in the page and in fullscreen. Clicking the video focuses the player.
-Focus in any other control, such as the comment box or the file list, gives the
-keys to that control.
+at all in the primary player, in the page and in fullscreen. An inline player
+needs focus within its own controls. Focus in another control, such as the
+comment box or the file list, gives the keys to that control.

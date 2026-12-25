@@ -648,7 +648,7 @@ To add a new entity:
    `role_permissions`.
 3. The drift test in `packages/worker/src/identity/permissions.node.test.ts`
    compares migration `INSERT` rows to `listRegistryPermissionStrings()` and
-   role attachment rules — drift fails `npm run validate`.
+   role attachment rules — drift fails `pnpm run validate`.
 
 ## Server guards
 

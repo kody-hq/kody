@@ -67,6 +67,11 @@ export function isPackageAppOauthCallbackPathname(pathname: string) {
  */
 export const packageAppOauthLoginAttemptParam = 'login_attempt'
 
+/** A nonempty choice here opts in. A saved or recommended credential alone never does. */
+export function optionalCredentialConsentField(key: string) {
+	return `allow_credential:${encodeURIComponent(key)}`
+}
+
 export const packageAppOauthPkceCookieName = '__Host-kody_pkg_oauth'
 export const packageAppOauthPkceCookieNameInsecure = 'kody_pkg_oauth'
 

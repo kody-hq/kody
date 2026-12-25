@@ -38,6 +38,7 @@ import {
 	getFileAsset,
 	listFileDirectory,
 	listFiles,
+	readStorageUsage,
 	listPageBacklinks,
 	writeFile,
 	manageFile,
@@ -262,6 +263,32 @@ test('file listing reuses the permission tree and includes trash only on request
 			(await listFiles(f.context(), true)).files.map((file) => file.id),
 		).toEqual([trashed.id])
 		expect(f.store.list).toHaveBeenCalledTimes(2)
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('the storage meter reads no catalog, and hides usage without workspace-wide file access', async () => {
+	const f = await fixture()
+	try {
+		f.store.storageUsage.mockResolvedValue({
+			includedBytes: 1048576,
+			usedBytes: 4096,
+			external: false,
+		})
+		await expect(readStorageUsage(f.context())).rejects.toThrow(
+			'Missing file:read',
+		)
+		await f.grant('file', f.file.id, ['file:read'])
+		await expect(readStorageUsage(f.context())).resolves.toEqual({
+			includedBytes: 1048576,
+			usedBytes: null,
+			external: false,
+		})
+		expect(
+			(await readStorageUsage(f.context(f.owner, 'owner'))).usedBytes,
+		).toBe(4096)
+		expect(f.store.list).not.toHaveBeenCalled()
 	} finally {
 		f.sqlite.close()
 	}
@@ -810,7 +837,7 @@ test('a profile denial names the profile grant the file operation lacks', async 
 			}),
 		).rejects.toMatchObject({
 			code: 'profile_grant',
-			message: `Profile "file-reviewer" was not granted file:write on file "${f.file.id}". The person it acts for can grant it with accessGrant (resource_type "file", subject_type "profile", subject_id the profile id).`,
+			message: `Profile "file-reviewer" was not granted file:write on file "${f.file.id}". The person it acts for can grant it with accessGrant (resource_type "file", subject_type "profile", subject_id "${profile.id}").`,
 		})
 	} finally {
 		f.sqlite.close()

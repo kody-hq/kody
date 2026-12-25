@@ -8,8 +8,8 @@ Live reads must exclude soft-deleted rows:
 - `tools/soft-delete-read-filter.ts` scans `packages/worker/src` and
   `packages/jobs-worker/src` for `prepare` / `exec` literals that touch those
   tables without a live filter.
-- Production-tree enforcement is `npm run soft-delete-read-filter:check` (also
-  part of `npm run validate` and the CI static job). See ADR 0064.
+- Production-tree enforcement is `pnpm run soft-delete-read-filter:check` (also
+  part of `pnpm run validate` and the CI static job). See ADR 0064.
 
 Restore, purge, and soft-delete writers may opt out file-wide with a comment
 containing `soft-delete-read-filter: opt-out` (see
