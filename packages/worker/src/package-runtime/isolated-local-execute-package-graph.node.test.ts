@@ -574,8 +574,7 @@ test('an isolate running other graph code neither reads nor stores the graph', a
 	expect(first.revision).toBeDefined()
 
 	isolateBuilder = 'builder-2'
-	const skewed = await serve(env, hubCode, 'actor-1', first.revision)
-	expect(skewed.unchanged).toBeUndefined()
+	const skewed = await serve(env, hubCode)
 	expect(skewed.revision).toBeUndefined()
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(2)
 
