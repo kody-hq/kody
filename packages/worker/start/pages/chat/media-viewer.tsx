@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import Lightbox, {
 	ACTION_CLOSE,
 	CloseIcon,
@@ -9,6 +9,7 @@ import Lightbox, {
 	MODULE_NO_SCROLL,
 	MODULE_PORTAL,
 	useEvents,
+	useDelay,
 	type ComponentProps,
 	type Plugin,
 	type Slide,
@@ -18,7 +19,10 @@ import 'yet-another-react-lightbox/styles.css'
 import 'yet-another-react-lightbox/plugins/counter.css'
 import { releaseMedia } from '../../components/media-player.tsx'
 import { Dialog } from '../../components/dialog.tsx'
-import { useResourceLifetime } from '../../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../../lib/primitives.ts'
 import { videoState, type GallerySelection } from './media-gallery.tsx'
 
 declare module 'yet-another-react-lightbox' {
@@ -32,9 +36,28 @@ declare module 'yet-another-react-lightbox' {
 	}
 }
 
+function overVideoControls(target: Element, y: number) {
+	return (
+		target instanceof HTMLVideoElement &&
+		target.getBoundingClientRect().bottom - y < 48
+	)
+}
+
+const overlays =
+	':is(.yarl__toolbar, .yarl__counter, .yarl__navigation_prev, .yarl__navigation_next)'
+
 // Keep focus, scroll locking and nested Escape handling in the app's dialog stack.
 function ViewerDialog({ close, children }: ComponentProps) {
 	const { subscribe } = useEvents()
+	const [hidden, setHidden] = useState(false)
+	const delay = useDelay()
+	const reveal = useCallback(() => {
+		setHidden(false)
+		delay(() => setHidden(true), 2500)
+	}, [delay])
+	const tap = useRef<{ id: number; x: number; y: number } | null>(null)
+
+	useExternalInstanceSync(reveal, [reveal])
 	useResourceLifetime(() => subscribe(ACTION_CLOSE, close), [subscribe, close])
 	return (
 		<Dialog
@@ -57,7 +80,52 @@ function ViewerDialog({ close, children }: ComponentProps) {
 			}}
 		>
 			<LightboxRoot
+				data-controls-hidden={hidden}
+				onKeyDownCapture={reveal}
+				onPointerDownCapture={(event) => {
+					tap.current = null
+					const target = event.target
+					if (!(target instanceof Element)) return
+					if (target.closest(overlays)) {
+						reveal()
+						return
+					}
+					if (!event.isPrimary || event.button !== 0) return
+					if (overVideoControls(target, event.clientY)) return
+					tap.current = {
+						id: event.pointerId,
+						x: event.clientX,
+						y: event.clientY,
+					}
+				}}
+				onPointerMoveCapture={(event) => {
+					if (event.pointerType === 'mouse' && !event.buttons) reveal()
+					const start = tap.current
+					if (
+						start &&
+						Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10
+					)
+						tap.current = null
+				}}
+				onPointerCancelCapture={() => {
+					tap.current = null
+				}}
+				onPointerUpCapture={(event) => {
+					if (tap.current?.id !== event.pointerId) return
+					tap.current = null
+					if (hidden) reveal()
+					else setHidden(true)
+				}}
 				css={{
+					[`& ${overlays}`]: {
+						transition: 'opacity 180ms ease',
+						'@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+					},
+					[`&[data-controls-hidden="true"]:not(:has(button:focus-visible)) ${overlays}`]:
+						{
+							opacity: 0,
+							pointerEvents: 'none',
+						},
 					position: 'absolute',
 					inset:
 						'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)',
@@ -129,7 +197,7 @@ export function MediaViewer({
 			controller={{
 				aria: true,
 				closeOnPullDown: true,
-				closeOnBackdropClick: true,
+				closeOnBackdropClick: false,
 				closeOnEscape: false,
 			}}
 			zoom={{ maxZoomPixelRatio: 4, scrollToZoom: true }}
@@ -179,11 +247,7 @@ export function MediaViewer({
 							preload="metadata"
 							onPointerDown={(event) => {
 								// Leave scrubbing to the native controls.
-								if (
-									event.currentTarget.getBoundingClientRect().bottom -
-										event.clientY <
-									48
-								)
+								if (overVideoControls(event.currentTarget, event.clientY))
 									event.stopPropagation()
 							}}
 						/>

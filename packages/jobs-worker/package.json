@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@kody-internal/shared": "file:../shared",
+    "@kody-internal/shared": "workspace:*",
     "@sentry/cloudflare": "^10.76.0",
     "@sentry/core": "^10.76.0"
   }

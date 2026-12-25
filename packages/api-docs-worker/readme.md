@@ -10,6 +10,6 @@ negotiates `Accept: text/html`.
 
 - Production script: `kody-api-docs` on the `api-docs.kody.codes` custom domain
   (`custom_domain: true` creates DNS + cert on deploy).
-- Build check: `npm run api-docs:build` (part of `npm run validate`).
+- Build check: `pnpm run api-docs:build` (part of `pnpm run validate`).
 - Deploy: `.github/workflows/deploy.yml` job `deploy-api-docs-worker`.
 - Contracts: `docs/contributing/architecture/open-api.md`.

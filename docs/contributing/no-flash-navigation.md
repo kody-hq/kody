@@ -58,5 +58,5 @@ maintain a second click interceptor or navigation-data slot.
 
 The browser suites cover account/admin navigation, query caching, document
 metadata, and history. Their assertions check rendered content and data
-freshness as well as the URL. Run them through `npm run test:e2e:run`; the full
-local gate is `npm run validate`.
+freshness as well as the URL. Run them through `pnpm run test:e2e:run`; the full
+local gate is `pnpm run validate`.

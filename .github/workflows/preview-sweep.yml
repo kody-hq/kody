@@ -49,7 +49,7 @@ jobs:
     # preview-sweep.ts also tracks its own 30-minute wall-clock budget
     # (previewSweepWallClockBudgetMsDefault) shared across PR and branch
     # cleanups in one run, deferring whatever does not fit to the next run,
-    # leaving room here for npm ci and the account-wide listing calls.
+    # leaving room here for pnpm install and the account-wide listing calls.
     timeout-minutes: 40
     if: github.repository == 'kody-hq/kody'
     steps:
@@ -63,10 +63,7 @@ jobs:
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        uses: ./.github/actions/npm-ci
-        with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
+        uses: ./.github/actions/pnpm-install
 
       - name: 🧹 Sweep preview resources
         env:

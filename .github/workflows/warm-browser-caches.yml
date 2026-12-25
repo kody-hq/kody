@@ -1,8 +1,9 @@
 name: 🔥 Warm browser test caches
 
 # GitHub shares an Actions cache with every pull request only when main saved
-# it. Validate skips the browser jobs on main, so without this each pull request
-# migrates its own e2e D1 (2+ minutes a job) and stores its own copy of Chromium.
+# it. When main reuses a pull request's Validate run, it skips the browser jobs
+# and saves nothing. Each pull request would then migrate its own e2e D1 (about
+# 2 minutes a job) and store its own copy of Chromium.
 on:
   push:
     branches:
@@ -22,7 +23,7 @@ on:
       - tools/ci/reset-migration-bookkeeping.ts
       - tools/local-d1-persist.ts
       - tools/prepare-e2e-env.ts
-      - package-lock.json
+      - pnpm-lock.yaml
       - .github/actions/e2e-d1-state/**
       - .github/actions/setup-validate/**
       - .github/workflows/warm-browser-caches.yml

@@ -508,7 +508,7 @@ function assertLocalArtifactsRestUsesMock(env: Env, native: Artifacts | null) {
 	if (native) return
 	if (!isCloudflareProductionApiBase(env.CLOUDFLARE_API_BASE_URL)) return
 	throw new Error(
-		'Local Artifacts REST refuses api.cloudflare.com (and the production namespace). Run `npm run dev` so the Cloudflare mock sets CLOUDFLARE_API_BASE_URL, or point CLOUDFLARE_API_BASE_URL at a mock. Do not use live Cloudflare credentials for local packageSave.',
+		'Local Artifacts REST refuses api.cloudflare.com (and the production namespace). Run `pnpm run dev` so the Cloudflare mock sets CLOUDFLARE_API_BASE_URL, or point CLOUDFLARE_API_BASE_URL at a mock. Do not use live Cloudflare credentials for local packageSave.',
 	)
 }
 

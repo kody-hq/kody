@@ -1,0 +1,84 @@
+# Workspace projects. packages/mobile is not a member: it keeps its own npm
+# lockfile for Capacitor.
+packages:
+  - packages/api-worker
+  - packages/api-docs-worker
+  - packages/backup-control-plane
+  - packages/jobs-worker
+  - packages/highlight-worker
+  - packages/push-queue-worker
+  - packages/shared
+  - packages/status
+  - packages/nx-cache
+  - packages/worker
+  - packages/cli
+  - packages/dev-runtime
+  - 'packages/mock-servers/*'
+  - packages/desktop
+
+# Versions shared by a root devDependency and an override.
+catalog:
+  esbuild: '^0.28.2'
+  tar: '^8.1.9'
+
+# Ported from the npm `overrides` field.
+overrides:
+  '@modelcontextprotocol/client': '2.3.1'
+  '@modelcontextprotocol/sdk': '1.32.1'
+  '@modelcontextprotocol/server': '2.3.1'
+  brace-expansion: '>=5.0.12 <6.0.0'
+  axios: '>=1.21.0 <2.0.0'
+  follow-redirects: '>=1.16.2 <2.0.0'
+  tinypool: '>=2.2.0 <3.0.0'
+  body-parser: '>=2.4.0 <3.0.0'
+  cross-spawn: '>=7.1.0 <8'
+  'electron-updater>semver': '>=7.8.6 <8.0.0'
+  esbuild: 'catalog:'
+  hono: '>=4.13.16 <5.0.0'
+  '@hono/node-server': '>=2.1.6 <3.0.0'
+  postcss: '>=8.5.10 <9.0.0'
+  isomorphic-git: '>=1.40.0 <1.40.8'
+  ip-address: '>=10.5.1 <11.0.0'
+  fast-uri: '>=3.1.9 <4.0.0'
+  proxy-addr: '>=2.0.8 <3.0.0'
+  source-map-js: '>=1.2.2 <2.0.0'
+  smol-toml: '>=1.9.0 <2.0.0'
+  zod: '4.6.6'
+  sharp: '>=0.35.5 <1.0.0'
+  'pptxgenjs>image-size': '2.3.0'
+  ws: '>=8.23.0 <9'
+  'satori>fflate': '>=0.7.5 <0.8.0'
+  'wrangler>undici': '>=7.30.1 <8.0.0'
+  'miniflare>undici': '>=7.30.1 <8.0.0'
+  'miniflare>ws': '>=8.23.0 <9.0.0'
+  'app-builder-lib>tar': 'catalog:'
+  '@electron/rebuild>node-gyp': '^13.2.0'
+
+# Dependency lifecycle scripts pnpm may run (ported from npm `allowScripts`).
+allowBuilds:
+  '@sentry/cli': true
+  core-js-pure: true
+  electron-winstaller: false
+  esbuild: true
+  fsevents: true
+  msw: true
+  nx: true
+  protobufjs: false
+  sharp: true
+  workerd: true
+
+patchedDependencies:
+  '@cloudflare/shell@0.4.3': patches/@cloudflare+shell+0.4.3.patch
+  '@cloudflare/workers-oauth-provider@1.2.1': patches/@cloudflare+workers-oauth-provider+1.2.1.patch
+  '@sentry/cloudflare@10.76.0': patches/@sentry+cloudflare+10.76.0.patch
+  '@tanstack/redact@0.1.4': patches/@tanstack+redact+0.1.4.patch
+  'acorn@8.17.0': patches/acorn+8.17.0.patch
+  'isomorphic-git@1.40.7': patches/isomorphic-git+1.40.7.patch
+  'wrangler@4.171.0': patches/wrangler+4.171.0.patch
+  'yet-another-react-lightbox@3.33.2': patches/yet-another-react-lightbox+3.33.2.patch
+  'zod@4.6.6': patches/zod+4.6.6.patch
+
+# The repo keeps its own agent skills in .agents/skills; do not link the ones
+# dependencies ship.
+skills:
+  dirs: []

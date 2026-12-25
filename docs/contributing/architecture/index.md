@@ -30,7 +30,7 @@ workers. Origin owns **zero** Durable Object classes
 | `kody-nx-cache`              | `nx-cache.kody.codes`                  | R2 `kody-nx-cache`                                                                                                                                                                                        | —                                                                            |
 | `kody-production-d1-backups` | operator-only                          | D1 backup / DR workflows                                                                                                                                                                                  | R2 `kody-production-backups`                                                 |
 
-Local `npm run dev` attaches origin, platform, runtime, jobs, and highlight in
+Local `pnpm run dev` attaches origin, platform, runtime, jobs, and highlight in
 one Miniflare. Playwright `CLOUDFLARE_ENV=test` is the exception: Durable Object
 classes run on the single `kody-test` script with no `script_name`.
 
@@ -75,7 +75,7 @@ over; `tools/ci/package-app-wildcard-route.ts read` reports which script owns
   host side of that boundary is `PackageAppRuntimeBridge`, split by capability
   area under `package-runtime/package-app-bridge-*.ts` with
   `package-app-bridge-methods.ts` as the single sandbox allowlist.
-- Queue consumers stay on origin. `npm run queue-consumers:check` fails when a
+- Queue consumers stay on origin. `pnpm run queue-consumers:check` fails when a
   wrangler config declares a consumer queue that `queue-handler.ts` does not
   route.
 
@@ -97,7 +97,7 @@ visual-recap skill, not a changelog; docs and code stay the truth. Update it
 only when a primitive is added, removed or reshaped (keep each `adrs` list in
 sync). Classify paths with
 `node .agents/skills/visual-recap/scripts/classify-primitives.mjs`; validate
-with `npm run primitives:check`.
+with `pnpm run primitives:check`.
 
 ## OAuth integration host allowlist
 

@@ -27,7 +27,7 @@ function lintWarningSummary(output: string) {
 	return [
 		`### oxlint: ${total} finding${total === 1 ? '' : 's'}`,
 		'',
-		'Run `npm run lint` locally for the full list.',
+		'Run `pnpm run lint` locally for the full list.',
 		'',
 		'| Rule | Count | First |',
 		'| --- | ---: | --- |',

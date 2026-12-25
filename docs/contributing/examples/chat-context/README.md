@@ -48,7 +48,7 @@ From the repository root, set `WHISPER_MODEL` to the absolute path of your
 `ggml-base.en.bin`, then run these commands.
 
 ```sh
-npm run build -w @kodycodes/dev-runtime
+pnpm --filter @kodycodes/dev-runtime run build
 example="$PWD/docs/contributing/examples/chat-context"
 clips=$(mktemp -d)
 (cd "$clips" && node "$example/fixture.mjs")

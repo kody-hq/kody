@@ -2,9 +2,9 @@
 id: provider_github
 title: Connect GitHub
 summary:
-  Verified walkthrough for connecting GitHub to Kody: fine-grained personal
-  access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect
-  links, and copy-paste smoke tests.
+  Connect through Kody's GitHub app, use a fine-grained token for selected
+  repositories, or register your own OAuth App. Check permissions and test a
+  read.
 category: provider
 provider: GitHub
 lastVerified: 2026-11
@@ -12,8 +12,23 @@ lastVerified: 2026-11
 
 # Connect GitHub
 
-Start with a fine-grained personal access token for repository and pull request
-access. Use your own OAuth app if you need account OAuth or notifications.
+Open
+[Connect GitHub](/connect/oauth?provider=github-platform&platform=github-platform)
+to use Kody's built-in OAuth app. Choose your Kody workspace, review the
+permissions, then authorize the intended account on GitHub. You can
+[verify the connection](#verify) without creating your own OAuth App.
+
+If you see **Reconnect**, check the account before continuing. To keep that
+connection and add a new one, [use an unused connection name](../oauth.md).
+
+The built-in link works when Kody has published and enabled the GitHub app. If
+you see a form for a client ID, use the fine-grained token or your own OAuth App
+instead.
+
+Check the `repo` permission carefully. It includes write access to private
+repositories. For read-only access or a specific set of repositories,
+[create a fine-grained token](#create-a-token). You can also
+[register your own OAuth App](#bring-your-own-oauth-app).
 
 ## Before you start
 
@@ -24,7 +39,7 @@ access. Use your own OAuth app if you need account OAuth or notifications.
   repositories.
 - The API rate limit is 5,000 requests per hour per authenticated user.
 
-Open the next heading when you reach that step.
+For the token setup, open each heading as you reach that step.
 `search({ entity: "guide:provider_github#create-a-token" })`, then
 `#save-the-token`, then `#confirm-the-call`. Pull-request readiness is
 `#pull-request-readiness` once the call succeeds.

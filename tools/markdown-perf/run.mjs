@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { cpus, platform, arch, release, totalmem } from 'node:os'
 import path from 'node:path'
@@ -175,15 +176,12 @@ for (const [name, root] of [
 		path.join(root, 'node_modules'),
 		path.join(destination, 'node_modules'),
 	)
-	const lock = JSON.parse(
-		await readFile(path.join(root, 'package-lock.json'), 'utf8'),
-	)
 	variants.push({
 		name,
 		root,
 		destination,
 		entryPath,
-		lockSha256: sha256(await readFile(path.join(root, 'package-lock.json'))),
+		lockSha256: sha256(await readFile(path.join(root, 'pnpm-lock.yaml'))),
 		versions: Object.fromEntries(
 			[
 				'marked',
@@ -196,12 +194,23 @@ for (const [name, root] of [
 				'react',
 				'seroval',
 				'@hono/node-server',
-			].map((name) => [
-				name,
-				lock.packages[`node_modules/${name}`]?.version ?? null,
-			]),
+			].map((name) => [name, installedVersion(root, name)]),
 		),
 	})
+}
+// The snapshot's installed version, from the root or the worker package.
+function installedVersion(root, name) {
+	for (const dir of ['', 'packages/worker']) {
+		try {
+			return JSON.parse(
+				readFileSync(
+					path.join(root, dir, 'node_modules', name, 'package.json'),
+					'utf8',
+				),
+			).version
+		} catch {}
+	}
+	return null
 }
 // The baseline's real fence extraction defines one identical highlighting input.
 const baselineEntry = await import(pathToFileURL(variants[0].entryPath).href)

@@ -9,6 +9,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	forgetPackageAppRunsAs,
 	readPackageAppRunsAs,
+	readPackageAppsRunsAs,
 	recordPackageAppPublisher,
 } from './package-app-authority.ts'
 import { readTransferArtifactPublication } from './transfer-artifact-publications.ts'
@@ -223,6 +224,242 @@ test('readPackageAppRunsAs resolves publisher, membership, and root profile in o
 		status: 'unavailable',
 		reason: 'person-unavailable',
 	})
+})
+
+test('a bulk runs-as read answers every app exactly as its single read does, and one failure stays with its app', async () => {
+	const { sqlite } = createMigratedDb()
+	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
+	const orgId = ownerIdFromStored('org-bulk')
+	const otherOrgId = ownerIdFromStored('org-bulk-other')
+	for (const [id, slug] of [
+		[orgId, 'bulk'],
+		[otherOrgId, 'bulk-other'],
+	] as const) {
+		sqlite
+			.prepare(
+				`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+				 VALUES (?, ?, 'pro', ?, ?)`,
+			)
+			.run(id, slug, now, now)
+	}
+	const people = [
+		'owner',
+		'member',
+		'suspended',
+		'deleting',
+		'deleted',
+		'removed',
+		'outsider',
+	]
+	for (const [index, username] of people.entries()) {
+		sqlite
+			.prepare(
+				`INSERT INTO users (id, username, email, stable_user_id, password_hash, email_verified_at)
+				 VALUES (?, ?, ?, ?, 'unused', ?)`,
+			)
+			.run(index + 1, username, `${username}@example.com`, username, now)
+		await provisionPersonalOrg(db, { stableUserId: username, username })
+		if (username === 'outsider') continue
+		sqlite
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				 VALUES (?, ?, ?, ?)`,
+			)
+			.run(orgId, username, username === 'owner' ? 'owner' : 'member', now)
+	}
+	sqlite.exec(`
+		UPDATE users SET suspended_at = '${now}' WHERE stable_user_id = 'suspended';
+		UPDATE users SET deleting_at = '${now}' WHERE stable_user_id = 'deleting';
+		UPDATE users SET deleted_at = '${now}' WHERE stable_user_id = 'deleted';
+		UPDATE org_memberships SET deleted_at = '${now}'
+			WHERE org_id = 'org-bulk' AND user_id = 'removed';
+	`)
+	function addProfile(
+		id: string,
+		input: {
+			org?: string
+			person?: string
+			parent?: string
+			app?: string
+			revokedAt?: string
+			expiresAt?: string
+		} = {},
+	) {
+		sqlite
+			.prepare(
+				`INSERT INTO profiles (id, org_id, acting_user_id, parent_profile_id, name, depth, created_by_user_id, created_at, updated_at, package_app_id, revoked_at, expires_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 'owner', ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				id,
+				input.org ?? orgId,
+				input.person ?? 'owner',
+				input.parent ?? null,
+				id,
+				input.parent ? 2 : 1,
+				now,
+				now,
+				input.app ?? null,
+				input.revokedAt ?? null,
+				input.expiresAt ?? null,
+			)
+	}
+	addProfile('parent')
+	addProfile('foreign-parent', { org: otherOrgId })
+	const notSet = 'not-set'
+	const noPerson = 'person-unavailable'
+	const noProfile = 'profile-unavailable'
+	const cases: Array<{
+		app: string
+		publisher?: string | null
+		owner?: string
+		profile?: Parameters<typeof addProfile>[1]
+		expected: string
+	}> = [
+		{ app: 'owner', publisher: 'owner', profile: {}, expected: 'ready' },
+		{
+			app: 'member',
+			publisher: 'member',
+			profile: { person: 'member' },
+			expected: 'ready',
+		},
+		{ app: 'unknown', publisher: null, profile: {}, expected: notSet },
+		{ app: 'blank', publisher: ' ', profile: {}, expected: notSet },
+		{
+			app: 'other-org-app',
+			owner: otherOrgId,
+			publisher: 'owner',
+			profile: {},
+			expected: notSet,
+		},
+		...['suspended', 'deleting', 'deleted', 'removed', 'outsider'].map(
+			(person) => ({
+				app: person,
+				publisher: person,
+				profile: { person },
+				expected: noPerson,
+			}),
+		),
+		{ app: 'missing-person', publisher: 'nobody', expected: noPerson },
+		{ app: 'no-profile', publisher: 'owner', expected: noProfile },
+		{
+			app: 'revoked',
+			publisher: 'owner',
+			profile: { revokedAt: now },
+			expected: noProfile,
+		},
+		{
+			app: 'expired',
+			publisher: 'owner',
+			profile: { expiresAt: '2020-01-01T00:00:00.000Z' },
+			expected: noProfile,
+		},
+		{
+			app: 'other-publisher',
+			publisher: 'owner',
+			profile: { person: 'member' },
+			expected: noProfile,
+		},
+		{
+			app: 'other-app',
+			publisher: 'owner',
+			profile: { app: 'pkg-someone-else' },
+			expected: noProfile,
+		},
+		{
+			app: 'other-org-profile',
+			publisher: 'owner',
+			profile: { org: otherOrgId },
+			expected: noProfile,
+		},
+		{
+			app: 'nested',
+			publisher: 'owner',
+			profile: { parent: 'parent' },
+			expected: noProfile,
+		},
+		{
+			app: 'nested-foreign-parent',
+			publisher: 'owner',
+			profile: { parent: 'foreign-parent' },
+			expected: 'ready',
+		},
+	]
+	for (const { app, publisher, owner, profile } of cases) {
+		const packageId = `pkg-${app}`
+		if (profile) addProfile(`prf-${app}`, { app: packageId, ...profile })
+		sqlite
+			.prepare(
+				`INSERT INTO package_app_authority (package_id, owner_id, published_by_person_id, profile_id, updated_at)
+				 VALUES (?, ?, ?, ?, ?)`,
+			)
+			.run(
+				packageId,
+				owner ?? orgId,
+				publisher ?? null,
+				profile ? `prf-${app}` : null,
+				now,
+			)
+	}
+	const never = Array.from({ length: 150 }, (_, index) => `pkg-never-${index}`)
+	const packageIds = [...cases.map(({ app }) => `pkg-${app}`), ...never]
+
+	async function expectBulkMatchesSingle() {
+		const bulk = await readPackageAppsRunsAs(db, { orgId, packageIds })
+		const single = new Map(
+			await Promise.all(
+				packageIds.map(
+					async (packageId) =>
+						[
+							packageId,
+							{
+								status: 'fulfilled',
+								value: await readPackageAppRunsAs(db, { orgId, packageId }),
+							},
+						] as const,
+				),
+			),
+		)
+		expect(bulk).toEqual(single)
+		return new Map(
+			[...bulk].map(([packageId, read]) => {
+				if (read.status === 'rejected') throw read.reason
+				return [
+					packageId,
+					read.value.status === 'ready' ? 'ready' : read.value.reason,
+				]
+			}),
+		)
+	}
+	expect(await expectBulkMatchesSingle()).toEqual(
+		new Map([
+			...cases.map(({ app, expected }) => [`pkg-${app}`, expected] as const),
+			...never.map((packageId) => [packageId, notSet] as const),
+		]),
+	)
+
+	// The bulk read of nested profiles fails: only the apps that need it do.
+	const failingChains = {
+		...db,
+		prepare(sql: string) {
+			if (sql.includes('RECURSIVE')) throw new Error('D1 is overloaded')
+			return db.prepare(sql)
+		},
+	} as D1Database
+	const partial = await readPackageAppsRunsAs(failingChains, {
+		orgId,
+		packageIds,
+	})
+	expect(
+		[...partial].flatMap(([packageId, read]) =>
+			read.status === 'rejected' ? [packageId] : [],
+		),
+	).toEqual(['pkg-nested', 'pkg-nested-foreign-parent'])
+
+	sqlite
+		.prepare('UPDATE orgs SET suspended_at = ? WHERE id = ?')
+		.run(now, orgId)
+	expect((await expectBulkMatchesSingle()).get('pkg-owner')).toBe(noPerson)
 })
 
 test('readTransferArtifactPublication coalesces concurrent bursts and observes committed transfers immediately', async () => {

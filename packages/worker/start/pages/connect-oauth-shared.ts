@@ -19,7 +19,10 @@ import {
 	resolveAuthorizeRequestScopes,
 } from '#universal/oauth-authorize-scopes.ts'
 import type { ConnectOauthLoaderData } from '#universal/loader-data.ts'
-import { isConnectOauthCallbackUrl } from '#universal/oauth-connect.ts'
+import {
+	isConnectOauthCallbackUrl,
+	type OAuthCallback,
+} from '#universal/oauth-connect.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
 import {
@@ -103,10 +106,26 @@ type SaveOauthAppResult =
 	  }
 	| { ok: false; error: string }
 
-export type OAuthCallback =
-	| { kind: 'none' }
-	| { kind: 'error'; error: string; description: string | null }
-	| { kind: 'success'; code: string; state: string | null }
+export function connectOauthErrorStatus(
+	callback: Extract<OAuthCallback, { kind: 'error' }>,
+): { statusTone: ConnectOauthStatusTone; statusMessage: string } {
+	const description = callback.description?.trim()
+	if (
+		callback.error === 'user_denied' ||
+		(callback.error === 'access_denied' &&
+			(!description || /^the user denied the request\.?$/i.test(description)))
+	) {
+		return {
+			statusTone: 'warn',
+			statusMessage:
+				'Access wasn’t granted. You can close this tab or try connecting again.',
+		}
+	}
+	return {
+		statusTone: 'error',
+		statusMessage: description || `OAuth error: ${callback.error}`,
+	}
+}
 
 // These operations run imperatively during setup and callback completion.
 // Start owns redirects before the page's normal error handling sees failures.
@@ -438,20 +457,6 @@ export function readConnectOauthQueryConfig(
 			loginHint,
 		},
 	}
-}
-
-export function readConnectOauthCallback(search?: string): OAuthCallback {
-	if (search === undefined && typeof window === 'undefined')
-		return { kind: 'none' }
-	const params = new URLSearchParams(search ?? window.location.search)
-	const error = params.get('error')
-	const description = params.get('error_description')
-	if (error) {
-		return { kind: 'error', error, description }
-	}
-	const code = params.get('code')
-	if (!code) return { kind: 'none' }
-	return { kind: 'success', code, state: params.get('state') }
 }
 
 export function getConnectOauthRedirectUri(ssrRedirectUri: string | null) {

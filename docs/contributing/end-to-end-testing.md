@@ -61,7 +61,7 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
 
 - The test server is started via Playwright `webServer` using Vite.
 - `playwright.config.ts` starts the E2E server with
-  `npm run e2e:web-server -- --port 3847` (D1 migrations + the local Cloudflare
+  `pnpm run e2e:web-server --port 3847` (D1 migrations + the local Cloudflare
   API mock + Vite with `CLOUDFLARE_ENV=test`) and waits on `/health`. The test
   env keeps jobs and highlight as Vite auxiliary workers; platform/runtime
   auxiliary workers are skipped.
@@ -72,14 +72,14 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
 - `tools/e2e-web-server.ts` starts `packages/mock-servers/cloudflare` and points
   the origin worker's `CLOUDFLARE_API_BASE_URL` / `CLOUDFLARE_API_TOKEN` /
   `CLOUDFLARE_ACCOUNT_ID` at it so signup and other transactional mail go
-  through the same Email Sending mock `npm run dev` uses. The mock Durable
+  through the same Email Sending mock `pnpm run dev` uses. The mock Durable
   Object retains outbound messages. Specs read them from authenticated
   `GET /__mocks/messages` (Bearer token or `?token=`) using the origin and token
   written to `.wrangler/state/e2e/cloudflare-mock.json`. Do not pull
   verification tokens out of D1 as the primary path; that skips the email leg.
 - `preview:e2e` is the manual path: it prepares `packages/worker/.env`, applies
   local D1 migrations, and starts Vite against `.wrangler/state/e2e`.
-- `npm run test:e2e:run` ensures Playwright Chromium is installed before the
+- `pnpm run test:e2e:run` ensures Playwright Chromium is installed before the
   suite starts (`tools/ensure-playwright-browser.ts`). On Cloud Agent Linux that
   uses native `unzip` for the `browsers.json` revision; elsewhere it uses
   `playwright install`. The Validate E2E job restores `~/.cache/ms-playwright`
@@ -87,13 +87,13 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   revision does not download or run `apt-get`. `warm-browser-caches.yml` saves
   that cache and the migrated e2e D1 from main, because pull requests can share
   only what main saved.
-- `npm run test:e2e:ui` and plain `npx playwright test` assume Playwright
+- `pnpm run test:e2e:ui` and plain `pnpm exec playwright test` assume Playwright
   browsers are already installed.
 - Playwright sets `CLOUDFLARE_ENV=test`; Wrangler loads `packages/worker/.env`
   values for local secrets. That test env is a **single script**: Durable Object
-  classes run on `kody-test` with no `script_name`. Production and `npm run dev`
-  attach origin, platform, runtime, jobs, and highlight as siblings. The test
-  env still starts jobs and highlight as auxiliary workers.
+  classes run on `kody-test` with no `script_name`. Production and
+  `pnpm run dev` attach origin, platform, runtime, jobs, and highlight as
+  siblings. The test env still starts jobs and highlight as auxiliary workers.
 - Specs import `test` from `e2e/playwright-utils.ts`, which probes `/health`
   before each test and fails fast with `E2eWebServerDeadError` if Wrangler has
   exited mid-suite (avoids burning retries on `ECONNREFUSED`). That error names
@@ -111,21 +111,22 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   watcher does not rebuild after the first compile on Cloud Agent overlay FS
   (Friction #1789). `tools/e2e-web-server.ts` refuses to start when a leftover
   `dev:ensure` origin on 3742–3751 is listening but `/health` fails (a
-  crash-looping Vite after `npm ci` collides on the inspector port and fails
-  `fetchWorkerExportTypes`). A **healthy** origin can stay up. Playwright uses
-  port 3847 and `.wrangler/state/e2e` by default. Each other `PLAYWRIGHT_PORT`
-  gets its own `.wrangler/state/e2e-<port>` so local runs do not share D1. When
-  reusing a server with `PLAYWRIGHT_BASE_URL`, set the same `PLAYWRIGHT_PORT` so
-  spec helpers open its D1. `KODY_E2E_WEB_SERVER=1` disables the Cloudflare
-  inspector and gives Playwright a separate Vite cache and server lock in
-  `node_modules/.vite-e2e` (or `node_modules/.vite-e2e-<port>` on another
-  `PLAYWRIGHT_PORT`) plus per-port generated Wrangler configs
-  (`wrangler-local-e2e[-<port>].generated.json`) so `dev:ensure` and parallel
-  Playwright servers on different ports can keep running during validation
-  (#3731). The wrapper restarts Vite once if the first process exits before
-  Playwright reaches `/health`, and retries `migrate:e2e` once after resetting
-  the disposable persist for the active port (`.wrangler/state/e2e` on 3847,
-  `.wrangler/state/e2e-<port>` otherwise) when local D1 returns `SQLITE_BUSY`.
+  crash-looping Vite after `pnpm install --frozen-lockfile` collides on the
+  inspector port and fails `fetchWorkerExportTypes`). A **healthy** origin can
+  stay up. Playwright uses port 3847 and `.wrangler/state/e2e` by default. Each
+  other `PLAYWRIGHT_PORT` gets its own `.wrangler/state/e2e-<port>` so local
+  runs do not share D1. When reusing a server with `PLAYWRIGHT_BASE_URL`, set
+  the same `PLAYWRIGHT_PORT` so spec helpers open its D1.
+  `KODY_E2E_WEB_SERVER=1` disables the Cloudflare inspector and gives Playwright
+  a separate Vite cache and server lock in `node_modules/.vite-e2e` (or
+  `node_modules/.vite-e2e-<port>` on another `PLAYWRIGHT_PORT`) plus per-port
+  generated Wrangler configs (`wrangler-local-e2e[-<port>].generated.json`) so
+  `dev:ensure` and parallel Playwright servers on different ports can keep
+  running during validation (#3731). The wrapper restarts Vite once if the first
+  process exits before Playwright reaches `/health`, and retries `migrate:e2e`
+  once after resetting the disposable persist for the active port
+  (`.wrangler/state/e2e` on 3847, `.wrangler/state/e2e-<port>` otherwise) when
+  local D1 returns `SQLITE_BUSY`.
 - Validate runs Playwright on four runners, each with one browser worker and its
   own D1 file. `tools/e2e-shard-reporter.ts` uses measured durations to
   distribute specs across the matrix. The large Office spec uses independent
@@ -182,20 +183,20 @@ handled by the static asset fetcher in `packages/worker/src/index.ts`.
 
 Common commands:
 
-- `npm run test:e2e:run`
-- `npm run test:e2e:ensure`
-- `npm run test:e2e:run -- --grep "smoke test"`
-- `npx playwright test`
-- `npx playwright test e2e/login.spec.ts`
+- `pnpm run test:e2e:run`
+- `pnpm run test:e2e:ensure`
+- `pnpm run test:e2e:run --grep "smoke test"`
+- `pnpm exec playwright test`
+- `pnpm exec playwright test e2e/login.spec.ts`
 
 For MCP capability work, prefer `*.node.test.ts` or `*.workers.test.ts` beside
 the implementation (see the
 [test flavor decision matrix](./test-runners.md#test-flavor-decision-matrix))
-and keep `npm run test:mcp` limited to a couple of high-signal smoke journeys.
+and keep `pnpm run test:mcp` limited to a couple of high-signal smoke journeys.
 
 If `packages/worker/.env` is missing, the E2E server startup path copies
 `packages/worker/.env.example` to `packages/worker/.env` before Wrangler starts.
 
 These tests are executed by the `validate` gate, alongside `format:check`,
 `lint`, `typecheck`, unit tests, and the MCP E2E suite. `validate` is read-only;
-use `npm run validate:fix` for `lint:fix` then `format`.
+use `pnpm run validate:fix` for `lint:fix` then `format`.

@@ -1,0 +1,117 @@
+import { addMcpServerThroughUi } from './account-fixtures.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+
+test('hosted connections stay in the selected org and ask for consent without a token', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `hosted-${crypto.randomUUID().slice(0, 8)}`
+	const user = await seedE2eUser({ username, email: `${username}@example.com` })
+	await login({ ...user, mode: 'login' })
+	const org = `/@${username}/-`
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto(`${org}/integrations`)
+	await waitForClientHydration(page)
+	const tools = page.getByRole('region', { name: 'Tools hosted by providers' })
+	const wix = tools.getByRole('link', { name: /Connect Wix/ })
+	await expect(wix).toContainText('publish')
+	await expect(
+		tools.getByRole('link', { name: /Connect Tally/ }),
+	).toContainText('deleting data')
+	await expect(
+		tools.getByRole('link', { name: /Connect RescueTime/ }),
+	).toContainText('timers')
+	const trello = tools.getByRole('link', { name: /Connect Trello/ })
+	await expect(trello).toHaveAttribute(
+		'href',
+		`${org}/mcp-servers/new?name=trello&url=https%3A%2F%2Fmcp.trello.com%2Fv1`,
+	)
+	await trello.click()
+	await expect(
+		page.getByRole('heading', { name: 'Connect Trello' }),
+	).toBeVisible()
+	await expect(
+		page.getByText('https://mcp.trello.com/v1', { exact: true }),
+	).toBeVisible()
+	await expect(page.getByText(/turn off Write/)).toBeVisible()
+	await expect(
+		page.getByRole('button', { name: 'Add server', exact: true }),
+	).toBeVisible()
+	await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+	await page.getByRole('link', { name: 'Cancel' }).click()
+	await expect(page).toHaveURL(new RegExp(`${org}/integrations$`))
+	// Only the known combination gets a provider-specific confirmation.
+	await page.goto(
+		`${org}/mcp-servers/new?name=trello&url=https%3A%2F%2Fother.example%2Fv1`,
+	)
+	await waitForClientHydration(page)
+	await expect(page.getByLabel('Server URL')).toHaveValue(
+		'https://other.example/v1',
+	)
+	await expect(page.locator('input[name="bearerToken"]')).toBeVisible()
+})
+
+test('one search finds hosted tools and setup guides and clearing it restores the list', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `catalog-${crypto.randomUUID().slice(0, 8)}`
+	const user = await seedE2eUser({ username, email: `${username}@example.com` })
+	await login({ ...user, mode: 'login' })
+	await page.goto(`/@${username}/-/integrations?q=trELlo%20read`)
+	await waitForClientHydration(page)
+	const search = page.getByRole('searchbox', { name: 'Search integrations' })
+	const tools = page.getByRole('region', { name: 'Tools hosted by providers' })
+	const google = page.getByRole('link', { name: 'Google setup guide' })
+	await expect(tools.getByRole('link')).toHaveCount(1)
+	await expect(
+		tools.getByRole('link', { name: /Connect Trello/ }),
+	).toBeVisible()
+	await expect(google).toHaveCount(0)
+	await search.fill('gmail')
+	await expect(google).toBeVisible()
+	await expect(tools).toHaveCount(0)
+	await search.fill('unlisted service')
+	await expect(google).toHaveCount(0)
+	await expect(
+		page.getByRole('button', { name: 'Copy Something else setup prompt' }),
+	).toBeVisible()
+	await search.clear()
+	await expect(google).toBeVisible()
+	await expect(tools.getByRole('link', { name: /Connect Wix/ })).toBeVisible()
+	await page.getByText('How connections work', { exact: true }).click()
+	await expect(
+		page.getByText('Built-in connections', { exact: true }),
+	).toBeVisible()
+})
+
+test('a conflicting custom server keeps its name and the provider URL carries over', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `hosted-${crypto.randomUUID().slice(0, 8)}`
+	const user = await seedE2eUser({ username, email: `${username}@example.com` })
+	await login({ ...user, mode: 'login' })
+	const id = await addMcpServerThroughUi(page, username, 'trello')
+	const org = `/@${username}/-`
+	await page.goto(`${org}/integrations`)
+	await waitForClientHydration(page)
+	await page.getByRole('link', { name: /Connect Trello/ }).click()
+	await expect(page.getByText(/different server already uses/)).toBeVisible()
+	await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
+	await expect(
+		page.getByRole('button', { name: 'Add server', exact: true }),
+	).toHaveCount(0)
+	await page.getByRole('link', { name: 'Choose another name' }).click()
+	await expect(page.locator('input[name="name"]')).toHaveValue('')
+	await expect(page.getByLabel('Server URL')).toHaveValue(
+		'https://mcp.trello.com/v1',
+	)
+	await page.goto(`${org}/mcp-servers/${id}`)
+	await expect(
+		page.getByText('http://127.0.0.1:9/mcp', { exact: true }).first(),
+	).toBeVisible()
+})

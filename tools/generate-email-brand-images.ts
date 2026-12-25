@@ -6,7 +6,7 @@
  * around the light-mode artwork, so the black ink stays readable when a
  * client darkens or inverts the email background in dark mode.
  *
- * Usage: `npx tsx tools/generate-email-brand-images.ts`
+ * Usage: `pnpm exec tsx tools/generate-email-brand-images.ts`
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'

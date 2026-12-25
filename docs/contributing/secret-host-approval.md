@@ -167,7 +167,7 @@ When a package app hits a recoverable runtime problem, it should:
 OAuth client credentials and tokens live on the integration, not in the secret
 store. Send the user to **`/connect/oauth`** and use
 **`createAuthenticatedFetch`** / **`integrationTokenRefresh`** after connect.
-See [OAuth: bring your own app](../guides/oauth.md).
+See [Connect an account with OAuth](../guides/oauth.md).
 
 For secret-backed fetches, follow the
 [host approval procedure](../guides/credentials.md#host-approval).

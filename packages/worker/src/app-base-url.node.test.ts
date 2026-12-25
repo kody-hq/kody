@@ -109,7 +109,7 @@ test('the package-app origin is configurable and ignored by local dev unless it 
 		['  ', undefined, null],
 		['not-a-url', undefined, null],
 		['https://kodyapps.dev/ignored', undefined, 'https://kodyapps.dev'],
-		// `npm run dev` runs the production Wrangler env, so local dev sees the
+		// `pnpm run dev` runs the production Wrangler env, so local dev sees the
 		// committed production value and must ignore an origin it cannot serve.
 		['https://kodyapps.dev', 'true', null],
 		[
