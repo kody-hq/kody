@@ -9,6 +9,7 @@ import {
 } from '#worker/request-context/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	assertWithinOrgBudget,
@@ -61,36 +62,68 @@ test('shouldMutateBudgetMtdForMonth allows only the live UTC month', () => {
 	expect(shouldMutateBudgetMtdForMonth('2026-03', now)).toBe(false)
 })
 
-test('assertWithinOrgBudget skips the gate only when the org row is missing', async () => {
+function createBudgetGate(input: { failReadsOf?: string } = {}) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = createD1FromSqlite(sqlite)
-	await expect(
+	sqlite.exec(
+		`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+		 VALUES ('org-1', 'acme', 'free', '2026-04-01', '2026-04-01')`,
+	)
+	const counting = createCountingD1(createD1FromSqlite(sqlite))
+	const db = {
+		...counting.db,
+		prepare(sql: string) {
+			if (input.failReadsOf && sql.includes(`FROM ${input.failReadsOf}`)) {
+				throw new Error('D1 unavailable')
+			}
+			return counting.db.prepare(sql)
+		},
+	} as D1Database
+	const assertBudget = (
+		orgId: string,
+		actor: { actorUserId: string | null; automationSource: string | null } = {
+			actorUserId: 'person-1',
+			automationSource: null,
+		},
+	) =>
 		assertWithinOrgBudget({
 			db,
 			env: {} as never,
-			orgId: ownerIdFromStored('missing-org'),
-			actorUserId: 'person-1',
-			automationSource: null,
+			orgId: ownerIdFromStored(orgId),
+			...actor,
 			estimatedDeltaMicroUsd: 1,
-		}),
+		})
+	return { assertBudget, counting }
+}
+
+test('assertWithinOrgBudget skips the gate when the org row is missing, even if the user budget read fails', async () => {
+	await expect(
+		createBudgetGate().assertBudget('missing-org'),
+	).resolves.toBeUndefined()
+	await expect(
+		createBudgetGate({ failReadsOf: 'org_user_budgets' }).assertBudget(
+			'missing-org',
+		),
 	).resolves.toBeUndefined()
 })
 
-test('assertWithinOrgBudget fails closed when the org lookup errors', async () => {
-	const db = {
-		prepare() {
-			throw new Error('D1 unavailable')
-		},
-	} as unknown as D1Database
-	await expect(
-		assertWithinOrgBudget({
-			db,
-			env: {} as never,
-			orgId: ownerIdFromStored('org-1'),
-			actorUserId: 'person-1',
-			automationSource: null,
-			estimatedDeltaMicroUsd: 1,
-		}),
-	).rejects.toThrow('D1 unavailable')
+test.each(['orgs', 'org_user_budgets'])(
+	'assertWithinOrgBudget fails closed when the %s read errors',
+	async (failReadsOf) => {
+		await expect(
+			createBudgetGate({ failReadsOf }).assertBudget('org-1'),
+		).rejects.toThrow('D1 unavailable')
+	},
+)
+
+test('assertWithinOrgBudget reads its limits in one D1 wait', async () => {
+	const { assertBudget, counting } = createBudgetGate()
+	await assertBudget('org-1')
+	expect([counting.roundTrips, counting.waits]).toEqual([2, 1])
+	counting.reset()
+	await assertBudget('org-1', {
+		actorUserId: null,
+		automationSource: 'schedule',
+	})
+	expect([counting.roundTrips, counting.waits]).toEqual([1, 1])
 })
