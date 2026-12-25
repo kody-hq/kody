@@ -306,7 +306,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 
 // The env here has an `APP_DB` without `prepare`; no feature flag is read.
 vi.mock('#worker/package-runtime/esbuild-message-batching-flag.ts', () => ({
-	shouldBatchPublishBundleMessages: async () => false,
+	publishBundleMessageBatchingOption: async () => ({}),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts')

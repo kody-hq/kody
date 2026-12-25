@@ -528,8 +528,8 @@ export async function buildKodyModuleBundle(input: {
 	onCredentialSourceFallback?: CredentialSourceFallback
 	/**
 	 * Publish builds: deliver this build's esbuild messages in batches. The
-	 * caller decides it once for its publish step, by the publish flag (see
-	 * `shouldBatchPublishBundleMessages`).
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
 	 */
 	batchEsbuildMessages?: boolean
 }) {
@@ -718,8 +718,8 @@ export async function buildKodyImportableModuleBundle(input: {
 	onCredentialSourceFallback?: CredentialSourceFallback
 	/**
 	 * Publish builds: deliver this build's esbuild messages in batches. The
-	 * caller decides it once for its publish step, by the publish flag (see
-	 * `shouldBatchPublishBundleMessages`).
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
 	 */
 	batchEsbuildMessages?: boolean
 }) {
@@ -818,8 +818,8 @@ export async function buildKodyAppBundle(input: {
 	onCredentialSourceFallback?: CredentialSourceFallback
 	/**
 	 * Publish builds: deliver this build's esbuild messages in batches. The
-	 * caller decides it once for its publish step, by the publish flag (see
-	 * `shouldBatchPublishBundleMessages`).
+	 * caller asks the publish flag as it starts each target's build (see
+	 * `publishBundleMessageBatchingOption`).
 	 */
 	batchEsbuildMessages?: boolean
 }) {

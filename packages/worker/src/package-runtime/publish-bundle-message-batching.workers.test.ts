@@ -228,14 +228,30 @@ function installedScheduler() {
 	] as EsbuildMessageScheduler | undefined
 }
 
+/**
+ * Installs the scheduler in this isolate, as the first batched build does, so
+ * a test can observe build starts without an earlier test having run.
+ */
+async function installSchedulerByBatchedBuild() {
+	await bundleWorkerFiles(
+		{
+			files: { 'entry.ts': 'export default 1\n' },
+			entryPoint: 'entry.ts',
+			batchEsbuildMessages: true,
+		},
+		null,
+	)
+}
+
 /** For each esbuild build that starts in this isolate: was it batched? */
-function observeBuildStarts() {
+function observeBuildStarts(onStart?: (started: number) => void) {
 	const scheduler = installedScheduler()!
 	const original = scheduler.sendsForBuild
 	const batched: Array<boolean> = []
 	scheduler.sendsForBuild = (options, sendRequest, sendResponse) => {
 		const sends = original(options, sendRequest, sendResponse)
 		batched.push(sends[1] !== sendResponse)
+		onStart?.(batched.length)
 		return sends
 	}
 	return {
@@ -305,6 +321,20 @@ async function setOrgOverride(org: string, enabled: boolean) {
 		.run()
 	resetExecuteBundleMessageBatchingFlagCache()
 }
+
+/** Turn the global row off and leave what each isolate has cached alone. */
+async function writeFlagRowOff() {
+	await env.APP_DB.prepare(`UPDATE feature_flags SET enabled = 0 WHERE key = ?`)
+		.bind(publishBundleMessageBatchingFlagKey)
+		.run()
+}
+
+/**
+ * Longer than the flag's 30 second cache. The clock moves as the first build
+ * of a sequence starts, so every later target starts after the cached answer
+ * has expired.
+ */
+const pastTheFlagCacheMs = 31_000
 
 /** The time an artifact records as its own, held still so stored bytes compare. */
 function holdTheClock() {
@@ -419,6 +449,7 @@ test(
 		await setOrgOverride(flagged.userId, true)
 		// Make sure a scheduler is installed to observe.
 		await publish(flagged)
+		await installSchedulerByBatchedBuild()
 		const starts = observeBuildStarts()
 		try {
 			const together = await countingMessageTimers(() =>
@@ -526,6 +557,7 @@ export default async () => value
 
 		await setFlag(true, executeBundleMessageBatchingFlagKey)
 		await build(900_003)
+		await installSchedulerByBatchedBuild()
 		const starts = observeBuildStarts()
 		try {
 			for (let round = 0; round < 3; round += 1) {
@@ -608,6 +640,7 @@ test(
 		expect(publishedOff.outcome.ok).toBe(false)
 
 		await setFlag(true)
+		await installSchedulerByBatchedBuild()
 		const watched = observeBuildStarts()
 		try {
 			expect(await validate()).toEqual(validatedOff)
@@ -663,6 +696,9 @@ test(
 		silenceIncidentalRuntimeWarnings()
 		const fixture = await createFixture('publish-batching-own-flag')
 		holdTheClock()
+		// Before the count below: the first build in an isolate also starts
+		// esbuild (one more message).
+		await installSchedulerByBatchedBuild()
 		await setFlag(null)
 		const off = await countingMessageTimers(() => publishAndRead(fixture))
 
@@ -698,5 +734,98 @@ test(
 		} finally {
 			execute.restore()
 		}
+	},
+)
+
+test(
+	'turned off while a bundle check is running: the target being built finishes batched, and the targets that start after the cache window are not batched',
+	{ timeout: 120_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const fixture = await createFixture('publish-batching-off-mid-check')
+		holdTheClock()
+		const bundleTargets = [
+			{ path: 'src/send.ts', bundleKind: 'callable' as const },
+			{ path: 'src/count.ts', bundleKind: 'callable' as const },
+			{ path: 'src/client.ts', bundleKind: 'client' as const },
+			{ path: 'src/count.ts', bundleKind: 'importable' as const },
+		]
+		const validate = (entryPoints: typeof bundleTargets) =>
+			validatePackageBundles({
+				env,
+				baseUrl,
+				userId: fixture.userId,
+				sourceFiles: fixture.sourceFiles,
+				entryPoints,
+			})
+
+		await setFlag(true)
+		await installSchedulerByBatchedBuild()
+		// This isolate now holds "on" for the org, for 30 seconds.
+		expect(await validate(bundleTargets.slice(0, 1))).toMatchObject({
+			ok: true,
+		})
+		await writeFlagRowOff()
+
+		const startedAt = Date.now()
+		const starts = observeBuildStarts((started) => {
+			if (started === 1) vi.setSystemTime(startedAt + pastTheFlagCacheMs)
+		})
+		try {
+			expect(await validate(bundleTargets)).toMatchObject({ ok: true })
+			// One esbuild build for each target. The first started inside the
+			// window and stayed batched; each later one asked again.
+			expect(starts.batched).toEqual([true, false, false, false])
+		} finally {
+			starts.restore()
+		}
+	},
+)
+
+test(
+	'turned off while a publish is rebuilding: the target being built finishes batched, and the targets that start after the cache window are not batched',
+	{ timeout: 120_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const fixture = await createFixture('publish-batching-off-mid-rebuild')
+		holdTheClock()
+
+		await setFlag(true)
+		await installSchedulerByBatchedBuild()
+		const allBatched = observeBuildStarts()
+		try {
+			// This isolate now holds "on" for the org, for 30 seconds.
+			await publish(fixture)
+		} finally {
+			allBatched.restore()
+		}
+		expect(new Set(allBatched.batched)).toEqual(new Set([true]))
+		await writeFlagRowOff()
+
+		const startedAt = Date.now()
+		const starts = observeBuildStarts((started) => {
+			if (started === 1) vi.setSystemTime(startedAt + pastTheFlagCacheMs)
+		})
+		try {
+			// The stored bytes are not compared here: an artifact records
+			// its build time, and this test moves the clock.
+			const outcome = await publish(fixture)
+			expect(outcome).toMatchObject({ ok: true })
+			expect(outcome.results).toHaveLength(fixture.targets.length)
+		} finally {
+			starts.restore()
+		}
+		// As many builds as the publish that was batched throughout.
+		expect(starts.batched).toHaveLength(allBatched.batched.length)
+		// The first target started inside the window; its builds are batched.
+		expect(starts.batched[0]).toBe(true)
+		// Every target after it asked again and was built plain, and no
+		// batched build started after a plain one.
+		const firstPlain = starts.batched.indexOf(false)
+		expect(firstPlain).toBeGreaterThan(0)
+		expect(new Set(starts.batched.slice(firstPlain))).toEqual(new Set([false]))
+		expect(
+			starts.batched.filter((batched) => !batched).length,
+		).toBeGreaterThanOrEqual(fixture.targets.length - 1)
 	},
 )

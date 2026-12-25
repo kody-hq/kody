@@ -186,11 +186,15 @@ publish run in `RepoSession` objects of their own). The stored artifacts are the
 same bytes either way. It is a flag of its own so that publish, which writes
 durable artifacts, can be turned on and off apart from execute; neither flag
 batches the other's builds. Evaluation, the 30 second cache, the read deadline
-and the promises above are those of `execute-bundle-message-batching`. The
-answer is read once for a set of builders or a chunk of check targets, and every
-build they start is batched or not as a whole. Builds that never read it: the
-publish builder the CLI runs (`publish-offload/builder-entry.ts`), a saved
-package's first build on a call, previews, jobs and the import probe.
+and the promises above are those of `execute-bundle-message-batching`. The flag
+is asked as each target's build starts, not once for a publish: the targets of a
+rebuild or a bundle check are built one after another, and a target that starts
+more than 30 seconds after the flag was turned off is built plain. The esbuild
+builds one target starts (its own, and a shared npm module it is first to need)
+follow that target's answer, and each is batched or not as a whole. Asking again
+is a lookup in the 30 second cache, so it adds no read. Builds that never read
+it: the publish builder the CLI runs (`publish-offload/builder-entry.ts`), a
+saved package's first build on a call, previews, jobs and the import probe.
 
 Each batched build has a queue and a turn timer of its own, so two builds that
 overlap in two Durable Objects of one isolate each deliver their messages from

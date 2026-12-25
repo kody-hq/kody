@@ -63,6 +63,25 @@ export async function shouldBatchPublishBundleMessages(input: {
 	return await shouldBatch(publishBundleMessageBatchingFlagKey, input)
 }
 
+/**
+ * The option a publish build is started with: `{ batchEsbuildMessages: true }`
+ * when the publish flag is on for the org, nothing otherwise.
+ *
+ * Ask when each target's build starts, not once for a set of targets. The
+ * targets of a publish are built in sequence and a long sequence outlasts the
+ * 30 second cache, so an answer held for the set would keep starting batched
+ * builds after the flag was turned off. Asking again is a cache lookup, and a
+ * read only when the answer is older than 30 seconds.
+ */
+export async function publishBundleMessageBatchingOption(input: {
+	env: { APP_DB?: D1Database }
+	orgId: string
+}): Promise<{ batchEsbuildMessages?: true }> {
+	return (await shouldBatchPublishBundleMessages(input))
+		? { batchEsbuildMessages: true }
+		: {}
+}
+
 async function shouldBatch(
 	flagKey: BatchingFlagKey,
 	input: { env: { APP_DB?: D1Database }; orgId: string },
