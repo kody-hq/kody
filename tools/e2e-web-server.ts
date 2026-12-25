@@ -246,6 +246,9 @@ function runViteBuild(
 	})
 }
 
+/** The Cloudflare plugin's one repo-root deploy redirect. */
+const rootDeployRedirectPath = join('.wrangler', 'deploy', 'config.json')
+
 /**
  * Specs load a bundle because the unbundled dev server sends every module as
  * its own request on each navigation. `NODE_ENV=development` keeps full
@@ -262,7 +265,7 @@ async function buildE2eBundle(
 	// The Cloudflare plugin writes one repo-root deploy redirect. Wrangler
 	// commands would follow it, and parallel servers would share it, so give
 	// this build its own copy (read by the `isPreview` branch of `vite.config.ts`).
-	await rm(join('.wrangler', 'deploy', 'config.json'), { force: true })
+	await rm(rootDeployRedirectPath, { force: true })
 	const deployDir = join(outDir, '.wrangler', 'deploy')
 	await mkdir(deployDir, { recursive: true })
 	await writeFile(
@@ -402,6 +405,7 @@ async function startE2eWebServer() {
 
 	let shuttingDown = false
 	let servedHealth = false
+	let building = !useDevServer
 	let vite: ChildProcess | undefined
 	const healthUrl = resolveE2eWebServerHealthUrl(extraArgs)
 
@@ -409,6 +413,8 @@ async function startE2eWebServer() {
 		if (shuttingDown) return
 		shuttingDown = true
 		if (vite) await stopChildProcessTree(vite)
+		// An interrupted build can leave this behind, and Wrangler would follow it.
+		if (building && vite) await rm(rootDeployRedirectPath, { force: true })
 		await stripe.close()
 		await mock[Symbol.asyncDispose]()
 		await disposeGitBackend()
@@ -494,6 +500,7 @@ async function startE2eWebServer() {
 			await shutdown(1)
 		}
 		if (shuttingDown) return
+		building = false
 	}
 	watchVite(spawnVite(), true)
 	void watchFirstStartHealth()

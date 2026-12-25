@@ -74,7 +74,7 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   that variable, so run `pnpm exec playwright test` directly or pass
   `--skip-nx-cache`.
 - To hold a lazy chunk in a spec, match its name without the source extension
-  (`**/file-storage-settings*`), so the pattern also matches the bundled chunk.
+  (`**/file-permissions-panel*`), so the pattern also matches the bundled chunk.
 - The E2E server checks the migration names in all three local D1 databases
   against their SQL directories. A complete match avoids starting Wrangler again
   on a restored database. Missing, renamed or unreadable records go through the
@@ -131,10 +131,11 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   `PLAYWRIGHT_PORT`) plus per-port generated Wrangler configs
   (`wrangler-local-e2e[-<port>].generated.json`) so `dev:ensure` and parallel
   Playwright servers on different ports can keep running during validation
-  (#3731). The wrapper restarts Vite once if the first process exits before
-  Playwright reaches `/health`, and retries `migrate:e2e` once after resetting
-  the disposable persist for the active port (`.wrangler/state/e2e` on 3847,
-  `.wrangler/state/e2e-<port>` otherwise) when local D1 returns `SQLITE_BUSY`.
+  (#3731). The wrapper restarts Vite once if the first process fails before the
+  wrapper's own `/health` check succeeds, and retries `migrate:e2e` once after
+  resetting the disposable persist for the active port (`.wrangler/state/e2e` on
+  3847, `.wrangler/state/e2e-<port>` otherwise) when local D1 returns
+  `SQLITE_BUSY`.
 - Validate runs Playwright on four runners, each with one browser worker and its
   own D1 file. `tools/e2e-shard-reporter.ts` uses measured durations to
   distribute specs across the matrix. The large Office spec uses independent
