@@ -266,6 +266,17 @@ are in the dashboard **Deployments** tab. Check a candidate with
 
 ## 3. When Path A is not safe
 
+Before returning to a version that predates platform OAuth token options
+(migration 0506), check `adminPlatformOauthAppList` for configured
+`tokenOptions`, including draft and disabled registrations. If any are set or
+you cannot verify the list, use Path B. Keep connection saves, renames,
+refreshes and disconnects on Workers that support the policy. An older Worker
+can drop the policy during a rename or delete a token without sending the
+provider's revocation request. Disabling new sign-ins leaves existing
+connections in use. Hand the affected slugs and their non-secret settings to the
+incident owner, verify them after the forward fix and test a disposable
+connection through refresh and disconnect before resuming changes.
+
 Once a Chat room has stored an `edit` event, use Path B for any release that
 predates Chat editing. Older readers ignore `message_edits` and can stall when
 replay reaches the first edit. Keep the edit-aware room and website readers

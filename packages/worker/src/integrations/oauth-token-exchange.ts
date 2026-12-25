@@ -1,5 +1,9 @@
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
-import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import { oauthTokenEndpointDefaults } from '#universal/oauth-token-endpoint.ts'
+import {
+	platformTokenEndpoint,
+	type PlatformTokenOptions,
+} from './platform-token-options.ts'
 
 /**
  * Outbound integration token-exchange request styles for `/connect/oauth`.
@@ -29,14 +33,36 @@ export function resolveTokenExchangeStyle(input: {
 }): TokenExchangeStyle {
 	const explicit = input.tokenExchangeStyle?.trim()
 	if (explicit && isTokenExchangeStyle(explicit)) return explicit
-	const host = safeParseHost(input.tokenUrl)
-	// Notion's token endpoint rejects form-body client_secret and requires
-	// Basic Auth + JSON: https://developers.notion.com/guides/get-started/authorization
-	if (host === 'api.notion.com') return 'basic-json'
-	// Canva's token endpoint takes Basic Auth (or form-body credentials) with
-	// an urlencoded body: https://www.canva.dev/docs/connect/authentication/
-	if (host === 'api.canva.com') return 'basic-form'
-	return 'form'
+	return oauthTokenEndpointDefaults(input.tokenUrl).style
+}
+
+/** A configured refresh path is always on the registered token origin. */
+export function buildOAuthRefreshRequest(input: {
+	tokenUrl: string
+	tokenExchangeStyle?: string | null
+	clientId: string
+	clientSecret: string | null
+	flow: 'pkce' | 'confidential'
+	refreshToken: string
+	tokenOptions?: PlatformTokenOptions | null
+}) {
+	const refresh = input.tokenOptions?.refresh
+	const params = new URLSearchParams()
+	if (!refresh?.omitGrantType) params.set('grant_type', 'refresh_token')
+	params.set('refresh_token', input.refreshToken)
+	params.set('client_id', input.clientId)
+	return {
+		url: refresh
+			? platformTokenEndpoint(input.tokenUrl, refresh.path)
+			: input.tokenUrl,
+		...buildOAuthTokenExchangeRequest({
+			params,
+			flow: input.flow,
+			clientSecret: input.clientSecret,
+			style: resolveTokenExchangeStyle(input),
+			jsonBody: input.tokenOptions?.jsonBody,
+		}),
+	}
 }
 
 export function buildOAuthTokenExchangeRequest(input: {
@@ -44,6 +70,7 @@ export function buildOAuthTokenExchangeRequest(input: {
 	flow: 'pkce' | 'confidential'
 	clientSecret: string | null
 	style: TokenExchangeStyle
+	jsonBody?: boolean
 }): { headers: Record<string, string>; body: string } {
 	const params = new URLSearchParams(input.params)
 	switch (input.style) {
@@ -87,6 +114,15 @@ export function buildOAuthTokenExchangeRequest(input: {
 				}
 				params.set('client_secret', input.clientSecret)
 			}
+			if (input.jsonBody) {
+				return {
+					headers: {
+						Accept: 'application/json',
+						'Content-Type': 'application/json',
+					},
+					body: JSON.stringify(Object.fromEntries(params)),
+				}
+			}
 			return {
 				headers: {
 					Accept: 'application/json',
@@ -127,11 +163,16 @@ function buildBasicAuthorization(input: {
 	}
 	input.params.delete('client_id')
 	input.params.delete('client_secret')
+	return oauthBasicAuthorization(clientId, input.clientSecret)
+}
+
+export function oauthBasicAuthorization(
+	clientId: string,
+	clientSecret: string,
+) {
 	return `Basic ${bytesToBase64(
 		new TextEncoder().encode(
-			`${formUrlEncodeBasicCredential(clientId)}:${formUrlEncodeBasicCredential(
-				input.clientSecret,
-			)}`,
+			`${formUrlEncodeBasicCredential(clientId)}:${formUrlEncodeBasicCredential(clientSecret)}`,
 		),
 	)}`
 }

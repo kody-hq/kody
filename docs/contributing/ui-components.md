@@ -288,6 +288,14 @@ compare leaf sizes across a hierarchy.
   existing parents, no cycles, and finite nonnegative leaf sizes with a positive
   total. The chart supports branch drill-down and breadcrumb navigation.
 
+## ProviderMark
+
+Use `ProviderMark` beside a visible provider name on connection screens. It
+tries the uploaded logo, the catalog logo and the favicon in order. If no image
+loads, it shows the first letter of the label. Set `brandFallback` for a known
+provider key to try its built-in mark before the letter. Leave that option off
+for user-chosen names. The mark is decorative and hidden from screen readers.
+
 ## Tooltip
 
 `start/components/tooltip.tsx`

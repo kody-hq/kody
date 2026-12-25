@@ -27,6 +27,9 @@ export const onboardingFeaturedPlatformIntegrationSlugs = [
 	'google-platform',
 	'notion-platform',
 	'slack-platform',
+	'todoist-platform',
+	'linear-platform',
+	'airtable-platform',
 ] as const
 
 export function toConnectablePlatformApp(
@@ -55,6 +58,8 @@ export function toConnectablePlatformApp(
 export async function loadPlatformIntegrationCatalog(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string | null
+	/** Workspace selected on Integrations. Onboarding uses the signup workspace. */
+	orgSlug?: string | null
 	order?: ReadonlyArray<string>
 	reads?: {
 		joined: ReturnType<typeof listJoinedIntegrations>
@@ -87,7 +92,7 @@ export async function loadPlatformIntegrationCatalog(input: {
 		return ordered.map((app) => ({
 			...toConnectablePlatformApp(app, marks),
 			description: app.description,
-			connectHref: buildPlatformConnectOauthHref(app.slug),
+			connectHref: buildPlatformConnectOauthHref(app.slug, input.orgSlug),
 		}))
 	} catch (error) {
 		reportHandledError('load-platform-integration-catalog', error)
