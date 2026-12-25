@@ -101,9 +101,15 @@ export async function fileCollaborationAccess(
 		(enabledOnce ??= memo(lookups?.enabled, personOrg, () =>
 			fileCollaborationEnabled(env, fresh),
 		))
+	// A failed flag read is thrown after both reads below, so it never hides a
+	// permission or file error.
+	const settledFlag = () => Promise.allSettled([enabledLookup()])
 	const store = fileStoreRpc(env, request.org.id)
 	const [effective, files, [flag]] = await Promise.all([
-		fileEffectivePermissions(env, fresh, enabledLookup),
+		fileEffectivePermissions(env, fresh, async () => {
+			const [flag] = await settledFlag()
+			return flag.status === 'fulfilled' && flag.value
+		}),
 		typeof store.ancestors === 'function'
 			? withDeadline(
 					{
@@ -123,8 +129,7 @@ export async function fileCollaborationAccess(
 						),
 					fileId,
 				),
-		// Settled, so a failed flag read never hides a permission or file error.
-		Promise.allSettled([enabledLookup()]),
+		settledFlag(),
 	])
 	if (flag.status === 'rejected') throw flag.reason
 	const enabled = flag.value

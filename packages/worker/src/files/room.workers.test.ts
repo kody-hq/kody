@@ -2001,14 +2001,15 @@ test('a failed flag read refuses or limits a room operation without hiding a fil
 		async (read) => {
 			if (read.includes(flagPersonRead)) throw new Error('Flag storage failed.')
 			if (read !== 'store.ancestors') return
-			// The flag read has already failed when this one does.
-			await scheduler.wait(1)
+			// The flag and permission reads have already settled when this fails.
+			await scheduler.wait(50)
 			throw new Error('File storage failed.')
 		},
 		async (room) => {
-			await expect(room.snapshot(f.request, f.fileId)).rejects.toThrow(
-				'File storage failed.',
-			)
+			for (const request of [f.request, member])
+				await expect(room.snapshot(request, f.fileId)).rejects.toThrow(
+					'File storage failed.',
+				)
 		},
 	)
 })
