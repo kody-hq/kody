@@ -771,3 +771,96 @@ test('older live edits cannot replace a newer message revision on a history page
 		withLiveChanges(revised, [{ ...edit, sequence: 2, text: 'older' }]),
 	).toBe(revised)
 })
+
+test('a read or heartbeat that repeats the room keeps its objects, and each change replaces only what it touched', async () => {
+	const initial = {
+		...page(message(1, 'Hi')),
+		participants: [participant(self), participant(peer)],
+		teamSlugs: ['design'],
+	}
+	const { session, sockets, tab } = connect(initial)
+	let server = initial
+	// Each response is parsed from the network, so none of its objects repeat.
+	readChat.mockImplementation(async ({ data }) => ({
+		...structuredClone(server),
+		events: server.events.filter((event) => event.sequence > data.after),
+	}))
+	const reread = async () => {
+		tab.dispatchEvent(new Event('visibilitychange'))
+		sockets.at(-1)!.open()
+		await vi.advanceTimersByTimeAsync(0)
+		return session.read().snapshot
+	}
+	const first = await reread()
+	expect(readChat).toHaveBeenCalled()
+	for (const key of [
+		'self',
+		'room',
+		'participants',
+		'trustedActorIds',
+		'teamSlugs',
+	] as const)
+		expect(first[key]).toBe(initial[key])
+
+	// The room may list the same people in another order.
+	sockets.at(-1)!.frame({
+		type: 'presence',
+		participants: [
+			{
+				...participant(peer),
+				activity: { state: 'typing', expiresAt: at },
+			},
+			participant(self),
+		],
+	})
+	const typing = session.read().snapshot
+	expect(typing.participants.map(({ activity }) => activity?.state)).toEqual([
+		'typing',
+		undefined,
+	])
+	expect(typing.participants[0]?.actor).toBe(initial.participants[1]?.actor)
+	expect(typing.participants[1]).toBe(initial.participants[0])
+
+	chatAction.mockResolvedValueOnce({ trustedActorIds: [peer.id] })
+	await session.submit({
+		type: 'control',
+		action: 'trust',
+		room_id: initial.room.id,
+		participant_id: peer.id,
+	})
+	expect(session.read().snapshot.trustedActorIds).toEqual([peer.id])
+
+	server = {
+		...server,
+		self: { ...self, name: 'Alexis' },
+		room: { ...server.room, actions: ['read'], canWrite: false },
+		participants: [participant({ ...peer, name: 'Samira' })],
+		trustedActorIds: [],
+		teamSlugs: ['design', 'support'],
+	}
+	const changed = await reread()
+	expect(changed).toMatchObject({
+		self: { name: 'Alexis' },
+		room: { actions: ['read'], canWrite: false },
+		participants: [{ actor: { name: 'Samira' } }],
+		trustedActorIds: [],
+		teamSlugs: ['design', 'support'],
+	})
+	expect(changed.events[0]).toBe(initial.events[0])
+})
+
+test('a heartbeat that repeats the roster during a read still outranks that read', async () => {
+	const roster = [participant(self), participant(peer)]
+	const { session, sockets } = connect({ ...page(), participants: roster })
+	const reading = deferred<ChatSnapshot>()
+	readChat.mockReturnValueOnce(reading.promise)
+	sockets[0]!.open()
+	sockets[0]!.frame({ type: 'presence', participants: roster })
+	// The page was assembled before the heartbeat was sent.
+	reading.resolve({
+		...page(),
+		participants: [participant(self), { ...participant(peer), online: false }],
+	})
+	await vi.advanceTimersByTimeAsync(0)
+	expect(session.read().snapshot.participants).toEqual(roster)
+})

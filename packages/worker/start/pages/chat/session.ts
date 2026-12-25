@@ -3,6 +3,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { chatAction } from '#start/server/chat'
 import {
 	ChatDrafts,
@@ -190,6 +191,44 @@ function mergePresence(
 	return { participants: roster, joined }
 }
 
+// A memoized message compares by identity, and every read or heartbeat
+// carries the whole roster again. Equal data keeps the object it already
+// has, so only a real change reaches the rows. Participants match by actor
+// because the room may list them in another order.
+function keepKnown(
+	previous: ChatSnapshot,
+	patch: Partial<ChatSnapshot>,
+): Partial<ChatSnapshot> {
+	const { self, room, trustedActorIds, teamSlugs, participants } = patch
+	const next = { ...patch }
+	if (self) next.self = replaceEqualDeep(previous.self, self)
+	if (room) next.room = replaceEqualDeep(previous.room, room)
+	if (trustedActorIds)
+		next.trustedActorIds = replaceEqualDeep(
+			previous.trustedActorIds,
+			trustedActorIds,
+		)
+	if (teamSlugs)
+		next.teamSlugs = replaceEqualDeep(previous.teamSlugs, teamSlugs)
+	if (participants) {
+		const known = new Map(
+			previous.participants.map((participant) => [
+				participant.actor.id,
+				participant,
+			]),
+		)
+		const roster = participants.map((participant) =>
+			replaceEqualDeep(known.get(participant.actor.id), participant),
+		)
+		next.participants =
+			roster.length === previous.participants.length &&
+			roster.every((item, index) => item === previous.participants[index])
+				? previous.participants
+				: roster
+	}
+	return next
+}
+
 const handshakeMs = 10_000
 // ChatRoom.alarm broadcasts presence every minute, even in an idle room.
 const silenceMs = 90_000
@@ -238,6 +277,10 @@ export class ChatSession {
 	private dirty = false
 	private seenThrough: number
 	private unreadRevision = 0
+	// Equal data keeps its object, so identity cannot reveal that a heartbeat
+	// or a trust change arrived while a read was in flight.
+	private rosterRevision = 0
+	private trustRevision = 0
 
 	readonly drafts: ChatDrafts
 
@@ -284,7 +327,11 @@ export class ChatSession {
 		patch: Partial<ChatSnapshot>,
 		connection = this.state.connection,
 	) {
-		this.state = { snapshot: { ...this.state.snapshot, ...patch }, connection }
+		const previous = this.state.snapshot
+		this.state = {
+			snapshot: { ...previous, ...keepKnown(previous, patch) },
+			connection,
+		}
 		for (const listener of this.listeners) listener()
 	}
 
@@ -435,8 +482,10 @@ export class ChatSession {
 				action.type === 'send' ? (this.outbox.current ?? this) : this
 			current.event(result.event)
 		}
-		if ('trustedActorIds' in result)
+		if ('trustedActorIds' in result) {
+			this.trustRevision++
 			this.publish({ trustedActorIds: result.trustedActorIds })
+		}
 		if ('notificationMode' in result) {
 			this.unreadRevision++
 			// A socket can deliver a new alert before the response to unmute.
@@ -660,6 +709,8 @@ export class ChatSession {
 				this.dirty = false
 				const previous = this.state.snapshot
 				const unreadRevision = this.unreadRevision
+				const rosterRevision = this.rosterRevision
+				const trustRevision = this.trustRevision
 				const after = previous.cursor
 				const target = this.target
 				this.readTimer = setTimeout(failed, replayMs)
@@ -689,7 +740,7 @@ export class ChatSession {
 				this.publish({
 					self: page.self,
 					participants:
-						fresh && current.participants === previous.participants
+						fresh && this.rosterRevision === rosterRevision
 							? page.participants
 							: mergePresence(
 									current.participants,
@@ -713,7 +764,7 @@ export class ChatSession {
 							notificationMode: page.notificationMode,
 						}),
 						trustedActorIds:
-							current.trustedActorIds === previous.trustedActorIds
+							this.trustRevision === trustRevision
 								? page.trustedActorIds
 								: current.trustedActorIds,
 					}),
@@ -796,6 +847,7 @@ export class ChatSession {
 							chatParticipantSchema.array().parse(frame.participants),
 							this.state.snapshot.participants,
 						)
+						this.rosterRevision++
 						this.publish({ participants })
 						if (joined) void this.refresh()
 					} else if (
