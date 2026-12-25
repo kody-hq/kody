@@ -330,7 +330,10 @@ it stays visible at the edge. The hint opens below the control by default. Use
 destinations and invite count. At 1,280px and wider, people who belong to at
 least three organizations get a column of tiles beside the sidebar. The personal
 workspace counts toward three. Guest access does not. Keep the drawer switcher
-available on mobile.
+available on mobile. When the tile rail is visible, it replaces the sidebar
+switcher. The tiles use `UserAvatar` with the `tile` variant: without a photo,
+organization tiles show up to two initials from letters or numbers, and the
+personal tile uses one.
 
 ## Tabs
 
