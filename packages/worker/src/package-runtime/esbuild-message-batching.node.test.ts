@@ -327,3 +327,90 @@ test('nothing is installed for esbuild to call until a build asks for batching',
 	await new Promise((resolve) => setTimeout(resolve, 5))
 	expect(delivered).toEqual([2, 3, 1])
 })
+
+test('two batched builds: one at its turn limit does not hold back the other', () => {
+	const fake = createClock()
+	const scheduler = createEsbuildMessageScheduler(fake.clock, 4)
+	const delivered: Array<string> = []
+	const first = startBuild(scheduler, { batch: true, delivered, name: 'first' })
+	const second = startBuild(scheduler, {
+		batch: true,
+		delivered,
+		name: 'second',
+	})
+	for (let index = 0; index < 6; index += 1) {
+		first.sendResponse(String(index))
+	}
+	fake.runMicrotasks()
+	// The first build used its turn and waits for its own timer.
+	expect(delivered).toEqual(['first:0', 'first:1', 'first:2', 'first:3'])
+	expect(fake.timersWaiting).toBe(1)
+	second.sendResponse('0')
+	second.sendRequest('1')
+	fake.runMicrotasks()
+	// The second build has a turn of its own: no timer was needed for it.
+	expect(delivered.slice(4)).toEqual(['second:0', 'second:1'])
+	expect(fake.timersWaiting).toBe(1)
+	fake.runAll()
+	expect(delivered.slice(6)).toEqual(['first:4', 'first:5'])
+})
+
+test('every message is delivered from the request that sent it, also when two batched builds overlap', () => {
+	// A clock that runs each microtask and timer in the request that set it,
+	// as workerd does, and records the request a delivery ran in.
+	let current = 'none'
+	const timers: Array<() => void> = []
+	const microtasks: Array<() => void> = []
+	const inRequest = (request: string, callback: () => void) => () => {
+		const before = current
+		current = request
+		try {
+			callback()
+		} finally {
+			current = before
+		}
+	}
+	const scheduler = createEsbuildMessageScheduler(
+		{
+			setTimeout: (callback) => void timers.push(inRequest(current, callback)),
+			queueMicrotask: (callback) =>
+				void microtasks.push(inRequest(current, callback)),
+		},
+		4,
+	)
+	const deliveredIn: Array<string> = []
+	const build = (request: string) => {
+		const plugin = {}
+		scheduler.batchBuildWithPlugin(plugin)
+		const hop = () =>
+			scheduler.schedule(() => {
+				deliveredIn.push(`${request} in ${current}`)
+			})
+		const [, sendResponse] = scheduler.sendsForBuild(
+			{ plugins: [plugin] },
+			hop,
+			hop,
+		)
+		return inRequest(request, sendResponse)
+	}
+	const sendFirst = build('first')
+	const sendSecond = build('second')
+	const runMicrotasks = () => {
+		while (microtasks.length > 0) microtasks.shift()!()
+	}
+	// Interleaved sends, enough that both builds pass their turn limit.
+	for (let index = 0; index < 10; index += 1) {
+		sendFirst()
+		sendSecond()
+		if (index % 3 === 0) runMicrotasks()
+	}
+	runMicrotasks()
+	while (timers.length > 0) {
+		timers.shift()!()
+		runMicrotasks()
+	}
+	expect(deliveredIn).toHaveLength(20)
+	expect(new Set(deliveredIn)).toEqual(
+		new Set(['first in first', 'second in second']),
+	)
+})

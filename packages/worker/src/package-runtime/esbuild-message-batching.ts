@@ -23,6 +23,15 @@
  * of an overlapping plain build's; esbuild pairs every message with its
  * request by id, and the messages of one build keep their order.
  *
+ * Each batched build has a queue, a microtask and a turn timer of its own. A
+ * message is therefore always delivered from the request or Durable Object
+ * that sent it, as it is with a timer for each. One queue for every batched
+ * build let one build's microtask or timer deliver another build's messages;
+ * when the two builds ran in two Durable Objects of one isolate, the second
+ * build's work continued inside the first object, workerd refused it ("Cannot
+ * perform I/O on behalf of a different Durable Object") and the build never
+ * finished.
+ *
  * `tools/build-worker-bundler-modules.ts` makes esbuild read the scheduler
  * from {@link esbuildMessageSchedulerKey} in two places: its message hop and
  * the start of a build. Until a batched build has run in an isolate nothing is
@@ -34,7 +43,7 @@
 /** `Symbol.for` key of the scheduler esbuild's message hop looks up. */
 export const esbuildMessageSchedulerKey = 'kody.esbuild.message-scheduler'
 
-/** Messages delivered from microtasks before the event loop gets a turn. */
+/** Messages one build delivers from microtasks before the event loop gets a turn. */
 export const esbuildMessagesPerTurn = 64
 
 type Deliver = () => void
@@ -72,65 +81,69 @@ export function createEsbuildMessageScheduler(
 ): EsbuildMessageScheduler {
 	/** One plugin object of each build that asked for batching. */
 	const batchedBuildPlugins = new WeakSet<object>()
-	/** True only while a batched build's send function is running. */
-	let sendingForBatchedBuild = false
-	/** Batched messages waiting for the next drain, oldest first. */
-	const queue: Array<Deliver> = []
-	let drainScheduled = false
-	let deliveredSinceTurn = 0
+	/** What one batched build has waiting, and how far into its turn it is. */
+	type BuildQueue = {
+		/** Messages waiting for this build's next drain, oldest first. */
+		queue: Array<Deliver>
+		drainScheduled: boolean
+		deliveredSinceTurn: number
+	}
+	/** The batched build whose send function is running, if any. */
+	let sendingForBuild: BuildQueue | null = null
 
-	function scheduleDrain() {
-		if (drainScheduled) return
-		drainScheduled = true
-		if (deliveredSinceTurn >= messagesPerTurn) {
+	function scheduleDrain(build: BuildQueue) {
+		if (build.drainScheduled) return
+		build.drainScheduled = true
+		if (build.deliveredSinceTurn >= messagesPerTurn) {
 			clock.setTimeout(() => {
-				deliveredSinceTurn = 0
-				drain()
+				build.deliveredSinceTurn = 0
+				drain(build)
 			})
 			return
 		}
-		clock.queueMicrotask(drain)
+		clock.queueMicrotask(() => drain(build))
 	}
 
-	function drain() {
-		drainScheduled = false
-		while (queue.length > 0) {
-			if (deliveredSinceTurn >= messagesPerTurn) {
-				scheduleDrain()
+	function drain(build: BuildQueue) {
+		build.drainScheduled = false
+		while (build.queue.length > 0) {
+			if (build.deliveredSinceTurn >= messagesPerTurn) {
+				scheduleDrain(build)
 				return
 			}
-			deliveredSinceTurn += 1
-			const deliver = queue.shift()!
+			build.deliveredSinceTurn += 1
+			const deliver = build.queue.shift()!
 			try {
 				deliver()
 			} catch (error) {
 				// esbuild's hop catches its own errors; never strand the rest.
-				if (queue.length > 0) scheduleDrain()
+				if (build.queue.length > 0) scheduleDrain(build)
 				throw error
 			}
 		}
 	}
 
-	function batched<T extends Send>(send: T): T {
+	function batched<T extends Send>(build: BuildQueue, send: T): T {
 		return ((...args: Parameters<T>) => {
-			const before = sendingForBatchedBuild
-			sendingForBatchedBuild = true
+			const before = sendingForBuild
+			sendingForBuild = build
 			try {
 				return send(...args)
 			} finally {
-				sendingForBatchedBuild = before
+				sendingForBuild = before
 			}
 		}) as T
 	}
 
 	return {
 		schedule(deliver) {
-			if (!sendingForBatchedBuild) {
+			const build = sendingForBuild
+			if (!build) {
 				clock.setTimeout(deliver)
 				return
 			}
-			queue.push(deliver)
-			scheduleDrain()
+			build.queue.push(deliver)
+			scheduleDrain(build)
 		},
 		sendsForBuild(options, sendRequest, sendResponse) {
 			const plugins = (options as { plugins?: unknown } | null)?.plugins
@@ -143,7 +156,12 @@ export function createEsbuildMessageScheduler(
 						batchedBuildPlugins.has(plugin),
 				)
 			if (!batch) return [sendRequest, sendResponse]
-			return [batched(sendRequest), batched(sendResponse)]
+			const build: BuildQueue = {
+				queue: [],
+				drainScheduled: false,
+				deliveredSinceTurn: 0,
+			}
+			return [batched(build, sendRequest), batched(build, sendResponse)]
 		},
 		batchBuildWithPlugin(plugin) {
 			batchedBuildPlugins.add(plugin)
