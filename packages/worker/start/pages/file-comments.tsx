@@ -20,6 +20,7 @@ import {
 	type FileNotification,
 	type FileThread,
 } from '#universal/file-collaboration.ts'
+import { useNow } from '../lib/use-now.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Button } from '../components/button.tsx'
@@ -121,6 +122,8 @@ function Avatar({ actor }: { actor: CollaborationActor }) {
 		</span>
 	)
 }
+// A mention starts a word, so the "@example" in jane@example.com is not one.
+const commentTokens = /((?<![\w.@-])@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g
 function CommentBody({ body }: { body: string }) {
 	return (
 		<div
@@ -131,7 +134,7 @@ function CommentBody({ body }: { body: string }) {
 				fontSize: 13,
 			}}
 		>
-			{body.split(/(@[a-zA-Z0-9_-]+|https?:\/\/[^\s]+)/g).map((part, index) =>
+			{body.split(commentTokens).map((part, index) =>
 				part.startsWith('@') ? (
 					<span
 						key={index}
@@ -475,7 +478,14 @@ function CommentComposer({
 				>
 					@
 				</Button>
-				<span css={{ fontSize: 10, color: colors.textMuted }}>
+				<span
+					css={{
+						fontSize: 10,
+						color: colors.textMuted,
+						// A touch keyboard has no modifier key to press.
+						'@media (hover: none)': { display: 'none' },
+					}}
+				>
 					{formatForDisplay('Mod+Enter')}
 				</span>
 				<span css={{ flex: 1 }} />
@@ -653,6 +663,8 @@ export function FileComments({
 	}>()
 	const pending = useRef(false)
 	const focusCreated = useRef<string | null>(null)
+	// Keeps "Now", "5m" and "2h" moving while the panel stays open.
+	useNow(30_000)
 	const selected = threads.find((thread) => thread.id === activeId)
 	const hasSelected = !!selected
 	useExternalInstanceSync(() => {
@@ -1652,7 +1664,10 @@ function ThreadComments({
 											display: 'flex',
 											gap: spacing.xs,
 											alignItems: 'center',
-											margin: `2px 0 ${spacing.sm}`,
+											// As tall as the avatar, so the name sits level with it
+											// whatever the height of the buttons (taller on touch).
+											height: 26,
+											marginBottom: spacing.sm,
 											fontSize: 11,
 										}}
 									>
@@ -1758,7 +1773,19 @@ function ThreadComments({
 						</article>
 					))}
 			</div>
-			{clipboardError && <p role="alert">{clipboardError}</p>}
+			{clipboardError && (
+				<p
+					role="alert"
+					css={{
+						margin: `0 ${spacing.md}`,
+						color: colors.danger,
+						fontSize: 12,
+						lineHeight: 1.5,
+					}}
+				>
+					{clipboardError}
+				</p>
+			)}
 		</ContextMenuSurface>
 	)
 }

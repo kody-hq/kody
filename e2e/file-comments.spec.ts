@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { build } from 'esbuild'
 import { peleAsset } from './pele-asset.ts'
@@ -37,7 +37,8 @@ return <><header><output aria-label="Comment anchor">{anchor.kind}</output><butt
 	})
 	script = result.outputFiles[0]!.text
 })
-test.beforeEach(async ({ page }) => {
+test.beforeEach(({ page }) => serveFixture(page))
+async function serveFixture(page: Page) {
 	await page.route('https://comments.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -48,7 +49,7 @@ test.beforeEach(async ({ page }) => {
 					},
 		),
 	)
-})
+}
 
 test('selection creates a real Yjs text anchor, focuses the composer, and preserves document focus when reopening a thread', async ({
 	page,
@@ -301,4 +302,53 @@ test('the block picker searches descriptions and inserts the highlighted block w
 	await expect(
 		page.locator('[aria-label="Page content"] [data-kind="code"]'),
 	).toHaveCount(1)
+})
+
+test('a thread on a touch screen lines up, hides the keyboard hint, and does not read an email address as a mention', async ({
+	browser,
+	page: desktop,
+}) => {
+	const hint = /^(⌘|Ctrl).*(Enter|↵)$/
+	const open = async (page: Page) => {
+		await page.goto('https://comments.test/')
+		await page.getByRole('button', { name: 'Comments', exact: true }).click()
+		await page
+			.getByRole('button', {
+				name: 'Open discussion by kent, unread',
+				exact: true,
+			})
+			.click()
+	}
+	await open(desktop)
+	await expect(desktop.getByText(hint)).toBeVisible()
+	const context = await browser.newContext({
+		viewport: { width: 390, height: 780 },
+		hasTouch: true,
+		isMobile: true,
+	})
+	const page = await context.newPage()
+	await serveFixture(page)
+	await open(page)
+	const reply = page.getByRole('textbox', {
+		name: 'Reply to discussion',
+		exact: true,
+	})
+	await reply.fill('Write to kent@example.com, or ask @kent.')
+	await page.getByRole('button', { name: 'Send reply', exact: true }).click()
+	const sent = page.getByRole('article', { name: 'Comment by jane' })
+	await expect(sent.getByText('@kent', { exact: true })).toBeVisible()
+	await expect(sent.getByText('@example', { exact: true })).toHaveCount(0)
+	await expect(page.getByText(hint)).toBeHidden()
+	const first = page.getByRole('article', { name: 'Comment by kent' })
+	const middle = async (target: ReturnType<Page['locator']>) => {
+		const box = (await target.boundingBox())!
+		return box.y + box.height / 2
+	}
+	expect(
+		Math.abs(
+			(await middle(first.locator('strong'))) -
+				(await middle(first.locator('span[title="kent"]'))),
+		),
+	).toBeLessThanOrEqual(2)
+	await context.close()
 })
