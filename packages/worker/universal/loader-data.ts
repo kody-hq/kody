@@ -3511,7 +3511,7 @@ export type AuthProvidersLoaderData = {
 export type OAuthConsentProfile = {
 	id: string
 	name: string
-	depth: number
+	parentProfileId: string | null
 	grantCount: number
 	expiresAt: string | null
 }

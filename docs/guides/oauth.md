@@ -24,8 +24,10 @@ developer account or pasting a client ID or secret.
 
 To remove a connection, open [Integrations](/account/integrations) in the same
 workspace, select the account and choose **Disconnect**, then **Confirm
-disconnect**. To revoke the grant at the provider, remove Kody in the provider's
-connected apps settings.
+disconnect**. Some built-in apps also
+[request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
+To end the grant at the provider, remove Kody in the provider's connected apps
+settings.
 
 If the service is missing, check for a
 [team app](#connect-your-own-account-through-an-orgs-app) or an
@@ -45,8 +47,7 @@ even if the link specifies a different app.
 For example, a package can declare `provider: "linear"` and use the built-in app
 `linear-platform`. If that name is taken, choose another available name, such as
 [`linear-work`](/connect/oauth?provider=linear-work&platform=linear-platform).
-For a team, append `&org=<destination>` with the workspace slug. Built-in apps
-limit scopes to the app's menu.
+For a team, append `&org=<destination>` with the workspace slug.
 
 For a user-registered app, use
 `/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`. The hosted browser
@@ -170,13 +171,19 @@ When those URLs are unknown, look them up in the provider's official docs before
 building `/connect/oauth`. Verify that every `authorizeUrl` and `tokenUrl`
 belongs to the provider's own domain.
 
-The token endpoint host is always included for host approval. Add more API hosts
-with `allowedHosts` when setting up a connection. For an existing OAuth
-connection, send the **Edit hosts** link from the error or use
+The token endpoint host is included for host approval. For custom OAuth setup,
+add more API hosts with `allowedHosts`. For an existing OAuth connection, send
+the **Edit hosts** link from the error or use
 `/@<org-slug>/-/credentials/<credential-id>#edit-hosts` for that exact
 connection. The `/connect/secrets` host-approval link is only for Keys.
 
 ## Common optional parameters
+
+For built-in apps, use `org` to select the workspace and `loginHint` and
+`scopes` to suggest the login and requested access. The
+[built-in configuration](../../packages/worker/start/connect-oauth-provider-guides.node.test.ts)
+uses the registered setup and filters requested scopes to the app's menu. The
+other setup parameters below apply to custom apps.
 
 | Param                       | Purpose                                                                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -208,6 +215,11 @@ denied, or expired. The provider `device_code` and any client secret stay on the
 server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
+If saving fails temporarily, keep the same page open so Kody can retry the
+approval. If Kody says the connection changed while you were signing in, reopen
+the connection and check its current settings before trying again. This protects
+a newer sign-in from a delayed device approval.
+
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the
 token exchange style. Saving a different app does not copy an existing secret.
@@ -234,6 +246,13 @@ Reconnect with `/connect/oauth?provider=<integration-name>`. `integrationGet`
 and `integrationList` expose saved authorize URL, scopes, separator, and extra
 authorization params for reconnects. Include them again if the existing record
 lacks them.
+
+Check **Granted scopes** on the connection or read `grantedScopes` from
+`integrationGet`. Compare `missing` and `extra` with the permissions the task
+needs. A provider can return a different set when it renews access. If it omits
+scopes on renewal, Kody keeps the last report and its original `checkedAt` time.
+A new sign-in replaces that report. If the grant is unknown, verify access with
+the provider before relying on it.
 
 ## Integration naming convention
 

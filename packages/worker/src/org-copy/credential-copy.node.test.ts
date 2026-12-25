@@ -535,8 +535,8 @@ async function seedOAuthCopy(
 	}
 	t.sqlite
 		.prepare(`INSERT INTO user_integrations (user_id, id, name, app_slug, platform_app_slug, provider,
-		account_label, scopes_json, granted_scopes_json, granted_scopes_source, required_hosts_json)
-		VALUES (?, ?, ?, ?, ?, 'example', 'Provider user', '["read","write"]', '["read"]', 'token-response', '["example.com"]')`)
+		account_label, scopes_json, required_hosts_json)
+		VALUES (?, ?, ?, ?, ?, 'example', 'Provider user', '["read","write"]', '["example.com"]')`)
 		.run(
 			t.source,
 			id,
@@ -557,6 +557,11 @@ async function seedOAuthCopy(
 			name,
 			accessToken: access,
 			refreshToken: refresh,
+			grantedScopes: {
+				scopes: ['read'],
+				source: 'token-response',
+				checkedAt: '2026-01-01T00:00:00.000Z',
+			},
 			refreshPolicy: 'required',
 			audit: null,
 		})
@@ -773,6 +778,7 @@ test('a rotating grant uses only the original until explicit finalize and does n
 		return Response.json({
 			access_token: `rotated-access-${serial}`,
 			refresh_token: expected,
+			scope: serial === 1 ? 'read write' : 'write',
 		})
 	})
 	vi.stubGlobal('fetch', fetchMock)
@@ -784,6 +790,11 @@ test('a rotating grant uses only the original until explicit finalize and does n
 		expect(
 			await resolveIntegrationAccessToken(oauth.tokenArgs(t.target)),
 		).toMatchObject({ accessToken: 'rotated-access-1' })
+		expect(oauth.row(t.target)).toMatchObject({
+			granted_scopes_json: '["read","write"]',
+			granted_scopes_source: 'token-response',
+			granted_scopes_checked_at: oauth.row()?.['granted_scopes_checked_at'],
+		})
 		expect(await resolveIntegrationRefreshToken(oauth.tokenArgs())).toBe(
 			'rotated-refresh-1',
 		)
@@ -809,6 +820,7 @@ test('a rotating grant uses only the original until explicit finalize and does n
 		expect(
 			await resolveIntegrationRefreshToken(oauth.tokenArgs(t.target)),
 		).toBe('rotated-refresh-2')
+		expect(oauth.row(t.target)?.['granted_scopes_json']).toBe('["write"]')
 		expect(
 			await refreshIntegrationTokens(oauth.tokenArgs(t.target)),
 		).toMatchObject({ refreshed: true })

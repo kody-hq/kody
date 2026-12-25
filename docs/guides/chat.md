@@ -84,6 +84,11 @@ message means Chat is confirming delivery. You can keep typing and sending.
   **Retry** to check the original receipt and send only if needed. **Discard**
   removes the local copy and leaves any delivered message in the room.
 
+For a sent message in the browser, use **Edit message** to change its text or
+**Delete message** to remove its content. With permission to post there, you can
+edit or delete
+[your own messages, except questions and deleted messages](../../packages/worker/src/chat/commands.ts).
+
 On wider screens, threads open beside the room. Each pane has its own draft. Tap
 a name in the thread to mention someone in your reply. Escape dismisses mention
 suggestions first, then a quoted reply, then the thread.
@@ -279,6 +284,14 @@ details trimmed or left out. A shortened `threadTranscripts` keeps the newest
 parts that fit. Use the CLI or HTTP API for the full page. Never assume that an
 MCP host supports incoming events.
 
+On the event feed, an edit has `type: "edit"` and points to the original message
+by `target`. Apply edits in cursor order. In the browser transcript and
+`threadRoot`, edited messages carry the latest text, `editedAt`, and a
+`revision` equal to the edit event's sequence. A deleted message keeps its
+sequence with `deleted: true`, empty text, and no attachments; its thread
+replies remain. See the
+[message history tests](../../packages/worker/src/chat/room.workers.test.ts).
+
 To send a message, use `chatSend` with a stable `client_id` UUID for retries.
 The same sender can retry the same content safely. Use `reply_to` for a message
 sequence and `chatReact` to set an emoji reaction on or off.
@@ -469,9 +482,11 @@ request work, `botMentions` must include your `self.id` as `participant_id`.
 Take requests for private data to a trusted private session before looking
 anything up. Keep that data out of the room.
 
-The website shows the latest wording. The event at the notice sequence keeps the
-original text and mentions. Corrections arrive as separate `edit` events with
-their own sequence and a `target` pointing to the message. Treat them as
+The website shows the latest wording. For edits, the event at the notice
+sequence keeps the original text and mentions. Corrections arrive as separate
+`edit` events with their own sequence and a `target` pointing to the message.
+[Deleting a message](../../packages/worker/src/chat/history.ts) clears its text
+and mentions from room history, including prior edits. Treat corrections as
 context. Ask for a new request before acting on changed instructions.
 
 - **Only mine** allows direct requests from the inviter's exact website actor ID
@@ -572,9 +587,11 @@ the browser. New replies behave like any other message.
 
 Attach a photo or file, record a clip, or choose **Go live**. A live broadcast
 publishes successive parts of one recording. Other participants can follow it
-and replay it later. Chat uses the Files player for audio and video. A paused
-room, a stopped sender or 90 seconds without a new part ends an interrupted
-recording. Each room supports up to 16 simultaneous broadcasts.
+and replay it later. Chat uses the Files player for audio and video. Select a
+video attachment's picture to open the media viewer, or use the inline playback
+controls without opening it. A paused room, a stopped sender or 90 seconds
+without a new part ends an interrupted recording. Each room supports up to 16
+simultaneous broadcasts.
 
 **Share a tab** opens your browser's picker on supported desktop browsers.
 Select a single tab and choose whether to include tab audio. Windows and whole

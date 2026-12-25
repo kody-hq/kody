@@ -22,6 +22,7 @@ import {
 } from './repo.ts'
 import { resolveDeviceClientAuthFlow } from './device-flow.ts'
 import { buildOAuthRefreshRequest } from './oauth-token-exchange.ts'
+import { tokenResponseGrant } from './granted-scopes.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
 import {
@@ -896,6 +897,11 @@ async function exchangeRefreshTokenWithLease({
 			: null,
 		refreshPolicy: 'required',
 		refreshLeaseId: leaseId,
+		// We send no scope on refresh. RFC 6749 §§5.1 and 6 allow an
+		// unchanged grant to omit the field. Keep the original check time.
+		grantedScopes: Object.hasOwn(payload, 'scope')
+			? tokenResponseGrant(payload.scope)
+			: undefined,
 		audit: null,
 	})
 

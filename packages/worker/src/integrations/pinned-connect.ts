@@ -35,12 +35,14 @@ import {
 } from './pinned-connections.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
-import { emitConnectOauthAuthSucceeded } from './connect-oauth-persist.ts'
 import {
-	persistIntegrationTokens,
+	emitConnectOauthAuthSucceeded,
+	persistConnectedGrant,
+} from './connect-oauth-persist.ts'
+import {
+	IntegrationConnectConflictError,
 	resolveUserOauthAppClientSecret,
 } from './credentials.ts'
-import { inferIntegrationRefreshPolicy } from './refresh-policy.ts'
 import {
 	getJoinedIntegrationByName,
 	getOauthAppBySlug,
@@ -48,6 +50,7 @@ import {
 	listOauthAppsWithConnectionCounts,
 	getPinnedConnectionName,
 	isIntegrationNameTaken,
+	readIntegrationConnectTarget,
 } from './repo.ts'
 import type { UserOauthApp } from './types.ts'
 import { grantPinnedConnectionCreatorManage } from './pinned-connection-grants.ts'
@@ -240,6 +243,7 @@ export async function savePinnedConnection(input: {
 	scopes: Array<string>
 	allowedHosts: Array<string>
 	tokenRecord: Record<string, unknown>
+	fetchImpl?: typeof fetch
 }): Promise<
 	| {
 			ok: true
@@ -292,9 +296,21 @@ export async function savePinnedConnection(input: {
 		}
 	}
 	const name = own?.name ?? target.connectionName
+	const connectTarget = own
+		? await readIntegrationConnectTarget({ db, userId: target.orgId, name })
+		: null
 	const existing = own
 		? await getJoinedIntegrationByName({ db, userId: target.orgId, name })
 		: null
+	if (
+		own &&
+		(!connectTarget ||
+			existing?.connection.credentialId !== connectTarget.credentialId ||
+			connectTarget.appSlug !== target.app.slug ||
+			connectTarget.appOwnerId !== target.orgId)
+	) {
+		throw new IntegrationConnectConflictError()
+	}
 	if (
 		!own &&
 		(await isIntegrationNameTaken({ db, userId: target.orgId, name }))
@@ -312,38 +328,39 @@ export async function savePinnedConnection(input: {
 			.filter((host): host is string => Boolean(host)),
 	])
 	const now = new Date().toISOString()
-	await upsertIntegrationConnection({
-		db,
-		memberCreatorId: target.personId,
-		row: {
-			user_id: target.orgId,
-			name,
-			app_slug: target.app.slug,
-			platform_app_slug: null,
-			account_label: existing?.connection.accountLabel ?? null,
-			description: existing?.connection.description ?? '',
-			scopes_json: JSON.stringify(input.scopes),
-			required_hosts_json: JSON.stringify(allowedHosts),
-			connected_at: existing?.connection.connectedAt ?? null,
-			token_refreshed_at: existing?.connection.tokenRefreshedAt ?? null,
-			created_at: existing?.connection.createdAt ?? now,
-			updated_at: now,
-		},
-	})
 	const audit = orgAuditWriterFromRequest(input.env, input.request)
-	await persistIntegrationTokens({
+	const { connected: saved } = await persistConnectedGrant({
 		env: input.env,
 		userId: target.orgId,
 		name,
+		app: target.app,
+		connectTarget,
 		accessToken,
 		refreshToken,
-		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
+		tokenRecord: input.tokenRecord,
+		requestedScopes: input.scopes,
 		audit,
-	})
-	const saved = await getJoinedIntegrationByName({
-		db,
-		userId: target.orgId,
-		name,
+		fetchImpl: input.fetchImpl,
+		writeConnection: (signIn) =>
+			upsertIntegrationConnection({
+				signIn,
+				db,
+				memberCreatorId: target.personId,
+				row: {
+					user_id: target.orgId,
+					name,
+					app_slug: target.app.slug,
+					platform_app_slug: null,
+					account_label: existing?.connection.accountLabel ?? null,
+					description: existing?.connection.description ?? '',
+					scopes_json: JSON.stringify(input.scopes),
+					required_hosts_json: JSON.stringify(allowedHosts),
+					connected_at: existing?.connection.connectedAt ?? null,
+					token_refreshed_at: existing?.connection.tokenRefreshedAt ?? null,
+					created_at: existing?.connection.createdAt ?? now,
+					updated_at: now,
+				},
+			}),
 	})
 	if (!saved) throw new Error('Failed to save the OAuth connection.')
 	const credentialId = saved.connection.credentialId

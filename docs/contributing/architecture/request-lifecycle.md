@@ -315,9 +315,13 @@ throws `McpCallerError` for a path missing at the restore commit;
 [MCP observability](../../../packages/worker/src/mcp/observability.ts)
 classifies it by error name rather than matching the restore message.
 
-Auth denials are **not** `McpCallerError`: `/mcp` rejects anonymous callers
-first, so a handler-level denial is a defect; attack visibility is the audit log
-([security](../security.md)).
+The
+[`/mcp` admission check](../../../packages/worker/src/mcp-auth.workers.test.ts)
+rejects anonymous protocol requests before dispatch. A permission refusal during
+dispatch can be an
+[`AuthorizationError`](../../../packages/worker/src/authorization/authorize.ts),
+a `McpCallerError` subclass with its own
+[Open API mapping](../../../packages/worker/src/open-api/errors.ts).
 
 ### Workers native tracing (OpenTelemetry)
 

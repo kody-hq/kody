@@ -153,6 +153,14 @@ jobs:
 
       # The advisory database changes without the tree changing, so a reused
       # run still reports main's production audit like the 🧹 Static job does.
+      - name: 📦 Setup pnpm
+        if:
+          github.event_name == 'push' && steps.main_lookup.outputs.skip ==
+          'true'
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          cache: false
+
       - name: 🔐 Production dependency audit
         if:
           github.event_name == 'push' && steps.main_lookup.outputs.skip ==

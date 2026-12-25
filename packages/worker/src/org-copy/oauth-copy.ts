@@ -27,7 +27,6 @@ type OAuthConnectionRow = OrgTransferRow &
 		account_label: string | null
 		provider: string | null
 		scopes_json: string
-		granted_scopes_json: string | null
 		usage_mode: 'any' | 'packages'
 		allowed_packages_json: string
 		connected_at: string | null
@@ -409,6 +408,7 @@ export async function prepareOAuthFinalize(
 		db
 			.prepare(
 				`UPDATE user_integrations SET access_token_encrypted = ?, refresh_token_encrypted = ?,
+				granted_scopes_json = ?, granted_scopes_source = ?, granted_scopes_checked_at = ?,
 				refresh_policy = ?, token_refreshed_at = ?, updated_at = ?,
 				pending_source_org_id = NULL, pending_source_id = NULL, pending_source_grant_version = NULL,
 				pending_source_access_revision = NULL
@@ -417,6 +417,9 @@ export async function prepareOAuthFinalize(
 			.bind(
 				sealed.access,
 				sealed.refresh,
+				source.granted_scopes_json,
+				source.granted_scopes_source,
+				source.granted_scopes_checked_at,
 				source.refresh_policy,
 				source.token_refreshed_at,
 				now,

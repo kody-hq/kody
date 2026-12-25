@@ -37,7 +37,7 @@ registry keys).
 
 ## Evaluation precedence
 
-1. Per-user override (wins over everything, including audience; explicit off
+1. Per-user override (wins over the audience and the rules below; explicit off
    works).
 2. Org row for the org context (`feature_flag_org_overrides`, stable `orgs.id`),
    on or off, over global and audience; only for live members of an active org
@@ -49,6 +49,11 @@ registry keys).
 5. **Audience gate:** if the result is on and the effective audience (global
    row, else `defaultAudience`) is `experiments_opt_in`, the user needs
    `users.experiments_opt_in = 1`, else off with the same assignment source.
+
+For [opt-in-only flags](../../../packages/worker/src/feature-flags/service.ts)
+such as `mcp-tasks`, an explicit global off takes precedence over both user and
+org overrides. Otherwise the flag uses those overrides and stays off if neither
+applies: global on, percentage rollout and registry defaults do not enable it.
 
 Evaluation failures for authenticated users **fail closed** (all off), so a
 default-on flag never bypasses a kill switch when D1 is down.

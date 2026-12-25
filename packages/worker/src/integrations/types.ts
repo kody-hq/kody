@@ -65,7 +65,7 @@ export type UserIntegrationConnection = z.infer<
 > & {
 	lastAuthFailure?: IntegrationAuthFailureSnapshot | null
 	refreshPolicy?: IntegrationRefreshPolicy | null
-	/** What the provider granted on the stored token; null when unknown. */
+	/** Last grant reported at sign-in or renewal. Null when unknown. */
 	grantedScopes?: GrantedScopes | null
 }
 
