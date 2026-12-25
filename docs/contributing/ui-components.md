@@ -355,6 +355,10 @@ cover reordering and legacy pins.
 
 ## Workspace apps
 
+`WorkspaceLayout` keeps the sidebar beside an open app on desktop. On phones,
+the app takes the full panel until the person goes back to Apps. The layout
+supplies the app launcher to workspace members.
+
 `WorkspaceAppViewer` keeps the last three apps mounted while you switch between
 them. Key it by account and workspace so switching either closes the old frames.
 Use `AppMenu` for pinning, opening an app once in the other location and

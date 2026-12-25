@@ -30,6 +30,31 @@ test('gallery package headers launch workspace apps and keep public links direct
 	await expect(links.last()).not.toHaveAttribute('target')
 })
 
+test('the workspace layout gives apps the full phone screen and restores navigation on return', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#workspace-layout')
+	await waitForClientHydration(page)
+	const section = page.locator('[data-ui-gallery-section="workspace-layout"]')
+	const rail = section.locator('aside[aria-label="Workspace navigation"]')
+	const viewer = section.locator('[data-app-immersive="app"]')
+	await expect(rail).toBeVisible()
+	await expect(viewer).toBeVisible()
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(rail).toBeHidden()
+	const layout = section.locator('[data-workspace-layout]')
+	await expect(viewer).toHaveCSS(
+		'width',
+		await layout.evaluate((node) => getComputedStyle(node).width),
+	)
+	await viewer.getByRole('button', { name: 'Back to Apps' }).press('Enter')
+	await expect(rail).toBeVisible()
+	await expect(viewer).toHaveCount(0)
+	await section.getByRole('button', { name: 'Open Notes' }).press('Enter')
+	await expect(viewer).toBeVisible()
+	await expect(rail).toBeHidden()
+})
+
 test('phone tabs follow workspace membership and the app menu works by keyboard', async ({
 	page,
 }) => {
@@ -165,12 +190,13 @@ test('gallery video opens the custom view and keeps native fullscreen available'
 test('gallery account menus open the sample picker', async ({ page }) => {
 	await page.goto('/dev/ui#account-switcher')
 	await waitForClientHydration(page)
-	const phone = page.getByTestId('site-menu-account')
+	const section = page.locator('[data-ui-gallery-section="account-switcher"]')
+	const phone = section.getByTestId('site-menu-account')
 	await phone.getByTestId('switch-account').click()
 	await expect(
 		phone.getByRole('button', { name: /Sign in again/ }),
 	).toBeVisible()
-	await page.getByTestId('account-menu').click()
+	await section.getByTestId('account-menu').click()
 	const avatar = page.getByTestId('account-menu-panel')
 	await avatar.getByTestId('switch-account').click()
 	await expect(

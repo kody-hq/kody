@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { parseSessionInfo } from '#client/session.ts'
 import { useAppLauncher } from '../app-launch.ts'
 import { MobileAppTabs } from '../components/mobile-app.tsx'
 import { PackageRepoHeader } from '../components/package-repo-nav.tsx'
 import { WorkspaceAppContext } from '../workspace-layout-context.ts'
+import { WorkspaceLayout } from '../components/workspace-layout.tsx'
 import {
 	AppMenu,
 	WorkspaceAppViewer,
@@ -733,6 +734,11 @@ const uiGallerySections: ReadonlyArray<{
 				))}
 			</>
 		),
+	},
+	{
+		id: 'workspace-layout',
+		title: 'Workspace layout',
+		render: () => <GalleryWorkspaceLayout />,
 	},
 	{
 		id: 'workspace-apps',
@@ -1550,6 +1556,62 @@ function GalleryPackageAppLinks() {
 				)
 			})}
 		</>
+	)
+}
+
+function GalleryWorkspaceLayout() {
+	const [open, setOpen] = useState(true)
+	return (
+		<div
+			data-app-interface
+			css={{
+				minWidth: 0,
+				overflow: 'clip',
+				'& [data-workspace-layout]': { minHeight: 0 },
+				'& [data-workspace-files-content]': { height: '26rem' },
+				'@media (min-width: 601px)': {
+					'& [data-workspace-layout] > aside': { height: '26rem' },
+				},
+			}}
+		>
+			<WorkspaceLayout
+				as="div"
+				session={parseSessionInfo({
+					ok: true,
+					session: {
+						email: 'member@example.com',
+						username: galleryWorkspace.username,
+						organizations: galleryWorkspace.organizations.slice(0, 2),
+					},
+				})!}
+				navigation={{
+					rail: 'workspace',
+					item: 'apps',
+					orgSlug: 'gallery-team',
+				}}
+				pathname="/@gallery-team/-/apps"
+				panel={open ? 'app' : 'page'}
+			>
+				{open ? (
+					<GalleryWorkspacePanel close={() => setOpen(false)} />
+				) : (
+					<Button onClick={() => setOpen(true)}>Open Notes</Button>
+				)}
+			</WorkspaceLayout>
+		</div>
+	)
+}
+
+function GalleryWorkspacePanel({ close }: { close: () => void }) {
+	const launcher = useContext(WorkspaceAppContext)
+	if (!launcher) return null
+	return (
+		<WorkspaceAppViewer
+			launcher={launcher}
+			apps={[]}
+			selected="notes"
+			close={close}
+		/>
 	)
 }
 
