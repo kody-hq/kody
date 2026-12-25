@@ -7,6 +7,29 @@ import { uiVerifyPaths, uiVerifyUpdateCommand } from './paths.ts'
 import { pinnedBrowserEndpoint } from './pinned-browser.ts'
 import { themes } from './targets.ts'
 
+test('gallery package headers launch workspace apps and keep public links direct', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#package-app-links')
+	await waitForClientHydration(page)
+	const links = page
+		.locator('[data-ui-gallery-section="package-app-links"]')
+		.getByRole('link', { name: 'Open app' })
+	await expect(links).toHaveCount(2)
+	await expect(links.first()).toHaveAttribute(
+		'href',
+		'/@gallery-team/packages/notes/open',
+	)
+	await expect(links.first()).toHaveAttribute('data-app-launch')
+	await expect(links.first()).toHaveAttribute('target', '_blank')
+	await expect(links.last()).toHaveAttribute(
+		'href',
+		'/@gallery-community/packages/notes/open',
+	)
+	await expect(links.last()).not.toHaveAttribute('data-app-launch')
+	await expect(links.last()).not.toHaveAttribute('target')
+})
+
 test('phone tabs follow workspace membership and the app menu works by keyboard', async ({
 	page,
 }) => {

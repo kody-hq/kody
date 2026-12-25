@@ -5,6 +5,7 @@ import {
 import { createCookie } from 'remix/cookie'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { isSecureRequest } from '#app/auth-session.ts'
+import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -55,11 +56,28 @@ const insecurePackageAppSessionCookiePrefix = 'kody_pkg_session_'
 const packageAppSessionDefaultMaxAgeSeconds = 60 * 60 * 12
 const packageAppSessionSecretPurpose = 'kody-package-app-session:v2'
 
+/** A frame belongs to the exact app origin and Kody sign-in that opened it. */
+export type PackageAppFrameBinding = { origin: string; sessionId: string }
+
+export function isPackageAppFrameBinding(
+	value: unknown,
+): value is PackageAppFrameBinding {
+	return (
+		!!value &&
+		typeof value === 'object' &&
+		'origin' in value &&
+		typeof value.origin === 'string' &&
+		value.origin.length > 0 &&
+		'sessionId' in value &&
+		typeof value.sessionId === 'string' &&
+		value.sessionId.length > 0
+	)
+}
+
 export type PackageAppSession = {
 	stableUserId: string
 	username: string
-	/** A framed visit stays bound to the app host that redeemed the handoff. */
-	frameHost?: string
+	frame?: PackageAppFrameBinding
 	/** Set for an agent's visit; absent for a person's own browser session. */
 	credential?: AppVisitSessionCredential
 	/**
@@ -72,7 +90,7 @@ export type PackageAppSession = {
 
 type StoredPackageAppSession = {
 	v: 3
-	frameHost?: string
+	frame?: PackageAppFrameBinding
 	stableUserId: string
 	pkgUsername: string
 	/** Lowercased package leaf this cookie authorizes. */
@@ -168,10 +186,8 @@ function isStoredPackageAppSession(
 	const record = value as Record<string, unknown>
 	return (
 		record.v === 3 &&
-		(record.frameHost === undefined ||
-			(typeof record.frameHost === 'string' &&
-				!!record.frameHost &&
-				!record.credential)) &&
+		(record.frame === undefined ||
+			(isPackageAppFrameBinding(record.frame) && !record.credential)) &&
 		parsePersonId(record.stableUserId) !== null &&
 		typeof record.pkgUsername === 'string' &&
 		record.pkgUsername.length > 0 &&
@@ -199,11 +215,10 @@ function visitCookieOptions(secure: boolean, embedded: boolean) {
 
 function expireCookieHeader(
 	cookie: ReturnType<typeof createCookie>,
-	secure: boolean,
-	embedded: boolean,
+	options: ReturnType<typeof visitCookieOptions>,
 ) {
 	return cookie.serialize('', {
-		...visitCookieOptions(secure, embedded),
+		...options,
 		maxAge: 0,
 		expires: new Date(0),
 	})
@@ -229,27 +244,38 @@ export async function createPackageAppSessionCookie(input: {
 	if (credential && !host) {
 		throw new Error('An agent package app session needs the host it is for.')
 	}
-	const frameHost = input.session.frameHost
+	const frame = input.session.frame
 	const cookie = await getPackageAppSessionCookie(
 		input.env,
 		slug,
 		input.secure,
-		!!frameHost,
+		!!frame,
 	)
 	const setCookie = await cookie.serialize(
 		JSON.stringify({
 			v: 3,
 			stableUserId: input.session.stableUserId,
 			pkgUsername: input.session.username,
-			...(frameHost && { frameHost }),
+			...(frame && { frame }),
 			app: slug,
 			issuedAt: now,
 			expiresAt: input.expiresAt,
 			...(credential ? { credential, host } : {}),
 		} satisfies StoredPackageAppSession),
-		{ ...visitCookieOptions(input.secure, !!frameHost), maxAge },
+		{ ...visitCookieOptions(input.secure, !!frame), maxAge },
 	)
-	return [setCookie]
+	if (!frame) return [setCookie]
+	// Clear only the unpartitioned copy, after the partitioned write. An
+	// engine that ignores Partitioned then retains no frame identity that
+	// could be sent by a top-level app's own fetches.
+	return [
+		setCookie,
+		await expireCookieHeader(cookie, {
+			secure: true,
+			sameSite: 'None',
+			partitioned: false,
+		}),
+	]
 }
 
 /** Clears the per-app session cookie for `slug`. */
@@ -265,14 +291,19 @@ export async function destroyPackageAppSessionCookie(input: {
 		input.secure,
 		input.embedded,
 	)
-	return [await expireCookieHeader(cookie, input.secure, !!input.embedded)]
+	return [
+		await expireCookieHeader(
+			cookie,
+			visitCookieOptions(input.secure, !!input.embedded),
+		),
+	]
 }
 
 function parseStoredPackageAppSession(
 	stored: unknown,
 	now: number,
 	expectedSlug: string,
-	requestHost: string,
+	url: URL,
 	embedded: boolean,
 ): ParsedPackageAppSession | null {
 	if (!stored || typeof stored !== 'string') return null
@@ -280,13 +311,9 @@ function parseStoredPackageAppSession(
 		const parsed: unknown = JSON.parse(stored)
 		if (!isStoredPackageAppSession(parsed)) return null
 		if (parsed.app !== expectedSlug) return null
-		if (
-			embedded
-				? parsed.frameHost !== requestHost
-				: parsed.frameHost !== undefined
-		)
+		if (parsed.frame?.origin !== (embedded ? url.origin : undefined))
 			return null
-		if (parsed.credential && parsed.host !== requestHost) return null
+		if (parsed.credential && parsed.host !== url.host.toLowerCase()) return null
 		if (parsed.expiresAt <= now) {
 			return null
 		}
@@ -294,7 +321,7 @@ function parseStoredPackageAppSession(
 			session: {
 				stableUserId: parsed.stableUserId,
 				username: parsed.pkgUsername,
-				...(parsed.frameHost && { frameHost: parsed.frameHost }),
+				...(parsed.frame && { frame: parsed.frame }),
 				...(parsed.credential
 					? { credential: parsed.credential, host: parsed.host }
 					: {}),
@@ -314,16 +341,21 @@ function cookieHeaderHasName(cookieHeader: string, name: string) {
 	})
 }
 
-// Do not rely on every browser understanding Partitioned. Only the Kody
-// wrapper may start a cross-site document load. The app itself can then
-// navigate, fetch assets and submit forms on its own origin.
+/** The first hosted document is loaded by Kody's same-origin wrapper. */
+export function isFrameFromKody(request: Request, env: Env) {
+	return (
+		request.headers.get('Sec-Fetch-Dest') === 'iframe' &&
+		request.headers.get('Referer') === getAppBaseUrl({ env }) + '/'
+	)
+}
+
+// Only the Kody wrapper may start a cross-site document load. The app
+// itself can then navigate, fetch assets and submit forms on its own origin.
 function isFrameVisitRequest(request: Request, env: Env) {
 	const dest = request.headers.get('Sec-Fetch-Dest')
 	if (dest === 'document') return false
 	if (request.headers.get('Sec-Fetch-Site') === 'same-origin') return true
-	if (dest === 'iframe') {
-		return request.headers.get('Referer') === getAppBaseUrl({ env }) + '/'
-	}
+	if (dest === 'iframe') return isFrameFromKody(request, env)
 	// Some WebSocket clients send Origin without Fetch Metadata.
 	return request.headers.get('Origin') === new URL(request.url).origin
 }
@@ -348,9 +380,7 @@ export async function readPackageAppSession(input: {
 	// An ordinary browser session on this host may belong to someone else.
 	const embedded =
 		!cookieHeaderHasName(cookieHeader, appCookieName) ||
-		(input.request.headers.get('Sec-Fetch-Dest') === 'iframe' &&
-			input.request.headers.get('Referer') ===
-				getAppBaseUrl({ env: input.env }) + '/')
+		isFrameFromKody(input.request, input.env)
 	if (
 		embedded &&
 		(!cookieHeaderHasName(cookieHeader, appCookieName + '_frame') ||
@@ -365,11 +395,22 @@ export async function readPackageAppSession(input: {
 		secure,
 		embedded,
 	)
-	return parseStoredPackageAppSession(
+	const parsed = parseStoredPackageAppSession(
 		await appCookie.parse(cookieHeader),
 		now,
 		slug,
-		new URL(input.request.url).host.toLowerCase(),
+		new URL(input.request.url),
 		embedded,
 	)
+	// A tab may have slept through the sign-out message. Check the Kody
+	// session before a still-valid app ticket can authorize the old visitor.
+	if (
+		parsed?.session.frame &&
+		(await isAuthSessionRevoked(input.env.APP_DB, {
+			personId: parsed.session.stableUserId,
+			sessionId: parsed.session.frame.sessionId,
+		}))
+	)
+		return null
+	return parsed
 }

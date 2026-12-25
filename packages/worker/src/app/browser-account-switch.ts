@@ -15,7 +15,7 @@ import {
 	type AuthSession,
 } from '#app/auth-session.ts'
 import {
-	prepareRevokedAuthSessionLookup,
+	isAuthSessionRevoked,
 	revokeAuthSessions,
 } from '#app/auth-session-revocation.ts'
 import {
@@ -28,7 +28,6 @@ import {
 	writeBackgroundAccounts,
 	type BackgroundAccount,
 } from '#app/account-switch-cookies.ts'
-import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { buildUserAvatarUrl } from '#app/community-public.ts'
 import {
 	isSessionInvalidatedByStoredPasswordChange,
@@ -120,9 +119,7 @@ async function isReady(env: Env, entry: BackgroundAccount, user: AccountUser) {
 			issuedAt: entry.issuedAt,
 			storedPasswordChangedAt: user.password_changed_at,
 		}) &&
-		!(await runOnD1Primary(() =>
-			prepareRevokedAuthSessionLookup(env.APP_DB, sessionKey(entry)).first(),
-		))
+		!(await isAuthSessionRevoked(env.APP_DB, sessionKey(entry)))
 	)
 }
 

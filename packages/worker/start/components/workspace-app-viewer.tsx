@@ -294,6 +294,7 @@ function AppWindow({
 					) : null}
 					<iframe
 						key={generation}
+						data-workspace-app-frame
 						title={app.name}
 						src={src}
 						referrerPolicy="no-referrer"

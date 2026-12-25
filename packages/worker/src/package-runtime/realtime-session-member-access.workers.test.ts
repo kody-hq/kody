@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
+import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { readPackageAppSession } from '#app/package-app-session.ts'
 import { revokeApiToken } from '#worker/api-tokens/service.ts'
@@ -176,6 +177,32 @@ test('a member connect without the visit session it was opened from is refused',
 	await prepare(binding)
 	const refused = await connect(binding, 'room', null)
 	expect(refused.response.status).toBe(403)
+})
+
+test('Kody sign-out closes the frame socket at recheck without ending a separate browser visit', async () => {
+	const binding = createBinding()
+	await prepare(binding)
+	const session = visitSessionFor('member')
+	const sessionId = 'a'.repeat(32)
+	const frame = await connect(binding, 'frame', {
+		...session,
+		frameSessionId: sessionId,
+	})
+	const browser = await connect(binding, 'browser', session)
+	expect(frame.response.status).toBe(101)
+	expect(browser.response.status).toBe(101)
+	await revokeAuthSessions(env.APP_DB, [
+		{ personId: session.stableUserId, sessionId },
+	])
+	await inInstance(binding, async (instance) => {
+		await instance.alarm()
+	})
+	await expect(frame.closed).resolves.toEqual({
+		code: 1008,
+		reason: 'access-revoked',
+	})
+	expect(await openFacets(binding)).toEqual(['browser'])
+	browser.socket?.close(1000, 'done')
 })
 
 test('removing a grant closes that member socket at the next recheck while the owner stays connected', async () => {

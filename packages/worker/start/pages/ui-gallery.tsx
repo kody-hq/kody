@@ -3,6 +3,8 @@ import { useState, type ReactNode } from 'react'
 import { parseSessionInfo } from '#client/session.ts'
 import { useAppLauncher } from '../app-launch.ts'
 import { MobileAppTabs } from '../components/mobile-app.tsx'
+import { PackageRepoHeader } from '../components/package-repo-nav.tsx'
+import { WorkspaceAppContext } from '../workspace-layout-context.ts'
 import {
 	AppMenu,
 	WorkspaceAppViewer,
@@ -736,6 +738,11 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'workspace-apps',
 		title: 'Workspace apps',
 		render: () => <GalleryWorkspaceApps />,
+	},
+	{
+		id: 'package-app-links',
+		title: 'Package app links',
+		render: () => <GalleryPackageAppLinks />,
 	},
 	{
 		id: 'workspace-switcher',
@@ -1511,6 +1518,38 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+function GalleryPackageAppLinks() {
+	const launcher = useAppLauncher('gallery-team')
+	return (
+		<>
+			{[launcher.slug, 'gallery-community'].map((username) => {
+				const workspace = username === launcher.slug
+				return (
+					<WorkspaceAppContext.Provider
+						key={username}
+						value={workspace ? launcher : null}
+					>
+						<PackageRepoHeader
+							username={username}
+							kodyId="notes"
+							active="repo"
+							isPrivate={workspace}
+							isListed={!workspace}
+							viewerIsOwner={workspace}
+							viewerCanManage={workspace}
+							repoActions={{
+								fork: null,
+								publishHref: null,
+								packageAppHref: '/@' + username + '/packages/notes/open',
+							}}
+						/>
+					</WorkspaceAppContext.Provider>
+				)
+			})}
+		</>
 	)
 }
 

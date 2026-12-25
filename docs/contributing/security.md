@@ -287,9 +287,16 @@ execute access open in the browser. A rejected frame handoff cannot resume a
 previous visit. The one-use handoff is bound to the frame's exact origin and
 requires an iframe request. The session and fast-path ticket use separate,
 signed `_frame` cookies with `HttpOnly; Secure; SameSite=None; Partitioned`. The
-server also checks the session host and request context. A top-level browser
-visit starts from the normal app link, without a token from the frame. Sign-in
-and consent stay outside the frame.
+exchange then expires the unpartitioned copy of the frame session. Browsers that
+ignore `Partitioned` retain no frame identity. The ordinary browser link still
+works.
+
+The server checks the frame's exact origin, request context and the revocation
+record for the Kody sign-in that opened it, even on a ticket hit. Sign-out
+notifies other tabs to unload active and hidden frames. A sleeping tab that
+misses the notification cannot continue making requests as the signed-out
+person. A top-level visit starts from the normal app link without a token from
+the frame. Sign-in and consent stay outside the frame.
 
 **Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
 `Domain=kody.run` would reach every tenant. Every package-app host response
@@ -371,8 +378,9 @@ enforces:
 
 Member upgrades without a package-app visit session
 [get `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-The DO stores person id, session `issuedAt` and cookie expiry, org handle, app
-slug, and for `appOpenLink` visits credential kind, token id, scopes and profile
+The DO stores person id, session `issuedAt` and cookie expiry, org handle and
+app slug. Embedded visits also carry the Kody sign-in's revocation key. For
+`appOpenLink` visits it stores credential kind, token id, scopes and profile
 chain. Member sockets close with `1008`:
 
 - `session-expired`: the access alarm
@@ -393,9 +401,9 @@ chain. Member sockets close with `1008`:
   [removed member gets no broadcast or emit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
   on apps and previews alike. For hosted apps, the one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
-  the same `authorizePackageAppVisitorForOrg` as HTTP. Within one alarm it
-  shares the app authorization for matching person, app, and credential, while
-  checking each visit's cookie timestamps separately.
+  which also checks for Kody sign-out on each embedded visit. Within one alarm
+  it shares the app authorization for matching person, app, and credential,
+  while checking each visit's cookie timestamps separately.
   [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
   logs and retries later instead of closing.
 
@@ -703,9 +711,9 @@ relitigate them.
   is `revoked_auth_sessions`, so there is no "log out everywhere" beyond a
   password change.
   - Sign-out revokes that session id server-side, so a copied cookie (or a copy
-    renewed under the same id) fails like an invalid one. Derived credentials
-    minted earlier (package-app sessions, open file-collaboration sockets) keep
-    their own short lifetimes.
+    renewed under the same id) fails like an invalid one. Embedded apps check
+    the same revocation record. Separate browser visits to package apps and open
+    file-collaboration sockets keep their own lifetimes.
   - Reset confirmation and `changePassword` revoke every MCP grant, stamp
     `users.password_changed_at`, revoke again, and delete
     `pending_email_changes`; reset also clears TOTP, passkeys and

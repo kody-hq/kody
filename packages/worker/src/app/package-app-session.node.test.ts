@@ -1,8 +1,12 @@
+import { DatabaseSync } from 'node:sqlite'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { createCookie } from 'remix/cookie'
 import { expect, test } from 'vitest'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { revokeAuthSessions } from '#app/auth-session-revocation.ts'
 import {
 	createPackageAppSessionCookie,
 	destroyPackageAppSessionCookie,
@@ -30,9 +34,16 @@ test('ignores unrelated cookies without requiring the package-app cookie secret'
 
 test('a framed visit stays separate, host-bound, and usable only from Kody or the app itself', async () => {
 	resetIsolateState()
-	const env = { ...createTestEnv(), APP_BASE_URL: 'https://kody.test' }
+	using db = new DatabaseSync(':memory:')
+	applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
+	const env = {
+		...createTestEnv(),
+		APP_BASE_URL: 'https://kody.test',
+		APP_DB: createD1FromSqlite(db),
+	}
 	const now = Date.now()
 	const frameHost = 'notes--owner.kody.run'
+	const frame = { origin: 'https://' + frameHost, sessionId: 'a'.repeat(32) }
 	const base = {
 		env,
 		secure: true,
@@ -42,9 +53,9 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 	}
 	const session = { stableUserId, username: 'owner' }
 	const [ordinary] = await createPackageAppSessionCookie({ ...base, session })
-	const [embedded] = await createPackageAppSessionCookie({
+	const [embedded, clearUnpartitioned] = await createPackageAppSessionCookie({
 		...base,
-		session: { ...session, frameHost },
+		session: { ...session, frame },
 	})
 	const pair = embedded!.split(';')[0]!
 	const plain = ordinary!.split(';')[0]!
@@ -53,6 +64,10 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 	expect(embedded).toContain('SameSite=None')
 	expect(embedded).toContain('Partitioned')
 	expect(embedded).toContain('Max-Age=60')
+	expect(clearUnpartitioned?.split('=')[0]).toBe(pair.split('=')[0])
+	expect(clearUnpartitioned).toContain('Max-Age=0')
+	expect(clearUnpartitioned).toContain('SameSite=None')
+	expect(clearUnpartitioned).not.toContain('Partitioned')
 	const fromKody = {
 		'Sec-Fetch-Dest': 'iframe',
 		'Sec-Fetch-Site': 'cross-site',
@@ -78,7 +93,7 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 		fromApp,
 		{ Origin: 'https://' + frameHost },
 	]) {
-		expect((await read(headers))?.session).toEqual({ ...session, frameHost })
+		expect((await read(headers))?.session).toEqual({ ...session, frame })
 	}
 	const rejected: Array<Record<string, string>> = [
 		{},
@@ -94,9 +109,15 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 	expect(await read(fromKody, plain)).toBeNull()
 	expect((await read(fromKody, plain + '; ' + pair))?.session).toEqual({
 		...session,
-		frameHost,
+		frame,
 	})
 	expect((await read(fromApp, plain + '; ' + pair))?.session).toEqual(session)
+	await revokeAuthSessions(env.APP_DB, [
+		{ personId: stableUserId, sessionId: frame.sessionId },
+	])
+	expect(await read(fromApp)).toBeNull()
+	expect(await read(fromKody, plain + '; ' + pair)).toBeNull()
+	expect((await read(fromApp, plain))?.session).toEqual(session)
 	const [cleared] = await destroyPackageAppSessionCookie({
 		...base,
 		embedded: true,

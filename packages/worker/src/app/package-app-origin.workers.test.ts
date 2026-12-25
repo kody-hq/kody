@@ -5,6 +5,7 @@ import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-supp
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { signOutBrowserAccount } from '#app/browser-account-switch.ts'
 import {
 	createPackageCodeRequest,
 	handlePackageAppRequest,
@@ -39,6 +40,7 @@ import {
 	seedPackageAppAccessFixture,
 } from '#worker/test-support/package-app-access-fixture.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
 	ensureRbacTestSchema,
@@ -309,8 +311,11 @@ test('a Kody frame scopes its handoff to one app origin and a partitioned visit'
 	const exchange = await workerFetch(target, { headers: frame })
 	expect(exchange.status).toBe(302)
 	expect(exchange.headers.get('Location')).toBe(ownerDemoAppOrigin + '/')
-	const cookie = exchange.headers.getSetCookie()[0] ?? ''
+	const [cookie = '', clearUnpartitioned] = exchange.headers.getSetCookie()
 	expect(cookie).toMatch(/^__Host-kody_pkg_session_\S+_frame=/)
+	expect(clearUnpartitioned?.split('=')[0]).toBe(cookie.split('=')[0])
+	expect(clearUnpartitioned).not.toContain('Partitioned')
+	expect(clearUnpartitioned).toContain('Max-Age=0')
 	for (const attr of ['HttpOnly', 'Secure', 'SameSite=None', 'Partitioned']) {
 		expect(cookie).toContain(attr)
 	}
@@ -334,20 +339,23 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 		runtime: 'production',
 	})
 	await seedPackageAppAccessFixture()
+	await ensurePackageAppOauthGrantsTable()
+	await ensureUsersTestSchema({ db: env.APP_DB, columns: ['avatar_key'] })
 	const { orgSlug, publicApp, people } = accessFixture
 	const entry = `${appOrigin}/@${orgSlug}/packages/${publicApp.slug}/open?__kody_embed=1`
 	const frame = { 'Sec-Fetch-Dest': 'iframe' }
-	const open = async (email: string) => {
+	const open = async (Cookie: string) => {
 		const wrapper = await workerFetch(entry, {
 			headers: {
 				...frame,
 				'Sec-Fetch-Site': 'same-origin',
-				Cookie: await sessionCookieFor(email),
+				Cookie,
 			},
 		})
 		return wrapper.text()
 	}
 	let cookie = ''
+	let oldFrame: (() => Promise<Response>) | undefined
 	for (const { email } of [people.owner, people.member]) {
 		const person = testStableUserIdFromEmail(email)
 		await approvePackageAppRun(
@@ -355,7 +363,8 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 			personIdFromStored(person),
 			publicApp.id,
 		)
-		const markup = await open(email)
+		const account = await sessionCookieFor(email)
+		const markup = await open(account)
 		const target = new URL(
 			/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(markup)?.[1] ?? '',
 		)
@@ -371,9 +380,31 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 			slug: publicApp.slug,
 		})
 		expect(visit?.session.stableUserId).toBe(person)
+		const frameCookie = cookie
+		const me = () =>
+			workerFetch(new URL('/-/auth/me', target), {
+				headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: frameCookie },
+			})
+		expect(await (await me()).json()).toMatchObject({ userId: person })
+		if (oldFrame) {
+			// An old tab that missed the broadcast must stay signed out even
+			// after the next account has opened the same app.
+			expect((await oldFrame()).status).toBe(401)
+		} else {
+			oldFrame = me
+			await signOutBrowserAccount(
+				new Request(appOrigin, { headers: { Cookie: account } }),
+				env,
+				person,
+				false,
+			)
+			expect((await oldFrame()).status).toBe(401)
+		}
 	}
 	// The collaborator can run a different app in this workspace.
-	const unavailable = await open(people.collaborator.email)
+	const unavailable = await open(
+		await sessionCookieFor(people.collaborator.email),
+	)
 	expect(unavailable).toContain('data-kody-launch="unavailable"')
 	expect(unavailable).not.toContain('<iframe')
 })
@@ -1064,6 +1095,12 @@ test('internet-visible apps serve signed-out visitors anonymously; private apps 
 	expect(publicBody).toContain(publicAppUrl)
 	expect(publicBody).toContain('data-testid="package-app-origin-link"')
 	expect(publicBody).not.toContain(packageAppHandoffQueryParam)
+	const blockedFrame = await workerFetch(publicAppUrl, {
+		headers: { 'Sec-Fetch-Dest': 'iframe', Referer: appOrigin + '/' },
+	})
+	expect(blockedFrame.status).toBe(403)
+	expect(blockedFrame.headers.get('X-Kody-Handoff')).toBe('required')
+	expect(await blockedFrame.text()).toContain('Open in browser')
 	const privateEntry = await workerFetch(
 		`${appOrigin}/@${orgSlug}/packages/${privateApp.slug}`,
 	)

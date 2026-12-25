@@ -9,6 +9,7 @@ import {
 	readParsedAuthSession,
 	rememberedSessionMaxAgeMs,
 } from '#app/auth-session.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 
 const revokedAuthSessionLookupSql =
 	'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ? LIMIT 1'
@@ -20,6 +21,18 @@ export function prepareRevokedAuthSessionLookup(
 	return db
 		.prepare(revokedAuthSessionLookupSql)
 		.bind(input.personId, input.sessionId)
+}
+
+/** Sign-out must be visible even before the local replica catches up. */
+export async function isAuthSessionRevoked(
+	db: D1Database,
+	key: { personId: string; sessionId: string },
+) {
+	return Boolean(
+		await runOnD1Primary(() =>
+			prepareRevokedAuthSessionLookup(db, key).first(),
+		),
+	)
 }
 
 export async function revokeAuthSessions(

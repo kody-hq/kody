@@ -168,6 +168,61 @@ test('apps keep work while switching and remember browser choices only when aske
 	await expect(draft).toBeVisible()
 })
 
+test('signing out in another tab closes both active and hidden apps before the next account signs in', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const first = await seedE2eUser({ username: 'apps-a-' + id })
+	const second = await seedE2eUser({ username: 'apps-b-' + id })
+	await login({ ...first, mode: 'login' })
+	const grid = await hostedApps(page, first.username)
+	await page
+		.getByRole('navigation', { name: 'Workspace sections' })
+		.getByRole('link', { name: 'Apps', exact: true })
+		.click()
+	for (const name of ['Notes', 'Calendar']) {
+		await grid.getByRole('link', { name }).click()
+		await page
+			.frameLocator('main iframe:visible')
+			.getByLabel('Draft')
+			.fill(name)
+		if (name === 'Notes')
+			await page.getByRole('button', { name: 'Back to Apps' }).click()
+	}
+	const frames = page
+		.frames()
+		.filter((frame) => frame.url().includes('__kody_embed=1'))
+	expect(frames).toHaveLength(2)
+	const other = await page.context().newPage()
+	try {
+		await other.goto('/account')
+		await waitForClientHydration(other)
+		await other.getByTestId('account-menu').click()
+		await other
+			.getByTestId('org-switcher-logout')
+			.filter({ visible: true })
+			.click()
+		await other.waitForURL(/\/login(?:\?|$)/, { waitUntil: 'commit' })
+		await expect
+			.poll(() => frames.every((frame) => frame.isDetached()))
+			.toBe(true)
+		await page.waitForURL(/\/login(?:\?|$)/, { waitUntil: 'commit' })
+		const response = await other.request.post('/auth', {
+			data: { email: second.email, password: second.password, mode: 'login' },
+		})
+		expect(response.ok(), await response.text()).toBe(true)
+		await expect(page.locator('iframe[src*="__kody_embed"]')).toHaveCount(0)
+		await page.goto('/account')
+		await expect(page.getByTestId('account-username')).toContainText(
+			second.username,
+		)
+	} finally {
+		await other.close()
+	}
+})
+
 test('reordering pinned apps keeps their launch preferences', async ({
 	page,
 	login,

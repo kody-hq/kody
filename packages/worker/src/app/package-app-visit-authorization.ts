@@ -6,6 +6,7 @@ import type {
 } from '@kody-internal/shared/runtime-worker.ts'
 import { resolvePackageAppOwnerByStableUserId } from '#app/package-app-owner.ts'
 import type { ParsedPackageAppSession } from '#app/package-app-session.ts'
+import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
 import {
 	packageAppSessionCredentialIsLive,
 	visitSessionRequestFor,
@@ -173,6 +174,9 @@ export function packageAppVisitSessionFor(input: {
 		expiresAt: parsed.expiresAt,
 		handle: input.handle,
 		kodyId: input.kodyId,
+		...(parsed.session.frame && {
+			frameSessionId: parsed.session.frame.sessionId,
+		}),
 		credential: parsed.session.credential ?? null,
 	}
 }
@@ -236,6 +240,14 @@ export async function checkPackageAppVisitSession(input: {
 }): Promise<PackageAppVisitSessionStatus> {
 	const { session } = input
 	if (session.expiresAt <= (input.now ?? Date.now())) return 'expired'
+	if (
+		session.frameSessionId &&
+		(await isAuthSessionRevoked(input.env.APP_DB, {
+			personId: session.stableUserId,
+			sessionId: session.frameSessionId,
+		}))
+	)
+		return 'revoked'
 	const authorized = await authorizePackageAppVisitorForOrg(
 		{
 			env: input.env,

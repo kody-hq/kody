@@ -113,6 +113,7 @@ import {
 } from '#app/package-app-visit-authorization.ts'
 import {
 	createPackageAppSessionCookie,
+	isFrameFromKody,
 	readPackageAppSession,
 } from '#app/package-app-session.ts'
 import {
@@ -1059,7 +1060,7 @@ async function handleAppOriginPackageAppPath(input: {
 	}
 
 	const parsedSession = await readParsedAuthSession(request)
-	if (!parsedSession) {
+	if (!parsedSession?.sessionId) {
 		if (embedded) return packageAppFrame(url, 'unavailable')
 		return await redirectToLoginWhenUnauthenticated(request, env)
 	}
@@ -1073,7 +1074,9 @@ async function handleAppOriginPackageAppPath(input: {
 				stableUserId: user.mcpUser.userId,
 				username: packagePath.username,
 				kodyId: handoffKodyId,
-				...(embedded && { frameOrigin: target.origin }),
+				...(embedded && {
+					frame: { origin: target.origin, sessionId: parsedSession.sessionId },
+				}),
 			},
 			sessionExpiresAt: getAuthSessionExpiresAtMs({
 				rememberMe: parsedSession.session.rememberMe,
@@ -1673,7 +1676,7 @@ async function servePackageAppForSession(input: {
 					session: {
 						stableUserId: claims.stableUserId,
 						username: claims.username,
-						...(claims.frameOrigin && { frameHost: url.host }),
+						...(claims.frame && { frame: claims.frame }),
 					},
 					slug: packagePath.kodyId,
 					secure: isSecureRequest(request),
@@ -1685,10 +1688,20 @@ async function servePackageAppForSession(input: {
 	}
 
 	// A rejected frame launch must never resume an earlier account's visit.
-	if (
-		handoffToken !== null &&
-		request.headers.get('Sec-Fetch-Dest') === 'iframe'
-	) {
+	const rejectedFrame =
+		handoffToken !== null && request.headers.get('Sec-Fetch-Dest') === 'iframe'
+	const parsedSession = rejectedFrame
+		? null
+		: await pushServerTiming(serverTiming, 'appSession', () =>
+				readPackageAppSession({
+					request,
+					env,
+					slug: packagePath.kodyId,
+				}),
+			)
+	// If the browser blocked the frame cookie, offer the browser link even
+	// when the public app could otherwise open anonymously.
+	if (rejectedFrame || (!parsedSession && isFrameFromKody(request, env))) {
 		return createPackageAppSessionRequiredResponse({
 			env,
 			request,
@@ -1698,7 +1711,7 @@ async function servePackageAppForSession(input: {
 				packagePath,
 				url,
 			}),
-			handoffPresented: true,
+			handoffPresented: rejectedFrame,
 		})
 	}
 
@@ -1709,13 +1722,6 @@ async function servePackageAppForSession(input: {
 	const servedRequest = url.searchParams.has(packageAppHandoffQueryParam)
 		? new Request(withoutHandoffToken(url), request)
 		: request
-	const parsedSession = await pushServerTiming(serverTiming, 'appSession', () =>
-		readPackageAppSession({
-			request,
-			env,
-			slug: packagePath.kodyId,
-		}),
-	)
 	const secure = isSecureRequest(request)
 	// An agent's session is checked live on every request: a ticket carries
 	// no credential, and profile grants and token scopes can change any time.
@@ -1731,7 +1737,7 @@ async function servePackageAppForSession(input: {
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
 				},
-				embedded: Boolean(parsedSession.session.frameHost),
+				embedded: Boolean(parsedSession.session.frame),
 				secure,
 			}),
 		)
@@ -1823,7 +1829,7 @@ async function servePackageAppForSession(input: {
 			host: url.host,
 			slug: packagePath.kodyId,
 			sessionIssuedAt: authorized.sessionIssuedAt,
-			embedded: Boolean(parsedSession?.session.frameHost),
+			embedded: Boolean(parsedSession?.session.frame),
 			grant: {
 				owner: authorized.owner,
 				visitor: authorized.visitor,

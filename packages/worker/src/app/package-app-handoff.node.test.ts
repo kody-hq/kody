@@ -63,10 +63,11 @@ test('normal and framed handoffs are distinct and a frame must match its verifie
 	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
 	const env = createTestEnv()
 	const frameOrigin = 'https://notes.example.org'
+	const frame = { origin: frameOrigin, sessionId: 'a'.repeat(32) }
 	const regular = await mintToken(env)
 	const framed = await createPackageAppHandoffToken({
 		env,
-		claims: { ...claims, frameOrigin },
+		claims: { ...claims, frame },
 		sessionExpiresAt,
 	})
 	const consume = (token: string, frameOrigin?: string) =>
@@ -81,7 +82,7 @@ test('normal and framed handoffs are distinct and a frame must match its verifie
 	expect(await consume(regular)).toEqual(consumed)
 	expect(await consume(framed, frameOrigin)).toEqual({
 		...consumed,
-		frameOrigin,
+		frame,
 	})
 	expect(await consume(framed, frameOrigin)).toBeNull()
 })

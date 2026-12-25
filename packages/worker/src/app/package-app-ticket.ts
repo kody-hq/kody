@@ -21,7 +21,8 @@ import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-s
  *
  * After one full access check, the package-app origin mints this ticket as a
  * host-only cookie. While it is valid, requests for that app are authorized
- * by verifying its HMAC signature alone: no storage read. It carries what
+ * by verifying its HMAC signature. Embedded sessions also check the parent
+ * sign-in's revocation record before using a ticket. The ticket carries what
  * serving needs (org owner, visitor role) plus the org `access_epoch` it was
  * minted at, so the refresh after expiry can reuse a cached decision only
  * when the epoch has not moved.
