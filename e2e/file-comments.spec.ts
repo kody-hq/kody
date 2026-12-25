@@ -164,6 +164,7 @@ test('mentions, retry drafts, reply, resolve, undo, and filters work with the ke
 	await expect(reply).toHaveValue('@kent Thanks, confirmed.')
 	await reply.press('ControlOrMeta+Enter')
 	await expect(reply).toHaveValue('')
+	await expect(reply).toBeFocused()
 	await expect(
 		page.getByRole('article', { name: 'Comment by jane' }),
 	).toContainText('Thanks, confirmed.')
@@ -237,11 +238,24 @@ test('failed edits stay editable and explicit cancel discards the edit draft', a
 	await expect(page.getByRole('alert')).toContainText('Connection lost')
 	await expect(edit).toHaveValue('Revised invitation review.')
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-	await page
-		.getByRole('button', { name: 'Actions for comment by jane', exact: true })
-		.click()
+	const actions = page.getByRole('button', {
+		name: 'Actions for comment by jane',
+		exact: true,
+	})
+	await expect(actions).toBeFocused()
+	await actions.click()
 	await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
 	await expect(edit).toHaveValue('Invitation reviewed.')
+	await edit.fill('Final invitation review.')
+	await edit.press('ControlOrMeta+Enter')
+	await expect(
+		page.getByText('Final invitation review.', { exact: true }),
+	).toBeVisible()
+	await expect(actions).toBeFocused()
+	await actions.press('Escape')
+	await expect(
+		page.getByRole('complementary', { name: 'File comments' }),
+	).toHaveCount(0)
 })
 
 test('mobile comments stay inside the viewport and expose accessible controls', async ({
@@ -280,6 +294,35 @@ test('mobile comments stay inside the viewport and expose accessible controls', 
 			(item) => item.impact === 'critical' || item.impact === 'serious',
 		),
 	).toEqual([])
+})
+
+test('a long link in one comment does not push discussion rows out of the panel', async ({
+	page,
+}) => {
+	await page.goto('https://comments.test/')
+	await page.getByRole('button', { name: 'Comments', exact: true }).click()
+	await page.getByRole('button', { name: 'Add a comment' }).click()
+	const link = `https://example.com/${'launchreviewnotes'.repeat(12)}`
+	await page
+		.getByRole('textbox', { name: 'New comment', exact: true })
+		.fill(link)
+	await page.getByRole('button', { name: 'Post comment', exact: true }).click()
+	await expect(
+		page.getByRole('textbox', { name: 'Reply to discussion' }),
+	).toBeFocused()
+	await page.getByRole('button', { name: 'All discussions' }).click()
+	const panel = page.getByRole('complementary', { name: 'File comments' })
+	const rows = panel.getByRole('button', { name: /^Open discussion by/ })
+	await expect(rows).toHaveCount(2)
+	const edge = await panel.evaluate(
+		(element) => element.getBoundingClientRect().right,
+	)
+	for (const row of await rows.all()) {
+		expect(
+			await row.evaluate((element) => element.getBoundingClientRect().right),
+		).toBeLessThanOrEqual(edge)
+		await expect(row.locator('time')).toBeInViewport()
+	}
 })
 
 test('the block picker searches descriptions and inserts the highlighted block with Enter', async ({

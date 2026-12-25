@@ -125,7 +125,9 @@ The package page tabs are **Repo** (details), **Files**, and **Settings**
 `master`), a SHA, or another branch. `HEAD` and leftover `/files` URLs 301 to
 `/tree/{defaultBranch}` (`main` when lookup misses). Private packages use the
 same tree URL; unauthenticated visitors get 404. Owner settings are
-`/@handle/:name/settings`. The package home (Repo tab) renders the README.
+`/@handle/:name/settings`. The Repo tab renders the README when there is one.
+Otherwise it shows “This package has no README yet.” For a repository without a
+package, the empty state says “This repository has no README yet.”
 
 The catalog defaults to **Best**. **Newest** orders by last community publish.
 **Featured** is editorial placement only — not a safety badge. There is no

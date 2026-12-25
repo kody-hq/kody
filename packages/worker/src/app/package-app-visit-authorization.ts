@@ -16,6 +16,7 @@ import {
 	type AppVisitAuthorization,
 } from '#worker/app-visit/authorize.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
 
 /**
@@ -174,6 +175,47 @@ export function packageAppVisitSessionFor(input: {
 		kodyId: input.kodyId,
 		credential: parsed.session.credential ?? null,
 	}
+}
+
+const inFlightAssetAuthorizations =
+	createPromiseLruCacheByBinding<AuthorizedPackageAppServe>({
+		retainSettled: false,
+		// Joiners share the owner's answer, including an overload error it
+		// already retried. Only an ended owner request hands the read over.
+		retryInFlightRejection: 'ended-request',
+	})
+
+/**
+ * {@link authorizePackageAppVisitorForOrg} for a static `/_assets` read. One
+ * page load asks for many assets at once and each needs the same decision, so
+ * concurrent reads of one visit session share a single access check. The
+ * credential itself is read for every request, so a check that began
+ * while a token was live never admits a read made after its revocation. Nothing is kept after the check
+ * settles.
+ */
+export async function authorizePackageAppAssetVisitorForOrg(
+	input: Parameters<typeof authorizePackageAppVisitorForOrg>[0],
+): Promise<AuthorizedPackageAppServe> {
+	const [credentialIsLive, authorized] = await Promise.all([
+		input.credential
+			? packageAppSessionCredentialIsLive({
+					env: input.env,
+					stableUserId: input.stableUserId,
+					credential: input.credential,
+				})
+			: true,
+		inFlightAssetAuthorizations.for(input.env.APP_DB).getOrCreate({
+			cacheKey: JSON.stringify([
+				input.stableUserId,
+				input.issuedAt,
+				input.handle,
+				input.kodyId ?? null,
+				input.credential ?? null,
+			]),
+			create: () => authorizePackageAppVisitorForOrg(input),
+		}),
+	])
+	return credentialIsLive ? authorized : { kind: 'session-required' }
 }
 
 export type PackageAppVisitSessionStatus = 'live' | 'expired' | 'revoked'

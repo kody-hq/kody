@@ -2,6 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 import {
 	getRequest,
+	getResponseHeaders,
 	setResponseHeader,
 	setResponseStatus,
 } from '@tanstack/react-start/server'
@@ -83,9 +84,10 @@ export const decidePackageAppOauthConsent = createServerFn({ method: 'POST' })
 					'Authorization decisions must return a protocol response',
 				)
 			// The device result page shows the decision only to the browser holding
-			// this one-time cookie.
-			const cookies = result.headers.getSetCookie()
-			if (cookies.length) setResponseHeader('Set-Cookie', cookies)
+			// this one-time cookie. Append it: the response may already renew the
+			// session, and `setResponseHeader` would drop that cookie.
+			for (const cookie of result.headers.getSetCookie())
+				getResponseHeaders().append('Set-Cookie', cookie)
 			const location = result.headers.get('Location')
 			if (location) throw redirect({ href: location, reloadDocument: true })
 			throw new Error(await result.text())

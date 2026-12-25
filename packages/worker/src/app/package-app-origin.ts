@@ -102,6 +102,7 @@ import {
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import {
+	authorizePackageAppAssetVisitorForOrg,
 	authorizePackageAppVisitorForOrg,
 	packageAppVisitSessionFor,
 	type AuthorizedPackageAppServe,
@@ -131,6 +132,7 @@ import {
 	logPackageAppAccessEvent,
 	logSampledPackageAppTicketAllow,
 } from '#app/package-app-access-decision.ts'
+import { parsePackageAppAssetRequestPath } from '#worker/package-runtime/package-app-assets.ts'
 import {
 	maybeHandleLegacyPackageAppSubdomainMount,
 	recordPackageAppLegacyMountHit,
@@ -1709,9 +1711,15 @@ async function servePackageAppForSession(input: {
 			})
 		}
 	}
+	const isAssetRead =
+		(request.method === 'GET' || request.method === 'HEAD') &&
+		parsePackageAppAssetRequestPath(packagePath.restPath) !== null
+	const authorizeVisitor = isAssetRead
+		? authorizePackageAppAssetVisitorForOrg
+		: authorizePackageAppVisitorForOrg
 	const authorized: AuthorizedPackageAppServe = parsedSession
 		? await pushServerTiming(serverTiming, 'owner', () =>
-				authorizePackageAppVisitorForOrg({
+				authorizeVisitor({
 					env,
 					stableUserId: parsedSession.session.stableUserId,
 					issuedAt: parsedSession.issuedAt,
