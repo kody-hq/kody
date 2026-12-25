@@ -93,16 +93,15 @@ test('Business shows the same job in the app and the agent', async ({
 	const example = article.locator('#in-action')
 	const report = example.getByRole('tabpanel')
 	await expect(report).toContainText('Missing PO')
+	await expect(async () => {
+		await example.getByRole('button', { name: 'Audits' }).click()
+		await expect(report).toContainText('No permit', { timeout: 1_000 })
+	}).toPass({ timeout: 10_000 })
+	await example.getByRole('button', { name: 'Invoicing' }).click()
+	await expect(report).toContainText('Missing PO')
+
 	const appTab = example.getByRole('tab', { name: 'App' })
-	await expect
-		.poll(
-			() =>
-				appTab.evaluate((node) =>
-					Object.keys(node).some((key) => key.startsWith('__reactProps$')),
-				),
-			{ message: 'Business example tabs failed to hydrate before ArrowRight' },
-		)
-		.toBe(true)
+	await appTab.focus()
 	await appTab.press('ArrowRight')
 	await expect(report).toHaveAccessibleName('AI agent')
 	await expect(report).toContainText('waiting for a purchase order')
