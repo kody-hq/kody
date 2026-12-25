@@ -90,6 +90,11 @@ adb install -r android/app/build/outputs/apk/store/debug/app-store-debug.apk
 `packages/mobile` is outside the root workspaces, and CI doesn't build it yet.
 `e2e/mobile-app.spec.ts` covers the page's side of the bridge.
 
+To check Android frame navigation, open a hosted app that shows previews in
+iframes using a web URL, `srcdoc`, a `blob:` URL and a `data:` URL. All four
+should render inside Kody. **Open in browser** should open the app in the
+phone's browser.
+
 ## Kody Beta
 
 Kody Beta is its own app, `codes.kody.mobile.beta`, so it installs beside Kody.
