@@ -447,7 +447,7 @@ export function pageRail(input: {
 	// Prefer the session role when the org is listed. Collaborators keep
 	// `null`. When the list is stale on a team URL, use member-shaped links
 	// (Settings/Members/Teams/Grants/Collaborators, no Billing) so chrome
-	// stays on the URL org without inventing Owner-only Billing.
+	// stays on the URL org without assuming a role that shows billing links.
 	const role =
 		org !== undefined
 			? org.role
@@ -749,8 +749,7 @@ export function IdValue(props: {
 					</span>
 				)}
 			</code>
-			{/* Icon first: the id sits right beside it, and the label names
-			    which id it takes for screen readers and the hover hint. */}
+			{/* The icon follows the ID; the label names what it copies. */}
 			<CopyTextButton
 				value={props.value}
 				iconOnly
