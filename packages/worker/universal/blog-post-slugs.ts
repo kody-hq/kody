@@ -66,6 +66,7 @@ export const blogPostSlugs = [
 	'kody-weekly-2026-12-04',
 	'kody-weekly-2026-12-11',
 	'kody-weekly-2026-12-18',
+	'kody-weekly-2026-12-25',
 	'least-privilege-for-ai-agents',
 	'mcp-security-checklist-for-engineering-managers',
 	'openclaw-2-needs-a-home',
