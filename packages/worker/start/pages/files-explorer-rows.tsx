@@ -85,7 +85,9 @@ function WindowedRows<Row extends ExplorerRow>({
 			),
 	})
 
-	// Apps & Packages sits above the rows and grows when it opens or loads.
+	// Apps & Packages sits above the rows and grows when it opens or loads. A
+	// search can also move the rows without resizing the nav, so the row count
+	// re-measures too.
 	useLayoutMeasure(() => {
 		const nav = list.current?.closest('nav')
 		if (!nav) return
@@ -104,7 +106,7 @@ function WindowedRows<Row extends ExplorerRow>({
 		const observer = new ResizeObserver(measure)
 		observer.observe(nav)
 		return () => observer.disconnect()
-	}, [])
+	}, [rows.length])
 
 	const rowId = (target: EventTarget) =>
 		(target as Element).closest<HTMLElement>('[data-workspace-item]')?.dataset
