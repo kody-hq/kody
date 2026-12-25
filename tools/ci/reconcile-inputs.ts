@@ -31,7 +31,7 @@ export async function resourceInputHash(
 	const config = lane === 'origin' ? 'worker' : 'jobs-worker'
 	const files = [
 		`packages/${config}/wrangler.jsonc`,
-		'package-lock.json',
+		'pnpm-lock.yaml',
 		'tools/ci/reconcile-inputs.ts',
 		'tools/check-origin-production-exports.ts',
 		'tools/ci/production-resources.ts',

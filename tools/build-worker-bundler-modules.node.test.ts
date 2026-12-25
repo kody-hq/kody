@@ -29,7 +29,7 @@ test('both compiler builds fail closed when the upstream pin or loader changes',
 	const source = await readFile(
 		path.join(
 			repoRoot,
-			'node_modules/@cloudflare/worker-bundler/dist/typescript.js',
+			'packages/worker/node_modules/@cloudflare/worker-bundler/dist/typescript.js',
 		),
 		'utf8',
 	)

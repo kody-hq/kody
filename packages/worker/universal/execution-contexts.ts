@@ -131,7 +131,7 @@ export type ExecutionContextMachineAccess = {
 	canGrant: boolean
 	capabilities: Array<ExecutionContextMachineAccessEntry>
 	/** The viewer's own active profiles in this org. */
-	profiles: Array<{ id: string; name: string }>
+	profiles: Array<{ id: string; name: string; parentProfileId: string | null }>
 }
 
 export const machineAccessKindLabels: Record<

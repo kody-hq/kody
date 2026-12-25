@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@kody-internal/shared": "file:../../shared",
+    "@kody-internal/shared": "workspace:*",
     "remix": "3.0.0"
   }
 }

@@ -103,9 +103,9 @@ values are ignored).
   `https://{username}.<apex>/{leaf}/...`; the apex only redirects. Production
   returns `500` when it is missing, invalid, equal to or same-site with
   `APP_BASE_URL`; never falls back inline. Preview and tests leave it unset and
-  serve inline at `/@{username}/packages/*`. Local `npm run dev` ignores origins
-  it cannot serve; set `http://packages.localhost:<port>` in `.env` to test two
-  origins. Routes and DNS:
+  serve inline at `/@{username}/packages/*`. Local `pnpm run dev` ignores
+  origins it cannot serve; set `http://packages.localhost:<port>` in `.env` to
+  test two origins. Routes and DNS:
   [setup manifest](./setup-manifest.md#package-app-domain).
 - `PACKAGE_APP_PATH_MOUNT_CUTOVER_AT`: ISO time after which the path address
   `308`s every method to `https://{leaf}--{username}.<apex>/...`. Profile-owned
@@ -241,9 +241,9 @@ for saved secrets in D1. [Rotation](./secret-rotation.md).
   Package code uses saved secrets instead.
 - `CLOUDFLARE_ACCOUNT_ID`: var matching the token's account; the mock uses it to
   partition state.
-- `CLOUDFLARE_API_BASE_URL`: default `https://api.cloudflare.com`. `npm run dev`
-  points it at the mock (which also serves Artifacts `repos`, `tokens`, `fork`)
-  unless `SKIP_CLOUDFLARE_MOCK=1`.
+- `CLOUDFLARE_API_BASE_URL`: default `https://api.cloudflare.com`.
+  `pnpm run dev` points it at the mock (which also serves Artifacts `repos`,
+  `tokens`, `fork`) unless `SKIP_CLOUDFLARE_MOCK=1`.
 - `CLOUDFLARE_API_SOURCE_SNAPSHOTS`: `true` only against a local stand-in that
   returns whole trees; production and previews read `BUNDLE_ARTIFACTS_KV`.
 - `CLOUDFLARE_ARTIFACTS_API_TOKEN`: previews with real `ARTIFACTS` but a mocked

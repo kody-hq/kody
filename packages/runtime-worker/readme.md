@@ -19,7 +19,7 @@ entry module is typechecked and tested through the `worker` Nx project.
   config by
   [`tools/ci/runtime-worker-config.ts`](../../tools/ci/runtime-worker-config.ts).
 - HTTP health: `GET /__runtime/health`.
-- Build check: `npm run runtime:build` (part of `npm run validate`).
+- Build check: `pnpm run runtime:build` (part of `pnpm run validate`).
 - Deploys/previews: see `.github/workflows/deploy.yml` and `preview.yml`.
 - Production Durable Object ownership: see the
   [migration runbook](../../docs/contributing/architecture/runtime-worker-migration-runbook.md).

@@ -20,12 +20,12 @@ an optional **May break packages** heading). Describe the system as it works
 today (“Kody stores…”, “The manifest rejects…”) instead of narrating a rollout
 (“Kody now stores…”, “We no longer accept…”).
 
-Run `npm run docs:check` before pushing a docs change. It runs the docs checkers
-(temporal language, decision-record numbers, markdown file refs, hosted-execute
-guidance, agent text, and mermaid syntax) and names each failing member. Lint
-covers docs too: `kody-custom/no-oversized-guide-section` keeps official guide
-sections inside the search response budget. `npm run validate` runs all of
-these; [Repo health](./repo-health.md) and
+Run `pnpm run docs:check` before pushing a docs change. It runs the docs
+checkers (temporal language, decision-record numbers, markdown file refs,
+hosted-execute guidance, agent text, and mermaid syntax) and names each failing
+member. Lint covers docs too: `kody-custom/no-oversized-guide-section` keeps
+official guide sections inside the search response budget. `pnpm run validate`
+runs all of these; [Repo health](./repo-health.md) and
 [Oxlint JS plugins](./oxlint-js-plugins.md) describe the other checkers and
 budgets.
 
@@ -55,7 +55,7 @@ avoid. Keep entry pages short and link to detail (progressive disclosure) so a
 reader loads only what the task needs.
 
 **Prefer a checker over a should-list.** Constraints that lint, TypeScript, or
-`npm run validate` can reject belong in those tools. Contributing docs describe
+`pnpm run validate` can reject belong in those tools. Contributing docs describe
 how the system works and point at the check. They do not ask agents or humans to
 remember a rule the repo can enforce. When a pattern needs control-flow or
 interprocedural reasoning a cheap checker cannot do, describe the failure mode

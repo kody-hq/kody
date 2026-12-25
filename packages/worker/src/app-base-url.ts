@@ -45,7 +45,7 @@ function isLocallyServableHostname(hostname: string) {
  * and can never receive the owner's `kody_session` cookie. Preview, tests, and
  * E2E may leave it unset and keep the path-based same-origin behavior.
  *
- * `npm run dev` runs against the **production** Wrangler environment, so the
+ * `pnpm run dev` runs against the **production** Wrangler environment, so the
  * committed production value reaches local dev too. A local server cannot serve
  * the real package-app domain, so local dev only honors an origin it can
  * actually answer on (`localhost`, `127.0.0.1`, `*.localhost`) — set

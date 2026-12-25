@@ -25,10 +25,16 @@ type ProfileGrantItem = {
 	href: string | null
 }
 
-export type ProfileItem = {
+/** What a list needs so its profiles can be shown as a tree. */
+export type ProfileHierarchyItem = {
 	id: string
 	name: string
 	parentProfileId: string | null
+	/** Omitted when the list holds only active profiles. */
+	status?: ProfileStatus
+}
+
+export type ProfileItem = ProfileHierarchyItem & {
 	actingUserId: string
 	/** Username of the person the profile acts for, when known. */
 	actingHandle: string | null
@@ -80,13 +86,15 @@ export type ProfileGrantOption = {
 	permissions: Array<string>
 }
 
-export type ProfileTreeNode = {
-	profile: ProfileItem
+export type ProfileTreeNode<
+	Profile extends ProfileHierarchyItem = ProfileItem,
+> = {
+	profile: Profile
 	/** 1-based level in the visible tree (equals `depth` unless detached). */
 	level: number
 	/** The parent is not in this list (another person's, or purged). */
 	detached: boolean
-	children: Array<ProfileTreeNode>
+	children: Array<ProfileTreeNode<Profile>>
 }
 
 const statusOrder: Record<ProfileStatus, number> = {
@@ -96,9 +104,9 @@ const statusOrder: Record<ProfileStatus, number> = {
 	revoked: 3,
 }
 
-function compareProfiles(a: ProfileItem, b: ProfileItem) {
+function compareProfiles(a: ProfileHierarchyItem, b: ProfileHierarchyItem) {
 	return (
-		statusOrder[a.status] - statusOrder[b.status] ||
+		statusOrder[a.status ?? 'active'] - statusOrder[b.status ?? 'active'] ||
 		a.name.localeCompare(b.name) ||
 		a.id.localeCompare(b.id)
 	)
@@ -109,12 +117,12 @@ function compareProfiles(a: ProfileItem, b: ProfileItem) {
  * whose parent is not in the list becomes a detached root, so nothing the
  * capability returned is hidden.
  */
-export function buildProfileTree(
-	profiles: ReadonlyArray<ProfileItem>,
-): Array<ProfileTreeNode> {
+export function buildProfileTree<Profile extends ProfileHierarchyItem>(
+	profiles: ReadonlyArray<Profile>,
+): Array<ProfileTreeNode<Profile>> {
 	const byId = new Map(profiles.map((profile) => [profile.id, profile]))
-	const childrenOf = new Map<string, Array<ProfileItem>>()
-	const roots: Array<ProfileItem> = []
+	const childrenOf = new Map<string, Array<Profile>>()
+	const roots: Array<Profile> = []
 	for (const profile of profiles) {
 		const parentId = profile.parentProfileId
 		if (parentId && byId.has(parentId) && parentId !== profile.id) {
@@ -126,7 +134,7 @@ export function buildProfileTree(
 		}
 	}
 	const seen = new Set<string>()
-	function node(profile: ProfileItem, level: number): ProfileTreeNode {
+	function node(profile: Profile, level: number): ProfileTreeNode<Profile> {
 		seen.add(profile.id)
 		const children = (childrenOf.get(profile.id) ?? [])
 			.filter((child) => !seen.has(child.id))
@@ -149,11 +157,13 @@ export function buildProfileTree(
 
 /** Depth-first ids of rows a tree shows, skipping collapsed subtrees. */
 export function visibleTreeIds(
-	tree: ReadonlyArray<ProfileTreeNode>,
+	tree: ReadonlyArray<ProfileTreeNode<ProfileHierarchyItem>>,
 	collapsed: ReadonlySet<string>,
 ): Array<string> {
 	const ids: Array<string> = []
-	const walk = (nodes: ReadonlyArray<ProfileTreeNode>) => {
+	const walk = (
+		nodes: ReadonlyArray<ProfileTreeNode<ProfileHierarchyItem>>,
+	) => {
 		for (const entry of nodes) {
 			ids.push(entry.profile.id)
 			if (!collapsed.has(entry.profile.id)) walk(entry.children)
@@ -163,10 +173,10 @@ export function visibleTreeIds(
 	return ids
 }
 
-export function findTreeNode(
-	tree: ReadonlyArray<ProfileTreeNode>,
+export function findTreeNode<Profile extends ProfileHierarchyItem>(
+	tree: ReadonlyArray<ProfileTreeNode<Profile>>,
 	id: string,
-): ProfileTreeNode | null {
+): ProfileTreeNode<Profile> | null {
 	for (const entry of tree) {
 		if (entry.profile.id === id) return entry
 		const found = findTreeNode(entry.children, id)
@@ -175,8 +185,56 @@ export function findTreeNode(
 	return null
 }
 
+/** Ids above a profile, root first. Empty for a root or an unknown id. */
+export function ancestorIds(
+	tree: ReadonlyArray<ProfileTreeNode<ProfileHierarchyItem>>,
+	id: string,
+): Array<string> {
+	for (const entry of tree) {
+		if (findTreeNode(entry.children, id))
+			return [entry.profile.id, ...ancestorIds(entry.children, id)]
+	}
+	return []
+}
+
+/** The matching profiles plus every ancestor, so a match keeps its place. */
+export function filterProfileTree<Profile extends ProfileHierarchyItem>(
+	tree: ReadonlyArray<ProfileTreeNode<Profile>>,
+	matches: (profile: Profile) => boolean,
+): Array<ProfileTreeNode<Profile>> {
+	return tree.flatMap((entry) => {
+		const children = filterProfileTree(entry.children, matches)
+		return children.length || matches(entry.profile)
+			? [{ ...entry, children }]
+			: []
+	})
+}
+
+/** Pickers with more rows than this start collapsed. */
+export const profileTreeExpandAllLimit = 12
+
+/**
+ * Collapsed ids a picker starts with: none for a short list, otherwise every
+ * branch except the path to the selected profile.
+ */
+export function initialCollapsedProfiles(
+	tree: ReadonlyArray<ProfileTreeNode<ProfileHierarchyItem>>,
+	selectedId: string,
+): Set<string> {
+	const ids = visibleTreeIds(tree, new Set())
+	if (ids.length <= profileTreeExpandAllLimit) return new Set()
+	const path = new Set(ancestorIds(tree, selectedId))
+	return new Set(
+		ids.filter(
+			(id) => !path.has(id) && findTreeNode(tree, id)!.children.length > 0,
+		),
+	)
+}
+
 /** Every profile below this node, nearest first. */
-export function descendantCount(node: ProfileTreeNode): number {
+export function descendantCount(
+	node: ProfileTreeNode<ProfileHierarchyItem>,
+): number {
 	return node.children.reduce(
 		(total, child) => total + 1 + descendantCount(child),
 		0,

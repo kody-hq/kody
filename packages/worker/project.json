@@ -7,26 +7,26 @@
 		"dev": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run dev"
+				"command": "pnpm run dev"
 			}
 		},
 		"dev-client": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run dev:client"
+				"command": "pnpm run dev:client"
 			}
 		},
 		"dev-worker": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run dev:worker"
+				"command": "pnpm run dev:worker"
 			}
 		},
 		"build": {
 			"executor": "nx:run-commands",
 			"cache": false,
 			"options": {
-				"command": "npm run build"
+				"command": "pnpm run build"
 			}
 		},
 		"typecheck": {
@@ -122,7 +122,7 @@
 				"{workspaceRoot}/tools/control-kody/playwright-browsers.ts"
 			],
 			"options": {
-				"command": "npm run test:e2e:ensure"
+				"command": "pnpm run test:e2e:ensure"
 			}
 		},
 		"test-mcp": {
@@ -147,37 +147,37 @@
 		"deploy": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run deploy"
+				"command": "pnpm run deploy"
 			}
 		},
 		"migrate-local": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run migrate:local"
+				"command": "pnpm run migrate:local"
 			}
 		},
 		"migrate-e2e": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run migrate:e2e"
+				"command": "pnpm run migrate:e2e"
 			}
 		},
 		"preview": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run preview"
+				"command": "pnpm run preview"
 			}
 		},
 		"preview-e2e": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run preview:e2e"
+				"command": "pnpm run preview:e2e"
 			}
 		},
 		"generate-types": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run generate-types"
+				"command": "pnpm run generate-types"
 			}
 		}
 	},

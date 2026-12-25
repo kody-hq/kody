@@ -36,7 +36,7 @@ runs:
         }
         probe() {
           DESKTOP_SIGNIN_PUBLISHED_SOURCE="$1" \
-            npx --no-install vitest run --project node-unit-threads \
+            pnpm exec vitest run --project node-unit-threads \
             packages/worker/start/desktop-signin-contract.node.test.ts
         }
         source="$(latest_source)"

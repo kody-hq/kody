@@ -1,7 +1,7 @@
-diff --git a/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.d.ts b/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.d.ts
+diff --git a/dist/oauth-provider.d.ts b/dist/oauth-provider.d.ts
 index b450880..d5d75c5 100644
---- a/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.d.ts
-+++ b/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.d.ts
+--- a/dist/oauth-provider.d.ts
++++ b/dist/oauth-provider.d.ts
 @@ -1112,6 +1112,31 @@ interface OAuthProviderOptions<Env = Cloudflare.Env> {
     * Defaults to false.
     */
@@ -34,10 +34,10 @@ index b450880..d5d75c5 100644
    /**
     * Prefix for the cookies the consent and upstream helpers set (`<prefix>consent`,
     * `<prefix>upstream`, `<prefix>approvals`). Must start with `__Host-`, which keeps them
-diff --git a/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js b/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js
+diff --git a/dist/oauth-provider.js b/dist/oauth-provider.js
 index 5ff842d..1723691 100644
---- a/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js
-+++ b/node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js
+--- a/dist/oauth-provider.js
++++ b/dist/oauth-provider.js
 @@ -637,6 +637,16 @@ function validateClientIdentifierUrl(clientId) {
  		if (decodedSegment === "." || decodedSegment === "..") throw new Error("Client Identifier URL must not contain dot path segments");
  	}

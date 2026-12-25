@@ -16,7 +16,7 @@ Kody.
 ## Measure
 
 ```bash
-npm run site-perf -- --url https://kody.codes/ --json
+pnpm run site-perf --url https://kody.codes/ --json
 ```
 
 [`tools/site-perf/collect.ts`](../../tools/site-perf/collect.ts) fetches the
@@ -118,7 +118,7 @@ on production and the collector agrees.
 
 `sameOriginJsBytes` is also enforced as a CI gate on every PR by
 [`tools/site-perf/check-client-entry-budget.ts`](../../tools/site-perf/check-client-entry-budget.ts)
-inside `npm run worker-startup-bundles:check`, checking the largest homepage JS
+inside `pnpm run worker-startup-bundles:check`, checking the largest homepage JS
 chunk (`__root__` and `/`) from the production Vite build and naming the largest
 contributing modules on failure.
 

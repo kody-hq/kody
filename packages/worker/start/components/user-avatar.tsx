@@ -34,8 +34,8 @@ export type UserAvatarProps = {
 	 */
 	variant?: 'plain' | 'well' | 'tile'
 	/**
-	 * Two letters instead of one when there is no photo. Organization tiles
-	 * sit in a column of similar shapes: Overland is OV, Lynxx is LY.
+	 * Use up to two letters or numbers when there is no photo.
+	 * Organization tiles sit in a column of similar shapes: Overland is OV.
 	 */
 	twoLetters?: boolean
 }
@@ -91,9 +91,9 @@ function splitGraphemes(text: string) {
 }
 
 /**
- * Avatar initials, by whole graphemes so accents and emoji stay intact. One
- * initial is the first character of the name. Two are the first two letters
- * or digits, which tells organization tiles apart: Overland is OV.
+ * Use the first grapheme of the trimmed name, or up to two letter or number
+ * graphemes for a tile. Without Intl.Segmenter, the fallback keeps combining
+ * marks with their base but can split compound emoji.
  */
 export function avatarInitials(name: string, count: 1 | 2) {
 	const text = name.trim().normalize('NFC')

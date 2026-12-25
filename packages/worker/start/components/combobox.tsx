@@ -6,7 +6,7 @@ import {
 	type ComboboxOption,
 } from './combobox-field.tsx'
 import { SelectCombobox } from './select-combobox.tsx'
-import { spacing } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { getSelectControlCss } from '#universal/styles/style-primitives.ts'
 import { renderIcon } from './icon.tsx'
 import {
@@ -16,6 +16,17 @@ import {
 } from './overlay-styles.ts'
 
 export type { ComboboxOption } from './combobox-field.tsx'
+
+const optionLabelCss = { flex: 1, minWidth: 0 } as const
+const optionDescriptionCss = {
+	flexShrink: 0,
+	maxWidth: '45%',
+	overflow: 'hidden',
+	textOverflow: 'ellipsis',
+	whiteSpace: 'nowrap',
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+} as const
 
 type ComboboxProps = ComboboxFieldProps & {
 	/** Typed text, so callers can offer an option built from it. */
@@ -81,7 +92,14 @@ export function Combobox(props: ComboboxProps) {
 										{props.optionsStatus}
 									</div>
 								) : null}
-								<BaseCombobox.Empty css={{ padding: spacing.sm }}>
+								<BaseCombobox.Empty
+									css={{
+										padding: spacing.sm,
+										// Stays mounted to announce "No results"; takes no room
+										// while there are results.
+										'&:empty': { padding: 0 },
+									}}
+								>
 									No results
 								</BaseCombobox.Empty>
 								<BaseCombobox.List>
@@ -96,7 +114,12 @@ export function Combobox(props: ComboboxProps) {
 													{renderIcon('check', { size: '1rem' })}
 												</BaseCombobox.ItemIndicator>
 											</span>
-											{option.label}
+											<span css={optionLabelCss}>{option.label}</span>
+											{option.description ? (
+												<span css={optionDescriptionCss}>
+													{option.description}
+												</span>
+											) : null}
 										</BaseCombobox.Item>
 									)}
 								</BaseCombobox.List>

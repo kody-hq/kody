@@ -7,7 +7,7 @@ see [Web app performance](../app-performance.md).
 
 ```bash
 curl -s -o /dev/null -D - https://kody.codes/<path> | grep -i server-timing
-npm run site-perf -- --url https://kody.codes/ --json
+pnpm run site-perf --url https://kody.codes/ --json
 ```
 
 `ssr` is the time the Worker spent rendering. The
