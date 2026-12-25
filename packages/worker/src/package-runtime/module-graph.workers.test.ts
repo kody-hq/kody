@@ -812,7 +812,7 @@ export const label = 'double'`,
 			// expired, in the opposite order: each module is built again, in an
 			// isolate that has built the others.
 			await runSql(
-				`DELETE FROM feature_flags WHERE key = 'execute-warm-bundler-pool'`,
+				`UPDATE feature_flags SET enabled = 1 WHERE key = 'execute-warm-bundler-pool'`,
 			)
 			vi.setSystemTime(Date.now() + 6 * 60_000)
 			isolateNames.length = 0

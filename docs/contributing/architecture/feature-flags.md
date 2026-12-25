@@ -147,18 +147,37 @@ subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
   for the window or almost none subscribe. Enable for members with
   `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
 
-**`execute-warm-bundler-pool`** (default **on**; this is the off switch). Hosted
-`execute` builds a module that imports a saved or npm package on one of
-`executeBundlePoolSize` build instances kept per org
-(`package-runtime/isolated-execute-bundle.ts`), so new source reaches a bundler
-that has already started. Off: every build runs on the instance named for its
-source. Evaluated with `isFeatureEnabledForAnonymousOrg` against the request org
-(global switch, rollout percent bucketed by org, org override; no user override
-or audience), read at most once per org every 30 seconds in each isolate. A
-failed read means off. Turn it off with
-`adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: false })`, or
-for one org with `adminFeatureFlagOrgOverride`. Judge it by the `bundle` entry
-of execute's `serverTiming` for calls with new source.
+**`execute-warm-bundler-pool`** (default **off**). Hosted `execute` builds a
+module that imports a saved or npm package on one of `executeBundlePoolSize`
+build instances kept per org (`package-runtime/isolated-execute-bundle.ts`), so
+new source reaches a bundler that has already started. Off: every build runs on
+the instance named for its source, with the same instance names and calls as
+before the pool existed.
+
+It is evaluated with `isOrgRoutingFeatureEnabled` against the request org, in
+this order, and audience and user overrides never apply:
+
+1. Global row off → off for every org, org overrides included.
+2. Org override → its value.
+3. Global row on → on, or the rollout percent bucketed by org.
+4. No global row → off.
+
+The result is read at most once per org every 30 seconds in each isolate. A
+failed read, or one slower than 2 seconds, means off.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: false })`.
+  Within 30 seconds every new build in every org runs on the instance named for
+  its source, whatever org overrides exist. A build already running on a pool
+  instance is not stopped: it finishes there and answers its caller, and the
+  instance gets no further builds.
+
+To dogfood again after a rollback, set the global row on with
+`rolloutPercent: 0`, which leaves only org overrides on. Judge the pool by the
+`bundle` entry of execute's `serverTiming` for calls with new source.
 
 ## Success metrics
 

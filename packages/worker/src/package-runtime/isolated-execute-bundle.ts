@@ -11,12 +11,14 @@
  * That request is refused with a message that points at `execute --local`,
  * which bundles on the caller's machine.
  *
- * Builds try a small per-org pool of instances first, because a new instance
- * pays the bundler's start-up on its first build and most execute source is
- * new. A pool instance runs one build at a time and refuses a second, which
- * then runs on the instance named for its source, as every build did before
- * the pool. So two builds never share an isolate through the pool, and a
- * build the pool's isolate could not hold is tried again where it is alone.
+ * With the `execute-warm-bundler-pool` flag on for the org, a build tries a
+ * small per-org pool of instances first, because a new instance pays the
+ * bundler's start-up on its first build and most execute source is new. A
+ * pool instance admits a build only while its isolate runs no other build,
+ * and stays busy until that build has settled, however long that takes. A
+ * build the pool does not take (busy, reset, an error, or an instance that
+ * does not answer in the pool's protocol) runs on the instance named for its
+ * source, as every build does with the flag off.
  */
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import {
@@ -33,7 +35,7 @@ import {
 } from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { executeWarmBundlerPoolFlagKey } from '#universal/feature-flags/registry.ts'
-import { isFeatureEnabledForAnonymousOrg } from '#worker/feature-flags/service.ts'
+import { isOrgRoutingFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import {
 	collectLiteralImportSpecifiers,
@@ -43,6 +45,7 @@ import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import { buildKodyModuleBundle } from './module-graph.ts'
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import {
+	isDeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -60,22 +63,38 @@ export type IsolatedExecuteBundleRequest = {
 	sourceFiles: Record<string, string>
 	/** Caller identity; the isolate recomputes its permissions from it. */
 	request: RequestContext | null
-	/**
-	 * Pool instances only: answer `busy` without building when this isolate
-	 * is already running a build.
-	 */
-	refuseWhenBusy?: true
 }
 
 export type IsolatedExecuteBundleOutcome =
 	| { ok: true; bundle: RuntimeBundle }
 	| { ok: false; name: string; message: string; callerError: boolean }
-	| { ok: false; busy: true }
+
+/**
+ * Marks an answer as coming from code that admits one build at a time. The
+ * caller uses a pool instance's answer only when it carries this value.
+ */
+const executeBundlePoolProtocol = 'execute-bundle-pool-1'
+
+/** A pool instance's answer: it ran the build, or refused it without building. */
+export type PooledExecuteBundleReply =
+	| { pool: typeof executeBundlePoolProtocol; busy: true }
+	| {
+			pool: typeof executeBundlePoolProtocol
+			busy: false
+			outcome: IsolatedExecuteBundleOutcome
+	  }
 
 type IsolatedExecuteBundleStub = {
 	buildIsolatedExecuteBundle(
 		input: IsolatedExecuteBundleRequest,
 	): Promise<IsolatedExecuteBundleOutcome>
+	/**
+	 * Not on a `RepoSession` that predates the pool, so such an instance
+	 * rejects the call and never runs a pool build without the busy check.
+	 */
+	buildPooledExecuteBundle(
+		input: IsolatedExecuteBundleRequest,
+	): Promise<unknown>
 }
 
 /**
@@ -121,38 +140,25 @@ export async function buildExecuteModuleBundle(input: {
 		sourceFiles: input.sourceFiles,
 		request: input.request,
 	}
-	let outcome: IsolatedExecuteBundleOutcome | null = null
-	if (await executeWarmBundlerPoolEnabled(input.env, ownerId)) {
-		// In order, so one caller's builds keep reaching the first instance:
-		// its bundler stays started and it holds the bundle cache of a repeat.
-		for (let slot = 0; slot < executeBundlePoolSize; slot += 1) {
-			try {
-				outcome = await callIsolatedExecuteBundle(
-					input.env,
-					`isolated-execute-bundle-pool-${ownerId}-${slot}`,
-					{ ...request, refuseWhenBusy: true },
-				)
-			} catch (error) {
-				// The pool's isolate keeps what earlier builds left in memory, so
-				// a reset there does not show this build is too large. Only the
-				// build on its own instance decides that.
-				if (!isIsolateResourceLimitReset(error)) throw error
-				outcome = null
-				break
-			}
-			if (outcome.ok || !('busy' in outcome)) break
-		}
-	}
-	if (outcome === null || (!outcome.ok && 'busy' in outcome)) {
+	let outcome = (await executeWarmBundlerPoolEnabled(input.env, ownerId))
+		? await buildOnExecuteBundlePool(input.env, ownerId, request)
+		: null
+	if (outcome === null) {
 		// One org-namespaced instance per source keeps the build out of the
 		// calling isolate, and a repeat of the same module reaches the instance
 		// whose isolate already holds its bundle cache. The instance never
 		// touches its storage.
 		try {
-			outcome = await callIsolatedExecuteBundle(
+			const stub = isolatedExecuteBundleStub(
 				input.env,
 				await isolatedExecuteBundleInstanceName(ownerId, input.sourceFiles),
-				request,
+			)
+			outcome = await withDeadline(
+				{
+					label: 'stub.build_isolated_execute_bundle',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => stub.buildIsolatedExecuteBundle(request),
 			)
 		} catch (error) {
 			if (isIsolateResourceLimitReset(error)) {
@@ -162,14 +168,95 @@ export async function buildExecuteModuleBundle(input: {
 		}
 	}
 	if (outcome.ok) return outcome.bundle
-	if ('busy' in outcome) {
-		throw new Error('The execute bundle isolate refused a build it must run.')
-	}
 	const error = outcome.callerError
 		? new McpCallerError(outcome.message)
 		: new Error(outcome.message)
 	error.name = outcome.name
 	throw error
+}
+
+/**
+ * The build's outcome from a pool instance, or null when the pool did not
+ * take it and it must run on the instance named for its source.
+ */
+async function buildOnExecuteBundlePool(
+	env: Env,
+	ownerId: OwnerId,
+	request: IsolatedExecuteBundleRequest,
+): Promise<IsolatedExecuteBundleOutcome | null> {
+	// In order, so one caller's builds keep reaching the first instance: its
+	// bundler stays started and it holds the bundle cache of a repeat.
+	for (let slot = 0; slot < executeBundlePoolSize; slot += 1) {
+		let answer: unknown
+		try {
+			const stub = isolatedExecuteBundleStub(
+				env,
+				`isolated-execute-bundle-pool-${ownerId}-${slot}`,
+			)
+			// The label and time allowed for a build on its own instance, so a
+			// build that runs out of time fails the same way from either.
+			answer = await withDeadline(
+				{
+					label: 'stub.build_isolated_execute_bundle',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => stub.buildPooledExecuteBundle(request),
+			)
+		} catch (error) {
+			// The build ran for the whole deadline. The instance named for its
+			// source allows the same time, so the caller gets this failure now.
+			if (isDeadlineExceededError(error)) throw error
+			// A reset here does not show this build is too large, because the
+			// pool's isolate keeps what earlier builds left in memory. An
+			// instance still on code from before the pool rejects the call. Any
+			// other failure is the pool's too. Only the build on its own
+			// instance decides what the caller is told.
+			if (!isIsolateResourceLimitReset(error)) {
+				console.warn('execute-bundle-pool-call-failed', {
+					slot,
+					error: getErrorMessage(error),
+				})
+			}
+			return null
+		}
+		const reply = readPooledExecuteBundleReply(answer)
+		if (reply === null) {
+			console.warn('execute-bundle-pool-unexpected-reply', { slot })
+			return null
+		}
+		if (!reply.busy) return reply.outcome
+	}
+	return null
+}
+
+/** Null unless `answer` is a complete reply in the pool's protocol. */
+function readPooledExecuteBundleReply(
+	answer: unknown,
+): PooledExecuteBundleReply | null {
+	if (!isRecord(answer) || answer.pool !== executeBundlePoolProtocol) {
+		return null
+	}
+	if (answer.busy === true) {
+		return { pool: executeBundlePoolProtocol, busy: true }
+	}
+	const outcome = answer.outcome
+	if (answer.busy !== false || !isRecord(outcome)) return null
+	if (outcome.ok === true && isRecord(outcome.bundle)) {
+		return answer as PooledExecuteBundleReply
+	}
+	if (
+		outcome.ok === false &&
+		typeof outcome.name === 'string' &&
+		typeof outcome.message === 'string' &&
+		typeof outcome.callerError === 'boolean'
+	) {
+		return answer as PooledExecuteBundleReply
+	}
+	return null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null
 }
 
 function isIsolateResourceLimitReset(error: unknown) {
@@ -179,21 +266,10 @@ function isIsolateResourceLimitReset(error: unknown) {
 	)
 }
 
-async function callIsolatedExecuteBundle(
-	env: Env,
-	instanceName: string,
-	request: IsolatedExecuteBundleRequest,
-) {
-	const stub = env.REPO_SESSION.get(
+function isolatedExecuteBundleStub(env: Env, instanceName: string) {
+	return env.REPO_SESSION.get(
 		env.REPO_SESSION.idFromName(instanceName),
 	) as unknown as IsolatedExecuteBundleStub
-	return await withDeadline(
-		{
-			label: 'stub.build_isolated_execute_bundle',
-			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-		},
-		() => stub.buildIsolatedExecuteBundle(request),
-	)
 }
 
 /** `RepoSession` name for one org's build of one set of source files. */
@@ -215,25 +291,35 @@ async function isolatedExecuteBundleInstanceName(
 export const executeBundlePoolSize = 2
 
 const poolFlagTtlMs = 30_000
+const poolFlagReadTimeoutMs = 2_000
 const poolFlagCacheLimit = 2_000
 const poolFlagCache = new Map<string, { enabled: boolean; expiresAt: number }>()
 
 /**
- * The pool's off switch, read at most once per org every 30 seconds in each
- * isolate. Off, or a failed read, builds every module on the instance named
- * for its source.
+ * Whether this org's builds try the pool, read at most once per org every 30
+ * seconds in each isolate. Off, a failed read, or a read that takes longer
+ * than `poolFlagReadTimeoutMs` builds every module on the instance named for
+ * its source. A global row that is off turns the pool off for every org.
  */
 async function executeWarmBundlerPoolEnabled(env: Env, ownerId: OwnerId) {
 	const now = Date.now()
 	const cached = poolFlagCache.get(ownerId)
 	if (cached && now < cached.expiresAt) return cached.enabled
 	let enabled = false
-	if (env.APP_DB) {
+	const db = env.APP_DB
+	if (db) {
 		try {
-			enabled = await isFeatureEnabledForAnonymousOrg(
-				env.APP_DB,
-				executeWarmBundlerPoolFlagKey,
-				ownerId,
+			enabled = await withDeadline(
+				{
+					label: 'd1.execute_warm_bundler_pool_flag',
+					timeoutMs: poolFlagReadTimeoutMs,
+				},
+				() =>
+					isOrgRoutingFeatureEnabled(
+						db,
+						executeWarmBundlerPoolFlagKey,
+						ownerId,
+					),
 			)
 		} catch (error) {
 			// A database created without migrations (a test or preview database)
@@ -252,43 +338,75 @@ async function executeWarmBundlerPoolEnabled(env: Env, ownerId: OwnerId) {
 }
 
 /**
- * Start times of the builds running in this isolate. A build its caller has
- * stopped waiting for no longer counts, so one that never settles cannot
- * keep a pool instance refusing work.
+ * The build side of one isolate. `buildsRunning` counts every build that has
+ * started here and not yet settled, whichever instance it runs for, because
+ * instances of one class can share an isolate. No timer lowers it: a build
+ * that never settles keeps the isolate refusing pool builds until the isolate
+ * is replaced, and those builds run on the instances named for their source.
  */
-let activeBuildStarts: Array<number> = []
+export function createExecuteBundleBuildIsolate() {
+	let buildsRunning = 0
+
+	async function build(
+		env: Env,
+		request: IsolatedExecuteBundleRequest,
+	): Promise<IsolatedExecuteBundleOutcome> {
+		// Before the first await, so admission below never sees a stale count.
+		buildsRunning += 1
+		try {
+			const bundle = await runWithRequestPermissions(
+				{ env, request: request.request },
+				() => buildAdHocExecuteBundle(env, request),
+			)
+			return { ok: true, bundle }
+		} catch (error) {
+			// Error classes do not survive the RPC boundary; carry what callers read.
+			return {
+				ok: false,
+				name: error instanceof Error ? error.name : 'Error',
+				message: getErrorMessage(error),
+				callerError: isMcpCallerError(error),
+			}
+		} finally {
+			buildsRunning -= 1
+		}
+	}
+
+	return {
+		build,
+		/** Runs the build only when this isolate runs no other; else `busy`. */
+		async buildPooled(
+			env: Env,
+			request: IsolatedExecuteBundleRequest,
+		): Promise<PooledExecuteBundleReply> {
+			if (buildsRunning > 0) {
+				return { pool: executeBundlePoolProtocol, busy: true }
+			}
+			return {
+				pool: executeBundlePoolProtocol,
+				busy: false,
+				outcome: await build(env, request),
+			}
+		},
+	}
+}
+
+const thisIsolate = createExecuteBundleBuildIsolate()
 
 /** The isolate side of {@link buildExecuteModuleBundle}. Runs in `RepoSession`. */
 export async function runIsolatedExecuteBundleBuild(
 	env: Env,
 	request: IsolatedExecuteBundleRequest,
 ): Promise<IsolatedExecuteBundleOutcome> {
-	const now = Date.now()
-	activeBuildStarts = activeBuildStarts.filter(
-		(startedAt) => now - startedAt < outboundTimeoutMs.durableObjectLongWork,
-	)
-	if (request.refuseWhenBusy && activeBuildStarts.length > 0) {
-		return { ok: false, busy: true }
-	}
-	activeBuildStarts.push(now)
-	try {
-		const bundle = await runWithRequestPermissions(
-			{ env, request: request.request },
-			() => buildAdHocExecuteBundle(env, request),
-		)
-		return { ok: true, bundle }
-	} catch (error) {
-		// Error classes do not survive the RPC boundary; carry what callers read.
-		return {
-			ok: false,
-			name: error instanceof Error ? error.name : 'Error',
-			message: getErrorMessage(error),
-			callerError: isMcpCallerError(error),
-		}
-	} finally {
-		const index = activeBuildStarts.indexOf(now)
-		if (index !== -1) activeBuildStarts.splice(index, 1)
-	}
+	return await thisIsolate.build(env, request)
+}
+
+/** The pool instance side of {@link buildExecuteModuleBundle}. Runs in `RepoSession`. */
+export async function runPooledExecuteBundleBuild(
+	env: Env,
+	request: IsolatedExecuteBundleRequest,
+): Promise<PooledExecuteBundleReply> {
+	return await thisIsolate.buildPooled(env, request)
 }
 
 async function buildAdHocExecuteBundle(
