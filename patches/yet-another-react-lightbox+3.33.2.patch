@@ -1,0 +1,34 @@
+diff --git a/node_modules/yet-another-react-lightbox/dist/index.js b/node_modules/yet-another-react-lightbox/dist/index.js
+--- a/node_modules/yet-another-react-lightbox/dist/index.js
++++ b/node_modules/yet-another-react-lightbox/dist/index.js
+@@ -637,7 +637,8 @@
+     const notifySubscribers = React.useCallback((type, event) => {
+         var _a;
+         (_a = subscribers[type]) === null || _a === void 0 ? void 0 : _a.forEach((listener) => {
+-            if (!event.isPropagationStopped())
++            // Redact dispatches native DOM events, which are never pooled.
++            if (!(event.isPropagationStopped?.() ?? event.cancelBubble))
+                 listener(event);
+         });
+     }, [subscribers]);
+@@ -827,7 +828,7 @@
+     }, []);
+     const addPointer = React.useCallback((event) => {
+         clearPointer(event);
+-        event.persist();
++        event.persist?.();
+         pointers.current.push(event);
+     }, [clearPointer]);
+     const lookupPointer = React.useCallback((event) => pointers.current.find(({ pointerId }) => event.pointerId === pointerId), []);
+diff --git a/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js b/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js
+--- a/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js
++++ b/node_modules/yet-another-react-lightbox/dist/plugins/zoom/index.js
+@@ -226,7 +226,7 @@
+     }, []);
+     const replacePointer = React.useCallback((event) => {
+         clearPointer(event);
+-        event.persist();
++        event.persist?.();
+         activePointers.current.push(event);
+     }, [clearPointer]);
+     const onPointerDown = useEventCallback((event) => {
