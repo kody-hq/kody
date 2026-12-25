@@ -1,3 +1,4 @@
+import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
@@ -10,6 +11,9 @@ import {
 } from '#worker/community/icon-fit.ts'
 import {
 	getPlatformOauthAppBySlug,
+	renamePlatformOauthApp,
+	upsertPlatformOauthApp,
+	type PlatformOauthAppSaveInput,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
@@ -141,6 +145,78 @@ async function sha256Hex(bytes: Uint8Array) {
 	return toHex(new Uint8Array(digest))
 }
 
+async function preparePlatformLogo(input: {
+	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
+	slug: string
+	sourceBytes: Uint8Array | null
+}) {
+	let nextKey: string | null = null
+	let nextContentType: PlatformOauthAppLogoContentType | null = null
+	if (input.sourceBytes) {
+		const processed = await processPlatformOauthAppLogo(
+			input.sourceBytes,
+			input.env.IMAGES,
+		)
+		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
+		nextKey = `${platformOauthAppLogoR2KeyPrefix}${input.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
+		nextContentType = processed.contentType
+		await withDeadline(
+			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.env.COMMUNITY_ASSETS.put(nextKey!, processed.bytes, {
+					httpMetadata: {
+						contentType: processed.contentType,
+						cacheControl: platformOauthAppLogoCacheControl,
+					},
+					customMetadata: iconFitCustomMetadata({
+						platformAppSlug: input.slug,
+						contentHash,
+					}),
+				}),
+		)
+	}
+
+	return { logoKey: nextKey, logoContentType: nextContentType }
+}
+
+/**
+ * The admin UI and capability share this write. A logo is immutable and
+ * content-addressed. Finish its upload before changing enrollment, then
+ * commit the registration, any rename, and its logo reference together.
+ */
+export async function savePlatformOauthAppWithLogo(input: {
+	db: D1Database
+	env: Pick<Env, 'SECRET_STORE_KEY' | 'COMMUNITY_ASSETS' | 'IMAGES'>
+	app: PlatformOauthAppSaveInput
+	newSlug?: string | null
+	sourceBytes?: Uint8Array | null
+}) {
+	const { db, env, app, newSlug, sourceBytes } = input
+	let previousKey: string | null = null
+	const prepareLogo =
+		sourceBytes === undefined
+			? undefined
+			: async (slug: string, previous: string | null) => {
+					previousKey = previous
+					return preparePlatformLogo({ env, slug, sourceBytes })
+				}
+	const saved =
+		newSlug &&
+		canonicalIntegrationName(newSlug) !== canonicalIntegrationName(app.slug)
+			? await renamePlatformOauthApp({
+					db,
+					env,
+					slug: app.slug,
+					newSlug,
+					edit: app,
+					prepareLogo,
+				})
+			: await upsertPlatformOauthApp({ db, env, app, prepareLogo })
+	if (previousKey && previousKey !== saved.logoKey)
+		await deletePlatformOauthAppLogoAsset({ env, logoKey: previousKey })
+	return saved
+}
+
 /**
  * Upload (sourceBytes) or clear (null) the operator logo for a platform app.
  * Assets are operator-owned like the app row itself: content-hashed keys in
@@ -170,32 +246,8 @@ export async function setPlatformOauthAppLogo(input: {
 	}
 	const previousKey = app.logoKey
 
-	let nextKey: string | null = null
-	let nextContentType: PlatformOauthAppLogoContentType | null = null
-	if (input.sourceBytes) {
-		const processed = await processPlatformOauthAppLogo(
-			input.sourceBytes,
-			input.env.IMAGES,
-		)
-		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
-		nextKey = `${platformOauthAppLogoR2KeyPrefix}${app.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
-		nextContentType = processed.contentType
-		await withDeadline(
-			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
-			() =>
-				input.env.COMMUNITY_ASSETS.put(nextKey!, processed.bytes, {
-					httpMetadata: {
-						contentType: processed.contentType,
-						cacheControl: platformOauthAppLogoCacheControl,
-					},
-					customMetadata: iconFitCustomMetadata({
-						platformAppSlug: app.slug,
-						contentHash,
-					}),
-				}),
-		)
-	}
-
+	const { logoKey: nextKey, logoContentType: nextContentType } =
+		await preparePlatformLogo({ ...input, slug: app.slug })
 	const casLogoKey = input.replaceLogoKey !== undefined
 	const updated = await input.db
 		.prepare(
