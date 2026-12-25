@@ -1,3 +1,4 @@
+import * as fnv1a from '@kody-internal/shared/fnv1a.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	CAPABILITY_EMBEDDING_BATCH_SIZE,
@@ -8,6 +9,8 @@ import {
 	deterministicEmbedding,
 	embedTextsForVectorize,
 } from './embedding.ts'
+
+vi.mock('@kody-internal/shared/fnv1a.ts', { spy: true })
 
 function embeddingRow(seed: number) {
 	return Array.from(
@@ -184,4 +187,55 @@ test('createTextEmbeddingCache embeds each distinct text once and shares the pen
 	expect(texts).toEqual([['summarize inbox threads'], ['draft an email']])
 	expect(first).toEqual(again)
 	expect(first).not.toEqual(other)
+})
+
+/** The original formula: hash the whole text again for every dimension. */
+function rehashedEmbedding(text: string, dimensions: number) {
+	const normalized = text.toLowerCase().trim()
+	const values = Array.from({ length: dimensions }, (_, index) => {
+		let hash = 2_166_136_261
+		for (const unit of `${normalized}:${index}`.split('')) {
+			hash = Math.imul(hash ^ unit.charCodeAt(0), 16_777_619)
+		}
+		return (hash >>> 0) / 2 ** 32 - 0.5
+	})
+	const norm = Math.sqrt(values.reduce((sum, value) => sum + value * value, 0))
+	return values.map((value) => value / (norm || 1))
+}
+
+test.each([
+	['empty', ''],
+	['only whitespace', ' \n\t\u00a0 '],
+	['mixed case with outer whitespace', '  List Open Issues\n'],
+	['text that ends like a dimension suffix', 'server:12:3'],
+	['accents', 'Déjà Vu ÅNGSTRÖM'],
+	['lowercasing that changes length', 'İSTANBUL ΟΔΟΣ'],
+	['surrogate pairs', '東京 😀 👩‍💻'],
+	['lone surrogates', '\ud83d middle \ude00'],
+	['null and highest code units', '\u0000 a \uffff'],
+	['long text', 'Create an issue in the tracker. 😀\n'.repeat(300)],
+])('deterministic embedding keeps its exact values: %s', (_name, text) => {
+	expect(deterministicEmbedding(text)).toEqual(
+		rehashedEmbedding(text, CAPABILITY_EMBEDDING_DIMENSIONS),
+	)
+	for (const dimensions of [0, 1, 11]) {
+		expect(deterministicEmbedding(text, dimensions)).toEqual(
+			rehashedEmbedding(text, dimensions),
+		)
+	}
+})
+
+test('deterministic embedding hashes the text once, not once per dimension', () => {
+	const hash = vi.mocked(fnv1a.fnv1a32)
+	hash.mockClear()
+	const text = 'x'.repeat(10_000)
+
+	deterministicEmbedding(text)
+
+	const hashedLength = hash.mock.calls.reduce(
+		(total, [input]) => total + input.length,
+		0,
+	)
+	expect(hashedLength).toBeGreaterThanOrEqual(text.length)
+	expect(hashedLength).toBeLessThan(text.length * 2)
 })
