@@ -706,7 +706,8 @@ test('the live grant check finds the same orgs as the all_grants view', async ()
 			('org-room', 'room', 'r', 'room', 'owner', NULL, '${now}', NULL),
 			('org-room-gone', 'room', 'r', 'room', 'owner', NULL, '${now}', '${now}'),
 			('org-direct', 'room', 'r', 'direct', 'owner', '${viewer}', '${now}', NULL),
-			('org-direct-other', 'room', 'r', 'direct', 'owner', 'someone', '${now}', NULL);
+			('org-direct-other', 'room', 'r', 'direct', 'owner', 'someone', '${now}', NULL),
+			('org-chat-in-grants-live', 'room', 'r', 'room', 'owner', NULL, '${now}', NULL);
 	`)
 	const grant = (
 		org: string,
@@ -790,6 +791,8 @@ test('the live grant check finds the same orgs as the all_grants view', async ()
 	})
 	// A chat row in the general table is outside the view.
 	grant('org-chat-in-grants', { type: 'chat', resource: 'room' })
+	// The same with a live room: only the arm's own filter keeps it out.
+	grant('org-chat-in-grants-live', { type: 'chat', resource: 'room' })
 	insertOrg.run('org-empty', 'org-empty', now, now)
 
 	const liveGrant = liveGrantForPersonSql('o.id', viewer)
