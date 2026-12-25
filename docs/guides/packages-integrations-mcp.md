@@ -76,9 +76,10 @@ Changing a listing does not change a saved connection.
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.
 
-If you already added the address, choose **Open server** to manage it. If a
-different address uses the same name, choose **Choose another name**. Confirm
-the prefilled address and leave the bearer token empty.
+If an existing connection matches the address and requested permissions, choose
+**Open server** to manage it. If the name is already taken, Kody shows an unused
+name for the new connection. Check the name and address before choosing **Add
+server**. Your existing connection stays unchanged.
 
 - [Jira and Confluence](/account/mcp-servers/new?name=atlassian&url=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp).
   Choose the site. For a lookup, clear **Write** and **Search**, expand **Read**
