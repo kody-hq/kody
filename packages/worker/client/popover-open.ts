@@ -30,5 +30,14 @@ export function dismissOpenPopoverPanel(panel: Element | null) {
 export function showPopoverPanel(panel: Element | null) {
 	if (!panel || typeof (panel as HTMLElement).showPopover !== 'function') return
 	const element = panel as HTMLElement
-	element.showPopover()
+	if (isPopoverOpen(element)) return
+	try {
+		element.showPopover()
+	} catch (error) {
+		// Early Popover builds (Chrome 110-113) may not match ':popover-open', so
+		// an already-open panel can slip past the check above.
+		if (error instanceof DOMException && error.name === 'InvalidStateError')
+			return
+		throw error
+	}
 }
