@@ -947,7 +947,7 @@ export async function routeExecute(input: {
 				`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
 				'execution_context_lost',
 			),
-			metadata: ran,
+			metadata: metadata(row, false),
 		})
 		let cancelling: Promise<unknown> | null = null
 		const onAbort = () => {

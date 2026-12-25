@@ -710,3 +710,48 @@ test('routeExecute notifies onRoutingUpdate when a run is queued on an offline c
 		},
 	])
 })
+
+test('routeExecute reports lost outcome and later attempts when fallback after an unstarted loss is exhausted', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_alpha' })
+	insertContext(sqlite, { id: 'ec_beta' })
+	setChain(sqlite, operator, ['ec_alpha', 'ec_beta'])
+	const sessions = {
+		idFromName: (ecid: string) => ecid,
+		get: (ecid: string) =>
+			ecid === 'ec_alpha'
+				? {
+						dispatch: async () => ({ outcome: 'committed' }),
+						awaitResult: async () => ({ state: 'lost', mayHaveStarted: false }),
+						recordLostRun: async () => {},
+					}
+				: {
+						dispatch: async () => ({ outcome: 'offline' }),
+					},
+	}
+	const outcome = await routeExecute({
+		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
+		request: {
+			userId: operator,
+			handle: operator,
+			orgId,
+			orgSlug: 'acme',
+			scopes: null,
+			credentialKind: 'session',
+		},
+		args: { chain: ['ec_alpha', 'ec_beta'] },
+		runId: 'run_lost_exhausted',
+		runRecord: null,
+		code: 'export default async () => 1',
+		params: {},
+		credentials: null,
+		apiUrl: 'https://kody.test',
+		waitMs: 60_000,
+	})
+	expect(outcome.kind).toBe('ran')
+	if (outcome.kind !== 'ran') return
+	expect(outcome.metadata.attempts).toEqual([
+		{ target: 'ec_alpha', name: 'ec_alpha', outcome: 'lost' },
+		{ target: 'ec_beta', name: 'ec_beta', outcome: 'offline' },
+	])
+})
