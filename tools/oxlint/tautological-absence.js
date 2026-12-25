@@ -3,7 +3,9 @@ import path from 'node:path'
 import { cwd as processCwd } from 'node:process'
 
 const skipDirectoryNames = new Set([
+	// Typechecking and Nx replace these trees while lint reads source.
 	'.generated',
+	'.nx',
 	'.git',
 	'.tmp',
 	'.wrangler',

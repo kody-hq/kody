@@ -42,22 +42,29 @@ export function DocsConnectRoute({
 						Connect a provider
 					</h1>
 					<p data-rise style={{ '--rise': '2' } as CSSProperties}>
-						How to connect Discord, GitHub, Google, Notion, Origin, Salesforce,
-						Slack, or Spotify to Kody. Each walkthrough is verified against the
-						real console. Append <code>.md</code> to hand it to your agent.
+						Start with{' '}
+						<SiteLink href="/connect/oauth">Connect an account</SiteLink>. For
+						built-in services, sign in and approve the permissions you need. You
+						can skip the developer console and client credentials.
 					</p>
 					<p data-rise style={{ '--rise': '3' } as CSSProperties}>
-						Provider not listed? Follow{' '}
-						<SiteLink href={docHref('integration-bootstrap')}>
-							Integration bootstrap
-						</SiteLink>{' '}
-						and{' '}
-						<SiteLink href={docHref('oauth')}>
-							OAuth (bring your own app)
+						You can also{' '}
+						<SiteLink
+							href={`${docHref('packages-integrations-mcp')}#connect-a-hosted-mcp-server`}
+						>
+							connect a provider's hosted tools
 						</SiteLink>
-						, or store a key with{' '}
+						,{' '}
+						<SiteLink href={docHref('oauth')}>
+							register your own OAuth app
+						</SiteLink>
+						,{' '}
 						<SiteLink href={docHref('secret-backed-integration')}>
-							Secret-backed integrations
+							use an API key
+						</SiteLink>{' '}
+						or{' '}
+						<SiteLink href={docHref('integration-bootstrap')}>
+							test a connection
 						</SiteLink>
 						.
 					</p>

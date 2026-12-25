@@ -92,7 +92,7 @@ per-user service. Code in `packages/cli/src/execution-context/`: `service.ts`,
 - **Auto-update:** on start and every ~4 h (±30 min) read npm `latest` for
   `@kodycodes/cli`, verify sha512, extract into the managed store
   (`$XDG_DATA_HOME/kody/cli` on Linux, `<config>/cli` elsewhere), reuse or
-  `npm install` deps, prove `kody version`, point `current.json`. Never
+  `pnpm install` deps, prove `kody version`, point `current.json`. Never
   downgrades; failures back off 1 h doubling to 24 h (`update-state.json`).
   After runs and background commands finish (`drainHold`, max 24 h) it
   relaunches: services exit 75, terminal or desktop daemons supervise the new
@@ -329,7 +329,7 @@ It never touches the default CLI config or an existing context.
 
 ```sh
 KODY_API_TOKEN=<token with execution_context:create, execution_context:execute, execution_context:command, execution_context:delete> \
-  npm run e2e:context-commands -- --api-url https://api.kody.codes
+  pnpm run e2e:context-commands --api-url https://api.kody.codes
 ```
 
 The account needs the `execution-contexts` experiment on. PR previews sign with
@@ -423,6 +423,11 @@ preview (see the TEST ONLY rule below).
   plus text such as `Ran on build-box (your machine).` or
   `Ran on Kody cloud after build-box was busy.` `runGet` adds `metadata.ranOn`;
   `executionContextRunList` rows carry `{ kind, id, name }` or null.
+  `routeExecute` persists `metadata.executionContext` onto still-running rows
+  when a machine takes or queues a run (and updates if routing moves to cloud),
+  and webhook delivery rows copy `executionContext` from the bound export
+  invocation so `runList`, `runGet`, and `execution_context_id` filtering match
+  both while running and after completion.
 
 **Daemon runs**
 

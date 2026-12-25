@@ -206,12 +206,140 @@ function resolveFile(tree, target) {
 	return candidates.find((candidate) => tree.has(candidate))
 }
 
-// npm's lookup: the nearest node_modules/<name> walking up from `from`.
+// Reads the YAML pnpm writes to pnpm-lock.yaml: block maps indented by two
+// spaces, plain or single-quoted keys and scalars, `? key` for very long keys,
+// `- item` sequences, and one-line flow maps or sequences. Release CI
+// fingerprints before node_modules exists, so this cannot use a YAML package.
+// The dependency lockfile is the last document (an env document may come
+// first).
+function parsePnpmLock(text) {
+	const documents = text
+		.replaceAll('\r\n', '\n')
+		.split(/^---[ \t]*$/m)
+		.filter((document) => document.trim())
+	const root = {}
+	const stack = [{ indent: -1, value: root }]
+	let pendingKey = null
+	for (const raw of (documents.at(-1) ?? '').split('\n')) {
+		const line = raw.trim()
+		if (!line || line.startsWith('#')) continue
+		const indent = raw.length - raw.trimStart().length
+		while (stack.at(-1).indent >= indent) stack.pop()
+		const top = stack.at(-1)
+		if (line.startsWith('- ')) {
+			if (!Array.isArray(top.value)) {
+				top.value = []
+				top.holder[top.key] = top.value
+			}
+			top.value.push(readLockScalar(line.slice(2)))
+			continue
+		}
+		const parent = top.value
+		let key
+		let rest
+		if (line.startsWith('? ')) {
+			pendingKey = readLockScalar(line.slice(2))
+			continue
+		}
+		if (pendingKey !== null && line.startsWith(':')) {
+			key = pendingKey
+			rest = line.slice(1).trim()
+			pendingKey = null
+		} else if (line.startsWith("'")) {
+			let end = 1
+			while (end < line.length) {
+				if (line[end] === "'" && line[end + 1] === "'") end += 2
+				else if (line[end] === "'") break
+				else end++
+			}
+			key = line.slice(1, end).replaceAll("''", "'")
+			rest = line.slice(end + 2).trim()
+		} else {
+			const colon = line.indexOf(': ')
+			key = colon === -1 ? line.replace(/:$/, '') : line.slice(0, colon)
+			rest = colon === -1 ? '' : line.slice(colon + 2).trim()
+		}
+		if (rest === '') {
+			const child = {}
+			parent[key] = child
+			stack.push({ indent, value: child, holder: parent, key })
+		} else parent[key] = readLockScalar(rest)
+	}
+	return root
+}
+
+function readLockScalar(text) {
+	if (text.startsWith("'") && text.endsWith("'"))
+		return text.slice(1, -1).replaceAll("''", "'")
+	if (text.startsWith('{') && text.endsWith('}')) {
+		const map = {}
+		for (const pair of splitFlow(text.slice(1, -1))) {
+			const colon = pair.indexOf(': ')
+			if (colon !== -1)
+				map[readLockScalar(pair.slice(0, colon))] = readLockScalar(
+					pair.slice(colon + 2),
+				)
+		}
+		return map
+	}
+	if (text.startsWith('[') && text.endsWith(']'))
+		return splitFlow(text.slice(1, -1)).map(readLockScalar)
+	if (text === 'true' || text === 'false') return text === 'true'
+	return text
+}
+
+function splitFlow(text) {
+	const parts = []
+	let quoted = false
+	let current = ''
+	for (const char of text) {
+		if (char === "'") quoted = !quoted
+		if (char === ',' && !quoted) {
+			parts.push(current.trim())
+			current = ''
+		} else current += char
+	}
+	if (current.trim()) parts.push(current.trim())
+	return parts
+}
+
+const importerPrefix = 'importer:'
+
+// The snapshot key for a dependency pnpm resolved to `version`. An aliased
+// dependency (`npm:typescript@6.0.2`) records the real `name@version`.
+function snapshotKey(name, version) {
+	return /^(?:@[^/]+\/)?[^@/(]+@/.test(version) ? version : `${name}@${version}`
+}
+
+function importerDependency(lock, dir, name) {
+	const importer = lock.importers?.[dir || '.']
+	for (const field of [
+		'dependencies',
+		'devDependencies',
+		'optionalDependencies',
+	]) {
+		const dependency = importer?.[field]?.[name]
+		if (dependency) return dependency.version
+	}
+	return undefined
+}
+
+function linkTarget(dir, version) {
+	const target = path.normalize(path.join(dir || '.', version.slice(5)))
+	return `${importerPrefix}${target === '.' ? '' : target}`
+}
+
+// Node's lookup from a workspace directory: its own pnpm importer, then each
+// parent directory's, up to the root. Workspace links resolve to
+// `importer:<dir>`; registry packages to their snapshot key.
 function lockResolve(lock, from, name) {
 	let dir = from
 	for (;;) {
-		const key = `${dir ? `${dir}/` : ''}node_modules/${name}`
-		if (lock.packages[key]) return key
+		const version = importerDependency(lock, dir, name)
+		if (version !== undefined)
+			return version.startsWith('link:')
+				? linkTarget(dir, version)
+				: snapshotKey(name, version)
 		if (!dir) return null
 		dir = path.dirname(dir)
 		if (dir === '.') dir = ''
@@ -271,63 +399,76 @@ function lockfileEntries(lock, roots) {
 		const key = queue.shift()
 		if (seen.has(key)) continue
 		seen.add(key)
-		const entry = lock.packages[key]
-		if (!entry) throw new Error(`package-lock.json has no entry ${key}`)
-		if (entry.link) {
-			if (!shippedPackages.includes(entry.resolved))
+		if (key.startsWith(importerPrefix)) {
+			const dir = key.slice(importerPrefix.length)
+			if (!shippedPackages.includes(dir))
 				throw new Error(
-					`${key} links workspace ${entry.resolved}, which the hash does not walk`,
+					`A shipped package links workspace ${dir}, which the hash does not walk`,
 				)
-			queue.push(entry.resolved)
+			const importer = lock.importers?.[dir || '.']
+			if (!importer) throw new Error(`pnpm-lock.yaml has no importer ${dir}`)
+			const required = { ...importer.dependencies }
+			if (dir === desktopDir)
+				for (const name of packagingDependencies) {
+					if (
+						!importer.devDependencies?.[name] &&
+						!importer.dependencies?.[name]
+					)
+						throw new Error(`${desktopDir} no longer depends on ${name}`)
+					required[name] = true
+				}
+			for (const name of Object.keys(required)) {
+				const resolved = lockResolve(lock, dir, name)
+				if (!resolved)
+					throw new Error(`Could not resolve ${name} from ${dir || 'root'}`)
+				queue.push(resolved)
+			}
+			for (const name of Object.keys(importer.optionalDependencies ?? {})) {
+				const resolved = lockResolve(lock, dir, name)
+				if (resolved) queue.push(resolved)
+			}
 			continue
 		}
-		const workspace = shippedPackages.includes(key)
-		if (!workspace) {
-			const name =
-				entry.name || key.slice(key.lastIndexOf('node_modules/') + 13)
-			// Type packages never reach the packaged JavaScript.
-			if (!name.startsWith('@types/'))
-				entries.add(
-					`npm\t${key}\t${name}@${entry.version}\t${entry.integrity || entry.resolved || ''}`,
-				)
-		}
-		const required = { ...entry.dependencies }
-		if (key === desktopDir)
-			for (const name of packagingDependencies) {
-				if (!entry.devDependencies?.[name] && !entry.dependencies?.[name])
-					throw new Error(`${desktopDir} no longer depends on ${name}`)
-				required[name] = true
+		const snapshot = lock.snapshots?.[key]
+		if (!snapshot) throw new Error(`pnpm-lock.yaml has no entry ${key}`)
+		const id = key.replace(/\(.*$/, '')
+		const at = id.indexOf('@', 1)
+		const name = id.slice(0, at)
+		const resolution = lock.packages?.[id]?.resolution ?? {}
+		// Type packages never reach the packaged JavaScript.
+		if (!name.startsWith('@types/'))
+			entries.add(
+				`pnpm\t${key}\t${id}\t${resolution.integrity || resolution.tarball || ''}`,
+			)
+		for (const field of ['dependencies', 'optionalDependencies'])
+			for (const [dependency, version] of Object.entries(
+				snapshot[field] ?? {},
+			)) {
+				if (String(version).startsWith('link:'))
+					throw new Error(
+						`${key} links ${dependency}, which the hash does not walk`,
+					)
+				queue.push(snapshotKey(dependency, String(version)))
 			}
-		const optional = {
-			...entry.optionalDependencies,
-			...entry.peerDependencies,
-		}
-		for (const name of Object.keys(required)) {
-			const resolved = lockResolve(lock, key, name)
-			if (!resolved)
-				throw new Error(`Could not resolve ${name} from ${key || 'root'}`)
-			queue.push(resolved)
-		}
-		for (const name of Object.keys(optional)) {
-			if (name in required) continue
-			const resolved = lockResolve(lock, key, name)
-			if (resolved) queue.push(resolved)
-		}
 	}
 	return entries
 }
 
 function shipManifest(sha) {
 	const tree = readTree(sha)
-	const lockBlob = tree.get('package-lock.json')
-	if (!lockBlob) throw new Error(`No package-lock.json at ${sha}`)
-	const lock = JSON.parse(readBlobs([lockBlob.oid]).get(lockBlob.oid))
+	const lockBlob = tree.get('pnpm-lock.yaml')
+	if (!lockBlob) throw new Error(`No pnpm-lock.yaml at ${sha}`)
+	const lock = parsePnpmLock(
+		readBlobs([lockBlob.oid]).get(lockBlob.oid).toString('utf8'),
+	)
 	for (const dir of shippedPackages)
-		if (!lock.packages?.[dir])
-			throw new Error(`package-lock.json at ${sha} has no ${dir} entry`)
+		if (!lock.importers?.[dir])
+			throw new Error(`pnpm-lock.yaml at ${sha} has no ${dir} importer`)
 
 	const files = new Set([...tree.keys()].filter(isShipFile))
-	const lockRoots = new Set(shippedPackages)
+	const lockRoots = new Set(
+		shippedPackages.map((dir) => `${importerPrefix}${dir}`),
+	)
 	let builder = null
 	const manifests = new Map()
 	const readManifest = (manifestPath) => {
@@ -394,19 +535,18 @@ function shipManifest(sha) {
 		const key = lockResolve(lock, packageDir, name)
 		if (!key)
 			throw new Error(`Could not resolve ${raw} from ${packageDir || 'root'}`)
-		const entry = lock.packages[key]
-		if (!entry.link) {
+		if (!key.startsWith(importerPrefix)) {
 			lockRoots.add(key)
 			return null
 		}
-		if (shippedPackages.includes(entry.resolved)) return null
+		const linked = key.slice(importerPrefix.length)
+		if (shippedPackages.includes(linked)) return null
 		const exported = resolveWorkspaceExport(
-			readManifest(`${entry.resolved}/package.json`),
+			readManifest(`${linked}/package.json`),
 			`.${specifier.slice(name.length)}`,
 		)
 		const target =
-			exported &&
-			resolveFile(tree, path.normalize(path.join(entry.resolved, exported)))
+			exported && resolveFile(tree, path.normalize(path.join(linked, exported)))
 		if (!target) throw new Error(`Could not resolve ${raw} from ${packageDir}`)
 		return target
 	}
@@ -469,13 +609,14 @@ function shipManifest(sha) {
 	}
 
 	const lines = new Set(lockfileEntries(lock, lockRoots))
-	// patch-package rewrites installed packages before anything is bundled.
+	// pnpm patches installed packages before anything is bundled; the lockfile
+	// records each patch's content hash.
 	const installed = new Set([...lines].map((line) => line.split('\t')[2]))
-	for (const [file, { mode, oid }] of tree) {
-		const patch = /^patches\/(?:.*\+\+)?(.+)\+([^+]+)\.patch$/.exec(file)
-		if (patch && installed.has(`${patch[1].replaceAll('+', '/')}@${patch[2]}`))
-			lines.add(`patch\t${file}\t${mode}\t${oid}`)
-	}
+	for (const [id, patch] of Object.entries(lock.patchedDependencies ?? {}))
+		if (installed.has(id))
+			lines.add(
+				`patch\t${id}\t${typeof patch === 'string' ? patch : patch.hash}`,
+			)
 	for (const file of files) {
 		const { mode, oid } = tree.get(file)
 		// Workspace modules outside desktop and the CLI ship only inside the
@@ -688,6 +829,7 @@ module.exports = {
 	importSpecifiers,
 	isShipFile,
 	lockResolve,
+	parsePnpmLock,
 	planBuild,
 	planShip,
 	resolveWorkspaceExport,

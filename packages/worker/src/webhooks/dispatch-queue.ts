@@ -30,6 +30,7 @@ import {
 	dispatchWebhookInvocation,
 	markAckWebhookDelivery,
 	startAckWebhookDeliveryAttempt,
+	updateAckWebhookDeliveryExecutionContext,
 	webhookAckQueuedHoldMs,
 	readWebhookInvocationError,
 	readWebhookInvocationResult,
@@ -151,7 +152,7 @@ export async function processWebhookDispatch(
 	}
 	let response: Awaited<ReturnType<typeof dispatchWebhookInvocation>>
 	try {
-		response = await invokeWithDeadline(message, resolved, env)
+		response = await invokeWithDeadline(message, resolved, env, attempts)
 	} catch (error) {
 		// A shorter inner deadline (a ledger write, say) keeps its normal retry.
 		const invokeDeadline =
@@ -215,6 +216,7 @@ export async function processWebhookDispatch(
 					}),
 					requirePersistence: true,
 					request: response.request,
+					executionContext: response.executionContext,
 				}),
 			)
 			return 'park'
@@ -270,6 +272,7 @@ export async function processWebhookDispatch(
 					}),
 			requirePersistence: true,
 			request: response.request,
+			executionContext: response.executionContext,
 		}),
 	)
 	return !ok &&
@@ -301,7 +304,9 @@ function invokeWithDeadline(
 		idempotencyHashParams?: Record<string, unknown> | null
 	},
 	env: Env,
+	attempts: number,
 ) {
+	const delivery = ackDeliveryFromMessage(message)
 	return withDeadline(
 		{
 			label: webhookInvokeDeadlineLabel,
@@ -324,6 +329,14 @@ function invokeWithDeadline(
 					? { idempotencyHashParams: resolved.idempotencyHashParams }
 					: {}),
 				executorTimeoutMs: backgroundExecutorTimeoutMs,
+				onExecutionContextUpdate: async (executionContext) => {
+					await updateAckWebhookDeliveryExecutionContext({
+						env,
+						delivery,
+						attempts,
+						executionContext,
+					})
+				},
 				signal,
 			}),
 	)

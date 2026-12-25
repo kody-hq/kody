@@ -21,10 +21,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: Seal and upload escrow blob
         env:

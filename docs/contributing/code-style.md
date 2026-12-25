@@ -1,7 +1,7 @@
 # Code style
 
 Apply these rules to all new or edited code. When in doubt, match the existing
-file style first, then run the formatter. `npm run lint` enforces function
+file style first, then run the formatter. `pnpm run lint` enforces function
 forms, array types, named exports, `type` over `interface`, layout tokens, exit
 conditions, and test hooks; its messages say what to do.
 

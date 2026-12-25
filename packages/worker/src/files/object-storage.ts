@@ -63,23 +63,25 @@ export async function providerObjectStore(
 		return env.FILE_BLOBS
 	}
 	const endpoint = storageEndpoint(config.endpoint)
-	const credential = config.credentialId
-		? await getOrgCredential(env.APP_DB, ownerId, config.credentialId)
-		: null
-	const person = config.authorizedBy
-		? await env.APP_DB.prepare(
-				'SELECT stable_user_id,username,personal_org_id FROM users WHERE stable_user_id=? AND deleted_at IS NULL AND suspended_at IS NULL',
-			)
-				.bind(config.authorizedBy)
-				.first<{
-					stable_user_id: string
-					username: string
-					personal_org_id: string
-				}>()
-		: null
-	const binding = person
-		? await loadLiveOrgBindingForOrg(env.APP_DB, person.stable_user_id, ownerId)
-		: null
+	const [credential, person, binding] = await Promise.all([
+		config.credentialId
+			? getOrgCredential(env.APP_DB, ownerId, config.credentialId)
+			: Promise.resolve(null),
+		config.authorizedBy
+			? env.APP_DB.prepare(
+					'SELECT stable_user_id,username,personal_org_id FROM users WHERE stable_user_id=? AND deleted_at IS NULL AND suspended_at IS NULL',
+				)
+					.bind(config.authorizedBy)
+					.first<{
+						stable_user_id: string
+						username: string
+						personal_org_id: string
+					}>()
+			: Promise.resolve(null),
+		config.authorizedBy
+			? loadLiveOrgBindingForOrg(env.APP_DB, config.authorizedBy, ownerId)
+			: Promise.resolve(null),
+	])
 	if (
 		!person ||
 		!isOwnerRole(binding?.role) ||

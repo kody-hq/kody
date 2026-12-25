@@ -6,8 +6,8 @@ import { Fragment } from 'react'
 /**
  * Identifier-like names (`STRIPE_API_KEY`, `google-work`, `api.example.com`)
  * are one unbreakable word to the browser, so a long one in a narrow column
- * is cut mid-word. This offers a line break after each `_`, `-`, `.` and `/`
- * instead, so the name wraps between its parts.
+ * can be cut mid-word. This offers a line break between a run of separators
+ * (`_`, `-`, `.`, `/`) and the next part of the name.
  */
 export function renderBreakableName(name: string) {
 	const parts = name.split(/(?<=[_\-./])(?=[^_\-./])/)

@@ -38,11 +38,12 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install
         if: env.LATENCY_BENCH_ORIGIN != '' && env.LATENCY_BENCH_TOKEN != ''
-        run: npm ci --ignore-scripts
+        uses: ./.github/actions/pnpm-install
+        with:
+          args: --ignore-scripts
 
       - name: 📏 Measure
         if: env.LATENCY_BENCH_ORIGIN != '' && env.LATENCY_BENCH_TOKEN != ''

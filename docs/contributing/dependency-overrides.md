@@ -1,29 +1,29 @@
 # Dependency overrides
 
-Every `overrides` entry in the root `package.json`, with why it exists. The
-overrides member of `npm run deps:check` (in `npm run validate` and CI static)
-fails when an override lacks a `###` heading here whose first code span is the
-package (nested overrides name each parent in backticks before the `→`), when a
-heading has no matching override, or when `package.json` repeats a key.
+Every `overrides` entry in the root `pnpm-workspace.yaml`, with why it exists.
+The overrides member of `pnpm run deps:check` (in `pnpm run validate` and CI
+static) fails when an override lacks a `###` heading here whose first code span
+is the package (nested `parent>child` overrides name each parent in backticks
+before the `→`), when a heading has no matching override, or when
+`pnpm-workspace.yaml` repeats a key. A nested pnpm override applies to the
+parent's direct dependency only, not its whole subtree.
 
-**Audit gate:** after changing overrides run `npm run audit:prod`
-(`tools/ci/audit-gate.ts`, `npm audit --omit=dev`; also in `validate` and CI,
-see [checks](./setup/checks.md)). Moderate, high and critical findings fail only
-when the change touches a `package.json` or `package-lock.json` (vs the merge
-base of `AUDIT_BASE`, the PR base in CI, or `origin/main`, plus uncommitted
-edits); otherwise, and on every `main` push, they are `::warning`s. Low never
-fails. `AUDIT_MODE=enforce` or `AUDIT_MODE=report` forces a mode. Clearing these
-targets does not clear every advisory.
+**Audit gate:** after changing overrides run `pnpm run audit:prod`
+(`tools/ci/audit-gate.ts`, `pnpm audit --prod`; also in `validate` and CI, see
+[checks](./setup/checks.md)). Moderate, high and critical findings fail only
+when the change touches a `package.json`, `pnpm-workspace.yaml` or
+`pnpm-lock.yaml` (vs the merge base of `AUDIT_BASE`, the PR base in CI, or
+`origin/main`, plus uncommitted edits); otherwise, and on every `main` push,
+they are `::warning`s. Low never fails. `AUDIT_MODE=enforce` or
+`AUDIT_MODE=report` forces a mode. Clearing these targets does not clear every
+advisory.
 
 **`🔐 Audit bump`** (`.github/workflows/audit-bump.yml`) audits `main` daily; on
-findings it runs `npm audit fix`, opens or updates one PR from `ci/audit-bump`,
-and dispatches ✅ Validate there (enforcing, since the lockfile changed).
-Unfixable findings are listed in the PR body and summary and need an override
-below. If that PR has a commit from anyone but `github-actions[bot]`, the
-workflow keeps the branch and only refreshes the body.
-
-The project `.npmrc` keeps `legacy-peer-deps=false` so local and CI resolve the
-same peers; a global `true` can prune peers and break `npm ci`.
+findings it runs `pnpm audit --fix=update`, opens or updates one PR from
+`ci/audit-bump`, and dispatches ✅ Validate there (enforcing, since the lockfile
+changed). Unfixable findings are listed in the PR body and summary and need an
+override below. If that PR has a commit from anyone but `github-actions[bot]`,
+the workflow keeps the branch and only refreshes the body.
 
 ## Dependency bump PRs
 
@@ -107,7 +107,7 @@ Electron Updater and within semver 7.
 
 - [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
 
-### `tar` (under `app-builder-lib`) → `$tar`
+### `tar` (under `app-builder-lib`) → `catalog:`
 
 Use the same archive reader as the release tools. The desktop builder uses
 file-based create and extract operations. Remove this override when its declared
@@ -119,9 +119,10 @@ Use the toolchain that accepts tar 8 and its streaming API. The rebuild worker
 uses the programmatic runner. Remove this override when the desktop rebuild
 dependency supports node-gyp 13 directly.
 
-### `esbuild` → `$esbuild`
+### `esbuild` → `catalog:`
 
-Forces every transitive esbuild copy onto the root `esbuild@^0.28.2` resolution.
+Forces every transitive esbuild copy onto the `esbuild` catalog entry in
+`pnpm-workspace.yaml` (`^0.28.2`), which the root devDependency also uses.
 Without this, `@remix-run/test` nests `esbuild@^0.27.1` and lands inside the
 current advisory range.
 
@@ -129,7 +130,7 @@ current advisory range.
   arbitrary file read when the development server runs on Windows
   (`>=0.27.3, <=0.28.0`)
 
-Keep the root `esbuild` range at or above `0.28.1` so the shared copy stays
+Keep the catalog `esbuild` range at or above `0.28.1` so the shared copy stays
 outside that advisory.
 
 ### `hono` → `>=4.13.11 <5.0.0`
@@ -299,7 +300,7 @@ be removed yet.
 
 The upper bound `<2.0.0` keeps the override within the same major version.
 
-### `undici` (under `wrangler` / `miniflare` / `@cloudflare/vite-plugin`) → `>=7.30.1 <8.0.0`
+### `undici` (under `wrangler` / `miniflare`) → `>=7.30.1 <8.0.0`
 
 Floors only the Cloudflare 7.x undici copies. The root `undici@6.28.1` is a
 dev-only transitive dependency and is below the 6.x fix for GHSA-4qv8-2p9j-2685

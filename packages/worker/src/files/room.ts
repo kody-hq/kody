@@ -2063,8 +2063,20 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	async flushForRead(request: RequestContext, fileId: string) {
 		return this.serial(async () => {
+			const state = await this.ctx.storage.get<RoomState>('room')
+			if (
+				!state ||
+				(state.ownerId === request.org.id &&
+					state.fileId === fileId &&
+					state.checkpointId === state.revisionId &&
+					(await this.ctx.storage.list({ prefix: roomLogPrefix, limit: 1 }))
+						.size === 0 &&
+					!(await this.ctx.storage.get('must-checkpoint')))
+			)
+				return false
 			await this.bound(request, fileId)
 			await this.checkpoint()
+			return true
 		})
 	}
 	/** Called only after a server-side public grant check. No comments or people escape this boundary. */

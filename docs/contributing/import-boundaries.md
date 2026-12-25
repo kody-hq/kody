@@ -32,7 +32,7 @@ That config includes `client/**` and `universal/**` only.
 ## What is enforced
 
 `kody-custom/enforce-import-boundaries` (see
-[oxlint JS plugins](./oxlint-js-plugins.md)) fails `npm run lint` on:
+[oxlint JS plugins](./oxlint-js-plugins.md)) fails `pnpm run lint` on:
 
 - any `#app/*` import from a file under `packages/worker/src/mcp/`
 - any `#mcp/*` import from a file under `packages/worker/src/package-registry/`

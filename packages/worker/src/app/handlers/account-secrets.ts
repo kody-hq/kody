@@ -1022,6 +1022,7 @@ async function handlePlatformOAuthExchange(input: {
 			db: input.env.APP_DB,
 			env: input.env,
 			slug: platformApp.slug,
+			expectedApp: platformApp,
 		})
 		if (!clientSecret) {
 			return operationResult(
@@ -1047,6 +1048,8 @@ async function handlePlatformOAuthExchange(input: {
 			400,
 		)
 	}
+	// Collapse duplicate grant fields before JSON serialization.
+	params.set('grant_type', 'authorization_code')
 	params.set('client_id', platformApp.clientId)
 	params.delete('client_secret')
 	return exchangeOAuthToken({
@@ -1054,6 +1057,7 @@ async function handlePlatformOAuthExchange(input: {
 		params,
 		flow: platformApp.flow === 'confidential' ? 'confidential' : 'pkce',
 		clientSecret,
+		jsonBody: platformApp.tokenOptions?.jsonBody,
 		style: resolveTokenExchangeStyle({
 			tokenUrl: platformApp.tokenUrl,
 			tokenExchangeStyle: platformApp.tokenExchangeStyle,
@@ -1067,6 +1071,7 @@ async function exchangeOAuthToken(input: {
 	flow: 'pkce' | 'confidential'
 	clientSecret: string | null
 	style: TokenExchangeStyle
+	jsonBody?: boolean
 }) {
 	let exchangeRequest: { headers: Record<string, string>; body: string }
 	try {
@@ -1075,6 +1080,7 @@ async function exchangeOAuthToken(input: {
 			flow: input.flow,
 			clientSecret: input.clientSecret,
 			style: input.style,
+			jsonBody: input.jsonBody,
 		})
 	} catch (error) {
 		return operationResult(

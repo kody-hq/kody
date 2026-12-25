@@ -24,7 +24,11 @@ import {
 import { fileRoomRpc } from './room-client.ts'
 import type { FileSessionProof } from './room.ts'
 import type { CommentCommand } from '#universal/file-collaboration.ts'
-import { parseFileRange } from '#universal/file-assets.ts'
+import {
+	fileAssetEtag,
+	fileAssetEtagMatches,
+	parseFileRange,
+} from '#universal/file-assets.ts'
 import { fileBlobKey } from './object-keys.ts'
 import {
 	type pagePatchSchema,
@@ -40,7 +44,10 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { checkPermission } from '#worker/authorization/authorize.ts'
+import {
+	authorizeSurface,
+	checkPermission,
+} from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
@@ -77,13 +84,77 @@ async function fileOperation<T>(run: () => Promise<T>): Promise<T> {
 	}
 }
 
-async function scope(ctx: CapabilityContext, focusFileId?: string) {
+async function loadStoreAncestors(
+	store: ReturnType<typeof fileStoreRpc>,
+	ownerId: Parameters<typeof fileStoreRpc>[1],
+	fileId: string,
+) {
+	if (typeof store.ancestors === 'function') {
+		const chain = await withDeadline(
+			{
+				label: 'store.ancestors',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => store.ancestors(ownerId, fileId),
+		)
+		return new Map(chain.map((file) => [file.id, file]))
+	}
+	return loadFileAncestors(
+		(id) =>
+			withDeadline(
+				{
+					label: 'store.metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => store.metadata(ownerId, id),
+			),
+		fileId,
+	)
+}
+
+async function fileAccess(ctx: CapabilityContext) {
 	requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
 	if (!request.actor) throw new McpCallerError('Sign in to open files.')
 	const access = await fileEffectivePermissions(ctx.env, request)
-	const store = fileStoreRpc(ctx.env, request.org.id)
 	const orgRead = checkPermission(access, 'file:read')
+	return {
+		request,
+		access,
+		orgRead,
+		store: fileStoreRpc(ctx.env, request.org.id),
+		canReadStorageUsage: access.permissions.has('file:read') && orgRead.allowed,
+	}
+}
+
+/** Used bytes describe the whole workspace and require workspace-wide file:read. */
+async function visibleStorageUsage({
+	request,
+	store,
+	canReadStorageUsage,
+}: Pick<
+	Awaited<ReturnType<typeof fileAccess>>,
+	'request' | 'store' | 'canReadStorageUsage'
+>) {
+	const storage = await store.storageUsage(request.org.id)
+	return {
+		...storage,
+		usedBytes: canReadStorageUsage ? storage.usedBytes : null,
+	}
+}
+
+export async function readStorageUsage(ctx: CapabilityContext) {
+	// The same dispatch gate `fileList` passes.
+	await authorizeSurface(
+		{ env: ctx.env, request: ctx.callerContext.request },
+		'file:read',
+	)
+	return visibleStorageUsage(await fileAccess(ctx))
+}
+
+async function scope(ctx: CapabilityContext, focusFileId?: string) {
+	const { request, access, store, orgRead, canReadStorageUsage } =
+		await fileAccess(ctx)
 	const canRead =
 		orgRead.allowed ||
 		[...access.resourcePermissions].some(
@@ -93,17 +164,7 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 	const files = !canRead
 		? new Map<string, FileMetadata>()
 		: focusFileId
-			? await loadFileAncestors(
-					(id) =>
-						withDeadline(
-							{
-								label: 'store.metadata',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() => store.metadata(request.org.id, id),
-						),
-					focusFileId,
-				)
+			? await loadStoreAncestors(store, request.org.id, focusFileId)
 			: new Map(
 					(
 						await withDeadline(
@@ -143,7 +204,7 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 		store,
 		files,
 		holds,
-		canReadStorageUsage: access.permissions.has('file:read') && orgRead.allowed,
+		canReadStorageUsage,
 		require,
 		accessFor: (id: string) => ({
 			write: holds('file:write', id),
@@ -160,15 +221,12 @@ export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
 		(file) =>
 			(includeTrash || !file.trashedAt) && s.holds('file:read', file.id),
 	)
-	const storage = await s.store.storageUsage(s.request.org.id)
+	const storage = await visibleStorageUsage(s)
 	return {
 		files: files.map((file) => ({ ...file, access: s.accessFor(file.id) })),
 		can_create: s.holds('file:create'),
 		writes_enabled: storage.includedBytes > 0 || storage.external,
-		storage: {
-			...storage,
-			usedBytes: s.canReadStorageUsage ? storage.usedBytes : null,
-		},
+		storage,
 	}
 }
 /** Lists readable Pages that link to a readable target. */
@@ -231,21 +289,26 @@ async function describeFile(
 ) {
 	s.require('file:read', fileId)
 	const initial = s.files.get(fileId)
-	if (initial?.collaboration)
-		await withDeadline(
-			{
-				label: 'file_room.flush_for_read',
-				timeoutMs: outboundTimeoutMs.durableObject,
-			},
-			() =>
-				fileRoomRpc(s.env, s.request.org.id, fileId).flushForRead(
-					s.request,
-					fileId,
-				),
-		)
-	let file = initial?.collaboration
-		? await s.store.metadata(s.request.org.id, fileId)
-		: initial
+	const shouldFlush = Boolean(
+		initial?.collaboration && initial.encoding !== 'base64',
+	)
+	const flushed = shouldFlush
+		? await withDeadline(
+				{
+					label: 'file_room.flush_for_read',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					fileRoomRpc(s.env, s.request.org.id, fileId).flushForRead(
+						s.request,
+						fileId,
+					),
+			)
+		: false
+	let file =
+		shouldFlush && flushed !== false
+			? await s.store.metadata(s.request.org.id, fileId)
+			: initial
 	if (!file?.revisionId || file.trashedAt)
 		throw new McpCallerError('File not found.')
 	if (
@@ -272,6 +335,8 @@ export async function getFileAsset(
 	revisionId?: string,
 	rangeHeader?: string | null,
 	head = false,
+	ifNoneMatch?: string | null,
+	ifRange?: string | null,
 ) {
 	const s = await scope(ctx, fileId),
 		descriptor = await describeFile(s, fileId, revisionId)
@@ -279,7 +344,23 @@ export async function getFileAsset(
 		(item) => item.id === descriptor.file.revisionId,
 	)
 	if (!revision) throw new McpCallerError('File revision not found.')
-	const range = parseFileRange(rangeHeader ?? null, revision.bytes)
+	const etag = fileAssetEtag(revision.sha256)
+	const notModified = fileAssetEtagMatches(ifNoneMatch ?? null, etag)
+	if (notModified) {
+		return {
+			object: null,
+			range: null,
+			revision,
+			etag,
+			notModified: true,
+			...descriptor,
+		}
+	}
+	// A range of a newer revision must never complete an older cached part.
+	const range =
+		ifRange && ifRange !== etag
+			? null
+			: parseFileRange(rangeHeader ?? null, revision.bytes)
 	const object =
 		head || range === false
 			? null
@@ -289,7 +370,7 @@ export async function getFileAsset(
 				)
 	if (!head && range !== false && !object)
 		throw new McpCallerError('File not found.')
-	return { object, range, revision, ...descriptor }
+	return { object, range, revision, etag, notModified: false, ...descriptor }
 }
 export async function getFile(
 	ctx: CapabilityContext,
@@ -322,7 +403,11 @@ export async function getFile(
 							fileId,
 						),
 				)
-			if (revisionId && metadata?.collaboration)
+			if (
+				revisionId &&
+				metadata?.collaboration &&
+				metadata.encoding !== 'base64'
+			)
 				await withDeadline(
 					{
 						label: 'file_room.flush_for_read',
@@ -1020,17 +1105,7 @@ export async function listFileDirectory(
 	const effective = await fileEffectivePermissions(ctx.env, request)
 	const store = fileStoreRpc(ctx.env, request.org.id)
 	const files = parentId
-		? await loadFileAncestors(
-				(id) =>
-					withDeadline(
-						{
-							label: 'store.metadata',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() => store.metadata(request.org.id, id),
-					),
-				parentId,
-			)
+		? await loadStoreAncestors(store, request.org.id, parentId)
 		: new Map<string, FileMetadata>()
 	if (parentId) {
 		const decision = fileTreeAccess(effective, files, 'file:read', parentId)

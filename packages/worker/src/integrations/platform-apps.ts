@@ -14,6 +14,12 @@ import {
 	assertSafeDeviceAuthorizationUrl,
 	assertSafeTokenUrl,
 } from './device-flow.ts'
+import {
+	parsePlatformTokenOptions,
+	platformTokenOptionsSchema,
+	type PlatformTokenOptions,
+} from './platform-token-options.ts'
+import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
 import {
 	authFailureDetectionRuleSchema,
@@ -52,10 +58,9 @@ type PlatformOauthAppVisibility =
  * The client secret is stored encrypted in `platform_oauth_apps` and is
  * deliberately outside the user secret store: no `{{secret:...}}` placeholder
  * can reference it, so sandboxed code has no resolution path to the shared
- * credential. `getPlatformOauthAppClientSecret` is the only decrypt accessor;
- * its callers are host-side token-exchange paths (the /connect/oauth exchange
- * for discoverable apps and `integrationTokenRefresh`). Never expose the
- * decrypted value in capability outputs, loader payloads, or logs.
+ * credential. Host-side exchange, refresh and configured revocation read it
+ * via `getPlatformOauthAppClientSecret`. App renames decrypt it to re-encrypt
+ * it under the new slug. Never expose it in outputs, loader payloads, or logs.
  */
 export type PlatformOauthApp = {
 	slug: string
@@ -77,6 +82,7 @@ export type PlatformOauthApp = {
 	allowedScopes: Array<string>
 	defaultScopes: Array<string>
 	requiredHosts: Array<string>
+	tokenOptions?: PlatformTokenOptions | null
 	authFailureDetection?: AuthFailureDetectionRule | null
 	enabled: boolean
 	visibility: PlatformOauthAppVisibility
@@ -106,6 +112,7 @@ export type PlatformOauthAppRow = {
 	allowed_scopes_json: string
 	default_scopes_json: string
 	required_hosts_json: string
+	token_options_json: string | null
 	auth_failure_detection_json: string | null
 	enabled: number
 	visibility: PlatformOauthAppVisibility
@@ -115,14 +122,36 @@ export type PlatformOauthAppRow = {
 	updated_at: string
 }
 
-const platformAppSelectColumns = `
-	slug, provider, label, description, client_id, client_secret_encrypted,
-	token_url, authorize_url, device_authorization_url, api_base_url, flow,
-	use_pkce, token_exchange_style, scope_separator, extra_authorize_params_json,
-	allowed_scopes_json, default_scopes_json, required_hosts_json,
-	auth_failure_detection_json, enabled,
-	visibility, logo_key, logo_content_type, created_at, updated_at
-`
+const platformAppColumns = [
+	'slug',
+	'provider',
+	'label',
+	'description',
+	'client_id',
+	'client_secret_encrypted',
+	'token_url',
+	'authorize_url',
+	'device_authorization_url',
+	'api_base_url',
+	'flow',
+	'use_pkce',
+	'token_exchange_style',
+	'scope_separator',
+	'extra_authorize_params_json',
+	'allowed_scopes_json',
+	'default_scopes_json',
+	'required_hosts_json',
+	'auth_failure_detection_json',
+	'token_options_json',
+	'enabled',
+	'visibility',
+	'logo_key',
+	'logo_content_type',
+	'created_at',
+	'updated_at',
+] as const satisfies ReadonlyArray<keyof PlatformOauthAppRow>
+const platformAppSelectColumns = platformAppColumns.join(', ')
+const snapshotPlaceholders = platformAppColumns.map(() => '?').join(', ')
 
 const discoverableWhereClause = `enabled = 1 AND visibility = 'published'`
 
@@ -155,6 +184,29 @@ export async function listDiscoverablePlatformOauthApps(input: {
 		)
 		.all<PlatformOauthAppRow>()
 	return (result.results ?? []).map(mapPlatformOauthAppRow)
+}
+
+/**
+ * Package needs name a provider, not an operator's OAuth app. Keep an
+ * exact-slug default when present. Otherwise only preselect a single
+ * eligible app, since siblings can grant different kinds of access.
+ */
+export async function findPlatformOauthSlugForProvider(input: {
+	db: D1Database
+	provider: string
+}): Promise<string | null> {
+	const { results } = await input.db
+		.prepare(
+			`SELECT slug FROM platform_oauth_apps
+			WHERE provider = ? AND ${discoverableWhereClause}
+			ORDER BY (slug = provider) DESC LIMIT 2`,
+		)
+		.bind(input.provider)
+		.all<{ slug: string }>()
+	const first = results[0]?.slug
+	return first && (first === input.provider || results.length === 1)
+		? first
+		: null
 }
 
 /**
@@ -228,6 +280,7 @@ export type PlatformOauthAppSaveInput = {
 	allowedScopes?: Array<string>
 	defaultScopes?: Array<string>
 	requiredHosts?: Array<string>
+	tokenOptions?: PlatformTokenOptions | null
 	authFailureDetection?: AuthFailureDetectionRule | null
 	enabled?: boolean
 	/** Defaults to draft on create; omit to keep the stored value. */
@@ -337,6 +390,44 @@ export async function upsertPlatformOauthApp(input: {
 		)
 	}
 
+	const tokenExchangeStyle =
+		input.app.tokenExchangeStyle === undefined
+			? (existing?.token_exchange_style ?? null)
+			: input.app.tokenExchangeStyle
+	const tokenOptions =
+		input.app.tokenOptions === undefined
+			? parsePlatformTokenOptions(existing?.token_options_json)
+			: input.app.tokenOptions
+	if (
+		input.app.tokenOptions === undefined &&
+		existing?.token_options_json != null &&
+		tokenOptions == null
+	) {
+		throw new PlatformOauthAppValidationError(
+			'Cannot preserve invalid platform token options. Replace or clear them explicitly.',
+		)
+	}
+	let tokenOptionsJson: string | null = null
+	if (tokenOptions != null) {
+		const result = platformTokenOptionsSchema.safeParse(tokenOptions)
+		if (!result.success)
+			throw new PlatformOauthAppValidationError(
+				'Invalid platform token options. Use paths on the token origin.',
+			)
+		if (input.app.flow !== 'confidential')
+			throw new PlatformOauthAppValidationError(
+				'Platform token options require a confidential client.',
+			)
+		if (
+			result.data.jsonBody &&
+			resolveTokenExchangeStyle({ tokenUrl, tokenExchangeStyle }) !== 'form'
+		) {
+			throw new PlatformOauthAppValidationError(
+				'JSON body credentials require the form exchange style.',
+			)
+		}
+		tokenOptionsJson = JSON.stringify(result.data)
+	}
 	const now = new Date().toISOString()
 	const defaultScopes =
 		input.app.defaultScopes === undefined
@@ -356,7 +447,9 @@ export async function upsertPlatformOauthApp(input: {
 				: input.app.usePkce
 					? 1
 					: 0
-	await input.db
+	// Compare the entire row with null-safe IS. Two edits can share a timestamp.
+	// An absent row matches only an all-null snapshot since slug is non-null.
+	const write = await input.db
 		.prepare(
 			`INSERT INTO platform_oauth_apps (
 				slug, provider, label, description, client_id,
@@ -364,10 +457,12 @@ export async function upsertPlatformOauthApp(input: {
 				device_authorization_url, api_base_url, flow, use_pkce,
 				token_exchange_style, scope_separator,
 				extra_authorize_params_json, allowed_scopes_json,
-				default_scopes_json, required_hosts_json, auth_failure_detection_json,
+				default_scopes_json, required_hosts_json, auth_failure_detection_json, token_options_json,
 				enabled, visibility,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE (SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
+				IS (${snapshotPlaceholders})
 			ON CONFLICT(slug)
 			DO UPDATE SET
 				provider = excluded.provider,
@@ -388,6 +483,7 @@ export async function upsertPlatformOauthApp(input: {
 				default_scopes_json = excluded.default_scopes_json,
 				required_hosts_json = excluded.required_hosts_json,
 				auth_failure_detection_json = excluded.auth_failure_detection_json,
+				token_options_json = excluded.token_options_json,
 				enabled = excluded.enabled,
 				visibility = excluded.visibility,
 				updated_at = excluded.updated_at`,
@@ -413,9 +509,7 @@ export async function upsertPlatformOauthApp(input: {
 				: input.app.apiBaseUrl?.trim() || null,
 			input.app.flow,
 			usePkce,
-			input.app.tokenExchangeStyle === undefined
-				? (existing?.token_exchange_style ?? null)
-				: (input.app.tokenExchangeStyle ?? null),
+			tokenExchangeStyle,
 			input.app.scopeSeparator === undefined
 				? (existing?.scope_separator ?? null)
 				: (input.app.scopeSeparator ?? null),
@@ -428,12 +522,20 @@ export async function upsertPlatformOauthApp(input: {
 				? (existing?.required_hosts_json ?? '[]')
 				: JSON.stringify(input.app.requiredHosts),
 			authFailureDetectionJson,
+			tokenOptionsJson,
 			enabled,
 			visibility,
 			existing?.created_at ?? now,
 			now,
+			slug,
+			...platformAppColumns.map((column) => existing?.[column] ?? null),
 		)
 		.run()
+	if (!write.meta.changes) {
+		throw new PlatformOauthAppValidationError(
+			'The platform app changed while saving. Reload the registration and retry.',
+		)
+	}
 
 	const saved = await getPlatformOauthAppBySlug({
 		db: input.db,
@@ -516,7 +618,7 @@ export async function renamePlatformOauthApp(input: {
 					device_authorization_url, api_base_url, flow, use_pkce,
 					token_exchange_style, scope_separator,
 					extra_authorize_params_json, allowed_scopes_json,
-					default_scopes_json, required_hosts_json, auth_failure_detection_json,
+					default_scopes_json, required_hosts_json, auth_failure_detection_json, token_options_json,
 					enabled, visibility,
 					logo_key, logo_content_type, created_at, updated_at
 				)
@@ -526,7 +628,7 @@ export async function renamePlatformOauthApp(input: {
 					api_base_url, flow, use_pkce, token_exchange_style,
 					scope_separator, extra_authorize_params_json,
 					allowed_scopes_json, default_scopes_json, required_hosts_json,
-					auth_failure_detection_json,
+					auth_failure_detection_json, token_options_json,
 					enabled, visibility, logo_key, logo_content_type, created_at, ?
 				FROM platform_oauth_apps WHERE slug = ?`,
 			)
@@ -590,20 +692,42 @@ export async function countConnectionsForPlatformApp(input: {
 }
 
 /**
- * Decrypts the shared client secret for host-side token exchange. This is the
- * only decrypt path; keep its callers limited to the connect-flow exchange and
- * the `integrationTokenRefresh` capability, and never place the returned
- * value in a response, capability output, or log.
+ * Decrypts the secret for host-side exchange, refresh and configured revocation.
+ * Never place the value in a response, capability output or log.
  */
 export async function getPlatformOauthAppClientSecret(input: {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	slug: string
+	/** Refuse a replaced app if the caller already selected a destination. */
+	expectedApp?: Pick<
+		PlatformOauthApp,
+		| 'provider'
+		| 'clientId'
+		| 'tokenUrl'
+		| 'authorizeUrl'
+		| 'flow'
+		| 'tokenExchangeStyle'
+		| 'tokenOptions'
+	>
 }): Promise<string | null> {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
 	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
+	const expected = input.expectedApp
+	if (
+		expected &&
+		(row.provider !== expected.provider ||
+			row.client_id !== expected.clientId ||
+			row.token_url !== expected.tokenUrl ||
+			row.authorize_url !== expected.authorizeUrl ||
+			row.flow !== expected.flow ||
+			row.token_exchange_style !== expected.tokenExchangeStyle ||
+			JSON.stringify(parsePlatformTokenOptions(row.token_options_json)) !==
+				JSON.stringify(expected.tokenOptions ?? null))
+	)
+		return null
 	return decryptPlatformOauthClientSecret(
 		input.env,
 		row.client_secret_encrypted,
@@ -644,6 +768,7 @@ export function mapPlatformOauthAppRow(
 		flow: row.flow,
 		usePkce: row.use_pkce == null ? null : row.use_pkce === 1,
 		tokenExchangeStyle: row.token_exchange_style,
+		tokenOptions: parsePlatformTokenOptions(row.token_options_json),
 		scopeSeparator: row.scope_separator,
 		extraAuthorizeParams: parseJsonRecord(row.extra_authorize_params_json),
 		allowedScopes: parseJsonStringArray(row.allowed_scopes_json),

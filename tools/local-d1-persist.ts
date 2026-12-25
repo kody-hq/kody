@@ -29,7 +29,7 @@ export function resolveLocalD1PersistPath(
 }
 
 /**
- * `npm run dev` loads `packages/worker/.env` before Vite reads
+ * `pnpm run dev` loads `packages/worker/.env` before Vite reads
  * `WRANGLER_PERSIST_TO`. Migrate and seed read the same assignment here.
  * A value already in `env` (the shell) wins over the file.
  */

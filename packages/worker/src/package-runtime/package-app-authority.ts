@@ -38,7 +38,11 @@ import {
 	orgBindingForOrgFromRows,
 } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import { loadPackageAppProfile } from './package-app-profile.ts'
+import { loadProfileChains } from '#worker/profiles/store.ts'
+import {
+	loadPackageAppProfile,
+	type PrefetchedPackageAppProfile,
+} from './package-app-profile.ts'
 import {
 	andActiveOrgSql,
 	andLiveDeletedAtSql,
@@ -252,58 +256,125 @@ export async function readPackageAppRunsAs(
 	}
 	const row = await db
 		.prepare(
-			`SELECT a.published_by_person_id,
-			        a.profile_id,
-			        u.stable_user_id,
-			        u.personal_org_id,
-			        u.username,
-			        u.email,
-			        u.display_name,
-			        o.id AS binding_org_id,
-			        o.slug AS binding_org_slug,
-			        m.role AS binding_role,
-			        p.id AS profile_row_id,
-			        p.parent_profile_id AS profile_parent_id,
-			        p.package_app_id AS profile_package_app_id,
-			        p.acting_user_id AS profile_acting_user_id,
-			        p.revoked_at AS profile_revoked_at,
-			        p.expires_at AS profile_expires_at
-			 FROM package_app_authority a
-			 LEFT JOIN users u
-			   ON u.stable_user_id = a.published_by_person_id
-			  AND u.suspended_at IS NULL
-			  AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-			 LEFT JOIN org_memberships m
-			   ON m.user_id = u.stable_user_id
-			  AND m.org_id = a.owner_id
-			  AND m.deleted_at IS NULL
-			 LEFT JOIN orgs o
-			   ON o.id = m.org_id${andActiveOrgSql('o')}
-			 LEFT JOIN profiles p
-			   ON p.id = a.profile_id
-			  AND p.org_id = a.owner_id
+			`${packageAppRunsAsRowSql}
 			 WHERE a.package_id = ? AND a.owner_id = ?
 			 LIMIT 1`,
 		)
 		.bind(scope.packageId, scope.orgId)
-		.first<{
-			published_by_person_id: string | null
-			profile_id: string | null
-			stable_user_id: string | null
-			personal_org_id: string | null
-			username: string | null
-			email: string | null
-			display_name: string | null
-			binding_org_id: string | null
-			binding_org_slug: string | null
-			binding_role: OrgRole | null
-			profile_row_id: string | null
-			profile_parent_id: string | null
-			profile_package_app_id: string | null
-			profile_acting_user_id: string | null
-			profile_revoked_at: string | null
-			profile_expires_at: string | null
-		}>()
+		.first<PackageAppRunsAsRow>()
+	return await packageAppRunsAsFromRow({ db, scope, row })
+}
+
+/**
+ * {@link readPackageAppRunsAs} for many live apps of one org, for listing
+ * their status, never for authorizing a run. One read whatever the number of
+ * apps, plus one if a candidate needs a nested profile chain. The ids travel
+ * as one JSON parameter instead of one bound parameter per id.
+ *
+ * Uncached and not written to the runs-as cache, whose size a large org would
+ * overflow. Rejects when the shared read fails; an app that fails on its own
+ * is a rejected entry beside the others.
+ */
+export async function readPackageAppsRunsAs(
+	db: D1Database,
+	input: { orgId: OwnerId; packageIds: ReadonlyArray<string> },
+): Promise<Map<string, PromiseSettledResult<PackageAppRunsAs>>> {
+	const packageIds = [...new Set(input.packageIds)]
+	if (packageIds.length === 0) return new Map()
+	const { results } = await db
+		.prepare(
+			`${packageAppRunsAsRowSql}
+			 WHERE a.owner_id = ?
+			   AND a.package_id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(input.orgId, JSON.stringify(packageIds))
+		.all<PackageAppRunsAsRow>()
+	const rows = new Map(results.map((row) => [row.package_id, row]))
+	let chains: ReturnType<typeof loadProfileChains> | undefined
+	const loadChain = async (profileId: string) => {
+		chains ??= loadProfileChains(db, {
+			orgId: input.orgId,
+			profileIds: results.flatMap((row) =>
+				row.profile_row_id && row.profile_parent_id ? [row.profile_row_id] : [],
+			),
+		})
+		return (await chains).get(profileId) ?? []
+	}
+	const settled = await Promise.allSettled(
+		packageIds.map((packageId) =>
+			packageAppRunsAsFromRow({
+				db,
+				scope: { orgId: input.orgId, packageId },
+				row: rows.get(packageId) ?? null,
+				loadChain,
+			}),
+		),
+	)
+	return new Map(
+		packageIds.map((packageId, index) => [packageId, settled[index]!]),
+	)
+}
+
+const packageAppRunsAsRowSql = `SELECT a.package_id,
+	        a.published_by_person_id,
+	        a.profile_id,
+	        u.stable_user_id,
+	        u.personal_org_id,
+	        u.username,
+	        u.email,
+	        u.display_name,
+	        o.id AS binding_org_id,
+	        o.slug AS binding_org_slug,
+	        m.role AS binding_role,
+	        p.id AS profile_row_id,
+	        p.parent_profile_id AS profile_parent_id,
+	        p.package_app_id AS profile_package_app_id,
+	        p.acting_user_id AS profile_acting_user_id,
+	        p.revoked_at AS profile_revoked_at,
+	        p.expires_at AS profile_expires_at
+	 FROM package_app_authority a
+	 LEFT JOIN users u
+	   ON u.stable_user_id = a.published_by_person_id
+	  AND u.suspended_at IS NULL
+	  AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+	 LEFT JOIN org_memberships m
+	   ON m.user_id = u.stable_user_id
+	  AND m.org_id = a.owner_id
+	  AND m.deleted_at IS NULL
+	 LEFT JOIN orgs o
+	   ON o.id = m.org_id${andActiveOrgSql('o')}
+	 LEFT JOIN profiles p
+	   ON p.id = a.profile_id
+	  AND p.org_id = a.owner_id`
+
+type PackageAppRunsAsRow = {
+	package_id: string
+	published_by_person_id: string | null
+	profile_id: string | null
+	stable_user_id: string | null
+	personal_org_id: string | null
+	username: string | null
+	email: string | null
+	display_name: string | null
+	binding_org_id: string | null
+	binding_org_slug: string | null
+	binding_role: OrgRole | null
+	profile_row_id: string | null
+	profile_parent_id: string | null
+	profile_package_app_id: string | null
+	profile_acting_user_id: string | null
+	profile_revoked_at: string | null
+	profile_expires_at: string | null
+}
+
+/** The one place a stored row becomes a runs-as answer, read alone or in bulk. */
+async function packageAppRunsAsFromRow(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	row: PackageAppRunsAsRow | null
+	loadChain?: PrefetchedPackageAppProfile['loadChain']
+}): Promise<PackageAppRunsAs> {
+	const { db, scope, row } = input
 	const publisher = row?.published_by_person_id?.trim() || null
 	if (!publisher) {
 		return {
@@ -355,6 +426,7 @@ export async function readPackageAppRunsAs(
 							expires_at: row.profile_expires_at,
 						}
 					: null,
+			loadChain: input.loadChain,
 		},
 	})
 	const personId = personIdFromStored(row.stable_user_id)

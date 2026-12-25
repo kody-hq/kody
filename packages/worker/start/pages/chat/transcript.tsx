@@ -35,6 +35,7 @@ import type { PendingText } from './drafts.ts'
 import { withLiveChanges, type ChatSession } from './session.ts'
 import { DismissOnMention, MentionName } from './mention-name.tsx'
 import { isCaption, roomTimeline } from './meetings.ts'
+import { MediaGallery } from './media-gallery.tsx'
 import { FindMessages } from './find-messages.tsx'
 import { MessageEdits } from './edit-message.tsx'
 import { Message, OutgoingMessage } from './message.tsx'
@@ -169,26 +170,28 @@ function LinkedMessage({
 					{message === 'failed' ? (
 						<ChatError message="Couldn’t open this message. Check the link and try again." />
 					) : message ? (
-						<Message
-							message={message}
-							session={session}
-							self={snapshot.self}
-							time={new Date(message.at).toLocaleString()}
-							room={snapshot.room}
-							paused={snapshot.paused}
-							onThread={(id) => {
-								onClose()
-								onThread(id)
-							}}
-							onReply={
-								message.threadId
-									? undefined
-									: (original) => {
-											onClose()
-											requestAnimationFrame(() => onReply(original))
-										}
-							}
-						/>
+						<MediaGallery room={snapshot.room} files={message.attachments}>
+							<Message
+								message={message}
+								session={session}
+								self={snapshot.self}
+								time={new Date(message.at).toLocaleString()}
+								room={snapshot.room}
+								paused={snapshot.paused}
+								onThread={(id) => {
+									onClose()
+									onThread(id)
+								}}
+								onReply={
+									message.threadId
+										? undefined
+										: (original) => {
+												onClose()
+												requestAnimationFrame(() => onReply(original))
+											}
+								}
+							/>
+						</MediaGallery>
 					) : (
 						<LoadingIndicator label="Opening earlier message" />
 					)}
@@ -714,7 +717,16 @@ export function Transcript({
 									: null}
 						</ChatEmpty>
 					) : null}
-					{rows}
+					<MediaGallery
+						room={room}
+						files={visible.flatMap((event) =>
+							event.type === 'message' && !event.threadId
+								? event.attachments
+								: [],
+						)}
+					>
+						{rows}
+					</MediaGallery>
 					{seenError ? (
 						<Inline justify="center" css={muted}>
 							Couldn’t mark as read.

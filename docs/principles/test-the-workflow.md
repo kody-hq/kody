@@ -20,7 +20,7 @@ is the constant.
   the type system already makes.
 - An absence assertion belongs on a live path that can still show the thing
   (admin vs user, empty vs populated). `kody-custom/no-tautological-absence`
-  (`npm run lint`) rejects vanished instructional copy.
+  (`pnpm run lint`) rejects vanished instructional copy.
 - Keep the bar high. Unit tests for logic. A few Playwright journeys for
   user-critical paths. Tests run offline.
 

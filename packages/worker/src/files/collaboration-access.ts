@@ -98,16 +98,29 @@ export async function fileCollaborationAccess(
 		(enabledOnce ??= memo(lookups?.enabled, personOrg, () =>
 			fileCollaborationEnabled(env, fresh),
 		))
-	const effective = await fileEffectivePermissions(env, fresh, enabledLookup)
 	const store = fileStoreRpc(env, request.org.id)
-	const files = await loadFileAncestors(
-		(id) =>
-			withDeadline(
-				{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
-				() => store.metadata(request.org.id, id),
-			),
-		fileId,
-	)
+	const [effective, files] = await Promise.all([
+		fileEffectivePermissions(env, fresh, enabledLookup),
+		typeof store.ancestors === 'function'
+			? withDeadline(
+					{
+						label: 'store.ancestors',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => store.ancestors(request.org.id, fileId),
+				).then((chain) => new Map(chain.map((file) => [file.id, file])))
+			: loadFileAncestors(
+					(id) =>
+						withDeadline(
+							{
+								label: 'store.metadata',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => store.metadata(request.org.id, id),
+						),
+					fileId,
+				),
+	])
 	const holds = (
 		permission:
 			| 'file:read'

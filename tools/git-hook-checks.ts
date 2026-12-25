@@ -12,10 +12,11 @@ import { availableParallelism, totalmem } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
+import { parse as parseYaml } from 'yaml'
 import {
 	envWithNodeHeapFloor,
 	isExecutedDirectly,
-	resolveNpmCommand,
+	resolvePnpmCommand,
 } from './node-runtime.ts'
 import {
 	createFileProvenanceStore,
@@ -344,8 +345,8 @@ export async function withStagedTreeForTypecheck<T>(input: {
 		return 1 as T
 	}
 
-	// npm nests a workspace's deps under packages/<name>/node_modules when they
-	// cannot hoist, so link every installed node_modules, not just the root.
+	// pnpm gives each workspace package its own packages/<name>/node_modules,
+	// so link every installed node_modules, not just the root.
 	const nodeModulesDirs = listInstalledNodeModulesDirs(repoRoot)
 	for (const relative of nodeModulesDirs) {
 		const worktreeNodeModules = join(worktreePath, relative)
@@ -380,10 +381,10 @@ export function listInstalledNodeModulesDirs(repoRoot: string): Array<string> {
 	if (existsSync(join(repoRoot, 'node_modules'))) dirs.push('node_modules')
 	let workspaces: unknown = []
 	try {
-		const manifest = JSON.parse(
-			readFileSync(join(repoRoot, 'package.json'), 'utf8'),
-		) as { workspaces?: unknown }
-		workspaces = manifest.workspaces ?? []
+		const config = parseYaml(
+			readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8'),
+		) as { packages?: unknown } | null
+		workspaces = config?.packages ?? []
 	} catch {
 		return dirs
 	}
@@ -471,7 +472,7 @@ export function isGlobalHookTestPath(filePath: string) {
 	const path = normalizeHookPath(filePath)
 	const basename = path.slice(path.lastIndexOf('/') + 1)
 	return (
-		/^(?:package(?:-lock)?\.json|vitest.*\.ts|vite\.config\.ts|tsconfig.*|wrangler.*\.jsonc|nx\.json|project\.json)$/.test(
+		/^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|vitest.*\.ts|vite\.config\.ts|tsconfig.*|wrangler.*\.jsonc|nx\.json|project\.json)$/.test(
 			basename,
 		) ||
 		path.startsWith('tools/vitest-global-setup') ||
@@ -552,7 +553,7 @@ export function nativeHookTestScripts(
 			workspace === 'packages/cli' && platform === 'win32'
 				? 'test:windows'
 				: 'test'
-		const command = `${script} --workspace ${workspace}`
+		const command = `--dir ${workspace} ${script}`
 		return workspace === 'packages/cli' && script === 'test'
 			? ['test:e2e:ensure', command]
 			: [command]
@@ -574,7 +575,7 @@ export function hookScriptBatches(
 	for (const script of scripts) {
 		const kind = isRelatedTestScript(script)
 			? 'related'
-			: script.startsWith('test')
+			: /^(?:test|--dir )/.test(script)
 				? null
 				: 'static'
 		if (parallel && kind !== null && kind === previous) {
@@ -770,7 +771,7 @@ export async function runGitHookChecks(input: {
 		if (status !== 0) {
 			if (script === 'knip') {
 				log(
-					'pre-push: knip failed. Run `npm run knip` and fix unused files, exports, or types before pushing.',
+					'pre-push: knip failed. Run `pnpm run knip` and fix unused files, exports, or types before pushing.',
 				)
 			}
 			return status
@@ -1215,11 +1216,11 @@ export function gitHookScriptEnv(source: NodeJS.ProcessEnv = process.env) {
 	return envWithNodeHeapFloor(env)
 }
 
-/** Label for progress logs (`npm run X` or a bare `node …` command). */
+/** Label for progress logs (`pnpm run X` or a bare `node …` command). */
 export function hookCommandLabel(script: string) {
 	return script.startsWith('node ') || script.startsWith('vitest related ')
 		? script
-		: `npm run ${script}`
+		: `pnpm run ${script}`
 }
 
 const vitestWorkerCrashPattern =
@@ -1378,11 +1379,11 @@ function defaultRunNpmScript(
 					env: gitHookScriptEnv(),
 					cwd,
 				})
-			: spawn(resolveNpmCommand(), ['run', ...script.split(' ')], {
+			: spawn(resolvePnpmCommand(), ['run', ...script.split(' ')], {
 					stdio,
 					env: gitHookScriptEnv(),
 					cwd,
-					// Node refuses to spawn `npm.cmd` without a shell on Windows; the
+					// Node refuses to spawn a `pnpm.cmd` shim without a shell on Windows; the
 					// args are fixed script names and workspace paths.
 					shell: process.platform === 'win32',
 				})

@@ -49,9 +49,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
-      - run: npm ci
-      - run: npm run build --workspace @kodycodes/cli
+      - uses: ./.github/actions/pnpm-install
+      - run: pnpm --filter @kodycodes/cli run build
       - name: Resolve preview origin
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

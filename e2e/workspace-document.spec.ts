@@ -27,7 +27,9 @@ test.beforeAll(async () => {
 })
 test.beforeEach(async ({ page }) => {
 	await page.route('https://document.test/pele.js', (route) =>
-		readFile(resolve('node_modules/pele/dist/pele.global.js')).then((body) =>
+		readFile(
+			resolve('packages/worker/node_modules/pele/dist/pele.global.js'),
+		).then((body) =>
 			route.fulfill({ contentType: 'application/javascript', body }),
 		),
 	)

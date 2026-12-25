@@ -194,6 +194,39 @@ Keep sending visitors to `/-/auth/login`; nothing changes for the app.
 
 The result is the same per-app session and consent as a normal sign-in.
 
+#### Cross-device sign-in from an embedded or headless client
+
+Use a cookie jar that keeps cookies scoped to the host that sets them. You do
+not need to load or parse the Kody sign-in page.
+
+1. On the package-app host, request `GET /-/auth/login?app={leaf}` without
+   following redirects. Keep the PKCE cookie for that host. Read the authorize
+   URL from `Location` and keep its path and query.
+2. Send `POST https://kody.codes/oauth/package-app/device` with
+   `Accept: application/json`, `Origin: https://kody.codes` and an `authorize`
+   field containing that path and query (not the full URL). Use
+   `application/json` with a JSON object or `application/x-www-form-urlencoded`.
+   The `201` response sets a device cookie on `kody.codes` and returns
+   `status: "pending"`, `userCode`, `verificationUri`,
+   `verificationUriComplete`, `expiresAt` (Unix seconds), and `intervalSeconds`.
+3. Show the verification URL and code, or make a QR code from
+   `verificationUriComplete`. The visitor opens the URL on another device, signs
+   in to Kody, and approves the app's normal consent screen.
+4. Poll `GET https://kody.codes/oauth/package-app/device` with the device cookie
+   and `Accept: application/json`, waiting at least `intervalSeconds` between
+   checks. A `200` response stays `pending` until it reports `approved`,
+   `denied`, `expired`, or `none` (no usable request). Stop on any of those four
+   statuses. An `approved` response includes a one-time `callbackUrl` and clears
+   the device cookie.
+5. Request `callbackUrl` on the app host with the PKCE cookie from step 1. The
+   normal callback exchanges the code and sets the usual package-app session
+   cookie. Keep that cookie for subsequent app requests.
+
+Start errors are JSON: `400` (`invalid_request`), `403` (`forbidden`), `429`
+(`rate_limited`), or `503` (`unavailable`). An approved request cannot be
+completed by a cross-origin browser fetch. This is not the official CLI's OAuth
+device grant, which cannot mint a package-app session.
+
 ### Who is visiting, from server code
 
 The platform checks the session before app code runs, then forwards only cookies
@@ -643,6 +676,21 @@ The `x-kody-default` response header marks a platform response or head rewrite.
   `.git` except `.well-known`
   ([resolver](../../packages/worker/src/package-runtime/package-app-assets-directory.ts)).
   Secrets belong in `kody.credentials` via `credential(key)`.
+
+### When a request answers 429, 500 or 503
+
+Pages, API routes and `/_assets/*` use the same platform responses. Tell them
+apart by status and headers:
+
+| Response                                                     | Meaning and what to do                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `503` with `X-Kody-Transient-Overload: d1` and `Retry-After` | Kody's database was briefly unavailable. Wait the `Retry-After` seconds, then retry a `GET` or `HEAD`.                                |
+| `429`                                                        | Too many write requests (`Retry-After` says when to retry), or the monthly include is used up. Asset reads never hit the write limit. |
+| `503` without `X-Kody-Transient-Overload`                    | The published version cannot serve yet: not published, still building, or missing credential needs. The body names which.             |
+| `500` "Package app could not be prepared"                    | Kody could not set up the app, and the failure is reported to Kody. Republish if it persists.                                         |
+
+An app can also return these statuses itself. A browser does not retry a failed
+module script, so reload the page after the first kind of `503`.
 
 ## Smoke with appFetch
 

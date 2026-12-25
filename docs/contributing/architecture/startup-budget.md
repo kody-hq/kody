@@ -55,10 +55,10 @@ directory that owns its config:
 
 ```bash
 # Origin: profile the Vite-built slim entry (same artifact production uploads).
-KODY_WRANGLER_CONFIG=packages/worker/wrangler.jsonc npx vite build
-npx wrangler check startup --config dist/ssr/wrangler.json
-cd packages/platform-worker && npx wrangler check startup
-cd packages/runtime-worker && npx wrangler check startup
+KODY_WRANGLER_CONFIG=packages/worker/wrangler.jsonc pnpm exec vite build
+pnpm exec wrangler check startup --config dist/ssr/wrangler.json
+cd packages/platform-worker && pnpm exec wrangler check startup
+cd packages/runtime-worker && pnpm exec wrangler check startup
 ```
 
 The summary prints `Active: N ms` (sampled CPU during evaluation, including
@@ -168,8 +168,8 @@ non-library caller to find which of our modules imported it.
 
 ## CI tripwire
 
-`npm run worker-startup-time:check` (`tools/check-worker-startup-time.ts`, the
-serial tail of `npm run validate` and a dedicated CI static step) profiles each
+`pnpm run worker-startup-time:check` (`tools/check-worker-startup-time.ts`, the
+serial tail of `pnpm run validate` and a dedicated CI static step) profiles each
 production entry three times with `wrangler check startup` and compares the best
 sample to `tools/worker-startup-budget.json`. Local validate runs this after the
 parallel jobs so sampled CPU is not inflated by e2e and Worker builds. A worker

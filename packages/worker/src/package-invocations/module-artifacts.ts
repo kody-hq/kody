@@ -1,3 +1,4 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -127,12 +128,14 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 				load:
 					input.load ??
 					(async () => {
-						const savedPackage = await resolveSavedPackageRef(input.db, {
-							userId: input.userId,
-							ref: input.slug,
-							match: 'slug',
-							followRedirects: true,
-						})
+						const savedPackage = await retryAuthorizationRead(() =>
+							resolveSavedPackageRef(input.db, {
+								userId: input.userId,
+								ref: input.slug,
+								match: 'slug',
+								followRedirects: true,
+							}),
+						)
 						if (!savedPackage) return null
 						return {
 							savedPackage,

@@ -19,27 +19,27 @@ access model.
 Node 26 and installed dependencies:
 
 ```sh
-npm run files:spike
-npm run files:spike:check
+pnpm run files:spike
+pnpm run files:spike:check
 ```
 
 Open <http://127.0.0.1:13752/>, create a document as Alice, open its link in
 another tab with `&person=bob` (public local fixtures, not Kody identities). The
 Worker refuses non-loopback hosts; never deploy it or store private documents.
-The check runs inside `npm run typecheck` (so `npm run validate`), with separate
-browser and Worker tsconfigs. Build output goes to `.tmp/`; state persists under
-`.wrangler/files-spike` across restarts.
+The check runs inside `pnpm run typecheck` (so `pnpm run validate`), with
+separate browser and Worker tsconfigs. Build output goes to `.tmp/`; state
+persists under `.wrangler/files-spike` across restarts.
 
 ## Agent workflow
 
 The agent fixture can edit documents in the local team:
 
 ```sh
-npm run files:spike:agent -- --create "Team notes"
-npm run files:spike:agent -- --file <file-id>
-npm run files:spike:agent -- --file <file-id> --patch patch.json
-npm run files:spike:agent -- --file <file-id> --checkpoint
-npm run files:spike:agent -- --file <file-id> --export
+pnpm run files:spike:agent --create "Team notes"
+pnpm run files:spike:agent --file <file-id>
+pnpm run files:spike:agent --file <file-id> --patch patch.json
+pnpm run files:spike:agent --file <file-id> --checkpoint
+pnpm run files:spike:agent --file <file-id> --export
 ```
 
 ```json
@@ -164,6 +164,8 @@ tables, file embeds), edited by stable block ID with
   deletion stay available. A connected bucket gets new revisions only.
   [Storage settings](../../../packages/worker/src/files/storage-settings.ts)
   need a current owner with `file:manage_access` and Files enabled.
+  [Used bytes require workspace-wide `file:read`](../../../packages/worker/src/files/service.node.test.ts).
+  With only individual file access, the meter returns `usedBytes: null`.
 - **Writes** carry a unique id and expected base revision: same id and content
   returns the original revision, conflicting bases return both, deleted ids
   never reuse. Upload intents reserve capacity before R2 writes so interrupted
@@ -190,10 +192,10 @@ tables, file embeds), edited by stable block ID with
   900 ms, and history counts against included storage (no 20-revision cutoff).
 
 ```sh
-FILES_INCLUDED_BYTES=1048576 PORT=3748 npm run dev
+FILES_INCLUDED_BYTES=1048576 PORT=3748 pnpm run dev
 
 # In another terminal, apply pending migrations on every checkout:
-npm run migrate:local
+pnpm run migrate:local
 # Seed only when setting up a fresh database:
 node tools/seed-test-data.ts --local
 ```
@@ -241,7 +243,9 @@ one-second debounce.
 
 - Page loads carry metadata, never base64 bodies. `/file-assets/:org/:file`
   streams immutable revisions with byte ranges (HEAD, 416) under the same
-  resource-grant authorization. Binary restore copies server-side.
+  resource-grant authorization. Responses send `private, no-cache` with an
+  `ETag`, so browsers revalidate each read and authorization still runs before
+  a 304. Binary restore copies server-side.
 - PDF, SVG, audio, video render natively; SVG stays in image context and direct
   SVG responses are sandboxed.
 - DOCX, XLSX, PPTX use separate content-addressed scripts fetched per format,
@@ -255,8 +259,8 @@ one-second debounce.
   reuses the directory reader; encrypted, split, ZIP64 and oversized archives
   fall back to download.
 - Embeds load near the viewport; editing, image controls, Markdown and viewer
-  shells are separate lazy imports. `npm run viewers:measure` reports compressed
-  renderer sizes.
+  shells are separate lazy imports. `pnpm run viewers:measure` reports
+  compressed renderer sizes.
 
 ### Authoring workspace presentations
 

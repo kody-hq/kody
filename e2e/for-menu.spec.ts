@@ -93,7 +93,16 @@ test('Business shows the same job in the app and the agent', async ({
 	const example = article.locator('#in-action')
 	const report = example.getByRole('tabpanel')
 	await expect(report).toContainText('Missing PO')
-	await example.getByRole('tab', { name: 'App' }).press('ArrowRight')
+	await expect(async () => {
+		await example.getByRole('button', { name: 'Audits' }).click()
+		await expect(report).toContainText('No permit', { timeout: 1_000 })
+	}).toPass({ timeout: 10_000 })
+	await example.getByRole('button', { name: 'Invoicing' }).click()
+	await expect(report).toContainText('Missing PO')
+
+	const appTab = example.getByRole('tab', { name: 'App' })
+	await appTab.focus()
+	await appTab.press('ArrowRight')
 	await expect(report).toHaveAccessibleName('AI agent')
 	await expect(report).toContainText('waiting for a purchase order')
 	await example.getByRole('button', { name: 'Add purchase order' }).click()
@@ -272,6 +281,54 @@ test('Features arrow opens the dropdown independently of the overview link', asy
 	await expect(trigger).toBeFocused()
 	await nav.getByRole('link', { name: 'Features', exact: true }).hover()
 	await expect(overview).toBeVisible()
+})
+
+test('hovering or clicking an already-open desktop nav popover does not call showPopover again', async ({
+	page,
+}) => {
+	// Early Chromium Popover implementations (before Chrome 116) threw
+	// InvalidStateError when showPopover ran on an already-open popover.
+	await page.addInitScript(() => {
+		const original = HTMLElement.prototype.showPopover
+		if (typeof original !== 'function') return
+		HTMLElement.prototype.showPopover = function showPopover() {
+			if (this.matches(':popover-open')) {
+				throw new DOMException(
+					"Failed to execute 'showPopover' on 'HTMLElement': Invalid on popover elements which aren't hidden",
+					'InvalidStateError',
+				)
+			}
+			return original.call(this)
+		}
+	})
+	const pageErrors: Array<Error> = []
+	page.on('pageerror', (error) => pageErrors.push(error))
+
+	await page.setViewportSize({ width: 1300, height: 946 })
+	await page.goto('/about')
+	await waitForClientHydration(page)
+
+	const nav = page.getByRole('navigation', { name: 'Main' })
+	const solutionsLink = nav.getByRole('link', {
+		name: 'Solutions',
+		exact: true,
+	})
+	const solutionsTrigger = nav.getByRole('button', {
+		name: 'Solutions menu',
+		exact: true,
+	})
+	const business = nav.getByRole('link', { name: 'Business', exact: true })
+
+	await solutionsLink.hover()
+	await expect(business).toBeVisible()
+
+	await business.hover()
+	await expect(business).toBeVisible()
+
+	await solutionsTrigger.click()
+	await expect(business).toBeVisible()
+
+	expect(pageErrors).toEqual([])
 })
 
 test('shop links open the matching reply on a fresh visit', async ({
