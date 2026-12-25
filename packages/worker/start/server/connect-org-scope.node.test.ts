@@ -42,6 +42,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: state.authenticated,
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
+	loadOrgBindingForPerson: vi.fn(),
 	loadOrgBindingForSlug: state.binding,
 }))
 vi.mock('#app/org-request-binding.ts', async (importOriginal) => ({

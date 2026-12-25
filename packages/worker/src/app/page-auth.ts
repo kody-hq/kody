@@ -31,6 +31,7 @@ export async function requireAuthenticatedPageUser(
 		redirectTo?: string
 		resourceRequest?: Request
 		prefetchFeatureFlags?: boolean
+		warmOrgSlug?: string
 	} = {},
 ): Promise<AuthenticatedAppUser | Response> {
 	const { session } = await readAuthSessionResult(request)
@@ -41,6 +42,7 @@ export async function requireAuthenticatedPageUser(
 	const user = await readAuthenticatedAppUser(request, env, {
 		prefetchFeatureFlags: options.prefetchFeatureFlags !== false,
 		resourceRequest: options.resourceRequest,
+		warmOrgSlug: options.warmOrgSlug,
 	})
 	if (user) {
 		return user

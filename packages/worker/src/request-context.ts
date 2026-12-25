@@ -116,9 +116,25 @@ export function memoizeReadPerRequest<Value>(input: {
 	key: string
 	load: () => Promise<Value>
 }): Promise<Value> {
-	const method = getRequestContext()?.request.method
-	if (method !== 'GET' && method !== 'HEAD') return input.load()
+	if (!sharesReadsPerRequest()) return input.load()
 	return memoizePerRequest(input)
+}
+
+function sharesReadsPerRequest() {
+	const method = getRequestContext()?.request.method
+	return method === 'GET' || method === 'HEAD'
+}
+
+/**
+ * Start a {@link memoizeReadPerRequest} read early so the caller that needs it
+ * later waits less. That caller still makes the read itself: it picks up this
+ * one, or reads again if this one already failed. Skipped where reads are not
+ * shared, because the later caller would then read twice.
+ */
+export function warmReadPerRequest(read: () => Promise<unknown>) {
+	if (!sharesReadsPerRequest()) return
+	// The later caller awaits the same read or repeats it, and reports the error.
+	read().catch(() => {})
 }
 
 function reloadMemo<Value>(

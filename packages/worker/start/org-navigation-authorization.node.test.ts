@@ -59,6 +59,7 @@ vi.mock('../src/app/request-auth-cache.ts', () => ({
 	}),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
+	loadOrgBindingForPerson: vi.fn(),
 	loadOrgBindingForSlug: async (_db: unknown, _actor: string, slug: string) => {
 		state.destinations.push(slug)
 		return state.denied

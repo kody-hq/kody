@@ -11,8 +11,10 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import {
 	loadOrgBindingForPerson,
+	loadOrgBindingForSlug,
 	PersonalOrgBindingMissingError,
 } from '#worker/orgs/repo.ts'
+import { warmReadPerRequest } from '#worker/request-context.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 
 export type AuthenticatedAppUser = {
@@ -35,6 +37,11 @@ export type ReadAuthenticatedAppUserOptions = {
 	prefetchFeatureFlags?: boolean
 	/** Bind organization access to this resource while authenticating the original HTTP request. */
 	resourceRequest?: Request
+	/**
+	 * Workspace the caller checks after authentication. Its membership read
+	 * starts beside the personal one. It never affects the result here.
+	 */
+	warmOrgSlug?: string
 }
 
 async function readAuthenticatedAppUserInternal(
@@ -43,6 +50,7 @@ async function readAuthenticatedAppUserInternal(
 	allowDeleting: boolean,
 	prefetchFeatureFlags: boolean,
 	resourceRequest: Request = request,
+	warmOrgSlug?: string,
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const resolved = await loadResolvedRequestAuth(request, env)
@@ -52,25 +60,26 @@ async function readAuthenticatedAppUserInternal(
 	// session, so every consumer of this helper fails closed.
 	if (resolved.user.accountSuspended) return null
 
+	const personId = resolved.user.mcpUser.userId
+	if (warmOrgSlug) {
+		warmReadPerRequest(() =>
+			loadOrgBindingForSlug(env.APP_DB, personId, warmOrgSlug),
+		)
+	}
+
 	// Every live person must have a personal-org membership. Check that even
 	// when the request is bound to a team org, so a broken personal row cannot
 	// keep acting on team surfaces. The two reads are independent.
 	const [resolution, personalBinding] = await Promise.all([
-		loadRequestOrgResolution(
-			resourceRequest,
-			env,
-			resolved.user.mcpUser.userId,
-		),
-		loadOrgBindingForPerson(env.APP_DB, resolved.user.mcpUser.userId).catch(
-			(error: unknown) => {
-				// Soft-deleted people (or otherwise missing personal-org
-				// membership) must not 500 on every authenticated surface: fail
-				// closed as signed out and destroy the cookie so /login does not
-				// bounce them back.
-				if (error instanceof PersonalOrgBindingMissingError) return null
-				throw error
-			},
-		),
+		loadRequestOrgResolution(resourceRequest, env, personId),
+		loadOrgBindingForPerson(env.APP_DB, personId).catch((error: unknown) => {
+			// Soft-deleted people (or otherwise missing personal-org
+			// membership) must not 500 on every authenticated surface: fail
+			// closed as signed out and destroy the cookie so /login does not
+			// bounce them back.
+			if (error instanceof PersonalOrgBindingMissingError) return null
+			throw error
+		}),
 	])
 	if (!personalBinding) {
 		await markResolvedRequestAuthSignedOut(request)
@@ -117,6 +126,7 @@ export async function readAuthenticatedAppUser(
 		false,
 		options?.prefetchFeatureFlags === true,
 		options?.resourceRequest,
+		options?.warmOrgSlug,
 	)
 }
 
