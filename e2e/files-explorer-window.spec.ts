@@ -102,7 +102,7 @@ test.beforeAll(async () => {
 	script = result.outputFiles[0]!.text
 })
 
-async function openWorkspace(page: Page, query: string) {
+async function openWorkspace(page: Page, query: string, withExplorer = true) {
 	await page.route('https://files.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -115,7 +115,10 @@ async function openWorkspace(page: Page, query: string) {
 	)
 	await page.goto(`https://files.test/?${query}`)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
-	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
+	if (withExplorer)
+		await expect(
+			explorer.locator('[data-workspace-item]').first(),
+		).toBeAttached()
 	return {
 		explorer,
 		rows: explorer.locator('[data-workspace-item]'),
@@ -129,6 +132,28 @@ async function openWorkspace(page: Page, query: string) {
 			}, top),
 	}
 }
+
+test('Move stays disabled until another destination is chosen', async ({
+	page,
+}) => {
+	await openWorkspace(page, 'files=60&open=item-0', false)
+	await page.getByRole('button', { name: 'Detailed list', exact: true }).click()
+	await page
+		.getByRole('row')
+		.filter({ hasText: 'Note 3.txt' })
+		.getByRole('link', { name: 'Note 3.txt' })
+		.click({ button: 'right' })
+	await page.getByRole('menuitem', { name: 'Move to…' }).click()
+	const dialog = page.getByRole('dialog', { name: 'Move to Note 3.txt' })
+	const destination = dialog.getByRole('combobox', { name: 'Destination' })
+	await expect(destination).toHaveValue('item-0')
+	const move = dialog.getByRole('button', { name: 'Move', exact: true })
+	await expect(move).toBeDisabled()
+	await destination.selectOption({ label: 'Folder 00020' })
+	await expect(move).toBeEnabled()
+	await destination.selectOption({ label: 'Folder 00000' })
+	await expect(move).toBeDisabled()
+})
 
 test('a large workspace renders a window of rows and keeps the open file, focus, and keyboard order', async ({
 	page,
