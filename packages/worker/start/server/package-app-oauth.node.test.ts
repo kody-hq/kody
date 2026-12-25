@@ -109,7 +109,13 @@ test('native decisions use the website write boundary and preserve protocol fiel
 	const destination =
 		'https://app.test/callback?code=code&state=literal%2Bstate'
 	state.resolve.mockResolvedValue(
-		new Response(null, { status: 302, headers: { Location: destination } }),
+		new Response(null, {
+			status: 302,
+			headers: {
+				Location: destination,
+				'Set-Cookie': 'kody_flow_done=signed; Path=/',
+			},
+		}),
 	)
 	await expect(
 		decidePackageAppOauthConsent({
@@ -123,6 +129,9 @@ test('native decisions use the website write boundary and preserve protocol fiel
 			},
 		}),
 	).rejects.toEqual({ redirect: { href: destination, reloadDocument: true } })
+	expect(state.header).toHaveBeenCalledWith('Set-Cookie', [
+		'kody_flow_done=signed; Path=/',
+	])
 	expect(state.mutation).toHaveBeenCalledWith({})
 	const request = state.resolve.mock.calls.at(-1)![0] as Request
 	expect(request.method).toBe('POST')

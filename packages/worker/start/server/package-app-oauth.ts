@@ -82,6 +82,10 @@ export const decidePackageAppOauthConsent = createServerFn({ method: 'POST' })
 				throw new Error(
 					'Authorization decisions must return a protocol response',
 				)
+			// The device result page shows the decision only to the browser holding
+			// this one-time cookie.
+			const cookies = result.headers.getSetCookie()
+			if (cookies.length) setResponseHeader('Set-Cookie', cookies)
 			const location = result.headers.get('Location')
 			if (location) throw redirect({ href: location, reloadDocument: true })
 			throw new Error(await result.text())
