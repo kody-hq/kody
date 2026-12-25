@@ -4211,6 +4211,7 @@ function WorkspaceHome({
 		>
 			<ShortcutContext id="files" />
 			<div
+				data-sorted-by={tableState.sorting[0]?.id}
 				css={{
 					margin: `${spacing.sm} auto 0`,
 					display: 'flex',
@@ -4219,7 +4220,8 @@ function WorkspaceHome({
 					flex: 1,
 					width: '100%',
 					maxWidth: undefined,
-					// On a phone the Detailed list keeps the name and when it changed.
+					// On a phone the Detailed list keeps the name and one more value:
+					// the size while sorting by size, otherwise when it changed.
 					// The other columns pushed the row wider than the screen, and the
 					// name ran off the edge without an ellipsis.
 					'@container (max-width: 620px)': {
@@ -4230,16 +4232,22 @@ function WorkspaceHome({
 								display: 'grid',
 								gridTemplateColumns: 'minmax(0, 1fr) auto',
 							},
+							// The headings of Size and Modified stay, so both still sort.
+							'& thead tr': {
+								gridTemplateColumns: 'minmax(0, 1fr) auto auto',
+							},
 							// Stretched cells share one height, so the row rule under
 							// them is a single line.
 							'& td[data-label]': { display: 'flex', alignItems: 'center' },
-							'& th:not(:first-of-type), & td[data-label]:not([data-primary], [data-label="Modified"])':
+							'& th:not([data-column="name"], [data-column="size"], [data-column="updated"]), & td[data-label]:not([data-primary], [data-label="Size"], [data-label="Modified"])':
 								{ display: 'none' },
-							'& td[data-label="Modified"]': {
+							'& td:is([data-label="Size"], [data-label="Modified"])': {
 								whiteSpace: 'nowrap',
 								color: colors.textMuted,
 							},
 						},
+						'&[data-sorted-by="size"] tbody td[data-label="Modified"], &:not([data-sorted-by="size"]) tbody td[data-label="Size"]':
+							{ display: 'none' },
 					},
 				}}
 			>

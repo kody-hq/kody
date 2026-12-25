@@ -947,6 +947,7 @@ export function RecordTable(props: RecordTableProps) {
 								<th
 									key={column.key}
 									scope="col"
+									data-column={column.key}
 									aria-sort={
 										sorted === 'asc'
 											? 'ascending'
