@@ -456,3 +456,24 @@ test.describe('Tabs', () => {
 		)
 	})
 })
+
+test('gallery profile picker keeps the focused row in view inside a tall branch', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui')
+	await waitForClientHydration(page)
+	const tree = page
+		.locator('[data-ui-gallery-section="profile-picker"]')
+		.getByRole('tree')
+		.last()
+	await tree.evaluate((element) => {
+		element.parentElement!.style.maxHeight = '3rem'
+	})
+	await tree.getByRole('treeitem', { name: 'Release' }).focus()
+	await page.keyboard.press('ArrowLeft')
+	const parent = tree.getByRole('treeitem', { name: 'CI', exact: true })
+	await expect(parent).toBeFocused()
+	await expect(parent.getByText('CI', { exact: true })).toBeInViewport({
+		ratio: 1,
+	})
+})

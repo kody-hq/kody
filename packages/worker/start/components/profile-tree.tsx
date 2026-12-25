@@ -47,7 +47,10 @@ export function ProfileTree<Profile extends ProfileHierarchyItem>(props: {
 	function focus(id: string | null | undefined) {
 		if (!id) return
 		setFocusedId(id)
-		refs.current.get(id)?.focus()
+		const item = refs.current.get(id)
+		// The item holds its whole branch, so scroll to its own row instead.
+		item?.focus({ preventScroll: true })
+		item?.firstElementChild?.scrollIntoView({ block: 'nearest' })
 	}
 	function setOpen(id: string, open: boolean) {
 		const next = new Set(collapsed)
