@@ -104,6 +104,7 @@ export async function executeVerifyEmailChange({
 					isSecureRequest(request),
 					Date.now(),
 					parsed.sessionId,
+					parsed.activationId,
 				)
 			: null
 

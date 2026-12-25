@@ -168,6 +168,58 @@ test('apps keep work while switching and remember browser choices only when aske
 	await expect(draft).toBeVisible()
 })
 
+test('a stale login page keeps the current account until a new sign-in replaces it', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const first = await seedE2eUser({ username: 'apps-first-' + id })
+	const second = await seedE2eUser({ username: 'apps-next-' + id })
+	const other = await page.context().newPage()
+	try {
+		await other.goto('/login?redirectTo=/account')
+		await waitForClientHydration(other)
+		await other.getByLabel('Email').fill(second.email)
+		await other.getByLabel('Password', { exact: true }).fill(second.password)
+		await login({ ...first, mode: 'login' })
+		const grid = await hostedApps(page, first.username)
+		await page
+			.getByRole('navigation', { name: 'Workspace sections' })
+			.getByRole('link', { name: 'Apps', exact: true })
+			.click()
+		await grid.getByRole('link', { name: 'Notes' }).click()
+		await page
+			.frameLocator('main iframe:visible')
+			.getByLabel('Draft')
+			.fill('Private notes')
+		const frame = page
+			.frames()
+			.find((frame) => frame.url().includes('__kody_embed=1'))!
+		// The hydrated form is bound to its original signed-out document.
+		await other.getByRole('button', { name: 'Sign in', exact: true }).click()
+		await expect(other.getByTestId('account-username')).toContainText(
+			first.username,
+		)
+		expect(frame.isDetached()).toBe(false)
+		// Plain forms use the document endpoint. The landing page announces
+		// the successful switch even though the form had no client handler.
+		const response = await other.request.post('/login?redirectTo=/account', {
+			form: { email: second.email, password: second.password },
+			headers: { Origin: new URL(other.url()).origin },
+			maxRedirects: 0,
+		})
+		expect(response.status()).toBe(303)
+		await other.goto(response.headers().location!)
+		await expect(other.getByTestId('account-username')).toContainText(
+			second.username,
+		)
+		await expect.poll(() => frame.isDetached()).toBe(true)
+	} finally {
+		await other.close()
+	}
+})
+
 test('signing out in another tab closes both active and hidden apps before the next account signs in', async ({
 	page,
 	login,

@@ -35,7 +35,8 @@ export async function handleGuestClaimPost({
 	params: { code: string }
 }) {
 	const [
-		{ setAuthSessionSecret, createAuthCookie, isSecureRequest },
+		{ setAuthSessionSecret, isSecureRequest },
+		{ replaceBrowserSession },
 		{ readAuthenticatedAppUser },
 		{ readGuestAccountByClaimCode, guestEmailDomain },
 		claim,
@@ -45,6 +46,7 @@ export async function handleGuestClaimPost({
 		{ discardUnreadRequestBody },
 	] = await Promise.all([
 		import('../../src/app/auth-session.ts'),
+		import('../../src/app/auth-session-revocation.ts'),
 		import('../../src/app/authenticated-user.ts'),
 		import('../../src/guest/guest-accounts.ts'),
 		import('../../src/guest/guest-claim.ts'),
@@ -84,10 +86,11 @@ export async function handleGuestClaimPost({
 			.bind(personId)
 			.first<{ email: string }>()
 		if (!row) return undefined
-		return createAuthCookie(
-			{ stableUserId: personId as never, email: row.email, rememberMe: true },
-			isSecureRequest(request),
-		)
+		return replaceBrowserSession(request, env, {
+			stableUserId: personId as never,
+			email: row.email,
+			rememberMe: true,
+		})
 	}
 	try {
 		if (action === 'email_start') {

@@ -1,6 +1,7 @@
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { deletedAccountAddMessage } from '#universal/account-switching.ts'
+import { browserAccountChangedMessage } from '#app/auth-session-revocation.ts'
 import {
 	findRestorableDeletedAccountById,
 	startAccountRecovery,
@@ -440,12 +441,18 @@ async function finishWebauthnAuthentication({
 			}
 			const recoveryHeaders = new Headers({ 'Cache-Control': 'no-store' })
 			recoveryHeaders.append('Set-Cookie', clearChallengeCookie)
-			for (const cookie of await startAccountRecovery({
+			const recovery = await startAccountRecovery({
 				env,
 				request,
 				account: restorable,
 				proof: 'passkey',
-			})) {
+			})
+			if (!recovery)
+				return authOperationResult(
+					{ ok: false, error: browserAccountChangedMessage },
+					{ status: 409, headers: recoveryHeaders },
+				)
+			for (const cookie of recovery) {
 				recoveryHeaders.append('Set-Cookie', cookie)
 			}
 			return authOperationResult(

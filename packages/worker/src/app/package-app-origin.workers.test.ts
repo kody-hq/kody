@@ -382,6 +382,13 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 		const response = await exchange(target, previousCookie)
 		expect(response.status).toBe(302)
 		const cookie = response.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+		if (previousCookie) {
+			const previousName = previousCookie.split('=')[0]!
+			expect(cookie.split('=')[0]).not.toBe(previousName)
+			expect(response.headers.getSetCookie()).toContainEqual(
+				expect.stringContaining(previousName + '=;'),
+			)
+		}
 		const visit = await readPackageAppSession({
 			env,
 			request: new Request(response.headers.get('Location')!, {
@@ -390,9 +397,9 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 			slug: publicApp.slug,
 		})
 		expect(visit?.session.stableUserId).toBe(person)
-		const me = () =>
+		const me = (Cookie = cookie) =>
 			workerFetch(new URL('/-/auth/me', target), {
-				headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: cookie },
+				headers: { 'Sec-Fetch-Site': 'same-origin', Cookie },
 			})
 		expect(await (await me()).json()).toMatchObject({ userId: person })
 		return { account, person, cookie, me }
@@ -427,6 +434,18 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 		cookieHeader(added),
 		owner.cookie,
 	)
+	// An already authorized owner response might reach the browser last.
+	// Its Set-Cookie cannot displace the new visit, in either header order.
+	for (const cookies of [
+		[owner.cookie, member.cookie],
+		[member.cookie, owner.cookie],
+	]) {
+		expect(await (await member.me(cookieHeader(cookies))).json()).toMatchObject(
+			{
+				userId: member.person,
+			},
+		)
+	}
 	// The owner stays signed in, but a late launch cannot replace the member.
 	const rejected = await exchange(delayed, member.cookie)
 	expect(rejected.status).toBe(403)
@@ -993,7 +1012,8 @@ test('shared app confirmation gates handoff and blocks a previously established 
 		testStableUserIdFromEmail(people.collaborator.email),
 	)
 	const cookie = await sessionCookieFor(people.collaborator.email)
-	const entry = `${appOrigin}/@${orgSlug}/packages/${privateApp.slug}/open/report?tab=1`
+	const open = `${appOrigin}/@${orgSlug}/packages/${privateApp.slug}/open`
+	const entry = open + '/report?tab=1'
 	const navigate = () =>
 		workerFetch(entry, { headers: { Cookie: cookie, Accept: 'text/html' } })
 	const ask = await navigate()
@@ -1056,7 +1076,33 @@ test('shared app confirmation gates handoff and blocks a previously established 
 
 	// An in-flight handoff must not mint another session after approval is removed.
 	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
+	const frameHeaders = {
+		'Sec-Fetch-Dest': 'iframe',
+		'Sec-Fetch-Mode': 'navigate',
+		'Sec-Fetch-Site': 'same-origin',
+		Cookie: cookie,
+	}
+	const openFrame = async () =>
+		(
+			await workerFetch(open + '?__kody_embed=1', { headers: frameHeaders })
+		).text()
+	const pendingFrame = new URL(
+		/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(await openFrame())?.[1] ?? '',
+	)
 	await removePackageAppRunApproval(env.APP_DB, personId, privateApp.id)
+	expect(await openFrame()).toContain('data-kody-launch="approval"')
+	const blockedFrame = await workerFetch(pendingFrame, {
+		headers: {
+			'Sec-Fetch-Dest': 'iframe',
+			'Sec-Fetch-Mode': 'navigate',
+			'Sec-Fetch-Site': 'cross-site',
+			Referer: appOrigin + '/',
+		},
+	})
+	expect(blockedFrame.status).toBe(403)
+	expect(blockedFrame.headers.has('Location')).toBe(false)
+	expect(blockedFrame.headers.getSetCookie()).toEqual([])
+	expect(await blockedFrame.text()).toContain('Open in browser')
 	const blockedExchange = await workerFetch(pendingHandoff, {
 		headers: { Accept: 'text/html' },
 	})

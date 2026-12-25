@@ -1678,6 +1678,7 @@ async function servePackageAppForSession(input: {
 				status: 302,
 				setCookie: await createPackageAppSessionCookie({
 					env,
+					request,
 					session: {
 						stableUserId: claims.stableUserId,
 						username: claims.username,

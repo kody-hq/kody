@@ -399,10 +399,6 @@ export function LoginPage({
 			}
 
 			if (typeof window !== 'undefined') {
-				const navigate =
-					isAdding && payload?.requiresTwoFactor !== true
-						? navigateAfterAccountChange
-						: (location: string) => window.location.assign(location)
 				const destination = resolvePasswordAuthRedirect({
 					mode,
 					requiresTwoFactor: payload?.requiresTwoFactor === true,
@@ -411,16 +407,14 @@ export function LoginPage({
 						payload?.emailVerificationRequired === true,
 					redirectTo: redirectTo,
 				})
-				if (
-					isAdding &&
-					payload?.requiresTwoFactor === true &&
-					addIndex !== undefined
-				) {
+				if (isAdding && payload?.requiresTwoFactor === true) {
+					// Adding keeps the current account until verification succeeds.
 					const verifyPath = new URL(destination, window.location.origin)
-					verifyPath.searchParams.set('index', String(addIndex))
-					navigate(verifyPath.pathname + verifyPath.search)
+					if (addIndex !== undefined)
+						verifyPath.searchParams.set('index', String(addIndex))
+					window.location.assign(verifyPath.pathname + verifyPath.search)
 				} else {
-					navigate(destination)
+					navigateAfterAccountChange(destination, isAdding ? 'all' : 'apps')
 				}
 			}
 		} catch {
@@ -514,10 +508,7 @@ export function LoginPage({
 				return
 			}
 
-			const navigate = isAdding
-				? navigateAfterAccountChange
-				: (location: string) => window.location.assign(location)
-			navigate(
+			navigateAfterAccountChange(
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
@@ -525,6 +516,7 @@ export function LoginPage({
 						verificationPayload.accountRestoreRequired === true,
 					redirectTo: redirectTo,
 				}),
+				isAdding ? 'all' : 'apps',
 			)
 		} catch {
 			setSubmitError('Network error. Please try again.')

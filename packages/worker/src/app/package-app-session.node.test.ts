@@ -116,15 +116,39 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 		frame,
 	})
 	expect((await read(fromApp, plain + '; ' + pair))?.session).toEqual(session)
+	const nextFrame = {
+		...frame,
+		sessionId: 'c'.repeat(32),
+		activationId: 'd'.repeat(32),
+	}
+	const [nextCookie] = await createPackageAppSessionCookie({
+		...base,
+		session: { ...session, frame: nextFrame },
+	})
+	const nextPair = nextCookie!.split(';')[0]!
+	const bothOrders = [pair + '; ' + nextPair, nextPair + '; ' + pair]
+	// Two live visits are ambiguous. Require a fresh handoff in either order.
+	for (const cookies of bothOrders)
+		expect(await read(fromKody, cookies)).toBeNull()
+	// Even a signed session must match the visit named by its cookie.
+	expect(
+		await read(
+			fromKody,
+			pair.replace(pair.split('=')[0]!, nextPair.split('=')[0]!),
+		),
+	).toBeNull()
 	await revokeAuthSessions(env.APP_DB, [
 		{ personId: stableUserId, sessionId: frame.sessionId },
 	])
+	for (const cookies of bothOrders) {
+		expect((await read(fromKody, cookies))?.session.frame).toEqual(nextFrame)
+	}
 	expect(await read(fromApp)).toBeNull()
 	expect(await read(fromKody, plain + '; ' + pair)).toBeNull()
 	expect((await read(fromApp, plain))?.session).toEqual(session)
 	const [cleared] = await destroyPackageAppSessionCookie({
 		...base,
-		embedded: true,
+		frameRequest: new Request(frame.origin, { headers: { Cookie: pair } }),
 	})
 	expect(cleared?.split('=')[0]).toBe(pair.split('=')[0])
 	expect(cleared).toContain('Partitioned')

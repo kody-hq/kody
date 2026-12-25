@@ -3,11 +3,8 @@ import {
 	applyPasswordChange,
 	type ApplyPasswordChangeResult,
 } from '#app/apply-password-change.ts'
-import {
-	createAuthCookie,
-	isSecureRequest,
-	readParsedAuthSession,
-} from '#app/auth-session.ts'
+import { readParsedAuthSession } from '#app/auth-session.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
 import { checkRateLimit } from '#app/rate-limit.ts'
 import {
 	auditDatabaseFromEnv,
@@ -229,14 +226,19 @@ export async function changeAccountPassword({
 	const sessionEmail = user.email
 	async function sessionCookieForChange() {
 		const parsedSession = await readParsedAuthSession(request)
-		return createAuthCookie(
-			{
-				stableUserId: sessionUserId,
-				email: sessionEmail,
-				rememberMe: parsedSession?.session.rememberMe ?? false,
-			},
-			isSecureRequest(request),
-			passwordChangeIssuedAt(result),
+		// The password was already changed. If another tab has switched
+		// accounts in the meantime, leave its newer session alone.
+		return (
+			(await replaceBrowserSession(
+				request,
+				env,
+				{
+					stableUserId: sessionUserId,
+					email: sessionEmail,
+					rememberMe: parsedSession?.session.rememberMe ?? false,
+				},
+				passwordChangeIssuedAt(result),
+			)) ?? undefined
 		)
 	}
 

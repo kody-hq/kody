@@ -8,7 +8,10 @@ import {
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
-import { revokeRequestAuthSession } from '#app/auth-session-revocation.ts'
+import {
+	endBrowserAccountActivation,
+	revokeRequestAuthSession,
+} from '#app/auth-session-revocation.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import {
 	allowReplicaReads,
@@ -74,6 +77,23 @@ test('sign-out revokes copies of the cookie but not other sessions', async () =>
 	expect(await isSignedIn(copied)).toBe(false)
 	expect(await isSignedIn(otherDevice)).toBe(true)
 	expect(await isSignedIn(await createAuthCookie(session, true))).toBe(true)
+})
+
+test('a lost switch response cannot leave an inactive cookie signed in or renew it', async () => {
+	const issuedAt = Date.now() - 15 * dayMs
+	const sid = 'a'.repeat(32)
+	const account = { ...session, rememberMe: true, issuedAt, sid }
+	const original = await restoreAuthCookie(account, true)
+	const renewed = (await readParsedAuthSession(requestWith(original)))!
+		.setCookie!
+	expect(await isSignedIn(original)).toBe(true)
+	await endBrowserAccountActivation(requestWith(original), env)
+
+	// The switch response and the message to other tabs never arrive.
+	expect(await isSignedIn(original)).toBe(false)
+	expect(await isSignedIn(renewed)).toBe(false)
+	// An explicit selection from the saved accounts still starts a new visit.
+	expect(await isSignedIn(await restoreAuthCookie(account, true))).toBe(true)
 })
 
 test('remember-me renewal keeps the restored activation and sign-out revokes renewed copies', async () => {

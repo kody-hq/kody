@@ -180,11 +180,14 @@ test('valid signed roster targets switch by ID or current username and share nor
 		testCookieSecret,
 		[{ ...secondAccount, issuedAt: now, lastActiveAt: now }],
 	)
-	const resolve = (hint: string, cookies = [active, roster]) => {
-		const request = toRequest(`${origin}/account?authuser=${hint}`, cookies)
+	const resolve = async (hint: string, cookies?: Array<string>) => {
+		const request = toRequest(
+			`${origin}/account?authuser=${hint}`,
+			cookies ?? [await createAuthCookie(firstAccount, true, now), roster],
+		)
 		return resolveAuthuserNavigation(request, new URL(request.url), env)
 	}
-	const byId = await resolve(second)
+	const byId = await resolve(second, [active, roster])
 	const cookies = byId!.headers.getSetCookie()
 	const follow = toRequest(origin, cookies)
 	const parsed = await readParsedAuthSession(follow)
@@ -192,6 +195,10 @@ test('valid signed roster targets switch by ID or current username and share nor
 	expect(
 		await readAccountSwitchMarker(follow, testCookieSecret, parsed!.sessionId!),
 	).toEqual(expect.any(String))
+	// A delayed navigation with the same starting account cannot switch it twice.
+	expect(
+		(await resolve('SAM-SAMPLE', [active, roster]))?.headers.getSetCookie(),
+	).toEqual([])
 	expect((await resolve('SAM-SAMPLE'))?.headers.getSetCookie()).toHaveLength(4)
 	expect(
 		(await resolve(second, [roster]))?.headers.getSetCookie(),

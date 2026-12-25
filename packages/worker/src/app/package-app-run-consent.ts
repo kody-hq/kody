@@ -112,6 +112,17 @@ export function packageAppRunConsentResponse(input: {
 		'Cache-Control': 'private, no-store',
 		[packageAppRunConsentRequiredHeader]: 'required',
 	}
+	// The Kody wrapper only allows this app origin. If consent changes after
+	// launch, a redirect back to Kody would leave the inner frame blank.
+	if (request.headers.get('Sec-Fetch-Dest') === 'iframe') {
+		return new Response(
+			'Use “Open in browser” above to approve access, then reload this app.',
+			{
+				status: 403,
+				headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' },
+			},
+		)
+	}
 	const fetchMode = request.headers.get('Sec-Fetch-Mode')
 	const navigation =
 		fetchMode === null

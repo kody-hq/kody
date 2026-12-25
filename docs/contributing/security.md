@@ -282,29 +282,39 @@ navigate the top window. The main app's CSP stays unchanged. Inline deployments
 keep document navigation.
 
 Each launch requires execute access and a fresh handoff for the active Kody
-account. Tabs in the same browser partition share one frame visit per app and
-host. Changing accounts unmounts the previous frames. Public links without
-execute access open in the browser. A rejected frame handoff cannot resume a
-previous visit. The one-use handoff is bound to the frame's exact origin and
-requires an iframe request. Frame handoffs use v3 so older Workers reject them
-after a rollback. Ordinary browser links still use v2. The session and fast-path
-ticket use separate, signed `_frame` cookies with
+account. Tabs in the same browser partition share the frame visit for that
+account, app and host. Changing accounts unmounts the previous frames. Public
+links without execute access open in the browser. A rejected frame handoff
+cannot resume a previous visit. The one-use handoff is bound to the frame's
+exact origin and requires an iframe request. Frame handoffs use v3 so older
+Workers reject them after a rollback. Ordinary browser links still use v2. The
+session and fast-path ticket use separate, signed `_frame` cookies with
 `HttpOnly; Secure; SameSite=None; Partitioned`. The exchange then expires the
 unpartitioned copy of the frame session. Browsers that ignore `Partitioned`
-retain no frame identity. The ordinary browser link still works.
+retain no frame identity. The ordinary browser link still works. A frame
+session's cookie name includes a hash of the app and the active visit. A late
+response from an older visit cannot overwrite the new cookie. If two visits are
+still valid, the server requires a fresh handoff instead of choosing one by
+cookie order. Frame logout clears the frame cookies even when a visit has ended
+or the revocation lookup is unavailable.
 
 The server checks the frame's exact origin and request context. At exchange and
 on later requests, even on a ticket hit, it checks both the Kody sign-in and the
 active account visit against `revoked_auth_sessions`. Switching accounts ends
 the visit while keeping the sign-in available in the account picker. Switching
-back starts a fresh visit. Remember-me renewal preserves both IDs. Signing out
-revokes the whole sign-in. A delayed handoff from an ended visit cannot start
-another frame session.
+back starts a fresh visit. Only the first request to end a visit can replace it.
+A new sign-in also ends the previous visit, including when Kody clears the old
+session to wait for a second factor. Adding another account keeps the current
+one active until verification succeeds. If a switch response is lost, the stale
+cookie can no longer sign in or renew. The person can sign in again or select a
+saved account. Remember-me renewal preserves both IDs. Signing out revokes the
+whole sign-in.
 
 Account changes notify other tabs to unload active and hidden frames. A sleeping
 tab that misses the notification cannot continue using the previous visit. A
 top-level visit starts from the normal app link without a token from the frame.
-Sign-in and consent stay outside the frame.
+Sign-in and consent stay outside the frame. If the app needs approval during the
+handoff, the frame tells the person to use **Open in browser**.
 
 **Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
 `Domain=kody.run` would reach every tenant. Every package-app host response

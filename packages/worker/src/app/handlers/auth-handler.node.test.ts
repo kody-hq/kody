@@ -1,5 +1,10 @@
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
-import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	createAuthCookie,
+	readParsedAuthSession,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
+import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
 import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import {
 	createAppEnv,
@@ -959,6 +964,89 @@ test('login still accepts an existing account whose email has no @', async () =>
 	expect(response.status).toBe(200)
 	expect(await response.json()).toEqual({ ok: true, mode: 'login' })
 })
+
+test.each(['password', 'challenge', 'add challenge', 'failed'])(
+	'password login retires embedded apps only when it replaces or clears a sign-in (%s)',
+	async (mode) => {
+		const { sqlite, db } = createMigratedDb()
+		const env = createAppEnv(db, { COOKIE_SECRET: testCookieSecret })
+		const activeEmail = 'active@example.test'
+		const personId = testStableUserIdFromEmail(activeEmail)
+		const email = 'other@example.test'
+		await seedUser(sqlite, {
+			id: 1,
+			email: activeEmail,
+			username: 'active-user',
+			emailVerified: true,
+		})
+		await seedUser(sqlite, {
+			id: 2,
+			email,
+			username: 'other-user',
+			emailVerified: true,
+		})
+		if (mode.includes('challenge')) {
+			sqlite.exec(`INSERT INTO verifications (type, target, secret, algorithm, digits, period, char_set)
+				VALUES ('2fa', '2', 'test-secret', 'SHA1', 6, 30, '0123456789')`)
+		}
+		const active = getCookiePair(
+			await createAuthCookie(
+				{
+					email: activeEmail,
+					stableUserId: personId,
+					rememberMe: true,
+				},
+				false,
+			),
+		)
+		const url = 'http://example.com/auth'
+		const previous = new Request(url, { headers: { Cookie: active } })
+		const sessionId = (await readParsedAuthSession(previous))!.sessionId!
+		const adding = mode === 'add challenge'
+		const intent = adding
+			? getCookiePair(
+					await writeAddAccountIntent(previous, testCookieSecret, personId),
+				)
+			: null
+		const submit = () =>
+			createAuthHandler(env)({
+				request: new Request(url, {
+					method: 'POST',
+					headers: { Cookie: intent ? active + '; ' + intent : active },
+					body: JSON.stringify({
+						email,
+						password: mode === 'failed' ? 'wrong' : 'test-password',
+						mode: 'login',
+						addAccount: adding,
+					}),
+				}),
+			})
+		const response = await submit()
+		expect(response.status).toBe(mode === 'failed' ? 401 : 200)
+		if (mode.includes('challenge')) {
+			expect(await response.json()).toMatchObject({ requiresTwoFactor: true })
+		}
+		const current = response.headers
+			.getSetCookie()
+			.find((cookie) => cookie.startsWith('kody_session='))
+		if (mode === 'password') expect(current).toMatch(/^kody_session=.+/)
+		else if (mode === 'challenge') expect(current).toContain('Max-Age=0')
+		else expect(current).toBeUndefined()
+		expect(
+			await isAuthSessionRevoked(db, {
+				personId,
+				sessionId,
+				activationId: sessionId,
+			}),
+		).toBe(mode === 'password' || mode === 'challenge')
+		expect(await isAuthSessionRevoked(db, { personId, sessionId })).toBe(false)
+		if (mode === 'password' || mode === 'challenge') {
+			const delayed = await submit()
+			expect(delayed.status).toBe(409)
+			expect(delayed.headers.getSetCookie()).toEqual([])
+		}
+	},
+)
 
 test('ordinary login succeeds and clears an abandoned add intent', async () => {
 	const context = createAuthTestContext()

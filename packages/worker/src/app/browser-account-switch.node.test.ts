@@ -18,6 +18,115 @@ import {
 	switchBrowserAccount,
 } from './browser-account-switch.ts'
 import { readLiveAuthSession } from './request-auth-cache.ts'
+import { isAuthSessionRevoked } from './auth-session-revocation.ts'
+
+test('two tabs switching from the same activation can publish only one replacement', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const env = createAppEnv(db)
+	setAuthSessionSecret(testCookieSecret)
+	const now = Date.now()
+	const accounts = await Promise.all(
+		['first', 'second', 'third'].map(async (name, index) => {
+			const email = name + '@example.test'
+			await seedUser(sqlite, {
+				id: index + 1,
+				email,
+				username: name,
+				emailVerified: true,
+			})
+			return {
+				stableUserId: testStableUserIdFromEmail(email),
+				email,
+				rememberMe: true,
+				issuedAt: now,
+				lastActiveAt: now,
+			}
+		}),
+	)
+	const request = (cookies: Array<string>) =>
+		new Request('https://example.test/account', {
+			headers: {
+				Cookie: cookies.map((cookie) => cookie.split(';')[0]).join('; '),
+			},
+		})
+	const first = accounts[0]!
+	const others = accounts.slice(1)
+	const initial = [
+		await createAuthCookie(first, true),
+		await writeBackgroundAccounts(request([]), testCookieSecret, others),
+	]
+	const results = await Promise.allSettled(
+		others.map((target, index) =>
+			switchBrowserAccount(
+				request(initial),
+				env,
+				first.stableUserId,
+				index,
+				target.stableUserId,
+			),
+		),
+	)
+	const winners = results.filter((result) => result.status === 'fulfilled')
+	expect(winners).toHaveLength(1)
+	const winner = request(winners[0]!.value)
+	const active = (await readParsedAuthSession(winner))!
+	const second = active.session.stableUserId
+	const visit = {
+		personId: second,
+		sessionId: active.sessionId!,
+		activationId: active.activationId!,
+	}
+	// No tab notification is needed. A late request cannot set a third cookie.
+	const third = others.find((account) => account.stableUserId !== second)!
+	await expect(
+		switchBrowserAccount(
+			request(initial),
+			env,
+			first.stableUserId,
+			others.indexOf(third),
+			third.stableUserId,
+		),
+	).rejects.toThrow('account changed')
+	expect(await isAuthSessionRevoked(db, visit)).toBe(false)
+	const picker = await loadBrowserAccountPicker(winner, env)
+	const target = picker.rows.find((row) => row.targetId === third.stableUserId)!
+	const switched = await switchBrowserAccount(
+		winner,
+		env,
+		second,
+		target.index,
+		target.targetId,
+	)
+	expect(await isAuthSessionRevoked(db, visit)).toBe(true)
+	const next = await loadBrowserAccountPicker(request(switched), env)
+	expect(
+		next.rows
+			.filter((row) => row.status === 'ready')
+			.map((row) => row.targetId)
+			.sort(),
+	).toEqual([first.stableUserId, second].sort())
+
+	// Signing out also switches accounts when a saved account can take over.
+	const saved = next.rows.find((row) => row.targetId === first.stableUserId)!
+	const competing = await Promise.allSettled([
+		signOutBrowserAccount(request(switched), env, third.stableUserId, false),
+		switchBrowserAccount(
+			request(switched),
+			env,
+			third.stableUserId,
+			saved.index,
+			saved.targetId,
+		),
+	])
+	expect(
+		competing.filter((result) => result.status === 'fulfilled'),
+	).toHaveLength(1)
+	expect(
+		competing.find((result) => result.status === 'rejected')?.reason,
+	).toMatchObject({
+		message: expect.stringContaining('account changed'),
+	})
+})
 
 test('background sessions never authenticate requests and promotion skips expired rows', async () => {
 	const { sqlite, db } = createMigratedDb()

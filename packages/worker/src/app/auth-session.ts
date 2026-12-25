@@ -93,7 +93,7 @@ function getSessionCookie(secure: boolean) {
 
 const sessionIdPattern = /^(?:[a-f0-9]{32}|legacy-[1-9][0-9]{0,15})$/
 
-function createAuthSessionId() {
+export function createAuthSessionId() {
 	const bytes = crypto.getRandomValues(new Uint8Array(16))
 	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
 		'',

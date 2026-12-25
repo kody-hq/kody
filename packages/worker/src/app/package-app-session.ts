@@ -23,8 +23,8 @@ import {
  * cookie *name*: `__Host-kody_pkg_session_<sha256(leaf)[0:12]>` (same pattern
  * as package-app access tickets). Logout clears only that app's cookie.
  *
- * Verified custom domains keep working the same way: one app identity maps to
- * one hashed cookie name on that host.
+ * Embedded visits add a hash of the app and active visit to the name so a
+ * delayed response cannot replace another account's frame cookie.
  *
  * This cookie is deliberately *not* `kody_session`:
  *
@@ -183,22 +183,33 @@ async function getNamedPackageAppSessionCookie(
 		secrets: [derivedSecret],
 		...(secure ? { secure: true } : {}),
 	})
-	cookieCache.set(cacheKey, cookie)
+	// Frame names vary by activation. Do not retain a cache entry per visit.
+	if (!name.endsWith('_frame')) cookieCache.set(cacheKey, cookie)
 	return cookie
 }
 
-async function getPackageAppSessionCookie(
-	env: Env,
-	slug: string,
-	secure: boolean,
-	embedded = false,
-) {
-	return await getNamedPackageAppSessionCookie(
-		env,
-		(await packageAppSessionCookieName(slug, secure)) +
-			(embedded ? '_frame' : ''),
-		secure,
+// A response already on its way from a retired visit must not replace the
+// next account's cookie. Keep the activation id inside the signed payload.
+async function frameCookieName(appName: string, frame: PackageAppFrameBinding) {
+	const tag = (await sha256Base64Url(appName + ':' + frame.activationId)).slice(
+		0,
+		12,
 	)
+	return `${appName}_${tag}_frame`
+}
+
+function frameCookieNames(cookieHeader: string, appName: string) {
+	const names = new Set<string>()
+	for (const pair of cookieHeader.split(';')) {
+		const name = pair.split('=', 1)[0]!.trim()
+		if (
+			name.startsWith(appName) &&
+			/^_[\w-]{12}_frame$/.test(name.slice(appName.length))
+		) {
+			names.add(name)
+		}
+	}
+	return [...names]
 }
 
 function isStoredPackageAppSession(
@@ -249,6 +260,8 @@ function expireCookieHeader(
 export async function createPackageAppSessionCookie(input: {
 	env: Env
 	session: PackageAppSession
+	/** Frame exchanges can remove earlier visits present in this request. */
+	request?: Request
 	/** Package leaf this session authorizes on this host. */
 	slug: string
 	secure: boolean
@@ -267,11 +280,12 @@ export async function createPackageAppSessionCookie(input: {
 		throw new Error('An agent package app session needs the host it is for.')
 	}
 	const frame = input.session.frame
-	const cookie = await getPackageAppSessionCookie(
+	const appName = await packageAppSessionCookieName(slug, input.secure)
+	const name = frame ? await frameCookieName(appName, frame) : appName
+	const cookie = await getNamedPackageAppSessionCookie(
 		input.env,
-		slug,
+		name,
 		input.secure,
-		!!frame,
 	)
 	const setCookie = await cookie.serialize(
 		JSON.stringify({
@@ -287,6 +301,10 @@ export async function createPackageAppSessionCookie(input: {
 		{ ...visitCookieOptions(input.secure, !!frame), maxAge },
 	)
 	if (!frame) return [setCookie]
+	const replaced = frameCookieNames(
+		input.request?.headers.get('Cookie') ?? '',
+		appName,
+	).filter((previous) => previous !== name)
 	// Clear only the unpartitioned copy, after the partitioned write. An
 	// engine that ignores Partitioned then retains no frame identity that
 	// could be sent by a top-level app's own fetches.
@@ -297,7 +315,24 @@ export async function createPackageAppSessionCookie(input: {
 			sameSite: 'None',
 			partitioned: false,
 		}),
+		...(await expireSessionCookies(input.env, replaced, input.secure, true)),
 	]
+}
+
+async function expireSessionCookies(
+	env: Env,
+	names: Array<string>,
+	secure: boolean,
+	embedded: boolean,
+) {
+	return Promise.all(
+		names.map(async (name) =>
+			expireCookieHeader(
+				await getNamedPackageAppSessionCookie(env, name, secure),
+				visitCookieOptions(secure, embedded),
+			),
+		),
+	)
 }
 
 /** Clears the per-app session cookie for `slug`. */
@@ -305,20 +340,18 @@ export async function destroyPackageAppSessionCookie(input: {
 	env: Env
 	slug: string
 	secure: boolean
-	embedded?: boolean
+	frameRequest?: Request
 }): Promise<Array<string>> {
-	const cookie = await getPackageAppSessionCookie(
+	const appName = await packageAppSessionCookieName(input.slug, input.secure)
+	const names = input.frameRequest
+		? frameCookieNames(input.frameRequest.headers.get('Cookie') ?? '', appName)
+		: [appName]
+	return expireSessionCookies(
 		input.env,
-		input.slug,
+		names,
 		input.secure,
-		input.embedded,
+		!!input.frameRequest,
 	)
-	return [
-		await expireCookieHeader(
-			cookie,
-			visitCookieOptions(input.secure, !!input.embedded),
-		),
-	]
 }
 
 function parseStoredPackageAppSession(
@@ -382,15 +415,22 @@ function isFrameVisitRequest(request: Request, env: Env) {
 	return request.headers.get('Origin') === new URL(request.url).origin
 }
 
-export async function readPackageAppSession(input: {
+type SessionRead = {
 	request: Request
 	env: Env
 	/** Package leaf whose per-app session should be read. */
 	slug: string
 	now?: number
-}): Promise<ParsedPackageAppSession | null> {
-	const cookieHeader = input.request.headers.get('Cookie')
-	if (!cookieHeader) return null
+}
+
+/** Verify signatures and host bindings. Only readPackageAppSession checks revocation. */
+async function parsePackageAppSessions(
+	input: SessionRead,
+	purpose: 'read' | 'logout',
+) {
+	const cookieHeader = input.request.headers.get('Cookie') ?? ''
+	if (!cookieHeader && purpose === 'read')
+		return { embedded: false, sessions: [] }
 
 	// Only the names for this request's scheme. On HTTPS the `__Host-` prefix
 	// is what stops a sibling subdomain from tossing a `Domain`-wide cookie;
@@ -400,31 +440,58 @@ export async function readPackageAppSession(input: {
 	const appCookieName = await packageAppSessionCookieName(slug, secure)
 	// The frame handoff replaced the visit for the active Kody account.
 	// An ordinary browser session on this host may belong to someone else.
+	const hasBrowserCookie = cookieHeaderHasName(cookieHeader, appCookieName)
+	const frames = frameCookieNames(cookieHeader, appCookieName)
+	// When only a ticket remains, an iframe logout must still clear the
+	// frame's ticket and leave the ordinary browser session alone.
+	const iframe = input.request.headers.get('Sec-Fetch-Dest') === 'iframe'
 	const embedded =
-		!cookieHeaderHasName(cookieHeader, appCookieName) ||
-		isFrameFromKody(input.request, input.env)
-	if (
-		embedded &&
-		(!cookieHeaderHasName(cookieHeader, appCookieName + '_frame') ||
-			!isFrameVisitRequest(input.request, input.env))
-	)
-		return null
-
+		isFrameFromKody(input.request, input.env) ||
+		(isFrameVisitRequest(input.request, input.env) &&
+			((iframe && purpose === 'logout') ||
+				(frames.length > 0 && (!hasBrowserCookie || iframe))))
+	const names = embedded ? frames : hasBrowserCookie ? [appCookieName] : []
 	const now = input.now ?? Date.now()
-	const appCookie = await getPackageAppSessionCookie(
-		input.env,
-		slug,
-		secure,
-		embedded,
-	)
-	const parsed = parseStoredPackageAppSession(
-		await appCookie.parse(cookieHeader),
-		now,
-		slug,
-		new URL(input.request.url),
-		embedded,
-	)
-	if (parsed && (await isPackageAppFrameRevoked(input.env, parsed.session)))
-		return null
-	return parsed
+	const sessions: Array<ParsedPackageAppSession> = []
+	for (const name of names) {
+		const appCookie = await getNamedPackageAppSessionCookie(
+			input.env,
+			name,
+			secure,
+		)
+		const parsed = parseStoredPackageAppSession(
+			await appCookie.parse(cookieHeader),
+			now,
+			slug,
+			new URL(input.request.url),
+			embedded,
+		)
+		if (!parsed) continue
+		if (
+			parsed.session.frame &&
+			name !== (await frameCookieName(appCookieName, parsed.session.frame))
+		)
+			continue
+		sessions.push(parsed)
+	}
+	return { embedded, sessions }
+}
+
+/** Select the cookies to clear even if the visit has ended. Never authorizes access. */
+export function readPackageAppSessionsForLogout(input: SessionRead) {
+	return parsePackageAppSessions(input, 'logout')
+}
+
+export async function readPackageAppSession(
+	input: SessionRead,
+): Promise<ParsedPackageAppSession | null> {
+	const { sessions } = await parsePackageAppSessions(input, 'read')
+	let live: ParsedPackageAppSession | null = null
+	for (const parsed of sessions) {
+		if (await isPackageAppFrameRevoked(input.env, parsed.session)) continue
+		// A fresh handoff resolves ambiguity. Never pick an account by header order.
+		if (live) return null
+		live = parsed
+	}
+	return live
 }

@@ -1,11 +1,11 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { createOauthSignupAccount } from './oauth-signup-account.ts'
+import { isSecureRequest, readAuthSessionResult } from '#app/auth-session.ts'
 import {
-	destroyAuthCookie,
-	isSecureRequest,
-	readAuthSessionResult,
-} from '#app/auth-session.ts'
+	browserAccountChangedMessage,
+	clearBrowserSessionForLogin,
+} from '#app/auth-session-revocation.ts'
 import {
 	browserAccountAddState,
 	issueBrowserSession,
@@ -241,10 +241,15 @@ async function finishOauthPendingSignup({
 			},
 			secure,
 		)
-		appendCookies(headers, [
-			verifyCookie,
-			...(adding ? [] : [await destroyAuthCookie(secure)]),
-		])
+		const clear = adding
+			? null
+			: await clearBrowserSessionForLogin(request, env)
+		if (!adding && !clear)
+			return authOperationResult(
+				{ ok: false as const, error: browserAccountChangedMessage },
+				{ status: 409, headers },
+			)
+		appendCookies(headers, [verifyCookie, ...(clear ? [clear] : [])])
 		appendCookies(headers, [
 			serializeReferralCookie({ code: null, secure }),
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),

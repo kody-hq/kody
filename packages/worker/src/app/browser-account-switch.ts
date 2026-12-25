@@ -5,6 +5,7 @@ import {
 } from '#universal/account-switching.ts'
 import {
 	createAuthCookie,
+	createAuthSessionId,
 	destroyAuthCookie,
 	getAuthSessionExpiresAtMs,
 	getAuthSessionId,
@@ -15,6 +16,7 @@ import {
 	type AuthSession,
 } from '#app/auth-session.ts'
 import {
+	browserAccountChangedMessage,
 	endBrowserAccountActivation,
 	isAuthSessionRevoked,
 	revokeAuthSessions,
@@ -144,7 +146,7 @@ function requireExpectedActor(
 	expectedActor: string | null,
 ) {
 	if ((current?.stableUserId ?? null) !== expectedActor) {
-		throw new Error('Your browser account changed. Reload and try again.')
+		throw new Error(browserAccountChangedMessage)
 	}
 }
 
@@ -229,6 +231,7 @@ export async function switchBrowserAccount(
 		user,
 		users,
 	)
+	if (cookies === 'stale') throw new Error(browserAccountChangedMessage)
 	if (!cookies) throw new Error('Sign in again to use this account.')
 	return cookies
 }
@@ -263,7 +266,8 @@ async function publishBrowserAccountSwitch(
 		),
 		await clearAddAccountIntent(request, env.COOKIE_SECRET),
 	]
-	if (current) await endBrowserAccountActivation(request, env)
+	if ((await endBrowserAccountActivation(request, env)) === 'stale')
+		return 'stale'
 	return cookies
 }
 
@@ -333,7 +337,7 @@ export async function switchToHintedBrowserAccount(
 		user,
 		users,
 	)
-	if (!cookies) return []
+	if (!cookies || cookies === 'stale') return []
 	return [
 		...cookies,
 		await writeAccountSwitchMarker(
@@ -354,6 +358,10 @@ export async function signOutBrowserAccount(
 	requireExpectedActor(current, expectedActor)
 	const stored = await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const background = all ? [] : stored
+	// Signing out can promote a saved account. It competes with any other
+	// switch in this browser for the right to publish replacement cookies.
+	if ((await endBrowserAccountActivation(request, env)) === 'stale')
+		throw new Error(browserAccountChangedMessage)
 	await revokeAuthSessions(
 		env.APP_DB,
 		[...(current ? [current] : []), ...(all ? stored : [])].map(sessionKey),
@@ -474,12 +482,17 @@ export async function issueBrowserSession(
 	request: Request,
 	env: Env,
 	session: AuthSession,
-	issuedAt = Date.now(),
+	options: { issuedAt?: number; ignoreAddIntent?: boolean } = {},
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
-	const cookies = [await createAuthCookie(session, secure, issuedAt)]
-	const state = await browserAccountAddState(request, env)
+	const sessionId = createAuthSessionId()
+	const cookies = [
+		await createAuthCookie(session, secure, options.issuedAt, sessionId),
+	]
+	const state = options.ignoreAddIntent
+		? 'absent'
+		: await browserAccountAddState(request, env)
 	if (state === 'invalid')
 		throw new BrowserAccountAddError(
 			'This add-account attempt expired. Start again.',
@@ -510,6 +523,15 @@ export async function issueBrowserSession(
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		)
 	}
-	await endBrowserAccountActivation(request, env)
+	const activation = await endBrowserAccountActivation(request, env)
+	if (activation === 'stale') {
+		throw new BrowserAccountAddError(browserAccountChangedMessage)
+	}
+	if (activation === 'ended' && state === 'absent') {
+		// A plain form post has no client handler to notify other app tabs.
+		cookies.push(
+			await writeAccountSwitchMarker(request, env.COOKIE_SECRET, sessionId),
+		)
+	}
 	return cookies
 }

@@ -21,10 +21,14 @@ import {
 } from '#worker/audit-log.ts'
 import {
 	createAuthCookie,
-	destroyAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
+import {
+	browserAccountChangedMessage,
+	clearBrowserSessionForLogin,
+	replaceBrowserSession,
+} from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
 	createVerifySessionCookie,
@@ -1141,6 +1145,8 @@ async function resolveAuthorizeSession(request: Request, env: Env) {
 			email,
 			stableUserId: parsed.session.stableUserId,
 			issuedAt: parsed.issuedAt,
+			sessionId: parsed.sessionId,
+			activationId: parsed.activationId,
 			setCookie,
 		}
 	} catch (error) {
@@ -1979,10 +1985,12 @@ async function completeGuestAuthorization(input: {
 		request,
 		env,
 	)
-	const setCookie = await createAuthCookie(
-		{ stableUserId: userId, email: created.email, rememberMe: true },
-		isSecureRequest(request),
-	)
+	const setCookie = await replaceBrowserSession(request, env, {
+		stableUserId: userId,
+		email: created.email,
+		rememberMe: true,
+	})
+	if (!setCookie) return decisionError(browserAccountChangedMessage, 409)
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
@@ -2287,7 +2295,9 @@ export async function decideOAuthAuthorization({
 				},
 				secure,
 			)
-			const clearSessionCookie = await destroyAuthCookie(secure)
+			const clearSessionCookie = await clearBrowserSessionForLogin(request, env)
+			if (!clearSessionCookie)
+				return decisionError(browserAccountChangedMessage, 409)
 			const authorizeResume = stripLoginFromAuthorizePrompt(
 				`${authorizeUrl.pathname}${authorizeUrl.search}`,
 			)
@@ -2392,6 +2402,9 @@ export async function decideOAuthAuthorization({
 					rememberMe: session.rememberMe,
 				},
 				isSecureRequest(request),
+				Date.now(),
+				authorizeSession.sessionId ?? undefined,
+				authorizeSession.activationId,
 			)
 		}
 	}
@@ -2432,14 +2445,12 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (hasFormCredentials) {
-		setCookie = await createAuthCookie(
-			{
-				stableUserId: approvedUserId,
-				email: approvedEmail,
-				rememberMe: false,
-			},
-			isSecureRequest(request),
-		)
+		setCookie = await replaceBrowserSession(request, env, {
+			stableUserId: approvedUserId,
+			email: approvedEmail,
+			rememberMe: false,
+		})
+		if (!setCookie) return decisionError(browserAccountChangedMessage, 409)
 		if (requiresOrgChoiceReload) {
 			const reloadTo = new URL(stripLoginFromAuthorizePrompt(authorizeUrl.href))
 			// This password sign-in satisfies max_age=0 for the consent round-trip.

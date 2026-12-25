@@ -107,6 +107,7 @@ async function loadUserAndRoles(
 	env: Env,
 	stableUserId: string,
 	sessionId: string,
+	activationId: string,
 ): Promise<{
 	userRecord: AuthUserRow | null
 	roles: Array<RoleName>
@@ -116,6 +117,7 @@ async function loadUserAndRoles(
 	const revocationLookup = prepareRevokedAuthSessionLookup(env.APP_DB, {
 		personId: stableUserId,
 		sessionId,
+		activationId,
 	})
 	// A sign-out writes the primary; a lagging replica would still accept a
 	// copied cookie, so on replica reads the revocation check reads the primary.
@@ -214,8 +216,16 @@ async function resolveRequestAuth(
 		}
 	}
 
+	// A dropped switch response can leave the old cookie in the browser.
+	// Do not renew it or start new work under an activation that has ended.
+	// The account picker checks the family alone and restores a fresh visit.
 	const { userRecord, roles, permissions, sessionRevoked } =
-		await loadUserAndRoles(env, session.stableUserId, sessionId)
+		await loadUserAndRoles(
+			env,
+			session.stableUserId,
+			sessionId,
+			parsedSession.activationId ?? sessionId,
+		)
 
 	if (!userRecord || userRecord.deleted_at || sessionRevoked) {
 		return {

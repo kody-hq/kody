@@ -12,12 +12,14 @@ import {
 } from './account-recovery-operations.ts'
 import { enum_, object, parseSafe, string } from 'remix/data-schema'
 import {
-	createAuthCookie,
-	destroyAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
+import {
+	browserAccountChangedMessage,
+	clearBrowserSessionForLogin,
+} from '#app/auth-session-revocation.ts'
 import {
 	clearAddAccountIntent,
 	hasAddAccountIntent,
@@ -160,7 +162,13 @@ export async function authenticateWebsite(input: {
 			runWebsiteAuthentication({ ...input, adding }),
 		)
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const result = await runWebsiteAuthentication({ ...input, adding: false })
+	const result = await runWebsiteAuthentication({
+		...input,
+		adding: false,
+	}).catch((error) => {
+		if (!(error instanceof BrowserAccountAddError)) throw error
+		return authOperationResult({ error: error.message }, 409)
+	})
 	if (hasAddAccountIntent(request))
 		result.headers.append(
 			'Set-Cookie',
@@ -183,10 +191,8 @@ async function runWebsiteAuthentication({
 	adding: boolean
 }) {
 	const db = createDb(env.APP_DB)
-	const issueSession = async (session: AuthSession) =>
-		adding
-			? issueBrowserSession(request, env, session)
-			: [await createAuthCookie(session, isSecureRequest(request))]
+	const issueSession = (session: AuthSession) =>
+		issueBrowserSession(request, env, session, { ignoreAddIntent: !adding })
 
 	const protection = await checkPublicFormProtection({
 		env,
@@ -897,13 +903,16 @@ async function runWebsiteAuthentication({
 				)
 			}
 			const headers = new Headers()
-			for (const cookie of await startAccountRecovery({
+			const recovery = await startAccountRecovery({
 				env,
 				request,
 				account: restorable,
 				proof: 'password',
 				rememberMe,
-			})) {
+			})
+			if (!recovery)
+				return authOperationResult({ error: browserAccountChangedMessage }, 409)
+			for (const cookie of recovery) {
 				headers.append('Set-Cookie', cookie)
 			}
 			return authOperationResult(
@@ -969,7 +978,12 @@ async function runWebsiteAuthentication({
 		headers.append('Set-Cookie', verifyCookie)
 		// A pre-existing session must not stay usable while the second
 		// factor is still pending for this new login.
-		if (!adding) headers.append('Set-Cookie', await destroyAuthCookie(secure))
+		if (!adding) {
+			const clear = await clearBrowserSessionForLogin(request, env)
+			if (!clear)
+				return authOperationResult({ error: browserAccountChangedMessage }, 409)
+			headers.append('Set-Cookie', clear)
+		}
 		return authOperationResult(
 			{ ok: true, mode: normalizedMode, requiresTwoFactor: true },
 			{ headers },
