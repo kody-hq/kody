@@ -100,7 +100,10 @@ const router = createRouter({
 	context: { queryClient: new QueryClient(), getCommittedPage: () => null },
 })
 
-async function probe(signIn: ReturnType<typeof desktopSignInClient>) {
+async function probe(
+	signIn: ReturnType<typeof desktopSignInClient>,
+	existing: Array<string> = [],
+) {
 	using db = new DatabaseSync(':memory:')
 	db.exec(
 		readFileSync(
@@ -174,9 +177,13 @@ async function probe(signIn: ReturnType<typeof desktopSignInClient>) {
 	}
 
 	for (const mode of ['login', 'signup'] as const) {
+		const cookies = new Map(
+			existing.map((name) => [name, { url: origin, name, value: 'previous' }]),
+		)
 		const cookie = await signIn({
 			origin,
 			mode,
+			cookies,
 			transport,
 			async approve(url) {
 				expect(url.origin).toBe(origin)
@@ -214,6 +221,7 @@ async function probe(signIn: ReturnType<typeof desktopSignInClient>) {
 				return callback
 			},
 		})
+		expect([...cookies.keys()]).toEqual([cookie.name])
 		const authenticated = await transport(
 			new Request(new URL('/session', cookie.url), {
 				headers: { Cookie: `${cookie.name}=${cookie.value}` },
@@ -226,6 +234,14 @@ async function probe(signIn: ReturnType<typeof desktopSignInClient>) {
 		})
 	}
 }
+
+test('fresh desktop login and signup clear recovery and renewal cookies from the previous account', async () => {
+	await probe(desktopSignInClient(), [
+		'__Host-kody_session_renewal',
+		'__Host-kody_session_retry_1',
+		'__Host-kody_session_retry_1_renewal',
+	])
+})
 
 test('desktop sign-in succeeds or a compatible client fix has desktop release intent', async () => {
 	const source = process.env.DESKTOP_SIGNIN_PUBLISHED_SOURCE
