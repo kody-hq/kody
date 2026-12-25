@@ -42,10 +42,13 @@ function WindowedRows<Row extends ExplorerRow>({
 }: ExplorerRowsProps<Row>) {
 	const list = useRef<HTMLDivElement>(null)
 	const [listTop, setListTop] = useState(0)
-	// The row last focused or pressed, and the row under a drag. Unmounting
-	// either loses focus, the menu's return target, or the drag's leave event.
+	// The row last focused or pressed. Unmounting it loses focus and the
+	// element a closing menu returns to.
 	const [heldId, setHeldId] = useState<string>()
-	const [draggedOverId, setDraggedOverId] = useState<string>()
+	// The rows a drag entered last, newest first. The browser enters the next
+	// row before it leaves the previous one, and an unmounted row never gets the
+	// leave event the page counts, so both stay.
+	const [draggedOver, setDraggedOver] = useState<Array<string | undefined>>([])
 	const scroller = () => list.current?.closest('nav')?.parentElement ?? null
 	const indexOf = (id: string | undefined) =>
 		id ? rows.findIndex((row) => row.file.id === id) : -1
@@ -58,7 +61,7 @@ function WindowedRows<Row extends ExplorerRow>({
 		...(held < 0 ? [] : [held - 1, held, held + 1]),
 		// The explorer scrolls to this row on open.
 		indexOf(currentId),
-		indexOf(draggedOverId),
+		...draggedOver.map(indexOf),
 	].filter((index) => index >= 0 && index < rows.length)
 
 	const virtual = useVirtualizer({
@@ -114,7 +117,10 @@ function WindowedRows<Row extends ExplorerRow>({
 			style={{ height: virtual.getTotalSize() }}
 			onFocusCapture={(event) => setHeldId(rowId(event.target))}
 			onPointerDownCapture={(event) => setHeldId(rowId(event.target))}
-			onDragEnterCapture={(event) => setDraggedOverId(rowId(event.target))}
+			onDragEnterCapture={(event) => {
+				const entered = rowId(event.target)
+				setDraggedOver(([previous]) => [entered, previous])
+			}}
 		>
 			{virtual.getVirtualItems().map(({ index, start }) => {
 				const row = rows[index]

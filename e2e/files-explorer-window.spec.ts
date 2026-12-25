@@ -5,6 +5,7 @@ import { build } from 'esbuild'
 
 // The real Files page over a generated workspace. Server functions never settle.
 const fixture = `
+import '@tanstack/redact/_all'
 import { useState } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
@@ -65,7 +66,16 @@ test.beforeAll(async () => {
 		jsx: 'automatic',
 		jsxImportSource: '@emotion/react',
 		loader: { '.wasm': 'empty', '.svg': 'dataurl', '.woff2': 'empty' },
-		alias: { '#universal': resolve('packages/worker/universal') },
+		alias: {
+			'#universal': resolve('packages/worker/universal'),
+			// The app ships Redact in place of React.
+			'react/jsx-runtime': '@tanstack/redact/jsx-runtime',
+			'react/compiler-runtime': '@tanstack/redact/compiler-runtime',
+			react: '@tanstack/redact',
+			'react-dom/client': '@tanstack/redact/dom-client',
+			'react-dom/server': '@tanstack/redact/server',
+			'react-dom': '@tanstack/redact/dom',
+		},
 		define: {
 			'process.env.NODE_ENV': '"production"',
 			'import.meta.env': '{}',
