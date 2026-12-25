@@ -6,6 +6,7 @@ import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
 import { useFileStorageUsage } from './file-storage-usage.ts'
+import { listVersionChoices } from './file-version-labels.ts'
 import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
@@ -186,38 +187,6 @@ const fileDate = new Intl.DateTimeFormat('en-US', {
 	day: 'numeric',
 	timeZone: 'UTC',
 })
-
-/**
- * Version labels to the minute, in the viewer's time zone. Versions saved in
- * the same minute keep their seconds so they can be told apart.
- */
-function labelVersionTimes(
-	revisions: Array<{ id: string; createdAt: string }>,
-) {
-	const thisYear = new Date().getFullYear()
-	const format = (createdAt: string, seconds: boolean) => {
-		const date = new Date(createdAt)
-		return date.toLocaleString(undefined, {
-			month: 'short',
-			day: 'numeric',
-			year: date.getFullYear() === thisYear ? undefined : 'numeric',
-			hour: 'numeric',
-			minute: '2-digit',
-			second: seconds ? '2-digit' : undefined,
-		})
-	}
-	const perMinute = new Map<string, number>()
-	for (const { createdAt } of revisions) {
-		const minute = format(createdAt, false)
-		perMinute.set(minute, (perMinute.get(minute) ?? 0) + 1)
-	}
-	return new Map(
-		revisions.map(({ id, createdAt }) => {
-			const minute = format(createdAt, false)
-			return [id, perMinute.get(minute)! > 1 ? format(createdAt, true) : minute]
-		}),
-	)
-}
 
 // Dense explorer rows are a fixed 28px, so touch keeps the same height.
 const compactHeight = {
@@ -534,9 +503,6 @@ export function FilesPage({
 			(olderHistory[selected.file.id] ? null : selected.file.historyCursor))
 		: null
 	const collaborationToolbar = useRef<HTMLDivElement | null>(null)
-	const versionTimes = historyOpen
-		? labelVersionTimes(historyRows)
-		: new Map<string, string>()
 	const collaboration =
 		!!selected &&
 		!historical &&
@@ -548,6 +514,16 @@ export function FilesPage({
 		creating && isPage
 			? Boolean(name.trim()) || draft !== initialDraft
 			: draft !== saved || creating
+	// With nothing unsaved, "Current version" is the head, so the head is not
+	// listed a second time under its time.
+	const versionHead =
+		selected?.file.headVersion ?? selected?.file.revisionId ?? null
+	const versionChoices = historyOpen
+		? listVersionChoices(
+				historyRows,
+				dirty || historical?.id === versionHead ? null : versionHead,
+			)
+		: []
 	const editable =
 		data.writes_enabled &&
 		!(selected?.file.collaboration && !data.collaborationEnabled) &&
@@ -2848,6 +2824,7 @@ export function FilesPage({
 												css={{
 													display: 'flex',
 													alignItems: 'center',
+													flexWrap: 'wrap',
 													gap: spacing.sm,
 													flex: '1 1 230px',
 													minWidth: 0,
@@ -2865,6 +2842,9 @@ export function FilesPage({
 												</span>
 												<Select
 													css={{
+														// Wide enough for a time and an author, so on a
+														// phone it wraps below its label, not beside it.
+														flex: '1 1 240px',
 														minWidth: 0,
 														textOverflow: 'ellipsis',
 													}}
@@ -2901,16 +2881,13 @@ export function FilesPage({
 													<option value="">
 														{dirty ? 'Current draft' : 'Current version'}
 													</option>
-													{[...historyRows].reverse().map((revision) => (
+													{versionChoices.map((choice) => (
 														<option
-															key={revision.id}
-															value={revision.id}
-															title={new Date(
-																revision.createdAt,
-															).toLocaleString()}
+															key={choice.id}
+															value={choice.id}
+															title={choice.title}
 														>
-															{versionTimes.get(revision.id)} ·{' '}
-															{revision.author}
+															{choice.label}
 														</option>
 													))}
 												</Select>
