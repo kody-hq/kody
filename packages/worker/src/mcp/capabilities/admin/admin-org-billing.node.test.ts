@@ -30,7 +30,8 @@ function fixture() {
 		auditSqlite,
 		new URL('../../../../audit-migrations/', import.meta.url),
 	)
-	const auditDb = createD1FromSqlite(auditSqlite)
+	const auditQueries: Array<string> = []
+	const auditDb = createD1FromSqlite(auditSqlite, { queries: auditQueries })
 	const adminId = testStableUserIdFromEmail('billing-admin@example.com')
 	sqlite
 		.prepare(
@@ -67,7 +68,15 @@ function fixture() {
 			roles: ['user'],
 		},
 	})
-	return { sqlite, auditSqlite, env, adminId, adminCaller, userCaller }
+	return {
+		sqlite,
+		auditSqlite,
+		auditQueries,
+		env,
+		adminId,
+		adminCaller,
+		userCaller,
+	}
 }
 
 function insertOrg(
@@ -496,8 +505,139 @@ test('legacy adminUserUpdate writes the personal-org audit reason once', async (
 	])
 })
 
+test("the seat report equals main's unindexed report for every input", async () => {
+	const { auditSqlite, auditQueries, env } = fixture()
+	// The same events on main: no index, the action bound as a parameter.
+	const mainSqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		mainSqlite,
+		new URL('../../../../audit-migrations/', import.meta.url),
+	)
+	mainSqlite.exec('DROP INDEX idx_org_audit_seat_quantity_synced_time')
+	const mainSql = `SELECT org_id, details_json
+			 FROM org_audit_events
+			 WHERE action = ? AND created_at >= ?`
+	const mainAudit = createD1FromSqlite(mainSqlite)
+	const mainEnv = {
+		...env,
+		AUDIT_DB: {
+			prepare: () => ({
+				bind: (since: string) =>
+					mainAudit
+						.prepare(mainSql)
+						.bind('billing_seat_quantity_synced', since),
+			}),
+		},
+	} as unknown as Env
+
+	// Fixed pseudo-random numbers, so a failure reproduces.
+	let state = 0x2545f491
+	const random = (below: number) => {
+		state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+		return Math.floor((state / 2 ** 32) * below)
+	}
+	const pick = <T>(values: ReadonlyArray<T>) => values[random(values.length)]!
+	const actions = [
+		'billing_seat_quantity_synced',
+		'billing_seat_quantity_synced',
+		'billing_seat_quantity_synced',
+		'BILLING_SEAT_QUANTITY_SYNCED',
+		'billing_seat_quantity_synced ',
+		'billing_seat_quantity_synced_again',
+		'mcp.call',
+	]
+	const details = [
+		null,
+		'',
+		'not json',
+		'[1, 2]',
+		'"text"',
+		JSON.stringify({ previousQuantity: 0, nextQuantity: 2 }),
+		JSON.stringify({ previousQuantity: 1.5, nextQuantity: 2 }),
+		JSON.stringify({ previousQuantity: '1', nextQuantity: 2 }),
+		JSON.stringify({ nextQuantity: 2 }),
+	]
+	const day = (n: number) => `2026-02-${String(n).padStart(2, '0')}`
+	// Events arrive out of time order, so table order and index order differ.
+	for (let event = 0; event < 400; event += 1) {
+		const row = [
+			`event-${event}`,
+			`fixture-org-${random(9)}`,
+			pick(actions),
+			random(5) === 0
+				? pick(details)
+				: JSON.stringify({
+						previousQuantity: 1 + random(3),
+						nextQuantity: 1 + random(3),
+					}),
+			`${day(1 + random(20))}T${String(random(24)).padStart(2, '0')}:00:00.000Z`,
+		]
+		for (const sqlite of [auditSqlite, mainSqlite]) {
+			sqlite
+				.prepare(
+					`INSERT INTO org_audit_events
+					 (id, org_id, action, result, details_json, created_at)
+					 VALUES (?, ?, ?, 'success', ?, ?)`,
+				)
+				.run(...row)
+		}
+	}
+
+	const sinces = [
+		'2000-01-01T00:00:00.000Z',
+		'2026-02-01T00:00:00.000Z',
+		// The same instant as an event, written three ways.
+		'2026-02-10T05:00:00.000Z',
+		'2026-02-10T05:00:00Z',
+		'2026-02-10T07:00:00+02:00',
+		'2026-02-10T05:00:00.001Z',
+		'2026-02-20T23:00:00.000Z',
+		'2026-02-21T00:00:00.000Z',
+		'2099-01-01T00:00:00.000Z',
+	]
+	for (let extra = 0; extra < 30; extra += 1) {
+		sinces.push(
+			`${day(1 + random(20))}T${String(random(24)).padStart(2, '0')}:${pick(['00', '30'])}:00.000Z`,
+		)
+	}
+	let events = 0
+	const tiedOrders = new Set<string>()
+	for (const since of sinces) {
+		const input = {
+			db: env.APP_DB,
+			since,
+			checkStripe: false,
+			limit: 100,
+			offset: 0,
+		}
+		const report = await buildSeatQuantityReport({ ...input, env })
+		const onMain = await buildSeatQuantityReport({ ...input, env: mainEnv })
+		expect(report).toEqual(onMain)
+		// Byte for byte, so key order and the order of tied changes count too.
+		expect(JSON.stringify(report)).toBe(JSON.stringify(onMain))
+		events += report.syncs.events
+		const counts = report.syncs.changes.map((change) => change.orgs)
+		if (new Set(counts).size < counts.length) tiedOrders.add(since)
+	}
+	// The inputs did select events, and the order of tied changes was in play.
+	expect(events).toBeGreaterThan(1000)
+	expect(tiedOrders.size).toBeGreaterThan(10)
+
+	const plan = (sqlite: DatabaseSync, sql: string, ...params: Array<string>) =>
+		sqlite
+			.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+			.all(...params)
+			.map((row) => row['detail'])
+	expect(
+		plan(mainSqlite, mainSql, 'billing_seat_quantity_synced', sinces[0]!),
+	).toEqual(['SCAN org_audit_events'])
+	expect(plan(auditSqlite, auditQueries.at(-1)!, sinces[0]!)).toEqual([
+		'SEARCH org_audit_events USING INDEX idx_org_audit_seat_quantity_synced_time (created_at>?)',
+	])
+})
+
 test('seat report aggregates events and rejects Stripe checks without a key', async () => {
-	const { auditSqlite, env } = fixture()
+	const { auditSqlite, auditQueries, env } = fixture()
 	for (const [id, previous, next] of [
 		['fixture-org-a', 1, 3],
 		['fixture-org-b', 1, 3],
@@ -531,6 +671,13 @@ test('seat report aggregates events and rejects Stripe checks without a key', as
 			{ previousQuantity: 2, nextQuantity: 3, orgs: 1 },
 		],
 	})
+	const reportPlan = auditSqlite
+		.prepare(`EXPLAIN QUERY PLAN ${auditQueries.at(-1)}`)
+		.all('2026-01-01T00:00:00.000Z')
+		.map((row) => row['detail'])
+	expect(reportPlan).toEqual([
+		'SEARCH org_audit_events USING INDEX idx_org_audit_seat_quantity_synced_time (created_at>?)',
+	])
 	expect(JSON.stringify(report)).not.toContain('fixture-org-a')
 	expect(JSON.stringify(report)).not.toContain('fixture-org-b')
 	expect(JSON.stringify(report)).not.toContain('fixture-org-c')

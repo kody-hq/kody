@@ -37,18 +37,24 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 	const auditDb = auditDatabaseFromEnvOrThrow(input.env)
 	const auditRows = await auditDb
 		.prepare(
-			`SELECT org_id, details_json
+			// The action is a literal so SQLite can use the partial index on it.
+			`SELECT rowid AS row_id, org_id, details_json
 			 FROM org_audit_events
-			 WHERE action = ? AND created_at >= ?`,
+			 WHERE action = '${billingSeatQuantitySyncedAction}' AND created_at >= ?`,
 		)
-		.bind(billingSeatQuantitySyncedAction, since)
-		.all<{ org_id: string; details_json: string | null }>()
+		.bind(since)
+		.all<{ row_id: number; org_id: string; details_json: string | null }>()
+	// Table order, as the scan read them before the index: changes that tie on
+	// their organization count keep the order they had.
+	const events = (auditRows.results ?? []).toSorted(
+		(a, b) => a.row_id - b.row_id,
+	)
 	const orgs = new Set<string>()
 	const changes = new Map<
 		string,
 		{ previousQuantity: number; nextQuantity: number; orgs: Set<string> }
 	>()
-	for (const row of auditRows.results ?? []) {
+	for (const row of events) {
 		orgs.add(row.org_id)
 		let details: unknown
 		try {
@@ -99,7 +105,7 @@ export async function buildSeatQuantityReport(input: SeatQuantityReportInput) {
 	} = {
 		syncs: {
 			since,
-			events: auditRows.results?.length ?? 0,
+			events: events.length,
 			orgs: orgs.size,
 			changes: [...changes.values()]
 				.map((group) => ({
