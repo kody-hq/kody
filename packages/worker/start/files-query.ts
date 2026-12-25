@@ -11,8 +11,15 @@ export const filesAccessResources = [
 	'readFilePreview',
 ] as const satisfies ReadonlyArray<PageResource>
 
+/**
+ * Opening a file asks for this read three times: on hover, on the press that
+ * focuses the link, and on the click. It carries the whole file list, so a read
+ * stays fresh long enough for the click to reuse the hover's.
+ */
+export const filesPageFreshMs = 5_000
+
 export const filesPageQuery = createPageQuery('loadFilesPage', loadFilesPage, {
-	staleTime: 0,
+	staleTime: filesPageFreshMs,
 	restartPendingReads: true,
 })
 

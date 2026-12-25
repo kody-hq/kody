@@ -6,6 +6,7 @@ import { expect, test, vi } from 'vitest'
 import {
 	filesAccessResources,
 	filesDocumentQuery,
+	filesPageFreshMs,
 	filesPageResources,
 	filesPageQuery,
 	withLatestFileMetadata,
@@ -176,6 +177,61 @@ test('a Files mutation does not reject an uncached navigation already loading', 
 		})
 	} finally {
 		client.clear()
+	}
+})
+
+test('opening a file reads the page once across hover, press and click', async () => {
+	vi.useFakeTimers()
+	const client = new QueryClient()
+	mocks.client = client
+	const file = filesPageQuery('alice', { orgSlug: 'first', fileId: 'open' })
+	const settle = () => vi.advanceTimersByTimeAsync(0)
+	mocks.list.mockReset().mockResolvedValue(['listed'])
+	mocks.preview.mockReset().mockResolvedValue('content')
+	try {
+		const hover = await loadPageQuery(client, file, true)
+		await vi.advanceTimersByTimeAsync(300)
+		const press = await loadPageQuery(client, file, true)
+		await vi.advanceTimersByTimeAsync(100)
+		const click = await loadPageQuery(client, file, false)
+		await settle()
+
+		expect(mocks.list).toHaveBeenCalledTimes(1)
+		expect(mocks.preview).toHaveBeenCalledTimes(1)
+		expect(press).toEqual(hover)
+		expect(click).toEqual(hover)
+		expect(client.getQueryData(file.queryKey)).toEqual({
+			files: ['listed'],
+			selected: 'content',
+		})
+
+		// A write still replaces the read at once.
+		mocks.list.mockResolvedValue(['after write'])
+		await usePageInvalidation(filesPageResources, {
+			refetchType: 'none',
+			restartPendingReads: true,
+		})()
+		await loadPageQuery(client, file, false)
+		await settle()
+		expect(mocks.list).toHaveBeenCalledTimes(2)
+		expect(client.getQueryData(file.queryKey)).toMatchObject({
+			files: ['after write'],
+		})
+
+		// So does a visit after the window.
+		mocks.list.mockResolvedValue(['later'])
+		await vi.advanceTimersByTimeAsync(filesPageFreshMs)
+		await loadPageQuery(client, file, false)
+		await settle()
+		expect(mocks.list).toHaveBeenCalledTimes(3)
+		expect(client.getQueryData(file.queryKey)).toMatchObject({
+			files: ['later'],
+		})
+	} finally {
+		client.clear()
+		vi.useRealTimers()
+		mocks.list.mockReset().mockImplementation(async () => ['before'])
+		mocks.preview.mockReset().mockImplementation(async () => 'before')
 	}
 })
 
