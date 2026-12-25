@@ -176,6 +176,19 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
   (`/llms.txt`, `/docs/llms.txt`) need a nonempty body.
 - Stored copies drop `Vary: Cookie`; hits restore browser `Vary` (`Cookie`, plus
   `Accept` on negotiated routes).
+- The Workers Cache API does not support `stale-while-revalidate`: `cache.match`
+  returns nothing once `max-age` has passed. The Worker implements the window
+  itself. A copy is stored for 360 seconds with its render time. Younger than 60
+  seconds it is a `HIT`. From 60 to 360 seconds it is served at once as
+  `X-Kody-Cache: STALE` with `Cache-Control: private, no-store`, and one
+  background render per isolate replaces it. Later it is a miss. `Age` reports
+  the copy's age on both. The background render is a new `GET` for the same URL
+  with none of the visitor's headers, run through `handleRequest`, and it stores
+  under the same rules as a miss; a render that fails or is not storeable leaves
+  the old copy to run out its 360 seconds. A page with steady traffic is
+  therefore about a minute old at most; the first visitor after a quiet spell
+  can see a copy up to 6 minutes old. The Worker version in the key keeps a
+  stale copy from crossing a deploy.
 - Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
   bypasses the store, because workerd honors SWR and persists `caches.default`
   under `.wrangler/state`, replaying stale pages for minutes; `workers-unit`
@@ -185,8 +198,9 @@ Public profile and package surfaces (`/@:username`, `/@:username/:kodyId`,
 `/@:username/:kodyId/tree/:ref/*`, `/@:username/:kodyId/raw/:ref/*`,
 `/community/:id`, `/community/:id/files/*`, `/community/:id/raw/*`) use
 `public, max-age=60` without SWR (`anonymousDocumentCache: 'visibility'`):
-unpublish or private has no purge, so staleness is bounded to one minute. Only
-`200`s are shared (`401` / `404` stay `no-store`), as enforced by the
+unpublish or private has no purge, so staleness is bounded to one minute and
+these pages are never served stale. Only `200`s are shared (`401` / `404` stay
+`no-store`), as enforced by the
 [response policy](../../../packages/worker/src/app/anonymous-html-cache.ts).
 That policy also returns `no-store` for a session cookie, a resolved session, a
 response cookie, or a page without a cache policy. Landing-hero video metadata

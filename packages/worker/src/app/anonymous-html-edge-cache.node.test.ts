@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import {
 	anonymousHtmlCacheControl,
 	anonymousVisibilityGatedCacheControl,
@@ -9,6 +9,7 @@ import {
 	buildAnonymousHtmlCacheKey,
 	isAnonymousHtmlCacheRequest,
 	isAnonymousHtmlCacheStoreable,
+	serveAnonymousHtmlFromCache,
 } from '#app/anonymous-html-edge-cache.ts'
 
 function htmlResponse(input: {
@@ -168,4 +169,106 @@ test('routes that do not opt in never look up shared entries', () => {
 			canonicalEnv,
 		),
 	).toBe(false)
+})
+
+afterEach(() => {
+	vi.useRealTimers()
+	vi.unstubAllGlobals()
+})
+
+/**
+ * The Cache API as Cloudflare documents it: an entry is gone once its
+ * `max-age` has passed, and `stale-while-revalidate` is not supported by
+ * `cache.put` or `cache.match`.
+ */
+function stubDocumentedCacheApi() {
+	const stored = new Map<string, { response: Response; expiresAt: number }>()
+	vi.stubGlobal('caches', {
+		default: {
+			match: async (key: Request) => {
+				const entry = stored.get(key.url)
+				if (!entry || Date.now() >= entry.expiresAt) return undefined
+				return entry.response.clone()
+			},
+			put: async (key: Request, response: Response) => {
+				const maxAge = Number(
+					/max-age=(\d+)/.exec(
+						response.headers.get('Cache-Control') ?? '',
+					)?.[1],
+				)
+				stored.set(key.url, {
+					response,
+					expiresAt: Date.now() + maxAge * 1000,
+				})
+			},
+		},
+	})
+}
+
+async function visitsSeventySecondsApart(input: {
+	policy: 'marketing' | 'visibility'
+	cacheControl: string
+	visits: number
+}) {
+	stubDocumentedCacheApi()
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const env = { ...version, APP_BASE_URL: 'https://kody.codes' }
+	const url = 'https://kody.codes/community'
+	const counts = { waitedForRender: 0, backgroundRenders: 0 }
+	const lookups: Record<string, number> = {}
+	for (let visit = 0; visit < input.visits; visit += 1) {
+		const pending: Array<Promise<unknown>> = []
+		const ctx = {
+			waitUntil: (work: Promise<unknown>) => void pending.push(work),
+		}
+		const serve = (request: Request, visitor: boolean): Promise<Response> =>
+			serveAnonymousHtmlFromCache(
+				request,
+				env,
+				ctx,
+				async () => {
+					if (visitor) counts.waitedForRender += 1
+					else counts.backgroundRenders += 1
+					return htmlResponse({ cacheControl: input.cacheControl })
+				},
+				{
+					policy: input.policy,
+					refresh: (refreshRequest) => serve(refreshRequest, false),
+				},
+			)
+		const response = await serve(new Request(url), true)
+		await response.text()
+		while (pending.length > 0) await pending.shift()
+		const lookup = response.headers.get('X-Kody-Cache') ?? 'none'
+		lookups[lookup] = (lookups[lookup] ?? 0) + 1
+		vi.setSystemTime(Date.now() + 70_000)
+	}
+	return { ...counts, lookups }
+}
+
+test('of 100 visits 70 seconds apart, one waits for a marketing render and every visibility-gated visit still does', async () => {
+	// Without stale serving every one of these visits was a miss: the Cache
+	// API dropped the entry at 60 seconds and the visitor waited for the render.
+	await expect(
+		visitsSeventySecondsApart({
+			policy: 'marketing',
+			cacheControl: anonymousHtmlCacheControl,
+			visits: 100,
+		}),
+	).resolves.toEqual({
+		waitedForRender: 1,
+		backgroundRenders: 99,
+		lookups: { MISS: 1, STALE: 99 },
+	})
+	await expect(
+		visitsSeventySecondsApart({
+			policy: 'visibility',
+			cacheControl: anonymousVisibilityGatedCacheControl,
+			visits: 100,
+		}),
+	).resolves.toEqual({
+		waitedForRender: 100,
+		backgroundRenders: 0,
+		lookups: { MISS: 100 },
+	})
 })

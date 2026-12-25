@@ -41,6 +41,10 @@ vi.mock('../../src/deferred-work.ts', () => ({
 		return promise
 	},
 }))
+const handleRequest = vi.hoisted(() =>
+	vi.fn<(request: Request, env: unknown) => Promise<Response>>(),
+)
+vi.mock('../http-entry.ts', () => ({ handleRequest }))
 import { serveNativeDocument } from './document-cache.ts'
 import { transferResponseBodyOwnership } from '@tanstack/react-start/server'
 const stored = new Map<string, Response>()
@@ -160,4 +164,56 @@ test('routes without explicit public policy and session requests always run the 
 	expect(next).toHaveBeenCalledTimes(2)
 	await Promise.all(state.pending)
 	expect(stored.size).toBe(0)
+})
+
+test("a stale document is replaced through the HTTP boundary by a request with none of the visitor's headers", async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const url = 'https://kody.test/llms.txt'
+		const next = vi.fn(async () => document())
+		await (await serveNativeDocument(new Request(url), next)).text()
+		await Promise.all(state.pending)
+		vi.setSystemTime(Date.now() + 70_000)
+
+		// The background render runs the middleware again for the clean request.
+		handleRequest.mockImplementation(async (request) => {
+			const response = await serveNativeDocument(
+				request,
+				async () =>
+					new Response('index v2', {
+						headers: { 'Content-Type': 'text/plain' },
+					}),
+			)
+			return response
+		})
+		const stale = await serveNativeDocument(
+			new Request(url, {
+				headers: {
+					Cookie: 'theme=dark',
+					'Accept-Language': 'fr',
+					'X-Visitor': 'private',
+				},
+			}),
+			next,
+		)
+		expect(stale.headers.get('X-Kody-Cache')).toBe('STALE')
+		expect(stale.headers.get('Age')).toBe('70')
+		expect(stale.headers.get('Cache-Control')).toBe('private, no-store')
+		expect(await stale.text()).toBe('index')
+		expect(next).toHaveBeenCalledTimes(1)
+		await vi.waitFor(() => expect(handleRequest).toHaveBeenCalledTimes(1))
+		await Promise.all(state.pending)
+		const refreshRequest = handleRequest.mock.calls[0]![0]
+		expect(refreshRequest.url).toBe(url)
+		expect(refreshRequest.method).toBe('GET')
+		expect([...refreshRequest.headers.keys()]).toEqual(['accept'])
+
+		const hit = await serveNativeDocument(new Request(url), next)
+		expect(hit.headers.get('X-Kody-Cache')).toBe('HIT')
+		expect(await hit.text()).toBe('index v2')
+		expect(next).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+		handleRequest.mockReset()
+	}
 })

@@ -56,6 +56,15 @@ export async function serveNativeDocument(
 					? undefined
 					: policy,
 			nonce: context.nonce,
+			// A stale copy is replaced by rendering a new request that carries
+			// nothing of this visitor's, through the whole HTTP boundary so it
+			// gets its own request context, nonce and Start event. The deferred
+			// work sink of this request keeps it alive.
+			refresh: async (refreshRequest) => {
+				const { handleRequest } = await import('../http-entry.ts')
+				const response = await handleRequest(refreshRequest, env)
+				await response.body?.cancel()
+			},
 		},
 	)
 	// Cloning for cache storage tees the SSR body. Tell Start that the returned
