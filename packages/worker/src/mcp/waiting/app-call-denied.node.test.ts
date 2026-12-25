@@ -195,7 +195,7 @@ test('Waiting reads the same number of times for one app as for hundreds, and li
 	const one = await withApps(1)
 	const many = await withApps(300)
 	expect(one.signals.appsWithoutRunsAs).toHaveLength(1)
-	expect(many.signals.appsWithoutRunsAs.map((app) => app.id)).toEqual(
+	expect(many.signals.appsWithoutRunsAs?.map((app) => app.id)).toEqual(
 		mocks.packages.map((pkg) => pkg.id),
 	)
 	expect(many.reads).toBe(one.reads)
