@@ -1,10 +1,12 @@
-type RunLogMetaMutator = {
+type RunLogCounters = {
 	setMeta(key: string, value: number): void
+	finishesSinceRetention: number
 }
 
 /**
- * Seed `run_log_meta` through the DO write path so in-isolate counter caches
- * stay coherent. Raw SQL inserts bypass `setMeta` and leave stale memos.
+ * Seed the retention counters. `run_count` goes through the DO write path so
+ * its in-isolate memo stays coherent: raw SQL would leave it stale.
+ * `finishesSinceRetention` lives only in memory, so an eviction clears it.
  */
 export function seedRunLogMeta(
 	instance: object,
@@ -13,11 +15,11 @@ export function seedRunLogMeta(
 		runCount?: number
 	},
 ) {
-	const meta = instance as RunLogMetaMutator
+	const counters = instance as RunLogCounters
 	if (typeof input.finishesSinceRetention === 'number') {
-		meta.setMeta('finishes_since_retention', input.finishesSinceRetention)
+		counters.finishesSinceRetention = input.finishesSinceRetention
 	}
 	if (typeof input.runCount === 'number') {
-		meta.setMeta('run_count', input.runCount)
+		counters.setMeta('run_count', input.runCount)
 	}
 }

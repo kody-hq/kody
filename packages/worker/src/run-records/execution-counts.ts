@@ -96,6 +96,16 @@ export type PlatformOrgExecutionCountsSlice = {
 	}>
 }
 
+/** The stored `runs` values that decide where a run counts. */
+export type CountedRun = {
+	surface: RunSurface | string
+	parentRunId: string | null
+	status: string
+	startedAt: string
+	durationMs: number | null
+	metadataJson: string
+}
+
 type ExecutionCountKey = {
 	day: string
 	surface: string
@@ -324,15 +334,7 @@ function applyExecutionCountDelta(
 	)
 }
 
-/**
- * Idempotently moves one run's contribution in `execution_counts_lifetime` and
- * `execution_day_counts` to match its stored `runs` row.
- *
- * Finished top-level executions count exactly once at the context where they
- * finished, on their started UTC day, with their terminal status and duration.
- * Subsequent retries, replays, fallback hops, or late finishes update the same
- * contribution in place without double counting.
- */
+/** Moves one stored run's execution count and saves its new marker. */
 export function syncExecutionCount(sql: SqlStorage, runId: string) {
 	const row = sql
 		.exec<Record<string, SqlStorageValue>>(
@@ -346,35 +348,61 @@ export function syncExecutionCount(sql: SqlStorage, runId: string) {
 
 	const previous =
 		row.counted_execution == null ? null : String(row.counted_execution)
-	const status = String(row.status)
-	const surface = String(row.surface)
-	const eligible =
-		(status === 'success' || status === 'error') &&
-		countsTowardDurableExecutions({
-			surface,
+	const next = moveExecutionCount(
+		sql,
+		{
+			surface: String(row.surface),
 			parentRunId: row.parent_run_id == null ? null : String(row.parent_run_id),
-		})
+			status: String(row.status),
+			startedAt: String(row.started_at),
+			durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+			metadataJson: String(row.metadata_json),
+		},
+		previous,
+	)
+	if (next === previous) return
+	sql.exec(`UPDATE runs SET counted_execution = ? WHERE id = ?`, next, runId)
+}
 
+/**
+ * Idempotently moves one run's contribution in `execution_counts_lifetime` and
+ * `execution_day_counts` from its `previous` marker to where `run` counts now.
+ * Returns the new `counted_execution`, which the caller must store.
+ *
+ * Finished top-level executions count exactly once at the context where they
+ * finished, on their started UTC day, with their terminal status and duration.
+ * Subsequent retries, replays, fallback hops, or late finishes update the same
+ * contribution in place without double counting.
+ */
+export function moveExecutionCount(
+	sql: SqlStorage,
+	run: CountedRun,
+	previous: string | null,
+): string | null {
+	const { status, surface } = run
 	let next: ExecutionCountKey | null = null
-	if (eligible) {
+	if (
+		(status === 'success' || status === 'error') &&
+		countsTowardDurableExecutions(run)
+	) {
 		const resolved = runLocationFromMetadata(
-			parseMetadataRecord(row.metadata_json),
+			parseMetadataRecord(run.metadataJson),
 		)
 		const ranOn =
 			resolved.location.kind === 'context'
 				? `context:${resolved.location.id}`
 				: resolved.location.kind
 		next = {
-			day: String(row.started_at).slice(0, 10),
+			day: run.startedAt.slice(0, 10),
 			surface,
 			ranOn,
-			status: status as 'success' | 'error',
-			durationMs: sanitizeDurationMs(row.duration_ms),
+			status,
+			durationMs: sanitizeDurationMs(run.durationMs),
 		}
 	}
 
 	const nextEncoded = next ? encodeExecutionCountKey(next) : null
-	if (nextEncoded === previous) return
+	if (nextEncoded === previous) return previous
 
 	if (previous) {
 		const prior = decodeExecutionCountKey(previous)
@@ -385,11 +413,7 @@ export function syncExecutionCount(sql: SqlStorage, runId: string) {
 	if (next) {
 		applyExecutionCountDelta(sql, next, 1, next.durationMs)
 	}
-	sql.exec(
-		`UPDATE runs SET counted_execution = ? WHERE id = ?`,
-		nextEncoded,
-		runId,
-	)
+	return nextEncoded
 }
 
 /**

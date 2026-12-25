@@ -161,10 +161,15 @@ Enforced inside the DO on every `finishRun`, in small bounded batches:
   pass, finish or keyed invocation exceeds a row budget.
 - **A normal finish rewrites only the `status` indexes.** Rows written cost
   1,000 times as much as rows read, and SQLite rewrites every index whose column
-  is in `SET`. `upsertRun` first tries an update without the other indexed
+  is in `SET`. `replaceRun` first tries an update without the other indexed
   columns. If one of those changed, it falls back to the full update, which
-  rewrites them all. `run-finish-row-writes.workers.test.ts` fails when a newly
-  indexed column is missing from its list.
+  rewrites them all. It also stores `log_count`, `counted_location` and
+  `counted_execution` in that same write.
+  `run-finish-row-writes.workers.test.ts` fails when a newly indexed column is
+  missing from its list or a finish writes extra rows.
+- **The finish counter lives in memory.** Every 32nd finish in one isolate life
+  runs a retention pass. Eviction resets the counter, and the alarm still
+  enforces the limits.
 
 ### SQL rows-read instrumentation
 
