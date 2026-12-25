@@ -323,6 +323,9 @@ export function WorkspacePageEditor({
 	const emittedContent = useRef<string | undefined>(undefined)
 	const [focus, setFocus] = useState<{ id: string; end?: boolean } | null>(null)
 	const [picker, setPicker] = useState<PickerState | null>(null)
+	// The block whose "/" stays as text after its menu was dismissed: later
+	// updates of the document must not open the menu on it again.
+	const dismissedSlash = useRef<string | null>(null)
 	const [message, setMessage] = useState('')
 	const [findMode, setFindMode] = useState<'find' | 'replace' | null>(null)
 	const findInput = useRef<HTMLInputElement>(null)
@@ -621,11 +624,17 @@ export function WorkspacePageEditor({
 				onChangeRef.current?.(next)
 			}
 			const { $from, empty } = editor.state.selection
+			const slash = $from.parent.textContent === '/'
+			if (!slash && $from.parent.attrs.id === dismissedSlash.current)
+				dismissedSlash.current = null
 			if (
 				!embedded &&
 				empty &&
+				// An update from a collaborator or a sync must not open the menu.
+				editor.isFocused &&
 				$from.parent.type.name === 'workspaceText' &&
-				$from.parent.textContent === '/' &&
+				slash &&
+				$from.parent.attrs.id !== dismissedSlash.current &&
 				!['code', 'callout', 'collapse', 'link', 'mermaid'].includes(
 					$from.parent.attrs.kind,
 				)
@@ -1041,7 +1050,11 @@ export function WorkspacePageEditor({
 		if ('text' in next) setFocus({ id })
 	}
 	function closePicker(restoreFocus = false) {
-		if (restoreFocus && picker?.id) setFocus({ id: picker.id })
+		if (picker?.mode === 'slash' && picker.id) {
+			// Like other editors: the typed "/" stays as text, the caret after it.
+			dismissedSlash.current = picker.id
+			setFocus({ id: picker.id, end: true })
+		} else if (restoreFocus && picker?.id) setFocus({ id: picker.id })
 		else if (restoreFocus && picker?.trigger) {
 			const trigger = picker.trigger
 			requestAnimationFrame(() => trigger.focus({ preventScroll: true }))
