@@ -91,7 +91,6 @@ const userEntitlementWarningComputeSweepLimit = 40
 export const userEntitlementApproachingThreshold = 0.8
 const userEntitlementReachedThreshold = 1
 const warningSweepConcurrency = 4
-const dailyClaimLookbackDays = 3
 const userEntitlementWarningDailyClaimTtlSeconds = 36 * 60 * 60
 const userEntitlementWarningStockClaimTtlSeconds = 30 * 24 * 60 * 60
 
@@ -294,7 +293,7 @@ async function warnOneUserIfNeeded(input: {
 		}
 		if (item.percentOfLimit >= userEntitlementApproachingThreshold) {
 			approaching.push(warning)
-			await deleteWarningClaims({
+			await deleteWarningClaim({
 				kv,
 				userId: ownerId,
 				kind: 'reached',
@@ -304,14 +303,14 @@ async function warnOneUserIfNeeded(input: {
 			continue
 		}
 		await Promise.all([
-			deleteWarningClaims({
+			deleteWarningClaim({
 				kv,
 				userId: ownerId,
 				kind: 'approaching',
 				resource: item.resource,
 				now: input.now,
 			}),
-			deleteWarningClaims({
+			deleteWarningClaim({
 				kv,
 				userId: ownerId,
 				kind: 'reached',
@@ -649,49 +648,15 @@ async function putWarningClaim(input: {
 	}
 }
 
-async function deleteWarningClaims(input: {
+async function deleteWarningClaim(input: {
 	kv: KVNamespace
 	userId: string
 	kind: UserEntitlementWarningKind
 	resource: UserWarningResource
 	now: Date
 }) {
-	if (isCustomerFacingComputeMeter(input.resource)) {
-		await input.kv.delete(warningInstanceKey(input))
-		return
-	}
-	if (!isDailyEntitlementResource(input.resource)) {
-		await input.kv.delete(
-			userEntitlementWarningKvKey({
-				userId: input.userId,
-				kind: input.kind,
-				resource: input.resource,
-			}),
-		)
-		return
-	}
-	await Promise.all(
-		recentUtcDayKeys(input.now).map((day) =>
-			input.kv.delete(
-				userEntitlementWarningKvKey({
-					userId: input.userId,
-					kind: input.kind,
-					resource: input.resource,
-					day,
-				}),
-			),
-		),
-	)
-}
-
-function recentUtcDayKeys(now: Date) {
-	const keys: Array<string> = []
-	for (let daysAgo = 0; daysAgo < dailyClaimLookbackDays; daysAgo += 1) {
-		keys.push(
-			utcDayKey(new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000)),
-		)
-	}
-	return keys
+	// Claims for earlier UTC days are never read again and expire on their own.
+	await input.kv.delete(warningInstanceKey(input))
 }
 
 async function readComputeOverageWarnings(input: {

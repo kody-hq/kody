@@ -52,8 +52,10 @@ type Resource =
 
 function createKv() {
 	const store = new Map<string, string>()
+	const deletes: Array<string> = []
 	return {
 		store,
+		deletes,
 		kv: {
 			async get(key: string) {
 				return store.get(key) ?? null
@@ -62,6 +64,7 @@ function createKv() {
 				store.set(key, value)
 			},
 			async delete(key: string) {
+				deletes.push(key)
 				store.delete(key)
 			},
 		} as unknown as KVNamespace,
@@ -361,4 +364,46 @@ test('admin accounts do not page repeated-execute or unique-worker cost trains',
 		await emit(createEnv(createKv().kv), '2026-08-24T12:00:00.000Z'),
 	).toEqual(emitted(1))
 	expect(dispatchedEvent(0)?.kind).toBe('entitlement')
+})
+
+test("a drop clears only today's daily claims and keeps the seven-day hit count", async () => {
+	silenceExpectedConsoleWarns(['fleet-entitlement-crossing-emitted'])
+	const { kv, store, deletes } = createKv()
+	const env = createEnv(kv)
+	const resource = 'execute_unique_workers_per_day'
+	const today = '2026-08-24'
+	const now = `${today}T00:00:00.000Z`
+	const dailyKeys = (day: string) => [
+		entitlementKey('reached', resource, day),
+		entitlementKey('approaching', resource, day),
+	]
+	const earlierKeys = [...dailyKeys('2026-08-23'), ...dailyKeys('2026-08-22')]
+	for (const key of [...dailyKeys(today), ...earlierKeys]) {
+		store.set(key, 'claimed')
+	}
+	// The oldest hit is on the first day of the window, the next one is outside.
+	for (const day of ['2026-08-23', '2026-08-18', '2026-08-17']) {
+		store.set(
+			fleetEntitlementHitKvKey({
+				userId: ownerIdFromStored('user-a'),
+				resource,
+				day,
+			}),
+			'hit',
+		)
+	}
+
+	setSnapshots(snapshot({ resource, current: 10, limit: 100 }))
+	expect(await emit(env, now)).toEqual({ status: 'no_pressure' })
+	expect(deletes.filter((key) => key.includes(`:${resource}:`))).toEqual(
+		dailyKeys(today),
+	)
+	expect(earlierKeys.every((key) => store.has(key))).toBe(true)
+
+	setSnapshots(snapshot({ resource, current: 100, limit: 100 }))
+	expect(await emit(env, now)).toEqual(emitted(2))
+	expect(dispatchedEvent(1)).toMatchObject({
+		kind: 'repeated_entitlement',
+		days_at_limit: 3,
+	})
 })
