@@ -1,3 +1,8 @@
+import {
+	connectionSignInGuard,
+	type ConnectionSignIn,
+	IntegrationConnectConflictError,
+} from './connection-sign-in.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
@@ -476,10 +481,8 @@ export const oauthClientSecretReentryMessage =
 	'Re-enter the client secret to change the OAuth app client ID, endpoints, or token exchange style. Nothing was changed.'
 
 /** Requires secret re-entry when the stored secret's client or endpoints change. */
-export async function upsertOauthApp(input: {
-	db: D1Database
+export type OauthAppWrite = {
 	clientSecretEncrypted?: string
-	clearRefreshTokenFor?: string
 	row: Omit<
 		UserOauthAppRow,
 		| 'created_at'
@@ -494,12 +497,17 @@ export async function upsertOauthApp(input: {
 		created_at?: string
 		updated_at?: string
 	}
-}): Promise<void> {
+}
+
+function oauthAppWriteStatement(
+	input: OauthAppWrite & { db: D1Database },
+	guard?: ReturnType<typeof connectionSignInGuard>,
+) {
 	const now = new Date().toISOString()
 	const defaultExchangeStyle = resolveTokenExchangeStyle({
 		tokenUrl: input.row.token_url,
 	})
-	const write = input.db
+	return input.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (
 				user_id, slug, provider, label, client_id,
@@ -507,7 +515,9 @@ export async function upsertOauthApp(input: {
 				flow, use_pkce, token_exchange_style, scope_separator,
 				extra_authorize_params_json, auth_failure_detection_json,
 				created_at, updated_at, client_secret_encrypted
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE ${guard?.sql ?? '1'}
 			ON CONFLICT(user_id, slug)
 			DO UPDATE SET
 				client_secret_encrypted = COALESCE(excluded.client_secret_encrypted, user_oauth_apps.client_secret_encrypted),
@@ -554,9 +564,16 @@ export async function upsertOauthApp(input: {
 			input.row.created_at ?? now,
 			input.row.updated_at ?? now,
 			input.clientSecretEncrypted ?? null,
+			...(guard?.args ?? []),
 			defaultExchangeStyle,
 			defaultExchangeStyle,
 		)
+}
+
+export async function upsertOauthApp(
+	input: OauthAppWrite & { db: D1Database; clearRefreshTokenFor?: string },
+): Promise<void> {
+	const write = oauthAppWriteStatement(input)
 	const result = input.clearRefreshTokenFor
 		? (
 				await input.db.batch([
@@ -646,17 +663,34 @@ export async function upsertIntegrationConnection(input: {
 		updated_at?: string
 	}
 	memberCreatorId?: string
+	signIn?: ConnectionSignIn
+	pendingApp?: OauthAppWrite
+	resetRefreshToken?: boolean
 }): Promise<void> {
 	const now = new Date().toISOString()
-	const result = await input.db
+	const { signIn, pendingApp } = input
+	if (
+		(pendingApp &&
+			(!signIn ||
+				pendingApp.row.user_id !== input.row.user_id ||
+				pendingApp.row.slug !== input.row.app_slug)) ||
+		(signIn &&
+			(signIn.userId !== input.row.user_id || signIn.name !== input.row.name))
+	) {
+		throw new IntegrationConnectConflictError()
+	}
+	const guard = signIn
+		? connectionSignInGuard(signIn, input.memberCreatorId)
+		: null
+	const connection = input.db
 		.prepare(
 			`INSERT INTO user_integrations (
 				user_id, name, app_slug, platform_app_slug, account_label, description,
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
 				created_at, updated_at, provider, placement_json, app_owner_id,
 				member_connection, connected_by_user_id
-			) VALUES (
-				?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+			)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
 				COALESCE(
 					(SELECT provider FROM platform_oauth_apps WHERE slug = ?4),
 					(SELECT provider FROM user_oauth_apps
@@ -665,7 +699,7 @@ export async function upsertIntegrationConnection(input: {
 				?13,
 				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
 				?14 IS NOT NULL, ?14
-			)
+			WHERE ${pendingApp ? 'changes() > 0' : (guard?.sql ?? '1')}
 			ON CONFLICT(user_id, name)
 			DO UPDATE SET
 				app_owner_id = excluded.app_owner_id,
@@ -702,8 +736,28 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.memberCreatorId ?? null,
+			...(pendingApp ? [] : (guard?.args ?? [])),
 		)
-		.run()
+	if (signIn && guard) {
+		// A skipped app or connection must never update an existing grant.
+		// D1 executes the batch in a transaction and rolls it back on any error.
+		const results = await input.db.batch([
+			...(pendingApp
+				? [oauthAppWriteStatement({ ...pendingApp, db: input.db }, guard)]
+				: []),
+			connection,
+			integrationCredentialStatement({
+				db: input.db,
+				...signIn,
+				resetRefreshToken: input.resetRefreshToken,
+				afterConnectionWrite: true,
+			}),
+		])
+		if (!results.at(-1)?.meta.changes)
+			throw new IntegrationConnectConflictError()
+		return
+	}
+	const result = await connection.run()
 	if (!result.meta.changes) {
 		throw new Error('That OAuth connection name is already in use.')
 	}
@@ -1031,6 +1085,9 @@ export type IntegrationConnectTarget = {
 	provider: string | null
 	appSlug: string | null
 	platformAppSlug: string | null
+	appOwnerId: string | null
+	scopesJson: string
+	requiredHostsJson: string
 	hasAccessToken: number
 }
 
@@ -1044,6 +1101,7 @@ export async function readIntegrationConnectTarget(input: {
 		.prepare(
 			`SELECT id AS credentialId, oauth_grant_version AS grantVersion, provider,
 			app_slug AS appSlug, platform_app_slug AS platformAppSlug,
+			app_owner_id AS appOwnerId, scopes_json AS scopesJson, required_hosts_json AS requiredHostsJson,
 			access_token_encrypted IS NOT NULL AS hasAccessToken
 		FROM user_integrations WHERE user_id = ? AND name = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
 		)
@@ -1127,7 +1185,7 @@ export async function getIntegrationRefreshTokenCiphertextForLease(input: {
 	return { held: false, savedAt: current?.saved_at ?? null }
 }
 
-export async function updateIntegrationCredentialCiphertexts(input: {
+type IntegrationCredentialWrite = {
 	db: D1Database
 	userId: string
 	name: string
@@ -1138,7 +1196,19 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	connectTarget?: IntegrationConnectTarget | null
 	/** When set, the write only lands while this refresh lease is still held. */
 	refreshLeaseId?: string
-}): Promise<{ written: boolean }> {
+	resetRefreshToken?: boolean
+}
+
+export async function updateIntegrationCredentialCiphertexts(
+	input: IntegrationCredentialWrite,
+): Promise<{ written: boolean }> {
+	const result = await integrationCredentialStatement(input).run()
+	return { written: result.meta.changes > 0 }
+}
+
+function integrationCredentialStatement(
+	input: IntegrationCredentialWrite & { afterConnectionWrite?: boolean },
+) {
 	const now = new Date().toISOString()
 	const leaseFence =
 		input.refreshLeaseId === undefined ? '' : ' AND token_refresh_lease_id = ?'
@@ -1173,15 +1243,19 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	// Stamp connected_at on first successful token write (user-lane OAuth
 	// connect used to leave it null). COALESCE keeps the original connect
 	// time across refreshes and reconnect token rotates.
-	const result = await input.db
+	const priorRefresh = input.resetRefreshToken
+		? 'NULL'
+		: 'refresh_token_encrypted'
+	return input.db
 		.prepare(
 			`UPDATE user_integrations
 			SET access_token_encrypted = ?,
-				refresh_token_encrypted = COALESCE(?, refresh_token_encrypted),
+				refresh_token_encrypted = COALESCE(?, ${priorRefresh}),
 				refresh_policy = ?,
 				connected_at = COALESCE(connected_at, ?),
 				updated_at = ?${grantUpdate}${leaseRelease}
-			WHERE user_id = ? AND name = ?${leaseFence}${connectFence}${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND name = ?${leaseFence}${connectFence}${andLiveDeletedAtSql()}
+				${input.afterConnectionWrite ? 'AND changes() > 0' : ''}`,
 		)
 		.bind(
 			input.accessTokenEncrypted,
@@ -1208,8 +1282,6 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 					]
 				: []),
 		)
-		.run()
-	return { written: result.meta.changes > 0 }
 }
 
 /**

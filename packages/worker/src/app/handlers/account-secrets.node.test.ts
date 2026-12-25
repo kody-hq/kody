@@ -224,7 +224,17 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => []),
 	persistIntegrationTokens: vi.fn<
 		typeof IntegrationsCredentials.persistIntegrationTokens
-	>(async () => undefined),
+	>(async (input) => {
+		await input.writeConnection?.({
+			userId: input.userId,
+			name: input.name,
+			target: input.connectTarget ?? null,
+			accessTokenEncrypted: 'test-only',
+			refreshTokenEncrypted: null,
+			refreshPolicy: input.refreshPolicy,
+			grantedScopes: input.grantedScopes ?? null,
+		})
+	}),
 	persistUserOauthAppClientSecret: vi.fn<
 		typeof IntegrationsCredentials.persistUserOauthAppClientSecret
 	>(async () => undefined),
@@ -390,6 +400,9 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 		provider: name,
 		appSlug: name,
 		platformAppSlug: null,
+		appOwnerId: 'stable-user-1',
+		scopesJson: '[]',
+		requiredHostsJson: '[]',
 		hasAccessToken: 0,
 	}),
 }))

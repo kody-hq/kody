@@ -164,9 +164,16 @@ The token write stores the provider's reported scopes, source and observation
 time together. A new sign-in without reported scopes clears the old report. A
 refresh that omits `scope` preserves the previous observation, including its
 timestamp. An explicit empty list means no scopes, and malformed data clears the
-observation. The requested set stays independent. A grant version guards a
-sign-in across provider checks, and a refresh lease guards renewal. Pending
+observation. The requested set stays independent, including for device clients
+without a browser authorization URL. A refresh lease guards renewal. Pending
 transfers copy the report with the access token during sync and finalization.
+
+Browser, pinned and device sign-ins check the original connection identity and
+grant version before saving. A new connection requires the name to remain
+available. One D1 batch saves any app changes, the connection settings and the
+encrypted grant together. A stale sign-in cannot overwrite newer settings or
+emit a success event. Pinned connections use the same provider scope check as
+other sign-ins.
 
 ### Host-side token refresh
 
@@ -341,7 +348,11 @@ stores token ciphertext and upserts app + connection.
   `integrationDeviceConnectStart` / `integrationDeviceConnectPoll` share
   `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
   and client secret never leave the server; callers see an opaque session id,
-  `user_code` and verification URI. `device_authorization_url` is additive.
+  `user_code` and verification URI. `device_authorization_url` is additive. The
+  sealed session keeps the original connection snapshot across polls. A
+  transient save error can retry the approved payload. A changed connection ends
+  that session with `invalid_session` (409). After success, a receipt replaces
+  the sensitive payload so retrying a lost response is safe.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.

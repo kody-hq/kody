@@ -27,6 +27,8 @@ import {
 import type { PlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegrationByName,
+	readIntegrationConnectTarget,
+	type IntegrationConnectTarget,
 	getOauthAppBySlug,
 } from '#worker/integrations/repo.ts'
 import {
@@ -34,6 +36,7 @@ import {
 	readGrantedScopes,
 	type GrantedScopesSource,
 } from '#worker/integrations/granted-scopes.ts'
+import type { ConnectionSignIn } from './connection-sign-in.ts'
 import {
 	persistIntegrationTokens,
 	requireIntegrationConnectTarget,
@@ -72,6 +75,8 @@ export type PersistConnectOauthTokensInput = {
 	scopeSeparator: string | null
 	extraAuthorizeParams: Record<string, string>
 	tokenRecord: Record<string, unknown>
+	/** Host-side snapshot taken before provider approval, including an absent row. */
+	connectTarget?: IntegrationConnectTarget | null
 	clientSecret?: string | null
 	liveConnectionGuard?: LiveConnectionGuard
 }
@@ -113,10 +118,17 @@ export async function persistConnectedGrant(input: {
 	requestedScopes: Array<string>
 	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
+	connectTarget?: IntegrationConnectTarget | null
+	writeConnection?: (signIn: ConnectionSignIn) => Promise<unknown>
 }) {
 	const { env, userId, name } = input
-	const connectTarget = await requireIntegrationConnectTarget(input)
-	const provider = input.app.provider ?? connectTarget.provider
+	const connectTarget =
+		input.connectTarget !== undefined
+			? input.connectTarget
+			: input.writeConnection
+				? await readIntegrationConnectTarget({ db: env.APP_DB, userId, name })
+				: await requireIntegrationConnectTarget(input)
+	const provider = input.app.provider ?? connectTarget?.provider ?? null
 	const granted = await readGrantedScopes({
 		app: { provider, tokenUrl: input.app.tokenUrl },
 		accessToken: input.accessToken,
@@ -132,15 +144,17 @@ export async function persistConnectedGrant(input: {
 		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
 		grantedScopes: granted,
 		connectTarget,
+		writeConnection: input.writeConnection,
 		audit: input.audit,
 	})
-	const connected = await getJoinedIntegration({ env, userId, name })
+	const connected = await getJoinedIntegration({
+		env,
+		userId,
+		name,
+		persistPlatformHosts: false,
+	})
 	const requested = Array.from(
-		new Set(
-			(connected?.connection.scopes ?? input.requestedScopes)
-				.map((scope) => scope.trim())
-				.filter(Boolean),
-		),
+		new Set(input.requestedScopes.map((scope) => scope.trim()).filter(Boolean)),
 	)
 	const scopeGrant: ConnectOauthScopeGrant = {
 		requested,
@@ -182,57 +196,15 @@ export async function persistConnectOauthTokens(
 		}
 	}
 	const ownerId = input.request.org.id
-	let integrationName: string
-	try {
-		integrationName = input.platformApp
-			? (
-					await upsertPlatformIntegration({
-						env: input.env,
-						userId: ownerId,
-						platformAppSlug: input.platformApp.slug,
-						name: input.provider,
-						scopes: input.scopes,
-						audit: orgAuditWriterFromRequest(input.env, input.request),
-					})
-				).name
-			: await saveIntegrationConfig({
-					env: input.env,
-					userId: ownerId,
-					provider: input.provider,
-					appSlug: input.appSlug,
-					tokenUrl: input.tokenUrl,
-					apiBaseUrl: input.apiBaseUrl,
-					flow: input.flow,
-					usePkce: input.usePkce,
-					clientId: input.clientId,
-					clientSecret: input.clientSecret,
-					tokenExchangeStyle: resolveTokenExchangeStyle({
-						tokenUrl: input.tokenUrl,
-						tokenExchangeStyle: input.tokenExchangeStyle,
-					}),
-					deviceAuthorizationUrl: input.deviceAuthorizationUrl,
-					allowedHosts: input.allowedHosts,
-					authorization: input.authorizeUrl
-						? {
-								authorizeUrl: input.authorizeUrl,
-								scopes: input.scopes,
-								scopeSeparator: input.scopeSeparator,
-								extraAuthorizeParams: input.extraAuthorizeParams,
-							}
-						: null,
-					audit: orgAuditWriterFromRequest(input.env, input.request),
-					liveConnectionGuard: input.liveConnectionGuard,
-				})
-	} catch (error) {
+	const integrationName = canonicalIntegrationName(input.provider)
+	if (!integrationName) {
 		return {
 			ok: false,
-			error:
-				error instanceof Error
-					? error.message
-					: 'Unable to save OAuth connection.',
 			status: 400,
+			error: 'Provider must contain letters or numbers.',
 		}
 	}
+	const audit = orgAuditWriterFromRequest(input.env, input.request)
 	const { connected, scopeGrant } = await persistConnectedGrant({
 		env: input.env,
 		userId: ownerId,
@@ -245,7 +217,49 @@ export async function persistConnectOauthTokens(
 		refreshToken,
 		tokenRecord: input.tokenRecord,
 		requestedScopes: input.scopes,
-		audit: orgAuditWriterFromRequest(input.env, input.request),
+		audit,
+		connectTarget: input.connectTarget,
+		writeConnection: (signIn) =>
+			input.platformApp
+				? upsertPlatformIntegration({
+						env: input.env,
+						userId: ownerId,
+						platformAppSlug: input.platformApp.slug,
+						name: integrationName,
+						scopes: input.scopes,
+						audit,
+						signIn,
+					})
+				: saveIntegrationConfig({
+						env: input.env,
+						userId: ownerId,
+						provider: integrationName,
+						appSlug: input.appSlug,
+						tokenUrl: input.tokenUrl,
+						apiBaseUrl: input.apiBaseUrl,
+						flow: input.flow,
+						usePkce: input.usePkce,
+						clientId: input.clientId,
+						clientSecret: input.clientSecret,
+						tokenExchangeStyle: resolveTokenExchangeStyle({
+							tokenUrl: input.tokenUrl,
+							tokenExchangeStyle: input.tokenExchangeStyle,
+						}),
+						deviceAuthorizationUrl: input.deviceAuthorizationUrl,
+						allowedHosts: input.allowedHosts,
+						deviceScopes: input.flow === 'device' ? input.scopes : undefined,
+						authorization: input.authorizeUrl
+							? {
+									authorizeUrl: input.authorizeUrl,
+									scopes: input.scopes,
+									scopeSeparator: input.scopeSeparator,
+									extraAuthorizeParams: input.extraAuthorizeParams,
+								}
+							: null,
+						audit,
+						liveConnectionGuard: input.liveConnectionGuard,
+						signIn,
+					}),
 	})
 	const hostApprovalLinks: Array<ConnectOauthHostApprovalLink> = []
 	const nextSteps = buildConnectOauthNextSteps({
@@ -349,6 +363,7 @@ export async function resolveTokenEndpointClientSecret(input: {
 }
 
 async function saveIntegrationConfig(input: {
+	signIn: ConnectionSignIn
 	env: Env
 	userId: OwnerId
 	provider: string
@@ -362,6 +377,7 @@ async function saveIntegrationConfig(input: {
 	tokenExchangeStyle: TokenExchangeStyle | null
 	deviceAuthorizationUrl?: string | null
 	allowedHosts: Array<string>
+	deviceScopes?: Array<string>
 	authorization: {
 		authorizeUrl: string
 		scopes: Array<string>
@@ -371,10 +387,6 @@ async function saveIntegrationConfig(input: {
 	audit: OrgAuditWriter | null
 	liveConnectionGuard?: LiveConnectionGuard
 }) {
-	const providerKey = canonicalIntegrationName(input.provider)
-	if (!providerKey) {
-		throw new Error('Provider must contain letters or numbers.')
-	}
 	const parsed = integrationConfigSchema.safeParse({
 		name: input.provider,
 		tokenUrl: input.tokenUrl,
@@ -400,6 +412,8 @@ async function saveIntegrationConfig(input: {
 		config: normalizeIntegrationConfig(parsed.data),
 		appSlug: input.appSlug,
 		connecting: true,
+		signIn: input.signIn,
+		deviceScopes: input.deviceScopes,
 		clientSecret: input.clientSecret,
 		waitUntil,
 		audit: input.audit,

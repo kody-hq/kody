@@ -215,6 +215,11 @@ denied, or expired. The provider `device_code` and any client secret stay on the
 server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
+If saving fails temporarily, keep the same page open so Kody can retry the
+approval. If Kody says the connection changed while you were signing in, reopen
+the connection and check its current settings before trying again. This protects
+a newer sign-in from a delayed device approval.
+
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the
 token exchange style. Saving a different app does not copy an existing secret.

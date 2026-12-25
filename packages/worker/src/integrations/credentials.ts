@@ -31,6 +31,10 @@ import {
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import type { GrantedScopes } from './granted-scopes.ts'
 import {
+	IntegrationConnectConflictError,
+	type ConnectionSignIn,
+} from './connection-sign-in.ts'
+import {
 	credentialAuditActions,
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
@@ -47,16 +51,12 @@ import {
 	type UpstreamRevokeResult,
 } from './upstream-revoke.ts'
 
+export { IntegrationConnectConflictError }
+
 type CredentialEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 
 export function createMissingIntegrationAccessTokenMessage(name: string) {
 	return `Integration "${name}" does not have a stored access token.`
-}
-
-export class IntegrationConnectConflictError extends McpCallerError {
-	constructor() {
-		super('This connection changed while signing in. Please reopen it.')
-	}
 }
 
 export async function requireIntegrationConnectTarget(input: {
@@ -92,7 +92,9 @@ export async function persistIntegrationTokens(input: {
 	refreshLeaseId?: string
 	/** Omitted scope on renewal keeps the previous observation. A new grant starts unknown. */
 	grantedScopes?: GrantedScopes | null
-	connectTarget?: IntegrationConnectTarget
+	connectTarget?: IntegrationConnectTarget | null
+	/** Commit the app and connection together with this encrypted grant. */
+	writeConnection?: (signIn: ConnectionSignIn) => Promise<unknown>
 	/**
 	 * Person-initiated connects pass the org audit writer so a reconnect over
 	 * an existing token audits as a replaced value. Host-side refresh passes
@@ -100,10 +102,19 @@ export async function persistIntegrationTokens(input: {
 	 */
 	audit: OrgAuditWriter | null
 }): Promise<void> {
+	if (
+		input.writeConnection &&
+		(input.connectTarget === undefined || input.refreshLeaseId !== undefined)
+	)
+		throw new IntegrationConnectConflictError()
 	const previous =
-		input.refreshLeaseId === undefined
-			? (input.connectTarget ?? (await requireIntegrationConnectTarget(input)))
-			: null
+		input.refreshLeaseId !== undefined
+			? null
+			: input.connectTarget === undefined
+				? await requireIntegrationConnectTarget(input)
+				: input.connectTarget
+	if (input.refreshLeaseId === undefined && !input.writeConnection && !previous)
+		throw new IntegrationConnectConflictError()
 	const context = userIntegrationCredentialContext(input.userId, input.name)
 	const accessTokenEncrypted = await encryptUserOauthAccessToken(
 		input.env,
@@ -114,25 +125,34 @@ export async function persistIntegrationTokens(input: {
 	const refreshTokenEncrypted = refreshToken
 		? await encryptUserOauthRefreshToken(input.env, refreshToken, context)
 		: null
-	const { written } = await updateIntegrationCredentialCiphertexts({
-		db: input.env.APP_DB,
+	const fields = {
 		userId: input.userId,
 		name: input.name,
 		accessTokenEncrypted,
 		refreshTokenEncrypted,
 		refreshPolicy: input.refreshPolicy,
-		grantedScopes: input.grantedScopes,
-		connectTarget: previous,
-		...(input.refreshLeaseId === undefined
-			? {}
-			: { refreshLeaseId: input.refreshLeaseId }),
-	})
-	if (input.refreshLeaseId !== undefined && !written) {
-		throw new Error(
-			`Token refresh lease for integration "${input.name}" expired before its tokens were saved.`,
-		)
 	}
-	if (!written) throw new IntegrationConnectConflictError()
+	if (input.writeConnection) {
+		await input.writeConnection({
+			...fields,
+			target: previous,
+			grantedScopes: input.grantedScopes ?? null,
+		})
+	} else {
+		const { written } = await updateIntegrationCredentialCiphertexts({
+			...fields,
+			db: input.env.APP_DB,
+			grantedScopes: input.grantedScopes,
+			connectTarget: previous,
+			refreshLeaseId: input.refreshLeaseId,
+		})
+		if (input.refreshLeaseId !== undefined && !written) {
+			throw new Error(
+				`Token refresh lease for integration "${input.name}" expired before its tokens were saved.`,
+			)
+		}
+		if (!written) throw new IntegrationConnectConflictError()
+	}
 	if (input.audit && previous?.hasAccessToken) {
 		await recordCredentialAudit(input.audit, {
 			orgId: input.userId,

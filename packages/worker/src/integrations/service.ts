@@ -1,4 +1,5 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import type { ConnectionSignIn } from './connection-sign-in.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -61,6 +62,7 @@ import {
 	upsertIntegrationConnection,
 	updateMemberIntegrationConnection,
 	upsertOauthApp,
+	type OauthAppWrite,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -458,6 +460,9 @@ export async function upsertIntegration(
 		config: IntegrationConfig
 		appSlug?: string | null
 		connecting?: boolean
+		signIn?: ConnectionSignIn
+		/** A device-only client can request scopes without an authorize URL. */
+		deviceScopes?: Array<string>
 		clientSecret?: string | null
 		description?: string | null
 		accountLabel?: string | null
@@ -559,10 +564,11 @@ export async function upsertIntegration(
 			existing.app.clientId !== config.clientId),
 	)
 
-	const { appSlug } = await resolveOrCreateOauthApp({
+	const { appSlug, pendingApp } = await resolveOrCreateOauthApp({
 		env: input.env,
 		userId: input.userId,
 		config: appConfig,
+		deferAppWrite: Boolean(input.signIn),
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
 		appSlug: input.appSlug,
 		connecting: input.connecting,
@@ -574,6 +580,7 @@ export async function upsertIntegration(
 	// Repoint only after clearing the old app's refresh token. In-place app
 	// edits instead clear it atomically with the app write.
 	if (
+		!input.signIn &&
 		resetRefreshToken &&
 		(existing?.lane !== 'user' || existing.app.slug !== appSlug)
 	) {
@@ -585,6 +592,9 @@ export async function upsertIntegration(
 	}
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
+		signIn: input.signIn,
+		pendingApp,
+		resetRefreshToken,
 		row: {
 			user_id: input.userId,
 			name: config.name,
@@ -598,7 +608,13 @@ export async function upsertIntegration(
 				input.description === undefined
 					? (existing?.connection.description ?? '')
 					: (input.description?.trim() ?? ''),
-			scopes_json: JSON.stringify(config.authorization?.scopes ?? []),
+			scopes_json: JSON.stringify(
+				config.authorization?.scopes ??
+					(config.flow === 'device'
+						? input.deviceScopes?.map((scope) => scope.trim()).filter(Boolean)
+						: null) ??
+					[],
+			),
 			required_hosts_json: JSON.stringify(
 				normalizeAllowedHosts(config.requiredHosts ?? []),
 			),
@@ -773,6 +789,7 @@ export async function upsertPlatformIntegration(input: {
 	env: IntegrationWriteEnv
 	userId: string
 	platformAppSlug: string
+	signIn?: ConnectionSignIn
 	name?: string | null
 	scopes: Array<string>
 	accountLabel?: string | null
@@ -804,10 +821,11 @@ export async function upsertPlatformIntegration(input: {
 		name,
 	})
 	assertLocallyManagedIntegration(existing)
-	if (
+	const resetRefreshToken = Boolean(
 		existing &&
-		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
-	) {
+		(existing.lane !== 'platform' || existing.app.slug !== app.slug),
+	)
+	if (!input.signIn && resetRefreshToken) {
 		await clearIntegrationRefreshToken({
 			db: input.env.APP_DB,
 			userId: input.userId,
@@ -817,6 +835,8 @@ export async function upsertPlatformIntegration(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
+		signIn: input.signIn,
+		resetRefreshToken,
 		row: {
 			user_id: input.userId,
 			name,
@@ -1544,8 +1564,9 @@ async function resolveOrCreateOauthApp(input: {
 	newApp?: boolean
 	clientSecret?: string | null
 	resetRefreshToken?: boolean
+	deferAppWrite?: boolean
 	authorizeAppWrite?: (() => Promise<void>) | undefined
-}): Promise<{ appSlug: string }> {
+}): Promise<{ appSlug: string; pendingApp?: OauthAppWrite }> {
 	const db = input.env.APP_DB
 	const now = new Date().toISOString()
 	const clientSecret = input.clientSecret?.trim()
@@ -1584,6 +1605,8 @@ async function resolveOrCreateOauthApp(input: {
 				app.authFailureDetection,
 			)
 		}
+		if (input.deferAppWrite)
+			return { appSlug: slug, pendingApp: { row, clientSecretEncrypted } }
 		await upsertOauthApp({
 			db,
 			row,

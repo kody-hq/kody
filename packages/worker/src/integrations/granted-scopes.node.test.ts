@@ -121,6 +121,22 @@ test('falls back to the token response scope, or unknown', async () => {
 	expect(notGithub).not.toHaveBeenCalled()
 })
 
+test('a provider label alone does not identify the issuer for a scope check', async () => {
+	const fetchImpl = vi.fn()
+	await expect(
+		readGrantedScopes({
+			app: {
+				provider: 'github',
+				tokenUrl: 'https://accounts.example.org/token',
+			},
+			accessToken: 'fixture',
+			tokenRecord: { scope: 'read' },
+			fetchImpl,
+		}),
+	).resolves.toMatchObject({ scopes: ['read'], source: 'token-response' })
+	expect(fetchImpl).not.toHaveBeenCalled()
+})
+
 test('a connect records the actual grant on one connection and reports mismatches', async () => {
 	const env = await createEnv()
 	const owner = ownerIdFromStored('user-123')

@@ -9,7 +9,6 @@
  * RFC 6749 token-response `scope` field when present; otherwise the grant is
  * unknown. Nothing here revokes a token or an app authorization.
  */
-import { isGithubOauthApp } from '#worker/integrations/upstream-revoke.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const grantedScopesSourceValues = [
@@ -78,6 +77,7 @@ async function readGithubTokenScopes(input: {
 	try {
 		const response = await input.fetchImpl('https://api.github.com/user', {
 			method: 'GET',
+			redirect: 'manual',
 			headers: {
 				Accept: 'application/vnd.github+json',
 				Authorization: `Bearer ${input.accessToken}`,
@@ -103,7 +103,9 @@ export async function readGrantedScopes(input: {
 	now?: () => Date
 }): Promise<GrantedScopes | null> {
 	const checkedAt = (input.now?.() ?? new Date()).toISOString()
-	if (isGithubOauthApp({ ...input.app, clientId: '' })) {
+	// A name alone does not identify the issuer of a credential. Only check
+	// the external scope header for the public GitHub OAuth token endpoint.
+	if (input.app.tokenUrl === 'https://github.com/login/oauth/access_token') {
 		const scopes = await readGithubTokenScopes({
 			accessToken: input.accessToken,
 			fetchImpl: input.fetchImpl ?? fetch,
