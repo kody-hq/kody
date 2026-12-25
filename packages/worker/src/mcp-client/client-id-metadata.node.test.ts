@@ -561,11 +561,15 @@ function asDiscoveryMetadata(overrides: Record<string, unknown> = {}) {
 
 // Exercise the SDK used by the Agents transport, including its automatic
 // offline_access selection, without talking to an authorization server.
-test.each(['dcr', 'cimd'] as const)(
-	'selected scopes bind %s registration, consent, grant and renewal',
-	async (mode) => {
+test.each([
+	['dcr', 'lists:read lists:write'],
+	['cimd', 'lists:read lists:write'],
+	['dcr', 'lists:read offline_access'],
+] as const)(
+	'selected scopes bind %s registration, consent, grant and renewal for %s',
+	async (mode, requested) => {
 		const { storage, values } = createMemoryStorage()
-		const limit = ['lists:read', 'lists:write']
+		const limit = requested.split(' ')
 		const serverUrl = 'https://mcp.example/mcp'
 		const serverId = 'server-home'
 		const clientId =
@@ -618,7 +622,12 @@ test.each(['dcr', 'cimd'] as const)(
 				...asDiscoveryMetadata({
 					client_id_metadata_document_supported: mode === 'cimd',
 					registration_endpoint: 'https://auth.example/register',
-					scopes_supported: [...limit, 'publish', 'offline_access'],
+					scopes_supported: [
+						'lists:read',
+						'lists:write',
+						'publish',
+						'offline_access',
+					],
 					grant_types_supported: ['authorization_code', 'refresh_token'],
 				}),
 				resourceMetadata: {
@@ -633,16 +642,15 @@ test.each(['dcr', 'cimd'] as const)(
 				mode === 'dcr'
 					? [
 							expect.objectContaining({
-								scope: 'lists:read lists:write',
+								scope: requested,
+								grant_types: ['authorization_code', 'refresh_token'],
 								redirect_uris: [callbackUrl],
 							}),
 						]
 					: [],
 			)
 			const url = new URL(provider.authUrl!)
-			expect(url.searchParams.getAll('scope')).toEqual([
-				'lists:read lists:write',
-			])
+			expect(url.searchParams.getAll('scope')).toEqual([requested])
 			expect(url.searchParams.get('client_id')).toBe(clientId)
 			expect(url.searchParams.get('code_challenge_method')).toBe('S256')
 			const state = url.searchParams.get('state')!
@@ -656,7 +664,7 @@ test.each(['dcr', 'cimd'] as const)(
 				),
 			).toBe('AUTHORIZED')
 			expect(await provider.tokens()).toMatchObject({
-				scope: 'lists:read lists:write',
+				scope: requested,
 				refresh_token: 'rotation-1',
 			})
 			const restored = make()
