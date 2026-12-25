@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { loginToApp } from '../../../../tools/mcp-oauth-client.ts'
 import {
 	createUniqueTestUser,
 	createMcpClient,
@@ -678,4 +679,78 @@ export default async function main() {
 			sameRevision: true,
 		},
 	})
+})
+
+test('file previews revalidate with their ETag while every request is authorized', async () => {
+	const server = await getSharedMcpE2eServer(),
+		user = createUniqueTestUser(),
+		outsider = createUniqueTestUser()
+	await using connection = await createMcpClient(server.origin, user, {
+		ensureUser: async (user) => {
+			await server.ensureUser(user)
+			await server.seedFileWorkspace(user.email)
+		},
+		markEmailVerified: server.markEmailVerified,
+		clearAuthRateLimits: server.clearAuthRateLimits,
+	})
+	const fileId = crypto.randomUUID()
+	const created = await connection.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import {kody} from 'kody:runtime'
+export default (input) => kody.fileCreate(input)`,
+			params: {
+				file_id: fileId,
+				write_id: crypto.randomUUID(),
+				name: 'preview.json',
+				media_type: 'application/json',
+				content: '{"ready":true}',
+			},
+		},
+	})
+	expect(created.isError, JSON.stringify(created.content)).not.toBe(true)
+	await server.ensureUser(outsider)
+	const cookie = await loginToApp(server.origin, user)
+	const outsiderCookie = await loginToApp(server.origin, outsider)
+	const read = (headers: Record<string, string>) =>
+		fetch(new URL(`/file-assets/${user.username}/${fileId}`, server.origin), {
+			headers,
+			redirect: 'manual',
+		})
+
+	const ok = await read({ Cookie: cookie })
+	expect(ok.status).toBe(200)
+	expect(ok.headers.get('Cache-Control')).toBe('private, no-cache')
+	expect(await ok.text()).toBe('{"ready":true}')
+	const etag = ok.headers.get('ETag') ?? ''
+	expect(etag).not.toBe('')
+
+	const unchanged = await read({ Cookie: cookie, 'If-None-Match': etag })
+	expect(unchanged.status).toBe(304)
+	expect(unchanged.headers.get('Cache-Control')).toBe('private, no-cache')
+	expect(await unchanged.text()).toBe('')
+
+	const part = await read({
+		Cookie: cookie,
+		Range: 'bytes=0-3',
+		'If-Range': etag,
+	})
+	expect(part.status).toBe(206)
+	expect(part.headers.get('Cache-Control')).toBe('private, no-cache')
+	expect(await part.text()).toBe('{"re')
+	const changed = await read({
+		Cookie: cookie,
+		Range: 'bytes=0-3',
+		'If-Range': '"older"',
+	})
+	expect(changed.status).toBe(200)
+	expect(await changed.text()).toBe('{"ready":true}')
+
+	for (const headers of [{}, { Cookie: outsiderCookie }]) {
+		const denied = await read({ ...headers, 'If-None-Match': etag })
+		expect(denied.status).toBe(404)
+		expect(denied.headers.get('Cache-Control')).toBe('private, no-store')
+		expect(denied.headers.get('ETag')).toBeNull()
+		await denied.body?.cancel()
+	}
 })

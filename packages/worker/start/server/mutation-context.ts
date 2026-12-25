@@ -1,4 +1,8 @@
-import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
+import {
+	getRequest,
+	removeResponseHeader,
+	setResponseHeader,
+} from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -75,7 +79,12 @@ export async function withWebsiteRead<T>(
 	options: WebsiteScope,
 	read: (context: WebsiteContext) => Promise<T>,
 ): Promise<T> {
-	return read(await websiteContext(options))
+	const result = await read(await websiteContext(options))
+	// Start copies event headers over a successful Response, so the private
+	// default would replace the cache policy that Response chose.
+	if (result instanceof Response && result.headers.has('Cache-Control'))
+		removeResponseHeader('Cache-Control')
+	return result
 }
 export async function withWebsiteMutation<T>(
 	options: WebsiteScope & {
