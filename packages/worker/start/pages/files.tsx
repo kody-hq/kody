@@ -50,6 +50,7 @@ import {
 	WorkspaceEmptyPreview,
 	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
+import { FilesExplorerRows } from './files-explorer-rows.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
 import {
 	WorkspaceBreadcrumbs,
@@ -2142,8 +2143,11 @@ export function FilesPage({
 											activeRepo={repo}
 										/>
 									)}
-									{explorerRows.map(
-										({ file, depth, hasChildren, location }) => (
+									<FilesExplorerRows
+										rows={explorerRows}
+										fileCount={data.files.length}
+										currentId={selected?.file.id}
+										renderRow={({ file, depth, hasChildren, location }) => (
 											<div
 												key={file.id}
 												data-workspace-item={file.id}
@@ -2301,8 +2305,8 @@ export function FilesPage({
 														</Button>
 													)}
 											</div>
-										),
-									)}
+										)}
+									/>
 									{explorerRows.length === 0 && !packagesListed && (
 										<WorkspaceFileStatus
 											message={
@@ -4910,11 +4914,11 @@ function treeRows(
 	search: string,
 	collapsed: ReadonlySet<string>,
 ) {
-	const ids = new Set(files.map((file) => file.id))
+	const names = new Map(files.map((file) => [file.id, file.name]))
 	const children = new Map<string | undefined, PageData['files']>()
 	for (const file of files) {
 		const parent =
-			file.parentId && ids.has(file.parentId) ? file.parentId : undefined
+			file.parentId && names.has(file.parentId) ? file.parentId : undefined
 		const siblings = children.get(parent) ?? []
 		siblings.push(file)
 		children.set(parent, siblings)
@@ -4942,8 +4946,7 @@ function treeRows(
 								file,
 								depth: 0,
 								hasChildren: false,
-								location:
-									parent && files.find((item) => item.id === parent)?.name,
+								location: parent && names.get(parent),
 							}
 						: { file, depth, hasChildren: children.has(file.id) },
 				)
