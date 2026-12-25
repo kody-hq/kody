@@ -177,6 +177,14 @@ test('inherited access and asset URLs stay collapsed until opened', async ({
 	).toHaveText('Inherit access from Plans')
 	const inherited = panel.getByText('Inherited from Plans (2 people and teams)')
 	await expect(inherited).toBeVisible()
+	// Both use the shared disclosure look: a drawn chevron, no browser marker.
+	for (const summary of [
+		inherited,
+		panel.getByText('Advanced: asset URLs', { exact: true }),
+	]) {
+		await expect(summary).toHaveCSS('list-style-type', 'none')
+		await expect(summary).toHaveCSS('display', 'flex')
+	}
 	const sam = panel.getByRole('listitem').filter({ hasText: 'Sam' })
 	await expect(sam).toBeHidden()
 	await inherited.click()
