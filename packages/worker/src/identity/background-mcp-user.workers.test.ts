@@ -17,6 +17,7 @@ import {
 	parseMcpCallerContextWire,
 } from '#mcp/context.ts'
 import { resolveBackgroundMcpUser } from './background-mcp-user.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import {
@@ -589,43 +590,142 @@ test('resolveBackgroundMcpUser fails closed for a missing owner and a deleted, d
 	})
 })
 
-test('resolveBackgroundMcpUser does not fall through a deleting or deleted person to a leftover personal org', async () => {
+async function seedPersonWithLeftoverOrg(
+	state: 'suspended_at' | 'deleting_at' | 'deleted_at' | null,
+) {
+	const db = env.APP_DB
+	const email = `bg-leftover-${crypto.randomUUID()}@example.com`
+	const personId = testStableUserIdFromEmail(email)
+	const personalOrgId = crypto.randomUUID()
+	const username = `bgleft-${crypto.randomUUID().slice(0, 8)}`
+	const now = new Date().toISOString()
+	await seedAccount({ db, email, username, stableUserId: personId })
+	await db
+		.prepare(
+			`UPDATE users SET personal_org_id = ?${state ? `, ${state} = '${now}'` : ''}
+			 WHERE stable_user_id = ?`,
+		)
+		.bind(personalOrgId, personId)
+		.run()
+	for (const orgId of [personId, personalOrgId]) {
+		await db
+			.prepare(
+				`INSERT OR IGNORE INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+			)
+			.bind(orgId, `leftover-${orgId}`, now, now)
+			.run()
+	}
+	return { email, personId, personalOrgId }
+}
+
+async function ensureOwnerSchemas() {
 	await ensureUsersTestSchema({ db: env.APP_DB })
+	await ensureRbacTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
-	const deletingEmail = `bg-deleting-${crypto.randomUUID()}@example.com`
-	const deletingId = testStableUserIdFromEmail(deletingEmail)
-	await seedAccount({
-		db: env.APP_DB,
-		email: deletingEmail,
-		username: `bgdel-${crypto.randomUUID().slice(0, 8)}`,
-		stableUserId: deletingId,
-		plan: 'max',
-	})
-	const deletedEmail = `bg-deleted-${crypto.randomUUID()}@example.com`
-	const deletedId = testStableUserIdFromEmail(deletedEmail)
-	await seedAccount({
-		db: env.APP_DB,
-		email: deletedEmail,
-		username: `bgdead-${crypto.randomUUID().slice(0, 8)}`,
-		stableUserId: deletedId,
-		plan: 'max',
-	})
+}
+
+async function seedPeopleWithLeftoverOrgs() {
+	return {
+		live: await seedPersonWithLeftoverOrg(null),
+		suspended: await seedPersonWithLeftoverOrg('suspended_at'),
+		deleting: await seedPersonWithLeftoverOrg('deleting_at'),
+		deleted: await seedPersonWithLeftoverOrg('deleted_at'),
+	}
+}
+
+async function expectPersonRowDecides(
+	db: D1Database,
+	people: Awaited<ReturnType<typeof seedPeopleWithLeftoverOrgs>>,
+) {
+	const { live, suspended, deleting, deleted } = people
+	for (const key of ['personId', 'personalOrgId'] as const) {
+		const user = await resolveBackgroundMcpUser(db, live[key])
+		expect(user).toMatchObject({
+			userId: live.personId,
+			email: live.email,
+			personalOrgId: live.personalOrgId,
+		})
+		expect(user[backgroundTeamOrgBinding]).toBeUndefined()
+		const error = await resolveBackgroundMcpUser(db, suspended[key]).catch(
+			(caught: unknown) => caught,
+		)
+		expect(error).toBeInstanceOf(AccountSuspendedError)
+		expect(error).toMatchObject({
+			code: 'account_suspended',
+			message: accountSuspendedMessage,
+		})
+		for (const gone of [deleting, deleted]) {
+			await expect(resolveBackgroundMcpUser(db, gone[key])).rejects.toThrow(
+				new Error(`Background MCP user was not found: ${gone[key]}`),
+			)
+		}
+	}
+}
+
+test('resolveBackgroundMcpUser lets the person row decide over a leftover live org, with or without the orgs table', async () => {
+	await ensureOwnerSchemas()
+	const people = await seedPeopleWithLeftoverOrgs()
+	await expectPersonRowDecides(env.APP_DB, people)
+
+	// A separate binding, so nothing comes from the cache filled above.
+	const { db } = createCountingD1(env.APP_DB)
+	await env.APP_DB.prepare('ALTER TABLE orgs RENAME TO orgs_hidden').run()
+	try {
+		await expectPersonRowDecides(db, people)
+		await expect(resolveBackgroundMcpUser(db, 'no-owner')).rejects.toThrow(
+			new Error('Background MCP user was not found: no-owner'),
+		)
+	} finally {
+		await env.APP_DB.prepare('ALTER TABLE orgs_hidden RENAME TO orgs').run()
+	}
+})
+
+async function seedTeam() {
+	const id = crypto.randomUUID()
 	const now = new Date().toISOString()
 	await env.APP_DB.prepare(
-		`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
+		`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)`,
 	)
-		.bind(now, deletingId)
+		.bind(id, `team-${id}`, now, now)
 		.run()
-	await env.APP_DB.prepare(
-		`UPDATE users SET deleted_at = ? WHERE stable_user_id = ?`,
-	)
-		.bind(now, deletedId)
-		.run()
+	return id
+}
 
+test('resolveBackgroundMcpUser finds a team, or no owner, in one D1 round trip', async () => {
+	await ensureOwnerSchemas()
+	const teamId = await seedTeam()
+	const counting = createCountingD1(env.APP_DB)
+
+	const team = await resolveBackgroundMcpUser(counting.db, teamId)
+	expect(team.username).toBe(`team-${teamId}`)
+	expect(counting.roundTrips).toBe(1)
+	await resolveBackgroundMcpUser(counting.db, teamId)
+	expect(counting.roundTrips).toBe(1)
+
+	counting.reset()
 	await expect(
-		resolveBackgroundMcpUser(env.APP_DB, deletingId),
-	).rejects.toThrow(`Background MCP user was not found: ${deletingId}`)
-	await expect(resolveBackgroundMcpUser(env.APP_DB, deletedId)).rejects.toThrow(
-		`Background MCP user was not found: ${deletedId}`,
-	)
+		resolveBackgroundMcpUser(counting.db, 'no-owner'),
+	).rejects.toThrow('Background MCP user was not found: no-owner')
+	expect(counting.roundTrips).toBe(1)
+})
+
+test('resolveBackgroundMcpUser reads the rows singly after a transient batch failure only', async () => {
+	await ensureOwnerSchemas()
+	const teamId = await seedTeam()
+	const failingBatch = (message: string) => {
+		const { db } = createCountingD1(env.APP_DB)
+		db.batch = async () => {
+			throw new Error(message)
+		}
+		return db
+	}
+	await expect(
+		resolveBackgroundMcpUser(
+			failingBatch('D1_ERROR: Network connection lost.'),
+			teamId,
+		),
+	).resolves.toMatchObject({ userId: teamId })
+	await expect(
+		resolveBackgroundMcpUser(failingBatch('D1_ERROR: malformed'), teamId),
+	).rejects.toThrow(new Error('D1_ERROR: malformed'))
 })
