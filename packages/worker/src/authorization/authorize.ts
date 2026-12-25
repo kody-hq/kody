@@ -5,6 +5,7 @@ import {
 	isOrgWideReadPermission,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
+	isOrgGrantResourceType,
 	isResourceCreationPermission,
 	orgPermissions,
 	type OrgGrantResourceType,
@@ -26,7 +27,11 @@ import {
 	resourceGrantKey,
 	type CompiledAccess,
 } from './access-compile.ts'
-import { chainExpiry, maxProfileDepth } from '#worker/profiles/rules.ts'
+import {
+	chainExpiry,
+	isProfileOrgLevelPermission,
+	maxProfileDepth,
+} from '#worker/profiles/rules.ts'
 import {
 	loadProfileChain,
 	loadProfileGrants as loadProfileSnapshotGrants,
@@ -97,6 +102,8 @@ export type ProfileChainLayer = {
 	name: string
 	/** True for the profile the credential acts as; false for an ancestor. */
 	self: boolean
+	/** Set on the hidden profile a package app acts as (ADR 0104). */
+	packageAppId?: string | null
 	/** Org-level allowlist permissions granted on the org resource. */
 	orgPermissions: ReadonlySet<OrgPermission>
 	/** Snapshot grants keyed by `${type}:${id}`. */
@@ -249,6 +256,7 @@ async function loadProfileChainAccess(
 			id: row.id,
 			name: row.name,
 			self: row.id === profileId,
+			packageAppId: row.package_app_id ?? null,
 			orgPermissions: orgLevel,
 			resourcePermissions: byResource,
 		}
@@ -612,6 +620,26 @@ function profileLayerHolds(
 	return false
 }
 
+function profileGrantResourceTypeFor(
+	permission: OrgPermission,
+): OrgGrantResourceType | 'org' | null {
+	if (isProfileOrgLevelPermission(permission)) return 'org'
+	const separator = permission.indexOf(':')
+	if (separator <= 0) return null
+	const family = permission.slice(0, separator)
+	if (family === 'secret' || family === 'integration') {
+		return isGrantablePermission(family, permission) ? 'credential' : null
+	}
+	if (
+		isOrgGrantResourceType(family) &&
+		family !== 'credential' &&
+		isGrantablePermission(family, permission)
+	) {
+		return family
+	}
+	return null
+}
+
 /** The first profile layer that blocks `permission`, self before ancestors. */
 function profileChainBlock(
 	access: EffectivePermissions,
@@ -619,7 +647,13 @@ function profileChainBlock(
 	resource: OrgResource | undefined,
 ): {
 	code: 'profile_inactive' | 'profile_grant'
-	layer: { name: string; self: boolean; reason?: 'revoked' | 'expired' }
+	layer: {
+		id: string
+		name: string
+		self: boolean
+		packageAppId?: string | null
+		reason?: 'revoked' | 'expired'
+	}
 } | null {
 	const chain = access.profileChain
 	if (!chain) return null
@@ -627,7 +661,7 @@ function profileChainBlock(
 	if (chain.layers.length === 0) {
 		return {
 			code: 'profile_inactive',
-			layer: { name: 'unknown', self: true, reason: 'revoked' },
+			layer: { id: '', name: 'unknown', self: true, reason: 'revoked' },
 		}
 	}
 	for (const layer of chain.layers) {
@@ -667,19 +701,39 @@ function profileDenialMessage(
 			? `Profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so it cannot use ${permission}${target}.`
 			: `Parent profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so the profiles below it cannot use ${permission}${target}.`
 	}
-	// Capability discovery can deny a room action before loading the room.
-	// Only creation and starting a DM can be granted on the organization.
-	const resourceType =
-		resource?.type ??
-		(isGrantablePermission('chat', permission) ? 'chat' : 'org')
-	const onPage = ['org', 'package', 'credential', 'chat'].includes(resourceType)
-		? 'under Agent profiles (/account/profiles) or '
-		: ''
-	const room = resourceType === 'chat' ? ', resource_id the room ID' : ''
-	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}"${room}, subject_type "profile", subject_id the profile id).`
-	const message = layer.self
-		? `Profile "${layer.name}" was not granted ${permission}${target}. ${grantHint}`
-		: `Parent profile "${layer.name}" does not hold ${permission}${target}, so the profiles below it cannot use it.`
+	let message: string
+	if (!layer.self) {
+		message = `Parent profile "${layer.name}" does not hold ${permission}${target}, so the profiles below it cannot use it.`
+	} else if (layer.packageAppId) {
+		const idNote = layer.id ? ` (${layer.id})` : ''
+		const appHint =
+			!resource && !isProfileOrgLevelPermission(permission)
+				? `Published app profiles receive grants only when the app is published, and profiles cannot hold org-wide ${permission}.`
+				: 'Published app profiles receive grants only when the app is published (or approved by an org Owner for internet-visible or uncertain publishes).'
+		message = `Package app profile "${layer.name}"${idNote} was not granted ${permission}${target}. ${appHint}`
+	} else {
+		const resourceType =
+			resource?.type ?? profileGrantResourceTypeFor(permission)
+		if (!resourceType) {
+			const idNote = layer.id ? ` (${layer.id})` : ''
+			message = `Profile "${layer.name}"${idNote} was not granted ${permission}${target}. Profiles cannot be granted ${permission}.`
+		} else {
+			const onPage = ['org', 'package', 'credential', 'chat'].includes(
+				resourceType,
+			)
+				? 'under Agent profiles (/account/profiles) or '
+				: ''
+			const resourceIdHint =
+				!resource && resourceType !== 'org'
+					? `, resource_id the ${resourceType === 'chat' ? 'room' : resourceType} ID`
+					: ''
+			const subjectIdHint = layer.id
+				? `subject_id "${layer.id}"`
+				: 'subject_id the profile id'
+			const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}"${resourceIdHint}, subject_type "profile", ${subjectIdHint}).`
+			message = `Profile "${layer.name}" was not granted ${permission}${target}. ${grantHint}`
+		}
+	}
 	const scope =
 		access.credentialScopes && !access.credentialScopes.has(permission)
 			? ` This token is also not scoped for ${permission}. After the grant, mint one whose scopes include it.`
