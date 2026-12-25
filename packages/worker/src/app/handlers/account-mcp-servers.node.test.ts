@@ -365,6 +365,38 @@ function createCallbackClient() {
 	}
 }
 
+test('the page preserves a blocked sign-in state and keeps discovered tools visible', async () => {
+	const lastError = buildMcpOAuthBlockedSignInError()
+	mockModule.getCachedMcpClientHubReadSnapshot.mockResolvedValueOnce({
+		servers: [
+			{
+				serverId: 'server-1',
+				name: 'linear',
+				url: 'https://mcp.example.com/mcp',
+				state: 'ready',
+				error: lastError.message,
+				lastError,
+				authorizationPending: false,
+				instructions: null,
+				tools: [{ name: 'list_issues', inputSchema: { type: 'object' } }],
+			},
+		],
+	})
+	const response = await createApiClient().get()
+	expect(response.data).toMatchObject({
+		servers: [
+			{
+				state: 'authorization_failed',
+				connected: false,
+				authUrl: null,
+				error: lastError.message,
+				tools: ['list_issues'],
+				toolCount: 1,
+			},
+		],
+	})
+})
+
 test('the MCP Servers page only reads the package named by an approval link', async () => {
 	const { loadAccountMcpServersData } =
 		await import('#app/account-mcp-servers-data.ts')
