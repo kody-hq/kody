@@ -1,6 +1,7 @@
 import {
 	assertTokenSafeApiUrl,
 	capabilityProxyUrl,
+	localRunFetch,
 } from './capability-proxy.js'
 import { cliApiHeaders } from './client-telemetry.js'
 import type { ToolCallResult } from './tool-result.js'
@@ -46,7 +47,7 @@ async function post(
 		localExecuteRunReportTimeoutMs,
 	)
 	try {
-		const response = await (client.fetchFn ?? fetch)(url, {
+		const response = await (client.fetchFn ?? localRunFetch())(url, {
 			method: 'POST',
 			redirect: 'error',
 			headers: {
