@@ -24,7 +24,7 @@ import { attributionLogReportDaysMax } from '#worker/credentials/attribution-log
 import { agentPackagePopularityMaxAgeDays } from '#worker/usage/agent-package-conversation-uses.ts'
 import {
 	deletePublishedPayload,
-	pruneOrphanedPublishedPayloadChunks,
+	createPublishedPayloadOrphanChunkSweep,
 } from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -241,6 +241,14 @@ export type RetentionPruneResult = {
 		deletedKvKeys: number
 		deletedSnapshotKvKeys: number
 		kvDeleteErrors: number
+	}
+	/** This run's share of the orphan chunk sweep, also counted above. */
+	publishedPayloadOrphanChunks: {
+		deletedChunkKeys: number
+		markedGenerations: number
+		kvDeleteErrors: number
+		deleteLimitReached: boolean
+		sweepCompleted: boolean
 	}
 	usageRollups: number
 	featureFlagExposureRollups: number
@@ -838,6 +846,13 @@ export async function pruneRetention(input: {
 			deletedSnapshotKvKeys: 0,
 			kvDeleteErrors: 0,
 		},
+		publishedPayloadOrphanChunks: {
+			deletedChunkKeys: 0,
+			markedGenerations: 0,
+			kvDeleteErrors: 0,
+			deleteLimitReached: false,
+			sweepCompleted: false,
+		},
 		usageRollups: 0,
 		featureFlagExposureRollups: 0,
 		clientInstalls: 0,
@@ -875,6 +890,9 @@ export async function pruneRetention(input: {
 	let publishedBundleArtifactCursor:
 		| { createdAt: string; id: string }
 		| undefined
+	const orphanChunkSweep = createPublishedPayloadOrphanChunkSweep(
+		input.env.BUNDLE_ARTIFACTS_KV,
+	)
 	const tasks: Array<{
 		table: string
 		done: boolean
@@ -960,17 +978,7 @@ export async function pruneRetention(input: {
 		{
 			table: 'published_payload_orphan_chunks',
 			done: false,
-			run: async () => {
-				// Use real execution time (default clock) rather than cron scheduled
-				// `now` so delayed messages cannot shorten the orphan grace window.
-				const batch = await pruneOrphanedPublishedPayloadChunks({
-					kv: input.env.BUNDLE_ARTIFACTS_KV,
-					persistCursor: true,
-				})
-				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedChunkKeys
-				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
-				return batch.hasMore
-			},
+			run: orphanChunkSweep.runBatch,
 		},
 		countTask(
 			'usage_rollups',
@@ -1107,6 +1115,10 @@ export async function pruneRetention(input: {
 		}
 		pass += 1
 	}
+	const orphanChunks = await orphanChunkSweep.finish()
+	result.publishedPayloadOrphanChunks = orphanChunks
+	result.publishedBundleArtifacts.deletedKvKeys += orphanChunks.deletedChunkKeys
+	result.publishedBundleArtifacts.kvDeleteErrors += orphanChunks.kvDeleteErrors
 	console.info('retention-prune', JSON.stringify(result))
 	if (taskErrors.length === 1) throw taskErrors[0]
 	if (taskErrors.length > 1) {

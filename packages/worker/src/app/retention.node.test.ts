@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -26,6 +27,7 @@ import {
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
+import { publishedPayloadOrphanChunkCursorKey } from '#worker/package-runtime/published-payload-kv.ts'
 import type { RepoSessionRow } from '#worker/repo/types.ts'
 
 function createRetentionDb() {
@@ -1127,4 +1129,224 @@ test('retention coverage includes every live growth-pattern table or documented 
 
 	expect(missing).toEqual([])
 	expect(stale).toEqual([])
+})
+
+/**
+ * KV as Cloudflare documents it: one write per second per key, and reads
+ * cached for 60 seconds. Every operation takes `opMs` on the faked clock.
+ */
+function createRateLimitedKv(opMs: number) {
+	type Stored = { value: string; metadata: unknown }
+	const store = new Map<string, Stored>()
+	const cache = new Map<string, { until: number; entry: Stored | undefined }>()
+	const lastWrite = new Map<string, number>()
+	const listed: Array<string> = []
+	const cursorWrites = { ok: 0, rejected: 0 }
+	const ops = { read: 0, write: 0, delete: 0, list: 0 }
+	const tick = () => vi.setSystemTime(Date.now() + opMs)
+	const read = (key: string) => {
+		tick()
+		ops.read += 1
+		const cached = cache.get(key)
+		if (cached && cached.until > Date.now()) return cached.entry
+		const entry = store.get(key)
+		cache.set(key, { until: Date.now() + 60_000, entry })
+		return entry
+	}
+	const write = (key: string) => {
+		tick()
+		const limited = Date.now() - (lastWrite.get(key) ?? 0) < 1_000
+		if (key === publishedPayloadOrphanChunkCursorKey)
+			cursorWrites[limited ? 'rejected' : 'ok'] += 1
+		if (limited) throw new Error('KV PUT failed: 429 Too Many Requests')
+		lastWrite.set(key, Date.now())
+	}
+	const kv = {
+		async get(key: string, type?: string) {
+			const value = read(key)?.value ?? null
+			return value !== null && type === 'json' ? JSON.parse(value) : value
+		},
+		async getWithMetadata(key: string) {
+			const entry = read(key)
+			return {
+				value: entry ? new Response(entry.value).body : null,
+				metadata: entry?.metadata ?? null,
+			}
+		},
+		async put(
+			key: string,
+			value: string,
+			options?: { metadata?: unknown } | undefined,
+		) {
+			ops.write += 1
+			write(key)
+			store.set(key, { value, metadata: options?.metadata })
+		},
+		async delete(key: string) {
+			ops.delete += 1
+			write(key)
+			store.delete(key)
+		},
+		async list(options: { prefix?: string; cursor?: string; limit?: number }) {
+			tick()
+			ops.list += 1
+			const names = [...store.keys()]
+				.filter((name) => name.startsWith(options.prefix ?? ''))
+				.filter((name) => name > (options.cursor ?? ''))
+				.sort()
+			const page = names.slice(0, options.limit)
+			if (options.prefix === undefined) listed.push(...page)
+			return {
+				keys: page.map((name) => ({
+					name,
+					metadata: store.get(name)?.metadata,
+				})),
+				list_complete: page.length === names.length,
+				cursor: page.length === names.length ? undefined : page.at(-1),
+			}
+		},
+	}
+	const seedGeneration = (key: string, hash: string, chunks: number) => {
+		const names = Array.from(
+			{ length: chunks },
+			(_, index) =>
+				`${key.split(':', 4).join(':')}:chunk:${createHash('sha256').update(key).digest('hex')}:${hash}:${index}`,
+		)
+		for (const name of names)
+			store.set(name, {
+				value: 'chunk',
+				metadata: {
+					publishedPayloadChunk: 1,
+					key,
+					hash,
+					writtenAt: Date.now() - 2 * 60 * 60 * 1000,
+				},
+			})
+		return names
+	}
+	const pointAt = (key: string, hash: string) => {
+		const manifest = {
+			publishedPayloadChunks: 1,
+			hash,
+			byteLength: 30 * 1024 * 1024,
+		}
+		store.set(key, { value: JSON.stringify(manifest), metadata: manifest })
+	}
+	return {
+		kv: kv as unknown as KVNamespace,
+		store,
+		listed,
+		cursorWrites,
+		ops,
+		seedGeneration,
+		pointAt,
+	}
+}
+
+function orphanChunkRetention(kv: KVNamespace, timeBudgetMs?: number) {
+	return pruneRetention({
+		env: { ...retentionEnv(createRetentionDb().db), BUNDLE_ARTIFACTS_KV: kv },
+		now,
+		timeBudgetMs,
+	})
+}
+
+const oldHash = 'a'.repeat(64)
+const newHash = 'b'.repeat(64)
+
+test('the orphan chunk sweep covers every KV page once across retention runs and deletes only unreferenced generations', async () => {
+	vi.useFakeTimers({ toFake: ['Date'], now })
+	try {
+		const fake = createRateLimitedKv(20)
+		for (let index = 0; index < 2_500; index += 1)
+			fake.store.set(`other:${String(index).padStart(5, '0')}`, {
+				value: '',
+				metadata: null,
+			})
+		const key = 'published-bundle:v1:source:commit:module'
+		const superseded = fake.seedGeneration(key, oldHash, 2)
+		const live = fake.seedGeneration(key, newHash, 2)
+		fake.pointAt(key, newHash)
+		const seeded = [...fake.store.keys()].sort()
+
+		// A budget of a few pages, so one sweep spans several hourly runs.
+		let completed = false
+		let runs = 0
+		while (!completed && runs < 20) {
+			runs += 1
+			const before = { ...fake.cursorWrites }
+			const result = await orphanChunkRetention(fake.kv, 100)
+			completed = result.publishedPayloadOrphanChunks.sweepCompleted
+			expect(fake.cursorWrites.ok - before.ok).toBe(1)
+			expect(fake.cursorWrites.rejected).toBe(0)
+			vi.setSystemTime(Date.now() + 60 * 60 * 1000)
+		}
+		expect(runs).toBeGreaterThan(1)
+		expect(new Set(fake.listed).size).toBe(fake.listed.length)
+		expect(fake.listed).toEqual(expect.arrayContaining(seeded))
+		for (const name of [...superseded, ...live])
+			expect(fake.store.has(name)).toBe(true)
+
+		const second = await orphanChunkRetention(fake.kv)
+		expect(second.publishedPayloadOrphanChunks).toEqual({
+			deletedChunkKeys: 2,
+			markedGenerations: 0,
+			kvDeleteErrors: 0,
+			deleteLimitReached: false,
+			sweepCompleted: true,
+		})
+		for (const name of superseded) expect(fake.store.has(name)).toBe(false)
+		for (const name of live) expect(fake.store.has(name)).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a chunk generation marked as orphaned is kept when its manifest points at it again', async () => {
+	vi.useFakeTimers({ toFake: ['Date'], now })
+	try {
+		const fake = createRateLimitedKv(20)
+		const key = 'published-bundle:v1:source:commit:module'
+		const chunks = fake.seedGeneration(key, oldHash, 2)
+		fake.pointAt(key, newHash)
+		const marked = await orphanChunkRetention(fake.kv)
+		expect(marked.publishedPayloadOrphanChunks.markedGenerations).toBe(1)
+
+		fake.pointAt(key, oldHash)
+		for (let run = 0; run < 3; run += 1) {
+			vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000)
+			const result = await orphanChunkRetention(fake.kv)
+			expect(result.publishedPayloadOrphanChunks.deletedChunkKeys).toBe(0)
+		}
+		for (const name of chunks) expect(fake.store.has(name)).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('one retention run deletes at most 100 orphan chunks and the next run continues', async () => {
+	vi.useFakeTimers({ toFake: ['Date'], now })
+	try {
+		const fake = createRateLimitedKv(5)
+		const chunks = Array.from({ length: 65 }, (_, index) =>
+			fake.seedGeneration(
+				`published-bundle:v1:source-${String(index).padStart(3, '0')}:commit:module`,
+				oldHash,
+				4,
+			),
+		).flat()
+		const remaining = () => chunks.filter((name) => fake.store.has(name)).length
+		await orphanChunkRetention(fake.kv)
+		expect(remaining()).toBe(260)
+		for (const expected of [160, 60, 0]) {
+			vi.setSystemTime(Date.now() + 61 * 60 * 1000)
+			const result = await orphanChunkRetention(fake.kv)
+			expect(remaining()).toBe(expected)
+			expect(result.publishedPayloadOrphanChunks.deleteLimitReached).toBe(
+				expected > 0,
+			)
+		}
+	} finally {
+		vi.useRealTimers()
+	}
 })

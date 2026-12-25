@@ -237,9 +237,12 @@ Two D1 reporting projections deliberately remain:
   checks inline payload sizes before parsing and can report byte charges with
   `onReadBytes` so callers can share a budget across reads. A payload that
   exceeds the limit raises `PublishedPayloadLimitError`. Scheduled retention
-  uses `pruneOrphanedPublishedPayloadChunks` to reclaim unreferenced
+  uses `createPublishedPayloadOrphanChunkSweep` to reclaim unreferenced
   generations, with a default one-hour grace window measured from when retention
-  first observes a generation as unreferenced.
+  first observes a generation as unreferenced. A run keeps its KV list cursor in
+  memory and saves it once at the end, because KV takes about one write per
+  second per key and caches reads. A run deletes at most 100 chunks and reports
+  them as `publishedPayloadOrphanChunks` in its `retention-prune` log line.
 
 ## R2 (`COMMUNITY_ASSETS`, `EMAIL_BLOBS`, `FILE_BLOBS`, `REPO_SESSION_BLOBS`)
 
