@@ -789,33 +789,29 @@ test('D1 deleting_at race: a deletion that marked only D1 refuses the write and 
 	expect((await h.markDeleting()).leaseCount).toBe(0)
 })
 
-/** The harness database with `before` run ahead of every read. */
+/** The harness database with `before` run ahead of every read or batch. */
 function createGatedDb(h: LeaseHarness, before: () => Promise<void>) {
-	const gate = <T extends object>(target: T, methods: Array<string>): T =>
-		new Proxy(target, {
-			get(_target, prop) {
-				const value = Reflect.get(target, prop) as unknown
-				if (typeof value !== 'function') return value
-				if (!methods.includes(String(prop))) return value.bind(target)
-				return async (...args: Array<unknown>) => {
-					await before()
-					return await (value as (...a: Array<unknown>) => unknown).apply(
-						target,
-						args,
-					)
-				}
-			},
-		})
+	const ungated = new WeakMap<object, D1PreparedStatement>()
+	const gated = async <T>(read: () => Promise<T>) => {
+		await before()
+		return await read()
+	}
 	return {
-		prepare: (sql: string) => {
-			const statement = h.db.prepare(sql)
-			return {
-				bind: (...values: Array<unknown>) =>
-					gate(statement.bind(...values), ['first', 'all']),
-			}
-		},
-		batch: async (statements: Array<D1PreparedStatement>) =>
-			await h.db.batch(statements),
+		prepare: (sql: string) => ({
+			bind: (...values: Array<unknown>) => {
+				const bound = h.db.prepare(sql).bind(...values)
+				const statement = {
+					first: () => gated(() => bound.first()),
+					all: () => gated(() => bound.all()),
+				}
+				ungated.set(statement, bound)
+				return statement
+			},
+		}),
+		batch: (statements: Array<object>) =>
+			gated(() =>
+				h.db.batch(statements.map((statement) => ungated.get(statement)!)),
+			),
 	} as unknown as D1Database
 }
 
