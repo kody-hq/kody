@@ -141,6 +141,7 @@ function nativeRepoHandle(
 		createToken: vi.fn(),
 		listTokens: vi.fn(async () => ({ tokens: [], total: 0 })),
 		revokeToken: vi.fn(),
+		[Symbol.dispose]: vi.fn(),
 		...overrides,
 	}
 }
@@ -957,4 +958,76 @@ test('native binding delete treats a repo that is already gone as deleted', asyn
 		throw new Error('ArtifactsError: Memory limit exceeded')
 	})
 	await expect(binding.delete('repo-busy')).rejects.toThrow('Memory limit')
+})
+
+test('native repo stubs are released after each operation, and object readers keep theirs until disposed', async () => {
+	const openStubs = new Set<object>()
+	const readCommit = vi.fn(async () => ({ hash: 'a'.repeat(40) }))
+	const env = {
+		ARTIFACTS_NAMESPACE: 'production',
+		ARTIFACTS: {
+			create: vi.fn(),
+			get: vi.fn(async () => {
+				const stub = {}
+				openStubs.add(stub)
+				// A real stub rejects calls made after it is disposed.
+				const whileOpen =
+					<T>(operation: () => T) =>
+					async () => {
+						if (!openStubs.has(stub)) throw new Error('stub was disposed')
+						return operation()
+					}
+				return nativeRepoHandle('repo-1', {
+					info: whileOpen(() => ({ remote: 'https://artifacts.example/r' })),
+					createToken: whileOpen(() => ({
+						id: 'tok',
+						scope: 'read',
+						token: 'art_v2_read?expires=1760000100',
+					})),
+					listTokens: whileOpen(() => ({ tokens: [], total: 0 })),
+					revokeToken: whileOpen(() => {
+						throw new Error('revoke failed')
+					}),
+					readTree: whileOpen(() => []),
+					readCommit: whileOpen(readCommit),
+					[Symbol.dispose]: () => openStubs.delete(stub),
+				})
+			}),
+		},
+	} as unknown as Env
+
+	for (const repo of [
+		await resolveArtifactSourceRepo(env, 'repo-1'),
+		await resolveExistingArtifactSourceRepo(env, 'repo-1'),
+		getArtifactsBinding(env).repo('repo-1'),
+	]) {
+		expect(repo?.objects).toBeUndefined()
+		expect(openStubs.size).toBe(0)
+		await expect(repo?.info()).resolves.toMatchObject({
+			remote: 'https://artifacts.example/r',
+		})
+		await expect(repo?.createToken('read')).resolves.toMatchObject({
+			id: 'tok',
+		})
+		await expect(repo?.listTokens?.()).resolves.toEqual([])
+		await expect(repo?.revokeToken?.('tok')).rejects.toThrow('revoke failed')
+		expect(openStubs.size).toBe(0)
+	}
+
+	for (const resolve of [
+		resolveArtifactSourceRepo,
+		resolveExistingArtifactSourceRepo,
+	]) {
+		const repo = await resolve(env, 'repo-1', { objects: true })
+		{
+			using objects = repo?.objects
+			await repo?.info()
+			// Releasing the stub info() opened must not touch the reader's stub.
+			expect(openStubs.size).toBe(1)
+			await expect(objects?.readCommit('a'.repeat(40))).resolves.toEqual({
+				hash: 'a'.repeat(40),
+			})
+		}
+		expect(openStubs.size).toBe(0)
+	}
 })

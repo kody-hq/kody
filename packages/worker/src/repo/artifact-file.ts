@@ -64,7 +64,11 @@ export async function readFirstArtifactFileAtCommit(input: {
 	commit: string
 	filePaths: ReadonlyArray<string>
 }): Promise<{ path: string; bytes: Uint8Array } | null> {
-	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
+	const repo = await resolveExistingArtifactSourceRepo(
+		input.env,
+		input.repoId,
+		{ objects: true },
+	)
 	if (!repo) {
 		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Artifact repo "${input.repoId}" was not found.`)
@@ -187,7 +191,11 @@ export async function readArtifactTreeAtCommit(input: {
 	allowTokenMint?: boolean
 	trace?: Pick<RepoReadTrace, 'phase' | 'decoded'>
 }): Promise<Record<string, string> | null> {
-	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
+	const repo = await resolveExistingArtifactSourceRepo(
+		input.env,
+		input.repoId,
+		{ objects: input.publishSourceRoot !== undefined },
+	)
 	if (!repo) {
 		throw new ArtifactTreeRepoNotFoundError(
 			`Artifact repo "${input.repoId}" was not found.`,
@@ -361,7 +369,11 @@ async function resolveNativePinnedCommit(input: {
 	if (!fullArtifactCommitShaPattern.test(input.commit)) {
 		return { kind: 'unavailable' }
 	}
-	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
+	const repo = await resolveExistingArtifactSourceRepo(
+		input.env,
+		input.repoId,
+		{ objects: true },
+	)
 	if (!repo) {
 		return { kind: 'not-found' }
 	}

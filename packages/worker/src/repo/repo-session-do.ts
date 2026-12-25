@@ -5525,7 +5525,8 @@ class RepoSessionBase extends DurableObject<Env> {
 				label: 'artifacts.source_repo',
 				timeoutMs: outboundTimeoutMs.artifacts,
 			},
-			() => resolveArtifactSourceRepo(this.env, source.repo_id),
+			() =>
+				resolveArtifactSourceRepo(this.env, source.repo_id, { objects: true }),
 		)
 		using objects = sourceRepo.objects
 		const previous =

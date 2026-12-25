@@ -61,12 +61,21 @@ export type ArtifactRepoInfo = {
 }
 
 export type ArtifactRepoHandle = {
-	/** Present on native Artifacts repos. REST and local Git remotes only support smart HTTP. */
+	/**
+	 * Present on native Artifacts repos resolved with `{ objects: true }`. REST
+	 * and local Git remotes only support smart HTTP. An open RPC stub: the caller
+	 * must dispose it, after its last read.
+	 */
 	objects?: ArtifactObjectReader & Disposable
 	info(): Promise<ArtifactRepoInfo | null>
 	createToken(scope?: 'write' | 'read', ttl?: number): Promise<ArtifactToken>
 	listTokens?(): Promise<Array<ArtifactStoredToken>>
 	revokeToken?(idOrPlaintext: string): Promise<void>
+}
+
+type ArtifactGetRepoOptions = {
+	/** Keep the native stub open as `repo.objects`. The caller must dispose it. */
+	objects?: boolean
 }
 
 type ArtifactGetRepoResult =
@@ -114,7 +123,10 @@ export type ArtifactNamespaceBinding = {
 		targetName: string,
 		opts?: ArtifactForkRepoOpts,
 	): Promise<ArtifactCreateRepoResult>
-	get(name: string): Promise<ArtifactGetRepoResult>
+	get(
+		name: string,
+		options?: ArtifactGetRepoOptions,
+	): Promise<ArtifactGetRepoResult>
 	delete(name: string): Promise<ArtifactDeleteRepoResult>
 	list(opts?: { limit?: number; cursor?: string }): Promise<{
 		repos: Array<Omit<ArtifactRepoInfo, 'remote'>>
@@ -286,14 +298,27 @@ async function getNativeRepoOrThrow(native: Artifacts, name: string) {
 	}
 }
 
+/**
+ * `native.get` returns an RPC stub. An open stub is pending I/O, which keeps a
+ * Durable Object in memory (and billed) for up to 15 minutes after its last
+ * call, so each operation releases the stub it opens.
+ * https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/
+ */
+async function withNativeRepo<T>(
+	native: Artifacts,
+	name: string,
+	operation: (repo: ArtifactsRepo) => Promise<T>,
+) {
+	using repo = await getNativeRepoOrThrow(native, name)
+	return await operation(repo)
+}
+
 function adaptNativeRepoHandle(
-	repo: ArtifactsRepo,
+	native: Artifacts,
+	name: string,
 	restRepo?: ArtifactRepoHandle,
 ): ArtifactRepoHandle {
 	return {
-		...(typeof repo.readTree === 'function'
-			? { objects: repo as ArtifactsRepo & ArtifactObjectReader }
-			: {}),
 		info: async () => {
 			if (restRepo) {
 				const info = await restRepo.info()
@@ -303,7 +328,7 @@ function adaptNativeRepoHandle(
 			// the capability stub.
 			return await withDeadline(
 				{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
-				() => repo.info(),
+				() => withNativeRepo(native, name, (repo) => repo.info()),
 			)
 		},
 		createToken: async (scope = 'write', ttl = 3600) => {
@@ -319,7 +344,10 @@ function adaptNativeRepoHandle(
 						label: 'artifacts.create_token',
 						timeoutMs: outboundTimeoutMs.artifacts,
 					},
-					() => repo.createToken(scope, ttl),
+					() =>
+						withNativeRepo(native, name, (repo) =>
+							repo.createToken(scope, ttl),
+						),
 				)
 				const plaintext = readArtifactTokenPlaintext(token)
 				return {
@@ -345,7 +373,7 @@ function adaptNativeRepoHandle(
 					label: 'artifacts.list_tokens',
 					timeoutMs: outboundTimeoutMs.artifacts,
 				},
-				() => repo.listTokens(),
+				() => withNativeRepo(native, name, (repo) => repo.listTokens()),
 			)
 			return listed.tokens.map((token) => ({
 				id: token.id,
@@ -360,7 +388,10 @@ function adaptNativeRepoHandle(
 					label: 'artifacts.revoke_token',
 					timeoutMs: outboundTimeoutMs.artifacts,
 				},
-				() => repo.revokeToken(idOrPlaintext),
+				() =>
+					withNativeRepo(native, name, (repo) =>
+						repo.revokeToken(idOrPlaintext),
+					),
 			)
 		},
 	}
@@ -371,31 +402,8 @@ function adaptNativeArtifactsBinding(
 	env: Env,
 ): ArtifactNamespaceBinding & Record<string, unknown> {
 	const rest = createArtifactsRestBinding(env, getArtifactsNamespace(env))
-	const repo = (name: string): ArtifactRepoHandle => ({
-		info: async () => {
-			const handle = await getNativeRepoOrThrow(native, name)
-			return adaptNativeRepoHandle(handle, rest?.repo(name)).info()
-		},
-		createToken: async (scope = 'write', ttl = 3600) => {
-			if (rest) {
-				return rest.repo(name).createToken(scope, ttl)
-			}
-			const handle = await getNativeRepoOrThrow(native, name)
-			return adaptNativeRepoHandle(handle).createToken(scope, ttl)
-		},
-		listTokens: async () => {
-			const handle = await getNativeRepoOrThrow(native, name)
-			return (
-				adaptNativeRepoHandle(handle, rest?.repo(name)).listTokens?.() ?? []
-			)
-		},
-		revokeToken: async (idOrPlaintext) => {
-			const handle = await getNativeRepoOrThrow(native, name)
-			await adaptNativeRepoHandle(handle, rest?.repo(name)).revokeToken?.(
-				idOrPlaintext,
-			)
-		},
-	})
+	const repo = (name: string) =>
+		adaptNativeRepoHandle(native, name, rest?.repo(name))
 	return {
 		create: async (name, opts) => {
 			const created = await native.create(name, opts)
@@ -412,13 +420,20 @@ function adaptNativeArtifactsBinding(
 				}),
 			}
 		},
-		get: async (name) => {
+		get: async (name, options) => {
 			try {
 				const handle = await native.get(name)
-				return {
-					status: 'ready' as const,
-					repo: adaptNativeRepoHandle(handle, rest?.repo(name)),
+				if (options?.objects && typeof handle.readTree === 'function') {
+					return {
+						status: 'ready' as const,
+						repo: {
+							...repo(name),
+							objects: handle as ArtifactsRepo & ArtifactObjectReader,
+						},
+					}
 				}
+				handle[Symbol.dispose]()
+				return { status: 'ready' as const, repo: repo(name) }
 			} catch (error) {
 				const code = artifactsBindingErrorCode(error)
 				if (code === 'NOT_FOUND') {
@@ -434,7 +449,7 @@ function adaptNativeArtifactsBinding(
 			if (rest) {
 				return await rest.fork(sourceName, targetName, opts)
 			}
-			const handle = await getNativeRepoOrThrow(native, sourceName)
+			using handle = await getNativeRepoOrThrow(native, sourceName)
 			if (typeof handle.fork !== 'function') {
 				throw new Error(
 					'Artifacts native fork is unavailable and no REST credentials are configured.',
@@ -1087,6 +1102,7 @@ function waitForArtifactRepoCheck(delayMs: number) {
 async function waitForArtifactRepoReadyAfterCreateConflict(input: {
 	binding: ArtifactNamespaceBinding
 	repoId: string
+	options?: ArtifactGetRepoOptions
 	maxAttempts?: number
 	delayMs?: number
 }): Promise<ArtifactRepoReadyResult> {
@@ -1098,7 +1114,7 @@ async function waitForArtifactRepoReadyAfterCreateConflict(input: {
 	const delayMs = input.delayMs ?? 100
 	let lastStatus = 'not_found'
 	for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-		const result = await input.binding.get(input.repoId)
+		const result = await input.binding.get(input.repoId, input.options)
 		if (result.status === 'ready') {
 			return { recreated: false, repo: result.repo }
 		}
@@ -1142,8 +1158,9 @@ export async function ensureArtifactRepoReady(
 	env: Env,
 	repoId: string,
 	binding: ArtifactNamespaceBinding = getArtifactsBinding(env),
+	options?: ArtifactGetRepoOptions,
 ): Promise<ArtifactRepoReadyResult> {
-	const existing = await binding.get(repoId)
+	const existing = await binding.get(repoId, options)
 	if (existing.status === 'ready') {
 		return { recreated: false, repo: existing.repo }
 	}
@@ -1160,6 +1177,7 @@ export async function ensureArtifactRepoReady(
 			return await waitForArtifactRepoReadyAfterCreateConflict({
 				binding,
 				repoId,
+				options,
 			})
 		}
 		throw error
@@ -1177,18 +1195,22 @@ export async function ensureArtifactRepoReady(
 	}
 }
 
-export async function resolveArtifactSourceRepo(env: Env, repoId: string) {
+export async function resolveArtifactSourceRepo(
+	env: Env,
+	repoId: string,
+	options?: ArtifactGetRepoOptions,
+) {
 	const binding = getArtifactsBinding(env)
-	const result = await ensureArtifactRepoReady(env, repoId, binding)
+	const result = await ensureArtifactRepoReady(env, repoId, binding, options)
 	return result.repo
 }
 
 export async function resolveExistingArtifactSourceRepo(
 	env: Env,
 	repoId: string,
-	binding: ArtifactNamespaceBinding = getArtifactsBinding(env),
+	options?: ArtifactGetRepoOptions,
 ) {
-	const result = await binding.get(repoId)
+	const result = await getArtifactsBinding(env).get(repoId, options)
 	if (result.status === 'ready') {
 		return result.repo
 	}
