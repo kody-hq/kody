@@ -3,7 +3,11 @@ import { appHotkeys } from '../commands/hotkeys.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
 import { useCallback, useId, useRef, useState, type RefObject } from 'react'
-import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import {
 	useHotkey,
 	useHotkeys,
@@ -652,6 +656,26 @@ export function FileComments({
 	const [notice, setNotice] = useState<{ id: string; name: string } | null>(
 		null,
 	)
+	// A resolve sent while offline is only queued, and the room may still
+	// refuse it. The notice waits until the discussion really is resolved.
+	const resolvedNotice =
+		notice &&
+		threads.some((thread) => thread.id === notice.id && thread.resolvedAt)
+			? notice
+			: null
+	const noticeRow = useRef<HTMLDivElement>(null)
+	const resolvedNoticeId = resolvedNotice?.id
+	useResourceLifetime(() => {
+		if (!resolvedNoticeId) return () => {}
+		// Long enough to read and reach Undo. It stays while Undo is in use.
+		const timer = setInterval(() => {
+			const row = noticeRow.current
+			if (row?.matches(':hover') || row?.contains(document.activeElement))
+				return
+			setNotice(null)
+		}, 8000)
+		return () => clearInterval(timer)
+	}, [resolvedNoticeId])
 	const [offset, setOffset] = useState(0)
 	const [loading, setLoading] = useState(false)
 	const [resolving, setResolving] = useState(false)
@@ -1048,8 +1072,9 @@ export function FileComments({
 					<CommentIcon kind="close" />
 				</Button>
 			</div>
-			{notice && (
+			{resolvedNotice && (
 				<div
+					ref={noticeRow}
 					role="status"
 					css={{
 						display: 'flex',
@@ -1060,13 +1085,15 @@ export function FileComments({
 						color: colors.textMuted,
 					}}
 				>
-					{notice.name}
+					{resolvedNotice.name}
 					<Button
 						variant="ghost"
 						size="xs"
 
 						onClick={() => {
-							const thread = threads.find((thread) => thread.id === notice.id)
+							const thread = threads.find(
+								(thread) => thread.id === resolvedNotice.id,
+							)
 							if (thread)
 								void execute({
 									kind: 'resolve',
