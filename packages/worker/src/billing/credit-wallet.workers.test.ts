@@ -219,9 +219,14 @@ function topUp(userId: string, cents: number, reference?: string) {
 
 const debit = () => runCreditDebits({ env, now })
 
-async function consume(user: SeededUser, resource: DailyResource, at = now) {
+async function consume(
+	user: SeededUser,
+	resource: DailyResource,
+	at = now,
+	db: D1Database = env.APP_DB,
+) {
 	const input = {
-		db: env.APP_DB,
+		db,
 		env,
 		userId: ownerIdFromStored(user.stableUserId),
 		email: user.email,
@@ -458,6 +463,147 @@ test('removing a seat shrinks the org pool on the next check', async () => {
 	if (!isEntitlementLimitError(denied)) return
 	expect(denied.details).toMatchObject({ limit: 1_000, current: 1_000 })
 }, 120_000)
+
+type LiveRead = 'overrides' | 'seats'
+
+/** D1 whose live override and seat reads wait for `before` to settle. */
+function interceptLiveReads(before: (read: LiveRead) => Promise<void>) {
+	const counted = createCountingD1(env.APP_DB)
+	const db = {
+		...counted.db,
+		prepare(sql: string) {
+			const statement = counted.db.prepare(sql)
+			const read: LiveRead | null = sql.includes('FROM org_limit_overrides')
+				? 'overrides'
+				: sql.includes('FROM org_memberships m')
+					? 'seats'
+					: null
+			if (!read) return statement
+			return {
+				bind(...values: Array<unknown>) {
+					const bound = statement.bind(...values)
+					return {
+						first: () => before(read).then(() => bound.first()),
+						all: () => before(read).then(() => bound.all()),
+					}
+				},
+			}
+		},
+	} as unknown as D1Database
+	return { db, counted }
+}
+
+test('outbound fetches bind live seats and overrides together on the next fetch', async () => {
+	const { org, members } = await seedThreeSeatPro('credits-outbound-live')
+	const deniedLimit = async () => {
+		const denied = await catchError(consume(org, 'outbound_fetches_per_day'))
+		if (!isEntitlementLimitError(denied)) throw denied
+		return denied.details.limit
+	}
+	// Warm the entitlement cache at 3 seats and no override.
+	await consume(org, 'outbound_fetches_per_day')
+	const stub = env.USER_METER.get(
+		env.USER_METER.idFromName(
+			userMeterDurableObjectName(ownerIdFromStored(org.stableUserId)),
+		),
+	)
+	await runInDurableObject(stub, (_instance: UserMeter, state) => {
+		state.storage.sql.exec(
+			`UPDATE daily_counters SET count = 1000000 WHERE resource = 'outbound_fetches_per_day'`,
+		)
+	})
+	expect(await deniedLimit()).toBe(45_000)
+
+	// Written straight to D1, as another isolate's write looks from here.
+	await env.APP_DB.prepare(
+		`INSERT INTO org_limit_overrides (
+			org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
+			created_at, updated_at
+		) VALUES (?, 'outbound_fetches_per_day', 40000, 'test', NULL, 'admin', ?, ?)`,
+	)
+		.bind(org.stableUserId, now.toISOString(), now.toISOString())
+		.run()
+	// The larger of the seat pool and the override wins, on either side.
+	expect(await deniedLimit()).toBe(45_000)
+	await removeSeat(org, members[0]!)
+	expect(await deniedLimit()).toBe(40_000)
+	await env.APP_DB.prepare(`DELETE FROM org_limit_overrides WHERE org_id = ?`)
+		.bind(org.stableUserId)
+		.run()
+	expect(await deniedLimit()).toBe(30_000)
+})
+
+test('outbound fetches overlap the live seat and override reads and refuse when either fails', async () => {
+	const org = await seedPro('credits-outbound-reads')
+	const started: Array<LiveRead> = []
+	let before = async (_read: LiveRead) => {}
+	const { db } = interceptLiveReads((read) => {
+		started.push(read)
+		return before(read)
+	})
+	const fetchOnce = () => consume(org, 'outbound_fetches_per_day', now, db)
+	const used = () =>
+		readDailyEntitlementResourceUsage({
+			env,
+			userId: ownerIdFromStored(org.stableUserId),
+			resource: 'outbound_fetches_per_day',
+			now,
+		})
+	await fetchOnce()
+
+	started.length = 0
+	const held = Promise.withResolvers<void>()
+	before = () => held.promise
+	const pending = fetchOnce()
+	// Neither read has answered, so both can only have started together.
+	await vi
+		.waitFor(() => expect([...started].sort()).toEqual(['overrides', 'seats']))
+		.finally(() => held.resolve())
+	await pending
+	expect(await used()).toBe(2)
+
+	for (const failing of ['overrides', 'seats'] as const) {
+		before = async (read) => {
+			if (read === failing) throw new Error(`${read} read failed`)
+		}
+		await expect(fetchOnce()).rejects.toThrow(`${failing} read failed`)
+	}
+
+	// The seat read fails first, yet the override error is still the one shown.
+	const seatsFailed = Promise.withResolvers<void>()
+	before = async (read) => {
+		if (read === 'overrides') {
+			await seatsFailed.promise
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		} else {
+			seatsFailed.resolve()
+		}
+		throw new Error(`${read} read failed`)
+	}
+	await expect(fetchOnce()).rejects.toThrow('overrides read failed')
+	expect(await used()).toBe(2)
+})
+
+test('outbound fetches skip the seat read without a wallet; compute starts read seats after the budget gate', async () => {
+	const free = await seedUser({ label: 'credits-outbound-free' })
+	const pro = await seedPro('credits-gate-order')
+	const { db, counted } = interceptLiveReads(async () => {})
+	const warmReads = async (user: SeededUser, resource: DailyResource) => {
+		await consume(user, resource, now, db)
+		counted.reset()
+		await consume(user, resource, now, db)
+		return counted.statements.map((sql) => /FROM (\w+)/.exec(sql)?.[1] ?? sql)
+	}
+	expect(await warmReads(free, 'outbound_fetches_per_day')).toEqual([
+		'org_limit_overrides',
+	])
+	for (const resource of pastIncludeStopped) {
+		const reads = await warmReads(pro, resource)
+		expect(reads[0]).toBe('org_limit_overrides')
+		expect(reads).toContain('orgs')
+		expect(reads.indexOf('org_memberships')).toBe(reads.length - 1)
+	}
+})
 
 test('a funded 3-seat Pro org gets 75,000/day: 50× the pooled include, capped at seats × 25,000', async () => {
 	const { org } = await seedThreeSeatPro('credits-seats-funded')
