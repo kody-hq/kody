@@ -169,7 +169,7 @@ jobs:
           set -euo pipefail
           unset KODY_SPLIT_DEPLOY_TAG
           deploy() {
-            pnpm run deploy -- --name "$1" --config "$2" --var "APP_COMMIT_SHA:$GITHUB_SHA"
+            pnpm run deploy --name "$1" --config "$2" --var "APP_COMMIT_SHA:$GITHUB_SHA"
           }
           case "$PRODUCTION_WORKER_OPERATION" in
             bootstrap)

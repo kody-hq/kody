@@ -6,8 +6,8 @@ public profile (the Public profile account page).
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /@jane/-/profiles --contains 'Agent profiles'
+pnpm run control-kody login
+pnpm run control-kody request GET /@jane/-/profiles --contains 'Agent profiles'
 ```
 
 With the flag off the page shows the opt-in callout. Turn it on for the local

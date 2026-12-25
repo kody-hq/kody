@@ -5,11 +5,11 @@
 No login required.
 
 ```bash
-pnpm run control-kody -- request GET / --skip-login --contains 'Kody'
-pnpm run control-kody -- request GET /pricing --skip-login --contains 'Pricing'
-pnpm run control-kody -- request GET /docs --skip-login
-pnpm run control-kody -- request GET /download 302 --skip-login --contains 'kody-hq/kody-desktop'
-pnpm run control-kody -- health --origin https://kody.codes
+pnpm run control-kody request GET / --skip-login --contains 'Kody'
+pnpm run control-kody request GET /pricing --skip-login --contains 'Pricing'
+pnpm run control-kody request GET /docs --skip-login
+pnpm run control-kody request GET /download 302 --skip-login --contains 'kody-hq/kody-desktop'
+pnpm run control-kody health --origin https://kody.codes
 ```
 
 ## Assert

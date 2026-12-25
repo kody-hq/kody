@@ -37,14 +37,14 @@ pnpm run preview:manual-test
 ```
 
 Equivalent: `node tools/preview-manual-test.ts` or
-`pnpm run control-kody -- preview --pr <n>` (flags after `preview` pass through;
+`pnpm run control-kody preview --pr <n>` (flags after `preview` pass through;
 `--` optional). It signs in as the seed user, whose account starts **empty** (no
 secrets, packages or jobs). Create the data and assert as that user:
 
 ```bash
-pnpm run control-kody -- package-create --origin <preview> --package-name <leaf-or-@scope/leaf> [--head-ahead]
-pnpm run control-kody -- execute --origin <preview> --code-file fixture.ts [--params-file params.json]
-pnpm run control-kody -- search --origin <preview> --query "packageSave"
+pnpm run control-kody package-create --origin <preview> --package-name <leaf-or-@scope/leaf> [--head-ahead]
+pnpm run control-kody execute --origin <preview> --code-file fixture.ts [--params-file params.json]
+pnpm run control-kody search --origin <preview> --query "packageSave"
 ```
 
 Use the CLI for MCP `execute` / `search` (fixtures, `jobRunNow`, probing
@@ -58,7 +58,7 @@ Website reads and mutations go through the browser (Start server functions);
 retained HTTP protocols cover session and export checks:
 
 ```bash
-pnpm run preview:manual-test -- \
+pnpm run preview:manual-test \
   --request 'GET /session' \
   --check /onboarding/step-2
 ```
@@ -84,7 +84,7 @@ export default async function main() {
   return await kody.accountExportSection({ section: 'd1_table', table: 'secret_entries' })
 }
 EOF
-pnpm run control-kody -- execute --origin <preview> --code-file .tmp/export-secret-entries.ts
+pnpm run control-kody execute --origin <preview> --code-file .tmp/export-secret-entries.ts
 ```
 
 - `--json` adds session metadata. More HTTP: `control-kody request` with the
@@ -136,10 +136,10 @@ behavior, proof is the Node tests
   renamed `@user-me/<name>`, saved with `packageSave` once healthy, updated each
   push, kept after label removal (each must pass current publish checks).
 - **Sign in:** the script uses `POST /auth` (Turnstile off). Member:
-  `pnpm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`.
+  `pnpm run control-kody login --origin <preview> --email preview-member@example.com --password ilikecode`.
   Browser: `/login`, Email + Password, **Sign in**; prefer
   `/login?redirectTo=%2F%40user-me%2Fyour-pkg`, or skip typing with
-  `pnpm run control-kody -- browse --origin <preview> --path <path>` (reuses
+  `pnpm run control-kody browse --origin <preview> --path <path>` (reuses
   `.tmp/control-kody-cookie`).
 - **Creating data:** never seed preview D1 from the VM with
   `tools/ci/preview-resources.ts` unless you are an operator with Cloudflare
@@ -200,7 +200,7 @@ PRs do not deploy.
 node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" \
   --email me@kentcdodds.com --password ilikecode \
   --enable-flag execution-contexts
-pnpm run control-kody -- browse --origin <preview> --path /@user-me/-/execution-contexts
+pnpm run control-kody browse --origin <preview> --path /@user-me/-/execution-contexts
 ```
 
 - It also writes org rows for `user-me` and, with `preview-seed:team-org`,
@@ -242,7 +242,7 @@ existing grant data also get a read-only production data check after deploy.
 1. Run the script with `--request` (and `--check` for HTML) covering the change;
    continue with `control-kody request` for longer sessions.
 2. Prefer `execute` / API proof; open a browser only when UI is under test, via
-   `pnpm run control-kody -- browse --origin <preview> --path <path>` (optional
+   `pnpm run control-kody browse --origin <preview> --path <path>` (optional
    `--record` / `--screenshot <path>`). No `file://` `renderToString` dumps as
    evidence. Cursor `computerUse` cannot drive that window: open
    `/login?redirectTo=<path>` with seed credentials and stay on the preview

@@ -3,9 +3,9 @@
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /@jane/-/usage --contains 'Usage'
-pnpm run control-kody -- request GET /@jane/-/billing --contains 'Billing'
+pnpm run control-kody login
+pnpm run control-kody request GET /@jane/-/usage --contains 'Usage'
+pnpm run control-kody request GET /@jane/-/billing --contains 'Billing'
 ```
 
 Stripe checkout / webhooks need preview or production-like config.

@@ -5,8 +5,8 @@
  * under .tmp/ui-verify. See docs/contributing/ui-verify.md.
  *
  *   pnpm run ui:verify                 # verify
- *   pnpm run ui:verify -- --update     # accept current rendering as the baseline
- *   pnpm run ui:verify -- -g gallery   # only targets whose title matches
+ *   pnpm run ui:verify --update     # accept current rendering as the baseline
+ *   pnpm run ui:verify -g gallery   # only targets whose title matches
  */
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'

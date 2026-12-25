@@ -13,24 +13,24 @@ the real remote Artifacts namespace, or other production-like surfaces. Local
 [Local limitations](./cloud-agents.md#local-limitations).
 
 ```bash
-pnpm run control-kody -- doctor
-pnpm run control-kody -- dev
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /session
-pnpm run control-kody -- request GET /account/packages.json
-pnpm run control-kody -- request GET /@jane/-/waiting --dump --contains 'Waiting'
-pnpm run control-kody -- request GET /account/waiting 302 --contains /@jane/-/waiting
-pnpm run control-kody -- request GET /account/organizations/new --contains 'Create organization'
-pnpm run control-kody -- browse --path /account/organizations/new
-pnpm run control-kody -- map waiting
-pnpm run control-kody -- map --check
-pnpm run control-kody -- health --sha <commit>
-pnpm run control-kody -- health --origin https://kody.codes --sha <merge-sha> --wait
-pnpm run control-kody -- preview --pr 42 --check /@user-me/-/waiting
-pnpm run control-kody -- browse --origin <preview> --path /@user-me/pkg [--record] [--screenshot .tmp/page.png] [--color-scheme light|dark|both]
-pnpm run control-kody -- package-create --origin <preview> --package-name <leaf-or-@scope/leaf> [--head-ahead] [--org <slug>]
-pnpm run control-kody -- execute --origin <preview> --code-file fixture.ts [--params-file params.json] [--org <slug>]
-pnpm run control-kody -- search --origin <preview> --query "packageSave" [--domain packages] [--org <slug>]
+pnpm run control-kody doctor
+pnpm run control-kody dev
+pnpm run control-kody login
+pnpm run control-kody request GET /session
+pnpm run control-kody request GET /account/packages.json
+pnpm run control-kody request GET /@jane/-/waiting --dump --contains 'Waiting'
+pnpm run control-kody request GET /account/waiting 302 --contains /@jane/-/waiting
+pnpm run control-kody request GET /account/organizations/new --contains 'Create organization'
+pnpm run control-kody browse --path /account/organizations/new
+pnpm run control-kody map waiting
+pnpm run control-kody map --check
+pnpm run control-kody health --sha <commit>
+pnpm run control-kody health --origin https://kody.codes --sha <merge-sha> --wait
+pnpm run control-kody preview --pr 42 --check /@user-me/-/waiting
+pnpm run control-kody browse --origin <preview> --path /@user-me/pkg [--record] [--screenshot .tmp/page.png] [--color-scheme light|dark|both]
+pnpm run control-kody package-create --origin <preview> --package-name <leaf-or-@scope/leaf> [--head-ahead] [--org <slug>]
+pnpm run control-kody execute --origin <preview> --code-file fixture.ts [--params-file params.json] [--org <slug>]
+pnpm run control-kody search --origin <preview> --query "packageSave" [--domain packages] [--org <slug>]
 ```
 
 Same entry: `node tools/control-kody.ts`.
@@ -63,7 +63,7 @@ committed tree drifts. Feature prefixes in
 only group that inventory — do not hand-maintain path lists.
 
 `map` prints the generated inventory (optionally filtered by feature id).
-`verify <id>` runs every `pnpm run control-kody -- request GET|HEAD ...` line in
+`verify <id>` runs every `pnpm run control-kody request GET|HEAD ...` line in
 that feature's notes against the resolved origin (add `--origin <preview>` for a
 PR preview) and prints one ok/FAIL line per check. Keep those lines runnable: a
 test parses every one. `map --check` (and `pnpm run feature-map:check` in CI)
@@ -105,7 +105,7 @@ POSTs. Remaining protocol JSON GETs include `/session`,
 `Location`:
 
 ```bash
-pnpm run control-kody -- preview --pr 42 --request 'GET /account/waiting 302 --contains /@user-me/-/waiting'
+pnpm run control-kody preview --pr 42 --request 'GET /account/waiting 302 --contains /@user-me/-/waiting'
 ```
 
 `--header` (repeatable, `Name: value`) sets request headers when a protocol
@@ -154,7 +154,7 @@ Override with `--email` / `--password`. Site-admin capabilities (for example
 `execute` as `jane@example.com` reports `Tool "…" not found`. Locally, run them
 as the admin seed (`node tools/seed-test-data.ts --local` makes
 `kody@example.com` an admin by default):
-`pnpm run control-kody -- execute --email kody@example.com --code-file f.ts`.
+`pnpm run control-kody execute --email kody@example.com --code-file f.ts`.
 Capabilities behind a feature flag the seed user lacks report the same error,
 for example `fileCreate` and the other Files capabilities behind
 `files-workspace`. `FILES_COLLABORATION_ENABLED` overrides that flag, so unset

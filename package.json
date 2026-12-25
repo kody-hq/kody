@@ -161,6 +161,7 @@
     "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^6.1.2",
     "aws4fetch": "^1.0.20",
+    "buffer": "^5.7.1",
     "concurrently": "^10.0.6",
     "csstype": "^3.2.3",
     "dotenv": "^18.0.5",
@@ -197,6 +198,7 @@
     "wrangler": "^4.171.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "xstate": "6.0.0-beta.1",
+    "y-protocols": "^1.0.7",
     "yaml": "^2.9.1",
     "yjs": "^13.6.33",
     "zod": "4.6.6"

@@ -329,7 +329,7 @@ It never touches the default CLI config or an existing context.
 
 ```sh
 KODY_API_TOKEN=<token with execution_context:create, execution_context:execute, execution_context:command, execution_context:delete> \
-  pnpm run e2e:context-commands -- --api-url https://api.kody.codes
+  pnpm run e2e:context-commands --api-url https://api.kody.codes
 ```
 
 The account needs the `execution-contexts` experiment on. PR previews sign with

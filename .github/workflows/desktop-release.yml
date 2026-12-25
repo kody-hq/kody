@@ -218,7 +218,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run: |
-          node packages/desktop/scripts/release-retry.cjs --mac-packaging pnpm --filter @kodycodes/desktop run dist:release -- --mac --${{ matrix.arch }} --dir
+          node packages/desktop/scripts/release-retry.cjs --mac-packaging pnpm --filter @kodycodes/desktop run dist:release --mac --${{ matrix.arch }} --dir
           if [ "$KODY_DESKTOP_ARCH" = arm64 ]; then bundle=artifacts/desktop/mac-arm64/Kody.app; else bundle=artifacts/desktop/mac/Kody.app; fi
           echo "KODY_MAC_APP=$PWD/$bundle" >> "$GITHUB_ENV"
       # Notarize, staple, and package are separate steps so an Apple network
@@ -274,7 +274,7 @@ jobs:
           KODY_AZURE_ACCOUNT: ${{ vars.DESKTOP_AZURE_ACCOUNT }}
           KODY_AZURE_PROFILE: ${{ vars.DESKTOP_AZURE_PROFILE }}
         run:
-          pnpm --filter @kodycodes/desktop run dist:release -- --${{
+          pnpm --filter @kodycodes/desktop run dist:release --${{
           matrix.platform }} --${{ matrix.arch }}
       - name: Verify Apple signature and notarization ticket
         if: runner.os == 'macOS'

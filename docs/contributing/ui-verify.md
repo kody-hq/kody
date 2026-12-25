@@ -27,8 +27,8 @@ screenshots together as the `ui-verify` artifact even when a check fails.
 
 ```sh
 pnpm run ui:verify                       # verify everything
-pnpm run ui:verify -- -g gallery         # only targets whose title matches
-pnpm run ui:verify -- --update           # accept current rendering as baseline
+pnpm run ui:verify -g gallery         # only targets whose title matches
+pnpm run ui:verify --update           # accept current rendering as baseline
 ```
 
 ## When it fails
@@ -41,7 +41,7 @@ Read `.tmp/ui-verify/report.md`. Each failure names the page, theme and width.
   reason.
 - `visual:` lines mean the rendering changed. Open the diff image. If it is a
   regression, fix it. If the change is intended, run
-  `pnpm run ui:verify -- --update`, look at
+  `pnpm run ui:verify --update`, look at
   `git diff --stat e2e/ui-verify/baselines` to confirm only the pages you meant
   to change moved, and commit the baselines with the change.
 
@@ -62,7 +62,7 @@ component change only moves the baselines for that component.
 
 When you add or change a shared component, add or update its section in
 `packages/worker/start/pages/ui-gallery.tsx` (`uiGallerySections`) so it is
-covered, then run `pnpm run ui:verify -- --update` for the new baseline.
+covered, then run `pnpm run ui:verify --update` for the new baseline.
 
 ## Adding a page
 

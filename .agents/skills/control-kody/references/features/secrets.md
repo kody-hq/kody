@@ -3,9 +3,9 @@
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /@jane/-/secrets 302 --contains '/@jane/-/credentials'
-pnpm run control-kody -- request GET /@jane/-/credentials --contains 'Credentials'
+pnpm run control-kody login
+pnpm run control-kody request GET /@jane/-/secrets 302 --contains '/@jane/-/credentials'
+pnpm run control-kody request GET /@jane/-/credentials --contains 'Credentials'
 ```
 
 Create fixtures with `control-kody execute` / `search` (secret capabilities),

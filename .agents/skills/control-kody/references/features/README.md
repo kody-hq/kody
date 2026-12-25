@@ -4,7 +4,7 @@ Verification notes for Kody surfaces. Load one note for how to seed, reach, and
 assert the area you are changing. For generated routes and coverage checks, run:
 
 ```sh
-pnpm run control-kody -- map waiting
+pnpm run control-kody map waiting
 pnpm run feature-map:check
 ```
 

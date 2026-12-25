@@ -11,7 +11,7 @@ const hasExplicitBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL)
 const defaultPlaywrightPort = process.env.PLAYWRIGHT_PORT ?? '3847'
 const baseURL =
 	process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${defaultPlaywrightPort}`
-const webServerCommand = `pnpm run e2e:web-server -- --port ${defaultPlaywrightPort}`
+const webServerCommand = `pnpm run e2e:web-server --port ${defaultPlaywrightPort}`
 const shard = parseCiShard(process.env.E2E_SHARD)
 const reporters: Array<ReporterDescription> = process.env.CI
 	? [['blob', { outputDir: 'blob-report' }], ['github']]

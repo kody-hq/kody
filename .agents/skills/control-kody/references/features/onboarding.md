@@ -5,8 +5,8 @@
 After local signup or a user that has not finished onboarding:
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /onboarding --contains 'Onboarding'
+pnpm run control-kody login
+pnpm run control-kody request GET /onboarding --contains 'Onboarding'
 ```
 
 ## Assert

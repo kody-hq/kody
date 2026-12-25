@@ -3,11 +3,11 @@
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /account --contains 'Account'
-pnpm run control-kody -- browse --path /account
-pnpm run control-kody -- request GET /account/organizations --contains 'Organizations'
-pnpm run control-kody -- browse --path /account/organizations/new
+pnpm run control-kody login
+pnpm run control-kody request GET /account --contains 'Account'
+pnpm run control-kody browse --path /account
+pnpm run control-kody request GET /account/organizations --contains 'Organizations'
+pnpm run control-kody browse --path /account/organizations/new
 ```
 
 Create a team in the signed-in UI or with MCP `orgCreate` via `execute`; no

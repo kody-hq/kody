@@ -79,8 +79,8 @@ other packages that share the root projects, for example
   blob reports. `tools/unit-test-shard-weights.json` records measured test-body
   seconds (all Workers files and Node files taking at least 1.5s in the sample);
   collection estimates and a deterministic fallback cover unlisted files. Use
-  `pnpm test -- --skip-nx-cache --json-report=.tmp/unit-test-results.json` for
-  an uncached run with a merged test inventory. For one Vitest file, use the
+  `pnpm test --skip-nx-cache --json-report=.tmp/unit-test-results.json` for an
+  uncached run with a merged test inventory. For one Vitest file, use the
   repo-root command in [Running one file](#running-one-file), which selects the
   Node, Workers, or MCP E2E projects from the filename suffix. Playwright specs
   stay on `pnpm run test:e2e:run`.

@@ -3,8 +3,8 @@
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /@jane/-/webhooks --contains 'Webhooks'
+pnpm run control-kody login
+pnpm run control-kody request GET /@jane/-/webhooks --contains 'Webhooks'
 ```
 
 Minted ingress URLs live under

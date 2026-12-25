@@ -1,4 +1,4 @@
-# Routes measured by `pnpm run app-perf -- ssr`. One path per line.
+# Routes measured by `pnpm run app-perf ssr`. One path per line.
 # `!` requests the path signed out. `{org}` and `{package}` come from --org and
 # --package; lines whose placeholder has no value are skipped.
 !/

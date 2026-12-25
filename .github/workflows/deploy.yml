@@ -1508,7 +1508,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Status worker deploy attempt $attempt/$deploy_attempts"
             set +e
-            pnpm run status:deploy -- \
+            pnpm run status:deploy \
               --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" 2>&1 | tee status-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
@@ -1892,7 +1892,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "DR control-plane deploy attempt $attempt/$deploy_attempts"
             set +e
-            pnpm run backup:deploy -- \
+            pnpm run backup:deploy \
               --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" 2>&1 | tee backup-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e

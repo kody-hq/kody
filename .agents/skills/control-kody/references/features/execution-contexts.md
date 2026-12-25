@@ -5,8 +5,8 @@ Flag: `execution-contexts`, audience `experiments_opt_in`.
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /@jane/-/execution-contexts --contains 'Execution contexts'
+pnpm run control-kody login
+pnpm run control-kody request GET /@jane/-/execution-contexts --contains 'Execution contexts'
 ```
 
 Flag off: opt-in callout. Enable via Try or `/account/experiments`. Run

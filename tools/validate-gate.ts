@@ -248,7 +248,7 @@ export function validatePlan(slots: ValidateSlots, bundleDirectory: string) {
 			{ legs: groups.check, maxProcesses: slots.check },
 			{ legs: groups.vite, maxProcesses: 1 },
 		].filter(({ legs }) => legs.length > 0),
-		startupTime: `pnpm run worker-startup-time:check -- --origin-build-dir ${bundleDirectory}/origin`,
+		startupTime: `pnpm run worker-startup-time:check --origin-build-dir ${bundleDirectory}/origin`,
 	}
 }
 

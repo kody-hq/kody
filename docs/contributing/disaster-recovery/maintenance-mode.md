@@ -7,9 +7,9 @@ switch still works when the origin worker or D1 is the thing that is broken,
 flips without a deploy, and adds no cost to the request hot path.
 
 ```sh
-pnpm run maintenance-mode -- on
-pnpm run maintenance-mode -- status
-pnpm run maintenance-mode -- off
+pnpm run maintenance-mode on
+pnpm run maintenance-mode status
+pnpm run maintenance-mode off
 ```
 
 `node tools/maintenance-mode.ts <on|off|status>` is the same CLI. `--zone`
@@ -50,6 +50,6 @@ curl --fail --silent --show-error --header "Accept: application/json" \
 # 200 {"ok":true,...}
 ```
 
-Turn it off with `pnpm run maintenance-mode -- off` (the rule stays in the zone
+Turn it off with `pnpm run maintenance-mode off` (the rule stays in the zone
 ruleset, disabled, so `status` can still report it). Confirm
 `curl -I https://kody.codes/` is no longer a 302 to the maintenance page.

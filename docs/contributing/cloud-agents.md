@@ -217,16 +217,16 @@ the full error are in [Running one file](./test-runners.md#running-one-file).
 
 ## Quick commands
 
-| Task               | Command                                                                                                                                                                      |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install deps       | `pnpm install --frozen-lockfile` after pulling a lockfile bump; `pnpm run install:check` / `control-kody doctor` say so when `node_modules` lags                             |
-| Start or reuse dev | `pnpm run dev:ensure` (prints the resolved URL)                                                                                                                              |
-| Migrate local D1   | `pnpm run migrate:local`                                                                                                                                                     |
-| Seed test login    | `node tools/seed-test-data.ts --local` (see seeding note below)                                                                                                              |
-| Full validate gate | `pnpm run validate` (CI runs the same checks as parallel jobs)                                                                                                               |
-| One Vitest file    | Repo root: `pnpm exec vitest run --project 'node-unit*'` or `--project 'workers-unit*'` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))              |
-| Manual PR preview  | `pnpm run preview:manual-test` (see preview-manual-testing.md)                                                                                                               |
-| App verification   | `pnpm run control-kody -- doctor` then `login` / `request` (`--dump` / `--contains` for HTML) / `map --check` / `preview` / `health` (see [control-kody](./control-kody.md)) |
+| Task               | Command                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install deps       | `pnpm install --frozen-lockfile` after pulling a lockfile bump; `pnpm run install:check` / `control-kody doctor` say so when `node_modules` lags                          |
+| Start or reuse dev | `pnpm run dev:ensure` (prints the resolved URL)                                                                                                                           |
+| Migrate local D1   | `pnpm run migrate:local`                                                                                                                                                  |
+| Seed test login    | `node tools/seed-test-data.ts --local` (see seeding note below)                                                                                                           |
+| Full validate gate | `pnpm run validate` (CI runs the same checks as parallel jobs)                                                                                                            |
+| One Vitest file    | Repo root: `pnpm exec vitest run --project 'node-unit*'` or `--project 'workers-unit*'` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))           |
+| Manual PR preview  | `pnpm run preview:manual-test` (see preview-manual-testing.md)                                                                                                            |
+| App verification   | `pnpm run control-kody doctor` then `login` / `request` (`--dump` / `--contains` for HTML) / `map --check` / `preview` / `health` (see [control-kody](./control-kody.md)) |
 
 ## Dev server
 
@@ -298,14 +298,14 @@ A preview deploys the Open API edge as its own worker,
 HTML 404, so `auth bootstrap` against it fails with
 `Bootstrap redeem failed (HTTP 404)`. That 404 comes before redemption, so the
 code is still unused; retry it against the API host instead of minting a new
-one. `pnpm run control-kody -- preview --pr <n>` prints the host as `API:` plus
-an `export KODY_API_URL=…` line (`snapshot.apiUrl` with `--json`). Mint the
+one. `pnpm run control-kody preview --pr <n>` prints the host as `API:` plus an
+`export KODY_API_URL=…` line (`snapshot.apiUrl` with `--json`). Mint the
 bootstrap code on the same preview with `control-kody api` (seed login, no
 browser device approval), then pass the host with `--api-url` or the exported
 `KODY_API_URL`:
 
 ```bash
-pnpm run control-kody -- api --origin https://kody-pr-<n>.kody-a99.workers.dev \
+pnpm run control-kody api --origin https://kody-pr-<n>.kody-a99.workers.dev \
   --operation cliCredentialBootstrap --json
 export KODY_API_URL=https://kody-pr-<n>-api.kody-a99.workers.dev
 npx @kodycodes/cli auth bootstrap --code 'kody_bc_…' --lifetime short

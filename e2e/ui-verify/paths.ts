@@ -10,4 +10,4 @@ export const uiVerifyPaths = {
 	testResults: '.tmp/ui-verify/test-results',
 } as const
 
-export const uiVerifyUpdateCommand = 'pnpm run ui:verify -- --update'
+export const uiVerifyUpdateCommand = 'pnpm run ui:verify --update'

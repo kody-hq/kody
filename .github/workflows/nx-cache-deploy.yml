@@ -80,7 +80,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Nx cache worker deploy attempt $attempt/$deploy_attempts"
             set +e
-            pnpm run nx-cache:deploy -- \
+            pnpm run nx-cache:deploy \
               --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" 2>&1 | tee nx-cache-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e

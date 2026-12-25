@@ -3,8 +3,8 @@
 ## Seed / reach
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /@jane/-/agents --contains 'Agents'
+pnpm run control-kody login
+pnpm run control-kody request GET /@jane/-/agents --contains 'Agents'
 ```
 
 Local personal org slug is typically the seed username (`user-me` on preview,
@@ -19,4 +19,4 @@ agents.
 - `/account/connected-apps`: Sign in with Kody app grants (with what each app
   may do) and connected agents across every org, each with Revoke. Seed a grant
   locally with `local-app-db` (`package_app_oauth_grants`) to see a row.
-  `pnpm run control-kody -- request GET /account/connected-apps --contains 'Connected apps'`
+  `pnpm run control-kody request GET /account/connected-apps --contains 'Connected apps'`

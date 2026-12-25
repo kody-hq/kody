@@ -15,10 +15,10 @@ Expect 403 for the default non-admin seed. Use the
 [local admin seed](./README.md#seed-users) for allowed requests.
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- request GET /admin 403
-pnpm run control-kody -- request GET /admin/insights/client-versions 403
-pnpm run control-kody -- request GET /admin/insights/client-versions.json 403
+pnpm run control-kody login
+pnpm run control-kody request GET /admin 403
+pnpm run control-kody request GET /admin/insights/client-versions 403
+pnpm run control-kody request GET /admin/insights/client-versions.json 403
 ```
 
 ## Assert

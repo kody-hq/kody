@@ -120,7 +120,7 @@ jobs:
           "WIN_CSC_KEY_PASSWORD=$password" >> $env:GITHUB_ENV
       - name: Build installers
         run:
-          pnpm --filter @kodycodes/desktop run dist -- --${{ matrix.platform }}
+          pnpm --filter @kodycodes/desktop run dist --${{ matrix.platform }}
           --${{ matrix.arch }}
       - name: Verify packaged CLI and native bindings
         run: pnpm --filter @kodycodes/desktop run test:packaged-cli

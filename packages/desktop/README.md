@@ -79,7 +79,7 @@ enroll a device. Pass a packaged executable after `--` to check it.
 For local UI, start the website with control-kody and use its printed origin:
 
 ```sh
-pnpm --filter @kodycodes/desktop start -- --app-url=http://localhost:3743
+pnpm --filter @kodycodes/desktop start --app-url=http://localhost:3743
 control-kody login --origin http://localhost:3743
 ```
 

@@ -398,7 +398,7 @@ jobs:
       - name: ⏱️ Worker startup time
         if: ${{ !cancelled() && steps.worker_bundles.outcome == 'success' }}
         run:
-          pnpm run worker-startup-time:check -- --origin-build-dir
+          pnpm run worker-startup-time:check --origin-build-dir
           .tmp/worker-release/origin
 
       - name: 🚚 Origin production exports
@@ -518,7 +518,7 @@ jobs:
           report=$(mktemp)
           trap 'rm -f "$report"' EXIT
           status=0
-          pnpm run lint -- --format=github > "$report" || status=$?
+          pnpm run lint --format=github > "$report" || status=$?
           cat "$report"
           node tools/ci/lint-warning-summary.ts < "$report" >> "$GITHUB_STEP_SUMMARY" ||
             echo "::warning::Could not summarize lint findings. See the lint log."

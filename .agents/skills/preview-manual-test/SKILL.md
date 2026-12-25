@@ -8,8 +8,8 @@ description: >
 # Manual preview testing
 
 ```sh
-pnpm run preview:manual-test -- --help
-pnpm run control-kody -- preview --pr 42 --request 'GET /session' --check /onboarding/step-2
+pnpm run preview:manual-test --help
+pnpm run control-kody preview --pr 42 --request 'GET /session' --check /onboarding/step-2
 ```
 
 ## When

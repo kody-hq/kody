@@ -16,7 +16,7 @@ Kody.
 ## Measure
 
 ```bash
-pnpm run site-perf -- --url https://kody.codes/ --json
+pnpm run site-perf --url https://kody.codes/ --json
 ```
 
 [`tools/site-perf/collect.ts`](../../tools/site-perf/collect.ts) fetches the

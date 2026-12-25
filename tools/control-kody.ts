@@ -1457,12 +1457,12 @@ export function defaultRoutesPath(root: string) {
 }
 
 /**
- * The `pnpm run control-kody -- request GET|HEAD ...` lines of a feature notes
+ * The `pnpm run control-kody request GET|HEAD ...` lines of a feature notes
  * file, as argv after `request`. Mutating methods are skipped: verify is safe
  * to run against any origin.
  */
 export function featureVerifyRequests(markdown: string) {
-	const prefix = 'pnpm run control-kody -- request '
+	const prefix = 'pnpm run control-kody request '
 	const checks: Array<Array<string>> = []
 	for (const raw of markdown.split('\n')) {
 		const line = raw.trim()
@@ -2100,7 +2100,7 @@ async function runCommand(options: ControlKodyOptions) {
 				: null
 			if (!feature) {
 				throw new ControlKodyError(
-					`verify needs a feature id${options.featureId ? ` (unknown: ${options.featureId})` : ''}. List them: pnpm run control-kody -- map`,
+					`verify needs a feature id${options.featureId ? ` (unknown: ${options.featureId})` : ''}. List them: pnpm run control-kody map`,
 				)
 			}
 			const notes = readFileSync(
@@ -2110,7 +2110,7 @@ async function runCommand(options: ControlKodyOptions) {
 			const checks = featureVerifyRequests(notes)
 			if (checks.length === 0) {
 				throw new ControlKodyError(
-					`${feature.file} has no \`pnpm run control-kody -- request GET ...\` lines to verify. Add one under Seed / reach.`,
+					`${feature.file} has no \`pnpm run control-kody request GET ...\` lines to verify. Add one under Seed / reach.`,
 				)
 			}
 			let failed = 0

@@ -30,7 +30,7 @@ import {
 } from './round-trip-budget.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const usage = `Usage: pnpm run app-perf -- <command> [options]
+const usage = `Usage: pnpm run app-perf <command> [options]
 
   ssr       Binding round trips, sequential depth, and repeats per document request
             --org <slug> [--package <org>/<name>] [--routes <file>] [--out <file>]

@@ -42,7 +42,7 @@ Primary operator surface:
   in-worker JWT verification) for dashboard, seal-day, isolated restore drill,
   and graduated production restore.
 - Offline CLIs under `tools/disaster-recovery/` when the UI is unavailable.
-- Edge maintenance mode: `pnpm run maintenance-mode -- on|off|status`.
+- Edge maintenance mode: `pnpm run maintenance-mode on|off|status`.
 - Destination provisioner: `node tools/ci/backup-resources-cli.ts plan|apply`.
 
 ## Prevention

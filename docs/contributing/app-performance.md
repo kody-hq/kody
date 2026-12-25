@@ -86,8 +86,8 @@ signifier counts or app link lookups.
   Query and streams.
 
 ```bash
-pnpm run app-perf -- cls --org <slug> --package <org>/<name> --max 0.01
-pnpm run app-perf -- cls --org <slug> --package <org>/<name> --max 0.01 --stream
+pnpm run app-perf cls --org <slug> --package <org>/<name> --max 0.01
+pnpm run app-perf cls --org <slug> --package <org>/<name> --max 0.01 --stream
 ```
 
 `cls` uses a fresh context per route at desktop and mobile tall viewports and
@@ -102,8 +102,8 @@ rendering. Pages without optional sections render the same way in both modes.
 ## Measure
 
 ```bash
-VITE_KODY_PERF_PROBE=1 pnpm run control-kody -- dev
-pnpm run control-kody -- login --email <you>
+VITE_KODY_PERF_PROBE=1 pnpm run control-kody dev
+pnpm run control-kody login --email <you>
 ```
 
 The [binding probe](../../packages/worker/start/perf-probe.ts) attributes D1,
@@ -115,10 +115,10 @@ rejects it in production source maps.
 ### Server: round trips per page
 
 ```bash
-pnpm run app-perf -- ssr --org <slug> --package <org>/<name> --out before.json
+pnpm run app-perf ssr --org <slug> --package <org>/<name> --out before.json
 # make the change
-pnpm run app-perf -- ssr --org <slug> --package <org>/<name> --out after.json
-pnpm run app-perf -- compare before.json after.json
+pnpm run app-perf ssr --org <slug> --package <org>/<name> --out after.json
+pnpm run app-perf compare before.json after.json
 ```
 
 | Column    | Meaning                                                       |
@@ -144,7 +144,7 @@ same wrappers as `Server-Timing`. Dev, preview and test send
 `<BINDING>.<method>`); production sends only `Server-Timing` counts.
 
 ```bash
-pnpm run app-perf -- budget --org <slug> --package <org>/<name>
+pnpm run app-perf budget --org <slug> --package <org>/<name>
 ```
 
 CI runs `e2e/round-trip-budget.spec.ts` on an account from
@@ -156,7 +156,7 @@ raises in the PR.
 ### Client: what a click waits for
 
 ```bash
-pnpm run app-perf -- nav /@<slug>/-/overview /@<slug>/-/repositories /@<slug>/-/credentials
+pnpm run app-perf nav /@<slug>/-/overview /@<slug>/-/repositories /@<slug>/-/credentials
 ```
 
 Hovers then clicks each next path in Chromium, listing hover requests, click
@@ -182,14 +182,14 @@ Hard reload with the same marker on both builds (HTTP cache off, session kept;
 server may be warm, so match fixtures and viewport):
 
 ```bash
-pnpm run app-perf -- reload /@<slug>/-/overview --ready='[data-testid="workspace-dashboard"]' --samples=5
+pnpm run app-perf reload /@<slug>/-/overview --ready='[data-testid="workspace-dashboard"]' --samples=5
 ```
 
 ### Bundles: what every page downloads
 
 ```bash
 pnpm run build
-pnpm run app-perf -- bundle execution-contexts credentials
+pnpm run app-perf bundle execution-contexts credentials
 ```
 
 Prints gzip sizes of chunks every page needs, largest first, and what each named

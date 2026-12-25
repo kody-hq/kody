@@ -323,6 +323,9 @@ importers:
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
+      buffer:
+        specifier: ^5.7.1
+        version: 5.7.1
       concurrently:
         specifier: ^10.0.6
         version: 10.0.6
@@ -431,6 +434,9 @@ importers:
       xstate:
         specifier: 6.0.0-beta.1
         version: 6.0.0-beta.1
+      y-protocols:
+        specifier: ^1.0.7
+        version: 1.0.7(yjs@13.6.33)
       yaml:
         specifier: ^2.9.1
         version: 2.9.1

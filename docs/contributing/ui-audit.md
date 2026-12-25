@@ -12,13 +12,13 @@ claiming a page holds up with lots of data. It complements
 ## Run it
 
 ```sh
-pnpm run control-kody -- doctor          # local D1, Playwright, deps
-pnpm run control-kody -- dev             # app at http://localhost:3742
-pnpm run ui-audit -- --seed              # seed scale data, then audit
+pnpm run control-kody doctor          # local D1, Playwright, deps
+pnpm run control-kody dev             # app at http://localhost:3742
+pnpm run ui-audit --seed              # seed scale data, then audit
 pnpm run ui-audit                        # audit again without reseeding
-pnpm run ui-audit -- --check             # same; exits 1 on new findings
-pnpm run ui-audit -- --route credentials --variant light-desktop
-pnpm run ui-audit -- --update-baseline   # accept current findings
+pnpm run ui-audit --check             # same; exits 1 on new findings
+pnpm run ui-audit --route credentials --variant light-desktop
+pnpm run ui-audit --update-baseline   # accept current findings
 ```
 
 `--route` matches part of a route key such as `owner /@{org}/-/jobs` and may
@@ -39,8 +39,8 @@ for `jane@example.com`:
 - usage this month with 120 visitors on
   `acme-visitor-analytics-dashboard-with-a-really-long-package-name` and 2 on
   `acme-pair-app` (create both first with
-  `pnpm run control-kody -- package-create --package-name <name>`; the seed
-  skips their usage rows when they are missing)
+  `pnpm run control-kody package-create --package-name <name>`; the seed skips
+  their usage rows when they are missing)
 - a team org, `@acme`, with 120 members
 
 It also adds `empty@example.com` (`empty-user`, password `ilikecode`) with no

@@ -35,11 +35,11 @@ persists under `.wrangler/files-spike` across restarts.
 The agent fixture can edit documents in the local team:
 
 ```sh
-pnpm run files:spike:agent -- --create "Team notes"
-pnpm run files:spike:agent -- --file <file-id>
-pnpm run files:spike:agent -- --file <file-id> --patch patch.json
-pnpm run files:spike:agent -- --file <file-id> --checkpoint
-pnpm run files:spike:agent -- --file <file-id> --export
+pnpm run files:spike:agent --create "Team notes"
+pnpm run files:spike:agent --file <file-id>
+pnpm run files:spike:agent --file <file-id> --patch patch.json
+pnpm run files:spike:agent --file <file-id> --checkpoint
+pnpm run files:spike:agent --file <file-id> --export
 ```
 
 ```json

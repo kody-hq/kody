@@ -6,11 +6,11 @@ Preview: create a package first. Local: `node tools/seed-test-data.ts --local`
 may already have fixtures.
 
 ```bash
-pnpm run control-kody -- login
-pnpm run control-kody -- package-create --package-name demo-pkg
-pnpm run control-kody -- request GET /@jane --contains 'Repositories'
-pnpm run control-kody -- request GET /@jane/-/repositories --contains 'Packages live here too'
-pnpm run control-kody -- request GET /account/packages.json --contains 'packages'
+pnpm run control-kody login
+pnpm run control-kody package-create --package-name demo-pkg
+pnpm run control-kody request GET /@jane --contains 'Repositories'
+pnpm run control-kody request GET /@jane/-/repositories --contains 'Packages live here too'
+pnpm run control-kody request GET /account/packages.json --contains 'packages'
 ```
 
 Local `pnpm run dev` mocks Artifacts; use preview for real Artifacts. See

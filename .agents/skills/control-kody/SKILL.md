@@ -9,16 +9,16 @@ description: >
 Use this CLI for local proof before relying on a PR preview.
 
 ```sh
-pnpm run control-kody -- doctor
-pnpm run control-kody -- dev
-pnpm run control-kody -- map waiting
-pnpm run control-kody -- verify waiting
-pnpm run control-kody -- health --origin https://kody.codes --sha <merge-sha> --wait
+pnpm run control-kody doctor
+pnpm run control-kody dev
+pnpm run control-kody map waiting
+pnpm run control-kody verify waiting
+pnpm run control-kody health --origin https://kody.codes --sha <merge-sha> --wait
 ```
 
 Use `request` for HTML/JSON, MCP/API or `execute` / `search --org` for fixtures,
 and `browse` for signed-in interactions when UI is under test. Run
-`pnpm run control-kody -- --help` for command syntax.
+`pnpm run control-kody --help` for command syntax.
 
 ## Feature Map
 

@@ -61,7 +61,7 @@ under it.
 `tools/latency-bench/run.ts` covers the request side:
 
 ```bash
-pnpm run latency-bench -- --origin https://kody.codes --token <test-account-token> \
+pnpm run latency-bench --origin https://kody.codes --token <test-account-token> \
   --paths execute-package-export --package-import @org-test/big-pkg/drive \
   --n 12 --concurrency 3 --json --out big-import.json
 ```

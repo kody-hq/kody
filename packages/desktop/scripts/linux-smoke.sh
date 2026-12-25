@@ -12,11 +12,11 @@ esac
 appimage="$PWD/artifacts/desktop/Kody-$version-linux-$appimage_arch.AppImage"
 deb="$PWD/artifacts/desktop/Kody-$version-linux-$deb_arch.deb"
 chmod +x "$appimage"
-xvfb-run -a pnpm --filter @kodycodes/desktop run test:smoke -- "$appimage"
+xvfb-run -a pnpm --filter @kodycodes/desktop run test:smoke "$appimage"
 sudo apt-get install -y "$deb"
 # Only release builds have an update feed, which is when electron-builder
 # writes the marker that keeps .deb installs off electron-updater.
 if [ "${KODY_DESKTOP_RELEASE:-}" = 1 ]; then
   test "$(cat /opt/Kody/resources/package-type)" = deb
 fi
-xvfb-run -a pnpm --filter @kodycodes/desktop run test:smoke -- /opt/Kody/kody-desktop
+xvfb-run -a pnpm --filter @kodycodes/desktop run test:smoke /opt/Kody/kody-desktop

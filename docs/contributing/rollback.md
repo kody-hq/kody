@@ -31,7 +31,7 @@ on health). Path A is version rollback; Path B is a forward fix.
 Verify (expect `ok` / `status: "ok"` and the intended SHA):
 
 ```sh
-pnpm run control-kody -- health --origin https://kody.codes --sha <sha>
+pnpm run control-kody health --origin https://kody.codes --sha <sha>
 ```
 
 ```sh
@@ -491,7 +491,7 @@ pnpm exec wrangler versions list --name kody-highlight
 
 - [ ] `pnpm exec wrangler deployments status --name <each>` matches.
 - [ ] Origin:
-      `pnpm run control-kody -- health --origin https://kody.codes --sha $(git rev-parse origin/main)`
+      `pnpm run control-kody health --origin https://kody.codes --sha $(git rev-parse origin/main)`
 - [ ] Runtime `https://kody.run/__runtime/health` and platform
       `/__platform/health` on workers.dev.
 - [ ] You can locate `CAPABILITY_REINDEX_SECRET` without pasting it anywhere.

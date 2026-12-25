@@ -61,7 +61,7 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
 
 - The test server is started via Playwright `webServer` using Vite.
 - `playwright.config.ts` starts the E2E server with
-  `pnpm run e2e:web-server -- --port 3847` (D1 migrations + the local Cloudflare
+  `pnpm run e2e:web-server --port 3847` (D1 migrations + the local Cloudflare
   API mock + Vite with `CLOUDFLARE_ENV=test`) and waits on `/health`. The test
   env keeps jobs and highlight as Vite auxiliary workers; platform/runtime
   auxiliary workers are skipped.
@@ -183,7 +183,7 @@ Common commands:
 
 - `pnpm run test:e2e:run`
 - `pnpm run test:e2e:ensure`
-- `pnpm run test:e2e:run -- --grep "smoke test"`
+- `pnpm run test:e2e:run --grep "smoke test"`
 - `pnpm exec playwright test`
 - `pnpm exec playwright test e2e/login.spec.ts`
 
