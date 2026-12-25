@@ -34,11 +34,14 @@ export default function JsonFileViewer({
 	download,
 	inline = false,
 	content,
+	hideDownload = false,
 }: {
 	src: string
 	download: string
 	inline?: boolean
 	content?: string
+	/** The surrounding page already has the download action. */
+	hideDownload?: boolean
 }) {
 	const comments = useContext(FileAnchorContext)
 	const selected = comments?.threads.find(
@@ -293,10 +296,14 @@ export default function JsonFileViewer({
 						{value === 'tree' ? 'Tree' : 'Raw'}
 					</Button>
 				))}
-				<span css={{ flex: 1 }} />
-				<Button variant="secondary" size="xs" href={download} download>
-					Download
-				</Button>
+				{!hideDownload && (
+					<>
+						<span css={{ flex: 1 }} />
+						<Button variant="secondary" size="xs" href={download} download>
+							Download
+						</Button>
+					</>
+				)}
 			</div>
 			{invalid && (
 				<p

@@ -527,6 +527,8 @@ function PublicPreview({
 				content={file.encoding === 'base64' ? undefined : file.content}
 				assetUrl={src}
 				inline={depth > 0}
+				// The page header has the download; an embed has no header of its own.
+				hideDownload={depth === 0}
 			/>
 		</div>
 	)
