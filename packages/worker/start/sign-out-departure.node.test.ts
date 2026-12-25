@@ -12,6 +12,8 @@ import { leaveAfterSignOut, yieldToSignOut } from './sign-out-departure.ts'
 test('sign-out owns the next navigation when older reads answer afterwards', async () => {
 	vi.stubGlobal('window', new EventTarget())
 	onTestFinished(() => void vi.unstubAllGlobals())
+	// A running upload asks before the page unloads.
+	window.addEventListener('beforeunload', (event) => event.preventDefault())
 	const queryClient = new QueryClient()
 	const router = createRouter({
 		origin: 'https://kody.test',
@@ -57,4 +59,9 @@ test('sign-out owns the next navigation when older reads answer afterwards', asy
 	expect(send).toHaveBeenCalledTimes(2)
 	expect(settled).not.toHaveBeenCalled()
 	expect(navigate).not.toHaveBeenCalled()
+
+	// The person may choose to stay at that prompt, so held calls must settle.
+	window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+	await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(2))
+	expect(send).toHaveBeenCalledTimes(3)
 })
