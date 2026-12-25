@@ -672,6 +672,24 @@ test('toApiError keeps RPC-rebuilt AuthorizationError as 403 with profile_grant'
 		},
 	})
 
+	const appProfileMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. Package app profile "status-board" (prof_1) was not granted package:execute on package @acme/github.'
+	expect(
+		toApiError(
+			Object.assign(new Error(appProfileMessage), {
+				name: 'AuthorizationError',
+			}),
+		),
+	).toMatchObject({
+		status: 403,
+		code: 'profile_grant',
+		message: appProfileMessage,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_grant',
+		},
+	})
+
 	const scopeMessage =
 		'This version imports @acme/github, which the publishing profile cannot run. This credential is not scoped for package:execute on package @acme/github.'
 	const rpcScopeDenial = Object.assign(new Error(scopeMessage), {
