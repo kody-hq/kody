@@ -278,3 +278,37 @@ test('stored invocation responses preserve executionContext across idempotency r
 	})
 	expect(replayed.executionContext).toEqual(executionContext)
 })
+
+test('recordWebhookDelivery omits queued executionContext metadata on terminal delivery rows', async () => {
+	mocks.recordRunRecord.mockClear()
+	await recordWebhookDelivery({
+		env: {} as Env,
+		endpoint: {
+			id: 'wh_2',
+			userId: ownerIdFromStored('user-1'),
+			packageId: 'pkg_1',
+			exportName: 'handleHook',
+			name: 'deploy',
+		},
+		kodyId: 'kody_pkg_1',
+		outcome: 'delivered',
+		httpStatus: 202,
+		payloadBytes: 42,
+		startedAt: '2026-12-25T00:00:00.000Z',
+		executionContext: {
+			id: 'ec_studio',
+			name: 'Studio Mac',
+			attempts: [
+				{ target: 'ec_studio', name: 'Studio Mac', outcome: 'offline' },
+				{ target: 'ec_studio', name: 'Studio Mac', outcome: 'queued' },
+			],
+			fellBackToCloud: false,
+		},
+	})
+
+	expect(mocks.recordRunRecord).toHaveBeenCalledTimes(1)
+	const call = mocks.recordRunRecord.mock.calls[0]?.[0] as {
+		context: { metadata?: Record<string, unknown> }
+	}
+	expect(call.context.metadata?.['executionContext']).toBeUndefined()
+})

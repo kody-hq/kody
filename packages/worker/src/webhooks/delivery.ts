@@ -254,6 +254,14 @@ export async function recordWebhookDelivery(input: {
 			endpoint: input.endpoint,
 		}))
 	const invocationId = input.invocationId ?? crypto.randomUUID()
+	// A queued export is deferred onto its own attached run record, which
+	// settles to ran or expired later; do not stamp queued machine attribution
+	// onto the already-terminal webhook delivery row.
+	const executionContext =
+		input.executionContext &&
+		input.executionContext.attempts.at(-1)?.outcome !== 'queued'
+			? input.executionContext
+			: null
 	const record = await recordRunRecord({
 		env: input.env,
 		userId: input.endpoint.userId,
@@ -274,9 +282,7 @@ export async function recordWebhookDelivery(input: {
 					? { invocationErrorCode: input.invocationErrorCode }
 					: {}),
 				...(input.synthetic === true ? { synthetic: true } : {}),
-				...(input.executionContext
-					? { executionContext: input.executionContext }
-					: {}),
+				...(executionContext ? { executionContext } : {}),
 			},
 		}),
 		status,
