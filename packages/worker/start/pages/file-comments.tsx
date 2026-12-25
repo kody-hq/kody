@@ -330,6 +330,21 @@ function CommentComposer({
 			enabled: !!mention && candidates.length > 0,
 		},
 	)
+	// Escape in an edit ends the edit and leaves the panel open. The text stays
+	// in the draft, so opening the edit again continues it.
+	useHotkey(
+		'Escape',
+		(event) => {
+			event.preventDefault()
+			event.stopPropagation()
+			onCancel?.()
+		},
+		{
+			target: input,
+			ignoreInputs: false,
+			enabled: !!onCancel && !(mention && candidates.length > 0),
+		},
+	)
 	return (
 		<form
 			onSubmit={(event) => {
