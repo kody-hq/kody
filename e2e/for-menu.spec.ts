@@ -85,6 +85,11 @@ test('Business shows the same job in the app and the agent', async ({
 	await page.emulateMedia({ colorScheme: 'dark' })
 	await page.goto('/for/business#in-action')
 	await waitForClientHydration(page)
+	await page.waitForFunction(
+		() => document.documentElement?.dataset.forPageHydrated === 'business',
+		undefined,
+		{ timeout: 15_000 },
+	)
 	const article = page.locator('article')
 	await expect(
 		article.locator(`a[href="${businessOnboardingHref}"]`),

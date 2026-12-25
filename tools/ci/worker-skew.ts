@@ -1,4 +1,4 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { appendFile, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -152,6 +152,64 @@ async function loadWorker(
 	}
 }
 
+const platformMigrationRunbookUrl =
+	'https://github.com/kody-hq/kody/blob/main/docs/contributing/production-deploy-operations.md#add-a-platform-durable-object-to-an-existing-candidate'
+
+export type PendingPlatformMigration = {
+	tag: string
+	classes: Array<string>
+}
+
+export function pendingPlatformMigrations(
+	previous: Array<Migration>,
+	current: Array<Migration>,
+): Array<PendingPlatformMigration> {
+	if (
+		!previous.length ||
+		current.length <= previous.length ||
+		!isDeepStrictEqual(current.slice(0, previous.length), previous)
+	)
+		return []
+	return current.slice(previous.length).map((migration) => ({
+		tag: migration.tag,
+		classes: migration.new_sqlite_classes ?? [],
+	}))
+}
+
+export function formatPlatformMigrationApprovalNotice(
+	pending: ReadonlyArray<PendingPlatformMigration>,
+) {
+	if (!pending.length) return null
+	const tags = pending.map((migration) => migration.tag)
+	const tagList = tags.join(', ')
+	const candidateStep =
+		tags.length === 1
+			? `Run Deploy manually with candidate_platform_tag=${tags[0]} for the fixed CI candidate, then run Production Worker Operations (migrate-platform) for production.`
+			: `Multiple pending tags (${tagList}) require separate approved steps: the fixed CI candidate approves one tag at a time via candidate_platform_tag, followed by Production Worker Operations (migrate-platform).`
+	const message = `Pending platform Durable Object migration tag(s): ${tagList}. Regular main deploys will stop at the fixed CI candidate until approved. ${candidateStep} Runbook: ${platformMigrationRunbookUrl}`
+	const summaryLines = [
+		'### Platform Durable Object migration approval required',
+		'',
+		`- **Pending tag(s):** ${tags.map((tag) => `\`${tag}\``).join(', ')}`,
+		...pending
+			.filter((migration) => migration.classes.length > 0)
+			.map(
+				(migration) =>
+					`- **New SQLite class(es) in \`${migration.tag}\`:** ${migration.classes.map((name) => `\`${name}\``).join(', ')}`,
+			),
+		`- **Approval gates (both required after merge):**`,
+		`  1. Fixed CI candidate: run **Deploy** manually with \`candidate_platform_tag\` set to the pending tag${tags.length === 1 ? ` (\`${tags[0]}\`)` : ' (one tag at a time)'}.`,
+		`  2. Production: run **Production Worker Operations** (\`migrate-platform\`), then rerun **Deploy** with \`candidate_platform_tag\` empty.`,
+		`- **Runbook:** [Add a platform Durable Object to an existing candidate](${platformMigrationRunbookUrl})`,
+		'',
+	]
+	return {
+		warningLine: `::warning title=Platform Durable Object migration requires manual approval::${message}`,
+		plainMessage: message,
+		summaryMarkdown: summaryLines.join('\n'),
+	}
+}
+
 // Approved platform migrations run before either caller can deploy. Allow
 // only newly appended SQLite classes to be absent from the previous platform.
 export function addedPlatformClasses(
@@ -265,6 +323,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		loadWorker('runtime', previousCheckout, previous),
 	])
 	const added = addedPlatformClasses(previousMigrations, migrations)
+	const pending = pendingPlatformMigrations(previousMigrations, migrations)
 	const compatibleOrigin = callerForPreviousPlatform(origin, added)
 	const compatibleRuntime = callerForPreviousPlatform(runtime, added)
 	if (added.size) {
@@ -275,6 +334,17 @@ if (isExecutedDirectly(import.meta.url)) {
 		console.log(
 			`Checked ${[...added].join(', ')} on the migrated platform with both runtime versions. Comparisons with the previous platform omit only these new classes.`,
 		)
+	}
+	const notice = formatPlatformMigrationApprovalNotice(pending)
+	if (notice) {
+		console.log(
+			process.env.GITHUB_ACTIONS === 'true'
+				? notice.warningLine
+				: notice.plainMessage,
+		)
+		if (process.env.GITHUB_STEP_SUMMARY) {
+			await appendFile(process.env.GITHUB_STEP_SUMMARY, notice.summaryMarkdown)
+		}
 	}
 	await checkWorkerSkew([compatibleOrigin, oldPlatform, oldRuntime])
 	console.log('New origin accepted previous platform and runtime bundles.')

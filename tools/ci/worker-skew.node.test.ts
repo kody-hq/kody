@@ -4,6 +4,8 @@ import {
 	addedPlatformClasses,
 	callerForPreviousPlatform,
 	checkWorkerSkew,
+	formatPlatformMigrationApprovalNotice,
+	pendingPlatformMigrations,
 	skewBindings,
 } from './worker-skew.ts'
 
@@ -146,4 +148,31 @@ test('checks both chat callers on the migrated platform and keeps earlier bindin
 	await expect(
 		checkWorkerSkew([origin, brokenPlatform, runtime]),
 	).rejects.toThrow('could not reach the platform CHAT_ROOM binding')
+})
+
+test('surfaces pending platform migration tags, approval gates, and runbook link before merge', () => {
+	const history = [{ tag: 'file-rooms-v1', new_sqlite_classes: ['FileRoom'] }]
+	expect(pendingPlatformMigrations(history, history)).toEqual([])
+	expect(formatPlatformMigrationApprovalNotice([])).toBeNull()
+
+	const pending = pendingPlatformMigrations(history, [
+		...history,
+		{ tag: 'desktop-alerts-v1', new_sqlite_classes: ['DesktopAlerts'] },
+	])
+	expect(pending).toEqual([
+		{ tag: 'desktop-alerts-v1', classes: ['DesktopAlerts'] },
+	])
+	const notice = formatPlatformMigrationApprovalNotice(pending)
+	expect(notice?.warningLine).toContain('::warning ')
+	expect(notice?.warningLine).toContain('desktop-alerts-v1')
+	expect(notice?.warningLine).toContain(
+		'candidate_platform_tag=desktop-alerts-v1',
+	)
+	expect(notice?.warningLine).toContain('migrate-platform')
+	expect(notice?.warningLine).toContain(
+		'docs/contributing/production-deploy-operations.md#add-a-platform-durable-object-to-an-existing-candidate',
+	)
+	expect(notice?.summaryMarkdown).toContain('`desktop-alerts-v1`')
+	expect(notice?.summaryMarkdown).toContain('`DesktopAlerts`')
+	expect(notice?.summaryMarkdown).toContain('`migrate-platform`')
 })
