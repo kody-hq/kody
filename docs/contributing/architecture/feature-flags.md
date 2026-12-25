@@ -147,6 +147,19 @@ subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
   for the window or almost none subscribe. Enable for members with
   `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
 
+**`execute-warm-bundler-pool`** (default **on**; this is the off switch). Hosted
+`execute` builds a module that imports a saved or npm package on one of
+`executeBundlePoolSize` build instances kept per org
+(`package-runtime/isolated-execute-bundle.ts`), so new source reaches a bundler
+that has already started. Off: every build runs on the instance named for its
+source. Evaluated with `isFeatureEnabledForAnonymousOrg` against the request org
+(global switch, rollout percent bucketed by org, org override; no user override
+or audience), read at most once per org every 30 seconds in each isolate. A
+failed read means off. Turn it off with
+`adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: false })`, or
+for one org with `adminFeatureFlagOrgOverride`. Judge it by the `bundle` entry
+of execute's `serverTiming` for calls with new source.
+
 ## Success metrics
 
 `successMetric` states in code review what the flag should move:
