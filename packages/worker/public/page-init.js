@@ -7,8 +7,6 @@
 ;(function () {
 	document.documentElement.classList.add('js')
 
-	// The phone app (packages/mobile) names itself in the user agent. Marking
-	// it here lets CSS lay out the app frame before first paint.
 	// Chrome 126 and Safari 18 added this. Phones and web views lag behind.
 	URL.parse ??= (url, base) => {
 		try {
@@ -17,6 +15,50 @@
 			return null
 		}
 	}
+
+	var bootAssetReloadFlag = 'kody:boot-asset-reload'
+	var bootAssetReloadTimer
+	function onBootAssetError(event) {
+		var target = event.target
+		var src
+		if (target.tagName === 'SCRIPT') src = target.src
+		else if (target.tagName === 'LINK' && target.rel === 'modulepreload')
+			src = target.href
+		if (!src) return
+		var url = URL.parse(src, location.href)
+		if (
+			!url ||
+			url.origin !== location.origin ||
+			!/^\/assets\/[^/]+-[\w-]{8}\.js$/.test(url.pathname)
+		)
+			return
+		try {
+			if (sessionStorage.getItem(bootAssetReloadFlag)) return
+			sessionStorage.setItem(bootAssetReloadFlag, '1')
+		} catch {
+			return
+		}
+		bootAssetReloadTimer = setTimeout(function () {
+			location.reload()
+		}, 1500)
+	}
+	addEventListener('error', onBootAssetError, true)
+	addEventListener(
+		'kody:client-booted',
+		function () {
+			removeEventListener('error', onBootAssetError, true)
+			clearTimeout(bootAssetReloadTimer)
+			try {
+				sessionStorage.removeItem(bootAssetReloadFlag)
+			} catch {
+				// Storage may be unavailable.
+			}
+		},
+		{ once: true },
+	)
+
+	// The phone app (packages/mobile) names itself in the user agent. Marking
+	// it here lets CSS lay out the app frame before first paint.
 	if (/ KodyMobile\//.test(navigator.userAgent)) {
 		document.documentElement.setAttribute(
 			'data-kody-app',
