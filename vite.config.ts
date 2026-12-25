@@ -38,7 +38,7 @@ import { workerWholeGraphReload } from './tools/vite-worker-whole-graph-reload.t
 const root = path.dirname(fileURLToPath(import.meta.url))
 // `@cloudflare/vite-plugin` reads `CLOUDFLARE_ENV` itself (not this
 // file's `envName`) to pick `env.production` / `env.test` bindings. Local
-// `npm run dev` does not set the variable, so without this default the
+// `pnpm run dev` does not set the variable, so without this default the
 // plugin loads the top-level wrangler config (no D1/DO/KV) and origin
 // `/health` fails with Missing APP_DB.
 const envName = process.env.CLOUDFLARE_ENV?.trim() || 'production'

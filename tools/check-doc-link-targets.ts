@@ -35,7 +35,7 @@ const navFile = 'packages/worker/universal/docs-nav.ts'
 const siteIndexes: ReadonlySet<string> = new Set(docsCompanionPaths)
 const sourceFile = /\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|toml|sh|html|css|rs|py|sql)$/
 const nonSourceFile =
-	/(?:^|\/)(?:fixtures|__fixtures__|__snapshots__|test-fixtures)(?:\/|$)|\.(?:test|spec|gen|generated)\.|(?:^|\/)(?:package-lock\.json|node-shim\.d\.ts)$/
+	/(?:^|\/)(?:fixtures|__fixtures__|__snapshots__|test-fixtures)(?:\/|$)|\.(?:test|spec|gen|generated)\.|(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|node-shim\.d\.ts)$/
 const markdownExtension = /\.mdx?$/i
 const docsRoute = /^\/(?:docs|guides)(?:\/|\.|$)|^\/llms\.txt$/
 const repoHosting =

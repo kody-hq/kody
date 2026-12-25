@@ -282,6 +282,71 @@ function reportTransientD1(
 	reportedTransientD1ApiErrors.add(apiError)
 }
 
+const profileInactiveMessagePattern =
+	/(?:Profile|Parent profile) "[^"]+" is (?:revoked|expired), so (?:it|the profiles below it) cannot use ([a-z]+:[a-z_]+)/
+const profileGrantMessagePattern =
+	/(?:Profile|Parent profile|Package app profile) "[^"]+"(?:\s+\([^)]+\))? (?:was not granted|does not hold|cannot use) ([a-z]+:[a-z_]+)|This profile cannot use ([a-z]+:[a-z_]+)/
+
+function inferRpcAuthorizationDenial(message: string): {
+	code?: 'profile_inactive' | 'profile_grant'
+	permission?: string
+} {
+	const inactiveMatch = profileInactiveMessagePattern.exec(message)
+	if (inactiveMatch) {
+		return { code: 'profile_inactive', permission: inactiveMatch[1] }
+	}
+	const grantMatch = profileGrantMessagePattern.exec(message)
+	if (grantMatch) {
+		return {
+			code: 'profile_grant',
+			permission: grantMatch[1] ?? grantMatch[2],
+		}
+	}
+	return {}
+}
+
+function readAuthorizationError(error: unknown): {
+	message: string
+	code?: string
+	permission?: string
+	mintScopes?: ReadonlyArray<string>
+} | null {
+	const outerMessage = error instanceof Error ? error.message : null
+	for (const entry of getErrorCauseChain(error)) {
+		if (entry instanceof AuthorizationError) {
+			return {
+				message: outerMessage ?? entry.message,
+				code: entry.code,
+				permission: entry.permission,
+				...(entry.mintScopes ? { mintScopes: entry.mintScopes } : {}),
+			}
+		}
+		if (entry instanceof Error && entry.name === 'AuthorizationError') {
+			const record = entry as Error & {
+				code?: unknown
+				permission?: unknown
+				mintScopes?: unknown
+			}
+			const inferred = inferRpcAuthorizationDenial(entry.message)
+			const code = typeof record.code === 'string' ? record.code : inferred.code
+			const permission =
+				typeof record.permission === 'string'
+					? record.permission
+					: inferred.permission
+			return {
+				message: outerMessage ?? entry.message,
+				...(code ? { code } : {}),
+				...(permission ? { permission } : {}),
+				...(Array.isArray(record.mintScopes) &&
+				record.mintScopes.every((scope) => typeof scope === 'string')
+					? { mintScopes: record.mintScopes }
+					: {}),
+			}
+		}
+	}
+	return null
+}
+
 /**
  * Map a thrown value to the public error envelope. Caller errors become
  * 400 (or 404 when they say something was not found, or 409 `conflict` with
@@ -362,25 +427,31 @@ export function toApiError(
 		}
 		return apiError
 	}
-	if (error instanceof AuthorizationError) {
-		if (error.code === 'unauthenticated') {
+	const authError = readAuthorizationError(error)
+	if (authError) {
+		if (authError.code === 'unauthenticated') {
 			return new ApiError({
 				status: 401,
 				code: 'unauthorized',
-				message: error.message,
+				message: authError.message,
 				cause: error,
 			})
 		}
 		// The token's scopes passed; the profile chain denied. A new token
 		// cannot help, so this is not `insufficient_scope`.
-		if (error.code === 'profile_grant' || error.code === 'profile_inactive') {
+		if (
+			authError.code === 'profile_grant' ||
+			authError.code === 'profile_inactive'
+		) {
 			return new ApiError({
 				status: 403,
-				code: error.code,
-				message: error.message,
+				code: authError.code,
+				message: authError.message,
 				details: {
-					required_permission: error.permission,
-					denial: error.code,
+					...(authError.permission
+						? { required_permission: authError.permission }
+						: {}),
+					denial: authError.code,
 				},
 				cause: error,
 			})
@@ -388,17 +459,30 @@ export function toApiError(
 		return new ApiError({
 			status: 403,
 			code: 'insufficient_scope',
-			message: error.message,
-			details: {
-				required_permission: error.permission,
-				denial: error.code,
-				...(error.mintScopes
-					? { required_scope: error.permission, mint_scopes: error.mintScopes }
-					: {}),
-			},
-			headers: {
-				'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${error.permission}"`,
-			},
+			message: authError.message,
+			...(authError.permission || authError.code || authError.mintScopes
+				? {
+						details: {
+							...(authError.permission
+								? { required_permission: authError.permission }
+								: {}),
+							...(authError.code ? { denial: authError.code } : {}),
+							...(authError.mintScopes && authError.permission
+								? {
+										required_scope: authError.permission,
+										mint_scopes: authError.mintScopes,
+									}
+								: {}),
+						},
+					}
+				: {}),
+			...(authError.permission
+				? {
+						headers: {
+							'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${authError.permission}"`,
+						},
+					}
+				: {}),
 			cause: error,
 		})
 	}

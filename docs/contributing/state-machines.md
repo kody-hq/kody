@@ -20,7 +20,7 @@ and genuinely terminal states marked `type: 'final'`. Register its machine and
 source path in the package's `state-machines.ts` registry. The tooling-only
 aggregate at `tools/state-machines.ts` includes each package registry without
 adding runtime dependencies between packages. Run
-`npm run state-machines:generate` and add focused graph tests. Existing stored
+`pnpm run state-machines:generate` and add focused graph tests. Existing stored
 values and wire contracts stay unchanged.
 
 Server and desktop machines export a `LifecycleStateOf<typeof machine>` alias

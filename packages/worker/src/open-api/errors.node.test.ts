@@ -627,6 +627,81 @@ test('toApiError reports a profile denial as profile_grant, not insufficient_sco
 	).toMatchObject({ status: 403, code: 'profile_inactive' })
 })
 
+test('toApiError keeps RPC-rebuilt AuthorizationError as 403 with profile_grant', () => {
+	const profileMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. Profile "status-board-runtime" was not granted package:execute on package @acme/github.'
+	const rpcProfileDenial = Object.assign(new Error(profileMessage), {
+		name: 'AuthorizationError',
+	})
+	expect(toApiError(rpcProfileDenial)).toMatchObject({
+		status: 403,
+		code: 'profile_grant',
+		message: profileMessage,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_grant',
+		},
+	})
+
+	const wrapped = new McpCallerError(
+		`Failed while checking and recording the source commit: ${profileMessage}`,
+		{ cause: rpcProfileDenial },
+	)
+	expect(toApiError(wrapped)).toMatchObject({
+		status: 403,
+		code: 'profile_grant',
+		message: wrapped.message,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_grant',
+		},
+	})
+
+	const inactiveMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. Profile "status-board-runtime" is revoked, so it cannot use package:execute on package @acme/github.'
+	const rpcInactive = Object.assign(new Error(inactiveMessage), {
+		name: 'AuthorizationError',
+	})
+	expect(toApiError(rpcInactive)).toMatchObject({
+		status: 403,
+		code: 'profile_inactive',
+		message: inactiveMessage,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_inactive',
+		},
+	})
+
+	const appProfileMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. Package app profile "status-board" (prof_1) was not granted package:execute on package @acme/github.'
+	expect(
+		toApiError(
+			Object.assign(new Error(appProfileMessage), {
+				name: 'AuthorizationError',
+			}),
+		),
+	).toMatchObject({
+		status: 403,
+		code: 'profile_grant',
+		message: appProfileMessage,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_grant',
+		},
+	})
+
+	const scopeMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. This credential is not scoped for package:execute on package @acme/github.'
+	const rpcScopeDenial = Object.assign(new Error(scopeMessage), {
+		name: 'AuthorizationError',
+	})
+	expect(toApiError(rpcScopeDenial)).toMatchObject({
+		status: 403,
+		code: 'insufficient_scope',
+		message: scopeMessage,
+	})
+})
+
 test('toApiError maps a deletion refused by active writes to a retryable 409 naming the holders', () => {
 	const error = new AccountDeletionWritersActiveError(
 		1,

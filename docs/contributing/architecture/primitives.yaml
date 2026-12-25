@@ -22,7 +22,7 @@
 # or materially shape the primitive; `adrs: []` when none does. Every primitive
 # declares it. Link the current record, never a superseded one. Decision
 # records go in `adrs`, not `docs`. When you add or supersede a record, update
-# the matching entries in the same PR. `npm run primitives:check` fails on
+# the matching entries in the same PR. `pnpm run primitives:check` fails on
 # missing, superseded, or misplaced paths.
 
 version: 1

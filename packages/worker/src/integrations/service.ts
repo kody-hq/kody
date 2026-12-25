@@ -63,7 +63,10 @@ import {
 	upsertOauthApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { encryptUserOauthAppClientSecret } from './credentials.ts'
+import {
+	disconnectIntegrationConnection,
+	encryptUserOauthAppClientSecret,
+} from './credentials.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import { providerFromSlug } from './provider-from-slug.ts'
 import {
@@ -726,10 +729,9 @@ export async function deleteIntegration(input: {
 		name,
 	})
 	if (!existing || !isLocallyManagedIntegration(existing)) return false
-	const deleted = await deleteIntegrationConnection({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name,
+	const { deleted, upstream } = await disconnectIntegrationConnection({
+		env: input.env,
+		existing,
 	})
 	if (!deleted) return false
 	await recordCredentialAudit(input.audit, {
@@ -740,7 +742,15 @@ export async function deleteIntegration(input: {
 			name: existing.connection.name,
 		},
 		action: credentialAuditActions.deleted,
-		details: { fields: [] },
+		details: {
+			fields: [],
+			...(upstream
+				? {
+						upstreamRevocation: upstream.outcome,
+						upstreamStatus: upstream.status,
+					}
+				: {}),
+		},
 	})
 	// Platform apps are operator-owned; deleting a built-in connection never
 	// cleans up the shared app row.

@@ -4,7 +4,7 @@
  *
  * Development builds only and opt-in (`VITE_KODY_PERF_PROBE=1`); `http-entry.ts`
  * drops the import from production builds. Read the records with
- * `npm run app-perf -- ssr`. See docs/contributing/app-performance.md.
+ * `pnpm run app-perf ssr`. See docs/contributing/app-performance.md.
  */
 import { env as globalEnv } from 'cloudflare:workers'
 import { getRequestContext } from '../src/request-context.ts'

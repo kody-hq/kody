@@ -48,7 +48,7 @@ function summarizeFailure(message: string) {
 	return [first?.trim() ?? 'failed']
 }
 
-/** Writes the readable report and machine results for `npm run ui:verify`. */
+/** Writes the readable report and machine results for `pnpm run ui:verify`. */
 export default class UiVerifyReporter implements Reporter {
 	private entries: Array<Entry> = []
 

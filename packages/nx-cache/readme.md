@@ -26,8 +26,8 @@ export NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN="<write-or-read-token>"
 
 Leave them unset to run with the local `.nx` cache only. Validate and
 `test:push` use `CI=1` so test cache hashes match GitHub Actions (`CI=true`
-would miss); typecheck and build hashes ignore `CI`, so `npm run typecheck`
-matches CI with or without it. On Cloud Agent VMs, `npm run hooks:ensure`
+would miss); typecheck and build hashes ignore `CI`, so `pnpm run typecheck`
+matches CI with or without it. On Cloud Agent VMs, `pnpm run hooks:ensure`
 composes Husky through Cursor's hook dispatcher so `git push` runs `test:push`
 when the push includes a non-docs path, and can upload those artifacts before CI
 starts. Docs-only pushes skip `test:push`. `tools/nx-remote-cache-probe.ts` is
@@ -56,7 +56,7 @@ treated as success even when Nx then lists that task under `Failed tasks`. The
 same failure before tasks finish retries once with `--skipRemoteCache` and
 without `NX_SELF_HOSTED_REMOTE_CACHE_SERVER`.
 
-`npm run nx-cache:smoke` (also part of `test:node`) starts a local HTTP cache,
+`pnpm run nx-cache:smoke` (also part of `test:node`) starts a local HTTP cache,
 runs `nx-cache:smoke-probe` twice with an isolated local cache wiped in between,
 and asserts the second run is a `[remote cache]` hit that restores outputs
 without re-running the command.

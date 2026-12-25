@@ -144,41 +144,47 @@ export function isRetryableE2eFailure(logText: string) {
 }
 
 /**
- * Transient npm registry / transport failures during `npm ci`. Lockfile,
- * engine, and integrity errors stay terminal so a bad checkout cannot burn
- * the Validate attempt budget. Seen on Validate #40035153787 (`ECONNRESET`
- * / `network aborted`) when setup-node restored an empty ~/.npm cache.
+ * Transient registry / transport failures during `pnpm install`. Lockfile,
+ * engine, integrity and patch errors stay terminal so a bad checkout cannot
+ * burn the Validate attempt budget.
  */
-const permanentNpmInstallFailurePatterns = [
-	/package\.json and package-lock\.json are in sync/i,
-	/EBADDEVENGINES/i,
-	/EBADENGINE/i,
-	/EINTEGRITY/i,
-	/EUSAGE/i,
-	/npm error code E404/i,
-	/npm error code ERESOLVE/i,
+const permanentPnpmInstallFailurePatterns = [
+	/ERR_PNPM_OUTDATED_LOCKFILE/i,
+	/ERR_PNPM_FROZEN_LOCKFILE/i,
+	/ERR_PNPM_LOCKFILE/i,
+	/ERR_PNPM_UNSUPPORTED_ENGINE/i,
+	/ERR_PNPM_BAD_PM_VERSION/i,
+	/ERR_PNPM_TARBALL_INTEGRITY/i,
+	/ERR_PNPM_PATCH/i,
+	/ERR_PNPM_NO_MATCHING_VERSION/i,
+	/ERR_PNPM_FETCH_40[134]/i,
+	/ERR_PNPM_UNRECOGNIZED_SETTING/i,
 ] as const
 
-const retryableNpmInstallFailurePatterns = [
-	/npm error code ECONNRESET/i,
-	/npm error code ETIMEDOUT/i,
-	/npm error code ESOCKETTIMEDOUT/i,
-	/npm error code EAI_AGAIN/i,
-	/npm error code ENOTFOUND/i,
-	/npm error code ECONNREFUSED/i,
-	/npm error code EPIPE/i,
-	/npm error network/i,
+const retryablePnpmInstallFailurePatterns = [
+	/\bECONNRESET\b/,
+	/\bETIMEDOUT\b/,
+	/\bESOCKETTIMEDOUT\b/,
+	/\bEAI_AGAIN\b/,
+	/\bENOTFOUND\b/,
+	/\bECONNREFUSED\b/,
+	/\bEPIPE\b/,
+	/ERR_PNPM_META_FETCH_FAIL/i,
+	/ERR_PNPM_FETCH_5\d\d/i,
+	/ERR_PNPM_FETCH_429/i,
 	/socket hang up/i,
+	/connection (?:reset|closed|refused)/i,
+	/operation timed out/i,
 ] as const
 
-export function isRetryableNpmInstallFailure(logText: string) {
+export function isRetryablePnpmInstallFailure(logText: string) {
 	const text = stripLogAnsi(logText)
 	if (
-		permanentNpmInstallFailurePatterns.some((pattern) => pattern.test(text))
+		permanentPnpmInstallFailurePatterns.some((pattern) => pattern.test(text))
 	) {
 		return false
 	}
-	return retryableNpmInstallFailurePatterns.some((pattern) =>
+	return retryablePnpmInstallFailurePatterns.some((pattern) =>
 		pattern.test(text),
 	)
 }

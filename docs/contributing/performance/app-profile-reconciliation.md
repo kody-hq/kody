@@ -3,7 +3,7 @@
 Run on Node 26 from the repository root:
 
 ```sh
-KODY_PROFILE_PUBLISH_BENCHMARK=1 npx vitest run --disableConsoleIntercept \
+KODY_PROFILE_PUBLISH_BENCHMARK=1 pnpm exec vitest run --disableConsoleIntercept \
   packages/worker/src/repo/app-profile-publish-cost.node.test.ts
 ```
 

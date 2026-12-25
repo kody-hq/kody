@@ -1,192 +1,82 @@
-import { readdir, readFile } from 'node:fs/promises'
-import path from 'node:path'
-import { canApplyDependencyPatch } from './check-dependency-patch.ts'
+import { readFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
+import { parseAllDocuments } from 'yaml'
 import { isExecutedDirectly } from './node-runtime.ts'
 
-const defaultPackageLockPath = 'package-lock.json'
-const defaultPatchesDir = 'patches'
+const defaultWantedLockfilePath = 'pnpm-lock.yaml'
+/** pnpm records the lockfile it last installed here. */
+const defaultInstalledLockfilePath = 'node_modules/.pnpm/lock.yaml'
 
-type LockPackage = {
-	version?: string
-	dependencies?: Record<string, string>
-	devDependencies?: Record<string, string>
-}
+const comparedSections = [
+	'lockfileVersion',
+	'settings',
+	'catalogs',
+	'overrides',
+	'patchedDependencies',
+	'importers',
+	'packages',
+	'snapshots',
+] as const
 
-type PackageLock = {
-	packages?: Record<string, LockPackage>
-}
-
-export type InstalledLockfileMismatch = {
-	name: string
-	installPath: string
-	lockedVersion: string
-	installedVersion: string | null
-}
-
-export function isWorkspaceLockfilePath(packagePath: string) {
-	return packagePath === '' || !packagePath.split('/').includes('node_modules')
-}
-
-export function workspaceLockfilePaths(lock: PackageLock) {
-	return Object.keys(lock.packages ?? {}).filter(isWorkspaceLockfilePath)
-}
-
-export function resolveLockfileInstallPath(
-	packages: Record<string, LockPackage>,
-	workspacePath: string,
-	name: string,
-) {
-	const segments = workspacePath === '' ? [] : workspacePath.split('/')
-	for (let depth = segments.length; depth >= 0; depth--) {
-		const prefix = depth === 0 ? '' : segments.slice(0, depth).join('/')
-		const installPath = prefix
-			? `${prefix}/node_modules/${name}`
-			: `node_modules/${name}`
-		if (packages[installPath]?.version) return installPath
+/**
+ * `pnpm-lock.yaml` can start with an env document (the pinned pnpm version)
+ * before the dependency lockfile. The dependency lockfile is always last.
+ */
+export function parseDependencyLockfile(text: string) {
+	const documents = parseAllDocuments(text)
+	const last = Array.isArray(documents) ? documents.at(-1) : undefined
+	const value: unknown = last?.toJS()
+	if (!value || typeof value !== 'object') {
+		throw new Error('Lockfile has no dependency document.')
 	}
-	return null
-}
-
-export function findInstalledLockfileMismatches(input: {
-	lock: PackageLock
-	readInstalledVersion: (installPath: string) => string | null
-}): Array<InstalledLockfileMismatch> {
-	const packages = input.lock.packages ?? {}
-	const mismatches: Array<InstalledLockfileMismatch> = []
-	const checkedInstallPaths = new Set<string>()
-	for (const workspacePath of workspaceLockfilePaths(input.lock)) {
-		const meta = packages[workspacePath] ?? {}
-		for (const name of [
-			...Object.keys(meta.dependencies ?? {}),
-			...Object.keys(meta.devDependencies ?? {}),
-		]) {
-			const installPath = resolveLockfileInstallPath(
-				packages,
-				workspacePath,
-				name,
-			)
-			if (!installPath || checkedInstallPaths.has(installPath)) continue
-			checkedInstallPaths.add(installPath)
-			const lockedVersion = packages[installPath]?.version
-			if (!lockedVersion) continue
-			const installedVersion = input.readInstalledVersion(installPath)
-			if (installedVersion === lockedVersion) continue
-			mismatches.push({
-				name,
-				installPath,
-				lockedVersion,
-				installedVersion,
-			})
-		}
-	}
-	return mismatches.toSorted((left, right) =>
-		left.installPath.localeCompare(right.installPath),
-	)
-}
-
-function formatInstalledLockfileError(
-	mismatches: ReadonlyArray<InstalledLockfileMismatch>,
-) {
-	const details = mismatches
-		.map((mismatch) => {
-			const installed = mismatch.installedVersion ?? 'missing'
-			return `${mismatch.name}@${mismatch.lockedVersion} at ${mismatch.installPath} (installed ${installed})`
-		})
-		.join(', ')
-	return `Installed dependencies do not match package-lock.json: ${details}. Run \`npm ci\`.`
-}
-
-export function inspectInstalledLockfile(input: {
-	lock: PackageLock
-	readInstalledVersion: (installPath: string) => string | null
-}) {
-	const mismatches = findInstalledLockfileMismatches(input)
-	if (mismatches.length === 0) {
-		return {
-			ok: true,
-			detail: 'installed dependencies match package-lock.json',
-		}
-	}
-	return { ok: false, detail: formatInstalledLockfileError(mismatches) }
+	return value as Record<string, unknown>
 }
 
 /**
- * `patch-package` runs only on install, so a tree installed before a patch
- * landed keeps the unpatched files at the locked version.
+ * Compare the lockfile pnpm installed against `pnpm-lock.yaml`. Patch hashes
+ * live in the lockfile, so a new or edited `patches/*.patch` also shows up as
+ * a difference until the next install.
  */
-export async function findUnappliedPatches(
-	patchesDir = defaultPatchesDir,
-	isPatchApplied: (
-		patchPath: string,
-	) => Promise<boolean> = isPatchAppliedInTree,
-) {
-	let names: Array<string>
-	try {
-		names = await readdir(patchesDir)
-	} catch {
-		return []
-	}
-	const unapplied: Array<string> = []
-	for (const name of names.filter((entry) => entry.endsWith('.patch')).sort()) {
-		if (!(await isPatchApplied(path.join(patchesDir, name)))) {
-			unapplied.push(name)
+export function inspectInstalledLockfile(input: {
+	wanted: string
+	installed: string | null
+}) {
+	if (input.installed === null) {
+		return {
+			ok: false,
+			detail:
+				'node_modules was not installed by pnpm (no node_modules/.pnpm/lock.yaml). Run `pnpm install`.',
 		}
 	}
-	return unapplied
-}
-
-async function isPatchAppliedInTree(patchPath: string) {
-	try {
-		return await canApplyDependencyPatch(patchPath, { reverse: true })
-	} catch {
-		return false
+	const wanted = parseDependencyLockfile(input.wanted)
+	const installed = parseDependencyLockfile(input.installed)
+	const stale = comparedSections.filter(
+		(section) => !isDeepStrictEqual(wanted[section], installed[section]),
+	)
+	if (stale.length === 0) {
+		return {
+			ok: true,
+			detail: 'installed dependencies match pnpm-lock.yaml',
+		}
 	}
-}
-
-export function formatUnappliedPatchesError(unapplied: ReadonlyArray<string>) {
-	return `Installed dependencies are missing patch-package patches: ${unapplied.join(', ')}. Run \`npm install\` (or \`npm ci\`).`
+	return {
+		ok: false,
+		detail: `Installed dependencies do not match pnpm-lock.yaml (${stale.join(', ')} differ). Run \`pnpm install\`.`,
+	}
 }
 
 export async function checkInstalledLockfile(
-	packageLockPath = defaultPackageLockPath,
-	readInstalledVersion: (
-		installPath: string,
-	) => Promise<string | null> = readInstalledPackageVersion,
+	wantedLockfilePath = defaultWantedLockfilePath,
+	installedLockfilePath = defaultInstalledLockfilePath,
 ) {
-	const lock = JSON.parse(
-		await readFile(packageLockPath, 'utf8'),
-	) as PackageLock
-	const packages = lock.packages ?? {}
-	const versions = new Map<string, string | null>()
-	for (const workspacePath of workspaceLockfilePaths(lock)) {
-		const meta = packages[workspacePath] ?? {}
-		for (const name of [
-			...Object.keys(meta.dependencies ?? {}),
-			...Object.keys(meta.devDependencies ?? {}),
-		]) {
-			const installPath = resolveLockfileInstallPath(
-				packages,
-				workspacePath,
-				name,
-			)
-			if (!installPath || versions.has(installPath)) continue
-			versions.set(installPath, await readInstalledVersion(installPath))
-		}
-	}
-	return inspectInstalledLockfile({
-		lock,
-		readInstalledVersion: (installPath) => versions.get(installPath) ?? null,
-	})
-}
-
-async function readInstalledPackageVersion(installPath: string) {
+	const wanted = await readFile(wantedLockfilePath, 'utf8')
+	let installed: string | null
 	try {
-		const raw = await readFile(path.join(installPath, 'package.json'), 'utf8')
-		const pkg = JSON.parse(raw) as { version?: string }
-		return typeof pkg.version === 'string' ? pkg.version : null
+		installed = await readFile(installedLockfilePath, 'utf8')
 	} catch {
-		return null
+		installed = null
 	}
+	return inspectInstalledLockfile({ wanted, installed })
 }
 
 if (isExecutedDirectly(import.meta.url)) {
@@ -194,11 +84,5 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (!result.ok) {
 		console.error(result.detail)
 		process.exitCode = 1
-	} else {
-		const unapplied = await findUnappliedPatches()
-		if (unapplied.length > 0) {
-			console.error(formatUnappliedPatchesError(unapplied))
-			process.exitCode = 1
-		}
 	}
 }

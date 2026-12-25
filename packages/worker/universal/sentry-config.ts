@@ -18,7 +18,7 @@ export type SentryClientConfig = {
 }
 
 /**
- * SSR client-Sentry payload. Local `npm run dev` copies production
+ * SSR client-Sentry payload. Local `pnpm run dev` copies production
  * `SENTRY_ENVIRONMENT` into wrangler vars and often has `SENTRY_DSN` in
  * `.env`, so Vite HMR crashes would report as production (KODY-6Z). Skip
  * the meta tag when `WRANGLER_IS_LOCAL_DEV` is set — the browser SDK already

@@ -240,7 +240,7 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - run: npx wrangler d1 delete production
+      - run: pnpm exec wrangler d1 delete production
 `
 	expect(checkWorkflowSource('automatic.yml', automaticWorkflow)).toEqual([
 		expect.stringContaining(
@@ -254,7 +254,7 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - run: npx wrangler r2 bucket delete old-backups
+      - run: pnpm exec wrangler r2 bucket delete old-backups
 `
 	expect(checkWorkflowSource('manual.yml', manualWorkflow)).toEqual([])
 

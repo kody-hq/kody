@@ -16,7 +16,7 @@ const distDir = fileURLToPath(new URL('../dist', import.meta.url))
 const entry = join(distDir, 'index.js')
 const skip = existsSync(entry)
 	? false
-	: 'run `npm run build -w @kodycodes/dev-runtime` first'
+	: 'run `pnpm --filter @kodycodes/dev-runtime run build` first'
 
 type Runtime = {
 	startDevRuntime: (input: {

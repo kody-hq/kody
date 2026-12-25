@@ -1832,31 +1832,43 @@ function sentryEventFor(error: Error) {
 const durablePublishStateSuffix =
 	'Package state: this commit is recorded, not serving yet. Job rebind: no existing package jobs.'
 
-test('a durable publish without package:write fails once as a caller error that keeps the grant advice', async () => {
-	const denial = new AuthorizationError({
-		code: 'missing_permission',
-		permission: 'package:write',
-		orgId: null,
-		resource: null,
-		message:
-			'Missing package:write. An org Owner can grant it org-wide on the Grants page or with accessGrant resource_type org.',
+const rpcFailure = (name: string) =>
+	new Error('Failed while checking and recording the source commit: denied', {
+		cause: Object.assign(new Error('denied'), { name }),
 	})
-	const failure = await failDurablePublishWithCapabilityError(
-		'user-1:publish-missing-grant',
-		denial,
-	)
 
-	expect(failure.message).toBe(
-		`Publish workflow: ${denial.message} ${durablePublishStateSuffix}`,
-	)
-	expect(failure).toBeInstanceOf(NonRetryableError)
-	expect(isMcpCallerError(failure)).toBe(true)
-	expect(sentryEventFor(failure)).toBeNull()
-	expect(runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]).toMatchObject({
-		status: 'error',
-		error: { message: failure.message },
-	})
-})
+test.each([
+	[
+		'missing-grant',
+		new AuthorizationError({
+			code: 'missing_permission',
+			permission: 'package:write',
+			orgId: null,
+			resource: null,
+			message:
+				'Missing package:write. An org Owner can grant it org-wide on the Grants page or with accessGrant resource_type org.',
+		}),
+	],
+	['rpc-auth', rpcFailure('AuthorizationError')],
+	['rpc-grants', rpcFailure('PackageAppProfileGrantsMissingError')],
+] as const)(
+	'a durable publish with %s fails once as a caller error off Sentry',
+	async (key, capabilityError) => {
+		const failure = await failDurablePublishWithCapabilityError(
+			`user-1:publish-${key}`,
+			capabilityError,
+		)
+		expect(failure.message).toBe(
+			`Publish workflow: ${capabilityError.message} ${durablePublishStateSuffix}`,
+		)
+		expect(failure).toBeInstanceOf(NonRetryableError)
+		expect(isMcpCallerError(failure)).toBe(true)
+		expect(sentryEventFor(failure)).toBeNull()
+		expect(runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]).toMatchObject(
+			{ status: 'error', error: { message: failure.message } },
+		)
+	},
+)
 
 test('a durable publish that could not read permissions stays a reported, retryable platform error', async () => {
 	const unavailable = new AuthorizationUnavailableError({

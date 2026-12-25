@@ -75,7 +75,7 @@ export async function findE2eWebServerPortInUseMessage(
  * suite-level dead-server retry can start a fresh run.
  */
 function formatUnhealthyOriginDevServerHint() {
-	return 'An existing kody `dev:ensure` server is listening but /health is failing. Stop or restart that Vite/workerd process before `npm run test:e2e:run`; a crash-looping origin on 3742–3751 collides with the e2e web server (inspector / fetchWorkerExportTypes). A healthy origin can stay up — e2e isolates on port 3847 with its own persist dir and inspector disabled (#3731). Or set PLAYWRIGHT_BASE_URL to reuse a server.'
+	return 'An existing kody `dev:ensure` server is listening but /health is failing. Stop or restart that Vite/workerd process before `pnpm run test:e2e:run`; a crash-looping origin on 3742–3751 collides with the e2e web server (inspector / fetchWorkerExportTypes). A healthy origin can stay up — e2e isolates on port 3847 with its own persist dir and inspector disabled (#3731). Or set PLAYWRIGHT_BASE_URL to reuse a server.'
 }
 
 export async function findUnhealthyOriginDevServerMessage(input: {

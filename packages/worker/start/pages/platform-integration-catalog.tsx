@@ -1,6 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 
+import { credentialCreateHandoffHref } from '#client/routes/connect-credential-shared.ts'
+import type { HostedMcpPreset } from '#universal/hosted-mcp-presets.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
@@ -46,10 +48,52 @@ export function renderPlatformIntegrationCatalog(input: {
 	items: ReadonlyArray<PlatformIntegrationCatalogItem>
 	testId: string
 }) {
+	return <ConnectionLinks {...input} kind="platform-integration" />
+}
+
+export function HostedMcpCatalog({
+	orgSlug,
+	items,
+}: {
+	orgSlug: string
+	items: ReadonlyArray<HostedMcpPreset>
+}) {
+	return (
+		<ConnectionLinks
+			kind="hosted-mcp"
+			testId="integrations-hosted-catalog"
+			items={items.map(({ name, label, url, description }) => ({
+				slug: name,
+				provider: name,
+				label,
+				description,
+				connectHref: credentialCreateHandoffHref({
+					kind: 'mcp',
+					orgSlug,
+					search: new URLSearchParams({ name, url }),
+				}),
+			}))}
+		/>
+	)
+}
+
+function ConnectionLinks(input: {
+	items: ReadonlyArray<{
+		slug: string
+		provider: string
+		label: string
+		description: string | null
+		connectHref: string
+		logoPath?: string | null
+		catalogLogoPath?: string | null
+	}>
+	kind: 'platform-integration' | 'hosted-mcp'
+	testId: string
+}) {
 	return (
 		<ul css={catalogListCss} data-testid={input.testId}>
 			{input.items.map((item) => (
-				<li key={item.slug} data-testid={`platform-integration-${item.slug}`}>
+				<li key={item.slug} data-testid={`${input.kind}-${item.slug}`}>
 					<SiteLink href={item.connectHref} css={catalogLinkCss}>
 						<ProviderMark
 							providerKey={item.provider}

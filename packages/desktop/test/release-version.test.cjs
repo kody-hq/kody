@@ -71,23 +71,16 @@ test('malformed and prerelease versions fail before signing', () => {
 		assert.throws(() => plan({ latest: { tag_name, assets: [] } }))
 })
 
-test('each build applies the chosen version to both package and lockfile', () => {
+test('each build applies the chosen version to the desktop package', () => {
 	const directory = mkdtempSync(join(tmpdir(), 'desktop-release-version-'))
 	try {
 		mkdirSync(join(directory, 'packages/desktop'), { recursive: true })
 		writeFileSync(
 			join(directory, 'packages/desktop/package.json'),
-			JSON.stringify({ name: '@kodycodes/desktop', version: '0.1.5' }),
-		)
-		writeFileSync(
-			join(directory, 'package-lock.json'),
 			JSON.stringify({
-				packages: {
-					'packages/desktop': {
-						version: '0.1.5',
-						dependencies: { example: '1' },
-					},
-				},
+				name: '@kodycodes/desktop',
+				version: '0.1.5',
+				dependencies: { example: '1' },
 			}),
 		)
 		execFileSync(
@@ -98,12 +91,8 @@ test('each build applies the chosen version to both package and lockfile', () =>
 		const pkg = JSON.parse(
 			readFileSync(join(directory, 'packages/desktop/package.json')),
 		)
-		const lock = JSON.parse(readFileSync(join(directory, 'package-lock.json')))
 		assert.equal(pkg.version, '0.1.6')
-		assert.equal(lock.packages['packages/desktop'].version, '0.1.6')
-		assert.deepEqual(lock.packages['packages/desktop'].dependencies, {
-			example: '1',
-		})
+		assert.deepEqual(pkg.dependencies, { example: '1' })
 	} finally {
 		rmSync(directory, { recursive: true, force: true })
 	}

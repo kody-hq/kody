@@ -184,6 +184,7 @@ test('summarizeUploadPackRequest reads ack mode, done, and haves from the first 
 		ackMode: 'detailed',
 		hasDone: false,
 		hasHaves: true,
+		depthRequested: false,
 		shallowDiscovery: false,
 	})
 
@@ -197,6 +198,7 @@ test('summarizeUploadPackRequest reads ack mode, done, and haves from the first 
 		ackMode: 'multi',
 		hasDone: true,
 		hasHaves: false,
+		depthRequested: false,
 		shallowDiscovery: false,
 	})
 
@@ -209,12 +211,14 @@ test('summarizeUploadPackRequest reads ack mode, done, and haves from the first 
 		ackMode: 'single',
 		hasDone: false,
 		hasHaves: true,
+		depthRequested: false,
 		shallowDiscovery: false,
 	})
 	expect(summarizeUploadPackRequest(new Uint8Array([0xff, 0xfe]))).toEqual({
 		ackMode: 'single',
 		hasDone: false,
 		hasHaves: false,
+		depthRequested: false,
 		shallowDiscovery: false,
 	})
 })

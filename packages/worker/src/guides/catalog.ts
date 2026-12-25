@@ -71,6 +71,7 @@ import providerOrigin from '../../../../docs/guides/providers/origin.md'
 import providerSalesforce from '../../../../docs/guides/providers/salesforce.md'
 import providerSlack from '../../../../docs/guides/providers/slack.md'
 import providerSpotify from '../../../../docs/guides/providers/spotify.md'
+import providerZoom from '../../../../docs/guides/providers/zoom.md'
 import secretBackedIntegration from '../../../../docs/guides/secret-backed-integration.md'
 import secretProviders from '../../../../docs/guides/secret-providers.md'
 import credentials from '../../../../docs/guides/credentials.md'
@@ -163,6 +164,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'salesforce', raw: providerSalesforce },
 	{ slug: 'slack', raw: providerSlack },
 	{ slug: 'spotify', raw: providerSpotify },
+	{ slug: 'zoom', raw: providerZoom },
 	{ slug: 'limited-browser-sign-in', raw: limitedBrowserSignIn },
 	{ slug: 'cant-open-or-get-mail', raw: cantOpenOrGetMail },
 	{ slug: 'platform-friction', raw: platformFriction },
