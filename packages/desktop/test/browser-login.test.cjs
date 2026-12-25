@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto')
 const {
 	browserLogin,
 	cliLogin,
+	isDesktopSessionCookie,
 	readDesktopAccountCookies,
 	readDesktopSessionCookie,
 } = require('../browser-login.cjs')
@@ -59,6 +60,54 @@ test('add account requires the active cookie, background accounts and cleared in
 	assert.throws(
 		() => readDesktopAccountCookies(headers.slice(0, 2), 'https://kody.codes'),
 		/Invalid add-account/,
+	)
+})
+
+test('desktop adds an account after recovery and clears its previous renewal', () => {
+	const origin = 'https://kody.codes'
+	const headers = [
+		'__Host-kody_session=; Max-Age=0; Path=/; HttpOnly; Secure',
+		'__Host-kody_session_retry_2_renewal=; Max-Age=0; Path=/; HttpOnly; Secure',
+		'__Host-kody_session_retry_2=active; Path=/; HttpOnly; Secure',
+		'__Host-kody_accounts=saved; Path=/; HttpOnly; Secure',
+		'__Host-kody_add_account=; Max-Age=0; Path=/; HttpOnly; Secure',
+	]
+	const cookies = readDesktopAccountCookies(headers, origin)
+	assert.equal(cookies.at(-1).value, 'active')
+	assert.deepEqual(
+		cookies
+			.filter((cookie) => cookie.maxAge === 0)
+			.map((cookie) => cookie.name),
+		[
+			'__Host-kody_session',
+			'__Host-kody_session_retry_2_renewal',
+			'__Host-kody_add_account',
+		],
+	)
+	assert.equal(
+		isDesktopSessionCookie('__Host-kody_session_retry_2_renewal', true),
+		true,
+	)
+	assert.equal(isDesktopSessionCookie('kody_session_renewal', true), false)
+	assert.equal(
+		isDesktopSessionCookie('__Host-kody_session_retry_02', true),
+		false,
+	)
+	assert.throws(
+		() =>
+			readDesktopSessionCookie(
+				['__Host-kody_session_renewal=old; Path=/; HttpOnly; Secure'],
+				origin,
+			),
+		/Invalid sign-in/,
+	)
+	assert.throws(
+		() =>
+			readDesktopSessionCookie(
+				[...headers, '__Host-kody_session=other; Path=/; HttpOnly; Secure'],
+				origin,
+			),
+		/Invalid sign-in/,
 	)
 })
 

@@ -2,6 +2,7 @@ import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { createCookie } from 'remix/cookie'
 import { maxBrowserAccounts } from '#universal/account-switching.ts'
 import {
+	authCookieGeneration,
 	getAuthSessionCookieName,
 	getAuthSessionExpiresAtMs,
 	isSecureRequest,
@@ -98,10 +99,14 @@ export async function writeBackgroundAccounts(
 }
 
 async function sessionFingerprint(request: Request) {
-	const name = getAuthSessionCookieName(isSecureRequest(request))
-	const raw = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(
-		cookieHeader(request),
-	)?.[1]
+	const name = getAuthSessionCookieName(
+		isSecureRequest(request),
+		authCookieGeneration(request),
+	)
+	const header = cookieHeader(request)
+	const raw =
+		new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(header)?.[1] ??
+		new RegExp(`(?:^|;\\s*)${name}_renewal=([^;]+)`).exec(header)?.[1]
 	return raw ? sha256Base64Url(raw) : null
 }
 
@@ -167,7 +172,7 @@ export async function readAccountChangeAttempt(
 	secret: string,
 	source: string,
 ) {
-	if (!cookieHeader(request).includes('kody_account_retry=')) return source
+	if (!cookieHeader(request).includes('kody_account_retry=')) return 0
 	const value = readJson(
 		await browserCookie('kody_account_retry', request, secret).parse(
 			cookieHeader(request),
@@ -177,27 +182,28 @@ export async function readAccountChangeAttempt(
 		typeof value === 'object' &&
 		'source' in value &&
 		value.source === source &&
-		'next' in value &&
-		typeof value.next === 'string' &&
+		'attempt' in value &&
+		typeof value.attempt === 'number' &&
+		Number.isSafeInteger(value.attempt) &&
+		value.attempt > 0 &&
 		'expiresAt' in value &&
 		typeof value.expiresAt === 'number' &&
 		value.expiresAt > Date.now()
-		? value.next
-		: source
+		? value.attempt
+		: 0
 }
 
 export async function writeAccountChangeAttempt(
 	request: Request,
 	secret: string,
 	source: string,
-	previous: string,
+	attempt: number,
 ) {
 	// Concurrent sign-in pages must offer the same next attempt.
-	const next = 'retry:' + (await sha256Base64Url(previous))
 	return browserCookie('kody_account_retry', request, secret).serialize(
 		JSON.stringify({
 			source,
-			next,
+			attempt,
 			expiresAt: Date.now() + intentLifetimeSeconds * 1000,
 		}),
 		{ maxAge: intentLifetimeSeconds },

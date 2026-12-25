@@ -20,7 +20,7 @@ export const resolveOrgAlias = createServerFn({ method: 'GET' })
 			{ env },
 			{ getRequest, setResponseHeader },
 			{ getEnv },
-			{ setAuthSessionSecret, destroyAuthCookie, isSecureRequest },
+			{ setAuthSessionSecret, destroyAuthCookie },
 			{ loadResolvedRequestAuth },
 			{ loadOrgBindingForPerson, PersonalOrgBindingMissingError },
 		] = await Promise.all([
@@ -38,7 +38,7 @@ export const resolveOrgAlias = createServerFn({ method: 'GET' })
 		setResponseHeader('Cache-Control', 'no-store')
 		const { user, setCookie } = await loadResolvedRequestAuth(request, bindings)
 		const cookie = user?.accountDeleting
-			? await destroyAuthCookie(isSecureRequest(request))
+			? await destroyAuthCookie(request)
 			: setCookie
 		if (cookie) setResponseHeader('Set-Cookie', cookie)
 		if (!user || user.accountSuspended || user.accountDeleting)

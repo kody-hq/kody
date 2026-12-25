@@ -265,8 +265,10 @@ test('a lost account change response lets the next sign-in recover without delet
 }) => {
 	const first = await seedE2eUser({ username: 'interrupted-' + Date.now() })
 	const second = await seedE2eUser({ username: 'replacement-' + Date.now() })
+	const third = await seedE2eUser({ username: 'retry-' + Date.now() })
 	await login({ ...first, mode: 'login' })
 	await page.goto('/account')
+	await waitForClientHydration(page)
 	// Complete the server-side change but keep its response out of the
 	// original browser. That browser still holds the retired visit.
 	const other = await browser.newContext({
@@ -280,17 +282,55 @@ test('a lost account change response lets the next sign-in recover without delet
 			maxRedirects: 0,
 		})
 		expect(response.status()).toBe(303)
+		const delayedCookie = (await other.cookies(origin)).find(
+			(cookie) => cookie.name === 'kody_session',
+		)
+		expect(delayedCookie).toBeDefined()
 		const late = await page.request.get('/session')
 		expect(await late.json()).toMatchObject({ ok: false })
 		expect(late.headers()['set-cookie'] ?? '').not.toContain('kody_session=')
 		await page.goto('/login?redirectTo=/account')
 		await waitForClientHydration(page)
-		await page.getByLabel('Email').fill(first.email)
-		await page.getByLabel('Password', { exact: true }).fill(first.password)
+		await page.getByLabel('Email').fill(third.email)
+		await page.getByLabel('Password', { exact: true }).fill(third.password)
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 		await expect(page.getByTestId('account-username')).toContainText(
-			first.username,
+			third.username,
 		)
+		await waitForClientHydration(page)
+
+		// The missing response can still arrive after the retry succeeds.
+		// Deliver its headers without following a redirect or signing in again.
+		await page.route(
+			'**/login',
+			(route) => route.fulfill({ response, status: 200 }),
+			{
+				times: 1,
+			},
+		)
+		await page.evaluate(async () => {
+			await fetch('/login', { method: 'POST', redirect: 'manual' })
+		})
+		expect(
+			(await page.context().cookies(origin)).some(
+				(cookie) =>
+					cookie.name === delayedCookie!.name &&
+					cookie.value === delayedCookie!.value,
+			),
+		).toBe(true)
+		await page.reload()
+		await expect(page.getByTestId('account-username')).toContainText(
+			third.username,
+		)
+		const superseded = await other.request.get(origin + '/session')
+		expect(await superseded.json()).toMatchObject({ ok: false })
+		const menu = await openAccountMenu(page)
+		await menu.getByRole('menuitem', { name: 'Log out' }).click()
+		await expect(page).toHaveURL(/\/login$/)
+		await waitForClientHydration(page)
+		expect(await (await page.request.get('/session')).json()).toMatchObject({
+			ok: false,
+		})
 	} finally {
 		await other.close()
 	}

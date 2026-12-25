@@ -20,6 +20,7 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
+	authCookieGeneration,
 	createAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
@@ -2409,6 +2410,7 @@ export async function decideOAuthAuthorization({
 					Date.now(),
 					authorizeSession.sessionId ?? undefined,
 					authorizeSession.activationId,
+					authCookieGeneration(request),
 				),
 			]
 		}
@@ -2629,8 +2631,9 @@ export async function decideOAuthAuthorization({
 			}
 			throw error
 		}
-		const { redirectTo: providerRedirectTo } =
-			await helpers.completeAuthorization({
+		let completion: { redirectTo: string }
+		try {
+			completion = await helpers.completeAuthorization({
 				request: authRequest,
 				userId,
 				metadata: {
@@ -2652,8 +2655,19 @@ export async function decideOAuthAuthorization({
 				// each keep a grant; pruneUserClientOAuthGrants bounds buildup.
 				revokeExistingGrants: false,
 			})
+		} catch (error) {
+			// The password sign-in has already replaced the previous visit.
+			// Return its cookies even when the provider cannot issue a grant.
+			reportHandledError('complete-oauth-authorization', error)
+			return decisionError(
+				'Unable to complete authorization. Please try again.',
+				500,
+				'server_error',
+				createSetCookieHeaders(sessionCookies),
+			)
+		}
 		const redirectTo = stampClientAuthorizationRedirect(
-			providerRedirectTo,
+			completion.redirectTo,
 			request,
 			env,
 		)

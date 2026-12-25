@@ -3,11 +3,11 @@ import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
-	createAuthCookie,
 	hostCookiesToRead,
 	isSecureRequest,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import { buildAccountDeviceSignInApprovedEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
@@ -506,10 +506,12 @@ export async function handleAccountDeviceSignInDocument(input: {
 	})
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
-	const sessionCookie = await createAuthCookie(
-		{ stableUserId, email: user.email, rememberMe: details.rememberMe },
-		secure,
-	)
+	const sessionCookies = await replaceBrowserSession(request, env, {
+		stableUserId,
+		email: user.email,
+		rememberMe: details.rememberMe,
+	})
+	if (!sessionCookies) return fail('account_changed')
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
@@ -524,7 +526,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		resolvePostAuthLandingPath(details.redirectTo) ?? '/account',
 		[
 			await serializeDeviceCookie({ env, secure, deviceCode: null }),
-			sessionCookie,
+			...sessionCookies,
 		],
 	)
 }

@@ -209,7 +209,7 @@ async function renderPackageAppSignInError(input: {
 		'Referrer-Policy': 'no-referrer',
 	})
 	const setCookie = input.destroySession
-		? await destroyAuthCookie(isSecureRequest(input.request))
+		? await destroyAuthCookie(input.request)
 		: input.setCookie
 	if (setCookie) headers.append('Set-Cookie', setCookie)
 	return new Response(

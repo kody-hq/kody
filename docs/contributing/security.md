@@ -306,10 +306,16 @@ back starts a fresh visit. Only the first request to end a visit can replace it.
 A new sign-in also ends the previous visit, including when Kody clears the old
 session to wait for a second factor. Adding another account keeps the current
 one active until verification succeeds. If a switch response is lost, the stale
-cookie can no longer sign in or renew. A delayed read never deletes the
-replacement cookie. The sign-in page offers a fresh attempt tied to the retired
-visit or saved account list. It grants no access on its own. The person must
-sign in again or select a saved account. Remember-me renewal preserves both IDs.
+cookie can no longer sign in or renew. The sign-in page offers the next attempt
+for that retired visit or saved account list. The person must still sign in or
+select a saved account. A successful retry ends the visit from the missing
+response and records its own visit in the same database write. The retry uses a
+new cookie name with a signed attempt number so a late response cannot replace
+it. If the missing visit has already changed accounts, the retry is stale.
+
+Remember-me renewal keeps both IDs and writes a separate cookie. While the
+original cookie exists, a renewal only extends the same person's current visit.
+If the original expires first, the renewal still has to pass all session checks.
 Signing out ends the visit and revokes the requested sign-ins in one write. See
 the [rollback guidance](./rollback.md#g-the-target-predates-account-visits)
 before reverting these checks.

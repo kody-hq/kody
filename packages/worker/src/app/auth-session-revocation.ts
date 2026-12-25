@@ -6,9 +6,10 @@
  * longer renew.
  */
 import {
+	authCookieGeneration,
+	clearPreviousAuthCookies,
 	createAuthCookie,
 	createAuthSessionId,
-	destroyAuthCookie,
 	isSecureRequest,
 	readParsedAuthSession,
 	rememberedSessionMaxAgeMs,
@@ -86,12 +87,12 @@ async function accountChangeSource(
 		personId = saved[0].stableUserId
 		source = 'picker:' + (await sha256Base64Url(JSON.stringify(saved)))
 	}
-	const sessionId = await readAccountChangeAttempt(
+	const attempt = await readAccountChangeAttempt(
 		request,
 		env.COOKIE_SECRET,
 		source,
 	)
-	return { personId, source, sessionId }
+	return { personId, source, attempt }
 }
 
 /** Called only when displaying the sign-in page without a live account. */
@@ -100,12 +101,20 @@ export async function retryInterruptedAccountChange(
 	env: Env,
 ) {
 	const key = await accountChangeSource(request, env, true)
-	if (!key || !(await isAuthSessionRevoked(env.APP_DB, key))) return
+	if (!key) return
+	const previous = await runOnD1Primary(() =>
+		env.APP_DB.prepare(
+			'SELECT retry_count FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?',
+		)
+			.bind(key.personId, key.source)
+			.first<{ retry_count: number }>(),
+	)
+	if (!previous) return
 	return writeAccountChangeAttempt(
 		request,
 		env.COOKIE_SECRET,
 		key.source,
-		key.sessionId,
+		previous.retry_count + 1,
 	)
 }
 
@@ -118,37 +127,65 @@ export async function endBrowserAccountActivation(
 	env: Env,
 	options: {
 		includePicker?: boolean
+		replacement?: { personId: string; activationId: string }
 		signOut?: ReadonlyArray<{ personId: string; sessionId: string }>
 	} = {},
-): Promise<'absent' | 'ended' | 'stale'> {
+) {
 	const key = await accountChangeSource(
 		request,
 		env,
 		options.includePicker === true,
 	)
-	if (!key) return 'absent'
-	const entries = [key, ...(options.signOut ?? [])]
+	const generation = authCookieGeneration(request)
+	if (!key) return { status: 'absent' as const, generation }
+	const entries = options.signOut ?? []
 	const now = Date.now()
 	const db = env.APP_DB
+	// The first claim requires an absent row. A retry requires the exact
+	// revision shown on its sign-in page. Retire the previous response's
+	// activation and store the new one under that same condition.
 	const [, claim] = await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
 		db
 			.prepare(
-				`WITH entries(person_id, session_id) AS (VALUES ${entries.map(() => '(?, ?)').join(', ')})
-				 INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at)
-				 SELECT person_id, session_id, ? FROM entries
-				 WHERE NOT EXISTS (SELECT 1 FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?)`,
+				`WITH prior AS MATERIALIZED (
+				   SELECT retry_count, replacement_person_id, replacement_activation_id
+				   FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?
+				 ), entries(person_id, session_id, replacement_person_id, replacement_activation_id, retry_count) AS (
+				   VALUES (?, ?, ?, ?, ?)${entries.map(() => ', (?, ?, NULL, NULL, 0)').join('')}
+				   UNION ALL
+				   SELECT replacement_person_id, 'activation:' || replacement_activation_id, NULL, NULL, 0
+				   FROM prior WHERE replacement_activation_id IS NOT NULL
+				 )
+				 INSERT OR REPLACE INTO revoked_auth_sessions
+				   (person_id, session_id, replacement_person_id, replacement_activation_id, retry_count, expires_at)
+				 SELECT *, ? FROM entries
+				 WHERE COALESCE((SELECT retry_count FROM prior), -1) = ?
+				 AND NOT EXISTS (
+				   SELECT 1 FROM prior p JOIN revoked_auth_sessions r
+				   ON r.person_id = p.replacement_person_id
+				   AND r.session_id = 'activation:' || p.replacement_activation_id
+				 )`,
 			)
 			.bind(
+				key.personId,
+				key.source,
+				key.personId,
+				key.source,
+				options.replacement?.personId ?? null,
+				options.replacement?.activationId ?? null,
+				key.attempt,
 				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
 				now + rememberedSessionMaxAgeMs,
-				key.personId,
-				key.sessionId,
+				key.attempt - 1,
 			),
 	])
-	return claim!.meta.changes > 0 ? 'ended' : 'stale'
+	return {
+		status: claim!.meta.changes > 0 ? ('ended' as const) : ('stale' as const),
+		generation: generation + key.attempt,
+	}
 }
 
 /** The old cookie will be gone by the time the new account completes verification. */
@@ -176,14 +213,30 @@ async function publishBrowserSession(
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
 	const sessionId = session ? createAuthSessionId() : null
-	const cookies = [
-		session && sessionId
-			? await createAuthCookie(session, secure, issuedAt, sessionId)
-			: await destroyAuthCookie(secure),
-	]
-	const previous = await endBrowserAccountActivation(request, env)
-	if (previous === 'stale') return null
-	if (previous === 'ended')
+	const previous = await endBrowserAccountActivation(request, env, {
+		includePicker: session !== null,
+		replacement:
+			session && sessionId
+				? { personId: session.stableUserId, activationId: sessionId }
+				: undefined,
+	})
+	if (previous.status === 'stale') return null
+	const cookies = await clearPreviousAuthCookies(
+		request,
+		session ? previous.generation : undefined,
+	)
+	if (session && sessionId)
+		cookies.unshift(
+			await createAuthCookie(
+				session,
+				secure,
+				issuedAt,
+				sessionId,
+				undefined,
+				previous.generation,
+			),
+		)
+	if (previous.status === 'ended')
 		cookies.push(
 			await writeAccountSwitchMarker(request, env.COOKIE_SECRET, sessionId),
 		)

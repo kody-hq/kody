@@ -17,7 +17,6 @@ import {
 	destroyAuthCookie,
 	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
-	isSecureRequest,
 	readParsedAuthSession,
 	type ParsedAuthSession,
 } from '#app/auth-session.ts'
@@ -208,7 +207,7 @@ async function resolveRequestAuth(
 	) {
 		return {
 			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 			user: null,
 		}
 	}
@@ -230,7 +229,7 @@ async function resolveRequestAuth(
 	if (!userRecord || userRecord.deleted_at || revocation) {
 		return {
 			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 			user: null,
 		}
 	}
@@ -243,7 +242,7 @@ async function resolveRequestAuth(
 	) {
 		return {
 			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: await destroyAuthCookie(request),
 			user: null,
 		}
 	}
@@ -389,7 +388,7 @@ export async function markResolvedRequestAuthSignedOut(
 	const previous = await requestAuthStore.get(request)
 	const signedOut: ResolvedRequestAuth = {
 		sessionUserId: previous?.sessionUserId ?? null,
-		setCookie: await destroyAuthCookie(isSecureRequest(request)),
+		setCookie: await destroyAuthCookie(request),
 		user: null,
 	}
 	requestAuthStore.set(request, Promise.resolve(signedOut))

@@ -5,6 +5,7 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
+	authCookieGeneration,
 	createAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
@@ -105,6 +106,7 @@ export async function executeVerifyEmailChange({
 					Date.now(),
 					parsed.sessionId,
 					parsed.activationId,
+					authCookieGeneration(request),
 				)
 			: null
 

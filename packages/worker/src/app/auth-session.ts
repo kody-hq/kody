@@ -1,6 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
-import { createCookie, type CookieOptions } from 'remix/cookie'
+import { createCookie } from 'remix/cookie'
 import { isIssuedAtInvalidatedByPasswordChange } from '#worker/password-change-lockout.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
@@ -25,6 +25,8 @@ type StoredAuthSession = {
 	sid?: string
 	/** A restored account starts a new active visit within the same family. */
 	activationId?: string
+	/** Only a retry of a lost response starts a new cookie generation. */
+	generation?: number
 	desktopPackageApp?: true
 }
 
@@ -43,8 +45,51 @@ export type AuthSessionResult = {
 const secureAuthSessionCookieName = '__Host-kody_session'
 const insecureAuthSessionCookieName = 'kody_session'
 
-export function getAuthSessionCookieName(secure: boolean) {
-	return secure ? secureAuthSessionCookieName : insecureAuthSessionCookieName
+export function getAuthSessionCookieName(secure: boolean, generation = 0) {
+	const name = secure
+		? secureAuthSessionCookieName
+		: insecureAuthSessionCookieName
+	return generation ? name + '_retry_' + generation : name
+}
+
+// A response that was missing during recovery can still arrive later. Only
+// recovery advances the name, so the late write cannot replace its cookie.
+// The signed value must carry the same generation as the cookie name.
+function authCookieGenerations(request: Request) {
+	const prefix = getAuthSessionCookieName(isSecureRequest(request)) + '_retry_'
+	const header = request.headers.get('Cookie') ?? ''
+	const generations = new Set([0])
+	for (const pair of header.split(';')) {
+		const name = pair.trimStart().split('=', 1)[0]!
+		if (!name.startsWith(prefix)) continue
+		const slot = name.replace(/_renewal$/, '')
+		const value = Number(slot.slice(prefix.length))
+		if (Number.isSafeInteger(value) && value > 0 && slot === prefix + value)
+			generations.add(value)
+	}
+	return generations
+}
+
+export function authCookieGeneration(request: Request) {
+	if (!request.headers.get('Cookie')?.includes('kody_session_retry_')) return 0
+	return Math.max(...authCookieGenerations(request))
+}
+
+function createSessionCookie(
+	secret: string,
+	secure: boolean,
+	generation = 0,
+	renewal = false,
+) {
+	const name = getAuthSessionCookieName(secure, generation)
+	return createCookie(renewal ? name + '_renewal' : name, {
+		httpOnly: true,
+		sameSite: 'Lax',
+		path: '/',
+		secure,
+		maxAge: defaultSessionMaxAgeSeconds,
+		secrets: [secret],
+	})
 }
 
 const session = isolateState(() => ({
@@ -54,41 +99,22 @@ const session = isolateState(() => ({
 }))
 
 export function setAuthSessionSecret(secret: string) {
-	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for session signing.')
-	}
-
-	if (session.current.secureCookie && session.current.secret === secret) {
-		return
-	}
-
-	const options: CookieOptions = {
-		httpOnly: true,
-		sameSite: 'Lax',
-		path: '/',
-		maxAge: defaultSessionMaxAgeSeconds,
-		secrets: [secret],
-	}
+	if (!secret) throw new Error('Missing COOKIE_SECRET for session signing.')
+	if (session.current.secret === secret) return
 	session.current.secret = secret
-	session.current.secureCookie = createCookie(secureAuthSessionCookieName, {
-		...options,
-		secure: true,
-	})
-	session.current.insecureCookie = createCookie(
-		insecureAuthSessionCookieName,
-		options,
-	)
+	session.current.secureCookie = createSessionCookie(secret, true)
+	session.current.insecureCookie = createSessionCookie(secret, false)
 }
 
-function getSessionCookie(secure: boolean) {
-	const cookie = secure
-		? session.current.secureCookie
-		: session.current.insecureCookie
-	if (!cookie) {
+function getSessionCookie(secure: boolean, generation = 0, renewal = false) {
+	const { secret, secureCookie, insecureCookie } = session.current
+	const cookie = secure ? secureCookie : insecureCookie
+	if (!cookie || !secret) {
 		throw new Error('Session cookie not configured. Call setAuthSessionSecret.')
 	}
-
-	return cookie
+	return generation || renewal
+		? createSessionCookie(secret, secure, generation, renewal)
+		: cookie
 }
 
 const sessionIdPattern = /^(?:[a-f0-9]{32}|legacy-[1-9][0-9]{0,15})$/
@@ -129,6 +155,10 @@ export function isStoredAuthSession(
 		(record.activationId === undefined ||
 			(typeof record.activationId === 'string' &&
 				sessionIdPattern.test(record.activationId))) &&
+		(record.generation === undefined ||
+			(typeof record.generation === 'number' &&
+				Number.isSafeInteger(record.generation) &&
+				record.generation > 0)) &&
 		(record.desktopPackageApp === undefined ||
 			record.desktopPackageApp === true)
 	)
@@ -258,11 +288,13 @@ export async function createAuthCookie(
 	now = Date.now(),
 	sessionId: string = createAuthSessionId(),
 	activationId?: string,
+	generation = 0,
 ) {
-	return getSessionCookie(secure).serialize(
-		JSON.stringify(
-			createStoredAuthSession(session, now, sessionId, activationId),
-		),
+	return getSessionCookie(secure, generation).serialize(
+		JSON.stringify({
+			...createStoredAuthSession(session, now, sessionId, activationId),
+			generation: generation || undefined,
+		}),
 		{
 			secure,
 			maxAge: getSessionMaxAgeSeconds(session),
@@ -270,12 +302,49 @@ export async function createAuthCookie(
 	)
 }
 
-export async function destroyAuthCookie(secure: boolean) {
-	return getSessionCookie(secure).serialize('', {
+function expireAuthCookie(
+	secure: boolean,
+	generation: number,
+	renewal = false,
+) {
+	return getSessionCookie(secure, generation, renewal).serialize('', {
 		secure,
 		maxAge: 0,
 		expires: new Date(0),
 	})
+}
+
+/** Invalidating an expired sign-in must target the cookie the browser sent. */
+export function destroyAuthCookie(request: Request) {
+	const secure = isSecureRequest(request)
+	const generation = authCookieGeneration(request)
+	const name = getAuthSessionCookieName(secure, generation)
+	const header = request.headers.get('Cookie') ?? ''
+	return expireAuthCookie(
+		secure,
+		generation,
+		!header.includes(name + '=') && header.includes(name + '_renewal='),
+	)
+}
+
+/** Clear only the slots this browser actually sent, never a future retry. */
+export async function clearPreviousAuthCookies(
+	request: Request,
+	keepGeneration?: number,
+) {
+	const secure = isSecureRequest(request)
+	const header = request.headers.get('Cookie') ?? ''
+	const cookies: Array<string> = []
+	for (const generation of authCookieGenerations(request)) {
+		const name = getAuthSessionCookieName(secure, generation)
+		if (generation !== keepGeneration && header.includes(name + '='))
+			cookies.push(await expireAuthCookie(secure, generation))
+		if (header.includes(name + '_renewal='))
+			cookies.push(await expireAuthCookie(secure, generation, true))
+	}
+	if (keepGeneration === undefined && !cookies.length)
+		cookies.push(await expireAuthCookie(secure, 0))
+	return cookies
 }
 
 export async function restoreAuthCookie(
@@ -286,17 +355,20 @@ export async function restoreAuthCookie(
 	},
 	secure: boolean,
 	now = Date.now(),
+	activationId = createAuthSessionId(),
+	generation = 0,
 ) {
 	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
-	if (maxAge <= 0) return destroyAuthCookie(secure)
-	return getSessionCookie(secure).serialize(
+	if (maxAge <= 0) return expireAuthCookie(secure, generation)
+	return getSessionCookie(secure, generation).serialize(
 		JSON.stringify({
 			...createStoredAuthSession(
 				session,
 				session.issuedAt,
 				getAuthSessionId(session.issuedAt, session.sid),
-				createAuthSessionId(),
+				activationId,
 			),
+			generation: generation || undefined,
 			desktopPackageApp: session.desktopPackageApp,
 		}),
 		{ secure, maxAge },
@@ -314,6 +386,47 @@ export type ParsedAuthSession = {
 	desktopPackageApp?: true
 }
 
+async function readStoredAuthSession(
+	header: string,
+	secure: boolean,
+	generation: number,
+	renewal = false,
+) {
+	const stored = await getSessionCookie(secure, generation, renewal).parse(
+		header,
+	)
+	if (!stored || typeof stored !== 'string') return null
+	const value: unknown = JSON.parse(stored)
+	return isStoredAuthSession(value) && (value.generation ?? 0) === generation
+		? value
+		: null
+}
+
+// The original cookie can expire before its rolling renewal. While both
+// are present, the renewal may only extend that exact visit.
+function matchesRenewal(
+	original: StoredAuthSession | null,
+	renewed: StoredAuthSession,
+) {
+	if (
+		!renewed.rememberMe ||
+		!renewed.issuedAt ||
+		!renewed.sid ||
+		renewed.desktopPackageApp
+	)
+		return false
+	if (!original) return true
+	return (
+		original.rememberMe &&
+		!original.desktopPackageApp &&
+		original.stableUserId === renewed.stableUserId &&
+		original.issuedAt &&
+		original.issuedAt < renewed.issuedAt &&
+		getAuthSessionId(original.issuedAt, original.sid) === renewed.sid &&
+		original.activationId === renewed.activationId
+	)
+}
+
 /**
  * Parse the signed session cookie and optionally renew a remember-me cookie.
  * Parsing is not authentication: `resolveRequestAuth` checks expiry,
@@ -326,14 +439,21 @@ export async function readParsedAuthSession(
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getSessionCookie(isSecureRequest(request)).parse(
-		cookieHeader,
-	)
-	if (!stored || typeof stored !== 'string') return null
-
+	const secure = isSecureRequest(request)
+	const generation = authCookieGeneration(request)
+	const name = getAuthSessionCookieName(secure, generation)
 	try {
-		const parsed = JSON.parse(stored)
-		if (!isStoredAuthSession(parsed)) return null
+		let parsed = await readStoredAuthSession(cookieHeader, secure, generation)
+		if (cookieHeader.includes(name + '_renewal=')) {
+			const renewed = await readStoredAuthSession(
+				cookieHeader,
+				secure,
+				generation,
+				true,
+			)
+			if (renewed && matchesRenewal(parsed, renewed)) parsed = renewed
+		}
+		if (!parsed) return null
 		const session = normalizeAuthSession(parsed)
 		const sessionId =
 			typeof parsed.issuedAt === 'number'
@@ -344,12 +464,9 @@ export async function readParsedAuthSession(
 			!parsed.desktopPackageApp &&
 			!/(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader) &&
 			shouldRenewRememberedSession(parsed, now)
-				? await createAuthCookie(
-						session,
-						isSecureRequest(request),
-						now,
-						sessionId,
-						parsed.activationId,
+				? await getSessionCookie(secure, generation, true).serialize(
+						JSON.stringify({ ...parsed, issuedAt: now, sid: sessionId }),
+						{ maxAge: rememberedSessionMaxAgeSeconds },
 					)
 				: null
 		return {

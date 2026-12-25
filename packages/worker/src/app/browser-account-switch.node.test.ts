@@ -18,7 +18,11 @@ import {
 	switchBrowserAccount,
 } from './browser-account-switch.ts'
 import { readLiveAuthSession } from './request-auth-cache.ts'
-import { isAuthSessionRevoked } from './auth-session-revocation.ts'
+import {
+	isAuthSessionRevoked,
+	replaceBrowserSession,
+	retryInterruptedAccountChange,
+} from './auth-session-revocation.ts'
 
 test('two tabs switching from the same activation can publish only one replacement', async () => {
 	const { sqlite, db } = createMigratedDb()
@@ -74,6 +78,22 @@ test('two tabs switching from the same activation can publish only one replaceme
 	).toMatchObject({
 		message: expect.stringContaining('account changed'),
 	})
+	const savedWinner = savedOnly.find(
+		(result) => result.status === 'fulfilled',
+	)!.value
+	const retry = await retryInterruptedAccountChange(request([initial[1]!]), env)
+	const recovered = await replaceBrowserSession(
+		request([initial[1]!, retry!]),
+		env,
+		first,
+	)
+	expect(
+		(await readLiveAuthSession(request(savedWinner), env)).parsed,
+	).toBeNull()
+	expect(
+		(await readLiveAuthSession(request([...savedWinner, ...recovered!]), env))
+			.parsed?.session.stableUserId,
+	).toBe(first.stableUserId)
 	const results = await Promise.allSettled(
 		others.map((target, index) =>
 			switchBrowserAccount(
@@ -236,7 +256,7 @@ test('background sessions never authenticate requests and promotion skips expire
 			current!.stableUserId,
 			true,
 		),
-	).rejects.toThrow()
+	).rejects.toThrow('family write failed')
 	expect(
 		sqlite.prepare('SELECT COUNT(*) AS count FROM revoked_auth_sessions').get(),
 	).toMatchObject({ count: 0 })

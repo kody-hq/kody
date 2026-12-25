@@ -2,7 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { createCookie } from 'remix/cookie'
 import { beforeEach, expect, test } from 'vitest'
 import {
+	clearPreviousAuthCookies,
 	createAuthCookie,
+	destroyAuthCookie,
 	readParsedAuthSession,
 	restoreAuthCookie,
 	setAuthSessionSecret,
@@ -10,6 +12,7 @@ import {
 } from '#app/auth-session.ts'
 import {
 	endBrowserAccountActivation,
+	replaceBrowserSession,
 	retryInterruptedAccountChange,
 	revokeRequestAuthSession,
 } from '#app/auth-session-revocation.ts'
@@ -55,9 +58,11 @@ beforeEach(() => {
 	} as Env
 })
 
-function requestWith(setCookie: string) {
+function requestWith(...cookies: Array<string>) {
 	return new Request('https://example.com/account', {
-		headers: { Cookie: setCookie.split(';')[0]! },
+		headers: {
+			Cookie: cookies.map((cookie) => cookie.split(';')[0]).join('; '),
+		},
 	})
 }
 
@@ -103,9 +108,9 @@ test('a lost switch response cannot leave an inactive cookie signed in or renew 
 		expect(response.headers.has('Set-Cookie')).toBe(false)
 	}
 	// Only a sign-in page opened after the interruption offers a fresh attempt.
-	expect(await endBrowserAccountActivation(requestWith(original), env)).toBe(
-		'stale',
-	)
+	expect(
+		(await endBrowserAccountActivation(requestWith(original), env)).status,
+	).toBe('stale')
 	const retry = await retryInterruptedAccountChange(requestWith(original), env)
 	expect(retry).toBeTruthy()
 	const retryRequest = () =>
@@ -113,10 +118,143 @@ test('a lost switch response cannot leave an inactive cookie signed in or renew 
 			headers: { Cookie: original.split(';')[0] + '; ' + retry!.split(';')[0] },
 		})
 	expect((await loadResolvedRequestAuth(retryRequest(), env)).user).toBeNull()
-	expect(await endBrowserAccountActivation(retryRequest(), env)).toBe('ended')
-	expect(await endBrowserAccountActivation(retryRequest(), env)).toBe('stale')
+	expect((await endBrowserAccountActivation(retryRequest(), env)).status).toBe(
+		'ended',
+	)
+	expect((await endBrowserAccountActivation(retryRequest(), env)).status).toBe(
+		'stale',
+	)
 	// An explicit selection from the saved accounts still starts a new visit.
 	expect(await isSignedIn(await restoreAuthCookie(account, true))).toBe(true)
+})
+
+test('a session read that finishes after account replacement cannot rewrite the active visit', async () => {
+	const original = await createAuthCookie(
+		{ ...session, rememberMe: true },
+		true,
+		Date.now() - 15 * dayMs,
+	)
+	const response = await createSessionHandler(env)({
+		request: requestWith(original),
+	})
+	expect(await response.json()).toMatchObject({ ok: true })
+	const late = response.headers.get('Set-Cookie')!
+	expect(late).toMatch(/^__Host-kody_session_renewal=/)
+	const replacement = (await replaceBrowserSession(
+		requestWith(original),
+		env,
+		session,
+	))![0]!
+	const next = await readParsedAuthSession(requestWith(replacement))
+	for (const cookies of [
+		[replacement, late],
+		[late, replacement],
+	]) {
+		const request = requestWith(...cookies)
+		expect((await readParsedAuthSession(request))?.sessionId).toBe(
+			next?.sessionId,
+		)
+		expect((await loadResolvedRequestAuth(request, env)).user?.email).toBe(
+			email,
+		)
+	}
+	expect(
+		(await loadResolvedRequestAuth(requestWith(late), env)).user,
+	).toBeNull()
+})
+
+test('a repeated recovery retires only the superseded visit and survives delayed responses', async () => {
+	const original = await createAuthCookie(session, true)
+	const lost = (await replaceBrowserSession(
+		requestWith(original),
+		env,
+		session,
+	))![0]!
+	const firstRetry = (await retryInterruptedAccountChange(
+		requestWith(original),
+		env,
+	))!
+	const firstRequest = () => requestWith(original, firstRetry)
+	const retry = (await replaceBrowserSession(firstRequest(), env, session))![0]!
+	expect(await replaceBrowserSession(firstRequest(), env, session)).toBeNull()
+	const nextRetry = (await retryInterruptedAccountChange(
+		requestWith(original),
+		env,
+	))!
+	const recovered = (await replaceBrowserSession(
+		requestWith(original, nextRetry),
+		env,
+		session,
+	))![0]!
+	for (const stale of [original, lost, retry]) {
+		const resolved = await loadResolvedRequestAuth(requestWith(stale), env)
+		expect(resolved.user).toBeNull()
+		expect(resolved.setCookie).toBeUndefined()
+	}
+	const delivered = requestWith(lost, recovered, retry)
+	expect((await loadResolvedRequestAuth(delivered, env)).user?.email).toBe(
+		email,
+	)
+	const current = await readParsedAuthSession(requestWith(recovered))
+	expect((await readParsedAuthSession(delivered))?.sessionId).toBe(
+		current?.sessionId,
+	)
+	const cleared = await clearPreviousAuthCookies(delivered)
+	expect(cleared.map((cookie) => cookie.split('=')[0]).sort()).toEqual([
+		'__Host-kody_session',
+		'__Host-kody_session_retry_1',
+		'__Host-kody_session_retry_2',
+	])
+	expect(cleared.every((cookie) => cookie.includes('Max-Age=0'))).toBe(true)
+	const next = (await replaceBrowserSession(delivered, env, session))![0]!
+	expect(next).toMatch(/^__Host-kody_session_retry_2=/)
+	const staleRetry = (await retryInterruptedAccountChange(
+		requestWith(original),
+		env,
+	))!
+	expect(
+		await replaceBrowserSession(
+			requestWith(original, staleRetry),
+			env,
+			session,
+		),
+	).toBeNull()
+	expect(await isSignedIn(next)).toBe(true)
+})
+
+test('a rolling renewal can outlive its original cookie, including after recovery', async () => {
+	const now = Date.now()
+	const remembered = { ...session, rememberMe: true }
+	const original = await createAuthCookie(
+		remembered,
+		true,
+		now - 15 * dayMs,
+		undefined,
+		undefined,
+		2,
+	)
+	const renewed = (await readParsedAuthSession(requestWith(original), now))!
+		.setCookie!
+	expect(renewed).toMatch(/^__Host-kody_session_retry_2_renewal=/)
+	const remaining = requestWith(renewed)
+	expect(await isSignedIn(renewed)).toBe(true)
+	expect(await destroyAuthCookie(remaining)).toMatch(
+		/^__Host-kody_session_retry_2_renewal=.*Max-Age=0/,
+	)
+	expect(
+		await readParsedAuthSession(
+			requestWith(renewed.replace('_retry_2', '_retry_3')),
+		),
+	).toBeNull()
+	const replacement = await replaceBrowserSession(remaining, env, session)
+	expect(replacement![0]).toMatch(/^__Host-kody_session_retry_2=/)
+	expect(replacement![1]).toMatch(
+		/^__Host-kody_session_retry_2_renewal=.*Max-Age=0/,
+	)
+	const retired = await loadResolvedRequestAuth(requestWith(renewed), env)
+	expect(retired.user).toBeNull()
+	expect(retired.setCookie).toBeUndefined()
+	expect(await isSignedIn(replacement![0]!)).toBe(true)
 })
 
 test('remember-me renewal keeps the restored activation and sign-out revokes renewed copies', async () => {
@@ -139,6 +277,9 @@ test('remember-me renewal keeps the restored activation and sign-out revokes ren
 	expect(parsed?.activationId).toBeTruthy()
 	expect(renewedParsed?.activationId).toBe(parsed?.activationId)
 	expect(renewedParsed?.issuedAt).toBe(now)
+	expect(
+		await readParsedAuthSession(requestWith(original, renewed), now),
+	).toEqual(renewedParsed)
 
 	await revokeRequestAuthSession(requestWith(original), env)
 

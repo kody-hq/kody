@@ -3419,14 +3419,20 @@ test('website authorization binds org to the document query rather than the RPC 
 	expect(completion).not.toHaveBeenCalled()
 })
 
-test.each(['organization', 'scope'])(
-	'an inline login keeps its replacement session on an invalid %s',
+test.each(['organization', 'scope', 'completion'])(
+	'an inline login keeps its replacement session after an authorization failure during %s',
 	async (failure) => {
 		const email = `inline-${crypto.randomUUID()}@example.test`
 		await seedWorkerUser(email)
 		const scope = failure === 'scope' ? 'unsupported' : 'profile'
+		const completeAuthorization = completingWith(
+			'https://example.com/callback?code=unused',
+		)
+		if (failure === 'completion')
+			completeAuthorization.mockRejectedValueOnce(new Error('Grant failed'))
 		const bindings = createEnv(
 			createHelpers({
+				completeAuthorization,
 				parseAuthRequest: async () => ({ ...baseAuthRequest, scope: [scope] }),
 			}),
 			env.APP_DB,
@@ -3455,6 +3461,12 @@ test.each(['organization', 'scope'])(
 			expect(new URL(result.data.redirectTo!).searchParams.get('error')).toBe(
 				'invalid_request',
 			)
+		} else if (failure === 'completion') {
+			expect(completeAuthorization).toHaveBeenCalledOnce()
+			expect(result.status).toBe(500)
+			expect(result.data.code).toBe('server_error')
+			expect(result.data.redirectTo).toBeUndefined()
+			expect(result.data.error).not.toContain('Grant failed')
 		} else expect(result.data.error).toContain('Unsupported scopes')
 		const cookies = result.headers.getSetCookie()
 		const replacement = cookies.find((cookie) =>

@@ -4,7 +4,8 @@ import {
 	type AccountPickerRow,
 } from '#universal/account-switching.ts'
 import {
-	destroyAuthCookie,
+	clearPreviousAuthCookies,
+	createAuthSessionId,
 	getAuthSessionExpiresAtMs,
 	getAuthSessionId,
 	isAuthSessionExpired,
@@ -251,12 +252,21 @@ async function publishBrowserAccountSwitch(
 			entry.stableUserId !== current?.stableUserId &&
 			users.has(entry.stableUserId),
 	)
-	const cookies = [
+	const activationId = createAuthSessionId()
+	const result = await endBrowserAccountActivation(request, env, {
+		includePicker: true,
+		replacement: { personId: target.stableUserId, activationId },
+	})
+	if (result.status === 'stale') return 'stale'
+	return [
 		await restoreAuthCookie(
 			{ ...target, email: user.email },
 			isSecureRequest(request),
 			now,
+			activationId,
+			result.generation,
 		),
+		...(await clearPreviousAuthCookies(request, result.generation)),
 		await writeBackgroundAccounts(
 			request,
 			env.COOKIE_SECRET,
@@ -264,13 +274,6 @@ async function publishBrowserAccountSwitch(
 		),
 		await clearAddAccountIntent(request, env.COOKIE_SECRET),
 	]
-	if (
-		(await endBrowserAccountActivation(request, env, {
-			includePicker: true,
-		})) === 'stale'
-	)
-		return 'stale'
-	return cookies
 }
 
 export async function switchToHintedBrowserAccount(
@@ -360,15 +363,6 @@ export async function signOutBrowserAccount(
 	requireExpectedActor(current, expectedActor)
 	const stored = await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const background = all ? [] : stored
-	// Signing out can promote a saved account. It competes with any other
-	// switch in this browser for the right to publish replacement cookies.
-	const result = await endBrowserAccountActivation(request, env, {
-		includePicker: true,
-		signOut: [...(current ? [current] : []), ...(all ? stored : [])].map(
-			sessionKey,
-		),
-	})
-	if (result === 'stale') throw new Error(browserAccountChangedMessage)
 	const users = await loadAccountUsers(env, background)
 	const remaining = background
 		.filter(
@@ -377,31 +371,54 @@ export async function signOutBrowserAccount(
 				users.has(entry.stableUserId),
 		)
 		.sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+	let promoted: BackgroundAccount | undefined
 	for (const entry of remaining) {
 		const user = users.get(entry.stableUserId)
 		if (user && (await canActivate(env, entry, user))) {
-			return {
-				location: '/account',
-				cookies: [
-					await restoreAuthCookie(
-						{ ...entry, email: user.email },
-						isSecureRequest(request),
-					),
-					await writeBackgroundAccounts(
-						request,
-						env.COOKIE_SECRET,
-						remaining.filter((account) => account !== entry),
-					),
-					await clearAddAccountIntent(request, env.COOKIE_SECRET),
-				],
-			}
+			promoted = { ...entry, email: user.email }
+			break
 		}
 	}
+	// Signing out can promote a saved account. Record that visit alongside
+	// the sign-outs so a retry can retire it if this response goes missing.
+	const activationId = createAuthSessionId()
+	const result = await endBrowserAccountActivation(request, env, {
+		includePicker: true,
+		signOut: [...(current ? [current] : []), ...(all ? stored : [])].map(
+			sessionKey,
+		),
+		replacement: promoted
+			? { personId: promoted.stableUserId, activationId }
+			: undefined,
+	})
+	if (result.status === 'stale') throw new Error(browserAccountChangedMessage)
+	const cookies = await clearPreviousAuthCookies(
+		request,
+		promoted ? result.generation : undefined,
+	)
+	if (promoted)
+		cookies.unshift(
+			await restoreAuthCookie(
+				promoted,
+				isSecureRequest(request),
+				Date.now(),
+				activationId,
+				result.generation,
+			),
+		)
 	return {
-		location: '/login',
+		location: promoted ? '/account' : '/login',
 		cookies: [
-			await destroyAuthCookie(isSecureRequest(request)),
-			await writeBackgroundAccounts(request, env.COOKIE_SECRET, []),
+			...cookies,
+			await writeBackgroundAccounts(
+				request,
+				env.COOKIE_SECRET,
+				promoted
+					? remaining.filter(
+							(account) => account.stableUserId !== promoted.stableUserId,
+						)
+					: [],
+			),
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		],
 	}

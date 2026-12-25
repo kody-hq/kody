@@ -64,6 +64,7 @@ beforeEach(async () => {
 	for (const name of [
 		'0396-revoked-auth-sessions.sql',
 		'0463-desktop-package-app-grants.sql',
+		'0507-browser-account-recovery.sql',
 	])
 		db.exec(
 			readFileSync(
@@ -338,11 +339,9 @@ test('package-app handoff issues a nonrenewable cookie in the same revocation fa
 
 test('sign-out of the source session invalidates an unredeemed helper grant', async () => {
 	const grant = await issuePackageGrant()
-	db.prepare('INSERT INTO revoked_auth_sessions VALUES (?, ?, ?)').run(
-		grant.personId,
-		grant.sid,
-		Date.now() + 60_000,
-	)
+	db.prepare(
+		'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
+	).run(grant.personId, grant.sid, Date.now() + 60_000)
 	expect(
 		(await redeem({ kind: 'package-app-session', code: grant.code, verifier }))
 			.status,
