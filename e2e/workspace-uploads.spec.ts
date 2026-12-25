@@ -178,3 +178,64 @@ test('a text file over the limit says what happened and what to do, and is not s
 		page.getByRole('button', { name: 'Retry', exact: true }),
 	).toHaveCount(0)
 })
+
+test('a failed upload says why in plain words and can be cleared', async ({
+	page,
+}) => {
+	await page.route('https://uploads.test/api/upload', (route) =>
+		route.request().postDataJSON().input.name === 'offline.txt'
+			? route.abort('internetdisconnected')
+			: route.fulfill({
+					json: {
+						ok: false,
+						message:
+							'This workspace has reached its included file storage limit.',
+					},
+				}),
+	)
+	await page.goto('https://uploads.test/')
+	await page.getByLabel('Choose files').setInputFiles([
+		{ name: 'offline.txt', mimeType: 'text/plain', buffer: Buffer.from('a') },
+		{ name: 'full.txt', mimeType: 'text/plain', buffer: Buffer.from('b') },
+		{
+			name: 'huge.bin',
+			mimeType: 'application/octet-stream',
+			buffer: Buffer.alloc(16 * 1024 * 1024 + 1),
+		},
+	])
+	const uploads = page.getByRole('region', { name: 'Uploads', exact: true })
+	await expect(uploads.getByText('3 uploads failed')).toBeVisible()
+	await expect(uploads).toContainText(
+		'Could not upload. Check your connection and try again.',
+	)
+	await expect(uploads).not.toContainText('Failed to fetch')
+	await expect(uploads).toContainText(
+		'This workspace has reached its included file storage limit.',
+	)
+	await expect(uploads).toContainText('Files can be at most 16 MiB.')
+	// The oversized file cannot be retried, so Clear is its way out.
+	await expect(uploads.getByRole('button', { name: 'Retry' })).toHaveCount(2)
+	await uploads.getByRole('button', { name: 'Clear', exact: true }).click()
+	await expect(uploads).not.toBeVisible()
+})
+
+test('the cancel control is large enough to tap', async ({ page }) => {
+	let release: () => void = () => {}
+	const hold = new Promise<void>((resolve) => (release = resolve))
+	await page.route('https://uploads.test/api/upload', async (route) => {
+		await hold
+		await route.fulfill({ json: { ok: true } })
+	})
+	await page.goto('https://uploads.test/')
+	await page
+		.getByLabel('Choose files')
+		.setInputFiles([
+			{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') },
+		])
+	const box = await page
+		.getByRole('button', { name: 'Cancel a.txt' })
+		.boundingBox()
+	expect(box!.width).toBeGreaterThanOrEqual(32)
+	expect(box!.height).toBeGreaterThanOrEqual(32)
+	release()
+})
