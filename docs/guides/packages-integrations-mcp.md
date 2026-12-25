@@ -35,14 +35,15 @@ workspace and select a service under **Tools hosted by providers**. For your
 personal workspace, open [Integrations](/account/integrations) or use a provider
 link below. Switching workspaces during setup clears the provider details.
 
-Check the workspace in the heading, the server address and the permissions
-before you choose **Add server**. Sign in on the provider’s page. You don’t need
-a bearer token or a developer account.
+Check the workspace in the heading and the server address, then choose **Add
+server**. These providers support sign-in without a bearer token or a developer
+account.
 
 By default, tools are available to packages and agents in this workspace. To
 limit access, choose specific packages under **Usage** and save before you
-authorize. Select **Authorize** and review the provider’s permissions. Cancel if
-the requested access is broader than you want.
+authorize. Select **Authorize** for the server, sign in on the provider’s page
+and review the requested permissions. Cancel if the requested access is broader
+than you want.
 
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.
@@ -96,10 +97,10 @@ the prefilled address and leave the bearer token empty.
   prefixes, so include the full path. Choose **Limited access** for read-only
   lookups and confirm the summary shows zero writes.
 
-If the server is already connected, manage it in
-[MCP servers](/account/mcp-servers). You can
-[restrict it to a saved package](./locked-mcp-server.md). If a package needs
-direct API access through `credential(key).fetch`, use
+To manage a team server, open **MCP servers** in the team workspace. For a
+personal server, open [MCP servers](/account/mcp-servers) in your personal
+workspace. You can [restrict it to a saved package](./locked-mcp-server.md). If
+a package needs direct API access through `credential(key).fetch`, use
 [an OAuth connection](./oauth.md) or the credential the package requests.
 
 ## One example that uses all three
