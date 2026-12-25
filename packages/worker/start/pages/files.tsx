@@ -57,6 +57,7 @@ import {
 	workspaceFileAncestors,
 } from './workspace-breadcrumbs.tsx'
 import { WorkspaceStorageControls } from './workspace-storage-controls.tsx'
+import { WorkspaceFileMessage } from './workspace-file-message.tsx'
 import { WorkspaceGallery } from './workspace-gallery.tsx'
 import {
 	WorkspaceFileBrowser,
@@ -374,6 +375,9 @@ export function FilesPage({
 			}
 		/>
 	)
+	const openStorage = data.canManageStorage
+		? () => setStorageOpen(true)
+		: undefined
 	const selected = data.selected
 	const canCreateIn = (id?: string) =>
 		id
@@ -1931,7 +1935,13 @@ export function FilesPage({
 						event.target.value = ''
 					}}
 				/>
-				{message && !selected && !creating && <p role="status">{message}</p>}
+				{message && !selected && !creating && (
+					<WorkspaceFileMessage
+						message={message}
+						onOpenStorage={openStorage}
+						inset
+					/>
+				)}
 				{storageOpen && (
 					<FileStorageSettings
 						orgSlug={data.orgSlug}
@@ -2829,7 +2839,13 @@ export function FilesPage({
 												)}
 										</WorkspaceHeader>
 									</div>
-									{message && <p role="status">{message}</p>}
+									{message && (
+										<WorkspaceFileMessage
+											message={message}
+											onOpenStorage={openStorage}
+											inset={fullMediaPreview}
+										/>
+									)}
 									{historyOpen && selected && (
 										<section
 											aria-label="Version history"
