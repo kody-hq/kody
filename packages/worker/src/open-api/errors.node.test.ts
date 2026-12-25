@@ -627,6 +627,34 @@ test('toApiError reports a profile denial as profile_grant, not insufficient_sco
 	).toMatchObject({ status: 403, code: 'profile_inactive' })
 })
 
+test('toApiError keeps RPC-rebuilt AuthorizationError as 403', () => {
+	const profileMessage =
+		'This version imports @acme/github, which the publishing profile cannot run.'
+	const rpcProfileDenial = Object.assign(new Error(profileMessage), {
+		name: 'AuthorizationError',
+		code: 'profile_grant',
+		permission: 'package:execute',
+	})
+	expect(toApiError(rpcProfileDenial)).toMatchObject({
+		status: 403,
+		code: 'profile_grant',
+		message: profileMessage,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_grant',
+		},
+	})
+
+	const rpcNameOnly = Object.assign(new Error(profileMessage), {
+		name: 'AuthorizationError',
+	})
+	expect(toApiError(rpcNameOnly)).toMatchObject({
+		status: 403,
+		code: 'insufficient_scope',
+		message: profileMessage,
+	})
+})
+
 test('toApiError maps a deletion refused by active writes to a retryable 409 naming the holders', () => {
 	const error = new AccountDeletionWritersActiveError(
 		1,

@@ -282,6 +282,41 @@ function reportTransientD1(
 	reportedTransientD1ApiErrors.add(apiError)
 }
 
+function readAuthorizationError(error: unknown): {
+	message: string
+	code?: string
+	permission?: string
+	mintScopes?: ReadonlyArray<string>
+} | null {
+	if (error instanceof AuthorizationError) {
+		return {
+			message: error.message,
+			code: error.code,
+			permission: error.permission,
+			...(error.mintScopes ? { mintScopes: error.mintScopes } : {}),
+		}
+	}
+	if (!(error instanceof Error) || error.name !== 'AuthorizationError') {
+		return null
+	}
+	const record = error as Error & {
+		code?: unknown
+		permission?: unknown
+		mintScopes?: unknown
+	}
+	return {
+		message: error.message,
+		...(typeof record.code === 'string' ? { code: record.code } : {}),
+		...(typeof record.permission === 'string'
+			? { permission: record.permission }
+			: {}),
+		...(Array.isArray(record.mintScopes) &&
+		record.mintScopes.every((scope) => typeof scope === 'string')
+			? { mintScopes: record.mintScopes }
+			: {}),
+	}
+}
+
 /**
  * Map a thrown value to the public error envelope. Caller errors become
  * 400 (or 404 when they say something was not found, or 409 `conflict` with
@@ -362,25 +397,31 @@ export function toApiError(
 		}
 		return apiError
 	}
-	if (error instanceof AuthorizationError) {
-		if (error.code === 'unauthenticated') {
+	const authError = readAuthorizationError(error)
+	if (authError) {
+		if (authError.code === 'unauthenticated') {
 			return new ApiError({
 				status: 401,
 				code: 'unauthorized',
-				message: error.message,
+				message: authError.message,
 				cause: error,
 			})
 		}
 		// The token's scopes passed; the profile chain denied. A new token
 		// cannot help, so this is not `insufficient_scope`.
-		if (error.code === 'profile_grant' || error.code === 'profile_inactive') {
+		if (
+			authError.code === 'profile_grant' ||
+			authError.code === 'profile_inactive'
+		) {
 			return new ApiError({
 				status: 403,
-				code: error.code,
-				message: error.message,
+				code: authError.code,
+				message: authError.message,
 				details: {
-					required_permission: error.permission,
-					denial: error.code,
+					...(authError.permission
+						? { required_permission: authError.permission }
+						: {}),
+					denial: authError.code,
 				},
 				cause: error,
 			})
@@ -388,17 +429,30 @@ export function toApiError(
 		return new ApiError({
 			status: 403,
 			code: 'insufficient_scope',
-			message: error.message,
-			details: {
-				required_permission: error.permission,
-				denial: error.code,
-				...(error.mintScopes
-					? { required_scope: error.permission, mint_scopes: error.mintScopes }
-					: {}),
-			},
-			headers: {
-				'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${error.permission}"`,
-			},
+			message: authError.message,
+			...(authError.permission || authError.code || authError.mintScopes
+				? {
+						details: {
+							...(authError.permission
+								? { required_permission: authError.permission }
+								: {}),
+							...(authError.code ? { denial: authError.code } : {}),
+							...(authError.mintScopes && authError.permission
+								? {
+										required_scope: authError.permission,
+										mint_scopes: authError.mintScopes,
+									}
+								: {}),
+						},
+					}
+				: {}),
+			...(authError.permission
+				? {
+						headers: {
+							'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${authError.permission}"`,
+						},
+					}
+				: {}),
 			cause: error,
 		})
 	}
