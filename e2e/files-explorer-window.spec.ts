@@ -13,6 +13,8 @@ import { createMemoryHistory, createRootRouteWithContext, createRoute, createRou
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { FilesPage } from './packages/worker/start/pages/files.tsx'
 import { WorkspaceUploads } from './packages/worker/start/components/workspace-uploads.tsx'
+import { SidebarPreferencesProvider } from './packages/worker/start/components/sidebar-preferences.tsx'
+import { parseSidebarPreferences } from './packages/worker/universal/sidebar-preferences.ts'
 const params = new URLSearchParams(location.search)
 const access = { comment: true, write: true, delete: true, manage_access: true }
 const at = '2026-07-04T12:45:00.000Z'
@@ -36,16 +38,16 @@ function Page() {
 		enabled: true, files, trashed: [], embeds: [], can_create: true, writes_enabled: true, canManageStorage: true,
 		collaborationEnabled: false, personId: 'person', orgSlug: 'acme', head: {},
 		storage: { usedBytes: 1, includedBytes: 1e9, external: false },
-		selected: { file: { ...selected, content: 'Hello', encoding: 'utf8' }, access },
+		selected: selected && { file: { ...selected, content: 'Hello', encoding: 'utf8' }, access },
 	}} />
 }
 async function app() {
 	const queryClient = new QueryClient()
 	const root = createRootRouteWithContext()({})
 	const page = createRoute({ getParentRoute: () => root, path: '/@{$orgSlug}/-/files', validateSearch: (search) => search, beforeLoad: ({ location }) => ({ actorKey: 'actor', pageLocation: { href: location.href } }), component: Page })
-	const router = createRouter({ routeTree: root.addChildren([page]), context: { queryClient }, history: createMemoryHistory({ initialEntries: ['/@acme/-/files?file=' + params.get('open')] }) })
+	const router = createRouter({ routeTree: root.addChildren([page]), context: { queryClient }, history: createMemoryHistory({ initialEntries: ['/@acme/-/files' + (params.has('open') ? '?file=' + params.get('open') : '')] }) })
 	await router.load()
-	return <QueryClientProvider client={queryClient}><RouterProvider router={router} InnerWrap={({ children }) => <WorkspaceUploads>{children}</WorkspaceUploads>} /></QueryClientProvider>
+	return <QueryClientProvider client={queryClient}><RouterProvider router={router} InnerWrap={({ children }) => <SidebarPreferencesProvider value={parseSidebarPreferences(document.cookie)}><WorkspaceUploads>{children}</WorkspaceUploads></SidebarPreferencesProvider>} /></QueryClientProvider>
 }
 const container = document.getElementById('root')
 if (params.has('hydrate')) {
@@ -102,7 +104,7 @@ test.beforeAll(async () => {
 	script = result.outputFiles[0]!.text
 })
 
-async function openWorkspace(page: Page, query: string) {
+async function openPage(page: Page, query: string) {
 	await page.route('https://files.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -114,6 +116,10 @@ async function openWorkspace(page: Page, query: string) {
 		),
 	)
 	await page.goto(`https://files.test/?${query}`)
+}
+
+async function openWorkspace(page: Page, query: string) {
+	await openPage(page, query)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
 	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
 	return {
@@ -269,6 +275,49 @@ test('a large workspace hydrates its server rows in place', async ({
 	expect(await rows.count()).toBeLessThan(80)
 	await expect(explorer.getByRole('list')).toHaveCount(1)
 })
+
+// The saved view is in the cookie, so the server renders the browser itself.
+for (const view of ['columns', 'icons', 'list', 'gallery'])
+	test(`the ${view} view hydrates its server items in place`, async ({
+		page,
+	}) => {
+		await page.context().addCookies([
+			{
+				name: 'kody-sidebar',
+				url: 'https://files.test/',
+				value: encodeURIComponent(
+					JSON.stringify({
+						files: {
+							view,
+							thumbnailSize: 132,
+							columnWidth: 220,
+							columnWidths: [],
+						},
+						viewport: 1920,
+					}),
+				),
+			},
+		])
+		await page.setViewportSize({ width: 1920, height: 900 })
+		await openPage(page, 'files=2000&hydrate')
+		const items = page.locator('[data-browser-item], tbody tr')
+		await expect(items.first()).toBeVisible()
+		// The first measure replaces the server window with the real one.
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() =>
+						document.querySelector(
+							'[data-virtual-collection], [aria-label="Gallery filmstrip"], [aria-label="Workspace items rows"]',
+						)?.clientHeight,
+				),
+			)
+			.toBeGreaterThan(0)
+		await page.evaluate(() => new Promise(requestAnimationFrame))
+		expect(
+			await page.evaluate(() => Reflect.get(window, 'hydrationErrors')),
+		).toEqual([])
+	})
 
 test('an ordinary workspace renders every row', async ({ page }) => {
 	const { explorer, rows } = await openWorkspace(page, 'files=300&open=item-1')

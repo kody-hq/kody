@@ -33,6 +33,7 @@ import {
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { serverWindow } from '../components/virtual-collection.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
 	ContextMenuButton,
@@ -789,7 +790,7 @@ export function RecordTable(props: RecordTableProps) {
 			estimateSize: () => (props.dense ? 38 : 48),
 			getItemKey: (index) => rows[index]!.id,
 			overscan: 8,
-			initialRect: { width: 1000, height: 600 },
+			initialRect: serverWindow,
 			rangeExtractor: (range) =>
 				[
 					...new Set([
