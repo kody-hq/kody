@@ -5003,7 +5003,9 @@ function FilePreview({
 		)
 	if (mediaType === 'text/csv') return <CsvPreview content={content} />
 	if (
-		(mediaType === 'text/markdown' || mediaType === 'text/plain') &&
+		(mediaType === 'text/markdown' ||
+			mediaType === 'text/plain' ||
+			mediaType === 'text/html') &&
 		!content.trim()
 	)
 		return <WorkspaceFileStatus message="This file is empty." />
