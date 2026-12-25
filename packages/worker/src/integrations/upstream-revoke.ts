@@ -46,7 +46,7 @@ function tokenHost(tokenUrl: string): string | null {
 	}
 }
 
-export function isGithubOauthApp(app: UpstreamRevokeApp): boolean {
+function isGithubOauthApp(app: UpstreamRevokeApp): boolean {
 	return (
 		app.provider?.toLowerCase() === 'github' ||
 		tokenHost(app.tokenUrl) === 'github.com'
