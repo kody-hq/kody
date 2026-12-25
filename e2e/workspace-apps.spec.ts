@@ -6,6 +6,12 @@ import {
 } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import {
+	buildAuthorizePath,
+	callbackRedirectUri,
+	createCodeVerifier,
+	registerPublicClient,
+} from './oauth-authorize-fixtures.ts'
+import {
 	expect,
 	test,
 	waitForClientHydration,
@@ -262,16 +268,8 @@ test('a plain login closes the previous app while the new account waits for veri
 	}
 })
 
-test('signing out in another tab closes both active and hidden apps before the next account signs in', async ({
-	page,
-	login,
-	seedE2eUser,
-}) => {
-	const id = randomUUID().slice(0, 8)
-	const first = await seedE2eUser({ username: 'apps-a-' + id })
-	const second = await seedE2eUser({ username: 'apps-b-' + id })
-	await login({ ...first, mode: 'login' })
-	const grid = await hostedApps(page, first.username)
+async function openActiveAndHiddenApps(page: Page, username: string) {
+	const grid = await hostedApps(page, username)
 	await page
 		.getByRole('navigation', { name: 'Workspace sections' })
 		.getByRole('link', { name: 'Apps', exact: true })
@@ -289,6 +287,98 @@ test('signing out in another tab closes both active and hidden apps before the n
 		.frames()
 		.filter((frame) => frame.url().includes('__kody_embed=1'))
 	expect(frames).toHaveLength(2)
+	return frames
+}
+
+test('an inline OAuth sign-in closes active and hidden apps without another Kody page', async ({
+	page,
+	request,
+	login,
+	seedE2eUser,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const first = await seedE2eUser({ username: 'apps-owner-' + id })
+	const second = await seedE2eUser({ username: 'apps-next-' + id })
+	await login({ ...first, mode: 'login' })
+	const frames = await openActiveAndHiddenApps(page, first.username)
+	const authorize = buildAuthorizePath({
+		clientId: await registerPublicClient(request, 'Workspace apps test'),
+		verifier: createCodeVerifier(),
+		state: id,
+		prompt: 'login',
+	})
+	const other = await page.context().newPage()
+	try {
+		// Before hydration the browser must not be able to send the credentials
+		// directly and leave Kody without notifying its other tabs.
+		await other.route('**/*', (route) =>
+			route.request().resourceType() === 'script'
+				? route.abort()
+				: route.continue(),
+		)
+		await other.goto(authorize)
+		const email = other.locator('input[name="email"]')
+		const password = other.locator('input[name="password"]')
+		const submit = other.getByTestId('oauth-authorize-approve')
+		await expect(email).toBeDisabled()
+		await expect(password).toBeDisabled()
+		await expect(submit).toBeDisabled()
+		expect(frames.every((frame) => !frame.isDetached())).toBe(true)
+		await other.unroute('**/*')
+
+		// End on the client origin. No subsequent Kody document can announce
+		// the account change on behalf of the consent page.
+		await other.route(callbackRedirectUri + '**', (route) =>
+			route.fulfill({ contentType: 'text/html', body: '<h1>Connected</h1>' }),
+		)
+		await other.reload()
+		await waitForClientHydration(other)
+		await email.fill(second.email)
+		await password.fill(second.password)
+		const navigations: Array<string> = []
+		other.on('request', (outgoing) => {
+			if (
+				!outgoing.isNavigationRequest() ||
+				outgoing.frame() !== other.mainFrame()
+			)
+				return
+			const { origin, pathname } = new URL(outgoing.url())
+			navigations.push(outgoing.method() + ' ' + origin + pathname)
+		})
+		await submit.click()
+		await expect(other).toHaveURL(
+			(url) =>
+				url.href.startsWith(callbackRedirectUri + '?') &&
+				url.searchParams.has('code') &&
+				url.searchParams.get('state') === id,
+		)
+		await expect(
+			other.getByRole('heading', { name: 'Connected' }),
+		).toBeVisible()
+		expect(navigations).toEqual(['GET ' + callbackRedirectUri])
+		await expect
+			.poll(() => frames.every((frame) => frame.isDetached()))
+			.toBe(true)
+		await expect(page.locator('iframe[src*="__kody_embed"]')).toHaveCount(0)
+		await page.goto('/account')
+		await expect(page.getByTestId('account-username')).toContainText(
+			second.username,
+		)
+	} finally {
+		await other.close()
+	}
+})
+
+test('signing out in another tab closes both active and hidden apps before the next account signs in', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const first = await seedE2eUser({ username: 'apps-a-' + id })
+	const second = await seedE2eUser({ username: 'apps-b-' + id })
+	await login({ ...first, mode: 'login' })
+	const frames = await openActiveAndHiddenApps(page, first.username)
 	const other = await page.context().newPage()
 	try {
 		await other.goto('/account')
