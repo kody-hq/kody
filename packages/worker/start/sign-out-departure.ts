@@ -30,8 +30,9 @@ export async function leaveAfterSignOut(
 	// A running upload or unsaved file asks before the page unloads. The person
 	// may stay, so the page's calls have to settle once the prompt closes.
 	window.addEventListener('beforeunload', (event) => {
-		if (!event.defaultPrevented) return
 		setTimeout(() => {
+			// Checked here because a later listener may be the one that asks.
+			if (!event.defaultPrevented) return
 			const calls = held ?? []
 			held = null
 			for (const release of calls) release()
