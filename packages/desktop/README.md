@@ -28,8 +28,10 @@ In **Account > Notifications**, turn on **Notifications on this Mac**. The App
 column applies to enabled Macs and phones. Use the conversation bell for
 mentions, every message, or mute. In Kody, an alert opens as a toast with a
 quick reply for Chat. Switch apps or close the last window to receive macOS
-notifications instead. Allow Kody in System Settings > Notifications to see
-banners or hear sounds. The Dock badge counts unread Chat alerts.
+notifications instead. Use **Play a sound in Notification Center** to choose
+whether native notifications request a sound on this Mac. Allow Kody in System
+Settings > Notifications to see banners or hear sounds. The Dock badge counts
+unread Chat alerts.
 
 **File > Open Kody at Login** starts Kody hidden. **Run in background** also
 hides the Dock icon. Quit stops Mac alerts until the next launch.

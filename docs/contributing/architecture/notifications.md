@@ -89,13 +89,19 @@ The Waiting page is not part of this system.
 The signed-in desktop shell connects to `/desktop-alerts` while this Mac is
 enabled. Turning on alerts registers an installation for the signed-in person.
 The server stores a hash of its random ID and checks it on every connection.
-Turning alerts off removes the registration and closes its sockets. Registration
-records consent. It does not verify the hardware. The per-person DesktopAlerts
-Durable Object offers one window a random ID, preferring the focused window. The
-window must fetch the alert with a fresh session for that person, then
-acknowledge it on the selected socket with the returned token. Offers expire
-after three seconds. No alert history, session tokens or message content are
-stored in the object.
+Turning alerts off removes the registration and closes its sockets.
+[Registration](../../../packages/worker/start/server/notification-settings.ts)
+records consent based on the authenticated person and desktop client headers; it
+does not verify the hardware. The per-person
+[`DesktopAlerts` Durable Object](../../../packages/worker/src/push/desktop-alerts.ts)
+sends a window a random offer ID and an idle-delivery flag, preferring a focused
+window. The
+[claim endpoint](../../../packages/worker/start/server/notification-settings.ts)
+checks that the current website session belongs to the person before returning
+the alert and receipt token. The object accepts the receipt on the selected
+socket with the matching token. Offers expire after three seconds. Alert content
+and receipt tokens live in memory while an offer is pending; durable storage
+holds the enabled installation hashes.
 
 For Chat, a confirmed toast or native alert suppresses duplicate phone and
 browser pushes. After a minute of Mac inactivity, other enabled devices get
