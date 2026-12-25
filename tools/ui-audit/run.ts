@@ -391,7 +391,7 @@ async function main(argv = process.argv.slice(2)) {
 	const health = await fetch(`${origin}/health`).catch(() => null)
 	if (!health?.ok) {
 		throw new Error(
-			`No app at ${origin}. Start it with: npm run control-kody -- dev`,
+			`No app at ${origin}. Start it with: pnpm run control-kody -- dev`,
 		)
 	}
 	if (values.seed) runTool(['tools/seed-scale-data.ts'])

@@ -9,7 +9,7 @@ import { webhookDispatchQueueName } from '#worker/webhooks/dispatch-queue-names.
 /**
  * Every source queue `handleQueueBatch` (queue-handler.ts) routes, by its
  * production name. The handler's switch is exhaustive over these keys, and
- * `npm run queue-consumers:check` fails when a wrangler config declares a
+ * `pnpm run queue-consumers:check` fails when a wrangler config declares a
  * consumer that resolves to none of them (or to a dead-letter queue).
  * Import-free of handlers so the build-time check can load it in Node.
  */

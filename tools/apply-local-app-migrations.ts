@@ -191,7 +191,7 @@ function runNode(arguments_: ReadonlyArray<string>) {
 }
 
 function main() {
-	// `npm run dev` loads this file with `--env-file`. Create it here so a
+	// `pnpm run dev` loads this file with `--env-file`. Create it here so a
 	// fresh `migrate:local` has the file before Wrangler starts.
 	const envFile = ensureWorkerEnvFile()
 	if (envFile.created) {

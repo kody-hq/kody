@@ -112,7 +112,7 @@ const usageLines = [
 	'',
 	'Commands:',
 	'  doctor          Check Node, Playwright browser revision, hooks, installed deps, /health, and local APP_DB',
-	'  dev             Start or reuse the local origin (npm run dev:ensure)',
+	'  dev             Start or reuse the local origin (pnpm run dev:ensure)',
 	'  login           POST /auth and write a session cookie',
 	'  request         Authenticated HTTP as the current session',
 	'  preview         PR preview smoke (forwards flags to preview:manual-test)',
@@ -769,7 +769,7 @@ async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
 		ok: hooksOk,
 		detail: hooksOk
 			? `core.hooksPath=${deps.hooksPath}`
-			: 'git core.hooksPath is empty. Run npm run hooks:ensure.',
+			: 'git core.hooksPath is empty. Run pnpm run hooks:ensure.',
 	})
 
 	const inspectInstalledLockfile =
@@ -781,7 +781,7 @@ async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
 		const detail = error instanceof Error ? error.message : String(error)
 		installedLockfile = {
 			ok: false,
-			detail: `Could not inspect package-lock.json: ${detail}. Check that the file is readable and valid JSON.`,
+			detail: `Could not inspect pnpm-lock.yaml: ${detail}. Check that the file is readable and valid JSON.`,
 		}
 	}
 	checks.push({
@@ -873,7 +873,7 @@ async function runLocalAppDbCheck(
 			name: 'local-d1',
 			ok: true,
 			detail:
-				'local persist present; if login fails, run npm run migrate:local && node tools/seed-test-data.ts --local',
+				'local persist present; if login fails, run pnpm run migrate:local && node tools/seed-test-data.ts --local',
 		}
 	}
 	return {
@@ -1457,12 +1457,12 @@ export function defaultRoutesPath(root: string) {
 }
 
 /**
- * The `npm run control-kody -- request GET|HEAD ...` lines of a feature notes
+ * The `pnpm run control-kody -- request GET|HEAD ...` lines of a feature notes
  * file, as argv after `request`. Mutating methods are skipped: verify is safe
  * to run against any origin.
  */
 export function featureVerifyRequests(markdown: string) {
-	const prefix = 'npm run control-kody -- request '
+	const prefix = 'pnpm run control-kody -- request '
 	const checks: Array<Array<string>> = []
 	for (const raw of markdown.split('\n')) {
 		const line = raw.trim()
@@ -2100,7 +2100,7 @@ async function runCommand(options: ControlKodyOptions) {
 				: null
 			if (!feature) {
 				throw new ControlKodyError(
-					`verify needs a feature id${options.featureId ? ` (unknown: ${options.featureId})` : ''}. List them: npm run control-kody -- map`,
+					`verify needs a feature id${options.featureId ? ` (unknown: ${options.featureId})` : ''}. List them: pnpm run control-kody -- map`,
 				)
 			}
 			const notes = readFileSync(
@@ -2110,7 +2110,7 @@ async function runCommand(options: ControlKodyOptions) {
 			const checks = featureVerifyRequests(notes)
 			if (checks.length === 0) {
 				throw new ControlKodyError(
-					`${feature.file} has no \`npm run control-kody -- request GET ...\` lines to verify. Add one under Seed / reach.`,
+					`${feature.file} has no \`pnpm run control-kody -- request GET ...\` lines to verify. Add one under Seed / reach.`,
 				)
 			}
 			let failed = 0

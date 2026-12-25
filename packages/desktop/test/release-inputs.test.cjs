@@ -91,6 +91,23 @@ test('workspace exports resolve exact and wildcard subpaths', () => {
 
 // A minimal monorepo: desktop depends on the CLI, the CLI imports one shared
 // module, and the lockfile has electron plus an unrelated worker dependency.
+// Writes a fixture lockfile the way pnpm does: two-space block maps, quoted
+// keys where YAML needs them, and `{}` for an empty map.
+function lockYaml(value, indent = '') {
+	let out = ''
+	for (const [key, child] of Object.entries(value)) {
+		const name =
+			/^[\w@./-]+$/.test(key) && !key.startsWith('@') ? key : `'${key}'`
+		if (child && typeof child === 'object' && Object.keys(child).length) {
+			out += `${indent}${name}:\n${lockYaml(child, `${indent}  `)}`
+		} else {
+			const scalar = child && typeof child === 'object' ? '{}' : String(child)
+			out += `${indent}${name}: ${/^[\w.^~<>=@/:-]+$/.test(scalar) || scalar === '{}' ? scalar : `'${scalar}'`}\n`
+		}
+	}
+	return out
+}
+
 function fixtureRepo() {
 	const dir = mkdtempSync(join(tmpdir(), 'desktop-release-inputs-'))
 	const run = (...args) =>
@@ -101,53 +118,60 @@ function fixtureRepo() {
 			join(dir, file),
 			typeof content === 'string'
 				? content
-				: `${JSON.stringify(content, null, 2)}\n`,
+				: file.endsWith('.yaml')
+					? lockYaml(content)
+					: `${JSON.stringify(content, null, 2)}\n`,
 		)
 	}
-	const lock = (electron = '45.2.0', worker = '1.0.0') => ({
-		name: 'fixture',
-		lockfileVersion: 3,
-		packages: {
-			'': { workspaces: ['packages/*'] },
+	const dep = (version, specifier = version) => ({ specifier, version })
+	const lock = (electron = '45.2.0', worker = '1.0.0', patched = {}) => ({
+		lockfileVersion: '9.0',
+		patchedDependencies: patched,
+		importers: {
+			'.': {
+				devDependencies: {
+					'@kody-internal/shared': dep('link:packages/shared', 'workspace:*'),
+				},
+			},
 			'packages/desktop': {
-				name: '@kodycodes/desktop',
-				dependencies: { '@kodycodes/cli': 'file:../cli' },
-				devDependencies: { electron, 'electron-builder': '26.18.0' },
+				dependencies: {
+					'@kodycodes/cli': dep('link:../cli', 'workspace:*'),
+				},
+				devDependencies: {
+					electron: dep(electron),
+					'electron-builder': dep('26.18.0'),
+				},
 			},
-			'packages/cli': {
-				name: '@kodycodes/cli',
-				dependencies: { ignore: '^7' },
+			'packages/cli': { dependencies: { ignore: dep('7.0.5', '^7') } },
+			'packages/shared': {},
+			'packages/worker': { dependencies: { hono: dep(worker) } },
+		},
+		packages: {
+			[`electron@${electron}`]: {
+				resolution: { integrity: `sha512-electron-${electron}` },
 			},
-			'packages/shared': { name: '@kody-internal/shared' },
-			'packages/worker': { name: 'worker', dependencies: { hono: worker } },
-			'node_modules/@kodycodes/cli': { resolved: 'packages/cli', link: true },
-			'node_modules/@kody-internal/shared': {
-				resolved: 'packages/shared',
-				link: true,
+			'electron-builder@26.18.0': {
+				resolution: { integrity: 'sha512-electron-builder' },
 			},
-			'node_modules/electron': {
-				version: electron,
-				integrity: `sha512-electron-${electron}`,
-				dependencies: { 'electron-dep': '^1' },
+			'electron-dep@1.0.0': {
+				resolution: { integrity: 'sha512-electron-dep' },
 			},
-			'node_modules/electron-builder': {
-				version: '26.18.0',
-				integrity: 'sha512-electron-builder',
+			'ignore@7.0.5': { resolution: { integrity: 'sha512-ignore' } },
+			[`hono@${worker}`]: {
+				resolution: { integrity: `sha512-hono-${worker}` },
 			},
-			'node_modules/electron-dep': {
-				version: '1.0.0',
-				integrity: 'sha512-electron-dep',
-			},
-			'node_modules/ignore': { version: '7.0.5', integrity: 'sha512-ignore' },
-			'node_modules/hono': {
-				version: worker,
-				integrity: `sha512-hono-${worker}`,
-			},
+		},
+		snapshots: {
+			[`electron@${electron}`]: { dependencies: { 'electron-dep': '1.0.0' } },
+			'electron-builder@26.18.0': {},
+			'electron-dep@1.0.0': {},
+			'ignore@7.0.5': {},
+			[`hono@${worker}`]: {},
 		},
 	})
 	run('init', '--quiet')
 	write('package.json', { name: 'fixture', scripts: { a: 'a' } })
-	write('package-lock.json', lock())
+	write('pnpm-lock.yaml', lock())
 	write('.github/workflows/desktop-release.yml', 'name: Desktop release\n')
 	write('packages/desktop/package.json', { name: '@kodycodes/desktop' })
 	write('packages/desktop/main.cjs', "require('electron')\n")
@@ -271,9 +295,14 @@ test('fixture changes that ship nothing keep the fingerprint', () => {
 					'export const backup = 2\n',
 				),
 			'worker-only lockfile bump': () =>
-				repo.write('package-lock.json', repo.lock('45.2.0', '2.0.0')),
-			'patch for a worker-only package': () =>
-				repo.write('patches/hono+2.0.0.patch', 'diff\n'),
+				repo.write('pnpm-lock.yaml', repo.lock('45.2.0', '2.0.0')),
+			'patch for a worker-only package': () => {
+				repo.write('patches/hono+2.0.0.patch', 'diff\n')
+				repo.write(
+					'pnpm-lock.yaml',
+					repo.lock('45.2.0', '2.0.0', { 'hono@2.0.0': 'hono-patch' }),
+				)
+			},
 		}
 		for (const [name, edit] of Object.entries(edits)) {
 			edit()
@@ -299,9 +328,13 @@ test('fixture changes that ship change the fingerprint', () => {
 		const desktop = repo.commit('desktop shell')
 		repo.write('packages/cli/src/local.ts', 'export const local = 2\n')
 		const cli = repo.commit('cli')
-		repo.write('package-lock.json', repo.lock('45.3.0'))
+		repo.write('pnpm-lock.yaml', repo.lock('45.3.0'))
 		const electron = repo.commit('electron bump')
 		repo.write('patches/ignore+7.0.5.patch', 'diff\n')
+		repo.write(
+			'pnpm-lock.yaml',
+			repo.lock('45.3.0', '1.0.0', { 'ignore@7.0.5': 'ignore-patch' }),
+		)
 		const patched = repo.commit('patch a CLI dependency')
 		repo.write('packages/shared/package.json', {
 			name: '@kody-internal/shared',
@@ -437,91 +470,12 @@ test('anything unresolved releases instead of skipping', () => {
 })
 
 // Published desktop releases (previous source -> released source). Needs the
-// full kody-hq/kody history; shallow CI checkouts skip these.
-const history = [
-	// Lockfile + worker only.
-	[
-		'v0.1.93',
-		'ae944e0f4056291b7c6cdae30164f982a29b92ea',
-		'9eabb92002ed4a8d3865974df72996cb13e25afb',
-		'inputs-unchanged',
-	],
-	// Root package.json scripts only.
-	[
-		'v0.1.95',
-		'c1d763407b92b4f2816978be4d9784846a80a094',
-		'1a89bee48a526c6fa1dddb8e3166868393e63f17',
-		'inputs-unchanged',
-	],
-	// Backup-staging shared + worker. The CLI bundles the worker's publish
-	// builder, and these commits change dist/publish-builder.js, so it ships.
-	[
-		'v0.1.124',
-		'f3c7a8a290bc28a260a2e11377a6820b42ed71bf',
-		'dd9f383ed067c474dcccde477e5686c43b199e01',
-		'build-changed',
-	],
-	// CLI README only.
-	[
-		'v0.1.152',
-		'1980a3e84d5f298e0d7abe5fe198796c0f14fdc8',
-		'6f79ddced55b2487eb64563469d1477756b0ecdb',
-		'inputs-unchanged',
-	],
-	// desktop-release.yml, plus worker doc and description edits that the
-	// publish builder bundles but tree-shakes out: identical CLI build.
-	[
-		'v0.1.159',
-		'bdd4910117290505b64d8ba0bf721da3dbfb94f0',
-		'3e975271e53dee79c0eb27348e2d0a74f5b49897',
-		'build-unchanged',
-	],
-	// Desktop tests, plus worker edits the CLI build does not keep.
-	[
-		'v0.1.180',
-		'ea80a525e81c8189b18eef024c7097b4f87e93c8',
-		'0ad8186cb440ef045b757813c23f289e2ba2a00a',
-		'build-unchanged',
-	],
-	// shared public-urls.ts. At this source the CLI did not import it yet
-	// (#5277 added that import later); it reached the CLI only through the
-	// publish builder, which tree-shook the new functions out. The built CLI is
-	// identical, so this release shipped nothing new.
-	[
-		'v0.1.105',
-		'375882bff4cba1dc5b30ffa999a6b216dfe1e3d5',
-		'68c476ae335f469cda4508cdbeba178e5fe172a9',
-		'build-unchanged',
-	],
-	// CLI execution-context / daemon / help.
-	[
-		'v0.1.107',
-		'f4e0145cef957ca8f38a17a99ab88978f68c758a',
-		'058c24a5c1ff34be4648ae91c3434cc63ca20a2d',
-		'build-changed',
-	],
-	// shared storage-sql-statement.ts, which the CLI bundles.
-	[
-		'v0.1.118',
-		'd0078ad0575af39c67e8d7ff21620e9ab9fd200a',
-		'10e212f29433e44cc51af0d0abe2456f26dda8a8',
-		'build-changed',
-	],
-	// Desktop main.cjs, preload.cjs, window-navigation.cjs.
-	[
-		'v0.1.127',
-		'6b5485532694ecde1a296dc69f296593b51c8d0a',
-		'80ddeb20aa4875237111eb0bc823395aa242a8bf',
-		'inputs-changed',
-	],
-	// Desktop shell and package-app files.
-	[
-		'v0.1.166',
-		'676d2ec74fc404f1c712048118b19c909477c5fe',
-		'ae385a64b1d807ecedf317eb51f23c0761b4c67b',
-		'inputs-changed',
-	],
-]
+// full kody-hq/kody history; shallow CI checkouts skip these. Each entry is
+// [version, base sha, head sha, expected reason]. Releases from before the
+// pnpm migration fingerprint pnpm-lock.yaml, which this script no longer
+// reads, so the list starts again with pnpm-era releases.
+/** @type {Array<[string, string, string, string]>} */
+const history = []
 const hasHistory = history.every(([, base, head]) =>
 	[base, head].every(
 		(sha) =>

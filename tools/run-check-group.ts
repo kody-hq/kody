@@ -37,13 +37,15 @@ export const checkGroups = {
 		{ name: 'mermaid:check', tool: 'tools/check-mermaid-syntax.ts' },
 	],
 	deps: [
-		{ name: 'lockfile:check', tool: 'tools/check-lockfile-peer-drift.ts' },
 		{
 			name: 'overrides:check',
 			tool: 'tools/check-dependency-overrides.ts',
 		},
 		{ name: 'skills-lock:check', tool: 'tools/check-skills-lock.ts' },
-		{ name: 'npm-floor:check', tool: 'tools/check-npm-install-floor.ts' },
+		{
+			name: 'package-manager-floor:check',
+			tool: 'tools/check-package-manager-floor.ts',
+		},
 	],
 } as const satisfies Record<string, ReadonlyArray<CheckGroupMember>>
 

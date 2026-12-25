@@ -3,7 +3,7 @@
 ## Seed / reach
 
 ```bash
-npm run control-kody -- request GET /community --skip-login --contains 'Community'
+pnpm run control-kody -- request GET /community --skip-login --contains 'Community'
 ```
 
 ## Assert

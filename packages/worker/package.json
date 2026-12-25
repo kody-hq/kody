@@ -13,7 +13,7 @@
     "@epic-web/cachified": "^5.6.3",
     "@epic-web/invariant": "^1.0.0",
     "@epic-web/totp": "^4.0.1",
-    "@kody-internal/shared": "file:../shared",
+    "@kody-internal/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@modelcontextprotocol/server": "2.3.1",
     "@noble/hashes": "^1.8.0",
@@ -59,6 +59,7 @@
     "d3-shape": "^3.2.0",
     "diff": "^9.0.0",
     "entities": "^9.0.0",
+    "harfbuzzjs": "0.10.0",
     "ignore": "^7.0.5",
     "isomorphic-git": ">=1.40.0 <1.40.8",
     "jsonc-parser": "3.3.1",
@@ -93,5 +94,8 @@
     "#universal/*": "./universal/*",
     "#worker/*": "./src/*",
     "#mcp/*": "./src/mcp/*"
+  },
+  "devDependencies": {
+    "@vitest/spy": "^4.1.12"
   }
 }

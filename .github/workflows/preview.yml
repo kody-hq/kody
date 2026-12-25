@@ -206,10 +206,7 @@ jobs:
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        uses: ./.github/actions/npm-ci
-        with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
+        uses: ./.github/actions/pnpm-install
 
       - name: 🧾 Collect deploy info
         id: deploy_info
@@ -545,7 +542,7 @@ jobs:
           DEPLOY_COMMIT_SHA: ${{ env.PREVIEW_CHECKOUT_SHA }}
         run: |
           set -euo pipefail
-          npm run deploy -- --name "$PLATFORM_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}"
+          pnpm run deploy -- --name "$PLATFORM_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}"
 
       - name: ☁️ Deploy preview runtime Worker
         id: deploy_runtime
@@ -571,7 +568,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Runtime deploy attempt $attempt/$deploy_attempts"
             set +e
-            npm run deploy -- --name "$RUNTIME_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-runtime.log
+            pnpm run deploy -- --name "$RUNTIME_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-runtime.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
 
@@ -623,7 +620,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Platform deploy attempt $attempt/$deploy_attempts"
             set +e
-            npm run deploy -- --name "$PLATFORM_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-platform.log
+            pnpm run deploy -- --name "$PLATFORM_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-platform.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
 
@@ -677,7 +674,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Origin deploy attempt $attempt/$deploy_attempts"
             set +e
-            npm run deploy -- --name "$APP_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" --var "APP_DEPLOY_INFO:${APP_DEPLOY_INFO}" ${APP_BASE_URL:+--var "APP_BASE_URL:${APP_BASE_URL}"} 2>&1 | tee deploy.log
+            pnpm run deploy -- --name "$APP_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" --var "APP_DEPLOY_INFO:${APP_DEPLOY_INFO}" ${APP_BASE_URL:+--var "APP_BASE_URL:${APP_BASE_URL}"} 2>&1 | tee deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
 
@@ -884,7 +881,7 @@ jobs:
             echo "Skipping Sentry source map upload (set SENTRY_AUTH_TOKEN secret and SENTRY_ORG / SENTRY_PROJECT repo variables)."
             exit 0
           fi
-          npm run sentry:upload-sourcemaps
+          pnpm run sentry:upload-sourcemaps
 
       - name: 🌱 Seed preview test data
         id: seed
@@ -1304,7 +1301,7 @@ jobs:
               "Prefer MCP/API/`control-kody` execute for proof. Browser only when UI is under test.",
               "",
               `- Deep link (UI login still needed): [Sign in → /account](${loginDeepLink}) — change \`redirectTo\` to the path under test (for example \`/@user-me/your-pkg\`).`,
-              `- Already signed in (reuse CLI cookie): \`npm run control-kody -- browse --origin ${previewUrl} --path /account\``,
+              `- Already signed in (reuse CLI cookie): \`pnpm run control-kody -- browse --origin ${previewUrl} --path /account\``,
               "",
               "Do **not** post session cookies or tokens in PR comments.",
             );
@@ -1449,10 +1446,7 @@ jobs:
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        uses: ./.github/actions/npm-ci
-        with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
+        uses: ./.github/actions/pnpm-install
 
       - name: 🧾 Resolve preview names
         id: names

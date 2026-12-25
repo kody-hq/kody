@@ -12,7 +12,7 @@ jobs:
     if: &enabled needs.plan.outputs.run == 'true'
     steps: &checks
       - id: build
-        run: npm run build
+        run: pnpm run build
       - if: steps.build.outcome == 'success'
         run: echo 'ok'
   retry:
@@ -45,7 +45,7 @@ jobs:
       - run: |
           echo "# Release \${{ steps.buid.outputs.sha }}"
       - if: steps.build.outcome == 'success'
-        run: npm run deploy
+        run: pnpm run deploy
 `,
 	)
 	expect(issues.map((issue) => issue.message)).toEqual([

@@ -31,7 +31,7 @@ on health). Path A is version rollback; Path B is a forward fix.
 Verify (expect `ok` / `status: "ok"` and the intended SHA):
 
 ```sh
-npm run control-kody -- health --origin https://kody.codes --sha <sha>
+pnpm run control-kody -- health --origin https://kody.codes --sha <sha>
 ```
 
 ```sh
@@ -41,7 +41,7 @@ curl --fail --silent --show-error --header "Accept: application/json" \
 
 Platform has no public hostname: use the `kody-platform` workers.dev URL from
 the last successful deploy log (or
-`npx wrangler deployments status --name kody-platform`).
+`pnpm exec wrangler deployments status --name kody-platform`).
 
 ```sh
 # Replace PLATFORM_WORKERS_DEV with that host, no trailing slash.
@@ -69,7 +69,7 @@ MCP OAuth challenge and jobs.
 
 ### MCP execute, jobs, and highlight
 
-`npm run test:mcp` is local only; production has no platform execute smoke.
+`pnpm run test:mcp` is local only; production has no platform execute smoke.
 
 **After a platform or runtime rollback**, all must pass:
 
@@ -138,15 +138,15 @@ gh run list --workflow=validate.yml --branch main --limit 5
 
 ### Commands
 
-From the repo root with `CLOUDFLARE_API_TOKEN` (or `npx wrangler login`) and
-`CLOUDFLARE_ACCOUNT_ID`
+From the repo root with `CLOUDFLARE_API_TOKEN` (or `pnpm exec wrangler login`)
+and `CLOUDFLARE_ACCOUNT_ID`
 ([syntax](https://developers.cloudflare.com/workers/wrangler/commands/workers/)).
 `VERSION_ID` is positional (no `--version-id`); `--message` skips prompts.
 
 ```sh
-npx wrangler versions list --name <script>
-npx wrangler versions view <VERSION_ID> --name <script>
-npx wrangler rollback [<VERSION_ID>] --name <script> --message "rollback: <reason>"
+pnpm exec wrangler versions list --name <script>
+pnpm exec wrangler versions view <VERSION_ID> --name <script>
+pnpm exec wrangler rollback [<VERSION_ID>] --name <script> --message "rollback: <reason>"
 ```
 
 Prefer an explicit id; omitting it takes the version before the latest.
@@ -255,14 +255,14 @@ is the Deploy **run id** plus the version ids it uploaded.
    gh run view <id> --log | grep -E 'Uploaded |Current Version ID:'
    ```
 
-3. If `npx wrangler deployments status --name kody-production` equals that run's
-   origin version, rolling callees to that run's ids is in contract. Otherwise,
-   or with no run id and tuple, roll the trio in
+3. If `pnpm exec wrangler deployments status --name kody-production` equals that
+   run's origin version, rolling callees to that run's ids is in contract.
+   Otherwise, or with no run id and tuple, roll the trio in
    [rollback order](#rollback-order).
 
 `versions list` shows only the 10 newest (`--json` too, no paging); older ones
 are in the dashboard **Deployments** tab. Check a candidate with
-`npx wrangler versions view <VERSION_ID> --name <script>`.
+`pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
 
 ## 3. When Path A is not safe
 
@@ -295,7 +295,7 @@ objects; `transferred_classes` is one-shot
 ([platform](./architecture/platform-worker-migration-runbook.md),
 [runtime](./architecture/runtime-worker-migration-runbook.md),
 [jobs](./architecture/jobs-worker-migration-runbook.md) runbooks).
-`npm run deploy-guardrails:check` (baseline
+`pnpm run deploy-guardrails:check` (baseline
 `tools/ci/durable-object-baseline.json`, deletions must match
 `tools/ci/do-deletion-allowlist.json`, binding identity frozen) is a review
 gate, not a rollback safety proof. Forward-fix; deleted objects are
@@ -411,7 +411,7 @@ For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.
    if there are no saved profiles using it. Owners can save new profiles while
    the fix is being validated or deployed. Retain the reader so those Keys
    remain usable.
-2. ✅ Validate must pass on the `main` push (the `npm run validate` gate; jobs
+2. ✅ Validate must pass on the `main` push (the `pnpm run validate` gate; jobs
    time out at 10 to 15 minutes).
 3. 🚀 Deploy runs from that Validate. Wait for Validate success on the merge SHA
    and watch the following Deploy. A Deploy enqueued by a non-success Validate
@@ -482,16 +482,16 @@ Before launch and quarterly. **Never run `wrangler rollback`** in rehearsal.
 - [ ] Record each current version id:
 
 ```sh
-npx wrangler versions list --name kody-production
-npx wrangler versions list --name kody-platform
-npx wrangler versions list --name kody-runtime
-npx wrangler versions list --name kody-jobs
-npx wrangler versions list --name kody-highlight
+pnpm exec wrangler versions list --name kody-production
+pnpm exec wrangler versions list --name kody-platform
+pnpm exec wrangler versions list --name kody-runtime
+pnpm exec wrangler versions list --name kody-jobs
+pnpm exec wrangler versions list --name kody-highlight
 ```
 
-- [ ] `npx wrangler deployments status --name <each>` matches.
+- [ ] `pnpm exec wrangler deployments status --name <each>` matches.
 - [ ] Origin:
-      `npm run control-kody -- health --origin https://kody.codes --sha $(git rev-parse origin/main)`
+      `pnpm run control-kody -- health --origin https://kody.codes --sha $(git rev-parse origin/main)`
 - [ ] Runtime `https://kody.run/__runtime/health` and platform
       `/__platform/health` on workers.dev.
 - [ ] You can locate `CAPABILITY_REINDEX_SECRET` without pasting it anywhere.

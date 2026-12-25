@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 
 /**
- * Git smart HTTP for the local mock Artifacts API (`npm run dev`).
+ * Git smart HTTP for the local mock Artifacts API (`pnpm run dev`).
  *
  * The mock Cloudflare worker only stores repo metadata and source snapshots,
  * so repo sessions (which clone, fetch, and push real git) had nothing to talk

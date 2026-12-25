@@ -3156,7 +3156,7 @@ function readPackageAppLegacyHostsVar(input: {
  *
  * The routes are generated instead of committed because Wrangler resolves **local
  * dev** request URLs against the first configured route: a committed
- * `custom_domain` route makes every `npm run dev` request arrive as
+ * `custom_domain` route makes every `pnpm run dev` request arrive as
  * `https://<that host>/...`, so local logins and redirects leave localhost.
  * Deriving them from the vars also keeps routing and provisioning from drifting —
  * the hosts the Worker routes on are the hosts the deploy attaches.
@@ -3655,7 +3655,7 @@ export async function writeGeneratedWranglerConfig({
 		)
 	}
 	// Deployed preview/production must never carry the local-dev Turnstile
-	// bypass. Local `npm run dev` writes a separate generated config.
+	// bypass. Local `pnpm run dev` writes a separate generated config.
 	if (resolvedVars.WRANGLER_IS_LOCAL_DEV !== undefined) {
 		fail(
 			`wrangler config for env.${envName} must not set WRANGLER_IS_LOCAL_DEV (got ${JSON.stringify(resolvedVars.WRANGLER_IS_LOCAL_DEV)}). That flag skips production boot guards; use the local-dev generated config instead.`,

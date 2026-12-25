@@ -3,8 +3,8 @@
 ## Seed / reach
 
 ```bash
-npm run control-kody -- login
-npm run control-kody -- request GET /@jane/-/integrations --contains 'Integrations'
+pnpm run control-kody -- login
+pnpm run control-kody -- request GET /@jane/-/integrations --contains 'Integrations'
 ```
 
 Real third-party OAuth needs a preview (or production-like) environment.

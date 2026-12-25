@@ -1,30 +1,70 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
-	findUnappliedPatches,
-	formatUnappliedPatchesError,
+	inspectInstalledLockfile,
+	parseDependencyLockfile,
 } from './check-installed-lockfile.ts'
 
-test('install:check names patch-package patches missing from the installed tree', async () => {
-	const patchesDir = await mkdtemp(path.join(os.tmpdir(), 'kody-patches-'))
-	try {
-		for (const name of ['b+1.0.0.patch', 'a+1.0.0.patch', 'README.md']) {
-			await writeFile(path.join(patchesDir, name), '')
-		}
-		const unapplied = await findUnappliedPatches(
-			patchesDir,
-			async (patchPath) => path.basename(patchPath) === 'a+1.0.0.patch',
-		)
-		expect(unapplied).toEqual(['b+1.0.0.patch'])
-		expect(formatUnappliedPatchesError(unapplied)).toBe(
-			'Installed dependencies are missing patch-package patches: b+1.0.0.patch. Run `npm install` (or `npm ci`).',
-		)
-		await expect(
-			findUnappliedPatches(path.join(patchesDir, 'missing')),
-		).resolves.toEqual([])
-	} finally {
-		await rm(patchesDir, { recursive: true, force: true })
-	}
+const envDocument = `---
+lockfileVersion: '9.0'
+importers:
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: '>=12.30.1'
+        version: 12.30.1
+`
+
+function lockfile(input: { zod: string; patchHash: string }) {
+	return `lockfileVersion: '9.0'
+patchedDependencies:
+  zod@${input.zod}: ${input.patchHash}
+importers:
+  .:
+    devDependencies:
+      zod:
+        specifier: ${input.zod}
+        version: ${input.zod}(patch_hash=${input.patchHash})
+packages:
+  zod@${input.zod}:
+    resolution: {integrity: sha512-x}
+snapshots:
+  zod@${input.zod}(patch_hash=${input.patchHash}): {}
+`
+}
+
+test('install:check reads the dependency document after the env document', () => {
+	const parsed = parseDependencyLockfile(
+		`${envDocument}---\n${lockfile({ zod: '4.6.6', patchHash: 'a' })}`,
+	)
+	expect(parsed.patchedDependencies).toEqual({ 'zod@4.6.6': 'a' })
+})
+
+test('install:check passes when node_modules matches pnpm-lock.yaml', () => {
+	const current = lockfile({ zod: '4.6.6', patchHash: 'a' })
+	expect(
+		inspectInstalledLockfile({
+			wanted: `${envDocument}---\n${current}`,
+			installed: current,
+		}),
+	).toEqual({ ok: true, detail: 'installed dependencies match pnpm-lock.yaml' })
+})
+
+test('install:check names the lockfile sections an old install misses', () => {
+	const result = inspectInstalledLockfile({
+		wanted: lockfile({ zod: '4.6.6', patchHash: 'b' }),
+		installed: lockfile({ zod: '4.6.6', patchHash: 'a' }),
+	})
+	expect(result.ok).toBe(false)
+	expect(result.detail).toBe(
+		'Installed dependencies do not match pnpm-lock.yaml (patchedDependencies, importers, snapshots differ). Run `pnpm install`.',
+	)
+})
+
+test('install:check fails when node_modules was not installed by pnpm', () => {
+	expect(
+		inspectInstalledLockfile({
+			wanted: lockfile({ zod: '4.6.6', patchHash: 'a' }),
+			installed: null,
+		}).ok,
+	).toBe(false)
 })

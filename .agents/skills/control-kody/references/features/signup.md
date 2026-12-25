@@ -5,9 +5,9 @@
 Prefer local; do not create accounts on shared preview seed.
 
 ```bash
-npm run control-kody -- request GET /signup --skip-login --contains 'Username'
-npm run control-kody -- request GET /signup/choose-username --skip-login
-npm run control-kody -- request GET /pending-verification --skip-login
+pnpm run control-kody -- request GET /signup --skip-login --contains 'Username'
+pnpm run control-kody -- request GET /signup/choose-username --skip-login
+pnpm run control-kody -- request GET /pending-verification --skip-login
 ```
 
 ## Assert
@@ -29,5 +29,5 @@ npm run control-kody -- request GET /pending-verification --skip-login
 - `/desktop/session` accepts a one-use code and verifier, rejects replay and
   expiry, and returns an HttpOnly session only to the native main process.
 - After local seed login, run
-  `npm run test:browser-login --workspace @kodycodes/desktop -- <local-origin>`
+  `pnpm --filter @kodycodes/desktop run test:browser-login -- <local-origin>`
   for isolated Electron and browser proof.

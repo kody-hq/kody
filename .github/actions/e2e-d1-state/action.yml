@@ -42,7 +42,7 @@ runs:
           'tools/check-stale-local-migrations.ts',
           'tools/ci/reset-migration-bookkeeping.ts',
           'tools/local-d1-persist.ts', 'tools/prepare-e2e-env.ts',
-          'package-lock.json') }}
+          'pnpm-lock.yaml') }}
 
     # Same env the webServer pins before its migrate (tools/e2e-web-server.ts),
     # so these are the env=test databases Vite opens.
@@ -53,7 +53,7 @@ runs:
         CLOUDFLARE_ENV: test
       run: |
         node tools/prepare-e2e-env.ts
-        npm run migrate:e2e
+        pnpm run migrate:e2e
 
     - name: 🗄️ Save migrated e2e D1
       if: inputs.no_cache != 'true' && steps.restore.outputs.cache-hit != 'true'

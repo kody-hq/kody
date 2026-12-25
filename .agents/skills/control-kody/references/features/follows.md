@@ -3,8 +3,8 @@
 ## Seed / reach
 
 ```bash
-npm run control-kody -- login
-npm run control-kody -- request GET /@jane/-/follows --contains 'Follow'
+pnpm run control-kody -- login
+pnpm run control-kody -- request GET /@jane/-/follows --contains 'Follow'
 ```
 
 Follow controls on a package page are under packages notes

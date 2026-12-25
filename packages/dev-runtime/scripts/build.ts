@@ -57,7 +57,13 @@ export const d1MigrationsDirs = {
 } as const
 
 function run(command: string, args: Array<string>, env = process.env) {
-	execFileSync(command, args, { cwd: repoRoot, stdio: 'inherit', env })
+	execFileSync(command, args, {
+		cwd: repoRoot,
+		stdio: 'inherit',
+		env,
+		// pnpm may be a `pnpm.cmd` shim on Windows, which needs a shell.
+		shell: process.platform === 'win32',
+	})
 }
 
 function readJson(path: string) {
@@ -107,7 +113,7 @@ function relocateGeneratedModules(dir: string) {
 
 function buildOrigin(skipBuild: boolean) {
 	if (!skipBuild)
-		run('npx', ['vite', 'build'], {
+		run('pnpm', ['exec', 'vite', 'build'], {
 			...process.env,
 			KODY_APP_COMMIT_SHA: '',
 			APP_COMMIT_SHA: '',
@@ -138,7 +144,8 @@ function buildOrigin(skipBuild: boolean) {
 function buildSibling(worker: SiblingWorker, builderDigest: string) {
 	const configPath = join(repoRoot, `packages/${worker}-worker/wrangler.jsonc`)
 	const out = join(workersDir, worker)
-	run('npx', [
+	run('pnpm', [
+		'exec',
 		'wrangler',
 		'deploy',
 		'--dry-run',
@@ -179,7 +186,8 @@ function buildMockCloudflare() {
 		'packages/mock-servers/cloudflare/wrangler.jsonc',
 	)
 	const out = join(workersDir, 'mock-cloudflare')
-	run('npx', [
+	run('pnpm', [
+		'exec',
 		'wrangler',
 		'deploy',
 		'--dry-run',

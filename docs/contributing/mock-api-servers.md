@@ -13,11 +13,11 @@ Worker package so it can also be deployed alongside the main app.
    (for example, `POST /resource`).
 3. Add `packages/mock-servers/acme/wrangler.jsonc` with the Worker config and
    any bindings (D1/KV/etc).
-4. In `cli.ts`, start the mock Worker during `npm run dev` (via `wrangler dev`)
+4. In `cli.ts`, start the mock Worker during `pnpm run dev` (via `wrangler dev`)
    and set `ACME_API_BASE_URL` to the mock Worker origin.
 
 See `packages/mock-servers/cloudflare/` for a small Cloudflare API v4 subset
-mock used by tests and the internal API client (started by `npm run dev` unless
+mock used by tests and the internal API client (started by `pnpm run dev` unless
 `SKIP_CLOUDFLARE_MOCK=1`). It covers the Cloudflare Email REST fallback plus the
 Artifacts REST control-plane endpoints used by
 `packages/worker/src/repo/artifacts.ts` (`repos`, `repo info`, `tokens`, and

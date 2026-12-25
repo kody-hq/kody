@@ -28,10 +28,10 @@ color schemes follow. Pass fixture data as props.
 
 ## View it
 
-With `npm run dev` running, open `/dev/mockups` for the list, then
+With `pnpm run dev` running, open `/dev/mockups` for the list, then
 `/dev/mockups/<name>?state=<key>`. Workspace mockups render at
 `/@<org>/-/dev-mockups/<name>` and need a signed-in session
-(`npm run control-kody -- login`). The color scheme follows your system.
+(`pnpm run control-kody -- login`). The color scheme follows your system.
 
 Workspace mockups pick the highlighted rail item with `rail` (for example
 `rail: 'apps'`). It defaults to `overview`.
@@ -39,7 +39,7 @@ Workspace mockups pick the highlighted rail item with `rail` (for example
 ## Screenshot it
 
 ```sh
-npm run mockup -- examples/delete-file-dialog
+pnpm run mockup -- examples/delete-file-dialog
 ```
 
 This starts the dev server when needed and writes
@@ -60,5 +60,5 @@ into `local/` first.
 - `examples/`: committed references for each shell.
 - `local/`: your one-off mockups. Git ignores it.
 
-Mockups load only on the dev server (`npm run dev`). Production builds drop
+Mockups load only on the dev server (`pnpm run dev`). Production builds drop
 them, and the routes return 404 in production.

@@ -2,11 +2,11 @@
 
 ## Seed / reach
 
-Run `FILES_INCLUDED_BYTES=1048576 PORT=3748 npm run dev`. Pass
+Run `FILES_INCLUDED_BYTES=1048576 PORT=3748 pnpm run dev`. Pass
 `--origin http://localhost:3748` to control-kody. Run
-`npm run control-kody -- login`; create Markdown via `execute` with `fileCreate`
-or the Files UI. Open `/@{$orgSlug}/-/files` and select a file: `file` is its
-stable ID. No storage providers appear.
+`pnpm run control-kody -- login`; create Markdown via `execute` with
+`fileCreate` or the Files UI. Open `/@{$orgSlug}/-/files` and select a file:
+`file` is its stable ID. No storage providers appear.
 
 ## Assert
 

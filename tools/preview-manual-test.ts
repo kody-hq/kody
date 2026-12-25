@@ -1148,7 +1148,7 @@ export function formatBriefing(result: PreviewManualTestResult): string {
 		`Username: ${result.login.username}`,
 		'`/admin` is expected to 403 — preview does not seed an admin account.',
 		result.session.origin
-			? `Follow-up HTTP: npm run control-kody -- request GET /session --origin ${result.session.origin}`
+			? `Follow-up HTTP: pnpm run control-kody -- request GET /session --origin ${result.session.origin}`
 			: null,
 	].filter((line): line is string => line !== null)
 
@@ -1172,7 +1172,7 @@ export function formatBriefing(result: PreviewManualTestResult): string {
 		'The seed account starts empty except the user row. Create the data this',
 		'PR needs through control-kody execute, then exercise the website UI.',
 		'Use control-kody request for HTTP documents and protocol checks:',
-		`  npm run control-kody -- request GET /session --origin ${result.session.origin ?? '<preview-url>'}`,
+		`  pnpm run control-kody -- request GET /session --origin ${result.session.origin ?? '<preview-url>'}`,
 		'GET /account/export.json is a bounded metadata manifest, not section',
 		'rows. Do not --contains a secret name there. Verify export content with',
 		'MCP accountExportSection (example: section d1_table table secret_entries)',
@@ -1183,7 +1183,7 @@ export function formatBriefing(result: PreviewManualTestResult): string {
 		'',
 		'UI pass after data exists: open the preview URL (computerUse on Cloud',
 		'Agents), sign in with the credentials above, and exercise the changed flows.',
-		'Record what you saw in the PR. This does not replace `npm run validate`.',
+		'Record what you saw in the PR. This does not replace `pnpm run validate`.',
 		'',
 		'Docs: docs/contributing/preview-manual-testing.md',
 	)

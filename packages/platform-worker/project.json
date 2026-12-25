@@ -17,7 +17,7 @@
 			],
 			"outputs": ["{projectRoot}/.wrangler/platform-dry-run"],
 			"options": {
-				"command": "npm run platform:build"
+				"command": "pnpm run platform:build"
 			}
 		}
 	}

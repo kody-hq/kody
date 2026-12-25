@@ -79,9 +79,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
-      - run: npm ci
+      - uses: ./.github/actions/pnpm-install
 
       - name: Re-promote the last known-good tuple
         if: inputs.operation == 'rollback'
@@ -170,7 +169,7 @@ jobs:
           set -euo pipefail
           unset KODY_SPLIT_DEPLOY_TAG
           deploy() {
-            npm run deploy -- --name "$1" --config "$2" --var "APP_COMMIT_SHA:$GITHUB_SHA"
+            pnpm run deploy -- --name "$1" --config "$2" --var "APP_COMMIT_SHA:$GITHUB_SHA"
           }
           case "$PRODUCTION_WORKER_OPERATION" in
             bootstrap)

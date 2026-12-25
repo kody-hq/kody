@@ -19,21 +19,21 @@ test('pre-push paths select native CLI and desktop test suites once each', () =>
 		),
 	).toEqual([
 		'test:e2e:ensure',
-		'test --workspace packages/cli',
-		'test --workspace packages/desktop',
+		'--dir packages/cli test',
+		'--dir packages/desktop test',
 	])
 	expect(nativeHookTestScripts(['packages/cli/README.md'])).toEqual([])
 	expect(nativeHookTestScripts(null, 'linux')).toEqual([
 		'test:e2e:ensure',
-		'test --workspace packages/cli',
-		'test --workspace packages/desktop',
+		'--dir packages/cli test',
+		'--dir packages/desktop test',
 	])
 })
 
 test('Windows pre-push selects the shell-portable CLI Windows suite', () => {
 	expect(
 		nativeHookTestScripts(['packages/cli/src/local-bundle.ts'], 'win32'),
-	).toEqual(['test:windows --workspace packages/cli'])
+	).toEqual(['--dir packages/cli test:windows'])
 })
 
 test('CLI-only source changes also reach related Vitest selection', async () => {
@@ -60,7 +60,7 @@ test('CLI-only source changes also reach related Vitest selection', async () => 
 		[source],
 	])
 	expect(scripts).toContainEqual([
-		`${process.platform === 'win32' ? 'test:windows' : 'test'} --workspace packages/cli`,
+		`--dir packages/cli ${process.platform === 'win32' ? 'test:windows' : 'test'}`,
 		undefined,
 	])
 })

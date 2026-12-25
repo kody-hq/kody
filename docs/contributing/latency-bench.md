@@ -8,8 +8,8 @@ For a daemon vs. cloud comparison, use the
 [execution-context hop benchmark](./execution-context-performance.md) instead.
 
 ```bash
-npm run latency-bench -- --origin http://localhost:3742 --n 30
-npm run latency-bench -- --origin <preview> --email me@kentcdodds.com --password ilikecode \
+pnpm run latency-bench -- --origin http://localhost:3742 --n 30
+pnpm run latency-bench -- --origin <preview> --email me@kentcdodds.com --password ilikecode \
   --fetch-url https://example.com/ --secret-name benchToken \
   --mcp-server bench --mcp-tool ping --mcp-direct-url https://bench-mcp.example/mcp \
   --package-import kody:@user-me/bench-pkg --json --out latency-bench.json
@@ -35,7 +35,7 @@ which is how an isolate memory limit shows up. Failed samples are counted per
 error message in `failures`, so a report gives an out-of-memory rate directly:
 
 ```bash
-npm run latency-bench -- --origin https://kody.codes --token <test-account-token> \
+pnpm run latency-bench -- --origin https://kody.codes --token <test-account-token> \
   --paths execute-package-export --package-import kody:@org-test/big-pkg/drive \
   --n 12 --concurrency 3 --json --out big-import.json
 ```
@@ -54,7 +54,7 @@ Rules:
 - `https://kody.codes` requires `--token` (a dedicated test account); the bench
   refuses to log in there with a password.
 - `--package-import` needs the remote `ARTIFACTS` binding, so saved-package
-  numbers come from a PR preview or a test account, not `npm run dev`.
+  numbers come from a PR preview or a test account, not `pnpm run dev`.
 
 [`.github/workflows/latency-bench.yml`](../../.github/workflows/latency-bench.yml)
 runs the bench weekly (and on `workflow_dispatch` with an `origin` input)

@@ -3,8 +3,8 @@
 ## Seed / reach
 
 ```bash
-npm run control-kody -- login
-npm run control-kody -- request GET /account/experiments --contains 'Experiments'
+pnpm run control-kody -- login
+pnpm run control-kody -- request GET /account/experiments --contains 'Experiments'
 ```
 
 ## Assert

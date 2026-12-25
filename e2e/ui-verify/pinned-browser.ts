@@ -1,6 +1,6 @@
 /**
  * Visual baselines are only comparable when every machine rasterizes text the
- * same way. `npm run ui:verify` therefore screenshots through Chromium inside
+ * same way. `pnpm run ui:verify` therefore screenshots through Chromium inside
  * the official Playwright image (same browser, fonts, and FreeType everywhere)
  * and connects to it from the host test runner.
  */

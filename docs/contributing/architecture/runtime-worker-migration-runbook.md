@@ -107,12 +107,12 @@ need a separate decision and migration plan.
 Run these local examples from the repository root after setup.
 
 ```sh
-npx vitest run --maxWorkers=1 --project 'node-unit*' \
+pnpm exec vitest run --maxWorkers=1 --project 'node-unit*' \
   runtime-isolation.node.test.ts package-workflows.node.test.ts \
   packages/jobs-worker/src/scheduled.node.test.ts dr-restore.node.test.ts \
   published-bundle-artifacts-serving.node.test.ts run-due-jobs-claim-fence.node.test.ts \
   tools/ci/package-app-wildcard-route.node.test.ts
-npx vitest run --project 'workers-unit*' --maxWorkers=1 \
+pnpm exec vitest run --project 'workers-unit*' --maxWorkers=1 \
   package-storage.workers.test.ts invocation-ledger.workers.test.ts
 ```
 
