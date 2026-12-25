@@ -258,9 +258,20 @@ function installMcpOAuthAttemptBinding(
 ) {
 	const resolveLive = options.resolveLiveServerIdentity
 	if (!resolveLive) return
+	if (typeof provider.state === 'function') {
+		const createState = provider.state.bind(provider)
+		provider.state = async () => {
+			// The MCP SDK stores the state nonce and the PKCE verifier before it
+			// calls redirectToAuthorization. Background reconnects have no actor
+			// and are always refused there, so refuse before anything is stored.
+			const serverId = readProviderString(provider, 'serverId')
+			assertLiveMcpOAuthActor(serverId ? await resolveLive(serverId) : null)
+			return createState()
+		}
+	}
 	if (typeof provider.redirectToAuthorization === 'function') {
-		const redirect = provider.redirectToAuthorization.bind(provider)
-		provider.redirectToAuthorization = async (authUrl) => {
+		const commitRedirect = provider.redirectToAuthorization.bind(provider)
+		const redirect = async (authUrl: URL) => {
 			// Pre-validate the attempt stamp, commit SDK auth URL / PKCE, then
 			// write identity. Writing before redirect left the new attempt
 			// visible to a concurrent checkState while the prior PKCE state
@@ -271,14 +282,12 @@ function installMcpOAuthAttemptBinding(
 			const clientId =
 				authUrl.searchParams.get('client_id') ||
 				readProviderString(provider, 'clientId')
-			if (!serverId || !live || !clientId) {
+			if (!clientId) {
 				throw new McpOAuthAttemptIdentityError(
 					mcpOAuthAttemptIdentityInvalidMessage(live?.name),
 				)
 			}
-			if (!live.ownerOrgId || !live.personId) {
-				throw new McpOAuthReauthorizationRequiredError(live.name)
-			}
+			assertLiveMcpOAuthActor(live)
 			const discovery =
 				typeof provider.discoveryState === 'function'
 					? await provider.discoveryState()
@@ -301,11 +310,26 @@ function installMcpOAuthAttemptBinding(
 			// token. consumeVerifiedAttempt clears sibling blobs when the new
 			// authorization-code grant is saved.
 			if (clientId) provider.clientId = clientId
-			await redirect(authUrl)
+			await commitRedirect(authUrl)
 			try {
 				await writeMcpOAuthAttemptIdentity(provider.storage, identity)
 			} catch (error) {
 				clearMcpOAuthProviderAuthUrl(provider)
+				throw error
+			}
+		}
+		provider.redirectToAuthorization = async (authUrl) => {
+			try {
+				await redirect(authUrl)
+			} catch (error) {
+				// Nobody can receive this URL, so its attempt can never finish.
+				await deleteRefusedMcpOAuthAttempt(provider, authUrl).catch(
+					(cleanupError) =>
+						reportHandledError(
+							'mcp-oauth-refused-attempt-delete',
+							cleanupError,
+						),
+				)
 				throw error
 			}
 		}
@@ -356,6 +380,40 @@ function installMcpOAuthAttemptBinding(
 			return result
 		}
 	}
+}
+
+function assertLiveMcpOAuthActor(
+	live: McpOAuthLiveServerIdentity | null,
+): asserts live is McpOAuthLiveServerIdentity & {
+	ownerOrgId: string
+	personId: string
+} {
+	if (!live) {
+		throw new McpOAuthAttemptIdentityError(
+			mcpOAuthAttemptIdentityInvalidMessage(),
+		)
+	}
+	if (!live.ownerOrgId || !live.personId) {
+		throw new McpOAuthReauthorizationRequiredError(live.name)
+	}
+}
+
+async function deleteRefusedMcpOAuthAttempt(
+	provider: DurableObjectOAuthClientProvider,
+	authUrl: URL,
+) {
+	if (!readProviderString(provider, 'serverId')) return
+	const nonce = authUrl.searchParams.get('state')?.split('.')[0]
+	const challenge = authUrl.searchParams.get('code_challenge')
+	const clientId = readProviderString(provider, 'clientId')
+	const keys = nonce ? [provider.stateKey(nonce)] : []
+	if (clientId && nonce) {
+		keys.push(provider.stateCodeVerifierKey(clientId, nonce))
+	}
+	if (clientId && challenge) {
+		keys.push(provider.challengeCodeVerifierKey(clientId, challenge))
+	}
+	if (keys.length > 0) await provider.storage.delete(keys)
 }
 
 function installMcpOAuthTokenPreservation(

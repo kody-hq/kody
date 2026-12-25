@@ -43,6 +43,9 @@ function stubOAuthMcpServer() {
 		refreshable: null as string | null,
 		issued: 0,
 		requests: [] as Array<string>,
+		/** Plain flags: a promise cannot cross from one Durable Object to another. */
+		holdToken: false,
+		tokenRequested: false,
 	}
 	const issue = () => {
 		server.issued++
@@ -81,6 +84,10 @@ function stubOAuthMcpServer() {
 				const form = new URLSearchParams(await request.text())
 				const grant = form.get('grant_type')
 				server.requests.push(`token ${grant}`)
+				server.tokenRequested = true
+				while (server.holdToken) {
+					await new Promise((done) => setTimeout(done, 5))
+				}
 				if (grant === 'authorization_code' && form.get('code') === 'good') {
 					return issue()
 				}
@@ -431,6 +438,8 @@ test('a whole sign-in life touches only OAuth keys the hub knows', async () => {
 				![
 					prefix,
 					`${prefix}state0`,
+					// The sweep of expired state rows.
+					`${prefix}state/`,
 					`${prefix}<client>/code_verifier/`,
 					`${prefix}<client>/code_verifier0`,
 					`${prefix}<client>/code_verifier_challenge/`,
@@ -469,4 +478,155 @@ test('a backlog of abandoned attempts changes nothing a person or a caller can s
 	expect(stateOf('callback with a refused code')).toBe(false)
 	expect(stateOf('second sign-in')).toBe(true)
 	expect(stateOf('snapshot when signed in again')).toBe('ready')
+})
+
+async function seedOldStateRows(hub: TestHub, count: number) {
+	await runInDurableObject(hub, async (_instance, state) => {
+		for (let at = 0; at < count; at += 100) {
+			const rows: Record<string, unknown> = {}
+			for (let index = at; index < Math.min(count, at + 100); index++) {
+				const nonce = `abandoned-${index}`
+				rows[`${prefix}state/${nonce}`] = { nonce, serverId, createdAt: 0 }
+			}
+			await state.storage.put(rows)
+		}
+	})
+}
+
+async function attemptKeys(hub: TestHub) {
+	return runInDurableObject(hub, async (_instance, state) =>
+		[...(await state.storage.list({ prefix })).keys()].filter(
+			(key) => classifyMcpOAuthStorageKey(prefix, key) === 'attempt',
+		),
+	)
+}
+
+function addDocsServer(hub: TestHub) {
+	return hub.addServer({
+		serverId,
+		name: 'docs',
+		url: `${origin}/mcp`,
+		callbackUrl,
+		actor,
+	})
+}
+
+function stateParam(result: { authUrl: string | null }) {
+	return new URL(result.authUrl!).searchParams.get('state')!
+}
+
+function finishSignIn(hub: TestHub, state: string) {
+	return hub.handleOAuthCallback({
+		url: `${callbackUrl}?code=good&state=${state}`,
+		callbackUrl,
+		actor,
+	})
+}
+
+test('calls nobody is signed in for leave no attempt rows behind', async () => {
+	const server = stubOAuthMcpServer()
+	const { hub } = createHub()
+	const added = await addDocsServer(hub)
+	expect((await finishSignIn(hub, stateParam(added))).authSuccess).toBe(true)
+	server.accepted = null
+	server.refreshable = null
+	for (let coldStart = 0; coldStart < 3; coldStart++) {
+		await evictDurableObject(hub)
+		expect((await hub.getSnapshot()).servers[0]?.state).toBe('failed')
+		await hub.peekServers()
+		expect(await attemptKeys(hub)).toEqual([])
+	}
+})
+
+test('hub calls clear an old backlog in bounded slices and never touch a live sign-in', async () => {
+	stubOAuthMcpServer()
+	const reads: Array<number> = []
+	for (const count of [2_000, 6_000]) {
+		const { hub, name } = createHub()
+		const live = stateParam(await addDocsServer(hub))
+		const before = await readServerRows(hub, name)
+		await seedOldStateRows(hub, count)
+		await evictDurableObject(hub)
+		let rowsRead = 0
+		await runInDurableObject(hub, (_instance, state) => {
+			const list = state.storage.list.bind(state.storage)
+			state.storage.list = (async (options?: DurableObjectListOptions) => {
+				const page = await list(options)
+				rowsRead += page.size
+				return page
+			}) as typeof state.storage.list
+		})
+		await hub.peekServers()
+		reads.push(rowsRead)
+		for (let call = 0; call < count / 1_000; call++) await hub.peekServers()
+		// Every row the sign-in wrote is still there, byte for byte.
+		expect(await readServerRows(hub, name)).toEqual(before)
+		expect(Object.keys(before)).toContain(
+			`${prefix}state/${live.split('.')[0]}`,
+		)
+	}
+	// One slice of 1,024 plus the lasting rows; 6,000 rows cost 48,000 before.
+	expect(reads[0]).toBeLessThan(1_500)
+	expect(reads[1]).toBe(reads[0])
+})
+
+test('a person can finish signing in while the sweep clears a backlog', async () => {
+	const server = stubOAuthMcpServer()
+	const { hub, name } = createHub()
+	const state = stateParam(await addDocsServer(hub))
+	await seedOldStateRows(hub, 3_000)
+	// The hub is evicted while the person is on the consent page.
+	await evictDurableObject(hub)
+	await hub.peekServers()
+
+	server.holdToken = true
+	server.tokenRequested = false
+	const callback = finishSignIn(hub, state)
+	await vi.waitFor(() => expect(server.tokenRequested).toBe(true))
+	for (let call = 0; call < 4; call++) await hub.peekServers()
+	server.holdToken = false
+	expect((await callback).authSuccess).toBe(true)
+
+	expect(await attemptKeys(hub)).toEqual([])
+	expect(
+		(await readServerRows(hub, name))[`${prefix}${cimdClientId}/token`],
+	).toMatchObject({ access_token: 'access-1' })
+	expect((await hub.getSnapshot()).servers[0]?.state).toBe('ready')
+})
+
+test('a sign-in that outlives the retention ends like any expired one, and the retry works', async () => {
+	const hour = 60 * 60 * 1_000
+	const outcomes: Array<unknown> = []
+	// 23 hours: the SDK refuses it as expired. 25 hours: swept before that.
+	for (const age of [23 * hour, 25 * hour]) {
+		stubOAuthMcpServer()
+		const { hub } = createHub()
+		const state = stateParam(await addDocsServer(hub))
+		const stateKey = `${prefix}state/${state.split('.')[0]}`
+		await runInDurableObject(hub, async (_instance, durable) => {
+			const row = await durable.storage.get<{ createdAt: number }>(stateKey)
+			await durable.storage.put(stateKey, {
+				...row,
+				createdAt: Date.now() - age,
+			})
+		})
+		await evictDurableObject(hub)
+		if (age > 24 * hour) {
+			await hub.peekServers()
+			expect(await attemptKeys(hub)).not.toContain(stateKey)
+		}
+		const late = await finishSignIn(hub, state)
+		expect(late.authSuccess).toBe(false)
+		outcomes.push(late)
+
+		// The person is sent through sign-in again, and that one completes.
+		const retry = (await hub.peekServers()).servers[0]!
+		expect(retry.state).toBe('authenticating')
+		expect(stateParam(retry)).not.toBe(state)
+		expect((await finishSignIn(hub, stateParam(retry))).authSuccess).toBe(true)
+		expect((await hub.getSnapshot()).servers[0]?.state).toBe('ready')
+		expect(await attemptKeys(hub)).toEqual([])
+		vi.unstubAllGlobals()
+	}
+	expect(outcomes[1]).toEqual(outcomes[0])
 })
