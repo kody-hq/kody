@@ -32,8 +32,8 @@ const renderedAtStorageHeader = 'X-Kody-Rendered-At'
  * implements the window itself: an entry is stored for the fresh and stale
  * lifetimes together, and its render time decides how it is served.
  */
-export const anonymousHtmlFreshSeconds = 60
-export const anonymousHtmlStaleSeconds = 300
+const anonymousHtmlFreshSeconds = 60
+const anonymousHtmlStaleSeconds = 300
 /**
  * A background render that has not settled after this long is presumed
  * dropped (Workers cancels work that outlives `waitUntil`), so the next
@@ -72,7 +72,7 @@ const refreshMarks = new Map<string, { until: number; running: boolean }>()
  * nothing else from the visitor who triggered it. No cookie, credential,
  * language, user agent or address of theirs can shape the shared copy.
  */
-export function buildAnonymousHtmlRefreshRequest(request: Request) {
+function buildAnonymousHtmlRefreshRequest(request: Request) {
 	return new Request(request.url, {
 		method: 'GET',
 		headers: { Accept: 'text/html,text/plain;q=0.9,*/*;q=0.8' },
