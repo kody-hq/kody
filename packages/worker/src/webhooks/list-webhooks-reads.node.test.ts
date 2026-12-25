@@ -573,7 +573,7 @@ test('the webhooks page reads the same number of times for a few packages as for
 	expect(many.reads.kv).toBe(3)
 })
 
-test('the webhooks page is unchanged when the bulk manifest read fails or a manifest is stored in chunks', async () => {
+test('the webhooks page is unchanged when a manifest is stored in chunks or the bulk manifest read fails', async () => {
 	const account = await createAccount()
 	await account.addPackages({
 		...manyPackages('fallback', 12),
@@ -606,14 +606,21 @@ test('the webhooks page is unchanged when the bulk manifest read fails or a mani
 	)
 	expect(String(account.store.get(chunkedKey!)).length).toBeLessThan(1024)
 
-	account.faults.bulkKvReads = true
-	const failed = await account.page('ada', 'owner')
-	expect(names(failed)).toEqual(expected)
-	// The failed bulk read, then one read per manifest and the chunked one's parts.
-	expect(failed.reads.kv).toBeGreaterThan(13)
+	// Nothing cached yet: the bulk read asks for all 13 and gets the pointer
+	// for `chunked`, which is then read on its own, parts included.
+	const bulk = await account.page('ada', 'owner')
+	expect(names(bulk)).toEqual(expected)
+	expect(bulk.reads.kvKeys).toBeGreaterThan(13)
+	expect(bulk.reads.kv).toBeLessThan(13)
 
-	account.faults.bulkKvReads = false
-	expect(names(await account.page('ada', 'owner'))).toEqual(expected)
+	// A second account, so nothing is cached for it either.
+	const other = await createAccount()
+	await other.addPackages(manyPackages('fallback', 12))
+	other.faults.bulkKvReads = true
+	const failed = await other.page('ada', 'owner')
+	expect(names(failed)).toEqual(expected.slice(1))
+	// The failed bulk read, then one read per manifest.
+	expect(failed.reads.kv).toBe(13)
 })
 
 test('the webhooks page lists nothing, and says why, when the package sources cannot be read', async () => {
