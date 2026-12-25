@@ -299,10 +299,9 @@ async function getNativeRepoOrThrow(native: Artifacts, name: string) {
 }
 
 /**
- * `native.get` returns an RPC stub. An open stub is pending I/O, which keeps a
- * Durable Object in memory (and billed) for up to 15 minutes after its last
- * call, so each operation releases the stub it opens.
- * https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/
+ * `native.get` returns an RPC stub. A Durable Object cannot hibernate while it
+ * holds one, and is billed for that time, so each operation releases its own.
+ * https://developers.cloudflare.com/workers/runtime-apis/rpc/lifecycle/
  */
 async function withNativeRepo<T>(
 	native: Artifacts,
