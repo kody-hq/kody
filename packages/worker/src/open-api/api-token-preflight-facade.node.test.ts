@@ -566,20 +566,60 @@ test('a flood of refusals for other bearers cannot make an overlapping request s
 	expect((await isolate.allowed(checks)).from).toEqual(['statement'])
 })
 
-test('a batch that lands after the window answers nothing, even for a check that asked inside it', async () => {
+test('a request that began before the flag read as off for its token does not save, with no statements stored for it', async () => {
 	vi.useFakeTimers({ toFake: ['Date'] })
+	const rows: Array<FlagRow> = [
+		{ token_id: null, enabled: 1, rollout_percent: null },
+	]
+	const isolate = await startIsolate(rows)
+	const underWay = isolate.begin()
+	await isolate.ask(underWay.preflight!.env.APP_DB, checks)
+
+	rows.push({ token_id: tokenId, enabled: 0, rollout_percent: null })
+	await isolate.idle(30_000)
+	expect(isolate.begin().preflight).toBeNull()
+	underWay.preflight!.finish()
+	rows.pop()
+	await isolate.idle(30_000)
+
+	expect((await isolate.allowed(checks)).from).toEqual(['statement'])
+})
+
+/** Replace the isolate's batch and count how many are sent. */
+function replaceBatch(
+	isolate: Awaited<ReturnType<typeof startIsolate>>,
+	answer: (
+		real: D1Database['batch'],
+		statements: Array<D1PreparedStatement>,
+	) => Promise<unknown>,
+) {
+	const real = isolate.d1.db.batch.bind(isolate.d1.db)
+	const sent = { count: 0 }
+	isolate.d1.db.batch = ((statements: Array<D1PreparedStatement>) => {
+		sent.count++
+		return answer(real, statements)
+	}) as D1Database['batch']
+	return sent
+}
+
+test('a batch that lands after the window answers nothing, even for a check that asked inside it, and none is sent for the next minute', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	consoleWarn.mockImplementation(() => {})
 	const isolate = await startIsolate()
 	await isolate.allowed(checks)
-	const batch = isolate.d1.db.batch.bind(isolate.d1.db)
-	let lateBy = 1_001
-	isolate.d1.db.batch = (async (statements: Array<D1PreparedStatement>) => {
-		const results = await batch(statements)
+	let lateBy = 251
+	const batches = replaceBatch(isolate, async (real, statements) => {
+		const results = await real(statements)
 		vi.setSystemTime(Date.now() + lateBy)
 		return results
-	}) as D1Database['batch']
+	})
 
 	const late = await isolate.allowed(checks)
-	lateBy = 1_000
+	lateBy = 250
+	const next = await isolate.allowed(checks)
+	await isolate.idle(59_000)
+	const stillWaiting = await isolate.allowed(checks)
+	await isolate.idle(1_000)
 	const inTime = await isolate.allowed(checks)
 
 	// The batch was sent, and the check then read the database itself.
@@ -587,8 +627,80 @@ test('a batch that lands after the window answers nothing, even for a check that
 		from: ['statement'],
 		trips: [[userRead], [userRead]],
 	})
-	// The statements stay remembered.
+	for (const request of [next, stillWaiting]) {
+		expect(request).toEqual({ from: ['statement'], trips: [[userRead]] })
+	}
+	// The statements stayed remembered.
 	expect(inTime).toEqual({ from: ['batch'], trips: [[userRead]] })
+	expect(batches.count).toBe(2)
+})
+
+test('after a batch that fails none is sent for a minute, then two, and one that answers ends the wait', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	consoleWarn.mockImplementation(() => {})
+	const isolate = await startIsolate()
+	await isolate.allowed(checks)
+	let failing = true
+	const batches = replaceBatch(isolate, async (real, statements) => {
+		if (failing) throw new Error('D1_ERROR: injected batch failure')
+		return real(statements)
+	})
+	/** Requests sent while `ms` pass, and how many batches they sent. */
+	async function during(ms: number) {
+		const before = batches.count
+		const first = await isolate.allowed(checks)
+		expect(first.from).toEqual(['statement'])
+		await isolate.idle(ms - 1_000)
+		expect((await isolate.allowed(checks)).from).toEqual(['statement'])
+		await isolate.idle(1_000)
+		return batches.count - before
+	}
+
+	// One failed batch, then none for a minute.
+	expect(await during(60_000)).toBe(1)
+	// The batch tried after the minute fails too: none for two minutes.
+	expect(await during(120_000)).toBe(1)
+	failing = false
+	// The batch tried after those answers, and so does the next.
+	expect((await isolate.allowed(checks)).from).toEqual(['batch'])
+	expect((await isolate.allowed(checks)).from).toEqual(['batch'])
+	failing = true
+	// A failure after a batch that answered waits one minute again.
+	expect(await during(60_000)).toBe(1)
+	failing = false
+	expect((await isolate.allowed(checks)).from).toEqual(['batch'])
+})
+
+test('a check waits a quarter of a second for a batch that never answers, and none is sent for the next minute', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	consoleWarn.mockImplementation(() => {})
+	const isolate = await startIsolate()
+	await isolate.allowed(checks)
+	let hanging = true
+	const batches = replaceBatch(isolate, (real, statements) =>
+		hanging ? new Promise(() => {}) : real(statements),
+	)
+
+	const startedAt = performance.now()
+	const first = await isolate.allowed(checks)
+	const waited = performance.now() - startedAt
+	const next = await isolate.allowed(checks)
+	const nextWaited = performance.now() - startedAt - waited
+	hanging = false
+	await isolate.idle(60_000)
+	const afterAMinute = await isolate.allowed(checks)
+
+	expect(first).toEqual({ from: ['statement'], trips: [[userRead]] })
+	expect(waited).toBeGreaterThan(200)
+	expect(waited).toBeLessThan(1_000)
+	expect(next).toEqual({ from: ['statement'], trips: [[userRead]] })
+	expect(nextWaited).toBeLessThan(100)
+	expect(afterAMinute.from).toEqual(['batch'])
+	expect(batches.count).toBe(2)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'api-token-preflight-batch-failed',
+		expect.stringContaining('exceeded its 250ms deadline'),
+	)
 })
 
 const orgRead = 'SELECT id FROM orgs WHERE id = ?'
