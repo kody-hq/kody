@@ -24,7 +24,9 @@ import {
 	migrateRunsCountedExecutionForV28,
 	queryExecutionCounts,
 	readExecutionCountsForPlatformSnapshot,
+	moveExecutionCount,
 	syncExecutionCount,
+	type CountedRun,
 	type ExecutionCountsQuery,
 	type ExecutionCountsResult,
 	type PlatformOrgExecutionCountsSlice,
@@ -179,8 +181,9 @@ const insertRunSql = `INTO runs (
 	duration_ms, error_name, error_message, metadata_json, created_at,
 	updated_at, error_triage, triage_note, triaged_at, triaged_by,
 	started_by_user_id, started_by_username, started_by_client, started_by_label,
-	started_by_profile_id, started_by_profile_chain
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`
+	started_by_profile_id, started_by_profile_chain,
+	log_count, counted_location, counted_execution
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 /** `runs` columns (besides `id` and `status`) that an index covers. */
 const indexedRunColumns = [
@@ -216,6 +219,9 @@ const unindexedRunAssignmentsSql = [
 	'error_message',
 	'metadata_json',
 	'updated_at',
+	'log_count',
+	'counted_location',
+	'counted_execution',
 ]
 	.map((column) => `${column} = excluded.${column}`)
 	.concat(
@@ -254,7 +260,6 @@ ON CONFLICT(id) DO UPDATE SET ${unindexedRunAssignmentsSql},
 	started_by_user_id = COALESCE(excluded.started_by_user_id, runs.started_by_user_id)`
 
 const metaRunCountKey = 'run_count'
-const metaFinishesSinceRetentionKey = 'finishes_since_retention'
 const metaRetentionEmptyBackoffKey = 'retention_empty_backoff_ms'
 const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
@@ -996,6 +1001,14 @@ function clampMetadataJson(metadataJson: string) {
 	return serializeJson(parseJsonRecord(metadataJson))
 }
 
+function withClampedMetadata(run: RunLogRowInput): RunLogRowInput {
+	return { ...run, metadataJson: clampMetadataJson(run.metadataJson || '{}') }
+}
+
+function keptRunLogs(logs: Array<RunLogEntryInput>) {
+	return logs.slice(-runRecordMaxLogEntriesPerRun)
+}
+
 class RunLogBase extends DurableObject<Env> {
 	/**
 	 * In-isolate cache: once we know an alarm is scheduled, hot finishes skip
@@ -1012,15 +1025,19 @@ class RunLogBase extends DurableObject<Env> {
 	/** In-isolate start of the last alarm retention pass (debounce floor). */
 	private lastRetentionPassAtMs = 0
 	/**
-	 * In-isolate memo for `run_log_meta` counters. Durable Object handlers are
-	 * single-threaded and these keys are only written through setMeta helpers
-	 * below, so repeated getRunCount / getFinishesSinceRetention in one jsrpc
-	 * (finish → retention → alarm arming) can reuse the loaded value instead of
-	 * re-issuing identical SELECTs (Sentry "Inefficient Database Queries").
+	 * In-isolate memo for `run_log_meta.run_count`. Durable Object handlers are
+	 * single-threaded and this key is only written through setMeta helpers
+	 * below, so repeated getRunCount in one jsrpc (finish → retention → alarm
+	 * arming) can reuse the loaded value instead of re-issuing identical
+	 * SELECTs (Sentry "Inefficient Database Queries").
 	 * Cleared on schema init / clearAll so SQL rebuild paths reload fresh.
 	 */
 	private runCountCache: number | null = null
-	private finishesSinceRetentionCache: number | null = null
+	/**
+	 * In-isolate only: storing it cost a row write per finish. Eviction resets
+	 * it, and the retention alarm still enforces every cap and age limit.
+	 */
+	private finishesSinceRetention = 0
 	/** Per-statement rows read/written; every statement goes through `sql`. */
 	private readonly sqlStats: RunLogSqlStats
 	private readonly sql: SqlStorage
@@ -1091,9 +1108,8 @@ class RunLogBase extends DurableObject<Env> {
 
 	private initializeSchema() {
 		// Schema rebuild (clearAll / DR restore / warm-migration tests) may
-		// rewrite storage under us; drop counter memos so the next read reloads.
+		// rewrite storage under us; drop the memos so the next read reloads.
 		this.runCountCache = null
-		this.finishesSinceRetentionCache = null
 		this.summarizeMemo = null
 		this.sql.exec(`
 			CREATE TABLE IF NOT EXISTS run_log_meta (
@@ -1529,11 +1545,7 @@ class RunLogBase extends DurableObject<Env> {
 		for (const { id } of ids) this.syncRunLocationCount(String(id))
 	}
 
-	/**
-	 * Moves one run's contribution in `run_location_day_counts` to match its
-	 * stored row: finished top-level non-export runs count once, at the place
-	 * they finished, on their started UTC day.
-	 */
+	/** Moves one stored run's location count and saves its new marker. */
 	private syncRunLocationCount(runId: string) {
 		const row = this.sql
 			.exec<Record<string, SqlStorageValue>>(
@@ -1546,38 +1558,58 @@ class RunLogBase extends DurableObject<Env> {
 		if (!row) return
 		const previous =
 			row.counted_location == null ? null : String(row.counted_location)
-		const status = String(row.status)
-		const eligible =
-			(status === 'success' || status === 'error') &&
-			this.countsTowardDashboard({
+		const next = this.moveRunLocationCount(
+			{
 				surface: String(row.surface),
 				parentRunId:
 					row.parent_run_id == null ? null : String(row.parent_run_id),
-			})
+				status: String(row.status),
+				startedAt: String(row.started_at),
+				metadataJson: String(row.metadata_json),
+			},
+			previous,
+		)
+		if (next === previous) return
+		this.sql.exec(
+			`UPDATE runs SET counted_location = ? WHERE id = ?`,
+			next,
+			runId,
+		)
+	}
+
+	/**
+	 * Moves one run's contribution in `run_location_day_counts` from its
+	 * `previous` marker to where `run` counts now: finished top-level non-export
+	 * runs count once, at the place they finished, on their started UTC day.
+	 * Returns the new `counted_location`, which the caller must store.
+	 */
+	private moveRunLocationCount(
+		run: Omit<CountedRun, 'durationMs'>,
+		previous: string | null,
+	): string | null {
+		const eligible =
+			(run.status === 'success' || run.status === 'error') &&
+			this.countsTowardDashboard(run)
 		let next: RunLocationCountKey | null = null
 		if (eligible) {
 			const { location, fallback } = runLocationFromMetadata(
-				parseJsonRecord(row.metadata_json),
+				parseJsonRecord(run.metadataJson),
 			)
 			next = {
-				day: this.utcDayFromIso(String(row.started_at)),
+				day: this.utcDayFromIso(run.startedAt),
 				ranOn: runLocationKey(location),
-				status,
+				status: run.status,
 				fallbackFrom: fallback?.from ?? '',
 				fallbackReason: fallback?.reason ?? '',
 				name: location.kind === 'context' ? location.name : '',
 			}
 		}
 		const nextEncoded = next ? encodeRunLocationCountKey(next) : null
-		if (previous === nextEncoded) return
+		if (previous === nextEncoded) return previous
 		const previousKey = previous ? decodeRunLocationCountKey(previous) : null
 		if (previousKey) this.adjustRunLocationCount(previousKey, -1)
 		if (next) this.adjustRunLocationCount(next, 1)
-		this.sql.exec(
-			`UPDATE runs SET counted_location = ? WHERE id = ?`,
-			nextEncoded,
-			runId,
-		)
+		return nextEncoded
 	}
 
 	private adjustRunLocationCount(key: RunLocationCountKey, delta: 1 | -1) {
@@ -1782,15 +1814,12 @@ class RunLogBase extends DurableObject<Env> {
 			value,
 		)
 		if (key === metaRunCountKey) this.runCountCache = value
-		if (key === metaFinishesSinceRetentionKey) {
-			this.finishesSinceRetentionCache = value
-		}
 	}
 
 	/**
-	 * `setMeta` updates counter memos eagerly so hot paths skip re-SELECTs.
-	 * When those writes run inside `transactionSync`, a later failure rolls
-	 * SQL back but would leave the memos ahead of storage — drop them before
+	 * `setMeta` updates the run count memo eagerly so hot paths skip re-SELECTs.
+	 * When that write runs inside `transactionSync`, a later failure rolls SQL
+	 * back but would leave the memo ahead of storage — drop it before
 	 * rethrowing so the next read reloads.
 	 */
 	private transactionSyncWithMetaCache<T>(fn: () => T): T {
@@ -1798,7 +1827,6 @@ class RunLogBase extends DurableObject<Env> {
 			return this.ctx.storage.transactionSync(fn)
 		} catch (error) {
 			this.runCountCache = null
-			this.finishesSinceRetentionCache = null
 			throw error
 		}
 	}
@@ -1814,7 +1842,6 @@ class RunLogBase extends DurableObject<Env> {
 			.one()
 		const count = Number(countRow.n ?? 0) || 0
 		this.setMeta(metaRunCountKey, count)
-		this.setMeta(metaFinishesSinceRetentionKey, 0)
 	}
 
 	private getRunCount() {
@@ -1827,18 +1854,6 @@ class RunLogBase extends DurableObject<Env> {
 	private adjustRunCount(delta: number) {
 		if (delta === 0) return
 		this.setMeta(metaRunCountKey, Math.max(0, this.getRunCount() + delta))
-	}
-
-	private getFinishesSinceRetention() {
-		if (this.finishesSinceRetentionCache == null) {
-			this.finishesSinceRetentionCache =
-				this.getMeta(metaFinishesSinceRetentionKey) ?? 0
-		}
-		return this.finishesSinceRetentionCache
-	}
-
-	private setFinishesSinceRetention(value: number) {
-		this.setMeta(metaFinishesSinceRetentionKey, value)
 	}
 
 	private invalidateReadMemos() {
@@ -2059,7 +2074,7 @@ class RunLogBase extends DurableObject<Env> {
 	private insertRunningRun(run: RunLogRowInput) {
 		const existed = this.runExists(run.id)
 		if (!existed) {
-			this.upsertRun(run, 'ignore')
+			this.insertRunIfNew(run)
 			// INSERT OR IGNORE: count only when the row is new.
 			if (this.runExists(run.id)) {
 				this.adjustRunCount(1)
@@ -2077,10 +2092,72 @@ class RunLogBase extends DurableObject<Env> {
 		}
 	}
 
-	private upsertRun(run: RunLogRowInput, mode: 'ignore' | 'replace') {
-		const metadataJson = clampMetadataJson(run.metadataJson || '{}')
+	private insertRunIfNew(run: RunLogRowInput) {
+		this.sql.exec(
+			`INSERT OR IGNORE ${insertRunSql}`,
+			...this.runBindings(withClampedMetadata(run), {
+				logCount: 0,
+				countedLocation: null,
+				countedExecution: null,
+			}),
+		)
+	}
+
+	/**
+	 * Insert or replace one run row and move its location and execution counts,
+	 * so the log count and both markers cost no row write of their own. Call it
+	 * in the transaction that also writes the logs and day counts. Pass
+	 * `logs: 'keep'` when the stored log lines stay.
+	 */
+	private replaceRun(
+		input: RunLogRowInput,
+		{ logs }: { logs: Array<RunLogEntryInput> | 'keep' },
+	) {
+		const run = withClampedMetadata(input)
+		const stored = this.sql
+			.exec<{
+				log_count: number
+				counted_location: string | null
+				counted_execution: string | null
+			}>(
+				`SELECT log_count, counted_location, counted_execution
+				FROM runs WHERE id = ? LIMIT 1`,
+				run.id,
+			)
+			.toArray()[0]
+		const bindings = this.runBindings(run, {
+			logCount:
+				logs === 'keep' ? (stored?.log_count ?? 0) : keptRunLogs(logs).length,
+			countedLocation: this.moveRunLocationCount(
+				run,
+				stored?.counted_location ?? null,
+			),
+			countedExecution: moveExecutionCount(
+				this.sql,
+				run,
+				stored?.counted_execution ?? null,
+			),
+		})
+		// SQLite rewrites every index whose column appears in SET, even when the
+		// value is unchanged. A finish normally changes only `status`, so try
+		// that first. No returned row means another indexed column changed.
+		const [narrow] = this.sql
+			.exec(finishRunWithoutIndexChangesSql, ...bindings)
+			.toArray()
+		if (!narrow) this.sql.exec(replaceRunSql, ...bindings)
+	}
+
+	/** Values for `insertRunSql`, in column order. */
+	private runBindings(
+		run: RunLogRowInput,
+		counted: {
+			logCount: number
+			countedLocation: string | null
+			countedExecution: string | null
+		},
+	) {
 		const startedBy = normalizeRunStartedBy(run.startedBy)
-		const bindings = [
+		return [
 			run.id,
 			run.surface,
 			run.status,
@@ -2101,7 +2178,7 @@ class RunLogBase extends DurableObject<Env> {
 			run.durationMs,
 			run.errorName,
 			run.errorMessage,
-			metadataJson,
+			run.metadataJson,
 			run.createdAt,
 			run.updatedAt,
 			startedBy?.userId ?? null,
@@ -2112,18 +2189,10 @@ class RunLogBase extends DurableObject<Env> {
 			startedBy?.profileChain?.length
 				? JSON.stringify(startedBy.profileChain)
 				: null,
+			counted.logCount,
+			counted.countedLocation,
+			counted.countedExecution,
 		]
-		if (mode === 'ignore') {
-			this.sql.exec(`INSERT OR IGNORE ${insertRunSql}`, ...bindings)
-			return
-		}
-		// SQLite rewrites every index whose column appears in SET, even when the
-		// value is unchanged. A finish normally changes only `status`, so try
-		// that first. No returned row means another indexed column changed.
-		const [narrow] = this.sql
-			.exec(finishRunWithoutIndexChangesSql, ...bindings)
-			.toArray()
-		if (!narrow) this.sql.exec(replaceRunSql, ...bindings)
 	}
 
 	private clearSystemPlatformInterruptTriageBeforeErrorFinish(
@@ -2145,9 +2214,10 @@ class RunLogBase extends DurableObject<Env> {
 		)
 	}
 
+	/** Replace a run's log lines. `replaceRun` stores their `log_count`. */
 	private replaceLogs(runId: string, logs: Array<RunLogEntryInput>) {
 		this.sql.exec(`DELETE FROM run_logs WHERE run_id = ?`, runId)
-		this.insertLogRows(runId, logs)
+		this.insertLogRows(runId, keptRunLogs(logs))
 	}
 
 	/**
@@ -2156,12 +2226,17 @@ class RunLogBase extends DurableObject<Env> {
 	 */
 	private insertInitialLogs(runId: string, logs: Array<RunLogEntryInput>) {
 		if (logs.length === 0) return
-		this.insertLogRows(runId, logs)
+		const kept = keptRunLogs(logs)
+		this.insertLogRows(runId, kept)
+		this.sql.exec(
+			`UPDATE runs SET log_count = ?1 WHERE id = ?2 AND log_count != ?1`,
+			kept.length,
+			runId,
+		)
 	}
 
 	private insertLogRows(runId: string, logs: Array<RunLogEntryInput>) {
-		const kept = logs.slice(-runRecordMaxLogEntriesPerRun)
-		for (const [index, log] of kept.entries()) {
+		for (const [index, log] of logs.entries()) {
 			const message = truncateUtf8(String(log.message), runRecordMaxTextBytes)
 			const fieldsJson =
 				log.fieldsJson == null
@@ -2177,13 +2252,6 @@ class RunLogBase extends DurableObject<Env> {
 				fieldsJson,
 			)
 		}
-		this.sql
-			.exec(
-				`UPDATE runs SET log_count = ?1 WHERE id = ?2 AND log_count != ?1`,
-				kept.length,
-				runId,
-			)
-			.toArray()
 	}
 
 	private deleteRunsByIds(ids: Array<string>) {
@@ -2791,7 +2859,7 @@ class RunLogBase extends DurableObject<Env> {
 		this.pruneInvocationLedgerForRetention()
 		this.pruneWorkflowProjectionsForRetention()
 		this.pruneRunDayCountsForRetention()
-		this.setFinishesSinceRetention(0)
+		this.finishesSinceRetention = 0
 		return { runDeletes: expired.length + excessIds.length }
 	}
 
@@ -2884,9 +2952,8 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	private maybeEnforceRetention() {
-		const finishes = this.getFinishesSinceRetention() + 1
-		this.setFinishesSinceRetention(finishes)
-		if (finishes >= runRecordRetentionEveryNFinishes) {
+		this.finishesSinceRetention += 1
+		if (this.finishesSinceRetention >= runRecordRetentionEveryNFinishes) {
 			this.enforceRetention()
 		}
 	}
@@ -3083,8 +3150,8 @@ class RunLogBase extends DurableObject<Env> {
 				.toArray()[0]?.error_name === runRecordPlatformInterruptedErrorName
 		if (previous && healed) {
 			this.transactionSyncWithMetaCache(() => {
-				this.upsertRun(input.run, 'replace')
-				this.applyRunDayCountTransition({
+				this.replaceRun(input.run, { logs: 'keep' })
+				this.applyRunDayCountChange({
 					previousStatus: previous.status,
 					previousStartedAt: previous.startedAt,
 					run: input.run,
@@ -3689,12 +3756,12 @@ class RunLogBase extends DurableObject<Env> {
 		// missing derived side effects. Alarm / async retention stay outside.
 		this.transactionSyncWithMetaCache(() => {
 			this.clearSystemPlatformInterruptTriageBeforeErrorFinish(run)
-			this.upsertRun(run, 'replace')
+			this.replaceRun(run, { logs: input.logs })
 			this.replaceLogs(run.id, input.logs)
 			if (!existed) {
 				this.adjustRunCount(1)
 			}
-			this.applyRunDayCountTransition({
+			this.applyRunDayCountChange({
 				previousStatus,
 				previousStartedAt: previous?.startedAt,
 				run: run,
@@ -3923,12 +3990,12 @@ class RunLogBase extends DurableObject<Env> {
 				const previousStatus = this.getRunStatus(input.run.id)
 				const existed = previousStatus != null
 				this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
-				this.upsertRun(input.run, 'replace')
+				this.replaceRun(input.run, { logs: input.logs })
 				this.replaceLogs(input.run.id, input.logs)
 				if (!existed) {
 					this.adjustRunCount(1)
 				}
-				this.applyRunDayCountTransition({
+				this.applyRunDayCountChange({
 					previousStatus,
 					run: input.run,
 				})
@@ -4000,12 +4067,12 @@ class RunLogBase extends DurableObject<Env> {
 				const previousStatus = this.getRunStatus(input.run.id)
 				const existed = previousStatus != null
 				this.clearSystemPlatformInterruptTriageBeforeErrorFinish(input.run)
-				this.upsertRun(input.run, 'replace')
+				this.replaceRun(input.run, { logs: input.logs })
 				this.replaceLogs(input.run.id, input.logs)
 				if (!existed) {
 					this.adjustRunCount(1)
 				}
-				this.applyRunDayCountTransition({
+				this.applyRunDayCountChange({
 					previousStatus,
 					run: input.run,
 				})
@@ -4156,12 +4223,12 @@ class RunLogBase extends DurableObject<Env> {
 				const existed = previousStatus != null
 				this.transactionSyncWithMetaCache(() => {
 					this.clearSystemPlatformInterruptTriageBeforeErrorFinish(releasedRun)
-					this.upsertRun(releasedRun, 'replace')
+					this.replaceRun(releasedRun, { logs: input.logs })
 					this.replaceLogs(releasedRun.id, input.logs)
 					if (!existed) {
 						this.adjustRunCount(1)
 					}
-					this.applyRunDayCountTransition({
+					this.applyRunDayCountChange({
 						previousStatus,
 						run: releasedRun,
 					})
@@ -6176,12 +6243,11 @@ class RunLogBase extends DurableObject<Env> {
 		this.retentionAlarmArmed = false
 		this.retentionIdleConfirmed = true
 		this.runCountCache = null
-		this.finishesSinceRetentionCache = null
+		this.finishesSinceRetention = 0
 		this.summarizeMemo = null
 		this.sqlStats.reset()
 		this.initializeSchema()
 		this.setMeta(metaRunCountKey, 0)
-		this.setMeta(metaFinishesSinceRetentionKey, 0)
 		return { ok: true }
 	}
 }

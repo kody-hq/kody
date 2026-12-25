@@ -1883,16 +1883,13 @@ test('run recording degrades to a warning instead of failing the observed run', 
 	])
 })
 
-test('run_log_meta counters reuse the in-isolate cache across repeated reads', async () => {
+test('run_count reuses the in-isolate cache across repeated reads', async () => {
 	const userId = uniqueUserId('meta-cache')
 	const stub = runLogStub(userId)
 	const metaValues = () =>
-		sqlOne<{ runCount: number; finishes: number }>(
+		sqlOne<{ runCount: number }>(
 			userId,
-			`SELECT
-				MAX(CASE WHEN key = 'run_count' THEN value END) AS runCount,
-				MAX(CASE WHEN key = 'finishes_since_retention' THEN value END) AS finishes
-			FROM run_log_meta`,
+			`SELECT value AS runCount FROM run_log_meta WHERE key = 'run_count'`,
 		)
 	const startRunning = async (name: string) => {
 		const pending: Array<Promise<unknown>> = []
@@ -1924,8 +1921,8 @@ test('run_log_meta counters reuse the in-isolate cache across repeated reads', a
 	expect((await metaValues()).runCount).toBe(3)
 
 	await runInDurableObject(stub, async (instance: RunLog) => {
-		// Seeds go through setMeta so the memo and SQL stay aligned.
-		seedRunLogMeta(instance, { runCount: 10, finishesSinceRetention: 4 })
+		// The seed goes through setMeta so the memo and SQL stay aligned.
+		seedRunLogMeta(instance, { runCount: 10 })
 		// Rolled-back setMeta must not leave the memo ahead of SQL.
 		const metaTx = instance as unknown as {
 			transactionSyncWithMetaCache: <T>(fn: () => T) => T
@@ -1938,7 +1935,7 @@ test('run_log_meta counters reuse the in-isolate cache across repeated reads', a
 			}),
 		).toThrow('force-rollback')
 	})
-	expect(await metaValues()).toEqual({ runCount: 10, finishes: 4 })
+	expect(await metaValues()).toEqual({ runCount: 10 })
 
 	await startRunning('meta-rollback')
 	expect((await metaValues()).runCount).toBe(11)
