@@ -62,6 +62,9 @@ const preflightTables: ReadonlySet<string> = new Set([
 	'orgs',
 	'org_memberships',
 	'all_grants',
+	// The tables the `all_grants` view reads, for checks that read them directly.
+	'grants',
+	'chat_grants',
 	'grant_permissions',
 	'saved_packages',
 	'chat_rooms',
