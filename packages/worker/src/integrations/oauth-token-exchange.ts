@@ -8,8 +8,8 @@ import {
 /**
  * Outbound integration token-exchange request styles for `/connect/oauth`.
  *
- * - `form`: application/x-www-form-urlencoded body; confidential clients put
- *   `client_secret` in the body (GitHub/Slack-style).
+ * - `form`: body credentials for confidential clients. The body is form-encoded
+ *   by default, or JSON if configured for a built-in app.
  * - `basic-json`: HTTP Basic (client_id:client_secret) + JSON body without
  *   credentials in the body (Notion-style).
  * - `basic-form`: HTTP Basic (client_id:client_secret) +

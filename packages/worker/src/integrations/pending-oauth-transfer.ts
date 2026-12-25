@@ -14,6 +14,9 @@ export type OAuthTransferTokens = {
 	refresh_token_encrypted: string | null
 	refresh_policy: IntegrationRefreshPolicy | null
 	token_refreshed_at: string | null
+	granted_scopes_json: string | null
+	granted_scopes_source: string | null
+	granted_scopes_checked_at: string | null
 	oauth_grant_version: number
 	pending_source_org_id: string | null
 	pending_source_id: string | null
@@ -30,6 +33,7 @@ export async function readOAuthTransferTokens(
 		.prepare(
 			`SELECT id, user_id, name, access_token_encrypted, refresh_token_encrypted,
 				refresh_policy, token_refreshed_at, oauth_grant_version,
+				granted_scopes_json, granted_scopes_source, granted_scopes_checked_at,
 				pending_source_org_id, pending_source_id, pending_source_grant_version,
 				pending_source_access_revision
 			FROM user_integrations WHERE user_id = ? AND id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
@@ -111,6 +115,7 @@ export async function syncPendingOAuthAccess(input: {
 	const result = await env.APP_DB.prepare(
 		`UPDATE user_integrations
 		SET access_token_encrypted = ?, pending_source_access_revision = ?,
+			granted_scopes_json = ?, granted_scopes_source = ?, granted_scopes_checked_at = ?,
 			token_refreshed_at = ?, updated_at = ?
 		WHERE id = ? AND user_id = ? AND name = ? AND deleting_at IS NULL
 			AND pending_source_id = ? AND access_token_encrypted IS ?
@@ -126,6 +131,9 @@ export async function syncPendingOAuthAccess(input: {
 		.bind(
 			sealed.access,
 			sealed.sourceRevision,
+			source.granted_scopes_json,
+			source.granted_scopes_source,
+			source.granted_scopes_checked_at,
 			source.token_refreshed_at,
 			new Date().toISOString(),
 			target.id,

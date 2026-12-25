@@ -115,11 +115,13 @@ connects to `/desktop-alerts` while alerts are enabled on the Mac. Turning on
 alerts registers an installation for the signed-in person. The
 [DesktopAlerts Durable Object](../../../packages/worker/src/push/desktop-alerts.ts)
 stores a hash of the installation's random ID and checks it on each connection.
-Turning alerts off removes the registration and closes its sockets. Registration
-records consent; it does not verify the hardware.
+Turning alerts off removes the registration and closes its sockets.
+[Registration](../../../packages/worker/start/server/notification-settings.ts)
+records consent based on the authenticated person and desktop client headers; it
+does not verify the hardware.
 
-The per-person object offers a random ID to one socket at a time, preferring the
-focused window. The
+The per-person object sends a random offer ID and an idle-delivery flag to one
+socket at a time, preferring a focused window. The
 [claim endpoint](../../../packages/worker/start/server/notification-settings.ts)
 checks the authenticated person before returning the alert and receipt token.
 The

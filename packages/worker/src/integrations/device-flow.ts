@@ -7,6 +7,7 @@
  * an opaque session id plus the user-facing code and verification URI.
  */
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import type { IntegrationConnectTarget } from './repo.ts'
 import {
 	pickAuthorizeScopeHost,
 	resolveAuthorizeRequestScopes,
@@ -80,6 +81,8 @@ export type DeviceCompletionReceipt = {
 
 export type DevicePendingSession = {
 	userId: string
+	/** Captured at start. Never select a replacement account on a later poll. */
+	connectTarget?: IntegrationConnectTarget | null
 	deviceCode: string
 	intervalSeconds: number
 	expiresAtMs: number
@@ -406,6 +409,7 @@ function toApprovedPollResult(
 export async function startDeviceAuthorization(input: {
 	env: Pick<Env, 'OAUTH_KV' | 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: string
+	connectTarget?: IntegrationConnectTarget | null
 	deviceAuthorizationUrl: string
 	tokenUrl: string
 	apiBaseUrl: string | null
@@ -607,6 +611,7 @@ export async function startDeviceAuthorization(input: {
 		extraAuthorizeParams: input.extraAuthorizeParams,
 		clientSecret: input.clientSecret,
 		clientSecretFromInput: input.clientSecretFromInput,
+		connectTarget: input.connectTarget,
 		...(input.liveConnectionGuard
 			? { liveConnectionGuard: input.liveConnectionGuard }
 			: {}),

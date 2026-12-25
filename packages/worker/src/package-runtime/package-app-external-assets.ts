@@ -23,6 +23,38 @@ function singleRange(value: string, size: number) {
 	return offset <= end ? { offset, length: end - offset + 1 } : null
 }
 
+export function resolveAssetByteRange(input: {
+	request: Request
+	size: number
+	etag: string | null
+}):
+	| { kind: 'full' }
+	| { kind: 'partial'; offset: number; length: number; contentRange: string }
+	| { kind: 'unsatisfiable'; contentRange: string } {
+	const requested =
+		input.request.method === 'GET' &&
+		(!input.request.headers.has('If-Range') ||
+			(input.etag !== null &&
+				input.request.headers.get('If-Range') === input.etag))
+			? input.request.headers.get('Range')
+			: null
+	const single = requested && /^bytes=(\d+-\d*|-\d+)$/i.test(requested)
+	if (!single) return { kind: 'full' }
+	const range = singleRange(requested, input.size)
+	if (!range) {
+		return {
+			kind: 'unsatisfiable',
+			contentRange: `bytes */${input.size}`,
+		}
+	}
+	return {
+		kind: 'partial',
+		offset: range.offset,
+		length: range.length,
+		contentRange: `bytes ${range.offset}-${range.offset + range.length - 1}/${input.size}`,
+	}
+}
+
 export async function serveExternalAsset(input: {
 	env: Env
 	packageId: string
@@ -76,23 +108,17 @@ export async function serveExternalAsset(input: {
 		)
 	if (ifNoneMatchMatches(request.headers.get('If-None-Match'), etag))
 		return new Response(null, { status: 304, headers })
-	const requested =
-		request.method === 'GET' &&
-		(!request.headers.has('If-Range') ||
-			request.headers.get('If-Range') === etag)
-			? request.headers.get('Range')
-			: null
-	const single = requested && /^bytes=(\d+-\d*|-\d+)$/i.test(requested)
-	const range = single ? singleRange(requested, file.bytes) : null
-	if (single && !range) {
-		headers.set('Content-Range', 'bytes */' + file.bytes)
+	const resolved = resolveAssetByteRange({ request, size: file.bytes, etag })
+	if (resolved.kind === 'unsatisfiable') {
+		headers.set('Content-Range', resolved.contentRange)
 		return new Response(null, { status: 416, headers })
 	}
-	if (range)
-		headers.set(
-			'Content-Range',
-			`bytes ${range.offset}-${range.offset + range.length - 1}/${file.bytes}`,
-		)
+	const range =
+		resolved.kind === 'partial'
+			? { offset: resolved.offset, length: resolved.length }
+			: null
+	if (resolved.kind === 'partial')
+		headers.set('Content-Range', resolved.contentRange)
 	headers.set('Content-Length', String(range?.length ?? file.bytes))
 	if (request.method === 'HEAD') return new Response(null, { headers })
 	const blob = await withDeadline(
