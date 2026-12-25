@@ -1784,7 +1784,15 @@ export function FilesPage({
 							else setTitleDraft(null)
 						}}
 						onKeyDown={(event) => {
-							if (event.key === 'Enter') event.currentTarget.blur()
+							if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+								event.preventDefault()
+								event.currentTarget.blur()
+								// Enter carries on into the page, as it does between
+								// blocks, instead of leaving focus nowhere.
+								fileSurface.current
+									?.querySelector<HTMLElement>('.ProseMirror')
+									?.focus()
+							}
 							if (event.key === 'Escape' && !creating) {
 								setTitleDraft(null)
 								event.preventDefault()
