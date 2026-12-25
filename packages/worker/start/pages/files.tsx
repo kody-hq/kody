@@ -33,7 +33,10 @@ import {
 	RecordTableSearch,
 	type RecordTableRow,
 } from './record-table.tsx'
-import type { RecordTableState } from './record-table-model.ts'
+import {
+	compareNaturalText,
+	type RecordTableState,
+} from './record-table-model.ts'
 import { useFileItemHotkeys } from '../components/use-file-item-hotkeys.ts'
 import { workspaceUploadTarget } from '../components/workspace-upload-target.ts'
 import { useHotkey } from '@tanstack/react-hotkeys'
@@ -4132,9 +4135,9 @@ function WorkspaceHome({
 		)
 		.sort((a, b) =>
 			sort === 'name'
-				? a.name.localeCompare(b.name)
+				? compareNaturalText(a.name, b.name)
 				: b.updatedAt.localeCompare(a.updatedAt) ||
-					a.name.localeCompare(b.name),
+					compareNaturalText(a.name, b.name),
 		)
 	const galleryActive = files.find((file) => file.id === galleryActiveId)
 	const galleryFiles =
@@ -4145,7 +4148,7 @@ function WorkspaceHome({
 					.filter((file) => file.parentId === galleryActive.parentId)
 					.sort((a, b) =>
 						sort === 'name'
-							? a.name.localeCompare(b.name)
+							? compareNaturalText(a.name, b.name)
 							: b.updatedAt.localeCompare(a.updatedAt),
 					)
 			: visible
@@ -4356,9 +4359,9 @@ function WorkspaceHome({
 						filter={filter}
 						files={[...(repoBrowser?.columnFiles ?? files)].sort((a, b) =>
 							sort === 'name'
-								? a.name.localeCompare(b.name)
+								? compareNaturalText(a.name, b.name)
 								: b.updatedAt.localeCompare(a.updatedAt) ||
-									a.name.localeCompare(b.name),
+									compareNaturalText(a.name, b.name),
 						)}
 						rootId={columnRootId}
 						selectionKey={
@@ -4935,7 +4938,7 @@ function treeRows(
 			(a, b) =>
 				Number(isWorkspaceContainer(b.mediaType)) -
 					Number(isWorkspaceContainer(a.mediaType)) ||
-				a.name.localeCompare(b.name),
+				compareNaturalText(a.name, b.name),
 		)) {
 			if (file.name.toLowerCase().includes(search.toLowerCase()))
 				rows.push(
