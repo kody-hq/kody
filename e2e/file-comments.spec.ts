@@ -126,6 +126,39 @@ test('selection creates a real Yjs text anchor, focuses the composer, and preser
 	expect(errors).toEqual([])
 })
 
+test('a text comment highlight stays on its words while typing earlier in the page', async ({
+	page,
+}) => {
+	await page.goto('https://comments.test/')
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.focus()
+	await editor.press('Home')
+	for (let step = 0; step < 8; step++) await editor.press('ArrowRight')
+	for (let step = 0; step < 3; step++) await editor.press('Shift+ArrowRight')
+	await page
+		.getByRole('button', { name: 'Comment on selection', exact: true })
+		.click()
+	const composer = page.getByRole('textbox', {
+		name: 'New comment',
+		exact: true,
+	})
+	await composer.fill('Which launch?')
+	await composer.press('ControlOrMeta+Enter')
+	await expect(
+		page.getByRole('textbox', { name: 'Reply to discussion' }),
+	).toBeFocused()
+	const highlight = editor.locator('span[data-comment-thread]')
+	await expect(highlight).toHaveText('the')
+	await page
+		.getByRole('button', { name: 'Close comments', exact: true })
+		.click()
+	await expect(editor).toBeFocused()
+	await editor.press('Home')
+	await editor.pressSequentially('Hi ')
+	await expect(editor).toContainText('Hi Confirm the launch date')
+	await expect(highlight).toHaveText('the')
+})
+
 test('mentions, retry drafts, reply, resolve, undo, and filters work with the keyboard', async ({
 	page,
 }) => {
