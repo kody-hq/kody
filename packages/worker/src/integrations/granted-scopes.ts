@@ -2,7 +2,7 @@
  * The scopes a provider actually granted on a token, as opposed to the
  * scopes a connection requested. Users can grant fewer scopes than requested
  * and a provider can keep scopes a narrower request left out, so Kody reads
- * the grant back after every connect instead of trusting the request.
+ * the grant back on connect and when the provider reports it on renewal.
  *
  * GitHub reports the grant on any API response in `X-OAuth-Scopes`, which is
  * the authoritative check for one token. Other providers fall back to the
@@ -36,13 +36,23 @@ export function parseScopeList(value: unknown): Array<string> | null {
 	const raw =
 		typeof value === 'string'
 			? value.split(/[\s,]+/)
-			: Array.isArray(value)
-				? value.filter((entry): entry is string => typeof entry === 'string')
+			: Array.isArray(value) &&
+				  value.every((entry): entry is string => typeof entry === 'string')
+				? value
 				: null
 	if (!raw) return null
 	return Array.from(
 		new Set(raw.map((scope) => scope.trim()).filter(Boolean)),
 	).sort()
+}
+
+/** An explicit empty scope is a known empty grant. Malformed data is unknown. */
+export function tokenResponseGrant(
+	scope: unknown,
+	checkedAt = new Date().toISOString(),
+): GrantedScopes | null {
+	const scopes = parseScopeList(scope)
+	return scopes ? { scopes, source: 'token-response', checkedAt } : null
 }
 
 export function compareRequestedAndGrantedScopes(
@@ -102,7 +112,5 @@ export async function readGrantedScopes(input: {
 			return { scopes, source: 'github-x-oauth-scopes', checkedAt }
 		}
 	}
-	const fromResponse = parseScopeList(input.tokenRecord.scope)
-	if (!fromResponse) return null
-	return { scopes: fromResponse, source: 'token-response', checkedAt }
+	return tokenResponseGrant(input.tokenRecord.scope, checkedAt)
 }

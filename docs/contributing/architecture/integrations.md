@@ -147,6 +147,14 @@ any Worker that handles connections.
 edit menu); `default_scopes_json` is the minimal onboarding request. Saves fold
 defaults into allowed.
 
+The token write stores the provider's reported scopes, source and observation
+time together. A new sign-in without reported scopes clears the old report. A
+refresh that omits `scope` preserves the previous observation, including its
+timestamp. An explicit empty list means no scopes, and malformed data clears the
+observation. The requested set stays independent. A grant version guards a
+sign-in across provider checks, and a refresh lease guards renewal. Pending
+transfers copy the report with the access token during sync and finalization.
+
 ### Host-side token refresh
 
 `integrationTokenRefresh` (`refreshIntegrationTokens`,

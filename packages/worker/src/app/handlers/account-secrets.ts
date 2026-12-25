@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { IntegrationConnectConflictError } from '#worker/integrations/credentials.ts'
 import {
-	recordConnectGrantedScopes,
+	persistConnectedGrant,
 	resolveTokenEndpointClientSecret,
 } from '#worker/integrations/connect-oauth-persist.ts'
 import {
@@ -82,7 +83,6 @@ import {
 } from '#worker/credentials/fill-placement.ts'
 import type { CredentialPlacementOrigin } from '#worker/credentials/placement-origin.ts'
 import type { LoginExchange } from '#worker/credentials/login-resolver.ts'
-import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
 import {
 	pollIntegrationDeviceConnect,
 	startIntegrationDeviceConnect,
@@ -98,7 +98,6 @@ import {
 } from '#worker/integrations/oauth-token-exchange.ts'
 import { dispatchIntegrationAuthSucceededSubscriptionEvents } from '#worker/integrations/package-subscriptions.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
-import { inferIntegrationRefreshPolicy } from '#worker/integrations/refresh-policy.ts'
 import {
 	assertSafeDeviceAuthorizationUrl,
 	assertSafeTokenUrl,
@@ -107,7 +106,6 @@ import {
 	assertScopesAllowedForPlatformApp,
 	getAvailablePlatformApp,
 	assertOauthAppReplaceConfirmed,
-	getJoinedIntegration,
 	LiveOauthAppReplaceError,
 	type LiveConnectionGuard,
 	upsertIntegration,
@@ -297,13 +295,26 @@ export async function saveAccountOAuthApp(input: {
 	}
 }
 
-export async function connectAccountOAuth(input: {
+type AccountOAuthConnectInput = {
 	request: Request
 	refresh: SecretRefresh
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: ConnectOAuthInput
-}) {
+}
+
+export async function connectAccountOAuth(input: AccountOAuthConnectInput) {
+	try {
+		return await saveAccountOAuthConnection(input)
+	} catch (error) {
+		if (error instanceof IntegrationConnectConflictError) {
+			return operationResult({ ok: false, error: error.message }, 409)
+		}
+		throw error
+	}
+}
+
+async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	const pinnedAppSlug = input.fields.pinnedAppSlug?.trim() ?? null
 	if (pinnedAppSlug) {
 		const target = await resolvePinnedConnectTarget({
@@ -514,31 +525,16 @@ export async function connectAccountOAuth(input: {
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
 			})
 	const ownerId = input.user.request.org.id
-	await persistIntegrationTokens({
+	const { connected, scopeGrant } = await persistConnectedGrant({
 		env: input.env,
 		userId: ownerId,
 		name: integrationName,
+		app: { provider: platformApp?.provider ?? null, tokenUrl },
 		accessToken,
 		refreshToken,
-		refreshPolicy: inferIntegrationRefreshPolicy(tokenRecord),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	const connected = await getJoinedIntegration({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-	})
-	const scopeGrant = await recordConnectGrantedScopes({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		app: {
-			provider: platformApp?.provider ?? connected?.app.provider ?? null,
-			tokenUrl,
-		},
-		accessToken,
 		tokenRecord,
-		requestedScopes: connected?.connection.scopes ?? scopes,
+		requestedScopes: scopes,
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
 
 	const nextSteps = buildConnectOauthNextSteps({

@@ -235,6 +235,13 @@ and `integrationList` expose saved authorize URL, scopes, separator, and extra
 authorization params for reconnects. Include them again if the existing record
 lacks them.
 
+Check **Granted scopes** on the connection or read `grantedScopes` from
+`integrationGet`. Compare `missing` and `extra` with the permissions the task
+needs. A provider can return a different set when it renews access. If it omits
+scopes on renewal, Kody keeps the last report and its original `checkedAt` time.
+A new sign-in replaces that report. If the grant is unknown, verify access with
+the provider before relying on it.
+
 ## Integration naming convention
 
 Names normalize to lowercase provider keys (letters, numbers, `.`, `_`, `-`);

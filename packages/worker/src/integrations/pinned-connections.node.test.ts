@@ -78,6 +78,7 @@ type Person = (typeof people)[number]
 const fixtureTokens = {
 	access_token: 'fixture-access-token',
 	refresh_token: 'fixture-refresh-token',
+	scope: 'read:user',
 	token_type: 'bearer',
 }
 
@@ -274,7 +275,7 @@ test('a member connects through the org app and owns the credential in that org'
 
 	const row = await t.db
 		.prepare(
-			`SELECT user_id, app_owner_id, app_slug, connected_by_user_id FROM user_integrations WHERE id = ?`,
+			`SELECT user_id, app_owner_id, app_slug, connected_by_user_id, granted_scopes_json, granted_scopes_source FROM user_integrations WHERE id = ?`,
 		)
 		.bind(saved.credentialId)
 		.first()
@@ -283,6 +284,8 @@ test('a member connects through the org app and owns the credential in that org'
 		app_owner_id: t.orgs.acme.id,
 		app_slug: 'github',
 		connected_by_user_id: t.ids.ann,
+		granted_scopes_json: '["read:user"]',
+		granted_scopes_source: 'token-response',
 	})
 	expect(await loadPinnedOrgId(t.db, annHome, saved.credentialId)).toBeNull()
 	// The org's client secret is never copied into the member's org.

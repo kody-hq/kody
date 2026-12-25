@@ -28,7 +28,6 @@ import type { PlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegrationByName,
 	getOauthAppBySlug,
-	recordIntegrationGrantedScopes,
 } from '#worker/integrations/repo.ts'
 import {
 	compareRequestedAndGrantedScopes,
@@ -37,6 +36,7 @@ import {
 } from '#worker/integrations/granted-scopes.ts'
 import {
 	persistIntegrationTokens,
+	requireIntegrationConnectTarget,
 	resolveUserOauthAppClientSecret,
 } from '#worker/integrations/credentials.ts'
 import { dispatchIntegrationAuthSucceededSubscriptionEvents } from '#worker/integrations/package-subscriptions.ts'
@@ -89,7 +89,7 @@ export type PersistConnectOauthTokensResult =
 	| { ok: false; error: string; status: number }
 
 /** Requested vs actually granted scopes for the token a connect just stored. */
-export type ConnectOauthScopeGrant = {
+type ConnectOauthScopeGrant = {
 	requested: Array<string>
 	/** Null when the provider does not report the grant. */
 	granted: Array<string> | null
@@ -99,37 +99,50 @@ export type ConnectOauthScopeGrant = {
 }
 
 /**
- * Reads back what the provider granted on the new token and stores it on the
- * connection. Only reads; it never revokes the token or the app
- * authorization, so sibling connections for the same provider account keep
- * their tokens.
+ * Store the token and the provider's observation in one write. A separate
+ * post-connect write could label a later refresh with the previous grant.
  */
-export async function recordConnectGrantedScopes(input: {
-	env: Pick<Env, 'APP_DB'>
+export async function persistConnectedGrant(input: {
+	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	name: string
 	app: { provider: string | null; tokenUrl: string }
 	accessToken: string
+	refreshToken: string | null
 	tokenRecord: Record<string, unknown>
 	requestedScopes: Array<string>
+	audit: OrgAuditWriter | null
 	fetchImpl?: typeof fetch
-}): Promise<ConnectOauthScopeGrant> {
+}) {
+	const { env, userId, name } = input
+	const connectTarget = await requireIntegrationConnectTarget(input)
+	const provider = input.app.provider ?? connectTarget.provider
 	const granted = await readGrantedScopes({
-		app: input.app,
+		app: { provider, tokenUrl: input.app.tokenUrl },
 		accessToken: input.accessToken,
 		tokenRecord: input.tokenRecord,
 		fetchImpl: input.fetchImpl,
 	})
-	await recordIntegrationGrantedScopes({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		name: input.name,
-		granted,
+	await persistIntegrationTokens({
+		env,
+		userId,
+		name,
+		accessToken: input.accessToken,
+		refreshToken: input.refreshToken,
+		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
+		grantedScopes: granted,
+		connectTarget,
+		audit: input.audit,
 	})
+	const connected = await getJoinedIntegration({ env, userId, name })
 	const requested = Array.from(
-		new Set(input.requestedScopes.map((scope) => scope.trim()).filter(Boolean)),
+		new Set(
+			(connected?.connection.scopes ?? input.requestedScopes)
+				.map((scope) => scope.trim())
+				.filter(Boolean),
+		),
 	)
-	return {
+	const scopeGrant: ConnectOauthScopeGrant = {
 		requested,
 		granted: granted?.scopes ?? null,
 		source: granted?.source ?? null,
@@ -137,6 +150,7 @@ export async function recordConnectGrantedScopes(input: {
 			? compareRequestedAndGrantedScopes(requested, granted.scopes)
 			: { missing: [], extra: [] }),
 	}
+	return { connected, scopeGrant }
 }
 
 export async function persistConnectOauthTokens(
@@ -219,31 +233,19 @@ export async function persistConnectOauthTokens(
 			status: 400,
 		}
 	}
-	await persistIntegrationTokens({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		accessToken,
-		refreshToken,
-		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
-		audit: orgAuditWriterFromRequest(input.env, input.request),
-	})
-	const connected = await getJoinedIntegration({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-	})
-	const scopeGrant = await recordConnectGrantedScopes({
+	const { connected, scopeGrant } = await persistConnectedGrant({
 		env: input.env,
 		userId: ownerId,
 		name: integrationName,
 		app: {
-			provider: input.platformApp?.provider ?? connected?.app.provider ?? null,
+			provider: input.platformApp?.provider ?? null,
 			tokenUrl: input.tokenUrl,
 		},
 		accessToken,
+		refreshToken,
 		tokenRecord: input.tokenRecord,
-		requestedScopes: connected?.connection.scopes ?? input.scopes,
+		requestedScopes: input.scopes,
+		audit: orgAuditWriterFromRequest(input.env, input.request),
 	})
 	const hostApprovalLinks: Array<ConnectOauthHostApprovalLink> = []
 	const nextSteps = buildConnectOauthNextSteps({

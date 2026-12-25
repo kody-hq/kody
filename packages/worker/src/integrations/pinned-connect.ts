@@ -41,6 +41,7 @@ import {
 	resolveUserOauthAppClientSecret,
 } from './credentials.ts'
 import { inferIntegrationRefreshPolicy } from './refresh-policy.ts'
+import { tokenResponseGrant } from './granted-scopes.ts'
 import {
 	getJoinedIntegrationByName,
 	getOauthAppBySlug,
@@ -338,6 +339,7 @@ export async function savePinnedConnection(input: {
 		accessToken,
 		refreshToken,
 		refreshPolicy: inferIntegrationRefreshPolicy(input.tokenRecord),
+		grantedScopes: tokenResponseGrant(input.tokenRecord.scope),
 		audit,
 	})
 	const saved = await getJoinedIntegrationByName({

@@ -384,7 +384,14 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
 	getJoinedIntegrationByName: async () => null,
 	getOauthAppBySlug: async () => null,
-	recordIntegrationGrantedScopes: async () => {},
+	readIntegrationConnectTarget: async ({ name }: { name: string }) => ({
+		credentialId: 'fixture-id',
+		grantVersion: 0,
+		provider: name,
+		appSlug: name,
+		platformAppSlug: null,
+		hasAccessToken: 0,
+	}),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -733,6 +740,37 @@ test('connect oauth saves tokens via the secret store and persists app+connectio
 		integrationName: 'tesla',
 	})
 	expect(teslaPayload.allowedHosts).toEqual(expect.arrayContaining(teslaHosts))
+})
+
+test('a replaced connection returns a conflict without announcing sign-in', async () => {
+	const call = createHandler()
+	const { IntegrationConnectConflictError } =
+		await import('#worker/integrations/credentials.ts')
+	mockModule.persistIntegrationTokens.mockRejectedValueOnce(
+		new IntegrationConnectConflictError(),
+	)
+	mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents.mockClear()
+	const result = await call(
+		postRequest({
+			action: 'connect_oauth',
+			provider: 'example',
+			authorizeUrl: 'https://example.com/authorize',
+			tokenUrl: 'https://example.com/token',
+			apiBaseUrl: 'https://example.com/api',
+			flow: 'pkce',
+			clientId: 'example-client',
+			allowedHosts: ['example.com'],
+			tokenPayload: { access_token: 'new' },
+		}),
+	)
+	expect(result.status).toBe(409)
+	expect(result.data).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('reopen'),
+	})
+	expect(
+		mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents,
+	).not.toHaveBeenCalled()
 })
 
 test('connect oauth rejects invalid authorization metadata', async () => {

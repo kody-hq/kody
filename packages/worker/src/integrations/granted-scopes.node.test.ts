@@ -4,7 +4,11 @@ import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { recordConnectGrantedScopes } from '#worker/integrations/connect-oauth-persist.ts'
+import { persistConnectedGrant } from '#worker/integrations/connect-oauth-persist.ts'
+import {
+	persistIntegrationTokens,
+	resolveIntegrationAccessToken,
+} from './credentials.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
 import {
 	getIntegration,
@@ -134,7 +138,9 @@ test('a connect records the actual grant on one connection and reports mismatche
 		})
 	}
 	const fetchImpl = vi.fn(async () => githubResponse('repo, workflow'))
-	const grant = await recordConnectGrantedScopes({
+	const { scopeGrant: grant } = await persistConnectedGrant({
+		audit: null,
+		refreshToken: null,
 		env,
 		userId: owner,
 		name: 'github',
@@ -173,4 +179,42 @@ test('a connect records the actual grant on one connection and reports mismatche
 			(call) => (call as unknown as [string, RequestInit])[1].method === 'GET',
 		),
 	).toBe(true)
+})
+
+test('a delayed provider check cannot replace a newer sign-in or its permissions', async () => {
+	const env = await createEnv()
+	const userId = ownerIdFromStored('later-connection')
+	const connection = { env, userId, name: 'github', audit: null }
+	await upsertPlatformIntegration({
+		...connection,
+		platformAppSlug: 'github',
+		scopes: ['repo'],
+	})
+	const newer = {
+		scopes: ['gist'],
+		source: 'token-response' as const,
+		checkedAt: '2026-12-25T00:00:00.000Z',
+	}
+	const save = persistConnectedGrant({
+		...connection,
+		app: github,
+		accessToken: 'first',
+		refreshToken: null,
+		tokenRecord: {},
+		requestedScopes: ['repo'],
+		fetchImpl: async () => {
+			await persistIntegrationTokens({
+				...connection,
+				accessToken: 'second',
+				refreshPolicy: 'not_applicable',
+				grantedScopes: newer,
+			})
+			return githubResponse('repo')
+		},
+	})
+	await expect(save).rejects.toThrow(/changed/)
+	expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+		'second',
+	)
+	expect((await getIntegration(connection))?.grantedScopes).toMatchObject(newer)
 })

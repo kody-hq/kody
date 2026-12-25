@@ -13,6 +13,7 @@ import {
 	getAvailablePlatformApp,
 } from '#worker/integrations/service.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
+import { IntegrationConnectConflictError } from './credentials.ts'
 import type { buildConnectOauthNextSteps } from '#worker/integrations/connect-oauth-next-steps.ts'
 import {
 	persistConnectOauthTokens,
@@ -345,7 +346,7 @@ export async function pollIntegrationDeviceConnect(
 				error instanceof Error
 					? error.message
 					: 'Unable to save OAuth connection.',
-			httpStatus: 500,
+			httpStatus: error instanceof IntegrationConnectConflictError ? 409 : 500,
 		}
 	}
 	if (!persisted.ok) {

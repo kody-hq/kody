@@ -1025,6 +1025,32 @@ async function flushIntegrationCredentialIdBatch(db: D1Database) {
 	)
 }
 
+export type IntegrationConnectTarget = {
+	credentialId: string
+	grantVersion: number
+	provider: string | null
+	appSlug: string | null
+	platformAppSlug: string | null
+	hasAccessToken: number
+}
+
+/** Snapshot before any provider check. The audit only needs to know whether a value existed. */
+export async function readIntegrationConnectTarget(input: {
+	db: D1Database
+	userId: string
+	name: string
+}) {
+	return input.db
+		.prepare(
+			`SELECT id AS credentialId, oauth_grant_version AS grantVersion, provider,
+			app_slug AS appSlug, platform_app_slug AS platformAppSlug,
+			access_token_encrypted IS NOT NULL AS hasAccessToken
+		FROM user_integrations WHERE user_id = ? AND name = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.name)
+		.first<IntegrationConnectTarget>()
+}
+
 export async function getIntegrationCredentialCiphertexts(input: {
 	db: D1Database
 	userId: string
@@ -1108,12 +1134,28 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	accessTokenEncrypted: string
 	refreshTokenEncrypted: string | null
 	refreshPolicy: IntegrationRefreshPolicy
+	grantedScopes?: GrantedScopes | null
+	connectTarget?: IntegrationConnectTarget | null
 	/** When set, the write only lands while this refresh lease is still held. */
 	refreshLeaseId?: string
 }): Promise<{ written: boolean }> {
 	const now = new Date().toISOString()
 	const leaseFence =
 		input.refreshLeaseId === undefined ? '' : ' AND token_refresh_lease_id = ?'
+	const target = input.connectTarget
+	const connectFence = target
+		? ' AND id = ? AND oauth_grant_version = ? AND app_slug IS ? AND platform_app_slug IS ? AND deleting_at IS NULL'
+		: ''
+	// Only a refresh can omit scope and still describe the same grant. Write
+	// observations under the token's lease so a late response changes neither.
+	const grant = input.grantedScopes
+	const keepGrant = input.refreshLeaseId !== undefined && grant === undefined
+	const grantUpdate = keepGrant
+		? ''
+		: `,
+				granted_scopes_json = ?,
+				granted_scopes_source = ?,
+				granted_scopes_checked_at = ?`
 	// A connect or manual token save replaces the grant, so it ends any
 	// in-flight refresh: that refresher's lease-fenced write must not put the
 	// old grant's tokens back over these.
@@ -1138,8 +1180,8 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 				refresh_token_encrypted = COALESCE(?, refresh_token_encrypted),
 				refresh_policy = ?,
 				connected_at = COALESCE(connected_at, ?),
-				updated_at = ?${leaseRelease}
-			WHERE user_id = ? AND name = ?${leaseFence}${andLiveDeletedAtSql()}`,
+				updated_at = ?${grantUpdate}${leaseRelease}
+			WHERE user_id = ? AND name = ?${leaseFence}${connectFence}${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			input.accessTokenEncrypted,
@@ -1147,9 +1189,24 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 			input.refreshPolicy,
 			now,
 			now,
+			...(keepGrant
+				? []
+				: [
+						grant ? JSON.stringify(grant.scopes) : null,
+						grant?.source ?? null,
+						grant?.checkedAt ?? null,
+					]),
 			input.userId,
 			input.name,
 			...(input.refreshLeaseId === undefined ? [] : [input.refreshLeaseId]),
+			...(target
+				? [
+						target.credentialId,
+						target.grantVersion,
+						target.appSlug,
+						target.platformAppSlug,
+					]
+				: []),
 		)
 		.run()
 	return { written: result.meta.changes > 0 }
@@ -1386,31 +1443,6 @@ function mapGrantedScopes(row: UserIntegrationRow): GrantedScopes | null {
 		source: source as GrantedScopes['source'],
 		checkedAt: row.granted_scopes_checked_at,
 	}
-}
-
-/** Records what the provider granted on the token just stored for one connection. */
-export async function recordIntegrationGrantedScopes(input: {
-	db: D1Database
-	userId: string
-	name: string
-	granted: GrantedScopes | null
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE user_integrations
-			SET granted_scopes_json = ?,
-				granted_scopes_source = ?,
-				granted_scopes_checked_at = ?
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.granted ? JSON.stringify(input.granted.scopes) : null,
-			input.granted?.source ?? null,
-			input.granted?.checkedAt ?? null,
-			input.userId,
-			input.name,
-		)
-		.run()
 }
 
 /**
