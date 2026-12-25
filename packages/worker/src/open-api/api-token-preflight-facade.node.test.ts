@@ -1,6 +1,6 @@
 import { formatApiToken } from '@kody-internal/shared/api-token-format.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import {
 	installD1ReplicaReads,
 	runOnD1Primary,
@@ -13,6 +13,8 @@ import {
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 afterEach(() => {
+	vi.useRealTimers()
+	vi.restoreAllMocks()
 	resetIsolateState()
 })
 
@@ -77,10 +79,9 @@ function fakeD1(flagRows: Array<FlagRow>) {
 	return { db, trips, sessions }
 }
 
-const bearer = formatApiToken({
-	tokenId: 'a'.repeat(20),
-	secret: 'B'.repeat(43),
-})
+const tokenId = 'a'.repeat(20)
+const secret = 'B'.repeat(43)
+const bearer = formatApiToken({ tokenId, secret })
 
 /** A new isolate that has read the flag. */
 async function startIsolate(flagRows = flagOn) {
@@ -131,8 +132,24 @@ async function startIsolate(flagRows = flagOn) {
 		preflight!.finish()
 		return { from, trips: d1.trips.map((trip) => trip.map((sent) => sent.sql)) }
 	}
-	return { d1, env, begin, ask, allowed }
+	/**
+	 * Let time pass with the isolate serving other tokens, so the flag stays
+	 * read. Needs a faked `Date`.
+	 */
+	async function idle(ms: number, otherToken = otherBearer) {
+		for (let passed = 0; passed < ms; passed += 30_000) {
+			vi.setSystemTime(Date.now() + Math.min(30_000, ms - passed))
+			await begin(otherToken).settled()
+		}
+		d1.trips.length = 0
+	}
+	return { d1, env, begin, ask, allowed, idle }
 }
+
+const otherBearer = formatApiToken({
+	tokenId: 'c'.repeat(20),
+	secret: 'D'.repeat(43),
+})
 
 const userRead = 'SELECT id FROM users WHERE id = ?'
 
@@ -230,16 +247,17 @@ test('only the time of the check may differ from the statement sent ahead, and n
 	const grantRead = 'SELECT id FROM grants WHERE id = ? AND expires_at > ?'
 	await isolate.allowed([[grantRead, 'g1', new Date().toISOString()]])
 
-	async function askWith(time: string | number | null) {
+	async function askWith(time: string | number | null | (() => string)) {
 		isolate.d1.trips.length = 0
 		const { preflight } = isolate.begin()
 		const [from] = await isolate.ask(preflight!.env.APP_DB, [
-			[grantRead, 'g1', time],
+			[grantRead, 'g1', typeof time === 'function' ? time() : time],
 		])
 		return from
 	}
 
-	expect(await askWith(new Date().toISOString())).toBe('batch')
+	// A check reads its clock after the request has started.
+	expect(await askWith(() => new Date().toISOString())).toBe('batch')
 	for (const value of [
 		'\u0001clock',
 		null,
@@ -368,4 +386,258 @@ test('with no global row an "on" override turns the batch on for that token only
 
 	expect(isolate.begin().preflight).not.toBeNull()
 	expect(isolate.begin(listedOff).preflight).toBeNull()
+})
+
+const checks = [[userRead, 'u1']] as const
+
+test('the isolate files what it remembers under the token id and a digest, and never holds the bearer or its secret', async () => {
+	const isolate = await startIsolate()
+	const kept: Array<unknown> = []
+	const set = Map.prototype.set
+	vi.spyOn(Map.prototype, 'set').mockImplementation(function (
+		this: Map<unknown, unknown>,
+		key: unknown,
+		value: unknown,
+	) {
+		// A request's own header list holds its `Authorization` header.
+		if (key !== 'authorization') kept.push(key, value)
+		return set.call(this, key, value)
+	})
+
+	await isolate.allowed(checks)
+	const next = await isolate.allowed(checks)
+	isolate.begin().preflight!.refused()
+	vi.restoreAllMocks()
+
+	expect(next.from).toEqual(['batch'])
+	const text = JSON.stringify(kept, (_, value: unknown) =>
+		value instanceof Set ? [...value] : value,
+	)
+	expect(text).not.toContain(secret)
+	expect(text).not.toContain(bearer)
+	const keys = kept.filter(
+		(entry): entry is string =>
+			typeof entry === 'string' && entry.startsWith(`${tokenId}\n`),
+	)
+	// The saved statements and the refusal are filed under one key.
+	expect(new Set(keys).size).toBe(1)
+	expect(keys[0]).toMatch(/^a{20}\n[A-Za-z0-9_-]{43}$/)
+})
+
+test('another secret or another org never reads the statements of this bearer', async () => {
+	const isolate = await startIsolate()
+	await isolate.allowed(checks)
+
+	async function sends(token: string, path: string) {
+		isolate.d1.trips.length = 0
+		const request = new Request(`https://api.kody.test${path}`, {
+			headers: { Authorization: `Bearer ${token}` },
+		})
+		beginApiTokenPreflight({
+			request,
+			url: new URL(request.url),
+			env: isolate.env,
+			waitUntil: () => {},
+		})
+		await Promise.resolve()
+		return isolate.d1.trips.length
+	}
+
+	expect(await sends(bearer, '/v1/me')).toBe(1)
+	expect(await sends(bearer, '/v1/me?org=other')).toBe(0)
+	expect(
+		await sends(formatApiToken({ tokenId, secret: 'E'.repeat(43) }), '/v1/me'),
+	).toBe(0)
+})
+
+test('remembered statements are dropped ten minutes after the request that saved them', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const isolate = await startIsolate()
+	await isolate.allowed(checks)
+
+	await isolate.idle(9.5 * 60_000)
+	const inTime = await isolate.allowed(checks)
+	await isolate.idle(10.5 * 60_000)
+	const tooOld = await isolate.allowed(checks)
+	const relearned = await isolate.allowed(checks)
+
+	expect(inTime.from).toEqual(['batch'])
+	// No batch is sent: the check reads the database itself.
+	expect(tooOld).toEqual({ from: ['statement'], trips: [[userRead]] })
+	expect(relearned.from).toEqual(['batch'])
+})
+
+test('a flag read that says off drops every remembered statement, so turning it on again starts from nothing', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const rows = [{ token_id: null, enabled: 1, rollout_percent: null }]
+	const isolate = await startIsolate(rows)
+	await isolate.allowed(checks)
+	expect((await isolate.allowed(checks)).from).toEqual(['batch'])
+
+	rows[0]!.enabled = 0
+	await isolate.idle(30_000)
+	expect(isolate.begin().preflight).toBeNull()
+	rows[0]!.enabled = 1
+	await isolate.idle(30_000)
+	const afterOn = await isolate.allowed(checks)
+
+	expect(afterOn).toEqual({ from: ['statement'], trips: [[userRead]] })
+})
+
+test('a request that began before the flag read as off does not put its statements back', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const rows = [{ token_id: null, enabled: 1, rollout_percent: null }]
+	const isolate = await startIsolate(rows)
+	const underWay = isolate.begin()
+	await isolate.ask(underWay.preflight!.env.APP_DB, checks)
+
+	rows[0]!.enabled = 0
+	await isolate.idle(30_000)
+	underWay.preflight!.finish()
+	rows[0]!.enabled = 1
+	await isolate.idle(30_000)
+
+	expect((await isolate.allowed(checks)).from).toEqual(['statement'])
+})
+
+test('an "off" override drops that token\'s statements on its next request and leaves other tokens theirs', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const rows: Array<FlagRow> = [
+		{ token_id: null, enabled: 1, rollout_percent: null },
+	]
+	const isolate = await startIsolate(rows)
+	await isolate.allowed(checks)
+	const other = isolate.begin(otherBearer)
+	await isolate.ask(other.preflight!.env.APP_DB, checks)
+	other.preflight!.finish()
+
+	rows.push({ token_id: tokenId, enabled: 0, rollout_percent: null })
+	await isolate.idle(30_000, bearer)
+	expect(isolate.begin().preflight).toBeNull()
+	rows.pop()
+	await isolate.idle(30_000, bearer)
+	const mine = await isolate.allowed(checks)
+	isolate.d1.trips.length = 0
+	const theirs = isolate.begin(otherBearer)
+	const theirRows = await isolate.ask(theirs.preflight!.env.APP_DB, checks)
+
+	expect(mine.from).toEqual(['statement'])
+	expect(theirRows).toEqual(['batch'])
+})
+
+test('a request that overlaps a refused one does not put the statements back', async () => {
+	// With statements already remembered, and with none.
+	for (const remembered of [true, false]) {
+		resetIsolateState()
+		const fresh = await startIsolate()
+		if (remembered) await fresh.allowed(checks)
+		const overlapping = fresh.begin()
+		await fresh.ask(overlapping.preflight!.env.APP_DB, checks)
+		fresh.begin().preflight!.refused()
+		overlapping.preflight!.finish()
+
+		const afterRefusal = await fresh.allowed(checks)
+		const afterAllowed = await fresh.allowed(checks)
+
+		expect(afterRefusal).toEqual({ from: ['statement'], trips: [[userRead]] })
+		// A request that began after the refusal is remembered again.
+		expect(afterAllowed.from).toEqual(['batch'])
+	}
+})
+
+test('a flood of refusals for other bearers cannot make an overlapping request save after its own bearer was refused', async () => {
+	const isolate = await startIsolate()
+	const overlapping = isolate.begin()
+	await isolate.ask(overlapping.preflight!.env.APP_DB, checks)
+	isolate.begin().preflight!.refused()
+	// More refusals than the isolate keeps on record.
+	for (let index = 0; index < 600; index++) {
+		isolate
+			.begin(
+				formatApiToken({
+					tokenId: String(index).padStart(20, 'f'),
+					secret: 'G'.repeat(43),
+				}),
+			)
+			.preflight!.refused()
+	}
+	overlapping.preflight!.finish()
+
+	expect((await isolate.allowed(checks)).from).toEqual(['statement'])
+})
+
+test('a batch that lands after the window answers nothing, even for a check that asked inside it', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	const isolate = await startIsolate()
+	await isolate.allowed(checks)
+	const batch = isolate.d1.db.batch.bind(isolate.d1.db)
+	let lateBy = 1_001
+	isolate.d1.db.batch = (async (statements: Array<D1PreparedStatement>) => {
+		const results = await batch(statements)
+		vi.setSystemTime(Date.now() + lateBy)
+		return results
+	}) as D1Database['batch']
+
+	const late = await isolate.allowed(checks)
+	lateBy = 1_000
+	const inTime = await isolate.allowed(checks)
+
+	// The batch was sent, and the check then read the database itself.
+	expect(late).toEqual({
+		from: ['statement'],
+		trips: [[userRead], [userRead]],
+	})
+	// The statements stay remembered.
+	expect(inTime).toEqual({ from: ['batch'], trips: [[userRead]] })
+})
+
+const orgRead = 'SELECT id FROM orgs WHERE id = ?'
+const twoChecks = [
+	[userRead, 'u1'],
+	[orgRead, 'o1'],
+] as const
+
+/** Five requests that ask for the user, then stop the answers, then finish. */
+async function requestsThatStop(
+	isolate: Awaited<ReturnType<typeof startIsolate>>,
+	stop: 'readDirectly' | 'handOver',
+	afterStop: ReadonlyArray<readonly [string, string]> = [],
+) {
+	let sentAhead: Array<string> = []
+	for (let sent = 0; sent < 5; sent++) {
+		isolate.d1.trips.length = 0
+		const { preflight } = isolate.begin()
+		await isolate.ask(preflight!.env.APP_DB, checks)
+		preflight![stop]()
+		await isolate.ask(preflight!.env.APP_DB, afterStop)
+		preflight!.finish()
+		sentAhead = isolate.d1.trips[0]!.map((entry) => entry.sql)
+	}
+	return sentAhead
+}
+
+test('a statement the checks no longer ask for is dropped after four requests, also when each one stops the answers part-way', async () => {
+	const isolate = await startIsolate()
+	await isolate.allowed(twoChecks)
+
+	expect(await requestsThatStop(isolate, 'readDirectly')).toEqual([userRead])
+})
+
+test('a statement a check sends itself after the answers stopped stays remembered', async () => {
+	const isolate = await startIsolate()
+	await isolate.allowed(twoChecks)
+
+	expect(
+		await requestsThatStop(isolate, 'readDirectly', [[orgRead, 'o1']]),
+	).toEqual([userRead, orgRead])
+})
+
+test('a request handed over to a gate that is not seen keeps the statements it did not ask for', async () => {
+	const isolate = await startIsolate()
+	await isolate.allowed(twoChecks)
+
+	expect(await requestsThatStop(isolate, 'handOver')).toEqual([
+		userRead,
+		orgRead,
+	])
 })

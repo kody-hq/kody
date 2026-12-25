@@ -51,7 +51,10 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
-import { beginApiTokenPreflight } from './api-token-preflight.ts'
+import {
+	beginApiTokenPreflight,
+	type ApiTokenPreflight,
+} from './api-token-preflight.ts'
 import {
 	emitHopDiagnostic,
 	hopDiagnosticHeader,
@@ -65,7 +68,10 @@ import {
 	handleExecutionContextKeyRoute,
 	isExecutionContextKeyRoute,
 } from '#worker/execution-contexts/key-routes.ts'
-import type { ApiInvocationContext } from './context.ts'
+import {
+	createApiInvocationContext,
+	type ApiInvocationContext,
+} from './context.ts'
 import {
 	handlePublishBuildRoute,
 	isPublishBuildRoute,
@@ -328,19 +334,42 @@ async function readOperationParams(input: {
 	}
 }
 
+type OperationInput = {
+	request: Request
+	url: URL
+	env: Env
+	appOrigin: string
+	waitUntil: (promise: Promise<unknown>) => void
+	loopbackExports?: Cloudflare.Exports
+	serverTiming: Array<ServerTimingEntry>
+	onHopDiagnostic: (binding: HopDiagnosticBinding) => void
+}
+
+/**
+ * Run the matched operation. A request that ends before its operation starts
+ * (a check refused it, a gate stopped it, its body could not be read) forgets
+ * the statements the one-batch sign-in remembered for its token.
+ */
 async function handleOperation(
-	input: {
-		request: Request
-		url: URL
-		env: Env
-		appOrigin: string
-		waitUntil: (promise: Promise<unknown>) => void
-		loopbackExports?: Cloudflare.Exports
-		serverTiming: Array<ServerTimingEntry>
-		onHopDiagnostic: (binding: HopDiagnosticBinding) => void
-	},
+	input: OperationInput,
 	match: ReturnType<typeof matchApiRoute>,
 	executeTrace?: ExecuteRequestTrace,
+) {
+	const started: { preflight: ApiTokenPreflight | null } = { preflight: null }
+	try {
+		return await handleMatchedOperation(input, match, executeTrace, started)
+	} catch (error) {
+		// Does nothing once the operation has started.
+		started.preflight?.refused()
+		throw error
+	}
+}
+
+async function handleMatchedOperation(
+	input: OperationInput,
+	match: ReturnType<typeof matchApiRoute>,
+	executeTrace: ExecuteRequestTrace | undefined,
+	started: { preflight: ApiTokenPreflight | null },
 ) {
 	switch (match.kind) {
 		case 'not_found':
@@ -505,14 +534,15 @@ async function handleOperation(
 	// Phases on the response, so a slow call shows where its time went.
 	const { serverTiming } = input
 	// Null unless the one-batch flag is on for this API token: then the checks
-	// below read through `preflight.env` until the operation starts.
+	// below read through `preflight.env`, and nothing else does.
 	const preflight = beginApiTokenPreflight(input)
+	started.preflight = preflight
 	let ctx
 	try {
 		ctx = await pushServerTiming(serverTiming, 'auth', () =>
 			authenticateApiRequest({
 				...input,
-				...(preflight ? { env: preflight.env } : {}),
+				...(preflight ? { env: preflight.env, backgroundEnv: input.env } : {}),
 				// CLI `kody login` OAuth is accepted on local-execute routes (older
 				// CLIs) and on POST /v1/tokens/device (mint a device kody_at_).
 				// Other Open API ops stay `kody_at_`-only (ADR 0053/0055).
@@ -523,7 +553,6 @@ async function handleOperation(
 			}),
 		)
 	} catch (error) {
-		preflight?.refused()
 		const apiError = toApiError(error)
 		if (apiError instanceof ApiError && apiError.meteringUserId) {
 			recordCapabilityProxyObservation({
@@ -533,7 +562,15 @@ async function handleOperation(
 		}
 		throw error
 	}
-	if (preflight) ctx.env = input.env
+	if (preflight) {
+		// The operation gets a context that holds the env's own database.
+		ctx = createApiInvocationContext({
+			env: input.env,
+			callerContext: ctx.callerContext,
+			principal: ctx.principal,
+			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+		})
+	}
 	if (input.loopbackExports) ctx.loopbackExports = input.loopbackExports
 	ctx.serverTiming = serverTiming
 	if (executeTrace) ctx.executeTrace = executeTrace
@@ -556,7 +593,6 @@ async function handleOperation(
 			),
 		)
 	} catch (error) {
-		preflight?.refused()
 		const apiError = toApiError(error)
 		if (apiError instanceof ApiError) {
 			recordCapabilityProxyObservation({
@@ -568,7 +604,8 @@ async function handleOperation(
 		throw error
 	}
 	if (isCapabilityProxyGatewayFetchOperation(matchedOperation)) {
-		preflight?.finish()
+		// The stream handler has its own account gate, on the env's database.
+		preflight?.handOver()
 		return handleCapabilityProxyGatewayFetchStream({
 			request: input.request,
 			ctx,
@@ -577,6 +614,7 @@ async function handleOperation(
 			startedAt,
 			operationId: matchedOperation.operationId,
 			resolved,
+			...(preflight ? { operationStarts: () => preflight.finish() } : {}),
 		})
 	}
 	const cpuBudgetRoute: CapabilityProxyCpuBudgetRoute | null =
@@ -632,14 +670,17 @@ async function handleOperation(
 	})
 	executeTrace?.phase('prepare')
 	const userId = personalOrgIdForPerson(ctx.callerContext.user)
-	const run = () =>
-		pushServerTiming(serverTiming, 'operation', () =>
+	const run = () => {
+		// Every check and gate has passed: the statements are remembered.
+		preflight?.finish()
+		return pushServerTiming(serverTiming, 'operation', () =>
 			invokeApiOperation({
 				operationId: matchedOperation.operationId,
 				params,
 				ctx,
 			}),
 		)
+	}
 	const respond = (result: unknown) => {
 		const headers = {
 			...deprecatedForwardHeaders(matchedOperation),
@@ -670,20 +711,15 @@ async function handleOperation(
 		!(await isReadOnlyCapabilityProxyCall(matchedOperation.operationId, params))
 	if (!writes) {
 		if (checksAccountStateHere(ctx)) {
-			try {
-				await pushServerTiming(serverTiming, 'accountState', () =>
-					assertAccountWritableDb((preflight?.env ?? input.env).APP_DB, userId),
-				)
-			} catch (error) {
-				preflight?.refused()
-				throw error
-			}
+			await pushServerTiming(serverTiming, 'accountState', () =>
+				assertAccountWritableDb((preflight?.env ?? input.env).APP_DB, userId),
+			)
 		}
-		preflight?.finish()
 		return respond(await run())
 	}
-	// A write keeps its own account check, inside its write lease.
-	preflight?.finish()
+	// A write keeps its own account check, inside its write lease and on the
+	// env's database. The lease calls `run` once that check has passed.
+	preflight?.handOver()
 	return respond(
 		await withOperationWriteLease({
 			ctx,
@@ -738,15 +774,19 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 	startedAt: number
 	operationId: string
 	resolved: ResolvedHttpOperation
+	/** Called once the account gate has passed, as the operation starts. */
+	operationStarts?: () => void
 }) {
 	const userId = personalOrgIdForPerson(input.ctx.callerContext.user)
-	const run = () =>
-		pushServerTiming(input.ctx.serverTiming, 'operation', () =>
+	const run = () => {
+		input.operationStarts?.()
+		return pushServerTiming(input.ctx.serverTiming, 'operation', () =>
 			runCapabilityProxyGatewayFetchStream({
 				ctx: input.ctx,
 				request: input.request,
 			}),
 		)
+	}
 	let outcome: 'success' | 'error' = 'error'
 	let failureCode: string | null = null
 	try {

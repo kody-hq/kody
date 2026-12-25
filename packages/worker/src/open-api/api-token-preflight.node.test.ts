@@ -5,6 +5,7 @@ import {
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { apiTokenOneBatchSigninFlagKey } from '#universal/feature-flags/registry.ts'
+import * as gatewayFetchStream from '#worker/open-api/capability-proxy-gateway-fetch-stream.ts'
 import * as apiContext from '#worker/open-api/context.ts'
 import * as invokeModule from '#worker/open-api/invoke.ts'
 import * as preflightModule from '#worker/open-api/api-token-preflight.ts'
@@ -43,19 +44,23 @@ async function startIsolate(world: World, flag: 'on' | 'off' | 'absent') {
 }
 
 /**
- * Requests until the checks' statements are remembered and sent ahead.
- * Returns whether both were allowed: then the isolate holds statements for
- * the token and workspace.
+ * Requests until the statements sent ahead are the ones every request asks
+ * for. Returns whether all were allowed: then the isolate holds statements
+ * for the token and workspace.
  */
 async function warm(call: () => ReturnType<World['request']>) {
-	// First use of a token writes its last-used time during sign-in, so that
-	// request remembers sign-in only; the second remembers the rest.
-	const first = await call()
-	const second = await call()
-	return first.status === 200 && second.status === 200
+	// The first request remembers what its checks sent, and the second sends
+	// that ahead. The first also compiles the person's access in the org, with
+	// a read later requests do not make: that one is sent ahead until it has
+	// gone unasked four times.
+	let allowed = true
+	for (let sent = 0; sent < 5; sent++) {
+		allowed = (await call()).status === 200 && allowed
+	}
+	return allowed
 }
 
-/** What the isolate keys remembered statements by: the bearer and `?org=`. */
+/** What remembered statements are kept per: the bearer and `?org=`. */
 function statementsKey(call: { token: string; path: string }) {
 	return `${call.token} ${call.path.split('?')[1] ?? ''}`
 }
@@ -980,6 +985,185 @@ test('a request refused for another secret does not make the real token forget i
 	expect(real).toMatchObject({ status: 200, waits: 2 })
 })
 
+const personalWorkspaceDeleting = (world: World, person: Person) =>
+	run(
+		world,
+		`UPDATE orgs SET deleting_at = ? WHERE id = ?`,
+		now,
+		world.people[person],
+	)
+
+test("a write refused by the account check in its write lease forgets the token's statements", async () => {
+	const world = await createApiTokenPreflightWorld()
+	const { token } = await world.mint('owner')
+	const write = () =>
+		world.request('POST', '/v1/memories', { token, body: memoryBody })
+	await startIsolate(world, 'on')
+	await warm(write)
+	expect((await write()).trips[0]!.length).toBeGreaterThan(1)
+
+	personalWorkspaceDeleting(world, 'owner')
+	const refused = await write()
+	const again = await write()
+
+	// Sign-in and authorization passed on the batch's rows; the lease refused.
+	expect(refused.trips[0]!.length).toBeGreaterThan(1)
+	expect(refused).toMatchObject({
+		status: 409,
+		body: { error: { code: 'account_deleting' } },
+	})
+	expect(again.status).toBe(409)
+	expect(again.trips.every((trip) => trip.length === 1)).toBe(true)
+})
+
+test("a streamed gateway call refused by its own account check forgets the token's statements", async () => {
+	const world = await createApiTokenPreflightWorld()
+	world.grantOrgWide('member', 'org:execute')
+	const { token } = await world.mint('member', { scopes: bodyScopes })
+	vi.spyOn(
+		gatewayFetchStream,
+		'runCapabilityProxyGatewayFetchStream',
+	).mockImplementation(async () => new Response('the operation ran'))
+	const call = () =>
+		world.request(
+			'POST',
+			`/v1/capability-proxy/gateway-fetch?org=${teamSlug}`,
+			{
+				token,
+				body: {},
+			},
+		)
+	await startIsolate(world, 'on')
+	await call()
+	const first = await call()
+	const allowed = await call()
+	expect({ first: first.status, allowed: allowed.status }).toEqual({
+		first: 200,
+		allowed: 200,
+	})
+	expect(allowed.trips[0]!.length).toBeGreaterThan(1)
+
+	personalWorkspaceDeleting(world, 'member')
+	const refused = await call()
+	const again = await call()
+
+	expect(refused.trips[0]!.length).toBeGreaterThan(1)
+	expect(refused.status).toBe(409)
+	expect(again.status).toBe(409)
+	expect(again.trips.every((trip) => trip.length === 1)).toBe(true)
+})
+
+test("a request that passed every check keeps the token's statements when its operation then fails", async () => {
+	const world = await createApiTokenPreflightWorld()
+	const { token } = await world.mint('owner')
+	const write = (body: unknown) =>
+		world.request('POST', '/v1/memories', { token, body })
+	await startIsolate(world, 'on')
+	await warm(() => write(memoryBody))
+
+	const failed = await write({ subject: 7 })
+	const next = await write(memoryBody)
+
+	expect(failed.status).toBe(400)
+	expect(failed.trips[0]!.length).toBeGreaterThan(1)
+	expect(next.status).toBe(200)
+	expect(next.trips[0]).toEqual(failed.trips[0])
+})
+
+test("a request that also writes the token's last-used time takes every check from the batch", async () => {
+	const world = await createApiTokenPreflightWorld()
+	const token = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: token.token })
+	const lastUsed = () =>
+		(
+			world.sqlite
+				.prepare(`SELECT last_used_at FROM api_tokens WHERE id = ?`)
+				.get(token.id) as { last_used_at: string }
+		).last_used_at
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		await startIsolate(world, 'on')
+		await warm(read)
+		// A minute and a half on an isolate that other tokens keep busy: the
+		// token's last-used time is due again.
+		for (let step = 0; step < 3; step++) {
+			vi.setSystemTime(Date.now() + 30_000)
+			await world.request('GET', '/v1/me', { token: world.primer! })
+		}
+		const usedBefore = lastUsed()
+
+		const after = await read()
+
+		expect(after.status).toBe(200)
+		expect({ calls: after.trips.length, waits: after.waits }).toEqual({
+			calls: 2,
+			waits: 2,
+		})
+		expect(world.tracing.deferred.flat()).toContainEqual(
+			expect.stringMatching(/^UPDATE api_tokens SET expires_at/),
+		)
+		expect(Date.parse(lastUsed())).toBeGreaterThan(Date.parse(usedBefore))
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+/** The headers every request of the CLI carries. */
+const cliHeaders = {
+	'user-agent': '@kodycodes/cli/1.2.3',
+	'x-kody-client': 'cli',
+	'x-kody-client-version': '1.2.3',
+	'x-kody-client-platform': 'darwin/arm64/node24',
+	'x-kody-client-built-at': '2026-01-01T00:00:00.000Z',
+	'x-kody-client-install-id': '0b0e7a52-6c0f-4c7e-9d0a-3c5b8f1e2a44',
+}
+
+test.each([
+	['a team member read', 9, 8, 'member', `/v1/orgs/teams?org=${teamSlug}`],
+	['an owner read', 7, 6, 'owner', '/v1/orgs/teams'],
+] as const)(
+	'%s sent by the CLI goes from %i calls and %i waits to two of each, and records its client version once',
+	async (_, calls, waits, person, path) => {
+		const world = await createApiTokenPreflightWorld()
+		const { token } = await world.mint(person)
+		const read = () =>
+			world.request('GET', path, { token, headers: cliHeaders })
+		const versionWrites = (since: number) =>
+			world.tracing.everything
+				.slice(since)
+				.filter((sql) => sql.includes('client_installs')).length
+
+		await startIsolate(world, 'absent')
+		await read()
+		const before = await read()
+		const writesWithFlagOff = versionWrites(0)
+		await startIsolate(world, 'on')
+		const sinceFlagOn = world.tracing.everything.length
+		await warm(read)
+		const after = [await read(), await read(), await read()]
+
+		expect({ calls: before.trips.length, waits: before.waits }).toEqual({
+			calls,
+			waits,
+		})
+		for (const request of after) {
+			expect(request.status).toBe(200)
+			expect(request.body).toEqual(before.body)
+			expect({
+				calls: request.trips.length,
+				waits: request.waits,
+			}).toEqual({ calls: 2, waits: 2 })
+			expect([...request.trips[0]!].sort()).toEqual(
+				before.trips.slice(0, -1).flat().sort(),
+			)
+		}
+		// The client version is recorded once a day per install, whatever the
+		// flag says: five requests with the batch add no write.
+		expect(writesWithFlagOff).toBeGreaterThan(0)
+		expect(versionWrites(sinceFlagOn)).toBe(0)
+	},
+)
+
 /** State changes made while a read's body is on its way. */
 const whileTheBodyArrives: Record<
 	string,
@@ -1121,8 +1305,8 @@ test('checks that ask more than a second after the batch was sent read the datab
 	await warm(read)
 	const quick = await read()
 
-	// The batch takes 1.5 seconds to answer. The check that asked before it
-	// was sent is answered; every check after it is too late.
+	// The batch takes 1.5 seconds to answer: too late for every check, the
+	// one that asked as it was sent included.
 	const traced = (world.env as { APP_DB: D1Database }).APP_DB
 	;(world.env as { APP_DB: D1Database }).APP_DB = {
 		prepare: traced.prepare.bind(traced),
@@ -1140,12 +1324,12 @@ test('checks that ask more than a second after the batch was sent read the datab
 
 		expect(slow.status).toBe(200)
 		expect(slow.body).toEqual(quick.body)
-		// The batch, then every check after the token row, one by one.
+		// The batch, then every check one by one, then the operation's read.
 		expect(slow.trips.map((trip) => trip.length)).toEqual([
-			8, 1, 1, 1, 1, 1, 1, 1, 1,
+			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 		])
 		expect(slow.trips.slice(1, -1).flat().sort()).toEqual(
-			slow.trips[0]!.slice(1).sort(),
+			[...slow.trips[0]!].sort(),
 		)
 		// The statements stay remembered for the next request.
 		expect(next.trips[0]).toEqual(slow.trips[0])
