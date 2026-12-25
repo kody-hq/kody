@@ -11,7 +11,7 @@ export const mockupsDir = path.join(repoRoot, 'packages/worker/start/mockups')
 export const mockupOutputRoot = path.join(repoRoot, '.tmp/mockups')
 
 const usage =
-	'usage: npm run mockup -- <name|file.mockup.tsx> [--states a,b] [--only light-desktop,dark-mobile] [--signed-in] [--keep-focus]'
+	'usage: pnpm run mockup <name|file.mockup.tsx> [--states a,b] [--only light-desktop,dark-mobile] [--signed-in] [--keep-focus]'
 
 export const mockupVariants = [
 	{
@@ -144,7 +144,7 @@ function sessionCookieHeader(origin: string) {
 	)?.cookieHeader
 	if (!cookieHeader) {
 		throw new Error(
-			`No local session for ${origin}. Run: npm run control-kody -- login`,
+			`No local session for ${origin}. Run: pnpm run control-kody login`,
 		)
 	}
 	return cookieHeader
@@ -165,7 +165,7 @@ async function personalOrgSlug(origin: string, cookieHeader: string) {
 		body?.session?.username
 	if (!slug) {
 		throw new Error(
-			'The local session expired. Run: npm run control-kody -- login',
+			'The local session expired. Run: pnpm run control-kody login',
 		)
 	}
 	return slug

@@ -61,6 +61,6 @@ redeem), which stays importable from plain `node`.
 Locally (any OS), against a preview:
 
 ```sh
-npm run build --workspace @kodycodes/cli
+pnpm --filter @kodycodes/cli run build
 EC_E2E_RUNNER=ubuntu-latest PREVIEW_ORIGIN=https://<preview-app-origin> node tools/execution-context-e2e/run.ts
 ```

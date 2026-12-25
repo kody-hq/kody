@@ -3,7 +3,7 @@
 ## Seed / reach
 
 ```bash
-npm run control-kody -- request GET /reset-password --skip-login --contains 'Reset'
+pnpm run control-kody request GET /reset-password --skip-login --contains 'Reset'
 ```
 
 ## Assert

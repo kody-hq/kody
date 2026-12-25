@@ -1,5 +1,5 @@
 /**
- * Local-only large-account fixture for `npm run app-perf`: saved packages
+ * Local-only large-account fixture for `pnpm run app-perf`: saved packages
  * with some community listings and webhooks, Pro billing with this month's
  * credit attribution, package jobs, and a RunLog
  * Durable Object with runs, invocation ledger rows, and workflow projections.

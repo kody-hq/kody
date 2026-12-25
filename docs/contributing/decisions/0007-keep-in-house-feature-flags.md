@@ -20,7 +20,7 @@ consistent-hash rollouts and dashboard toggling without a deploy.
 Do not migrate to Flagship now. It is a public beta with unannounced pricing;
 dashboard-managed flags would invert the repo's code-as-source-of-truth
 convention for flag definitions; and the local-dev/test story (deterministic
-flags in `npm run validate`, Wrangler simulation of the binding) is unverified.
+flags in `pnpm run validate`, Wrangler simulation of the binding) is unverified.
 
 Separately decided: packages do not get a feature-flag primitive of their own —
 per-user isolation removes the point of gradual rollout for personal software.

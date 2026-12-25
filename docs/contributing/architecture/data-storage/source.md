@@ -235,8 +235,8 @@ Production note:
   REST client from `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and optional
   `CLOUDFLARE_API_BASE_URL` / `ARTIFACTS_NAMESPACE` when the binding is absent
   or the requested namespace differs (local/tests).
-- During `npm run dev`, those REST calls go to the local Cloudflare mock Worker,
-  which implements the Artifacts repo metadata endpoints used by the app
+- During `pnpm run dev`, those REST calls go to the local Cloudflare mock
+  Worker, which implements the Artifacts repo metadata endpoints used by the app
   (`create`, `get`, `list`, `createToken`, and `fork`). `cli.ts` also serves
   mock git remotes from `.wrangler/state/mock-artifacts-git`
   (`tools/mock-artifacts-git-server.ts`), so plain-repo `repoOpenSession`

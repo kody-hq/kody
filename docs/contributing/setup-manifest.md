@@ -99,7 +99,7 @@ and test may serve inline.
   attached out of band is removed on the next deploy unless listed. The
   generator fails when `PACKAGE_APP_BASE_URL` is set without `APP_BASE_URL`, and
   sets `workers_dev: true` so the workers.dev trigger survives. Routes stay out
-  of `wrangler.jsonc` because `npm run dev` would resolve every local request
+  of `wrangler.jsonc` because `pnpm run dev` would resolve every local request
   against the first route.
 
 ### Workers Observability
@@ -273,7 +273,7 @@ zone overview; the zone owns the user email domain), `PACKAGE_APP_ZONE_ID`
 | `KIT_API_KEY`                                                                  | no          | production only; previews omit it so E2E never writes the Kit audience                                                                                         |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                                   | no          | price ids are committed Wrangler vars                                                                                                                          |
 | `SENTRY_DSN`                                                                   | no          | synced to production and preview                                                                                                                               |
-| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` (_var_)                    | no          | CI-only `npm run sentry:upload-sourcemaps`                                                                                                                     |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` (_var_)                    | no          | CI-only `pnpm run sentry:upload-sourcemaps`                                                                                                                    |
 | `YOUTUBE_DATA_API_KEY`                                                         | no          | origin-only; falls back to public browse                                                                                                                       |
 | `KODY_WEBHOOK_URL_RUN`                                                         | no          | weekly site-perf workflow only; Kent copies Kody user secret `weeklySitePerfWebhookRun`. Agents never paste it. Rotate with `webhookUrlRotate` and update both |
 

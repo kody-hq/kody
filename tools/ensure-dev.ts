@@ -24,7 +24,7 @@ import {
 	workerOriginForPort,
 	workerPortRange,
 } from './dev-server.ts'
-import { isExecutedDirectly, resolveNpmCommand } from './node-runtime.ts'
+import { isExecutedDirectly, resolvePnpmCommand } from './node-runtime.ts'
 
 export const defaultReadyTimeoutMs = 180_000
 export const defaultReadyPollMs = 500
@@ -87,7 +87,7 @@ export function isKodyDevSupervisor(identity: {
 		return true
 	}
 	if (cmdline.includes('cli.ts')) return true
-	if (/\bnpm\b/.test(cmdline) && /\brun\b/.test(cmdline)) {
+	if (/\bp?npm\b/.test(cmdline) && /\brun\b/.test(cmdline)) {
 		return /(?:^|\s)dev(?::worker)?(?:\s|$)/.test(cmdline)
 	}
 	return false
@@ -505,14 +505,16 @@ export async function ensureDev(deps: EnsureDevDeps): Promise<EnsureDevResult> {
 		if (stillStarting) {
 			started.unref()
 			throw new Error(
-				`Local app did not become ready on ${deps.ports[0]}-${deps.ports.at(-1)} within ${deps.readyTimeoutMs}ms; wrangler is still starting. Retry \`npm run dev:ensure\` without killing the process.` +
+				`Local app did not become ready on ${deps.ports[0]}-${deps.ports.at(-1)} within ${deps.readyTimeoutMs}ms; wrangler is still starting. Retry \`pnpm run dev:ensure\` without killing the process.` +
 					(output ? `\n${output}` : ''),
 			)
 		}
 		await started.stop()
 		throw new Error(
 			`Local app did not become ready on ${deps.ports[0]}-${deps.ports.at(-1)} within ${deps.readyTimeoutMs}ms.` +
-				(output ? `\n${output}` : ' Check wrangler output from `npm run dev`.'),
+				(output
+					? `\n${output}`
+					: ' Check wrangler output from `pnpm run dev`.'),
 		)
 	}
 	started.unref()
@@ -571,11 +573,11 @@ function createDefaultStartDev(env: NodeJS.ProcessEnv): StartedDevHandle {
 	mkdirSync(path.dirname(logPath), { recursive: true })
 	writeFileSync(
 		logPath,
-		`--- ${new Date().toISOString()} npm run dev ---\n`,
+		`--- ${new Date().toISOString()} pnpm run dev ---\n`,
 		'utf8',
 	)
 	const logFd = openSync(logPath, 'a')
-	const child = spawnInOwnProcessGroup(resolveNpmCommand(), ['run', 'dev'], {
+	const child = spawnInOwnProcessGroup(resolvePnpmCommand(), ['run', 'dev'], {
 		stdio: ['ignore', logFd, logFd],
 		env,
 		cwd: process.cwd(),
@@ -588,7 +590,7 @@ function createDefaultStartDev(env: NodeJS.ProcessEnv): StartedDevHandle {
 		if (code && code !== 0) {
 			const output = tailDevServerLog(logPath)
 			console.error(
-				`npm run dev exited (${signal ?? `code ${code}`}). Last output:\n${output}`,
+				`pnpm run dev exited (${signal ?? `code ${code}`}). Last output:\n${output}`,
 			)
 		}
 	})

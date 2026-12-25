@@ -1,12 +1,12 @@
 name: 🔐 Audit bump
 
 # Daily production dependency audit on main. Main pushes and PRs that do not
-# touch a package.json or package-lock.json only report npm audit findings
+# touch a package.json or pnpm-lock.yaml only report pnpm audit findings
 # (tools/ci/audit-gate.ts), so this workflow is what turns a new advisory into
-# a fix: it runs `npm audit fix` and opens or updates one PR from the
+# a fix: it runs `pnpm audit --fix update` and opens or updates one PR from the
 # ci/audit-bump branch. An open ci/audit-bump PR is reused (force-pushed and
-# its body refreshed), never duplicated. Findings `npm audit fix` cannot
-# resolve (a semver-major fix or a transitive pin) are listed in the PR body
+# its body refreshed), never duplicated. Findings `pnpm audit --fix update`
+# cannot resolve (a semver-major fix or a transitive pin) are listed in the PR body
 # and the job summary; those need a documented override or floor
 # (docs/contributing/dependency-overrides.md).
 #
@@ -49,24 +49,26 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        uses: ./.github/actions/pnpm-install
+        with:
+          args: --ignore-scripts
 
       - name: 🔍 Audit main
         id: before
         run:
           node tools/ci/audit-gate.ts --mode=report --markdown=audit-before.md
 
-      - name: 🩹 npm audit fix
+      - name: 🩹 pnpm audit --fix update
         id: fix
         if:
           steps.before.outputs.findings != '' && steps.before.outputs.findings
           != '0'
         run: |
-          npm audit fix --omit=dev --ignore-scripts --no-fund || true
-          changed="$(git status --porcelain -- package-lock.json npm-shrinkwrap.json ':(glob)**/package.json')"
+          # update re-resolves the lockfile only; overrides stay reviewed by hand.
+          pnpm audit --prod --fix update --yes --ignore-scripts || true
+          changed="$(git status --porcelain -- pnpm-lock.yaml pnpm-workspace.yaml ':(glob)**/package.json')"
           if [ -n "$changed" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -91,7 +93,7 @@ jobs:
             echo
             cat audit-before.md
             echo
-            echo "### Still reported after \`npm audit fix\`"
+            echo "### Still reported after \`pnpm audit --fix update\`"
             echo
             cat audit-after.md 2>/dev/null || echo "Audit after the fix did not complete."
             echo
@@ -114,8 +116,8 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -B "$BUMP_BRANCH"
-          git add -A -- package-lock.json ':(glob)**/package.json'
-          git commit -m 'fix(deps): npm audit fix for production advisories'
+          git add -A -- pnpm-lock.yaml pnpm-workspace.yaml ':(glob)**/package.json'
+          git commit -m 'fix(deps): pnpm audit --fix update for production advisories'
           # Same content as the open PR: refresh the body, keep the head SHA
           # (no new Validate run, no dismissed approvals).
           if [ -n "$pr" ] && git fetch --quiet origin "refs/heads/$BUMP_BRANCH" \
@@ -129,7 +131,7 @@ jobs:
             gh pr edit "$pr" --body-file audit-pr-body.md
           else
             gh pr create --base main --head "$BUMP_BRANCH" \
-              --title 'fix(deps): npm audit fix for production advisories' \
+              --title 'fix(deps): pnpm audit --fix update for production advisories' \
               --body-file audit-pr-body.md
           fi
           gh workflow run validate.yml --ref "$BUMP_BRANCH" -f no_cache=false
@@ -140,7 +142,7 @@ jobs:
           FINDINGS: ${{ steps.before.outputs.findings }}
           AFTER_FINDINGS: ${{ steps.after.outputs.findings }}
         run: |
-          # Whatever npm audit fix left behind still needs an override or
+          # Whatever pnpm audit --fix update left behind still needs an override or
           # floor. An empty post-fix count means that audit did not complete.
           had_findings=false
           if [ -n "$FINDINGS" ] && [ "$FINDINGS" != "0" ]; then
@@ -159,14 +161,14 @@ jobs:
             cat audit-before.md 2>/dev/null || echo "Audit did not complete; see the Audit main step."
             if [ "$post_fix_unknown" = true ]; then
               echo
-              echo "The audit after \`npm audit fix\` did not complete, so the remaining findings are unknown."
+              echo "The audit after \`pnpm audit --fix update\` did not complete, so the remaining findings are unknown."
             elif [ "$unresolved" = true ]; then
               echo
-              echo "$AFTER_FINDINGS finding(s) remain after \`npm audit fix\`. They need a documented override or floor (docs/contributing/dependency-overrides.md)."
+              echo "$AFTER_FINDINGS finding(s) remain after \`pnpm audit --fix update\`. They need a documented override or floor (docs/contributing/dependency-overrides.md)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$post_fix_unknown" = true ]; then
-            echo "::warning title=Audit bump::The production audit after npm audit fix did not complete; rerun this workflow."
+            echo "::warning title=Audit bump::The production audit after pnpm audit --fix update did not complete; rerun this workflow."
           elif [ "$unresolved" = true ]; then
-            echo "::warning title=Audit bump::$AFTER_FINDINGS production advisory finding(s) remain after npm audit fix; add a documented override or floor."
+            echo "::warning title=Audit bump::$AFTER_FINDINGS production advisory finding(s) remain after pnpm audit --fix update; add a documented override or floor."
           fi

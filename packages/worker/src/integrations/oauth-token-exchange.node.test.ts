@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	buildOAuthTokenExchangeFailurePayload,
 	buildOAuthTokenExchangeRequest,
+	buildOAuthRefreshRequest,
 	isOAuthTokenExchangeSoftFailure,
 	normalizeOAuthTokenExchangePayload,
 	oauthTokenExchangeFailureHttpStatus,
@@ -35,10 +36,11 @@ function build(
 	})
 }
 
-test('token exchange style resolves Notion basic-json, Canva basic-form, and explicit overrides', () => {
+test('token exchange uses provider defaults unless an explicit style is set', () => {
 	const notion = 'https://api.notion.com/v1/oauth/token'
 	const canva = 'https://api.canva.com/rest/v1/oauth/token'
 	const styleCases = [
+		{ tokenUrl: 'https://example.com/v1/oauth/token', expected: 'form' },
 		{ tokenUrl: notion, expected: 'basic-json' },
 		{ tokenUrl: 'https://slack.com/api/oauth.v2.access', expected: 'form' },
 		{ tokenUrl: notion, tokenExchangeStyle: 'form' as const, expected: 'form' },
@@ -51,6 +53,27 @@ test('token exchange style resolves Notion basic-json, Canva basic-form, and exp
 		),
 	).toEqual([])
 })
+
+test.each([
+	'https://example.com/v1/oauth/token',
+	'https://example.com/v1/oauth/token?custom=true',
+])(
+	'refresh keeps the configured URL and standard grant type for %s',
+	(tokenUrl) => {
+		const request = buildOAuthRefreshRequest({
+			tokenUrl,
+			flow: 'confidential',
+			clientId: 'app',
+			clientSecret: 'test-secret',
+			tokenExchangeStyle: 'basic-form',
+			refreshToken: 'value&more',
+		})
+		expect(request.url).toBe(tokenUrl)
+		expect(request.body).toBe(
+			'grant_type=refresh_token&refresh_token=value%26more',
+		)
+	},
+)
 
 test('token exchange builds basic-json and form request shapes and the failure payload', () => {
 	const codeParams = {
@@ -261,4 +284,26 @@ test('normalizeOAuthTokenExchangePayload hoists Slack authed_user tokens and det
 			authed_user: { access_token: 'xoxp-user-token' },
 		}),
 	).toBe(false)
+})
+
+test('JSON body credentials work on refresh without leaking the token query into a separate path', () => {
+	const request = buildOAuthRefreshRequest({
+		tokenUrl: 'https://api.example.com:8443/oauth/token?version=1',
+		tokenOptions: { jsonBody: true, refresh: { path: '/v2/refresh' } },
+		flow: 'confidential',
+		clientId: 'app',
+		clientSecret: 'test-secret',
+		refreshToken: 'value&more',
+	})
+	expect(request.url).toBe('https://api.example.com:8443/v2/refresh')
+	expect(request.headers).toEqual({
+		'Content-Type': 'application/json',
+		Accept: 'application/json',
+	})
+	expect(JSON.parse(request.body)).toEqual({
+		client_id: 'app',
+		client_secret: 'test-secret',
+		grant_type: 'refresh_token',
+		refresh_token: 'value&more',
+	})
 })

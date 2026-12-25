@@ -382,7 +382,7 @@ committed.
 | `SENTRY_DSN`                | Actions + Worker secret    | Ingest URL. Also exposed to the browser via `kody:sentry` / `/sentry-tunnel` |
 | `SENTRY_ENVIRONMENT`        | Wrangler var               | `production` / `preview` / `test`                                            |
 | `SENTRY_TRACES_SAMPLE_RATE` | Wrangler var (JSON number) | Production `0` so SDK traces do not duplicate OTLP export                    |
-| `SENTRY_AUTH_TOKEN`         | Actions secret             | `project:releases` / source-map upload (`npm run sentry:upload-sourcemaps`)  |
+| `SENTRY_AUTH_TOKEN`         | Actions secret             | `project:releases` / source-map upload (`pnpm run sentry:upload-sourcemaps`) |
 | `SENTRY_ORG`                | Actions variable           | Org slug                                                                     |
 | `SENTRY_PROJECT`            | Actions variable           | Project slug                                                                 |
 
@@ -559,7 +559,7 @@ GitHub OIDC (`mcp-publisher login github-oidc`). No extra secret. The job looks
 up the version first: a matching already-published payload is a successful
 no-op, and metadata edits that reuse a published version fail with a bump
 instruction. A late duplicate-version error re-fetches and succeeds only when
-the published payload still matches. `npm run workflows:check` requires that
+the published payload still matches. `pnpm run workflows:check` requires that
 same version bump on PRs and main pushes (pre-push SHA), and that `description`
 stays at most 100 characters.
 

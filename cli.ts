@@ -18,7 +18,7 @@ import {
 	isWorkerHealthOk,
 	workerPortRange,
 } from './tools/dev-server.ts'
-import { resolveNpmCommand } from './tools/node-runtime.ts'
+import { resolvePnpmCommand } from './tools/node-runtime.ts'
 import { startMockArtifactsGitServer } from './tools/mock-artifacts-git-server.ts'
 const defaultMockPort = 8788
 const mockReadyTimeoutMs = 10_000
@@ -112,8 +112,10 @@ function runNpmScript(
 		mode: options.mode ?? 'live',
 	} satisfies ResolvedChildOutputConfig
 	const child = spawnInOwnProcessGroup(
-		resolveNpmCommand(),
-		['run', '--silent', script, '--', ...args],
+		resolvePnpmCommand(),
+		// No `--` separator: pnpm passes it on to the script, and Vite then
+		// treats `--port` as a positional argument and picks its own port.
+		['run', '--silent', script, ...args],
 		{
 			stdio: ['inherit', 'pipe', 'pipe'],
 			cwd: options.cwd,

@@ -14,7 +14,7 @@ A good record is half a page: context, the decision, consequences. See
 steers (write the no before the next agent re-proposes the primitive).
 
 Decision records are point-in-time documents, so they are exempt from the
-temporal-language member of `npm run docs:check`; everything else in `docs/`
+temporal-language member of `pnpm run docs:check`; everything else in `docs/`
 describes current behavior (see
 [documentation principles](../documentation.md)).
 
@@ -28,7 +28,7 @@ slug. Keep it to roughly half a page.
 Do **not** write an ADR on every PR. Number collisions (two 0022s, then two
 0028s, then two 0029s the same day) are the failure mode of that habit. If a
 number collides, renumber the later record; do not leave duplicates. The
-decision-record member of `npm run docs:check` (part of `npm run validate`)
+decision-record member of `pnpm run docs:check` (part of `pnpm run validate`)
 rejects duplicate primary numbers. A lab note may share a number only as
 `NNNN-*-lab.md`. The same check (and the pre-push hook, when a push touches a
 decision record) also lists the primary numbers other open pull requests add. On
@@ -46,7 +46,7 @@ rather than editing or deleting it, and list it under
 Keep the [primitives map](../architecture/primitives.yaml) `adrs` lists in sync
 in the same PR: add a new record to every primitive it defines or materially
 shapes, and replace a superseded record's path with the new one.
-`npm run primitives:check` fails on missing or superseded paths.
+`pnpm run primitives:check` fails on missing or superseded paths.
 
 Add new steering records to the steering list, not a catch-all numbered dump.
 

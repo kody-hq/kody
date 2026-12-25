@@ -91,7 +91,7 @@ test('anonymous HTML Cache API stores only cookie-less 200 HTML with the shared 
 		],
 		['http://localhost:3742/', {}, true, version],
 		[home, {}, false, {}],
-		// `npm run dev` and the Playwright web server: a stored page would hide
+		// `pnpm run dev` and the Playwright web server: a stored page would hide
 		// the next edit from an anonymous tab for the stale-while-revalidate window.
 		['http://localhost:3742/', {}, false, { WRANGLER_IS_LOCAL_DEV: 'true' }],
 	]

@@ -4,6 +4,62 @@ import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import { observeRehearsalOauthAuthorizations } from './rehearsal-oauth.ts'
 
+test('a missing private logo falls back to a letter and a canceled grant can be retried', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(process.env.CI ? 90_000 : 60_000)
+	const id = crypto.randomUUID().slice(0, 8)
+	const provider = `rehearsal-${id}`
+	const user = await seedE2eUser({
+		email: `oauth-cancel-${id}@example.com`,
+		username: `oauth-cancel-${id}`,
+	})
+	const mock = readE2eCloudflareMockState()
+	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
+	executeE2eD1Command(`
+		INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, authorize_url, flow, logo_key, logo_source, logo_content_type)
+		VALUES ('${seedStableUserIdFromEmail(user.email)}', '${provider}', '${provider}', 'rehearsal-client', '${mock.origin}/__mocks/rehearsal/oauth/token', '${authorizeUrl}', 'pkce', 'missing.png', 'upload', 'image/png');
+	`)
+	await login({ ...user, mode: 'login' })
+	const missingLogo = page.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === `/integrations/logos/${provider}`,
+	)
+	await page.goto(`/connect/oauth?provider=${provider}`)
+	await waitForClientHydration(page)
+	expect((await missingLogo).status()).toBe(404)
+	const mark = page.getByTestId('provider-mark')
+	await expect(mark).toHaveAttribute('data-source', 'letter')
+	await expect(mark).toHaveText('R')
+	const connect = page.getByRole('button', { name: `Continue to ${provider}` })
+	await page.route(
+		(url) => url.origin + url.pathname === authorizeUrl,
+		async (route) => {
+			const params = new URL(route.request().url()).searchParams
+			const callback = new URL(params.get('redirect_uri')!)
+			callback.searchParams.set('error', 'user_denied')
+			callback.searchParams.set('state', params.get('state')!)
+			await route.fulfill({
+				contentType: 'text/html',
+				body: `<a href="${callback.href}">Cancel</a>`,
+			})
+		},
+		{ times: 1 },
+	)
+	await connect.click()
+	await page.getByRole('link', { name: 'Cancel', exact: true }).click()
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Access wasn’t granted' }),
+	).toBeVisible()
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await connect.click()
+	await expect(
+		page.getByText("You're connected.", { exact: true }),
+	).toBeVisible()
+})
+
 test('OAuth callback exchanges and persists a connection with its required hosts', async ({
 	page,
 	seedE2eUser,

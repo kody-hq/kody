@@ -715,6 +715,21 @@ The `x-kody-default` response header marks a platform response or head rewrite.
   ([resolver](../../packages/worker/src/package-runtime/package-app-assets-directory.ts)).
   Secrets belong in `kody.credentials` via `credential(key)`.
 
+### When a request answers 429, 500 or 503
+
+Pages, API routes and `/_assets/*` use the same platform responses. Tell them
+apart by status and headers:
+
+| Response                                                     | Meaning and what to do                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `503` with `X-Kody-Transient-Overload: d1` and `Retry-After` | Kody's database was briefly unavailable. Wait the `Retry-After` seconds, then retry a `GET` or `HEAD`.                                |
+| `429`                                                        | Too many write requests (`Retry-After` says when to retry), or the monthly include is used up. Asset reads never hit the write limit. |
+| `503` without `X-Kody-Transient-Overload`                    | The published version cannot serve yet: not published, still building, or missing credential needs. The body names which.             |
+| `500` "Package app could not be prepared"                    | Kody could not set up the app, and the failure is reported to Kody. Republish if it persists.                                         |
+
+An app can also return these statuses itself. A browser does not retry a failed
+module script, so reload the page after the first kind of `503`.
+
 ## Smoke with appFetch
 
 After publish, call `appFetch` with the path, method and body; check

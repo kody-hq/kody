@@ -83,11 +83,10 @@ type RemixExportTarget = string | { default?: string; types?: string }
 let packageSuppliedRemixFilesPromise: Promise<Record<string, string>> | null =
 	null
 
-function resolveRepoRoot() {
-	return path.resolve(
-		path.dirname(fileURLToPath(import.meta.url)),
-		'../../../..',
-	)
+// pnpm links `remix` under the worker package, which declares it, not at the
+// repo root.
+function resolveWorkerPackageRoot() {
+	return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 }
 
 /**
@@ -101,9 +100,9 @@ async function loadPackageSuppliedRemixFiles(): Promise<
 	Record<string, string>
 > {
 	packageSuppliedRemixFilesPromise ??= (async () => {
-		const repoRoot = resolveRepoRoot()
+		const workerPackageRoot = resolveWorkerPackageRoot()
 		const remixPackageDir = path.join(
-			repoRoot,
+			workerPackageRoot,
 			'node_modules',
 			remixPackageName,
 		)
@@ -129,7 +128,7 @@ async function loadPackageSuppliedRemixFiles(): Promise<
 			)
 			vendoredExports[`./${subpath}`] = `./dist/${subpath}.js`
 		}
-		const bundleOutdir = path.join(repoRoot, 'node_modules')
+		const bundleOutdir = path.join(workerPackageRoot, 'node_modules')
 		const result = await build({
 			entryPoints,
 			bundle: true,

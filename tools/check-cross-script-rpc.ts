@@ -449,10 +449,23 @@ function createManifest() {
 	return readRpcContract(program, repoRoot, bindings)
 }
 
+// TypeScript prints `import("...")` paths relative to the declaring file, and
+// pnpm installs dependency declarations at a depth that follows its store
+// layout, sometimes through its `.pnpm` store path. Pin both to one form so the
+// manifest tracks signatures only.
+function normalizeInstallDepthPaths(text: string) {
+	return text
+		.replace(
+			/import\(\\"(?:\.\.\/)+packages\//g,
+			'import(\\"../../../packages/',
+		)
+		.replace(/import\(\\"\.pnpm\/[^/]+\/node_modules\//g, 'import(\\"')
+}
+
 async function main() {
 	const manifest = await formatSourceWithRepoOxfmt(
 		manifestRelativePath,
-		JSON.stringify(createManifest()),
+		normalizeInstallDepthPaths(JSON.stringify(createManifest())),
 	)
 	if (process.argv[2] === '--write') {
 		writeFileSync(manifestPath, manifest)
@@ -461,7 +474,7 @@ async function main() {
 	}
 	if (readFileSync(manifestPath, 'utf8') !== manifest) {
 		console.error(
-			'Cross-script RPC manifest drifted. Removing or changing an RPC signature can break callers on separately deployed workers. Keep the old contract during a rolling deploy. For intentional updates, run npm run cross-script-rpc:generate and review the manifest diff.',
+			'Cross-script RPC manifest drifted. Removing or changing an RPC signature can break callers on separately deployed workers. Keep the old contract during a rolling deploy. For intentional updates, run pnpm run cross-script-rpc:generate and review the manifest diff.',
 		)
 		process.exitCode = 1
 		return
