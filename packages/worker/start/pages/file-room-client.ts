@@ -75,6 +75,8 @@ function remoteCollection<T extends { id: string }>(db: DbClient, id: string) {
 		},
 	}
 }
+/** How long a socket may stay in CONNECTING before it is closed and retried. */
+const connectTimeoutMs = 10_000
 async function openCache() {
 	return new Promise<IDBDatabase>((resolve, reject) => {
 		const request = indexedDB.open('kody-file-collaboration', 1)
@@ -134,6 +136,7 @@ export class FileRoomClient {
 	private cache: IDBDatabase | null = null
 	private disposed = false
 	private reconnect: ReturnType<typeof setTimeout> | undefined
+	private connecting: ReturnType<typeof setTimeout> | undefined
 	private heartbeat: ReturnType<typeof setInterval> | undefined
 	private presentingSlideId: string | undefined
 	private presentingFragment: number | undefined
@@ -314,6 +317,12 @@ export class FileRoomClient {
 		url.searchParams.set('session', this.sessionId)
 		const socket = new WebSocket(url)
 		this.socket = socket
+		// A socket can hang while connecting (a proxy that never answers) and
+		// then reports nothing. Closing it runs onclose, which retries.
+		if (this.connecting) clearTimeout(this.connecting)
+		this.connecting = setTimeout(() => {
+			if (socket.readyState === WebSocket.CONNECTING) socket.close()
+		}, connectTimeoutMs)
 		socket.onmessage = (e) => {
 			try {
 				this.receive(JSON.parse(e.data) as RoomServerMessage)
@@ -325,6 +334,7 @@ export class FileRoomClient {
 			}
 		}
 		socket.onclose = (e) => {
+			if (this.socket === socket) clearTimeout(this.connecting)
 			for (const pending of this.awaiting.values()) pending.resolve()
 			this.awaiting.clear()
 			this.awareness.setLocalStateField('cursor', null)
@@ -345,6 +355,9 @@ export class FileRoomClient {
 						if (!this.disposed) {
 							this.receive({ type: 'snapshot', snapshot })
 							this.set({ status: 'offline' })
+							// The copy read over HTTP only shows the file meanwhile.
+							// Keep trying, or its edits wait for a reload to sync.
+							this.reconnect = setTimeout(() => this.connect(), this.retryMs)
 						}
 					},
 					() => {
@@ -771,6 +784,7 @@ export class FileRoomClient {
 		this.editListeners.clear()
 		this.finishStagedUpdate()
 		if (this.reconnect) clearTimeout(this.reconnect)
+		if (this.connecting) clearTimeout(this.connecting)
 		if (this.heartbeat) clearInterval(this.heartbeat)
 		if (this.presenceTimer) clearTimeout(this.presenceTimer)
 		if (this.persistTimer) clearTimeout(this.persistTimer)
