@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
 	},
 	headers: new Headers(),
 	policy: 'marketing' as 'marketing' | 'visibility' | undefined,
+	/** `false`: the matched route opted out of the stale window. */
+	staleWindow: undefined as false | undefined,
 	pending: [] as Array<Promise<unknown>>,
 	/** The global row of the `anonymous-html-stale-refresh` flag. */
 	flagRow: null as { enabled: number; rollout_percent: number | null } | null,
@@ -16,7 +18,12 @@ vi.mock('@tanstack/react-start', () => ({
 	getGlobalStartContext: () => state.context,
 	getRouterInstance: async () => {
 		const route = {
-			options: { staticData: { anonymousDocumentCache: state.policy } },
+			options: {
+				staticData: {
+					anonymousDocumentCache: state.policy,
+					anonymousDocumentStaleWindow: state.staleWindow,
+				},
+			},
 		}
 		return { getMatchedRoutes: () => [[route], {}, route] }
 	},
@@ -69,6 +76,7 @@ beforeEach(() => {
 	vi.mocked(transferResponseBodyOwnership).mockClear()
 	state.headers = new Headers()
 	state.policy = 'marketing'
+	state.staleWindow = undefined
 	state.context = { nonce: 'requestnonce', documentFailure: undefined }
 	state.pending = []
 	state.flagRow = null
@@ -243,6 +251,80 @@ test("a stale document is replaced through the HTTP boundary by a request with n
 		expect(hit.headers.get('X-Kody-Cache')).toBe('HIT')
 		expect(await hit.text()).toBe('index v2')
 		expect(next).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+		handleRequest.mockReset()
+	}
+})
+
+test('a page that opted out of the stale window is stored and served with the flag on exactly as with it off', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const url = 'https://kody.test/community'
+		const visit = async (body: string) => {
+			const response = await serveNativeDocument(
+				new Request(url),
+				async () =>
+					new Response(body, { headers: { 'Content-Type': 'text/plain' } }),
+			)
+			const seen = {
+				lookup: response.headers.get('X-Kody-Cache'),
+				cacheControl: response.headers.get('Cache-Control'),
+				age: response.headers.get('Age'),
+				body: await response.text(),
+			}
+			await Promise.all(state.pending)
+			state.pending = []
+			return seen
+		}
+		const storedEntry = () => {
+			const [entry] = [...stored.values()]
+			return {
+				cacheControl: entry?.headers.get('Cache-Control'),
+				renderedAt: entry?.headers.get('X-Kody-Rendered-At'),
+			}
+		}
+		/** A render, then the same URL 30 and 70 seconds later. */
+		const run = async () => {
+			stored.clear()
+			const miss = await visit('with a listing')
+			const entry = storedEntry()
+			vi.setSystemTime(Date.now() + 30_000)
+			const fresh = await visit('never rendered')
+			// The Cache API drops the plain copy at its declared 60 seconds.
+			vi.setSystemTime(Date.now() + 40_000)
+			if (entry.cacheControl?.includes('max-age=60')) stored.clear()
+			const later = await visit('listing delisted')
+			return { miss, entry, fresh, later }
+		}
+		state.staleWindow = false
+		const off = await run()
+		// Past the flag's read interval, so the switch is read however recently
+		// this isolate last read it.
+		vi.setSystemTime(Date.now() + 31_000)
+		await turnStaleRefreshOn()
+		expect(
+			anonymousHtmlStaleRefreshEnabled(getStartRequestEnv(), new Request(url)),
+		).toBe(true)
+		const on = await run()
+		expect(on).toEqual(off)
+		// No render time is stored, so there is nothing to serve stale from: at
+		// 70 seconds the visitor gets a render that reflects the delisting.
+		expect(on.entry).toEqual({
+			cacheControl: 'public, max-age=60, stale-while-revalidate=300',
+			renderedAt: null,
+		})
+		expect(on.later).toMatchObject({ lookup: 'MISS', body: 'listing delisted' })
+		expect(handleRequest).not.toHaveBeenCalled()
+
+		// The same visits on a page inside the window are served stale.
+		state.staleWindow = undefined
+		handleRequest.mockResolvedValue(new Response(null, { status: 204 }))
+		const admitted = await run()
+		expect(admitted.later).toMatchObject({
+			lookup: 'STALE',
+			body: 'with a listing',
+		})
 	} finally {
 		vi.useRealTimers()
 		handleRequest.mockReset()

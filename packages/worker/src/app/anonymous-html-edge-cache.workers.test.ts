@@ -642,6 +642,103 @@ test('a refresh that finishes without a storeable page leaves a newer copy store
 	expect(next.text).toContain('newer')
 })
 
+test('a refresh that finishes with a good page leaves a newer copy stored meanwhile', async () => {
+	const advance = freezeClock()
+	const url = `https://test.kody.dev/pricing?superseded=${crypto.randomUUID()}`
+	const first = await visit(new Request(url), () => htmlFor('marketing', 'old'))
+	const oldRenderedAt = (await first.entry())?.headers.get('X-Kody-Rendered-At')
+
+	// The last second of the stale window: a visitor gets the old copy and a
+	// background render starts. It reads its data at once and answers late.
+	advance(119)
+	let finishRefresh = () => {}
+	const refreshHeld = new Promise<void>((resolve) => {
+		finishRefresh = resolve
+	})
+	const stale = await visit(
+		new Request(url),
+		async () => {
+			await refreshHeld
+			return htmlFor('marketing', 'rendered by the refresh')
+		},
+		{ settle: false },
+	)
+	expect(stale.lookup).toBe('STALE')
+	await renderStarted()
+	expect(stale.refreshRequests).toHaveLength(1)
+
+	// The window ends while it renders: the next visitor waits for a render
+	// of their own, and that one is stored.
+	advance(2)
+	const miss = await visit(new Request(url), () =>
+		htmlFor('marketing', 'newer'),
+	)
+	expect(miss.lookup).toBe('MISS')
+	const newerRenderedAt = (await first.entry())?.headers.get(
+		'X-Kody-Rendered-At',
+	)
+	expect(newerRenderedAt).toBeTruthy()
+	expect(newerRenderedAt).not.toBe(oldRenderedAt)
+
+	// The refresh finishes only now, with a storeable page. It set out to
+	// replace the old copy, so the newer one and its render time stay.
+	advance(5)
+	finishRefresh()
+	await stale.settled
+	const kept = await first.entry()
+	expect(kept?.headers.get('X-Kody-Rendered-At')).toBe(newerRenderedAt)
+	await expect(kept?.text()).resolves.toContain('newer')
+	const next = await visit(new Request(url), neverRendered)
+	expect(next.lookup).toBe('HIT')
+	expect(next.text).toContain('newer')
+	expect(next.age).toBe('5')
+
+	// Nothing is held against the page: its next stale copy is refreshed.
+	advance(60)
+	const again = await visit(new Request(url), () =>
+		htmlFor('marketing', 'second refresh'),
+	)
+	expect(again.lookup).toBe('STALE')
+	expect(again.refreshRequests).toHaveLength(1)
+	const after = await visit(new Request(url), neverRendered)
+	expect(after.lookup).toBe('HIT')
+	expect(after.text).toContain('second refresh')
+})
+
+test('a refresh stores its page when the stale copy is gone by the time it finishes', async () => {
+	const advance = freezeClock()
+	const url = `https://test.kody.dev/pricing?gone=${crypto.randomUUID()}`
+	const first = await visit(new Request(url), () => htmlFor('marketing', 'old'))
+	advance(70)
+	let finishRefresh = () => {}
+	const refreshHeld = new Promise<void>((resolve) => {
+		finishRefresh = resolve
+	})
+	const stale = await visit(
+		new Request(url),
+		async () => {
+			await refreshHeld
+			return htmlFor('marketing', 'rendered by the refresh')
+		},
+		{ settle: false },
+	)
+	expect(stale.lookup).toBe('STALE')
+	await renderStarted()
+	// The entry is evicted while the refresh renders; nothing replaced it.
+	await defaultCache().delete(
+		buildAnonymousHtmlCacheKey(new Request(url), {
+			...env,
+			CF_VERSION_METADATA: { id: 'version-1' },
+		}),
+	)
+	expect(await first.entry()).toBeUndefined()
+	finishRefresh()
+	await stale.settled
+	const next = await visit(new Request(url), neverRendered)
+	expect(next.lookup).toBe('HIT')
+	expect(next.text).toContain('rendered by the refresh')
+})
+
 test('a refresh that throws leaves the old copy to expire on its original schedule', async () => {
 	const advance = freezeClock()
 	const url = `https://test.kody.dev/pricing?threw=${crypto.randomUUID()}`

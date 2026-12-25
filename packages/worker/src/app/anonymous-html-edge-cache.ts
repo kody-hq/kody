@@ -74,7 +74,17 @@ function staleSecondsForCacheControl(cacheControl: string | null) {
 		: 0
 }
 
-type AnonymousHtmlRefresh = { cacheKeyUrl: string; stored: boolean }
+type AnonymousHtmlRefresh = {
+	cacheKeyUrl: string
+	/** The stored render time of the stale copy this refresh replaces. */
+	staleRenderedAt: string
+	/**
+	 * `stored`: the render replaced the stale copy. `superseded`: a storeable
+	 * render found another copy under the key and left it there. `rejected`:
+	 * nothing storeable came back.
+	 */
+	outcome: 'stored' | 'superseded' | 'rejected'
+}
 const refreshStorage = new AsyncLocalStorage<AnonymousHtmlRefresh>()
 /**
  * Per cache key URL: the time before which no new refresh may start, and
@@ -101,9 +111,10 @@ function buildAnonymousHtmlRefreshRequest(request: Request) {
  * Start at most one background render per stale entry in this isolate.
  * `render` must run {@link serveAnonymousHtmlFromCache} for the refresh
  * request inside the scope this sets up; that call stores the document under
- * the usual store rules.
+ * the usual store rules, and only over the copy this refresh set out to
+ * replace ({@link storeAnonymousHtmlRefresh}).
  *
- * A render that finishes without storing (an error page, a redirect, a
+ * A render that finishes with nothing storeable (an error page, a redirect, a
  * response that sets a cookie or is no longer public, a truncated body)
  * removes the stale entry: the page may have changed for good, so the next
  * visitor gets a render of their own, as they would have without the stale
@@ -134,7 +145,8 @@ function refreshStaleAnonymousHtml(
 	refreshMarks.set(cacheKey.url, mark)
 	const refresh: AnonymousHtmlRefresh = {
 		cacheKeyUrl: cacheKey.url,
-		stored: false,
+		staleRenderedAt,
+		outcome: 'rejected',
 	}
 	return (async () => {
 		try {
@@ -145,7 +157,7 @@ function refreshStaleAnonymousHtml(
 			await refreshStorage.run(refresh, () =>
 				render(buildAnonymousHtmlRefreshRequest(request)),
 			)
-			if (!refresh.stored) {
+			if (refresh.outcome === 'rejected') {
 				await deleteAnonymousHtmlRenderedAt(cache, cacheKey, staleRenderedAt)
 			}
 		} catch (error) {
@@ -154,7 +166,9 @@ function refreshStaleAnonymousHtml(
 			mark.running = false
 			// A later attempt may already own the entry; leave its mark alone.
 			if (refreshMarks.get(cacheKey.url) === mark) {
-				if (refresh.stored) refreshMarks.delete(cacheKey.url)
+				// A superseded refresh has nothing to retry: the key holds a copy
+				// that answers to its own render time.
+				if (refresh.outcome !== 'rejected') refreshMarks.delete(cacheKey.url)
 				else mark.until = Date.now() + refreshFailureBackoffMs
 			}
 		}
@@ -184,6 +198,45 @@ async function deleteAnonymousHtmlRenderedAt(
 	void current.body?.cancel().catch(() => {})
 	if (current.headers.get(renderedAtStorageHeader) !== renderedAt) return
 	await cache.delete(cacheKey)
+}
+
+/**
+ * Store a background refresh's page only over the copy it set out to replace.
+ * While the refresh rendered, a visitor's miss (in this isolate once the stale
+ * window ended, or in another isolate of the same location at any time) or
+ * another isolate's refresh can have stored a different copy under the same
+ * key. That copy was stored later than the one this refresh read, and an
+ * unconditional `put` would replace it with a page that may be older and
+ * restart its freshness clock.
+ *
+ * An absent entry is stored over: the stale copy ran out its lifetime or a
+ * failed refresh removed it, nothing is there to protect, and the next
+ * visitor would otherwise wait for a render this one has already done.
+ *
+ * The Cache API has no conditional put, so this reads the entry and then
+ * stores. A copy stored between those two calls is still replaced; the page
+ * that replaces it was rendered within the same half minute.
+ */
+async function storeAnonymousHtmlRefresh(
+	cache: Cache,
+	cacheKey: Request,
+	response: Response,
+	staleRenderedAt: string,
+): Promise<AnonymousHtmlRefresh['outcome']> {
+	const stored = await storeCompleteAnonymousHtml(
+		cache,
+		cacheKey,
+		response,
+		true,
+		async () => {
+			const current = await cache.match(cacheKey)
+			if (!current) return true
+			// Only the headers are needed; a failed release changes nothing here.
+			void current.body?.cancel().catch(() => {})
+			return current.headers.get(renderedAtStorageHeader) === staleRenderedAt
+		},
+	)
+	return stored === 'superseded' ? 'superseded' : stored ? 'stored' : 'rejected'
 }
 
 type AnonymousHtmlCacheEnv = {
@@ -348,6 +401,8 @@ async function storeCompleteAnonymousHtml(
 	cacheKey: Request,
 	response: Response,
 	timed: boolean,
+	/** Asked once the body is known to be storeable; false leaves the entry. */
+	mayReplace?: () => Promise<boolean>,
 ) {
 	// Buffer first: an errored or truncated body must never reach `put`.
 	const body = await response.text()
@@ -361,6 +416,7 @@ async function storeCompleteAnonymousHtml(
 		}
 		return false
 	}
+	if (mayReplace && !(await mayReplace())) return 'superseded' as const
 	await cache.put(cacheKey, buildAnonymousHtmlCacheEntry(response, body, timed))
 	return true
 }
@@ -481,8 +537,8 @@ export async function serveAnonymousHtmlFromCache(
 	const cache = workerDefaultCache()
 	const refresh = refreshStorage.getStore()
 	if (refresh) {
-		// A background refresh: render, never read the entry being replaced, and
-		// settle only once the copy is stored or rejected.
+		// A background refresh: render, never serve the entry being replaced, and
+		// settle only once the copy is stored, superseded or rejected.
 		const response = await next()
 		if (
 			cache &&
@@ -490,11 +546,11 @@ export async function serveAnonymousHtmlFromCache(
 			refresh.cacheKeyUrl === cacheKey.url &&
 			isAnonymousHtmlCacheStoreable(response)
 		) {
-			refresh.stored = await storeCompleteAnonymousHtml(
+			refresh.outcome = await storeAnonymousHtmlRefresh(
 				cache,
 				cacheKey,
 				response,
-				true,
+				refresh.staleRenderedAt,
 			)
 		} else {
 			await response.body?.cancel()
