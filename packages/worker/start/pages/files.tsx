@@ -34,6 +34,7 @@ import {
 	type RecordTableRow,
 } from './record-table.tsx'
 import type { RecordTableState } from './record-table-model.ts'
+import { selectionAfterTrash } from './workspace-trash-selection.ts'
 import { useFileItemHotkeys } from '../components/use-file-item-hotkeys.ts'
 import { workspaceUploadTarget } from '../components/workspace-upload-target.ts'
 import { useHotkey } from '@tanstack/react-hotkeys'
@@ -833,11 +834,41 @@ export function FilesPage({
 			pendingManage.current = null
 			setContextAction(null)
 			if (action === 'trash') {
-				await invalidateBeforeNavigation()
-				await router.navigate({
-					href: `/@${data.orgSlug}/-/files?trash=1`,
-					ignoreBlocker: true,
+				const filesHref = `/@${data.orgSlug}/-/files`
+				toast.success(`Moved “${item.name}” to trash.`, {
+					action: {
+						label: 'View trash',
+						onClick: () =>
+							void router.navigate({ href: `${filesHref}?trash=1` }),
+					},
 				})
+				// Stay in the folder; the selection moves to a neighbour.
+				const next = selectionAfterTrash(data.files, item.id)
+				if (selected && isDescendant(data.files, selected.file.id, item.id)) {
+					const search = new URLSearchParams()
+					if (item.parentId) search.set('file', item.parentId)
+					if (next && next !== item.parentId) search.set('active', next)
+					await invalidateBeforeNavigation()
+					await router.navigate({
+						href: search.size ? `${filesHref}?${search}` : filesHref,
+						ignoreBlocker: true,
+					})
+				} else {
+					if (finderActive && isDescendant(data.files, finderActive, item.id))
+						onFinderSelectionChange?.(next)
+					await refresh()
+					// The row that opened the dialog is gone, so focus its neighbour
+					// once the dialog has closed.
+					window.setTimeout(() => {
+						const focused = document.activeElement
+						if (!next || (focused && focused !== document.body)) return
+						fileSurface.current
+							?.querySelector<HTMLElement>(
+								`[data-browser-item="${CSS.escape(next)}"]`,
+							)
+							?.focus({ preventScroll: true })
+					}, 50)
+				}
 			} else await refresh()
 			return true
 		} catch {
