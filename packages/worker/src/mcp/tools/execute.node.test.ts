@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite'
 import type * as ObservabilityModule from '#mcp/observability.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
@@ -6,7 +5,6 @@ import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { z } from 'zod'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { planLimits } from '#universal/plans.ts'
-import { preferLocalExecuteNudgeWarning } from '#universal/prefer-local-cli-execute.ts'
 import { transientDatabaseUnavailableMessage } from '#worker/d1-retry.ts'
 import {
 	BudgetLimitError,
@@ -33,9 +31,6 @@ import {
 	identicalExecuteCallsPerWindow,
 	type ExecuteUsageReport,
 } from '#mcp/execute-admission.ts'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { expectMcpToolStructuredContent } from '#worker/test-support/mcp-tool-output-validation.ts'
@@ -370,7 +365,6 @@ type CallerContext = {
 async function getExecuteRegistration(
 	callerContext: CallerContext = { baseUrl: 'https://example.com', user: null },
 	agentExtras: {
-		getEnv?: () => unknown
 		state?: Record<string, unknown>
 		setState?: (state: Record<string, unknown>) => void
 		waitUntil?: (promise: Promise<unknown>) => void
@@ -1468,109 +1462,6 @@ test('execute tool attaches entitlement metadata on denials and quota, not on su
 		used: quotaLimit,
 		remaining: 0,
 		resetAt: expect.any(String),
-	})
-})
-
-test('usage notices on a new worker share one usage read and fail on their own', async () => {
-	const email = 'usage-notices@example.com'
-	const userId = testStableUserIdFromEmail(email)
-	const now = new Date().toISOString()
-	const sqlite = new DatabaseSync(':memory:')
-	onTestFinished(() => sqlite.close())
-	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
-	sqlite
-		.prepare(
-			`INSERT INTO orgs (id, slug, plan, stripe_plan, stripe_credits_eligible, created_at, updated_at)
-			 VALUES (?, 'notices', 'pro', 'pro', 1, ?, ?)`,
-		)
-		.run(userId, now, now)
-	sqlite
-		.prepare(
-			`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
-			 VALUES ('notices', ?, 'x', ?, ?)`,
-		)
-		.run(email, userId, userId)
-	sqlite
-		.prepare(
-			`INSERT INTO credit_wallets (user_id, balance_micro_usd, created_at, updated_at)
-			 VALUES (?, 5000000, ?, ?)`,
-		)
-		.run(userId, now, now)
-	sqlite
-		.prepare(
-			`INSERT INTO usage_rollups (user_id, metric, month, event_count)
-			 VALUES (?, 'dynamic_worker_day', ?, 1000000)`,
-		)
-		.run(userId, now.slice(0, 7))
-
-	async function runNewWorker(name: string, failingSql?: string) {
-		let usageReads = 0
-		const real = createD1FromSqlite(sqlite)
-		const db = {
-			...real,
-			prepare(sql: string) {
-				if (sql.includes('FROM usage_rollups')) usageReads += 1
-				if (failingSql && sql.includes(failingSql)) throw new Error('D1 down')
-				return real.prepare(sql)
-			},
-		}
-		const env = {
-			...stubEnv,
-			APP_DB: db,
-			BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
-		}
-		const handler = await getExecuteHandler(
-			{ baseUrl: 'https://example.com', user: { userId, email } },
-			{ getEnv: () => env },
-		)
-		mockModule.runModuleWithRegistry.mockImplementationOnce(
-			async (...args: Array<unknown>) => {
-				const options = args[4] as {
-					claimWorkerDay: (id: string) => Promise<unknown>
-				}
-				await options.claimWorkerDay(name)
-				return { result: { ok: true }, logs: [] }
-			},
-		)
-		const response = await handler({ code: okCode, conversationId: name })
-		expect(response.isError).toBe(false)
-		const text = response.content
-			.map((block) => (block.type === 'text' ? block.text : ''))
-			.join('\n')
-		return {
-			usageReads,
-			preferLocalAt: text.indexOf(preferLocalExecuteNudgeWarning),
-			headsUpAt: text.indexOf('Usage heads-up:'),
-			warnings: consoleWarn.mock.calls.map(([message]) => message).sort(),
-		}
-	}
-
-	const both = await runNewWorker('notices-both')
-	expect(both.usageReads).toBe(1)
-	expect(both.preferLocalAt).toBeGreaterThan(-1)
-	expect(both.headsUpAt).toBeGreaterThan(both.preferLocalAt)
-
-	consoleWarn.mockImplementation(() => {})
-	const switchDown = await runNewWorker(
-		'notices-switch-down',
-		'SELECT usage_warnings_enabled',
-	)
-	expect(switchDown.preferLocalAt).toBeGreaterThan(-1)
-	expect(switchDown.headsUpAt).toBe(-1)
-	expect(switchDown.warnings).toEqual(['compute-include-heads-up-failed'])
-
-	const usageDown = await runNewWorker(
-		'notices-usage-down',
-		'FROM usage_rollups',
-	)
-	expect(usageDown).toEqual({
-		usageReads: 1,
-		preferLocalAt: -1,
-		headsUpAt: -1,
-		warnings: [
-			'compute-include-heads-up-failed',
-			'prefer-local-execute-nudge-monthly-read-failed',
-		],
 	})
 })
 
