@@ -917,6 +917,7 @@
 			},
 		},
 		"preview": {
+			// Experiment marker (no-op): placement measurement on a preview.
 			"browser": { "binding": "PRESENTATION_BROWSER" },
 			// Previews: traces off, 10% of logs (Workers Observability cost).
 			// `wrangler tail` still streams every log line live.
