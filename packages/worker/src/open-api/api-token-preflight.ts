@@ -12,25 +12,29 @@
  * So this module does not re-implement any check. It:
  *
  * 1. remembers, per isolate, which read statements (SQL text and bound
- *    values) the unchanged checks of the last allowed request sent;
+ *    values) the unchanged checks sent on the last request with this bearer
+ *    and `?org=` that reached its operation;
  * 2. sends those statements in one `batch` when the next request with the
  *    same bearer and `?org=` arrives;
  * 3. hands the unchanged checks a database that answers a statement from
  *    that batch when its SQL text and bound values are identical, and sends
  *    anything else to D1 as before.
  *
- * What is remembered is only which questions to ask. Every answer a check
- * sees was read from D1 during the request that uses it, and the code that
- * decides on it is the code that runs with the flag off. A revoked token, a
- * removed member, a changed grant or a suspended account changes the rows
- * the batch returns, and so the decision, on the next request.
+ * What is remembered is only which questions to ask, never a row and never
+ * the bearer: see {@link Plan} for exactly what is kept and for how long.
+ * Every answer a check sees was read from D1 during the request that uses
+ * it, and the code that decides on it is the code that runs with the flag
+ * off. A revoked token, a removed member, a changed grant or a suspended
+ * account changes the rows the batch returns, and so the decision, on the
+ * next request.
  *
  * Freshness. The batch reads every row as the request starts, where the
  * one-by-one checks read each row when they reach it. A check is answered
  * from the batch only while all of these hold, and otherwise reads D1:
  *
- * - at most {@link answerWindowMs} have passed since the batch was sent, so
- *   no answer is older than the row the check would have read itself by more
+ * - at most {@link answerWindowMs} have passed since the batch was sent,
+ *   both when the check asks and when the batch's rows reach it, so no
+ *   answer is older than the row the check would have read itself by more
  *   than that;
  * - nothing has started to read the request body, the one wait whose length
  *   the client chooses, so a check that runs after the body reads D1 exactly
@@ -41,15 +45,19 @@
  * When the guess is wrong (another org, a rotated token, a changed personal
  * org), the checks ask for statements the batch did not carry and those go
  * to D1 one by one, as today. When the batch fails, every statement does.
- * A request the checks refuse forgets the token's statements, so a refused
- * bearer sent again gets no batch. Nothing here can turn a refusal into an
- * allow: it has no decision to make.
+ * A request that ends before its operation starts (a check or a gate refused
+ * it) forgets the statements of its bearer and `?org=`, and a request that
+ * overlapped it cannot put them back, so a refused bearer sent again gets no
+ * batch. Nothing here can turn a refusal into an allow: it has no decision
+ * to make.
  */
 import {
 	parseApiToken,
 	readBearerApiToken,
 } from '@kody-internal/shared/api-token-format.ts'
 import { ecpRunHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import { sha256 } from '@noble/hashes/sha2'
+import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 import {
 	isolateCollection,
@@ -98,6 +106,8 @@ const maxUnusedRequests = 4
 const batchDeadlineMs = 3_000
 /**
  * How long after the batch was sent a check may still be answered from it.
+ * The limit holds twice: when the check asks, and again when the batch's
+ * rows reach it, so a batch that lands later than this answers nothing.
  * The checks of an ordinary request all ask within one database wait of the
  * request starting (tens of milliseconds), and with the flag off the first
  * row they read is already several waits old when the last check decides, so
@@ -105,6 +115,13 @@ const batchDeadlineMs = 3_000
  * request that takes longer (a slow batch, a slow budget gate) reads D1.
  */
 const answerWindowMs = 1_000
+/**
+ * Remembered statements are dropped this long after the last request that
+ * saved them. They are never sent once they are older.
+ */
+const planMaxIdleMs = 10 * 60_000
+/** How often the statements past {@link planMaxIdleMs} are swept out. */
+const planSweepMs = 60_000
 /** The flag is read again this long after the last read was sent. */
 const flagRefreshMs = 30_000
 /** A flag value read longer ago than this is off. */
@@ -124,6 +141,21 @@ type PlannedRead = {
 	unused: number
 }
 
+/**
+ * Everything kept between requests for one bearer and `?org=`: the read
+ * statements to send ahead (SQL text and bound values: the token id, person
+ * and org ids, the `?org=` slug, the time of a check) and when they were
+ * saved. No row a
+ * statement returned is kept, and neither is the bearer or its secret: the
+ * entry is filed under {@link planKeyOf}, the token's public id and a
+ * SHA-256 digest.
+ *
+ * An entry is dropped when a request with that bearer and `?org=` ends
+ * before its operation, {@link planMaxIdleMs} after the last request that
+ * saved it, when the flag is read as off (for everyone: every entry; for one
+ * token: that token's entries on its next request), when
+ * {@link maxPlans} newer entries exist, and with the isolate.
+ */
 type Plan = {
 	reads: Array<PlannedRead>
 	/**
@@ -133,9 +165,88 @@ type Plan = {
 	volatile: Set<string>
 	/** SQL texts seen once with changed bound values. */
 	changedOnce: Set<string>
+	/** When the request that saved it started its operation. */
+	savedAt: number
 }
 
 const plans = isolateCollection(new Map<string, Plan>())
+/**
+ * Dropped entries, by key: the {@link planTurns} turn of the drop. A request
+ * that began before its key was dropped does not save.
+ */
+const droppedPlans = isolateCollection(new Map<string, number>())
+const planTurns = isolateState(() => ({
+	/** Counts every request begun and every drop, in order. */
+	turn: 0,
+	/** Requests begun before this turn do not save. */
+	saveFloor: 0,
+	sweptAt: 0,
+}))
+
+const utf8 = new TextEncoder()
+
+/**
+ * What an entry is filed under: the token's id (public: it is the part of
+ * the bearer before the secret) and a SHA-256 digest of the whole bearer and
+ * `?org=`. The digest cannot be turned back into the bearer, and a bearer
+ * with another secret has another digest.
+ */
+function planKeyOf(tokenId: string, bearer: string, org: string | null) {
+	const digest = sha256(utf8.encode(JSON.stringify([bearer, org])))
+	return `${tokenId}\n${bytesToBase64Url(digest)}`
+}
+
+/** Drop one entry so that no request already under way can save it again. */
+function dropPlan(key: string) {
+	const turns = planTurns.current
+	plans.delete(key)
+	droppedPlans.delete(key)
+	if (droppedPlans.size >= maxPlans) {
+		const oldest = droppedPlans.entries().next()
+		if (!oldest.done) {
+			droppedPlans.delete(oldest.value[0])
+			// Its drop is no longer on record, so nothing begun before it saves.
+			turns.saveFloor = Math.max(turns.saveFloor, oldest.value[1])
+		}
+	}
+	droppedPlans.set(key, ++turns.turn)
+}
+
+/** Drop every entry, and every save of a request already under way. */
+function dropEveryPlan() {
+	const turns = planTurns.current
+	plans.clear()
+	droppedPlans.clear()
+	turns.saveFloor = ++turns.turn
+}
+
+/** Drop the entries of one token, whatever `?org=` they were saved for. */
+function dropPlansOfToken(tokenId: string) {
+	if (plans.size === 0) return
+	const prefix = `${tokenId}\n`
+	let keys: Array<string> | null = null
+	for (const key of plans.keys()) {
+		if (key.startsWith(prefix)) (keys ??= []).push(key)
+	}
+	for (const key of keys ?? []) dropPlan(key)
+}
+
+function planExpired(plan: Plan, now: number) {
+	const idle = now - plan.savedAt
+	// A clock that went backwards says nothing about age.
+	return idle < 0 || idle > planMaxIdleMs
+}
+
+/** Sweep out entries past {@link planMaxIdleMs}, every {@link planSweepMs}. */
+function sweepPlans(now: number) {
+	const turns = planTurns.current
+	const since = now - turns.sweptAt
+	if (since >= 0 && since < planSweepMs) return
+	turns.sweptAt = now
+	for (const [key, plan] of plans) {
+		if (planExpired(plan, now)) plans.delete(key)
+	}
+}
 
 function isBoundValue(value: unknown): value is BoundValue {
 	return (
@@ -354,6 +465,14 @@ function flagValueFromRows(rows: ReadonlyArray<FlagRow>): FlagValue | null {
 	return { global, tokens }
 }
 
+/** A failed read, a global row that is off, or no row and no "on" override. */
+function offForEveryone(value: FlagValue | null) {
+	if (!value || value.global?.enabled === false) return true
+	if (value.global) return false
+	for (const enabled of value.tokens.values()) if (enabled) return false
+	return true
+}
+
 /**
  * Read the flag for this isolate: its global row, and the tokens of the
  * people who hold a user override. One statement on the primary, started by
@@ -416,6 +535,7 @@ function refreshFlag(db: D1Database): Promise<void> {
 		state.reading = null
 		state.value = value
 		state.valueSentAt = read.sentAt
+		if (offForEveryone(value)) dropEveryPlan()
 	})()
 	return read.settled
 }
@@ -433,12 +553,16 @@ function refreshFlag(db: D1Database): Promise<void> {
  * {@link flagMaxAgeMs} after the flag was turned off never uses the batch,
  * whatever happens to the reads in between. One read is in flight at a
  * time, started at most every {@link flagRefreshMs}.
+ *
+ * `off` is what a read said; `unknown` is no read to go by. Both mean no
+ * batch. A read that says off for everyone drops every remembered statement
+ * as it lands, and so does a read given up on.
  */
-function preflightEnabled(input: {
+function preflightFlag(input: {
 	db: D1Database
 	tokenId: string
 	waitUntil: (promise: Promise<unknown>) => void
-}) {
+}): 'on' | 'off' | 'unknown' {
 	const state = flag.current
 	const now = Date.now()
 	const since = (then: number) => {
@@ -451,20 +575,22 @@ function preflightEnabled(input: {
 	if (state.reading && since(state.reading.sentAt) > flagReadDeadlineMs) {
 		state.reading = null
 		state.value = null
+		dropEveryPlan()
 	}
 	if (!state.reading && since(state.lastSentAt) >= flagRefreshMs) {
 		input.waitUntil(refreshFlag(input.db))
 	}
 	const value = state.value
-	if (!value || since(state.valueSentAt) > flagMaxAgeMs) return false
-	if (value.global?.enabled === false) return false
+	if (!value || since(state.valueSentAt) > flagMaxAgeMs) return 'unknown'
+	const on = (enabled: boolean) => (enabled ? 'on' : 'off')
+	if (value.global?.enabled === false) return 'off'
 	const override = value.tokens.get(input.tokenId)
-	if (override !== undefined) return override
-	if (!value.global) return false
-	if (value.global.percent === null) return true
-	return (
+	if (override !== undefined) return on(override)
+	if (!value.global) return 'off'
+	if (value.global.percent === null) return 'on'
+	return on(
 		fnv1a32(`${apiTokenOneBatchSigninFlagKey}:${input.tokenId}`) % 100 <
-		value.global.percent
+			value.global.percent,
 	)
 }
 
@@ -488,15 +614,18 @@ export type ApiTokenPreflight = {
 	/** `env` with the database the checks before the operation must use. */
 	env: Env
 	/**
-	 * End the preflight once every check has passed, before the operation
-	 * runs: the statements the checks sent are remembered and from here the
-	 * database forwards every call.
+	 * End the preflight as the operation starts, once every check and gate
+	 * has passed: the statements the checks sent are remembered and from here
+	 * the database forwards every call. Nothing is remembered when a request
+	 * with this bearer and `?org=` was refused since this one began.
 	 */
 	finish: () => void
 	/**
-	 * End the preflight because a check refused the request (or could not
-	 * decide): the token's remembered statements are forgotten, so the same
-	 * bearer sent again gets no batch until a request of its own is allowed.
+	 * End the preflight because the request ended before its operation (a
+	 * check or gate refused it, or could not decide): the remembered
+	 * statements of this bearer and `?org=` are forgotten, so the same bearer
+	 * sent again gets no batch until a request of its own reaches its
+	 * operation. Does nothing after {@link finish}.
 	 */
 	refused: () => void
 	/**
@@ -505,6 +634,13 @@ export type ApiTokenPreflight = {
 	 * runs after the wait reads rows as fresh as with the flag off.
 	 */
 	readDirectly: () => void
+	/**
+	 * Call before handing the request to a gate that reads the env's own
+	 * database (a write lease, the streamed gateway call), which then calls
+	 * {@link finish} or lets the request fail. As {@link readDirectly}, and
+	 * the checks that follow are not seen here.
+	 */
+	handOver: () => void
 }
 
 /** `env` with `APP_DB` replaced, every other binding read through. */
@@ -534,18 +670,29 @@ export function beginApiTokenPreflight(input: {
 	const parsed = bearer ? parseApiToken(bearer) : null
 	const real = input.env.APP_DB
 	if (!parsed || !bearer || !real) return null
-	if (
-		!preflightEnabled({
-			db: real,
-			tokenId: parsed.tokenId,
-			waitUntil: input.waitUntil,
-		})
-	) {
+	const flagged = preflightFlag({
+		db: real,
+		tokenId: parsed.tokenId,
+		waitUntil: input.waitUntil,
+	})
+	if (flagged !== 'on') {
+		if (flagged === 'off') dropPlansOfToken(parsed.tokenId)
 		return null
 	}
 
-	const planKey = JSON.stringify([bearer, input.url.searchParams.get('org')])
-	const plan = plans.get(planKey)
+	const startedAt = Date.now()
+	sweepPlans(startedAt)
+	const planKey = planKeyOf(
+		parsed.tokenId,
+		bearer,
+		input.url.searchParams.get('org'),
+	)
+	const beganAt = ++planTurns.current.turn
+	let plan = plans.get(planKey)
+	if (plan && planExpired(plan, startedAt)) {
+		plans.delete(planKey)
+		plan = undefined
+	}
 	const planned = plan?.reads ?? []
 
 	// Answers by statement identity. A statement the plan lists twice is
@@ -560,11 +707,12 @@ export function beginApiTokenPreflight(input: {
 	const used = new Set<number>()
 	const sent: Array<SentRead> = []
 	let serving = true
-	let interrupted = false
+	/** Planned statements a check sent itself once the answers had stopped. */
+	const askedDirectly = new Set<string>()
+	let handedOver = false
 	let closed = false
 	let batchFailed = false
 
-	const startedAt = Date.now()
 	const startedAtIso = new Date(startedAt).toISOString()
 	let batch: Promise<Array<D1Result<unknown>> | null> | null = null
 	if (planned.length > 0) {
@@ -646,17 +794,23 @@ export function beginApiTokenPreflight(input: {
 		const results = await batch
 		const result = results?.[index]
 		if (!result || !Array.isArray(result.results)) return null
-		// A write this request made while the batch was in flight could have
-		// changed what a statement sent now would return. The time the batch
-		// itself took does not count against the window: the check asked
-		// inside it, and its own statement would have taken as long.
-		if (!serving || closed) return null
+		// Asked again now that the rows are here. A write this request made
+		// while the batch was in flight could have changed what a statement
+		// sent now would return, and a batch that landed after the window
+		// holds rows older than the window allows.
+		if (!live()) return null
 		used.add(index)
 		return result
 	}
 
 	function remember(sql: string, binds: Array<BoundValue> | null) {
-		if (!live() || !binds) return
+		if (!binds || closed) return
+		if (!live()) {
+			// Still asked for, so still worth sending ahead next time.
+			const key = readKey(sql, binds, clockPositions(sql, binds, Date.now()))
+			if (answers.has(key)) askedDirectly.add(key)
+			return
+		}
 		if (sent.length >= maxStatementsPerPlan) return
 		sent.push({ sql, binds, clocks: clockPositions(sql, binds, Date.now()) })
 	}
@@ -669,7 +823,6 @@ export function beginApiTokenPreflight(input: {
 	 */
 	function stopAnswering() {
 		serving = false
-		interrupted = true
 	}
 
 	function wrap(
@@ -787,36 +940,63 @@ export function beginApiTokenPreflight(input: {
 			if (closed) return
 			closed = true
 			if (batchFailed) return
+			// Dropped since this request began (a refusal, the flag read as
+			// off): what this request learned is not put back.
+			const turns = planTurns.current
+			if (
+				beganAt < turns.saveFloor ||
+				(droppedPlans.get(planKey) ?? 0) > beganAt
+			) {
+				return
+			}
 			plans.delete(planKey)
 			if (plans.size >= maxPlans) {
 				const oldest = plans.keys().next()
 				if (!oldest.done) plans.delete(oldest.value)
 			}
-			plans.set(planKey, nextPlan({ plan, planned, used, sent, interrupted }))
+			plans.set(planKey, {
+				...nextPlan({
+					plan,
+					planned,
+					used,
+					sent,
+					askedDirectly,
+					handedOver,
+				}),
+				savedAt: Date.now(),
+			})
 		},
 		refused() {
 			if (closed) return
 			closed = true
-			plans.delete(planKey)
+			dropPlan(planKey)
 		},
 		readDirectly: stopAnswering,
+		handOver() {
+			stopAnswering()
+			handedOver = true
+		},
 	}
 }
 
 /**
  * The statements to send ahead next time: every one the checks asked for
- * this time, plus planned ones they did not ask for (a write skips the
- * account read a read needs) until they have gone unasked for
- * {@link maxUnusedRequests} requests in a row.
+ * this time, answered from the batch or sent by the check itself, plus
+ * planned ones they did not ask for until they have gone unasked for
+ * {@link maxUnusedRequests} requests in a row. A request handed over to a
+ * gate this module does not see (a write skips the account read a read
+ * needs) does not count towards those.
  */
 function nextPlan(input: {
 	plan: Plan | undefined
 	planned: ReadonlyArray<PlannedRead>
 	used: ReadonlySet<number>
 	sent: ReadonlyArray<SentRead>
-	/** A write stopped the request's checks from being answered or recorded. */
-	interrupted: boolean
-}): Plan {
+	/** Keys of planned statements a check sent itself after the answers stopped. */
+	askedDirectly: ReadonlySet<string>
+	/** The request's last checks ran where this module does not see them. */
+	handedOver: boolean
+}): Omit<Plan, 'savedAt'> {
 	const volatile = new Set(input.plan?.volatile)
 	const changedOnce = new Set<string>()
 	const reads: Array<PlannedRead> = []
@@ -833,8 +1013,12 @@ function nextPlan(input: {
 			else changedOnce.add(read.sql)
 			return
 		}
-		// After a write nothing says whether the checks would have asked.
-		const unused = input.interrupted ? read.unused : read.unused + 1
+		if (input.askedDirectly.has(readKey(read.sql, read.binds, read.clocks))) {
+			reads.push({ ...read, unused: 0 })
+			return
+		}
+		// Checks that ran out of sight may have asked for it.
+		const unused = input.handedOver ? read.unused : read.unused + 1
 		if (unused < maxUnusedRequests) reads.push({ ...read, unused })
 	})
 	for (const read of input.sent) {

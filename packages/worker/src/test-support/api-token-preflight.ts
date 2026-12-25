@@ -37,11 +37,11 @@ export type TracingD1 = {
 }
 
 /**
- * Token last-used, the local usage rollup and the one-batch flag read: sent
- * beside the request, never awaited by it.
+ * Token last-used, the local usage rollup, client version telemetry and the
+ * one-batch flag read: sent beside the request, never awaited by it.
  */
 const deferredWritePattern =
-	/^(UPDATE api_tokens SET expires_at|INSERT INTO usage_rollups|SELECT NULL AS token_id, f\.enabled)\b/
+	/^(UPDATE api_tokens SET expires_at|INSERT INTO usage_rollups|INSERT INTO client_installs|UPDATE client_installs|SELECT NULL AS token_id, f\.enabled)\b/
 
 function normalizeSql(sql: string) {
 	return sql.replace(/\s+/g, ' ').trim()
@@ -325,7 +325,12 @@ export async function createApiTokenPreflightWorld() {
 		return { token: minted.token, id: minted.id }
 	}
 
-	type RequestOptions = { token?: string; body?: unknown }
+	type RequestOptions = {
+		token?: string
+		body?: unknown
+		/** Extra request headers, such as the ones the CLI sends. */
+		headers?: Record<string, string>
+	}
 
 	async function send(
 		method: string,
@@ -334,7 +339,7 @@ export async function createApiTokenPreflightWorld() {
 		body: BodyInit | undefined,
 	) {
 		const pending: Array<Promise<unknown>> = []
-		const headers = new Headers()
+		const headers = new Headers(options.headers)
 		if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
 		if (options.body !== undefined) {
 			headers.set('Content-Type', 'application/json')
@@ -350,8 +355,15 @@ export async function createApiTokenPreflightWorld() {
 			appOrigin: openApiTestAppOrigin,
 			waitUntil: (promise) => pending.push(promise),
 		})
-		const parsed = (await response.json()) as Record<string, unknown> & {
+		const text = await response.text()
+		let parsed: Record<string, unknown> & {
 			error?: { code: string; message: string }
+		}
+		try {
+			parsed = JSON.parse(text)
+		} catch {
+			// A streamed response is not JSON.
+			parsed = { text }
 		}
 		const result = {
 			status: response.status,

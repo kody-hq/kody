@@ -255,6 +255,7 @@ async function authenticateWithApiToken(input: {
 	token: string
 	request: Request
 	env: Env
+	backgroundEnv?: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	orgHint?: string | null
@@ -394,6 +395,7 @@ async function authenticateWithApiToken(input: {
 			: null)
 	const used = await recordApiTokenUse({
 		db: input.env.APP_DB,
+		...(input.backgroundEnv ? { deferredDb: input.backgroundEnv.APP_DB } : {}),
 		record,
 		waitUntil: input.waitUntil,
 		deferredErrorLabel: 'api_token.touch',
@@ -1011,7 +1013,7 @@ export async function authenticateApiRequest(
 	const ctx = await authenticateApiRequestInternal(input)
 	input.waitUntil(
 		recordClientVersion({
-			env: input.env,
+			env: input.backgroundEnv ?? input.env,
 			headers: input.request.headers,
 			surface: 'api',
 			userId: () => ctx.callerContext.user.userId,
@@ -1023,6 +1025,15 @@ export async function authenticateApiRequest(
 async function authenticateApiRequestInternal(input: {
 	request: Request
 	env: Env
+	/**
+	 * The env for writes the request does not wait for (client version
+	 * telemetry, an API token's deferred last-used time), when `env` carries a
+	 * database made for this request's checks. Such a database stops serving
+	 * the checks once it has written, and the telemetry recorder remembers
+	 * what it wrote by database, so both need the one that outlives the
+	 * request.
+	 */
+	backgroundEnv?: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	/**
@@ -1063,6 +1074,7 @@ async function authenticateApiRequestInternal(input: {
 			token,
 			request: input.request,
 			env: input.env,
+			...(input.backgroundEnv ? { backgroundEnv: input.backgroundEnv } : {}),
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,
 			orgHint,
