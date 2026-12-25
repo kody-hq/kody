@@ -2620,6 +2620,8 @@ export function FilesPage({
 											{!binary &&
 												!isPage &&
 												!isDirectory &&
+												// A saved version always shows as a preview.
+												!historical &&
 												(!nativeKind ||
 													nativeKind === 'json' ||
 													currentType === 'image/svg+xml') && (

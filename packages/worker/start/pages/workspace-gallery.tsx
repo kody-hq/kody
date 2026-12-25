@@ -9,7 +9,10 @@ import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { serverWindow } from '../components/virtual-collection.tsx'
 
-import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
+import {
+	WorkspaceEmptyFolder,
+	WorkspaceEmptyPreview,
+} from './workspace-empty-folder.tsx'
 
 export function WorkspaceGallery({
 	files,
@@ -117,6 +120,7 @@ export function WorkspaceGallery({
 					background: colors.background,
 				}}
 			>
+				{!selected && <WorkspaceEmptyPreview />}
 				{selected &&
 					(selected.mediaType === workspaceDirectoryMediaType ? (
 						<SiteLink

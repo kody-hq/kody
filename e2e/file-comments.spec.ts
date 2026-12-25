@@ -164,6 +164,7 @@ test('mentions, retry drafts, reply, resolve, undo, and filters work with the ke
 	await expect(reply).toHaveValue('@kent Thanks, confirmed.')
 	await reply.press('ControlOrMeta+Enter')
 	await expect(reply).toHaveValue('')
+	await expect(reply).toBeFocused()
 	await expect(
 		page.getByRole('article', { name: 'Comment by jane' }),
 	).toContainText('Thanks, confirmed.')
@@ -237,11 +238,24 @@ test('failed edits stay editable and explicit cancel discards the edit draft', a
 	await expect(page.getByRole('alert')).toContainText('Connection lost')
 	await expect(edit).toHaveValue('Revised invitation review.')
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-	await page
-		.getByRole('button', { name: 'Actions for comment by jane', exact: true })
-		.click()
+	const actions = page.getByRole('button', {
+		name: 'Actions for comment by jane',
+		exact: true,
+	})
+	await expect(actions).toBeFocused()
+	await actions.click()
 	await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
 	await expect(edit).toHaveValue('Invitation reviewed.')
+	await edit.fill('Final invitation review.')
+	await edit.press('ControlOrMeta+Enter')
+	await expect(
+		page.getByText('Final invitation review.', { exact: true }),
+	).toBeVisible()
+	await expect(actions).toBeFocused()
+	await actions.press('Escape')
+	await expect(
+		page.getByRole('complementary', { name: 'File comments' }),
+	).toHaveCount(0)
 })
 
 test('mobile comments stay inside the viewport and expose accessible controls', async ({
