@@ -308,7 +308,7 @@ jobs:
       - name: Smoke the installed MSIX (app starts, main window loads)
         if: runner.os == 'Windows'
         run:
-          pnpm --filter @kodycodes/desktop run test:smoke --
+          pnpm --filter @kodycodes/desktop run test:smoke
           "$KODY_MSIX_EXECUTABLE"
       - name: Write the App Installer file
         if: runner.os == 'Windows'
