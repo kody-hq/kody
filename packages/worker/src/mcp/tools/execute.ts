@@ -594,6 +594,7 @@ async function runExecuteToolCallUnobserved(input: {
 	let transportSignal: ReturnType<typeof createDetachableAbortSignal> | null =
 		null
 	let claimedExecuteUsage: ClaimedExecuteUsage | null = null
+	let contextRunUsage: ReturnType<typeof readExecuteUsage> | null = null
 	let chargedWorkerUnits = Number(taskDispatch?.workerDayCreated ?? false)
 	let detachedWork: Promise<unknown> | null = null
 	const transportBudgetMs = input.transportBudgetMs
@@ -688,11 +689,10 @@ async function runExecuteToolCallUnobserved(input: {
 		}
 	}
 
-	async function attachExecuteUsage<
-		Response extends { structuredContent: Record<string, unknown> },
-	>(response: Response): Promise<Response> {
+	/** The caller's hosted allowance, or null when it is unknown. Never throws. */
+	async function readExecuteUsage() {
 		const ownerId = callerContext.request?.org.id ?? null
-		if (!callerContext.user?.userId || !ownerId) return response
+		if (!callerContext.user?.userId || !ownerId) return null
 		const now = new Date()
 		const usage =
 			claimedUsageForNow(claimedExecuteUsage, now) ??
@@ -706,13 +706,17 @@ async function runExecuteToolCallUnobserved(input: {
 				console.warn('execute-usage-read-failed', error)
 				return null
 			}))
+		return usage ? buildExecuteUsageReport(usage, now) : null
+	}
+
+	async function attachExecuteUsage<
+		Response extends { structuredContent: Record<string, unknown> },
+	>(response: Response): Promise<Response> {
+		const usage = await (contextRunUsage ?? readExecuteUsage())
 		if (!usage) return response
 		return {
 			...response,
-			structuredContent: {
-				...response.structuredContent,
-				usage: buildExecuteUsageReport(usage, now),
-			},
+			structuredContent: { ...response.structuredContent, usage },
 		}
 	}
 
@@ -1225,6 +1229,8 @@ async function runExecuteToolCallUnobserved(input: {
 			transportDetached = true
 			const timing = finishToolTiming(timingStart)
 			const ranOnContext = ranOnParts(routed.metadata)
+			// The run has ended, so its usage can be read beside the notices.
+			contextRunUsage = readExecuteUsage()
 			const notices = await executeContextNotices(
 				env,
 				callerContext,
