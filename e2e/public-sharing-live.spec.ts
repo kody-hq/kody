@@ -203,6 +203,13 @@ test('a shared file stays viewable without an account and can be copied into a d
 					name: 'This link is unavailable',
 				}),
 			).toBeVisible()
+			await signedOutPage.goto(`${shared}?item=cut-off`)
+			await expect(signedOutPage).toHaveTitle('Link unavailable')
+			await expect(
+				signedOutPage.getByRole('heading', {
+					name: 'This link is unavailable',
+				}),
+			).toBeVisible()
 		} finally {
 			await signedOut.close()
 		}

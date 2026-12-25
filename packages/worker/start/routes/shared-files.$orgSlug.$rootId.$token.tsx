@@ -54,14 +54,18 @@ const Markdown = lazy(
 	() => import('../pages/file-viewers/markdown-file-viewer.tsx'),
 )
 /** A damaged link must fail, never open a different page of the share. */
+const damagedId = 'damaged'
 function searchUuid(value: unknown) {
 	if (value === undefined) return
-	const id = parseUuid(value)
-	if (!id) throw new Error('This shared link has an invalid ID.')
-	return id
+	return parseUuid(value) ?? damagedId
 }
-function wellFormedLink(params: { rootId: string; token: string }) {
+function wellFormedLink(
+	params: { rootId: string; token: string },
+	deps: { item?: string; sessionId?: string },
+) {
 	return (
+		deps.item !== damagedId &&
+		deps.sessionId !== damagedId &&
 		fileIdSchema.safeParse(params.rootId).success &&
 		(/^[a-f0-9]{64}$/.test(params.token) ||
 			params.token === presentationMemberAudienceToken)
@@ -89,7 +93,7 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	}),
 	loader: ({ params, deps }) =>
 		// A cut-off or mistyped link is an unavailable link, not a crash.
-		wellFormedLink(params)
+		wellFormedLink(params, deps)
 			? loadPublicFile({
 					data: {
 						...params,
