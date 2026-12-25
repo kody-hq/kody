@@ -283,12 +283,7 @@ test('recordWebhookDelivery omits queued executionContext metadata on terminal d
 	mocks.recordRunRecord.mockClear()
 	await recordWebhookDelivery({
 		env: {} as Env,
-		endpoint: {
-			id: 'wh_2',
-			userId: ownerIdFromStored('user-1'),
-			packageId: 'pkg_1',
-			name: 'deploy',
-		},
+		endpoint,
 		kodyId: 'kody_pkg_1',
 		outcome: 'delivered',
 		httpStatus: 202,
