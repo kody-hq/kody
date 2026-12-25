@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest'
-import { resolveHostedMcpSetup } from './hosted-mcp-presets.ts'
+import {
+	readAddServerPrefill,
+	resolveHostedMcpSetup,
+} from './hosted-mcp-presets.ts'
 
 const preset = {
 	name: 'checklists',
@@ -14,6 +17,23 @@ const custom = {
 	url: 'https://other.example/v1',
 }
 const saved = { id: 'saved', name: 'sales', url: preset.url }
+
+test('server setup reads only the name and exact trimmed URL from the link', () => {
+	const url = 'https://mcp.example.com/custom?view=1&mode=2'
+	const params = new URLSearchParams({
+		name: ' my-server ',
+		url: ' ' + url + ' ',
+		revision: '4',
+	})
+	expect(readAddServerPrefill('/account/mcp-servers/new?' + params)).toEqual({
+		name: 'my-server',
+		url,
+	})
+	expect(readAddServerPrefill('/account/mcp-servers/new')).toEqual({
+		name: '',
+		url: '',
+	})
+})
 
 test.each([preset])(
 	'$label setup only recognizes its exact name and URL',

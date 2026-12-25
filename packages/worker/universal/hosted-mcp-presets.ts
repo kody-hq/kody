@@ -7,6 +7,15 @@ export type HostedMcpPreset = {
 	revision: number
 }
 
+/** The add-server form's starting `name` and `url`, from a credential creation link. */
+export function readAddServerPrefill(href: string) {
+	const params = new URL(href, 'http://localhost').searchParams
+	return {
+		name: params.get('name')?.trim() ?? '',
+		url: params.get('url')?.trim() ?? '',
+	}
+}
+
 /** A name or a matching host alone must never identify a custom destination as official. */
 export function resolveHostedMcpSetup(
 	prefill: { name: string; url: string },

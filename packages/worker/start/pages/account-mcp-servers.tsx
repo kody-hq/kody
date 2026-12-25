@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import {
+	readAddServerPrefill,
 	resolveHostedMcpSetup,
 	type HostedMcpPreset,
 } from '#universal/hosted-mcp-presets.ts'
@@ -50,7 +51,6 @@ import {
 	type McpServerUsageDraft,
 	type MessageTone,
 	filterServers,
-	readAddServerPrefill,
 	readOAuthResultFromHref,
 	renderNamedServer,
 	stateColor,

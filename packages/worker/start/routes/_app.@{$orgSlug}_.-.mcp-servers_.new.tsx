@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
-import { readAddServerPrefill } from '../pages/account-mcp-servers-shared.tsx'
+import { readAddServerPrefill } from '#universal/hosted-mcp-presets.ts'
 import { textSearch, withoutTextSearch } from '../filter-search.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
