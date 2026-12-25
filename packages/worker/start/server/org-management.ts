@@ -19,7 +19,10 @@ async function orgContext(slug: string, section: string) {
 		bindings,
 		request,
 		user: authenticated,
-	} = await loadPersonalCollection(`/@${encodeURIComponent(slug)}/-/${section}`)
+	} = await loadPersonalCollection(
+		`/@${encodeURIComponent(slug)}/-/${section}`,
+		{ warmOrgSlug: slug },
+	)
 	const binding = await recordServerTiming(
 		'org',
 		() =>

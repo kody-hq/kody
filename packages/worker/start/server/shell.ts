@@ -1,5 +1,6 @@
 import { normalizeDeploySkewBuildId } from '#universal/deploy-skew.ts'
 import { buildSsrSentryClientConfig } from '#universal/sentry-config.ts'
+import { isServerFunctionRequest } from '../action-page-method.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
 import {
@@ -42,11 +43,22 @@ export const verifySession = createServerFn({ method: 'GET' })
 		const original = getRequest()
 		const { user } = await loadResolvedRequestAuth(original, env)
 		if (data && user && !user.accountSuspended && !user.accountDeleting) {
-			const [{ loadOrgBindingForSlug }, { orgSectionDenial }] =
-				await Promise.all([
-					import('#worker/orgs/repo.ts'),
-					import('../../src/app/org-request-binding.ts'),
-				])
+			const [
+				{ loadOrgBindingForPerson, loadOrgBindingForSlug },
+				{ orgSectionDenial },
+				{ warmReadPerRequest },
+			] = await Promise.all([
+				import('#worker/orgs/repo.ts'),
+				import('../../src/app/org-request-binding.ts'),
+				import('../../src/request-context.ts'),
+			])
+			// In a document the page loader checks the personal membership next. A
+			// session check sent as its own request has no loader to use that row.
+			if (!isServerFunctionRequest(original)) {
+				warmReadPerRequest(() =>
+					loadOrgBindingForPerson(env.APP_DB, user.mcpUser.userId),
+				)
+			}
 			const binding = await loadOrgBindingForSlug(
 				env.APP_DB,
 				user.mcpUser.userId,

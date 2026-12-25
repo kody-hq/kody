@@ -31,7 +31,11 @@ export const loadScopedCollection = createServerOnlyFn(
 		const authenticated = await requireAuthenticatedPageUser(
 			request,
 			bindings,
-			{ redirectTo: input.returnTo, prefetchFeatureFlags: false },
+			{
+				redirectTo: input.returnTo,
+				prefetchFeatureFlags: false,
+				warmOrgSlug: input.orgSlug,
+			},
 		)
 		if (authenticated instanceof Response) {
 			const cookies = authenticated.headers.getSetCookie()
@@ -69,7 +73,7 @@ export const loadScopedCollection = createServerOnlyFn(
 
 /** Person-owned settings have no workspace selector. */
 export const loadPersonalCollection = createServerOnlyFn(
-	async (returnTo: string) => {
+	async (returnTo: string, options?: { warmOrgSlug?: string }) => {
 		const [
 			{ env },
 			{ getRequest, setResponseHeader },
@@ -86,6 +90,7 @@ export const loadPersonalCollection = createServerOnlyFn(
 		const user = await requireAuthenticatedPageUser(request, bindings, {
 			redirectTo: returnTo,
 			prefetchFeatureFlags: false,
+			warmOrgSlug: options?.warmOrgSlug,
 		})
 		if (user instanceof Response) {
 			const cookies = user.headers.getSetCookie()
