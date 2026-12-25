@@ -436,10 +436,13 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 						}
 					}
 					// The server's own message for this is written for agents.
-					if (content !== undefined && bytes.byteLength > textFileByteLimit)
+					if (content !== undefined && bytes.byteLength > textFileByteLimit) {
+						// Sending the same file again cannot work: the row offers no Retry.
+						patch(job.id, { file: undefined })
 						throw new Error(
 							`Text files can be at most 64 KiB, and this one is ${Math.ceil(bytes.byteLength / 1024)} KiB. Split it into smaller files, or zip it to upload it whole.`,
 						)
+					}
 					patch(job.id, { status: 'uploading', progress: 0 })
 					const result = await saveFile({
 						data: {

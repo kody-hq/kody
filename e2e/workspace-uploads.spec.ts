@@ -173,4 +173,8 @@ test('a text file over the limit says what happened and what to do, and is not s
 		page.getByRole('link', { name: 'Open', exact: true }),
 	).toHaveCount(1)
 	expect(sent).toEqual(['small.txt'])
+	// Sending the same file again cannot work.
+	await expect(
+		page.getByRole('button', { name: 'Retry', exact: true }),
+	).toHaveCount(0)
 })
