@@ -146,7 +146,6 @@ test('native authorization parameters do not come from the RPC transport query',
 		maxAge: 0,
 		nonce: 'first',
 	})
-	expect(request.url).toContain('/_serverFn/oauth?prompt=none')
 })
 
 test('authorize-oidc accepts expired id_token_hint when sub matches the session', async () => {

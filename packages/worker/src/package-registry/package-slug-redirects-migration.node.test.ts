@@ -51,18 +51,6 @@ test('0081 creates package_slug_redirects and copies every package_kody_id_redir
 				created_at,
 			})),
 	)
-	// #1909 proof query P5: the slug table is a superset of the legacy one.
-	expect(
-		db
-			.prepare(
-				`SELECT COUNT(*) AS missing FROM package_kody_id_redirects o
-				LEFT JOIN package_slug_redirects n
-					ON n.user_id = o.user_id AND n.old_slug = o.old_kody_id
-					AND n.package_id = o.package_id
-				WHERE n.user_id IS NULL`,
-			)
-			.get(),
-	).toEqual({ missing: 0 })
 	expect(
 		db
 			.prepare(

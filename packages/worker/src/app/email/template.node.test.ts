@@ -340,12 +340,6 @@ test('transactional emails escape untrusted content and put action URLs in both 
 	})
 	expect(keep.subject).toContain('Cursor')
 	expect(keep.html).toContain('https://kody.codes/onboarding')
-	const keepFallback = buildKeepPackageEmail({
-		appBaseUrl: 'https://kody.codes',
-		onboardingUrl: 'https://kody.codes/onboarding',
-		clientLabel: 'your agent',
-	})
-	expect(keepFallback.text).toMatch(/your agent/i)
 	expect(keep.html).toContain('<blockquote')
 	expect(keep.html).toContain('Let&#39;s talk about how we can use Kody')
 

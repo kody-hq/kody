@@ -63,7 +63,6 @@ function createFakeWorkerLoader() {
 	const evaluations: Array<{
 		dispatchers: Dispatchers
 		invocation: unknown
-		runFetcher: unknown
 	}> = []
 	let factoryCallCount = 0
 	const loader = {
@@ -82,9 +81,8 @@ function createFakeWorkerLoader() {
 							dispatchers: Dispatchers,
 							invocation?: unknown,
 							_packageBindings?: unknown,
-							runFetcher?: unknown,
 						) {
-							evaluations.push({ dispatchers, invocation, runFetcher })
+							evaluations.push({ dispatchers, invocation })
 							return { result: id, logs: [] }
 						},
 					}
@@ -460,21 +458,17 @@ test('createExecuteExecutor aligns worker compatibility and leaves the fetch dea
 		})
 		const options = fakeLoader.createdOptions.get(fakeLoader.ids[0]!)
 		if (!options) throw new Error('Expected worker options')
-		const runFetcher = fakeLoader.evaluations[0]?.runFetcher
-		return { options, runFetcher }
+		return { options }
 	}
 
 	expect((await readWorkerOptions()).options).toMatchObject(
 		createDynamicWorkerCompatibilityOptions(),
 	)
 	for (const timeoutMs of [undefined, 300_000, null]) {
-		const { options, runFetcher } = await readWorkerOptions(timeoutMs)
+		const { options } = await readWorkerOptions(timeoutMs)
 		expect(
 			(options['globalOutbound'] as { props?: object } | undefined)?.props,
 		).toEqual({})
-		const gatewayProps = (runFetcher as { props?: object } | undefined)?.props
-		expect(gatewayProps).not.toHaveProperty('allowOutboundFetch')
-		expect(gatewayProps).not.toHaveProperty('outboundFetchTimeoutMs')
 	}
 })
 
@@ -1427,15 +1421,6 @@ test('createToolDispatchers counts host-mediated attempts, rejects sanitized-nam
 			parseCall(state.call(name, JSON.stringify(args))),
 		).resolves.toEqual({ result })
 	}
-
-	const moduleSource = await createExecutorModuleSource({
-		code: 'async () => "ok"',
-		providers: [{ name: 'codemode', fns: { search: async () => ({}) } }],
-		shadowGlobalThis: false,
-		timeoutMs: 1_000,
-	})
-	expect(moduleSource).toContain('async (...args) => {')
-	expect(moduleSource).toContain('JSON.stringify(args)')
 })
 
 test('executor maps secret errors, formats guidance, and truncates on UTF-8 boundaries', () => {

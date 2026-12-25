@@ -117,25 +117,6 @@ const redirect: FakeRoute = {
 	headers: { Location: 'https://kody.codes/' },
 }
 
-test('apex 302 is not probed as package-runtime up', async () => {
-	const requested: Array<string> = []
-	const apexFetcher = fakeFetcher({
-		...healthyRoutes(),
-		[`${packageAppOrigin}/`]: redirect,
-	})
-	const apexResult = await runAllProbes({
-		primaryOrigin,
-		packageAppOrigin,
-		fetcher: (async (input, init) => {
-			requested.push(typeof input === 'string' ? input : input.toString())
-			return apexFetcher(input, init)
-		}) as typeof fetch,
-	})
-	expect(requested).not.toContain(`${packageAppOrigin}/`)
-	expect(requested).toContain(runtimeHealth)
-	expect(outcome(apexResult, 'package_apps')?.ok).toBe(true)
-})
-
 test('probe failures isolate to the affected component and map error details', async () => {
 	const jobsUnreachable = { error: 'jobs worker unreachable' }
 	const originUnreachable = { error: 'connection refused' }

@@ -31,7 +31,7 @@ function loadedTree() {
 	}
 }
 
-test('a loaded PNG or woff2 is a byte string that a UTF-8 write would corrupt', () => {
+test('a loaded PNG or woff2 is a binary byte string that round-trips to its bytes', () => {
 	const tree = loadedTree()
 	for (const [path, name] of [
 		['public/icon.png', 'icon.png'],
@@ -40,12 +40,7 @@ test('a loaded PNG or woff2 is a byte string that a UTF-8 write would corrupt', 
 		const bytes = fixture(name)
 		expect(isBinarySnapshotFile(path, tree[path])).toBe(true)
 		expect(snapshotStringToBytes(tree[path], path)).toEqual(bytes)
-		// What a repo session write edit does with the same string.
-		const utf8 = new TextEncoder().encode(tree[path])
-		expect(utf8.byteLength).toBeGreaterThan(bytes.byteLength)
 	}
-	const png = new TextEncoder().encode(tree['public/icon.png'])
-	expect([...png.subarray(0, 5)]).toEqual([0xc2, 0x89, 0x50, 0x4e, 0x47])
 })
 
 test('apply writes only the files the codemod changed and leaves binary files alone', () => {

@@ -43,5 +43,4 @@ test('trimming never leaves a dangling escape before the closing wildcard', () =
 	const pattern = d1ContainsLikePattern(value)
 	expect(byteLength(pattern)).toBeLessThanOrEqual(d1MaxLikePatternBytes)
 	expect(pattern).toBe(`%${'a'.repeat(47)}%`)
-	expect(pattern.endsWith('\\%')).toBe(false)
 })

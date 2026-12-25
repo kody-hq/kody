@@ -4,7 +4,6 @@ import {
 	jobAccountDeletionDeferralMs,
 	jobD1UnavailableRearmDelayMs,
 	tryRearmAlarmForRetryableD1Failure,
-	trySettleHungRunDueJobsFailure,
 } from './manager-alarm-deferral.ts'
 
 const workersHungRequestMessage =
@@ -227,32 +226,6 @@ test('JobManager alarm defers instead of disarming when the owner account is fen
 test('JobManager account-deletion deferral keeps an earlier armed alarm', async () => {
 	const { setAlarm } = await runAccountDeletedAlarm(Date.now() + 60_000)
 	expect(setAlarm).not.toHaveBeenCalled()
-})
-
-test('trySettleHungRunDueJobsFailure settles claimed jobs and ignores other errors', async () => {
-	const settleHungDueJobsForUser = vi
-		.fn()
-		.mockResolvedValue({ settledCount: 2, jobOutcomes: [] })
-	expect(
-		await trySettleHungRunDueJobsFailure({
-			settleHungDueJobsForUser,
-			userId: 'user-1',
-			error: new Error(workersHungRequestMessage),
-			retryCount: 0,
-			isRetry: false,
-		}),
-	).toBe(true)
-	expect(settleHungDueJobsForUser).toHaveBeenCalledWith({ userId: 'user-1' })
-
-	settleHungDueJobsForUser.mockClear()
-	expect(
-		await trySettleHungRunDueJobsFailure({
-			settleHungDueJobsForUser,
-			userId: 'user-1',
-			error: new Error('permanent job host failure'),
-		}),
-	).toBe(false)
-	expect(settleHungDueJobsForUser).not.toHaveBeenCalled()
 })
 
 test('JobManager alarm settles hung HOST cancellations without rethrowing', async () => {

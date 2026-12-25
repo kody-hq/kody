@@ -341,7 +341,6 @@ test('Excel export preserves tabs, text, and formula definitions', async () => {
 	const { workbookToXlsx, workbookFromXlsx } =
 		await import('./workbook-xlsx.ts')
 	const { workbookSheetFromDelimitedText } = await import('./workbook-csv.ts')
-	const { default: JSZip } = await import('jszip')
 	const { default: readXlsxFile } = await import('read-excel-file/universal')
 	const source = workbookSheetFromDelimitedText('4,=A1*2,0.25,,', 'Totals')
 	const percentKey = source.rows[0] + ':' + source.columns[2]
@@ -393,10 +392,6 @@ test('Excel export preserves tabs, text, and formula definitions', async () => {
 	)
 	expect(totals.cells[totals.rows[0] + ':' + totals.columns[4]]?.link).toBe(
 		'https://example.com/review',
-	)
-	const zip = await JSZip.loadAsync(bytes)
-	expect(await zip.file('xl/worksheets/sheet1.xml')?.async('string')).toContain(
-		'<f>A1*2</f>',
 	)
 })
 

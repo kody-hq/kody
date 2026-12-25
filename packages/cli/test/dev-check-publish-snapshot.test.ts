@@ -201,23 +201,6 @@ test('unpublishedBundleInputPaths flags inputs outside the snapshot set', () => 
 	)
 })
 
-test('formatUnpublishedBundleInputMessage mentions prebuild only when declared', () => {
-	assert.match(
-		formatUnpublishedBundleInputMessage('src/generated.js'),
-		/will not be in the published snapshot/,
-	)
-	assert.doesNotMatch(
-		formatUnpublishedBundleInputMessage('src/generated.js'),
-		/prebuild/,
-	)
-	assert.match(
-		formatUnpublishedBundleInputMessage('src/generated.js', {
-			hasPrebuild: true,
-		}),
-		/kody\.dev\.prebuild runs only in `kody dev`/,
-	)
-})
-
 test('formatUnpublishedBundleInputMessage says to move a file imported from outside the package folder', () => {
 	assert.equal(
 		formatUnpublishedBundleInputMessage('../shared/greet.ts'),

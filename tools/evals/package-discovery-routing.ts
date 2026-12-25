@@ -9,7 +9,7 @@ export const routeSchema = z.enum([
 	'package-authoring',
 ])
 
-export const actionSchema = z.enum([
+const actionSchema = z.enum([
 	'search',
 	'invoke-existing',
 	'execute-one-off',

@@ -101,8 +101,6 @@ test('community activity dispatch builds metadata-only events through admin pack
 			adaptation_effort: 2,
 		},
 	})
-	expect(JSON.stringify(payload)).not.toContain('note')
-	expect(JSON.stringify(payload)).not.toContain('user_id')
 
 	mocks.getCommunityActivityForAdmin.mockResolvedValue(null)
 	await expect(

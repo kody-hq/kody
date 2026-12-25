@@ -1,4 +1,3 @@
-import { canHandle } from '@kody-internal/shared/state-machine.ts'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import { expect, test } from 'vitest'
@@ -8,8 +7,6 @@ import {
 } from './password-reset-state.ts'
 
 test('password reset submits once and a retry drops the previous receipt', () => {
-	expect(canHandle(passwordResetState, 'submitting', 'SUBMIT')).toBe(false)
-
 	const store = createActor(passwordResetState).start()
 	expect(
 		sendUiEvent(store, {

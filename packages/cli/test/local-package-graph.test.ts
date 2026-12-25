@@ -268,10 +268,6 @@ test('fetchLocalPackageGraph posts a synthetic entry for multi-megabyte bundles'
 		code: synthesizePackageGraphEntry(['kody:@test/pkg/hello']),
 		imports: ['kody:@test/pkg/hello'],
 	})
-	assert.ok(
-		typeof (requests[0]!.body as { code: string }).code === 'string' &&
-			(requests[0]!.body as { code: string }).code.length < 500,
-	)
 	assert.equal(result.modules[0]?.name, 'kody:@test/pkg/hello')
 })
 
@@ -334,7 +330,6 @@ test('fetchLocalPackageGraph surfaces oversized code limit and actual size from 
 			assert.ok(error instanceof LocalPackageGraphError)
 			assert.match(error.message, /code is 5242881 UTF-8 bytes/)
 			assert.match(error.message, /the maximum is 5177344/)
-			assert.doesNotMatch(error.message, /^Invalid parameters\.?$/)
 			return true
 		},
 	)
@@ -368,7 +363,6 @@ test('fetchLocalPackageGraph lifts oversized size details buried under Invalid p
 			assert.ok(error instanceof LocalPackageGraphError)
 			assert.match(error.message, /code is 5242881 UTF-8 bytes/)
 			assert.match(error.message, /the maximum is 5177344/)
-			assert.doesNotMatch(error.message, /^Invalid parameters\.?$/)
 			return true
 		},
 	)

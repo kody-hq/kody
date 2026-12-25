@@ -1,12 +1,6 @@
 import type { CommandRunner } from '../src/execution-context/service.js'
 import assert from 'node:assert/strict'
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os, { tmpdir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
@@ -297,5 +291,4 @@ test('install, env set, status and reinstall keep configured and hand-added keys
 	lines.length = 0
 	await serviceCommands.runDaemonEnvCommand(env, { action: 'list', args: [] })
 	assert.equal(lines.join(''), 'NODE_OPTIONS=--use-system-ca\n')
-	assert.ok(existsSync(localPolicyPath()))
 })

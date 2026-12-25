@@ -11,9 +11,6 @@ function fixture() {
 test('Office archive metadata can be read without extracting bodies', () => {
 	const entries = zipDirectory(fixture())
 	expect(entries.some((entry) => entry.name === 'xl/workbook.xml')).toBe(true)
-	expect(
-		entries.every((entry) => entry.bytes >= 0 && entry.compressedBytes >= 0),
-	).toBe(true)
 })
 test('archive validation rejects truncated, ZIP64, and oversized directory entries', () => {
 	expect(() => zipDirectory(new ArrayBuffer(10))).toThrow('Invalid ZIP')

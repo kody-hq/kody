@@ -1357,18 +1357,6 @@ test('a drained daemon does not connect again', async () => {
 	assert.equal(calls, 0)
 })
 
-test('service units carry no --max-concurrent: Kody sets the run limit', () => {
-	for (const manager of ['systemd', 'launchd', 'taskscheduler'] as const) {
-		const text =
-			manager === 'systemd'
-				? service.systemdUnit(unitInput(manager))
-				: manager === 'launchd'
-					? service.launchdPlist(unitInput(manager))
-					: service.taskSchedulerScript(unitInput(manager))
-		assert.doesNotMatch(text, /max-concurrent/, manager)
-	}
-})
-
 test('a passphrase context refuses --key-storage keyring for a service', async () => {
 	const ecid = 'ec_passkeyring'
 	await storeContext(

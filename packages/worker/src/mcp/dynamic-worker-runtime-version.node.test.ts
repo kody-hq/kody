@@ -2,11 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from 'vitest'
-import {
-	createPackageAppBillingId,
-	dynamicWorkerRuntimeVersion,
-	packageAppRuntimeVersion,
-} from './dynamic-worker-id.ts'
+import { createPackageAppBillingId } from './dynamic-worker-id.ts'
 import { createPackageAppWorkerId } from '#worker/package-runtime/package-app.ts'
 import { runtimeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 
@@ -121,8 +117,6 @@ function formatDigestMismatchMessage(
 }
 
 test('security-relevant in-worker runtime files match the recorded version guard digests', () => {
-	expect(dynamicWorkerRuntimeVersion).toBeGreaterThanOrEqual(1)
-	expect(packageAppRuntimeVersion).toBeGreaterThanOrEqual(1)
 	const { actualEntries, mismatches } = collectRuntimeFileDigestMismatches(
 		securityRelevantRuntimeFiles,
 		(relativePath) => hashRuntimeFile(repoRoot, relativePath),
@@ -133,48 +127,6 @@ test('security-relevant in-worker runtime files match the recorded version guard
 	if (mismatches.length > 0) {
 		expect.fail(formatDigestMismatchMessage(actualEntries, mismatches))
 	}
-})
-
-test('digest mismatch reporting collects all changed files in one failure', () => {
-	const entries: ReadonlyArray<RuntimeFileDigest> = [
-		{ path: 'packages/worker/src/a.ts', sha256: 'expected-a' },
-		{ path: 'packages/worker/src/b.ts', sha256: 'expected-b' },
-		{ path: 'packages/worker/src/c.ts', sha256: 'expected-c' },
-	]
-	const actualByPath: Record<string, string> = {
-		'packages/worker/src/a.ts': 'actual-a',
-		'packages/worker/src/b.ts': 'expected-b',
-		'packages/worker/src/c.ts': 'actual-c',
-	}
-	const { actualEntries, mismatches } = collectRuntimeFileDigestMismatches(
-		entries,
-		(relativePath) => actualByPath[relativePath] ?? '<missing>',
-	)
-	expect(mismatches).toEqual([
-		{
-			path: 'packages/worker/src/a.ts',
-			expected: 'expected-a',
-			actual: 'actual-a',
-		},
-		{
-			path: 'packages/worker/src/c.ts',
-			expected: 'expected-c',
-			actual: 'actual-c',
-		},
-	])
-	const message = formatDigestMismatchMessage(actualEntries, mismatches)
-	expect(message).toContain('packages/worker/src/a.ts: expected-a -> actual-a')
-	expect(message).toContain('packages/worker/src/c.ts: expected-c -> actual-c')
-	expect(message).toContain(
-		'const securityRelevantRuntimeFiles: ReadonlyArray<RuntimeFileDigest> = [',
-	)
-	expect(message).toContain("sha256: 'actual-a'")
-	expect(message).toContain("sha256: 'expected-b'")
-	expect(message).toContain("sha256: 'actual-c'")
-	expect(message).toContain(
-		'Bump dynamicWorkerRuntimeVersion / packageAppRuntimeVersion',
-	)
-	expect(message).toContain('pure refactors or import-path moves')
 })
 
 test('createPackageAppBillingId depends only on owner, storageContext, package, commit, and user modules', async () => {
@@ -247,7 +199,6 @@ test('createPackageAppWorkerId ignores Kody runtime and harness wrapper changes 
 		},
 	})
 	expect(afterHarnessAndRuntimeDeploy).toBe(beforeDeploy)
-	expect(packageAppRuntimeVersion).toBeGreaterThanOrEqual(1)
 
 	const afterUserCodeChange = await createPackageAppWorkerId({
 		...baseInput,

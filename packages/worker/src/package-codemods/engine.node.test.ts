@@ -17,9 +17,7 @@ import {
 	setupMocks,
 	step,
 } from './engine.node.test-support.ts'
-import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
@@ -1592,29 +1590,6 @@ async function seedOwnersMidDeletion(db: D1Database) {
 		)
 		.run()
 }
-
-test('codemod sources do not retain obsolete publish controls', () => {
-	const root = dirname(fileURLToPath(import.meta.url))
-	const files = (directory: string): Array<string> =>
-		readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-			const path = join(directory, entry.name)
-			if (entry.isDirectory()) return files(path)
-			return entry.isFile() && path.endsWith('.ts') ? [path] : []
-		})
-	const forbidden = [
-		['apply', 'Mode'].join(''),
-		['allowLocked', 'Publish'].join(''),
-	]
-	for (const path of files(root)) {
-		const source = readFileSync(path, 'utf8')
-		for (const token of forbidden) {
-			expect(
-				source,
-				`${path} retains an obsolete codemod control`,
-			).not.toContain(token)
-		}
-	}
-})
 
 test('fleet codemod steps skip packages whose owner is mid-deletion or deleted', async () => {
 	setupMocks()

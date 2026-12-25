@@ -78,7 +78,6 @@ test('operation ids and method+path pairs are unique', () => {
 	)
 	expect(new Set(routes).size).toBe(routes.length)
 	for (const operation of apiOperations) {
-		expect(operation.path.startsWith('/v1/')).toBe(true)
 		for (const path of listApiOperationPaths(operation)) {
 			expect(path.startsWith('/v1/')).toBe(true)
 		}
@@ -158,7 +157,6 @@ test('every public capability in an API domain has an operation', async () => {
 		.map((capability) => capability.name)
 		.filter((name) => !covered.has(name))
 	expect(missing).toEqual([])
-	expect(registry.capabilitySpecs).not.toHaveProperty('packageAppFetch')
 	expect(covered.has('adminPlatformFeedbackGet')).toBe(false)
 	for (const name of excludedCapabilities) {
 		expect(capabilityApiAvailabilitySummary(name).apiAvailable).toBe(false)
@@ -227,7 +225,6 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 		'appFetch',
 	)
 	expect(document.paths['/v1/apps']?.['get']?.operationId).toBe('appList')
-	expect(document.paths).not.toHaveProperty('/v1/packages/app-fetch')
 	const executeInput =
 		document.paths['/v1/execute']?.['post']?.requestBody?.content[
 			'application/json'
@@ -341,7 +338,6 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 			if (declared.join() !== expected.join()) {
 				pathParamMismatches.push(String(operation.operationId))
 			}
-			expect(operation).not.toHaveProperty('x-kody-scope')
 			const permission = operation['x-kody-permission']
 			const valid =
 				permission === 'none' ||

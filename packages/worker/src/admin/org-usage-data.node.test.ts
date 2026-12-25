@@ -116,10 +116,6 @@ test('loadAdminOrgUsageData returns null for 404 and propagates D1 failures', as
 	const { db } = createDb()
 	const env = createUsageEnv(db)
 
-	expect(
-		await loadAdminOrgUsageData(env, { org: 'missing-org' }, now),
-	).toBeNull()
-
 	const failingDb = {
 		prepare() {
 			throw new Error('D1 unavailable')

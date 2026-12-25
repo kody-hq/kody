@@ -1,7 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
-import { formatRunRecord } from '#mcp/capabilities/runs/shared.ts'
-import type { RunRecord } from '#worker/run-records/types.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { type ExecutionContextCaller, deleteContext } from './service.ts'
@@ -132,22 +130,4 @@ test('deleting a context removes its machine capabilities and their grants, and 
 	expect(
 		count(`SELECT access_epoch AS n FROM orgs WHERE id = 'org_team'`),
 	).toBe(5)
-})
-
-test('a run that ran on a deleted context still renders its machine', () => {
-	const run = {
-		runId: 'run_1',
-		surface: 'execute',
-		status: 'succeeded',
-		metadata: {
-			executionContext: {
-				id: 'ec_old',
-				name: 'old-box',
-				attempts: [{ id: 'ec_old', outcome: 'ran' }],
-			},
-		},
-	} as unknown as RunRecord
-	expect(formatRunRecord(run).metadata).toMatchObject({
-		ranOn: { kind: 'context', id: 'ec_old', name: 'old-box' },
-	})
 })

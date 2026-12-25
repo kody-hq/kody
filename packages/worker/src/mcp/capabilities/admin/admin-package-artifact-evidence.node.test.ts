@@ -471,8 +471,6 @@ test('evidence reports every declared target with the serving bytes runtime sele
 		'job|project-a-periodic|src/jobs/periodic.ts',
 		'job|legacy-sweep|',
 	])
-	expect(targets).toHaveLength(9)
-	expect(new Set(targets.map((target) => target.key)).size).toBe(9)
 
 	const byKey = Object.fromEntries(
 		targets.map((target) => [target.key, target]),

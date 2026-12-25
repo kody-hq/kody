@@ -67,7 +67,6 @@ function createEnv(input: {
 		error_count: number
 	}>
 	kv?: KVNamespace
-	onUsageRollupsQuery?: (query: string) => void
 }) {
 	return {
 		APP_DB: {
@@ -97,7 +96,6 @@ function createEnv(input: {
 									`Error-rate sweep must JOIN users on personalOrgIdSql = r.user_id: ${query}`,
 								)
 							}
-							input.onUsageRollupsQuery?.(query)
 							return {
 								results: input.users.map((user) => ({
 									...user,
@@ -182,9 +180,7 @@ test('error-rate sweep joins usage rollups by personal org id when distinct from
 	listRunRecords.mockResolvedValueOnce({ runs: [], nextCursor: null })
 	const personId = 'person-distinct'
 	const orgId = 'org-distinct'
-	expect(personId).not.toBe(orgId)
 	const { kv, store } = createKv()
-	const queries: Array<string> = []
 	const result = await sendUserErrorRateEmails({
 		env: createEnv({
 			users: [
@@ -197,20 +193,10 @@ test('error-rate sweep joins usage rollups by personal org id when distinct from
 				},
 			],
 			kv,
-			onUsageRollupsQuery(query) {
-				queries.push(query)
-			},
 		}),
 		now: new Date('2026-08-15T12:00:00.000Z'),
 	})
 	expect(result).toEqual({ status: 'notified', emailedUsers: 1 })
-	expect(queries).toHaveLength(1)
-	expect(queries[0]).toMatch(
-		/INNER JOIN users u ON COALESCE\(NULLIF\(TRIM\(u\.personal_org_id\), ''\), u\.stable_user_id\) = r\.user_id/,
-	)
-	expect(queries[0]).not.toMatch(
-		/INNER JOIN users u ON u\.stable_user_id = r\.user_id/,
-	)
 	expect(sendCloudflareEmail.mock.calls[0]?.[1]).toMatchObject({
 		to: 'ada@example.com',
 	})

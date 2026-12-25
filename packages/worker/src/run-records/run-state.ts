@@ -1,7 +1,5 @@
 import { defineStatusEnum } from '@kody-internal/shared/state-machine.ts'
 
-export const runTerminalStatuses = ['success', 'error'] as const
-
 export const runState = defineStatusEnum({
 	name: 'runs.status',
 	description:
@@ -13,5 +11,5 @@ export type RunStatus = (typeof runState.values)[number]
 
 export type RunTerminalStatus = Extract<
 	(typeof runState.values)[number],
-	(typeof runTerminalStatuses)[number]
+	'success' | 'error'
 >

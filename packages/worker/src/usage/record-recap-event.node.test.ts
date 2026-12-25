@@ -1,8 +1,4 @@
 import { expect, test, vi } from 'vitest'
-import {
-	isRecapEventType,
-	recapEventTypes,
-} from '#universal/recap-event-types.ts'
 import { recordRecapEvent } from './record-recap-event.ts'
 
 function dataset() {
@@ -91,15 +87,4 @@ test('never throws: missing binding is a no-op and write errors are swallowed', 
 	).not.toThrow()
 	expect(warn).toHaveBeenCalledTimes(1)
 	warn.mockRestore()
-})
-
-test('recap event types are a closed union', () => {
-	expect(recapEventTypes).toEqual([
-		'search',
-		'package_publish',
-		'app_open',
-		'credential_connect',
-	])
-	expect(isRecapEventType('search')).toBe(true)
-	expect(isRecapEventType('query_text')).toBe(false)
 })

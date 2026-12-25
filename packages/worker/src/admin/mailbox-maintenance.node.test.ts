@@ -73,7 +73,6 @@ vi.mock('#worker/email/delivery-alert-events.ts', () => ({
 }))
 
 const {
-	loadAdminMailboxMaintenanceStatus,
 	runAdminMailboxMaintenanceDeleteMessage,
 	runAdminMailboxMaintenanceRetention,
 } = await import('./mailbox-maintenance.ts')
@@ -107,32 +106,6 @@ function createUsersDb(userIds: ReadonlyArray<string>) {
 	}))
 	return { prepare } as unknown as D1Database
 }
-
-test('maintenance status reports authority and coordination health', async () => {
-	const db = createUsersDb(['user-1', 'user-2'])
-	const status = await loadAdminMailboxMaintenanceStatus({
-		db,
-		now: new Date('2026-08-03T00:00:00.000Z'),
-	})
-
-	expect(status).toMatchObject({
-		authority: {
-			ownerCount: 2,
-			frozenAt: '2026-08-01T00:00:00.000Z',
-			droppedAt: '2026-08-03T00:00:00.000Z',
-		},
-		outboundProviderIndex: {
-			indexCount: 2,
-			distinctOwnerCount: 2,
-			malformedCount: 0,
-			healthy: true,
-		},
-		providerIndexRepair: { pendingOwners: 0, pendingCount: 0 },
-		inboundDueOwners: { pendingOwners: 0, dueOwners: 0 },
-		deliveryAlerts: { retainedEvents: 0, lastHourEvents: 0 },
-		systemEmail: { healthy: true, providerLinkCount: 0 },
-	})
-})
 
 test('maintenance retention fans out only to owner Mailbox RPCs', async () => {
 	const db = createUsersDb(['user-1', 'user-2'])

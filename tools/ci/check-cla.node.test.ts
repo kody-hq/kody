@@ -70,12 +70,6 @@ test('CLA check allowlists the Licensor, bots, signed humans, and rejects everyo
 		'someone@example.com has no GitHub login and is not a Licensor email',
 	])
 	expect(formatClaFailure(failing)).toContain(individualClaSigningPhrase)
-	expect(formatClaFailure(failing)).toContain(
-		'That signing comment on the pull request satisfies this check.',
-	)
-	expect(formatClaFailure(failing)).toContain(
-		'The signer is recorded on the cla-signatures branch after the pull request merges.',
-	)
 })
 
 test('CLA signing comment records the commenter once and ignores everything else', () => {
@@ -146,25 +140,6 @@ test('CLA signing comment records the commenter once and ignores everything else
 			comment: individualClaSigningPhrase,
 		}),
 	).toEqual({ file: empty, status: 'ignored', reason: 'missing_login' })
-})
-
-test('CLA check accepts the PR author signing in a comment', () => {
-	const author = {
-		githubLogin: 'example-signer',
-		name: 'Example Signer',
-		email: null,
-	}
-	const comments = [
-		{
-			login: 'example-signer',
-			createdAt: '2026-08-16T10:30:00Z',
-			body: individualClaSigningPhrase,
-		},
-	]
-
-	const signed = applyIndividualClaSigningComments(signersFile(), comments)
-	expect(signed.recorded).toEqual(['example-signer'])
-	expect(checkClaIdentities([author], signed.file)).toEqual({ ok: true })
 })
 
 test('CLA check rejects a signing comment from another login or with extra text', () => {

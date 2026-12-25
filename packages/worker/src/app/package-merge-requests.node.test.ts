@@ -876,31 +876,6 @@ test('locked agent merge returns owner guidance but website merge allows locked 
 	)
 })
 
-test('locked merge returns unpublished default-branch commit details unchanged', async () => {
-	const env = testEnv()
-	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
-	mockModule.mergePackageRequest.mockResolvedValueOnce({
-		status: 'main_not_published',
-		current_base_commit: 'main-tip',
-		published_commit: null,
-	})
-	const result = await mergePackageMergeRequest({
-		env,
-		packageId: 'package-1',
-		requestId: 'mr-1',
-		ownerUserId: 'owner-1',
-		mergerUserId: 'person-1',
-		via: 'agent',
-		expectedHeadCommit: 'head-1',
-		expectedBaseCommit: 'base-1',
-	})
-	expect(result).toEqual({
-		status: 'main_not_published',
-		current_base_commit: 'main-tip',
-		published_commit: null,
-	})
-})
-
 test('merge uses the refreshed default-branch pin after another request advances main', async () => {
 	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
 		commit: 'base-2',

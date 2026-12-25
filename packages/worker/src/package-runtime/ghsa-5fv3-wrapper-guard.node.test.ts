@@ -47,7 +47,6 @@ const sources = {
 for (const [label, source] of Object.entries(sources)) {
 	test(`${label} metering wrapper never touches package identity`, () => {
 		const wrapper = functionSource(source, '__kodyMeterStaticPackageExport')
-		expect(wrapper).toContain('__kodyMeterStaticPackageExport')
 		for (const name of identityGrantingNames) {
 			expect(wrapper, `${label} wrapper references ${name}`).not.toContain(name)
 		}

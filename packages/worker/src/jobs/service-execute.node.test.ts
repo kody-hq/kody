@@ -36,7 +36,6 @@ import {
 	buildPackageJobId,
 	requirePackageIdFromJobId,
 } from './package-job-id.ts'
-import * as schedule from './schedule.ts'
 import { executeJobOnce, runJobNow, updateJob } from './service.ts'
 import type { JobRecord, PersistedJobCallerContext } from './types.ts'
 import { jobsData } from './jobs-data.ts'
@@ -538,7 +537,6 @@ test('package-backed jobs with a stored typecheck bypass policy still surface ex
 			result: { ok: true, bypassed: true },
 			logs: ['repo-backed kody executed'],
 		})
-	const formatJobErrorSpy = vi.spyOn(schedule, 'formatJobError')
 
 	expect(
 		(
@@ -571,7 +569,6 @@ test('package-backed jobs with a stored typecheck bypass policy still surface ex
 		error: 'Executor import failed',
 		logs: [],
 	})
-	expect(formatJobErrorSpy).toHaveBeenCalled()
 })
 
 test('package-backed ESM jobs bundle the package entry and use runtime invoke tools', async () => {
@@ -722,7 +719,6 @@ test('executeJobOnce reports a missing published snapshot without running the sa
 		publishedCommit: 'commit-1',
 		manifestPath: 'package.json',
 	})
-	const formatJobErrorSpy = vi.spyOn(schedule, 'formatJobError')
 	const executeSpy = vi.spyOn(registry, 'runBundledModuleWithRegistry')
 
 	const outcome = await executeJobOnce({
@@ -744,7 +740,6 @@ test('executeJobOnce reports a missing published snapshot without running the sa
 		logs: [],
 	})
 	expect(executeSpy).not.toHaveBeenCalled()
-	expect(formatJobErrorSpy).toHaveBeenCalled()
 })
 
 test('executeJobOnce loads the published source by job owner id, not the caller person', async () => {

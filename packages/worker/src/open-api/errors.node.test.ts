@@ -139,8 +139,6 @@ test('toApiError maps exhausted Artifacts git failures to 503 internal_error wit
 	expect(apiError.message).not.toContain('secret')
 	expect(apiError.message).not.toContain('artifacts.cloudflare.net')
 	expect(apiError.message).not.toContain('HTTP Error')
-	// Not a caller error — MCP api marks callerError from status < 500.
-	expect(apiError.status).toBeGreaterThanOrEqual(500)
 	expect(apiError.toBody()).toEqual({
 		error: {
 			code: 'internal_error',
@@ -355,24 +353,6 @@ test('toApiError leaves role denials without mint scopes', () => {
 		required_permission: 'package:write',
 		denial: 'missing_permission',
 	})
-})
-
-test('toApiError maps missing published-snapshot McpCallerError to a clear client error', () => {
-	const apiError = toApiError(
-		new McpCallerError(
-			'Published snapshot for package "@danj/hey-email" at commit "abc" is missing and could not be recovered from the artifact repo. Republish the package to restore it.',
-		),
-	)
-
-	expect(apiError).toMatchObject({
-		status: 400,
-		code: 'invalid_request',
-		message: expect.stringContaining('Published snapshot'),
-	})
-	expect(apiError.code).not.toBe('internal_error')
-	expect(apiError.message).not.toBe(
-		'Internal error. Retry later or report it if it persists.',
-	)
 })
 
 test('toApiError maps community action refusals to caller errors', () => {

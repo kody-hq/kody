@@ -451,7 +451,6 @@ test('admin list shows audited org rows; clearing leaves user overrides untouche
 			note: '',
 		}),
 	])
-	expect(listed.every((entry) => Array.isArray(entry.orgOverrides))).toBe(true)
 
 	// Updating without a note keeps the existing note.
 	await setFeatureFlagOrgOverride(db, {

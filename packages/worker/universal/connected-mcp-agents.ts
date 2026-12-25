@@ -194,7 +194,7 @@ export function oauthGrantCreatedAtIso(
 	return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-export function truncateClientIdLabel(clientId: string) {
+function truncateClientIdLabel(clientId: string) {
 	const trimmed = clientId.trim()
 	if (trimmed.length <= truncatedClientIdLength) return trimmed
 	return `${trimmed.slice(0, truncatedClientIdLength)}…`

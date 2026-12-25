@@ -228,7 +228,7 @@ export function parseCliLifetimeSecondsFlag(
  * idle/max seconds (may be below CLI flag mins, or max below the requested
  * idle). Only coerces idle down when max < idle so the pair stays consistent.
  */
-export function resolveMintedRedeemLifetime(minted: {
+function resolveMintedRedeemLifetime(minted: {
 	idle_ttl_seconds: number
 	max_lifetime_seconds: number
 }): Extract<ResolvedCliTokenLifetime, { kind: 'explicit' }> {

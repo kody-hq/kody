@@ -1,4 +1,3 @@
-import { canHandle } from '@kody-internal/shared/state-machine.ts'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import { expect, test } from 'vitest'
@@ -8,10 +7,6 @@ import {
 } from './username-signup-state.ts'
 
 test('username signup cannot submit until confirmed, then a failed submit is retryable', () => {
-	expect(canHandle(usernameSignupState, 'idle', 'SUBMIT')).toBe(false)
-	expect(canHandle(usernameSignupState, 'submitting', 'SUBMIT')).toBe(false)
-	expect(canHandle(usernameSignupState, 'error', 'SUBMIT')).toBe(true)
-
 	const store = createActor(usernameSignupState).start()
 	expect(
 		sendUiEvent(store, {

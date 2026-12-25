@@ -1073,58 +1073,6 @@ test('listPublishedBundleArtifactsByIdentities matches single-identity lookups i
 	)
 })
 
-test('listPublishedBundleArtifactsByIdentities issues a fixed number of queries regardless of identity count within the bind cap', async () => {
-	const db = createPublishedBundleArtifactsDb()
-	const userId = ownerIdFromStored('user-1')
-	const now = '2026-10-24T00:00:00.000Z'
-	const identities = Array.from({ length: 6 }, (_, index) => ({
-		sourceId: `source-${index}`,
-		artifactKind: 'module',
-		artifactName: `./optional-${index}`,
-		entryPoint: `src/optional-${index}.ts`,
-	}))
-	for (const [index, identity] of identities.entries()) {
-		await db
-			.prepare(
-				`INSERT INTO published_bundle_artifacts (
-					id, user_id, source_id, published_commit, artifact_kind, artifact_name,
-					entry_point, kv_key, dependencies_json, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				`row-${index}`,
-				userId,
-				identity.sourceId,
-				'commit-1',
-				identity.artifactKind,
-				identity.artifactName,
-				identity.entryPoint,
-				`kv:${index}`,
-				'[]',
-				now,
-				now,
-			)
-			.run()
-	}
-
-	const prepareSpy = vi.spyOn(db, 'prepare')
-	const batched = await listPublishedBundleArtifactsByIdentities(db, {
-		userId,
-		identities,
-	})
-	const identitySelects = prepareSpy.mock.calls.filter(([query]) =>
-		String(query).includes('FROM published_bundle_artifacts'),
-	)
-	expect(identitySelects).toHaveLength(1)
-	expect(batched.size).toBe(6)
-	for (const [index, identity] of identities.entries()) {
-		expect(batched.get(publishedBundleArtifactIdentityKey(identity))).toEqual(
-			expect.objectContaining({ id: `row-${index}` }),
-		)
-	}
-	prepareSpy.mockRestore()
-})
-
 test('provenance is stored with the row and listed for one commit only', async () => {
 	const db = createPublishedBundleArtifactsDb()
 	const base = {

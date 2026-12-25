@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
 	listInternalEmailAttachmentsForMessage: vi.fn(),
-	listEmailAttachmentsForMessage: vi.fn(async () => []),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
@@ -25,10 +24,6 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
-
-vi.mock('./repo.ts', () => ({
-	listEmailAttachmentsForMessage: mocks.listEmailAttachmentsForMessage,
-}))
 
 vi.mock('./inbound-sender.ts', () => ({
 	classifyInboundEmailSender: async () => ({ kind: 'inbox-owner' }),
@@ -256,7 +251,6 @@ test('accepted inbound messages dispatch email.message.received with classificat
 		ownerId: ownerIdFromStored('user-1'),
 		messageId: 'accepted-1',
 	})
-	expect(mocks.listEmailAttachmentsForMessage).not.toHaveBeenCalled()
 })
 
 test('quarantined inbound messages dispatch email.message.quarantined and not received', async () => {

@@ -1629,43 +1629,6 @@ test('ensureDmarcEmailRoutingRule creates and reuses a forward rule', async () =
 	)
 })
 
-test('ensureDmarcEmailRoutingRule re-verifies destination when rule already matches', async () => {
-	consoleError.mockImplementation(() => {})
-	const fetcher = mockFetch(
-		ok([
-			{
-				id: 'rule-1',
-				enabled: true,
-				matchers: [{ type: 'literal', field: 'to', value: 'dmarc@kody.codes' }],
-				actions: [{ type: 'forward', value: ['me@kentcdodds.com'] }],
-			},
-		]),
-		ok([
-			{
-				id: 'dest-1',
-				email: 'me@kentcdodds.com',
-				verified: '2026-01-01T00:00:00Z',
-			},
-		]),
-	)
-	await expect(
-		ensureDmarcEmailRoutingRule({
-			...creds,
-			zoneId: 'zone-mail',
-			systemEmailDomain: 'kody.codes',
-			forwardTo: 'me@kentcdodds.com',
-			fetcher,
-		}),
-	).resolves.toMatchObject({ created: false, id: 'rule-1' })
-	expect(fetcher).toHaveBeenCalledTimes(2)
-	expect(fetcher.mock.calls[0]?.[0]).toBe(
-		`${zoneApi}/zone-mail/email/routing/rules?page=1&per_page=50`,
-	)
-	expect(fetcher.mock.calls[1]?.[0]).toBe(
-		`${accountApi}/email/routing/addresses?page=1&per_page=50`,
-	)
-})
-
 test('ensureDmarcEmailRoutingRule rejects stale unverified destination with matching rule', async () => {
 	consoleError.mockImplementation(() => {})
 	using _exit = mockProcessExit()

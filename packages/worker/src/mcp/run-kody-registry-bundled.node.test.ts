@@ -168,32 +168,12 @@ function createWorkflowEnv() {
 	return { workflowEnv, created }
 }
 
-test('runBundledModuleWithRegistry passes params and injects runtime helpers', async () => {
+test('runBundledModuleWithRegistry injects runtime helpers', async () => {
 	silenceIncidentalRuntimeWarnings()
 	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
 		emptyRegistry,
 	)
-	const executor = mockExecutor(() => ({
-		result: { room: 'office' },
-		logs: [],
-	}))
-
-	const paramsResult = await runBundledModuleWithRegistry(
-		env,
-		callerFor(),
-		{
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js':
-					'export default async function main(input = {}) { return input }',
-			},
-		},
-		{ room: 'office' },
-		{ skipCapabilityRegistry: true },
-	)
-	expect(paramsResult.result).toEqual({ room: 'office' })
-
-	executor.respondWith(() => ({ result: 'ok', logs: [] }))
+	const executor = mockExecutor()
 	const emailResult = await runOk({
 		skipCapabilityRegistry: false,
 		emailTools: {
@@ -378,7 +358,6 @@ test('runBundledModuleWithRegistry injects OAuth helper prelude only when execut
 	const [withoutHelpers, withHelpers] = executor.calls.map((c) => c.source)
 	expect(withoutHelpers).not.toContain('__kodyCreateAuthenticatedFetch')
 	expect(withHelpers).toContain('__kodyCreateAuthenticatedFetch')
-	expect(withHelpers!.length).toBeGreaterThan(withoutHelpers!.length)
 })
 
 test('runBundledModuleWithRegistry rewrites guard-less unbound runtime helper errors with a bound-context hint', async () => {

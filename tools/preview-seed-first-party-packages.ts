@@ -15,7 +15,7 @@ import { callCapability } from './preview-rehearsal/cli-token.ts'
 import { openRehearsalSession } from './preview-rehearsal/kody-session.ts'
 
 /** First-party integration packages installed into the preview seed account so search ranking and fresh-account `packageSave` publish checks cover all of them. */
-export const previewFirstPartyPackages = [
+const previewFirstPartyPackages = [
 	'cloudflare',
 	'github',
 	'stripe',

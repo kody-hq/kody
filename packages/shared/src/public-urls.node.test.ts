@@ -128,9 +128,6 @@ test('every package app links to its own host, never the shared owner host path 
 		restPath: '/inbox',
 	})
 	expect(hostedUrl).toBe('https://mailroom--kentcdodds.kody.run/inbox')
-	// The old shapes: `{user}.kody.run/{app}` and `{user}.kody.run/packages/{app}`.
-	expect(hostedUrl).not.toMatch(/^https:\/\/kentcdodds\.kody\.run\//)
-	expect(hostedUrl).not.toContain('/packages/')
 	// A leaf with no valid host label keeps the only address that routes.
 	expect(
 		resolveHostedPackageAppUrl({

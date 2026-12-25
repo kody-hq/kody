@@ -14,7 +14,6 @@ import {
 	platformFeedbackSubmissionRateLimit,
 } from './limits.ts'
 import {
-	buildPlatformFeedbackSubmissionQuota,
 	getPlatformFeedbackForAdmin,
 	getPlatformFeedbackForSubmitter,
 	getPlatformFeedbackSubmissionQuota,
@@ -864,20 +863,6 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 			remaining: platformFeedbackSubmissionRateLimit,
 			nextSlotAt: null,
 		})
-		expect(
-			buildPlatformFeedbackSubmissionQuota(
-				{
-					rollingCount: 0,
-					effectiveLimit: platformFeedbackSubmissionRateLimit,
-					nextSlotCreatedAt: null,
-				},
-				nowIso,
-			),
-		).toEqual({
-			limit: platformFeedbackSubmissionRateLimit,
-			remaining: platformFeedbackSubmissionRateLimit,
-			nextSlotAt: null,
-		})
 
 		const insertFeedback = sqlite.prepare(
 			`INSERT INTO platform_feedback (
@@ -937,20 +922,6 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 				submitterUserId: 'quota-user',
 				now: nowIso,
 			}),
-		).toEqual({
-			limit: platformFeedbackSubmissionRateLimit,
-			remaining: 0,
-			nextSlotAt,
-		})
-		expect(
-			buildPlatformFeedbackSubmissionQuota(
-				{
-					rollingCount: platformFeedbackSubmissionRateLimit,
-					effectiveLimit: platformFeedbackSubmissionRateLimit,
-					nextSlotCreatedAt: oldestInWindow,
-				},
-				nowIso,
-			),
 		).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: 0,

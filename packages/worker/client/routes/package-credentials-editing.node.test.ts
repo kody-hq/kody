@@ -14,7 +14,6 @@ import {
 	mappingEditorKey,
 	type MappingDraft,
 	mappingSaveAgentPrompt,
-	packageBoundKeysPickerNote,
 	toggleDraftPick,
 	triggerMappingRows,
 	triggerDraftProblem,
@@ -217,7 +216,6 @@ test('the mapping editor pre-selects a sole option or an exact name match', () =
 			null,
 		),
 	).toEqual({ mode: 'inherit' })
-	expect(packageBoundKeysPickerNote).toContain('other packages are hidden')
 })
 
 test('only the enabler edits a trigger, and an off trigger turns on when saved', () => {

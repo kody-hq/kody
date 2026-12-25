@@ -13,41 +13,12 @@
  * (`-32601` MethodNotFound), or when an HTTP probe gets no reply at all.
  */
 
-import {
-	isFreshModernDiscoverResult,
-	modernMcpProtocolVersion,
-} from './transport-session.ts'
-
-export const headerMismatchErrorCode = -32020
-export const unsupportedProtocolVersionErrorCode = -32022
-export const methodNotFoundErrorCode = -32601
+import { isFreshModernDiscoverResult } from './transport-session.ts'
 
 export type OutboundMcpProbeSignal =
 	| { kind: 'modern' }
 	| { kind: 'legacy' }
-	| { kind: 'auth-required' }
-	| { kind: 'header-mismatch' }
 	| { kind: 'unknown' }
-
-export function classifyOutboundMcpProbeSignal(input: {
-	httpStatus?: number
-	rpcCode?: number
-	discoverSupportedVersions?: ReadonlyArray<string>
-}): OutboundMcpProbeSignal {
-	if (input.httpStatus === 401 || input.httpStatus === 403) {
-		return { kind: 'auth-required' }
-	}
-	if (input.rpcCode === headerMismatchErrorCode) {
-		return { kind: 'header-mismatch' }
-	}
-	if (input.discoverSupportedVersions?.includes(modernMcpProtocolVersion)) {
-		return { kind: 'modern' }
-	}
-	if (input.rpcCode === methodNotFoundErrorCode) {
-		return { kind: 'legacy' }
-	}
-	return { kind: 'unknown' }
-}
 
 /**
  * A stored `server_options` blob is not a probe. Client 2.0 persists a 2025

@@ -943,69 +943,6 @@ test('native readers handle missing/mismatched commits, unavailable capabilities
 	).rejects.toThrow('Missing or inconsistent Git blob')
 })
 
-test('synthetic multi-file fixture proves native reads avoid full-tree blob materialization', async () => {
-	vi.clearAllMocks()
-	const files: Array<NativeFixtureFile> = [
-		{ path: 'README.md', data: '# Repo\n' },
-		{ path: 'src/app.ts', data: 'export const app = 1\n' },
-		{
-			path: 'media/huge.mp4',
-			size: maxPackageFilePreviewBytes + 1024,
-			missingBlob: true,
-		},
-		...Array.from({ length: 48 }, (_, i) => ({
-			path: `pkg-${i % 8}/file-${i}.txt`,
-			data: 'x'.repeat(50_000),
-		})),
-	]
-	const fixture = createNativeArtifactsFixture(files)
-	mocks.resolveExistingArtifactSourceRepo.mockResolvedValue(fixture.repo)
-
-	// 1. Raw read of one small nested file: 1 commit + 2 trees + 1 blob (21 bytes)
-	const raw = await readNativeArtifactRawFileAtCommit({
-		env: {} as Env,
-		repoId: 'repo-1',
-		commit: treeCommit,
-		filePath: 'src/app.ts',
-		maxBytes: maxPackageFilePreviewBytes,
-	})
-	expect(raw).toMatchObject({ kind: 'ok' })
-	expect(fixture.stats()).toMatchObject({
-		readCommitCalls: 1,
-		readTreeCalls: 2,
-		readBlobCalls: 1,
-		blobBytesRead: 21,
-	})
-
-	// 2. Raw read of oversized media file: 0 blob reads, 0 bytes materialized
-	const blobsBeforeLarge = fixture.stats().readBlobCalls
-	await expect(
-		readNativeArtifactRawFileAtCommit({
-			env: {} as Env,
-			repoId: 'repo-1',
-			commit: treeCommit,
-			filePath: 'media/huge.mp4',
-			maxBytes: maxPackageFilePreviewBytes,
-		}),
-	).resolves.toEqual({ kind: 'too-large' })
-	expect(fixture.stats().readBlobCalls).toBe(blobsBeforeLarge)
-
-	// 3. UI view of one small nested file: 1 blob read (21 bytes) vs 48 * 50KB = 2.4MB
-	const blobsBeforeUi = fixture.stats().readBlobCalls
-	const bytesBeforeUi = fixture.stats().blobBytesRead
-	const ui = await readNativeArtifactFilesViewAtCommit({
-		env: {} as Env,
-		repoId: 'repo-1',
-		commit: treeCommit,
-		selectedPath: 'src/app.ts',
-	})
-	expect(ui.kind).toBe('ok')
-	expect(ui.kind === 'ok' && ui.view?.paths).toHaveLength(51)
-	expect(fixture.stats().readBlobCalls - blobsBeforeUi).toBe(1)
-	expect(fixture.stats().blobBytesRead - bytesBeforeUi).toBe(21)
-	expect(fixture.stats().maxInFlightTrees).toBeLessThanOrEqual(6)
-})
-
 test('native explorer avoids copying binary and media bytes already classified by path and size', async () => {
 	for (const [path, size, contentKind] of [
 		['image.png', 77, 'image'],

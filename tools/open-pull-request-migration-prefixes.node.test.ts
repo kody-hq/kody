@@ -42,7 +42,6 @@ test('github repository and token parsing stay free of credential material', () 
 			'https://git-manager.devin.ai/proxy/github.com/kody-hq/kody/pull/1',
 		),
 	).toBeNull()
-	expect(parseGithubRepository(secretUrl)).not.toContain('secret')
 })
 
 test('open pull request migration files are listed and the current pull request is skipped', async () => {

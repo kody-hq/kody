@@ -211,7 +211,6 @@ test('guards case-insensitive Content-Type with parameters and preserves respons
 			},
 		},
 	])
-	expect(ORPHANED_REQUEST_ERROR_MESSAGE).not.toContain('Please retry')
 })
 
 test('handles CRLF, CR, LF, mixed terminators, no optional space, multiline data, BOM, and split multibyte UTF-8 across chunk sizes 1, 7, and whole while preserving exact bytes', async () => {
@@ -770,28 +769,6 @@ test('handles client cancellation racing an upstream read that rejects on cancel
 
 	expect(settled).toEqual({ done: true, value: undefined })
 	expect(entries).toEqual([])
-})
-
-test('stops emitting remaining synthetic frames if client cancels mid-batch', async () => {
-	const guarded = guardLegacyLaneSseResponse(
-		[1, 2, 3],
-		createSseResponse([': keepalive\n\n']),
-	)
-	const reader = guarded.body!.getReader()
-
-	// Read keepalive
-	const first = await reader.read()
-	expect(first.done).toBe(false)
-
-	// Read first synthetic frame (for id 1)
-	const second = await reader.read()
-	expect(second.done).toBe(false)
-	expect(new TextDecoder().decode(second.value)).toContain('"id":1')
-
-	// Cancel before reading synthetic frames for ids 2 and 3
-	await reader.cancel('done-early')
-	const afterCancel = await reader.read()
-	expect(afterCancel).toEqual({ done: true, value: undefined })
 })
 
 test('SDK-level wire test: committed write followed by cut SSE response delivers one -32603 with verification guidance and no second effect or automatic retry', async () => {

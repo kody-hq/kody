@@ -184,9 +184,6 @@ test('the JSON-hop threshold is derived from the API body limit with envelope he
 		).byteLength
 	// At the threshold the encoded envelope fits with room to spare.
 	expect(envelope(threshold)).toBeLessThan(maxApiRequestBodyBytes - 900 * 1024)
-	// A raw 4 MiB body does not fit once base64-encoded (the old cutoff).
-	expect(4 * Math.ceil((4 * mib) / 3)).toBeGreaterThan(maxApiRequestBodyBytes)
-	expect(envelope(4 * mib)).toBeGreaterThan(maxApiRequestBodyBytes)
 })
 
 test('chunked base64 matches Buffer at window edges, with and without native helpers', () => {

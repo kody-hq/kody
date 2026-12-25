@@ -1,10 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { assertBundleHasNoUnresolvedBareImports } from '#worker/package-runtime/module-graph-artifacts.ts'
-import {
-	isUndeclaredBarePackageImportFailure,
-	validateBarePackageImportDeclarations,
-} from '#worker/package-runtime/bare-package-import-declarations.ts'
+import { validateBarePackageImportDeclarations } from '#worker/package-runtime/bare-package-import-declarations.ts'
 import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
 import { filterUserCodeErrorSentryEvent } from '#worker/sentry-options.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -500,28 +497,6 @@ test('assertBundleHasNoUnresolvedBareImports allows bare Node builtins left exte
 			'src/index.ts': `import { gzipSync } from 'fflate'\nexport default () => gzipSync(new Uint8Array([1]))\n`,
 		},
 	})
-})
-
-test('isUndeclaredBarePackageImportFailure distinguishes declared install failures', () => {
-	expect(
-		isUndeclaredBarePackageImportFailure({
-			unresolvedSpecifiers: ['remix/data-schema'],
-			sourceFiles: {
-				'package.json': JSON.stringify({ name: '@kody/x' }),
-			},
-		}),
-	).toBe(true)
-	expect(
-		isUndeclaredBarePackageImportFailure({
-			unresolvedSpecifiers: ['remix/data-schema'],
-			sourceFiles: {
-				'package.json': JSON.stringify({
-					name: '@kody/x',
-					dependencies: { remix: '3.0.0' },
-				}),
-			},
-		}),
-	).toBe(false)
 })
 
 test('Sentry beforeSend drops undeclared bare-import UserCodeError and keeps declared failures', () => {

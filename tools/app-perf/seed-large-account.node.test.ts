@@ -139,23 +139,6 @@ test('large account billing seed applies to the schema with this month of attrib
 	expect(packages.count).toBe(4 + 20 + 1)
 })
 
-test('late-month large-account billing SQL outgrows spawnSync maxBuffer of Wrangler JSON', () => {
-	const sql = buildLargeAccountBillingSql({
-		ownerId: 'owner-perf-buffer',
-		shape: { packages: 200, jobs: 70, runs: 0, ledger: 0, projections: 0 },
-		now: new Date('2026-12-31T12:00:00.000Z'),
-	})
-	const statements = sql.split(';').filter((part) => part.trim().length > 0)
-	const wranglerStatementJson = JSON.stringify({
-		results: [],
-		success: true,
-		meta: { duration: 0 },
-	})
-	// Compact JSON is a lower bound; Wrangler pretty-prints each statement.
-	const minWranglerJsonBytes = statements.length * wranglerStatementJson.length
-	expect(minWranglerJsonBytes).toBeGreaterThan(1024 * 1024)
-})
-
 test('wrangler seed stdio discards stdout larger than spawnSync maxBuffer', () => {
 	const result = spawnSync(
 		process.execPath,
