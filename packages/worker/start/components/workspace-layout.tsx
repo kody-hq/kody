@@ -79,6 +79,7 @@ export function WorkspaceLayout() {
 	// Guest access stays available in the list, but doesn't count as membership.
 	const tiles =
 		tileData.organizations.filter((org) => org.role !== null).length >= 3
+	const showAdminLink = session.roles.includes('admin')
 	const columns = `${rail.compact ? compactRailWidth : railWidth}px minmax(0, 1fr)`
 	const resources = (
 		<nav
@@ -152,7 +153,7 @@ export function WorkspaceLayout() {
 			</SiteLink>
 		</nav>
 	)
-	const adminLink = session.roles.includes('admin') ? (
+	const adminLink = showAdminLink ? (
 		<div
 			data-rail-admin
 			css={{
@@ -210,7 +211,9 @@ export function WorkspaceLayout() {
 						},
 					}}
 				>
-					{tiles ? <OrganizationRail data={tileData} /> : null}
+					{tiles ? (
+						<OrganizationRail data={tileData} showAdminLink={showAdminLink} />
+					) : null}
 					<aside
 						aria-label="Workspace navigation"
 						ref={rail.element}
@@ -550,7 +553,12 @@ export function WorkspaceLayout() {
 									{resources}
 								</div>
 							</div>
-							<div css={{ [accountManagementNarrowMq]: { display: 'none' } }}>
+							<div
+								css={{
+									[accountManagementNarrowMq]: { display: 'none' },
+									...(tiles && { [organizationRailMq]: { display: 'none' } }),
+								}}
+							>
 								{adminLink}
 							</div>
 							<div

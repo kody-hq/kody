@@ -198,7 +198,13 @@ function OrganizationActions({ inviteCount }: { inviteCount: number }) {
 	)
 }
 
-export function OrganizationRail({ data }: { data: WorkspaceSwitcherData }) {
+export function OrganizationRail({
+	data,
+	showAdminLink,
+}: {
+	data: WorkspaceSwitcherData
+	showAdminLink?: boolean
+}) {
 	// Grant-only orgs are omitted from the tiles but remain in the dropdown.
 	const organizations = switcherOrganizations(data).organizations.filter(
 		(org) => org.role !== null,
@@ -272,6 +278,34 @@ export function OrganizationRail({ data }: { data: WorkspaceSwitcherData }) {
 				))}
 			</div>
 			<OrganizationActions inviteCount={data.inviteCount} />
+			{showAdminLink ? (
+				<div
+					css={{
+						display: 'grid',
+						justifyItems: 'center',
+						alignSelf: 'stretch',
+						flexShrink: 0,
+						marginBlockStart: 'auto',
+						borderTop: `1px solid ${colors.borderSubtle}`,
+						paddingBlock: spacing.md,
+					}}
+				>
+					<ControlTooltip
+						side="right"
+						trigger={
+							<SiteLink
+								href={routes.adminUsers.href()}
+								aria-label="Admin"
+								css={tileCss}
+							>
+								{renderIcon('shield', { size: '20px' })}
+							</SiteLink>
+						}
+					>
+						Admin
+					</ControlTooltip>
+				</div>
+			) : null}
 		</nav>
 	)
 }
@@ -289,11 +323,11 @@ const tileCss = {
 	background: colors.surface,
 	color: colors.textMuted,
 	boxShadow: `inset 0 0 0 1px ${colors.borderSubtle}`,
-	'&:hover:not([aria-current=true])': {
+	'&:hover:not([aria-current=true], [aria-current=page])': {
 		outline: `2px solid ${colors.border}`,
 		outlineOffset: 2,
 	},
-	'&[aria-current=true]': {
+	'&:is([aria-current=true], [aria-current=page])': {
 		boxShadow: `0 0 0 2px ${colors.background}, 0 0 0 4px ${colors.primary}`,
 		'&::before': {
 			content: '""',

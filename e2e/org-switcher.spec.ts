@@ -99,7 +99,7 @@ test('three memberships put the switcher beside the sidebar on wide screens', as
 				const sidebar = node.getBoundingClientRect()
 				const center = sidebar.left + sidebar.width / 2
 				const icons = node.querySelectorAll(
-					'[data-icon="search"], [data-icon="apps"], [data-icon="book"], [data-icon="shield"], [data-icon="sidebar-expand"]',
+					'[data-icon="search"], [data-icon="apps"], [data-icon="book"], [data-icon="sidebar-expand"]',
 				)
 				return Array.from(icons)
 					.filter((icon) => icon.getClientRects().length)
@@ -109,7 +109,7 @@ test('three memberships put the switcher beside the sidebar on wide screens', as
 					})
 			}),
 		)
-		.toEqual([0, 0, 0, 0, 0])
+		.toEqual([0, 0, 0, 0])
 	const last = tiles.getByRole('link', { name: new RegExp(beta) })
 	await last.click()
 	await expect(page).toHaveURL(`/@${beta}/-/library`)
@@ -119,6 +119,7 @@ test('three memberships put the switcher beside the sidebar on wide screens', as
 	await expect(
 		tiles.getByRole('button', { name: 'Add organization' }),
 	).toBeInViewport()
+	await expect(tiles.getByRole('link', { name: 'Admin' })).toBeInViewport()
 	await sidebar.getByRole('button', { name: 'Expand sidebar' }).click()
 	await expect(
 		sidebar.getByRole('button', { name: 'Keep sidebar open' }),

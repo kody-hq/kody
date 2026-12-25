@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
+import {
+	buildSeedTeamOrgSql,
+	seedStableUserIdFromEmail,
+} from '../tools/seed-sql.ts'
 import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
 import {
 	createRequestGate,
@@ -31,6 +34,11 @@ for (const width of [390, 1280]) {
 				await mobile.locator(':scope > summary').click()
 			}
 			const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+			await expect(
+				page
+					.getByRole('complementary', { name: 'Workspace navigation' })
+					.getByRole('link', { name: 'Admin', exact: true }),
+			).toHaveCount(0)
 			const reveal = async (label: string) =>
 				rail.locator('summary').filter({ hasText: label }).click()
 			await reveal('Runs & activity')
@@ -84,6 +92,118 @@ for (const width of [390, 1280]) {
 		},
 	)
 }
+
+test('platform Admin stays at the bottom of the organization tile rail', async ({
+	page,
+	login,
+	seedE2eUser,
+}, testInfo) => {
+	test.setTimeout(90_000)
+	const id = randomUUID().slice(0, 5)
+	const admin = await seedE2eUser({
+		admin: true,
+		username: 'admin-' + id,
+	})
+	const member = await seedE2eUser({ username: 'member-' + id })
+	executeE2eD1Command(
+		['alpha', 'beta']
+			.map((name) =>
+				buildSeedTeamOrgSql({
+					slug: name + '-' + id,
+					ownerEmail: admin.email,
+					memberEmail: member.email,
+				}),
+			)
+			.join('\n'),
+	)
+	await login({ ...admin, mode: 'login' })
+	const home = '/@' + admin.username + '/-/home'
+	await page.setViewportSize({ width: 1280, height: 844 })
+	await page.goto(home)
+	await waitForClientHydration(page)
+
+	const rail = page.getByRole('navigation', {
+		name: 'Organizations',
+		exact: true,
+	})
+	const sidebar = page.getByRole('complementary', {
+		name: 'Workspace navigation',
+	})
+	const link = rail.getByRole('link', { name: 'Admin', exact: true })
+	const sidebarAdmin = sidebar.getByRole('link', { name: 'Admin', exact: true })
+	const expectRailBottom = async () => {
+		await expect(link).toBeVisible()
+		await expect
+			.poll(() =>
+				link.evaluate((node) => {
+					const footer = node.parentElement!.getBoundingClientRect()
+					return (
+						node.closest('nav')!.getBoundingClientRect().bottom - footer.bottom
+					)
+				}),
+			)
+			.toBeCloseTo(0, 0)
+	}
+	await expectRailBottom()
+	await expect(sidebarAdmin).toHaveCount(0)
+	await expect(link).toHaveAttribute('href', '/admin/users')
+	await expect(link).toHaveAttribute('aria-label', 'Admin')
+	await expect(link).toHaveText('')
+	await expect(link.locator('[data-icon="shield"]')).toBeVisible()
+	for (const colorScheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme })
+		await rail.screenshot({
+			path: testInfo.outputPath(`org-rail-admin-${colorScheme}.png`),
+		})
+	}
+
+	const tooltip = page
+		.getByText('Admin', { exact: true })
+		.filter({ visible: true })
+	await rail.getByRole('button', { name: 'Add organization' }).press('Tab')
+	await expect(link).toBeFocused()
+	await expect(tooltip).toBeVisible()
+	await link.press('Escape')
+	await expect(tooltip).toBeHidden()
+	await link.hover()
+	await expect(tooltip).toBeVisible()
+	await link.click()
+	await expect(page).toHaveURL('/admin/users')
+	await expect(page.getByRole('heading', { name: 'Admin users' })).toBeVisible()
+	await expect(link).toHaveAttribute('aria-current', 'page')
+
+	await page.setViewportSize({ width: 800, height: 844 })
+	await expect(rail).toBeHidden()
+	await expect(sidebarAdmin).toBeVisible()
+	await page.setViewportSize({ width: 390, height: 844 })
+	await expect(sidebarAdmin).toHaveCount(0)
+	const mobile = sidebar.locator('[data-account-navigation] > details')
+	await mobile.locator(':scope > summary').click()
+	await expect(
+		mobile.getByRole('link', { name: 'Admin', exact: true }),
+	).toHaveAttribute('aria-current', 'page')
+
+	await page.setViewportSize({ width: 1280, height: 844 })
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'kodyDesktop', {
+			value: {
+				version: 1,
+				navigation: { getState: async () => null, onChange: () => () => {} },
+			},
+		})
+	})
+	await page.goto(home)
+	await expect(
+		page.getByRole('navigation', { name: 'App navigation' }),
+	).toBeVisible()
+	await expectRailBottom()
+
+	await login({ ...member, mode: 'login' })
+	await page.goto('/@' + member.username + '/-/home')
+	await expect(rail).toBeVisible()
+	await expect(link).toHaveCount(0)
+	await expect(sidebarAdmin).toHaveCount(0)
+})
 
 test('an empty workspace with an agent goes straight to the starter prompts', async ({
 	page,
