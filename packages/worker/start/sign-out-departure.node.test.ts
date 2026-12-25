@@ -58,6 +58,9 @@ test('sign-out owns the next navigation when older reads answer afterwards', asy
 	expect(settled).not.toHaveBeenCalled()
 	expect(navigate).not.toHaveBeenCalled()
 
+	// The page has two sign-out controls. A second one keeps the held calls.
+	await leaveAfterSignOut(queryClient, () => {})
+
 	// An upload that starts now asks before the page unloads. The person may
 	// choose to stay at that prompt, so held calls must settle.
 	window.addEventListener('beforeunload', (event) => event.preventDefault())

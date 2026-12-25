@@ -26,7 +26,7 @@ export async function leaveAfterSignOut(
 	queryClient: QueryClient,
 	navigate: () => void,
 ) {
-	held = []
+	held ??= []
 	// A running upload or unsaved file asks before the page unloads. The person
 	// may stay, so the page's calls have to settle once the prompt closes.
 	window.addEventListener('beforeunload', (event) => {
