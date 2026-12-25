@@ -192,39 +192,29 @@ function mergePresence(
 }
 
 // A memoized message compares by identity, and every read or heartbeat
-// carries the whole roster again. Equal data keeps the object it already
-// has, so only a real change reaches the rows. Participants match by actor
-// because the room may list them in another order.
+// carries the viewer, the room and each person again. Equal data keeps the
+// object it already has, so only a real change reaches the rows. The roster
+// itself stays a new list: a read tells by it that a heartbeat arrived.
 function keepKnown(
 	previous: ChatSnapshot,
 	patch: Partial<ChatSnapshot>,
 ): Partial<ChatSnapshot> {
-	const { self, room, trustedActorIds, teamSlugs, participants } = patch
+	const { self, room, participants } = patch
 	const next = { ...patch }
 	if (self) next.self = replaceEqualDeep(previous.self, self)
 	if (room) next.room = replaceEqualDeep(previous.room, room)
-	if (trustedActorIds)
-		next.trustedActorIds = replaceEqualDeep(
-			previous.trustedActorIds,
-			trustedActorIds,
-		)
-	if (teamSlugs)
-		next.teamSlugs = replaceEqualDeep(previous.teamSlugs, teamSlugs)
 	if (participants) {
+		// People match by actor because the room may list them in another order.
 		const known = new Map(
-			previous.participants.map((participant) => [
-				participant.actor.id,
-				participant,
-			]),
+			previous.participants.map(({ actor }) => [actor.id, actor]),
 		)
-		const roster = participants.map((participant) =>
-			replaceEqualDeep(known.get(participant.actor.id), participant),
-		)
-		next.participants =
-			roster.length === previous.participants.length &&
-			roster.every((item, index) => item === previous.participants[index])
-				? previous.participants
-				: roster
+		next.participants = participants.map((participant) => ({
+			...participant,
+			actor: replaceEqualDeep(
+				known.get(participant.actor.id),
+				participant.actor,
+			),
+		}))
 	}
 	return next
 }
@@ -277,10 +267,6 @@ export class ChatSession {
 	private dirty = false
 	private seenThrough: number
 	private unreadRevision = 0
-	// Equal data keeps its object, so identity cannot reveal that a heartbeat
-	// or a trust change arrived while a read was in flight.
-	private rosterRevision = 0
-	private trustRevision = 0
 
 	readonly drafts: ChatDrafts
 
@@ -482,10 +468,8 @@ export class ChatSession {
 				action.type === 'send' ? (this.outbox.current ?? this) : this
 			current.event(result.event)
 		}
-		if ('trustedActorIds' in result) {
-			this.trustRevision++
+		if ('trustedActorIds' in result)
 			this.publish({ trustedActorIds: result.trustedActorIds })
-		}
 		if ('notificationMode' in result) {
 			this.unreadRevision++
 			// A socket can deliver a new alert before the response to unmute.
@@ -709,8 +693,6 @@ export class ChatSession {
 				this.dirty = false
 				const previous = this.state.snapshot
 				const unreadRevision = this.unreadRevision
-				const rosterRevision = this.rosterRevision
-				const trustRevision = this.trustRevision
 				const after = previous.cursor
 				const target = this.target
 				this.readTimer = setTimeout(failed, replayMs)
@@ -740,7 +722,7 @@ export class ChatSession {
 				this.publish({
 					self: page.self,
 					participants:
-						fresh && this.rosterRevision === rosterRevision
+						fresh && current.participants === previous.participants
 							? page.participants
 							: mergePresence(
 									current.participants,
@@ -764,7 +746,7 @@ export class ChatSession {
 							notificationMode: page.notificationMode,
 						}),
 						trustedActorIds:
-							this.trustRevision === trustRevision
+							current.trustedActorIds === previous.trustedActorIds
 								? page.trustedActorIds
 								: current.trustedActorIds,
 					}),
@@ -847,7 +829,6 @@ export class ChatSession {
 							chatParticipantSchema.array().parse(frame.participants),
 							this.state.snapshot.participants,
 						)
-						this.rosterRevision++
 						this.publish({ participants })
 						if (joined) void this.refresh()
 					} else if (

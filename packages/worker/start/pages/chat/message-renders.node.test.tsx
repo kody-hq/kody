@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import type * as reactQuery from '@tanstack/react-query'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { chatRoomActions } from '@kody-internal/shared/org-permissions.ts'
 import type {
@@ -12,13 +13,29 @@ import type {
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
 import { ChatPage } from '../chat.tsx'
+import { useSameEntries } from './shared.tsx'
+import {
+	chatChangeFields,
+	chatChanges,
+} from '../../test-support/chat-changes.ts'
 import type * as messageSheet from './message-sheet.tsx'
 
-const { action, read, rendered } = vi.hoisted(() => ({
+const { action, read, rendered, keep } = vi.hoisted(() => ({
 	action: vi.fn<() => Promise<ChatActionResult>>(),
 	read: vi.fn<(input: { data: { after?: number } }) => Promise<ChatSnapshot>>(),
 	rendered: { messages: 0 },
+	// Off, the session replaces every object on every read and heartbeat, as
+	// it did before it kept equal ones.
+	keep: { equal: true },
 }))
+vi.mock('@tanstack/react-query', async (original) => {
+	const query = await original<typeof reactQuery>()
+	return {
+		...query,
+		replaceEqualDeep: (previous: unknown, next: unknown) =>
+			keep.equal ? query.replaceEqualDeep(previous, next) : next,
+	}
+})
 vi.mock('#start/server/chat', () => ({
 	chatAction: action,
 	readChat: read,
@@ -110,12 +127,23 @@ function room(
 
 // The server's view of the room. Every read and frame serializes it again,
 // so the page receives new objects each time, as it does from the network.
-async function openRoom() {
+async function openRoom(settleMs = 20) {
 	const server: ChatSnapshot = {
 		room: room(),
-		self: mira,
+		// The viewer arrives apart from their entry in the roster.
+		self: { ...mira },
 		participants: [mira, sam, planner].map(participant),
-		events: [message(1, sam), message(2, planner), message(3, mira)],
+		events: [
+			{
+				...message(1, sam),
+				reactions: [{ emoji: '👍', by: [mira.id, sam.id] }],
+			},
+			{
+				...message(2, planner),
+				question: { to: 'mira', choices: ['Yes', 'No'] },
+			},
+			message(3, mira),
+		],
 		cursor: 3,
 		hasMore: false,
 		paused: false,
@@ -148,15 +176,19 @@ async function openRoom() {
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 	const container = document.body.appendChild(document.createElement('div'))
 	const root = createRoot(container)
-	onTestFinished(() => {
+	let open = true
+	function close() {
+		if (!open) return
+		open = false
 		act(() => root.unmount())
 		container.remove()
 		vi.unstubAllGlobals()
-	})
+	}
+	onTestFinished(close)
 	// A read settles over several promise turns before the session publishes.
 	const settle = () =>
 		act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 20))
+			await new Promise((resolve) => setTimeout(resolve, settleMs))
 		})
 	const frame = (frame: ChatFrame) =>
 		sockets.at(-1)!.onmessage?.({ data: JSON.stringify(frame) })
@@ -188,6 +220,13 @@ async function openRoom() {
 	expect(rows()).toHaveLength(3)
 	return {
 		server,
+		close,
+		// Element ids come from a counter that differs between two pages.
+		html: (nodes: Array<Element> = [container]) =>
+			nodes
+				.map((node) => node.outerHTML)
+				.join('\n')
+				.replace(/_r_[0-9a-z]+_/g, '_id_'),
 		rows,
 		row: (sequence: number) =>
 			container.querySelector<HTMLElement>('#chat-message-' + sequence)!,
@@ -305,4 +344,137 @@ test('a change to a person, the roster or the room reaches the messages already 
 	expect(chat.row(3).getAttribute('aria-label')).toContain('Mira K, human, you')
 	expect(tools(1)).not.toContain('Add reaction')
 	expect(tools(1)).toContain('Reply to Samira')
+})
+
+test('every field of the room, the viewer and each person reaches the page as it did before equal objects were kept', async () => {
+	// A field added to a schema must get values to try.
+	for (const kind of ['actor', 'participant', 'room'] as const)
+		expect(chatChangeFields[kind].toSorted()).toEqual(
+			chatChangeFields.schema[kind].toSorted(),
+		)
+
+	// Changes one field at a time and records the page after the heartbeat
+	// and after the read that carry it.
+	async function play(equal: boolean) {
+		keep.equal = equal
+		onTestFinished(() => {
+			keep.equal = true
+		})
+		const chat = await openRoom(1)
+		const pages: Array<{ label: string; field: string; page: string }> = []
+		const shown = new Set<string>()
+		for (const change of chatChanges(chat.server)) {
+			const rows = chat.html(chat.rows())
+			change.apply(chat.server)
+			if (change.heartbeat) {
+				await chat.during(chat.presence)
+				pages.push({
+					label: change.label + ', heartbeat',
+					field: change.field,
+					page: chat.html(),
+				})
+			}
+			await chat.during(() => {
+				document.dispatchEvent(new Event('visibilitychange'))
+				chat.connect()
+			})
+			pages.push({
+				label: change.label + ', read',
+				field: change.field,
+				page: chat.html(),
+			})
+			if (chat.html(chat.rows()) !== rows) shown.add(change.field)
+		}
+		chat.close()
+		return { pages, shown: [...shown].toSorted() }
+	}
+	const before = await play(false)
+	const after = await play(true)
+	expect(after.pages).toHaveLength(before.pages.length)
+	for (const [index, page] of after.pages.entries())
+		expect(page).toEqual(before.pages[index])
+	// The fields a message row displays. Each of them changed a row above.
+	expect(after.shown).toEqual(before.shown)
+	expect(after.shown).toMatchInlineSnapshot(`
+		[
+		  "actor.avatarUrl",
+		  "actor.id",
+		  "actor.kind",
+		  "actor.name",
+		  "actor.profile",
+		  "actor.source",
+		  "actor.username",
+		  "participant.botHandle",
+		  "participant.stopped",
+		  "room.actions",
+		  "room.canWrite",
+		  "self.id",
+		  "self.kind",
+		  "self.username",
+		]
+	`)
+}, 120_000)
+
+test('a lookup with the same entries is kept, and any other lookup is passed on as it is', async () => {
+	const one = { name: 'one' }
+	const lookups: Array<Map<string, unknown>> = [
+		new Map([['a', one]]),
+		new Map([['a', one]]),
+		new Map([['a', { name: 'one' }]]),
+		new Map<string, unknown>([
+			['a', one],
+			['b', undefined],
+		]),
+		new Map<string, unknown>([
+			['b', undefined],
+			['a', one],
+		]),
+		// The same size, and a missing key reads the same as an empty value.
+		new Map<string, unknown>([
+			['a', one],
+			['c', undefined],
+		]),
+		new Map<string, unknown>([['a', one]]),
+		new Map(),
+		new Map(),
+		new Map([['a', 'one']]),
+		new Map([['a', 'one']]),
+		new Map([['a', 'two']]),
+	]
+	const kept = [
+		false,
+		true,
+		false,
+		false,
+		true,
+		false,
+		false,
+		false,
+		true,
+		false,
+		true,
+		false,
+	]
+	const seen: Array<Map<string, unknown>> = []
+	function Lookup({ next }: { next: Map<string, unknown> }) {
+		seen.push(useSameEntries(next))
+		return null
+	}
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+	const root = createRoot(document.createElement('div'))
+	onTestFinished(() => {
+		act(() => root.unmount())
+		vi.unstubAllGlobals()
+	})
+	let previous: Map<string, unknown> | undefined
+	for (const [index, next] of lookups.entries()) {
+		await act(async () => root.render(<Lookup next={next} />))
+		const lookup = seen.at(-1)!
+		expect({ index, kept: lookup === previous }).toEqual({
+			index,
+			kept: kept[index],
+		})
+		expect([...lookup].toSorted()).toStrictEqual([...next].toSorted())
+		previous = lookup
+	}
 })
