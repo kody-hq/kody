@@ -36,14 +36,14 @@ function Page() {
 		enabled: true, files, trashed: [], embeds: [], can_create: true, writes_enabled: true, canManageStorage: true,
 		collaborationEnabled: false, personId: 'person', orgSlug: 'acme', head: {},
 		storage: { usedBytes: 1, includedBytes: 1e9, external: false },
-		selected: { file: { ...selected, content: 'Hello', encoding: 'utf8' }, access },
+		selected: selected && { file: { ...selected, content: 'Hello', encoding: 'utf8' }, access },
 	}} />
 }
 async function app() {
 	const queryClient = new QueryClient()
 	const root = createRootRouteWithContext()({})
 	const page = createRoute({ getParentRoute: () => root, path: '/@{$orgSlug}/-/files', validateSearch: (search) => search, beforeLoad: ({ location }) => ({ actorKey: 'actor', pageLocation: { href: location.href } }), component: Page })
-	const router = createRouter({ routeTree: root.addChildren([page]), context: { queryClient }, history: createMemoryHistory({ initialEntries: ['/@acme/-/files?file=' + params.get('open')] }) })
+	const router = createRouter({ routeTree: root.addChildren([page]), context: { queryClient }, history: createMemoryHistory({ initialEntries: ['/@acme/-/files' + (params.has('open') ? '?file=' + params.get('open') : '')] }) })
 	await router.load()
 	return <QueryClientProvider client={queryClient}><RouterProvider router={router} InnerWrap={({ children }) => <WorkspaceUploads>{children}</WorkspaceUploads>} /></QueryClientProvider>
 }
@@ -102,7 +102,7 @@ test.beforeAll(async () => {
 	script = result.outputFiles[0]!.text
 })
 
-async function openWorkspace(page: Page, query: string) {
+async function openPage(page: Page, query: string) {
 	await page.route('https://files.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -114,6 +114,10 @@ async function openWorkspace(page: Page, query: string) {
 		),
 	)
 	await page.goto(`https://files.test/?${query}`)
+}
+
+async function openWorkspace(page: Page, query: string) {
+	await openPage(page, query)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
 	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
 	return {
@@ -178,6 +182,21 @@ test('a large workspace renders a window of rows and keeps the open file, focus,
 		.fill('note 777')
 	await expect(rows).toHaveCount(1)
 	await expect(rows).toHaveText('Note 777.txtFolder 00760')
+})
+
+test('the Detailed list names the type of a file', async ({ page }) => {
+	await page.addInitScript(() =>
+		localStorage.setItem('kody.files.view', 'list'),
+	)
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await openPage(page, 'files=40&open=item-0')
+	const table = page.getByRole('table', { name: 'Workspace items' })
+	await expect(
+		table
+			.getByRole('row')
+			.filter({ hasText: 'Note 1.txt' })
+			.locator('td[data-label="Type"]'),
+	).toHaveText('Text')
 })
 
 test('files dropped on a folder that started outside the window go into it', async ({

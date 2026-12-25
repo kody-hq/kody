@@ -4160,20 +4160,31 @@ function WorkspaceHome({
 		pagination: { pageIndex: 0, pageSize: 50 },
 	})
 
+	const mediaTypeNames: Record<string, string> = {
+		[workspaceDirectoryMediaType]: 'Folder',
+		[workspacePageMediaType]: 'Page',
+		[workspaceWorkbookMediaType]: 'Workbook',
+		[workspacePresentationMediaType]: 'Presentation',
+		'text/markdown': 'Markdown',
+		'text/csv': 'CSV',
+		'text/html': 'HTML',
+		'text/plain': 'Text',
+	}
+	const viewerKindNames: Record<string, string> = {
+		image: 'Image',
+		pdf: 'PDF',
+		video: 'Video',
+		audio: 'Audio',
+		docx: 'Word document',
+		xlsx: 'Excel workbook',
+		pptx: 'PowerPoint',
+		zip: 'ZIP archive',
+		json: 'JSON',
+	}
 	const typeName = (file: FileMetadata) =>
-		file.mediaType === workspaceDirectoryMediaType
-			? 'Folder'
-			: file.mediaType === workspacePageMediaType
-				? 'Page'
-				: file.mediaType === 'text/markdown'
-					? 'Markdown'
-					: file.mediaType === 'text/csv'
-						? 'CSV'
-						: file.mediaType === 'text/html'
-							? 'HTML'
-							: file.mediaType.startsWith('image/')
-								? 'Image'
-								: 'File'
+		mediaTypeNames[file.mediaType] ??
+		viewerKindNames[fileViewerKind(file.name, file.mediaType) ?? ''] ??
+		'File'
 	if (!ready) return <LoadingIndicator label="Loading files" />
 
 	return (
