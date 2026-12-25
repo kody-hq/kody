@@ -955,6 +955,14 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 			operation: async (meter) =>
 				await meter.releaseWriteLease({ token: lease.token, ...options }),
 		})
+	// For a lease that guarded no write. Awaited: nothing keeps this isolate
+	// alive for it after the caller's error, and a leftover lease would block a
+	// deletion for a full TTL. Its own failure must not replace that error.
+	const releaseUnused = async () => {
+		await release({ unused: true }).catch((error: unknown) =>
+			reportHandledError('release-unused-account-write-lease', error),
+		)
+	}
 	// The lease is the fence: one taken before a deletion marks the meter is
 	// counted by that deletion, one attempted after it is refused. So the D1
 	// check may overlap the acquire, as long as the write waits for both.
@@ -965,16 +973,15 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	])
 	if (account.status === 'rejected') {
 		// A failed acquire may still have landed, so release that token too.
-		// Awaited: nothing keeps this isolate alive for it after the refusal, and
-		// a leftover lease would block the deletion for a full TTL.
 		if (firstAcquire.status === 'rejected' || firstAcquire.value.acquired) {
-			await release({ unused: true }).catch((error: unknown) =>
-				reportHandledError('release-unused-account-write-lease', error),
-			)
+			await releaseUnused()
 		}
 		throw account.reason
 	}
-	if (firstAcquire.status === 'rejected') throw firstAcquire.reason
+	if (firstAcquire.status === 'rejected') {
+		await releaseUnused()
+		throw firstAcquire.reason
+	}
 	let acquired = firstAcquire.value
 	if (
 		acquired.acquired &&
@@ -987,6 +994,9 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 			stableUserId: lease.stableUserId,
 			operation: async (meter) =>
 				await meter.renewWriteLease({ token: lease.token }),
+		}).catch(async (error: unknown) => {
+			await releaseUnused()
+			throw error
 		})
 		if (!renewed.renewed) throw new AccountDeletionInProgressError()
 	}

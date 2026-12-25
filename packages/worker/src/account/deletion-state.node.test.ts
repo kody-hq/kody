@@ -1003,6 +1003,53 @@ test('a failed acquire is thrown only after D1 passes', async () => {
 	expect(write).not.toHaveBeenCalled()
 })
 
+test('an acquire or first renewal that fails after D1 passes leaves no lease', async () => {
+	using _info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	vi.useFakeTimers()
+	try {
+		for (const fails of ['acquire reply', 'renewal'] as const) {
+			for (const releaseFails of [false, true]) {
+				const h = createLeaseHarness(
+					createWrappedMeterEnv((stub) => ({
+						acquireWriteLease: async (args) => {
+							const result = await stub.acquireWriteLease(args)
+							if (fails === 'acquire reply') throw new Error(fails)
+							return result
+						},
+						renewWriteLease: async () => {
+							throw new Error(fails)
+						},
+						releaseWriteLease: async (args) => {
+							if (releaseFails) throw new Error('release failed')
+							return await stub.releaseWriteLease(args)
+						},
+					})),
+				)
+				const write = vi.fn(async () => 'should not run')
+				const operation = settle(
+					withAccountWriteLease({
+						// Slow enough that the lease is renewed before the write.
+						db: createGatedDb(h, () => wait(40_000)),
+						ownerId: ownerIdFromStored('user-a'),
+						env: h.env,
+						write,
+					}),
+				)
+				await vi.advanceTimersByTimeAsync(100_000)
+
+				const label = `${fails} fails, release fails: ${releaseFails}`
+				expect(await operation, label).toEqual(
+					expect.objectContaining({ message: fails }),
+				)
+				expect(write, label).not.toHaveBeenCalled()
+				expect(await h.countA(), label).toBe(releaseFails ? 1 : 0)
+			}
+		}
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('a lease that lapsed behind a slow D1 check cannot start a write after deletion dropped it', async () => {
 	vi.useFakeTimers()
 	try {
