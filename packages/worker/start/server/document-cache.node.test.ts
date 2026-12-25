@@ -8,6 +8,9 @@ const state = vi.hoisted(() => ({
 	headers: new Headers(),
 	policy: 'marketing' as 'marketing' | 'visibility' | undefined,
 	pending: [] as Array<Promise<unknown>>,
+	/** The global row of the `anonymous-html-stale-refresh` flag. */
+	flagRow: null as { enabled: number; rollout_percent: number | null } | null,
+	flagReads: 0,
 }))
 vi.mock('@tanstack/react-start', () => ({
 	getGlobalStartContext: () => state.context,
@@ -32,6 +35,16 @@ vi.mock('./request-env.ts', () => ({
 	getStartRequestEnv: () => ({
 		APP_BASE_URL: 'https://kody.test',
 		CF_VERSION_METADATA: { id: 'test-version' },
+		APP_DB: {
+			prepare: () => ({
+				bind: () => ({
+					first: async () => {
+						state.flagReads += 1
+						return state.flagRow
+					},
+				}),
+			}),
+		},
 	}),
 }))
 vi.mock('../../src/deferred-work.ts', () => ({
@@ -46,6 +59,9 @@ const handleRequest = vi.hoisted(() =>
 )
 vi.mock('../http-entry.ts', () => ({ handleRequest }))
 import { serveNativeDocument } from './document-cache.ts'
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
+import { anonymousHtmlStaleRefreshEnabled } from '../../src/app/anonymous-html-stale-refresh-flag.ts'
+import { getStartRequestEnv } from './request-env.ts'
 import { transferResponseBodyOwnership } from '@tanstack/react-start/server'
 const stored = new Map<string, Response>()
 beforeEach(() => {
@@ -55,18 +71,32 @@ beforeEach(() => {
 	state.policy = 'marketing'
 	state.context = { nonce: 'requestnonce', documentFailure: undefined }
 	state.pending = []
+	state.flagRow = null
+	state.flagReads = 0
+	resetIsolateState()
 	vi.stubGlobal('caches', {
 		default: {
 			match: async (key: Request) => stored.get(key.url)?.clone(),
 			put: async (key: Request, response: Response) => {
 				stored.set(key.url, response.clone())
 			},
+			delete: async (key: Request) => stored.delete(key.url),
 		},
 	})
 })
 afterEach(() => vi.unstubAllGlobals())
 const document = () =>
 	new Response('index', { headers: { 'Content-Type': 'text/plain' } })
+/** Turn the flag on and let this isolate's background read land. */
+async function turnStaleRefreshOn() {
+	state.flagRow = { enabled: 1, rollout_percent: null }
+	anonymousHtmlStaleRefreshEnabled(
+		getStartRequestEnv(),
+		new Request('https://kody.test/'),
+	)
+	await Promise.all(state.pending)
+	state.pending = []
+}
 test('native middleware secures its response and serves GET/HEAD hits before loaders', async () => {
 	const request = new Request('https://kody.test/llms.txt')
 	const source = document()
@@ -169,6 +199,7 @@ test('routes without explicit public policy and session requests always run the 
 test("a stale document is replaced through the HTTP boundary by a request with none of the visitor's headers", async () => {
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
+		await turnStaleRefreshOn()
 		const url = 'https://kody.test/llms.txt'
 		const next = vi.fn(async () => document())
 		await (await serveNativeDocument(new Request(url), next)).text()
@@ -212,6 +243,86 @@ test("a stale document is replaced through the HTTP boundary by a request with n
 		expect(hit.headers.get('X-Kody-Cache')).toBe('HIT')
 		expect(await hit.text()).toBe('index v2')
 		expect(next).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+		handleRequest.mockReset()
+	}
+})
+
+test('with the flag off, which is the default, nothing is served stale or rendered in the background', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const url = 'https://kody.test/llms.txt'
+		const next = vi.fn(async () => document())
+		const miss = await serveNativeDocument(new Request(url), next)
+		await miss.text()
+		await Promise.all(state.pending)
+		// The stored copy is the plain one: no render time, the declared policy.
+		const [entry] = [...stored.values()]
+		expect(entry?.headers.get('X-Kody-Rendered-At')).toBeNull()
+		expect(entry?.headers.get('Cache-Control')).toBe(
+			'public, max-age=60, stale-while-revalidate=300',
+		)
+
+		// Whatever the cache still returns is a plain hit, as before the stale
+		// window existed. (This stub never expires an entry; the Cache API
+		// drops it at 60 seconds and the request is a miss.)
+		vi.setSystemTime(Date.now() + 70_000)
+		const later = await serveNativeDocument(new Request(url), next)
+		expect(later.headers.get('X-Kody-Cache')).toBe('HIT')
+		expect(later.headers.get('Age')).toBeNull()
+		expect(later.headers.get('Cache-Control')).toBe(
+			miss.headers.get('Cache-Control'),
+		)
+		await Promise.all(state.pending)
+		expect(handleRequest).not.toHaveBeenCalled()
+		// The flag was read in the background, not once per request.
+		expect(state.flagReads).toBe(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a request with a cookie pending on its response, or a signed-in visitor, never receives a stale copy', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		await turnStaleRefreshOn()
+		const url = 'https://kody.test/login'
+		const page = (body: string) =>
+			new Response(body, { headers: { 'Content-Type': 'text/plain' } })
+		await (
+			await serveNativeDocument(new Request(url), async () => page('anonymous'))
+		).text()
+		await Promise.all(state.pending)
+		vi.setSystemTime(Date.now() + 70_000)
+
+		// A one-time notice travels as a cookie the response sets or clears.
+		state.headers.append('Set-Cookie', 'notice=; Max-Age=0')
+		const withNotice = await serveNativeDocument(new Request(url), async () =>
+			page('with notice'),
+		)
+		expect(withNotice.headers.get('X-Kody-Cache')).toBeNull()
+		expect(withNotice.headers.get('Cache-Control')).toBe('no-store')
+		expect(await withNotice.text()).toBe('with notice')
+		state.headers = new Headers()
+
+		const signedIn = await serveNativeDocument(
+			new Request(url, { headers: { Cookie: 'kody_session=secret' } }),
+			async () => page('signed in'),
+		)
+		expect(signedIn.headers.get('X-Kody-Cache')).toBeNull()
+		expect(await signedIn.text()).toBe('signed in')
+		await Promise.all(state.pending)
+		expect(handleRequest).not.toHaveBeenCalled()
+
+		// Neither replaced the shared copy: an anonymous visitor still gets it.
+		handleRequest.mockResolvedValue(new Response(null, { status: 204 }))
+		const anonymous = await serveNativeDocument(new Request(url), async () =>
+			page('rendered'),
+		)
+		expect(anonymous.headers.get('X-Kody-Cache')).toBe('STALE')
+		expect(await anonymous.text()).toBe('anonymous')
+		await Promise.all(state.pending)
 	} finally {
 		vi.useRealTimers()
 		handleRequest.mockReset()

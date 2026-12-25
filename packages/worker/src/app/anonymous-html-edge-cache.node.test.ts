@@ -201,14 +201,18 @@ function stubDocumentedCacheApi() {
 					expiresAt: Date.now() + maxAge * 1000,
 				})
 			},
+			delete: async (key: Request) => stored.delete(key.url),
 		},
 	})
 }
 
-async function visitsSeventySecondsApart(input: {
+async function visitsApart(input: {
 	policy: 'marketing' | 'visibility'
 	cacheControl: string
 	visits: number
+	gapSeconds: number
+	/** The `anonymous-html-stale-refresh` flag, as the middleware applies it. */
+	staleWindow: boolean
 }) {
 	stubDocumentedCacheApi()
 	vi.useFakeTimers({ toFake: ['Date'] })
@@ -216,6 +220,7 @@ async function visitsSeventySecondsApart(input: {
 	const url = 'https://kody.codes/community'
 	const counts = { waitedForRender: 0, backgroundRenders: 0 }
 	const lookups: Record<string, number> = {}
+	let oldestServedSeconds = 0
 	for (let visit = 0; visit < input.visits; visit += 1) {
 		const pending: Array<Promise<unknown>> = []
 		const ctx = {
@@ -233,7 +238,9 @@ async function visitsSeventySecondsApart(input: {
 				},
 				{
 					policy: input.policy,
-					refresh: (refreshRequest) => serve(refreshRequest, false),
+					refresh: input.staleWindow
+						? (refreshRequest) => serve(refreshRequest, false)
+						: undefined,
 				},
 			)
 		const response = await serve(new Request(url), true)
@@ -241,34 +248,352 @@ async function visitsSeventySecondsApart(input: {
 		while (pending.length > 0) await pending.shift()
 		const lookup = response.headers.get('X-Kody-Cache') ?? 'none'
 		lookups[lookup] = (lookups[lookup] ?? 0) + 1
-		vi.setSystemTime(Date.now() + 70_000)
+		oldestServedSeconds = Math.max(
+			oldestServedSeconds,
+			Number(response.headers.get('Age') ?? 0),
+		)
+		vi.setSystemTime(Date.now() + input.gapSeconds * 1000)
 	}
-	return { ...counts, lookups }
+	vi.useRealTimers()
+	vi.unstubAllGlobals()
+	return { ...counts, lookups, oldestServedSeconds }
 }
 
-test('of 100 visits 70 seconds apart, one waits for a marketing render and every visibility-gated visit still does', async () => {
-	// Without stale serving every one of these visits was a miss: the Cache
-	// API dropped the entry at 60 seconds and the visitor waited for the render.
+const marketingVisits = {
+	policy: 'marketing' as const,
+	cacheControl: anonymousHtmlCacheControl,
+	visits: 100,
+}
+
+test('of 100 visits 70 seconds apart, one waits for a marketing render with the flag on and all 100 with it off', async () => {
+	// Without stale serving every one of these visits is a miss: the Cache
+	// API drops the entry at 60 seconds and the visitor waits for the render.
 	await expect(
-		visitsSeventySecondsApart({
-			policy: 'marketing',
-			cacheControl: anonymousHtmlCacheControl,
-			visits: 100,
-		}),
+		visitsApart({ ...marketingVisits, gapSeconds: 70, staleWindow: false }),
+	).resolves.toEqual({
+		waitedForRender: 100,
+		backgroundRenders: 0,
+		lookups: { MISS: 100 },
+		oldestServedSeconds: 0,
+	})
+	await expect(
+		visitsApart({ ...marketingVisits, gapSeconds: 70, staleWindow: true }),
 	).resolves.toEqual({
 		waitedForRender: 1,
 		backgroundRenders: 99,
 		lookups: { MISS: 1, STALE: 99 },
+		oldestServedSeconds: 70,
 	})
+	// Visibility-gated pages never use the window, whatever the flag says.
 	await expect(
-		visitsSeventySecondsApart({
+		visitsApart({
 			policy: 'visibility',
 			cacheControl: anonymousVisibilityGatedCacheControl,
 			visits: 100,
+			gapSeconds: 70,
+			staleWindow: true,
 		}),
 	).resolves.toEqual({
 		waitedForRender: 100,
 		backgroundRenders: 0,
 		lookups: { MISS: 100 },
+		oldestServedSeconds: 0,
 	})
+})
+
+test('the two-minute ceiling covers every gap from 60 to 120 seconds and nothing is served older', async () => {
+	const waited: Record<number, { off: number; on: number }> = {}
+	let oldestServedSeconds = 0
+	for (const gapSeconds of [30, 59, 60, 70, 90, 119, 120, 130, 300]) {
+		const off = await visitsApart({
+			...marketingVisits,
+			gapSeconds,
+			staleWindow: false,
+		})
+		const on = await visitsApart({
+			...marketingVisits,
+			gapSeconds,
+			staleWindow: true,
+		})
+		waited[gapSeconds] = { off: off.waitedForRender, on: on.waitedForRender }
+		oldestServedSeconds = Math.max(oldestServedSeconds, on.oldestServedSeconds)
+	}
+	// Off, a copy is gone 60 seconds after its render however often it is
+	// read, so steady traffic still sends one visitor a minute to a render.
+	expect(waited).toEqual({
+		30: { off: 50, on: 1 },
+		59: { off: 50, on: 1 },
+		60: { off: 100, on: 1 },
+		70: { off: 100, on: 1 },
+		90: { off: 100, on: 1 },
+		119: { off: 100, on: 1 },
+		120: { off: 100, on: 100 },
+		130: { off: 100, on: 100 },
+		300: { off: 100, on: 100 },
+	})
+	expect(oldestServedSeconds).toBe(119)
+})
+
+/**
+ * Every cache call and response of a fixed run of requests, as text. The
+ * same run against the module on `main` (before the stale window existed)
+ * produced {@link transcriptWithoutStaleWindow}.
+ */
+async function transcriptOfFixedRun() {
+	const lines: Array<string> = []
+	const headerText = (headers: Headers) =>
+		[...headers.entries()]
+			.map(([name, value]) => `${name}=${value}`)
+			.sort()
+			.join('; ')
+	const stored = new Map<string, { response: Response; expiresAt: number }>()
+	vi.stubGlobal('caches', {
+		default: {
+			match: async (key: Request) => {
+				const entry = stored.get(key.url)
+				const found = entry && Date.now() < entry.expiresAt
+				lines.push(
+					`  match ${new URL(key.url).pathname}${new URL(key.url).search} -> ${found ? 'found' : 'nothing'}`,
+				)
+				return found ? entry.response.clone() : undefined
+			},
+			put: async (key: Request, response: Response) => {
+				const maxAge = Number(
+					/max-age=(\d+)/.exec(
+						response.headers.get('Cache-Control') ?? '',
+					)?.[1],
+				)
+				lines.push(
+					`  put ${new URL(key.url).pathname}${new URL(key.url).search} ${response.status} [${headerText(response.headers)}] ${await response.clone().text()}`,
+				)
+				stored.set(key.url, {
+					response,
+					expiresAt: Date.now() + maxAge * 1000,
+				})
+			},
+			delete: async (key: Request) => {
+				lines.push(`  delete ${new URL(key.url).pathname}`)
+				return stored.delete(key.url)
+			},
+		},
+	})
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(new Date('2026-06-01T00:00:00Z'))
+	const env = { ...version, APP_BASE_URL: 'https://kody.codes' }
+	const run = async (
+		label: string,
+		request: Request,
+		render: () => Response,
+		policy: 'marketing' | 'visibility' | 'none' = 'marketing',
+	) => {
+		lines.push(label)
+		const pending: Array<Promise<unknown>> = []
+		let renders = 0
+		const response = await serveAnonymousHtmlFromCache(
+			request,
+			env,
+			{ waitUntil: (work: Promise<unknown>) => void pending.push(work) },
+			async () => {
+				renders += 1
+				return render()
+			},
+			{
+				policy: policy === 'none' ? undefined : policy,
+				nonce: 'deliverynonce',
+			},
+		)
+		const body = await response.text()
+		await Promise.all(pending)
+		lines.push(
+			`  renders ${renders}; response ${response.status} [${headerText(response.headers)}] ${body}`,
+		)
+	}
+	const advance = (seconds: number) =>
+		vi.setSystemTime(Date.now() + seconds * 1000)
+	const page = (body: string, init: { status?: number } = {}) =>
+		new Response(`<!DOCTYPE html><html><body>${body}</body></html>`, {
+			status: init.status ?? 200,
+			headers: {
+				'Content-Type': 'text/html; charset=utf-8',
+				'Cache-Control': anonymousHtmlCacheControl,
+				Vary: 'Cookie, Accept',
+			},
+		})
+	const origin = 'https://kody.codes'
+
+	await run('first visit', new Request(`${origin}/pricing`), () => page('v1'))
+	advance(30)
+	await run('hit at 30 s', new Request(`${origin}/pricing`), () => page('v2'))
+	advance(29)
+	await run(
+		'HEAD hit at 59 s',
+		new Request(`${origin}/pricing`, { method: 'HEAD' }),
+		() => page('v2'),
+	)
+	await run(
+		'range and conditional request at 59 s',
+		new Request(`${origin}/pricing`, {
+			headers: { Range: 'bytes=0-9', 'If-None-Match': '"x"' },
+		}),
+		() => page('v2'),
+	)
+	await run(
+		'signed-in visitor at 59 s',
+		new Request(`${origin}/pricing`, {
+			headers: { Cookie: 'kody_session=s' },
+		}),
+		() => page('signed-in'),
+	)
+	await run('another query string', new Request(`${origin}/pricing?a=1`), () =>
+		page('query'),
+	)
+	advance(11)
+	await run('expired at 70 s', new Request(`${origin}/pricing`), () =>
+		page('v3'),
+	)
+	advance(70)
+	await run(
+		'HEAD after expiry is not stored',
+		new Request(`${origin}/pricing`, { method: 'HEAD' }),
+		() => page('v4'),
+	)
+	await run('error page after expiry', new Request(`${origin}/pricing`), () =>
+		page('down', { status: 500 }),
+	)
+	await run('missing page', new Request(`${origin}/gone`), () =>
+		page('gone', { status: 404 }),
+	)
+	await run(
+		'redirect',
+		new Request(`${origin}/old`),
+		() =>
+			new Response(null, {
+				status: 302,
+				headers: {
+					Location: '/pricing',
+					'Cache-Control': anonymousHtmlCacheControl,
+				},
+			}),
+	)
+	await run(
+		'response that sets a cookie',
+		new Request(`${origin}/login`),
+		() => {
+			const response = page('flash')
+			response.headers.set('Set-Cookie', 'notice=saved; Path=/')
+			return response
+		},
+	)
+	const text = (body: string) =>
+		new Response(body, {
+			headers: {
+				'Content-Type': 'text/plain; charset=utf-8',
+				'Cache-Control': anonymousHtmlCacheControl,
+				Vary: 'Cookie',
+			},
+		})
+	await run('text index', new Request(`${origin}/llms.txt`), () => text('t1'))
+	advance(45)
+	await run('text index hit', new Request(`${origin}/llms.txt`), () =>
+		text('t2'),
+	)
+	const profile = (body: string) => {
+		const response = page(body)
+		response.headers.set('Cache-Control', anonymousVisibilityGatedCacheControl)
+		return response
+	}
+	await run(
+		'profile',
+		new Request(`${origin}/@someone`),
+		() => profile('p1'),
+		'visibility',
+	)
+	advance(59)
+	await run(
+		'profile hit at 59 s',
+		new Request(`${origin}/@someone`),
+		() => profile('p2'),
+		'visibility',
+	)
+	advance(2)
+	await run(
+		'profile expired at 61 s',
+		new Request(`${origin}/@someone`),
+		() => profile('p3'),
+		'visibility',
+	)
+	await run(
+		'route without a policy',
+		new Request(`${origin}/account`),
+		() => page('account'),
+		'none',
+	)
+	vi.useRealTimers()
+	vi.unstubAllGlobals()
+	return lines
+}
+
+const transcriptWithoutStaleWindow: Array<string> = [
+	'first visit',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> nothing',
+	'  put /__kody-anonymous-html/version-1/html/pricing 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Accept; x-kody-browser-vary=Cookie, Accept] <!DOCTYPE html><html><body>v1</body></html>',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>v1</body></html>',
+	'hit at 30 s',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> found',
+	'  renders 0; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=HIT] <!DOCTYPE html><html><body>v1</body></html>',
+	'HEAD hit at 59 s',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> found',
+	'  renders 0; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=HIT] ',
+	'range and conditional request at 59 s',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> found',
+	'  renders 0; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=HIT] <!DOCTYPE html><html><body>v1</body></html>',
+	'signed-in visitor at 59 s',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept] <!DOCTYPE html><html><body>signed-in</body></html>',
+	'another query string',
+	'  match /__kody-anonymous-html/version-1/html/pricing?a=1 -> nothing',
+	'  put /__kody-anonymous-html/version-1/html/pricing?a=1 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Accept; x-kody-browser-vary=Cookie, Accept] <!DOCTYPE html><html><body>query</body></html>',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>query</body></html>',
+	'expired at 70 s',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> nothing',
+	'  put /__kody-anonymous-html/version-1/html/pricing 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Accept; x-kody-browser-vary=Cookie, Accept] <!DOCTYPE html><html><body>v3</body></html>',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>v3</body></html>',
+	'HEAD after expiry is not stored',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> nothing',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] ',
+	'error page after expiry',
+	'  match /__kody-anonymous-html/version-1/html/pricing -> nothing',
+	'  renders 1; response 500 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>down</body></html>',
+	'missing page',
+	'  match /__kody-anonymous-html/version-1/html/gone -> nothing',
+	'  renders 1; response 404 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>gone</body></html>',
+	'redirect',
+	'  match /__kody-anonymous-html/version-1/html/old -> nothing',
+	'  renders 1; response 302 [cache-control=public, max-age=60, stale-while-revalidate=300; location=/pricing; x-kody-cache=MISS] ',
+	'response that sets a cookie',
+	'  match /__kody-anonymous-html/version-1/html/login -> nothing',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; set-cookie=notice=saved; Path=/; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>flash</body></html>',
+	'text index',
+	'  match /__kody-anonymous-html/version-1/html/llms.txt -> nothing',
+	'  put /__kody-anonymous-html/version-1/html/llms.txt 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/plain; charset=utf-8; x-kody-browser-vary=Cookie] t1',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/plain; charset=utf-8; vary=Cookie; x-kody-cache=MISS] t1',
+	'text index hit',
+	'  match /__kody-anonymous-html/version-1/html/llms.txt -> found',
+	'  renders 0; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/plain; charset=utf-8; vary=Cookie; x-kody-cache=HIT] t1',
+	'profile',
+	'  match /__kody-anonymous-html/version-1/html/@someone -> nothing',
+	'  put /__kody-anonymous-html/version-1/html/@someone 200 [cache-control=public, max-age=60; content-type=text/html; charset=utf-8; vary=Accept; x-kody-browser-vary=Cookie, Accept] <!DOCTYPE html><html><body>p1</body></html>',
+	'  renders 1; response 200 [cache-control=public, max-age=60; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>p1</body></html>',
+	'profile hit at 59 s',
+	'  match /__kody-anonymous-html/version-1/html/@someone -> found',
+	'  renders 0; response 200 [cache-control=public, max-age=60; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=HIT] <!DOCTYPE html><html><body>p1</body></html>',
+	'profile expired at 61 s',
+	'  match /__kody-anonymous-html/version-1/html/@someone -> nothing',
+	'  put /__kody-anonymous-html/version-1/html/@someone 200 [cache-control=public, max-age=60; content-type=text/html; charset=utf-8; vary=Accept; x-kody-browser-vary=Cookie, Accept] <!DOCTYPE html><html><body>p3</body></html>',
+	'  renders 1; response 200 [cache-control=public, max-age=60; content-type=text/html; charset=utf-8; vary=Cookie, Accept; x-kody-cache=MISS] <!DOCTYPE html><html><body>p3</body></html>',
+	'route without a policy',
+	'  renders 1; response 200 [cache-control=public, max-age=60, stale-while-revalidate=300; content-type=text/html; charset=utf-8; vary=Cookie, Accept] <!DOCTYPE html><html><body>account</body></html>',
+]
+
+test('with the flag off, every cache call and response is the one main makes', async () => {
+	expect(await transcriptOfFixedRun()).toEqual(transcriptWithoutStaleWindow)
 })

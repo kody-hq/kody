@@ -147,6 +147,17 @@ export const featureFlagDefinitions = [
 		// fields per region, which no usage event stream records.
 	},
 	{
+		key: 'anonymous-html-stale-refresh',
+		removeWhen:
+			'Anonymous marketing pages answer `X-Kody-Cache: STALE` in place of `MISS` for two weeks at 100 percent with no report of an out-of-date page; make the stale window unconditional and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'An anonymous visitor to a marketing page (home, pricing, docs, blog, /community, login, signup, llms.txt) whose cached copy is 60 to 120 seconds old gets that copy at once while one background render replaces it. Off (the default): a copy older than 60 seconds is rendered again while the visitor waits, as before. Profile and package pages are never served stale. Only the global switch and rollout percent apply (the percent selects pages by path; audience and per-user or per-org overrides are ignored). A change takes up to 30 seconds to reach a Worker instance that is serving pages.',
+		// Intentionally no successMetric: judged by the `X-Kody-Cache` response
+		// header of anonymous page loads, which no usage event stream records.
+	},
+	{
 		key: 'demo-indicator',
 		reviewBy: '2027-05-19',
 		defaultEnabled: false,
@@ -293,6 +304,9 @@ export const buildProvidersFlagKey = 'build-providers' satisfies FeatureFlagKey
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
+
+export const anonymousHtmlStaleRefreshFlagKey =
+	'anonymous-html-stale-refresh' satisfies FeatureFlagKey
 
 export const featureFlagKeys: ReadonlyArray<FeatureFlagKey> =
 	featureFlagDefinitions.map((definition) => definition.key)

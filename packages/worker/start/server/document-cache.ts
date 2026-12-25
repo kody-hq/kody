@@ -7,6 +7,7 @@ import { getGlobalStartContext, getRouterInstance } from '@tanstack/react-start'
 import { getStartRequestEnv } from './request-env.ts'
 import { secureNativeResponse } from '../../src/app/native-response-envelope.ts'
 import { serveAnonymousHtmlFromCache } from '../../src/app/anonymous-html-edge-cache.ts'
+import { anonymousHtmlStaleRefreshEnabled } from '../../src/app/anonymous-html-stale-refresh-flag.ts'
 import { deferWork } from '../../src/deferred-work.ts'
 
 export async function serveNativeDocument(
@@ -56,15 +57,19 @@ export async function serveNativeDocument(
 					? undefined
 					: policy,
 			nonce: context.nonce,
-			// A stale copy is replaced by rendering a new request that carries
-			// nothing of this visitor's, through the whole HTTP boundary so it
-			// gets its own request context, nonce and Start event. The deferred
-			// work sink of this request keeps it alive.
-			refresh: async (refreshRequest) => {
-				const { handleRequest } = await import('../http-entry.ts')
-				const response = await handleRequest(refreshRequest, env)
-				await response.body?.cancel()
-			},
+			// Only while the `anonymous-html-stale-refresh` flag is on for this
+			// page; off, the cache stores and serves as it did before the stale
+			// window existed. A stale copy is replaced by rendering a new request
+			// that carries nothing of this visitor's, through the whole HTTP
+			// boundary so it gets its own request context, nonce and Start event.
+			// The deferred work sink of this request keeps it alive.
+			refresh: anonymousHtmlStaleRefreshEnabled(env, request)
+				? async (refreshRequest) => {
+						const { handleRequest } = await import('../http-entry.ts')
+						const response = await handleRequest(refreshRequest, env)
+						await response.body?.cancel()
+					}
+				: undefined,
 		},
 	)
 	// Cloning for cache storage tees the SSR body. Tell Start that the returned

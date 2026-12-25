@@ -184,6 +184,35 @@ To dogfood again after a rollback, set the global row on with
 `rolloutPercent: 0`, which leaves only org overrides on. Judge the pool by the
 `bundle` entry of execute's `serverTiming` for calls with new source.
 
+**`anonymous-html-stale-refresh`** (default **off**). An anonymous marketing
+page whose shared copy is older than 60 seconds is rendered again while the
+visitor waits. On: a copy 60 to 120 seconds old is served at once and one
+background render replaces it
+([anonymous marketing HTML cache](./request-lifecycle.md#anonymous-marketing-html-cache)).
+Profile and package pages are never served stale.
+
+Anonymous pages answer without a database read, so
+`app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row
+only, in the background, at most once every 30 seconds in each isolate, started
+by a document request. Audience and user or org overrides never apply. A rollout
+percent selects pages by path, so a page is in or out for every visitor. Until
+the first read lands, after a failed read, and when the last good read is over 5
+minutes old, it is off.
+
+- Try on some pages:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: true, rolloutPercent: 10 })`.
+- Turn on: the same call without `rolloutPercent`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
+  An isolate that is serving pages stops within 30 seconds. An idle one answers
+  the old way only until the read its next document request starts has landed,
+  and never later than 5 minutes after the switch. From then on a copy older
+  than 60 seconds is a miss, including copies stored while the flag was on.
+
+Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
+`MISS` for visits 60 to 120 seconds after the last one in the same location.
+Watch for `serve-anonymous-html-from-cache-refresh` errors.
+
 ## Success metrics
 
 `successMetric` states in code review what the flag should move:

@@ -1,5 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { afterEach, expect, test, vi } from 'vitest'
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	anonymousHtmlCacheControl,
 	anonymousVisibilityGatedCacheControl,
@@ -333,6 +334,8 @@ function freezeClock() {
 
 afterEach(() => {
 	vi.useRealTimers()
+	// Refreshes one case left running or backing off do not hold slots in the next.
+	resetIsolateState()
 })
 
 /** The background render starts a turn after the stale response is returned. */
@@ -352,7 +355,7 @@ test('a marketing page past its fresh minute is served at once and replaced by o
 	expect(first.age).toBeNull()
 	// The stored copy states the whole lifetime, which is all the Cache API reads.
 	expect((await first.entry())?.headers.get('Cache-Control')).toBe(
-		'public, max-age=360',
+		'public, max-age=120',
 	)
 
 	advance(59)
@@ -470,34 +473,52 @@ test('requests that are not cache-eligible never receive a stale copy and never 
 	expect(still.text).toContain('shared')
 })
 
-test('a stale copy is a miss when no refresh can run, so nothing is served stale without being replaced', async () => {
+test('turning the flag off ends stale serving at once, also for copies stored while it was on', async () => {
 	const advance = freezeClock()
-	const url = `https://test.kody.dev/pricing?norefresh=${crypto.randomUUID()}`
-	await visit(new Request(url), () => htmlFor('marketing', 'v1'))
-	advance(70)
-	const result = await visit(
-		new Request(url),
-		() => htmlFor('marketing', 'v2'),
-		{ refresh: false },
-	)
-	expect(result.lookup).toBe('MISS')
-	expect(result.text).toContain('v2')
+	const url = `https://test.kody.dev/pricing?rollback=${crypto.randomUUID()}`
+	const on = await visit(new Request(url), () => htmlFor('marketing', 'v1'))
+	expect((await on.entry())?.headers.get('X-Kody-Rendered-At')).toBeTruthy()
+	advance(30)
+	// Off: a copy stored for the window is still a hit inside its fresh minute,
+	// delivered with the declared policy and no storage header.
+	const fresh = await visit(new Request(url), neverRendered, { refresh: false })
+	expect(fresh.lookup).toBe('HIT')
+	// Whatever `Age` the Cache API reports passes through; the module adds none.
+	expect(fresh.age).not.toBe('30')
+	expect(fresh.response.headers.get('X-Kody-Rendered-At')).toBeNull()
+	expect(fresh.response.headers.get('X-Kody-Browser-Cache-Control')).toBeNull()
+	advance(40)
+	// Past the minute it is a miss, although the cache still holds it.
+	const off = await visit(new Request(url), () => htmlFor('marketing', 'v2'), {
+		refresh: false,
+	})
+	expect(off.lookup).toBe('MISS')
+	expect(off.text).toContain('v2')
+	expect(off.refreshRequests).toHaveLength(0)
+	// The copy it stored is the plain one from before the window existed.
+	const plain = await off.entry()
+	expect(plain?.headers.get('X-Kody-Rendered-At')).toBeNull()
+	expect(plain?.headers.get('Cache-Control')).toBe(anonymousHtmlCacheControl)
+	// Turned on again, a plain copy is served as it always was: a hit for as
+	// long as the cache returns it, never stale, never refreshed.
+	advance(30)
+	const plainHit = await visit(new Request(url), neverRendered)
+	expect(plainHit.lookup).toBe('HIT')
+	expect(plainHit.text).toContain('v2')
+	expect(plainHit.refreshRequests).toHaveLength(0)
 })
 
-test('a refresh that fails or is not storeable leaves the old copy to expire on its original schedule', async () => {
+test('a refresh that finishes without a storeable page removes the stale copy, and nothing it returned is stored', async () => {
 	silenceExpectedConsoleWarns(['anonymous-html-cache-skip-incomplete'])
-	// A failure names its case through the body it expected.
+	const withStatus = (status: number) => () => {
+		const response = htmlFor('marketing', `status ${status}`)
+		return new Response(response.body, { status, headers: response.headers })
+	}
 	const rejected: Record<string, () => Response> = {
-		throws: () => {
-			throw new Error('render failed')
-		},
-		'server error': () => {
-			const response = htmlFor('marketing', 'error')
-			return new Response(response.body, {
-				status: 500,
-				headers: response.headers,
-			})
-		},
+		'server error': withStatus(500),
+		'bad gateway': withStatus(502),
+		'not found': withStatus(404),
+		forbidden: withStatus(403),
 		redirect: () =>
 			new Response(null, {
 				status: 302,
@@ -525,36 +546,81 @@ test('a refresh that fails or is not storeable leaves the old copy to expire on 
 				},
 			}),
 	}
-	for (const refreshed of Object.values(rejected)) {
+	const outcomes: Record<string, unknown> = {}
+	for (const [name, refreshed] of Object.entries(rejected)) {
 		const advance = freezeClock()
 		const url = `https://test.kody.dev/pricing?rejected=${crypto.randomUUID()}`
-		const visitor = () => new Request(url)
-		const first = await visit(visitor(), () => htmlFor('marketing', 'old'))
-		const renderedAt = (await first.entry())?.headers.get('X-Kody-Rendered-At')
-		expect(renderedAt).toBeTruthy()
-
+		const first = await visit(new Request(url), () =>
+			htmlFor('marketing', 'old'),
+		)
 		advance(70)
-		const stale = await visit(visitor(), refreshed)
-		expect(stale.lookup).toBe('STALE')
-		expect(stale.text).toContain('old')
-		expect(stale.refreshRequests).toHaveLength(1)
+		// The visitor who triggers the refresh still gets the good copy.
+		const stale = await visit(new Request(url), refreshed)
+		// The page may have changed for good, so the old copy is gone and the
+		// next visitor gets a render of their own, as without the window.
 		const kept = await first.entry()
-		expect(kept?.headers.get('X-Kody-Rendered-At')).toBe(renderedAt)
-		await expect(kept?.text()).resolves.toContain('old')
-
-		// Still inside the window: stale again, age counted from the first render.
-		advance(289)
-		const late = await visit(visitor(), refreshed)
-		expect(late.lookup).toBe('STALE')
-		expect(late.age).toBe('359')
-
-		// One second later the window is over, whatever the refreshes did.
-		advance(1)
-		const expired = await visit(visitor(), () => htmlFor('marketing', 'new'))
-		expect(expired.lookup).toBe('MISS')
-		expect(expired.text).toContain('new')
+		const next = await visit(new Request(url), () =>
+			htmlFor('marketing', 'new'),
+		)
+		outcomes[name] = {
+			triggering: [stale.lookup, stale.response.status],
+			servedOldCopy: stale.text.includes('old'),
+			refreshes: stale.refreshRequests.length,
+			copyKept: kept !== undefined,
+			next: next.lookup,
+			nextIsNewRender: next.text.includes('new'),
+		}
 		vi.useRealTimers()
 	}
+	expect(outcomes).toEqual(
+		Object.fromEntries(
+			Object.keys(rejected).map((name) => [
+				name,
+				{
+					triggering: ['STALE', 200],
+					servedOldCopy: true,
+					refreshes: 1,
+					copyKept: false,
+					next: 'MISS',
+					nextIsNewRender: true,
+				},
+			]),
+		),
+	)
+})
+
+test('a refresh that throws leaves the old copy to expire on its original schedule', async () => {
+	const advance = freezeClock()
+	const url = `https://test.kody.dev/pricing?threw=${crypto.randomUUID()}`
+	const failing = () => {
+		throw new Error('render failed')
+	}
+	const first = await visit(new Request(url), () => htmlFor('marketing', 'old'))
+	const renderedAt = (await first.entry())?.headers.get('X-Kody-Rendered-At')
+	expect(renderedAt).toBeTruthy()
+
+	advance(70)
+	const stale = await visit(new Request(url), failing)
+	expect(stale.lookup).toBe('STALE')
+	expect(stale.text).toContain('old')
+	expect(stale.refreshRequests).toHaveLength(1)
+	const kept = await first.entry()
+	expect(kept?.headers.get('X-Kody-Rendered-At')).toBe(renderedAt)
+	await expect(kept?.text()).resolves.toContain('old')
+
+	// Still inside the window: stale again, age counted from the first render.
+	advance(49)
+	const late = await visit(new Request(url), failing)
+	expect(late.lookup).toBe('STALE')
+	expect(late.age).toBe('119')
+
+	// One second later the window is over, whatever the refreshes did.
+	advance(1)
+	const expired = await visit(new Request(url), () =>
+		htmlFor('marketing', 'new'),
+	)
+	expect(expired.lookup).toBe('MISS')
+	expect(expired.text).toContain('new')
 })
 
 test('concurrent requests for one stale copy start one refresh, and a failed one is not retried at once', async () => {
@@ -565,10 +631,12 @@ test('concurrent requests for one stale copy start one refresh, and a failed one
 
 	let renders = 0
 	let finish: (response: Response) => void = () => {}
+	let fail: (error: Error) => void = () => {}
 	const slow = () => {
 		renders += 1
-		return new Promise<Response>((resolve) => {
+		return new Promise<Response>((resolve, reject) => {
 			finish = resolve
+			fail = reject
 		})
 	}
 	const waiting = await Promise.all(
@@ -588,8 +656,7 @@ test('concurrent requests for one stale copy start one refresh, and a failed one
 
 	// It fails: the next requests are still served stale, without a new render
 	// until the short backoff has passed.
-	const failed = htmlFor('marketing', 'failed')
-	finish(new Response(failed.body, { status: 500, headers: failed.headers }))
+	fail(new Error('render failed'))
 	await Promise.all([...waiting, during].map((result) => result.settled))
 	const backedOff = await visit(new Request(url), slow, { settle: false })
 	expect(backedOff.lookup).toBe('STALE')
@@ -638,8 +705,6 @@ test('a refresh that never settles is given up on, and slow refreshes across pag
 	expect(again.lookup).toBe('STALE')
 	await renderStarted()
 	expect(renders).toBe(9)
-	// Let later tests in this file start refreshes again.
-	advance(31)
 })
 
 test('a new deploy never serves the previous build stale', async () => {
@@ -695,14 +760,14 @@ test('downstream never receives a longer lifetime than the render declared', asy
 		anonymousHtmlCacheControl,
 	)
 	expect(hit.age).toBe('30')
-	advance(100)
+	advance(50)
 	const head = await visit(new Request(url, { method: 'HEAD' }), () =>
 		text('index v2'),
 	)
 	expect(head.lookup).toBe('STALE')
 	expect(head.text).toBe('')
 	expect(head.response.headers.get('Cache-Control')).toBe('private, no-store')
-	expect(head.age).toBe('130')
+	expect(head.age).toBe('80')
 	// The HEAD request's refresh is a GET, so the copy is replaced.
 	expect(head.refreshRequests.map((request) => request.method)).toEqual(['GET'])
 	const next = await visit(new Request(url), neverRendered)
@@ -722,7 +787,7 @@ test('downstream never receives a longer lifetime than the render declared', asy
 	const rendered = await visit(new Request(htmlUrl), withNonce)
 	advance(30)
 	const htmlHit = await visit(new Request(htmlUrl), neverRendered)
-	advance(100)
+	advance(50)
 	const htmlStale = await visit(new Request(htmlUrl), withNonce)
 	expect(htmlStale.lookup).toBe('STALE')
 	for (const result of [rendered, htmlHit, htmlStale]) {
@@ -732,4 +797,68 @@ test('downstream never receives a longer lifetime than the render declared', asy
 	}
 	// A stale delivery still gets a nonce of its own.
 	expect(htmlStale.text).not.toContain('nonce="n0"')
+})
+
+test('range and conditional requests get the whole copy, and each query string has its own', async () => {
+	const advance = freezeClock()
+	const id = crypto.randomUUID()
+	const url = `https://test.kody.dev/pricing?plan=team&case=${id}`
+	await visit(new Request(url), () => htmlFor('marketing', 'team v1'))
+	const partial = () =>
+		new Request(url, {
+			headers: {
+				Range: 'bytes=0-9',
+				'If-None-Match': '"anything"',
+				'If-Modified-Since': 'Mon, 01 Jun 2026 00:00:00 GMT',
+			},
+		})
+	advance(30)
+	const hit = await visit(partial(), neverRendered)
+	expect(hit.lookup).toBe('HIT')
+	expect(hit.response.status).toBe(200)
+	expect(hit.text).toContain('team v1')
+	expect(hit.response.headers.get('Content-Range')).toBeNull()
+
+	advance(40)
+	const stale = await visit(partial(), () => htmlFor('marketing', 'team v2'))
+	expect(stale.lookup).toBe('STALE')
+	expect(stale.response.status).toBe(200)
+	expect(stale.text).toContain('team v1')
+	expect(stale.response.headers.get('Content-Range')).toBeNull()
+	// The refresh asks for the whole page at the same query string.
+	expect(stale.refreshRequests.map((request) => request.url)).toEqual([url])
+	expect([...stale.refreshRequests[0]!.headers.keys()]).toEqual(['accept'])
+
+	// Another query string is another page: it never gets this stale copy.
+	const otherUrl = `https://test.kody.dev/pricing?plan=free&case=${id}`
+	const other = await visit(new Request(otherUrl), () =>
+		htmlFor('marketing', 'free'),
+	)
+	expect(other.lookup).toBe('MISS')
+	expect(other.text).toContain('free')
+	expect(other.refreshRequests).toHaveLength(0)
+})
+
+test('an isolate never tracks more than a fixed number of pages whose refresh failed', async () => {
+	const advance = freezeClock()
+	const id = crypto.randomUUID()
+	const urls = Array.from(
+		{ length: 260 },
+		(_, index) => `https://test.kody.dev/pricing?marks=${id}-${index}`,
+	)
+	for (const url of urls) {
+		await visit(new Request(url), () => htmlFor('marketing', 'old'))
+	}
+	advance(70)
+	let renders = 0
+	for (const url of urls) {
+		const result = await visit(new Request(url), () => {
+			renders += 1
+			throw new Error('render failed')
+		})
+		expect(result.lookup).toBe('STALE')
+	}
+	// Each failure is remembered for its short backoff; past the cap a stale
+	// copy is still served, without a render, until a slot frees.
+	expect(renders).toBe(256)
 })
