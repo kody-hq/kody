@@ -2558,7 +2558,10 @@ export function FilesPage({
 														)}
 												</>
 											)}
-											<span css={{ flex: 1 }} />
+											<span
+												css={{ flex: 1 }}
+												data-toolbar-break={isDirectory ? undefined : ''}
+											/>
 											{collaboration && (
 												<div
 													data-collaboration-toolbar=""
