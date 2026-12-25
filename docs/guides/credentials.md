@@ -393,10 +393,10 @@ For vault-backed Keys see
 
 ### OAuth
 
-Choose a service at [Connect an account](/connect/oauth). A built-in app handles
-client registration. See [OAuth setup](./oauth.md) for team apps and custom
-permissions. Use `credential(key).fetch` with the saved connection. Bearer auth
-is fixed. A 401 triggers one refresh/retry.
+Follow [OAuth setup](./oauth.md) to connect an account through a built-in app, a
+team app or your own app. A built-in app handles client registration. Use
+`credential(key).fetch` with the saved connection. Bearer auth is fixed. A 401
+triggers one refresh/retry.
 
 ### MCP server
 

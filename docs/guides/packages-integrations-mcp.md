@@ -30,12 +30,14 @@ integration or an MCP connection.
 
 ## Connect a hosted MCP server
 
-Open [Integrations](/account/integrations) and find **Tools hosted by
-providers**. Select a provider or follow a link below. The links open your
-personal workspace. To connect tools for a team, select its workspace in the
-workspace switcher. Check the workspace in the heading, the server address and
-the permissions before you choose **Add server**. These connections use the
-provider’s sign-in page. You don’t need a bearer token or a developer account.
+For a team, choose the team workspace first. Open **Integrations** in that
+workspace and select a service under **Tools hosted by providers**. For your
+personal workspace, open [Integrations](/account/integrations) or use a provider
+link below. Switching workspaces during setup clears the provider details.
+
+Check the workspace in the heading, the server address and the permissions
+before you choose **Add server**. Sign in on the provider’s page. You don’t need
+a bearer token or a developer account.
 
 By default, tools are available to packages and agents in this workspace. To
 limit access, choose specific packages under **Usage** and save before you

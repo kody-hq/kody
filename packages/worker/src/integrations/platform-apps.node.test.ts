@@ -80,6 +80,31 @@ test('a partial save cannot overwrite a concurrent policy change in the same mil
 	).resolves.toMatchObject({ tokenOptions, label: 'Retry' })
 })
 
+test.each([
+	['client_secret_encrypted', 'replacement-ciphertext'],
+	['token_url', 'https://example.com/changed'],
+	['default_scopes_json', '[]'],
+	['description', 'New description'],
+	['enabled', 0],
+] as const)(
+	'a concurrent edit to %s survives a save with the same timestamp',
+	async (column, value) => {
+		const { sqlite, upsert } = createHarness()
+		await upsert(baseGithubApp)
+		const stale = upsert({ ...coreGithubApp, label: 'Stale' })
+		sqlite
+			.prepare(`UPDATE platform_oauth_apps SET ${column} = ? WHERE slug = ?`)
+			.run(value, coreGithubApp.slug)
+		await expect(stale).rejects.toThrow('changed while saving')
+		expect(
+			sqlite.prepare('SELECT * FROM platform_oauth_apps').get(),
+		).toMatchObject({
+			[column]: value,
+			label: null,
+		})
+	},
+)
+
 test('a stale registration save cannot recreate a deleted app or overwrite a concurrent create', async () => {
 	const { sqlite, upsert } = createHarness()
 	await upsert(baseGithubApp)

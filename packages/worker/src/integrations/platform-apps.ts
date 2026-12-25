@@ -123,14 +123,36 @@ export type PlatformOauthAppRow = {
 	updated_at: string
 }
 
-const platformAppSelectColumns = `
-	slug, provider, label, description, client_id, client_secret_encrypted,
-	token_url, authorize_url, device_authorization_url, api_base_url, flow,
-	use_pkce, token_exchange_style, scope_separator, extra_authorize_params_json,
-	allowed_scopes_json, default_scopes_json, required_hosts_json,
-	auth_failure_detection_json, token_options_json, enabled,
-	visibility, logo_key, logo_content_type, created_at, updated_at
-`
+const platformAppColumns = [
+	'slug',
+	'provider',
+	'label',
+	'description',
+	'client_id',
+	'client_secret_encrypted',
+	'token_url',
+	'authorize_url',
+	'device_authorization_url',
+	'api_base_url',
+	'flow',
+	'use_pkce',
+	'token_exchange_style',
+	'scope_separator',
+	'extra_authorize_params_json',
+	'allowed_scopes_json',
+	'default_scopes_json',
+	'required_hosts_json',
+	'auth_failure_detection_json',
+	'token_options_json',
+	'enabled',
+	'visibility',
+	'logo_key',
+	'logo_content_type',
+	'created_at',
+	'updated_at',
+] as const satisfies ReadonlyArray<keyof PlatformOauthAppRow>
+const platformAppSelectColumns = platformAppColumns.join(', ')
+const snapshotPlaceholders = platformAppColumns.map(() => '?').join(', ')
 
 const discoverableWhereClause = `enabled = 1 AND visibility = 'published'`
 
@@ -426,9 +448,8 @@ export async function upsertPlatformOauthApp(input: {
 				: input.app.usePkce
 					? 1
 					: 0
-	// Validate and save the same snapshot. A missing row has a null revision,
-	// so a stale update cannot recreate a renamed/deleted app. Compare the
-	// policy too, even when two saves have the same millisecond timestamp.
+	// Compare the entire row with null-safe IS. Two edits can share a timestamp.
+	// An absent row matches only an all-null snapshot since slug is non-null.
 	const write = await input.db
 		.prepare(
 			`INSERT INTO platform_oauth_apps (
@@ -441,7 +462,8 @@ export async function upsertPlatformOauthApp(input: {
 				enabled, visibility,
 				created_at, updated_at
 			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-			WHERE (SELECT updated_at FROM platform_oauth_apps WHERE slug = ?) IS ?
+			WHERE (SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
+				IS (${snapshotPlaceholders})
 			ON CONFLICT(slug)
 			DO UPDATE SET
 				provider = excluded.provider,
@@ -465,8 +487,7 @@ export async function upsertPlatformOauthApp(input: {
 				token_options_json = excluded.token_options_json,
 				enabled = excluded.enabled,
 				visibility = excluded.visibility,
-				updated_at = excluded.updated_at
-			WHERE platform_oauth_apps.token_options_json IS ?`,
+				updated_at = excluded.updated_at`,
 		)
 		.bind(
 			slug,
@@ -508,8 +529,7 @@ export async function upsertPlatformOauthApp(input: {
 			existing?.created_at ?? now,
 			now,
 			slug,
-			existing?.updated_at ?? null,
-			existing?.token_options_json ?? null,
+			...platformAppColumns.map((column) => existing?.[column] ?? null),
 		)
 		.run()
 	if (!write.meta.changes) {

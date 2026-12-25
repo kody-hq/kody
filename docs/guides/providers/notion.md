@@ -20,9 +20,10 @@ inherit access. Return to Kody and [verify the connection](#verify).
 If you see **Reconnect**, check the account before continuing. To keep that
 connection and add a new one, [use an unused connection name](../oauth.md).
 
-The built-in link works when Kody has published and enabled the Notion app. If
-you see a form for a client ID, use an internal connection token (Lane A) or
-your own public OAuth connection (Lane B) below.
+The built-in link requires a published, enabled Notion app. If Kody says “Kody
+does not have enough OAuth configuration” or asks for a client ID, use an
+internal connection token (Lane A) or your own public OAuth connection (Lane B)
+below.
 
 To change which pages you share, open [Connect an account](/connect/oauth) and
 reconnect the existing Notion account. The steps below are for creating a

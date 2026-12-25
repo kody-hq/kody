@@ -404,6 +404,7 @@ export async function disconnectIntegrationConnection(input: {
 		upstream: { outcome: 'failed' as const, status: null },
 	}
 	if (!env.SECRET_STORE_KEY) return failed
+	let stage = 'client secret lookup'
 	try {
 		const keyed = { SECRET_STORE_KEY: env.SECRET_STORE_KEY }
 		const clientSecret = await getPlatformOauthAppClientSecret({
@@ -413,6 +414,7 @@ export async function disconnectIntegrationConnection(input: {
 			expectedApp: app,
 		})
 		if (!clientSecret) return failed
+		stage = 'token decryption'
 		const context = userIntegrationCredentialContext(
 			ownerIdFromStored(userId),
 			name,
@@ -420,6 +422,7 @@ export async function disconnectIntegrationConnection(input: {
 		const token = removed.refreshTokenEncrypted
 			? await decryptUserOauthRefreshToken(keyed, ciphertext, context)
 			: await decryptUserOauthAccessToken(keyed, ciphertext, context)
+		stage = 'revocation request'
 		const upstream = await revokePlatformToken({
 			app,
 			clientSecret,
@@ -440,10 +443,22 @@ export async function disconnectIntegrationConnection(input: {
 			}
 		}
 		return { deleted: true, upstream }
-	} catch {
+	} catch (error) {
+		// Provider and crypto errors can echo credentials. Log only known kinds.
+		const kind =
+			error instanceof Error &&
+			[
+				'AbortError',
+				'TimeoutError',
+				'TypeError',
+				'OperationError',
+				'DataError',
+			].includes(error.name)
+				? error.name
+				: 'unknown error'
 		reportHandledError(
 			'platform-disconnect',
-			'Unable to revoke the removed grant',
+			`Failed during ${stage} (${kind}). The provider grant may still be active.`,
 		)
 		return failed
 	}

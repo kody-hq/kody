@@ -387,6 +387,21 @@ test.each([307, 503, new Error('offline')])(
 	},
 )
 
+test('a failed disconnect reports the upstream risk and cause without logging provider text', async () => {
+	const { args, connections } = await setup({
+		status: new DOMException('fixture-refresh-newsletter', 'TimeoutError'),
+	})
+	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	expect(await deleteIntegration(args)).toBe(true)
+	expect(connections()).toEqual([])
+	const log = info.mock.calls.flat().join('\n')
+	expect(log).toContain('platform-disconnect')
+	expect(log).toContain('revocation request')
+	expect(log).toContain('TimeoutError')
+	expect(log).toContain('provider grant may still be active')
+	expect(log).not.toContain('fixture-')
+})
+
 test('a new revocation path cannot receive a stale disconnect', async () => {
 	const { sqlite, calls, args, connections } = await setup()
 	const existing = await getJoinedIntegration(args)
