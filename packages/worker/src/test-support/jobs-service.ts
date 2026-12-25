@@ -262,7 +262,8 @@ export function createDatabase(
 							if (
 								query.includes(
 									'FROM committed_org_transfer_artifact_publications',
-								)
+								) &&
+								!query.includes('FROM entity_sources')
 							) {
 								return null
 							}
@@ -399,7 +400,7 @@ export function createDatabase(
 										row['id'] === params[0] && row['user_id'] === params[1],
 								) as T | null
 							}
-							if (query.includes('SELECT * FROM entity_sources WHERE id = ?')) {
+							if (query.includes('FROM entity_sources WHERE id = ?')) {
 								return selectOne(
 									'entity_sources',
 									(row) => row['id'] === params[0],

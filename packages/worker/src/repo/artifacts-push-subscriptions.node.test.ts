@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
+import { emptyArtifactPublicationsViewSql } from './entity-sources-test-schema.ts'
 import { insertEntitySource } from './entity-sources.ts'
 import {
 	ensureArtifactsRepoPushSubscription,
@@ -69,6 +70,7 @@ function subscriptionRecord(id: string, destinationQueueId = queueId) {
 
 function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(emptyArtifactPublicationsViewSql)
 	sqlite.exec(`
 		CREATE TABLE entity_sources (
 			id TEXT PRIMARY KEY,

@@ -11,7 +11,10 @@ import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/publish
 import type * as EntitySources from './entity-sources.ts'
 import type * as Follows from '#worker/follow/notify.ts'
 import type * as IdentityIcon from './identity-icon.ts'
-import { entitySourcesTableSql } from './entity-sources-test-schema.ts'
+import {
+	emptyArtifactPublicationsViewSql,
+	entitySourcesTableSql,
+} from './entity-sources-test-schema.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
@@ -449,6 +452,7 @@ test.each(['local build', 'tracked assets'] as const)(
 		setupPublish()
 		using sqlite = new DatabaseSync(':memory:')
 		sqlite.exec(entitySourcesTableSql)
+		sqlite.exec(emptyArtifactPublicationsViewSql)
 		sqlite.exec(`
 		INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,
