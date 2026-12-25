@@ -47,6 +47,7 @@ import {
 } from '../components/use-file-browser-preferences.ts'
 import {
 	WorkspaceEmptyFolder,
+	WorkspaceEmptyFolderActions,
 	WorkspaceEmptyPreview,
 	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
@@ -4150,6 +4151,18 @@ function WorkspaceHome({
 					)
 			: visible
 
+	const emptyFolder = (
+		<WorkspaceEmptyFolder
+			actions={
+				!repoBrowser && canCreate(creationParent) ? (
+					<WorkspaceEmptyFolderActions
+						newPageHref={workspaceNewPageHref(orgSlug, creationParent)}
+						onUpload={onUpload}
+					/>
+				) : undefined
+			}
+		/>
+	)
 	const href =
 		repoBrowser?.href ?? ((id: string) => `/@${orgSlug}/-/files?file=${id}`)
 	const [tableToolbar, setTableToolbar] = useState<HTMLDivElement | null>(null)
@@ -4371,6 +4384,7 @@ function WorkspaceHome({
 							setColumnParent(id)
 							onDestinationChange?.(id)
 						}}
+						emptyFolder={emptyFolder}
 						emptyPreview={
 							repoBrowser ? undefined : (
 								<WorkspaceEmptyPreview
@@ -4406,6 +4420,7 @@ function WorkspaceHome({
 				) : view === 'gallery' ? (
 					<WorkspaceGallery
 						itemHref={repoBrowser?.href}
+						emptyFolder={emptyFolder}
 						files={galleryFiles}
 						orgSlug={orgSlug}
 						activeId={galleryActiveId}
@@ -4440,6 +4455,7 @@ function WorkspaceHome({
 				) : view === 'icons' ? (
 					<WorkspaceIconGrid
 						itemHref={repoBrowser?.href}
+						emptyFolder={emptyFolder}
 						thumbnailSize={thumbnailSize}
 						pointerHover={pointerHover}
 						includePackages={
@@ -4620,7 +4636,7 @@ function WorkspaceHome({
 							search || tableState.globalFilter ? (
 								<WorkspaceFileStatus message="No matching files." />
 							) : (
-								<WorkspaceEmptyFolder />
+								emptyFolder
 							)
 						}
 					/>

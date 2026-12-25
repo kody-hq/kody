@@ -102,7 +102,7 @@ test.beforeAll(async () => {
 	script = result.outputFiles[0]!.text
 })
 
-async function openWorkspace(page: Page, query: string) {
+async function openWorkspace(page: Page, query: string, withExplorer = true) {
 	await page.route('https://files.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -115,7 +115,10 @@ async function openWorkspace(page: Page, query: string) {
 	)
 	await page.goto(`https://files.test/?${query}`)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
-	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
+	if (withExplorer)
+		await expect(
+			explorer.locator('[data-workspace-item]').first(),
+		).toBeAttached()
 	return {
 		explorer,
 		rows: explorer.locator('[data-workspace-item]'),
@@ -274,4 +277,24 @@ test('an ordinary workspace renders every row', async ({ page }) => {
 	const { explorer, rows } = await openWorkspace(page, 'files=300&open=item-1')
 	await expect(rows).toHaveCount(300)
 	await expect(explorer.getByRole('list')).toHaveCount(0)
+})
+
+test('an empty folder offers a new page and an upload into that folder', async ({
+	page,
+}, testInfo) => {
+	// An open folder shows the browser, without the explorer.
+	await openWorkspace(page, 'files=1&open=item-0', false)
+	const empty = page.getByRole('region', { name: 'Preview Folder 00000' })
+	await expect(empty.getByRole('link', { name: 'New page' })).toHaveAttribute(
+		'href',
+		/[?&]parent=item-0(&|$)/,
+	)
+	const upload = testInfo.outputPath('first.txt')
+	await writeFile(upload, 'first')
+	const chooser = page.waitForEvent('filechooser')
+	await empty.getByRole('button', { name: 'Upload files' }).click()
+	await (await chooser).setFiles(upload)
+	await expect(page.getByRole('region', { name: 'Uploads' })).toContainText(
+		'Folder 00000',
+	)
 })
