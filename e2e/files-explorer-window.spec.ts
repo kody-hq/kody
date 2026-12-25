@@ -136,6 +136,17 @@ async function openWorkspace(page: Page, query: string) {
 	}
 }
 
+test('the Files browser links to Trash while the explorer is hidden', async ({
+	page,
+}) => {
+	await openPage(page, 'files=40')
+	const trash = page
+		.getByRole('region', { name: 'Document' })
+		.getByRole('link', { name: 'Trash', exact: true })
+	await expect(trash).toBeVisible()
+	await expect(trash).toHaveAttribute('href', '/@acme/-/files?trash=1')
+})
+
 test('a large workspace renders a window of rows and keeps the open file, focus, and keyboard order', async ({
 	page,
 }) => {
