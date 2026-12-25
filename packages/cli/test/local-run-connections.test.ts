@@ -128,6 +128,24 @@ test('capability calls and the finish report reuse the connections a local run a
 	})
 })
 
+test('a warning callback that throws does not end the run', async () => {
+	const result = await withLocalExecuteRunRecord(
+		{
+			apiUrl: 'https://api.kody.test',
+			token,
+			fetchFn: async () => new Response(null, { status: 500 }),
+			onWarning: () => {
+				throw new Error('warning failed')
+			},
+		},
+		async () => {
+			await sleep(20)
+			return ok
+		},
+	)
+	assert.equal(result, ok)
+})
+
 test('the finish report is sent once on a new connection after the server closed the idle ones', async () => {
 	await withKodyServer(async ({ apiUrl, seen }) => {
 		const warnings: Array<string> = []
@@ -151,7 +169,8 @@ test('the finish report is sent once on a new connection after the server closed
 test('the shared sender gunzips only when the caller asked for gzip', async () => {
 	const packed = gzipSync('packed')
 	const server = createServer((_request, response) => {
-		response.writeHead(200, { 'content-encoding': 'gzip' }).end(packed)
+		// Content codings are case-insensitive.
+		response.writeHead(200, { 'content-encoding': 'GZip' }).end(packed)
 	})
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`

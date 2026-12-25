@@ -93,9 +93,13 @@ export async function withLocalExecuteRunRecord<T extends ToolCallResult>(
 	const warn = (error: unknown) => {
 		if (warned) return
 		warned = true
-		client.onWarning?.(
-			`Could not report this local run to Kody Activity (${error instanceof Error ? error.message : String(error)}). The run is unaffected.`,
-		)
+		try {
+			client.onWarning?.(
+				`Could not report this local run to Kody Activity (${error instanceof Error ? error.message : String(error)}). The run is unaffected.`,
+			)
+		} catch {
+			// The warning is as optional as the report it is about.
+		}
 	}
 	let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 	let heartbeatInFlight = false

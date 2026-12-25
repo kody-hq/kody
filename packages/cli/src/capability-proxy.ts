@@ -241,7 +241,7 @@ export function createCapabilityProxyFetch(
 						const received = Buffer.concat(chunks)
 						if (
 							headers.has('accept-encoding') &&
-							response.headers['content-encoding'] === 'gzip'
+							response.headers['content-encoding']?.toLowerCase() === 'gzip'
 						) {
 							gunzipBody(received).then(settle, reject)
 						} else {

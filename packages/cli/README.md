@@ -542,7 +542,8 @@ The default API origin is `https://api.kody.codes`; override with `--api-url` or
 `KODY_API_URL`. Use the API host, not the app host, for a PR preview. The CLI
 sends the bearer only over HTTPS or localhost HTTP. Set
 `KODY_CAPABILITY_PROXY_TIMEOUT_MS` to override the seven-minute connection idle
-timeout. Use `--use-env-proxy` or `NODE_USE_ENV_PROXY=1` to honor `HTTP_PROXY`,
+timeout, which also covers the package download before a local run. Use
+`--use-env-proxy` or `NODE_USE_ENV_PROXY=1` to honor `HTTP_PROXY`,
 `HTTPS_PROXY`, and `NO_PROXY` on a supported Node version. Outbound sandbox
 fetch allows only public addresses unless you pass `--allow-private-network`;
 that flag does not change the CapabilityProxy bridge.
