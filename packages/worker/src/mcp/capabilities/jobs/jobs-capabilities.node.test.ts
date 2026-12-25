@@ -394,6 +394,7 @@ test('jobRunNow returns the execution result with wait: true', async () => {
 			],
 		}),
 		execution: { ok: true, result: { ok: true }, logs: ['ran job'] },
+		recordWarning: 'The job record may be out of date.',
 	})
 
 	const successResult = await jobRunNowCapability.handler(
@@ -433,6 +434,7 @@ test('jobRunNow returns the execution result with wait: true', async () => {
 			run_history: [],
 		},
 		execution: { ok: true, result: { ok: true }, logs: ['ran job'] },
+		record_warning: 'The job record may be out of date.',
 	})
 })
 

@@ -1532,6 +1532,9 @@ async function runRepoBackedJob(input: {
 	})
 }
 
+const staleJobRecordWarning =
+	'Kody could not update or re-read the job record after this run, so its last run and next run time may be out of date. The run result is correct; do not run the job again to fix the record.'
+
 /**
  * Run a job immediately for a signed-in clicker.
  *
@@ -1634,40 +1637,59 @@ export async function runJobNow(input: {
 					},
 				)
 			}
-			const updated = applyExecutionOutcome(row.record, outcome, {
-				nextRunAt: computeNextRunAt({
-					schedule: row.record.schedule,
+			// The run is over, so nothing below may hide its result: a caller that
+			// sees an error runs the job again and repeats its side effects. Run now
+			// holds no claim, so a lost outcome write leaves the job due at its old
+			// time. The surrounding account lease still fails a run that lost it.
+			let saved = row.record
+			let recordWarning: string | undefined
+			try {
+				const updated = applyExecutionOutcome(row.record, outcome, {
+					nextRunAt: computeNextRunAt({
+						schedule: row.record.schedule,
+						timezone: row.record.timezone,
+						from: outcome.finishedAt,
+					}),
+				})
+				// Outcome only: the run can take minutes, and saving the row read
+				// before it would undo a turn-off, edit, or publish made meanwhile.
+				// Deferred execution-context runs advance nextRunAt immediately while
+				// preserving lastRunStatus/lastRunAt for terminal context settlement.
+				await jobsData(input.env).recordJobRunNowOutcome({
+					userId: input.userId,
+					jobId: input.jobId,
+					lastRunAt: outcome.finishedAt,
+					lastRunStatus: updated.lastRunStatus,
+					updatedAt: updated.updatedAt,
+					nextRunAt: updated.nextRunAt,
+					scheduleJson: JSON.stringify(row.record.schedule),
 					timezone: row.record.timezone,
-					from: outcome.finishedAt,
-				}),
-			})
-			// Outcome only: the run can take minutes, and saving the row read
-			// before it would undo a turn-off, edit, or publish made meanwhile.
-			// Deferred execution-context runs advance nextRunAt immediately while
-			// preserving lastRunStatus/lastRunAt for terminal context settlement.
-			await jobsData(input.env).recordJobRunNowOutcome({
-				userId: input.userId,
-				jobId: input.jobId,
-				lastRunAt: outcome.finishedAt,
-				lastRunStatus: updated.lastRunStatus,
-				updatedAt: updated.updatedAt,
-				nextRunAt: updated.nextRunAt,
-				scheduleJson: JSON.stringify(row.record.schedule),
-				timezone: row.record.timezone,
-				...(deferred ? { preserveLastRun: true } : {}),
-			})
-			const current = await jobsData(input.env).getJobById({
-				userId: input.userId,
-				jobId: input.jobId,
-			})
+					...(deferred ? { preserveLastRun: true } : {}),
+				})
+				saved = updated
+			} catch (error) {
+				reportHandledError('run-job-now-record-outcome', error)
+				recordWarning = staleJobRecordWarning
+			}
+			try {
+				const current = await jobsData(input.env).getJobById({
+					userId: input.userId,
+					jobId: input.jobId,
+				})
+				if (current) saved = current.record
+			} catch (error) {
+				reportHandledError('run-job-now-read-job', error)
+				recordWarning = staleJobRecordWarning
+			}
 			const job = await hydrateJobViewFromRunLog({
 				env: input.env,
 				userId: input.userId,
-				job: toJobView(current?.record ?? updated),
+				job: toJobView(saved),
 			})
 			return {
 				job,
 				execution: outcome.execution,
+				...(recordWarning ? { recordWarning } : {}),
 			}
 		},
 	})
