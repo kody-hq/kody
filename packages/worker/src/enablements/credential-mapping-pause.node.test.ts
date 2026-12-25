@@ -3,6 +3,10 @@ import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/pac
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import {
+	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
 	dailyTarget as daily,
 	mappingFixtureNeeds,
 	setupPackageCredentialMappingFixture,
@@ -305,4 +309,203 @@ test('a paused enablement whose cause moved to another need names the new one', 
 		paused_resource_id: 'mail',
 		paused_credential_id: prod,
 	})
+})
+
+const gateReads = {
+	enabler: /SELECT stable_user_id, username FROM users/,
+	binding: /FROM org_memberships m/,
+	picks: /SELECT need_key, credential_ids_json FROM credential_mappings/,
+	package: /FROM saved_packages/,
+	usable: /'oauth' AS kind/,
+	mappings: /SELECT \* FROM credential_mappings/,
+}
+type GateRead = keyof typeof gateReads
+
+/** Holds the first read matching each name until the test settles it. */
+function holdReads(db: D1Database, names: ReadonlyArray<GateRead>) {
+	const started: Array<GateRead> = []
+	const held = Object.fromEntries(
+		names.map((name) => [name, Promise.withResolvers<void>()]),
+	) as Record<GateRead, PromiseWithResolvers<void>>
+	const prepare = db.prepare.bind(db)
+	vi.spyOn(db, 'prepare').mockImplementation((query) => {
+		const sql = query.replace(/\s+/g, ' ')
+		const hold = async () => {
+			const name = names.find(
+				(name) => !started.includes(name) && gateReads[name].test(sql),
+			)
+			if (!name) return
+			started.push(name)
+			await held[name].promise
+		}
+		const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+			({
+				...statement,
+				bind: (...params: Array<unknown>) => wrap(statement.bind(...params)),
+				first: async () => {
+					await hold()
+					return await statement.first()
+				},
+				all: async () => {
+					await hold()
+					return await statement.all()
+				},
+			}) as D1PreparedStatement
+		return wrap(prepare(query))
+	})
+	return { started, held }
+}
+
+const overlappingReads: Array<[GateRead, GateRead]> = [
+	['enabler', 'binding'],
+	['picks', 'package'],
+	['usable', 'mappings'],
+]
+
+async function setupExecutorNeed() {
+	const t = await setup()
+	await t.storeKey('team-slack', 'slack')
+	await t.apply('bea', 'owner', [
+		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
+	])
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
+		mappingFixtureNeeds
+			.filter((need) => need.key === 'chat')
+			.map((need) => ({ ...need, supplier: 'executor', required: true })),
+	)
+	return t
+}
+
+test.each(overlappingReads)(
+	'the gate reads %s and %s at the same time',
+	async (first, second) => {
+		const t = await setupExecutorNeed()
+		const { started, held } = holdReads(t.db, [first, second])
+		const plan = t.plan()
+		await vi.waitFor(() =>
+			expect(started.toSorted()).toEqual([first, second].toSorted()),
+		)
+		held[second].resolve()
+		held[first].resolve()
+		expect((await plan).runs).toHaveLength(1)
+	},
+)
+
+test.each(
+	overlappingReads.flatMap(([first, second]) => [
+		[first, second],
+		[second, first],
+	]),
+)(
+	'a failed %s read rejects the plan without pausing, even when %s fails later',
+	async (failing, other) => {
+		const t = await setupExecutorNeed()
+		const { started, held } = holdReads(t.db, [failing, other])
+		const plan = t.plan()
+		await vi.waitFor(() => expect(started).toHaveLength(2))
+		held[failing].reject(new Error(`${failing} read failed`))
+		await expect(plan).rejects.toThrow(`${failing} read failed`)
+		// Vitest fails the run if nothing handles this second rejection.
+		held[other].reject(new Error(`${other} read failed`))
+		await new Promise((resolve) => setImmediate(resolve))
+		expect(await t.readEnablement()).toMatchObject({
+			state: 'on',
+			paused_reason: null,
+		})
+	},
+)
+
+test('an enabler whose account is gone pauses with org_access while their membership row remains', async () => {
+	const t = await setupExecutorNeed()
+	await t.db
+		.prepare(`UPDATE users SET suspended_at = ? WHERE stable_user_id = ?`)
+		.bind('2026-10-13T01:00:00.000Z', t.people.bea.stableUserId)
+		.run()
+	const plan = await t.plan()
+	expect(plan.runs).toEqual([])
+	expect(plan.skipped.map((skip) => skip.reason)).toEqual(['paused'])
+	expect(await t.readEnablement()).toMatchObject({
+		state: 'paused',
+		paused_reason: 'org_access',
+	})
+})
+
+test('missing stored needs reject before the manifest is read, and a change during the manifest read stops the run', async () => {
+	const t = await setup()
+	await t.apply('bea', 'owner', [
+		{ target: daily, needKey: 'chat', credentials: [] },
+	])
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockRestore()
+	const published = {
+		sourceId: t.savedPackage.sourceId,
+		publishedCommit: 'commit-1',
+	}
+	await t.db
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+				published_commit, manifest_path, source_root, created_at, updated_at)
+			VALUES (?, ?, 'package', ?, 'repo-1', ?, 'package.json', '/', ?, ?)`,
+		)
+		.bind(
+			published.sourceId,
+			t.acmeId,
+			t.savedPackage.id,
+			published.publishedCommit,
+			'2026-10-13T00:00:00.000Z',
+			'2026-10-13T00:00:00.000Z',
+		)
+		.run()
+	const kv = t.env.BUNDLE_ARTIFACTS_KV
+	const manifestKey = buildPublishedSourceManifestSnapshotKvKey(published)
+	await kv.put(
+		manifestKey,
+		JSON.stringify({
+			version: 1,
+			...published,
+			manifestPath: 'package.json',
+			manifestContent: JSON.stringify({
+				name: '@acme/digest',
+				exports: { '.': './index.ts' },
+				kody: { id: 'digest', description: 'digest' },
+			}),
+			createdAt: '2026-10-13T00:00:00.000Z',
+		}),
+	)
+	const get = kv.get.bind(kv) as (key: string, type: 'text') => Promise<unknown>
+	let manifestReads = 0
+	let onManifestRead = async () => {}
+	vi.spyOn(kv, 'get').mockImplementation((async (key: string, type: 'text') => {
+		if (key === manifestKey) {
+			manifestReads += 1
+			await onManifestRead()
+		}
+		return await get(key, type)
+	}) as unknown as typeof kv.get)
+
+	await expect(t.plan()).rejects.toThrow('credential needs are missing')
+	expect(manifestReads).toBe(0)
+	expect((await t.readEnablement())?.state).toBe('on')
+
+	await kv.put(
+		buildPublishedCredentialNeedsKvKey(published),
+		JSON.stringify(mappingFixtureNeeds),
+	)
+	expect((await t.plan()).runs).toHaveLength(1)
+	expect(manifestReads).toBe(1)
+
+	// The manifest is the last read before the final re-list, which must see
+	// a change made while it was loading.
+	onManifestRead = async () => {
+		await t.db
+			.prepare(
+				`UPDATE enablements SET state = 'off', revision = revision + 1
+				WHERE package_id = ?`,
+			)
+			.bind(t.savedPackage.id)
+			.run()
+	}
+	const plan = await t.plan()
+	expect(plan.runs).toEqual([])
+	expect(plan.skipped.map((skip) => skip.reason)).toEqual(['changed'])
+	expect(manifestReads).toBe(2)
 })
