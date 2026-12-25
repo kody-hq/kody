@@ -51,6 +51,7 @@ import {
 } from '#worker/repo/artifact-file.ts'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
+import { loadPackageFilesPage } from '#app/package-files-page.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -890,21 +891,21 @@ export async function loadAccessiblePackageFilesData(input: {
 	installOrg?: string | null
 	includeRepoActions?: boolean
 }): Promise<PackageFilesLoaderData | null> {
-	const pageInput = {
-		env: input.env,
-		request: input.request,
-		username: input.username,
-		kodyId: input.kodyId,
-		installOrg: input.installOrg,
-		includeManagementDetails: false,
-		includeOpenMergeRequestCount: input.includeRepoActions !== false,
-	}
 	const detailPage =
 		input.includeRepoActions === false
 			? undefined
-			: await loadPackagePage(pageInput)
+			: await loadPackageFilesPage(input)
 	const page =
-		detailPage ?? (await loadPackagePage({ ...pageInput, view: 'files' }))
+		detailPage ??
+		(await loadPackagePage({
+			env: input.env,
+			request: input.request,
+			username: input.username,
+			kodyId: input.kodyId,
+			installOrg: input.installOrg,
+			includeManagementDetails: false,
+			view: 'files',
+		}))
 	if (page.kind !== 'page') return null
 	const loadRepoActions = () =>
 		detailPage?.kind === 'page'
