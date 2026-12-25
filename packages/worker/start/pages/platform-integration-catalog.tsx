@@ -58,7 +58,7 @@ export function renderPlatformIntegrationCatalog(input: {
 	return <ConnectionLinks {...input} kind="platform-integration" />
 }
 
-export function HostedMcpCatalog({
+function HostedMcpCatalog({
 	orgSlug,
 	items,
 }: {
