@@ -345,7 +345,11 @@ export async function connectAccountOAuth(input: {
 	const provider = input.fields.provider?.trim() || null
 	const platformAppSlug = input.fields.platformAppSlug?.trim() ?? null
 	const platformApp = platformAppSlug
-		? await getAvailablePlatformApp({ env: input.env, slug: platformAppSlug })
+		? await getAvailablePlatformApp({
+				env: input.env,
+				slug: platformAppSlug,
+				connectOrgId: input.user.request.org.id,
+			})
 		: null
 	if (platformAppSlug && !platformApp) {
 		return operationResult(
@@ -478,6 +482,7 @@ export async function connectAccountOAuth(input: {
 					env: input.env,
 					userId: input.user.request.org.id,
 					platformAppSlug: platformApp.slug,
+					browserApp: platformApp,
 					name: provider,
 					scopes,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
@@ -868,6 +873,7 @@ export async function exchangeAccountOAuthToken(input: {
 	if (platformAppSlug) {
 		return handlePlatformOAuthExchange({
 			env: input.env,
+			connectOrgId: input.user.request.org.id,
 			paramsRaw,
 			platformAppSlug,
 		})
@@ -998,17 +1004,19 @@ async function handlePinnedOAuthExchange(input: {
 /**
  * Every exchange input comes from the operator-provisioned app row, never
  * from the request body, so a caller cannot point the decrypted shared client
- * secret at an arbitrary token URL. Only discoverable (enabled + published)
- * apps exchange; drafts keep refreshing existing connections server-side.
+ * secret at an arbitrary token URL. A private preview also requires the
+ * authenticated workspace, at both app selection and secret resolution.
  */
 async function handlePlatformOAuthExchange(input: {
 	env: Env
+	connectOrgId: string
 	paramsRaw: string
 	platformAppSlug: string
 }) {
 	const platformApp = await getAvailablePlatformApp({
 		env: input.env,
 		slug: input.platformAppSlug,
+		connectOrgId: input.connectOrgId,
 	})
 	if (!platformApp) {
 		return operationResult(
@@ -1023,6 +1031,7 @@ async function handlePlatformOAuthExchange(input: {
 			env: input.env,
 			slug: platformApp.slug,
 			expectedApp: platformApp,
+			connectOrgId: input.connectOrgId,
 		})
 		if (!clientSecret) {
 			return operationResult(

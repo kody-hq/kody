@@ -69,19 +69,44 @@ flow options, scope menu, `required_hosts_json`, `enabled`, `visibility`.
   needing an enabled app stop resolving.
 - `visibility` (`draft` | `published`, `0075-platform-oauth-app-visibility.sql`,
   default `draft`): only **enabled + published** apps
-  (`listDiscoverablePlatformOauthApps`, `getDiscoverablePlatformOauthApp`,
-  `isPlatformOauthAppDiscoverable` in `platform-apps.ts`) appear on onboarding
-  Step 2, Integrations **Connect with Kody**, the `/connect/oauth` chooser and
-  `integrationPlatformAppList`, and accept new, in-lane reconnect and
-  add-account connects.
+  (`listDiscoverablePlatformOauthApps` and `isPlatformOauthAppDiscoverable` in
+  `platform-apps.ts`) appear on onboarding Step 2, Integrations **Connect with
+  Kody**, the `/connect/oauth` chooser and `integrationPlatformAppList`. Only
+  these apps accept general sign-in, reconnect and add-account requests.
 
-Drafts keep serving existing connections (fetch, refresh) but are hidden and
-reconnect is bring-your-own. **Never disable to hide**; move to draft.
-Onboarding features an ordered allowlist
-(`onboardingFeaturedPlatformIntegrationSlugs`,
+Drafts keep serving existing connections (fetch, refresh). Ordinary reconnects
+require your own app credentials. **Use draft visibility to hide a
+registration** and leave it enabled for existing users. Onboarding features an
+ordered allowlist (`onboardingFeaturedPlatformIntegrationSlugs`,
 `app/platform-integration-catalog.ts`), still subject to published + enabled;
 the account catalog shows every discoverable app. Both drop apps already
 connected or whose slug is already a connection name.
+
+### Test a draft in one workspace
+
+An operator can test a confidential registration before publication. Set
+`preview` on `adminPlatformOauthAppSave` with the test workspace's stable
+`orgId` and an ISO 8601 UTC `expiresAt` within the next 24 hours. Keep the app
+enabled and in draft. Check both values in `adminPlatformOauthAppList`. The
+admin audit records the target workspace and deadline.
+
+1. In the test workspace, open
+   `/connect/oauth?provider=<available-name>&platform=<slug>&org=<workspace-slug>`.
+   Check the workspace and the private preview note. Use an unused name or
+   reconnect a test connection to the same app. The server checks the signed-in
+   workspace ID when loading, exchanging the code and saving the connection. The
+   link alone cannot grant access.
+2. Use a test account and synthetic data. Check cancellation, consent, the
+   requested permissions, a saved app or trigger and token renewal. The normal
+   scope menu, host rules, package permissions and provider policies still
+   apply. Catalogs, onboarding, package discovery and device authorization stay
+   unchanged.
+3. Disconnect the test connection and verify provider revocation where
+   supported. Save the registration with `preview: null` and verify the link no
+   longer offers a built-in sign-in. Omitting `preview` on a registration save
+   also closes enrollment. A rename clears it. **Expiration only closes
+   enrollment.** Existing connections can still refresh after the deadline until
+   disconnected or disabled.
 
 ### Shared client secret stays server-side
 
@@ -307,9 +332,11 @@ stores token ciphertext and upserts app + connection.
   registered label and permission notes while preserving the connection name.
   The link can suggest a login and scopes from the approved menu. The browser,
   `oauth_exchange` and `connect_oauth` use the app's registered endpoints and
-  hosts. The server rechecks scopes and rejects draft or disabled apps.
-- Connections on discoverable apps reconnect in-lane; on draft or disabled apps
-  they stay listed and refreshing, but reconnect is bring-your-own
+  hosts. The server rechecks scopes and calls `getConnectablePlatformOauthApp`.
+  Disabled apps cannot connect. A draft needs an explicit, active
+  [workspace preview](#test-a-draft-in-one-workspace).
+- Connections on discoverable apps reconnect in-lane. Hidden apps without an
+  active preview still appear in saved connections. Reconnect is bring-your-own
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).

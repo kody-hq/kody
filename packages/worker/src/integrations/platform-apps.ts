@@ -1,3 +1,7 @@
+import {
+	validatePlatformAppPreview,
+	type PlatformAppPreview,
+} from './platform-app-preview.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 import {
 	decryptPlatformOauthClientSecret,
@@ -46,8 +50,8 @@ export const platformOauthAppVisibilityValues = ['draft', 'published'] as const
 /**
  * Catalog visibility, independent of `enabled`. Only apps that are both
  * enabled and published are discoverable: offered on onboarding, account
- * integrations, and the /connect/oauth chooser, and accepted for new
- * connects. Draft apps stay hidden but keep serving existing connections.
+ * integrations, and the /connect/oauth chooser. Drafts keep serving existing
+ * connections. Only an explicit, time-limited preview allows new draft sign-ins.
  */
 type PlatformOauthAppVisibility =
 	(typeof platformOauthAppVisibilityValues)[number]
@@ -87,6 +91,8 @@ export type PlatformOauthApp = {
 	authFailureDetection?: AuthFailureDetectionRule | null
 	enabled: boolean
 	visibility: PlatformOauthAppVisibility
+	/** Admin only. Never expose the preview workspace in a public projection. */
+	preview?: PlatformAppPreview | null
 	/** R2 key of the operator-uploaded logo asset, or null. */
 	logoKey: string | null
 	logoContentType: string | null
@@ -117,6 +123,9 @@ export type PlatformOauthAppRow = {
 	auth_failure_detection_json: string | null
 	enabled: number
 	visibility: PlatformOauthAppVisibility
+	// Joined credential reads deliberately omit operator preview information.
+	preview_org_id?: string | null
+	preview_until?: string | null
 	logo_key: string | null
 	logo_content_type: string | null
 	created_at: string
@@ -146,6 +155,8 @@ const platformAppColumns = [
 	'token_options_json',
 	'enabled',
 	'visibility',
+	'preview_org_id',
+	'preview_until',
 	'logo_key',
 	'logo_content_type',
 	'created_at',
@@ -210,27 +221,29 @@ export async function findPlatformOauthSlugForProvider(input: {
 		: null
 }
 
-/**
- * The enabled + published app for `slug`, or null. New platform-lane
- * connects (connect_oauth / oauth_exchange) resolve through this so a draft
- * app never accepts a connect even when a caller knows its slug.
- */
-export async function getDiscoverablePlatformOauthApp(input: {
+/** Only explicit browser connects pass a workspace from the authenticated request. */
+function canConnect(app: PlatformOauthApp, connectOrgId?: string) {
+	return (
+		isPlatformOauthAppDiscoverable(app) ||
+		(app.enabled &&
+			app.visibility === 'draft' &&
+			app.flow === 'confidential' &&
+			!!connectOrgId &&
+			app.preview?.orgId === connectOrgId &&
+			Date.parse(app.preview.expiresAt) > Date.now())
+	)
+}
+
+export async function getConnectablePlatformOauthApp(input: {
 	db: D1Database
 	slug: string
+	connectOrgId?: string
 }): Promise<PlatformOauthApp | null> {
-	const slug = canonicalIntegrationName(input.slug)
-	if (!slug) return null
-	const row = await input.db
-		.prepare(
-			`SELECT ${platformAppSelectColumns}
-			FROM platform_oauth_apps
-			WHERE slug = ? AND ${discoverableWhereClause}
-			LIMIT 1`,
-		)
-		.bind(slug)
-		.first<PlatformOauthAppRow>()
-	return row ? mapPlatformOauthAppRow(row) : null
+	const app = await getPlatformOauthAppBySlug({
+		db: input.db,
+		slug: input.slug,
+	})
+	return app && canConnect(app, input.connectOrgId) ? app : null
 }
 
 export async function getPlatformOauthAppBySlug(input: {
@@ -253,7 +266,7 @@ export async function getPlatformOauthAppBySlug(input: {
 }
 
 /**
- * Every optional field is retain-on-omit: `undefined` keeps the stored value
+ * Except for the temporary preview, optional fields retain the stored value
  * on update, so a partial admin save can never silently clear the scope menu,
  * required hosts, or the stored client secret. Pass `null` (or an empty
  * array/record) to clear a field explicitly.
@@ -286,6 +299,8 @@ export type PlatformOauthAppSaveInput = {
 	enabled?: boolean
 	/** Defaults to draft on create; omit to keep the stored value. */
 	visibility?: PlatformOauthAppVisibility
+	/** Each registration save closes the previous preview unless explicitly renewed. */
+	preview?: PlatformAppPreview | null
 }
 
 export async function upsertPlatformOauthApp(input: {
@@ -370,6 +385,18 @@ export async function upsertPlatformOauthApp(input: {
 
 	const visibility =
 		input.app.visibility ?? existing?.visibility ?? ('draft' as const)
+
+	const preview = input.app.preview
+	if (preview) {
+		const problem = await validatePlatformAppPreview({
+			db: input.db,
+			preview,
+			enabled: Boolean(enabled),
+			visibility,
+			flow: input.app.flow,
+		})
+		if (problem) throw new PlatformOauthAppValidationError(problem)
+	}
 
 	let authFailureDetectionJson: string | null
 	if (input.app.authFailureDetection === undefined) {
@@ -459,9 +486,9 @@ export async function upsertPlatformOauthApp(input: {
 				token_exchange_style, scope_separator,
 				extra_authorize_params_json, allowed_scopes_json,
 				default_scopes_json, required_hosts_json, auth_failure_detection_json, token_options_json,
-				enabled, visibility,
+				enabled, visibility, preview_org_id, preview_until,
 				created_at, updated_at
-			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE (SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
 				IS (${snapshotPlaceholders})
 			ON CONFLICT(slug)
@@ -487,6 +514,8 @@ export async function upsertPlatformOauthApp(input: {
 				token_options_json = excluded.token_options_json,
 				enabled = excluded.enabled,
 				visibility = excluded.visibility,
+				preview_org_id = excluded.preview_org_id,
+				preview_until = excluded.preview_until,
 				updated_at = excluded.updated_at`,
 		)
 		.bind(
@@ -526,6 +555,8 @@ export async function upsertPlatformOauthApp(input: {
 			tokenOptionsJson,
 			enabled,
 			visibility,
+			preview?.orgId.trim() ?? null,
+			preview ? new Date(preview.expiresAt).toISOString() : null,
 			existing?.created_at ?? now,
 			now,
 			slug,
@@ -700,6 +731,8 @@ export async function getPlatformOauthAppClientSecret(input: {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	slug: string
+	/** Browser exchanges recheck enrollment on the same row as the secret. */
+	connectOrgId?: string
 	/** Refuse a replaced app if the caller already selected a destination. */
 	expectedApp?: Pick<
 		PlatformOauthApp,
@@ -716,6 +749,11 @@ export async function getPlatformOauthAppClientSecret(input: {
 	if (!slug) return null
 	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
+	if (
+		input.connectOrgId !== undefined &&
+		!canConnect(mapPlatformOauthAppRow(row), input.connectOrgId)
+	)
+		return null
 	const expected = input.expectedApp
 	if (
 		expected &&
@@ -780,6 +818,9 @@ export function mapPlatformOauthAppRow(
 		),
 		enabled: row.enabled === 1,
 		visibility: row.visibility === 'published' ? 'published' : 'draft',
+		...(row.preview_org_id && row.preview_until
+			? { preview: { orgId: row.preview_org_id, expiresAt: row.preview_until } }
+			: {}),
 		logoKey: row.logo_key ?? null,
 		logoContentType: row.logo_content_type ?? null,
 		createdAt: row.created_at,

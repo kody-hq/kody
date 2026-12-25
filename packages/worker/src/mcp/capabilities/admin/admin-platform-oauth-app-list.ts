@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { platformAppPreviewSchema } from '#worker/integrations/platform-app-preview.ts'
 import { platformTokenOptionsSchema } from '#worker/integrations/platform-token-options.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -25,6 +26,7 @@ const outputSchema = z.object({
 	apps: z.array(
 		platformOauthAppPublicSchema.extend({
 			tokenOptions: platformTokenOptionsSchema.nullable(),
+			preview: platformAppPreviewSchema.nullable(),
 			hasClientSecret: z.boolean(),
 			connectionCount: z.number().int().nonnegative(),
 		}),
@@ -63,6 +65,7 @@ export const adminPlatformOauthAppListCapability = defineDomainCapability(
 						apps.map(async (app) => ({
 							...toPlatformOauthAppPublic(app),
 							tokenOptions: app.tokenOptions ?? null,
+							preview: app.preview ?? null,
 							hasClientSecret: app.hasClientSecret,
 							connectionCount: await countConnectionsForPlatformApp({
 								db: ctx.env.APP_DB,

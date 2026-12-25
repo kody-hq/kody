@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { upsertPlatformOauthApp } from './platform-apps.ts'
+import { upsertIntegrationConnection } from './repo.ts'
 import {
 	deleteIntegration,
 	deleteOauthAppIfUnused,
@@ -119,6 +120,7 @@ function provisionGithubPlatformApp(env: PlatformEnv) {
 		env,
 		app: {
 			...githubPlatformApp,
+			visibility: 'published',
 			clientSecret: 'platform-github-client-secret-value',
 			allowedScopes: ['repo', 'read:user', 'gist'],
 			defaultScopes: ['read:user'],
@@ -892,6 +894,126 @@ test('listJoinedIntegrations skips orphan OAuth joins; getJoinedIntegration stil
 	).rejects.toThrow(/references a missing OAuth app/)
 })
 
+test('preview enrollment checks the workspace again and preserves unrelated credentials', async () => {
+	const { sqlite, env, save } = createEnv()
+	const db = env.APP_DB
+	const userId = 'preview-org'
+	sqlite.exec(
+		"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES ('preview-org','trial',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const preview = {
+		orgId: userId,
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	const selected = await upsertPlatformOauthApp({
+		db,
+		env,
+		app: {
+			...githubPlatformApp,
+			clientSecret: 'fixture',
+			preview,
+			allowedScopes: ['read:user'],
+		},
+	})
+	const connect = (name: string, owner = userId) =>
+		upsertPlatformIntegration({
+			env,
+			userId: owner,
+			platformAppSlug: selected.slug,
+			name,
+			browserApp: selected,
+			scopes: ['read:user'],
+			audit: null,
+		})
+	await expect(connectPlatform(env, userId, [])).rejects.toThrow(
+		/not available/,
+	)
+	await expect(connect('trial', 'unrelated')).rejects.toThrow(/not available/)
+	await save(userId, google())
+	sqlite.exec(
+		"UPDATE user_integrations SET refresh_token_encrypted='existing' WHERE name='google'",
+	)
+	await expect(connect('google')).rejects.toThrow(OauthConnectionNameTakenError)
+	expect(
+		sqlite
+			.prepare(
+				"SELECT app_slug, refresh_token_encrypted FROM user_integrations WHERE name='google'",
+			)
+			.get(),
+	).toMatchObject({ app_slug: 'google', refresh_token_encrypted: 'existing' })
+	expect(await connect('trial')).toMatchObject({
+		name: 'trial',
+		platform: true,
+	})
+	expect(await connect('trial')).toMatchObject({
+		name: 'trial',
+		platform: true,
+	})
+	await upsertPlatformOauthApp({
+		db,
+		env,
+		app: { ...githubPlatformApp, preview: null },
+	})
+	await expect(connect('trial-2')).rejects.toThrow(/not available/)
+	expect(await getIntegration({ env, userId, name: 'trial' })).toMatchObject({
+		platform: true,
+	})
+	expect(await getIntegration({ env, userId, name: 'trial-2' })).toBeNull()
+})
+
+test('a closed preview cannot create or replace a connection at the write boundary', async () => {
+	const { sqlite, env, save } = createEnv()
+	const db = env.APP_DB
+	const userId = 'preview-writer'
+	sqlite.exec(
+		"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES ('preview-writer','trial',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const preview = {
+		orgId: userId,
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	const selected = await upsertPlatformOauthApp({
+		db,
+		env,
+		app: { ...githubPlatformApp, clientSecret: 'fixture', preview },
+	})
+	const write = (name: string, until = preview.expiresAt) =>
+		upsertIntegrationConnection({
+			db,
+			previewGuard: { until, updatedAt: selected.updatedAt },
+			row: {
+				user_id: userId,
+				name,
+				account_label: null,
+				description: 'Preview',
+				app_slug: null,
+				platform_app_slug: selected.slug,
+				scopes_json: '[]',
+				required_hosts_json: '[]',
+				connected_at: null,
+				token_refreshed_at: null,
+			},
+		})
+	await save(userId, google())
+	// A different app has taken this name since the browser checked it.
+	await expect(write('google')).rejects.toThrow(/preview or connection changed/)
+	expect(await getIntegration({ env, userId, name: 'google' })).toMatchObject({
+		clientId: baseGoogleConfig.clientId,
+	})
+	await write('open')
+	const expired = new Date(0).toISOString()
+	sqlite.prepare('UPDATE platform_oauth_apps SET preview_until=?').run(expired)
+	await expect(write('closed', expired)).rejects.toThrow(
+		/preview or connection changed/,
+	)
+	// Even with the same updated_at, clearing enrollment rejects the old snapshot.
+	sqlite.exec(
+		'UPDATE platform_oauth_apps SET preview_org_id=NULL,preview_until=NULL',
+	)
+	await expect(write('closed')).rejects.toThrow(/preview or connection changed/)
+	expect(await getIntegration({ env, userId, name: 'closed' })).toBeNull()
+})
+
 test('upsertPlatformIntegration enforces connect policy, hides secrets, and deletes without orphaning the shared app', async () => {
 	const { env } = createEnv()
 	await provisionGithubPlatformApp(env)
@@ -937,6 +1059,7 @@ test('upsertPlatformIntegration enforces connect policy, hides secrets, and dele
 		env,
 		app: {
 			slug: 'github-strict',
+			visibility: 'published',
 			clientId: 'platform-github-strict-id',
 			clientSecret: 'platform-github-strict-secret',
 			tokenUrl: githubPlatformApp.tokenUrl,
@@ -971,8 +1094,23 @@ test('upsertPlatformIntegration enforces connect policy, hides secrets, and dele
 	expect(
 		await listIntegrations({ env, userId: ownerIdFromStored('user-deletes') }),
 	).toEqual([])
-	// The shared app survives; draft keeps it off discovery until published.
+	// Both published clients are discoverable until explicitly hidden.
+	expect(
+		(await listAvailablePlatformApps({ env })).map((app) => app.slug),
+	).toEqual(['github', 'github-strict'])
+	// The shared app survives. Hiding it blocks new sign-ins.
+	await upsertPlatformOauthApp({
+		db: env.APP_DB,
+		env,
+		app: { ...githubPlatformApp, visibility: 'draft' },
+	})
+	await expect(connectPlatform(env, 'user-hidden', [])).rejects.toThrow(
+		/not available/,
+	)
 	expect(await getAvailablePlatformApp({ env, slug: 'github' })).toBeNull()
+	expect(
+		(await listAvailablePlatformApps({ env })).map((app) => app.slug),
+	).toEqual(['github-strict'])
 	await upsertPlatformOauthApp({
 		db: env.APP_DB,
 		env,
@@ -984,7 +1122,7 @@ test('upsertPlatformIntegration enforces connect policy, hides secrets, and dele
 	})
 	expect(
 		(await listAvailablePlatformApps({ env })).map((app) => app.slug),
-	).toEqual(['github'])
+	).toEqual(['github', 'github-strict'])
 
 	const disabled = createEnv()
 	const disabledApp = await provisionGithubPlatformApp(disabled.env)

@@ -32,8 +32,7 @@ import {
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
-	getDiscoverablePlatformOauthApp,
-	getPlatformOauthAppBySlug,
+	getConnectablePlatformOauthApp,
 	listDiscoverablePlatformOauthApps,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
@@ -773,17 +772,30 @@ export async function upsertPlatformIntegration(input: {
 	env: IntegrationWriteEnv
 	userId: string
 	platformAppSlug: string
+	/** The server-selected registration from this browser request. */
+	browserApp?: PlatformOauthApp
 	name?: string | null
 	scopes: Array<string>
 	accountLabel?: string | null
 	description?: string | null
 	audit: OrgAuditWriter | null
 }): Promise<IntegrationConfig> {
-	const app = await getPlatformOauthAppBySlug({
+	const selected = input.browserApp
+	const app = await getConnectablePlatformOauthApp({
 		db: input.env.APP_DB,
 		slug: input.platformAppSlug,
+		connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
 	})
-	if (!app) {
+	if (
+		!app ||
+		(selected &&
+			(app.slug !== selected.slug ||
+				app.visibility !== selected.visibility ||
+				app.updatedAt !== selected.updatedAt ||
+				app.clientId !== selected.clientId ||
+				app.preview?.expiresAt !== selected.preview?.expiresAt ||
+				app.preview?.orgId !== selected.preview?.orgId))
+	) {
 		throw new Error(
 			`Platform integration "${input.platformAppSlug}" is not available.`,
 		)
@@ -808,6 +820,9 @@ export async function upsertPlatformIntegration(input: {
 		existing &&
 		(existing.lane !== 'platform' || existing.app.slug !== app.slug)
 	) {
+		// A preview can reconnect its own row but never replace someone else's app.
+		if (app.visibility === 'draft')
+			throw new OauthConnectionNameTakenError(name)
 		await clearIntegrationRefreshToken({
 			db: input.env.APP_DB,
 			userId: input.userId,
@@ -817,6 +832,13 @@ export async function upsertPlatformIntegration(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
+		previewGuard:
+			app.visibility === 'draft' && app.preview
+				? {
+						until: app.preview.expiresAt,
+						updatedAt: app.updatedAt,
+					}
+				: undefined,
 		row: {
 			user_id: input.userId,
 			name,
@@ -921,10 +943,13 @@ export async function listAvailablePlatformApps(input: {
 export async function getAvailablePlatformApp(input: {
 	env: Pick<Env, 'APP_DB'>
 	slug: string
+	/** Explicit browser connections only. Never infer this from a URL. */
+	connectOrgId?: string
 }): Promise<PlatformOauthApp | null> {
-	return getDiscoverablePlatformOauthApp({
+	return getConnectablePlatformOauthApp({
 		db: input.env.APP_DB,
 		slug: input.slug,
+		connectOrgId: input.connectOrgId,
 	})
 }
 

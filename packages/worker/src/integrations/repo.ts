@@ -33,7 +33,10 @@ import {
 	readCredentialFillPlacement,
 	serializeCredentialFillPlacement,
 } from '#worker/credentials/fill-placement.ts'
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
 	grantedScopesSourceValues,
@@ -646,6 +649,8 @@ export async function upsertIntegrationConnection(input: {
 		updated_at?: string
 	}
 	memberCreatorId?: string
+	/** Recheck a draft on the actual write, after the async lookups. */
+	previewGuard?: { until: string; updatedAt: string }
 }): Promise<void> {
 	const now = new Date().toISOString()
 	const result = await input.db
@@ -655,7 +660,7 @@ export async function upsertIntegrationConnection(input: {
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
 				created_at, updated_at, provider, placement_json, app_owner_id,
 				member_connection, connected_by_user_id
-			) VALUES (
+			) SELECT
 				?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
 				COALESCE(
 					(SELECT provider FROM platform_oauth_apps WHERE slug = ?4),
@@ -665,6 +670,13 @@ export async function upsertIntegrationConnection(input: {
 				?13,
 				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
 				?14 IS NOT NULL, ?14
+			WHERE ?15 IS NULL OR EXISTS (
+				SELECT 1 FROM platform_oauth_apps
+				WHERE slug = ?4 AND enabled = 1 AND visibility = 'draft'
+					AND flow = 'confidential' AND preview_org_id = ?1
+					AND preview_until = ?15 AND updated_at = ?16
+					AND EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?1${andActiveOrgSql('o')})
+					AND preview_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 			)
 			ON CONFLICT(user_id, name)
 			DO UPDATE SET
@@ -680,6 +692,11 @@ export async function upsertIntegrationConnection(input: {
 				token_refreshed_at = excluded.token_refreshed_at,
 				updated_at = excluded.updated_at
 			WHERE user_integrations.member_connection = excluded.member_connection
+				AND (?15 IS NULL OR (
+					user_integrations.platform_app_slug = excluded.platform_app_slug
+					AND user_integrations.app_slug IS NULL
+					AND user_integrations.deleted_at IS NULL
+				))
 				AND (
 					excluded.member_connection = 0 OR
 					(user_integrations.connected_by_user_id = excluded.connected_by_user_id
@@ -702,9 +719,15 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.memberCreatorId ?? null,
+			input.previewGuard?.until ?? null,
+			input.previewGuard?.updatedAt ?? null,
 		)
 		.run()
 	if (!result.meta.changes) {
+		if (input.previewGuard)
+			throw new Error(
+				'The preview or connection changed. Check the name and reopen the preview.',
+			)
 		throw new Error('That OAuth connection name is already in use.')
 	}
 }

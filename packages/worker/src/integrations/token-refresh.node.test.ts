@@ -102,7 +102,7 @@ async function seedPlatformConnection(
 	await upsertPlatformOauthApp({
 		db: env.APP_DB,
 		env,
-		app: { ...platformApps[slug], ...extra.app },
+		app: { ...platformApps[slug], visibility: 'published', ...extra.app },
 	})
 	await upsertPlatformIntegration({
 		env,

@@ -1703,7 +1703,8 @@ test('platform oauth exchange reports the reason the provider gave and logs it w
 	vi.unstubAllGlobals()
 })
 
-test('platform-lane oauth exchange and connect reject apps that are not discoverable', async () => {
+test('platform exchange and save check the signed-in workspace and reject unavailable apps', async () => {
+	mockModule.getAvailablePlatformApp.mockClear()
 	const fetchMock = vi.fn()
 	vi.stubGlobal('fetch', fetchMock)
 	mockModule.getAvailablePlatformApp.mockResolvedValue(null)
@@ -1737,6 +1738,13 @@ test('platform-lane oauth exchange and connect reject apps that are not discover
 	)
 	expect(connectResponse.status).toBe(400)
 	expect(connectResponse.data).toEqual(unavailable)
+	expect(mockModule.getAvailablePlatformApp).toHaveBeenCalledTimes(2)
+	for (const [lookup] of mockModule.getAvailablePlatformApp.mock.calls) {
+		expect(lookup).toMatchObject({
+			slug: 'google-platform',
+			connectOrgId: 'stable-user-1',
+		})
+	}
 	expect(mockModule.upsertPlatformIntegration).not.toHaveBeenCalled()
 	expect(mockModule.persistIntegrationTokens).not.toHaveBeenCalled()
 
@@ -1829,6 +1837,12 @@ test('published platform apps exchange with the app row credentials and connect 
 	const exchangeBody = new URLSearchParams(String(exchangeInit?.body))
 	expect(exchangeBody.get('client_id')).toBe('platform-client-id')
 	expect(exchangeBody.get('client_secret')).toBe('shared-platform-secret')
+	expect(mockModule.getPlatformOauthAppClientSecret).toHaveBeenCalledWith(
+		expect.objectContaining({
+			connectOrgId: 'stable-user-1',
+			slug: 'github-platform',
+		}),
+	)
 	expect(exchangeBody.get('code')).toBe('auth-code')
 
 	const rejectedScopes = await call(
@@ -1867,6 +1881,7 @@ test('published platform apps exchange with the app row credentials and connect 
 	})
 	expect(mockModule.upsertPlatformIntegration).toHaveBeenCalledWith(
 		expect.objectContaining({
+			browserApp: expect.objectContaining({ slug: 'github-platform' }),
 			platformAppSlug: 'github-platform',
 			name: 'github-platform',
 			scopes: ['read:user'],

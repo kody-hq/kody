@@ -8,7 +8,11 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 // audit pipeline, so opt out of the shared audit-log-spy setup mock.
 vi.unmock('#worker/audit-log.ts')
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
+import {
+	getPlatformOauthAppBySlug,
+	getPlatformOauthAppClientSecret,
+} from '#worker/integrations/platform-apps.ts'
+import { toPlatformOauthAppPublic } from '#mcp/capabilities/integrations/platform-app-shared.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { adminPlatformOauthAppDeleteCapability } from './admin-platform-oauth-app-delete.ts'
@@ -59,6 +63,47 @@ const saveInput = {
 	defaultScopes: ['read:user'],
 	requiredHosts: ['api.github.com'],
 }
+
+test('admin preview shows the workspace and deadline, records them and clears on the next save', async () => {
+	const { sqlite, auditSqlite, ctx } = createHarness()
+	sqlite.exec(
+		"INSERT INTO orgs (id,slug,created_at,updated_at) VALUES ('workspace-1','workshop',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const preview = {
+		orgId: 'workspace-1',
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	const saved = await adminPlatformOauthAppSaveCapability.handler(
+		{ ...saveInput, preview },
+		ctx,
+	)
+	expect(saved.app.preview).toEqual(preview)
+	expect(saved.app.visibility).toBe('draft')
+	const listed = await adminPlatformOauthAppListCapability.handler({}, ctx)
+	expect(listed.apps[0]?.preview).toEqual(preview)
+	const registration = await getPlatformOauthAppBySlug({
+		db: ctx.env.APP_DB,
+		slug: saveInput.slug,
+	})
+	if (!registration) throw new Error('Missing test registration')
+	expect(toPlatformOauthAppPublic(registration)).not.toHaveProperty('preview')
+	expect(JSON.stringify([saved, listed])).not.toContain(saveInput.clientSecret)
+	expect(
+		auditSqlite
+			.prepare(
+				"SELECT reason FROM audit_events WHERE action = 'adminPlatformOauthAppSave'",
+			)
+			.get(),
+	).toMatchObject({
+		reason: `platform_oauth_app=github preview_org=workspace-1 preview_until=${preview.expiresAt}`,
+	})
+	const closed = await adminPlatformOauthAppSaveCapability.handler(
+		{ ...saveInput, clientSecret: undefined },
+		ctx,
+	)
+	expect(closed.app.preview).toBeNull()
+	expect(closed.app.visibility).toBe('draft')
+})
 
 test('save/list/delete platform OAuth apps never expose the client secret and write audit rows', async () => {
 	const { auditSqlite, ctx, env } = createHarness()

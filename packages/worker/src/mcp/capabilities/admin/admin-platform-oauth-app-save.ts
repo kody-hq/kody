@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { platformAppPreviewSchema } from '#worker/integrations/platform-app-preview.ts'
 import { platformTokenOptionsSchema } from '#worker/integrations/platform-token-options.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -106,7 +107,13 @@ const inputSchema = z
 			.enum(platformOauthAppVisibilityValues)
 			.optional()
 			.describe(
-				'Catalog visibility. Only enabled + "published" apps appear on onboarding, account integrations, and the /connect/oauth chooser and accept new connects. "draft" hides the app from discovery while existing connections keep working. Defaults to "draft" on create; omit to keep the stored value.',
+				'Catalog visibility. Only enabled + "published" apps appear on onboarding, account integrations, and the /connect/oauth chooser. "draft" hides the app from discovery while existing connections keep working. Defaults to "draft" on create; omit to keep the stored value.',
+			),
+		preview: platformAppPreviewSchema
+			.nullable()
+			.optional()
+			.describe(
+				'Open browser sign-in for this enabled confidential draft to one workspace by stable org ID for up to 24 hours. Use an explicit platform link. Other saves, including omission or null, close enrollment. Existing connections keep working until disconnected or disabled.',
 			),
 		logoBase64: z
 			.string()
@@ -121,6 +128,7 @@ const inputSchema = z
 const outputSchema = z.object({
 	app: platformOauthAppPublicSchema.extend({
 		tokenOptions: platformTokenOptionsSchema.nullable(),
+		preview: platformAppPreviewSchema.nullable(),
 	}),
 })
 
@@ -200,6 +208,7 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 								authFailureDetection: args.authFailureDetection,
 								enabled: args.enabled,
 								visibility: args.visibility,
+								preview: args.preview,
 							},
 						})
 						if (args.logoBase64 !== undefined) {
@@ -217,6 +226,7 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 							app: {
 								...toPlatformOauthAppPublic(app),
 								tokenOptions: app.tokenOptions ?? null,
+								preview: app.preview ?? null,
 							},
 						}
 					} catch (error) {
@@ -246,7 +256,10 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 					}
 				},
 				{
-					successReason: ({ app }) => `platform_oauth_app=${app.slug}`,
+					successReason: ({ app }) =>
+						app.preview
+							? `platform_oauth_app=${app.slug} preview_org=${app.preview.orgId} preview_until=${app.preview.expiresAt}`
+							: `platform_oauth_app=${app.slug}`,
 				},
 			)
 		},
