@@ -1067,14 +1067,14 @@ test('webhook ingress reads the manifest and account states side by side', async
 	await setupOwnerWithWebhooks(['ack-hook'])
 	declareWebhook({ name: 'ack-hook' })
 	const manifestStarted = Promise.withResolvers<void>()
+	const presenceStarted = Promise.withResolvers<void>()
 	const suspensionStarted = Promise.withResolvers<void>()
+	const deletionStarted = Promise.withResolvers<void>()
 	const loadManifest =
 		mocks.loadPackageManifestBySourceId.getMockImplementation()!
-	mocks.loadPackageManifestBySourceId.mockImplementation((...args) => {
-		manifestStarted.resolve()
-		return loadManifest(...args)
-	})
 	const overlapped: Array<string> = []
+	// Each read of a pair stays open until the other starts, so neither order
+	// of running them one after the other passes.
 	const startsDuring = async (name: string, other: Promise<void>) => {
 		const started = await Promise.race([
 			other.then(() => true),
@@ -1083,18 +1083,33 @@ test('webhook ingress reads the manifest and account states side by side', async
 		if (started) overlapped.push(name)
 	}
 
+	mocks.loadPackageManifestBySourceId.mockImplementation(async (...args) => {
+		manifestStarted.resolve()
+		await startsDuring('presence', presenceStarted.promise)
+		return await loadManifest(...args)
+	})
 	const db = dbWithReadHook(async (sql) => {
-		if (accountSuspensionRead.test(sql)) suspensionStarted.resolve()
 		if (enablementPresenceRead.test(sql)) {
+			presenceStarted.resolve()
 			await startsDuring('manifest', manifestStarted.promise)
 		}
+		if (accountSuspensionRead.test(sql)) {
+			suspensionStarted.resolve()
+			await startsDuring('deletion', deletionStarted.promise)
+		}
 		if (accountDeletionRead.test(sql)) {
+			deletionStarted.resolve()
 			await startsDuring('suspension', suspensionStarted.promise)
 		}
 	})
 
 	expect(await statusOf('ack-hook', { db })).toBe(202)
-	expect(overlapped).toEqual(['manifest', 'suspension'])
+	expect(overlapped.sort()).toEqual([
+		'deletion',
+		'manifest',
+		'presence',
+		'suspension',
+	])
 })
 
 test('a deleting owner answers 409 ahead of a suspension or a failed suspension read, which fails the request on its own', async () => {
