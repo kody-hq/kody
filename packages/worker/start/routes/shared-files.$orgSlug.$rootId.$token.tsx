@@ -25,6 +25,7 @@ import { WorkspacePresentationView } from '../pages/workspace-presentation-view.
 import { SyncedPageBlock } from '../pages/synced-page-block.tsx'
 import { WorkspaceWorkbookGrid } from '../pages/lazy-workspace-workbook-grid.tsx'
 import { parseUuid } from '#universal/uuid.ts'
+import { fileIdSchema } from '#universal/files.ts'
 import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { FileViewer } from '../pages/file-viewers/file-viewer.tsx'
 import {
@@ -59,6 +60,13 @@ function searchUuid(value: unknown) {
 	if (!id) throw new Error('This shared link has an invalid ID.')
 	return id
 }
+function wellFormedLink(params: { rootId: string; token: string }) {
+	return (
+		fileIdSchema.safeParse(params.rootId).success &&
+		(/^[a-f0-9]{64}$/.test(params.token) ||
+			params.token === presentationMemberAudienceToken)
+	)
+}
 export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	staticData: {
 		sessionVerification: 'page-data',
@@ -80,20 +88,23 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 		invite: search.invite,
 	}),
 	loader: ({ params, deps }) =>
-		loadPublicFile({
-			data: {
-				...params,
-				itemId: deps.item,
-				sessionId: deps.sessionId,
-				invite: deps.invite,
-			},
-		}),
+		// A cut-off or mistyped link is an unavailable link, not a crash.
+		wellFormedLink(params)
+			? loadPublicFile({
+					data: {
+						...params,
+						itemId: deps.item,
+						sessionId: deps.sessionId,
+						invite: deps.invite,
+					},
+				})
+			: { ok: false as const },
 	head: ({ loaderData }) => ({
 		meta: [
 			...documentHead(
 				fileDocumentHead(
 					loaderData?.ok ? loaderData.file.name : undefined,
-					'Shared file',
+					loaderData && !loaderData.ok ? 'Link unavailable' : 'Shared file',
 				),
 			).meta,
 			{ name: 'referrer', content: 'no-referrer' },
