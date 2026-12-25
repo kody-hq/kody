@@ -1,3 +1,4 @@
+import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import { z } from 'zod'
 
@@ -18,11 +19,14 @@ import {
 } from '#mcp/call-workspace.ts'
 import { ApiError } from '#worker/open-api/errors.ts'
 
-export async function registerSearchTool(agent: McpRegistrationAgent) {
-	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
+export async function registerSearchTool(
+	agent: McpRegistrationAgent,
+	registrationContext: McpCallerContext = agent.getCallerContext(),
+) {
+	const icons = buildKodyToolIcons(registrationContext.baseUrl)
 	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
 		agent.getEnv(),
-		agent.getCallerContext(),
+		registrationContext,
 	)
 	agent.server.registerTool(
 		searchTool.name,
