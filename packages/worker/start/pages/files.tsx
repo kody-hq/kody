@@ -245,6 +245,7 @@ const hover = `color-mix(in srgb, ${colors.text} 7%, transparent)`
 const iconPaths = {
 	upload: 'M8 11V2.5m-3 3 3-3 3 3M3 10v3.5h10V10',
 	open: 'M9 3h4v4m0-4L7 9m5 0v4H3V4h4',
+	trash: 'M2 4h12M6 2h4M4 4l.5 10h7L12 4M6.5 6v5.5M9.5 6v5.5',
 }
 
 function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
@@ -2415,6 +2416,9 @@ export function FilesPage({
 								) : (
 									<WorkspaceHome
 										storageControls={storageControls}
+										trashHref={
+											embedded ? undefined : `/@${data.orgSlug}/-/files?trash=1`
+										}
 										focusHandoff={columnFocusHandoff}
 										finderHover={finderHover}
 										files={data.files}
@@ -3996,6 +4000,7 @@ function WorkspaceHome({
 	onCreatePageFromTemplate,
 	pageData,
 	storageControls,
+	trashHref,
 	finderActive,
 	onSelectionChange,
 	onRename,
@@ -4014,6 +4019,7 @@ function WorkspaceHome({
 	finderHover?: [boolean, (value: boolean) => void]
 	pageData?: PageData
 	storageControls?: ReactNode
+	trashHref?: string
 	finderActive?: string
 	onSelectionChange?: (id: string | undefined) => void
 	onCommitRename?: (
@@ -4318,6 +4324,19 @@ function WorkspaceHome({
 						/>
 					)}
 					{storageControls}
+					{/* The explorer, which lists Trash, is hidden while browsing. */}
+					{trashHref && (
+						<Button
+							href={trashHref}
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label="Trash"
+							title="Trash"
+						>
+							<WorkspaceIcon name="trash" />
+						</Button>
+					)}
 					<WorkspaceViewControls
 						view={view}
 						changeView={changeView}
