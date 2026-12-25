@@ -236,7 +236,9 @@ Order: bearer (401), then for `kody_at_` only `org:execute` via `authorize` (403
   serializes the JSON response. The API forwards the response body as a stream.
   Gzip is used for the unsigned graph cache, not the RPC response. On a cache
   hit with a matching `knownRevision`, the response marks the graph unchanged
-  and returns only the refreshed primary runtime module.
+  and returns only the refreshed primary runtime module. The API answers that
+  case itself from a small summary stored beside the graph, and uses the isolate
+  when the summary is missing.
 - Isolate limits give `400 package_graph_resource_limit`; over 32 MiB of module
   text or 30 MiB for the gzipped unsigned graph gives
   `400 package_graph_too_large` (size, limits, largest modules in `details`). A
