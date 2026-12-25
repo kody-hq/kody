@@ -4,6 +4,7 @@ import {
 	buildConnectOauthHref,
 	buildPlatformConnectOauthHref,
 	nextSuggestedConnectionName,
+	selectConnectablePlatformApps,
 	isConnectOauthCallbackUrl,
 } from './oauth-connect.ts'
 
@@ -134,6 +135,35 @@ test('next suggested connection name skips taken {slug}-{n} keys', () => {
 			'google-personal',
 		]),
 	).toBe('google-3')
+})
+
+test('numbered suggestions preserve other built-ins and previously allocated names in either order', () => {
+	const choices = (slugs: Array<string>, existing: Array<string>) =>
+		selectConnectablePlatformApps({
+			platformApps: slugs.map((slug) => ({ slug })),
+			connections: existing.map((name) => ({
+				name,
+				platform: false,
+				appSlug: 'own',
+			})),
+		}).map(({ connectionName }) => connectionName)
+	expect(choices(['service', 'service-2'], ['Service'])).toEqual([
+		'service-3',
+		'service-2',
+	])
+	expect(choices(['service-2', 'service'], ['Service'])).toEqual([
+		'service-2',
+		'service-3',
+	])
+	expect(choices(['Service', 'service', 'Service-2', 'SERVICE'], [])).toEqual([
+		'service',
+		'service-3',
+		'service-2',
+		'service-4',
+	])
+	expect(
+		choices(['Service', 'service', 'service-3'], ['SERVICE', 'service-2']),
+	).toEqual(['service-4', 'service-5', 'service-3'])
 })
 
 test('connect chooser offers published built-ins the user has not connected and reconnects discoverable ones in-lane', () => {

@@ -142,9 +142,24 @@ export function selectConnectablePlatformApps<
 			.filter((connection) => connection.platform)
 			.map((connection) => connection.appSlug),
 	)
-	return input.platformApps
-		.filter((app) => !connectedPlatformSlugs.has(app.slug))
-		.map((app) => ({ app, connectionName: unusedName(app.slug, takenNames) }))
+	const available = input.platformApps.filter(
+		(app) => !connectedPlatformSlugs.has(app.slug),
+	)
+	// Keep every free canonical name for its own app, even when it looks
+	// like a numbered alternative for a service earlier in the list.
+	const reserved = new Set(
+		available.map((app) => normalizeProviderKey(app.slug)),
+	)
+	const unavailable = new Set([...takenNames, ...reserved])
+	return available.map((app) => {
+		const key = normalizeProviderKey(app.slug)
+		const connectionName = takenNames.has(key)
+			? unusedName(app.slug, unavailable)
+			: key || app.slug
+		takenNames.add(connectionName)
+		unavailable.add(connectionName)
+		return { app, connectionName }
+	})
 }
 
 export function buildConnectOauthChooserOptions(input: {
