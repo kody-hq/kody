@@ -199,6 +199,10 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 		credentialId: integrationCredentialId,
 		pinnedOrgId: null,
 	})
+	vi.spyOn(
+		integrationCredentials,
+		'findIntegrationCredentialId',
+	).mockResolvedValue(integrationCredentialId)
 	vi.spyOn(integrationService, 'getJoinedIntegrationFromRow').mockResolvedValue(
 		{
 			lane: 'user',
@@ -904,6 +908,10 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 		credentialId: integrationCredentialId,
 		pinnedOrgId: null,
 	})
+	vi.spyOn(
+		integrationCredentials,
+		'findIntegrationCredentialId',
+	).mockResolvedValue(integrationCredentialId)
 	vi.spyOn(
 		integrationsRepo,
 		'getIntegrationFillPlacementWithOptIn',

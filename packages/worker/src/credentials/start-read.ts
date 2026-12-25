@@ -7,6 +7,11 @@
  *
  * Only for metadata reads. Never start a decrypt, a write, or any other side
  * effect ahead of the check that guards it.
+ *
+ * A read started early sees the database earlier than it did in sequence. When
+ * it reads something a person can withdraw (a host, a placement, a grant, the
+ * connection itself), read it again as the last step before the value is
+ * released, or an edit that lands between the two reads is missed.
  */
 export function startRead<T>(read: Promise<T>): Promise<T> {
 	// The caller awaits `read` itself and gets the error there; this only keeps

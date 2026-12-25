@@ -199,16 +199,20 @@ export function enforceFillPlacement(input: {
 	surface: FillPlacementObserveSurface
 	resolutionMode?: SecretResolutionFillMode
 	links?: FillPlacementRefusalLinks | null
+	/** False for a second check of sites that were already observed. */
+	observe?: boolean
 }) {
-	observeFillPlacementWouldBlockSites({
-		credentialName: input.credentialName,
-		placement: input.placement,
-		sites: input.sites,
-		surface: input.surface,
-		resolutionMode: input.resolutionMode,
-		env: input.env,
-		credentialId: input.credentialId,
-	})
+	if (input.observe !== false) {
+		observeFillPlacementWouldBlockSites({
+			credentialName: input.credentialName,
+			placement: input.placement,
+			sites: input.sites,
+			surface: input.surface,
+			resolutionMode: input.resolutionMode,
+			env: input.env,
+			credentialId: input.credentialId,
+		})
+	}
 	const mode = input.resolutionMode ?? 'on'
 	const refused = input.sites.find(
 		(site) => !fillPlacementAllowsUnderResolution(input.placement, site, mode),

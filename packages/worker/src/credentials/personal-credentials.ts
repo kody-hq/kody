@@ -490,29 +490,27 @@ async function findPersonalCredentialCandidate(input: {
 }): Promise<PersonalCredential | null> {
 	const { db, actorPersonId, actorPersonalOrgId, orgId, credentialId } = input
 	if (orgId === actorPersonalOrgId) return null
-	const binding = startRead(loadOrgBindingForOrg(db, actorPersonId, orgId))
-	const grant = startRead(
-		db
-			.prepare(
-				`SELECT 1 AS ok FROM credential_org_grants
-				WHERE org_id = ? AND user_id = ? AND credential_id = ?`,
-			)
-			.bind(orgId, actorPersonId, credentialId)
-			.first<{ ok: number }>(),
+	// One after another, in the order the list reads them: each is a control
+	// someone can withdraw, and nothing reads them again before the value is
+	// released.
+	if (!(await loadOrgBindingForOrg(db, actorPersonId, orgId))) return null
+	const grant = await db
+		.prepare(
+			`SELECT 1 AS ok FROM credential_org_grants
+			WHERE org_id = ? AND user_id = ? AND credential_id = ?`,
+		)
+		.bind(orgId, actorPersonId, credentialId)
+		.first<{ ok: number }>()
+	if (!grant) return null
+	const credentials = await loadPersonalCredentials(
+		db,
+		actorPersonId,
+		[credentialId],
+		input.now,
+		orgId,
+		actorPersonalOrgId,
 	)
-	const credentials = startRead(
-		loadPersonalCredentials(
-			db,
-			actorPersonId,
-			[credentialId],
-			input.now,
-			orgId,
-			actorPersonalOrgId,
-		),
-	)
-	if (!(await binding)) return null
-	if (!(await grant)) return null
-	const credential = (await credentials).get(credentialId)
+	const credential = credentials.get(credentialId)
 	return credential
 		? { ...credential, ownerKind: 'user', ownerPersonId: actorPersonId }
 		: null

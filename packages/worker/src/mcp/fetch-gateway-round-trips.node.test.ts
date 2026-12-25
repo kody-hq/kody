@@ -43,6 +43,10 @@ function gateD1(db: D1Database) {
 	let held: Array<D1Call> = []
 	let releasing = false
 	let fail: ((sql: string) => boolean) | null = null
+	let edit: {
+		after: (sql: string) => boolean
+		run: () => Promise<unknown>
+	} | null = null
 	const settle = async () => {
 		for (let turn = 0; turn < 20; turn += 1) {
 			await new Promise((resolve) => setImmediate(resolve))
@@ -54,8 +58,13 @@ function gateD1(db: D1Database) {
 			const round = held
 			held = []
 			rounds.push(round.map((call) => call.sql))
+			// Armed before this round left, or it is not an edit in mid-fetch.
+			const armed = edit
+			const due = armed !== null && round.some((call) => armed.after(call.sql))
+			if (due) edit = null
 			for (const call of round) call.release()
 			await settle()
+			if (due) await armed.run()
 		}
 		releasing = false
 	}
@@ -102,10 +111,21 @@ function gateD1(db: D1Database) {
 		failWhen: (match: ((sql: string) => boolean) | null) => {
 			fail = match
 		},
+		/**
+		 * Runs `run` once, when the round holding a call that `after` matches has
+		 * returned and before the next round leaves: an edit by someone else that
+		 * lands in the middle of a fetch.
+		 */
+		editAfter: (
+			after: (sql: string) => boolean,
+			run: () => Promise<unknown>,
+		) => {
+			edit = { after, run }
+		},
 	}
 }
 
-type Style = 'key' | 'oauth' | 'token-placeholder'
+type Style = 'key' | 'oauth' | 'token-placeholder' | 'secret-placeholder'
 type Who = 'owner' | 'member'
 
 async function setup() {
@@ -132,7 +152,7 @@ async function setup() {
 		await t.db
 			.prepare(
 				`INSERT INTO user_integrations (user_id, name, app_slug, required_hosts_json, access_token_encrypted, connected_at)
-				VALUES (?, ?, 'google', '["api.example.com"]', ?, ?)`,
+				VALUES (?, ?, 'google', '["api.example.com","extra.example.com"]', ?, ?)`,
 			)
 			.bind(
 				owner,
@@ -184,12 +204,20 @@ async function setup() {
 	})
 	const ownOauth = await connect(beaOrg, 'own-google')
 	await grantToTeam(ownOauth)
+	const ownKey = await t.storeKey({
+		ownerId: beaOrg,
+		name: 'own-key',
+		hosts: ['api.example.com'],
+		placement: { headers: true },
+	})
+	await grantToTeam(ownKey)
 	const packageId = await t.savePackage({
 		ownerId: t.acmeId,
 		name: '@acme/tool',
 	})
 	mockNeeds([
 		{ key: 'team-key' },
+		{ key: 'own-key' },
 		{ key: 'team-google', kind: 'oauth' },
 		{ key: 'own-google', kind: 'oauth' },
 	])
@@ -198,13 +226,25 @@ async function setup() {
 	const sent: Array<string | null> = []
 
 	/** Opens the client once, as a run does, then fetches as often as asked. */
-	const open = async (style: Style, who: Who, name: string, pkg = false) => {
+	const open = async (
+		style: Style,
+		who: Who,
+		name: string,
+		pkg = false,
+		url = 'https://api.example.com/x',
+	) => {
 		const base =
 			who === 'owner'
 				? t.requestAs('bea', 'owner')
 				: t.requestAs('ann', 'member')
-		const handle =
+		const placeholder =
 			style === 'token-placeholder'
+				? `{{integration-token:${name}}}`
+				: style === 'secret-placeholder'
+					? `{{secret:${name}}}`
+					: null
+		const handle =
+			placeholder !== null
 				? null
 				: (
 						await openCredentialClient(t.contextFor({ request: base }), {
@@ -213,7 +253,9 @@ async function setup() {
 					).handle
 		const headers: Record<string, string> = handle
 			? { [credentialClientHeaderName]: handle }
-			: { authorization: `Bearer {{integration-token:${name}}}` }
+			: url.includes('{{')
+				? {}
+				: { authorization: `Bearer ${placeholder}` }
 		return async () => {
 			await gate.idle()
 			gate.rounds.length = 0
@@ -243,9 +285,12 @@ async function setup() {
 					credentialClientBinding: 'run:test',
 					executionId: 'execution',
 				},
-				request: new Request('https://api.example.com/x', { headers }),
+				request: new Request(url, { headers }),
 				globalFetch: (async (request: Request) => {
-					sent.push(request.headers.get('authorization'))
+					sent.push(
+						request.headers.get('authorization') ??
+							new URL(request.url).searchParams.get('key'),
+					)
 					depthAtSend = countReadRounds(gate.rounds)
 					return new Response('ok')
 				}) as unknown as typeof fetch,
@@ -287,48 +332,55 @@ const readsToken = (sql: string) =>
 	sql.startsWith('SELECT id, access_token_encrypted')
 
 // Depth of D1 round trips before the request leaves, the entitlement read
-// included. Raise a number only with a reason: each one is latency on every
-// credentialed fetch.
-test.each<[string, Style, Who, string, boolean, number]>([
-	['a Key, owner', 'key', 'owner', 'team-key', false, 2],
-	['a Key, owner, in a package', 'key', 'owner', 'team-key', true, 2],
-	['a Key, member', 'key', 'member', 'team-key', false, 4],
-	['OAuth, owner', 'oauth', 'owner', 'team-google', false, 4],
-	['OAuth, owner, in a package', 'oauth', 'owner', 'team-google', true, 4],
-	['OAuth, member', 'oauth', 'member', 'team-google', false, 5],
-	['OAuth, granted personal', 'oauth', 'owner', 'own-google', false, 7],
-	[
-		'a placeholder, owner',
-		'token-placeholder',
-		'owner',
-		'team-google',
-		false,
-		5,
-	],
+// included: ad hoc, then inside a package. Raise a number only with a reason:
+// each one is latency on every credentialed fetch. The last trip of every
+// OAuth path is the check that reads the connection again before its token is
+// returned; do not win it back by dropping that check.
+test.each<[string, Style, Who, string, number, number]>([
+	['a Key, owner', 'key', 'owner', 'team-key', 3, 3],
+	['a Key, member', 'key', 'member', 'team-key', 5, 5],
+	['a Key, granted personal', 'key', 'owner', 'own-key', 9, 9],
+	['OAuth, owner', 'oauth', 'owner', 'team-google', 5, 5],
+	['OAuth, member', 'oauth', 'member', 'team-google', 6, 6],
+	['OAuth, granted personal', 'oauth', 'owner', 'own-google', 10, 10],
+	['a placeholder, owner', 'token-placeholder', 'owner', 'team-google', 6, 9],
 	[
 		'a placeholder, member',
 		'token-placeholder',
 		'member',
 		'team-google',
-		false,
-		6,
+		7,
+		10,
 	],
 	[
 		'a placeholder, granted personal',
 		'token-placeholder',
 		'owner',
 		'own-google',
-		false,
-		8,
+		11,
+		14,
+	],
+	[
+		'a secret placeholder, owner',
+		'secret-placeholder',
+		'owner',
+		'team-key',
+		4,
+		10,
 	],
 ])(
 	'round-trip budget: %s',
-	async (_label, style, who, name, inPackage, budget) => {
-		const t = await setup()
-		const send = await t.open(style, who, name, inPackage)
-		await t.warm(send)
-		expect(await send()).toBeLessThanOrEqual(budget)
-		expect(t.sent.at(-1)).toMatch(/^Bearer (token-of-|re_live_)/)
+	async (_label, style, who, name, adHoc, inPackage) => {
+		const depths: Array<number> = []
+		for (const pkg of [false, true]) {
+			const t = await setup()
+			const send = await t.open(style, who, name, pkg)
+			await t.warm(send)
+			depths.push(await send())
+			expect(t.sent.at(-1)).toMatch(/^Bearer (token-of-|re_live_)/)
+		}
+		expect(depths[0]).toBeLessThanOrEqual(adHoc)
+		expect(depths[1]).toBeLessThanOrEqual(inPackage)
 	},
 )
 
@@ -511,3 +563,203 @@ test('a removed member gets the access denial even when the overlapping lookup f
 	await new Promise((resolve) => setImmediate(resolve))
 	expect(t.sent).toEqual([])
 })
+
+const checksOrgAccess = (sql: string) =>
+	sql.startsWith('SELECT o.id AS org_id, o.slug AS org_slug, m.role AS role')
+const readsConnection = (sql: string) =>
+	sql.startsWith('SELECT i.user_id AS user_id, a.user_id AS a_user_id')
+/** The `count`th call that `match` matches, counted from now. */
+const nth = (count: number, match: (sql: string) => boolean) => {
+	let seen = 0
+	return (sql: string) => match(sql) && ++seen === count
+}
+const queryFill =
+	'https://api.example.com/x?key={{integration-token:team-google}}'
+const extraHost = 'https://extra.example.com/x'
+
+type T = Awaited<ReturnType<typeof setup>>
+const allowQueryFill = async (t: T) => {
+	await t.db
+		.prepare(
+			`UPDATE user_integrations SET placement_json = '{"headers":true,"query":true}'
+			WHERE name = 'team-google'`,
+		)
+		.run()
+	await t.db
+		.prepare(
+			`INSERT INTO credential_fill_placement_opt_ins (credential_id, query, path, body, source, updated_at)
+			VALUES (?, 1, 0, 0, 'owner', ?)`,
+		)
+		.bind(t.teamOauth, now)
+		.run()
+}
+const removeExtraHost = (t: T, name: string) =>
+	t.db
+		.prepare(
+			`UPDATE user_integrations SET required_hosts_json = '["api.example.com"]'
+			WHERE name = ?`,
+		)
+		.bind(name)
+		.run()
+const deleteConnection = (t: T, name: string) =>
+	t.db
+		.prepare(`UPDATE user_integrations SET deleted_at = ? WHERE name = ?`)
+		.bind(now, name)
+		.run()
+
+// An edit that lands while a fetch is resolving its credential. Reads that
+// overlap, or that are read once and used twice, must not let the fetch go
+// out where reading them one after another would have refused it.
+test.each<
+	[
+		string,
+		Style,
+		string,
+		string,
+		(sql: string) => boolean,
+		(t: T) => Promise<unknown>,
+		((t: T) => Promise<unknown>)?,
+	]
+>([
+	[
+		'a host removed after the package check',
+		'token-placeholder',
+		'team-google',
+		extraHost,
+		readsConnection,
+		(t) => removeExtraHost(t, 'team-google'),
+	],
+	[
+		'a placement narrowed during the package check',
+		'token-placeholder',
+		'team-google',
+		queryFill,
+		readsConnection,
+		(t) =>
+			t.db
+				.prepare(
+					`UPDATE user_integrations SET placement_json = '{"headers":true}'
+					WHERE name = 'team-google'`,
+				)
+				.run(),
+		allowQueryFill,
+	],
+	[
+		'an opt-in withdrawn during the package check',
+		'token-placeholder',
+		'team-google',
+		queryFill,
+		readsConnection,
+		(t) => t.db.prepare(`DELETE FROM credential_fill_placement_opt_ins`).run(),
+		allowQueryFill,
+	],
+	[
+		'a package allowlist turned on after the package check',
+		'token-placeholder',
+		'team-google',
+		extraHost,
+		readsConnection,
+		(t) =>
+			t.db
+				.prepare(
+					`UPDATE user_integrations SET usage_mode = 'packages'
+					WHERE name = 'team-google'`,
+				)
+				.run(),
+	],
+	...(['oauth', 'token-placeholder'] as const).flatMap(
+		(style) =>
+			[
+				[
+					'a connection replaced after its token was read',
+					style,
+					'team-google',
+					extraHost,
+					readsToken,
+					async (t) => {
+						await t.db
+							.prepare(
+								`UPDATE user_integrations SET name = 'old-google' WHERE name = 'team-google'`,
+							)
+							.run()
+						await t.connect(t.acmeId, 'team-google')
+					},
+				],
+				[
+					'a connection deleted after its token was read',
+					style,
+					'team-google',
+					extraHost,
+					readsToken,
+					(t) => deleteConnection(t, 'team-google'),
+				],
+				[
+					'a host removed after the token was read',
+					style,
+					'team-google',
+					extraHost,
+					readsToken,
+					(t) => removeExtraHost(t, 'team-google'),
+				],
+				[
+					'a host removed during the org access check',
+					style,
+					'team-google',
+					extraHost,
+					checksOrgAccess,
+					(t) => removeExtraHost(t, 'team-google'),
+				],
+				[
+					'a personal grant revoked during the binding check',
+					style,
+					'own-google',
+					extraHost,
+					nth(2, checksOrgAccess),
+					(t) => t.db.prepare(`DELETE FROM credential_org_grants`).run(),
+				],
+			] satisfies Array<
+				[
+					string,
+					Style,
+					string,
+					string,
+					(sql: string) => boolean,
+					(t: T) => Promise<unknown>,
+				]
+			>,
+	),
+	[
+		'a Key deleted during the org access check',
+		'key',
+		'team-key',
+		'https://api.example.com/x',
+		checksOrgAccess,
+		(t) =>
+			t.db
+				.prepare(
+					`UPDATE secret_entries SET deleted_at = ? WHERE name = 'team-key'`,
+				)
+				.bind(now)
+				.run(),
+	],
+])(
+	'%s stops that fetch (%s, %s)',
+	async (_label, style, name, url, after, edit, prepare) => {
+		const t = await setup()
+		await prepare?.(t)
+		const send = await t.open(style, 'owner', name, false, url)
+		const sent = await t.warm(send)
+		expect(t.sent.at(-1)).toMatch(/^(Bearer )?(token-of-|re_live_)/)
+		let edited = false
+		t.gate.editAfter(after, async () => {
+			edited = true
+			await edit(t)
+		})
+		const outcome = await send().then(
+			() => 'sent',
+			() => 'refused',
+		)
+		expect([edited, outcome]).toEqual([true, 'refused'])
+		expect(t.sent).toHaveLength(sent)
+	},
+)

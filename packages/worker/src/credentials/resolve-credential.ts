@@ -211,7 +211,8 @@ async function resolveWith<U extends CredentialUse>(
 		// These reads do not depend on each other, so they overlap. Each check is
 		// still awaited in order, so a person without access gets that denial and
 		// nothing else, and no value is read before `authorize` passes. A request
-		// for another org starts nothing.
+		// for another org starts nothing. Only a resolver whose `apply` reads the
+		// lookup's facts again (`resolveOnlyReads`) has its lookup started early.
 		const orgAccess = startRead(assertActorHasOrgAccess(input))
 		const overlap = input.actor?.org.id === input.orgId
 		const guard = overlap ? startRead(assertGuard()) : null

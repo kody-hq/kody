@@ -888,6 +888,10 @@ test('fetch gateway gates integration tokens by the connection grant and require
 		integrationCredentials,
 		'findIntegrationCredentialRef',
 	).mockResolvedValue({ credentialId: 'cred-integration', pinnedOrgId: null })
+	vi.spyOn(
+		integrationCredentials,
+		'findIntegrationCredentialId',
+	).mockResolvedValue('cred-integration')
 	const grantSpy = vi
 		.spyOn(integrationPackageAccess, 'assertCanUseIntegration')
 		.mockResolvedValue(null)
@@ -961,7 +965,9 @@ test('fetch gateway gates integration tokens by the connection grant and require
 	await expect(
 		expand(integrationRequest('https://evil.example/steal')),
 	).rejects.toThrow('does not have a stored access token')
-	expect(joinedSpy).toHaveBeenCalledTimes(4)
+	// Each of the two fetches that went out checked the hosts twice: before
+	// reading the token, and again before returning it.
+	expect(joinedSpy).toHaveBeenCalledTimes(6)
 	expect(joinedSpy).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			userId: ownerIdFromStored('user-123'),

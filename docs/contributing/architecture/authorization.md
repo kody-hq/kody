@@ -221,10 +221,14 @@ and connected MCP server calls. Each call:
 
 1. re-checks that the acting person still has access to `orgId` (live
    membership, team, or outside-collaborator grant; org active), once per
-   request context. The metadata lookup in step 2 may start beside this check to
-   save a D1 round trip (`credentials/start-read.ts`), but the check is awaited
-   first and its denial is the only outcome. Never start a decrypt, a write, or
-   a refresh ahead of the check that guards it;
+   request context. An OAuth token's metadata lookup in step 2 may start beside
+   this check to save a D1 round trip (`credentials/start-read.ts`), but the
+   check is awaited first and its denial is the only outcome. Never start a
+   decrypt, a write, or a refresh ahead of the check that guards it. A read
+   started early sees older data, so whatever it read that a person can withdraw
+   (the connection, its hosts, its fill placement and opt-in, its package usage
+   mode) is read again in one last round trip after the token is decrypted and
+   before it is returned;
 2. looks up the credential the name resolves to without reading its value, then
    calls `authorize` with `secret:use` or `integration:use` on its `credential`
    resource, by its stable credential id, for every package stamp. A `claimed`

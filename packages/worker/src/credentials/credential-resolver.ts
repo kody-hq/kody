@@ -364,9 +364,11 @@ export type CredentialHandle<Result> = {
 export type CredentialResolver<U extends CredentialUse> = {
 	auditSubject(credential: CredentialTargetFor<U>): CredentialAuditSubject
 	/**
-	 * True when `resolve` only reads metadata: no write, no change to the audit
-	 * subject, no outbound call. The door may then start it beside the org
-	 * access check. It still awaits that check first and returns its error.
+	 * True when `resolve` only reads metadata (no write, no change to the audit
+	 * subject, no outbound call) and `apply` reads again, as its last step,
+	 * everything from that lookup that decides the release. The door may then
+	 * start `resolve` beside the org access check. It still awaits that check
+	 * first and returns its error.
 	 */
 	resolveOnlyReads?: true
 	/** Finds the credential by metadata; never reads a value. */

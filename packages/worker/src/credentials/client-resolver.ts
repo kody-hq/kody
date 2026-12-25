@@ -23,6 +23,7 @@ import {
 	findCredentialById,
 	type UsableCredential,
 } from './credential-candidates.ts'
+import { startRead } from './start-read.ts'
 import {
 	readCredentialInject,
 	type CredentialInject,
@@ -162,7 +163,6 @@ function assertRequestOnHosts(
 }
 
 export const clientKeyResolver: CredentialResolver<'client-key'> = {
-	resolveOnlyReads: true,
 	auditSubject: (credential) => ({
 		use: credential.use,
 		resourceType: 'secret',
@@ -522,9 +522,9 @@ async function authorizeOauthConnection(
 }
 
 /**
- * A refresh goes by name, so a connection replaced after the Use check could
- * be refreshed for the old grant. Refuse when the name no longer names the
- * authorized connection. A token read compares its own row's id instead.
+ * Tokens are read and refreshed by name, so a connection replaced after the
+ * Use check could hand over the replacement's token or be refreshed for the
+ * old grant. Refuse when the name no longer names the authorized connection.
  */
 async function assertConnectionUnchanged(
 	call: ResolverCall,
@@ -542,6 +542,69 @@ async function assertConnectionUnchanged(
 	}
 }
 
+/**
+ * What the connection, as `found` read it, allows this request: its hosts,
+ * and for a grandfathered mapping its exact host and header placement.
+ */
+async function assertConnectionAllowsRequest(
+	call: ResolverCall<CredentialTargetFor<'client-oauth'>>,
+	found: OauthConnection,
+) {
+	const { owner, connection } = found
+	if (call.credential.grandfathered) {
+		if (!connection.hosts.includes(call.credential.requestUrl.hostname))
+			throw new CredentialRequestRefusedError(
+				'host_not_allowed',
+				'The grandfathered connection requires an exact host approval.',
+			)
+		const db = call.input.env.APP_DB
+		const stored = await getIntegrationFillPlacement({
+			db,
+			userId: owner,
+			name: connection.name,
+		})
+		const placement = await resolveEffectiveFillPlacement({
+			db,
+			credentialId: connection.id,
+			stored,
+		})
+		if (
+			!fillPlacementAllows(placement, {
+				part: 'header',
+				name: 'Authorization',
+			})
+		)
+			throw new CredentialRequestRefusedError(
+				'invalid_request',
+				'The grandfathered connection injection placement has changed.',
+			)
+	}
+	try {
+		assertRequestOnHosts(
+			connection.hosts,
+			call.credential.requestUrl,
+			'This connection',
+		)
+	} catch (error) {
+		if (
+			!(error instanceof CredentialRequestRefusedError) ||
+			error.code !== 'host_not_allowed'
+		)
+			throw error
+		const href = await resolveOAuthHostEditHref({
+			db: call.input.env.APP_DB,
+			ownerId: owner,
+			credentialId: connection.id,
+			request: call.input.actor,
+			baseUrl: call.input.baseUrl,
+		})
+		throw new CredentialRequestRefusedError(
+			error.code,
+			`${error.message} ${oauthEditHostsHint(href)}`,
+		)
+	}
+}
+
 function oauthHandle(
 	call: ResolverCall<CredentialTargetFor<'client-oauth'>>,
 	found: OauthConnection | null,
@@ -549,78 +612,44 @@ function oauthHandle(
 	return {
 		async authorize() {
 			await authorizeOauthConnection(call, found)
-			if (
-				call.credential.use === 'client-oauth' &&
-				call.credential.grandfathered
-			) {
-				const { owner, connection } = found!
-				if (!connection.hosts.includes(call.credential.requestUrl.hostname))
-					throw new CredentialRequestRefusedError(
-						'host_not_allowed',
-						'The grandfathered connection requires an exact host approval.',
-					)
-				const db = call.input.env.APP_DB
-				const stored = await getIntegrationFillPlacement({
-					db,
-					userId: owner,
-					name: connection.name,
-				})
-				const placement = await resolveEffectiveFillPlacement({
-					db,
-					credentialId: connection.id,
-					stored,
-				})
-				if (
-					!fillPlacementAllows(placement, {
-						part: 'header',
-						name: 'Authorization',
-					})
-				)
-					throw new CredentialRequestRefusedError(
-						'invalid_request',
-						'The grandfathered connection injection placement has changed.',
-					)
-			}
-			try {
-				assertRequestOnHosts(
-					found!.connection.hosts,
-					call.credential.requestUrl,
-					'This connection',
-				)
-			} catch (error) {
-				if (
-					!(error instanceof CredentialRequestRefusedError) ||
-					error.code !== 'host_not_allowed'
-				)
-					throw error
-				const href = await resolveOAuthHostEditHref({
-					db: call.input.env.APP_DB,
-					ownerId: found!.owner,
-					credentialId: found!.connection.id,
-					request: call.input.actor,
-					baseUrl: call.input.baseUrl,
-				})
-				throw new CredentialRequestRefusedError(
-					error.code,
-					`${error.message} ${oauthEditHostsHint(href)}`,
-				)
-			}
+			await assertConnectionAllowsRequest(call, found!)
 		},
 		async apply() {
+			const { owner, connection } = found!
 			const resolved = await resolveIntegrationAccessToken({
 				env: call.input.env,
-				userId: found!.owner,
-				name: found!.connection.name,
+				userId: owner,
+				name: connection.name,
 			})
-			// Tokens are read by name, so a connection replaced after the Use check
-			// could hand over the replacement's token. The id comes from the row the
-			// token was read from.
-			if (
-				resolved?.credentialId !== found!.connection.id ||
-				!resolved.accessToken
-			) {
+			// One more round trip, with the token in hand and before it is
+			// returned. The connection was looked up beside the org access check,
+			// so read it again: its name must still name it, and it must still be
+			// live and allow this request.
+			const unchanged = startRead(assertConnectionUnchanged(call, found!))
+			const reread = startRead(
+				findCredentialById({
+					db: call.input.env.APP_DB,
+					ownerId: owner,
+					id: connection.id,
+					scope: connection.scope,
+					...(connection.scope === 'personal'
+						? { runOrgId: call.input.orgId }
+						: {}),
+				}),
+			)
+			await unchanged
+			const current = await reread
+			if (!current || current.expired || current.kind !== 'oauth') {
+				throw new CredentialNotFoundError()
+			}
+			await assertConnectionAllowsRequest(call, {
+				owner,
+				connection: current,
+			})
+			// The same id as the row the token itself came from.
+			if (resolved?.credentialId !== connection.id || !resolved.accessToken) {
 				throw new Error(
-					createMissingIntegrationAccessTokenMessage(found!.connection.name),
+					createMissingIntegrationAccessTokenMessage(connection.name),
 				)
 			}
 			return placeByInject(
