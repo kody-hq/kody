@@ -124,7 +124,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 🧾 Resolve deploy SHA and ensure production moves forward
         id: sha_guard
@@ -335,7 +334,7 @@ jobs:
 
       - name: 📥 Install Dependencies
         if: steps.sha_guard.outputs.should_deploy == 'true'
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: Desktop sign-in contract
         if: steps.sha_guard.outputs.deploy_main == 'true'
@@ -1282,7 +1281,7 @@ jobs:
             echo "Skipping Sentry source map upload (set SENTRY_AUTH_TOKEN secret and SENTRY_ORG / SENTRY_PROJECT repo variables)."
             exit 0
           fi
-          npm run sentry:upload-sourcemaps
+          pnpm run sentry:upload-sourcemaps
 
       - name: 🧭 Reindex capability vectors (Vectorize)
         if: steps.release_verdict.outcome == 'success'
@@ -1443,10 +1442,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: 🧭 Force-reindex every vector kind
         env:
@@ -1493,10 +1491,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: ☁️ Deploy status worker
         env:
@@ -1511,7 +1508,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Status worker deploy attempt $attempt/$deploy_attempts"
             set +e
-            npm run status:deploy -- \
+            pnpm run status:deploy \
               --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" 2>&1 | tee status-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
@@ -1542,7 +1539,7 @@ jobs:
             echo "Missing GitHub Actions secret CLOUDFLARE_STATUS_API_TOKEN." >&2
             exit 1
           fi
-          printf '%s' "$CLOUDFLARE_STATUS_API_TOKEN" | npx wrangler secret put \
+          printf '%s' "$CLOUDFLARE_STATUS_API_TOKEN" | pnpm exec wrangler secret put \
             CLOUDFLARE_API_TOKEN --config packages/status/wrangler.jsonc
 
       - name: 🔐 Sync status incident event secret
@@ -1555,11 +1552,11 @@ jobs:
           set -euo pipefail
           if [ -z "${STATUS_INCIDENT_EVENT_SECRET:-}" ]; then
             echo "STATUS_INCIDENT_EVENT_SECRET unset; deleting the status-worker secret if present so emit cannot keep using a retired token."
-            npx wrangler secret delete STATUS_INCIDENT_EVENT_SECRET \
+            pnpm exec wrangler secret delete STATUS_INCIDENT_EVENT_SECRET \
               --config packages/status/wrangler.jsonc || true
             exit 0
           fi
-          printf '%s' "$STATUS_INCIDENT_EVENT_SECRET" | npx wrangler secret put \
+          printf '%s' "$STATUS_INCIDENT_EVENT_SECRET" | pnpm exec wrangler secret put \
             STATUS_INCIDENT_EVENT_SECRET --config packages/status/wrangler.jsonc
 
       - name: 🔐 Sync status worker Grok Bot wake secrets
@@ -1579,7 +1576,7 @@ jobs:
               echo "::warning::$name GitHub secret unset; skipping status worker sync."
               continue
             fi
-            printf '%s' "$value" | npx wrangler secret put "$name" \
+            printf '%s' "$value" | pnpm exec wrangler secret put "$name" \
               --config packages/status/wrangler.jsonc
           done
 
@@ -1605,7 +1602,7 @@ jobs:
               echo "::warning::$name unset; skipping status worker sync."
               continue
             fi
-            printf '%s' "$value" | npx wrangler secret put "$name" \
+            printf '%s' "$value" | pnpm exec wrangler secret put "$name" \
               --config packages/status/wrangler.jsonc
           done
 
@@ -1643,10 +1640,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: ☁️ Deploy API worker
         env:
@@ -1746,10 +1742,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: ☁️ Deploy API docs worker
         env:
@@ -1840,10 +1835,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/pnpm-install
 
       - name: 🔒 Reconcile DR backup retention policies when authorized
         env:
@@ -1898,7 +1892,7 @@ jobs:
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "DR control-plane deploy attempt $attempt/$deploy_attempts"
             set +e
-            npm run backup:deploy -- \
+            pnpm run backup:deploy \
               --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" 2>&1 | tee backup-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e

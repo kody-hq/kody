@@ -975,6 +975,8 @@ export type PrefetchedPackageAppProfile = {
 		| 'revoked_at'
 		| 'expires_at'
 	> | null
+	/** Answers a nested profile's chain from a bulk read. Defaults to its own read. */
+	loadChain?: (profileId: string) => Promise<Array<ProfileRow>>
 }
 
 /**
@@ -1013,10 +1015,9 @@ export async function loadPackageAppProfile(input: {
 				? { status: 'ready', profileId, chain: [profileId] }
 				: { status: 'unavailable' }
 		}
-		const chain: Array<ProfileRow> = await loadProfileChain(input.db, {
-			orgId: input.orgId,
-			profileId,
-		})
+		const chain: Array<ProfileRow> = input.prefetched.loadChain
+			? await input.prefetched.loadChain(profileId)
+			: await loadProfileChain(input.db, { orgId: input.orgId, profileId })
 		const leaf = chain.at(-1)
 		if (chain.length !== 1 || !leaf || !isValidRootProfile(profileId, leaf)) {
 			return { status: 'unavailable' }

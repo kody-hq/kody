@@ -431,10 +431,6 @@ export function AccountIntegrationsPage({
 
 	const filters = textSearch(pageLocation.search)
 	const search = filters.q?.trim() ?? ''
-	const setupIntro =
-		apps.length === 0
-			? 'No integrations yet. Pick a service and copy its prompt into your agent. Setup takes a few minutes.'
-			: 'Add another service: copy a prompt into your agent.'
 	const filteredApps = filterOauthApps(apps, search)
 	const { selectedApp, managedConnectionName, missingKind } =
 		resolveIntegrationsSelection({
@@ -462,7 +458,7 @@ export function AccountIntegrationsPage({
 			<AccountPageHeader
 				entity="integrations"
 				title="Integrations"
-				description="Services you connect so Kody can use them."
+				description="Search for a service to connect or manage a saved connection."
 				currentHref={currentHref}
 				actions={
 					orgSlug ? (
@@ -503,16 +499,16 @@ export function AccountIntegrationsPage({
 							!showIntegrationNotFound &&
 							!showConnectionNotFound,
 						)}
-						countLabel={`${filteredApps.length} of ${apps.length} integrations`}
+						countLabel={`${filteredApps.length} of ${apps.length} saved integrations`}
 						emptyLabel={
 							apps.length === 0
-								? 'No integrations yet.'
-								: 'No integrations match the current filters.'
+								? 'No saved integrations yet.'
+								: 'No saved integrations match your search.'
 						}
 						toolbar={
 							<RecordTableSearch
 								label="Search integrations"
-								placeholder="Search names, hosts, or accounts"
+								placeholder="Search services, hosts, or accounts"
 								value={filters.q ?? ''}
 								onInput={(value) => {
 									return updateSearch(value)
@@ -589,7 +585,7 @@ export function AccountIntegrationsPage({
 			}
 
 			{renderIntegrationsSetupSections(
-				setupIntro,
+				search,
 				orgSlug,
 				orgSlug ? (
 					<PageSection
@@ -599,10 +595,10 @@ export function AccountIntegrationsPage({
 						minBlockSize="1px"
 						placeholder={null}
 					>
-						{renderIntegrationsPlatformCatalog}
+						{(items) => renderIntegrationsPlatformCatalog(items, search)}
 					</PageSection>
 				) : (
-					renderIntegrationsPlatformCatalog(platformCatalog)
+					renderIntegrationsPlatformCatalog(platformCatalog, search)
 				),
 			)}
 

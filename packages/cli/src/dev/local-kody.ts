@@ -142,7 +142,7 @@ function installedEntry(root: string): string | null {
 	return existsSync(entry) ? entry : null
 }
 
-/** A monorepo checkout builds the runtime in place (`npm run build -w @kodycodes/dev-runtime`). */
+/** A monorepo checkout builds the runtime in place (`pnpm --filter @kodycodes/dev-runtime run build`). */
 function monorepoEntry(): string | null {
 	let dir = dirname(fileURLToPath(import.meta.url))
 	for (let depth = 0; depth < 5; depth += 1) {
@@ -279,7 +279,7 @@ export async function ensureDevRuntime(
 			fix:
 				registry === 'missing'
 					? version === unreleasedVersion
-						? `This CLI is built from a checkout, so no matching runtime is published. Build the in-repo runtime (npm run build -w ${devRuntimePackageName}) or set KODY_DEV_RUNTIME_DIR to a directory holding dist/index.js.`
+						? `This CLI is built from a checkout, so no matching runtime is published. Build the in-repo runtime (pnpm --filter ${devRuntimePackageName} run build) or set KODY_DEV_RUNTIME_DIR to a directory holding dist/index.js.`
 						: 'Retry in a few minutes or pin the previous CLI version.'
 					: registry === 'unreachable'
 						? `Connect to the network and retry so the CLI can install ${spec} into the Kody cache (${dirname(root)}).`

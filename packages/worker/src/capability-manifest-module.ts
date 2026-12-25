@@ -274,7 +274,7 @@ export async function importCapabilityManifest(): Promise<{
 					const indexDomain = indexByDomain.get(domainName)
 					if (!indexDomain) {
 						throw new Error(
-							`Builtin manifest domain "${domainName}" is missing from the index; run npm run capabilities:manifest`,
+							`Builtin manifest domain "${domainName}" is missing from the index; run pnpm run capabilities:manifest`,
 						)
 					}
 					const { capabilityManifestDomainDetails } =
@@ -286,7 +286,7 @@ export async function importCapabilityManifest(): Promise<{
 								const detail = capabilityManifestDomainDetails[capability.name]
 								if (!detail) {
 									throw new Error(
-										`Builtin capability "${capability.name}" is missing from domain "${domainName}" details; run npm run capabilities:manifest`,
+										`Builtin capability "${capability.name}" is missing from domain "${domainName}" details; run pnpm run capabilities:manifest`,
 									)
 								}
 								const {

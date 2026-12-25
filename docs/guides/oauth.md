@@ -1,31 +1,57 @@
 ---
 id: oauth
-title: OAuth: bring your own app
+title: Connect an account with OAuth
 summary:
-  START HERE for third-party OAuth: hosted /connect/oauth, the exact
-  redirect URI (https://kody.codes/connect/oauth), required query params,
-  PKCE vs confidential, the post-connect copyable agent prompt, and how
-  it differs from MCP OAuth.
+  Connect through a built-in app or a team app, choose permissions, and
+  reconnect an account. Also covers registering your own app, redirect URLs,
+  query parameters, and the difference between provider and MCP OAuth.
 category: platform
 ---
 
-# OAuth: bring your own app
+# Connect an account with OAuth
 
-Use `/connect/oauth` to connect a third-party account. Check
-`integrationPlatformAppList` for a built-in app; otherwise register one with the
-provider. For provider-specific settings, see
-[Connect a provider](https://kody.codes/docs/connect). For API keys or PATs use
-[Key setup](./account-secret-setup.md).
+Open [Connect an account](/connect/oauth) and sign in to Kody. Choose your
+workspace if prompted. A built-in app lets you connect without creating a
+developer account or pasting a client ID or secret.
+
+1. Choose the service. If you see **Reconnect**, check which account it names.
+   Reconnecting replaces that account's authorization.
+2. Review the access requested. Choose only the permissions you need. Some
+   providers bundle read and write access even for a task that only reads data.
+3. Continue to the provider, check the signed-in account and approve access.
+   When Kody confirms the connection, return to the app or package that needs
+   it.
+
+To remove a connection, open [Integrations](/account/integrations) in the same
+workspace, select the account and choose **Disconnect**, then **Confirm
+disconnect**. Some built-in apps also
+[request token revocation after removing the local connection](../../packages/worker/src/integrations/credentials.ts).
+To end the grant at the provider, remove Kody in the provider's connected apps
+settings.
+
+If the service is missing, check for a
+[team app](#connect-your-own-account-through-an-orgs-app) or an
+[official hosted server](./packages-integrations-mcp.md#connect-a-hosted-mcp-server).
+See [provider guides](/docs/connect) for service-specific steps. Register your
+own OAuth app when you need separate credentials or different permissions. For
+API keys and personal access tokens, use [Key setup](./account-secret-setup.md).
 
 ## Default path: `/connect/oauth`
 
-A signed-in visit with no `provider` lists reconnectable connections; anonymous
-visitors sign in and return. Built-in apps use
-`/connect/oauth?provider=<slug>&platform=<slug>` and limit scopes to the app's
-menu. Otherwise use
-`https://kody.codes/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`.
-The hosted browser handles authorize, callback, exchange, and storage; no
-package app is needed.
+Build each link on the origin of the Kody deployment where you want to save the
+connection. Call `integrationPlatformAppList` and set `platform` to the matching
+app's **slug**. Set `provider` to an unused connection name in the destination
+workspace. Use the app slug when available. A saved name opens that connection
+even if the link specifies a different app.
+
+For example, a package can declare `provider: "linear"` and use the built-in app
+`linear-platform`. If that name is taken, choose another available name, such as
+[`linear-work`](/connect/oauth?provider=linear-work&platform=linear-platform).
+For a team, append `&org=<destination>` with the workspace slug.
+
+For a user-registered app, use
+`/connect/oauth?provider=...&authorizeUrl=...&tokenUrl=...`. The hosted browser
+handles authorize, callback, exchange, and storage; no package app is needed.
 
 ## Choosing the organization (`org`)
 
@@ -120,7 +146,7 @@ button. A self-hosted deployment uses its own origin plus `/connect/oauth`.
 
 Register the [callback](#redirect-uri), enable the provider's APIs and scopes,
 then paste the client ID and (for confidential flows) secret into
-`/connect/oauth`. See [provider setup](https://kody.codes/docs/connect).
+`/connect/oauth`. See [provider setup](/docs/connect).
 
 When editing an app with a saved client secret, re-enter the secret if you
 change its client ID, authorization URL, device authorization URL, token URL, or
@@ -132,9 +158,10 @@ without a replacement secret.
 
 | Param          | Purpose                                                                                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`     | Required. Short integration label used to derive stored names.                                                                                                   |
-| `authorizeUrl` | Provider authorization endpoint URL. Required for a new provider setup; omitted on reconnect.                                                                    |
-| `tokenUrl`     | Provider token endpoint URL. Required for a new provider setup; omitted on reconnect.                                                                            |
+| `provider`     | Connection name. Choose an unused name for a new connection. A saved name takes precedence over `platform` and opens a reconnect.                                |
+| `platform`     | Slug of the published built-in app from `integrationPlatformAppList`. Keep this slug when changing the connection name.                                          |
+| `authorizeUrl` | Provider authorization endpoint URL for a new custom OAuth app. Omit for built-ins and reconnects.                                                               |
+| `tokenUrl`     | Provider token endpoint URL for a new custom OAuth app. Omit for built-ins and reconnects.                                                                       |
 | `mode`         | `personal` with `org` and `app`: [connect your own account](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app) through that org's app. |
 
 For reconnects, `/connect/oauth?provider=<name>` alone is enough - the page
@@ -144,13 +171,19 @@ When those URLs are unknown, look them up in the provider's official docs before
 building `/connect/oauth`. Verify that every `authorizeUrl` and `tokenUrl`
 belongs to the provider's own domain.
 
-The token endpoint host is always included for host approval. Add more API hosts
-with `allowedHosts` when setting up a connection. For an existing OAuth
-connection, send the **Edit hosts** link from the error or use
+The token endpoint host is included for host approval. For custom OAuth setup,
+add more API hosts with `allowedHosts`. For an existing OAuth connection, send
+the **Edit hosts** link from the error or use
 `/@<org-slug>/-/credentials/<credential-id>#edit-hosts` for that exact
 connection. The `/connect/secrets` host-approval link is only for Keys.
 
 ## Common optional parameters
+
+For built-in apps, use `org` to select the workspace and `loginHint` and
+`scopes` to suggest the login and requested access. The
+[built-in configuration](../../packages/worker/start/connect-oauth-provider-guides.node.test.ts)
+uses the registered setup and filters requested scopes to the app's menu. The
+other setup parameters below apply to custom apps.
 
 | Param                       | Purpose                                                                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

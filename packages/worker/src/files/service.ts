@@ -44,7 +44,10 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { checkPermission } from '#worker/authorization/authorize.ts'
+import {
+	authorizeSurface,
+	checkPermission,
+} from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
@@ -109,13 +112,49 @@ async function loadStoreAncestors(
 	)
 }
 
-async function scope(ctx: CapabilityContext, focusFileId?: string) {
+async function fileAccess(ctx: CapabilityContext) {
 	requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
 	if (!request.actor) throw new McpCallerError('Sign in to open files.')
 	const access = await fileEffectivePermissions(ctx.env, request)
-	const store = fileStoreRpc(ctx.env, request.org.id)
 	const orgRead = checkPermission(access, 'file:read')
+	return {
+		request,
+		access,
+		orgRead,
+		store: fileStoreRpc(ctx.env, request.org.id),
+		canReadStorageUsage: access.permissions.has('file:read') && orgRead.allowed,
+	}
+}
+
+/** Used bytes describe the whole workspace and require workspace-wide file:read. */
+async function visibleStorageUsage({
+	request,
+	store,
+	canReadStorageUsage,
+}: Pick<
+	Awaited<ReturnType<typeof fileAccess>>,
+	'request' | 'store' | 'canReadStorageUsage'
+>) {
+	const storage = await store.storageUsage(request.org.id)
+	return {
+		...storage,
+		usedBytes: canReadStorageUsage ? storage.usedBytes : null,
+	}
+}
+
+export async function readStorageUsage(ctx: CapabilityContext) {
+	// The same dispatch gate `fileList` passes.
+	await authorizeSurface(
+		{ env: ctx.env, request: ctx.callerContext.request },
+		'file:read',
+	)
+	return visibleStorageUsage(await fileAccess(ctx))
+}
+
+async function scope(ctx: CapabilityContext, focusFileId?: string) {
+	const { request, access, store, orgRead, canReadStorageUsage } =
+		await fileAccess(ctx)
 	const canRead =
 		orgRead.allowed ||
 		[...access.resourcePermissions].some(
@@ -165,7 +204,7 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 		store,
 		files,
 		holds,
-		canReadStorageUsage: access.permissions.has('file:read') && orgRead.allowed,
+		canReadStorageUsage,
 		require,
 		accessFor: (id: string) => ({
 			write: holds('file:write', id),
@@ -182,15 +221,12 @@ export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
 		(file) =>
 			(includeTrash || !file.trashedAt) && s.holds('file:read', file.id),
 	)
-	const storage = await s.store.storageUsage(s.request.org.id)
+	const storage = await visibleStorageUsage(s)
 	return {
 		files: files.map((file) => ({ ...file, access: s.accessFor(file.id) })),
 		can_create: s.holds('file:create'),
 		writes_enabled: storage.includedBytes > 0 || storage.external,
-		storage: {
-			...storage,
-			usedBytes: s.canReadStorageUsage ? storage.usedBytes : null,
-		},
+		storage,
 	}
 }
 /** Lists readable Pages that link to a readable target. */
@@ -300,6 +336,7 @@ export async function getFileAsset(
 	rangeHeader?: string | null,
 	head = false,
 	ifNoneMatch?: string | null,
+	ifRange?: string | null,
 ) {
 	const s = await scope(ctx, fileId),
 		descriptor = await describeFile(s, fileId, revisionId)
@@ -319,7 +356,11 @@ export async function getFileAsset(
 			...descriptor,
 		}
 	}
-	const range = parseFileRange(rangeHeader ?? null, revision.bytes)
+	// A range of a newer revision must never complete an older cached part.
+	const range =
+		ifRange && ifRange !== etag
+			? null
+			: parseFileRange(rangeHeader ?? null, revision.bytes)
 	const object =
 		head || range === false
 			? null

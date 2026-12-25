@@ -34,6 +34,7 @@ import {
 import {
 	buildConnectOauthHref,
 	isConnectOauthCallbackUrl,
+	readConnectOauthCallback,
 } from '#universal/oauth-connect.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
@@ -89,6 +90,7 @@ import {
 	readConnectOauthOrgSlug,
 	useConnectOauthOperations,
 	connectOauthCallbackHref,
+	connectOauthErrorStatus,
 	connectOauthDataWithChooserOrg,
 	withConnectOauthChooserOrg,
 	buildConnectOauthAuthorizeUrl,
@@ -98,7 +100,6 @@ import {
 	getConnectOauthRedirectUri,
 	getConnectOauthStateKey,
 	persistConnectOauthConfig,
-	readConnectOauthCallback,
 	readConnectOauthQueryConfig,
 	readStoredConnectOauthConfig,
 	validateConnectOauthState,
@@ -107,6 +108,7 @@ import {
 	type ConnectOauthConfig,
 	type ConnectOauthNextSteps,
 	type StoredIntegrationConfig,
+	connectOauthDisplayName,
 	formatConnectOauthCaughtError,
 	formatMissingSetupFields,
 	mergeConnectOauthConfig,
@@ -192,9 +194,7 @@ function initialOauthState(
 		ssrRedirectUri = routeData.redirectUri ?? null
 		existingConnection = routeData.existingConnection ?? null
 		chooserOptions = routeData.chooser?.options ?? []
-		if (url.searchParams.get('code') || url.searchParams.get('error')) {
-			return
-		}
+		if (isConnectOauthCallbackUrl(url)) return
 		if (routeData.pinnedConnectError || routeData.chooser?.pinnedOnly) return
 		const pinnedProvider = routeData.pinnedConnect ? routeData.provider : null
 		requestedProvider =
@@ -385,7 +385,10 @@ export function ConnectOauthRoute({
 						return { type: 'EDIT', data: connectOauthStepContext(view).data }
 					switch (view.status) {
 						case 'setup':
-							return { type: 'SETUP', data: connectOauthStepContext(view).data }
+							return {
+								type: 'SETUP',
+								data: connectOauthStepContext(view).data,
+							}
 						case 'connect':
 							return {
 								type: 'CONNECT',
@@ -698,7 +701,7 @@ export function ConnectOauthRoute({
 	useResourceLifetime(() => {
 		if (callbackStarted.current) return () => {}
 		const callback = readConnectOauthCallback(
-			new URL(currentHref, 'https://kody.local').search,
+			new URL(currentHref, 'https://kody.local').searchParams,
 		)
 		if (callback.kind === 'none') {
 			persistConnectOauthOrgSlug(
@@ -765,9 +768,7 @@ export function ConnectOauthRoute({
 
 				if (callback.kind === 'error') {
 					update({
-						statusMessage:
-							callback.description || `OAuth error: ${callback.error}`,
-						statusTone: 'error',
+						...connectOauthErrorStatus(callback),
 						currentStep: 'connect',
 					})
 					return
@@ -945,7 +946,7 @@ export function ConnectOauthRoute({
 			<header css={connectOauthHeaderCss}>
 				<ProviderMark
 					providerKey={currentConfig.providerKey}
-					label={currentConfig.provider}
+					label={connectOauthDisplayName(currentConfig)}
 					logoPath={currentConfig.platformLogoPath ?? currentConfig.logoPath}
 					autoLogoPath={currentConfig.autoLogoPath}
 					catalogLogoPath={currentConfig.catalogLogoPath}
@@ -1074,7 +1075,7 @@ export function ConnectOauthRoute({
 					{...{
 						config: currentConfig,
 						connectLabel: reconnecting
-							? `Reconnect with ${currentConfig.provider}`
+							? `Reconnect with ${connectOauthDisplayName(currentConfig)}`
 							: undefined,
 						existingConnection,
 						replaceConfirmed,

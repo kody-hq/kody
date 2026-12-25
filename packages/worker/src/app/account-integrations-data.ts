@@ -443,7 +443,12 @@ export async function loadAccountIntegrationsData(
 		reads.marks,
 		options?.includePlatformCatalog === false
 			? []
-			: loadPlatformIntegrationCatalog({ env, userId, reads }),
+			: loadPlatformIntegrationCatalog({
+					env,
+					userId,
+					orgSlug: user.request.org.slug,
+					reads,
+				}),
 		authorizeOrgWide({ env, request: user.request }, 'integration:write')
 			.then(() => true)
 			.catch((error: unknown) => {

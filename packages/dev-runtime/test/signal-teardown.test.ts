@@ -18,7 +18,7 @@ const skip =
 	process.platform === 'win32'
 		? 'process groups are POSIX only'
 		: !existsSync(entry)
-			? 'run `npm run build -w @kodycodes/dev-runtime` first'
+			? 'run `pnpm --filter @kodycodes/dev-runtime run build` first'
 			: false
 
 const host = `

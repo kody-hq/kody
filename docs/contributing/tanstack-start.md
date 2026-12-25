@@ -198,13 +198,13 @@ navigation motion, see
 [Kody's Router adapter](../../packages/worker/start/navigation-motion.ts) and
 the [upstream transition fix](https://github.com/TanStack/router/pull/8703).
 
-`npm run build` verifies Redact in both bundles and rejects Kody's retired
-renderer and client router. `npm run validate` runs the complete local gate. SSR
-Query dehydration includes successful and pending queries, preserving streaming,
-and excludes settled errors such as authorization redirects. A protected read
-that depends on a parent resource's authorization waits for that check.
-Independently authorized reads, such as the three Overview reads, can start
-together.
+`pnpm run build` verifies Redact in both bundles and rejects Kody's retired
+renderer and client router. `pnpm run validate` runs the complete local gate.
+SSR Query dehydration includes successful and pending queries, preserving
+streaming, and excludes settled errors such as authorization redirects. A
+protected read that depends on a parent resource's authorization waits for that
+check. Independently authorized reads, such as the three Overview reads, can
+start together.
 
 Passing that gate does not replace authenticated preview testing or matched
 production performance measurements.

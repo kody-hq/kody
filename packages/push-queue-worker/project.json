@@ -7,13 +7,13 @@
 		"build": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run push-queue:build"
+				"command": "pnpm run push-queue:build"
 			}
 		},
 		"deploy": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run push-queue:deploy"
+				"command": "pnpm run push-queue:deploy"
 			}
 		},
 		"typecheck": {

@@ -15,8 +15,8 @@ MCP. Connect your host, then use `search` to find packages and capabilities and
   [getting started](./docs/contributing/getting-started.md).
 
 ```sh
-npm install
-npm run dev
+pnpm install
+pnpm run dev
 ```
 
 The dev server prints its URL (port 3742 by default). To scaffold a separate

@@ -12,6 +12,7 @@
  * unknown segments 302 to the step-2 index.
  */
 
+import { hostedMcpPresets } from '#universal/hosted-mcp-presets.ts'
 import type { OnboardingFeaturedListing } from '#universal/community-public-types.ts'
 
 const onboardingFeaturedMcpServerIds = [
@@ -87,8 +88,9 @@ export const onboardingFeaturedMcpServers = [
 		id: 'atlassian',
 		name: 'atlassian',
 		label: 'Atlassian',
-		url: 'https://mcp.atlassian.com/v1/mcp/authv2',
-		description: 'Search Jira issues and Confluence pages you can already see.',
+		url: hostedMcpPresets.atlassian.url,
+		description:
+			'Choose which tools can read Jira issues and Confluence pages.',
 		packageKodyId: 'atlassian-mcp',
 		listingId: '5db964f9-df0d-4193-81cb-e561fb869e2a',
 		hasOauthPatAlternative: true,
@@ -258,8 +260,9 @@ export const onboardingFeaturedMcpServers = [
 		id: 'monday',
 		name: 'monday',
 		label: 'monday.com',
-		url: 'https://mcp.monday.com/sse',
-		description: 'Inspect boards and items you can access.',
+		url: hostedMcpPresets.monday.url,
+		description:
+			'Use boards and items with your existing permissions, including edits.',
 		packageKodyId: 'monday-mcp',
 		listingId: '',
 		hasOauthPatAlternative: true,
@@ -314,14 +317,20 @@ function onboardingMcpServerHostsMatch(left: string, right: string): boolean {
 	}
 }
 
+// Match old installations by exact endpoint even when the workspace chose
+// its own name. New connections only use the current preset URL.
+const previousEndpoints = new Map([
+	['https://mcp.atlassian.com/v1/mcp/authv2', hostedMcpPresets.atlassian.url],
+	['https://mcp.monday.com/sse', hostedMcpPresets.monday.url],
+])
+
 export function matchOnboardingFeaturedMcpServer(
 	setting: { name: string; url: string },
 	option: Pick<OnboardingFeaturedMcpServerOption, 'name' | 'url'>,
 ): boolean {
-	if (
-		normalizeOnboardingMcpServerUrl(setting.url) ===
-		normalizeOnboardingMcpServerUrl(option.url)
-	) {
+	const saved = normalizeOnboardingMcpServerUrl(setting.url)
+	const current = normalizeOnboardingMcpServerUrl(option.url)
+	if (saved === current || previousEndpoints.get(saved) === current) {
 		return true
 	}
 	// Name alone is not enough: a custom server named "linear" with some

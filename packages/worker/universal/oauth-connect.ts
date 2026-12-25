@@ -34,8 +34,28 @@ export type PlatformIntegrationCatalogItem = ConnectablePlatformApp & {
 	connectHref: string
 }
 
+export type OAuthCallback =
+	| { kind: 'none' }
+	| { kind: 'error'; error: string; description: string | null }
+	| { kind: 'success'; code: string; state: string | null }
+
+export function readConnectOauthCallback(
+	params: URLSearchParams,
+): OAuthCallback {
+	const error = params.get('error')
+	const description = params.get('error_description')
+	if (error) return { kind: 'error', error, description }
+	// Some authorization servers return a negative result without an OAuth
+	// error. Never attempt an exchange when the provider reported failure.
+	if (params.get('success') === '0')
+		return { kind: 'error', error: 'access_denied', description }
+	const code = params.get('code')
+	if (!code) return { kind: 'none' }
+	return { kind: 'success', code, state: params.get('state') }
+}
+
 export function isConnectOauthCallbackUrl(url: URL): boolean {
-	return Boolean(url.searchParams.get('code') || url.searchParams.get('error'))
+	return readConnectOauthCallback(url.searchParams).kind !== 'none'
 }
 
 export function buildConnectOauthHref(input: {

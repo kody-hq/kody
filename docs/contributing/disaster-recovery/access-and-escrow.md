@@ -35,9 +35,9 @@ contracts change on `main` inside the 15-commit path-filter lookback (or on
 manual `workflow_dispatch`). A longer Validate gap can skip that job while
 `main` still has the change; dispatch Deploy on current `main` HEAD to force it.
 Local Wrangler against the DR account remains available for emergencies
-(`npm run backup:deploy`). Production restore requires the DR Worker to hold the
-production-account D1 token as above; Access + JWT guard every UI action that
-could use it.
+(`pnpm run backup:deploy`). Production restore requires the DR Worker to hold
+the production-account D1 token as above; Access + JWT guard every UI action
+that could use it.
 
 ## Secret escrow
 
