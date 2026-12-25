@@ -149,7 +149,9 @@ import {
 	beginRunRecord,
 	ensureRunRecordStarted,
 	finishRunRecord,
+	updateRunningRunRecordMetadata,
 } from '#worker/run-records/service.ts'
+import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
 import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { ecpLostAfterDeadlineMs } from '@kody-internal/shared/execution-context-protocol/index.ts'
@@ -1508,6 +1510,7 @@ export async function runBundledModuleWithRegistry(
 		runId?: string
 		serverTiming?: Array<ExecuteServerTimingEntry>
 		executionContext?: ContextRunDeferral
+		executionContextMetadata?: ExecutionContextRunMetadata
 		/** The host error behind `error` when a capability threw it unchanged. */
 		capabilityError?: Error
 	}
@@ -1646,13 +1649,21 @@ export async function runBundledModuleWithRegistry(
 		}
 		return { error, logs: capturedLogs }
 	}
+	let executionContextMetadata: ExecutionContextRunMetadata | null = null
 	function withRunId<T extends ExecuteResult>(
 		result: T,
-	): T & { runId?: string; serverTiming?: Array<ExecuteServerTimingEntry> } {
+	): T & {
+		runId?: string
+		serverTiming?: Array<ExecuteServerTimingEntry>
+		executionContextMetadata?: ExecutionContextRunMetadata
+	} {
+		const withMetadata = executionContextMetadata
+			? { ...result, executionContextMetadata }
+			: result
 		const timed =
 			runServerTiming.length > 0
-				? { ...result, serverTiming: [...runServerTiming] }
-				: result
+				? { ...withMetadata, serverTiming: [...runServerTiming] }
+				: withMetadata
 		if (!exposeRunId || !runRecordHandle) return timed
 		return { ...timed, runId: runRecordHandle.id }
 	}
@@ -1695,6 +1706,44 @@ export async function runBundledModuleWithRegistry(
 					waitUntil,
 				})
 			: null
+		const parentRunHandles = [
+			runRecordHandle,
+			routing.parentRunHandle ?? null,
+		].filter(
+			(handle, index, list): handle is RunRecordHandle =>
+				handle != null &&
+				list.findIndex((other) => other?.id === handle.id) === index,
+		)
+		const applyExecutionContextMetadata = async (
+			metadata: ExecutionContextRunMetadata,
+			options?: { persistRunning?: boolean },
+		) => {
+			executionContextMetadata = metadata
+			if (parentContext) {
+				parentContext.metadata = {
+					...parentContext.metadata,
+					executionContext: metadata,
+				}
+			}
+			for (const handle of parentRunHandles) {
+				if (handle.context !== parentContext) {
+					handle.context.metadata = {
+						...handle.context.metadata,
+						executionContext: metadata,
+					}
+				}
+			}
+			if (options?.persistRunning !== false) {
+				await Promise.all([
+					...parentRunHandles.map((handle) =>
+						updateRunningRunRecordMetadata({ env, handle }),
+					),
+					routing.onRoutingUpdate
+						? Promise.resolve(routing.onRoutingUpdate(metadata))
+						: Promise.resolve(),
+				])
+			}
+		}
 		let routed: Awaited<ReturnType<typeof runAutomationOnContext>>
 		try {
 			// The context's writes are counted on its run row, so it must exist
@@ -1719,6 +1768,7 @@ export async function runBundledModuleWithRegistry(
 								automationContextWaitMs,
 							)) + ecpLostAfterDeadlineMs,
 				...(options?.signal ? { signal: options.signal } : {}),
+				onRoutingUpdate: (metadata) => applyExecutionContextMetadata(metadata),
 			})
 		} catch (error) {
 			await abandonRunRecord({ env, handle: contextRunRecord })
@@ -1736,18 +1786,11 @@ export async function runBundledModuleWithRegistry(
 			(routed.kind === 'cloud' || routed.kind === 'done') &&
 			routed.metadata
 		) {
-			if (parentContext) {
-				parentContext.metadata = {
-					...parentContext.metadata,
-					executionContext: routed.metadata,
-				}
-			}
-			if (runRecordHandle && runRecordHandle.context !== parentContext) {
-				runRecordHandle.context.metadata = {
-					...runRecordHandle.context.metadata,
-					executionContext: routed.metadata,
-				}
-			}
+			await applyExecutionContextMetadata(routed.metadata, {
+				persistRunning:
+					routed.kind === 'cloud' ||
+					(routed.kind === 'done' && routed.deferred != null),
+			})
 		}
 		if (routed.kind !== 'done') {
 			await abandonRunRecord({ env, handle: contextRunRecord })

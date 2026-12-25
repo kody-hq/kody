@@ -3159,16 +3159,34 @@ class RunLogBase extends DurableObject<Env> {
 
 	/**
 	 * Replace a still-`running` row's metadata so keyed retries see details
-	 * learned after the claim (for example the execute routing outcome).
+	 * learned after the claim (for example the execute routing outcome),
+	 * carrying over any external writes already recorded mid-run.
 	 */
 	async updateRunningMetadata(input: {
 		runId: string
 		metadataJson: string
 	}): Promise<{ updated: boolean }> {
+		const row = this.sql
+			.exec<{ metadata_json: string | null }>(
+				`SELECT metadata_json FROM runs WHERE id = ? AND status = 'running'`,
+				input.runId,
+			)
+			.toArray()[0]
+		if (!row) return { updated: false }
+		const previous = parseJsonRecord(row.metadata_json)
+		const nextMetadataJson =
+			externalWriteCount(previous) > 0
+				? externalWriteMetadataJson(
+						withPreservedExternalWrites(
+							parseJsonRecord(input.metadataJson || '{}'),
+							previous,
+						),
+					)
+				: clampMetadataJson(input.metadataJson || '{}')
 		const cursor = this.sql.exec(
 			`UPDATE runs SET metadata_json = ?, updated_at = ?
 			WHERE id = ? AND status = 'running'`,
-			clampMetadataJson(input.metadataJson || '{}'),
+			nextMetadataJson,
 			new Date().toISOString(),
 			input.runId,
 		)
