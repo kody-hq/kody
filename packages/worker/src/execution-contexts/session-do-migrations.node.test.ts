@@ -96,6 +96,37 @@ test('an interrupted preview settlement survives adding the outcome time', () =>
 	).toEqual([{ run_id: 'a', reason: 'paused', ended_at: null }])
 })
 
+test('live nonces survive losing the rowid, and code from before the change still works on the table', () => {
+	using db = new DatabaseSync(':memory:')
+	const sql = doSqlFromSqlite(db)
+	const before = sessionDoMigrations.slice(0, 8)
+	applyDoMigrations(sql, before)
+	db.exec("INSERT INTO nonces VALUES ('b', 200), ('a', 100)")
+	expect(applyDoMigrations(sql, sessionDoMigrations)).toEqual([
+		'0009-nonces-without-rowid',
+	])
+	const rows = () =>
+		db.prepare('SELECT nonce, expires_at FROM nonces ORDER BY nonce').all()
+	expect(rows()).toEqual([
+		{ nonce: 'a', expires_at: 100 },
+		{ nonce: 'b', expires_at: 200 },
+	])
+
+	// A rollback: the shorter list changes nothing, and its statements run.
+	expect(applyDoMigrations(sql, before)).toEqual([])
+	db.prepare('DELETE FROM nonces WHERE expires_at <= ?').run(100)
+	db.prepare('INSERT INTO nonces (nonce, expires_at) VALUES (?, ?)').run(
+		'c',
+		300,
+	)
+	expect(rows()).toEqual([
+		{ nonce: 'b', expires_at: 200 },
+		{ nonce: 'c', expires_at: 300 },
+	])
+	// Rolling forward again does not rebuild the table.
+	expect(applyDoMigrations(sql, sessionDoMigrations)).toEqual([])
+})
+
 test('a session object from before the ledger keeps its rows and gains missing columns', () => {
 	const db = new DatabaseSync(':memory:')
 	db.exec(`CREATE TABLE runs (

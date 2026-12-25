@@ -124,6 +124,8 @@ import {
 const executionContextsUnavailableCode = 'execution_contexts_unavailable'
 
 const ticketLifetimeMs = 30_000
+/** The `nonces` sweep scans the table, so it runs at most this often. */
+const nonceSweepEveryMs = 10_000
 const historyRetentionMs = 30 * 24 * 60 * 60 * 1000
 const historyMaxRows = 1_000
 const maxRunOutcomeBytes = 1024 * 1024
@@ -510,6 +512,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#signer: Promise<{ kid: string; key: CryptoKey } | null> | null = null
 	#contextKey: Promise<CryptoKey> | null = null
 	#lastSeenWrittenAt = 0
+	#noncesSweptAt = 0
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
@@ -522,7 +525,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#migrate() {
-		applyDoMigrations(this.ctx.storage.sql, sessionDoMigrations)
+		this.ctx.storage.transactionSync(() =>
+			applyDoMigrations(this.ctx.storage.sql, sessionDoMigrations),
+		)
 	}
 
 	// ---------- snapshot and keys ----------
@@ -624,18 +629,29 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return { ok: true, ticket, expiresAt }
 	}
 
+	/** True when the nonce is new. A stored nonce is refused until it is swept. */
 	#consumeNonce(nonce: string, now: number) {
-		this.ctx.storage.sql.exec(`DELETE FROM nonces WHERE expires_at <= ?`, now)
-		const existing = this.ctx.storage.sql
-			.exec(`SELECT nonce FROM nonces WHERE nonce = ?`, nonce)
-			.toArray()
-		if (existing.length) return false
-		this.ctx.storage.sql.exec(
-			`INSERT INTO nonces (nonce, expires_at) VALUES (?, ?)`,
-			nonce,
-			now + ecpHttpNonceWindowMs,
+		this.#sweepNonces(now)
+		return (
+			this.ctx.storage.sql
+				.exec(
+					`INSERT INTO nonces (nonce, expires_at) VALUES (?, ?)
+					 ON CONFLICT(nonce) DO NOTHING RETURNING nonce`,
+					nonce,
+					now + ecpHttpNonceWindowMs,
+				)
+				.toArray().length > 0
 		)
-		return true
+	}
+
+	/** Drops rows that expired at least one sweep interval ago. */
+	#sweepNonces(now: number) {
+		if (now - this.#noncesSweptAt < nonceSweepEveryMs) return
+		this.#noncesSweptAt = now
+		this.ctx.storage.sql.exec(
+			`DELETE FROM nonces WHERE expires_at <= ?`,
+			now - nonceSweepEveryMs,
+		)
 	}
 
 	override async fetch(request: Request): Promise<Response> {
@@ -3767,7 +3783,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		const now = Date.now()
 		this.ctx.storage.sql.exec(`DELETE FROM tickets WHERE expires_at <= ?`, now)
-		this.ctx.storage.sql.exec(`DELETE FROM nonces WHERE expires_at <= ?`, now)
+		this.#sweepNonces(now)
 		const stale = this.ctx.storage.sql
 			.exec<RunRow>(
 				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
