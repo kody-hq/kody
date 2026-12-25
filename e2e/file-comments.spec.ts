@@ -282,6 +282,35 @@ test('mobile comments stay inside the viewport and expose accessible controls', 
 	).toEqual([])
 })
 
+test('a long link in one comment does not push discussion rows out of the panel', async ({
+	page,
+}) => {
+	await page.goto('https://comments.test/')
+	await page.getByRole('button', { name: 'Comments', exact: true }).click()
+	await page.getByRole('button', { name: 'Add a comment' }).click()
+	const link = `https://example.com/${'launchreviewnotes'.repeat(12)}`
+	await page
+		.getByRole('textbox', { name: 'New comment', exact: true })
+		.fill(link)
+	await page.getByRole('button', { name: 'Post comment', exact: true }).click()
+	await expect(
+		page.getByRole('textbox', { name: 'Reply to discussion' }),
+	).toBeFocused()
+	await page.getByRole('button', { name: 'All discussions' }).click()
+	const panel = page.getByRole('complementary', { name: 'File comments' })
+	const rows = panel.getByRole('button', { name: /^Open discussion by/ })
+	await expect(rows).toHaveCount(2)
+	const edge = await panel.evaluate(
+		(element) => element.getBoundingClientRect().right,
+	)
+	for (const row of await rows.all()) {
+		expect(
+			await row.evaluate((element) => element.getBoundingClientRect().right),
+		).toBeLessThanOrEqual(edge)
+		await expect(row.locator('time')).toBeInViewport()
+	}
+})
+
 test('the block picker searches descriptions and inserts the highlighted block with Enter', async ({
 	page,
 }) => {
