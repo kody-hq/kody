@@ -722,11 +722,14 @@ function profileDenialMessage(
 			const idNote = layer.id ? ` (${layer.id})` : ''
 			message = `Profile "${layer.name}"${idNote} was not granted ${permission}${target}. Profiles cannot be granted ${permission}.`
 		} else {
-			const onPage = ['org', 'package', 'credential', 'chat'].includes(
-				resourceType,
-			)
-				? 'under Agent profiles (/account/profiles) or '
-				: ''
+			const onPage =
+				resourceType === 'org' ||
+				resourceType === 'package' ||
+				resourceType === 'chat' ||
+				(resourceType === 'credential' &&
+					(permission === 'secret:use' || permission === 'secret:read_local'))
+					? 'under Agent profiles (/account/profiles) or '
+					: ''
 			const resourceIdHint =
 				!resource && resourceType !== 'org'
 					? `, resource_id the ${resourceType === 'chat' ? 'room' : resourceType} ID`

@@ -514,6 +514,7 @@ test.each([
 	['file:create', 'org', true],
 	['package:read', 'package', true],
 	['secret:use', 'credential', true],
+	['integration:read', 'credential', false],
 	['job:read', 'job', false],
 ] as const)(
 	'surface denial for %s points at %s (not org for resource-family permissions) and includes the profile id',
