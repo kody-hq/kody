@@ -169,11 +169,14 @@ caches come in two tiers with different correctness arguments (see
   stamp, username/email change, user hard-delete). Cache misses (unknown user)
   are never retained.
 - **Asset visit authorization**: an agent visit session (`appOpenLink`) has no
-  access ticket, so each request checks its token, membership and org access
-  epoch live. Concurrent `/_assets/*` reads of one visit session share one
-  in-flight check (`authorizePackageAppAssetVisitorForOrg`). Nothing is retained
-  after it settles, so a later read checks again. The access reads retry a
-  transient D1 failure through `retryAuthorizationRead`.
+  access ticket, so each request checks access live. Concurrent `/_assets/*`
+  reads of one visit session share one in-flight membership, epoch and
+  permission check (`authorizePackageAppAssetVisitorForOrg`), so a membership or
+  grant change made during that check applies to the reads after it settles. The
+  [API token is read for every request](../../../packages/worker/src/app/package-app-origin.workers.test.ts),
+  so a pending check never admits a read made after its token is revoked.
+  Nothing is retained. The reads retry a transient D1 failure through
+  `retryAuthorizationRead`.
 - **Runtime D1 metadata** — package-app admission reads from primary because the
   same query checks public visibility and selects the approved serving commit. A
   replica could return pre-revocation data after local invalidation. The build

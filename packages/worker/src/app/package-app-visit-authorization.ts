@@ -188,22 +188,34 @@ const inFlightAssetAuthorizations =
 /**
  * {@link authorizePackageAppVisitorForOrg} for a static `/_assets` read. One
  * page load asks for many assets at once and each needs the same decision, so
- * concurrent reads of one visit session share a single check. Nothing is kept
- * after the check settles: the next request reads the live session again.
+ * concurrent reads of one visit session share a single access check. The
+ * credential itself is read for every request, so a check that began
+ * while a token was live never admits a read made after its revocation. Nothing is kept after the check
+ * settles.
  */
-export function authorizePackageAppAssetVisitorForOrg(
+export async function authorizePackageAppAssetVisitorForOrg(
 	input: Parameters<typeof authorizePackageAppVisitorForOrg>[0],
 ): Promise<AuthorizedPackageAppServe> {
-	return inFlightAssetAuthorizations.for(input.env.APP_DB).getOrCreate({
-		cacheKey: JSON.stringify([
-			input.stableUserId,
-			input.issuedAt,
-			input.handle,
-			input.kodyId ?? null,
-			input.credential ?? null,
-		]),
-		create: () => authorizePackageAppVisitorForOrg(input),
-	})
+	const [credentialIsLive, authorized] = await Promise.all([
+		input.credential
+			? packageAppSessionCredentialIsLive({
+					env: input.env,
+					stableUserId: input.stableUserId,
+					credential: input.credential,
+				})
+			: true,
+		inFlightAssetAuthorizations.for(input.env.APP_DB).getOrCreate({
+			cacheKey: JSON.stringify([
+				input.stableUserId,
+				input.issuedAt,
+				input.handle,
+				input.kodyId ?? null,
+				input.credential ?? null,
+			]),
+			create: () => authorizePackageAppVisitorForOrg(input),
+		}),
+	])
+	return credentialIsLive ? authorized : { kind: 'session-required' }
 }
 
 export type PackageAppVisitSessionStatus = 'live' | 'expired' | 'revoked'

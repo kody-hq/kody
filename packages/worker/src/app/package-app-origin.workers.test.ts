@@ -2344,7 +2344,7 @@ function overloadedD1(db: D1Database, durationMs: number) {
 	}
 }
 
-test('a burst of asset reads on an agent visit survives a short D1 overload with one access check', async () => {
+test('a burst of asset reads on an agent visit survives a short D1 overload with one access check, which never admits a revoked token', async () => {
 	const fixture = await seedAdmissionRefreshFixture()
 	const { orgSlug, publicApp, wildcard, asset, invalidate } = fixture
 	const commit = await publishAdmissionRefreshFixture(fixture)
@@ -2352,6 +2352,14 @@ test('a burst of asset reads on an agent visit survives a short D1 overload with
 		accessFixture.people.owner.email,
 	)
 	const token = await seedAgentApiToken('owner')
+	// Private, so a refused visit never falls back to the anonymous serve.
+	const setInternetVisible = (visible: 0 | 1) =>
+		env.APP_DB.prepare(
+			'UPDATE saved_packages SET is_internet_visible = ? WHERE id = ?',
+		)
+			.bind(visible, publicApp.id)
+			.run()
+	await setInternetVisible(0)
 	const [setCookie] = await createPackageAppSessionCookie({
 		env,
 		session: {
@@ -2368,16 +2376,20 @@ test('a burst of asset reads on an agent visit survives a short D1 overload with
 	const counted = createCountingD1(env.APP_DB)
 	const tokenReads = () =>
 		counted.statements.filter((sql) => sql.includes('FROM api_tokens'))
+	const accessChecks = () =>
+		counted.statements.filter((sql) => sql.includes('SELECT access_epoch'))
 	const overload = overloadedD1(counted.db, 400)
 	const bindings = { ...env, APP_DB: overload.db }
-	const fetchAsset = () =>
+	const fetchAsset = (requestEnv: Env) =>
 		handlePackageAppOriginRequest(
 			new Request(wildcard + asset, { headers: { Cookie } }),
-			bindings,
+			requestEnv,
 		)
 	try {
 		invalidatePackageAppOwnerCache({ stableUserId })
-		const burst = await Promise.all(Array.from({ length: 64 }, fetchAsset))
+		const burst = await Promise.all(
+			Array.from({ length: 64 }, () => fetchAsset(bindings)),
+		)
 		expect(new Set(burst.map((response) => response?.status))).toEqual(
 			new Set([200]),
 		)
@@ -2385,17 +2397,45 @@ test('a burst of asset reads on an agent visit survives a short D1 overload with
 			publishedCommit: commit,
 		})
 		expect(overload.refused()).toBeGreaterThan(0)
-		expect(tokenReads()).toHaveLength(1)
+		expect(accessChecks()).toHaveLength(1)
 
-		// Nothing outlives the burst: a revoked token is refused on the next read.
+		// A check that began while the token was live is still pending when the
+		// token is revoked. It does not admit a read that arrives afterwards.
+		counted.reset()
+		const reached = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const paused = {
+			...counted.db,
+			prepare(sql: string) {
+				const statement = counted.db.prepare(sql)
+				if (!sql.includes('SELECT access_epoch')) return statement
+				return {
+					bind: (...values: Array<unknown>) => ({
+						async first() {
+							reached.resolve()
+							await release.promise
+							return await statement.bind(...values).first()
+						},
+					}),
+				}
+			},
+		} as unknown as D1Database
+		const pausedBindings = { ...env, APP_DB: paused }
+		const before = fetchAsset(pausedBindings)
+		await reached.promise
 		await revokeApiToken({
 			db: env.APP_DB,
 			userId: stableUserId,
 			tokenId: token.id,
 		})
-		await fetchAsset()
-		expect(tokenReads()).toHaveLength(2)
+		const after = fetchAsset(pausedBindings)
+		await vi.waitFor(() => expect(tokenReads()).toHaveLength(3))
+		release.resolve()
+		expect((await before)?.status).toBe(200)
+		expect((await after)?.status).toBe(403)
+		expect(accessChecks()).toHaveLength(1)
 	} finally {
+		await setInternetVisible(1)
 		invalidate()
 	}
 })
