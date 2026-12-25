@@ -158,6 +158,16 @@ const platformMigrationRunbookUrl =
 export type PendingPlatformMigration = {
 	tag: string
 	classes: Array<string>
+	additiveOnly: boolean
+}
+
+function isAdditiveMigration(migration: Migration) {
+	return (
+		Boolean(migration.new_sqlite_classes?.length) &&
+		!Object.keys(migration).some(
+			(key) => key !== 'tag' && key !== 'new_sqlite_classes',
+		)
+	)
 }
 
 export function pendingPlatformMigrations(
@@ -173,6 +183,7 @@ export function pendingPlatformMigrations(
 	return current.slice(previous.length).map((migration) => ({
 		tag: migration.tag,
 		classes: migration.new_sqlite_classes ?? [],
+		additiveOnly: isAdditiveMigration(migration),
 	}))
 }
 
@@ -182,11 +193,20 @@ export function formatPlatformMigrationApprovalNotice(
 	if (!pending.length) return null
 	const tags = pending.map((migration) => migration.tag)
 	const tagList = tags.join(', ')
-	const candidateStep =
-		tags.length === 1
-			? `Run Deploy manually with candidate_platform_tag=${tags[0]} for the fixed CI candidate, then run Production Worker Operations (migrate-platform) for production.`
-			: `Multiple pending tags (${tagList}) require separate approved steps: the fixed CI candidate approves one tag at a time via candidate_platform_tag, followed by Production Worker Operations (migrate-platform).`
+	const singleAdditive = pending.length === 1 && pending[0]?.additiveOnly
+	const candidateStep = singleAdditive
+		? `Run Deploy manually with candidate_platform_tag=${tags[0]} for the fixed CI candidate, then run Production Worker Operations (migrate-platform) for production.`
+		: `The fixed CI candidate gate fails closed here (it only accepts a single additive new_sqlite_classes tag via candidate_platform_tag; multiple pending tags or removals/renames/transfers cannot be approved one at a time via candidate_platform_tag). Follow the runbook before merging.`
 	const message = `Pending platform Durable Object migration tag(s): ${tagList}. Regular main deploys will stop at the fixed CI candidate until approved. ${candidateStep} Runbook: ${platformMigrationRunbookUrl}`
+	const gateLines = singleAdditive
+		? [
+				`- **Approval gates (both required after merge):**`,
+				`  1. Fixed CI candidate: run **Deploy** manually with \`candidate_platform_tag\` set to \`${tags[0]}\`.`,
+				`  2. Production: run **Production Worker Operations** (\`migrate-platform\`), then rerun **Deploy** with \`candidate_platform_tag\` empty.`,
+			]
+		: [
+				`- **Candidate gate fails closed:** \`candidate_platform_tag\` only accepts a single additive \`new_sqlite_classes\` tag; multiple pending tags or non-additive migrations (removals, renames, transfers) cannot be approved one at a time through \`candidate_platform_tag\`.`,
+			]
 	const summaryLines = [
 		'### Platform Durable Object migration approval required',
 		'',
@@ -197,9 +217,7 @@ export function formatPlatformMigrationApprovalNotice(
 				(migration) =>
 					`- **New SQLite class(es) in \`${migration.tag}\`:** ${migration.classes.map((name) => `\`${name}\``).join(', ')}`,
 			),
-		`- **Approval gates (both required after merge):**`,
-		`  1. Fixed CI candidate: run **Deploy** manually with \`candidate_platform_tag\` set to the pending tag${tags.length === 1 ? ` (\`${tags[0]}\`)` : ' (one tag at a time)'}.`,
-		`  2. Production: run **Production Worker Operations** (\`migrate-platform\`), then rerun **Deploy** with \`candidate_platform_tag\` empty.`,
+		...gateLines,
 		`- **Runbook:** [Add a platform Durable Object to an existing candidate](${platformMigrationRunbookUrl})`,
 		'',
 	]

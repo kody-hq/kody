@@ -27,23 +27,5 @@ export const Route = createFileRoute('/for/$audience')({
 })
 function Page() {
 	const { audience } = Route.useRouteContext()
-	return (
-		<Suspense fallback={null}>
-			{renderForPage(audience.slug)}
-			<span
-				hidden
-				ref={(node) => {
-					if (!node) return
-					document.documentElement.dataset.forPageHydrated = audience.slug
-					return () => {
-						if (
-							document.documentElement.dataset.forPageHydrated === audience.slug
-						) {
-							delete document.documentElement.dataset.forPageHydrated
-						}
-					}
-				}}
-			/>
-		</Suspense>
-	)
+	return <Suspense fallback={null}>{renderForPage(audience.slug)}</Suspense>
 }

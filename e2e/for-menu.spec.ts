@@ -85,11 +85,6 @@ test('Business shows the same job in the app and the agent', async ({
 	await page.emulateMedia({ colorScheme: 'dark' })
 	await page.goto('/for/business#in-action')
 	await waitForClientHydration(page)
-	await page.waitForFunction(
-		() => document.documentElement?.dataset.forPageHydrated === 'business',
-		undefined,
-		{ timeout: 15_000 },
-	)
 	const article = page.locator('article')
 	await expect(
 		article.locator(`a[href="${businessOnboardingHref}"]`),
@@ -98,7 +93,17 @@ test('Business shows the same job in the app and the agent', async ({
 	const example = article.locator('#in-action')
 	const report = example.getByRole('tabpanel')
 	await expect(report).toContainText('Missing PO')
-	await example.getByRole('tab', { name: 'App' }).press('ArrowRight')
+	const appTab = example.getByRole('tab', { name: 'App' })
+	await expect
+		.poll(
+			() =>
+				appTab.evaluate((node) =>
+					Object.keys(node).some((key) => key.startsWith('__reactProps$')),
+				),
+			{ message: 'Business example tabs failed to hydrate before ArrowRight' },
+		)
+		.toBe(true)
+	await appTab.press('ArrowRight')
 	await expect(report).toHaveAccessibleName('AI agent')
 	await expect(report).toContainText('waiting for a purchase order')
 	await example.getByRole('button', { name: 'Add purchase order' }).click()

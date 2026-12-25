@@ -160,7 +160,11 @@ test('surfaces pending platform migration tags, approval gates, and runbook link
 		{ tag: 'desktop-alerts-v1', new_sqlite_classes: ['DesktopAlerts'] },
 	])
 	expect(pending).toEqual([
-		{ tag: 'desktop-alerts-v1', classes: ['DesktopAlerts'] },
+		{
+			tag: 'desktop-alerts-v1',
+			classes: ['DesktopAlerts'],
+			additiveOnly: true,
+		},
 	])
 	const notice = formatPlatformMigrationApprovalNotice(pending)
 	expect(notice?.warningLine).toContain('::warning ')
@@ -175,4 +179,25 @@ test('surfaces pending platform migration tags, approval gates, and runbook link
 	expect(notice?.summaryMarkdown).toContain('`desktop-alerts-v1`')
 	expect(notice?.summaryMarkdown).toContain('`DesktopAlerts`')
 	expect(notice?.summaryMarkdown).toContain('`migrate-platform`')
+
+	const multiPending = pendingPlatformMigrations(history, [
+		...history,
+		{ tag: 'desktop-alerts-v1', new_sqlite_classes: ['DesktopAlerts'] },
+		{ tag: 'extra-v1', new_sqlite_classes: ['ExtraRoom'] },
+	])
+	const multiNotice = formatPlatformMigrationApprovalNotice(multiPending)
+	expect(multiNotice?.warningLine).toContain('fails closed')
+	expect(multiNotice?.warningLine).not.toContain('candidate_platform_tag=')
+
+	const destructivePending = pendingPlatformMigrations(history, [
+		...history,
+		{
+			tag: 'drop-file-room-v1',
+			deleted_classes: ['FileRoom'],
+		} as unknown as { tag: string; new_sqlite_classes?: Array<string> },
+	])
+	expect(destructivePending[0]?.additiveOnly).toBe(false)
+	expect(
+		formatPlatformMigrationApprovalNotice(destructivePending)?.warningLine,
+	).toContain('fails closed')
 })
