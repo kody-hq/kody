@@ -15,7 +15,11 @@ import { invalidatePageResources } from '../page-invalidation-cache.ts'
 import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
-import { fileByteLimit, fileMediaTypeSchema } from '#universal/files.ts'
+import {
+	fileByteLimit,
+	fileMediaTypeSchema,
+	textFileByteLimit,
+} from '#universal/files.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { uploadFetch } from './upload-fetch.ts'
 import { renderIcon } from './icon.tsx'
@@ -431,6 +435,11 @@ function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 							/* Preserve original bytes. */
 						}
 					}
+					// The server's own message for this is written for agents.
+					if (content !== undefined && bytes.byteLength > textFileByteLimit)
+						throw new Error(
+							`Text files can be at most 64 KiB, and this one is ${Math.ceil(bytes.byteLength / 1024)} KiB. Split it into smaller files, or zip it to upload it whole.`,
+						)
 					patch(job.id, { status: 'uploading', progress: 0 })
 					const result = await saveFile({
 						data: {

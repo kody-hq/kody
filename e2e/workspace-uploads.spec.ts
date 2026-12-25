@@ -146,3 +146,31 @@ test('queue limits concurrency and canceling a queued file avoids sending it', a
 	).toHaveCount(2)
 	expect(sent).not.toContain('c.txt')
 })
+test('a text file over the limit says what happened and what to do, and is not sent', async ({
+	page,
+}) => {
+	const sent: Array<string> = []
+	await page.route('https://uploads.test/api/upload', async (route) => {
+		sent.push(route.request().postDataJSON().input.name)
+		await route.fulfill({ json: { ok: true } })
+	})
+	await page.goto('https://uploads.test/')
+	await page.getByLabel('Choose files').setInputFiles([
+		{
+			name: 'big.txt',
+			mimeType: 'text/plain',
+			buffer: Buffer.from('x'.repeat(70_000)),
+		},
+		{ name: 'small.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') },
+	])
+	await expect(
+		page.getByText(
+			'Text files can be at most 64 KiB, and this one is 69 KiB. Split it into smaller files, or zip it to upload it whole.',
+			{ exact: true },
+		),
+	).toBeVisible()
+	await expect(
+		page.getByRole('link', { name: 'Open', exact: true }),
+	).toHaveCount(1)
+	expect(sent).toEqual(['small.txt'])
+})
