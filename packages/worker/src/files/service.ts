@@ -375,9 +375,7 @@ export async function getFileAsset(
 }
 /**
  * Tells the file room about a read or save that went straight to the store.
- * Callers keep going when it fails: open viewers and the recent-people list
- * miss this one activity, and the room syncs to the stored file on its next
- * call. Await it, so a reader right after a save finds the room up to date.
+ * Await it, so a reader right after a save finds the room up to date.
  */
 async function noteRoomActivity(
 	s: Awaited<ReturnType<typeof scope>>,
@@ -396,17 +394,6 @@ async function noteRoomActivity(
 				fileId,
 				action,
 			),
-	)
-}
-
-/**
- * The room checks access again with live membership, so its denial must still
- * stop a read. Errors cross the Durable Object boundary as messages only.
- */
-function isRoomAccessDenial(error: unknown) {
-	return (
-		error instanceof Error &&
-		/^File (access was revoked|not found)\./.test(error.message)
 	)
 }
 
@@ -459,10 +446,9 @@ export async function getFile(
 				)
 			const file = await s.store.read(s.request.org.id, fileId, revisionId)
 			if (!revisionId && s.request.credential.kind !== 'session')
-				await noteRoomActivity(s, fileId, 'viewed').catch((error: unknown) => {
-					if (isRoomAccessDenial(error)) throw error
-					reportHandledError('get-file-note-activity', error)
-				})
+				// Not best-effort: the room also checks access again with live
+				// membership, and a failed read is safe to retry.
+				await noteRoomActivity(s, fileId, 'viewed')
 			return file
 		}),
 		access: s.accessFor(fileId),
@@ -559,6 +545,8 @@ export async function writeFile(
 						neverRegrant: true,
 						resources: [{ resourceType: 'file', resourceId: input.file_id }],
 					})
+				// The save has committed, so a failed note must not report it as
+				// failed. The room syncs to the stored file on its next call.
 				if (result.file.mediaType !== workspaceDirectoryMediaType)
 					await noteRoomActivity(s, input.file_id, 'edited').catch(
 						(error: unknown) =>

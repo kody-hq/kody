@@ -805,12 +805,11 @@ test('a saved file is reported and audited when its room note fails', async () =
 	}
 })
 
-test('an agent read survives a failed room note but not a revoked access check', async () => {
-	const note = vi.fn(async () => {
+test('an agent read fails when the room cannot recheck access', async () => {
+	const note = vi.fn(async (): Promise<void> => {
 		throw new Error('room unavailable')
 	})
 	const f = await roomFixture(note)
-	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
 	try {
 		const ctx = f.context(f.owner, 'owner')
 		const request = ctx.callerContext.request!
@@ -824,21 +823,12 @@ test('an agent read survives a failed room note but not a revoked access check',
 				},
 			},
 		} as CapabilityContext
+		await expect(getFile(agent, f.file.id)).rejects.toThrow('room unavailable')
+		note.mockResolvedValueOnce(undefined)
 		await expect(getFile(agent, f.file.id)).resolves.toMatchObject({
 			file: { id: f.file.id, content: 'aW1hZ2U=' },
 		})
-		expect(info).toHaveBeenCalledWith(
-			expect.stringMatching(
-				/"label":"get-file-note-activity".*room unavailable/,
-			),
-		)
-		for (const message of ['File access was revoked.', 'File not found.']) {
-			note.mockRejectedValueOnce(new Error(message))
-			await expect(getFile(agent, f.file.id)).rejects.toThrow(message)
-		}
-		expect(note).toHaveBeenCalledTimes(3)
 	} finally {
-		info.mockRestore()
 		f.sqlite.close()
 	}
 })
