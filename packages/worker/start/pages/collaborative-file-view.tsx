@@ -172,6 +172,8 @@ export default function CollaborativeFileView(props: {
 	children?: ReactNode
 	pageChildren?: ReactNode
 	renderPreview?: (content: string) => ReactNode
+	/** The text editor or preview takes the height of the pane and scrolls inside it. */
+	fillPane?: boolean
 }) {
 	const client = useFileRoom(props.orgSlug, props.fileId, props.personId)
 	if (!client) return <LoadingIndicator label="Connecting to file" />
@@ -1133,14 +1135,16 @@ function CollaborationView({
 						? 'minmax(0,1fr) minmax(0,300px)'
 						: 'minmax(0,1fr) minmax(0,0px)',
 					gridTemplateRows:
-						isImage || fillDocument ? 'minmax(0, 1fr)' : undefined,
+						isImage || fillDocument || props.fillPane
+							? 'minmax(0, 1fr)'
+							: undefined,
 					columnGap: open ? 24 : 0,
 					transition: `grid-template-columns ${commentsSlideMs}ms ease, column-gap ${commentsSlideMs}ms ease`,
 					'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
 					alignItems: 'stretch',
 					minHeight: 0,
-					height: fillDocument ? undefined : '100%',
-					flex: fillDocument ? 1 : undefined,
+					height: fillDocument || props.fillPane ? undefined : '100%',
+					flex: fillDocument || props.fillPane ? 1 : undefined,
 					'@media(max-width:760px)': { gridTemplateColumns: 'minmax(0,1fr)' },
 				}}
 			>
@@ -1166,7 +1170,7 @@ function CollaborationView({
 								width: '100%',
 								marginInline: 'auto',
 								position: 'relative',
-								...((isImage || fillDocument) && {
+								...((isImage || fillDocument || props.fillPane) && {
 									minHeight: 0,
 									display: 'flex',
 									flexDirection: 'column',
