@@ -48,6 +48,7 @@ import {
 	scheduleInboundRejectedTerminalWork,
 	type InboundMailboxEnv,
 } from './inbound-mailbox.ts'
+import { classifyInboundStorageFailure } from './inbound-storage-retry.ts'
 import { resolveInboundMailboxRoute } from './inbound-mailbox-route.ts'
 import {
 	countInternalUserEmailMessages,
@@ -206,25 +207,44 @@ async function cleanupInboundDurability(input: {
 	}
 }
 
+type InboundEmailEnv = Pick<
+	Env,
+	| 'APP_DB'
+	| 'EMAIL_BLOBS'
+	| 'BUNDLE_ARTIFACTS_KV'
+	| 'APP_BASE_URL'
+	| 'USER_EMAIL_DOMAIN'
+	| 'SYSTEM_EMAIL_DOMAIN'
+	| 'LEGACY_USER_EMAIL_DOMAINS'
+	| 'LEGACY_SYSTEM_EMAIL_DOMAINS'
+	| 'USAGE_EVENTS'
+	| 'USER_METER'
+	| 'MAILBOX'
+	| 'EMAIL_EVENTS'
+> &
+	EmailReportingEnv &
+	InboundMailboxEnv
+
 export async function handleInboundEmail(
 	message: ForwardableEmailMessage,
-	inputEnv: Pick<
-		Env,
-		| 'APP_DB'
-		| 'EMAIL_BLOBS'
-		| 'BUNDLE_ARTIFACTS_KV'
-		| 'APP_BASE_URL'
-		| 'USER_EMAIL_DOMAIN'
-		| 'SYSTEM_EMAIL_DOMAIN'
-		| 'LEGACY_USER_EMAIL_DOMAINS'
-		| 'LEGACY_SYSTEM_EMAIL_DOMAINS'
-		| 'USAGE_EVENTS'
-		| 'USER_METER'
-		| 'MAILBOX'
-		| 'EMAIL_EVENTS'
-	> &
-		EmailReportingEnv &
-		InboundMailboxEnv,
+	env: InboundEmailEnv,
+	ctx?: ExecutionContext,
+) {
+	try {
+		await routeInboundEmail(message, env, ctx)
+	} catch (error) {
+		if (!(error instanceof RetryableInboundStorageError)) throw error
+		throw await classifyInboundStorageFailure({
+			kv: env.BUNDLE_ARTIFACTS_KV,
+			message,
+			error,
+		})
+	}
+}
+
+async function routeInboundEmail(
+	message: ForwardableEmailMessage,
+	inputEnv: InboundEmailEnv,
 	ctx?: ExecutionContext,
 ) {
 	// Inbound accepts the canonical domains plus any LEGACY_*_EMAIL_DOMAINS;
