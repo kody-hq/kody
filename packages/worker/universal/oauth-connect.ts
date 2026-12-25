@@ -87,25 +87,41 @@ export function buildConnectOauthHref(input: {
 }
 
 /**
- * One-click built-in connect: the connection takes the app slug as its name
- * and `platform=` tells the lookup to resolve the discoverable platform app
+ * The connection name may differ from the app slug when that name is taken.
+ * `platform=` tells the lookup to resolve the discoverable platform app
  * instead of a bring-your-own record.
  */
 export function buildPlatformConnectOauthHref(
 	slug: string,
 	orgSlug?: string | null,
+	connectionName = slug,
 ): string {
-	const params = new URLSearchParams({ provider: slug, platform: slug })
+	const params = new URLSearchParams({
+		provider: connectionName,
+		platform: slug,
+	})
 	const org = orgSlug?.trim()
 	if (org) params.set('org', org)
 	return `/connect/oauth?${params.toString()}`
 }
 
-/**
- * Discoverable platform apps the user can still newly connect: drops apps
- * they already hold a platform connection to and apps whose slug is already
- * taken by another connection name (connecting would replace it).
- */
+function unusedName(slug: string, taken: ReadonlySet<string>) {
+	const key = normalizeProviderKey(slug)
+	if (!key) return slug
+	if (!taken.has(key)) return key
+	let n = 2
+	while (taken.has(key + '-' + n)) n += 1
+	return key + '-' + n
+}
+
+export function nextSuggestedConnectionName(
+	slug: string,
+	existingNames: ReadonlyArray<string>,
+) {
+	return unusedName(slug, new Set(existingNames.map(normalizeProviderKey)))
+}
+
+/** Skip connected apps. An unrelated saved name must never hide a direct sign-in or reopen another account. */
 export function selectConnectablePlatformApps<
 	TApp extends { slug: string },
 >(input: {
@@ -115,18 +131,20 @@ export function selectConnectablePlatformApps<
 		platform: boolean
 		appSlug: string
 	}>
-}): Array<TApp> {
+}) {
 	const takenNames = new Set(
-		input.connections.map((connection) => connection.name),
+		input.connections.map((connection) =>
+			normalizeProviderKey(connection.name),
+		),
 	)
 	const connectedPlatformSlugs = new Set(
 		input.connections
 			.filter((connection) => connection.platform)
 			.map((connection) => connection.appSlug),
 	)
-	return input.platformApps.filter(
-		(app) => !takenNames.has(app.slug) && !connectedPlatformSlugs.has(app.slug),
-	)
+	return input.platformApps
+		.filter((app) => !connectedPlatformSlugs.has(app.slug))
+		.map((app) => ({ app, connectionName: unusedName(app.slug, takenNames) }))
 }
 
 export function buildConnectOauthChooserOptions(input: {
@@ -209,9 +227,9 @@ export function buildConnectOauthChooserOptions(input: {
 	const platformOptions = selectConnectablePlatformApps({
 		platformApps: input.platformApps,
 		connections: input.connections,
-	}).map((app) => ({
+	}).map(({ app, connectionName }) => ({
 		id: `platform:${app.slug}`,
-		href: buildPlatformConnectOauthHref(app.slug, orgSlug),
+		href: buildPlatformConnectOauthHref(app.slug, orgSlug, connectionName),
 		label: app.label,
 		detail: "Connect with Kody's built-in app",
 		providerKey: normalizeProviderKey(app.provider) || app.slug,

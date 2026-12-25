@@ -102,6 +102,7 @@ export async function getMcpServerSettingRowByName(input: {
 }
 
 export async function insertMcpServerSettingRow(input: {
+	hostedProvider?: string
 	db: D1Database
 	row: Omit<McpServerSettingRow, 'created_at' | 'updated_at'> & {
 		created_at?: string
@@ -113,8 +114,8 @@ export async function insertMcpServerSettingRow(input: {
 		.prepare(
 			`INSERT INTO mcp_server_settings (
 				id, user_id, name, url, enabled, created_at, updated_at,
-				usage_mode, allowed_packages_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				usage_mode, allowed_packages_json, provider
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			input.row.id,
@@ -126,10 +127,12 @@ export async function insertMcpServerSettingRow(input: {
 			input.row.updated_at ?? now,
 			input.row.usage_mode,
 			stringifyAllowedPackages(input.row.allowedPackageIds),
+			input.hostedProvider ?? null,
 		)
 		.run()
 }
 
+// Enabling or disabling must never replay a stale URL under a reviewed provider.
 export async function updateMcpServerSettingRow(input: {
 	db: D1Database
 	row: Omit<McpServerSettingRow, 'created_at' | 'updated_at'> & {
@@ -140,13 +143,11 @@ export async function updateMcpServerSettingRow(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE mcp_server_settings
-			SET url = ?,
-				enabled = ?,
+			SET enabled = ?,
 				updated_at = ?
 			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
-			input.row.url,
 			input.row.enabled ? 1 : 0,
 			input.row.updated_at ?? now,
 			input.row.user_id,

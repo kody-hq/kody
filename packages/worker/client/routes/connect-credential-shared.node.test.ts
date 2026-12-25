@@ -8,6 +8,7 @@ import {
 	buildKeySaveBody,
 	createKeyFormState,
 	credentialCreateAgentPrompt,
+	credentialCatalogMode,
 	credentialCreateShowsAgentFirst,
 	credentialCreateStartPrompt,
 	credentialCreateFormKey,
@@ -99,6 +100,34 @@ test('choosing a kind keeps the prefill, and hand-offs carry it on', () => {
 			orgSlug: 'acme',
 		}),
 	).toBe('/@acme/-/mcp-servers/new?name=docs&url=https%3A%2F%2Fmcp.example.com')
+})
+
+test('a new built-in account for a package uses a free name without changing explicit reconnects', () => {
+	const handoff = (extra: string) =>
+		new URL(
+			credentialCreateHandoffHref({
+				kind: 'oauth',
+				orgSlug: 'workshop',
+				search: new URLSearchParams(
+					'kind=oauth&provider=mail&platform=mail-platform' + extra,
+				),
+				credentials: [
+					{ kind: 'oauth', name: 'mail', scope: 'org' },
+					{ kind: 'oauth', name: 'mail-2', scope: 'org' },
+					{ kind: 'mcp', name: 'mail-3', scope: 'org' },
+				],
+			}),
+			'https://kody.example',
+		).searchParams
+	expect(Object.fromEntries(handoff('&forPackage=brief&need=inbox'))).toEqual({
+		kind: 'oauth',
+		provider: 'mail-3',
+		platform: 'mail-platform',
+		org: 'workshop',
+		forPackage: 'brief',
+		need: 'inbox',
+	})
+	expect(handoff('').get('provider')).toBe('mail')
 })
 
 test('the Key form starts from the link and saves an org Key', () => {
@@ -592,7 +621,29 @@ test('a bare create page leads with the agent; any link prefill opens the form',
 		'allowedPackages=pkg_1',
 		'loginExchange=%7B%7D',
 	]) {
-		expect(leads(search), search).toBe(false)
+		expect(leads(search)).toBe(false)
+	}
+})
+
+test('a bare connect page offers direct and hosted choices, and focused setup links keep their meaning', () => {
+	const mode = (search: string) =>
+		credentialCatalogMode(new URLSearchParams(search))
+	expect(mode('')).toBe('all')
+	expect(mode('kind=oauth')).toBe('oauth')
+	expect(mode('kind=mcp&kindMode=required')).toBe('mcp')
+	for (const query of [
+		'kind=mcp&kind=oauth',
+		'kind=oauth&platform=mail',
+		'kind=mcp&name=mail',
+		'kind=mcp&url=https://example.org',
+		'kind=oauth&provider=selected',
+		'kind=mcp&forPackage=reports&need=forms',
+		'kind=secret',
+		'allowedHosts=example.org',
+		'kind=other',
+		'kind=oauth&scope=read',
+	]) {
+		expect(mode(query)).toBeNull()
 	}
 })
 

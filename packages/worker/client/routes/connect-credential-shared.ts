@@ -14,6 +14,7 @@ import {
 	parseCredentialHostsInput,
 } from '#universal/credential-host-input.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { nextSuggestedConnectionName } from '#universal/oauth-connect.ts'
 import { routes } from '#universal/routes.ts'
 
 /**
@@ -119,10 +120,28 @@ export function credentialCreateHandoffHref(input: {
 	kind: 'oauth' | 'mcp'
 	search: URLSearchParams
 	orgSlug: string
+	credentials?: ReadonlyArray<
+		Pick<CredentialListItem, 'kind' | 'name' | 'scope'>
+	>
 }) {
 	switch (input.kind) {
 		case 'oauth': {
 			const params = new URLSearchParams(input.search)
+			// Only a new connection for a package need has an implicit name.
+			// An explicit reconnect must still open the named account.
+			const provider = params.get('provider')
+			if (
+				provider &&
+				params.get('platform') &&
+				params.get('forPackage') &&
+				params.get('need') &&
+				input.credentials
+			) {
+				const names = input.credentials
+					.filter((item) => item.kind === 'oauth' && item.scope === 'org')
+					.map((item) => item.name)
+				params.set('provider', nextSuggestedConnectionName(provider, names))
+			}
 			params.set('org', input.orgSlug)
 			const query = params.toString()
 			const path = routes.connectOauth.href()
@@ -590,6 +609,22 @@ export function credentialCreateShowsAgentFirst(search: URLSearchParams) {
 	return !hasCredentialCreatePrefill(search) && !search.has(loginExchangeParam)
 }
 
+/**
+ * Offer the service directory only on an empty creation page. A link for a
+ * specific account, package need or destination must keep its own setup.
+ */
+export function credentialCatalogMode(search: URLSearchParams) {
+	for (const key of search.keys()) {
+		if (key !== 'kind' && key !== 'kindMode') return null
+	}
+	if (search.size === 0) return 'all'
+	const kind = search.get('kind')
+	return search.getAll('kind').length === 1 &&
+		(kind === 'oauth' || kind === 'mcp')
+		? kind
+		: null
+}
+
 /** The prompt a person pastes into their agent to get a prefilled creation link. */
 export function credentialCreateStartPrompt(input: {
 	orgSlug: string
@@ -598,6 +633,7 @@ export function credentialCreateStartPrompt(input: {
 	return [
 		`Help me add a credential to my Kody org "${input.orgSlug}" (${input.pageUrl}).`,
 		'If it is not obvious which service it is for, ask me.',
+		'Check integrationPlatformAppList for this org. Prefer a direct app, then consider hostedMcp tools if the task supports callTool. Only use manual setup when needed.',
 		'Use Kody: search for the service, then use the credential creation capability or a creation link for this org.',
 		'Pick the right kind (key, URL, login, signing, OAuth, or MCP) and the hosts it may be sent to.',
 		'Use the allowedHosts query parameter for comma-separated hosts on the creation link.',

@@ -42,7 +42,7 @@ test.each([preset])(
 		expect(resolveHostedMcpSetup({ name, url }, preset, [])).toMatchObject({
 			preset: { name, url },
 			existingId: null,
-			nameTaken: false,
+			alternateName: undefined,
 		})
 		expect(
 			resolveHostedMcpSetup({ name: 'custom', url }, preset, []),
@@ -69,11 +69,11 @@ test('a limited listing never opens a broader connection or loses permissions to
 	}
 	const taken = { ...custom, name: request.name + '-2' }
 	expect(resolveHostedMcpSetup(request, request, [broad, taken])).toMatchObject(
-		{ alternateName: 'checklists-3', existingId: null, nameTaken: false },
+		{ alternateName: 'checklists-3', existingId: null },
 	)
 	expect(resolveHostedMcpSetup(request, request, [saved])).toMatchObject({
 		existingId: null,
-		nameTaken: false,
+		alternateName: undefined,
 	})
 	const limited = {
 		...saved,
@@ -95,18 +95,18 @@ test('open an existing endpoint even under a different name and never replace a 
 	expect(resolveHostedMcpSetup(preset, preset, [custom, saved])).toEqual({
 		preset,
 		existingId: saved.id,
-		nameTaken: false,
+		alternateName: undefined,
 	})
 	expect(resolveHostedMcpSetup(preset, preset, [custom])).toEqual({
 		preset,
 		existingId: null,
-		nameTaken: true,
+		alternateName: 'checklists-2',
 	})
 	expect(
 		resolveHostedMcpSetup(preset, preset, [{ ...saved, name: preset.name }]),
 	).toEqual({
 		preset,
 		existingId: saved.id,
-		nameTaken: false,
+		alternateName: undefined,
 	})
 })

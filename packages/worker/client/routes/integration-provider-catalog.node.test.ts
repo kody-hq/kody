@@ -7,7 +7,6 @@ import {
 	integrationProviderSuggestions,
 	isAddAccountFormOpen,
 	isTakenConnectionName,
-	nextSuggestedConnectionName,
 	resolveAddAccountConnectionName,
 } from './integration-provider-catalog.ts'
 
@@ -47,30 +46,17 @@ test('setup prompts check sign-in options before custom setup and keep secrets o
 		expect(prompt).toContain('saved connections')
 		expect(prompt).toContain('integrationPlatformAppList')
 		expect(prompt).toContain('provider-hosted tools')
+		expect(prompt.indexOf('direct connection')).toBeGreaterThan(0)
+		expect(prompt.indexOf('direct connection')).toBeLessThan(
+			prompt.indexOf('hostedMcp'),
+		)
+		expect(prompt).toContain('connectHref')
 		expect(prompt.indexOf('integrationPlatformAppList')).toBeLessThan(
 			prompt.indexOf('custom setup'),
 		)
 		expect(prompt).toContain('only the permissions')
 		expect(prompt).toContain('secrets in chat')
 	}
-})
-
-test('next suggested connection name skips taken {slug}-{n} keys', () => {
-	expect(nextSuggestedConnectionName('google', ['google'])).toBe('google-2')
-	expect(nextSuggestedConnectionName('google', ['google', 'google-2'])).toBe(
-		'google-3',
-	)
-	expect(nextSuggestedConnectionName('google', ['google', 'google-work'])).toBe(
-		'google-2',
-	)
-	expect(
-		nextSuggestedConnectionName('google', [
-			'google',
-			'linear',
-			'Google-2',
-			'google-personal',
-		]),
-	).toBe('google-3')
 })
 
 test('add-account name resolution rejects names already used by any connection or app', () => {

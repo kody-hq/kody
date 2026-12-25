@@ -88,7 +88,7 @@ test('one search finds hosted tools and setup guides and clearing it restores th
 	).toBeVisible()
 })
 
-test('a conflicting custom server keeps its name and the provider URL carries over', async ({
+test('a name conflict keeps the reviewed provider and leaves the custom server alone', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -101,16 +101,15 @@ test('a conflicting custom server keeps its name and the provider URL carries ov
 	await page.goto(`${org}/integrations`)
 	await waitForClientHydration(page)
 	await page.getByRole('link', { name: /Connect Trello/ }).click()
-	await expect(page.getByText(/different server already uses/)).toBeVisible()
+	await expect(page.getByText(/Kody will add .trello-2./)).toBeVisible()
 	await expect(page.getByRole('link', { name: 'Open server' })).toHaveCount(0)
 	await expect(
 		page.getByRole('button', { name: 'Add server', exact: true }),
-	).toHaveCount(0)
-	await page.getByRole('link', { name: 'Choose another name' }).click()
-	await expect(page.locator('input[name="name"]')).toHaveValue('')
-	await expect(page.getByLabel('Server URL')).toHaveValue(
-		'https://mcp.trello.com/v1',
-	)
+	).toBeVisible()
+	await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+	await expect(
+		page.getByText('https://mcp.trello.com/v1', { exact: true }),
+	).toBeVisible()
 	await page.goto(`${org}/mcp-servers/${id}`)
 	await expect(
 		page.getByText('http://127.0.0.1:9/mcp', { exact: true }).first(),
@@ -173,5 +172,111 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 		await expect(page.getByLabel('Server URL')).toHaveValue(url)
 	} finally {
 		executeE2eD1Command(`DELETE FROM platform_hosted_mcp WHERE name='${name}'`)
+	}
+})
+
+test('credential creation offers direct sign-in first, then hosted tools, without changing pinned setup links', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const suffix = crypto.randomUUID().slice(0, 8)
+	const username = 'services-' + suffix
+	const user = await seedE2eUser({ username, email: username + '@example.org' })
+	await login({ ...user, mode: 'login' })
+	const org = '/@' + username + '/-'
+	const slug = 'service-' + suffix
+	const label = 'Organizer ' + suffix
+	const url = 'https://' + slug + '.example.com/mcp'
+	const create = org + '/credentials/new'
+	const server = org + '/mcp-servers/new'
+	const setup = server + '?name=' + slug + '&url=' + encodeURIComponent(url)
+	executeE2eD1Command(`INSERT INTO platform_oauth_apps(slug,provider,label,client_id,token_url,authorize_url,flow,visibility)
+ VALUES ('${slug}-platform','${slug}','${label}','app-${suffix}','https://accounts.example.com/token','https://accounts.example.com/authorize','pkce','published')`)
+	try {
+		executeE2eD1Command(`INSERT INTO platform_hosted_mcp(name,label,url,description,visibility)
+ VALUES ('${slug}','${label}','${url}','View events and lists.','published')`)
+		await page.setViewportSize({ width: 390, height: 844 })
+		const picker = page.getByRole('region', { name: 'Choose a service' })
+		const search = picker.getByRole('searchbox', { name: 'Find a service' })
+		const links = picker.getByRole('link', {
+			name: new RegExp('Connect ' + label),
+		})
+		await page.goto(create)
+		await waitForClientHydration(page)
+		await search.fill(suffix)
+		await expect(links).toHaveCount(2)
+		await expect(links.first()).toHaveAttribute(
+			'href',
+			'/connect/oauth?provider=' +
+				slug +
+				'-platform&platform=' +
+				slug +
+				'-platform&org=' +
+				username,
+		)
+		await expect(links.last()).toHaveAttribute('href', setup)
+		await expect(links.last()).toContainText('View events and lists.')
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() => document.documentElement.scrollWidth <= window.innerWidth,
+				),
+			)
+			.toBe(true)
+		await search.fill('no-such-service-' + suffix)
+		await expect(picker.getByRole('status')).toContainText('No services match')
+		await search.fill(suffix)
+		await links.last().click()
+		await expect(page).toHaveURL(
+			new RegExp('/mcp-servers/new[?]name=' + slug + '&url='),
+		)
+		await expect(
+			page.getByRole('heading', { name: 'Connect ' + label }),
+		).toBeVisible()
+		await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+		for (const [start, link] of [
+			[create + '?kind=mcp', setup],
+			[server, setup],
+			[
+				create + '?kind=oauth&kindMode=required',
+				'/connect/oauth?provider=' +
+					slug +
+					'-platform&platform=' +
+					slug +
+					'-platform&org=' +
+					username,
+			],
+		] as const) {
+			await page.goto(start)
+			await waitForClientHydration(page)
+			await search.fill(suffix)
+			await expect(links).toHaveCount(1)
+			await expect(links).toHaveAttribute('href', link)
+		}
+		await page.goto(
+			create +
+				'?kind=mcp&kindMode=required&name=' +
+				slug +
+				'&url=' +
+				encodeURIComponent(url) +
+				'&forPackage=report&need=lists',
+		)
+		await waitForClientHydration(page)
+		await expect(picker).toHaveCount(0)
+		await expect(
+			page.getByTestId('connect-credential-continue'),
+		).toHaveAttribute('href', setup)
+		await page.goto(create + '?kind=oauth&kindMode=required&provider=' + slug)
+		await waitForClientHydration(page)
+		await expect(picker).toHaveCount(0)
+		await expect(
+			page.getByTestId('connect-credential-continue'),
+		).toHaveAttribute('href', /^\/connect\/oauth[?]/)
+	} finally {
+		executeE2eD1Command(`DELETE FROM platform_hosted_mcp WHERE name='${slug}'`)
+		executeE2eD1Command(
+			`DELETE FROM platform_oauth_apps WHERE slug='${slug}-platform'`,
+		)
 	}
 })

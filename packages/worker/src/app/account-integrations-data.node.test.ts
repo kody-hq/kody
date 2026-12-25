@@ -236,6 +236,51 @@ test('published apps connect in the current workspace and onboarding leaves the 
 	}
 })
 
+test('a built-in stays available when another app owns its preferred connection name', async () => {
+	const orgId = ownerIdFromStored('catalog-conflict')
+	const { env, platformEnv, lookup } = createEnv(orgId)
+	for (const slug of ['mail', 'calendar']) {
+		await upsertPlatformOauthApp({
+			db: env.APP_DB,
+			env: platformEnv,
+			app: {
+				slug,
+				provider: slug,
+				clientId: slug + '-web',
+				tokenUrl: 'https://api.example.com/token',
+				authorizeUrl: 'https://api.example.com/authorize',
+				flow: 'pkce',
+				visibility: 'published',
+			},
+		})
+	}
+	for (const name of ['calendar', 'calendar-2']) {
+		await upsertPlatformIntegration({
+			env: platformEnv,
+			userId: orgId,
+			platformAppSlug: 'mail',
+			scopes: [],
+			name,
+			audit: null,
+		})
+	}
+	const apps = await loadPlatformIntegrationCatalog({
+		env,
+		userId: orgId,
+		orgSlug: 'team',
+	})
+	expect(apps).toHaveLength(1)
+	expect(apps[0]).toMatchObject({
+		slug: 'calendar',
+		connectHref:
+			'/connect/oauth?provider=calendar-3&platform=calendar&org=team',
+	})
+	expect(
+		await lookup('calendar-3', { platformSlug: 'calendar' }),
+	).toMatchObject({ clientId: 'calendar-web' })
+	expect(await lookup('calendar')).toMatchObject({ clientId: 'mail-web' })
+})
+
 test('a package need opens the published OAuth app for its provider through the credential handoff', async () => {
 	const { env, platformEnv, lookup } = createEnv(ownerIdFromStored('user-need'))
 	const app = {
@@ -552,4 +597,94 @@ test('only reads saved packages for the usage picker or an approval', async () =
 		queries.filter((query) => query.includes('FROM saved_packages')),
 	).toEqual([expect.stringMatching(/\bid IN \(\?\)/i)])
 	expect(payload.approval).toMatchObject({ packageId: 'pkg-example' })
+})
+
+test('a hosted service can fill an explicit MCP need while generic needs and OAuth keep the direct connection', async () => {
+	const { env, platformEnv } = createEnv(ownerIdFromStored('test-ops'))
+	const db = env.APP_DB
+	const provider = 'studio'
+	const url = 'https://tools.example.com/work/mcp'
+	const preset = {
+		name: provider,
+		label: 'Studio',
+		url,
+		description: 'Choose a project.',
+	}
+	await db
+		.prepare(
+			"INSERT INTO platform_hosted_mcp (name,label,url,description,visibility) VALUES (?,?,?,?,'draft')",
+		)
+		.bind(preset.name, preset.label, preset.url, preset.description)
+		.run()
+	const create = async (kind?: 'oauth' | 'mcp' | 'secret') =>
+		new URL(
+			await buildNeedCreateUrl({
+				db,
+				baseUrl: 'https://kody.codes',
+				orgSlug: 'workshop',
+				key: 'projects',
+				provider,
+				need: {
+					key: 'projects',
+					provider,
+					kind,
+					description: 'List my projects.',
+					multiple: false,
+				},
+				packageKodyId: 'brief',
+			}),
+		)
+	const missing = await create('mcp')
+	expect(missing.searchParams.get('name')).toBe('projects')
+	expect(missing.searchParams.has('url')).toBe(false)
+	await db
+		.prepare(
+			"UPDATE platform_hosted_mcp SET visibility='published',revision=revision+1 WHERE name=?",
+		)
+		.bind(provider)
+		.run()
+	const link = await create('mcp')
+	expect(link.pathname).toBe('/@workshop/-/credentials/new')
+	expect(Object.fromEntries(link.searchParams)).toMatchObject({
+		name: provider,
+		provider,
+		kind: 'mcp',
+		kindMode: 'required',
+		url,
+		need: 'projects',
+		forPackage: 'brief',
+	})
+	expect(
+		credentialCreateHandoffHref({
+			kind: 'mcp',
+			orgSlug: 'workshop',
+			search: link.searchParams,
+		}),
+	).toBe(
+		'/@workshop/-/mcp-servers/new?name=studio&url=' + encodeURIComponent(url),
+	)
+	for (const kind of [undefined, 'secret', 'oauth'] as const) {
+		const target = await create(kind)
+		expect(target.searchParams.has('url')).toBe(false)
+		expect(target.searchParams.get('kind')).toBe(kind ?? 'secret')
+	}
+	await upsertPlatformOauthApp({
+		db,
+		env: platformEnv,
+		app: {
+			slug: 'studio-platform',
+			provider,
+			clientId: 'studio-web',
+			tokenUrl: 'https://api.example.com/token',
+			authorizeUrl: 'https://api.example.com/authorize',
+			flow: 'pkce',
+			visibility: 'published',
+		},
+	})
+	for (const kind of [undefined, 'oauth'] as const) {
+		expect(Object.fromEntries((await create(kind)).searchParams)).toMatchObject(
+			{ kind: 'oauth', platform: 'studio-platform', name: 'projects' },
+		)
+	}
+	expect((await create('mcp')).href).toBe(link.href)
 })

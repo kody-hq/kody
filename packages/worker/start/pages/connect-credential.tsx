@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { ServicePicker } from './service-picker.tsx'
 import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import type { SaveSecretInput } from '#universal/secret-mutations.ts'
@@ -28,6 +29,7 @@ import {
 import { Stack } from '../components/layout.tsx'
 import {
 	credentialCreateHandoffHref,
+	credentialCatalogMode,
 	credentialCreateMode,
 	isValueFormKind,
 	buildKeySaveBody,
@@ -649,6 +651,7 @@ export function ConnectCredentialRoute({
 		validKeyName.test(query.name) &&
 		prefilledKeyHosts.ok &&
 		prefilledKeyHosts.hosts.length > 0
+	const catalog = !manual && credentialCatalogMode(search)
 	const agentFirst = !manual && credentialCreateShowsAgentFirst(search)
 	const matches = data ? findMatchingCredentials(data.credentials, query) : []
 	const packages = data?.packages ?? []
@@ -706,6 +709,10 @@ export function ConnectCredentialRoute({
 
 				{renderMatches({ matches, orgSlug })}
 
+				{orgSlug && catalog ? (
+					<ServicePicker orgSlug={orgSlug} mode={catalog} />
+				) : null}
+
 				{agentFirst ? (
 					<section
 						css={{ ...cardCss, display: 'grid', gap: spacing.md }}
@@ -716,10 +723,8 @@ export function ConnectCredentialRoute({
 							Let your agent set it up
 						</h2>
 						<p css={mutedCss}>
-							The easiest way to add a credential is to ask your agent. It uses
-							Kody to work out the kind, name, and allowed hosts, then hands you
-							a prefilled link. You paste the secret value into Kody yourself,
-							never into chat.
+							For a service you can’t find, ask your agent to prepare a setup
+							link. Enter any secret in Kody, never in chat.
 						</p>
 						<div
 							css={{
@@ -763,6 +768,7 @@ export function ConnectCredentialRoute({
 
 						{renderKindBody({
 							kind: selected,
+							credentials: data?.credentials,
 							search,
 							orgSlug,
 							valueForm: (kind) =>
@@ -799,6 +805,7 @@ export function ConnectCredentialRoute({
 
 function renderKindBody(input: {
 	kind: CredentialKind
+	credentials: ReadonlyArray<CredentialListItem> | undefined
 	search: URLSearchParams
 	orgSlug: string
 	valueForm: (kind: ValueFormKind) => ReactNode
@@ -815,12 +822,15 @@ function renderKindBody(input: {
 					<p css={{ margin: 0 }}>
 						{kind === 'oauth'
 							? `Kody sends you to ${provider ? `${provider}'s` : 'the provider’s'} sign-in, then brings you back.`
-							: 'Add the server’s URL. Kody connects to it and asks you to sign in when the server needs it.'}
+							: input.search.get('url')?.trim()
+								? 'Check the server address and the permissions on the next page. After signing in, return to the package to choose the connection.'
+								: 'For a custom server, enter its URL on the next page. Kody will ask you to sign in if needed.'}
 					</p>
 
 					<Button
 						href={credentialCreateHandoffHref({
 							kind,
+							credentials: input.credentials,
 							search: input.search,
 							orgSlug: input.orgSlug,
 						})}

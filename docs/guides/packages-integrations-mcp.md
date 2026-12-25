@@ -35,6 +35,10 @@ workspace and select a service under **Tools hosted by providers**. For your
 personal workspace, open [Integrations](/account/integrations) or use a provider
 link below. Switching workspaces during setup clears the provider details.
 
+Under **Credentials**, select **Add a credential** and search by service or
+task. Direct sign-in options appear first. A package that asks for hosted tools
+can open the reviewed setup page using the provider's name.
+
 Check the workspace in the heading and the server address, then choose **Add
 server**. These providers support sign-in without a bearer token or a developer
 account.
@@ -44,6 +48,30 @@ limit access, choose specific packages under **Usage** and save before you
 authorize. Select **Authorize** for the server, sign in on the provider’s page
 and review the requested permissions. Cancel if the requested access is broader
 than you want.
+
+To find a server from code, read `integrationPlatformAppList({})`. Use `apps`
+for direct connections. Each published entry in `hostedMcp` includes a
+description and a setup link for the current workspace when available. Keep the
+user's permission review in the loop. After the user chooses a listing, a setup
+tool can also pass its exact reference to `mcpServerAdd`.
+
+```ts
+await kody.mcpServerAdd({
+	name: localName,
+	hosted: { name: listing.name, revision: listing.revision },
+})
+```
+
+Use a free local name and the current published revision. Omit custom headers,
+tokens, permissions and URLs. If the listing changes, read it again and confirm
+the new terms. Complete consent using the returned Kody authorization link.
+Check a harmless authenticated operation before using a connection. Some
+providers advertise their tools before requiring access.
+
+For a saved package using hosted tools, declare `kind: "mcp"` and use the
+listing's `name` as the credential's `provider`. Call `callTool()` on that
+credential. A custom URL or local alias alone never selects a published listing.
+Changing a listing does not change a saved connection.
 
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.

@@ -1,8 +1,15 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
 
-import { credentialCreateHandoffHref } from '#client/routes/connect-credential-shared.ts'
-import type { HostedMcpPreset } from '#universal/hosted-mcp-presets.ts'
+import { matchesSearchQuery } from '#client/search-filter.ts'
+import {
+	hostedMcpSetupHref,
+	type HostedMcpPreset,
+} from '#universal/hosted-mcp-presets.ts'
+import {
+	sectionTitleCss,
+	descriptionCss,
+} from '#universal/styles/style-primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
@@ -67,11 +74,7 @@ export function HostedMcpCatalog({
 				provider: name,
 				label,
 				description,
-				connectHref: credentialCreateHandoffHref({
-					kind: 'mcp',
-					orgSlug,
-					search: new URLSearchParams({ name, url }),
-				}),
+				connectHref: hostedMcpSetupHref(orgSlug, { name, url }),
 			}))}
 		/>
 	)
@@ -106,6 +109,7 @@ function ConnectionLinks(input: {
 							<span
 								css={{
 									fontWeight: typography.fontWeight.semibold,
+									overflowWrap: 'anywhere',
 								}}
 							>
 								Connect {item.label}
@@ -114,6 +118,7 @@ function ConnectionLinks(input: {
 								<span
 									css={{
 										color: colors.textMuted,
+										overflowWrap: 'anywhere',
 										fontSize: typography.fontSize.sm,
 									}}
 								>
@@ -126,4 +131,72 @@ function ConnectionLinks(input: {
 			))}
 		</ul>
 	)
+}
+
+export function renderIntegrationCatalogs(
+	apps: ReadonlyArray<PlatformIntegrationCatalogItem>,
+	hosted: ReadonlyArray<HostedMcpPreset>,
+	search: string,
+	orgSlug: string,
+) {
+	const tools = hosted.filter((preset) =>
+		matchesSearchQuery(search, [
+			preset.name,
+			preset.label,
+			preset.description,
+			preset.url,
+		]),
+	)
+	const platform = renderIntegrationsPlatformCatalog(apps, search)
+	if (!tools.length) return platform
+	return (
+		<div css={{ display: 'grid', gap: spacing.xl, minWidth: 0 }}>
+			{platform}
+			<section
+				aria-labelledby="hosted-tools-title"
+				css={{ display: 'grid', gap: spacing.lg }}
+			>
+				<div css={{ display: 'grid', gap: spacing.xs }}>
+					<h2 id="hosted-tools-title" css={sectionTitleCss}>
+						Tools hosted by providers
+					</h2>
+					<p css={descriptionCss}>
+						Choose a service to use its tools in this workspace. Manage access
+						under MCP servers. If a package asks for an OAuth account, use
+						direct sign-in instead.
+					</p>
+				</div>
+				<HostedMcpCatalog orgSlug={orgSlug} items={tools} />
+			</section>
+		</div>
+	)
+}
+
+export function renderIntegrationsPlatformCatalog(
+	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
+	search: string,
+) {
+	const items = platformCatalog.filter((app) =>
+		matchesSearchQuery(search, [
+			app.label,
+			app.provider,
+			app.slug,
+			app.description,
+		]),
+	)
+	return items.length > 0 ? (
+		<section css={{ display: 'grid', gap: spacing.lg }}>
+			<div css={{ display: 'grid', gap: spacing.xs }}>
+				<h2 css={sectionTitleCss}>Connect with Kody</h2>
+				<p css={descriptionCss}>
+					Choose a service, sign in and review the permissions before you
+					approve. You won’t need developer credentials.
+				</p>
+			</div>
+			{renderPlatformIntegrationCatalog({
+				items,
+				testId: 'integrations-platform-catalog',
+			})}
+		</section>
+	) : null
 }
