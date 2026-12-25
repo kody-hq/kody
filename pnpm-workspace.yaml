@@ -75,6 +75,7 @@ patchedDependencies:
   'acorn@8.17.0': patches/acorn+8.17.0.patch
   'isomorphic-git@1.40.7': patches/isomorphic-git+1.40.7.patch
   'wrangler@4.171.0': patches/wrangler+4.171.0.patch
+  'yet-another-react-lightbox@3.33.2': patches/yet-another-react-lightbox+3.33.2.patch
   'zod@4.6.6': patches/zod+4.6.6.patch
 
 # The repo keeps its own agent skills in .agents/skills; do not link the ones

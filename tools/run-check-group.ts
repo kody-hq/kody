@@ -46,6 +46,10 @@ export const checkGroups = {
 			name: 'package-manager-floor:check',
 			tool: 'tools/check-package-manager-floor.ts',
 		},
+		{
+			name: 'dependency-patches:check',
+			tool: 'tools/check-dependency-patches.ts',
+		},
 	],
 } as const satisfies Record<string, ReadonlyArray<CheckGroupMember>>
 

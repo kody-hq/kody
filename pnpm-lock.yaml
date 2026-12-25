@@ -227,6 +227,7 @@ patchedDependencies:
   acorn@8.17.0: 5f3f43c8539b6868df353c521536bd8f898a18d117586814ec9961736b1d3175
   isomorphic-git@1.40.7: 4b22a89520d20d5d981a89c1fc95a2035e131bdcd7edeb298d74b1d4bb9db098
   wrangler@4.171.0: 3d0ec74b4fe218fdb662ea6a22bf5ef01c120ac5ffdb1e89fc27fefa3b2d403b
+  yet-another-react-lightbox@3.33.2: a6ed0297fb48f34f491b28017cbb3e808646b67dd75213426cb36a2e3fdb1fc2
   zod@4.6.6: d130932034d418f378561329bff498d34db7c0f789146fce97659b3a489b2148
 
 importers:
@@ -278,6 +279,9 @@ importers:
       '@sentry/cli':
         specifier: ^3.8.2
         version: 3.8.2
+      '@tanstack/charts':
+        specifier: ^1.1.0
+        version: 1.1.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@tanstack/markdown':
         specifier: ^1.0.0
         version: 1.0.0(react@19.3.0)
@@ -299,6 +303,9 @@ importers:
       '@tanstack/start-client-core':
         specifier: ^1.170.34
         version: 1.170.34
+      '@tiptap/pm':
+        specifier: ^3.33.1
+        version: 3.33.1
       '@types/d3-scale':
         specifier: ^4.0.9
         version: 4.0.9
@@ -332,12 +339,18 @@ importers:
       csstype:
         specifier: ^3.2.3
         version: 3.2.3
+      d3-scale:
+        specifier: ^4.0.2
+        version: 4.0.2
       dotenv:
         specifier: ^18.0.5
         version: 18.0.5
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+      events:
+        specifier: ^3.3.0
+        version: 3.3.0
       eventsource-parser:
         specifier: ^3.1.0
         version: 3.1.0
@@ -913,7 +926,7 @@ importers:
         version: 1.0.7(yjs@13.6.33)
       yet-another-react-lightbox:
         specifier: 3.33.2
-        version: 3.33.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 3.33.2(patch_hash=a6ed0297fb48f34f491b28017cbb3e808646b67dd75213426cb36a2e3fdb1fc2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       yjs:
         specifier: ^13.6.33
         version: 13.6.33
@@ -14620,7 +14633,7 @@ snapshots:
       y18n: 5.0.8
       yargs-parser: 22.0.0
 
-  yet-another-react-lightbox@3.33.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
+  yet-another-react-lightbox@3.33.2(patch_hash=a6ed0297fb48f34f491b28017cbb3e808646b67dd75213426cb36a2e3fdb1fc2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
     dependencies:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
