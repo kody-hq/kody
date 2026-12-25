@@ -523,6 +523,7 @@ async function handleOperation(
 			}),
 		)
 	} catch (error) {
+		preflight?.refused()
 		const apiError = toApiError(error)
 		if (apiError instanceof ApiError && apiError.meteringUserId) {
 			recordCapabilityProxyObservation({
@@ -555,6 +556,7 @@ async function handleOperation(
 			),
 		)
 	} catch (error) {
+		preflight?.refused()
 		const apiError = toApiError(error)
 		if (apiError instanceof ApiError) {
 			recordCapabilityProxyObservation({
@@ -618,6 +620,9 @@ async function handleOperation(
 			}),
 		)
 	}
+	// How long a body takes to arrive is the client's choice. A check that
+	// runs after it reads the database itself, as it does without the batch.
+	if (input.request.body) preflight?.readDirectly()
 	const params = await readOperationParams({
 		request: input.request,
 		url: input.url,
@@ -665,9 +670,14 @@ async function handleOperation(
 		!(await isReadOnlyCapabilityProxyCall(matchedOperation.operationId, params))
 	if (!writes) {
 		if (checksAccountStateHere(ctx)) {
-			await pushServerTiming(serverTiming, 'accountState', () =>
-				assertAccountWritableDb((preflight?.env ?? input.env).APP_DB, userId),
-			)
+			try {
+				await pushServerTiming(serverTiming, 'accountState', () =>
+					assertAccountWritableDb((preflight?.env ?? input.env).APP_DB, userId),
+				)
+			} catch (error) {
+				preflight?.refused()
+				throw error
+			}
 		}
 		preflight?.finish()
 		return respond(await run())

@@ -159,9 +159,21 @@ statements those checks sent on the token's last allowed request in one batch as
 the request starts, and the unchanged checks take their rows from that batch.
 Only the list of statements is kept between requests, in the isolate. Every row
 is read on the request it decides, so a revoked token, a removed member, a
-changed role or a suspended account is refused on the next request. A check
-whose statement or bound values differ from the batch, a write, or a failed
-batch reads the database directly, as with the flag off.
+changed role or a suspended account is refused on the next request.
+
+A check takes its rows from the batch only when its statement and bound values
+are the batch's, and only while all of these hold. Otherwise it reads the
+database itself, as with the flag off:
+
+- At most 1 second has passed since the batch was sent. No check is answered
+  with rows more than 1 second older than the rows it would have read itself.
+- Nothing has started to read the request body. How long a body takes is the
+  client's choice, so the account check of a read that has a body always reads
+  the database after the body arrives.
+- The request has not written, and the batch did not fail.
+
+The batch reads the primary. A request the checks refuse forgets the token's
+statements, so the same refused bearer sent again gets no batch.
 
 The module reads the flag itself, in this order. Org overrides and audience
 never apply:
@@ -171,22 +183,29 @@ never apply:
 3. Global row on → on, or the rollout percent bucketed by token.
 4. No global row → off.
 
-The flag is read in the background, never on a request's path, at most once
-every 30 seconds in each isolate. Until the first read lands, after a failed
-read, and when the last read is over 60 seconds old, it is off.
+The flag is read in the background, never on a request's path. An isolate sends
+one read at a time, at most one every 30 seconds, and gives each 10 seconds to
+answer. A request uses the batch only when the isolate's last read that answered
+was sent at most 60 seconds earlier. Until the first read lands, after a read
+that failed or ran out of time, and past those 60 seconds, the flag is off. The
+read returns at most 2,000 override rows, "off" rows first: when "off" rows may
+have been cut, the flag is off for everyone.
 
 - Dogfood: `adminFeatureFlagOverride` on for one person, with no global row.
 - Roll out:
   `adminFeatureFlagSet({ key: "api-token-one-batch-signin", enabled: true, rolloutPercent: 10 })`.
 - Roll back:
   `adminFeatureFlagSet({ key: "api-token-one-batch-signin", enabled: false })`.
-  Within 30 seconds of the next request in each isolate, requests there run as
-  they did before the flag existed.
+  No request that starts more than 60 seconds after the change uses the batch,
+  in any isolate, whether or not its flag reads answer. With reads answering it
+  is 30 seconds plus one read.
 
 Judge it by the `auth`, `authorize` and `accountState` entries of the Open API
 `Server-Timing` header, which drop to about one wait in total (`preflight_batch`
-is the batch itself), and watch for `api-token-preflight-batch-failed` warnings
-and a change in 401, 403 or 5xx rates.
+is the batch itself; a read with a body keeps one wait in `accountState`), and
+watch for `api-token-preflight-batch-failed` and
+`api-token-preflight-flag-read-failed` warnings and a change in 401, 403 or 5xx
+rates.
 
 ## Success metrics
 
