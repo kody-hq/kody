@@ -84,28 +84,58 @@ The Waiting page is not part of this system.
 - The number on the iOS icon is the inbox's unread count while Kody is open, and
   goes up by one per alert while it is closed.
 
+## Foreground alerts
+
+Phones and enabled Macs share the
+[foreground alert listener](../../../packages/worker/start/mobile-alerts.ts).
+The phone bridge dispatches `kody:notification` when a push arrives; the Mac
+renderer dispatches the same event when the native bridge selects foreground
+delivery. The
+[alert parser tests](../../../packages/worker/start/mobile-alerts.node.test.ts)
+cover rejecting external URLs and alerts without a matching account hint before
+they reach foreground UI. The listener skips hidden pages and duplicates,
+refreshes the Chat inbox for Chat alerts, and skips the toast if the target
+message is already fully visible in the conversation.
+
+The
+[Recent alerts panel](../../../packages/worker/start/components/mobile-alert-panel.tsx)
+uses the same
+[row controls](../../../packages/worker/start/components/notification-row.tsx)
+as an actionable toast: open, dismiss, and Reply when offered. **Clear all**
+empties the panel. **Quick reply** opens the message and reply field in the
+panel without leaving the current page. The list holds up to 40 foreground
+alerts in memory and is cleared when the listener stops; it is not notification
+history.
+
 ## Mac delivery
 
-The signed-in desktop shell connects to `/desktop-alerts` while this Mac is
-enabled. Turning on alerts registers an installation for the signed-in person.
-The server stores a hash of its random ID and checks it on every connection.
+The
+[signed-in desktop connector](../../../packages/worker/start/desktop-alerts.ts)
+connects to `/desktop-alerts` while alerts are enabled on the Mac. Turning on
+alerts registers an installation for the signed-in person. The
+[DesktopAlerts Durable Object](../../../packages/worker/src/push/desktop-alerts.ts)
+stores a hash of the installation's random ID and checks it on each connection.
 Turning alerts off removes the registration and closes its sockets.
 [Registration](../../../packages/worker/start/server/notification-settings.ts)
 records consent based on the authenticated person and desktop client headers; it
-does not verify the hardware. The per-person
-[`DesktopAlerts` Durable Object](../../../packages/worker/src/push/desktop-alerts.ts)
-sends a window a random offer ID and an idle-delivery flag, preferring a focused
-window. The
-[claim endpoint](../../../packages/worker/start/server/notification-settings.ts)
-checks that the current website session belongs to the person before returning
-the alert and receipt token. The object accepts the receipt on the selected
-socket with the matching token. Offers expire after three seconds. Alert content
-and receipt tokens live in memory while an offer is pending; durable storage
-holds the enabled installation hashes.
+does not verify the hardware.
 
-For Chat, a confirmed toast or native alert suppresses duplicate phone and
-browser pushes. After a minute of Mac inactivity, other enabled devices get
-priority. If none accepts the push, the Mac gets another chance. An expired
-offer can retry once on another connected window before regular push. Account
-notices keep independent delivery. The Mac must be running, including hidden, to
-receive these alerts.
+The per-person object sends a random offer ID and an idle-delivery flag to one
+socket at a time, preferring a focused window. The
+[claim endpoint](../../../packages/worker/start/server/notification-settings.ts)
+checks the authenticated person before returning the alert and receipt token.
+The
+[receipt test](../../../packages/worker/src/push/desktop-alerts.workers.test.ts)
+checks that only the selected socket with that token can acknowledge the offer.
+Each offer expires after three seconds. Pending alert data is held in memory;
+only installation hashes are persisted by the object.
+
+For Chat, a `shown` receipt suppresses duplicate phone and browser pushes. For
+foreground delivery, that receipt means the renderer dispatched the in-app
+event, not that a toast was visibly confirmed. The object can try a second
+connected window after a non-`shown` receipt. After a minute of Mac inactivity,
+other enabled devices get priority. The
+[push dispatcher](../../../packages/worker/src/push/deliver.ts) offers the alert
+to idle Macs again only if the desktop result was `away` and neither phone nor
+browser push reported a send. Account notices keep independent delivery. The Mac
+app must be running to receive these alerts; its window can be hidden.
