@@ -4,6 +4,7 @@ import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { Component, lazy, Suspense, type ReactNode } from 'react'
 import { fileViewerKind } from '#universal/file-viewers.ts'
 import { fileAssetUrl } from '#universal/file-assets.ts'
+import { OfficePreviewFrame } from './office-preview-frame.tsx'
 const ImageViewer = lazy(() =>
 	import('../image-viewer.tsx').then((module) => ({
 		default: module.ImageViewer,
@@ -85,17 +86,37 @@ export function FileViewer({
 					<ZipViewer {...props} />
 				) : kind === 'json' ? (
 					<JsonViewer {...props} content={content} />
-				) : kind === 'docx' ? (
-					<DocxViewer {...props} />
-				) : kind === 'xlsx' ? (
-					<XlsxViewer {...props} />
-				) : kind === 'pptx' ? (
-					<PptxViewer {...props} />
+				) : kind === 'docx' || kind === 'xlsx' || kind === 'pptx' ? (
+					<OfficePreview kind={kind} viewer={props} />
 				) : (
 					<NativeViewer {...props} kind={kind} />
 				)}
 			</Suspense>
 		</PreviewBoundary>
+	)
+}
+
+const officeViewers = { docx: DocxViewer, xlsx: XlsxViewer, pptx: PptxViewer }
+
+/** An Office viewer loads its own code: the same frame holds the loading state meanwhile. */
+function OfficePreview({
+	kind,
+	viewer,
+}: {
+	kind: keyof typeof officeViewers
+	viewer: {
+		src: string
+		name: string
+		download: string
+		inline: boolean
+		orgSlug: string
+	}
+}) {
+	const Viewer = officeViewers[kind]
+	return (
+		<Suspense fallback={<OfficePreviewFrame inline={viewer.inline} loading />}>
+			<Viewer {...viewer} />
+		</Suspense>
 	)
 }
 
