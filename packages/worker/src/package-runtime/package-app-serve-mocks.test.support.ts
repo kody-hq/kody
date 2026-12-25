@@ -7,6 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import type { Procedure } from '@vitest/spy'
 import { vi } from 'vitest'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
 import { servePackageAppRequest } from './package-app-serve.ts'
@@ -31,16 +32,16 @@ vi.mock('#worker/runtime-worker-service.ts', () => ({
 }))
 
 const mockModule = vi.hoisted(() => ({
-	getSavedPackageById: vi.fn(),
-	resolveSavedPackageRef: vi.fn(),
-	getEntitySourceById: vi.fn(),
-	loadPublishedEntityManifest: vi.fn(),
-	buildPackageAppWorker: vi.fn(),
-	loadPackageSourceBySourceId: vi.fn(),
-	loadPublishedBundleArtifactByIdentity: vi.fn(),
-	persistPublishedBundleArtifact: vi.fn(),
-	createWorker: vi.fn(),
-	packageRealtimeConnect: vi.fn(),
+	getSavedPackageById: vi.fn<Procedure>(),
+	resolveSavedPackageRef: vi.fn<Procedure>(),
+	getEntitySourceById: vi.fn<Procedure>(),
+	loadPublishedEntityManifest: vi.fn<Procedure>(),
+	buildPackageAppWorker: vi.fn<Procedure>(),
+	loadPackageSourceBySourceId: vi.fn<Procedure>(),
+	loadPublishedBundleArtifactByIdentity: vi.fn<Procedure>(),
+	persistPublishedBundleArtifact: vi.fn<Procedure>(),
+	createWorker: vi.fn<Procedure>(),
+	packageRealtimeConnect: vi.fn<Procedure>(),
 	beginRunRecord: vi.fn((..._args: Array<unknown>): unknown => undefined),
 	finishRunRecord: vi.fn(async (..._args: Array<unknown>) => true),
 	loadPublishedCredentialNeeds: vi.fn(
@@ -187,7 +188,7 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntityManifest: (...args: Array<unknown>) =>
 		mockModule.loadPublishedEntityManifest(...args),
-	loadPublishedEntitySource: vi.fn(),
+	loadPublishedEntitySource: vi.fn<Procedure>(),
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({

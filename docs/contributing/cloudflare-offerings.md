@@ -31,7 +31,7 @@ and that you run commands from the repo root.
 
 For local, interactive development:
 
-- Log in once with `npx wrangler login`
+- Log in once with `pnpm exec wrangler login`
 - Wrangler uses browser-based OAuth, and commands run as your user
 
 For CI / GitHub Actions / automation:
@@ -61,8 +61,8 @@ Add these permissions when you add the corresponding offering:
   Scripts)
 - AI Gateway (only if you want to manage gateways via API): `AI Gateway:Edit`
 
-If you use `npx wrangler secret put ...` in CI, your token must also be able to
-edit Worker secrets (covered by `Workers Scripts:Edit`).
+If you use `pnpm exec wrangler secret put ...` in CI, your token must also be
+able to edit Worker secrets (covered by `Workers Scripts:Edit`).
 
 ## Images (resize / re-encode)
 
@@ -100,14 +100,14 @@ Use R2 for file uploads, user-generated media, and other blob/object storage.
 
 Create separate buckets for production vs preview/testing:
 
-- `npx wrangler r2 bucket create <app-name>-uploads`
-- `npx wrangler r2 bucket create <app-name>-uploads-preview`
-- `npx wrangler r2 bucket list`
+- `pnpm exec wrangler r2 bucket create <app-name>-uploads`
+- `pnpm exec wrangler r2 bucket create <app-name>-uploads-preview`
+- `pnpm exec wrangler r2 bucket list`
 
 Wrangler can also update `packages/worker/wrangler.jsonc` for you:
 
-- `npx wrangler r2 bucket create <app-name>-uploads --binding UPLOADS_BUCKET --env production --update-config`
-- `npx wrangler r2 bucket create <app-name>-uploads-preview --binding UPLOADS_BUCKET --env preview --update-config`
+- `pnpm exec wrangler r2 bucket create <app-name>-uploads --binding UPLOADS_BUCKET --env production --update-config`
+- `pnpm exec wrangler r2 bucket create <app-name>-uploads-preview --binding UPLOADS_BUCKET --env preview --update-config`
 
 ### Bind the bucket in `packages/worker/wrangler.jsonc`
 
@@ -140,7 +140,7 @@ Example (preview/test):
 
 ### Local dev notes
 
-`npm run dev` runs `wrangler dev --local`, so R2 is emulated locally. To hit
+`pnpm run dev` runs `wrangler dev --local`, so R2 is emulated locally. To hit
 remote R2 from dev, run Wrangler with `--remote` (for example
 `node ./wrangler-env.ts dev --remote`).
 
@@ -155,8 +155,8 @@ Workers AI lets your Worker call Cloudflare-hosted AI models.
 
 ### Commands to explore models
 
-- `npx wrangler ai models`
-- `npx wrangler ai models --json`
+- `pnpm exec wrangler ai models`
+- `pnpm exec wrangler ai models --json`
 
 ### Bind Workers AI in `packages/worker/wrangler.jsonc`
 
@@ -168,7 +168,7 @@ Add the AI binding per environment:
 
 If you want the `Ai` helper client, install it:
 
-- `npm install @cloudflare/ai`
+- `pnpm --filter @kody/worker add @cloudflare/ai`
 
 In your Worker code, you typically construct a client like:
 
@@ -237,8 +237,8 @@ This repo already binds `OAUTH_KV` for OAuth/session state. Treat `OAUTH_KV` as
 
 Create a dedicated namespace for app data, for example `APP_KV`:
 
-- `npx wrangler kv namespace create <app-name>-app --binding APP_KV --env production --update-config`
-- `npx wrangler kv namespace create <app-name>-app-preview --binding APP_KV --env production --preview --update-config`
+- `pnpm exec wrangler kv namespace create <app-name>-app --binding APP_KV --env production --update-config`
+- `pnpm exec wrangler kv namespace create <app-name>-app-preview --binding APP_KV --env production --preview --update-config`
 
 If you are not using `--update-config`, record the namespace IDs and add them to
 `packages/worker/wrangler.jsonc` manually (see next section).
@@ -293,13 +293,13 @@ for OpenAI/Anthropic/Gemini/Grok/OpenRouter. See:
 
 #### Install
 
-- `npm install @tanstack/ai @tanstack/ai-client @cloudflare/tanstack-ai`
+- `pnpm --filter @kody/worker add @tanstack/ai @tanstack/ai-client @cloudflare/tanstack-ai`
 
 If you want to route to third-party providers through AI Gateway, also install
 the TanStack provider packages you use (for example OpenAI or Anthropic):
 
-- `npm install @tanstack/ai-openai`
-- `npm install @tanstack/ai-anthropic`
+- `pnpm --filter @kody/worker add @tanstack/ai-openai`
+- `pnpm --filter @kody/worker add @tanstack/ai-anthropic`
 
 #### Bindings (`packages/worker/wrangler.jsonc`)
 

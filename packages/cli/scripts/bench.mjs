@@ -3,7 +3,7 @@
 // a loopback stand-in for api.kody.codes so the numbers isolate CLI-side work
 // (Node startup, module load, workerd spawn) from network latency.
 //
-//   npm run build && node scripts/bench.mjs [--runs 20] [--json out.json] [--budget budgets.json]
+//   pnpm run build && node scripts/bench.mjs [--runs 20] [--json out.json] [--budget budgets.json]
 //
 // With --budget, exits 1 when any scenario's p50 exceeds its budget. Budgets are
 // milliseconds over the 'node baseline' p50 of the same run, so they hold on

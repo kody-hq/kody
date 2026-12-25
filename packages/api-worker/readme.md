@@ -23,6 +23,6 @@ themselves live in `packages/worker/src/open-api/`.
 - `wrangler.jsonc` is the committed config. The production script is `kody-api`
   on the `api.kody.codes` custom domain, and previews deploy as
   `kody-pr-<n>-api`.
-- Build check: `npm run api:build` (part of `npm run validate`).
+- Build check: `pnpm run api:build` (part of `pnpm run validate`).
 - Deploys and previews: see `.github/workflows/deploy.yml` and `preview.yml`.
 - Contracts: `docs/contributing/architecture/open-api.md`.

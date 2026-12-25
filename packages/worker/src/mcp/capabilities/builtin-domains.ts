@@ -80,7 +80,7 @@ async function loadBuiltinCapabilityHandler(
 	)
 	if (!capability) {
 		throw new Error(
-			`Builtin capability "${capabilityName}" is missing from domain "${domainName}"; run npm run capabilities:manifest`,
+			`Builtin capability "${capabilityName}" is missing from domain "${domainName}"; run pnpm run capabilities:manifest`,
 		)
 	}
 	return capability.handler

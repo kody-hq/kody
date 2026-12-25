@@ -1,5 +1,5 @@
 /**
- * Local-only scale fixtures for the UI audit (`npm run ui-audit`). Seeds the
+ * Local-only scale fixtures for the UI audit (`pnpm run ui-audit`). Seeds the
  * local seed user with enough rows that lists, pickers, and usage cards hit
  * their large-account layouts, plus an empty account for the empty states.
  * Writes local D1 through wrangler. Never runs against a remote database.

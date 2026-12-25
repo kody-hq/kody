@@ -1,2 +1,2 @@
-npm exec lint-staged
+pnpm exec lint-staged
 node tools/git-hook-checks.ts pre-commit

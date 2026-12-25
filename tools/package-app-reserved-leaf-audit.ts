@@ -3,8 +3,8 @@
  * packages whose name leaf collides with package-app host reserved paths.
  *
  * Does not rename or mutate rows. Usage:
- *   npx tsx tools/package-app-reserved-leaf-audit.ts
- *   npx tsx tools/package-app-reserved-leaf-audit.ts --local
+ *   pnpm exec tsx tools/package-app-reserved-leaf-audit.ts
+ *   pnpm exec tsx tools/package-app-reserved-leaf-audit.ts --local
  */
 import {
 	listPackageAppHostReservedPackageLeaves,
