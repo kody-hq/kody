@@ -33,7 +33,7 @@ const inputSchema = z.object({
 		.enum(['everyone', 'experiments_opt_in'])
 		.optional()
 		.describe(
-			'Who the flag may turn on for after global/rollout evaluation. `everyone` (default) is unrestricted. `experiments_opt_in` limits to users who opted in at /account/experiments. Per-user overrides still win. Omit to leave the stored audience unchanged.',
+			'Who the flag may turn on for after global/rollout evaluation. `everyone` (default) is unrestricted. `experiments_opt_in` limits to users who opted in at /account/experiments. Per-user overrides still win. Omit to leave the stored audience unchanged. A flag decided for each org or globally, with no user (its description says audience is ignored), stores and returns the audience but is not restricted by it.',
 		),
 	note: z
 		.string()
