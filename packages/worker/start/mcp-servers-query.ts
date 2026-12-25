@@ -6,6 +6,7 @@ type McpServersInput = {
 	serverId?: string
 	packageId?: string
 	packageName?: string
+	hostedName?: string
 }
 
 export function mcpServersPageQuery(
@@ -18,7 +19,11 @@ export function mcpServersPageQuery(
 		'loadMcpServersPage',
 		({ signal }) => loadMcpServersPage({ data: input, signal }),
 		{ staleTime: 60_000 },
-	)(actorKey, { orgSlug: input.orgSlug, packageId: input.packageId })
+	)(actorKey, {
+		orgSlug: input.orgSlug,
+		packageId: input.packageId,
+		...(input.hostedName ? { hostedName: input.hostedName } : {}),
+	})
 }
 
 export const mcpServersStatusQuery = createPageQuery(

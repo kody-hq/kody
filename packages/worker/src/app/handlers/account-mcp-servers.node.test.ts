@@ -1,3 +1,6 @@
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authSession from '#app/auth-session.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
@@ -419,6 +422,52 @@ test('MCP approval links trim the package ID before looking it up', async () => 
 		userId: userScope.userId,
 		packageId: 'pkg-drafts',
 	})
+})
+
+test('listed server adds recheck the reviewed address and revision before contacting the provider', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const testEnv = { ...env, APP_DB: createD1FromSqlite(sqlite) }
+	const request = new Request(apiUrl, { method: 'POST' })
+	const user = await mockModule.readAuthenticatedAppUser(request, testEnv)
+	if (!user) throw new Error('Missing test user')
+	const { addAccountMcpServer } = await import('./account-mcp-servers.ts')
+	const params = {
+		env: testEnv,
+		user,
+		request,
+		name: 'notion',
+		url: 'https://mcp.notion.example/mcp',
+		hostedRevision: 1,
+	}
+	sqlite
+		.prepare(`INSERT INTO platform_hosted_mcp (name,label,url,description,visibility)
+	VALUES (?, 'Test planner', ?, 'Check write access.', 'published')`)
+		.run(params.name, params.url)
+	mockModule.addMcpServer.mockClear()
+	for (const change of [
+		{ hostedRevision: 2 },
+		{ name: 'changed' },
+		{ url: params.url + '?other=1' },
+		{ bearerToken: 'not-allowed' },
+	]) {
+		expect((await addAccountMcpServer({ ...params, ...change })).status).toBe(
+			409,
+		)
+	}
+	expect(mockModule.addMcpServer).not.toHaveBeenCalled()
+	const added = await addAccountMcpServer(params)
+	expect(added.status).toBe(200)
+	expect(added.data).toMatchObject({ ok: true, selectedServerId: 'server-2' })
+	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
+	expect(mockModule.addMcpServer.mock.calls[0]?.[0].bearerToken).toBeUndefined()
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp SET description = 'Check editing and deletion.', revision = revision + 1 WHERE name = ?",
+		)
+		.run(params.name)
+	expect((await addAccountMcpServer(params)).status).toBe(409)
+	expect(mockModule.addMcpServer).toHaveBeenCalledTimes(1)
 })
 
 test('MCP servers API lists, adds, reconnects, disables, and deletes with user scope', async () => {

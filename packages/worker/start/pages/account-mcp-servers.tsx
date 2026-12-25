@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
-import { resolveHostedMcpSetup } from '#universal/hosted-mcp-presets.ts'
+import {
+	resolveHostedMcpSetup,
+	type HostedMcpPreset,
+} from '#universal/hosted-mcp-presets.ts'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -84,10 +87,12 @@ function useMcpWrite<TInput, TResult>(
 
 export function AccountMcpServersPage({
 	payload,
+	hostedPreset = null,
 	currentHref,
 	selection,
 }: {
 	payload: AccountMcpServersPayload
+	hostedPreset?: HostedMcpPreset | null
 	currentHref: string
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
@@ -304,10 +309,20 @@ export function AccountMcpServersPage({
 		setAddUrl(url)
 		const token = String(formData.get('bearerToken') ?? '')
 		setAddBearerToken(token)
-		await submitServer(name, url, token.trim())
+		await submitServer({ name, url, bearerToken: token.trim() })
 	}
 
-	async function submitServer(name: string, url: string, bearerToken?: string) {
+	async function submitServer({
+		name,
+		url,
+		bearerToken,
+		hostedRevision,
+	}: {
+		name: string
+		url: string
+		bearerToken?: string
+		hostedRevision?: number
+	}) {
 		if (!name) {
 			showMessage('Server name is required.', 'error')
 			return
@@ -323,6 +338,7 @@ export function AccountMcpServersPage({
 					name,
 					url,
 					...(bearerToken ? { bearerToken } : {}),
+					...(hostedRevision !== undefined ? { hostedRevision } : {}),
 				}),
 			successMessage: (payload) => {
 				setAddName('')
@@ -378,7 +394,9 @@ export function AccountMcpServersPage({
 	const server =
 		servers.find((item) => item.id === selection.selectedId) ?? null
 	const showServerNotFound = selection.selectedId != null && !server
-	const hosted = creating ? resolveHostedMcpSetup(prefill, servers) : undefined
+	const hosted = creating
+		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
+		: undefined
 	if (hosted && orgSlug) {
 		const { preset, existingId, nameTaken } = hosted
 		return (
@@ -400,7 +418,13 @@ export function AccountMcpServersPage({
 					nameTaken={nameTaken}
 					busy={isMutating}
 					error={messageTone === 'error' ? message : null}
-					onAdd={() => void submitServer(preset.name, preset.url)}
+					onAdd={() =>
+						void submitServer({
+							name: preset.name,
+							url: preset.url,
+							hostedRevision: preset.revision,
+						})
+					}
 				/>
 			</AccountManagementShell>
 		)

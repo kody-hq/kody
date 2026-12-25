@@ -1,3 +1,4 @@
+import { executeE2eD1Command } from './d1-utils.ts'
 import { addMcpServerThroughUi } from './account-fixtures.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -114,4 +115,63 @@ test('a conflicting custom server keeps its name and the provider URL carries ov
 	await expect(
 		page.getByText('http://127.0.0.1:9/mcp', { exact: true }).first(),
 	).toBeVisible()
+})
+
+test('published tools are searchable and stale setup cannot add a withdrawn listing', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const suffix = crypto.randomUUID().slice(0, 8)
+	const username = `hosted-${suffix}`
+	const user = await seedE2eUser({ username, email: `${username}@example.com` })
+	await login({ ...user, mode: 'login' })
+	const org = `/@${username}/-`
+	const name = `planner-${suffix}`
+	const url = `https://${name}.example.com/mcp`
+	const label = `Planner ${suffix}`
+	const notice =
+		'Selecting a workspace also grants changes to project deadlines.'
+	const setup = `${org}/mcp-servers/new?name=${name}&url=${encodeURIComponent(url)}`
+	executeE2eD1Command(`INSERT INTO platform_hosted_mcp (name, label, url, description)
+		VALUES ('${name}', '${label}', '${url}', '${notice}')`)
+	try {
+		await page.goto(setup)
+		await waitForClientHydration(page)
+		await expect(page.getByLabel('Server URL')).toHaveValue(url)
+		executeE2eD1Command(
+			`UPDATE platform_hosted_mcp SET visibility='published', revision=revision+1 WHERE name='${name}'`,
+		)
+		await page.setViewportSize({ width: 390, height: 844 })
+		await page.goto(`${org}/integrations?q=${suffix}%20deadlines`)
+		await waitForClientHydration(page)
+		const listing = page.getByRole('link', {
+			name: new RegExp('Connect ' + label),
+		})
+		await expect(listing).toContainText(notice)
+		await expect(listing).toHaveAttribute('href', setup)
+		await listing.click()
+		await expect(
+			page.getByRole('heading', { name: 'Connect ' + label }),
+		).toBeVisible()
+		await expect(page.getByText(notice, { exact: true })).toBeVisible()
+		await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+		executeE2eD1Command(
+			`UPDATE platform_hosted_mcp SET visibility='draft', revision=revision+1 WHERE name='${name}'`,
+		)
+		await page.getByRole('button', { name: 'Add server', exact: true }).click()
+		await expect(page.getByText(/This listing changed/)).toBeVisible()
+		await page.goto(`${org}/integrations?q=${suffix}`)
+		await waitForClientHydration(page)
+		await page.getByRole('searchbox', { name: 'Search integrations' }).clear()
+		await expect(
+			page.getByRole('link', { name: /Connect Trello/ }),
+		).toBeVisible()
+		await expect(listing).toHaveCount(0)
+		await page.goto(setup)
+		await waitForClientHydration(page)
+		await expect(page.getByLabel('Server URL')).toHaveValue(url)
+	} finally {
+		executeE2eD1Command(`DELETE FROM platform_hosted_mcp WHERE name='${name}'`)
+	}
 })

@@ -1,3 +1,4 @@
+import { getPublishedHostedMcpPreset } from '#worker/integrations/hosted-mcp-catalog.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
@@ -254,8 +255,31 @@ async function handleAddAction(input: {
 	name: string
 	url: string
 	bearerToken?: string
+	hostedRevision?: number
 	request: Request
 }) {
+	// An old tab can still show a retired URL or an earlier permission notice.
+	if (input.hostedRevision !== undefined) {
+		const current = await getPublishedHostedMcpPreset(
+			input.env.APP_DB,
+			input.name,
+		)
+		if (
+			!current ||
+			current.url !== input.url ||
+			current.revision !== input.hostedRevision ||
+			input.bearerToken !== undefined
+		) {
+			return operationResult(
+				{
+					ok: false,
+					error:
+						'This listing changed. Return to Integrations to review it again.',
+				},
+				409,
+			)
+		}
+	}
 	const bearerToken = input.bearerToken?.trim()
 	const added = await callCapabilityAsWebsite(input, mcpServerAddCapability, {
 		name: input.name.trim(),

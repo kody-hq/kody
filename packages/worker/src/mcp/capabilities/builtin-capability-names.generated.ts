@@ -120,6 +120,8 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminPlatformFeedbackGet',
 	'adminPlatformFeedbackList',
 	'adminPlatformFeedbackUpdate',
+	'adminPlatformHostedMcpList',
+	'adminPlatformHostedMcpSave',
 	'adminPlatformOauthAppDelete',
 	'adminPlatformOauthAppList',
 	'adminPlatformOauthAppSave',
