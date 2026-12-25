@@ -6,13 +6,7 @@ import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { useQuery } from '@tanstack/react-query'
 import type { CSSObject } from '@emotion/react'
-import {
-	type FormEvent,
-	type KeyboardEvent,
-	useMemo,
-	useRef,
-	useState,
-} from 'react'
+import { type FormEvent, useMemo, useRef, useState } from 'react'
 import {
 	createProfile,
 	createProfileToken,
@@ -45,7 +39,6 @@ import {
 	subProfileBlockMessage,
 	subProfileGrantOptions,
 	tokensForProfile,
-	visibleTreeIds,
 } from '#universal/profiles.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
@@ -62,6 +55,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
+import { ProfileTree } from '../components/profile-tree.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	profileTokensQuery,
@@ -232,7 +226,7 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 			) : tree.length > 0 ? (
 				<div css={layoutCss}>
 					<AccountManagementPanel title="Hierarchy">
-						<ProfileTree
+						<HierarchyTree
 							tree={tree}
 							selectedId={selected?.profile.id ?? null}
 							onSelect={setSelectedId}
@@ -383,184 +377,47 @@ function StatusLegend() {
 	)
 }
 
-function parentOf(
-	tree: ReadonlyArray<ProfileTreeNode>,
-	id: string,
-	parent: string | null = null,
-): string | null | undefined {
-	for (const entry of tree) {
-		if (entry.profile.id === id) return parent
-		const found = parentOf(entry.children, id, entry.profile.id)
-		if (found !== undefined) return found
-	}
-	return undefined
-}
-
-function ProfileTree(props: {
+function HierarchyTree(props: {
 	tree: Array<ProfileTreeNode>
 	selectedId: string | null
 	onSelect: (id: string) => void
 	tokens: Array<ProfileTokenItem>
 	showOwner: boolean
 }) {
-	const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-	const [focusedId, setFocusedId] = useState<string | null>(props.selectedId)
-	const refs = useRef(new Map<string, HTMLLIElement>())
-	const visible = visibleTreeIds(props.tree, collapsed)
-	const activeId =
-		focusedId && visible.includes(focusedId) ? focusedId : (visible[0] ?? null)
-
-	function focus(id: string | null | undefined) {
-		if (!id) return
-		setFocusedId(id)
-		refs.current.get(id)?.focus()
-	}
-	function toggle(id: string, open?: boolean) {
-		setCollapsed((current) => {
-			const next = new Set(current)
-			const isOpen = !next.has(id)
-			if (open ?? !isOpen) next.delete(id)
-			else next.add(id)
-			return next
-		})
-	}
-	function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
-		if (!activeId) return
-		const index = visible.indexOf(activeId)
-		const node = findTreeNode(props.tree, activeId)
-		const hasChildren = Boolean(node?.children.length)
-		const open = hasChildren && !collapsed.has(activeId)
-		switch (event.key) {
-			case 'ArrowDown':
-				focus(visible[index + 1])
-				break
-			case 'ArrowUp':
-				focus(visible[index - 1])
-				break
-			case 'Home':
-				focus(visible[0])
-				break
-			case 'End':
-				focus(visible.at(-1))
-				break
-			case 'ArrowRight':
-				if (hasChildren && !open) toggle(activeId, true)
-				else if (open) focus(node?.children[0]?.profile.id)
-				break
-			case 'ArrowLeft':
-				if (open) toggle(activeId, false)
-				else focus(parentOf(props.tree, activeId))
-				break
-			case 'Enter':
-			case ' ':
-				props.onSelect(activeId)
-				break
-			default:
-				return
-		}
-		event.preventDefault()
-	}
-
-	function renderNodes(nodes: Array<ProfileTreeNode>) {
-		return nodes.map((node) => {
-			const id = node.profile.id
-			const hasChildren = node.children.length > 0
-			const open = hasChildren && !collapsed.has(id)
-			const inactive = node.profile.status !== 'active'
-			const tokenCount = tokensForProfile(props.tokens, id).filter(
-				(token) => token.status === 'active',
-			).length
-			return (
-				<li
-					key={id}
-					ref={(element) => {
-						if (element) refs.current.set(id, element)
-						else refs.current.delete(id)
-					}}
-					role="treeitem"
-					aria-level={node.level}
-					aria-selected={props.selectedId === id}
-					aria-expanded={hasChildren ? open : undefined}
-					aria-label={`${node.profile.name}, ${profileStatusLabel(node.profile.status)}, level ${node.profile.depth}`}
-					tabIndex={activeId === id ? 0 : -1}
-					data-profile-id={id}
-					data-profile-status={node.profile.status}
-					onFocus={(event) => {
-						if (event.target === event.currentTarget) setFocusedId(id)
-					}}
-					onClick={(event) => {
-						event.stopPropagation()
-						setFocusedId(id)
-						props.onSelect(id)
-					}}
-					css={treeItemCss}
-				>
-					<div
-						css={rowCss(props.selectedId === id, inactive)}
-						data-parent-inactive={
-							node.profile.status === 'parent_inactive' ? '' : undefined
-						}
-					>
-						{hasChildren ? (
-							<span
-								aria-hidden="true"
-								css={toggleCss}
-								onClick={(event) => {
-									event.stopPropagation()
-									toggle(id)
-								}}
-							>
-								{open ? '▾' : '▸'}
-							</span>
-						) : (
-							<span aria-hidden="true" css={toggleCss}>
-								•
-							</span>
-						)}
-						<span
-							css={{
-								fontWeight: typography.fontWeight.semibold,
-								textDecoration:
-									node.profile.status === 'revoked' ? 'line-through' : 'none',
-								minWidth: 0,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-							}}
-						>
-							{node.profile.name}
-						</span>
-						<ProfileStatusBadge status={node.profile.status} />
+	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+	return (
+		<ProfileTree
+			aria-label="Agent profiles hierarchy"
+			data-testid="profiles-tree"
+			tree={props.tree}
+			selectedId={props.selectedId}
+			onSelect={props.onSelect}
+			collapsed={collapsed}
+			onCollapsedChange={setCollapsed}
+			itemLabel={({ profile }) =>
+				`${profile.name}, ${profileStatusLabel(profile.status)}, level ${profile.depth}`
+			}
+			renderDetails={({ profile, detached }) => {
+				const tokenCount = tokensForProfile(props.tokens, profile.id).filter(
+					(token) => token.status === 'active',
+				).length
+				return (
+					<>
+						<ProfileStatusBadge status={profile.status} />
 						<span css={rowMetaCss}>
-							{props.showOwner && node.profile.actingHandle
-								? `@${node.profile.actingHandle} · `
+							{props.showOwner && profile.actingHandle
+								? `@${profile.actingHandle} · `
 								: ''}
-							L{node.profile.depth}
+							L{profile.depth}
 							{tokenCount
 								? ` · ${tokenCount} token${tokenCount === 1 ? '' : 's'}`
 								: ''}
-							{node.detached ? ' · parent hidden' : ''}
+							{detached ? ' · parent hidden' : ''}
 						</span>
-					</div>
-					{hasChildren && open ? (
-						<ul role="group" css={groupCss}>
-							{renderNodes(node.children)}
-						</ul>
-					) : null}
-				</li>
-			)
-		})
-	}
-
-	return (
-		<ul
-			role="tree"
-			aria-label="Agent profiles hierarchy"
-			data-testid="profiles-tree"
-			onKeyDown={onKeyDown}
-			css={treeCss}
-		>
-			{renderNodes(props.tree)}
-		</ul>
+					</>
+				)
+			}}
+		/>
 	)
 }
 
@@ -1681,67 +1538,6 @@ function segmentCss(active: boolean): CSSObject {
 		color: active ? colors.onPrimary : colors.text,
 		backgroundColor: active ? colors.primary : 'transparent',
 	}
-}
-
-const treeCss: CSSObject = {
-	listStyle: 'none',
-	margin: 0,
-	padding: 0,
-	display: 'grid',
-	gap: spacing.xs,
-}
-
-const groupCss: CSSObject = {
-	listStyle: 'none',
-	margin: `${spacing.xs} 0 0 ${spacing.md}`,
-	padding: `0 0 0 ${spacing.md}`,
-	borderInlineStart: `1px solid ${colors.border}`,
-	display: 'grid',
-	gap: spacing.xs,
-}
-
-const treeItemCss: CSSObject = {
-	position: 'relative',
-	outline: 'none',
-	'ul[role="group"] > &::before': {
-		content: '""',
-		position: 'absolute',
-		insetInlineStart: '-0.9rem',
-		top: '1.05rem',
-		width: '0.8rem',
-		borderTop: `1px solid ${colors.border}`,
-	},
-	'&:focus-visible > div': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 1,
-	},
-}
-
-function rowCss(selected: boolean, inactive: boolean): CSSObject {
-	return {
-		display: 'flex',
-		alignItems: 'center',
-		gap: spacing.sm,
-		minHeight: '2.1rem',
-		padding: `${spacing.xs} ${spacing.sm}`,
-		borderRadius: radius.md,
-		cursor: 'pointer',
-		border: `1px solid ${selected ? colors.primary : 'transparent'}`,
-		backgroundColor: selected ? colors.primarySoftest : 'transparent',
-		opacity: inactive ? 0.72 : 1,
-		'&[data-parent-inactive]': {
-			borderStyle: 'dashed',
-			borderColor: selected ? colors.primary : colors.border,
-		},
-		':hover': { backgroundColor: colors.primarySoftest },
-	}
-}
-
-const toggleCss: CSSObject = {
-	width: '1rem',
-	flexShrink: 0,
-	textAlign: 'center',
-	color: colors.textMuted,
 }
 
 const rowMetaCss: CSSObject = {

@@ -60,7 +60,7 @@ jobs:
         run:
           node tools/ci/audit-gate.ts --mode=report --markdown=audit-before.md
 
-      - name: 🩹 ppnpm audit --fix update
+      - name: 🩹 pnpm audit --fix update
         id: fix
         if:
           steps.before.outputs.findings != '' && steps.before.outputs.findings
@@ -117,7 +117,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -B "$BUMP_BRANCH"
           git add -A -- pnpm-lock.yaml pnpm-workspace.yaml ':(glob)**/package.json'
-          git commit -m 'fix(deps): ppnpm audit --fix update for production advisories'
+          git commit -m 'fix(deps): pnpm audit --fix update for production advisories'
           # Same content as the open PR: refresh the body, keep the head SHA
           # (no new Validate run, no dismissed approvals).
           if [ -n "$pr" ] && git fetch --quiet origin "refs/heads/$BUMP_BRANCH" \
@@ -131,7 +131,7 @@ jobs:
             gh pr edit "$pr" --body-file audit-pr-body.md
           else
             gh pr create --base main --head "$BUMP_BRANCH" \
-              --title 'fix(deps): ppnpm audit --fix update for production advisories' \
+              --title 'fix(deps): pnpm audit --fix update for production advisories' \
               --body-file audit-pr-body.md
           fi
           gh workflow run validate.yml --ref "$BUMP_BRANCH" -f no_cache=false

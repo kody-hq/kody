@@ -83,6 +83,12 @@ the account catalog shows every discoverable app that has not been connected. If
 an unrelated connection has the same name, the catalog and OAuth chooser keep
 the platform slug and suggest an unused name for the new account.
 
+For package credential needs, the
+[built-in default lookup](../../../packages/worker/src/integrations/platform-apps.ts)
+considers enabled, published apps for the named provider. It prefers an app
+whose slug matches the provider; otherwise it preselects an app only if there is
+exactly one match.
+
 ### Shared client secret stays server-side
 
 Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
@@ -90,14 +96,16 @@ Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `decryptPlatformOauthClientSecret`, `secrets/crypto.ts`), deliberately outside
 `secret_entries` so no credential reference, and no sandbox code, can reach it.
 
-**Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
-only decrypt accessor. Host-side callers handle refresh
-(`integrationTokenRefresh`), device and browser exchanges, and required
-revocation on disconnect. The browser exchange takes every input from the app
-row, pins `client_id` and drops any caller `client_secret`, so the secret cannot
-be aimed at another token URL. The value never appears in outputs, loader
-payloads or logs; projections (`platform-app-shared.ts`) expose at most
-`hasClientSecret`.
+Host-side refresh, device and browser exchanges, and configured revocation read
+the secret through
+[`getPlatformOauthAppClientSecret`](../../../packages/worker/src/integrations/platform-apps.ts).
+The same module also decrypts it in `renamePlatformOauthApp` to re-encrypt it
+under the new slug. The
+[browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
+uses the registered token URL and client ID and drops any caller-supplied
+`client_secret`. The
+[public app projection](../../../packages/worker/src/mcp/capabilities/integrations/platform-app-shared.ts)
+omits the shared secret and token options.
 
 ### Token request options for built-ins
 
@@ -117,10 +125,15 @@ settings are independent.
   enables an RFC 7009 request on disconnect. Use `body` for form credentials.
   Use `prefer-refresh` when an access token is also acceptable as a fallback.
 
-These paths stay on the token URL’s HTTPS origin. They cannot specify a host,
-query or fragment. No option is read from a connect link, copied into the
-authorization query or sent to the public catalog. Credential requests reject
-redirects. Existing registrations need no changes.
+The
+[path validator and endpoint builder](../../../packages/worker/src/integrations/platform-token-options.ts)
+accept paths without a host, query or fragment and keep the token URL's HTTPS
+origin. The
+[browser exchange](../../../packages/worker/src/app/handlers/account-secrets.ts)
+reads token options from the app registration. It does not follow redirects, and
+neither do [refresh](../../../packages/worker/src/integrations/token-refresh.ts)
+nor [revocation](../../../packages/worker/src/integrations/upstream-revoke.ts)
+requests. These options are optional.
 
 Disconnect removes the connection and its grants in one batch. For configured
 revocation, the batch matches the credential and its OAuth grant version. A
@@ -175,11 +188,28 @@ admin audit records the target workspace and deadline.
 edit menu); `default_scopes_json` is the minimal onboarding request. Saves fold
 defaults into allowed.
 
+The token write stores the provider's reported scopes, source and observation
+time together. A new sign-in without reported scopes clears the old report. A
+refresh that omits `scope` preserves the previous observation, including its
+timestamp. An explicit empty list means no scopes, and malformed data clears the
+observation. The requested set stays independent, including for device clients
+without a browser authorization URL. A refresh lease guards renewal. Pending
+transfers copy the report with the access token during sync and finalization.
+
+Browser, pinned and device sign-ins check the original connection identity and
+grant version before saving. A new connection requires the name to remain
+available. One D1 batch saves any app changes, the connection settings and the
+encrypted grant together. A stale sign-in cannot overwrite newer settings or
+emit a success event. Pinned connections use the same provider scope check as
+other sign-ins.
+
 ### Host-side token refresh
 
 `integrationTokenRefresh` (`refreshIntegrationTokens`,
 `integrations/token-refresh.ts`) resolves refresh token and client secret
-server-side, POSTs the token URL, persists rotations and returns only
+server-side, POSTs to the token URL or the
+[configured same-origin refresh endpoint](../../../packages/worker/src/integrations/oauth-token-exchange.ts),
+persists rotations and returns only
 `{ ok, refreshed, skippedReason, refreshedAt, refreshTokenRotated }`. Platform
 connections must use it; user-lane may. It enforces `requiredHosts` against the
 token host. `integrationSave` cannot add hosts or retarget `tokenUrl` to an
@@ -348,7 +378,11 @@ stores token ciphertext and upserts app + connection.
   `integrationDeviceConnectStart` / `integrationDeviceConnectPoll` share
   `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
   and client secret never leave the server; callers see an opaque session id,
-  `user_code` and verification URI. `device_authorization_url` is additive.
+  `user_code` and verification URI. `device_authorization_url` is additive. The
+  sealed session keeps the original connection snapshot across polls. A
+  transient save error can retry the approved payload. A changed connection ends
+  that session with `invalid_session` (409). After success, a receipt replaces
+  the sensitive payload so retrying a lost response is safe.
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.

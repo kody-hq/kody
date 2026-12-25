@@ -573,8 +573,8 @@ export async function startWebhookDeliveryAttemptRecord(input: {
 }
 
 /**
- * Extend a still-running row's `stale_after` hold. Returns false if the row
- * already finished or the run log is unavailable. Never throws.
+ * Set a still-running row's `stale_after` hold. Returns false if no running
+ * row matches or the run log call fails.
  */
 export async function holdRunRecordRunningUntil(input: {
 	env: Env
