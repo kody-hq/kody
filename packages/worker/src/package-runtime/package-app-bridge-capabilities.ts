@@ -243,16 +243,22 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 			}
 		}
 		const visitor = visit?.visitor ?? null
-		const base = (await this.invokeCapability(
+		const basePromise = this.invokeCapability(
 			boundPackageId,
-			await this.createCallerContext(null, visitTicket),
+			this.callerContextForVisit(null, visit),
 			{ name: packageAppIdentityCapabilityName, args },
-		)) as Record<string, unknown>
-		if (!visitor) return base
-		const person = await loadPackageAppVisitorPerson(this.env.APP_DB, visitor)
+		) as Promise<Record<string, unknown>>
+		if (!visitor) return await basePromise
+		const personPromise = loadPackageAppVisitorPerson(this.env.APP_DB, visitor)
+		// A refused capability is the error the caller sees, whatever happens to
+		// this read. Awaiting `personPromise` below still throws.
+		void personPromise.catch(() => {})
+		const base = await basePromise
+		const person = await personPromise
 		const ownApp = person?.personalOrgId === this.ctx.props.userId
 		const shared =
 			ownApp ||
+			// Last, so an email consent revoked during the reads above counts.
 			Boolean(
 				person?.email &&
 				(await this.findVisitorGrant(visitor)

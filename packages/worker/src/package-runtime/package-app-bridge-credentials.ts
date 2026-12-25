@@ -303,7 +303,7 @@ export class PackageAppCredentialsBridge extends PackageAppStorageBridge {
 		const cached = this.credentialClientTools.get(cacheKey)
 		if (cached) return await cached
 		const tools = (async () => {
-			const visitorContext = await this.createCallerContext(null, visitTicket)
+			const visitorContext = this.callerContextForVisit(null, visit)
 			const callerContext =
 				opener.mode === 'runs-as' ? opener.callerContext : visitorContext
 			// An outside-org visitor's handles resolve only through their own
