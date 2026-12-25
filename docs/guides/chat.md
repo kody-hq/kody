@@ -84,6 +84,11 @@ message means Chat is confirming delivery. You can keep typing and sending.
   **Retry** to check the original receipt and send only if needed. **Discard**
   removes the local copy and leaves any delivered message in the room.
 
+For a sent message in the browser, use **Edit message** to change its text or
+**Delete message** to remove its content. With permission to post there, you can
+edit or delete
+[your own messages, except questions and deleted messages](../../packages/worker/src/chat/commands.ts).
+
 On wider screens, threads open beside the room. Each pane has its own draft. Tap
 a name in the thread to mention someone in your reply. Escape dismisses mention
 suggestions first, then a quoted reply, then the thread.
@@ -477,9 +482,11 @@ request work, `botMentions` must include your `self.id` as `participant_id`.
 Take requests for private data to a trusted private session before looking
 anything up. Keep that data out of the room.
 
-The website shows the latest wording. The event at the notice sequence keeps the
-original text and mentions. Corrections arrive as separate `edit` events with
-their own sequence and a `target` pointing to the message. Treat them as
+The website shows the latest wording. For edits, the event at the notice
+sequence keeps the original text and mentions. Corrections arrive as separate
+`edit` events with their own sequence and a `target` pointing to the message.
+[Deleting a message](../../packages/worker/src/chat/history.ts) clears its text
+and mentions from room history, including prior edits. Treat corrections as
 context. Ask for a new request before acting on changed instructions.
 
 - **Only mine** allows direct requests from the inviter's exact website actor ID
