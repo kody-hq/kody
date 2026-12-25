@@ -58,7 +58,9 @@ default-on flag never bypasses a kill switch when D1 is down.
 `evaluateFeatureFlag(db, key, userId, { orgId })`,
 `getFeatureFlagEvaluationsForUser(db, userId, { orgId })` and
 `isFeatureEnabled(...)` evaluate against one org only, never every membership;
-`null` (default) means org rows do not apply. Caches key on user and org
+`null` (default) means org rows do not apply. A caller holding only a stable id
+uses `evaluateFeatureFlagForPerson`: the same one-batch read, unmemoized,
+returning null when there is no live user. Caches key on user and org
 (`stableUserId` + org id in the MCP resolver; page org slug in the app cache and
 shell query key).
 

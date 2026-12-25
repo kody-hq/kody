@@ -1,5 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
+import { evaluateFeatureFlagForPerson } from '#worker/feature-flags/service.ts'
 
 export const executionContextsFlagKey = 'execution-contexts'
 
@@ -13,19 +13,13 @@ export async function isExecutionContextsEnabledFor(
 	orgId: string | null,
 ) {
 	try {
-		const row = await db
-			.prepare(
-				`SELECT id FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
-			)
-			.bind(personId)
-			.first<{ id: number }>()
-		if (!row) return false
-		return await isFeatureEnabled(
+		const evaluation = await evaluateFeatureFlagForPerson(
 			db,
 			executionContextsFlagKey,
-			row.id,
+			personId,
 			orgId ? { orgId } : null,
 		)
+		return evaluation?.enabled ?? false
 	} catch (error) {
 		reportHandledError('read-execution-contexts-flag', error)
 		return false
