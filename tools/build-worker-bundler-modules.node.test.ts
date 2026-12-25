@@ -3,9 +3,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import { embeddedTypescriptLibMapSource } from './embedded-typescript-libs.mjs'
+import { esbuildMessageSchedulerKey } from '../packages/worker/src/package-runtime/esbuild-message-batching.ts'
 import {
 	ensureWorkerBundlerModules,
 	leftoverSrcGeneratedBundlerNames,
+	routeEsbuildMessageHopThroughScheduler,
 	workerBundlerGeneratedDir,
 	workerBundlerWranglerDir,
 } from './build-worker-bundler-modules.ts'
@@ -45,6 +47,35 @@ test('both compiler builds fail closed when the upstream pin or loader changes',
 			'Set the root devDependency',
 		)
 	}
+})
+
+test('the bundler module routes esbuild message hops through the scheduler the Worker installs', async () => {
+	const hop = 'postMessage: (data) => setTimeout(() => {'
+	const routed = routeEsbuildMessageHopThroughScheduler(
+		`before; worker = { ${hop} deliver(data) }) }; after`,
+	)
+	expect(routed).toBe(
+		`before; worker = { postMessage: (data) => (globalThis[Symbol.for("${esbuildMessageSchedulerKey}")] ?? setTimeout)(() => { deliver(data) }) }; after`,
+	)
+	// An esbuild-wasm whose hop changed fails the build; it is not skipped.
+	expect(() =>
+		routeEsbuildMessageHopThroughScheduler('postMessage: (data) => later()'),
+	).toThrow('esbuild-wasm changed')
+	expect(() => routeEsbuildMessageHopThroughScheduler(`${hop}${hop}`)).toThrow(
+		'found 2',
+	)
+
+	await ensureWorkerBundlerModules()
+	const bundler = await readFile(
+		path.join(workerBundlerGeneratedDir, 'worker-bundler.mjs'),
+		'utf8',
+	)
+	// One hop, and with no scheduler installed it is still `setTimeout`.
+	expect(
+		bundler.split(
+			`(globalThis[Symbol.for("${esbuildMessageSchedulerKey}")]??setTimeout)(`,
+		),
+	).toHaveLength(2)
 })
 
 test('ensureWorkerBundlerModules writes bundler artifacts outside the src watch root', async () => {

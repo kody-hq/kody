@@ -129,6 +129,32 @@ Values: `everyone` (default) | `experiments_opt_in`.
 **Permanent flag:** `demo-indicator` (app chrome badge) keeps the system
 exercised. Experiments are removed by deleting the definition and every gate.
 
+**`execute-bundle-message-batching`** (default **off**). Hosted `execute` builds
+a module that imports npm packages with the messages to the bundler delivered in
+batches from microtasks (`package-runtime/esbuild-message-batching.ts`), not one
+`setTimeout` each. The built modules are the same bytes either way; only the
+waiting between messages goes. Off: the bundler calls `setTimeout` for every
+message, as before the flag existed. Other builds (publish, saved packages, an
+execute module with no npm import) never read the flag.
+
+It is evaluated with `isFeatureEnabledForAnonymousOrg` against the request org:
+an org override wins, then the global row (on, or its rollout percent bucketed
+by org), then the registry default. Audience and user overrides never apply. The
+result is read at most once per org every 30 seconds in each isolate. A failed
+read, or one slower than 2 seconds, means off.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: false })`,
+  and remove any org override that is on, because an org override wins over the
+  global row. Within 30 seconds new builds use one timer for each message again.
+  A build already running finishes as it started.
+
+Judge it by the `bundle` entry of execute's `serverTiming` for calls with new
+source that import an npm package with many files (`date-fns`, `lodash-es`).
+
 **`mcp-events-extension`** (default **off**,
 `defaultAudience: experiments_opt_in`;
 [ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md),

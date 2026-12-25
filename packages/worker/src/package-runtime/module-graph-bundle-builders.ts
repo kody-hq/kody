@@ -52,6 +52,8 @@ import {
 	bundledWasmModulePath,
 } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { createWasmModulesPlugin } from './package-wasm-bundle-plugin.ts'
+import { beginEsbuildMessageBatching } from './esbuild-message-batching.ts'
+import { shouldBatchExecuteBundleMessages } from './esbuild-message-batching-flag.ts'
 import {
 	collectSharedNpmModules,
 	sharedNpmModulesInliningPackages,
@@ -234,6 +236,8 @@ type WorkerBundleInput = {
 	rejectWasmImports?: boolean
 	/** Publish builds: import ES module npm packages from shared modules. */
 	sharedModules?: SharedNpmModuleCache
+	/** Deliver esbuild's messages in batches (see esbuild-message-batching.ts). */
+	batchEsbuildMessages?: boolean
 }
 
 async function createWorkerBundle(input: WorkerBundleInput) {
@@ -369,6 +373,9 @@ export async function bundleWorkerFilesLocal(
 	})
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()
+	const endEsbuildMessageBatching = beginEsbuildMessageBatching(
+		input.batchEsbuildMessages === true,
+	)
 	const bundle = await bundleWithInstalledNpmDependencies({
 		bundleLabel: 'Package bundle',
 		build: () =>
@@ -405,7 +412,7 @@ export async function bundleWorkerFilesLocal(
 					createUnresolvedRelativeImportsPlugin(),
 				],
 			}),
-	})
+	}).finally(endEsbuildMessageBatching)
 	if (wasmModules.size === 0) return bundle
 	const modules: WorkerLoaderModules = {
 		...(bundle.modules as WorkerLoaderModules),
@@ -515,6 +522,17 @@ export async function buildKodyModuleBundle(input: {
 	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
+	// Only an ad hoc execute module that imports npm packages reads the flag:
+	// those builds send esbuild thousands of messages, and a module without
+	// package imports is built in the calling isolate on every execute.
+	const batchEsbuildMessages =
+		input.bundleContext === 'ad-hoc-execute' &&
+		Object.hasOwn(input.sourceFiles, 'package.json')
+			? shouldBatchExecuteBundleMessages({
+					env: input.env,
+					orgId: input.userId,
+				})
+			: Promise.resolve(false)
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
 		baseUrl: input.baseUrl,
@@ -563,6 +581,7 @@ export async function buildKodyModuleBundle(input: {
 			attachedModulePaths,
 			...(input.sharedModules ? { sharedModules: input.sharedModules } : {}),
 			rejectWasmImports: input.bundleContext === 'ad-hoc-execute',
+			...((await batchEsbuildMessages) ? { batchEsbuildMessages: true } : {}),
 		})
 		const emittedModules: WorkerLoaderModules = {
 			...(bundle.modules as WorkerLoaderModules),
