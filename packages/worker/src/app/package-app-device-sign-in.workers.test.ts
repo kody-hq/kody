@@ -5,6 +5,7 @@ import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { consumePackageAppOauthCode } from '#app/package-app-oauth-codes.ts'
 import { createS256CodeChallenge } from '#app/package-app-oauth-pkce-cookie.ts'
 import { handlePackageAppOauthAuthorizeRequest } from '#app/package-app-oauth-authorize.ts'
+import { handlePackageAppOauthHostAuth } from '#app/package-app-oauth-host-auth.ts'
 import {
 	handlePackageAppDeviceSignInDocument,
 	loadPackageAppDeviceSignInView,
@@ -16,6 +17,11 @@ import {
 } from '#worker/oauth-device/verification.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { deviceAuthorizationStartRateLimit } from '#worker/oauth-device/authorization-endpoint.ts'
+import {
+	deviceCodeTtlSeconds,
+	devicePollIntervalSeconds,
+} from '#worker/oauth-device/device-grant.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 
 const testEnv = env as Env & {
@@ -359,6 +365,249 @@ function cookiePair(response: Response, name: string) {
 			?.split(';')[0] ?? ''
 	)
 }
+
+function startJson(
+	body: string | URLSearchParams,
+	headers: Record<string, string> = {},
+) {
+	return startPackageAppDeviceSignIn({
+		env,
+		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+			method: 'POST',
+			headers: {
+				Accept: 'application/json',
+				Origin: appOrigin,
+				'Content-Type':
+					typeof body === 'string'
+						? 'application/json'
+						: 'application/x-www-form-urlencoded',
+				'CF-Connecting-IP': '198.51.100.40',
+				...headers,
+			},
+			body,
+		}),
+	})
+}
+
+async function pollJson(cookie = '', site?: string, method = 'GET') {
+	const response = await handlePackageAppDeviceSignInDocument({
+		env,
+		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+			method,
+			headers: {
+				Accept: 'application/json',
+				Cookie: cookie,
+				...(site ? { 'Sec-Fetch-Site': site } : {}),
+			},
+		}),
+	})
+	if (!(response instanceof Response)) throw new Error('Expected JSON')
+	return response
+}
+
+test.each(['form', 'json'])(
+	'a %s device start delivers the normal app session without loading a sign-in document',
+	async (format) => {
+		const login = new URL(packageAppOauthPaths.login, redirectUri)
+		login.searchParams.set('app', 'notes')
+		login.searchParams.set('scope', 'profile email')
+		login.searchParams.set('return_to', '/today?view=list')
+		const loginResponse = await handlePackageAppOauthHostAuth({
+			env,
+			request: new Request(login, { redirect: 'manual' }),
+			url: login,
+		})
+		if (!loginResponse) throw new Error('Expected login redirect')
+		expect(loginResponse.status).toBe(302)
+		const pkce = cookiePair(loginResponse, 'kody_pkg_oauth')
+		expect(pkce).toMatch(/^__Host-kody_pkg_oauth=./)
+		const authorizeUrl = new URL(loginResponse.headers.get('Location') ?? '')
+		expect(authorizeUrl.origin).toBe(appOrigin)
+		expect(authorizeUrl.pathname).toBe(packageAppOauthPaths.authorize)
+		const fields = {
+			authorize: `${authorizeUrl.pathname}${authorizeUrl.search}`,
+		}
+		const beforeStart = Math.floor(Date.now() / 1000)
+		const start = await startJson(
+			format === 'json' ? JSON.stringify(fields) : new URLSearchParams(fields),
+		)
+		expect(start.status).toBe(201)
+		expect(start.headers.get('Location')).toBeNull()
+		expect(start.headers.get('Content-Type')).toBe(
+			'application/json; charset=utf-8',
+		)
+		expect(start.headers.get('Cache-Control')).toBe('private, no-store')
+		expect(start.headers.get('Referrer-Policy')).toBe('no-referrer')
+		expect(start.headers.get('Vary')).toBe('Accept')
+		expect(start.headers.getSetCookie()).toEqual([
+			expect.stringMatching(/^__Host-kody_pkg_device=.+;.*HttpOnly/),
+		])
+		const deviceCookie = cookiePair(start, 'kody_pkg_device')
+		const { userCode, expiresAt, ...details } = await start.json<{
+			userCode: string
+			expiresAt: number
+		}>()
+		expect(userCode).toMatch(/^[B-Z]{4}-[B-Z]{4}$/)
+		expect(expiresAt).toBeGreaterThanOrEqual(beforeStart + deviceCodeTtlSeconds)
+		expect(expiresAt).toBeLessThanOrEqual(
+			Math.floor(Date.now() / 1000) + deviceCodeTtlSeconds,
+		)
+		expect(details).toEqual({
+			status: 'pending',
+			verificationUri: `${appOrigin}/device`,
+			verificationUriComplete: `${appOrigin}/device?user_code=${userCode}`,
+			intervalSeconds: devicePollIntervalSeconds,
+		})
+		const poll = await pollJson(deviceCookie)
+		expect(poll.status).toBe(200)
+		expect(poll.headers.get('Refresh')).toBeNull()
+		const pollBody = await poll.text()
+		expect(new TextEncoder().encode(pollBody).byteLength).toBeLessThan(300)
+		expect(JSON.parse(pollBody)).toEqual({ ...details, userCode, expiresAt })
+		await expect(
+			(await pollJson(deviceCookie.replace(/^__Host-/, ''))).json(),
+		).resolves.toEqual({ status: 'none' })
+
+		const decided = await decideOnPhone(userCode, 'approve')
+		if (!(decided instanceof Response))
+			throw new Error('Expected approval redirect')
+		expect(decided.headers.get('Location')).toBe(
+			'/device?result=approved&kind=package_app',
+		)
+		for (const site of ['cross-site', 'same-site']) {
+			const blocked = await pollJson(deviceCookie, site)
+			expect(blocked.status).toBe(403)
+			expect(blocked.headers.getSetCookie()).toEqual([])
+			await expect(blocked.json()).resolves.toEqual({ error: 'forbidden' })
+		}
+		const approved = await pollJson(deviceCookie, 'same-origin')
+		expect(approved.status).toBe(200)
+		expect(approved.headers.get('Location')).toBeNull()
+		expect(approved.headers.getSetCookie()).toEqual([
+			expect.stringMatching(/^__Host-kody_pkg_device=;.*Max-Age=0/),
+		])
+		const result = await approved.json<{ callbackUrl: string }>()
+		expect(result).toEqual({
+			status: 'approved',
+			callbackUrl: expect.any(String),
+		})
+		const callback = new URL(result.callbackUrl)
+		expect(`${callback.origin}${callback.pathname}`).toBe(redirectUri)
+		expect(callback.searchParams.get('state')).toBe(
+			authorizeUrl.searchParams.get('state'),
+		)
+
+		const exchange = (cookie: string) =>
+			handlePackageAppOauthHostAuth({
+				env,
+				request: new Request(callback, { headers: { Cookie: cookie } }),
+				url: callback,
+			})
+		expect((await exchange(''))?.status).toBe(400)
+		const session = await exchange(pkce)
+		expect(session?.status).toBe(302)
+		expect(session?.headers.get('Location')).toBe('/today?view=list')
+		expect(session?.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^__Host-kody_pkg_session_.+=.+;.*HttpOnly/),
+		)
+		expect((await exchange(pkce))?.status).toBe(403)
+		await expect((await pollJson(deviceCookie)).json()).resolves.toEqual({
+			status: 'none',
+		})
+	},
+)
+
+test('JSON HEAD does not consume an approved device sign-in before GET', async () => {
+	const cookie = await startOnLimitedBrowser('json-head', '198.51.100.44')
+	await decideOnPhone((await pendingCode(cookie)).userCode, 'approve')
+
+	const head = await pollJson(cookie, 'same-origin', 'HEAD')
+	expect(head.status).toBe(200)
+	expect(head.headers.getSetCookie()).toEqual([])
+	await expect(head.json()).resolves.toEqual({ status: 'approved' })
+
+	const get = await pollJson(cookie)
+	expect(get.status).toBe(200)
+	expect(get.headers.get('Set-Cookie')).toMatch(/kody_pkg_device=;/)
+	await expect(get.json()).resolves.toEqual({
+		status: 'approved',
+		callbackUrl: expect.stringContaining(`${redirectUri}?code=`),
+	})
+})
+
+test('JSON polling reports absent, denied, and expired requests without issuing a callback', async () => {
+	const absent = await pollJson()
+	expect(absent.status).toBe(200)
+	await expect(absent.json()).resolves.toEqual({ status: 'none' })
+
+	const denied = await startOnLimitedBrowser('json-denied', '198.51.100.41')
+	await decideOnPhone((await pendingCode(denied)).userCode, 'deny')
+	await expect((await pollJson(denied)).json()).resolves.toEqual({
+		status: 'denied',
+	})
+
+	const expired = await startOnLimitedBrowser('json-expired', '198.51.100.42')
+	const { userCode } = await pendingCode(expired)
+	await env.APP_DB.prepare(
+		'UPDATE oauth_device_authorizations SET expires_at = 0 WHERE user_code = ?',
+	)
+		.bind(userCode.replace('-', ''))
+		.run()
+	await expect((await pollJson(expired)).json()).resolves.toEqual({
+		status: 'expired',
+	})
+})
+
+test('JSON start keeps same-origin and registered callback checks', async () => {
+	const authorize = await authorizePath('json-validation')
+	const blocked = await startJson(JSON.stringify({ authorize }), {
+		Origin: 'https://other.example',
+		'Sec-Fetch-Site': 'same-origin',
+	})
+	expect(blocked.status).toBe(403)
+	expect(blocked.headers.getSetCookie()).toEqual([])
+	await expect(blocked.json()).resolves.toEqual({ error: 'forbidden' })
+
+	const wrongCallback = new URL(authorize, appOrigin)
+	wrongCallback.searchParams.set(
+		'redirect_uri',
+		'https://other.example/-/auth/callback',
+	)
+	for (const body of [
+		'{',
+		JSON.stringify({ authorize: 42 }),
+		JSON.stringify({ authorize: '/' }),
+		JSON.stringify({
+			authorize: `${wrongCallback.pathname}${wrongCallback.search}`,
+		}),
+	]) {
+		const invalid = await startJson(body)
+		expect(invalid.status).toBe(400)
+		expect(invalid.headers.get('Location')).toBeNull()
+		expect(invalid.headers.getSetCookie()).toEqual([])
+		await expect(invalid.json()).resolves.toEqual({ error: 'invalid_request' })
+	}
+})
+
+test('HTML and JSON starts share the same IP rate limit', async () => {
+	const ip = '198.51.100.43'
+	const body = JSON.stringify({
+		authorize: await authorizePath('json-limited'),
+	})
+	await startOnLimitedBrowser('html-limited', ip)
+	for (
+		let index = 1;
+		index < deviceAuthorizationStartRateLimit.maxRequests;
+		index += 1
+	) {
+		const response = await startJson(body, { 'CF-Connecting-IP': ip })
+		expect(response.status).toBe(201)
+	}
+	const limited = await startJson(body, { 'CF-Connecting-IP': ip })
+	expect(limited.status).toBe(429)
+	expect(limited.headers.getSetCookie()).toEqual([])
+	await expect(limited.json()).resolves.toEqual({ error: 'rate_limited' })
+})
 
 test('a package app Open link starts on the app host and resumes as a device sign-in', async () => {
 	const started = await startFromPackagePath(

@@ -82,6 +82,7 @@ import {
 	buildExecutionSuccessResponse,
 	buildJsonErrorResponse,
 } from './responses.ts'
+import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
 
 /**
  * One saved-package module execution, uncoupled from durability:
@@ -177,6 +178,14 @@ export type SavedPackageModuleRunInput = {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
+	/**
+	 * Optional listener for execution-context routing updates (machine takes,
+	 * queues, or falls back to cloud) on a separate parent row like an
+	 * ack-queue webhook delivery.
+	 */
+	onExecutionContextUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 	/** Workflow step run whose external writes are counted. */
 	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
@@ -497,6 +506,10 @@ export async function runSavedPackageModuleOnce(
 												executorTimeoutMs ?? defaultExecutorTimeoutMs,
 											parentRunRecord: parentHandle?.context ?? null,
 											parentRunId: parentHandle?.id ?? null,
+											parentRunHandle: parentHandle,
+											...(input.onExecutionContextUpdate
+												? { onRoutingUpdate: input.onExecutionContextUpdate }
+												: {}),
 										}
 									: null
 							},
@@ -627,15 +640,20 @@ export async function runSavedPackageModuleOnce(
 		if (executionResult.error) {
 			return {
 				kind: 'failed',
-				response: buildExecutionErrorResponse({
-					savedPackage: input.savedPackage,
-					invocationName: input.invocationName,
-					idempotencyKey: input.idempotencyKey,
-					source: input.source,
-					topic: input.topic,
-					error: executionResult.error,
-					logs: executionResult.logs ?? [],
-				}),
+				response: {
+					...buildExecutionErrorResponse({
+						savedPackage: input.savedPackage,
+						invocationName: input.invocationName,
+						idempotencyKey: input.idempotencyKey,
+						source: input.source,
+						topic: input.topic,
+						error: executionResult.error,
+						logs: executionResult.logs ?? [],
+					}),
+					...(executionResult.executionContextMetadata
+						? { executionContext: executionResult.executionContextMetadata }
+						: {}),
+				},
 				logs: executionResult.logs ?? [],
 				error: executionResult.error,
 			}
@@ -647,17 +665,22 @@ export async function runSavedPackageModuleOnce(
 		)
 		return {
 			kind: 'completed',
-			response: buildExecutionSuccessResponse({
-				savedPackage: input.savedPackage,
-				invocationName: input.invocationName,
-				idempotencyKey: input.idempotencyKey,
-				source: input.source,
-				topic: input.topic,
-				result: persistedArtifacts.result,
-				rawContent: persistedArtifacts.rawContent,
-				rawContentOmitted: persistedArtifacts.rawContentOmitted,
-				logs: executionResult.logs ?? [],
-			}),
+			response: {
+				...buildExecutionSuccessResponse({
+					savedPackage: input.savedPackage,
+					invocationName: input.invocationName,
+					idempotencyKey: input.idempotencyKey,
+					source: input.source,
+					topic: input.topic,
+					result: persistedArtifacts.result,
+					rawContent: persistedArtifacts.rawContent,
+					rawContentOmitted: persistedArtifacts.rawContentOmitted,
+					logs: executionResult.logs ?? [],
+				}),
+				...(executionResult.executionContextMetadata
+					? { executionContext: executionResult.executionContextMetadata }
+					: {}),
+			},
 			logs: executionResult.logs ?? [],
 			result: persistedArtifacts.result,
 			...(executionResult.executionContext

@@ -26,6 +26,7 @@ import type {
 	RunRecordContext,
 	RunRecordLogInput,
 } from '#worker/run-records/types.ts'
+import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type {
 	WebhookDeliveryInFlightState,
@@ -123,6 +124,7 @@ async function ackWebhookDeliveryRunHandle(input: {
 	attempts?: number
 	lastError?: string | null
 	enablement?: EnablementRun
+	executionContext?: ExecutionContextRunMetadata | null
 }) {
 	const { delivery } = input
 	const request = input.enablement
@@ -152,8 +154,30 @@ async function ackWebhookDeliveryRunHandle(input: {
 				state: input.state,
 				...(input.attempts ? { attempts: input.attempts } : {}),
 				...(input.lastError ? { lastError: input.lastError } : {}),
+				...(input.executionContext
+					? { executionContext: input.executionContext }
+					: {}),
 			},
 		}),
+	})
+}
+
+export async function updateAckWebhookDeliveryExecutionContext(input: {
+	env: Env
+	delivery: AckWebhookDelivery
+	attempts?: number
+	executionContext: ExecutionContextRunMetadata
+}): Promise<boolean> {
+	const handle = await ackWebhookDeliveryRunHandle({
+		env: input.env,
+		delivery: input.delivery,
+		state: 'started',
+		attempts: input.attempts,
+		executionContext: input.executionContext,
+	})
+	return await updateRunningRunRecordMetadata({
+		env: input.env,
+		handle,
 	})
 }
 
@@ -212,6 +236,8 @@ export async function recordWebhookDelivery(input: {
 	synthetic?: boolean
 	/** Prefer an already-derived request when the caller has one. */
 	request?: RequestContext | null
+	/** Execution-context routing metadata from the bound export run. */
+	executionContext?: ExecutionContextRunMetadata | null
 }) {
 	const status = input.outcome === 'delivered' ? 'success' : 'error'
 	const failure =
@@ -228,6 +254,14 @@ export async function recordWebhookDelivery(input: {
 			endpoint: input.endpoint,
 		}))
 	const invocationId = input.invocationId ?? crypto.randomUUID()
+	// A queued export is deferred onto its own attached run record, which
+	// settles to ran or expired later; do not stamp queued machine attribution
+	// onto the already-terminal webhook delivery row.
+	const executionContext =
+		input.executionContext &&
+		input.executionContext.attempts.at(-1)?.outcome !== 'queued'
+			? input.executionContext
+			: null
 	const record = await recordRunRecord({
 		env: input.env,
 		userId: input.endpoint.userId,
@@ -248,6 +282,7 @@ export async function recordWebhookDelivery(input: {
 					? { invocationErrorCode: input.invocationErrorCode }
 					: {}),
 				...(input.synthetic === true ? { synthetic: true } : {}),
+				...(executionContext ? { executionContext } : {}),
 			},
 		}),
 		status,
@@ -413,6 +448,13 @@ type WebhookInvocationInput = {
 	claimOwner?: string | null
 	/** Ack-queue deliveries pass the background budget; sync omits it. */
 	executorTimeoutMs?: number
+	/**
+	 * Notified when execution-context routing takes, queues, or falls back to
+	 * Kody cloud so an in-flight ack delivery row updates while running.
+	 */
+	onExecutionContextUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 }
 
 /**
@@ -520,6 +562,9 @@ async function invokeWebhookExport(
 			topic: `webhook:${input.packageKodyId}:${input.endpoint.webhookName}`,
 		},
 		executionTarget: { kind: 'webhook', name: input.endpoint.webhookName },
+		...(input.onExecutionContextUpdate
+			? { onExecutionContextUpdate: input.onExecutionContextUpdate }
+			: {}),
 		...(input.signal ? { signal: input.signal } : {}),
 		...(input.executorTimeoutMs === undefined
 			? {}

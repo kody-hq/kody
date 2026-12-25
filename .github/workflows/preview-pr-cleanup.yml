@@ -61,10 +61,7 @@ jobs:
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        uses: ./.github/actions/npm-ci
-        with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
+        uses: ./.github/actions/pnpm-install
 
       - name: 🧹 Delete previews whose PR is closed or merged
         env:

@@ -203,7 +203,7 @@ async function deliverSystemMailAndDrain(local: string, subject: string) {
 // Package subscription dispatch boots the real Worker Loader sandbox, which
 // costs seconds per run. The shared default is 5s locally (20s in CI), so
 // budget these explicitly like the other sandbox-executing suites rather than
-// letting them flake under a loaded `npm run validate`.
+// letting them flake under a loaded `pnpm run validate`.
 const subscriptionDispatchTimeoutMs = 60_000
 
 test(

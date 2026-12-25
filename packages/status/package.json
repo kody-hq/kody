@@ -7,7 +7,7 @@
     "typecheck": "node ../../tools/run-tsc.ts --noEmit -p tsconfig.json && node ../../tools/run-tsc.ts --noEmit -p tsconfig.browser.json"
   },
   "dependencies": {
-    "@kody-internal/shared": "file:../shared",
+    "@kody-internal/shared": "workspace:*",
     "xstate": "6.0.0-beta.1"
   },
   "devDependencies": {

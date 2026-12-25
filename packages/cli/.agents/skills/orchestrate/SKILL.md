@@ -20,7 +20,7 @@ one package; multi-environment fleets (`conduct`) are out of scope here.
 - **No orchestration theater.** Ban review → recheck → final → CI-watch chains
   per slice. **One** hard-to-reverse review before merge.
 - **One CI wait path**: parent `gh pr checks` _or_ a ci-watcher, not both.
-- **Targeted tests while iterating;** `npm run validate` before
+- **Targeted tests while iterating;** `pnpm run validate` before
   ready-for-review.
 - Close loops yourself: don't leave humans as the relay.
 

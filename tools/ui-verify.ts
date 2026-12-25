@@ -1,12 +1,12 @@
 /**
- * `npm run ui:verify`: render the component gallery and key pages headlessly
+ * `pnpm run ui:verify`: render the component gallery and key pages headlessly
  * in light and dark, desktop and mobile; run axe, a keyboard focus sweep, and
  * visual diffs against committed baselines. Writes screenshots and a report
  * under .tmp/ui-verify. See docs/contributing/ui-verify.md.
  *
- *   npm run ui:verify                 # verify
- *   npm run ui:verify -- --update     # accept current rendering as the baseline
- *   npm run ui:verify -- -g gallery   # only targets whose title matches
+ *   pnpm run ui:verify                 # verify
+ *   pnpm run ui:verify --update     # accept current rendering as the baseline
+ *   pnpm run ui:verify -g gallery   # only targets whose title matches
  */
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
@@ -118,8 +118,9 @@ if (!browser) {
 }
 
 const run = spawnSync(
-	'npx',
+	'pnpm',
 	[
+		'exec',
 		'playwright',
 		'test',
 		'--config',
@@ -129,7 +130,7 @@ const run = spawnSync(
 	],
 	{
 		stdio: 'inherit',
-		// npx is npx.cmd on Windows, which Node only spawns through a shell.
+		// pnpm may be a `pnpm.cmd` shim on Windows, which needs a shell.
 		shell: process.platform === 'win32',
 		env: browser
 			? { ...process.env, [pinnedBrowserEndpointEnv]: browser.endpoint }

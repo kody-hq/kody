@@ -9,7 +9,9 @@ import {
 
 test('dependency manifests anywhere in the workspace switch the audit to enforce', () => {
 	expect(isDependencyManifestPath('package.json')).toBe(true)
-	expect(isDependencyManifestPath('package-lock.json')).toBe(true)
+	expect(isDependencyManifestPath('pnpm-lock.yaml')).toBe(true)
+	expect(isDependencyManifestPath('pnpm-workspace.yaml')).toBe(true)
+	expect(isDependencyManifestPath('package-lock.json')).toBe(false)
 	expect(isDependencyManifestPath('packages/worker/package.json')).toBe(true)
 	expect(isDependencyManifestPath('docs/package.json.md')).toBe(false)
 	expect(isDependencyManifestPath('tools/ci/audit-gate.ts')).toBe(false)
@@ -55,56 +57,83 @@ test('dependency manifests anywhere in the workspace switch the audit to enforce
 	)
 })
 
-test('audit findings keep moderate-or-worse entries with their advisories', () => {
-	const findings = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			agents: {
-				name: 'agents',
-				severity: 'high',
-				via: ['@modelcontextprotocol/server'],
-				fixAvailable: {
-					name: 'agents',
-					version: '0.29.0',
-					isSemVerMajor: true,
+type Advisory = {
+	module_name: string
+	severity: string
+	title: string
+	url: string
+	patched_versions?: string
+	paths?: Array<string>
+}
+
+function report(advisories: Array<Advisory>) {
+	return {
+		advisories: Object.fromEntries(
+			advisories.map((advisory, index) => [
+				String(index + 1),
+				{
+					id: index + 1,
+					module_name: advisory.module_name,
+					severity: advisory.severity,
+					title: advisory.title,
+					url: advisory.url,
+					patched_versions: advisory.patched_versions ?? '>=99.0.0',
+					findings: [
+						{
+							version: '1.0.0',
+							paths: advisory.paths ?? [
+								`packages__worker>${advisory.module_name}`,
+							],
+						},
+					],
 				},
-			},
-			'@modelcontextprotocol/server': {
-				name: '@modelcontextprotocol/server',
-				severity: 'high',
-				via: [
-					{
-						title: 'Server bearer authentication accepted other tokens',
-						url: 'https://github.com/advisories/GHSA-rvq5-wwqv-78pq',
-						severity: 'high',
-					},
+			]),
+		),
+		metadata: {},
+	}
+}
+
+function advisory(
+	module_name: string,
+	severity: string,
+	id: string,
+	extra: Partial<Advisory> = {},
+): Advisory {
+	return {
+		module_name,
+		severity,
+		title: `${module_name} ${id}`,
+		url: `https://github.com/advisories/${id}`,
+		...extra,
+	}
+}
+
+test('audit findings keep moderate-or-worse packages with their advisories', () => {
+	const findings = parseAuditFindings(
+		report([
+			advisory('@modelcontextprotocol/server', 'high', 'GHSA-rvq5-wwqv-78pq', {
+				title: 'Server bearer authentication accepted other tokens',
+				patched_versions: '<0.0.0',
+				paths: ['packages__worker>agents>@modelcontextprotocol/server'],
+			}),
+			advisory('hono', 'moderate', 'GHSA-5r4p-p66f-jhc7', {
+				paths: [
+					'packages__worker>@modelcontextprotocol/sdk>hono',
+					'packages__worker>hono',
 				],
-				fixAvailable: false,
-			},
-			hono: {
-				name: 'hono',
-				severity: 'moderate',
-				via: [
-					{
-						title: 'serveStatic decodes the request path twice',
-						url: 'https://github.com/advisories/GHSA-5r4p-p66f-jhc7',
-						severity: 'moderate',
-					},
-				],
-				fixAvailable: true,
-			},
-			'tiny-low': { name: 'tiny-low', severity: 'low', via: [] },
-		},
-	})
+			}),
+			advisory('tiny-low', 'low', 'GHSA-low'),
+		]),
+	)
 
 	expect(findings.map((finding) => [finding.name, finding.severity])).toEqual([
 		['@modelcontextprotocol/server', 'high'],
-		['agents', 'high'],
 		['hono', 'moderate'],
 	])
-	expect(findings[1]?.advisories).toEqual([
-		{ title: 'depends on vulnerable @modelcontextprotocol/server', url: '' },
-	])
+	expect(findings[0]?.viaPackages).toEqual(['agents'])
+	expect(findings[0]?.fixAvailable).toBe(false)
+	// A workspace importer (`packages__worker`) is not a dependent package.
+	expect(findings[1]?.viaPackages).toEqual(['@modelcontextprotocol/sdk'])
 	expect(formatAuditMarkdown(findings)).toContain(
 		'- `@modelcontextprotocol/server` (high) (no automatic fix): [Server bearer authentication accepted other tokens](https://github.com/advisories/GHSA-rvq5-wwqv-78pq)',
 	)
@@ -113,241 +142,101 @@ test('audit findings keep moderate-or-worse entries with their advisories', () =
 	)
 })
 
-test('an npm audit error report is not mistaken for a clean audit', () => {
+test('a pnpm audit error report is not mistaken for a clean audit', () => {
 	expect(() =>
 		parseAuditFindings({ error: { code: 'ENOTFOUND', summary: 'registry' } }),
-	).toThrow(/npm audit failed/)
+	).toThrow(/pnpm audit failed/)
 	expect(() => parseAuditFindings(null)).toThrow(/no JSON report/)
+	expect(() => parseAuditFindings({})).toThrow(/no advisories map/)
 })
 
 test('partitionNewAuditFindings separates pre-existing advisories from newly introduced or worsened ones', () => {
-	const base = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			semver: {
-				name: 'semver',
-				severity: 'moderate',
-				via: [
-					{
-						title: 'ReDoS in semver',
-						url: 'https://github.com/advisories/GHSA-1111',
-					},
-				],
-				fixAvailable: false,
-			},
-			hono: {
-				name: 'hono',
-				severity: 'moderate',
-				via: [
-					{
-						title: 'Old hono issue',
-						url: 'https://github.com/advisories/GHSA-2222',
-					},
-				],
-				fixAvailable: true,
-			},
-		},
-	})
-	const head = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
+	const base = parseAuditFindings(
+		report([
+			advisory('semver', 'moderate', 'GHSA-1111'),
+			advisory('hono', 'moderate', 'GHSA-2222'),
+		]),
+	)
+	const head = parseAuditFindings(
+		report([
 			// Same advisory already on base -> pre-existing
-			semver: {
-				name: 'semver',
-				severity: 'moderate',
-				via: [
-					{
-						title: 'ReDoS in semver',
-						url: 'https://github.com/advisories/GHSA-1111',
-					},
-				],
-				fixAvailable: false,
-			},
+			advisory('semver', 'moderate', 'GHSA-1111'),
 			// Severity worsened on an existing package -> introduced
-			hono: {
-				name: 'hono',
-				severity: 'high',
-				via: [
-					{
-						title: 'Old hono issue',
-						url: 'https://github.com/advisories/GHSA-2222',
-					},
-				],
-				fixAvailable: true,
-			},
+			advisory('hono', 'high', 'GHSA-2222'),
 			// Brand new vulnerable package -> introduced
-			'new-vuln': {
-				name: 'new-vuln',
-				severity: 'moderate',
-				via: [
-					{
-						title: 'New issue',
-						url: 'https://github.com/advisories/GHSA-3333',
-					},
-				],
-				fixAvailable: true,
-			},
-		},
-	})
-
+			advisory('new-vuln', 'moderate', 'GHSA-3333'),
+		]),
+	)
 	const result = partitionNewAuditFindings(head, base)
 	expect(result.preexisting.map((f) => f.name)).toEqual(['semver'])
 	expect(result.introduced.map((f) => f.name)).toEqual(['hono', 'new-vuln'])
 
-	// Adding a new advisory to an already-listed package also counts as introduced
-	const headWithExtraAdvisory = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			semver: {
-				name: 'semver',
-				severity: 'moderate',
-				via: [
-					{
-						title: 'ReDoS in semver',
-						url: 'https://github.com/advisories/GHSA-1111',
-					},
-					{
-						title: 'Second semver advisory',
-						url: 'https://github.com/advisories/GHSA-4444',
-					},
-				],
-				fixAvailable: false,
-			},
-		},
-	})
+	// A new advisory on an already-listed package also counts as introduced.
+	const headWithExtraAdvisory = parseAuditFindings(
+		report([
+			advisory('semver', 'moderate', 'GHSA-1111'),
+			advisory('semver', 'moderate', 'GHSA-4444'),
+		]),
+	)
 	expect(
 		partitionNewAuditFindings(headWithExtraAdvisory, base).introduced.map(
 			(f) => f.name,
 		),
 	).toEqual(['semver'])
 
-	// Shrinking a transitive `via` chain on a partial fix stays pre-existing,
-	// while adding a new vulnerable `via` package counts as introduced.
-	const viaBase = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			'parent-pkg': {
-				name: 'parent-pkg',
-				severity: 'high',
-				via: ['dep-a', 'dep-b'],
-				fixAvailable: false,
-			},
-		},
-	})
-	const viaShrunk = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			'parent-pkg': {
-				name: 'parent-pkg',
-				severity: 'high',
-				via: ['dep-b'],
-				fixAvailable: false,
-			},
-		},
-	})
+	// Losing a dependent on a partial fix stays pre-existing, while a new
+	// dependent pulling in the same advisory counts as introduced.
+	const viaBase = parseAuditFindings(
+		report([
+			advisory('vuln', 'high', 'GHSA-5555', {
+				paths: ['.>dep-a>vuln', '.>dep-b>vuln'],
+			}),
+		]),
+	)
+	const viaShrunk = parseAuditFindings(
+		report([
+			advisory('vuln', 'high', 'GHSA-5555', { paths: ['.>dep-b>vuln'] }),
+		]),
+	)
 	expect(partitionNewAuditFindings(viaShrunk, viaBase).introduced).toEqual([])
 	expect(
 		partitionNewAuditFindings(viaShrunk, viaBase).preexisting.map(
 			(f) => f.name,
 		),
-	).toEqual(['parent-pkg'])
-
-	const viaExpanded = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			'parent-pkg': {
-				name: 'parent-pkg',
-				severity: 'high',
-				via: ['dep-b', 'dep-c'],
-				fixAvailable: false,
-			},
-		},
-	})
+	).toEqual(['vuln'])
+	const viaExpanded = parseAuditFindings(
+		report([
+			advisory('vuln', 'high', 'GHSA-5555', {
+				paths: ['.>dep-b>vuln', '.>dep-c>vuln'],
+			}),
+		]),
+	)
 	expect(
 		partitionNewAuditFindings(viaExpanded, viaBase).introduced.map(
 			(f) => f.name,
 		),
-	).toEqual(['parent-pkg'])
+	).toEqual(['vuln'])
 
-	// Gaining only a low-severity advisory or low-severity `via` dependency on an
-	// already-high package stays pre-existing; gaining a moderate advisory blocks.
-	const highBase = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			'existing-high': {
-				name: 'existing-high',
-				severity: 'high',
-				via: [
-					{
-						title: 'Existing high advisory',
-						url: 'https://github.com/advisories/GHSA-high-1',
-						severity: 'high',
-					},
-				],
-				fixAvailable: false,
-			},
-		},
-	})
-	const highPlusLow = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			'existing-high': {
-				name: 'existing-high',
-				severity: 'high',
-				via: [
-					{
-						title: 'Existing high advisory',
-						url: 'https://github.com/advisories/GHSA-high-1',
-						severity: 'high',
-					},
-					{
-						title: 'New low advisory',
-						url: 'https://github.com/advisories/GHSA-low-1',
-						severity: 'low',
-					},
-					'low-dep',
-				],
-				fixAvailable: false,
-			},
-			'low-dep': {
-				name: 'low-dep',
-				severity: 'low',
-				via: [],
-				fixAvailable: false,
-			},
-		},
-	})
+	// Gaining only a low-severity advisory on an already-high package stays
+	// pre-existing; gaining a moderate advisory blocks.
+	const highBase = parseAuditFindings(
+		report([advisory('existing-high', 'high', 'GHSA-high-1')]),
+	)
+	const highPlusLow = parseAuditFindings(
+		report([
+			advisory('existing-high', 'high', 'GHSA-high-1'),
+			advisory('existing-high', 'low', 'GHSA-low-1'),
+		]),
+	)
 	expect(partitionNewAuditFindings(highPlusLow, highBase).introduced).toEqual(
 		[],
 	)
-	expect(
-		partitionNewAuditFindings(highPlusLow, highBase).preexisting.map(
-			(f) => f.name,
-		),
-	).toEqual(['existing-high'])
-
-	const highPlusModerate = parseAuditFindings({
-		auditReportVersion: 2,
-		vulnerabilities: {
-			'existing-high': {
-				name: 'existing-high',
-				severity: 'high',
-				via: [
-					{
-						title: 'Existing high advisory',
-						url: 'https://github.com/advisories/GHSA-high-1',
-						severity: 'high',
-					},
-					{
-						title: 'New moderate advisory',
-						url: 'https://github.com/advisories/GHSA-mod-1',
-						severity: 'moderate',
-					},
-				],
-				fixAvailable: false,
-			},
-		},
-	})
+	const highPlusModerate = parseAuditFindings(
+		report([
+			advisory('existing-high', 'high', 'GHSA-high-1'),
+			advisory('existing-high', 'moderate', 'GHSA-mod-1'),
+		]),
+	)
 	expect(
 		partitionNewAuditFindings(highPlusModerate, highBase).introduced.map(
 			(f) => f.name,

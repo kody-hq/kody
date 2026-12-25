@@ -9,7 +9,7 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
 import { clientVersionHeaderNames } from '#worker/usage/client-version-telemetry.ts'
 
 /**
- * Local `npm run dev` / `control-kody dev` has no `kody-api` edge worker, so
+ * Local `pnpm run dev` / `control-kody dev` has no `kody-api` edge worker, so
  * the origin itself answers `/v1/*` and `/openapi.json` on loopback hosts.
  * Production and previews never set `WRANGLER_IS_LOCAL_DEV`, and their
  * app origin keeps answering these paths with a 404.

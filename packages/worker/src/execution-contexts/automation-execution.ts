@@ -43,6 +43,20 @@ export type AutomationRouting = {
 	 */
 	parentRunRecord?: RunRecordContext | null
 	parentRunId?: string | null
+	/**
+	 * Caller-owned eager run handle (for example, a keyed subscription/export
+	 * claim or a workflow step run) so routing updates persist onto its
+	 * still-running row while the context executes or queues the run.
+	 */
+	parentRunHandle?: RunRecordHandle | null
+	/**
+	 * Extra listener notified when routing picks a context, queues the run, or
+	 * falls back to Kody cloud (used by ack-queue webhook deliveries whose
+	 * delivery run row is separate from the export invocation handle).
+	 */
+	onRoutingUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 	/** Workflow steps: a handed-off (still running) context run fails the step. */
 	needsResult?: boolean
 	/**
@@ -66,6 +80,9 @@ export async function routeAutomationRun(input: {
 	params: unknown
 	waitMs: number
 	signal?: AbortSignal
+	onRoutingUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 }) {
 	const request = input.callerContext.request
 	const actor = request?.actor ?? null
@@ -155,6 +172,9 @@ export async function routeAutomationRun(input: {
 				...(input.routing.packageName
 					? { automationPackageName: input.routing.packageName }
 					: {}),
+				...(input.onRoutingUpdate
+					? { onRoutingUpdate: input.onRoutingUpdate }
+					: {}),
 			}),
 	)
 }
@@ -183,6 +203,9 @@ export async function runAutomationOnContext(input: {
 	params: unknown
 	waitMs: number
 	signal?: AbortSignal
+	onRoutingUpdate?: (
+		metadata: ExecutionContextRunMetadata,
+	) => Promise<void> | void
 }): Promise<
 	| { kind: 'cloud'; metadata?: ExecutionContextRunMetadata }
 	| { kind: 'error'; error: Error }

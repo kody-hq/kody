@@ -22,7 +22,7 @@ function resolveTscEntry() {
 
 /**
  * Spawn `tsc` with the same heap floor as `tools/run-nx.ts` and git hooks.
- * `npm run typecheck:start` used to inherit Node's ~2GB default and OOM
+ * `pnpm run typecheck:start` used to inherit Node's ~2GB default and OOM
  * during parallel `validate` on 16GB Cloud Agent VMs.
  */
 export function spawnTsc(

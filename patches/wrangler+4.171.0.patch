@@ -1,7 +1,7 @@
-diff --git a/node_modules/wrangler/wrangler-dist/cli.js b/node_modules/wrangler/wrangler-dist/cli.js
+diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
 index 9932073..f32ce3b 100644
---- a/node_modules/wrangler/wrangler-dist/cli.js
-+++ b/node_modules/wrangler/wrangler-dist/cli.js
+--- a/wrangler-dist/cli.js
++++ b/wrangler-dist/cli.js
 @@ -67831,7 +67831,7 @@ var init_startup_profile = __esmMin((() => {
  	init_src$5();
  	init_wrapper();

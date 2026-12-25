@@ -10,7 +10,11 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
-import type { SurfacePermission } from '#worker/authorization/authorize.ts'
+import {
+	checkPermission,
+	computeEffectivePermissions,
+	type SurfacePermission,
+} from '#worker/authorization/authorize.ts'
 import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { assertTriggeredRunCanAccessSiteCapability } from '#worker/mcp/capabilities/triggered-site-access.ts'
 import { defineCapability } from '#worker/mcp/capabilities/define-capability.ts'
@@ -1251,4 +1255,26 @@ test('missing credential error names both the connection and the triggering need
 		'integration:use for credential "shared-google" (needed by "google")',
 	)
 	expect(error.message).toContain('secret:use for credential "direct-secret"')
+})
+
+test('a published app profile denied file:read names its profile id and does not point at /account/profiles or accessGrant', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const runsAs = await t.runsAs()
+	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	const effective = await computeEffectivePermissions({
+		env: t.env,
+		request: runsAs.request,
+	})
+	const denied = checkPermission(effective, 'file:read')
+	expect(denied.allowed).toBe(false)
+	if (denied.allowed) return
+	expect(denied.error.code).toBe('profile_grant')
+	expect(denied.error.message).toContain(profileId)
+	expect(denied.error.message).toContain('was not granted file:read')
+	expect(denied.error.message).toContain(
+		'profiles cannot hold org-wide file:read',
+	)
+	expect(denied.error.message).not.toContain('/account/profiles')
+	expect(denied.error.message).not.toContain('accessGrant')
 })

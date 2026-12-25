@@ -3,7 +3,7 @@ description: >-
   Windows paths, shells, keyring, and installers (kody daemon, host folders,
   Task Scheduler, workerd binary) for the CLI and desktop. The full suites run
   once, on Linux. Run after actions/checkout, in a job that sets
-  NPM_CONFIG_SCRIPT_SHELL to Git Bash.
+  PNPM_CONFIG_SCRIPT_SHELL to Git Bash.
 runs:
   using: composite
   steps:
@@ -11,14 +11,13 @@ runs:
       uses: actions/setup-node@v6
       with:
         node-version: 26
-        cache: npm
 
     - name: 📥 Install deps
-      uses: ./.github/actions/npm-ci
+      uses: ./.github/actions/pnpm-install
 
     - name: 🧪 CLI Windows tests
       shell: bash
-      run: npm run test:windows -w @kodycodes/cli
+      run: pnpm --filter @kodycodes/cli run test:windows
 
     # test:windows already covers keyring and the host process manager.
     - name: 🧪 Host commands through a real daemon and workerd
@@ -30,4 +29,4 @@ runs:
 
     - name: Desktop Windows tests
       shell: bash
-      run: npm run test:windows -w @kodycodes/desktop
+      run: pnpm --filter @kodycodes/desktop run test:windows
