@@ -282,39 +282,74 @@ function reportTransientD1(
 	reportedTransientD1ApiErrors.add(apiError)
 }
 
+const profileInactiveMessagePattern =
+	/(?:Profile|Parent profile) "[^"]+" is (?:revoked|expired), so (?:it|the profiles below it) cannot use ([a-z]+:[a-z_]+)/
+const profileGrantMessagePattern =
+	/(?:(?:Package app |Parent )?Profile|Parent profile) "[^"]+"(?:\s+\([^)]+\))? (?:was not granted|does not hold|cannot use) ([a-z]+:[a-z_]+)|This profile cannot use ([a-z]+:[a-z_]+)/
+const publishImportProfileRefusalPattern =
+	/which the publishing profile cannot run\./
+
+function inferRpcAuthorizationDenial(message: string): {
+	code?: 'profile_inactive' | 'profile_grant'
+	permission?: string
+} {
+	const inactiveMatch = profileInactiveMessagePattern.exec(message)
+	if (inactiveMatch) {
+		return { code: 'profile_inactive', permission: inactiveMatch[1] }
+	}
+	const grantMatch = profileGrantMessagePattern.exec(message)
+	if (grantMatch) {
+		return {
+			code: 'profile_grant',
+			permission: grantMatch[1] ?? grantMatch[2],
+		}
+	}
+	if (publishImportProfileRefusalPattern.test(message)) {
+		return { code: 'profile_grant' }
+	}
+	return {}
+}
+
 function readAuthorizationError(error: unknown): {
 	message: string
 	code?: string
 	permission?: string
 	mintScopes?: ReadonlyArray<string>
 } | null {
-	if (error instanceof AuthorizationError) {
-		return {
-			message: error.message,
-			code: error.code,
-			permission: error.permission,
-			...(error.mintScopes ? { mintScopes: error.mintScopes } : {}),
+	const outerMessage = error instanceof Error ? error.message : null
+	for (const entry of getErrorCauseChain(error)) {
+		if (entry instanceof AuthorizationError) {
+			return {
+				message: outerMessage ?? entry.message,
+				code: entry.code,
+				permission: entry.permission,
+				...(entry.mintScopes ? { mintScopes: entry.mintScopes } : {}),
+			}
+		}
+		if (entry instanceof Error && entry.name === 'AuthorizationError') {
+			const record = entry as Error & {
+				code?: unknown
+				permission?: unknown
+				mintScopes?: unknown
+			}
+			const inferred = inferRpcAuthorizationDenial(entry.message)
+			const code = typeof record.code === 'string' ? record.code : inferred.code
+			const permission =
+				typeof record.permission === 'string'
+					? record.permission
+					: inferred.permission
+			return {
+				message: outerMessage ?? entry.message,
+				...(code ? { code } : {}),
+				...(permission ? { permission } : {}),
+				...(Array.isArray(record.mintScopes) &&
+				record.mintScopes.every((scope) => typeof scope === 'string')
+					? { mintScopes: record.mintScopes }
+					: {}),
+			}
 		}
 	}
-	if (!(error instanceof Error) || error.name !== 'AuthorizationError') {
-		return null
-	}
-	const record = error as Error & {
-		code?: unknown
-		permission?: unknown
-		mintScopes?: unknown
-	}
-	return {
-		message: error.message,
-		...(typeof record.code === 'string' ? { code: record.code } : {}),
-		...(typeof record.permission === 'string'
-			? { permission: record.permission }
-			: {}),
-		...(Array.isArray(record.mintScopes) &&
-		record.mintScopes.every((scope) => typeof scope === 'string')
-			? { mintScopes: record.mintScopes }
-			: {}),
-	}
+	return null
 }
 
 /**

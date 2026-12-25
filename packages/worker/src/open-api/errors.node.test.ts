@@ -627,13 +627,11 @@ test('toApiError reports a profile denial as profile_grant, not insufficient_sco
 	).toMatchObject({ status: 403, code: 'profile_inactive' })
 })
 
-test('toApiError keeps RPC-rebuilt AuthorizationError as 403', () => {
+test('toApiError keeps RPC-rebuilt AuthorizationError as 403 with profile_grant', () => {
 	const profileMessage =
-		'This version imports @acme/github, which the publishing profile cannot run.'
+		'This version imports @acme/github, which the publishing profile cannot run. Profile "status-board-runtime" was not granted package:execute on package @acme/github.'
 	const rpcProfileDenial = Object.assign(new Error(profileMessage), {
 		name: 'AuthorizationError',
-		code: 'profile_grant',
-		permission: 'package:execute',
 	})
 	expect(toApiError(rpcProfileDenial)).toMatchObject({
 		status: 403,
@@ -645,13 +643,43 @@ test('toApiError keeps RPC-rebuilt AuthorizationError as 403', () => {
 		},
 	})
 
-	const rpcNameOnly = Object.assign(new Error(profileMessage), {
+	const wrapped = new McpCallerError(
+		`Failed while checking and recording the source commit: ${profileMessage}`,
+		{ cause: rpcProfileDenial },
+	)
+	expect(toApiError(wrapped)).toMatchObject({
+		status: 403,
+		code: 'profile_grant',
+		message: wrapped.message,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_grant',
+		},
+	})
+
+	const inactiveMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. Profile "status-board-runtime" is revoked, so it cannot use package:execute on package @acme/github.'
+	const rpcInactive = Object.assign(new Error(inactiveMessage), {
 		name: 'AuthorizationError',
 	})
-	expect(toApiError(rpcNameOnly)).toMatchObject({
+	expect(toApiError(rpcInactive)).toMatchObject({
+		status: 403,
+		code: 'profile_inactive',
+		message: inactiveMessage,
+		details: {
+			required_permission: 'package:execute',
+			denial: 'profile_inactive',
+		},
+	})
+
+	const nonProfileMessage = 'Missing package:write.'
+	const rpcMissingPermission = Object.assign(new Error(nonProfileMessage), {
+		name: 'AuthorizationError',
+	})
+	expect(toApiError(rpcMissingPermission)).toMatchObject({
 		status: 403,
 		code: 'insufficient_scope',
-		message: profileMessage,
+		message: nonProfileMessage,
 	})
 })
 
