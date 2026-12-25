@@ -1348,7 +1348,14 @@ export function FileComments({
 									)}
 								</div>
 							)}
-						<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 3 / 4)` }}>
+						<div
+							css={{
+								display: 'grid',
+								// A long link or unbroken word must not widen every row.
+								gridTemplateColumns: 'minmax(0, 1fr)',
+								gap: `calc(${spacing.xs} * 3 / 4)`,
+							}}
+						>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
@@ -1436,6 +1443,7 @@ export function FileComments({
 												marginTop: spacing.xs,
 												lineHeight: 1.5,
 												overflow: 'hidden',
+												overflowWrap: 'anywhere',
 												display: '-webkit-box',
 												WebkitLineClamp: 2,
 												WebkitBoxOrient: 'vertical',
