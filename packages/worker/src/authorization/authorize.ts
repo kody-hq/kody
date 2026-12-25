@@ -689,6 +689,7 @@ function profileDenialMessage(
 	access: EffectivePermissions,
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
+	options?: { orgWide?: boolean },
 ) {
 	const blocked = profileChainBlock(access, permission, resource)
 	if (!blocked) return null
@@ -711,6 +712,9 @@ function profileDenialMessage(
 				? `Published app profiles receive grants only when the app is published, and profiles cannot hold org-wide ${permission}.`
 				: 'Published app profiles receive grants only when the app is published (or approved by an org Owner for internet-visible or uncertain publishes).'
 		message = `Package app profile "${layer.name}"${idNote} was not granted ${permission}${target}. ${appHint}`
+	} else if (options?.orgWide && !isProfileOrgLevelPermission(permission)) {
+		const idNote = layer.id ? ` (${layer.id})` : ''
+		message = `Profile "${layer.name}"${idNote} cannot use ${permission} across this org; profiles only reach the resources they were granted.`
 	} else {
 		const resourceType =
 			resource?.type ?? profileGrantResourceTypeFor(permission)
@@ -1097,7 +1101,9 @@ export function checkOrgWide(
 			access,
 			resource: undefined,
 			message:
-				profileDenialMessage(access, permission, undefined) ??
+				profileDenialMessage(access, permission, undefined, {
+					orgWide: true,
+				}) ??
 				`This profile cannot use ${permission} across this org; profiles only reach the resources they were granted.`,
 		})
 	}

@@ -577,3 +577,20 @@ test('package app profile denial identifies the profile id and does not point at
 		expect(orgDenied.error.message).not.toContain('accessGrant')
 	}
 })
+
+test('org-wide denial for a non-org-level permission does not suggest a single-resource grant', () => {
+	const effective = access({
+		inactive: null,
+		layers: [layer('helper', true, { 'package:pkg-1': ['package:read'] })],
+	})
+	const denied = checkOrgWide(effective, 'package:write')
+	expect(denied.allowed).toBe(false)
+	if (denied.allowed) return
+	expect(denied.error.code).toBe('profile_grant')
+	expect(denied.error.message).toContain('prf_helper')
+	expect(denied.error.message).toContain(
+		'cannot use package:write across this org',
+	)
+	expect(denied.error.message).not.toContain('accessGrant')
+	expect(denied.error.message).not.toContain('/account/profiles')
+})
