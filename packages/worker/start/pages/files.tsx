@@ -58,6 +58,7 @@ import {
 } from './workspace-breadcrumbs.tsx'
 import { WorkspaceStorageControls } from './workspace-storage-controls.tsx'
 import { WorkspaceFileMessage } from './workspace-file-message.tsx'
+import { fileStorageQuotaError } from '#universal/file-storage.ts'
 import { WorkspaceGallery } from './workspace-gallery.tsx'
 import {
 	WorkspaceFileBrowser,
@@ -624,7 +625,17 @@ export function FilesPage({
 					},
 				},
 			})
-			if (!result.ok) throw new Error('Workbook creation failed.')
+			if (!result.ok) {
+				// "Try again" cannot work while the workspace is full.
+				if (
+					result.code === 'file_error' &&
+					result.message === fileStorageQuotaError
+				) {
+					setMessage(fileStorageQuotaError)
+					return false
+				}
+				throw new Error('Workbook creation failed.')
+			}
 			await invalidateBeforeNavigation()
 			await router.navigate({ href: `/@${data.orgSlug}/-/files?file=${id}` })
 			return true
