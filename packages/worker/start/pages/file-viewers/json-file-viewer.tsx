@@ -244,6 +244,9 @@ export default function JsonFileViewer({
 		// oxlint-disable-next-line react/exhaustive-deps -- a new pointer or rendered range reveals the target
 	}, [pointer, selected?.id, root, children, pending])
 
+	// An empty file is not a syntax error to report.
+	if (content !== undefined && !content.trim())
+		return <WorkspaceFileStatus message="This file is empty." />
 	if (error)
 		return (
 			<WorkspaceFileStatus

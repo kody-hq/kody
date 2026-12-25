@@ -374,7 +374,9 @@ function CommentComposer({
 					value={value}
 					maxLength={8000}
 					onBlur={() => setMention(null)}
-					disabled={sending}
+					// Read-only, not disabled: a disabled field drops focus to the page
+					// and the keyboard loses the panel.
+					readOnly={sending}
 					rows={1}
 					onChange={(event) =>
 						change(event.target.value, event.target.selectionStart)
@@ -1348,7 +1350,14 @@ export function FileComments({
 									)}
 								</div>
 							)}
-						<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 3 / 4)` }}>
+						<div
+							css={{
+								display: 'grid',
+								// A long link or unbroken word must not widen every row.
+								gridTemplateColumns: 'minmax(0, 1fr)',
+								gap: `calc(${spacing.xs} * 3 / 4)`,
+							}}
+						>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
@@ -1436,6 +1445,7 @@ export function FileComments({
 												marginTop: spacing.xs,
 												lineHeight: 1.5,
 												overflow: 'hidden',
+												overflowWrap: 'anywhere',
 												display: '-webkit-box',
 												WebkitLineClamp: 2,
 												WebkitBoxOrient: 'vertical',
@@ -1560,6 +1570,24 @@ function ThreadComments({
 	const [clipboardError, setClipboardError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const lock = useRef(false)
+	const list = useRef<HTMLDivElement>(null)
+	const edited = useRef<string | null>(null)
+	useExternalInstanceSync(() => {
+		if (editing) {
+			edited.current = editing
+			return
+		}
+		const id = edited.current
+		edited.current = null
+		// Saving or cancelling removes the focused editor. Hand focus to the
+		// comment's menu so the keyboard keeps its place in the thread.
+		if (id && document.activeElement === document.body)
+			list.current
+				?.querySelector<HTMLElement>(
+					`[data-comment-id="${CSS.escape(id)}"] [aria-haspopup="menu"]`,
+				)
+				?.focus({ preventScroll: true })
+	}, [editing])
 	async function change(command: CommentCommand) {
 		if (lock.current) return false
 		lock.current = true
@@ -1616,7 +1644,7 @@ function ThreadComments({
 	}
 	return (
 		<ContextMenuSurface resolve={actions}>
-			<div>
+			<div ref={list}>
 				{[...comments]
 					.sort(
 						(a, b) =>

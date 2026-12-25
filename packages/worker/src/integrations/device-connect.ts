@@ -13,6 +13,9 @@ import {
 	getAvailablePlatformApp,
 } from '#worker/integrations/service.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
+import { IntegrationConnectConflictError } from './credentials.ts'
+import { readIntegrationConnectTarget } from './repo.ts'
+import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import type { buildConnectOauthNextSteps } from '#worker/integrations/connect-oauth-next-steps.ts'
 import {
 	persistConnectOauthTokens,
@@ -20,8 +23,10 @@ import {
 	type ConnectOauthHostApprovalLink,
 } from '#worker/integrations/connect-oauth-persist.ts'
 import {
+	type DeviceCompletionReceipt,
 	type DevicePollSuccess,
 	completeDevicePendingSession,
+	consumeDevicePendingSession,
 	loadDevicePendingSession,
 	pollDeviceAuthorization,
 	startDeviceAuthorization,
@@ -79,6 +84,21 @@ type DeviceConnectPollApproved = {
 	hostApprovalLinks: Array<ConnectOauthHostApprovalLink>
 	integrationName: string
 	nextSteps: ReturnType<typeof buildConnectOauthNextSteps>
+}
+
+function approvedReceipt(
+	receipt: DeviceCompletionReceipt,
+): DeviceConnectPollApproved {
+	return {
+		ok: true,
+		status: 'approved',
+		accessTokenSaved: true,
+		refreshTokenSaved: receipt.refreshTokenSaved,
+		allowedHosts: receipt.allowedHosts,
+		hostApprovalLinks: receipt.hostApprovalLinks,
+		integrationName: receipt.integrationName,
+		nextSteps: receipt.nextSteps as DeviceConnectPollApproved['nextSteps'],
+	}
 }
 
 export type DeviceConnectPollResult =
@@ -202,6 +222,11 @@ export async function startIntegrationDeviceConnect(
 	return startDeviceAuthorization({
 		env: input.env,
 		userId: ownerId,
+		connectTarget: await readIntegrationConnectTarget({
+			db: input.env.APP_DB,
+			userId: ownerId,
+			name: canonicalIntegrationName(provider),
+		}),
 		deviceAuthorizationUrl,
 		tokenUrl,
 		apiBaseUrl: apiBaseUrl ?? null,
@@ -245,19 +270,7 @@ export async function pollIntegrationDeviceConnect(
 		userId: ownerId,
 		sessionId,
 	})
-	if (existing?.completion) {
-		return {
-			ok: true,
-			status: 'approved',
-			accessTokenSaved: true,
-			refreshTokenSaved: existing.completion.refreshTokenSaved,
-			allowedHosts: existing.completion.allowedHosts,
-			hostApprovalLinks: existing.completion.hostApprovalLinks,
-			integrationName: existing.completion.integrationName,
-			nextSteps: existing.completion
-				.nextSteps as DeviceConnectPollApproved['nextSteps'],
-		}
-	}
+	if (existing?.completion) return approvedReceipt(existing.completion)
 
 	const polled = await pollDeviceAuthorization({
 		env: input.env,
@@ -274,21 +287,7 @@ export async function pollIntegrationDeviceConnect(
 			userId: ownerId,
 			sessionId,
 		})
-		if (after?.completion) {
-			return {
-				ok: true,
-				status: 'approved',
-				accessTokenSaved: true,
-				refreshTokenSaved: after.completion.refreshTokenSaved,
-				allowedHosts: after.completion.allowedHosts,
-				hostApprovalLinks: after.completion.hostApprovalLinks,
-				integrationName: after.completion.integrationName,
-				nextSteps: after.completion
-					.nextSteps as DeviceConnectPollApproved['nextSteps'],
-			}
-		}
-		if (!polled.ok) return polled
-		return polled
+		return after?.completion ? approvedReceipt(after.completion) : polled
 	}
 
 	const platformApp = polled.session.platformAppSlug
@@ -329,6 +328,7 @@ export async function pollIntegrationDeviceConnect(
 			scopeSeparator: polled.session.scopeSeparator,
 			extraAuthorizeParams: polled.session.extraAuthorizeParams,
 			tokenRecord: polled.tokenPayload,
+			connectTarget: polled.session.connectTarget,
 			// A secret read from the saved app at start may be stale after a rotation.
 			clientSecret:
 				polled.session.clientSecretFromInput === true
@@ -337,6 +337,34 @@ export async function pollIntegrationDeviceConnect(
 			liveConnectionGuard: polled.session.liveConnectionGuard,
 		})
 	} catch (error) {
+		if (error instanceof IntegrationConnectConflictError) {
+			// Retrying a stale approved grant must not replace the newer login.
+			// Even a stale KV replica retains the original target snapshot.
+			try {
+				const latest = await loadDevicePendingSession({
+					env: input.env,
+					userId: ownerId,
+					sessionId,
+				})
+				if (latest?.completion) return approvedReceipt(latest.completion)
+				await consumeDevicePendingSession({
+					env: input.env,
+					userId: ownerId,
+					sessionId,
+				})
+			} catch (cleanupError) {
+				reportHandledError(
+					'poll-integration-device-connect-discard-conflict',
+					cleanupError,
+				)
+			}
+			return {
+				ok: false,
+				status: 'invalid_session',
+				error: error.message,
+				httpStatus: 409,
+			}
+		}
 		// Leave the approved session in KV so a retry poll can re-read tokens.
 		return {
 			ok: false,
@@ -357,10 +385,7 @@ export async function pollIntegrationDeviceConnect(
 			httpStatus: persisted.status,
 		}
 	}
-	const approved: DeviceConnectPollApproved = {
-		ok: true,
-		status: 'approved',
-		accessTokenSaved: true,
+	const completion = {
 		refreshTokenSaved: persisted.refreshTokenSaved,
 		allowedHosts: persisted.allowedHosts,
 		hostApprovalLinks: persisted.hostApprovalLinks,
@@ -373,13 +398,7 @@ export async function pollIntegrationDeviceConnect(
 			env: input.env,
 			userId: ownerId,
 			sessionId,
-			completion: {
-				refreshTokenSaved: approved.refreshTokenSaved,
-				allowedHosts: approved.allowedHosts,
-				hostApprovalLinks: approved.hostApprovalLinks,
-				integrationName: approved.integrationName,
-				nextSteps: approved.nextSteps,
-			},
+			completion,
 		})
 	} catch (error) {
 		reportHandledError(
@@ -388,5 +407,5 @@ export async function pollIntegrationDeviceConnect(
 		)
 		// The caller already has the approved result.
 	}
-	return approved
+	return approvedReceipt(completion)
 }

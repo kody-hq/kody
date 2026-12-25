@@ -1,0 +1,339 @@
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, test, vi } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+import {
+	persistConnectOauthTokens,
+	type PersistConnectOauthTokensInput,
+} from './connect-oauth-persist.ts'
+import {
+	IntegrationConnectConflictError,
+	resolveIntegrationAccessToken,
+	resolveIntegrationRefreshToken,
+} from './credentials.ts'
+import {
+	startIntegrationDeviceConnect,
+	pollIntegrationDeviceConnect,
+} from './device-connect.ts'
+import {
+	loadDevicePendingSession,
+	storeDevicePendingSession,
+} from './device-flow.ts'
+import { upsertPlatformOauthApp } from './platform-apps.ts'
+import { readIntegrationConnectTarget } from './repo.ts'
+import type * as Subscriptions from './package-subscriptions.ts'
+
+const emit = vi.hoisted(() => vi.fn(async () => []))
+vi.mock('./package-subscriptions.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof Subscriptions>()),
+	dispatchIntegrationAuthSucceededSubscriptionEvents: emit,
+}))
+afterEach(() => {
+	vi.unstubAllGlobals()
+	emit.mockClear()
+})
+
+function harness() {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
+	const env = {
+		APP_DB: db,
+		OAUTH_KV: createMemoryKvNamespace().kv,
+		AUDIT_DB: createAuditTestDb(),
+		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+	} as unknown as Env
+	const request = sessionRequestContext('test-person')
+	const mcpUser = {
+		userId: personIdFromStored('test-person'),
+		email: 'test@example.org',
+		displayName: 'Tester',
+	}
+	const name = 'test-mail'
+	const connection = { env, userId: request.org.id, name }
+	const input: PersistConnectOauthTokensInput = {
+		env,
+		request,
+		mcpUser,
+		provider: name,
+		platformApp: null,
+		tokenUrl: 'https://account.example.org/token',
+		apiBaseUrl: 'https://api.example.org',
+		authorizeUrl: 'https://account.example.org/authorize',
+		deviceAuthorizationUrl: null,
+		flow: 'confidential',
+		usePkce: true,
+		clientId: 'current-client',
+		clientSecret: 'test-current-secret',
+		tokenExchangeStyle: null,
+		allowedHosts: ['api.example.org', 'account.example.org'],
+		scopes: ['mail.read'],
+		scopeSeparator: ' ',
+		extraAuthorizeParams: {},
+		tokenRecord: {
+			access_token: 'current-access',
+			refresh_token: 'current-refresh',
+			scope: 'mail.read',
+		},
+	}
+	const snapshot = () => ({
+		apps: sqlite.prepare('SELECT * FROM user_oauth_apps ORDER BY slug').all(),
+		connections: sqlite
+			.prepare('SELECT * FROM user_integrations ORDER BY name')
+			.all(),
+	})
+	return { sqlite, db, input, connection, snapshot }
+}
+
+test('closing a preview at the write boundary leaves its existing connection and grant intact', async () => {
+	const { db, sqlite, input, connection, snapshot } = harness()
+	sqlite
+		.prepare(
+			"INSERT INTO orgs(id,slug,created_at,updated_at) VALUES (?,'trial',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		)
+		.run(connection.userId)
+	const platformApp = await upsertPlatformOauthApp({
+		db,
+		env: input.env,
+		app: {
+			slug: 'preview-mail',
+			clientId: input.clientId,
+			clientSecret: 'test-secret',
+			authorizeUrl: 'https://account.example.org/authorize',
+			tokenUrl: input.tokenUrl,
+			flow: 'confidential',
+			allowedScopes: ['mail.read', 'mail.write'],
+			visibility: 'draft',
+			preview: {
+				orgId: connection.userId,
+				expiresAt: new Date(Date.now() + 600_000).toISOString(),
+			},
+		},
+	})
+	await expect(
+		persistConnectOauthTokens({ ...input, platformApp }),
+	).resolves.toMatchObject({ ok: true })
+	const current = snapshot()
+	const batch = db.batch.bind(db)
+	vi.spyOn(db, 'batch').mockImplementationOnce((statements) => {
+		sqlite.exec(
+			'UPDATE platform_oauth_apps SET preview_org_id=NULL,preview_until=NULL',
+		)
+		return batch(statements)
+	})
+	await expect(
+		persistConnectOauthTokens({
+			...input,
+			platformApp,
+			scopes: ['mail.write'],
+			tokenRecord: { access_token: 'late-token', scope: 'mail.write' },
+		}),
+	).rejects.toThrow(IntegrationConnectConflictError)
+	expect(snapshot()).toEqual(current)
+	expect(emit).toHaveBeenCalledTimes(1)
+	expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+		'current-access',
+	)
+})
+
+test.each(['create', 'reconnect', 'change app'])(
+	'a delayed %s cannot change the winning settings, requested scopes or tokens',
+	async (operation) => {
+		const { input, connection, snapshot, db } = harness()
+		if (operation !== 'create')
+			await persistConnectOauthTokens({
+				...input,
+				tokenRecord: { access_token: 'first' },
+			})
+		const outdated = {
+			...input,
+			clientId: 'stale-client',
+			clientSecret: 'test-stale-secret',
+			tokenUrl: 'https://github.com/login/oauth/access_token',
+			authorizeUrl: 'https://github.com/login/oauth/authorize',
+			apiBaseUrl: 'https://api.github.com',
+			allowedHosts: ['github.com', 'api.github.com'],
+			scopes: ['repo'],
+			tokenRecord: { access_token: 'stale-access', scope: 'repo' },
+		}
+		const platformApp =
+			operation === 'change app'
+				? await upsertPlatformOauthApp({
+						db,
+						env: input.env,
+						app: {
+							slug: 'source-code',
+							clientId: outdated.clientId,
+							clientSecret: outdated.clientSecret,
+							tokenUrl: outdated.tokenUrl,
+							authorizeUrl: outdated.authorizeUrl,
+							flow: 'confidential',
+							allowedScopes: ['repo'],
+							visibility: 'published',
+						},
+					})
+				: null
+		let winner: ReturnType<typeof snapshot> | undefined
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				const result = await persistConnectOauthTokens(input)
+				if (!result.ok) throw new Error(result.error)
+				winner = snapshot()
+				return new Response(null, { headers: { 'X-OAuth-Scopes': 'repo' } })
+			}),
+		)
+		emit.mockClear()
+		await expect(
+			persistConnectOauthTokens({ ...outdated, platformApp }),
+		).rejects.toThrow(IntegrationConnectConflictError)
+		expect(winner).toBeDefined()
+		expect(snapshot()).toEqual(winner)
+		expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+			'current-access',
+		)
+		expect(await resolveIntegrationRefreshToken(connection)).toBe(
+			'current-refresh',
+		)
+		expect(emit).toHaveBeenCalledTimes(1)
+	},
+)
+
+test('a failed token write rolls back the whole sign-in, including the new app', async () => {
+	const { sqlite, input, snapshot } = harness()
+	sqlite.exec(
+		"CREATE TRIGGER stop_tokens BEFORE UPDATE OF access_token_encrypted ON user_integrations BEGIN SELECT RAISE(ABORT,'token write interrupted'); END;",
+	)
+	await expect(persistConnectOauthTokens(input)).rejects.toThrow(
+		'token write interrupted',
+	)
+	expect(snapshot()).toEqual({ apps: [], connections: [] })
+	expect(emit).not.toHaveBeenCalled()
+	sqlite.exec('DROP TRIGGER stop_tokens')
+	await expect(persistConnectOauthTokens(input)).resolves.toMatchObject({
+		ok: true,
+		scopeGrant: { granted: ['mail.read'] },
+	})
+	expect(snapshot().apps).toHaveLength(1)
+	expect(snapshot().connections).toHaveLength(1)
+})
+
+async function prepareDevice(input: PersistConnectOauthTokensInput) {
+	const { env, request, mcpUser } = input
+	const started = await startIntegrationDeviceConnect({
+		...input,
+		deviceAuthorizationUrl: 'https://account.example.org/device',
+		fetchImpl: async () =>
+			Response.json({
+				device_code: 'fake-device',
+				user_code: 'TEST-1234',
+				verification_uri: 'https://account.example.org/verify',
+				expires_in: 600,
+				interval: 2,
+			}),
+	})
+	if (!started.ok) throw new Error(started.error)
+	const handle = {
+		env,
+		userId: request.org.id,
+		sessionId: started.sessionId,
+	}
+	const session = await loadDevicePendingSession(handle)
+	if (!session) throw new Error('Missing test session')
+	const approved = {
+		...session,
+		approvedTokenPayload: { access_token: 'late-token', scope: 'old' },
+	}
+	const fetchImpl = vi.fn(async () => new Response(null, { status: 500 }))
+	const poll = () =>
+		pollIntegrationDeviceConnect({
+			env,
+			request,
+			mcpUser,
+			sessionId: started.sessionId,
+			fetchImpl,
+		})
+	return { poll, approved, handle, fetchImpl }
+}
+
+test('a stale device approval is terminal even if the old KV entry is observed again', async () => {
+	const { db, input, connection, snapshot } = harness()
+	await persistConnectOauthTokens(input)
+	const before = await readIntegrationConnectTarget({
+		db,
+		userId: connection.userId,
+		name: connection.name,
+	})
+	const { poll, approved, handle, fetchImpl } = await prepareDevice(input)
+	expect(approved.connectTarget).toEqual(before)
+	await persistConnectOauthTokens({
+		...input,
+		tokenRecord: { access_token: 'newer', scope: 'mail.read' },
+	})
+	const current = snapshot()
+	for (let i = 0; i < 2; i++) {
+		await storeDevicePendingSession({ ...handle, session: approved })
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			httpStatus: 409,
+		})
+		expect(await loadDevicePendingSession(handle)).toBeNull()
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			httpStatus: 404,
+		})
+		expect(snapshot()).toEqual(current)
+	}
+	expect(fetchImpl).not.toHaveBeenCalled()
+})
+
+test('an interrupted device save retries the approval once and replays only its receipt', async () => {
+	const { sqlite, input, connection, snapshot } = harness()
+	const { poll, approved, handle, fetchImpl } = await prepareDevice({
+		...input,
+		authorizeUrl: null,
+	})
+	expect(approved.connectTarget).toBeNull()
+	await storeDevicePendingSession({ ...handle, session: approved })
+	sqlite.exec(
+		"CREATE TRIGGER stop_tokens BEFORE UPDATE OF access_token_encrypted ON user_integrations BEGIN SELECT RAISE(ABORT,'token write interrupted'); END;",
+	)
+	await expect(poll()).resolves.toMatchObject({
+		status: 'persist_failed',
+		httpStatus: 500,
+	})
+	expect(snapshot()).toEqual({ apps: [], connections: [] })
+	expect(
+		(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+	).toEqual(approved.approvedTokenPayload)
+	sqlite.exec('DROP TRIGGER stop_tokens')
+	const saved = await poll()
+	expect(saved).toMatchObject({
+		status: 'approved',
+		accessTokenSaved: true,
+		integrationName: connection.name,
+	})
+	expect(JSON.stringify(saved)).not.toContain('late-token')
+	expect(await loadDevicePendingSession(handle)).toMatchObject({
+		deviceCode: '',
+		clientSecret: null,
+		approvedTokenPayload: null,
+		completion: { integrationName: connection.name },
+	})
+	const after = snapshot()
+	expect(after.connections[0]).toMatchObject({
+		scopes_json: JSON.stringify(input.scopes),
+		granted_scopes_json: JSON.stringify(['old']),
+	})
+	await expect(poll()).resolves.toEqual(saved)
+	expect(snapshot()).toEqual(after)
+	expect((await resolveIntegrationAccessToken(connection))?.accessToken).toBe(
+		'late-token',
+	)
+	expect(emit).toHaveBeenCalledTimes(1)
+	expect(fetchImpl).not.toHaveBeenCalled()
+})
