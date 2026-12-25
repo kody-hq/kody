@@ -19,7 +19,10 @@ import {
 	isEntitlementLimitError,
 } from './entitlements/errors.ts'
 import { isIntegrationTokenRefreshCallerMessage } from './integrations/token-refresh-caller-error.ts'
-import { isMcpCallerError } from './errors/caller-error.ts'
+import {
+	isMcpCallerError,
+	isMcpCallerErrorName,
+} from './errors/caller-error.ts'
 import {
 	isArtifactsGitTransientErrorMessage,
 	isArtifactsGitTransientRemapError,
@@ -405,8 +408,9 @@ function isMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 		return true
 	}
 	return (
-		event.exception?.values?.some((value) => value.type === 'McpCallerError') ??
-		false
+		event.exception?.values?.some((value) =>
+			isMcpCallerErrorName(value.type),
+		) ?? false
 	)
 }
 
