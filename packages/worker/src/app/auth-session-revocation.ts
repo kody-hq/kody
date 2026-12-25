@@ -7,6 +7,7 @@
  */
 import {
 	createAuthCookie,
+	createAuthSessionId,
 	destroyAuthCookie,
 	isSecureRequest,
 	readParsedAuthSession,
@@ -14,6 +15,13 @@ import {
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
+import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
+import {
+	readAccountChangeAttempt,
+	readBackgroundAccounts,
+	writeAccountChangeAttempt,
+	writeAccountSwitchMarker,
+} from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 
 const revokedAuthSessionLookupSql =
@@ -34,7 +42,9 @@ export function prepareRevokedAuthSessionLookup(
 	if (input.activationId) {
 		return db
 			.prepare(
-				'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id IN (?, ?) LIMIT 1',
+				`SELECT 1 AS revoked, session_id LIKE 'activation:%' AS activation
+				 FROM revoked_auth_sessions WHERE person_id = ? AND session_id IN (?, ?)
+				 ORDER BY activation DESC LIMIT 1`,
 			)
 			.bind(input.personId, input.sessionId, activationKey(input.activationId))
 	}
@@ -55,18 +65,69 @@ export async function isAuthSessionRevoked(
 	)
 }
 
+async function accountChangeSource(
+	request: Request,
+	env: Env,
+	includePicker: boolean,
+) {
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const parsed = await readParsedAuthSession(request)
+	let personId: string
+	let source: string
+	if (parsed?.sessionId) {
+		personId = parsed.session.stableUserId
+		source = activationKey(parsed.activationId ?? parsed.sessionId)
+	} else {
+		if (!includePicker) return null
+		// A signed-out browser can still choose between saved accounts. Both
+		// tabs carry the same signed list, regardless of which row they choose.
+		const saved = await readBackgroundAccounts(request, env.COOKIE_SECRET)
+		if (!saved[0]) return null
+		personId = saved[0].stableUserId
+		source = 'picker:' + (await sha256Base64Url(JSON.stringify(saved)))
+	}
+	const sessionId = await readAccountChangeAttempt(
+		request,
+		env.COOKIE_SECRET,
+		source,
+	)
+	return { personId, source, sessionId }
+}
+
+/** Called only when displaying the sign-in page without a live account. */
+export async function retryInterruptedAccountChange(
+	request: Request,
+	env: Env,
+) {
+	const key = await accountChangeSource(request, env, true)
+	if (!key || !(await isAuthSessionRevoked(env.APP_DB, key))) return
+	return writeAccountChangeAttempt(
+		request,
+		env.COOKIE_SECRET,
+		key.source,
+		key.sessionId,
+	)
+}
+
 /**
- * Only the first switch from an activation may publish replacement cookies.
- * Two tabs can both pass the actor check before either response reaches the
- * browser. Claiming the unique revocation row orders them on the primary.
+ * Only one transition may publish replacement cookies. A sign-out must also
+ * revoke the requested sign-ins in the very same write, or remain retryable.
  */
 export async function endBrowserAccountActivation(
 	request: Request,
 	env: Env,
+	options: {
+		includePicker?: boolean
+		signOut?: ReadonlyArray<{ personId: string; sessionId: string }>
+	} = {},
 ): Promise<'absent' | 'ended' | 'stale'> {
-	setAuthSessionSecret(env.COOKIE_SECRET)
-	const parsed = await readParsedAuthSession(request)
-	if (!parsed?.sessionId) return 'absent'
+	const key = await accountChangeSource(
+		request,
+		env,
+		options.includePicker === true,
+	)
+	if (!key) return 'absent'
+	const entries = [key, ...(options.signOut ?? [])]
 	const now = Date.now()
 	const db = env.APP_DB
 	const [, claim] = await db.batch([
@@ -75,22 +136,24 @@ export async function endBrowserAccountActivation(
 			.bind(now),
 		db
 			.prepare(
-				`INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at)
-			 VALUES (?, ?, ?) ON CONFLICT (person_id, session_id) DO NOTHING`,
+				`WITH entries(person_id, session_id) AS (VALUES ${entries.map(() => '(?, ?)').join(', ')})
+				 INSERT OR REPLACE INTO revoked_auth_sessions (person_id, session_id, expires_at)
+				 SELECT person_id, session_id, ? FROM entries
+				 WHERE NOT EXISTS (SELECT 1 FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?)`,
 			)
 			.bind(
-				parsed.session.stableUserId,
-				activationKey(parsed.activationId ?? parsed.sessionId),
+				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
 				now + rememberedSessionMaxAgeMs,
+				key.personId,
+				key.sessionId,
 			),
 	])
-	return claim!.meta.changes === 1 ? 'ended' : 'stale'
+	return claim!.meta.changes > 0 ? 'ended' : 'stale'
 }
 
 /** The old cookie will be gone by the time the new account completes verification. */
 export async function clearBrowserSessionForLogin(request: Request, env: Env) {
-	if ((await endBrowserAccountActivation(request, env)) === 'stale') return null
-	return destroyAuthCookie(isSecureRequest(request))
+	return publishBrowserSession(request, env, null)
 }
 
 /** A fresh sign-in replaces a visit. A remember-me renewal keeps it. */
@@ -100,8 +163,31 @@ export async function replaceBrowserSession(
 	session: AuthSession,
 	issuedAt?: number,
 ) {
-	if ((await endBrowserAccountActivation(request, env)) === 'stale') return null
-	return createAuthCookie(session, isSecureRequest(request), issuedAt)
+	return publishBrowserSession(request, env, session, issuedAt)
+}
+
+/** A plain form or a provider redirect has no client handler to alert other tabs. */
+async function publishBrowserSession(
+	request: Request,
+	env: Env,
+	session: AuthSession | null,
+	issuedAt?: number,
+) {
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const secure = isSecureRequest(request)
+	const sessionId = session ? createAuthSessionId() : null
+	const cookies = [
+		session && sessionId
+			? await createAuthCookie(session, secure, issuedAt, sessionId)
+			: await destroyAuthCookie(secure),
+	]
+	const previous = await endBrowserAccountActivation(request, env)
+	if (previous === 'stale') return null
+	if (previous === 'ended')
+		cookies.push(
+			await writeAccountSwitchMarker(request, env.COOKIE_SECRET, sessionId),
+		)
+	return cookies
 }
 
 export async function revokeAuthSessions(

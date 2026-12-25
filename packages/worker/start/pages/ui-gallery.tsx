@@ -19,6 +19,7 @@ import {
 	AccountsPicker,
 } from '../components/account-picker.tsx'
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
+import { RestartAccountAdd } from '../components/restart-account-add.tsx'
 import { BackLink } from '../components/back-link.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
@@ -625,6 +626,28 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'install-app',
 		title: 'Install package app',
 		render: () => <InstallAppDemo />,
+	},
+	{
+		id: 'restart-account-add',
+		title: 'Resume adding an account',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Sign-in expired">
+					<RestartAccountAdd visible disabled={false} onClick={() => {}} />
+				</GalleryRow>
+				<GalleryRow label="Account created, restored or claimed">
+					<RestartAccountAdd
+						visible
+						completed
+						disabled={false}
+						onClick={() => {}}
+					/>
+				</GalleryRow>
+				<GalleryRow label="Sign-in pending">
+					<RestartAccountAdd visible completed disabled onClick={() => {}} />
+				</GalleryRow>
+			</Stack>
+		),
 	},
 	{
 		id: 'account-switcher',

@@ -4,8 +4,6 @@ import {
 	type AccountPickerRow,
 } from '#universal/account-switching.ts'
 import {
-	createAuthCookie,
-	createAuthSessionId,
 	destroyAuthCookie,
 	getAuthSessionExpiresAtMs,
 	getAuthSessionId,
@@ -19,7 +17,7 @@ import {
 	browserAccountChangedMessage,
 	endBrowserAccountActivation,
 	isAuthSessionRevoked,
-	revokeAuthSessions,
+	replaceBrowserSession,
 } from '#app/auth-session-revocation.ts'
 import {
 	clearAddAccountIntent,
@@ -266,7 +264,11 @@ async function publishBrowserAccountSwitch(
 		),
 		await clearAddAccountIntent(request, env.COOKIE_SECRET),
 	]
-	if ((await endBrowserAccountActivation(request, env)) === 'stale')
+	if (
+		(await endBrowserAccountActivation(request, env, {
+			includePicker: true,
+		})) === 'stale'
+	)
 		return 'stale'
 	return cookies
 }
@@ -360,12 +362,13 @@ export async function signOutBrowserAccount(
 	const background = all ? [] : stored
 	// Signing out can promote a saved account. It competes with any other
 	// switch in this browser for the right to publish replacement cookies.
-	if ((await endBrowserAccountActivation(request, env)) === 'stale')
-		throw new Error(browserAccountChangedMessage)
-	await revokeAuthSessions(
-		env.APP_DB,
-		[...(current ? [current] : []), ...(all ? stored : [])].map(sessionKey),
-	)
+	const result = await endBrowserAccountActivation(request, env, {
+		includePicker: true,
+		signOut: [...(current ? [current] : []), ...(all ? stored : [])].map(
+			sessionKey,
+		),
+	})
+	if (result === 'stale') throw new Error(browserAccountChangedMessage)
 	const users = await loadAccountUsers(env, background)
 	const remaining = background
 		.filter(
@@ -485,11 +488,7 @@ export async function issueBrowserSession(
 	options: { issuedAt?: number; ignoreAddIntent?: boolean } = {},
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const secure = isSecureRequest(request)
-	const sessionId = createAuthSessionId()
-	const cookies = [
-		await createAuthCookie(session, secure, options.issuedAt, sessionId),
-	]
+	const cookies: Array<string> = []
 	const state = options.ignoreAddIntent
 		? 'absent'
 		: await browserAccountAddState(request, env)
@@ -523,15 +522,13 @@ export async function issueBrowserSession(
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		)
 	}
-	const activation = await endBrowserAccountActivation(request, env)
-	if (activation === 'stale') {
+	const replacement = await replaceBrowserSession(
+		request,
+		env,
+		session,
+		options.issuedAt,
+	)
+	if (!replacement)
 		throw new BrowserAccountAddError(browserAccountChangedMessage)
-	}
-	if (activation === 'ended' && state === 'absent') {
-		// A plain form post has no client handler to notify other app tabs.
-		cookies.push(
-			await writeAccountSwitchMarker(request, env.COOKIE_SECRET, sessionId),
-		)
-	}
-	return cookies
+	return [...replacement, ...cookies]
 }

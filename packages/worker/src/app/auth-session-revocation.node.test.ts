@@ -10,8 +10,10 @@ import {
 } from '#app/auth-session.ts'
 import {
 	endBrowserAccountActivation,
+	retryInterruptedAccountChange,
 	revokeRequestAuthSession,
 } from '#app/auth-session-revocation.ts'
+import { createSessionHandler } from '#app/handlers/session.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import {
 	allowReplicaReads,
@@ -90,8 +92,29 @@ test('a lost switch response cannot leave an inactive cookie signed in or renew 
 	await endBrowserAccountActivation(requestWith(original), env)
 
 	// The switch response and the message to other tabs never arrive.
-	expect(await isSignedIn(original)).toBe(false)
-	expect(await isSignedIn(renewed)).toBe(false)
+	for (const cookie of [original, renewed]) {
+		const late = await loadResolvedRequestAuth(requestWith(cookie), env)
+		expect(late.user).toBeNull()
+		expect(late.setCookie).toBeUndefined()
+		const response = await createSessionHandler(env)({
+			request: requestWith(cookie),
+		})
+		expect(await response.json()).toEqual({ ok: false })
+		expect(response.headers.has('Set-Cookie')).toBe(false)
+	}
+	// Only a sign-in page opened after the interruption offers a fresh attempt.
+	expect(await endBrowserAccountActivation(requestWith(original), env)).toBe(
+		'stale',
+	)
+	const retry = await retryInterruptedAccountChange(requestWith(original), env)
+	expect(retry).toBeTruthy()
+	const retryRequest = () =>
+		new Request('https://example.com/login', {
+			headers: { Cookie: original.split(';')[0] + '; ' + retry!.split(';')[0] },
+		})
+	expect((await loadResolvedRequestAuth(retryRequest(), env)).user).toBeNull()
+	expect(await endBrowserAccountActivation(retryRequest(), env)).toBe('ended')
+	expect(await endBrowserAccountActivation(retryRequest(), env)).toBe('stale')
 	// An explicit selection from the saved accounts still starts a new visit.
 	expect(await isSignedIn(await restoreAuthCookie(account, true))).toBe(true)
 })

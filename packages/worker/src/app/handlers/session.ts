@@ -1,9 +1,5 @@
 import { jsonResponse } from '#worker/json-response.ts'
-import {
-	destroyAuthCookie,
-	isSecureRequest,
-	readAuthSessionResult,
-} from '#app/auth-session.ts'
+import { readAuthSessionResult } from '#app/auth-session.ts'
 import { loadSessionInfo } from '#app/session-info.ts'
 import { loadBrowserAccountPicker } from '#app/browser-account-switch.ts'
 
@@ -24,11 +20,9 @@ export function createSessionHandler(env: Env) {
 			return jsonResponse(
 				{ ok: false },
 				{
-					headers: {
-						'Set-Cookie':
-							loaded.setCookie ??
-							(await destroyAuthCookie(isSecureRequest(request))),
-					},
+					headers: loaded.setCookie
+						? { 'Set-Cookie': loaded.setCookie }
+						: undefined,
 				},
 			)
 		}

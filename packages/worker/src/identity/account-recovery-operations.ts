@@ -19,8 +19,8 @@ import {
 	type AccountRecoverySession,
 } from '#app/account-recovery-session.ts'
 import { isSecureRequest } from '#app/auth-session.ts'
+import { completedAccountSignInPath } from '#universal/auth-form-errors.ts'
 import {
-	browserAccountChangedMessage,
 	clearBrowserSessionForLogin,
 	replaceBrowserSession,
 } from '#app/auth-session-revocation.ts'
@@ -163,7 +163,7 @@ export async function startAccountRecovery(input: {
 			},
 			secure,
 		),
-		clearSession,
+		...clearSession,
 	]
 }
 
@@ -348,21 +348,20 @@ export async function restoreDeletedAccount(input: {
 			{ headers },
 		)
 	}
-	const cookie = await replaceBrowserSession(request, env, {
+	const cookies = await replaceBrowserSession(request, env, {
 		stableUserId,
 		email: account.email,
 		rememberMe: session.rememberMe,
 	})
-	if (!cookie)
+	if (!cookies)
 		return authOperationResult(
 			{
-				ok: false as const,
-				code: 'restore_failed' as const,
-				error: browserAccountChangedMessage,
+				ok: true as const,
+				redirectTo: completedAccountSignInPath('account_restored_sign_in'),
 			},
-			{ status: 409, headers },
+			{ headers },
 		)
-	headers.append('Set-Cookie', cookie)
+	for (const cookie of cookies) headers.append('Set-Cookie', cookie)
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	return authOperationResult(
 		{ ok: true as const, redirectTo: routes.account.href() },

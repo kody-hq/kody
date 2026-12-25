@@ -209,6 +209,93 @@ test('caps the picker at five accounts and switches from the mobile menu', async
 	).toBeVisible()
 })
 
+test('a completed account change offers sign-in and keeps the current account', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const current = await seedE2eUser({ username: 'current-' + Date.now() })
+	await login({ ...current, mode: 'login' })
+	const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+	const resume = page.getByRole('button', { name: 'Continue to sign in' })
+	for (const [code, message] of [
+		['account_created_sign_in', 'Your account was created.'],
+		['account_restored_sign_in', 'Your account was restored.'],
+		['account_claimed_sign_in', 'You claimed your account.'],
+	] as const) {
+		await page.goto('/login?intent=add-account&formError=' + code)
+		await waitForClientHydration(page)
+		await expect(page.getByText(message, { exact: false })).toBeVisible()
+		await expect(page.getByRole('alert')).toHaveCount(0)
+		await expect(signIn).toHaveCount(0)
+		await expect(page.getByLabel('Email')).toHaveCount(0)
+		await expect(resume).toBeEnabled()
+	}
+	await page.getByRole('button', { name: 'Cancel' }).click()
+	await expect(page.getByTestId('account-username')).toContainText(
+		current.username,
+	)
+	await page.goto(
+		'/login?intent=add-account&formError=account_restored_sign_in',
+	)
+	await waitForClientHydration(page)
+	await resume.click()
+	await expect(signIn).toBeEnabled()
+	await expect(resume).toBeHidden()
+	await page.goto('/account')
+	await expect(page.getByTestId('account-username')).toContainText(
+		current.username,
+	)
+	await page.context().clearCookies()
+	await page.goto('/login?intent=add-account&formError=account_claimed_sign_in')
+	await waitForClientHydration(page)
+	await expect(
+		page.getByText('You claimed your account. Sign in to use it.'),
+	).toBeVisible()
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(signIn).toBeEnabled()
+	await expect(resume).toHaveCount(0)
+})
+
+test('a lost account change response lets the next sign-in recover without deleting the new account', async ({
+	page,
+	browser,
+	seedE2eUser,
+	login,
+}) => {
+	const first = await seedE2eUser({ username: 'interrupted-' + Date.now() })
+	const second = await seedE2eUser({ username: 'replacement-' + Date.now() })
+	await login({ ...first, mode: 'login' })
+	await page.goto('/account')
+	// Complete the server-side change but keep its response out of the
+	// original browser. That browser still holds the retired visit.
+	const other = await browser.newContext({
+		storageState: await page.context().storageState(),
+	})
+	try {
+		const origin = new URL(page.url()).origin
+		const response = await other.request.post(origin + '/login', {
+			form: { email: second.email, password: second.password },
+			headers: { Origin: origin },
+			maxRedirects: 0,
+		})
+		expect(response.status()).toBe(303)
+		const late = await page.request.get('/session')
+		expect(await late.json()).toMatchObject({ ok: false })
+		expect(late.headers()['set-cookie'] ?? '').not.toContain('kody_session=')
+		await page.goto('/login?redirectTo=/account')
+		await waitForClientHydration(page)
+		await page.getByLabel('Email').fill(first.email)
+		await page.getByLabel('Password', { exact: true }).fill(first.password)
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+		await expect(page.getByTestId('account-username')).toContainText(
+			first.username,
+		)
+	} finally {
+		await other.close()
+	}
+})
+
 test('continues as a background account after the active session disappears', async ({
 	page,
 	seedE2eUser,

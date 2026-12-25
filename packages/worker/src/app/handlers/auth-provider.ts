@@ -408,7 +408,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				if (!adding) {
 					const clear = await clearBrowserSessionForLogin(request, env)
 					if (!clear) return fail('state-mismatch', 'browser_account_changed')
-					cookies.push(clear)
+					cookies.push(...clear)
 				}
 				cookies.push(clearStateCookie)
 				if (options.clearReferralCookie) {

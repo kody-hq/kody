@@ -220,6 +220,48 @@ test('a stale login page keeps the current account until a new sign-in replaces 
 	}
 })
 
+test('a plain login closes the previous app while the new account waits for verification', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const first = await seedE2eUser({ username: 'apps-active-' + id })
+	const second = await seedE2eUser({ username: 'apps-verify-' + id })
+	executeE2eD1Command(`INSERT INTO verifications (type, target, secret, algorithm, digits, period, char_set)
+		SELECT '2fa', CAST(id AS TEXT), 'TESTSECRET', 'SHA-1', 6, 30, '0123456789'
+		FROM users WHERE stable_user_id = '${seedStableUserIdFromEmail(second.email)}'`)
+	await login({ ...first, mode: 'login' })
+	const grid = await hostedApps(page, first.username)
+	await page
+		.getByRole('navigation', { name: 'Workspace sections' })
+		.getByRole('link', { name: 'Apps', exact: true })
+		.click()
+	await grid.getByRole('link', { name: 'Notes' }).click()
+	await page
+		.frameLocator('main iframe:visible')
+		.getByLabel('Draft')
+		.fill('Private notes')
+	const frame = page
+		.frames()
+		.find((frame) => frame.url().includes('__kody_embed=1'))!
+	const other = await page.context().newPage()
+	try {
+		const response = await other.request.post('/login', {
+			form: { email: second.email, password: second.password },
+			headers: { Origin: new URL(page.url()).origin },
+			maxRedirects: 0,
+		})
+		expect(response.status()).toBe(303)
+		expect(response.headers().location).toBe('/verify')
+		await other.goto('/verify')
+		await expect(other.getByLabel('Verification code')).toBeVisible()
+		await expect.poll(() => frame.isDetached()).toBe(true)
+	} finally {
+		await other.close()
+	}
+})
+
 test('signing out in another tab closes both active and hidden apps before the next account signs in', async ({
 	page,
 	login,

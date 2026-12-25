@@ -413,6 +413,18 @@ their last room cursor with `chatRead` and `chatStreamRead`. Restoring the
 Workers does not replay acknowledged notices. Reconcile missed requests against
 existing replies before taking action.
 
+### (g) The target predates account visits
+
+Keep the current sign-in checks when rolling back the embedded app viewer. Older
+Workers check only the sign-in ID in `revoked_auth_sessions`. They can accept an
+unexpired cookie from a visit that ended when the person switched accounts. They
+still reject revoked sign-ins and v3 app handoffs.
+
+Use Path B to revert the viewer while preserving the active visit check in
+`request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
+Check that a visit from before an account switch stays signed out and a saved
+account can still start a fresh visit.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.

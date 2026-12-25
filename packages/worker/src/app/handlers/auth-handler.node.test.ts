@@ -4,8 +4,14 @@ import {
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
-import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
-import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
+import {
+	endBrowserAccountActivation,
+	isAuthSessionRevoked,
+} from '#app/auth-session-revocation.ts'
+import {
+	readAccountSwitchMarker,
+	writeAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
 import {
 	createAppEnv,
 	createMigratedDb,
@@ -657,69 +663,81 @@ test.each([true, false, undefined, 'true'])(
 	},
 )
 
-test('a completed signup directs the user to sign in if its add intent expires', async () => {
-	const { sqlite, db } = createMigratedDb()
-	const env = createAppEnv(db, { COOKIE_SECRET: testCookieSecret })
-	const activeEmail = 'active-signup@example.test'
-	const stableUserId = testStableUserIdFromEmail(activeEmail)
-	await seedUser(sqlite, {
-		id: 1,
-		email: activeEmail,
-		username: 'active-signup',
-		emailVerified: true,
-	})
-	const url = 'http://example.com/auth'
-	const active = getCookiePair(
-		await createAuthCookie(
-			{ email: activeEmail, stableUserId, rememberMe: false },
-			false,
-		),
-	)
-	const intent = getCookiePair(
-		await writeAddAccountIntent(
-			new Request(url, { headers: { Cookie: active } }),
-			testCookieSecret,
-			stableUserId,
-		),
-	)
-	const now = Date.now()
-	const clock = vi.spyOn(Date, 'now')
-	lifecycleMocks.scheduleUserCreatedEvent.mockImplementationOnce(() => {
-		clock.mockReturnValue(now + 11 * 60_000)
-	})
-	try {
-		const email = 'new-signup@example.com'
-		const response = await createAuthHandler(env)({
-			request: new Request(url, {
-				method: 'POST',
-				headers: { Cookie: `${active}; ${intent}` },
-				body: JSON.stringify({
-					email,
-					password: 'password123',
-					username: 'violet-garden',
-					mode: 'signup',
-					addAccount: true,
-				}),
-			}),
+test.each(['add intent expires', 'ordinary account changes'])(
+	'completed signup offers sign-in if the %s',
+	async (scenario) => {
+		const { sqlite, db } = createMigratedDb()
+		const env = createAppEnv(db, { COOKIE_SECRET: testCookieSecret })
+		const activeEmail = 'active-signup@example.test'
+		const stableUserId = testStableUserIdFromEmail(activeEmail)
+		await seedUser(sqlite, {
+			id: 1,
+			email: activeEmail,
+			username: 'active-signup',
+			emailVerified: true,
 		})
-		expect([response.status, await response.json()]).toEqual([
-			409,
-			expect.objectContaining({ code: 'account_created_sign_in' }),
-		])
-		const cookies = response.headers.getSetCookie()
-		expect(cookies).toContainEqual(
-			expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+		const url = 'http://example.com/auth'
+		const active = getCookiePair(
+			await createAuthCookie(
+				{ email: activeEmail, stableUserId, rememberMe: false },
+				false,
+			),
 		)
-		expect(cookies.some((cookie) => cookie.startsWith('kody_session='))).toBe(
-			false,
+		const intent = getCookiePair(
+			await writeAddAccountIntent(
+				new Request(url, { headers: { Cookie: active } }),
+				testCookieSecret,
+				stableUserId,
+			),
 		)
-		expect(
-			sqlite.prepare('SELECT email FROM users WHERE email = ?').get(email),
-		).toMatchObject({ email })
-	} finally {
-		clock.mockRestore()
-	}
-})
+		const now = Date.now()
+		const clock = vi.spyOn(Date, 'now')
+		const adding = scenario === 'add intent expires'
+		if (adding) {
+			lifecycleMocks.scheduleUserCreatedEvent.mockImplementationOnce(() => {
+				clock.mockReturnValue(now + 11 * 60_000)
+			})
+		} else {
+			await endBrowserAccountActivation(
+				new Request(url, { headers: { Cookie: active } }),
+				env,
+			)
+		}
+		try {
+			const email = 'new-signup@example.com'
+			const response = await createAuthHandler(env)({
+				request: new Request(url, {
+					method: 'POST',
+					headers: { Cookie: adding ? `${active}; ${intent}` : active },
+					body: JSON.stringify({
+						email,
+						password: 'password123',
+						username: 'violet-garden',
+						mode: 'signup',
+						addAccount: adding,
+					}),
+				}),
+			})
+			expect([response.status, await response.json()]).toEqual([
+				409,
+				expect.objectContaining({ code: 'account_created_sign_in' }),
+			])
+			const cookies = response.headers.getSetCookie()
+			if (adding)
+				expect(cookies).toContainEqual(
+					expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+				)
+			expect(cookies.some((cookie) => cookie.startsWith('kody_session='))).toBe(
+				false,
+			)
+			expect(
+				sqlite.prepare('SELECT email FROM users WHERE email = ?').get(email),
+			).toMatchObject({ email })
+		} finally {
+			clock.mockRestore()
+		}
+	},
+)
 
 test('password signup reads first-touch attribution from the kody_first_touch cookie and persists UTMs once', async () => {
 	const context = createAuthTestContext()
@@ -1032,6 +1050,25 @@ test.each(['password', 'challenge', 'add challenge', 'failed'])(
 		if (mode === 'password') expect(current).toMatch(/^kody_session=.+/)
 		else if (mode === 'challenge') expect(current).toContain('Max-Age=0')
 		else expect(current).toBeUndefined()
+		const marker = response.headers
+			.getSetCookie()
+			.find((cookie) => cookie.startsWith('kody_account_switch='))
+		if (mode === 'password' || mode === 'challenge') {
+			const next = new Request(url, {
+				headers: { Cookie: [current!, marker!].map(getCookiePair).join('; ') },
+			})
+			const nextSession = await readParsedAuthSession(next)
+			expect(
+				await readAccountSwitchMarker(
+					next,
+					testCookieSecret,
+					nextSession?.sessionId ?? null,
+				),
+			).toBeTruthy()
+			expect(
+				await readAccountSwitchMarker(next, testCookieSecret, sessionId),
+			).toBeNull()
+		} else expect(marker).toBeUndefined()
 		expect(
 			await isAuthSessionRevoked(db, {
 				personId,

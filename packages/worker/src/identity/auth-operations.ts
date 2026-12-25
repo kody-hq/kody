@@ -839,7 +839,7 @@ async function runWebsiteAuthentication({
 			userId: record.stableUserId,
 		})
 		const headers = new Headers()
-		let addEnded = false
+		let signInRequired = false
 		try {
 			for (const cookie of await issueSession({
 				stableUserId: record.stableUserId,
@@ -848,8 +848,8 @@ async function runWebsiteAuthentication({
 			}))
 				headers.append('Set-Cookie', cookie)
 		} catch (error) {
-			if (!adding || !(error instanceof BrowserAccountAddError)) throw error
-			addEnded = true
+			if (!(error instanceof BrowserAccountAddError)) throw error
+			signInRequired = true
 		}
 		headers.append(
 			'Set-Cookie',
@@ -859,7 +859,7 @@ async function runWebsiteAuthentication({
 			'Set-Cookie',
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
 		)
-		if (addEnded) {
+		if (signInRequired) {
 			return authOperationResult(
 				{
 					ok: false as const,
@@ -982,7 +982,7 @@ async function runWebsiteAuthentication({
 			const clear = await clearBrowserSessionForLogin(request, env)
 			if (!clear)
 				return authOperationResult({ error: browserAccountChangedMessage }, 409)
-			headers.append('Set-Cookie', clear)
+			for (const cookie of clear) headers.append('Set-Cookie', cookie)
 		}
 		return authOperationResult(
 			{ ok: true, mode: normalizedMode, requiresTwoFactor: true },

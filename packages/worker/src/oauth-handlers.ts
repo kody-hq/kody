@@ -1985,12 +1985,12 @@ async function completeGuestAuthorization(input: {
 		request,
 		env,
 	)
-	const setCookie = await replaceBrowserSession(request, env, {
+	const cookies = await replaceBrowserSession(request, env, {
 		stableUserId: userId,
 		email: created.email,
 		rememberMe: true,
 	})
-	if (!setCookie) return decisionError(browserAccountChangedMessage, 409)
+	if (!cookies) return decisionError(browserAccountChangedMessage, 409)
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
@@ -2016,7 +2016,7 @@ async function completeGuestAuthorization(input: {
 				clientName,
 			},
 		},
-		{ headers: createSetCookieHeaders([setCookie]) },
+		{ headers: createSetCookieHeaders(cookies) },
 	)
 }
 
@@ -2179,7 +2179,7 @@ export async function decideOAuthAuthorization({
 	const email = String(formData.get('email') ?? '').trim()
 	const password = String(formData.get('password') ?? '')
 	const normalizedEmail = email.toLowerCase()
-	let setCookie = authorizeSession.setCookie
+	let sessionCookies: Array<string | null> = [authorizeSession.setCookie]
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
 	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session
 	const hasFormCredentials = Boolean(email && password)
@@ -2316,7 +2316,10 @@ export async function decideOAuthAuthorization({
 				userId: stableUserId,
 				clientId: authRequest.clientId,
 			})
-			const headers = createSetCookieHeaders([verifyCookie, clearSessionCookie])
+			const headers = createSetCookieHeaders([
+				verifyCookie,
+				...clearSessionCookie,
+			])
 			return decisionResult(
 				{ ok: true, redirectTo, requiresTwoFactor: true },
 				{ headers },
@@ -2395,17 +2398,19 @@ export async function decideOAuthAuthorization({
 		)
 		approvedUserId = personIdFromStored(userRecord.stable_user_id)
 		if (session && approvedEmail !== sessionEmail) {
-			setCookie = await createAuthCookie(
-				{
-					stableUserId: session.stableUserId,
-					email: approvedEmail,
-					rememberMe: session.rememberMe,
-				},
-				isSecureRequest(request),
-				Date.now(),
-				authorizeSession.sessionId ?? undefined,
-				authorizeSession.activationId,
-			)
+			sessionCookies = [
+				await createAuthCookie(
+					{
+						stableUserId: session.stableUserId,
+						email: approvedEmail,
+						rememberMe: session.rememberMe,
+					},
+					isSecureRequest(request),
+					Date.now(),
+					authorizeSession.sessionId ?? undefined,
+					authorizeSession.activationId,
+				),
+			]
 		}
 	}
 
@@ -2440,22 +2445,23 @@ export async function decideOAuthAuthorization({
 			oauthEmailVerificationRequiredMessage,
 			403,
 			'email_verification_required',
-			createSetCookieHeaders([setCookie]),
+			createSetCookieHeaders(sessionCookies),
 		)
 	}
 
 	if (hasFormCredentials) {
-		setCookie = await replaceBrowserSession(request, env, {
+		const replacement = await replaceBrowserSession(request, env, {
 			stableUserId: approvedUserId,
 			email: approvedEmail,
 			rememberMe: false,
 		})
-		if (!setCookie) return decisionError(browserAccountChangedMessage, 409)
+		if (!replacement) return decisionError(browserAccountChangedMessage, 409)
+		sessionCookies = replacement
 		if (requiresOrgChoiceReload) {
 			const reloadTo = new URL(stripLoginFromAuthorizePrompt(authorizeUrl.href))
 			// This password sign-in satisfies max_age=0 for the consent round-trip.
 			if (oidcParams.maxAge === 0) reloadTo.searchParams.delete('max_age')
-			const cookieHeaders = createSetCookieHeaders([setCookie])
+			const cookieHeaders = createSetCookieHeaders(sessionCookies)
 			return decisionResult(
 				{ ok: true, redirectTo: reloadTo.href, requiresOrgChoice: true },
 				{ headers: cookieHeaders },
@@ -2582,7 +2588,7 @@ export async function decideOAuthAuthorization({
 						unavailableOAuthProfileMessage,
 						400,
 						'invalid_request',
-						createSetCookieHeaders([setCookie]),
+						createSetCookieHeaders(sessionCookies),
 					)
 				bindingFields = grantBindingFields({
 					orgId: org.orgId,
@@ -2598,7 +2604,7 @@ export async function decideOAuthAuthorization({
 						error.message,
 						400,
 						'invalid_request',
-						createSetCookieHeaders([setCookie]),
+						createSetCookieHeaders(sessionCookies),
 					)
 				}
 				const redirectTo = createOidcClientErrorRedirectUrl(
@@ -2609,17 +2615,16 @@ export async function decideOAuthAuthorization({
 					env,
 				)
 				if (redirectTo) {
-					return decisionResult({
-						ok: false,
-						error: error.message,
-						redirectTo,
-					})
+					return decisionResult(
+						{ ok: false, error: error.message, redirectTo },
+						{ headers: createSetCookieHeaders(sessionCookies) },
+					)
 				}
 				return decisionError(
 					error.message,
 					400,
 					'invalid_request',
-					createSetCookieHeaders([setCookie]),
+					createSetCookieHeaders(sessionCookies),
 				)
 			}
 			throw error
@@ -2682,11 +2687,16 @@ export async function decideOAuthAuthorization({
 		)
 		return decisionResult(
 			{ ok: true, redirectTo },
-			{ headers: createSetCookieHeaders([setCookie]) },
+			{ headers: createSetCookieHeaders(sessionCookies) },
 		)
 	}
 
-	return decisionError(resolvedScopes.error)
+	return decisionError(
+		resolvedScopes.error,
+		400,
+		'invalid_request',
+		createSetCookieHeaders(sessionCookies),
+	)
 }
 
 /**

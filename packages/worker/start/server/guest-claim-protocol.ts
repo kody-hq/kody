@@ -1,6 +1,7 @@
 import { getStartRequestEnv } from './request-env.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
+import { completedAccountSignInPath } from '#universal/auth-form-errors.ts'
 
 // Server route handlers for `/claim/<code>`. Kept apart from the loader so the
 // client build drops this module with `server.handlers`.
@@ -118,9 +119,12 @@ export async function handleGuestClaimPost({
 				requestIp: getRequestIp(request),
 			})
 			const headers = new Headers()
-			const sessionCookie =
-				result.mode === 'new' ? await loginAs(result.personId) : undefined
-			if (sessionCookie) headers.append('Set-Cookie', sessionCookie)
+			if (result.mode === 'new') {
+				const cookies = await loginAs(result.personId)
+				if (!cookies)
+					return seeOther(completedAccountSignInPath('account_claimed_sign_in'))
+				for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+			}
 			headers.append(
 				'Set-Cookie',
 				await claim.createGuestClaimDoneCookie({

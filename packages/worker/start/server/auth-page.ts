@@ -56,12 +56,20 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 				)
 			}
 		}
-		if (setCookie && intentCookie) {
-			setResponseHeader('Set-Cookie', [setCookie, intentCookie])
-		} else {
-			const cookie = setCookie ?? intentCookie
-			if (cookie) setResponseHeader('Set-Cookie', cookie)
+		const cookies = [setCookie, intentCookie].filter(
+			(value): value is string => !!value,
+		)
+		if (!user && !setCookie && request.headers.has('Cookie')) {
+			const { retryInterruptedAccountChange } =
+				await import('#app/auth-session-revocation.ts')
+			const retry = await retryInterruptedAccountChange(request, appEnv)
+			if (retry) cookies.push(retry)
 		}
+		if (cookies.length)
+			setResponseHeader(
+				'Set-Cookie',
+				cookies.length === 1 ? cookies[0]! : cookies,
+			)
 		if (user && !addExpectedActor)
 			throw redirect({
 				href: normalizeRedirectTo(data.redirectTo) ?? '/account',

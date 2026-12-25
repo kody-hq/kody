@@ -103,8 +103,8 @@ export const changePassword = createServerFn({ method: 'POST' })
 		const { setResponseHeader } = await import('@tanstack/react-start/server')
 		return withWebsiteMutation({}, async (context) => {
 			const result = await changeAccountPassword({ ...context, body: data })
-			if (result.sessionCookie)
-				setResponseHeader('Set-Cookie', result.sessionCookie)
+			if (result.sessionCookies)
+				setResponseHeader('Set-Cookie', result.sessionCookies)
 			if (result.retryAfter) setResponseHeader('Retry-After', result.retryAfter)
 			return result.payload
 		})

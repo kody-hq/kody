@@ -159,10 +159,55 @@ export async function clearAddAccountIntent(request: Request, secret: string) {
 
 const switchMarkerLifetimeSeconds = 45
 
+// A dropped response can leave a retired cookie in the browser. Only a new
+// visit to the sign-in page can start another attempt from that same state.
+// This cookie carries no account permissions and never replaces kody_session.
+export async function readAccountChangeAttempt(
+	request: Request,
+	secret: string,
+	source: string,
+) {
+	if (!cookieHeader(request).includes('kody_account_retry=')) return source
+	const value = readJson(
+		await browserCookie('kody_account_retry', request, secret).parse(
+			cookieHeader(request),
+		),
+	)
+	return value &&
+		typeof value === 'object' &&
+		'source' in value &&
+		value.source === source &&
+		'next' in value &&
+		typeof value.next === 'string' &&
+		'expiresAt' in value &&
+		typeof value.expiresAt === 'number' &&
+		value.expiresAt > Date.now()
+		? value.next
+		: source
+}
+
+export async function writeAccountChangeAttempt(
+	request: Request,
+	secret: string,
+	source: string,
+	previous: string,
+) {
+	// Concurrent sign-in pages must offer the same next attempt.
+	const next = 'retry:' + (await sha256Base64Url(previous))
+	return browserCookie('kody_account_retry', request, secret).serialize(
+		JSON.stringify({
+			source,
+			next,
+			expiresAt: Date.now() + intentLifetimeSeconds * 1000,
+		}),
+		{ maxAge: intentLifetimeSeconds },
+	)
+}
+
 export function writeAccountSwitchMarker(
 	request: Request,
 	secret: string,
-	sessionId: string,
+	sessionId: string | null,
 ) {
 	return browserCookie('kody_account_switch', request, secret).serialize(
 		JSON.stringify({
@@ -177,7 +222,7 @@ export function writeAccountSwitchMarker(
 export async function readAccountSwitchMarker(
 	request: Request,
 	secret: string,
-	sessionId: string,
+	sessionId: string | null,
 ) {
 	if (!hasAccountSwitchMarker(request)) return null
 	const value = readJson(

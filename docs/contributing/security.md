@@ -306,9 +306,13 @@ back starts a fresh visit. Only the first request to end a visit can replace it.
 A new sign-in also ends the previous visit, including when Kody clears the old
 session to wait for a second factor. Adding another account keeps the current
 one active until verification succeeds. If a switch response is lost, the stale
-cookie can no longer sign in or renew. The person can sign in again or select a
-saved account. Remember-me renewal preserves both IDs. Signing out revokes the
-whole sign-in.
+cookie can no longer sign in or renew. A delayed read never deletes the
+replacement cookie. The sign-in page offers a fresh attempt tied to the retired
+visit or saved account list. It grants no access on its own. The person must
+sign in again or select a saved account. Remember-me renewal preserves both IDs.
+Signing out ends the visit and revokes the requested sign-ins in one write. See
+the [rollback guidance](./rollback.md#g-the-target-predates-account-visits)
+before reverting these checks.
 
 Account changes notify other tabs to unload active and hidden frames. A sleeping
 tab that misses the notification cannot continue using the previous visit. A

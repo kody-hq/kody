@@ -32,7 +32,10 @@ import {
 import { buildOauthLoginErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { withAccountCreatedQuery } from '#universal/fathom-events.ts'
 import { getOauthLoginErrorMessage } from '#universal/oauth-login-errors.ts'
-import { authFormErrorMessage } from '#universal/auth-form-errors.ts'
+import {
+	authFormErrorMessage,
+	isCompletedAccountCode,
+} from '#universal/auth-form-errors.ts'
 import { packageAppDeviceSignInTarget } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
@@ -539,13 +542,17 @@ export function LoginPage({
 	const accountDeviceSignIn =
 		!isAdding && !isSignupMode(mode) && !deviceSignInTarget
 	const deviceSignIn = Boolean(deviceSignInTarget) || accountDeviceSignIn
-	const formErrorMessage =
+	const formError = searchParams.get('formError')
+	const formMessage =
 		!formErrorDismissed && !message && status === 'idle'
-			? authFormErrorMessage(searchParams.get('formError'), {
+			? authFormErrorMessage(formError, {
 					deviceSignIn,
 				})
 			: null
 	const isSignup = mode === 'signup'
+	const accountNotice =
+		!isSignup && isCompletedAccountCode(formError) ? formMessage : null
+	const formErrorMessage = accountNotice ? null : formMessage
 	const isSubmitting = status === 'submitting'
 	const title = addExpectedActor
 		? 'Add account'
@@ -563,11 +570,45 @@ export function LoginPage({
 	const submitBusyLabel = isSignup ? 'Creating account…' : 'Signing in…'
 	const showSocial = authProviders.length > 0
 
+	// Another tab changed accounts after this action succeeded. Ask before
+	// starting Add account for the person who is signed in now.
+	if (accountNotice && requiresRestart && addExpectedActor) {
+		return (
+			<AuthLayout
+				ref={trackLifecycle}
+				title={title}
+				description={accountNotice}
+				visitor="returning"
+			>
+				{restartError ? (
+					<p role="alert" data-tone="error" css={formMessageCss}>
+						{restartError}
+					</p>
+				) : null}
+				<RestartAccountAdd
+					visible
+					completed
+					disabled={!hydrated || restartPending}
+					onClick={() => void restartAdd()}
+				/>
+				<Button
+					type="button"
+					variant="secondary"
+					size="lg"
+					disabled={!hydrated || restartPending}
+					onClick={() => void leaveAdd()}
+				>
+					Cancel
+				</Button>
+			</AuthLayout>
+		)
+	}
+
 	return (
 		<AuthLayout
 			ref={trackLifecycle}
 			title={title}
-			description={description}
+			description={accountNotice ?? description}
 			visitor={isSignup ? 'new' : 'returning'}
 		>
 			{providerError ? (

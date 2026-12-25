@@ -3419,6 +3419,55 @@ test('website authorization binds org to the document query rather than the RPC 
 	expect(completion).not.toHaveBeenCalled()
 })
 
+test.each(['organization', 'scope'])(
+	'an inline login keeps its replacement session on an invalid %s',
+	async (failure) => {
+		const email = `inline-${crypto.randomUUID()}@example.test`
+		await seedWorkerUser(email)
+		const scope = failure === 'scope' ? 'unsupported' : 'profile'
+		const bindings = createEnv(
+			createHelpers({
+				parseAuthRequest: async () => ({ ...baseAuthRequest, scope: [scope] }),
+			}),
+			env.APP_DB,
+		)
+		const original = getCookiePair(await sessionCookie(email))
+		const request = formRequest(
+			{
+				...approveWithPassword,
+				email,
+				...(failure === 'organization' && { org: 'unavailable-team' }),
+			},
+			{ ...jsonAccept, Cookie: original },
+			'https://example.com/_serverFn/oauth',
+		)
+		const result = await decideOAuthAuthorization({
+			request,
+			env: bindings,
+			authorizeUrl: new URL(
+				exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope }),
+			),
+			formData: await request.clone().formData(),
+		})
+		expect(result.data.ok).toBe(false)
+		if (failure === 'organization') {
+			expect(result.data.error).toContain('Organization unavailable')
+			expect(new URL(result.data.redirectTo!).searchParams.get('error')).toBe(
+				'invalid_request',
+			)
+		} else expect(result.data.error).toContain('Unsupported scopes')
+		const cookies = result.headers.getSetCookie()
+		const replacement = cookies.find((cookie) =>
+			cookie.startsWith('__Host-kody_session='),
+		)
+		expect(replacement).toBeTruthy()
+		expect(getCookiePair(replacement!)).not.toEqual(original)
+		expect(cookies).toContainEqual(
+			expect.stringMatching(/^__Host-kody_account_switch=/),
+		)
+	},
+)
+
 test('native inline 2FA reconnect resumes authorize rather than the RPC transport', async () => {
 	const authorizeUrl = exampleOAuthUrl('authorize', {
 		...baseAuthorizeParams,

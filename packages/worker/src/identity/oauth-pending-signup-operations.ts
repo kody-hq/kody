@@ -249,7 +249,7 @@ async function finishOauthPendingSignup({
 				{ ok: false as const, error: browserAccountChangedMessage },
 				{ status: 409, headers },
 			)
-		appendCookies(headers, [verifyCookie, ...(clear ? [clear] : [])])
+		appendCookies(headers, [verifyCookie, ...(clear ?? [])])
 		appendCookies(headers, [
 			serializeReferralCookie({ code: null, secure }),
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),

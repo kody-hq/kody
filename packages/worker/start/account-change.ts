@@ -3,7 +3,7 @@ let browserChannel: BroadcastChannel | undefined
 
 type AccountChangeScope = 'all' | 'apps'
 
-function broadcastAccountChange(scope: AccountChangeScope = 'all') {
+export function broadcastAccountChange(scope: AccountChangeScope = 'all') {
 	if (browserChannel) {
 		browserChannel.postMessage(scope)
 	} else if (typeof BroadcastChannel !== 'undefined') {

@@ -103,17 +103,21 @@ function d1ResultRows<T>(result: D1Result<T> | undefined): Array<T> {
 	return result?.results ?? []
 }
 
+type SessionRevocation = { activation: number }
+
+type UserAndRoles = {
+	userRecord: AuthUserRow | null
+	roles: Array<RoleName>
+	permissions: Array<PermissionString>
+	revocation: SessionRevocation | null
+}
+
 async function loadUserAndRoles(
 	env: Env,
 	stableUserId: string,
 	sessionId: string,
 	activationId: string,
-): Promise<{
-	userRecord: AuthUserRow | null
-	roles: Array<RoleName>
-	permissions: Array<PermissionString>
-	sessionRevoked: boolean
-}> {
+): Promise<UserAndRoles> {
 	const revocationLookup = prepareRevokedAuthSessionLookup(env.APP_DB, {
 		personId: stableUserId,
 		sessionId,
@@ -124,16 +128,11 @@ async function loadUserAndRoles(
 	// It is awaited outside the batch's fallback: a failed read fails closed
 	// instead of discarding the user and role rows.
 	const primaryRevocation = readsD1Replica()
-		? runOnD1Primary(() => revocationLookup.first())
+		? runOnD1Primary(() => revocationLookup.first<SessionRevocation>())
 		: null
 	// Awaited below; this only stops an early rejection from going unhandled.
 	primaryRevocation?.catch(() => {})
-	let loaded: {
-		userRecord: AuthUserRow | null
-		roles: Array<RoleName>
-		permissions: Array<PermissionString>
-		revokedOnReplica: boolean
-	}
+	let loaded: UserAndRoles
 	try {
 		const [userResult, rolesResult, revokedResult] = await env.APP_DB.batch([
 			env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
@@ -142,9 +141,10 @@ async function loadUserAndRoles(
 		])
 		const userRecord =
 			d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ?? null
-		const revokedOnReplica = primaryRevocation
-			? false
-			: d1ResultRows(revokedResult).length > 0
+		const revocation =
+			d1ResultRows(
+				revokedResult as D1Result<SessionRevocation> | undefined,
+			)[0] ?? null
 		let roles: Array<RoleName> = []
 		let permissions: Array<PermissionString> = []
 		try {
@@ -154,7 +154,7 @@ async function loadUserAndRoles(
 		} catch (error) {
 			console.error('Failed to load roles for authenticated user:', error)
 		}
-		loaded = { userRecord, roles, permissions, revokedOnReplica }
+		loaded = { userRecord, roles, permissions, revocation }
 	} catch (error) {
 		console.error('Failed to load roles for authenticated user:', error)
 		const db = createDb(env.APP_DB)
@@ -168,24 +168,21 @@ async function loadUserAndRoles(
 				userRecord: null,
 				roles: [],
 				permissions: [],
-				sessionRevoked: false,
+				revocation: null,
 			}
 		}
 		// Fail closed: if the revocation read throws, the request errors.
 		const revoked = await (primaryRevocation ??
-			runOnD1Primary(() => revocationLookup.first()))
+			runOnD1Primary(() => revocationLookup.first<SessionRevocation>()))
 		return {
 			userRecord,
 			roles: [],
 			permissions: [],
-			sessionRevoked: revoked != null,
+			revocation: revoked,
 		}
 	}
-	const { revokedOnReplica, ...rest } = loaded
-	const sessionRevoked = primaryRevocation
-		? (await primaryRevocation) != null
-		: revokedOnReplica
-	return { ...rest, sessionRevoked }
+	if (primaryRevocation) loaded.revocation = await primaryRevocation
+	return loaded
 }
 
 async function resolveRequestAuth(
@@ -219,15 +216,18 @@ async function resolveRequestAuth(
 	// A dropped switch response can leave the old cookie in the browser.
 	// Do not renew it or start new work under an activation that has ended.
 	// The account picker checks the family alone and restores a fresh visit.
-	const { userRecord, roles, permissions, sessionRevoked } =
-		await loadUserAndRoles(
-			env,
-			session.stableUserId,
-			sessionId,
-			parsedSession.activationId ?? sessionId,
-		)
+	const { userRecord, roles, permissions, revocation } = await loadUserAndRoles(
+		env,
+		session.stableUserId,
+		sessionId,
+		parsedSession.activationId ?? sessionId,
+	)
 
-	if (!userRecord || userRecord.deleted_at || sessionRevoked) {
+	// A request sent just before a switch can arrive after its response.
+	// Expiring the shared cookie here would delete the new account's sign-in.
+	if (revocation?.activation)
+		return { sessionUserId: session.stableUserId, user: null }
+	if (!userRecord || userRecord.deleted_at || revocation) {
 		return {
 			sessionUserId: session.stableUserId,
 			setCookie: await destroyAuthCookie(isSecureRequest(request)),
@@ -362,7 +362,7 @@ export function loadResolvedRequestAuth(
  * The parsed `kody_session` only when `resolveRequestAuth` accepts it (not
  * expired, live users row, not signed out, not revoked by a password change). Use this, not
  * `readParsedAuthSession`, wherever the cookie's identity authorizes an action.
- * A rejected cookie returns `parsed: null` and a `setCookie` that clears it.
+ * A rejected cookie returns `parsed: null`. A superseded visit never writes a cookie.
  */
 export async function readLiveAuthSession(
 	request: Request,

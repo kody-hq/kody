@@ -55,6 +55,25 @@ test('two tabs switching from the same activation can publish only one replaceme
 		await createAuthCookie(first, true),
 		await writeBackgroundAccounts(request([]), testCookieSecret, others),
 	]
+	const savedOnly = await Promise.allSettled(
+		others.map((target, index) =>
+			switchBrowserAccount(
+				request([initial[1]!]),
+				env,
+				null,
+				index,
+				target.stableUserId,
+			),
+		),
+	)
+	expect(
+		savedOnly.filter((result) => result.status === 'fulfilled'),
+	).toHaveLength(1)
+	expect(
+		savedOnly.find((result) => result.status === 'rejected')?.reason,
+	).toMatchObject({
+		message: expect.stringContaining('account changed'),
+	})
 	const results = await Promise.allSettled(
 		others.map((target, index) =>
 			switchBrowserAccount(
@@ -205,6 +224,26 @@ test('background sessions never authenticate requests and promotion skips expire
 		{ status: 'sign-in-again' },
 		{ status: 'ready' },
 	])
+	// A family write failure must roll back the visit claim as well. The
+	// original sign-out can then be retried with the same browser cookies.
+	sqlite.exec(`CREATE TRIGGER reject_family BEFORE INSERT ON revoked_auth_sessions
+		WHEN NEW.session_id NOT LIKE 'activation:%'
+		BEGIN SELECT RAISE(ABORT, 'family write failed'); END`)
+	await expect(
+		signOutBrowserAccount(
+			new Request(signedIn),
+			env,
+			current!.stableUserId,
+			true,
+		),
+	).rejects.toThrow()
+	expect(
+		sqlite.prepare('SELECT COUNT(*) AS count FROM revoked_auth_sessions').get(),
+	).toMatchObject({ count: 0 })
+	expect(
+		(await readLiveAuthSession(new Request(signedIn), env)).parsed,
+	).not.toBeNull()
+	sqlite.exec('DROP TRIGGER reject_family')
 	const promoted = await signOutBrowserAccount(
 		signedIn,
 		env,
