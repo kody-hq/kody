@@ -218,7 +218,6 @@ export function MediaPlayer({
 	}
 
 	async function toggleFullscreen() {
-		if (onExpand && media.current) return onExpand(media.current)
 		const host = player.current
 		if (!host) return
 		setError('')
@@ -376,11 +375,13 @@ export function MediaPlayer({
 				preload={primary && !live ? 'metadata' : 'none'}
 				poster={!primary && !audio ? playPoster : undefined}
 				onClick={
-					!primary && !audio
-						? onExpand
-							? toggleFullscreen
-							: togglePlayback
-						: undefined
+					primary || audio
+						? undefined
+						: (event) => {
+								if (onExpand && !player.current?.matches(':fullscreen'))
+									onExpand(event.currentTarget)
+								else togglePlayback()
+							}
 				}
 				onError={() => {
 					setFailed(true)

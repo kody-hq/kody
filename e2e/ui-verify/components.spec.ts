@@ -77,6 +77,25 @@ test.describe('shared form controls', () => {
 	})
 })
 
+test('gallery video opens the custom view and keeps native fullscreen available', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#media-player')
+	await waitForClientHydration(page)
+	const section = page.locator('[data-ui-gallery-section="media-player"]')
+	const player = section.getByRole('group', { name: 'Video player' })
+	await player.locator('video').click()
+	const dialog = page.getByRole('dialog', { name: 'Launch' })
+	await expect(dialog.locator('video')).toBeVisible()
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+	await expect(dialog).toBeHidden()
+	await player.getByRole('button', { name: 'Fullscreen' }).click()
+	await expect
+		.poll(() => player.evaluate((node) => document.fullscreenElement === node))
+		.toBe(true)
+	await page.evaluate(() => document.exitFullscreen())
+})
+
 test('gallery account menus open the sample picker', async ({ page }) => {
 	await page.goto('/dev/ui#account-switcher')
 	await waitForClientHydration(page)

@@ -132,7 +132,31 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	await expect(viewer.getByText('1 / 2')).toBeVisible()
 	await expect(viewer.locator('video')).toHaveJSProperty('controls', true)
 	await expect(clip).toHaveJSProperty('paused', true)
-	const expanded = await viewer.locator('video').elementHandle()
+	const activeVideo = viewer.locator('video')
+	await expect
+		.poll(() =>
+			activeVideo.evaluate((node: HTMLVideoElement) => node.readyState),
+		)
+		.toBeGreaterThan(0)
+	await activeVideo.evaluate((node: HTMLVideoElement) => {
+		node.pause()
+		node.muted = true
+		node.playbackRate = 1.5
+		node.currentTime = 0.42
+	})
+	await viewer.getByRole('button', { name: 'Next' }).tap()
+	await expect(activeVideo).toHaveCount(0)
+	await viewer.getByRole('button', { name: 'Previous' }).tap()
+	await expect(activeVideo).toHaveJSProperty('muted', true)
+	await expect(activeVideo).toHaveJSProperty('playbackRate', 1.5)
+	await expect(activeVideo).toHaveJSProperty('paused', true)
+	await expect
+		.poll(() =>
+			activeVideo.evaluate((node: HTMLVideoElement) => node.currentTime),
+		)
+		.toBeCloseTo(0.42)
+	await activeVideo.tap({ trial: true })
+	const expanded = await activeVideo.elementHandle()
 	// Swipe across the video, clear of the navigation arrows and scrubber.
 	const bounds = await expanded!.boundingBox()
 	if (!bounds) throw new Error('The expanded video is not visible')

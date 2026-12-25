@@ -1026,7 +1026,7 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => (
 			<Stack>
 				<GalleryRow label="Video">
-					<MediaPlayer src={sampleVideo} name="Launch" />
+					<GalleryVideo />
 				</GalleryRow>
 				<GalleryRow label="Audio">
 					<MediaPlayer audio src={sampleAudio} name="Test tone" />
@@ -1404,6 +1404,35 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+function GalleryVideo() {
+	const [expanded, setExpanded] = useState(false)
+	return (
+		<>
+			<MediaPlayer
+				src={sampleVideo}
+				name="Launch"
+				onExpand={(video) => {
+					video.pause()
+					setExpanded(true)
+				}}
+			/>
+			{expanded && (
+				<Dialog
+					open
+					size="lg"
+					title="Launch"
+					onClose={() => setExpanded(false)}
+				>
+					<MediaPlayer primary src={sampleVideo} name="Launch" />
+					<DialogActions>
+						<Button onClick={() => setExpanded(false)}>Close</Button>
+					</DialogActions>
+				</Dialog>
+			)}
+		</>
 	)
 }
 

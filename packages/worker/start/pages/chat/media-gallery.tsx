@@ -13,7 +13,11 @@ import { Dialog, DialogActions } from '../../components/dialog.tsx'
 import { useLayoutMeasure } from '../../lib/primitives.ts'
 
 class ViewerBoundary extends Component<
-	{ selection: GallerySelection; close: () => void },
+	{
+		selection: GallerySelection
+		close: () => void
+		onView: (index: number) => void
+	},
 	{ failed: boolean }
 > {
 	override state = { failed: false }
@@ -55,11 +59,36 @@ export const MediaContext = createContext<{
 	viewing: boolean
 } | null>(null)
 
+export function videoState(video: HTMLMediaElement) {
+	return {
+		time: video.ended ? 0 : video.currentTime,
+		muted: video.muted,
+		volume: video.volume,
+		rate: video.playbackRate,
+		playing: !video.paused,
+	}
+}
+
 export type GallerySelection = {
-	items: Array<{ file: ChatAttachment; src: string }>
+	items: Array<{
+		file: ChatAttachment
+		src: string
+		initial?: ReturnType<typeof videoState>
+	}>
 	index: number
-	time: number
-	muted: boolean
+}
+
+export function reconcileGallery(
+	selection: GallerySelection,
+	files: Array<ChatAttachment>,
+) {
+	const available = new Set(files.map((file) => file.id))
+	const current = selection.items[selection.index]
+	const items = selection.items.filter((item) => available.has(item.file.id))
+	if (!current || !available.has(current.file.id)) return null
+	return items.length === selection.items.length
+		? selection
+		: { items, index: items.indexOf(current) }
 }
 
 export function MediaGallery({
@@ -74,10 +103,13 @@ export function MediaGallery({
 	const [selection, setSelection] = useState<GallerySelection | null>(null)
 	const canDownload = room.actions.includes('download')
 	useLayoutMeasure(() => {
-		if (!canDownload) setSelection(null)
-	}, [canDownload])
+		if (!selection) return
+		const next = canDownload ? reconcileGallery(selection, files) : null
+		if (next !== selection) setSelection(next)
+	}, [canDownload, files, selection])
 
 	function open(file: ChatAttachment, video?: HTMLMediaElement) {
+		const initial = video ? { ...videoState(video), playing: true } : undefined
 		video?.pause()
 		// Keep the selection stable if more messages arrive while browsing.
 		const items = files
@@ -85,12 +117,14 @@ export function MediaGallery({
 				(item) =>
 					previewImage.test(item.mediaType) || /^video\//i.test(item.mediaType),
 			)
-			.map((item) => ({ file: item, src: attachmentUrl(room, item) }))
+			.map((item) => ({
+				file: item,
+				src: attachmentUrl(room, item),
+				initial: item.id === file.id ? initial : undefined,
+			}))
 		setSelection({
 			items,
 			index: items.findIndex((item) => item.file.id === file.id),
-			time: video && !video.ended ? video.currentTime : 0,
-			muted: video?.muted ?? false,
 		})
 	}
 	return (
@@ -99,6 +133,13 @@ export function MediaGallery({
 			{canDownload && selection && (
 				<ViewerBoundary
 					selection={selection}
+					onView={(index) =>
+						setSelection((current) =>
+							current && current.index !== index
+								? { ...current, index }
+								: current,
+						)
+					}
 					close={() => setSelection(null)}
 				/>
 			)}
