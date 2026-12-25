@@ -26,6 +26,8 @@ const files = Array.from({ length: Number(params.get('files')) }, (_, index) => 
 	parentId: index % 20 ? 'item-' + (index - (index % 20)) : undefined,
 	metadataVersion: 1, revisionId: 'revision-' + index, createdAt: at, updatedAt: at, revisions: [], access,
 }))
+// A name with no spaces, as an export or a hash often has.
+if (params.has('long')) files.push({ ...files[1], id: 'long', name: 'L'.repeat(Number(params.get('long'))) + '.txt', parentId: undefined })
 function Page() {
 	const { file } = useSearch({ strict: false })
 	const [collapsed, setCollapsed] = useState(new Set(['system:packages']))
@@ -384,4 +386,24 @@ test('an ordinary workspace renders every row', async ({ page }) => {
 	const { explorer, rows } = await openWorkspace(page, 'files=300&open=item-1')
 	await expect(rows).toHaveCount(300)
 	await expect(explorer.getByRole('list')).toHaveCount(0)
+})
+
+test('a long name in the Detailed list leaves the other columns on screen', async ({
+	page,
+}) => {
+	await page.addInitScript(() =>
+		localStorage.setItem('kody.files.view', 'list'),
+	)
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await openPage(page, 'files=40&long=160')
+	const table = page.getByRole('table', { name: 'Workspace items' })
+	const name = table.getByText(`${'L'.repeat(160)}.txt`)
+	await expect(name).toBeVisible()
+	await expect(
+		table.getByRole('columnheader', { name: 'Modified' }),
+	).toBeInViewport({ ratio: 1 })
+	expect(
+		await name.evaluate((element) => element.scrollWidth > element.clientWidth),
+	).toBe(true)
+	await expect(name).toHaveAttribute('title', `${'L'.repeat(160)}.txt`)
 })
