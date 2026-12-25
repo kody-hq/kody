@@ -9,7 +9,7 @@ import {
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const mockModule = vi.hoisted(() => ({
-	resolveArtifactSourceHead: vi.fn(),
+	resolveArtifactReconcileHead: vi.fn(),
 	dispatchDurableRun: vi.fn(),
 	clearExpiredPackageGitWriteMinters: vi.fn(
 		async (..._args: Array<unknown>) => {},
@@ -33,8 +33,8 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
-	resolveArtifactSourceHead: (...args: Array<unknown>) =>
-		mockModule.resolveArtifactSourceHead(...args),
+	resolveArtifactReconcileHead: (...args: Array<unknown>) =>
+		mockModule.resolveArtifactReconcileHead(...args),
 }))
 
 vi.mock('#mcp/capabilities/durable-escalation.ts', () => ({
@@ -120,7 +120,7 @@ test('reconcileArtifactsPushes skips plain repo entity_sources', async () => {
 test('reconcileArtifactsPushes skips locked packages without calling publish', async () => {
 	const calls: Array<string> = []
 	mockModule.dispatchDurableRun.mockReset()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
@@ -193,7 +193,7 @@ test('reconcileArtifactsPushes skips locked packages without calling publish', a
 })
 
 test('reconcileArtifactsPushes waits on a pending credential-needs request only while its base is still published', async () => {
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
@@ -333,7 +333,7 @@ function createPackageSourceEnv(input: {
 
 test('reconcileArtifactsPushes gives up on a source whose HEAD read outlasts the deadline without backing off the HEAD', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockReturnValueOnce(
+	mockModule.resolveArtifactReconcileHead.mockReturnValueOnce(
 		new Promise(() => {}),
 	)
 	mockModule.dispatchDurableRun.mockReset()
@@ -368,7 +368,7 @@ test('reconcileArtifactsPushes gives up on a source whose HEAD read outlasts the
 
 test('reconcileArtifactsPushes dispatches one durable publish run for a pushed HEAD and does not publish in the tick', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
@@ -439,7 +439,7 @@ test.each([
 ] as const)(
 	'reconcile counts a %s skip and moves the cursor',
 	async (reason, count) => {
-		mockModule.resolveArtifactSourceHead.mockResolvedValue({
+		mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 			branch: 'main',
 			commit: 'commit-new',
 		})
@@ -462,7 +462,7 @@ test.each([
 
 test('reconcileArtifactsPushes counts a failed dispatch as an error and moves the cursor', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
@@ -493,7 +493,7 @@ test('reconcileArtifactsPushes counts a failed dispatch as an error and moves th
 
 test('reconcileArtifactsPushes skips a failed head until a new head or the retry window', async () => {
 	mockModule.pendingApproval = null
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
@@ -521,7 +521,7 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 	expect(mockModule.dispatchDurableRun).not.toHaveBeenCalled()
 
 	// A different head is dispatched.
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-newer',
 	})
@@ -535,7 +535,7 @@ test('reconcileArtifactsPushes skips a failed head until a new head or the retry
 	expect(newHead.dispatched).toBe(1)
 
 	// So is the same head once the retry window has passed.
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
@@ -567,7 +567,7 @@ test('reconcileArtifactsPushes clears expired write-token minters for an already
 
 	// An unchanged HEAD means no expired token pushed anything newer.
 	clear.mockClear()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-old',
 	})
@@ -580,7 +580,7 @@ test('reconcileArtifactsPushes clears expired write-token minters for an already
 
 	// A push still awaiting publication keeps every possible pusher.
 	clear.mockClear()
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
+	mockModule.resolveArtifactReconcileHead.mockResolvedValue({
 		branch: 'main',
 		commit: 'commit-new',
 	})
