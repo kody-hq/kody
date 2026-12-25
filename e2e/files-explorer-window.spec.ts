@@ -184,6 +184,21 @@ test('a large workspace renders a window of rows and keeps the open file, focus,
 	await expect(rows).toHaveText('Note 777.txtFolder 00760')
 })
 
+test('the Detailed list names the type of a file', async ({ page }) => {
+	await page.addInitScript(() =>
+		localStorage.setItem('kody.files.view', 'list'),
+	)
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await openPage(page, 'files=40&open=item-0')
+	const table = page.getByRole('table', { name: 'Workspace items' })
+	await expect(
+		table
+			.getByRole('row')
+			.filter({ hasText: 'Note 1.txt' })
+			.locator('td[data-label="Type"]'),
+	).toHaveText('Text')
+})
+
 test('files dropped on a folder that started outside the window go into it', async ({
 	page,
 }, testInfo) => {
