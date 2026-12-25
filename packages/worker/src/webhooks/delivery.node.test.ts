@@ -287,7 +287,6 @@ test('recordWebhookDelivery omits queued executionContext metadata on terminal d
 			id: 'wh_2',
 			userId: ownerIdFromStored('user-1'),
 			packageId: 'pkg_1',
-			exportName: 'handleHook',
 			name: 'deploy',
 		},
 		kodyId: 'kody_pkg_1',
