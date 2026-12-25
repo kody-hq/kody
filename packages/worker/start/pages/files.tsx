@@ -1811,6 +1811,15 @@ export function FilesPage({
 			</h2>
 		)
 
+	// Only when the row holds the toolbar alone: a title in it would pin too.
+	const stickyToolbar =
+		!!selected &&
+		!isDirectory &&
+		!creating &&
+		!embedded &&
+		!fullMediaPreview &&
+		(!!collaboration || !documentTitle)
+
 	return (
 		<ContextMenuSurface resolve={contextActions}>
 			<section
@@ -2377,7 +2386,7 @@ export function FilesPage({
 								'--workspace-panel-end': fullMediaPreview ? '0px' : '24px',
 								padding: fullMediaPreview
 									? 0
-									: '10px clamp(18px, 3vw, 32px) var(--workspace-panel-end)',
+									: `${stickyToolbar ? 0 : '10px'} clamp(18px, 3vw, 32px) var(--workspace-panel-end)`,
 								...(fullMediaPreview
 									? {
 											display: 'flex',
@@ -2448,6 +2457,24 @@ export function FilesPage({
 												? {
 														padding: `${spacing.sm} ${spacing.md} 0`,
 														flexShrink: 0,
+													}
+												: {}),
+											// The path and actions stay in reach while a long
+											// document scrolls under them. Spans the gutters so no
+											// text shows beside the bar.
+											...(stickyToolbar
+												? {
+														position: 'sticky',
+														top: 0,
+														zIndex: 5,
+														marginInline:
+															'calc(-1 * var(--workspace-panel-gutter))',
+														padding: `${spacing.sm} var(--workspace-panel-gutter)`,
+														background: colors.background,
+														borderBottom: `1px solid ${colors.borderSubtle}`,
+														'& > [data-workspace-toolbar]': {
+															paddingBottom: 0,
+														},
 													}
 												: {}),
 										}}
