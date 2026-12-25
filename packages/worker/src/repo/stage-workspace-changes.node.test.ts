@@ -2,7 +2,10 @@ import { InMemoryFs } from '@cloudflare/shell'
 import { createGit } from '@cloudflare/shell/git'
 import rawGit from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
-import { createIsomorphicGitFs } from './isomorphic-git-fs.ts'
+import {
+	createIsomorphicGitFs,
+	DeferredWriteConflictError,
+} from './isomorphic-git-fs.ts'
 import { stageWorkspaceChanges } from './stage-workspace-changes.ts'
 
 const dir = '/session'
@@ -30,6 +33,7 @@ async function createRepo(stage: (repo: Repo) => Promise<boolean>) {
 		fs,
 		shell: createGit(fileSystem, dir),
 		counts,
+		stage: (): Promise<boolean> => stage(repo),
 		async commit(message: string) {
 			if (!(await stage(repo))) return null
 			return (await repo.shell.commit({ dir, message, author })).oid
@@ -67,8 +71,32 @@ function createWorkspace(fileSystem: InMemoryFs) {
 		},
 		rm: (path: string) =>
 			fileSystem.rm(`${dir}/${path}`, { recursive: true, force: true }),
+		/** Write a file, first removing any file or directory in its way. */
+		async replace(path: string, content: string) {
+			const parts = path.split('/')
+			for (let depth = 1; depth <= parts.length; depth += 1) {
+				const full = `${dir}/${parts.slice(0, depth).join('/')}`
+				const type = await fileSystem.lstat(full).then(
+					(stat) => stat.type,
+					() => null,
+				)
+				const wanted = depth === parts.length ? 'file' : 'directory'
+				if (type && type !== wanted) {
+					await fileSystem.rm(full, { recursive: true, force: true })
+				}
+			}
+			await this.write(path, content)
+		},
 		symlink: (target: string, path: string) =>
 			fileSystem.symlink(target, `${dir}/${path}`),
+		readBytes: (path: string) => fileSystem.readFileBytes(`${dir}/${path}`),
+		/** `git rm --cached`: drop a path from the index, outside any commit. */
+		unstage: (path: string) =>
+			rawGit.remove({
+				fs: createIsomorphicGitFs(fileSystem) as RawFs,
+				dir,
+				filepath: path,
+			}),
 	}
 }
 
@@ -317,31 +345,343 @@ test('batched staging matches add(".") for a mixed change that spans several add
 	expect(batched.counts.indexWrites).toBe(2)
 })
 
-test('batched staging falls back to git.remove when the cached index is not found', async () => {
+async function seedThreeFiles(workspace: Workspace) {
+	await workspace.write('a.txt', 'a\n')
+	await workspace.write('dir/b.txt', 'b\n')
+	await workspace.write('dir/c.txt', 'c\n')
+}
+
+async function removeTwoFiles(workspace: Workspace) {
+	await workspace.rm('a.txt')
+	await workspace.rm('dir/c.txt')
+}
+
+test('batched staging falls back to git.remove when the rewritten index does not verify', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	const remove = vi.fn(rawGit.remove)
-	// Dropping the cache on the status pass leaves no parsed index to edit
-	// before the first deletion.
+	let reads = 0
+	// The second read of the staged paths is the check of the rewritten index.
 	const git = {
 		...rawGit,
 		remove,
-		statusMatrix: (({ cache: _cache, ...input }) =>
-			rawGit.statusMatrix(input)) as typeof rawGit.statusMatrix,
+		listFiles: (async (input) => {
+			const files = await rawGit.listFiles(input)
+			reads += 1
+			return reads === 2 ? [...files, 'not-expected.txt'] : files
+		}) as typeof rawGit.listFiles,
 	} as Git
-	await expectSameCommits(
-		[
-			async (workspace) => {
-				await workspace.write('a.txt', 'a\n')
-				await workspace.write('dir/b.txt', 'b\n')
-				await workspace.write('dir/c.txt', 'c\n')
-			},
-			async (workspace) => {
-				await workspace.rm('a.txt')
-				await workspace.rm('dir')
-			},
-		],
-		git,
+	try {
+		await expectSameCommits([seedThreeFiles, removeTwoFiles], git)
+		expect(remove).toHaveBeenCalledTimes(2)
+		expect(warn).toHaveBeenCalledWith(
+			'repo session staged deletions one path at a time',
+			expect.objectContaining({ reason: 'verification-failed', deletions: 2 }),
+		)
+	} finally {
+		warn.mockRestore()
+	}
+})
+
+test('batched staging falls back to git.remove for an index with an extension', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const remove = vi.fn(rawGit.remove)
+	try {
+		await expectSameCommits(
+			[
+				seedThreeFiles,
+				// Git itself appends extensions such as a cached tree. isomorphic-git
+				// reads past them and drops them on its next write.
+				async (workspace) => {
+					const index = await workspace.readBytes('.git/index')
+					const body = new Uint8Array([
+						...index.subarray(0, -20),
+						...Buffer.from('TREE\0\0\0\0'),
+					])
+					const sum = await crypto.subtle.digest('SHA-1', body)
+					await workspace.write(
+						'.git/index',
+						new Uint8Array([...body, ...new Uint8Array(sum)]),
+					)
+					await removeTwoFiles(workspace)
+				},
+			],
+			{ ...rawGit, remove } as Git,
+		)
+		expect(remove).toHaveBeenCalledTimes(2)
+		expect(warn).toHaveBeenCalledWith(
+			'repo session staged deletions one path at a time',
+			expect.objectContaining({ reason: 'unsupported-index', deletions: 2 }),
+		)
+	} finally {
+		warn.mockRestore()
+	}
+})
+
+test('batched staging matches add(".") when a staged deletion is replaced by a directory', async () => {
+	// `git.remove` of a path with no index entry drops every entry below it.
+	// Deletions run last here, so that must not undo the additions.
+	const { batched } = await expectSameCommits([
+		async (workspace) => {
+			await workspace.write('swap', 'a file\n')
+			await workspace.write('keep.txt', 'kept\n')
+		},
+		async (workspace) => {
+			await workspace.rm('swap')
+			await workspace.unstage('swap')
+			await workspace.write('swap/inner.txt', 'now a directory\n')
+			await workspace.write('swap/deep/leaf.txt', 'leaf\n')
+		},
+		async (workspace) => {
+			await workspace.rm('swap')
+			await workspace.unstage('swap/inner.txt')
+			await workspace.write('swap', 'a file again\n')
+		},
+	])
+	expect(await rawGit.listFiles({ fs: batched.fs, dir, ref: 'HEAD' })).toEqual([
+		'keep.txt',
+		'swap',
+	])
+})
+
+/** A small seeded generator (mulberry32), so every run sees the same cases. */
+function seededRandom(seed: number) {
+	let state = seed
+	return () => {
+		state = (state + 0x6d2b79f5) | 0
+		let value = Math.imul(state ^ (state >>> 15), 1 | state)
+		value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296
+	}
+}
+
+test('batched staging matches add(".") for 40 random histories of writes, deletions, swaps and ignore rules', async () => {
+	const random = seededRandom(6881)
+	const pick = <T>(items: Array<T>) =>
+		items[Math.floor(random() * items.length)]!
+	// Few names, so files and directories keep replacing each other.
+	const names = ['a', 'b', 'c', 'd.log']
+	const randomPath = () =>
+		Array.from({ length: 1 + Math.floor(random() * 3) }, () =>
+			pick(names),
+		).join('/')
+	let commitsMade = 0
+	for (let history = 0; history < 40; history += 1) {
+		const steps = Array.from({ length: 5 }, (): Step => {
+			const operations = Array.from(
+				{ length: 1 + Math.floor(random() * 8) },
+				() => ({
+					kind: pick(['write', 'write', 'write', 'rm', 'rm', 'ignore']),
+					path: randomPath(),
+					content: `${Math.floor(random() * 4)}\n`,
+					rule: pick(['*.log\n', 'a\n', 'b/\n', 'c/a\n!c/a/b\n', '']),
+				}),
+			)
+			return async (workspace) => {
+				for (const { kind, path, content, rule } of operations) {
+					if (kind === 'write') await workspace.replace(path, content)
+					if (kind === 'rm') await workspace.rm(path)
+					if (kind === 'ignore') await workspace.write('.gitignore', rule)
+				}
+			}
+		})
+		const { commits } = await expectSameCommits(steps)
+		commitsMade += commits.filter((commit) => commit !== null).length
+	}
+	expect(commitsMade).toBeGreaterThan(100)
+})
+
+/** A repo with one commit, ready for a change that adds, edits and deletes. */
+async function createChangedRepo(stage: (repo: Repo) => Promise<boolean>) {
+	const repo = await createRepo(stage)
+	const workspace = createWorkspace(repo.fileSystem)
+	await workspace.write('.gitignore', '*.log\n')
+	await workspace.write('base/edit.txt', 'v1\n')
+	await workspace.write('base/delete.txt', 'bye\n')
+	await workspace.write('base/keep.txt', 'kept\n')
+	await repo.shell.add({ dir, filepath: '.' })
+	await repo.shell.commit({ dir, message: 'base', author })
+	await workspace.write('base/edit.txt', 'v2 longer\n')
+	await workspace.rm('base/delete.txt')
+	for (let index = 0; index < 12; index += 1) {
+		await workspace.write(`new/file${index}.txt`, `new ${index}\n`)
+	}
+	return { repo, workspace }
+}
+
+const stagedAfterChange = [
+	'.gitignore',
+	'base/edit.txt',
+	'base/keep.txt',
+	...Array.from({ length: 12 }, (_, index) => `new/file${index}.txt`).sort(),
+]
+
+/**
+ * Staging whose adds are each preceded by another git call that force-adds an
+ * ignored file. Staging never adds an ignored file itself, so only that call
+ * can have staged it.
+ */
+function stageWithOtherIndexWrites(limit: number) {
+	const calls = { statusPasses: 0, otherWrites: 0 }
+	const stage = (repo: Repo) =>
+		stageWorkspaceChanges({
+			git: {
+				...rawGit,
+				statusMatrix: ((input) => {
+					calls.statusPasses += 1
+					return rawGit.statusMatrix(input)
+				}) as typeof rawGit.statusMatrix,
+				add: (async (input) => {
+					if (calls.otherWrites < limit) {
+						calls.otherWrites += 1
+						const filepath = `late${calls.otherWrites}.log`
+						await createWorkspace(repo.fileSystem).write(filepath, 'late\n')
+						await rawGit.add({ fs: repo.fs, dir, filepath, force: true })
+					}
+					return rawGit.add(input)
+				}) as typeof rawGit.add,
+			} as Git,
+			fileSystem: repo.fileSystem,
+			dir,
+		})
+	return { calls, stage }
+}
+
+test('an index write that lands while staging is in flight is kept, and staging starts again', async () => {
+	const { calls, stage } = stageWithOtherIndexWrites(1)
+	const { repo } = await createChangedRepo(stage)
+
+	repo.counts.indexWrites = 0
+	const commit = await repo.commit('change')
+
+	expect(calls).toEqual({ statusPasses: 2, otherWrites: 1 })
+	// The other call's write, then one for the second staging pass.
+	expect(repo.counts.indexWrites).toBe(2)
+	expect(await rawGit.listFiles({ fs: repo.fs, dir, ref: commit! })).toEqual(
+		[...stagedAfterChange, 'late1.log'].sort(),
 	)
-	expect(remove).toHaveBeenCalledTimes(1)
+	expect(await repo.shell.status({ dir })).toEqual([])
+})
+
+test('an index update that starts during the final index write waits for it and builds on it', async () => {
+	let stagedPathReads = 0
+	let writing = false
+	const { repo, workspace } = await createChangedRepo(
+		stageBatched({
+			...rawGit,
+			// The change has a deletion, so the staged paths are read twice to
+			// rewrite and check the index. The third read is the one that writes.
+			listFiles: (async (input) => {
+				stagedPathReads += 1
+				writing = stagedPathReads === 3
+				try {
+					return await rawGit.listFiles(input)
+				} finally {
+					writing = false
+				}
+			}) as typeof rawGit.listFiles,
+		} as Git),
+	)
+	let other: Promise<unknown> | null = null
+	const readFileBytes = repo.fileSystem.readFileBytes.bind(repo.fileSystem)
+	repo.fileSystem.readFileBytes = async (path) => {
+		if (path === indexPath && writing) {
+			// Start, without waiting, an index update from another caller at the
+			// moment staging compares the stored index, just before it writes.
+			other ??= workspace
+				.write('late.log', 'ignored, added by force\n')
+				.then(() =>
+					rawGit.add({ fs: repo.fs, dir, filepath: 'late.log', force: true }),
+				)
+		}
+		return readFileBytes(path)
+	}
+
+	repo.counts.indexWrites = 0
+	await repo.stage()
+
+	expect(stagedPathReads).toBe(3)
+	expect(other).not.toBeNull()
+	await other
+	// Staging wrote first and the other update second. Had the other update
+	// read the index before staging wrote it, its write would have dropped
+	// everything staged here.
+	expect(repo.counts.indexWrites).toBe(2)
+	expect(await rawGit.listFiles({ fs: repo.fs, dir })).toEqual(
+		[...stagedAfterChange, 'late.log'].sort(),
+	)
+})
+
+test('staging gives up, and leaves the stored index valid, when the index changes on every pass', async () => {
+	const { calls, stage } = stageWithOtherIndexWrites(Infinity)
+	const { repo } = await createChangedRepo(stage)
+
+	await expect(repo.commit('change')).rejects.toBeInstanceOf(
+		DeferredWriteConflictError,
+	)
+	expect(calls).toEqual({ statusPasses: 3, otherWrites: 3 })
+	// Only the other caller's writes are stored: nothing from staging.
+	expect(await rawGit.listFiles({ fs: repo.fs, dir })).toEqual([
+		'.gitignore',
+		'base/delete.txt',
+		'base/edit.txt',
+		'base/keep.txt',
+		'late1.log',
+		'late2.log',
+		'late3.log',
+	])
+})
+
+test('a read error part way through staging leaves the stored index untouched, and a retry commits everything', async () => {
+	async function failOnce(stage: (repo: Repo) => Promise<boolean>) {
+		const { repo } = await createChangedRepo(stage)
+		const readFileBytes = repo.fileSystem.readFileBytes.bind(repo.fileSystem)
+		let failed = false
+		repo.fileSystem.readFileBytes = async (path) => {
+			if (!failed && path === `${dir}/new/file5.txt`) {
+				failed = true
+				throw new Error('EIO: storage read failed')
+			}
+			return readFileBytes(path)
+		}
+		const read = async () => ({
+			index: Buffer.from(await readFileBytes(indexPath)).toString('hex'),
+			head: await rawGit.resolveRef({ fs: repo.fs, dir, ref: 'HEAD' }),
+			staged: await rawGit.listFiles({ fs: repo.fs, dir }),
+			changed: (await repo.shell.status({ dir })).length,
+		})
+		const before = await read()
+		await expect(repo.commit('change')).rejects.toThrow(
+			'EIO: storage read failed',
+		)
+		const afterFailure = await read()
+		const retried = await repo.commit('change')
+		return {
+			before,
+			afterFailure,
+			tree: (await rawGit.readCommit({ fs: repo.fs, dir, oid: retried! }))
+				.commit.tree,
+			files: await rawGit.listFiles({ fs: repo.fs, dir, ref: retried! }),
+			status: await repo.shell.status({ dir }),
+		}
+	}
+
+	const batched = await failOnce(stageBatched())
+	// Nothing stored changed: same index bytes, same HEAD, and status still
+	// reports every change, so the repo reads exactly as before the attempt.
+	expect(batched.afterFailure).toEqual(batched.before)
+	expect(batched.before.changed).toBe(14)
+	expect(batched.files).toEqual(stagedAfterChange)
+	expect(batched.status).toEqual([])
+
+	// The old staging stopped at the same error with the paths before it
+	// already staged, and a retry reached the same tree.
+	const legacy = await failOnce(stageWithShellAdd)
+	expect(legacy.afterFailure.head).toBe(legacy.before.head)
+	expect(legacy.afterFailure.index).not.toBe(legacy.before.index)
+	expect(legacy.afterFailure.staged).toContain('new/file0.txt')
+	expect(legacy.afterFailure.staged).not.toContain('new/file5.txt')
+	expect(legacy.tree).toBe(batched.tree)
+	expect(legacy.files).toEqual(batched.files)
 })
 
 test('staging work does not grow with changed files times tracked files', async () => {

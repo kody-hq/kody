@@ -999,6 +999,7 @@ test('sessionCommit rejects empty commit messages', async () => {
 	await expect(
 		repoSession().sessionCommit({ ...session, message: '   ' }),
 	).rejects.toThrow('Commit message cannot be empty.')
+	expect(mockModule.git.add).not.toHaveBeenCalled()
 	expect(mockModule.git.commit).not.toHaveBeenCalled()
 })
 

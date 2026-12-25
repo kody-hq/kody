@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import {
 	createDeferredWriteGitFs,
 	createIsomorphicGitFs,
+	DeferredWriteConflictError,
 } from './isomorphic-git-fs.ts'
 
 type RawGitInitFs = Parameters<typeof rawGit.init>[0]['fs']
@@ -118,4 +119,46 @@ test('deferred-write adapter holds one file in memory until flush and shares the
 		'second',
 	)
 	expect(await promises.readFile('/session/.git/index', 'utf8')).toBe('second')
+})
+
+test('deferred-write adapter refuses to overwrite a file that changed after it was first read', async () => {
+	const path = '/session/.git/index'
+	const held = new TextEncoder().encode('held')
+
+	// Changed after the first read.
+	const changed = new InMemoryFs()
+	await changed.mkdir('/session/.git', { recursive: true })
+	await changed.writeFile(path, 'stored')
+	const overChanged = createDeferredWriteGitFs(changed, path)
+	await overChanged.fs.promises.readFile(path)
+	await overChanged.fs.promises.writeFile(path, held)
+	await changed.writeFile(path, 'written by someone else')
+	await expect(overChanged.flush()).rejects.toBeInstanceOf(
+		DeferredWriteConflictError,
+	)
+	expect(await changed.readFile(path)).toBe('written by someone else')
+
+	// Created by someone else when it was missing at first.
+	const created = new InMemoryFs()
+	await created.mkdir('/session/.git', { recursive: true })
+	const overCreated = createDeferredWriteGitFs(created, path)
+	await overCreated.fs.promises.writeFile(path, held)
+	await created.writeFile(path, 'created by someone else')
+	await expect(overCreated.flush()).rejects.toBeInstanceOf(
+		DeferredWriteConflictError,
+	)
+	expect(await created.readFile(path)).toBe('created by someone else')
+
+	// Missing and still missing: the write goes through, inside the read the
+	// callback makes when one is given.
+	const missing = new InMemoryFs()
+	await missing.mkdir('/session/.git', { recursive: true })
+	const overMissing = createDeferredWriteGitFs(missing, path)
+	await overMissing.fs.promises.writeFile(path, held)
+	let storedDuringRead: string | null = null
+	await overMissing.flush(async () => {
+		await overMissing.fs.promises.readFile(path)
+		storedDuringRead = await missing.readFile(path)
+	})
+	expect(storedDuringRead).toBe('held')
 })
