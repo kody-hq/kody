@@ -66,7 +66,7 @@ function usePlayerHasKeyboard(
 
 export function releaseMedia(node: HTMLMediaElement) {
 	if (!node.paused) node.pause()
-	// Release buffered private media and stop live requests on removal.
+	// Reset the media source on removal to discard the buffer and stop loading.
 	// Strict Mode can reattach the very same element before this runs.
 	queueMicrotask(() => {
 		if (node.isConnected) return

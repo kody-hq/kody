@@ -57,7 +57,7 @@ export async function loadProfileChain(
 	return result.results
 }
 
-/** {@link loadProfileChain} for many profiles in one query, by profile id. */
+/** Root-first chains in one query, keyed by each requested profile found in the org. */
 export async function loadProfileChains(
 	db: D1Database,
 	input: { orgId: string; profileIds: ReadonlyArray<string> },

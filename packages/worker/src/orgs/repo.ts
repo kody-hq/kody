@@ -1,3 +1,4 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -608,7 +609,10 @@ export async function loadOrgBindingForOrg(
 ): Promise<OrgBinding | null> {
 	return memoizePerRequest({
 		key: `org-binding:${personId}:${orgId}`,
-		load: () => loadLiveOrgBindingForOrg(db, personId, orgId),
+		load: () =>
+			retryAuthorizationRead(() =>
+				loadLiveOrgBindingForOrg(db, personId, orgId),
+			),
 	})
 }
 

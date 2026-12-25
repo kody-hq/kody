@@ -38,7 +38,8 @@ export function PublicFileShell({
 	const byId = new Map(files.map((item) => [item.id, item])),
 		chain: Array<SharedItem> = [],
 		seen = new Set<string>()
-	let current: SharedItem | undefined = file
+	// The opened file arrives without its parent; the share listing has it.
+	let current: SharedItem | undefined = byId.get(file.id) ?? file
 	while (current && !seen.has(current.id)) {
 		chain.unshift(current)
 		seen.add(current.id)
