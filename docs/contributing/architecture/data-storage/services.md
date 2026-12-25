@@ -128,8 +128,8 @@ columns may be renamed in place with `ALTER TABLE ... RENAME COLUMN`.
 - `platform_oauth_apps`: operator apps with no `user_id`, keyed by `slug`;
   `enabled` is a hard kill and `visibility` (`draft` default, `published`) gates
   discovery and new connects (drafts keep serving existing ones).
-  `client_secret_encrypted` is the only credential ciphertext outside
-  `secret_entries`; `getPlatformOauthAppClientSecret` is its only decrypt path.
+  `client_secret_encrypted` is stored outside `secret_entries`.
+  [Host-side token operations use `getPlatformOauthAppClientSecret`; app renames decrypt the secret to re-encrypt it under the new slug](../../../../packages/worker/src/integrations/platform-apps.ts).
   Logos live in `COMMUNITY_ASSETS` under `platform-oauth-app-logos/{slug}/`
   ([built-in apps](../integrations.md#platform-built-in-oauth-apps)).
 - `platform_provider_marks`: operator brand marks by `slug` with `aliases_json`;

@@ -127,7 +127,7 @@ async function fileAccess(ctx: CapabilityContext) {
 	}
 }
 
-/** Used bytes describe the whole workspace, so only its file readers see them. */
+/** Used bytes describe the whole workspace and require workspace-wide file:read. */
 async function visibleStorageUsage({
 	request,
 	store,
