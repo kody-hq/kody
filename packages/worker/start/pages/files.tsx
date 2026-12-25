@@ -2410,7 +2410,18 @@ export function FilesPage({
 										liveFiles={data.files}
 										search={search}
 										busy={busy}
-										onRestore={(file) => void manage(file, 'restore')}
+										onRestore={(file) =>
+											void manage(file, 'restore').then((restored) => {
+												if (!restored) return
+												toast.success(`Restored “${file.name}”.`, {
+													action: {
+														label: 'Open',
+														onClick: () =>
+															void router.navigate({ href: fileHref(file.id) }),
+													},
+												})
+											})
+										}
 									/>
 								) : (
 									<WorkspaceHome
@@ -3504,6 +3515,20 @@ function TrashView({
 					collection={{ name: 'Trash', href: `/@${orgSlug}/-/files?trash=1` }}
 				/>
 			</WorkspaceHeader>
+			{files.length > 0 && (
+				<p
+					css={{
+						margin: 0,
+						padding: `0 ${spacing.sm} ${spacing.sm}`,
+						color: colors.textMuted,
+						fontSize: typography.fontSize.xs,
+					}}
+				>
+					Items stay in trash until you restore them, and still count toward
+					storage. To delete one for good, ask your agent to delete it
+					permanently.
+				</p>
+			)}
 			<ul css={{ listStyle: 'none', margin: 0, padding: 0 }}>
 				{visible.map((file) => {
 					const from = trashedFrom(file, names)
