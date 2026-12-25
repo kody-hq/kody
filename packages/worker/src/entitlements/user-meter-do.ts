@@ -2344,10 +2344,13 @@ class UserMeterBase extends DurableObject<Env> {
 	 * Authoritative lease release. `released` doubles as the post-write held
 	 * proof, so a release is remembered briefly: a reset retry whose first
 	 * attempt already deleted the row still reports `released: true`, while a
-	 * lease removed by repair or purge still reports `false`.
+	 * lease removed by repair or purge still reports `false`. An `unused` lease
+	 * guarded no write, so its release is not remembered: the owner may already
+	 * be purged, and a purged object must keep no rows.
 	 */
 	async releaseWriteLease(input: {
 		token: string
+		unused?: boolean
 	}): Promise<UserMeterReleaseWriteLeaseResult> {
 		const token = assertWriteLeaseToken(input.token)
 		const nowMs = Date.now()
@@ -2361,6 +2364,7 @@ class UserMeterBase extends DurableObject<Env> {
 			token,
 		)
 		if (cursor.rowsWritten > 0) {
+			if (input.unused) return { released: true }
 			this.ctx.storage.sql.exec(
 				`INSERT INTO account_write_lease_releases (token, released_at)
 				VALUES (?, ?)
@@ -3106,6 +3110,7 @@ export type UserMeterRpc = DurableObjectPitrRpc & {
 	/** Authoritative lease release. */
 	releaseWriteLease: (input: {
 		token: string
+		unused?: boolean
 	}) => Promise<UserMeterReleaseWriteLeaseResult>
 	/** Post-write held check; pending repair still counts as held. */
 	assertWriteLeaseHeld: (input: {

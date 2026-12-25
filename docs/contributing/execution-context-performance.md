@@ -106,9 +106,11 @@ Use `runList` and read `metadata.executionContext.timing`:
   measurements. This remainder also includes uninstrumented overhead.
   `hopAccountStateMs` tracks the actual account deletion-state check, including
   checks made within authentication. `hopWriteLeaseMs` excludes the account
-  check and execution of the operation. `hopDispatchMs` nests in
-  `hopOperationMs`, and `hopLeaseMs` is part of authentication. Do not add
-  nested phase totals. `hopAccountP50Ms` is legacy; use the split fields.
+  check and execution of the operation. The lease is acquired alongside the
+  account check, so it counts only the lease time the check does not cover.
+  `hopDispatchMs` nests in `hopOperationMs`, and `hopLeaseMs` is part of
+  authentication. Do not add nested phase totals. `hopAccountP50Ms` is legacy;
+  use the split fields.
 - Full recordings include `leaseSessionMs` for work inside run authorization and
   `leaseOutsideSessionMs` for the rest of the lease RPC, including any routing,
   queueing, or transport overhead. Storage set dispatch includes

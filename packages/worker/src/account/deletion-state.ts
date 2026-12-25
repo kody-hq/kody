@@ -929,7 +929,6 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 		pushServerTiming(input.serverTiming, 'accountState', () =>
 			assertAccountWritableDb(input.db, input.ownerId),
 		)
-	await checkAccount()
 	const lease: AccountWriteLease = {
 		token: crypto.randomUUID(),
 		stableUserId: input.ownerId,
@@ -947,7 +946,50 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 					acquiredAt: lease.acquiredAt,
 				}),
 		})
-	let acquired = await acquire()
+	// Releasing reports whether the lease row was still there, so one DO round
+	// trip both proves the lease was held for the whole write and releases it.
+	const release = async (options?: { unused: true }) =>
+		await runUserMeterRpc({
+			env: input.env,
+			stableUserId: lease.stableUserId,
+			operation: async (meter) =>
+				await meter.releaseWriteLease({ token: lease.token, ...options }),
+		})
+	// The lease is the fence: one taken before a deletion marks the meter is
+	// counted by that deletion, one attempted after it is refused. So the D1
+	// check may overlap the acquire, as long as the write waits for both.
+	const acquireStartedAt = Date.now()
+	const [account, firstAcquire] = await Promise.allSettled([
+		checkAccount(),
+		acquire(),
+	])
+	if (account.status === 'rejected') {
+		// A failed acquire may still have landed, so release that token too.
+		// Awaited: nothing keeps this isolate alive for it after the refusal, and
+		// a leftover lease would block the deletion for a full TTL.
+		if (firstAcquire.status === 'rejected' || firstAcquire.value.acquired) {
+			await release({ unused: true }).catch((error: unknown) =>
+				reportHandledError('release-unused-account-write-lease', error),
+			)
+		}
+		throw account.reason
+	}
+	if (firstAcquire.status === 'rejected') throw firstAcquire.reason
+	let acquired = firstAcquire.value
+	if (
+		acquired.acquired &&
+		Date.now() - acquireStartedAt >= accountWriteLeaseHeartbeatMs
+	) {
+		// The lease aged unrenewed behind a slow D1 check. If it lapsed, a
+		// deletion may have dropped it and moved on after D1 was read.
+		const renewed = await runUserMeterRpc({
+			env: input.env,
+			stableUserId: lease.stableUserId,
+			operation: async (meter) =>
+				await meter.renewWriteLease({ token: lease.token }),
+		})
+		if (!renewed.renewed) throw new AccountDeletionInProgressError()
+	}
 	if (!acquired.acquired) {
 		// Live D1 + meter tombstone is a leftover fence (completed deletion
 		// restored the tombstone; before random ids, the same email signed up
@@ -972,15 +1014,6 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	if (!acquired.acquired) {
 		throw new AccountDeletionInProgressError()
 	}
-	// Releasing reports whether the lease row was still there, so one DO round
-	// trip both proves the lease was held for the whole write and releases it.
-	const release = async () =>
-		await runUserMeterRpc({
-			env: input.env,
-			stableUserId: lease.stableUserId,
-			operation: async (meter) =>
-				await meter.releaseWriteLease({ token: lease.token }),
-		})
 	// Without renewal the lease lapses, which is how a killed writer stops
 	// blocking deletion. A failed renewal is retried on the next beat.
 	const heartbeat = setInterval(() => {

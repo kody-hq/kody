@@ -1154,8 +1154,12 @@ test('mcp write lease is scoped to mutating tools/call and still rejects deletin
 	}
 	expect(transport.calls).toBe(3)
 
-	instrumented.calls.length = 0
-	for (const call of [searchCall, executeCall]) {
+	// A refused write takes its lease alongside the D1 check and gives it back.
+	for (const [call, expectedLeaseRpcs] of [
+		[searchCall, []],
+		[executeCall, leaseRpcs],
+	] as const) {
+		instrumented.calls.length = 0
 		const response = await callMcp(
 			jsonRpcRequest(rpc(4, call)),
 			envForUser('2026-09-02 00:00:00'),
@@ -1163,8 +1167,14 @@ test('mcp write lease is scoped to mutating tools/call and still rejects deletin
 		)
 		expect(response.status).toBe(409)
 		expect(await response.json()).toMatchObject({ error: 'account_deleting' })
+		expect(instrumented.calls).toEqual(expectedLeaseRpcs)
 	}
-	expect(instrumented.calls).toEqual([])
+	expect(
+		await userMeterRpc({
+			env,
+			userId: ownerIdFromStored(userId),
+		}).countActiveWriteLeases(),
+	).toEqual({ count: 0 })
 	expect(transport.calls).toBe(3)
 })
 

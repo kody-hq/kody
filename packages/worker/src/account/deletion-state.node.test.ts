@@ -29,6 +29,7 @@ import {
 	listActiveAccountWriteLeases,
 	markAccountDeleting,
 	endRunAccountWriteLease,
+	measureAccountWriteLease,
 	repairAccountWriteLease,
 	withAccountWriteLease,
 	withRunAccountWriteLease,
@@ -774,16 +775,286 @@ test('finalize failure leaves DO held and retry succeeds', async () => {
 	)
 })
 
-test('D1 deleting_at race: gate queries D1 before DO acquire', async () => {
+test('D1 deleting_at race: a deletion that marked only D1 refuses the write and is left no lease', async () => {
 	const h = createLeaseHarness()
 	// Pre-mark D1 deleting_at (simulates another worker racing to delete).
 	h.sqlite.prepare(`UPDATE users SET deleting_at = ? WHERE id = 1`).run(fence)
 
-	await expect(h.lease(async () => 'should not run')).rejects.toBeInstanceOf(
+	const write = vi.fn(async () => 'should not run')
+	await expect(h.lease(write)).rejects.toBeInstanceOf(
 		AccountDeletionInProgressError,
 	)
-	// DO was never asked to acquire.
-	expect(await h.countA()).toBe(0)
+	expect(write).not.toHaveBeenCalled()
+	// The deletion's next step counts leases, so the refusal must leave none.
+	expect((await h.markDeleting()).leaseCount).toBe(0)
+})
+
+/** The harness database with `before` run ahead of every read. */
+function createGatedDb(h: LeaseHarness, before: () => Promise<void>) {
+	const gate = <T extends object>(target: T, methods: Array<string>): T =>
+		new Proxy(target, {
+			get(_target, prop) {
+				const value = Reflect.get(target, prop) as unknown
+				if (typeof value !== 'function') return value
+				if (!methods.includes(String(prop))) return value.bind(target)
+				return async (...args: Array<unknown>) => {
+					await before()
+					return await (value as (...a: Array<unknown>) => unknown).apply(
+						target,
+						args,
+					)
+				}
+			},
+		})
+	return {
+		prepare: (sql: string) => {
+			const statement = h.db.prepare(sql)
+			return {
+				bind: (...values: Array<unknown>) =>
+					gate(statement.bind(...values), ['first', 'all']),
+			}
+		},
+		batch: async (statements: Array<D1PreparedStatement>) =>
+			await h.db.batch(statements),
+	} as unknown as D1Database
+}
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+test('the write waits for the slower of the D1 check and the lease, not for both in turn', async () => {
+	vi.useFakeTimers()
+	try {
+		for (const { d1Ms, meterMs, writeStartsAt } of [
+			{ d1Ms: 35, meterMs: 35, writeStartsAt: 35 },
+			{ d1Ms: 80, meterMs: 20, writeStartsAt: 80 },
+			{ d1Ms: 20, meterMs: 80, writeStartsAt: 80 },
+		]) {
+			const h = createLeaseHarness(
+				createWrappedMeterEnv((stub) => ({
+					acquireWriteLease: async (args) => {
+						await wait(meterMs)
+						return await stub.acquireWriteLease(args)
+					},
+				})),
+			)
+			const startedAt = Date.now()
+			const timing: Array<{ name: string; durationMs: number }> = []
+			let wroteAt = -1
+			const operation = measureAccountWriteLease(
+				timing,
+				async () => {
+					wroteAt = Date.now() - startedAt
+					await wait(5)
+				},
+				(write, serverTiming) =>
+					withAccountWriteLease({
+						db: createGatedDb(h, () => wait(d1Ms)),
+						ownerId: ownerIdFromStored('user-a'),
+						env: h.env,
+						serverTiming,
+						write,
+					}),
+			)
+			await vi.advanceTimersByTimeAsync(200)
+			await operation
+			expect(wroteAt).toBe(writeStartsAt)
+			// The overlap is counted once, so the phases still add up to the wait.
+			expect(timing).toEqual([
+				{ name: 'accountState', durationMs: d1Ms },
+				{ name: 'write_lease', durationMs: writeStartsAt - d1Ms },
+			])
+		}
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a D1 refusal or failure always wins, never writes, and leaves no lease', async () => {
+	using info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	const d1Failed = new Error('D1 read failed')
+	for (const d1 of ['refuses', 'fails'] as const) {
+		for (const acquire of [
+			'held',
+			'refused',
+			'failed',
+			'landed, reply lost',
+		] as const) {
+			for (const releaseFails of [false, true]) {
+				info.mockClear()
+				const releases: Array<unknown> = []
+				const h = createLeaseHarness(
+					createWrappedMeterEnv((stub) => ({
+						acquireWriteLease: async (args) => {
+							if (acquire === 'failed') throw new Error('acquire failed')
+							const result = await stub.acquireWriteLease(args)
+							if (acquire === 'landed, reply lost')
+								throw new Error('reply lost')
+							return result
+						},
+						releaseWriteLease: async (args) => {
+							releases.push(args)
+							if (releaseFails) throw new Error('release failed')
+							return await stub.releaseWriteLease(args)
+						},
+					})),
+				)
+				if (d1 === 'refuses')
+					h.sqlite
+						.prepare(`UPDATE users SET deleting_at = ? WHERE id = 1`)
+						.run(fence)
+				if (acquire === 'refused')
+					await h.meterA.markDeleting({ deletingAt: fence })
+				const write = vi.fn(async () => 'should not run')
+
+				const error = await settle(
+					withAccountWriteLease({
+						db: createGatedDb(h, async () => {
+							if (d1 === 'fails') throw d1Failed
+						}),
+						ownerId: ownerIdFromStored('user-a'),
+						env: h.env,
+						write,
+					}),
+				)
+
+				const label = `D1 ${d1}, acquire ${acquire}, release fails: ${releaseFails}`
+				if (d1 === 'fails') expect(error, label).toBe(d1Failed)
+				else expect(error, label).toBeInstanceOf(AccountDeletionInProgressError)
+				expect(write, label).not.toHaveBeenCalled()
+				expect(releases, label).toEqual(
+					acquire === 'refused'
+						? []
+						: [{ token: expect.any(String), unused: true }],
+				)
+				expect(await h.countA(), label).toBe(
+					releaseFails && (acquire === 'held' || acquire.startsWith('landed'))
+						? 1
+						: 0,
+				)
+				expect(
+					info.mock.calls.map(([line]) => JSON.parse(String(line))),
+					label,
+				).toEqual(
+					releaseFails && acquire !== 'refused'
+						? [
+								{
+									event: 'handled_error',
+									label: 'release-unused-account-write-lease',
+									error: 'release failed',
+								},
+							]
+						: [],
+				)
+			}
+		}
+	}
+})
+
+test('an unused lease whose release failed stops blocking deletion after the TTL', async () => {
+	using _info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	vi.useFakeTimers()
+	try {
+		const h = createLeaseHarness(
+			createWrappedMeterEnv(() => ({
+				releaseWriteLease: async () => {
+					throw new Error('release failed')
+				},
+			})),
+		)
+		h.sqlite.prepare(`UPDATE users SET deleting_at = ? WHERE id = 1`).run(fence)
+		await expect(h.lease(async () => 'no')).rejects.toBeInstanceOf(
+			AccountDeletionInProgressError,
+		)
+		expect((await h.markDeleting()).leaseCount).toBe(1)
+		// Nothing renews it.
+		await vi.advanceTimersByTimeAsync(writeLeaseTtlMs + 1_000)
+		expect((await h.markDeleting()).leaseCount).toBe(0)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a failed acquire is thrown only after D1 passes', async () => {
+	let passD1: () => void = () => undefined
+	const d1 = new Promise<void>((resolve) => {
+		passD1 = resolve
+	})
+	const h = createLeaseHarness(
+		failingMeterEnv({
+			async acquireWriteLease() {
+				throw new Error('acquire failed')
+			},
+		}),
+	)
+	const write = vi.fn(async () => 'should not run')
+	let settled = false
+	const operation = settle(
+		withAccountWriteLease({
+			db: createGatedDb(h, () => d1),
+			ownerId: ownerIdFromStored('user-a'),
+			env: h.env,
+			write,
+		}),
+	).finally(() => {
+		settled = true
+	})
+	await new Promise((resolve) => setImmediate(resolve))
+	expect(settled).toBe(false)
+	passD1()
+	expect(await operation).toEqual(
+		expect.objectContaining({ message: 'acquire failed' }),
+	)
+	expect(write).not.toHaveBeenCalled()
+})
+
+test('a lease that lapsed behind a slow D1 check cannot start a write after deletion dropped it', async () => {
+	vi.useFakeTimers()
+	try {
+		const run = async (deletes: boolean) => {
+			const h = createLeaseHarness()
+			// D1 reads a live account at once, but its reply arrives after the TTL.
+			const write = vi.fn(async () => 'wrote')
+			const operation = settle(
+				withAccountWriteLease({
+					db: {
+						prepare: (sql: string) => {
+							const statement = h.db.prepare(sql)
+							return {
+								bind: (...values: Array<unknown>) => {
+									const bound = statement.bind(...values)
+									const late = async <T>(read: Promise<T>) => {
+										const result = await read
+										await wait(writeLeaseTtlMs + 2_000)
+										return result
+									}
+									return {
+										first: () => late(bound.first()),
+										all: () => late(bound.all()),
+									}
+								},
+							}
+						},
+						batch: (statements: Array<D1PreparedStatement>) =>
+							Promise.all(statements.map((statement) => statement.all())),
+					} as unknown as D1Database,
+					ownerId: ownerIdFromStored('user-a'),
+					env: h.env,
+					write,
+				}),
+			)
+			await vi.advanceTimersByTimeAsync(writeLeaseTtlMs + 1_000)
+			if (deletes) expect((await h.markDeleting()).leaseCount).toBe(0)
+			await vi.advanceTimersByTimeAsync(writeLeaseTtlMs * 2)
+			return { result: await operation, writes: write.mock.calls.length }
+		}
+		expect(await run(true)).toEqual({
+			result: expect.any(AccountDeletionInProgressError),
+			writes: 0,
+		})
+		expect(await run(false)).toEqual({ result: 'resolved', writes: 1 })
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
 test('purge resets lease state but preserves deletingAt tombstone', async () => {
