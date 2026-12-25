@@ -4570,11 +4570,18 @@ function WorkspaceHome({
 													name={file.name}
 												/>
 												<span
+													title={file.name}
 													css={{
 														minWidth: 0,
 														overflow: 'hidden',
 														textOverflow: 'ellipsis',
 														whiteSpace: 'nowrap',
+														// The table sizes its columns to their content, so
+														// an unbounded name takes the whole width and
+														// pushes the other columns out of view.
+														'@container (min-width: 621px)': {
+															maxWidth: 'min(56ch, 50cqi)',
+														},
 													}}
 												>
 													{file.name}

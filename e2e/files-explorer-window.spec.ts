@@ -24,6 +24,8 @@ const files = Array.from({ length: Number(params.get('files')) }, (_, index) => 
 	parentId: index % 20 ? 'item-' + (index - (index % 20)) : undefined,
 	metadataVersion: 1, revisionId: 'revision-' + index, createdAt: at, updatedAt: at, revisions: [], access,
 }))
+// A name with no spaces, as an export or a hash often has.
+if (params.has('long')) files.push({ ...files[1], id: 'long', name: 'L'.repeat(Number(params.get('long'))) + '.txt', parentId: undefined })
 function Page() {
 	const { file } = useSearch({ strict: false })
 	const [collapsed, setCollapsed] = useState(new Set(['system:packages']))
@@ -36,14 +38,14 @@ function Page() {
 		enabled: true, files, trashed: [], embeds: [], can_create: true, writes_enabled: true, canManageStorage: true,
 		collaborationEnabled: false, personId: 'person', orgSlug: 'acme', head: {},
 		storage: { usedBytes: 1, includedBytes: 1e9, external: false },
-		selected: { file: { ...selected, content: 'Hello', encoding: 'utf8' }, access },
+		selected: selected && { file: { ...selected, content: 'Hello', encoding: 'utf8' }, access },
 	}} />
 }
 async function app() {
 	const queryClient = new QueryClient()
 	const root = createRootRouteWithContext()({})
 	const page = createRoute({ getParentRoute: () => root, path: '/@{$orgSlug}/-/files', validateSearch: (search) => search, beforeLoad: ({ location }) => ({ actorKey: 'actor', pageLocation: { href: location.href } }), component: Page })
-	const router = createRouter({ routeTree: root.addChildren([page]), context: { queryClient }, history: createMemoryHistory({ initialEntries: ['/@acme/-/files?file=' + params.get('open')] }) })
+	const router = createRouter({ routeTree: root.addChildren([page]), context: { queryClient }, history: createMemoryHistory({ initialEntries: ['/@acme/-/files' + (params.has('open') ? '?file=' + params.get('open') : '')] }) })
 	await router.load()
 	return <QueryClientProvider client={queryClient}><RouterProvider router={router} InnerWrap={({ children }) => <WorkspaceUploads>{children}</WorkspaceUploads>} /></QueryClientProvider>
 }
@@ -102,7 +104,7 @@ test.beforeAll(async () => {
 	script = result.outputFiles[0]!.text
 })
 
-async function openWorkspace(page: Page, query: string) {
+async function openPage(page: Page, query: string) {
 	await page.route('https://files.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -114,6 +116,10 @@ async function openWorkspace(page: Page, query: string) {
 		),
 	)
 	await page.goto(`https://files.test/?${query}`)
+}
+
+async function openWorkspace(page: Page, query: string) {
+	await openPage(page, query)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
 	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
 	return {
@@ -274,4 +280,24 @@ test('an ordinary workspace renders every row', async ({ page }) => {
 	const { explorer, rows } = await openWorkspace(page, 'files=300&open=item-1')
 	await expect(rows).toHaveCount(300)
 	await expect(explorer.getByRole('list')).toHaveCount(0)
+})
+
+test('a long name in the Detailed list leaves the other columns on screen', async ({
+	page,
+}) => {
+	await page.addInitScript(() =>
+		localStorage.setItem('kody.files.view', 'list'),
+	)
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await openPage(page, 'files=40&long=160')
+	const table = page.getByRole('table', { name: 'Workspace items' })
+	const name = table.getByText(`${'L'.repeat(160)}.txt`)
+	await expect(name).toBeVisible()
+	await expect(
+		table.getByRole('columnheader', { name: 'Modified' }),
+	).toBeInViewport({ ratio: 1 })
+	expect(
+		await name.evaluate((element) => element.scrollWidth > element.clientWidth),
+	).toBe(true)
+	await expect(name).toHaveAttribute('title', `${'L'.repeat(160)}.txt`)
 })
