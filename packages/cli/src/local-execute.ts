@@ -50,7 +50,7 @@ import {
 import { assertNodeEngine, localExecuteNodeEngine } from './node-engine.js'
 import { apiTokenEnvVar } from './defaults.js'
 import {
-	hasSavedPackageImports,
+	listSavedPackageImports,
 	localExecuteGatewayFetchShimModuleName,
 	resolveLocalPackageGraph,
 	writePackageModuleFiles as writeGraphModuleFiles,
@@ -83,7 +83,7 @@ import {
 	WorkerdEnvironmentError,
 } from './workerd-binary.js'
 import { raiseSignal } from './process-tree.js'
-import type { PackageGraphCacheSlot } from './execution-context/package-graph-cache.js'
+import type { PackageGraphCacheForImports } from './execution-context/package-graph-cache.js'
 import type { LocalWorkerTracker } from './execution-context/worker-tracker.js'
 import type { PackageGraphCacheMiss } from '@kody-internal/shared/execution-context-protocol/index.ts'
 
@@ -105,8 +105,8 @@ export type LocalExecuteTiming = {
 
 export type LocalExecuteInput = {
 	code: string
-	/** Daemon-scoped package-graph cache slot for this module and requester. */
-	packageGraphCache?: PackageGraphCacheSlot
+	/** Package-graph cache slot for this requester and the module's imports. */
+	packageGraphCache?: PackageGraphCacheForImports
 	onTiming?: (timing: LocalExecuteTiming) => void
 	/**
 	 * `--file` path when that file supplied `code`.
@@ -301,7 +301,8 @@ export async function runLocalExecute(
 	// Always fetch package-graph: origin returns the gateway-fetch shim even
 	// when there are no `kody:@` imports so ambient `{{secret:…}}` fetch hops
 	// (or fails closed) instead of sending a raw placeholder (kody#3020).
-	const importsSavedPackages = await hasSavedPackageImports(code)
+	const savedPackageImports = await listSavedPackageImports(code)
+	const importsSavedPackages = savedPackageImports.length > 0
 	input.onStatus?.(
 		importsSavedPackages
 			? savedPackageImportLocalResolveStatus
@@ -311,7 +312,9 @@ export async function runLocalExecute(
 	const graphStartedMs = performance.now()
 	// The cached graph is a revalidation hint: origin re-checks access and
 	// package commits on every run and resends modules that changed.
-	const graphCache = input.packageGraphCache
+	// The slot is named by the imports, which are all the request sends of
+	// this module: new source with the same imports revalidates the same graph.
+	const graphCache = input.packageGraphCache?.(savedPackageImports)
 	const cachedGraph = graphCache?.get()
 	const packageGraph = await untilAborted(
 		resolveLocalPackageGraph({
