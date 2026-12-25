@@ -5,13 +5,25 @@ import {
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
-import { loadAccountWebhooksData } from '#app/package-webhooks-data.ts'
-import { insertEnablement } from '#worker/enablements/repo.ts'
+import {
+	loadAccountWebhooksData,
+	loadPackageWebhooksData,
+} from '#app/package-webhooks-data.ts'
+import { webhookListCapability } from '#mcp/capabilities/webhooks/webhook-list.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import {
+	insertEnablement,
+	listEnablementsForInstance,
+	listInstanceIdsWithLiveEnablement,
+} from '#worker/enablements/repo.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { putPublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { persistPublishedSourceManifestSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
-import { listEntitySourcesByIds } from '#worker/repo/entity-sources.ts'
+import {
+	listEntitySourcesByIds,
+	listEntitySourcesWithArtifactPublicationForUser,
+} from '#worker/repo/entity-sources.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -68,7 +80,13 @@ async function createAccount(options: { maxBindings?: number } = {}) {
 	})
 	const { kv: realKv, store } = createMemoryKvNamespace()
 	const counts = { d1: 0, kv: 0, kvKeys: 0, depth: 0 }
-	const faults = { bulkKvReads: false, sourceReads: false }
+	const faults = {
+		bulkKvReads: false,
+		sourceReads: false,
+		// Only the two reads that answer for every package or URL at once.
+		sharedReads: false,
+		approvalReads: false,
+	}
 	const statements: Array<string> = []
 	async function trip<T>(run: () => Promise<T>) {
 		const level = counts.depth + 1
@@ -93,8 +111,10 @@ async function createAccount(options: { maxBindings?: number } = {}) {
 					counts.d1 += 1
 					statements.push(sql)
 					if (
-						faults.sourceReads &&
-						/FROM entity_sources WHERE (entity_sources\.)?id IN/.test(sql)
+						(faults.sourceReads &&
+							/FROM entity_sources WHERE (entity_sources\.)?id IN/.test(sql)) ||
+						(faults.sharedReads && sql.includes('json_each(?)')) ||
+						(faults.approvalReads && sql.includes('FROM enablements'))
 					) {
 						return trip(() => Promise.reject(new Error('D1 is overloaded')))
 					}
@@ -306,6 +326,7 @@ async function createAccount(options: { maxBindings?: number } = {}) {
 		sqlite,
 		realDb,
 		store,
+		statements,
 		env,
 		setupEnv,
 		orgId,
@@ -340,9 +361,14 @@ function manyPackages(prefix: string, count: number) {
 	)
 }
 
-test('the webhooks page lists the same rows in the same order for each kind of viewer', async () => {
-	consoleWarn.mockImplementation(() => {})
-	const account = await createAccount({ maxBindings: 100 })
+/**
+ * Packages in every state the list tells apart, and three people beside the
+ * owner: bob, a member granted `zulu`; dan, outside the org and granted
+ * `alpha`; erin, with no access.
+ */
+async function addMixedPackages(
+	account: Awaited<ReturnType<typeof createAccount>>,
+) {
 	await account.addPackages({
 		// Sorts after `alpha`, and is inserted first.
 		zulu: { declares: ['push'], mints: [{ name: 'push', approved: 'on' }] },
@@ -437,6 +463,12 @@ test('the webhooks page lists the same rows in the same order for each kind of v
 			INSERT INTO grant_permissions (grant_id, permission) VALUES ('grant-${person}', 'package:read');
 		`)
 	}
+}
+
+test('the webhooks page lists the same rows in the same order for each kind of viewer', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const account = await createAccount({ maxBindings: 100 })
+	await addMixedPackages(account)
 
 	const rows = async (person: keyof typeof people, role: OrgRole | null) =>
 		(await account.page(person, role)).data.webhooks.map(
@@ -645,3 +677,315 @@ test('the webhooks page lists nothing, and says why, when the package sources ca
 	account.faults.sourceReads = false
 	expect((await account.page('ada', 'owner')).data.webhooks).toHaveLength(2)
 })
+
+test('the page, one package and the webhookList capability answer the same from the shared reads as from one read per package', async () => {
+	consoleWarn.mockImplementation(() => {})
+	// Two accounts with the same packages, so neither is answered from the
+	// other's cached manifests. In `single` the two shared reads fail, which
+	// leaves one manifest load per package and one approval read per URL: the
+	// reads the list made before.
+	const shared = await createAccount({ maxBindings: 100 })
+	const single = await createAccount({ maxBindings: 100 })
+	for (const account of [shared, single]) {
+		await addMixedPackages(account)
+		await account.addPackages(manyPackages('more', 30))
+	}
+	single.faults.sharedReads = true
+
+	type Account = typeof shared
+	type Person = keyof typeof people
+	const user = (account: Account, person: Person, role: OrgRole | null) => ({
+		username: person,
+		mcpUser: {} as never,
+		request: account.requestFor(person, role),
+	})
+	const capability = (
+		account: Account,
+		person: Person,
+		role: OrgRole | null,
+		args: { packageId?: string; kodyId?: string },
+	) =>
+		webhookListCapability.handler(args, {
+			env: account.env,
+			callerContext: createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				baseUrl,
+				executionOrigin: 'interactive',
+				user: {
+					userId: personIdFromStored(people[person]),
+					email: `${person}@example.com`,
+					displayName: person,
+					username: person,
+				},
+				orgBinding: {
+					org: { id: ownerIdFromStored(account.orgId), slug: 'zeta-co' },
+					role,
+				},
+			}),
+		} as Parameters<typeof webhookListCapability.handler>[1])
+	const onePackage = (
+		account: Account,
+		person: Person,
+		role: OrgRole | null,
+		kodyId: string,
+	) =>
+		loadPackageWebhooksData({
+			env: account.env,
+			requestUrl: `${baseUrl}/@zeta-co/${kodyId}/webhooks`,
+			user: user(account, person, role),
+			kodyId,
+		})
+	const callers: Record<
+		string,
+		(account: Account, person: Person, role: OrgRole | null) => Promise<unknown>
+	> = {
+		'the page': async (account, person, role) =>
+			(await account.page(person, role)).data,
+		'one package with an undeclared URL': (...who) =>
+			onePackage(...who, 'alpha'),
+		'one package moved in by a transfer': (...who) =>
+			onePackage(...who, 'moved'),
+		'one package that cannot be read': (...who) =>
+			onePackage(...who, 'unreadable'),
+		'one package nobody saved': (...who) => onePackage(...who, 'nowhere'),
+		webhookList: (...who) => capability(...who, {}),
+		'webhookList by kodyId': (...who) =>
+			capability(...who, { kodyId: 'alpha' }),
+		'webhookList by packageId': (...who) =>
+			capability(...who, { packageId: 'pkg-zulu' }),
+		'webhookList for a package nobody saved': (...who) =>
+			capability(...who, { kodyId: 'nowhere' }),
+	}
+	// What a caller got and which packages it reported as unreadable.
+	async function answer(run: () => Promise<unknown>) {
+		consoleWarn.mockClear()
+		const [settled] = await Promise.allSettled([run()])
+		return {
+			result:
+				settled.status === 'fulfilled'
+					? settled.value
+					: { failed: String(settled.reason) },
+			unreadable: consoleWarn.mock.calls
+				.flatMap(([message, detail]) =>
+					message === 'Failed to load package manifest for webhooks'
+						? [
+								(detail as { packageId: string }).packageId +
+									': ' +
+									String((detail as { error: unknown }).error),
+							]
+						: [],
+				)
+				.toSorted(),
+		}
+	}
+
+	// The first load of each account, before anything is cached.
+	const cold = {
+		shared: await shared.page('ada', 'owner'),
+		single: await single.page('ada', 'owner'),
+	}
+	expect(cold.shared.data).toEqual(cold.single.data)
+	expect(cold.shared.data.webhooks.length).toBeGreaterThan(15)
+	// `single` did read once per package and per URL.
+	expect(cold.single.reads.d1).toBeGreaterThan(cold.shared.reads.d1 + 30)
+	expect(cold.single.reads.kv).toBeGreaterThan(cold.shared.reads.kv + 30)
+
+	let compared = 0
+	for (const [person, role] of [
+		['ada', 'owner'],
+		['bob', 'member'],
+		['dan', null],
+		['erin', null],
+	] as const) {
+		for (const [caller, call] of Object.entries(callers)) {
+			const who = `${caller}, for ${person}`
+			const fromShared = await answer(() => call(shared, person, role))
+			const fromSingle = await answer(() => call(single, person, role))
+			expect({ who, ...fromShared }).toEqual({ who, ...fromSingle })
+			compared += 1
+		}
+	}
+	expect(compared).toBe(4 * 9)
+	// The comparison saw full lists, unreadable packages, an empty page and a
+	// refusal.
+	const owner = await answer(() => callers.webhookList!(shared, 'ada', 'owner'))
+	expect(
+		(owner.result as { webhooks: Array<unknown> }).webhooks.length,
+	).toBeGreaterThan(15)
+	expect(owner.unreadable.map((line) => line.split(':')[0])).toEqual([
+		'pkg-foreign',
+		'pkg-unpublished',
+		'pkg-unreadable',
+	])
+	expect(
+		(await answer(() => callers['the page']!(shared, 'erin', null))).result,
+	).toMatchObject({ webhooks: [] })
+	expect(
+		(await answer(() => callers.webhookList!(shared, 'erin', null))).result,
+	).toEqual({ failed: expect.stringContaining('Missing package:read') })
+})
+
+test('the list fails as it did before when the approval reads fail, and lists every package when only the shared reads fail', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const account = await createAccount()
+	await account.addPackages(manyPackages('down', 14))
+	const healthy = (await account.page('ada', 'owner')).data
+	expect(healthy.webhooks).toHaveLength(5)
+
+	// The shared reads fail and the single reads still work: nothing is lost.
+	const other = await createAccount()
+	await other.addPackages(manyPackages('down', 14))
+	other.faults.sharedReads = true
+	expect((await other.page('ada', 'owner')).data).toEqual(healthy)
+
+	// No approval can be read at all. Before, one failed read failed the list.
+	account.faults.approvalReads = true
+	await expect(account.page('ada', 'owner')).rejects.toThrow('D1 is overloaded')
+	other.faults.approvalReads = true
+	await expect(other.page('ada', 'owner')).rejects.toThrow('D1 is overloaded')
+})
+
+test('the two shared reads answer what the reads they replace answer, by primary key, at 1,000 and 10,000 packages', async () => {
+	const account = await createAccount({ maxBindings: 100 })
+	await addMixedPackages(account)
+	const { sqlite, realDb, orgId } = account
+	const insertSource = sqlite.prepare(
+		`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, indexed_commit, serving_commit, manifest_path, source_root, created_at, updated_at)
+		 VALUES (?, ?, 'package', ?, ?, ?, ?, ?, 'package.json', '/', ?, ?)`,
+	)
+	const insertEnablementRow = sqlite.prepare(
+		`INSERT INTO enablements (id, org_id, package_id, trigger_kind, trigger_name, instance_id, enabler_user_id, state, origin, enabled_at, updated_at)
+		 VALUES (?, ?, ?, 'webhook', 'events', ?, ?, ?, 'enabled', ?, ?)`,
+	)
+	sqlite.exec('BEGIN')
+	for (let index = 0; index < 10_000; index += 1) {
+		// Ids as long as the real ones, so the parameter is as large.
+		const id = `${String(index).padStart(8, '0')}-0000-4000-8000-000000000000`
+		const commit = String(index).padStart(40, '0')
+		// Every seventh belongs to another owner, every fifth was deleted.
+		insertSource.run(
+			id,
+			index % 7 === 0 ? people.erin : orgId,
+			`pkg-${id}`,
+			`repo-${id}`,
+			commit,
+			commit,
+			commit,
+			now,
+			now,
+		)
+		if (index % 5 === 0)
+			sqlite
+				.prepare(`UPDATE entity_sources SET deleted_at = ? WHERE id = ?`)
+				.run(now, id)
+		if (index % 3 === 0)
+			insertEnablementRow.run(
+				`enb-${id}`,
+				index % 11 === 0 ? people.erin : orgId,
+				`pkg-${id}`,
+				`whk-${id}`,
+				people.ada,
+				index % 2 === 0 ? 'on' : 'off',
+				now,
+				now,
+			)
+	}
+	sqlite.exec('COMMIT')
+	const allIds = (
+		sqlite.prepare(`SELECT id FROM entity_sources ORDER BY id`).all() as Array<{
+			id: string
+		}>
+	).map((row) => row.id)
+	const byId = (left: { id: string }, right: { id: string }) =>
+		left.id.localeCompare(right.id)
+
+	for (const size of [10, 1_000, 10_000]) {
+		// The mixed packages sort last, so every size includes them.
+		const ids = [
+			...allIds.slice(-10),
+			...allIds.slice(0, size - 10),
+			'no-such-id',
+		]
+		// D1 takes a string of at most 2,000,000 bytes.
+		expect(JSON.stringify(ids).length).toBeLessThan(500_000)
+
+		const together = await listEntitySourcesWithArtifactPublicationForUser(
+			realDb,
+			{ userId: orgId, ids },
+		)
+		const before = (
+			await listEntitySourcesByIds(realDb, ids, {
+				includeArtifactPublication: true,
+			})
+		).filter((row) => row.user_id === orgId)
+		expect(together.length).toBeGreaterThan(size / 2)
+		expect(together.toSorted(byId)).toStrictEqual(before.toSorted(byId))
+
+		const instanceIds = [
+			...(
+				sqlite.prepare(`SELECT id FROM webhook_endpoints`).all() as Array<{
+					id: string
+				}>
+			).map((row) => row.id),
+			...ids.map((id) => `whk-${id}`),
+		]
+		const approved = await listInstanceIdsWithLiveEnablement({
+			db: realDb,
+			orgId,
+			triggerKind: 'webhook',
+			instanceIds,
+		})
+		// One read per URL, as before, for a sample across the range.
+		const sample = instanceIds.filter(
+			(_, index) => index % Math.ceil(instanceIds.length / 200) === 0,
+		)
+		for (const instanceId of sample) {
+			const enablements = await listEnablementsForInstance({
+				db: realDb,
+				orgId,
+				triggerKind: 'webhook',
+				instanceId,
+			})
+			expect({ instanceId, approved: approved.has(instanceId) }).toEqual({
+				instanceId,
+				approved: enablements.length > 0,
+			})
+		}
+		expect(approved.size).toBeGreaterThan(size / 10)
+	}
+
+	// Neither statement walks a table: each row is found through an index.
+	const plan = (sql: string, ...values: Array<string>) =>
+		(
+			sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values) as Array<{
+				detail: string
+			}>
+		).map((row) => row.detail)
+	const idsJson = JSON.stringify(allIds)
+	const statements = account.statements
+	statements.length = 0
+	await listEntitySourcesWithArtifactPublicationForUser(account.env.APP_DB, {
+		userId: orgId,
+		ids: allIds,
+	})
+	await listInstanceIdsWithLiveEnablement({
+		db: account.env.APP_DB,
+		orgId,
+		triggerKind: 'webhook',
+		instanceIds: allIds,
+	})
+	expect(statements).toHaveLength(2)
+	expect(plan(statements[0]!, idsJson)).toEqual([
+		'SEARCH entity_sources USING INDEX sqlite_autoindex_entity_sources_1 (id=?)',
+		'LIST SUBQUERY 2',
+		'SCAN json_each VIRTUAL TABLE INDEX 1:',
+		'CORRELATED SCALAR SUBQUERY 1',
+		'SEARCH p USING INDEX sqlite_autoindex_org_transfer_artifact_publications_1 (source_id=? AND published_commit=?)',
+		'SEARCH t USING INDEX sqlite_autoindex_org_transfer_staging_1 (transfer_id=?)',
+	])
+	expect(plan(statements[1]!, orgId, 'webhook', idsJson)).toEqual([
+		'SEARCH enablements USING INDEX enablements_webhook_instance_all (org_id=? AND trigger_kind=? AND instance_id=?)',
+		'LIST SUBQUERY 1',
+		'SCAN json_each VIRTUAL TABLE INDEX 1:',
+	])
+}, 60_000)

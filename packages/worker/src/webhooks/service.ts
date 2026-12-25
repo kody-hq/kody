@@ -33,6 +33,7 @@ import {
 	webhookHmacVerification,
 } from '#worker/package-registry/manifest.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import {
 	loadPackageManifestBySourceId,
@@ -321,35 +322,44 @@ export async function listWebhooksForUser(input: {
 	}
 
 	// Two set-based reads, whatever the number of packages and minted URLs.
-	const listedPackageIds = new Set(filteredPackages.map((entry) => entry.id))
-	const allMints = [...mintedByPackageName.values()]
-		.flat()
-		.filter((mint) => listedPackageIds.has(mint.packageId))
+	const allMints = [...mintedByPackageName.values()].flat()
 	const [loadedManifests, approvedEndpointIds] = await Promise.all([
 		loadPackageManifestsBySourceIds({
 			env: input.env,
+			baseUrl: input.baseUrl,
 			userId: input.userId,
 			sourceIds: filteredPackages.map((savedPackage) => savedPackage.sourceId),
-		}).then(
-			(bySourceId) => ({ ok: true as const, bySourceId }),
-			(error: unknown) => ({ ok: false as const, error }),
-		),
+		}),
 		listInstanceIdsWithLiveEnablement({
 			db: input.env.APP_DB,
 			orgId: input.userId,
 			triggerKind: 'webhook',
 			instanceIds: allMints.map((mint) => mint.id),
+		}).catch(async (error: unknown) => {
+			// The shared read failed. Ask about each URL on its own, as before.
+			reportHandledError('webhook-list-shared-approval-read', error)
+			const approved = new Set<string>()
+			await Promise.all(
+				allMints.map(async (mint) => {
+					const enablements = await listEnablementsForInstance({
+						db: input.env.APP_DB,
+						orgId: mint.userId,
+						triggerKind: 'webhook',
+						instanceId: mint.id,
+					})
+					if (enablements.length > 0) approved.add(mint.id)
+				}),
+			)
+			return approved
 		}),
 	])
 	const manifests = filteredPackages.map((savedPackage) => {
-		const loaded = loadedManifests.ok
-			? loadedManifests.bySourceId.get(savedPackage.sourceId)
-			: undefined
+		const loaded = loadedManifests.get(savedPackage.sourceId)
 		if (loaded?.status === 'fulfilled') return loaded.value
 		console.warn('Failed to load package manifest for webhooks', {
 			packageId: savedPackage.id,
 			sourceId: savedPackage.sourceId,
-			error: loadedManifests.ok ? loaded?.reason : loadedManifests.error,
+			error: loaded?.reason,
 		})
 		return null
 	})
