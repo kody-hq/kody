@@ -157,6 +157,14 @@ which packages the user created or adopted. Use `onScopeChange` to distinguish
 an empty selection in restricted mode from an explicit switch to any package.
 Keep Save disabled for an empty restricted selection.
 
+## ProfilePicker, ProfileTree
+
+`packages/worker/start/components/profile-picker.tsx` picks one agent profile
+from a collapsible, searchable hierarchy. Use it wherever someone chooses a
+profile; never list sub-profiles flat. Options need `id`, `name` and
+`parentProfileId`. Pass `name` to submit the selected id with the form. It wraps
+`ProfileTree` (`profile-tree.tsx`), which the Agent profiles page uses directly.
+
 ## Dialog
 
 `start/components/dialog.tsx`
