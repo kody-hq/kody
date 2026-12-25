@@ -11,6 +11,7 @@ import { recordPackageAppAuthorityRejection } from '#worker/package-runtime/pack
 import { denyPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
 import { buildWaitingItems } from '#universal/waiting.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { collectWaitingSignals } from './derive-waiting.ts'
@@ -168,4 +169,63 @@ test("owners see a private app's pending access until it is approved or denied",
 		commit: 'commit-1',
 	})
 	expect(await pending()).toEqual([])
+})
+
+test('Waiting reads the same number of times for one app as for hundreds, and lists each app nobody runs as', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries, maxBindings: 100 })
+	mocks.role = 'owner'
+	async function withApps(count: number, appDb = db) {
+		mocks.packages = Array.from({ length: count }, (_, index) => ({
+			id: `pkg-${index}`,
+			name: `@acme/app-${index}`,
+			kodyId: `app-${index}`,
+			hasApp: true,
+			isInternetVisible: false,
+		})) as Array<SavedPackageRecord>
+		queries.length = 0
+		const signals = await collectWaitingSignals({
+			env: { APP_DB: appDb, ...createInMemoryUserMeterEnv().env } as Env,
+			user,
+		})
+		return { signals, reads: queries.length }
+	}
+	const one = await withApps(1)
+	const many = await withApps(300)
+	expect(one.signals.appsWithoutRunsAs).toHaveLength(1)
+	expect(many.signals.appsWithoutRunsAs?.map((app) => app.id)).toEqual(
+		mocks.packages.map((pkg) => pkg.id),
+	)
+	expect(many.reads).toBe(one.reads)
+
+	// A failed read drops these items, never the rest of Waiting.
+	await recordPackageAppAuthorityRejection({
+		db,
+		event: {
+			ownerId: String(orgId),
+			packageId: 'pkg-0',
+			callName: 'secretList',
+			kind: 'profile_denied',
+			visitorId: null,
+		},
+		firstSeenAt: new Date().toISOString(),
+	})
+	consoleWarn.mockImplementation(() => {})
+	const failed = await withApps(2, {
+		...db,
+		prepare(sql: string) {
+			if (sql.includes('a.published_by_person_id')) {
+				throw new Error('D1 is overloaded')
+			}
+			return db.prepare(sql)
+		},
+	} as D1Database)
+	expect(failed.signals.appsWithoutRunsAs).toEqual([])
+	expect(failed.signals.appCallsDenied).toHaveLength(1)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		expect.stringContaining('could not read who apps run as'),
+		expect.any(Error),
+	)
 })

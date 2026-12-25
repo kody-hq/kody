@@ -1,7 +1,7 @@
-diff --git a/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js b/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js
+diff --git a/build/cjs/utils/invocationScope.js b/build/cjs/utils/invocationScope.js
 index 4f6d9b0..60d385a 100644
---- a/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js
-+++ b/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js
+--- a/build/cjs/utils/invocationScope.js
++++ b/build/cjs/utils/invocationScope.js
 @@ -4,8 +4,13 @@ const core = require('@sentry/core');
  
  function withInvocationIsolationScope(callback) {
@@ -18,10 +18,10 @@ index 4f6d9b0..60d385a 100644
  }
  
  exports.withInvocationIsolationScope = withInvocationIsolationScope;
-diff --git a/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js b/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js
+diff --git a/build/esm/utils/invocationScope.js b/build/esm/utils/invocationScope.js
 index 2ce58f8..3d11a36 100644
---- a/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js
-+++ b/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js
+--- a/build/esm/utils/invocationScope.js
++++ b/build/esm/utils/invocationScope.js
 @@ -1,9 +1,14 @@
 -import { getIsolationScope, getDefaultIsolationScope, withIsolationScope } from '@sentry/core';
 +import { getIsolationScope, getDefaultIsolationScope, withIsolationScope, withScope } from '@sentry/core';

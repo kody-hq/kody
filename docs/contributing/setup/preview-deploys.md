@@ -182,7 +182,7 @@ name matches `^kody-(pr-<number>|branch-<slug>)(-<segment>)*$`. Production names
 (`kody`, `kody-platform`, `kody-audit`, `kody-webhook-dispatch`, ...), shared
 Artifacts namespaces (`production`, `preview`), and the shared `kody-preview*`
 names never match, so a bug or an empty PR number cannot compute a production
-name and delete it. `npm run deploy-guardrails:check` fails if a destructive
+name and delete it. `pnpm run deploy-guardrails:check` fails if a destructive
 call in that script is not preceded by the guard in the same function.
 
 The production deploy workflow can also be started manually from GitHub Actions
@@ -240,4 +240,4 @@ migrations apply and `tools/seed-test-data.ts --remote`).
 To **manually test** a PR preview (find the URL, sign in as the seeded user,
 create specific data with `--request`, assert the change), see
 [Manual preview testing](../preview-manual-testing.md) and run
-`npm run preview:manual-test`.
+`pnpm run preview:manual-test`.

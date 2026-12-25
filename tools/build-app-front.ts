@@ -92,7 +92,7 @@ export async function buildAppWorker(
 		await copyFile(
 			asset === './esbuild.wasm'
 				? 'packages/worker/src/node_modules/.kody-generated/esbuild.wasm'
-				: 'node_modules/@resvg/resvg-wasm/index_bg.wasm',
+				: 'packages/worker/node_modules/@resvg/resvg-wasm/index_bg.wasm',
 			path.join(outdir, asset),
 		)
 	}

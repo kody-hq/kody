@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
+import { ProfilePicker } from '../components/profile-picker.tsx'
 import { Alert } from '../components/alert.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import {
@@ -67,6 +68,7 @@ import {
 	PackageAppInstallDialog,
 } from '../components/package-app-install.tsx'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
+import { ProviderMark } from '../components/provider-icons.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
@@ -196,6 +198,9 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 	avatarUrl: null,
 }
 
+// Exercise image errors locally without a network request.
+const unreadableImage = 'data:image/png;base64,AA=='
+
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
@@ -216,6 +221,20 @@ const uiGallerySections: ReadonlyArray<{
 				createPromptOrg: 'example-team',
 				promptOpen: true,
 			}),
+	},
+	{
+		id: 'profile-picker',
+		title: 'Profile picker',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Short list, open">
+					<GalleryProfilePicker selected="release" />
+				</GalleryRow>
+				<GalleryRow label="Long list, open along the selected path">
+					<GalleryProfilePicker selected="release" extraRoots={12} />
+				</GalleryRow>
+			</Stack>
+		),
 	},
 	{
 		id: 'allowed-packages',
@@ -704,6 +723,45 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'provider-mark',
+		title: 'Provider mark',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Uploaded logo">
+					<ProviderMark
+						providerKey="kody"
+						label="Kody"
+						logoPath="/images/kody-app-icon.png"
+					/>
+				</GalleryRow>
+				<GalleryRow label="Catalog fallback">
+					<ProviderMark
+						providerKey="sample"
+						label="Sample"
+						logoPath={unreadableImage}
+						catalogLogoPath={samplePoster}
+					/>
+				</GalleryRow>
+				<GalleryRow label="Brand fallback">
+					<ProviderMark
+						providerKey="github"
+						label="GitHub"
+						autoLogoPath={unreadableImage}
+						brandFallback
+					/>
+				</GalleryRow>
+				<GalleryRow label="Letter fallback">
+					<ProviderMark
+						providerKey="sample"
+						label="Sample"
+						logoPath={unreadableImage}
+						brandFallback
+					/>
+				</GalleryRow>
+			</Stack>
+		),
+	},
+	{
 		id: 'identity-icon-mark',
 		title: 'Identity icon',
 		render: () => (
@@ -1026,7 +1084,7 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => (
 			<Stack>
 				<GalleryRow label="Video">
-					<MediaPlayer src={sampleVideo} name="Launch" />
+					<GalleryVideo />
 				</GalleryRow>
 				<GalleryRow label="Audio">
 					<MediaPlayer audio src={sampleAudio} name="Test tone" />
@@ -1404,6 +1462,65 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+const galleryProfiles = [
+	{ id: 'automation', name: 'Automation', parentProfileId: null },
+	{ id: 'ci', name: 'CI', parentProfileId: 'automation' },
+	{ id: 'release', name: 'Release', parentProfileId: 'ci' },
+	{ id: 'support', name: 'Support', parentProfileId: null },
+	{ id: 'triage', name: 'Triage', parentProfileId: 'support' },
+]
+
+function GalleryProfilePicker(props: {
+	selected: string
+	extraRoots?: number
+}) {
+	const [value, setValue] = useState(props.selected)
+	return (
+		<ProfilePicker
+			label="Connect as"
+			profiles={[
+				...galleryProfiles,
+				...Array.from({ length: props.extraRoots ?? 0 }, (_, index) => ({
+					id: `team-${index + 1}`,
+					name: `Team ${index + 1}`,
+					parentProfileId: null,
+				})),
+			]}
+			value={value}
+			onChange={setValue}
+		/>
+	)
+}
+
+function GalleryVideo() {
+	const [expanded, setExpanded] = useState(false)
+	return (
+		<>
+			<MediaPlayer
+				src={sampleVideo}
+				name="Launch"
+				onExpand={(video) => {
+					video.pause()
+					setExpanded(true)
+				}}
+			/>
+			{expanded && (
+				<Dialog
+					open
+					size="lg"
+					title="Launch"
+					onClose={() => setExpanded(false)}
+				>
+					<MediaPlayer primary src={sampleVideo} name="Launch" />
+					<DialogActions>
+						<Button onClick={() => setExpanded(false)}>Close</Button>
+					</DialogActions>
+				</Dialog>
+			)}
+		</>
 	)
 }
 

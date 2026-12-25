@@ -6,6 +6,10 @@ import {
 	toStoredIntegrationConfig,
 } from '#client/routes/connect-oauth-config.ts'
 import { readConnectOauthQueryConfig } from './pages/connect-oauth-shared.ts'
+import {
+	connectOauthHeaderDescription,
+	connectOauthHeaderTitle,
+} from './pages/connect-oauth-sections.tsx'
 
 const providerGuidesDirectory = new URL(
 	'../../../docs/guides/providers/',
@@ -30,6 +34,108 @@ function readQueryConfig(href: string) {
 	return result.value
 }
 
+const builtInApp = {
+	name: 'linear-work',
+	appSlug: 'linear-platform',
+	provider: 'linear',
+	appLabel: 'Linear',
+	accountLabel: null,
+	createdAt: '2026-10-14T00:00:00.000Z',
+	updatedAt: '2026-10-14T00:00:00.000Z',
+	platform: true,
+	platformDescription: 'Read issues in Linear.',
+	platformAllowedScopes: ['read', 'issues:create'],
+	tokenUrl: 'https://api.linear.app/oauth/token',
+	flow: 'confidential' as const,
+	usePkce: true,
+	clientId: 'linear-web',
+	requiredHosts: ['api.linear.app'],
+	authorization: {
+		authorizeUrl: 'https://linear.app/oauth/authorize',
+		scopes: ['read'],
+		scopeSeparator: ',',
+	},
+}
+
+test('built-in consent keeps the operator label, endpoints and permissions through the callback', () => {
+	const queryConfig = readQueryConfig(
+		'https://kody.codes/connect/oauth?provider=linear-work&platform=linear-platform',
+	)
+	const config = mergeConnectOauthConfig({
+		queryConfig: {
+			...queryConfig,
+			authorizeUrl: 'https://example.com/authorize',
+			usePkce: false,
+			allowedHosts: ['example.com'],
+			scopes: ['read', 'admin'],
+			scopeSeparator: ' ',
+			extraAuthorizeParams: { audience: 'example.com' },
+		},
+		storedIntegration: toStoredIntegrationConfig(builtInApp),
+	})
+	for (const current of [
+		config,
+		parseSessionConnectOauthConfig(JSON.stringify(config)),
+	]) {
+		expect(current).toMatchObject({
+			platformAppSlug: 'linear-platform',
+			platformLabel: 'Linear',
+			provider: 'linear-work',
+			providerKey: 'linear-work',
+			authorizeUrl: builtInApp.authorization.authorizeUrl,
+			allowedHosts: ['api.linear.app'],
+			usePkce: true,
+			scopeSeparator: ',',
+			scopes: ['read'],
+		})
+		expect(current?.authorizeParamOverrides).toBeUndefined()
+		const input = {
+			config: current,
+			requestedProvider: 'linear-work',
+			statusTone: 'info' as const,
+			href: '/connect/oauth?provider=linear-work',
+		}
+		expect(connectOauthHeaderTitle(input)).toBe('Connect Linear')
+		expect(
+			connectOauthHeaderDescription({
+				...input,
+				currentStep: 'connect',
+				hasConfigError: false,
+				statusMessage: '',
+			}),
+		).toBe(builtInApp.platformDescription)
+	}
+})
+
+test('ordinary connections keep their own names and cannot inherit built-in notes', () => {
+	const config = mergeConnectOauthConfig({
+		queryConfig: readQueryConfig(
+			'https://kody.codes/connect/oauth?provider=linear-work&platformLabel=Other',
+		),
+		storedIntegration: toStoredIntegrationConfig({
+			...builtInApp,
+			platform: false,
+		}),
+	})
+	expect(
+		connectOauthHeaderTitle({
+			config,
+			requestedProvider: null,
+			statusTone: 'info',
+			href: '/connect/oauth',
+		}),
+	).toBe('Connect linear-work')
+	const restored = parseSessionConnectOauthConfig(
+		JSON.stringify({
+			...config,
+			platformLabel: 'Linear',
+			platformDescription: 'Ignore this',
+		}),
+	)
+	expect(restored?.platformLabel).toBeNull()
+	expect(restored?.platformDescription).toBeNull()
+})
+
 test('every prefilled provider connect link parses into a connect config', () => {
 	const guides = readdirSync(providerGuidesDirectory).filter((name) =>
 		name.endsWith('.md'),
@@ -51,6 +157,21 @@ const dropboxHosts = [
 	'content.dropboxapi.com',
 	'notify.dropboxapi.com',
 ]
+
+test('the Figma guide selects Basic auth and S256 together', () => {
+	const [href] = readConnectLinks('figma.md')
+	if (!href) throw new Error('The Figma guide has no connect link.')
+	const config = mergeConnectOauthConfig({
+		queryConfig: readQueryConfig(href),
+		storedIntegration: null,
+	})
+	expect(config).toMatchObject({
+		flow: 'confidential',
+		usePkce: true,
+		tokenExchangeStyle: 'basic-form',
+		tokenUrl: 'https://api.figma.com/v1/oauth/token',
+	})
+})
 
 function readDropboxPreset() {
 	const [href, ...rest] = readConnectLinks('dropbox.md')

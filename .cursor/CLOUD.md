@@ -5,17 +5,17 @@ Start with [Cloud Agent VM setup](../docs/contributing/cloud-agents.md) and
 
 ## Quick Reference
 
-| Task                      | Command                |
-| ------------------------- | ---------------------- |
-| Compose Cloud Agent hooks | `npm run hooks:ensure` |
-| Start or reuse the origin | `npm run dev:ensure`   |
-| Run the local gate        | `npm run validate`     |
-| Apply auto-fixes          | `npm run validate:fix` |
+| Task                      | Command                 |
+| ------------------------- | ----------------------- |
+| Compose Cloud Agent hooks | `pnpm run hooks:ensure` |
+| Start or reuse the origin | `pnpm run dev:ensure`   |
+| Run the local gate        | `pnpm run validate`     |
+| Apply auto-fixes          | `pnpm run validate:fix` |
 
 ## Services
 
 `dev:ensure` prints the origin URL after `/health` passes (port 3742 if
-available). Use `npm run dev` for an attached Vite session.
+available). Use `pnpm run dev` for an attached Vite session.
 
 ## Architecture
 

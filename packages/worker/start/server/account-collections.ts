@@ -1219,6 +1219,7 @@ export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 		return loadPlatformIntegrationCatalog({
 			env: bindings,
 			userId: user.request.org.id,
+			orgSlug: data.orgSlug,
 		})
 	})
 

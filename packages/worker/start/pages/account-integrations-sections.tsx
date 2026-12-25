@@ -10,8 +10,13 @@ import { docHref } from '#universal/docs-nav.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
-import { renderByokExplainer } from './byok-explainer.tsx'
-import { renderPlatformIntegrationCatalog } from './platform-integration-catalog.tsx'
+import { matchesSearchQuery } from '#client/search-filter.ts'
+import { hostedMcpPresets } from '#universal/hosted-mcp-presets.ts'
+import { ConnectionOptions } from './connection-options.tsx'
+import {
+	HostedMcpCatalog,
+	renderPlatformIntegrationCatalog,
+} from './platform-integration-catalog.tsx'
 import { recordBodyCss } from './record-table.tsx'
 import {
 	buildCustomIntegrationSetupPrompt,
@@ -160,30 +165,62 @@ export function renderRecordNotFound(kind: 'connection' | 'integration') {
 }
 
 export function renderIntegrationsSetupSections(
-	setupIntro: string,
+	search: string,
 	orgSlug: string | null,
 	platformCatalog: ReactNode,
 ) {
+	const tools = Object.values(hostedMcpPresets).filter((preset) =>
+		matchesSearchQuery(search, [
+			preset.name,
+			preset.label,
+			preset.description,
+			preset.url,
+		]),
+	)
+	const suggestions = integrationProviderSuggestions.filter((provider) =>
+		matchesSearchQuery(search, [provider.id, provider.name, provider.tagline]),
+	)
 	return (
 		<>
 			{platformCatalog}
+
+			{orgSlug && tools.length > 0 ? (
+				<section
+					aria-labelledby="hosted-tools-title"
+					css={{ display: 'grid', gap: spacing.lg }}
+				>
+					<div css={{ display: 'grid', gap: spacing.xs }}>
+						<h2 id="hosted-tools-title" css={sectionTitleCss}>
+							Tools hosted by providers
+						</h2>
+						<p css={descriptionCss}>
+							Use the tools a service offers in this workspace. Manage them
+							under MCP servers. For direct access to a service’s API, connect
+							it separately.
+						</p>
+					</div>
+					<HostedMcpCatalog orgSlug={orgSlug} items={tools} />
+				</section>
+			) : null}
 
 			<details
 				css={advancedDetailsCss}
 				data-testid="integrations-how-connections-work"
 			>
 				<summary>How connections work</summary>
-				{renderByokExplainer({ image: 'keys' })}
+				<ConnectionOptions />
 			</details>
 
 			<section css={{ display: 'grid', gap: spacing.lg }}>
 				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<h2 css={sectionTitleCss}>Set up with your agent</h2>
-					<p css={descriptionCss}>{setupIntro}</p>
+					<h2 css={sectionTitleCss}>More ways to connect</h2>
+					<p css={descriptionCss}>
+						Open a setup guide or copy a prompt to ask your agent for help.
+					</p>
 				</div>
 
 				<ul css={setupListCss}>
-					{integrationProviderSuggestions.map((provider) => (
+					{suggestions.map((provider) => (
 						<SetupRow
 							key={provider.id}
 							id={provider.id}
@@ -203,7 +240,7 @@ export function renderIntegrationsSetupSections(
 						id="custom"
 						icon={PlugIcon()}
 						name="Something else"
-						tagline="If it has an API, your Kody can learn to use it."
+						tagline="Check what a different service supports."
 						prompt={orgScopedAgentPrompt(
 							buildCustomIntegrationSetupPrompt(),
 							orgSlug,
@@ -303,18 +340,27 @@ const setupIconCss = {
 
 export function renderIntegrationsPlatformCatalog(
 	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
+	search: string,
 ) {
-	return platformCatalog.length > 0 ? (
+	const items = platformCatalog.filter((app) =>
+		matchesSearchQuery(search, [
+			app.label,
+			app.provider,
+			app.slug,
+			app.description,
+		]),
+	)
+	return items.length > 0 ? (
 		<section css={{ display: 'grid', gap: spacing.lg }}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
 				<h2 css={sectionTitleCss}>Connect with Kody</h2>
 				<p css={descriptionCss}>
-					These use Kody's built-in OAuth apps, so there is nothing to set up
-					first.
+					Choose a service, sign in and review the permissions before you
+					approve. You won’t need developer credentials.
 				</p>
 			</div>
 			{renderPlatformIntegrationCatalog({
-				items: platformCatalog,
+				items,
 				testId: 'integrations-platform-catalog',
 			})}
 		</section>

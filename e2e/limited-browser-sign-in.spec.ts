@@ -131,6 +131,30 @@ test.beforeEach(() => {
 	clearAuthRateLimitsInE2eDatabase()
 })
 
+test('the device document route negotiates JSON before rendering HTML', async ({
+	request,
+	baseURL,
+}) => {
+	const path = '/oauth/package-app/device'
+	const json = await request.get(path, {
+		headers: {
+			Accept: 'application/json',
+			Origin: new URL(path, baseURL).origin,
+		},
+	})
+	expect(json.status()).toBe(200)
+	expect(json.headers()['content-type']).toBe('application/json; charset=utf-8')
+	expect(json.headers()['cache-control']).toBe('private, no-store')
+	expect(json.headers()['referrer-policy']).toBe('no-referrer')
+	expect(json.headers()['vary']).toContain('Accept')
+	expect(await json.json()).toEqual({ status: 'none' })
+
+	const html = await request.get(path, { headers: { Accept: 'text/html' } })
+	expect(html.status()).toBe(200)
+	expect(html.headers()['content-type']).toContain('text/html')
+	expect(await html.text()).toContain('No sign-in in progress')
+})
+
 test('with JavaScript off, a visitor signs in with email and password and allows the app', async ({
 	browser,
 	baseURL,

@@ -6,7 +6,7 @@ import { pinnedBrowserEndpoint } from './e2e/ui-verify/pinned-browser.ts'
 const wsEndpoint = pinnedBrowserEndpoint()
 
 /**
- * `npm run ui:verify`: the component gallery and key pages in light and dark,
+ * `pnpm run ui:verify`: the component gallery and key pages in light and dark,
  * desktop and mobile. Reuses the isolated E2E web server (fresh D1, seeded
  * users). See docs/contributing/ui-verify.md.
  */

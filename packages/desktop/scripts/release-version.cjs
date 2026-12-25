@@ -122,11 +122,9 @@ function applyVersion(version) {
 	stableVersion(version)
 	const packagePath = 'packages/desktop/package.json'
 	const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
-	const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
 	pkg.version = version
-	lock.packages['packages/desktop'].version = version
+	// pnpm-lock.yaml does not record workspace package versions.
 	writeFileSync(packagePath, `${JSON.stringify(pkg, null, 2)}\n`)
-	writeFileSync('package-lock.json', `${JSON.stringify(lock, null, 2)}\n`)
 }
 
 if (require.main === module) {

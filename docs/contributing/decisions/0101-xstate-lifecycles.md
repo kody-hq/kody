@@ -43,8 +43,8 @@ checks resolve and execute it from the app's own dependencies.
 Register domain definitions in package registries and `tools/state-machines.ts`.
 Registry tests require unique IDs, complete registration, reachable states,
 handled declared events and genuinely terminal finals. Generate the
-[reference](../state-machines.md) with `npm run state-machines:generate`; do not
-maintain a second graph in documentation.
+[reference](../state-machines.md) with `pnpm run state-machines:generate`; do
+not maintain a second graph in documentation.
 
 The tooling-only TypeScript AST extractor in `tools/state-machine-graph.ts`
 drives Mermaid, declared-event and reachability checks. It fails closed on

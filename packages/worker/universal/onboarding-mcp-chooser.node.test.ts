@@ -38,6 +38,34 @@ function remotes(
 	}
 }
 
+test.each([
+	[
+		'atlassian',
+		'https://mcp.atlassian.com/v2/mcp',
+		'https://mcp.atlassian.com/v1/mcp/authv2',
+	],
+	['monday', 'https://mcp.monday.com/mcp', 'https://mcp.monday.com/sse'],
+])(
+	'new %s connections use the current endpoint and existing ones still count',
+	(name, url, previous) => {
+		const existing = remotes([['current', 'my-workspace', previous + '/']], {
+			current: readyStatus,
+		})
+		expect(
+			overlayOnboardingFeaturedMcpServers(existing).find(
+				(server) => server.name === name,
+			),
+		).toMatchObject({ url, serverId: 'current', connected: true })
+		expect(listOnboardingCustomMcpServers(existing)).toEqual([])
+		expect(
+			matchOnboardingFeaturedMcpServer(
+				{ name: 'my-workspace', url: previous + '/different' },
+				{ name, url },
+			),
+		).toBe(false)
+	},
+)
+
 test('featured MCP chooser overlays OAuth state and package listings', () => {
 	expect(normalizeOnboardingMcpServerUrl('https://mcp.notion.com/mcp/')).toBe(
 		'https://mcp.notion.com/mcp',

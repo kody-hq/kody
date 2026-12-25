@@ -153,7 +153,7 @@ export function recordProvenanceCheck(
 }
 
 /**
- * After a green `npm run validate`, mark the current worktree tree as having
+ * After a green `pnpm run validate`, mark the current worktree tree as having
  * already proven `knip` and `test:push` so the next pre-push can skip both.
  * Only records when `treeShaBefore` matches the post-run tree (caller
  * captures before suites start) and there are no untracked files.

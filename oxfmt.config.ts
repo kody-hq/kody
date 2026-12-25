@@ -14,7 +14,7 @@ export default defineConfig({
 		// TanStack Router regenerates this file with its own formatter.
 		'packages/worker/start/routeTree.gen.ts',
 		'packages/worker/start/routeTree.gen.check.ts',
-		// Written by `npm run capabilities:manifest`.
+		// Written by `pnpm run capabilities:manifest`.
 		'packages/worker/src/mcp/capabilities/manifest/*.generated.mjs',
 		// Capacitor and Xcode generate these mobile spike files.
 		'packages/mobile/ios/App/CapApp-SPM/symlinks/**',

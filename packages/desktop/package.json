@@ -8,7 +8,7 @@
     "start": "electron .",
     "pack": "electron-builder --config electron-builder.cjs --dir --publish never",
     "test": "node --test test/*.test.cjs",
-    "validate": "npm test",
+    "validate": "pnpm test",
     "test:windows": "node --test test/win-appinstaller.test.cjs test/windows-publisher.test.cjs",
     "test:smoke": "node test/smoke.cjs",
     "test:execution-ui": "node test/execution-ui-smoke.cjs",
@@ -21,7 +21,7 @@
     "dist:release": "electron-builder --config electron-builder.release.cjs --publish never"
   },
   "dependencies": {
-    "@kodycodes/cli": "file:../cli",
+    "@kodycodes/cli": "workspace:*",
     "electron-updater": "^6.8.11",
     "set-cookie-parser": "^3.1.2",
     "xstate": "6.0.0-beta.1"
