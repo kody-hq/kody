@@ -576,3 +576,137 @@ test('named commands without shell access and queued work use current policy, pr
 		/active user/,
 	)
 })
+
+test('routeExecute notifies onRoutingUpdate when a machine takes a run and again if it moves to cloud', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_alpha' })
+	setChain(sqlite, operator, ['ec_alpha', null])
+	let settleRun: (value: unknown) => void = () => {}
+	const awaitPromise = new Promise((resolve) => (settleRun = resolve))
+	const awaitResult = vi.fn(() => awaitPromise)
+	const updates: Array<{
+		id: string | null
+		name: string | null
+		fellBackToCloud: boolean
+		outcomes: Array<string>
+	}> = []
+	const sessions = {
+		idFromName: (ecid: string) => ecid,
+		get: () => ({
+			dispatch: async () => ({ outcome: 'committed' }),
+			awaitResult,
+			recordLostRun: async () => ({ recorded: true }),
+		}),
+	}
+	const routing = routeExecute({
+		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
+		request: {
+			userId: operator,
+			handle: operator,
+			orgId,
+			orgSlug: 'acme',
+			scopes: null,
+			credentialKind: 'session',
+		},
+		args: {},
+		runId: 'run_live_update',
+		runRecord: null,
+		code: 'export default async () => 1',
+		params: {},
+		credentials: null,
+		apiUrl: 'https://kody.test',
+		waitMs: 60_000,
+		onRoutingUpdate: (metadata) => {
+			updates.push({
+				id: metadata.id,
+				name: metadata.name,
+				fellBackToCloud: metadata.fellBackToCloud,
+				outcomes: metadata.attempts.map((a) => a.outcome),
+			})
+		},
+	})
+	await vi.waitFor(() => expect(awaitResult).toHaveBeenCalledTimes(1))
+	// Machine took the run; the running record must already know before awaitResult settles.
+	expect(updates).toEqual([
+		{
+			id: 'ec_alpha',
+			name: 'ec_alpha',
+			fellBackToCloud: false,
+			outcomes: ['ran'],
+		},
+	])
+
+	// Context drops the run unstarted; routing moves to Kody cloud and updates again.
+	settleRun({ state: 'lost', mayHaveStarted: false })
+	const outcome = await routing
+	expect(outcome.kind).toBe('cloud')
+	expect(updates).toEqual([
+		{
+			id: 'ec_alpha',
+			name: 'ec_alpha',
+			fellBackToCloud: false,
+			outcomes: ['ran'],
+		},
+		{
+			id: 'ec_alpha',
+			name: 'ec_alpha',
+			fellBackToCloud: true,
+			outcomes: ['lost'],
+		},
+	])
+})
+
+test('routeExecute notifies onRoutingUpdate when a run is queued on an offline context', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_alpha' })
+	const updates: Array<{
+		id: string | null
+		name: string | null
+		fellBackToCloud: boolean
+		outcomes: Array<string>
+	}> = []
+	const sessions = {
+		idFromName: (ecid: string) => ecid,
+		get: () => ({
+			dispatch: async () => ({ outcome: 'offline' }),
+			enqueue: async () => ({ queued: true }),
+		}),
+	}
+	const outcome = await routeExecute({
+		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
+		request: {
+			userId: operator,
+			handle: operator,
+			orgId,
+			orgSlug: 'acme',
+			scopes: null,
+			credentialKind: 'session',
+		},
+		args: { context: 'ec_alpha' },
+		runId: 'run_queued_update',
+		runRecord: null,
+		code: 'export default async () => 1',
+		params: {},
+		credentials: null,
+		apiUrl: 'https://kody.test',
+		waitMs: 60_000,
+		queue: { expiresAt: Date.now() + 60_000 },
+		onRoutingUpdate: (metadata) => {
+			updates.push({
+				id: metadata.id,
+				name: metadata.name,
+				fellBackToCloud: metadata.fellBackToCloud,
+				outcomes: metadata.attempts.map((a) => a.outcome),
+			})
+		},
+	})
+	expect(outcome.kind).toBe('queued')
+	expect(updates).toEqual([
+		{
+			id: 'ec_alpha',
+			name: 'ec_alpha',
+			fellBackToCloud: false,
+			outcomes: ['offline', 'queued'],
+		},
+	])
+})

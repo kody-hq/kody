@@ -16,7 +16,13 @@ import {
 	getRunRecord,
 	listRunRecords,
 	loadRunLocationCounts,
+	updateRunningRunRecordMetadata,
 } from './service.ts'
+import {
+	recordWebhookDelivery,
+	startAckWebhookDeliveryAttempt,
+	updateAckWebhookDeliveryExecutionContext,
+} from '#worker/webhooks/delivery.ts'
 import {
 	runRecordPlatformInterruptedErrorName,
 	runRecordStaleRunningTtlMsShortLived,
@@ -439,4 +445,192 @@ test('imported runs count on the destination once, even when imported again', as
 	expect(
 		byKey(await loadRunLocationCounts({ env, userId: destination })),
 	).toEqual({ 'local|success||': 1 })
+})
+
+test('running and queued jobs report execution context ranOn before finishing and update on cloud fallback', async () => {
+	const userId = uniqueUserId('running-job-ran-on')
+	const handle = handleFor(userId, { surface: 'job', name: 'sync-job' })
+	await ensureRunRecordStarted({ env, handle })
+
+	const tookContext = {
+		id: 'ec_studio',
+		name: 'Studio Mac',
+		attempts: [
+			{ target: 'ec_studio', name: 'Studio Mac', outcome: 'ran' as const },
+		],
+		fellBackToCloud: false,
+	}
+	handle.context.metadata = {
+		...handle.context.metadata,
+		executionContext: tookContext,
+	}
+	expect(await updateRunningRunRecordMetadata({ env, handle })).toBe(true)
+
+	const whileRunning = await listRunRecords({
+		env,
+		userId,
+		filter: {
+			surface: 'job',
+			status: 'running',
+			executionContextId: 'ec_studio',
+		},
+	})
+	expect(whileRunning.runs).toHaveLength(1)
+	expect(
+		formatRunRecord(whileRunning.runs[0]!).metadata?.['ranOn'],
+	).toMatchObject({
+		kind: 'context',
+		id: 'ec_studio',
+		name: 'Studio Mac',
+	})
+
+	// If the machine drops the run unstarted and routing moves to Kody cloud,
+	// the running record updates to cloud with fellBackToCloud: true.
+	handle.context.metadata = {
+		...handle.context.metadata,
+		executionContext: {
+			id: 'ec_studio',
+			name: 'Studio Mac',
+			attempts: [
+				{ target: 'ec_studio', name: 'Studio Mac', outcome: 'lost' as const },
+			],
+			fellBackToCloud: true,
+		},
+	}
+	expect(await updateRunningRunRecordMetadata({ env, handle })).toBe(true)
+	const afterFallback = await getRunRecord({ env, userId, runId: handle.id })
+	expect(formatRunRecord(afterFallback!.run).metadata?.['ranOn']).toMatchObject(
+		{
+			kind: 'cloud',
+			id: 'cloud',
+			name: 'Kody cloud',
+			fellBackToCloud: true,
+		},
+	)
+
+	// A queued job (whenOffline: 'queue') also reports its target context while waiting.
+	const queuedHandle = handleFor(userId, { surface: 'job', name: 'queued-job' })
+	await ensureRunRecordStarted({ env, handle: queuedHandle })
+	queuedHandle.context.metadata = {
+		...queuedHandle.context.metadata,
+		executionContext: {
+			id: 'ec_studio',
+			name: 'Studio Mac',
+			attempts: [
+				{
+					target: 'ec_studio',
+					name: 'Studio Mac',
+					outcome: 'offline' as const,
+				},
+				{
+					target: 'ec_studio',
+					name: 'Studio Mac',
+					outcome: 'queued' as const,
+				},
+			],
+			fellBackToCloud: false,
+		},
+	}
+	expect(
+		await updateRunningRunRecordMetadata({ env, handle: queuedHandle }),
+	).toBe(true)
+	const queuedRecord = await getRunRecord({
+		env,
+		userId,
+		runId: queuedHandle.id,
+	})
+	expect(formatRunRecord(queuedRecord!.run).metadata?.['ranOn']).toMatchObject({
+		kind: 'context',
+		id: 'ec_studio',
+		name: 'Studio Mac',
+	})
+})
+
+test('webhook delivery stores executionContext while running and on completion and matches executionContextId filter', async () => {
+	const userId = uniqueUserId('webhook-ec-ran-on')
+	const endpoint = {
+		id: 'wh_ep_1',
+		userId,
+		packageId: 'pkg_wh_1',
+		webhookName: 'github',
+	}
+	const deliveryId = `wh_del_${crypto.randomUUID()}`
+	const receivedAt = new Date().toISOString()
+	const delivery = {
+		endpoint,
+		kodyId: 'demo/webhook',
+		deliveryId,
+		payloadBytes: 42,
+		receivedAt,
+	}
+	const executionContext = {
+		id: 'ec_studio',
+		name: 'Studio Mac',
+		attempts: [
+			{ target: 'ec_studio', name: 'Studio Mac', outcome: 'ran' as const },
+		],
+		fellBackToCloud: false,
+	}
+
+	expect(
+		await startAckWebhookDeliveryAttempt({ env, delivery, attempts: 1 }),
+	).toBe(true)
+	expect(
+		await updateAckWebhookDeliveryExecutionContext({
+			env,
+			delivery,
+			attempts: 1,
+			executionContext,
+		}),
+	).toBe(true)
+
+	const runningList = await listRunRecords({
+		env,
+		userId,
+		filter: { surface: 'webhook', executionContextId: 'ec_studio' },
+	})
+	expect(runningList.runs).toHaveLength(1)
+	expect(
+		formatRunRecord(runningList.runs[0]!).metadata?.['ranOn'],
+	).toMatchObject({
+		kind: 'context',
+		id: 'ec_studio',
+		name: 'Studio Mac',
+	})
+
+	await recordWebhookDelivery({
+		env,
+		endpoint,
+		kodyId: 'demo/webhook',
+		outcome: 'delivered',
+		httpStatus: 202,
+		payloadBytes: 42,
+		invocationId: deliveryId,
+		attempts: 1,
+		startedAt: receivedAt,
+		receivedAt,
+		executionContext,
+		requirePersistence: true,
+	})
+
+	const finishedList = await listRunRecords({
+		env,
+		userId,
+		filter: { surface: 'webhook', executionContextId: 'ec_studio' },
+	})
+	expect(finishedList.runs).toHaveLength(1)
+	expect(finishedList.runs[0]!.status).toBe('success')
+	expect(
+		formatRunRecord(finishedList.runs[0]!).metadata?.['ranOn'],
+	).toMatchObject({
+		kind: 'context',
+		id: 'ec_studio',
+		name: 'Studio Mac',
+	})
+	const finishedGet = await getRunRecord({ env, userId, runId: deliveryId })
+	expect(formatRunRecord(finishedGet!.run).metadata?.['ranOn']).toMatchObject({
+		kind: 'context',
+		id: 'ec_studio',
+		name: 'Studio Mac',
+	})
 })

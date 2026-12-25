@@ -1,6 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
+	boundedResponseJson,
+	parseStoredResponse,
+} from '#worker/package-invocations/repo.ts'
+import { resolveExistingInvocation } from '#worker/package-invocations/idempotency.ts'
+import {
 	describeWebhookDeliveryFailure,
 	dispatchWebhookInvocation,
 	recordWebhookDelivery,
@@ -171,4 +176,105 @@ test('successful deliveries and failures without an export message keep the old 
 			error: 'invocation_status_502',
 		}),
 	)
+})
+
+test('recordWebhookDelivery stores executionContext metadata from the bound export run', async () => {
+	const executionContext = {
+		id: 'ec_studio',
+		name: 'Studio Mac',
+		attempts: [
+			{ target: 'ec_studio', name: 'Studio Mac', outcome: 'ran' as const },
+		],
+		fellBackToCloud: false,
+	}
+	await recordWebhookDelivery({
+		env: {} as Env,
+		endpoint,
+		kodyId: 'example-package',
+		outcome: 'delivered',
+		httpStatus: 200,
+		payloadBytes: 12,
+		invocationId: 'delivery-ec-1',
+		startedAt: '2026-10-23T19:03:00.000Z',
+		executionContext,
+	})
+	expect(mocks.recordRunRecord).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			status: 'success',
+			context: expect.objectContaining({
+				surface: 'webhook',
+				metadata: expect.objectContaining({
+					executionContext,
+				}),
+			}),
+		}),
+	)
+})
+
+test('dispatchWebhookInvocation forwards onExecutionContextUpdate and returns executionContext', async () => {
+	const enabler = { userId: 'user-1', username: 'owner' }
+	const executionContext = {
+		id: 'ec_studio',
+		name: 'Studio Mac',
+		attempts: [
+			{ target: 'ec_studio', name: 'Studio Mac', outcome: 'ran' as const },
+		],
+		fellBackToCloud: false,
+	}
+	mocks.planEnablementRuns.mockResolvedValueOnce({
+		runs: [{ id: 'webhook-rule', enabler, role: 'owner', revision: 1 }],
+		skipped: [],
+		isCurrent: async () => true,
+	})
+	mocks.resolveBackgroundMcpUser.mockResolvedValueOnce(enabler)
+	mocks.invokePackageExport.mockResolvedValueOnce({
+		status: 200,
+		body: { ok: true, result: { handled: true } },
+		executionContext,
+	})
+	const onExecutionContextUpdate = vi.fn()
+	const result = await dispatchWebhookInvocation({
+		env: {} as Env,
+		baseUrl: 'https://kody.test',
+		endpoint,
+		packageKodyId: 'demo',
+		exportName: 'incoming',
+		params: {},
+		idempotencyKey: 'webhook-ec-test-1',
+		onExecutionContextUpdate,
+	})
+	expect(result.executionContext).toEqual(executionContext)
+	expect(mocks.invokePackageExport).toHaveBeenCalledWith(
+		expect.objectContaining({
+			onExecutionContextUpdate,
+		}),
+	)
+})
+
+test('stored invocation responses preserve executionContext across idempotency replay', () => {
+	const executionContext = {
+		id: 'ec_studio',
+		name: 'Studio Mac',
+		attempts: [
+			{ target: 'ec_studio', name: 'Studio Mac', outcome: 'ran' as const },
+		],
+		fellBackToCloud: false,
+	}
+	const serialized = boundedResponseJson({
+		status: 200,
+		body: { ok: true, idempotency: { key: 'k1', replayed: false } },
+		executionContext,
+	})
+	const parsed = parseStoredResponse(serialized)
+	expect(parsed?.executionContext).toEqual(executionContext)
+	const replayed = resolveExistingInvocation({
+		record: {
+			requestHash: 'hash-1',
+			status: 'completed',
+			storedResponse: parsed,
+		},
+		requestHash: 'hash-1',
+		idempotencyKey: 'k1',
+	})
+	expect(replayed.executionContext).toEqual(executionContext)
 })
