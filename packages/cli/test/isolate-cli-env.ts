@@ -21,9 +21,17 @@ if (process.platform === 'darwin') {
 	// time it runs, and many copies at once can pass the 30s start limit.
 	const workerdCache = join(homedir(), 'Library', 'Caches', 'kody', 'workerd')
 	const isolatedCache = join(isolatedConfigDir, 'Library', 'Caches', 'kody')
-	mkdirSync(workerdCache, { recursive: true })
-	mkdirSync(isolatedCache, { recursive: true })
-	symlinkSync(workerdCache, join(isolatedCache, 'workerd'))
+	try {
+		mkdirSync(workerdCache, { recursive: true })
+		mkdirSync(isolatedCache, { recursive: true })
+		symlinkSync(workerdCache, join(isolatedCache, 'workerd'))
+	} catch (error) {
+		console.warn('cli_test_share_workerd_cache_failed', {
+			dir: workerdCache,
+			impact: 'each test process downloads its own workerd',
+			error,
+		})
+	}
 	process.env.HOME = isolatedConfigDir
 }
 process.env.XDG_CONFIG_HOME = isolatedConfigDir
