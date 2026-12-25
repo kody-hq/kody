@@ -1,3 +1,5 @@
+import { orgResourcePath } from './org-pages.ts'
+
 /** Public connection details only. A preset never supplies credentials. */
 export type HostedMcpPreset = {
 	name: string
@@ -7,22 +9,51 @@ export type HostedMcpPreset = {
 	revision: number
 }
 
-/** The add-server form's starting `name` and `url`, from a credential creation link. */
+// The marker keeps an old catalog link out of the custom token form.
+// It is not proof of publication. Look up the listing again on add.
+export function hostedMcpSetupHref(
+	orgSlug: string,
+	preset: Pick<HostedMcpPreset, 'name' | 'url' | 'revision'>,
+) {
+	const params = new URLSearchParams({
+		name: preset.name,
+		url: preset.url,
+		listing: String(preset.revision),
+	})
+	return orgResourcePath(orgSlug, 'mcp-servers', 'new') + '?' + params
+}
+
+/** Keep malformed or ambiguous catalog links marked but ineligible for setup. */
 export function readAddServerPrefill(href: string) {
 	const params = new URL(href, 'http://localhost').searchParams
+	const revisions = params.getAll('listing')
+	const value = revisions[0] ?? ''
+	const valid =
+		revisions.length === 1 &&
+		params.getAll('name').length === 1 &&
+		params.getAll('url').length === 1 &&
+		/^[1-9][0-9]*$/.test(value) &&
+		Number.isSafeInteger(Number(value))
 	return {
 		name: params.get('name')?.trim() ?? '',
 		url: params.get('url')?.trim() ?? '',
+		...(revisions.length ? { listingRevision: valid ? Number(value) : 0 } : {}),
 	}
 }
 
 /** A name or a matching host alone must never identify a custom destination as official. */
 export function resolveHostedMcpSetup(
-	prefill: { name: string; url: string },
+	prefill: { name: string; url: string; listingRevision?: number },
 	preset: HostedMcpPreset | null,
 	servers: ReadonlyArray<{ id: string; name: string; url: string }>,
 ) {
-	if (!preset || preset.name !== prefill.name || preset.url !== prefill.url)
+	if (
+		!preset ||
+		preset.name !== prefill.name ||
+		preset.url !== prefill.url ||
+		(prefill.listingRevision !== undefined &&
+			preset.revision !== prefill.listingRevision)
+	)
 		return undefined
 	const existing = servers.find((item) => item.url === preset.url)
 	return {
