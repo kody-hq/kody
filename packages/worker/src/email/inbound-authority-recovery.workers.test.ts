@@ -10,6 +10,7 @@ import {
 	InboundDeliveryLeaseLostError,
 } from './inbound-delivery.ts'
 import { replaceInboundDueOwnerHint } from './inbound-due-owners.ts'
+import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { handleInboundEmail } from './inbound.ts'
 import { mailboxRpc } from './mailbox-client.ts'
 import { mailboxInboundStorageLeaseMs } from './mailbox-inbound-ledger-shared.ts'
@@ -237,6 +238,7 @@ test('identical MIME from distinct envelopes creates two Mailbox deliveries and 
 }, 30_000)
 
 test('stored-count and raw MIME read failures happen before quota; redelivery charges once', async () => {
+	silenceIncidentalRuntimeWarnings(['inbound-email-storage-deferred'])
 	await ensureEmailTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	const account = await seedAccount('pre-quota-failure')

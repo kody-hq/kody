@@ -33,6 +33,10 @@ import {
 	isArtifactsRepoLookupTimeoutMessage,
 	isSourceRecoveryOpaqueInternalErrorMessage,
 } from './repo/source-retry-messages.ts'
+import {
+	isFirstInboundStorageDeferral,
+	isRetryableInboundStorageError,
+} from './email/inbound-storage-retry.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
 export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -1054,6 +1058,12 @@ export function filterSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	const orgHostError = findOrgHostError(hint?.originalException)
 	if (orgHostError) {
 		return sanitizeOrgHostSentryEvent(event, orgHostError)
+	}
+	// Before the platform-blip filters: they would also drop a repeated inbound
+	// storage failure whose cause is a platform error.
+	if (isFirstInboundStorageDeferral(hint?.originalException)) return null
+	if (isRetryableInboundStorageError(hint?.originalException)) {
+		return redactKodyCredentialsInSentryEvent(event)
 	}
 	// Marker first: primary mechanism for user-authored failures.
 	if (filterUserCodeErrorSentryEvent(event, hint) === null) return null
