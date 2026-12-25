@@ -423,3 +423,23 @@ test('a long name in the Detailed list leaves the other columns on screen', asyn
 	).toBe(true)
 	await expect(name).toHaveAttribute('title', `${'L'.repeat(160)}.txt`)
 })
+
+test('an empty folder offers a new page and an upload into that folder', async ({
+	page,
+}, testInfo) => {
+	// An open folder shows the browser, without the explorer.
+	await openWorkspace(page, 'files=1&open=item-0', false)
+	const empty = page.getByRole('region', { name: 'Preview Folder 00000' })
+	await expect(empty.getByRole('link', { name: 'New page' })).toHaveAttribute(
+		'href',
+		/[?&]parent=item-0(&|$)/,
+	)
+	const upload = testInfo.outputPath('first.txt')
+	await writeFile(upload, 'first')
+	const chooser = page.waitForEvent('filechooser')
+	await empty.getByRole('button', { name: 'Upload files' }).click()
+	await (await chooser).setFiles(upload)
+	await expect(page.getByRole('region', { name: 'Uploads' })).toContainText(
+		'Folder 00000',
+	)
+})
