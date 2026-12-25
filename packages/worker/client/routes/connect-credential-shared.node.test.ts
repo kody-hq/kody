@@ -102,6 +102,28 @@ test('choosing a kind keeps the prefill, and hand-offs carry it on', () => {
 	).toBe('/@acme/-/mcp-servers/new?name=docs&url=https%3A%2F%2Fmcp.example.com')
 })
 
+test.each([
+	'listing=',
+	'listing=1&listing=2',
+	'name=other&listing=1',
+	'url=other&listing=1',
+])(
+	'the hosted credential handoff preserves invalid fields for review (%s)',
+	(extra) => {
+		const search = new URLSearchParams(
+			'kind=mcp&name=lists&url=https://example.org/mcp&private=omit&' + extra,
+		)
+		const link = new URL(
+			credentialCreateHandoffHref({ kind: 'mcp', search, orgSlug: 'test' }),
+			'https://example.org',
+		)
+		for (const key of ['listing', 'name', 'url']) {
+			expect(link.searchParams.getAll(key)).toEqual(search.getAll(key))
+		}
+		expect(link.searchParams.has('private')).toBe(false)
+	},
+)
+
 test('a new built-in account for a package uses a free name without changing explicit reconnects', () => {
 	const handoff = (extra: string) =>
 		new URL(

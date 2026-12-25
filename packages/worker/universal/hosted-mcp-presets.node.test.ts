@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	hostedMcpSetupHref,
 	readAddServerPrefill,
 	resolveHostedMcpSetup,
 } from './hosted-mcp-presets.ts'
@@ -33,6 +34,37 @@ test('server setup reads only the name and exact trimmed URL from the link', () 
 		name: '',
 		url: '',
 	})
+})
+
+test('a directory link retains its revision and never trusts a changed or ambiguous listing', () => {
+	const href = hostedMcpSetupHref('my-team', preset)
+	const prefill = readAddServerPrefill(href)
+	expect(prefill).toEqual({
+		name: preset.name,
+		url: preset.url,
+		listingRevision: 2,
+	})
+	expect(resolveHostedMcpSetup(prefill, preset, [])?.preset).toBe(preset)
+	expect(
+		resolveHostedMcpSetup(prefill, { ...preset, revision: 3 }, []),
+	).toBeUndefined()
+	expect(resolveHostedMcpSetup(prefill, null, [])).toBeUndefined()
+	for (const suffix of [
+		'',
+		'02',
+		'0',
+		'2.0',
+		'9007199254740993',
+		'2&listing=2',
+		'2&name=x',
+		'2&url=other',
+	]) {
+		const bad = readAddServerPrefill(
+			href.replace(/listing=2$/, 'listing=' + suffix),
+		)
+		expect(bad.listingRevision).toBe(0)
+		expect(resolveHostedMcpSetup(bad, preset, [])).toBeUndefined()
+	}
 })
 
 test.each([preset])(

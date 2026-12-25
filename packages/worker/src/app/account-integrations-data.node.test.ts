@@ -651,6 +651,7 @@ test('a hosted service can fill an explicit MCP need while generic needs and OAu
 		kind: 'mcp',
 		kindMode: 'required',
 		url,
+		listing: '2',
 		need: 'projects',
 		forPackage: 'brief',
 	})
@@ -661,7 +662,9 @@ test('a hosted service can fill an explicit MCP need while generic needs and OAu
 			search: link.searchParams,
 		}),
 	).toBe(
-		'/@workshop/-/mcp-servers/new?name=studio&url=' + encodeURIComponent(url),
+		'/@workshop/-/mcp-servers/new?name=studio&url=' +
+			encodeURIComponent(url) +
+			'&listing=2',
 	)
 	for (const kind of [undefined, 'secret', 'oauth'] as const) {
 		const target = await create(kind)

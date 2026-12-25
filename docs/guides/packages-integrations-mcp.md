@@ -71,7 +71,9 @@ providers advertise their tools before requiring access.
 For a saved package using hosted tools, declare `kind: "mcp"` and use the
 listing's `name` as the credential's `provider`. Call `callTool()` on that
 credential. A custom URL or local alias alone never selects a published listing.
-Changing a listing does not change a saved connection.
+Kody includes the reviewed revision in new package setup links. If the listing
+changes before setup finishes, choose it again and review its permissions.
+Changing a listing leaves existing connections in place.
 
 The example callbacks below use the hosted Kody origin. If you self-host, use
 your deployment’s origin with the same callback path.

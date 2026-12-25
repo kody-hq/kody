@@ -281,8 +281,7 @@ test('save with newSlug renames in place, keeping the secret and connections', a
 		)?.label,
 	).toBe('GitHub (case-only edit)')
 
-	// When the post-rename upsert rejects, the rename rolls back so the row
-	// never sticks under a half-applied slug.
+	// A rejected edit leaves the original slug and connections intact.
 	const failedEdit = await invoke({
 		...editGithubBody,
 		slug: 'github-platform',

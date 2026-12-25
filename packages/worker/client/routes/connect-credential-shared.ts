@@ -108,13 +108,13 @@ export function writeCredentialCreateKind(href: string, kind: CredentialKind) {
 	return `${url.pathname}${url.search}`
 }
 
-const mcpPrefillParams = ['name', 'url'] as const
+const mcpPrefillParams = ['name', 'url', 'listing'] as const
 
 /**
  * Where an OAuth or MCP link continues. OAuth keeps the whole query, which
  * `/connect/oauth` already reads (`provider` and its config params), and adds
  * `org` so the fixed redirect URI still binds the creation page's organization.
- * MCP keeps the `name` and `url` the add-server form prefills from.
+ * MCP keeps the name, URL and any reviewed listing revision together.
  */
 export function credentialCreateHandoffHref(input: {
 	kind: 'oauth' | 'mcp'
@@ -150,9 +150,16 @@ export function credentialCreateHandoffHref(input: {
 		case 'mcp': {
 			const path = orgResourcePath(input.orgSlug, 'mcp-servers', 'new')
 			const params = new URLSearchParams()
+			// Preserve empty and duplicate fields on reviewed links. The setup
+			// screen must reject ambiguous input instead of treating it as custom.
 			for (const key of mcpPrefillParams) {
-				const value = input.search.get(key)?.trim()
-				if (value) params.set(key, value)
+				if (input.search.has('listing')) {
+					for (const value of input.search.getAll(key))
+						params.append(key, value)
+				} else {
+					const value = input.search.get(key)?.trim()
+					if (value) params.set(key, value)
+				}
 			}
 			const query = params.toString()
 			return query ? `${path}?${query}` : path

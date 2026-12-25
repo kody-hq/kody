@@ -69,12 +69,12 @@ function HostedMcpCatalog({
 		<ConnectionLinks
 			kind="hosted-mcp"
 			testId="integrations-hosted-catalog"
-			items={items.map(({ name, label, url, description }) => ({
-				slug: name,
-				provider: name,
-				label,
-				description,
-				connectHref: hostedMcpSetupHref(orgSlug, { name, url }),
+			items={items.map((preset) => ({
+				slug: preset.name,
+				provider: preset.name,
+				label: preset.label,
+				description: preset.description,
+				connectHref: hostedMcpSetupHref(orgSlug, preset),
 			}))}
 		/>
 	)

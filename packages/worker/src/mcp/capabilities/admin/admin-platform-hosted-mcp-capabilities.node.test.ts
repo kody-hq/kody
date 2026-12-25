@@ -316,7 +316,7 @@ test('customer discovery exposes only published choices with the request workspa
 		revision: 2,
 		oauthScopes: ['checklists:read'],
 		connectHref:
-			'/@workshop/-/mcp-servers/new?name=checklists&url=https%3A%2F%2Fchecklists.example.com%2Fmcp',
+			'/@workshop/-/mcp-servers/new?name=checklists&url=https%3A%2F%2Fchecklists.example.com%2Fmcp&listing=2',
 	})
 	expect(
 		result.hostedMcp.every((p) =>

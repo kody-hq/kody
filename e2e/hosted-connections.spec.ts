@@ -26,7 +26,7 @@ test('hosted connections stay in the selected org and ask for consent without a 
 	const trello = tools.getByRole('link', { name: /Connect Trello/ })
 	await expect(trello).toHaveAttribute(
 		'href',
-		`${org}/mcp-servers/new?name=trello&url=https%3A%2F%2Fmcp.trello.com%2Fv1`,
+		`${org}/mcp-servers/new?name=trello&url=https%3A%2F%2Fmcp.trello.com%2Fv1&listing=1`,
 	)
 	await trello.click()
 	await expect(
@@ -148,7 +148,8 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 			name: new RegExp('Connect ' + label),
 		})
 		await expect(listing).toContainText(notice)
-		await expect(listing).toHaveAttribute('href', setup)
+		const reviewed = setup + '&listing=2'
+		await expect(listing).toHaveAttribute('href', reviewed)
 		await listing.click()
 		await expect(
 			page.getByRole('heading', { name: 'Connect ' + label }),
@@ -167,6 +168,20 @@ test('published tools are searchable and stale setup cannot add a withdrawn list
 			page.getByRole('link', { name: /Connect Trello/ }),
 		).toBeVisible()
 		await expect(listing).toHaveCount(0)
+		for (const link of [reviewed, setup + '&listing=bad']) {
+			await page.goto(link)
+			await waitForClientHydration(page)
+			await expect(
+				page.getByRole('heading', { name: 'Review this connection again' }),
+			).toBeVisible()
+			await expect(
+				page.getByRole('link', { name: 'Back to Integrations' }),
+			).toHaveAttribute('href', org + '/integrations')
+			await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
+			await expect(
+				page.getByRole('button', { name: 'Add server', exact: true }),
+			).toHaveCount(0)
+		}
 		await page.goto(setup)
 		await waitForClientHydration(page)
 		await expect(page.getByLabel('Server URL')).toHaveValue(url)
@@ -190,7 +205,8 @@ test('credential creation offers direct sign-in first, then hosted tools, withou
 	const url = 'https://' + slug + '.example.com/mcp'
 	const create = org + '/credentials/new'
 	const server = org + '/mcp-servers/new'
-	const setup = server + '?name=' + slug + '&url=' + encodeURIComponent(url)
+	const custom = server + '?name=' + slug + '&url=' + encodeURIComponent(url)
+	const setup = custom + '&listing=1'
 	executeE2eD1Command(`INSERT INTO platform_oauth_apps(slug,provider,label,client_id,token_url,authorize_url,flow,visibility)
  VALUES ('${slug}-platform','${slug}','${label}','app-${suffix}','https://accounts.example.com/token','https://accounts.example.com/authorize','pkce','published')`)
 	try {
@@ -266,7 +282,21 @@ test('credential creation offers direct sign-in first, then hosted tools, withou
 		await expect(picker).toHaveCount(0)
 		await expect(
 			page.getByTestId('connect-credential-continue'),
-		).toHaveAttribute('href', setup)
+		).toHaveAttribute('href', custom)
+		await page.goto(
+			create +
+				'?kind=mcp&kindMode=required&name=' +
+				slug +
+				'&url=' +
+				encodeURIComponent(url) +
+				'&listing=2&forPackage=report&need=lists',
+		)
+		await waitForClientHydration(page)
+		await page.getByTestId('connect-credential-continue').click()
+		await expect(
+			page.getByRole('heading', { name: 'Review this connection again' }),
+		).toBeVisible()
+		await expect(page.locator('input[name="bearerToken"]')).toHaveCount(0)
 		await page.goto(create + '?kind=oauth&kindMode=required&provider=' + slug)
 		await waitForClientHydration(page)
 		await expect(picker).toHaveCount(0)

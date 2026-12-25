@@ -19,12 +19,14 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/mcp-servers_/new')({
 	validateSearch: textSearch,
 	loaderDeps: ({ search }) => withoutTextSearch(search),
 	beforeLoad: ({ params, location }) => {
-		const { name, url } = readAddServerPrefill(location.href)
+		const { name, url, listingRevision } = readAddServerPrefill(location.href)
 		// Keep the custom URL out of the query key and server function input.
 		return {
 			pageQueryInput: {
 				orgSlug: params.orgSlug,
-				...(url && mcpServerNamePattern.test(name) ? { hostedName: name } : {}),
+				...(url && mcpServerNamePattern.test(name)
+					? { hostedName: name, listingRevision }
+					: {}),
 			},
 		}
 	},

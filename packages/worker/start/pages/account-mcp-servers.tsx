@@ -6,6 +6,7 @@ import {
 } from '#universal/hosted-mcp-presets.ts'
 import { ServicePicker } from './service-picker.tsx'
 import { HostedMcpSetup } from './hosted-mcp-setup.tsx'
+import { orgResourcePath } from '#universal/org-pages.ts'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
@@ -188,7 +189,7 @@ export function AccountMcpServersPage({
 	const prefill = readAddServerPrefill(currentHref)
 	const [addName, setAddName] = useState(creating ? prefill.name : '')
 	const [addUrl, setAddUrl] = useState(creating ? prefill.url : '')
-	const prefillKey = creating ? `${prefill.name}\n${prefill.url}` : null
+	const prefillKey = creating ? JSON.stringify(prefill) : null
 	const [addBearerToken, setAddBearerToken] = useState('')
 	const [seenPrefill, setSeenPrefill] = useState(prefillKey)
 	if (prefillKey !== seenPrefill) {
@@ -403,6 +404,32 @@ export function AccountMcpServersPage({
 	const hosted = creating
 		? resolveHostedMcpSetup(prefill, hostedPreset, servers)
 		: undefined
+	if (
+		creating &&
+		prefill.listingRevision !== undefined &&
+		!(hosted && orgSlug)
+	) {
+		return (
+			<AccountManagementShell
+				ref={finishOAuthReturn}
+				layout="form"
+				currentHref={currentHref}
+				busy={false}
+			>
+				<AccountPageHeader
+					entity="mcp-servers"
+					currentHref={currentHref}
+					title="Review this connection again"
+					description="This listing changed or is no longer available. Check the current address and permissions in Integrations."
+				/>
+				{orgSlug ? (
+					<Button href={orgResourcePath(orgSlug, 'integrations')}>
+						Back to Integrations
+					</Button>
+				) : null}
+			</AccountManagementShell>
+		)
+	}
 	if (hosted && orgSlug) {
 		const { preset, existingId, alternateName } = hosted
 		return (

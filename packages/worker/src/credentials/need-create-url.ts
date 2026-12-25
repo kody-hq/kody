@@ -47,7 +47,7 @@ export async function buildNeedCreateUrl(input: {
 		packageKodyId: input.packageKodyId,
 		needKey: input.need ? input.key : null,
 		extra: hosted
-			? { url: hosted.url }
+			? { url: hosted.url, listing: String(hosted.revision) }
 			: platformSlug
 				? { platform: platformSlug }
 				: {},
