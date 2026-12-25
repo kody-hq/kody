@@ -120,10 +120,13 @@ async function openPage(page: Page, query: string) {
 	await page.goto(`https://files.test/?${query}`)
 }
 
-async function openWorkspace(page: Page, query: string) {
+async function openWorkspace(page: Page, query: string, withExplorer = true) {
 	await openPage(page, query)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
-	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
+	if (withExplorer)
+		await expect(
+			explorer.locator('[data-workspace-item]').first(),
+		).toBeAttached()
 	return {
 		explorer,
 		rows: explorer.locator('[data-workspace-item]'),
@@ -197,6 +200,19 @@ test('a large workspace renders a window of rows and keeps the open file, focus,
 		.fill('note 777')
 	await expect(rows).toHaveCount(1)
 	await expect(rows).toHaveText('Note 777.txtFolder 00760')
+})
+
+test('Escape from a list row menu opened on a plain cell returns focus to the row', async ({
+	page,
+}) => {
+	await openWorkspace(page, 'files=40&open=item-0', false)
+	await page.getByRole('button', { name: 'Detailed list', exact: true }).click()
+	const row = page.getByRole('row').filter({ hasText: 'Note 3.txt' })
+	await row.getByRole('cell').nth(1).click({ button: 'right' })
+	await expect(page.getByRole('menu')).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(page.getByRole('menu')).toHaveCount(0)
+	await expect(row.getByRole('link', { name: 'Note 3.txt' })).toBeFocused()
 })
 
 test('the Detailed list names the type of a file', async ({ page }) => {
