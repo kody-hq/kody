@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 const script = readFileSync(
-	new URL('../public/page-init.js', import.meta.url),
+	new URL('./boot-asset-recovery.js', import.meta.url),
 	'utf8',
 )
 const origin = 'https://kody.test'
@@ -23,11 +23,6 @@ function openDocument(store = new Map<string, string>(), blocked = false) {
 	const reload = vi.fn()
 	runInNewContext(script, {
 		URL,
-		navigator: { userAgent: '' },
-		document: {
-			documentElement: { classList: { add() {} } },
-			addEventListener() {},
-		},
 		location: { href: origin + '/connect/oauth?code=example', origin, reload },
 		get sessionStorage() {
 			if (blocked) throw new Error('Storage unavailable')
@@ -64,24 +59,29 @@ test('failed entry and multiple simultaneous asset errors trigger one delayed re
 	page.fail(entry)
 	page.fail(preload)
 	expect(store.get(flag)).toBe('1')
-	vi.advanceTimersByTime(1499)
+	vi.advanceTimersByTime(1999)
 	expect(page.reload).not.toHaveBeenCalled()
 	vi.advanceTimersByTime(1)
 	expect(page.reload).toHaveBeenCalledOnce()
 })
 
-test('a modulepreload failure alone triggers recovery but a second document cannot loop', () => {
+test('failed documents retry with backoff spanning 32 seconds and then stop', () => {
 	const store = new Map<string, string>()
-	const first = openDocument(store)
-	first.fail(preload)
-	vi.runAllTimers()
-	expect(first.reload).toHaveBeenCalledOnce()
+	for (const [attempt, delay] of [2000, 4000, 8000, 8000, 10000].entries()) {
+		const page = openDocument(store)
+		page.fail(attempt === 0 ? preload : entry)
+		expect(store.get(flag)).toBe(String(attempt + 1))
+		vi.advanceTimersByTime(delay - 1)
+		expect(page.reload).not.toHaveBeenCalled()
+		vi.advanceTimersByTime(1)
+		expect(page.reload).toHaveBeenCalledOnce()
+	}
 
-	const second = openDocument(store)
-	second.fail(entry)
+	const exhausted = openDocument(store)
+	exhausted.fail(entry)
 	vi.runAllTimers()
-	expect(second.reload).not.toHaveBeenCalled()
-	expect(store.get(flag)).toBe('1')
+	expect(exhausted.reload).not.toHaveBeenCalled()
+	expect(store.get(flag)).toBe('5')
 })
 
 test('unrelated resource failures do not trigger recovery', () => {
@@ -100,7 +100,7 @@ test('unrelated resource failures do not trigger recovery', () => {
 })
 
 test('successful boot clears the flag and hands off subsequent failures to the client', () => {
-	const store = new Map([[flag, '1']])
+	const store = new Map([[flag, '5']])
 	const page = openDocument(store)
 	page.boot()
 	expect(store.has(flag)).toBe(false)
@@ -110,7 +110,7 @@ test('successful boot clears the flag and hands off subsequent failures to the c
 
 	const later = openDocument(store)
 	later.fail(entry)
-	vi.runAllTimers()
+	vi.advanceTimersByTime(2000)
 	expect(later.reload).toHaveBeenCalledOnce()
 })
 
