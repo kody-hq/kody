@@ -171,7 +171,7 @@ VALUES
 	] as const) {
 		await page.goto(path)
 		await waitForClientHydration(page)
-		const profiles = page.getByRole('radio')
+		const profiles = page.getByRole('treeitem')
 		await expect(
 			page.getByRole('tab', { name: 'All workspaces' }),
 		).toHaveAttribute('aria-selected', 'true')
@@ -225,11 +225,33 @@ VALUES
 		const filter = page.getByRole('searchbox', {
 			name: 'Find an agent profile',
 		})
+		const parent = page.getByRole('treeitem', { name: /^Automation/ })
+		const child = page.getByRole('treeitem', { name: /^Release/ })
+		await expect(parent).toHaveAttribute('aria-expanded', 'true')
+		await expect(
+			parent.getByRole('treeitem', { name: /^Release/ }),
+		).toHaveCount(1)
+		await parent.focus()
+		await page.keyboard.press('ArrowLeft')
+		await expect(parent).toHaveAttribute('aria-expanded', 'false')
+		await expect(child).toHaveCount(0)
+		await filter.fill('release')
+		await expect(profiles).toHaveCount(2)
+		await expect(parent).toHaveAttribute('aria-expanded', 'true')
+		await expect(child).toBeVisible()
+		await filter.clear()
+		await expect(child).toHaveCount(0)
 		await filter.fill(team)
 		await expect(profiles).toHaveCount(1)
-		await expect(page.getByRole('radio', { name: /Build/ })).toBeVisible()
+		await expect(page.getByRole('treeitem', { name: /^Build/ })).toBeVisible()
 		await filter.clear()
-		await page.getByRole('radio', { name: /Release/ }).check()
+		await parent.focus()
+		await page.keyboard.press('ArrowRight')
+		await page.keyboard.press('ArrowRight')
+		await expect(child).toBeFocused()
+		await page.keyboard.press('Space')
+		await expect(child).toHaveAttribute('aria-selected', 'true')
+		await expect(page.locator('input[name="profile_id"]')).toHaveValue(leaf)
 		const approvalUrl = page.url()
 		await filter.press('Enter')
 		await expect(page).toHaveURL(approvalUrl)
