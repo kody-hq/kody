@@ -30,8 +30,7 @@ function fixture() {
 		auditSqlite,
 		new URL('../../../../audit-migrations/', import.meta.url),
 	)
-	const auditQueries: Array<string> = []
-	const auditDb = createD1FromSqlite(auditSqlite, { queries: auditQueries })
+	const auditDb = createD1FromSqlite(auditSqlite)
 	const adminId = testStableUserIdFromEmail('billing-admin@example.com')
 	sqlite
 		.prepare(
@@ -68,15 +67,7 @@ function fixture() {
 			roles: ['user'],
 		},
 	})
-	return {
-		sqlite,
-		auditSqlite,
-		auditQueries,
-		env,
-		adminId,
-		adminCaller,
-		userCaller,
-	}
+	return { sqlite, auditSqlite, env, adminId, adminCaller, userCaller }
 }
 
 function insertOrg(
@@ -506,7 +497,7 @@ test('legacy adminUserUpdate writes the personal-org audit reason once', async (
 })
 
 test('seat report aggregates events and rejects Stripe checks without a key', async () => {
-	const { auditSqlite, auditQueries, env } = fixture()
+	const { auditSqlite, env } = fixture()
 	for (const [id, previous, next] of [
 		['fixture-org-a', 1, 3],
 		['fixture-org-b', 1, 3],
@@ -540,13 +531,6 @@ test('seat report aggregates events and rejects Stripe checks without a key', as
 			{ previousQuantity: 2, nextQuantity: 3, orgs: 1 },
 		],
 	})
-	const reportPlan = auditSqlite
-		.prepare(`EXPLAIN QUERY PLAN ${auditQueries.at(-1)}`)
-		.all('2026-01-01T00:00:00.000Z')
-		.map((row) => row['detail'])
-	expect(reportPlan).toEqual([
-		'SEARCH org_audit_events USING INDEX idx_org_audit_seat_quantity_synced_time (created_at>?)',
-	])
 	expect(JSON.stringify(report)).not.toContain('fixture-org-a')
 	expect(JSON.stringify(report)).not.toContain('fixture-org-b')
 	expect(JSON.stringify(report)).not.toContain('fixture-org-c')

@@ -102,25 +102,25 @@ export const orgAuditRedactionWindowRows = 50_000
  * No index covers `actor_user_id`, so every row is read once, in bounded rowid
  * windows, and then the rows that arrived meanwhile.
  *
- * SQLite gives a new row the highest rowid plus one, and rows are never
- * replaced and the newest never deleted, so a row inserted after `lastRowId`
- * was read has a higher rowid. The last statement has no upper bound: it reads
- * the live end of the table itself, so no insert can fall between reading an
- * end and updating up to it.
+ * This is complete because the table only grows at its end. It is a rowid
+ * table whose rows are only ever inserted without a rowid, so SQLite gives
+ * each new row the highest rowid plus one. Nothing deletes or replaces rows,
+ * so no row moves and no rowid is reused. `org-audit-redaction.node.test.ts`
+ * holds the schema and every statement in the repo to that.
  *
- * Every window is idempotent. A failure throws before the account is deleted,
- * and the retried purge starts again from the first window.
+ * The last statement has no upper bound: it reads the live end of the table
+ * itself, so no insert can fall between reading an end and updating up to it.
+ * If the end is lower afterwards, rows were deleted mid-pass and a new row may
+ * have reused a rowid in a finished window, so the pass throws.
+ *
+ * Every statement is safe to repeat. A failure throws before the account is
+ * deleted, and the retried purge starts again from the first window.
  */
 async function redactOrgAuditEventsActorIds(
 	auditDb: D1Database,
 	userId: string,
 ) {
-	const newest = await runD1WithRetry(() =>
-		auditDb
-			.prepare(`SELECT MAX(rowid) AS row_id FROM org_audit_events`)
-			.first<{ row_id: number | null }>(),
-	)
-	const lastRowId = newest?.row_id ?? 0
+	const lastRowId = await readNewestOrgAuditRowId(auditDb)
 	for (let after = 0; after < lastRowId; after += orgAuditRedactionWindowRows) {
 		const through = Math.min(after + orgAuditRedactionWindowRows, lastRowId)
 		await runD1WithRetry(() =>
@@ -144,6 +144,18 @@ async function redactOrgAuditEventsActorIds(
 			.bind(lastRowId, userId)
 			.run(),
 	)
+	if ((await readNewestOrgAuditRowId(auditDb)) < lastRowId) {
+		throw new Error('org_audit_redaction_rows_deleted_during_pass')
+	}
+}
+
+async function readNewestOrgAuditRowId(auditDb: D1Database) {
+	const newest = await runD1WithRetry(() =>
+		auditDb
+			.prepare(`SELECT MAX(rowid) AS row_id FROM org_audit_events`)
+			.first<{ row_id: number | null }>(),
+	)
+	return newest?.row_id ?? 0
 }
 
 export async function redactOrgAuditActorIdsForDeletedUser(input: {
