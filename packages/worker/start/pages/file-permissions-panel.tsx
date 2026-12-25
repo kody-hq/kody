@@ -493,6 +493,18 @@ export default function FilePermissionsPanel({
 						<>
 							<section aria-label="Who has access" css={stackCss('sm')}>
 								<h3 css={headingCss}>Who has access</h3>
+								{!data.access.manage && (
+									<p role="note" css={mutedCss}>
+										You can see how this{' '}
+										{item.mediaType === workspaceDirectoryMediaType
+											? 'folder'
+											: item.mediaType === workspacePageMediaType
+												? 'page'
+												: 'file'}{' '}
+										is shared, but only someone who can manage it can change who
+										has access.
+									</p>
+								)}
 								<Select
 									aria-label="General access"
 									disabled={busy || !data.access.manage}

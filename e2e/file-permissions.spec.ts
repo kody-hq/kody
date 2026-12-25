@@ -226,6 +226,9 @@ test('restricted parents block public links and read-only viewers cannot edit pe
 	await expect(storedLink).toHaveAttribute('aria-checked', 'false')
 	await expect(storedLink).toBeDisabled()
 	await page.goto('https://permissions.test/?readonly')
+	await expect(page.getByRole('note')).toContainText(
+		'only someone who can manage it can change who has access',
+	)
 	await expect(
 		page.getByRole('combobox', { name: 'General access', exact: true }),
 	).toBeDisabled()
