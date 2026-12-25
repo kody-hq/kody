@@ -134,9 +134,9 @@ a module that imports npm packages with that build's messages to the bundler
 delivered in batches from microtasks
 (`package-runtime/esbuild-message-batching.ts`), not one `setTimeout` each. The
 built modules are the same bytes either way; only the waiting between messages
-goes. Off: the bundler calls `setTimeout` for every message, as before the flag
-existed. Other builds (publish, saved packages, an execute module with no npm
-import) never read the flag.
+goes. Off: the bundler calls `setTimeout` for every message. Other builds
+(publish, saved packages, an execute module with no npm import) never read the
+flag.
 
 It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
 global row that is off is off for every org, whatever its org overrides say;
