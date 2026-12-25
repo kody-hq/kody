@@ -1935,9 +1935,12 @@ export function FilesPage({
 						event.target.value = ''
 					}}
 				/>
-				{message && !selected && !creating && (
+				{(message || data.unavailable) && !selected && !creating && (
 					<WorkspaceFileMessage
-						message={message}
+						message={
+							message ||
+							'This file is not available. It may have been deleted, or you may not have access to it.'
+						}
 						onOpenStorage={openStorage}
 						inset
 					/>

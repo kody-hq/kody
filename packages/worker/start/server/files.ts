@@ -30,6 +30,9 @@ const getSchema = z.object({
 	access: fileAccessSchema,
 })
 
+/** What the Files service says for a missing or unreadable file. */
+const fileNotFoundError = 'File not found.'
+
 async function call(
 	input: Parameters<typeof WebsiteCapabilityContext>[0],
 	name: string,
@@ -127,7 +130,15 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		const input = { env, request, user }
 		const [files, selected] = await Promise.all([
 			call(input, 'fileList', { include_trash: data.includeTrash }),
-			data.fileId ? previewFile(input, data.fileId) : null,
+			// A link to a file that is gone, or that this person cannot read, opens
+			// Files with a notice instead of failing the whole page.
+			data.fileId
+				? previewFile(input, data.fileId).catch((error: unknown) => {
+						if (error instanceof Error && error.message === fileNotFoundError)
+							return null
+						throw error
+					})
+				: null,
 		])
 		const list = listSchema.parse(files)
 
@@ -142,6 +153,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			trashed: list.files.filter((file) => file.trashedAt),
 			embeds: embeds.filter((file) => file !== null),
 			selected,
+			unavailable: Boolean(data.fileId && !selected),
 			orgSlug: data.orgSlug,
 			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}

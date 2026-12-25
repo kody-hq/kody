@@ -76,7 +76,8 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 									new: true,
 									parent: parseUuid(search.parent),
 								}
-							: { active }
+							: // A damaged `file` would otherwise reach the loader unvalidated.
+								{ active, file: undefined }
 	},
 	loaderDeps: ({ search }) => ({
 		fileId: search.file,
