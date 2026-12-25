@@ -8,6 +8,7 @@ import {
 	WorkspaceAppViewer,
 } from '../components/workspace-app-viewer.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
+import { ProfilePicker } from '../components/profile-picker.tsx'
 import { Alert } from '../components/alert.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
 import {
@@ -227,6 +228,20 @@ const uiGallerySections: ReadonlyArray<{
 				createPromptOrg: 'example-team',
 				promptOpen: true,
 			}),
+	},
+	{
+		id: 'profile-picker',
+		title: 'Profile picker',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Short list, open">
+					<GalleryProfilePicker selected="release" />
+				</GalleryRow>
+				<GalleryRow label="Long list, open along the selected path">
+					<GalleryProfilePicker selected="release" extraRoots={12} />
+				</GalleryRow>
+			</Stack>
+		),
 	},
 	{
 		id: 'allowed-packages',
@@ -1528,6 +1543,36 @@ function GalleryWorkspaceApps() {
 				)}
 			</div>
 		</>
+	)
+}
+
+const galleryProfiles = [
+	{ id: 'automation', name: 'Automation', parentProfileId: null },
+	{ id: 'ci', name: 'CI', parentProfileId: 'automation' },
+	{ id: 'release', name: 'Release', parentProfileId: 'ci' },
+	{ id: 'support', name: 'Support', parentProfileId: null },
+	{ id: 'triage', name: 'Triage', parentProfileId: 'support' },
+]
+
+function GalleryProfilePicker(props: {
+	selected: string
+	extraRoots?: number
+}) {
+	const [value, setValue] = useState(props.selected)
+	return (
+		<ProfilePicker
+			label="Connect as"
+			profiles={[
+				...galleryProfiles,
+				...Array.from({ length: props.extraRoots ?? 0 }, (_, index) => ({
+					id: `team-${index + 1}`,
+					name: `Team ${index + 1}`,
+					parentProfileId: null,
+				})),
+			]}
+			value={value}
+			onChange={setValue}
+		/>
 	)
 }
 

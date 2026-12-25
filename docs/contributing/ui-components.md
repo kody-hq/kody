@@ -157,6 +157,14 @@ which packages the user created or adopted. Use `onScopeChange` to distinguish
 an empty selection in restricted mode from an explicit switch to any package.
 Keep Save disabled for an empty restricted selection.
 
+## ProfilePicker, ProfileTree
+
+`packages/worker/start/components/profile-picker.tsx` picks one agent profile
+from a collapsible, searchable hierarchy. Use it wherever someone chooses a
+profile; never list sub-profiles flat. Options need `id`, `name` and
+`parentProfileId`. Pass `name` to submit the selected id with the form. It wraps
+`ProfileTree` (`profile-tree.tsx`), which the Agent profiles page uses directly.
+
 ## Dialog
 
 `start/components/dialog.tsx`
@@ -334,6 +342,16 @@ available on mobile. When the tile rail is visible, it replaces the sidebar
 switcher. The tiles use `UserAvatar` with the `tile` variant: without a photo,
 organization tiles show up to two initials from letters or numbers, and the
 personal tile uses one.
+
+The workspace header uses
+[`CommandTrigger`](../../packages/worker/start/commands/provider.tsx) with
+`iconSize="16px"`; the site header uses the default `18px`.
+
+The Work sidebar keeps pinned repositories in the user's chosen order in browser
+storage. New pins go at the end of the ordered pins; visits move unpinned
+entries in Recent without changing pin order. The
+[`preferences` tests](../../packages/worker/start/commands/preferences.node.test.ts)
+cover reordering and legacy pins.
 
 ## Workspace apps
 

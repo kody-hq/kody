@@ -1012,10 +1012,7 @@ async function readMachineAccess(
 	return {
 		canGrant: result.canGrant === true,
 		capabilities,
-		profiles: profiles.map((profile) => ({
-			id: profile.id,
-			name: profile.name,
-		})),
+		profiles,
 	}
 }
 
