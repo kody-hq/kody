@@ -147,6 +147,36 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		}
 	})
 
+/** The storage meter alone, behind the same access checks as the Files page. */
+export const readFilesStorageUsage = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug }))
+	.handler(async ({ data }) => {
+		const [
+			{ loadScopedCollection },
+			{ fileCollaborationEnabled },
+			{ websiteCapabilityContext },
+			{ readStorageUsage },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/files/feature.ts'),
+			import('../../src/app/website-capability.ts'),
+			import('../../src/files/service.ts'),
+		])
+		const {
+			bindings: env,
+			request,
+			user,
+		} = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'files',
+			returnTo: `/@${data.orgSlug}/-/files`,
+		})
+		if (!(await fileCollaborationEnabled(env, user.request))) throw notFound()
+		return fileStorageUsageSchema.parse(
+			await readStorageUsage(websiteCapabilityContext({ env, request, user })),
+		)
+	})
+
 export const importWorkspacePowerPoint = createServerFn({ method: 'POST' })
 	.validator(z.object({ orgSlug, input: powerPointImportSchema }))
 	.handler(async ({ data }) => {
