@@ -91,6 +91,11 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 	expect(await read(fromApp, pair, 'other.kody.run')).toBeNull()
 	expect(await read(fromApp, pair.replace('_frame=', '='))).toBeNull()
 	expect(await read(fromApp, plain.replace('=', '_frame='))).toBeNull()
+	expect(await read(fromKody, plain)).toBeNull()
+	expect((await read(fromKody, plain + '; ' + pair))?.session).toEqual({
+		...session,
+		frameHost,
+	})
 	expect((await read(fromApp, plain + '; ' + pair))?.session).toEqual(session)
 	const [cleared] = await destroyPackageAppSessionCookie({
 		...base,

@@ -1,5 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
+import { parseSessionInfo } from '#client/session.ts'
+import { useAppLauncher } from '../app-launch.ts'
+import { MobileAppTabs } from '../components/mobile-app.tsx'
+import {
+	AppMenu,
+	WorkspaceAppViewer,
+} from '../components/workspace-app-viewer.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Alert } from '../components/alert.tsx'
 import { Disclosure } from '../components/disclosure.tsx'
@@ -201,7 +208,7 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 const unreadableImage = 'data:image/png;base64,AA=='
 
 /**
- * One section per shared component. `npm run ui:verify` screenshots, scans,
+ * One section per shared component. `pnpm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
  * needs an entry here (and a heading in docs/contributing/ui-components.md).
  */
@@ -672,6 +679,48 @@ const uiGallerySections: ReadonlyArray<{
 				currentPathname="/dev/ui"
 			/>
 		),
+	},
+	{
+		id: 'mobile-app-tabs',
+		title: 'Phone navigation',
+		render: () => (
+			<>
+				{(['member', null] as const).map((role) => (
+					<GalleryRow
+						key={role ?? 'collaborator'}
+						label={role ? 'Member' : 'Collaborator'}
+					>
+						<div
+							css={{
+								width: 'min(100%, 390px)',
+								'--app-tabs-height': '3.5rem',
+								'& [data-app-tabs]': { display: 'grid', position: 'static' },
+							}}
+						>
+							<MobileAppTabs
+								session={parseSessionInfo({
+									ok: true,
+									session: {
+										email: 'member@example.com',
+										username: 'gallery-member',
+										organizations: [{ slug: 'gallery-team', role }],
+									},
+								})!}
+								person={null}
+								pathname={
+									role ? '/@gallery-team/-/apps' : '/@gallery-team/-/files'
+								}
+							/>
+						</div>
+					</GalleryRow>
+				))}
+			</>
+		),
+	},
+	{
+		id: 'workspace-apps',
+		title: 'Workspace apps',
+		render: () => <GalleryWorkspaceApps />,
 	},
 	{
 		id: 'workspace-switcher',
@@ -1447,6 +1496,38 @@ export function UiGalleryPage() {
 				</section>
 			))}
 		</main>
+	)
+}
+
+function GalleryWorkspaceApps() {
+	const launcher = useAppLauncher('gallery-team')
+	const [removed, setRemoved] = useState(true)
+	return (
+		<>
+			<GalleryRow label="Notes">
+				<AppMenu
+					launcher={launcher}
+					app={{
+						name: 'Notes',
+						kodyId: 'notes',
+						iconUrl: null,
+						appHref: '/@gallery-team/packages/notes/open',
+					}}
+				/>
+			</GalleryRow>
+			<div css={{ '& > section': { height: '9rem' } }}>
+				{removed ? (
+					<WorkspaceAppViewer
+						apps={[]}
+						selected="removed"
+						launcher={launcher}
+						close={() => setRemoved(false)}
+					/>
+				) : (
+					<Button onClick={() => setRemoved(true)}>Show unavailable app</Button>
+				)}
+			</div>
+		</>
 	)
 }
 

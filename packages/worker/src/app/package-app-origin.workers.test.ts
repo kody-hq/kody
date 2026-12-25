@@ -27,7 +27,10 @@ import {
 	silenceExpectedConsoleErrors,
 	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
-import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import {
+	createPackageAppSessionCookie,
+	readPackageAppSession,
+} from '#app/package-app-session.ts'
 import {
 	accessFixture,
 	accessFixtureOrigin,
@@ -309,6 +312,68 @@ test('a Kody frame scopes its handoff to one app origin and a partitioned visit'
 	for (const attr of ['HttpOnly', 'Secure', 'SameSite=None', 'Partitioned']) {
 		expect(cookie).toContain(attr)
 	}
+	const missing = new URL(target)
+	missing.searchParams.set(packageAppHandoffQueryParam, '')
+	const rejected = await workerFetch(missing, {
+		headers: {
+			...frame,
+			Referer: appOrigin + '/',
+			Cookie: cookie.split(';')[0]!,
+		},
+	})
+	expect(rejected.status).toBe(403)
+	expect(rejected.headers.get('X-Kody-Handoff')).toBe('rejected')
+})
+
+test('switching accounts starts a new authorized frame visit or keeps the host out of the page', async () => {
+	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgSlug, publicApp, people } = accessFixture
+	const entry = `${appOrigin}/@${orgSlug}/packages/${publicApp.slug}/open?__kody_embed=1`
+	const frame = { 'Sec-Fetch-Dest': 'iframe' }
+	const open = async (email: string) => {
+		const wrapper = await workerFetch(entry, {
+			headers: {
+				...frame,
+				'Sec-Fetch-Site': 'same-origin',
+				Cookie: await sessionCookieFor(email),
+			},
+		})
+		return wrapper.text()
+	}
+	let cookie = ''
+	for (const { email } of [people.owner, people.member]) {
+		const person = testStableUserIdFromEmail(email)
+		await approvePackageAppRun(
+			env.APP_DB,
+			personIdFromStored(person),
+			publicApp.id,
+		)
+		const markup = await open(email)
+		const target = new URL(
+			/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(markup)?.[1] ?? '',
+		)
+		const headers = { ...frame, Referer: appOrigin + '/', Cookie: cookie }
+		const exchange = await workerFetch(target, { headers })
+		expect(exchange.status).toBe(302)
+		cookie = exchange.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+		const visit = await readPackageAppSession({
+			env,
+			request: new Request(exchange.headers.get('Location')!, {
+				headers: { ...headers, Cookie: cookie },
+			}),
+			slug: publicApp.slug,
+		})
+		expect(visit?.session.stableUserId).toBe(person)
+	}
+	// The collaborator can run a different app in this workspace.
+	const unavailable = await open(people.collaborator.email)
+	expect(unavailable).toContain('data-kody-launch="unavailable"')
+	expect(unavailable).not.toContain('<iframe')
 })
 
 test('hosted package apps move to their own host behind a single-use handoff', async () => {

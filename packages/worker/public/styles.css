@@ -831,7 +831,8 @@ body {
 	display: none;
 }
 @media (max-width: 600px) {
-	:root[data-kody-app]:has([data-app-tabs]) {
+	/* Reserve space before the phone loads its tab bar. */
+	:root[data-kody-app]:has([data-app-tabs-space]) {
 		--app-tabs-height: calc(3.5rem + env(safe-area-inset-bottom, 0px));
 	}
 	:root[data-kody-app] [data-app-tabs] {

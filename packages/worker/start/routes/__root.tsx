@@ -91,7 +91,7 @@ import {
 import { AppBrowserEffects } from '../components/app-browser-effects.tsx'
 import {
 	AppPurchaseGate,
-	MobileAppTabs,
+	NativeAppControls,
 	useMobileApp,
 } from '../components/mobile-app.tsx'
 import 'tw-fade/dist/tw-fade.css'
@@ -319,6 +319,7 @@ function LoadedAppLayout() {
 	)
 	const authShell = appShell.mode === 'auth'
 	const standalone = appShell.mode === 'standalone'
+	const showTabs = session && !authShell && !standalone
 	const focused = appShell.mode === 'focused'
 	const workspace = Boolean(workspaceLayoutNavigation(useMatches(), session))
 	const Content = workspace ? 'div' : 'main'
@@ -333,6 +334,7 @@ function LoadedAppLayout() {
 			<CommandProvider>
 				<div
 					data-app-frame
+					data-app-tabs-space={showTabs || undefined}
 					data-app-interface={pageNavigation ? '' : undefined}
 					css={[
 						appFrameCss,
@@ -381,8 +383,8 @@ function LoadedAppLayout() {
 							signupHref={signupHref}
 						/>
 					)}
-					{session && !authShell && !standalone ? (
-						<MobileAppTabs
+					{showTabs ? (
+						<NativeAppControls
 							session={session}
 							person={actorKey}
 							pathname={pathname}

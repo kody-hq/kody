@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { toCrossJSONAsync } from 'seroval'
 import {
+	buildSeedFeatureFlagOverrideSql,
+	seedStableUserIdFromEmail,
+} from '../tools/seed-sql.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
+import {
 	expect,
 	test,
 	waitForClientHydration,
@@ -67,6 +72,38 @@ async function hostedApps(page: Page, username: string) {
 	return page.getByTestId('workspace-apps')
 }
 
+test('Files opens an inline app directly on its first click', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser({
+		username: 'files-' + randomUUID().slice(0, 8),
+	})
+	const userId = seedStableUserIdFromEmail(user.email)
+	const id = randomUUID()
+	executeE2eD1Command(`
+		${buildSeedFeatureFlagOverrideSql({ email: user.email, flagKey: 'files-workspace' })}
+		INSERT INTO saved_packages
+		(id, user_id, name, kody_id, description, source_id, has_app, is_private)
+		VALUES ('${id}', '${userId}', '@${user.username}/notes',
+			'notes', '', 'source-${id}', 1, 1)`)
+	await login({ ...user, mode: 'login' })
+	const mount = '/@' + user.username + '/packages/notes'
+	await page.route(mount, (route) =>
+		route.fulfill({ contentType: 'text/html', body: '<main>Notebook</main>' }),
+	)
+	await page.goto(
+		'/@' + user.username + '/-/files?collection=packages&repo=notes',
+	)
+	await waitForClientHydration(page)
+	const open = page.getByRole('link', { name: 'Open app', exact: true })
+	await expect(open).toHaveAttribute('href', mount)
+	await open.click()
+	await expect(page).toHaveURL(mount)
+	await expect(page.getByRole('main')).toHaveText('Notebook')
+})
+
 test('apps keep work while switching and remember browser choices only when asked', async ({
 	page,
 	login,
@@ -77,6 +114,7 @@ test('apps keep work while switching and remember browser choices only when aske
 	})
 	await login({ ...user, mode: 'login' })
 	const grid = await hostedApps(page, user.username)
+	await expect(page.locator('[data-app-tabs]')).toHaveCount(0)
 	const main = page.locator('main#main')
 	const showGrid = () =>
 		page
@@ -142,12 +180,17 @@ test('reordering pinned apps keeps their launch preferences', async ({
 	const grid = await hostedApps(page, user.username)
 	const rail = page.getByRole('navigation', { name: 'Workspace sections' })
 	await rail.getByRole('link', { name: 'Apps', exact: true }).click()
-	for (const name of ['Notes', 'Calendar']) {
-		await grid.getByRole('button', { name: 'Options for ' + name }).click()
-		await page.getByRole('menuitem', { name: 'Pin', exact: true }).click()
+	const openOptions = async (app: string) => {
+		const name = 'Options for ' + app
+		await grid.getByRole('button', { name }).click()
+		return page.getByRole('menu', { name })
 	}
-	await grid.getByRole('button', { name: 'Options for Notes' }).click()
-	await page
+	for (const app of ['Notes', 'Calendar']) {
+		const menu = await openOptions(app)
+		await menu.getByRole('menuitem', { name: 'Pin', exact: true }).click()
+	}
+	const notes = await openOptions('Notes')
+	await notes
 		.getByRole('menuitemcheckbox', { name: 'Always open in browser' })
 		.click()
 	const pins = rail.getByRole('group', { name: 'Pinned' }).getByRole('link')

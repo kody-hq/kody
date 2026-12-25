@@ -281,12 +281,15 @@ use scripts, its own origin, forms and downloads. It cannot open popups or
 navigate the top window. The main app's CSP stays unchanged. Inline deployments
 keep document navigation.
 
-The one-use handoff is bound to the frame's exact origin and requires an iframe
-request. The session and fast-path ticket use separate, signed `_frame` cookies
-with `HttpOnly; Secure; SameSite=None; Partitioned`. The server also checks the
-session host and request context. A top-level browser visit starts from the
-normal app link, without a token from the frame. Sign-in and consent stay
-outside the frame.
+Each launch requires execute access and a fresh handoff for the active Kody
+account. Changing accounts unmounts the previous frames. Public links without
+execute access open in the browser. A rejected frame handoff cannot resume a
+previous visit. The one-use handoff is bound to the frame's exact origin and
+requires an iframe request. The session and fast-path ticket use separate,
+signed `_frame` cookies with `HttpOnly; Secure; SameSite=None; Partitioned`. The
+server also checks the session host and request context. A top-level browser
+visit starts from the normal app link, without a token from the frame. Sign-in
+and consent stay outside the frame.
 
 **Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
 `Domain=kody.run` would reach every tenant. Every package-app host response

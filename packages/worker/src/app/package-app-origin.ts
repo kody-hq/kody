@@ -977,17 +977,9 @@ async function handleAppOriginPackageAppPath(input: {
 			: false
 
 	if (!user || !org || !canExecute) {
-		if (embedded) {
-			if (!user || !internetVisible) return packageAppFrame(url, 'unavailable')
-			const target = await buildHandoffHostedTarget({
-				env,
-				packageAppOrigin,
-				packagePath,
-				kodyId: packagePath.kodyId,
-				url,
-			})
-			return packageAppFrame(url, target)
-		}
+		// Every frame starts with a fresh handoff for the active Kody account.
+		// Even a public host may still have a previous account's frame cookie.
+		if (embedded) return packageAppFrame(url, 'unavailable')
 		// A session-gated app has no anonymous page. Login stays on the app
 		// origin and returns the visitor to this path, so an expired owner
 		// session can still hand off. It does not reveal whether the package
@@ -1688,6 +1680,24 @@ async function servePackageAppForSession(input: {
 				}),
 			})
 		}
+	}
+
+	// A rejected frame launch must never resume an earlier account's visit.
+	if (
+		handoffToken !== null &&
+		request.headers.get('Sec-Fetch-Dest') === 'iframe'
+	) {
+		return createPackageAppSessionRequiredResponse({
+			env,
+			request,
+			appOriginUrl: buildAppOriginEntryUrl({
+				env,
+				appBaseUrl,
+				packagePath,
+				url,
+			}),
+			handoffPresented: true,
+		})
 	}
 
 	// A token that reaches here is stale, forged, or for another package, so

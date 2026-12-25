@@ -120,7 +120,6 @@ import {
 	readPageLinkTitle,
 } from '#start/server/files'
 import { useWorkspaceAppLink } from '../workspace-layout-context.ts'
-import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import { routes } from '#universal/routes.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
@@ -3633,9 +3632,7 @@ function WorkspaceRepoBrowser({
 	const selectedRepo = query.isError
 		? undefined
 		: repos.find((item) => item.kodyId === repo)
-	const appHref = selectedRepo?.hasApp
-		? buildPackageAppOpenPath({ username: owner, kodyId: selectedRepo.kodyId })
-		: null
+	const appHref = selectedRepo?.appHref
 	const launch = useWorkspaceAppLink(owner, selectedRepo?.kodyId, appHref)
 	const tree = useQuery({
 		queryKey: ['workspace-repo-tree', actorKey, owner, repo],

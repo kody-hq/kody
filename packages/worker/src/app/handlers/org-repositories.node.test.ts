@@ -28,7 +28,7 @@ const guestId = 'person-guest'
 const teamId = 'org-acme'
 const now = '2026-01-01T00:00:00.000Z'
 
-function createEnv() {
+function createEnv(packageAppBaseUrl?: string) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
 	const insertOrg = sqlite.prepare(
@@ -132,6 +132,7 @@ function createEnv() {
 		)
 	return {
 		APP_DB: createD1FromSqlite(sqlite),
+		PACKAGE_APP_BASE_URL: packageAppBaseUrl,
 		JOBS: undefined,
 	} as unknown as Env
 }
@@ -413,6 +414,39 @@ test('the workspace overview lists open requests only from readable packages, in
 	])
 	expect(await load(ownerId, false)).not.toHaveProperty('openMergeRequests')
 })
+
+test.each([
+	['inline', undefined, '/@acme/packages/secret'],
+	['hosted', 'https://packages.isolated.test', '/@acme/packages/secret/open'],
+] as const)(
+	'Files and Library use the same authorized link for %s apps',
+	async (_, origin, href) => {
+		const env = createEnv(origin)
+		await env.APP_DB.prepare(
+			"UPDATE saved_packages SET has_app = 1 WHERE id = 'pkg-secret'",
+		).run()
+		const binding = await loadOrgBindingForSlug(
+			env.APP_DB,
+			ownerId as never,
+			'acme',
+		)
+		if (!binding) throw new Error('Missing owner membership')
+		const input = {
+			env,
+			user: { mcpUser: { userId: ownerId, username: 'owner' } } as never,
+			binding,
+		}
+		const files = await loadOrgRepositoriesData({ ...input, query: '' })
+		const library = await loadWorkspaceWork(input)
+		expect(
+			files.packages.find((item) => item.kodyId === 'secret')?.appHref,
+		).toBe(href)
+		expect(library.find((item) => item.kodyId === 'secret')?.appHref).toBe(href)
+		expect(
+			files.packages.find((item) => item.kodyId === 'shared')?.appHref,
+		).toBeUndefined()
+	},
+)
 
 test('app inventory includes an app-only grant without exposing the package link', async () => {
 	const env = createEnv()

@@ -1,5 +1,5 @@
 import { workspaceWorkName } from '#universal/identity-icon-leaf.ts'
-import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
+import { runnablePackageAppHref } from '#app/package-repo-actions.ts'
 import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
@@ -86,7 +86,7 @@ export async function loadWorkspaceWork(
 			includeSignifierCounts: !input.packageSlugs,
 		}),
 	])
-	const visible = packages.flatMap((pkg) => {
+	return packages.flatMap((pkg) => {
 		const resource = packageResource({
 			id: pkg.packageId,
 			userId: orgId,
@@ -107,7 +107,13 @@ export async function loadWorkspaceWork(
 				jobCount: readable ? item.jobCount : 0,
 				webhookCount: readable ? item.webhookCount : 0,
 				updatedAt: item.updatedAt,
-				canRun,
+				appHref: canRun
+					? runnablePackageAppHref({
+							env: input.env,
+							username: slug,
+							kodyId: item.kodyId,
+						})
+					: null,
 				readable,
 				canOpenDetail: item.canOpenDetail !== false,
 				canShare:
@@ -116,22 +122,6 @@ export async function loadWorkspaceWork(
 			},
 		]
 	})
-	return Promise.all(
-		visible.map(async ({ canRun, ...work }) => {
-			const links = canRun
-				? await resolvePackageAppLinks({
-						env: input.env,
-						username: slug,
-						kodyId: work.kodyId,
-						hasApp: true,
-						hasPackage: true,
-						viewerMayRun: true,
-						ownerUserId: orgId,
-					})
-				: null
-			return { ...work, appHref: links?.packageAppHref ?? null }
-		}),
-	)
 }
 
 export async function loadOrgRepositoryCounts(
@@ -236,7 +226,10 @@ export async function loadOrgRepositoriesData(
 		includeOpenMergeRequests?: boolean
 	},
 ): Promise<
-	ProfileLoaderData & {
+	Omit<ProfileLoaderData, 'packages'> & {
+		packages: Array<
+			ProfileLoaderData['packages'][number] & { appHref?: string }
+		>
 		openMergeRequests?: Array<{
 			id: string
 			title: string
@@ -313,7 +306,16 @@ export async function loadOrgRepositoriesData(
 					username: slug,
 				})
 			}
-			return orgPackageItem(pkg, access, orgId, slug)
+			const item = orgPackageItem(pkg, access, orgId, slug)
+			if (!canRunApp(access, orgId, pkg)) return item
+			return {
+				...item,
+				appHref: runnablePackageAppHref({
+					env: input.env,
+					username: slug,
+					kodyId: item.kodyId,
+				}),
+			}
 		}),
 		...(openMergeRequests && {
 			openMergeRequests: openMergeRequests

@@ -36,9 +36,10 @@ Open just one section in search, for example
 ## Browse apps in the workspace
 
 Open **Apps** (`/@<slug>/-/apps`) on the web, desktop or phone and choose an
-app. Hosted apps open inside Kody. Use **Apps** to switch back to the list. Kody
-keeps up to three apps open while you switch. Save your work before leaving Apps
-or reloading the page.
+app. Hosted apps you can run in the workspace open inside Kody. If you only have
+access to an app’s public website, it opens in your browser. Use **Apps** to
+switch back to the list. Kody keeps up to three apps open while you switch. Save
+your work before leaving Apps or reloading the page.
 
 - **Open in browser** opens a separate tab or your device’s browser. Choose
   **Always** when asked to remember that choice for this app in this workspace

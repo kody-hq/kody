@@ -14,6 +14,7 @@ import { useResourceLifetime } from '../lib/primitives.ts'
 import { isInMobileApp, isPurchasePath } from '../mobile-shell.ts'
 import { useInMobileApp } from '../use-in-mobile-app.ts'
 import { Stack } from './layout.tsx'
+import { useHydrated } from './use-hydrated.ts'
 
 const MobileAppTabBar = lazy(() =>
 	import('./mobile-app-tabs.tsx').then((module) => ({
@@ -21,15 +22,23 @@ const MobileAppTabBar = lazy(() =>
 	})),
 )
 
-/** Bottom tabs for the phone app. The website never shows them. */
-export function MobileAppTabs({
-	session,
-	...props
-}: {
+type MobileAppTabsProps = {
 	session: SessionInfo
 	person: string | null
 	pathname: string
-}) {
+}
+
+/** The Mac uses the same module for alerts. A browser needs neither.
+ * Mount it on the client so a quick navigation cannot change the active
+ * tab while the lazy module is still hydrating the previous page. */
+export function NativeAppControls(props: MobileAppTabsProps) {
+	const hydrated = useHydrated()
+	if (!hydrated || (!isInMobileApp() && !window.kodyDesktop?.alerts))
+		return null
+	return <MobileAppTabs {...props} />
+}
+
+export function MobileAppTabs({ session, ...props }: MobileAppTabsProps) {
 	const organizations = session.organizations ?? []
 	// Chats and You belong to no workspace. Keep the tabs on the last one used.
 	const pathOrg = orgSlugFromPathname(props.pathname)
@@ -37,7 +46,6 @@ export function MobileAppTabs({
 	const [recent, setRecent] = useState<string | null>(null)
 	if (here && here !== recent) setRecent(here)
 	const slug = accountRailOrgSlug({
-		// The server renders once, so `recent` alone would not match on hydration.
 		orgSlug: here ?? recent,
 		organizations,
 		username: session.username,

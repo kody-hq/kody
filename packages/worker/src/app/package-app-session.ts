@@ -344,7 +344,13 @@ export async function readPackageAppSession(input: {
 	const secure = isSecureRequest(input.request)
 	const slug = input.slug.trim().toLowerCase()
 	const appCookieName = await packageAppSessionCookieName(slug, secure)
-	const embedded = !cookieHeaderHasName(cookieHeader, appCookieName)
+	// The frame handoff replaced the visit for the active Kody account.
+	// An ordinary browser session on this host may belong to someone else.
+	const embedded =
+		!cookieHeaderHasName(cookieHeader, appCookieName) ||
+		(input.request.headers.get('Sec-Fetch-Dest') === 'iframe' &&
+			input.request.headers.get('Referer') ===
+				getAppBaseUrl({ env: input.env }) + '/')
 	if (
 		embedded &&
 		(!cookieHeaderHasName(cookieHeader, appCookieName + '_frame') ||

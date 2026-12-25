@@ -7,6 +7,49 @@ import { uiVerifyPaths, uiVerifyUpdateCommand } from './paths.ts'
 import { pinnedBrowserEndpoint } from './pinned-browser.ts'
 import { themes } from './targets.ts'
 
+test('phone tabs follow workspace membership and the app menu works by keyboard', async ({
+	page,
+}) => {
+	await page.goto('/dev/ui#mobile-app-tabs')
+	await waitForClientHydration(page)
+	const tabs = page.locator(
+		'[data-ui-gallery-section="mobile-app-tabs"] [data-app-tabs]',
+	)
+	await expect(tabs).toHaveCount(2)
+	const member = tabs.first()
+	await expect(member.getByRole('link')).toHaveText([
+		'Chats',
+		'Waiting',
+		'Apps',
+		'Workspace',
+		'You',
+	])
+	const apps = member.getByRole('link', { name: 'Apps' })
+	await expect(apps).toHaveAttribute('href', '/@gallery-team/-/apps')
+	await expect(apps).toHaveAttribute('aria-current', 'page')
+	await expect(tabs.last().getByRole('link')).toHaveText([
+		'Chats',
+		'Waiting',
+		'Workspace',
+		'You',
+	])
+	const section = page.locator('[data-ui-gallery-section="workspace-apps"]')
+	const options = section.getByRole('button', { name: 'Options for Notes' })
+	await options.press('Enter')
+	await expect(
+		page.getByRole('menuitem', { name: 'Open in browser', exact: true }),
+	).toBeVisible()
+	await expect(
+		page.getByRole('menuitemcheckbox', { name: 'Always open in browser' }),
+	).not.toBeChecked()
+	await page.keyboard.press('Escape')
+	await expect(options).toBeFocused()
+	await section.getByRole('button', { name: 'Back to Apps' }).click()
+	await expect(
+		section.getByRole('button', { name: 'Show unavailable app' }),
+	).toBeVisible()
+})
+
 // Keyboard and ARIA behavior of the shared controls, driven through the
 // /dev/ui gallery so each component is tested the way pages render it.
 test.describe('shared form controls', () => {

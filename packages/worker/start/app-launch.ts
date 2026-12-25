@@ -14,14 +14,9 @@ type App = {
 
 export function appFramePath(slug: string, app: App) {
 	const path = buildPackageAppOpenPath({ username: slug, kodyId: app.kodyId })
-	// An inline deployment serves app code on the same origin as Kody. Never
-	// embed that code. Only the server can resolve a separate host for the app.
-	return app.appHref === path ||
-		(app.appHref &&
-			URL.canParse(app.appHref) &&
-			new URL(app.appHref).protocol === 'https:')
-		? path + '?__kody_embed=1'
-		: null
+	// Only the server's authorized handoff path can start a frame. Bare
+	// mounts run inline and public links without execute access open directly.
+	return app.appHref === path ? path + '?__kody_embed=1' : null
 }
 
 const changed = 'kody:app-launch-changed'
@@ -117,16 +112,21 @@ export function useAppLauncher(slug: string) {
 	/** Keep the real browser link for copy, middle click and modified clicks. */
 	function link(app: App, destination?: 'browser' | 'kody') {
 		const hosted = frames !== false && appFramePath(slug, app) !== null
+		const publicLink =
+			app.appHref &&
+			URL.canParse(app.appHref) &&
+			new URL(app.appHref).protocol === 'https:'
 		const browser =
 			destination === 'browser' || (!destination && defaults.has(app.kodyId))
 		return {
-			target: hosted ? '_blank' : undefined,
-			rel: hosted ? 'noopener noreferrer' : undefined,
+			target: hosted || publicLink ? '_blank' : undefined,
+			rel: hosted || publicLink ? 'noopener noreferrer' : undefined,
 			'data-app-launch': hosted || undefined,
 			onClick(event: MouseEvent<HTMLAnchorElement>) {
 				if (event.defaultPrevented) return
 				const recorded = work.visit(app.kodyId)
 				if (
+					publicLink ||
 					event.button !== 0 ||
 					event.metaKey ||
 					event.ctrlKey ||

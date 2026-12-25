@@ -335,6 +335,20 @@ switcher. The tiles use `UserAvatar` with the `tile` variant: without a photo,
 organization tiles show up to two initials from letters or numbers, and the
 personal tile uses one.
 
+## Workspace apps
+
+`WorkspaceAppViewer` keeps the last three apps mounted while you switch between
+them. Key it by account and workspace so switching either closes the old frames.
+Use `AppMenu` for pinning, opening an app once in the other location and
+changing its default. The viewer keeps **Open in browser** in the toolbar.
+
+## Phone navigation
+
+`MobileAppTabs` shows Apps between Waiting and Workspace for members. Outside
+collaborators see four tabs. A full-screen app hides the tabs until you go back.
+The shell reserves space for the tabs on phones. `NativeAppControls` loads the
+module only on phones and on Macs that use it for alerts.
+
 ## Tabs
 
 `start/components/tabs.tsx`
