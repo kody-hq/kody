@@ -1050,6 +1050,50 @@ test('an acquire or first renewal that fails after D1 passes leaves no lease', a
 	}
 })
 
+test('a lease granted by a reply that took most of its lifetime cannot start a write', async () => {
+	vi.useFakeTimers()
+	try {
+		for (const late of ['first renewal', 'acquire after a leftover']) {
+			const h = createLeaseHarness(
+				createWrappedMeterEnv((stub) => ({
+					acquireWriteLease: async (args) => {
+						const result = await stub.acquireWriteLease(args)
+						if (late !== 'first renewal' && result.acquired) {
+							await wait(writeLeaseTtlMs)
+						}
+						return result
+					},
+					renewWriteLease: async (args) => {
+						const result = await stub.renewWriteLease(args)
+						await wait(writeLeaseTtlMs)
+						return result
+					},
+				})),
+			)
+			if (late !== 'first renewal') {
+				await h.meterA.markDeleting({ deletingAt: '2026-08-31 15:22:12' })
+			}
+			const write = vi.fn(async () => 'should not run')
+			const operation = settle(
+				withAccountWriteLease({
+					// Slow enough that a lease acquired beside it is renewed.
+					db: createGatedDb(h, () => wait(40_000)),
+					ownerId: ownerIdFromStored('user-a'),
+					env: h.env,
+					write,
+				}),
+			)
+			await vi.advanceTimersByTimeAsync(600_000)
+
+			expect(await operation, late).toBeInstanceOf(AccountWriteLeaseLostError)
+			expect(write, late).not.toHaveBeenCalled()
+			expect(await h.countA(), late).toBe(0)
+		}
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('a lease that lapsed behind a slow D1 check cannot start a write after deletion dropped it', async () => {
 	vi.useFakeTimers()
 	try {

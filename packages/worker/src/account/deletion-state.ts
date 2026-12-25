@@ -935,8 +935,12 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 		holder: input.holder ?? 'unspecified',
 		acquiredAt: utcSqliteTimestamp(),
 	}
-	const acquire = async () =>
-		await runUserMeterRpc({
+	// When the last call that set the lease's expiry was sent. The meter counts
+	// the TTL from when it ran, so the lease lives at least a TTL from here.
+	let leaseSentAt = 0
+	const acquire = async () => {
+		leaseSentAt = Date.now()
+		return await runUserMeterRpc({
 			env: input.env,
 			stableUserId: lease.stableUserId,
 			operation: async (meter) =>
@@ -946,6 +950,7 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 					acquiredAt: lease.acquiredAt,
 				}),
 		})
+	}
 	// Releasing reports whether the lease row was still there, so one DO round
 	// trip both proves the lease was held for the whole write and releases it.
 	const release = async (options?: { unused: true }) =>
@@ -966,7 +971,6 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	// The lease is the fence: one taken before a deletion marks the meter is
 	// counted by that deletion, one attempted after it is refused. So the D1
 	// check may overlap the acquire, as long as the write waits for both.
-	const acquireStartedAt = Date.now()
 	const [account, firstAcquire] = await Promise.allSettled([
 		checkAccount(),
 		acquire(),
@@ -985,10 +989,11 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	let acquired = firstAcquire.value
 	if (
 		acquired.acquired &&
-		Date.now() - acquireStartedAt >= accountWriteLeaseHeartbeatMs
+		Date.now() - leaseSentAt >= accountWriteLeaseHeartbeatMs
 	) {
 		// The lease aged unrenewed behind a slow D1 check. If it lapsed, a
 		// deletion may have dropped it and moved on after D1 was read.
+		leaseSentAt = Date.now()
 		const renewed = await runUserMeterRpc({
 			env: input.env,
 			stableUserId: lease.stableUserId,
@@ -1023,6 +1028,16 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	}
 	if (!acquired.acquired) {
 		throw new AccountDeletionInProgressError()
+	}
+	// These calls have no deadline, so a reply can arrive after the lease it
+	// reports has lapsed and been dropped by a deletion. Start the write only if
+	// the lease also outlives the first heartbeat.
+	if (
+		Date.now() - leaseSentAt >=
+		writeLeaseTtlMs - accountWriteLeaseHeartbeatMs
+	) {
+		await releaseUnused()
+		throw new AccountWriteLeaseLostError()
 	}
 	// Without renewal the lease lapses, which is how a killed writer stops
 	// blocking deletion. A failed renewal is retried on the next beat.
