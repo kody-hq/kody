@@ -4,6 +4,7 @@ import { beforeEach, expect, test } from 'vitest'
 import {
 	createAuthCookie,
 	readParsedAuthSession,
+	restoreAuthCookie,
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
@@ -75,18 +76,25 @@ test('sign-out revokes copies of the cookie but not other sessions', async () =>
 	expect(await isSignedIn(await createAuthCookie(session, true))).toBe(true)
 })
 
-test('remember-me renewal keeps the session id, so sign-out revokes renewed copies', async () => {
+test('remember-me renewal keeps the restored activation and sign-out revokes renewed copies', async () => {
 	const now = Date.now()
-	const original = await createAuthCookie(
-		{ ...session, rememberMe: true },
+	const original = await restoreAuthCookie(
+		{
+			...session,
+			rememberMe: true,
+			issuedAt: now - 15 * dayMs,
+			sid: 'a'.repeat(32),
+		},
 		true,
-		now - 15 * dayMs,
+		now,
 	)
 	const parsed = await readParsedAuthSession(requestWith(original), now)
 	expect(parsed?.setCookie).toBeTruthy()
 	const renewed = parsed!.setCookie!
 	const renewedParsed = await readParsedAuthSession(requestWith(renewed), now)
 	expect(renewedParsed?.sessionId).toBe(parsed?.sessionId)
+	expect(parsed?.activationId).toBeTruthy()
+	expect(renewedParsed?.activationId).toBe(parsed?.activationId)
 	expect(renewedParsed?.issuedAt).toBe(now)
 
 	await revokeRequestAuthSession(requestWith(original), env)

@@ -49,22 +49,23 @@ export type ConsumedPackageAppHandoff = PackageAppHandoffClaims & {
 	sessionExpiresAt: number
 }
 
+// Workers from before the viewer accept v2 and ignore extra fields. A frame
+// needs its own version so a rollback cannot turn it into a browser visit.
 type StoredHandoffPayload = {
-	v: 2
 	stableUserId: string
 	usr: string
 	pkg: string
 	exp: number
 	jti: string
 	sessExp?: number
-	frame?: PackageAppFrameBinding
-}
+} & ({ v: 2; frame?: never } | { v: 3; frame: PackageAppFrameBinding })
 
 function isStoredHandoffPayload(value: unknown): value is StoredHandoffPayload {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
-		record.v === 2 &&
+		((record.v === 2 && record.frame === undefined) ||
+			(record.v === 3 && isPackageAppFrameBinding(record.frame))) &&
 		parsePersonId(record.stableUserId) !== null &&
 		typeof record.usr === 'string' &&
 		record.usr.length > 0 &&
@@ -74,7 +75,6 @@ function isStoredHandoffPayload(value: unknown): value is StoredHandoffPayload {
 		Number.isFinite(record.exp) &&
 		typeof record.jti === 'string' &&
 		record.jti.length > 0 &&
-		(record.frame === undefined || isPackageAppFrameBinding(record.frame)) &&
 		(record.sessExp === undefined ||
 			(typeof record.sessExp === 'number' &&
 				Number.isFinite(record.sessExp) &&
@@ -109,14 +109,13 @@ export async function createPackageAppHandoffToken(input: {
 	const now = input.now ?? Date.now()
 	const payload = utf8ToBase64Url(
 		JSON.stringify({
-			v: 2,
+			...(input.claims.frame ? { v: 3, frame: input.claims.frame } : { v: 2 }),
 			stableUserId: input.claims.stableUserId,
 			usr: input.claims.username,
 			pkg: input.claims.kodyId,
 			exp: now + handoffTokenTtlMs,
 			jti: crypto.randomUUID(),
 			sessExp: input.sessionExpiresAt,
-			frame: input.claims.frame,
 		} satisfies StoredHandoffPayload),
 	)
 	const signature = await crypto.subtle.sign(

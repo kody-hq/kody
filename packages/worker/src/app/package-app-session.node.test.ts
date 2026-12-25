@@ -43,7 +43,11 @@ test('a framed visit stays separate, host-bound, and usable only from Kody or th
 	}
 	const now = Date.now()
 	const frameHost = 'notes--owner.kody.run'
-	const frame = { origin: 'https://' + frameHost, sessionId: 'a'.repeat(32) }
+	const frame = {
+		origin: 'https://' + frameHost,
+		sessionId: 'a'.repeat(32),
+		activationId: 'b'.repeat(32),
+	}
 	const base = {
 		env,
 		secure: true,

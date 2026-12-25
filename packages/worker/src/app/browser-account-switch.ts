@@ -15,6 +15,7 @@ import {
 	type AuthSession,
 } from '#app/auth-session.ts'
 import {
+	endBrowserAccountActivation,
 	isAuthSessionRevoked,
 	revokeAuthSessions,
 } from '#app/auth-session-revocation.ts'
@@ -249,7 +250,7 @@ async function publishBrowserAccountSwitch(
 			entry.stableUserId !== current?.stableUserId &&
 			users.has(entry.stableUserId),
 	)
-	return [
+	const cookies = [
 		await restoreAuthCookie(
 			{ ...target, email: user.email },
 			isSecureRequest(request),
@@ -262,6 +263,8 @@ async function publishBrowserAccountSwitch(
 		),
 		await clearAddAccountIntent(request, env.COOKIE_SECRET),
 	]
+	if (current) await endBrowserAccountActivation(request, env)
+	return cookies
 }
 
 export async function switchToHintedBrowserAccount(
@@ -507,5 +510,6 @@ export async function issueBrowserSession(
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		)
 	}
+	await endBrowserAccountActivation(request, env)
 	return cookies
 }

@@ -114,6 +114,7 @@ import {
 import {
 	createPackageAppSessionCookie,
 	isFrameFromKody,
+	isPackageAppFrameRevoked,
 	readPackageAppSession,
 } from '#app/package-app-session.ts'
 import {
@@ -1075,7 +1076,11 @@ async function handleAppOriginPackageAppPath(input: {
 				username: packagePath.username,
 				kodyId: handoffKodyId,
 				...(embedded && {
-					frame: { origin: target.origin, sessionId: parsedSession.sessionId },
+					frame: {
+						origin: target.origin,
+						sessionId: parsedSession.sessionId,
+						activationId: parsedSession.activationId ?? parsedSession.sessionId,
+					},
 				}),
 			},
 			sessionExpiresAt: getAuthSessionExpiresAtMs({
@@ -1626,7 +1631,7 @@ async function servePackageAppForSession(input: {
 				now,
 			}),
 		)
-		if (claims) {
+		if (claims && !(await isPackageAppFrameRevoked(env, claims))) {
 			const hostOrg = await resolvePackageAppOrgOwnerByHandle({ env, handle })
 			const app =
 				hostOrg &&

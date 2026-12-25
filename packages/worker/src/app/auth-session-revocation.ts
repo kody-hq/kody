@@ -14,10 +14,23 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 const revokedAuthSessionLookupSql =
 	'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ? LIMIT 1'
 
+// An account in the picker must still be able to sign back in. Revoke only
+// the active visit on switch, keeping the family id available until sign-out.
+function activationKey(id: string) {
+	return `activation:${id}`
+}
+
 export function prepareRevokedAuthSessionLookup(
 	db: D1Database,
-	input: { personId: string; sessionId: string },
+	input: { personId: string; sessionId: string; activationId?: string },
 ) {
+	if (input.activationId) {
+		return db
+			.prepare(
+				'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id IN (?, ?) LIMIT 1',
+			)
+			.bind(input.personId, input.sessionId, activationKey(input.activationId))
+	}
 	return db
 		.prepare(revokedAuthSessionLookupSql)
 		.bind(input.personId, input.sessionId)
@@ -26,13 +39,25 @@ export function prepareRevokedAuthSessionLookup(
 /** Sign-out must be visible even before the local replica catches up. */
 export async function isAuthSessionRevoked(
 	db: D1Database,
-	key: { personId: string; sessionId: string },
+	key: { personId: string; sessionId: string; activationId?: string },
 ) {
 	return Boolean(
 		await runOnD1Primary(() =>
 			prepareRevokedAuthSessionLookup(db, key).first(),
 		),
 	)
+}
+
+/** Retire any embedded apps before replacing the active browser account. */
+export async function endBrowserAccountActivation(request: Request, env: Env) {
+	const parsed = await readParsedAuthSession(request)
+	if (!parsed?.sessionId) return
+	await revokeAuthSessions(env.APP_DB, [
+		{
+			personId: parsed.session.stableUserId,
+			sessionId: activationKey(parsed.activationId ?? parsed.sessionId),
+		},
+	])
 }
 
 export async function revokeAuthSessions(

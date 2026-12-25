@@ -5,7 +5,12 @@ import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-supp
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
-import { signOutBrowserAccount } from '#app/browser-account-switch.ts'
+import {
+	issueBrowserSession,
+	signOutBrowserAccount,
+	startBrowserAccountAdd,
+	switchBrowserAccount,
+} from '#app/browser-account-switch.ts'
 import {
 	createPackageCodeRequest,
 	handlePackageAppRequest,
@@ -354,53 +359,108 @@ test('switching accounts starts a new authorized frame visit or keeps the host o
 		})
 		return wrapper.text()
 	}
-	let cookie = ''
-	let oldFrame: (() => Promise<Response>) | undefined
-	for (const { email } of [people.owner, people.member]) {
+	const start = async (account: string) =>
+		new URL(
+			/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(await open(account))?.[1] ?? '',
+		)
+	const exchange = (target: URL, Cookie: string) =>
+		workerFetch(target, {
+			headers: { ...frame, Referer: appOrigin + '/', Cookie },
+		})
+	const visitAs = async (
+		email: string,
+		account: string,
+		previousCookie = '',
+	) => {
 		const person = testStableUserIdFromEmail(email)
 		await approvePackageAppRun(
 			env.APP_DB,
 			personIdFromStored(person),
 			publicApp.id,
 		)
-		const account = await sessionCookieFor(email)
-		const markup = await open(account)
-		const target = new URL(
-			/<iframe\s+[^>]*\bsrc="([^"]+)"/.exec(markup)?.[1] ?? '',
-		)
-		const headers = { ...frame, Referer: appOrigin + '/', Cookie: cookie }
-		const exchange = await workerFetch(target, { headers })
-		expect(exchange.status).toBe(302)
-		cookie = exchange.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+		const target = await start(account)
+		const response = await exchange(target, previousCookie)
+		expect(response.status).toBe(302)
+		const cookie = response.headers.getSetCookie()[0]?.split(';')[0] ?? ''
 		const visit = await readPackageAppSession({
 			env,
-			request: new Request(exchange.headers.get('Location')!, {
-				headers: { ...headers, Cookie: cookie },
+			request: new Request(response.headers.get('Location')!, {
+				headers: { ...frame, Referer: appOrigin + '/', Cookie: cookie },
 			}),
 			slug: publicApp.slug,
 		})
 		expect(visit?.session.stableUserId).toBe(person)
-		const frameCookie = cookie
 		const me = () =>
 			workerFetch(new URL('/-/auth/me', target), {
-				headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: frameCookie },
+				headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: cookie },
 			})
 		expect(await (await me()).json()).toMatchObject({ userId: person })
-		if (oldFrame) {
-			// An old tab that missed the broadcast must stay signed out even
-			// after the next account has opened the same app.
-			expect((await oldFrame()).status).toBe(401)
-		} else {
-			oldFrame = me
-			await signOutBrowserAccount(
-				new Request(appOrigin, { headers: { Cookie: account } }),
-				env,
-				person,
-				false,
-			)
-			expect((await oldFrame()).status).toBe(401)
-		}
+		return { account, person, cookie, me }
 	}
+	const browser = (Cookie: string) =>
+		new Request(appOrigin, { headers: { Cookie } })
+	const cookieHeader = (cookies: Array<string>) =>
+		cookies.map((cookie) => cookie.split(';')[0]).join('; ')
+	const owner = await visitAs(
+		people.owner.email,
+		await sessionCookieFor(people.owner.email),
+	)
+	const delayed = await start(owner.account)
+	const intent = await startBrowserAccountAdd(
+		browser(owner.account),
+		env,
+		owner.person,
+		undefined,
+	)
+	const added = await issueBrowserSession(
+		browser(cookieHeader([owner.account, intent])),
+		env,
+		{
+			email: people.member.email,
+			stableUserId: testStableUserIdFromEmail(people.member.email),
+			rememberMe: false,
+		},
+	)
+	expect((await owner.me()).status).toBe(401)
+	const member = await visitAs(
+		people.member.email,
+		cookieHeader(added),
+		owner.cookie,
+	)
+	// The owner stays signed in, but a late launch cannot replace the member.
+	const rejected = await exchange(delayed, member.cookie)
+	expect(rejected.status).toBe(403)
+	expect(rejected.headers.get('X-Kody-Handoff')).toBe('rejected')
+	expect(rejected.headers.getSetCookie()).toEqual([])
+	expect((await owner.me()).status).toBe(401)
+	expect(await (await member.me()).json()).toMatchObject({
+		userId: member.person,
+	})
+	const switched = await switchBrowserAccount(
+		browser(member.account),
+		env,
+		member.person,
+		0,
+		owner.person,
+	)
+	const restored = await visitAs(
+		people.owner.email,
+		cookieHeader(switched),
+		member.cookie,
+	)
+	expect((await member.me()).status).toBe(401)
+	expect((await owner.me()).status).toBe(401)
+	const inFlight = await start(restored.account)
+	await signOutBrowserAccount(
+		browser(restored.account),
+		env,
+		owner.person,
+		false,
+	)
+	expect((await restored.me()).status).toBe(401)
+	const signedOut = await exchange(inFlight, restored.cookie)
+	expect(signedOut.status).toBe(403)
+	expect(signedOut.headers.getSetCookie()).toEqual([])
 	// The collaborator can run a different app in this workspace.
 	const unavailable = await open(
 		await sessionCookieFor(people.collaborator.email),

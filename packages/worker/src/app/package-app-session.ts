@@ -8,6 +8,7 @@ import { isSecureRequest } from '#app/auth-session.ts'
 import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
 import {
 	isAppVisitSessionCredential,
 	type AppVisitSessionCredential,
@@ -57,7 +58,25 @@ const packageAppSessionDefaultMaxAgeSeconds = 60 * 60 * 12
 const packageAppSessionSecretPurpose = 'kody-package-app-session:v2'
 
 /** A frame belongs to the exact app origin and Kody sign-in that opened it. */
-export type PackageAppFrameBinding = { origin: string; sessionId: string }
+export type PackageAppFrameBinding = {
+	origin: string
+	sessionId: string
+	activationId: string
+}
+
+// A visitor can sign out while a launch is in flight or while a tab sleeps.
+// Check both before issuing a frame cookie and before using one, even on a ticket hit.
+export async function isPackageAppFrameRevoked(
+	env: Env,
+	visit: Pick<RuntimePackageAppVisitSession, 'stableUserId' | 'frame'>,
+) {
+	if (!visit.frame) return false
+	return isAuthSessionRevoked(env.APP_DB, {
+		personId: visit.stableUserId,
+		sessionId: visit.frame.sessionId,
+		activationId: visit.frame.activationId,
+	})
+}
 
 export function isPackageAppFrameBinding(
 	value: unknown,
@@ -70,7 +89,10 @@ export function isPackageAppFrameBinding(
 		value.origin.length > 0 &&
 		'sessionId' in value &&
 		typeof value.sessionId === 'string' &&
-		value.sessionId.length > 0
+		value.sessionId.length > 0 &&
+		'activationId' in value &&
+		typeof value.activationId === 'string' &&
+		value.activationId.length > 0
 	)
 }
 
@@ -402,15 +424,7 @@ export async function readPackageAppSession(input: {
 		new URL(input.request.url),
 		embedded,
 	)
-	// A tab may have slept through the sign-out message. Check the Kody
-	// session before a still-valid app ticket can authorize the old visitor.
-	if (
-		parsed?.session.frame &&
-		(await isAuthSessionRevoked(input.env.APP_DB, {
-			personId: parsed.session.stableUserId,
-			sessionId: parsed.session.frame.sessionId,
-		}))
-	)
+	if (parsed && (await isPackageAppFrameRevoked(input.env, parsed.session)))
 		return null
 	return parsed
 }

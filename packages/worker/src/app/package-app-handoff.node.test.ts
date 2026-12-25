@@ -63,13 +63,23 @@ test('normal and framed handoffs are distinct and a frame must match its verifie
 	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
 	const env = createTestEnv()
 	const frameOrigin = 'https://notes.example.org'
-	const frame = { origin: frameOrigin, sessionId: 'a'.repeat(32) }
+	const frame = {
+		origin: frameOrigin,
+		sessionId: 'a'.repeat(32),
+		activationId: 'b'.repeat(32),
+	}
 	const regular = await mintToken(env)
 	const framed = await createPackageAppHandoffToken({
 		env,
 		claims: { ...claims, frame },
 		sessionExpiresAt,
 	})
+	// Pre-viewer Workers accept only v2, including v2 with unknown fields.
+	const payload = (token: string) =>
+		JSON.parse(Buffer.from(token.split('.')[0]!, 'base64url').toString('utf8'))
+	expect(payload(regular)).toMatchObject({ v: 2 })
+	expect(payload(regular)).not.toHaveProperty('frame')
+	expect(payload(framed)).toMatchObject({ v: 3, frame })
 	const consume = (token: string, frameOrigin?: string) =>
 		consumePackageAppHandoffToken({
 			env,

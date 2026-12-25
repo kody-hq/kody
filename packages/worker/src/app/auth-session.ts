@@ -23,6 +23,8 @@ type StoredAuthSession = {
 	issuedAt?: number
 	/** Random session family id; kept across remember-me renewal. */
 	sid?: string
+	/** A restored account starts a new active visit within the same family. */
+	activationId?: string
 	desktopPackageApp?: true
 }
 
@@ -124,6 +126,9 @@ export function isStoredAuthSession(
 				record.issuedAt > 0)) &&
 		(record.sid === undefined ||
 			(typeof record.sid === 'string' && sessionIdPattern.test(record.sid))) &&
+		(record.activationId === undefined ||
+			(typeof record.activationId === 'string' &&
+				sessionIdPattern.test(record.activationId))) &&
 		(record.desktopPackageApp === undefined ||
 			record.desktopPackageApp === true)
 	)
@@ -173,6 +178,7 @@ function createStoredAuthSession(
 	session: AuthSession,
 	now: number,
 	sessionId: string,
+	activationId?: string,
 ): StoredAuthSession {
 	// Always stamp issuedAt so password resets can invalidate every browser
 	// session, not only remember-me cookies.
@@ -183,6 +189,7 @@ function createStoredAuthSession(
 		rememberMe: session.rememberMe ? true : undefined,
 		issuedAt: now,
 		sid: sessionId,
+		activationId,
 	}
 }
 
@@ -250,9 +257,12 @@ export async function createAuthCookie(
 	secure: boolean,
 	now = Date.now(),
 	sessionId: string = createAuthSessionId(),
+	activationId?: string,
 ) {
 	return getSessionCookie(secure).serialize(
-		JSON.stringify(createStoredAuthSession(session, now, sessionId)),
+		JSON.stringify(
+			createStoredAuthSession(session, now, sessionId, activationId),
+		),
 		{
 			secure,
 			maxAge: getSessionMaxAgeSeconds(session),
@@ -285,6 +295,7 @@ export async function restoreAuthCookie(
 				session,
 				session.issuedAt,
 				getAuthSessionId(session.issuedAt, session.sid),
+				createAuthSessionId(),
 			),
 			desktopPackageApp: session.desktopPackageApp,
 		}),
@@ -297,6 +308,8 @@ export type ParsedAuthSession = {
 	issuedAt: number | undefined
 	/** Revocation key checked by `resolveRequestAuth`; null only without `issuedAt`. */
 	sessionId: string | null
+	/** The first activation uses the session id. Only a switch changes it. */
+	activationId?: string
 	setCookie: string | null
 	desktopPackageApp?: true
 }
@@ -336,12 +349,14 @@ export async function readParsedAuthSession(
 						isSecureRequest(request),
 						now,
 						sessionId,
+						parsed.activationId,
 					)
 				: null
 		return {
 			session,
 			issuedAt: parsed.issuedAt,
 			sessionId,
+			...(parsed.activationId && { activationId: parsed.activationId }),
 			setCookie,
 			...(parsed.desktopPackageApp ? { desktopPackageApp: true } : {}),
 		}
