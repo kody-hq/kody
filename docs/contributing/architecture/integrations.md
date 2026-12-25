@@ -82,32 +82,6 @@ ordered allowlist (`onboardingFeaturedPlatformIntegrationSlugs`,
 the account catalog shows every discoverable app. Both drop apps already
 connected or whose slug is already a connection name.
 
-### Test a draft in one workspace
-
-An operator can test a confidential registration before publication. Set
-`preview` on `adminPlatformOauthAppSave` with the test workspace's stable
-`orgId` and an ISO 8601 UTC `expiresAt` within the next 24 hours. Keep the app
-enabled and in draft. Check both values in `adminPlatformOauthAppList`. The
-admin audit records the target workspace and deadline.
-
-1. In the test workspace, open
-   `/connect/oauth?provider=<available-name>&platform=<slug>&org=<workspace-slug>`.
-   Check the workspace and the private preview note. Use an unused name or
-   reconnect a test connection to the same app. The server checks the signed-in
-   workspace ID when loading, exchanging the code and saving the connection. The
-   link alone cannot grant access.
-2. Use a test account and synthetic data. Check cancellation, consent, the
-   requested permissions, a saved app or trigger and token renewal. The normal
-   scope menu, host rules, package permissions and provider policies still
-   apply. Catalogs, onboarding, package discovery and device authorization stay
-   unchanged.
-3. Disconnect the test connection and verify provider revocation where
-   supported. Save the registration with `preview: null` and verify the link no
-   longer offers a built-in sign-in. Omitting `preview` on a registration save
-   also closes enrollment. A rename clears it. **Expiration only closes
-   enrollment.** Existing connections can still refresh after the deadline until
-   disconnected or disabled.
-
 ### Shared client secret stays server-side
 
 Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
@@ -165,6 +139,34 @@ Keep these options unset until all Workers support them and deployment health
 checks pass. Once configured, follow the
 [rollback handoff](../rollback.md#3-when-path-a-is-not-safe) before reverting
 any Worker that handles connections.
+
+### Test a draft in one workspace
+
+An operator can test a confidential registration before publication. Set
+`preview` on `adminPlatformOauthAppSave` with the test workspace's stable
+`orgId` and an ISO 8601 UTC `expiresAt` within the next 24 hours. Keep the app
+enabled and in draft. Check both values in `adminPlatformOauthAppList`. The
+admin audit records the target workspace and deadline.
+
+1. In the test workspace, open
+   `/connect/oauth?provider=<available-name>&platform=<slug>&org=<workspace-slug>`.
+   Check the workspace and the private preview note. Use an unused name or
+   reconnect a test connection to the same app. The server checks the signed-in
+   workspace ID when loading, exchanging the code and saving the connection. The
+   link alone cannot grant access.
+2. Use a test account and synthetic data. Check cancellation, consent, the
+   requested permissions, a saved app or trigger and token renewal. The normal
+   scope menu, host rules, package permissions and provider policies still
+   apply. Catalogs, onboarding, package discovery and device authorization stay
+   unchanged.
+3. Disconnect the test connection and verify provider revocation where
+   supported. Save the registration with `preview: null` and verify the link no
+   longer offers a built-in sign-in. Omitting `preview` on a registration save
+   also closes enrollment. A successful rename clears it unless the edit
+   explicitly renews it. **Expiration only closes enrollment.** Existing
+   connections can still refresh after the deadline until explicitly
+   disconnected. Disabling the registration blocks new sign-ins. Check
+   revocation separately at the provider.
 
 ### Scope menu
 

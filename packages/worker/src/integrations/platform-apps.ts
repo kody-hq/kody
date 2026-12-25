@@ -303,17 +303,40 @@ export type PlatformOauthAppSaveInput = {
 	preview?: PlatformAppPreview | null
 }
 
-export async function upsertPlatformOauthApp(input: {
+type PlatformLogoEdit = (
+	slug: string,
+	previous: string | null,
+) => Promise<{ logoKey: string | null; logoContentType: string | null }>
+
+type PlatformRegistrationEdit = {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	app: PlatformOauthAppSaveInput
-}): Promise<PlatformOauthApp> {
+	prepareLogo?: PlatformLogoEdit
+}
+
+export async function upsertPlatformOauthApp(
+	input: PlatformRegistrationEdit,
+): Promise<PlatformOauthApp> {
 	const slug = canonicalIntegrationName(input.app.slug)
 	if (!slug) {
 		throw new PlatformOauthAppValidationError(
 			'Platform app slug must contain letters or numbers.',
 		)
 	}
+	return savePlatformRegistration(
+		input,
+		slug,
+		await getPlatformOauthAppRowBySlug({ db: input.db, slug }),
+	)
+}
+
+async function savePlatformRegistration(
+	input: PlatformRegistrationEdit,
+	slug: string,
+	existing: PlatformOauthAppRow | null,
+): Promise<PlatformOauthApp> {
+	const renaming = existing !== null && existing.slug !== slug
 	const clientId = input.app.clientId.trim()
 	if (!clientId) {
 		throw new PlatformOauthAppValidationError('Client id is required.')
@@ -327,7 +350,6 @@ export async function upsertPlatformOauthApp(input: {
 	if (tokenUrlError) {
 		throw new PlatformOauthAppValidationError(tokenUrlError)
 	}
-	const existing = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	const deviceAuthorizationUrl =
 		input.app.deviceAuthorizationUrl === undefined
 			? (existing?.device_authorization_url ?? null)
@@ -357,9 +379,23 @@ export async function upsertPlatformOauthApp(input: {
 		}
 	}
 
+	// A carried secret must be bound to the destination slug. Do this
+	// before any row changes so a rejected edit leaves the source intact.
+	let retainedSecret = existing?.client_secret_encrypted ?? null
+	if (input.app.clientSecret === undefined && renaming && retainedSecret) {
+		retainedSecret = await encryptPlatformOauthClientSecret(
+			input.env,
+			await decryptPlatformOauthClientSecret(
+				input.env,
+				retainedSecret,
+				platformOauthAppContext(existing.slug),
+			),
+			platformOauthAppContext(slug),
+		)
+	}
 	const clientSecretEncrypted =
 		input.app.clientSecret === undefined
-			? (existing?.client_secret_encrypted ?? null)
+			? retainedSecret
 			: input.app.clientSecret === null || input.app.clientSecret.trim() === ''
 				? null
 				: await encryptPlatformOauthClientSecret(
@@ -387,7 +423,8 @@ export async function upsertPlatformOauthApp(input: {
 		input.app.visibility ?? existing?.visibility ?? ('draft' as const)
 
 	const preview = input.app.preview
-	if (preview) {
+	async function checkEnrollment() {
+		if (!preview) return
 		const problem = await validatePlatformAppPreview({
 			db: input.db,
 			preview,
@@ -397,6 +434,7 @@ export async function upsertPlatformOauthApp(input: {
 		})
 		if (problem) throw new PlatformOauthAppValidationError(problem)
 	}
+	await checkEnrollment()
 
 	let authFailureDetectionJson: string | null
 	if (input.app.authFailureDetection === undefined) {
@@ -456,7 +494,6 @@ export async function upsertPlatformOauthApp(input: {
 		}
 		tokenOptionsJson = JSON.stringify(result.data)
 	}
-	const now = new Date().toISOString()
 	const defaultScopes =
 		input.app.defaultScopes === undefined
 			? parseJsonStringArray(existing?.default_scopes_json ?? '[]')
@@ -475,48 +512,32 @@ export async function upsertPlatformOauthApp(input: {
 				: input.app.usePkce
 					? 1
 					: 0
-	// Compare the entire row with null-safe IS. Two edits can share a timestamp.
-	// An absent row matches only an all-null snapshot since slug is non-null.
-	const write = await input.db
+	// Finish validation and fallible storage work before changing the preview.
+	const logo = await input.prepareLogo?.(slug, existing?.logo_key ?? null)
+	// The upload may outlast the preview or an active workspace.
+	if (input.prepareLogo) await checkEnrollment()
+	const now = new Date().toISOString()
+	const previousSlug = existing?.slug ?? slug
+	const previous = [
+		previousSlug,
+		...platformAppColumns.map((column) => existing?.[column] ?? null),
+	]
+	// Compare the complete snapshot. Concurrent edits can share a timestamp.
+	const unchanged = `(SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
+		IS (${snapshotPlaceholders})`
+	// A rename uses a plain INSERT. A concurrent collision must abort the batch.
+	const update = renaming
+		? ''
+		: 'ON CONFLICT(slug) DO UPDATE SET ' +
+			platformAppColumns
+				.filter((column) => column !== 'slug' && column !== 'created_at')
+				.map((column) => `${column} = excluded.${column}`)
+				.join(', ')
+	const statement = input.db
 		.prepare(
-			`INSERT INTO platform_oauth_apps (
-				slug, provider, label, description, client_id,
-				client_secret_encrypted, token_url, authorize_url,
-				device_authorization_url, api_base_url, flow, use_pkce,
-				token_exchange_style, scope_separator,
-				extra_authorize_params_json, allowed_scopes_json,
-				default_scopes_json, required_hosts_json, auth_failure_detection_json, token_options_json,
-				enabled, visibility, preview_org_id, preview_until,
-				created_at, updated_at
-			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-			WHERE (SELECT ${platformAppSelectColumns} FROM platform_oauth_apps WHERE slug = ?)
-				IS (${snapshotPlaceholders})
-			ON CONFLICT(slug)
-			DO UPDATE SET
-				provider = excluded.provider,
-				label = excluded.label,
-				description = excluded.description,
-				client_id = excluded.client_id,
-				client_secret_encrypted = excluded.client_secret_encrypted,
-				token_url = excluded.token_url,
-				authorize_url = excluded.authorize_url,
-				device_authorization_url = excluded.device_authorization_url,
-				api_base_url = excluded.api_base_url,
-				flow = excluded.flow,
-				use_pkce = excluded.use_pkce,
-				token_exchange_style = excluded.token_exchange_style,
-				scope_separator = excluded.scope_separator,
-				extra_authorize_params_json = excluded.extra_authorize_params_json,
-				allowed_scopes_json = excluded.allowed_scopes_json,
-				default_scopes_json = excluded.default_scopes_json,
-				required_hosts_json = excluded.required_hosts_json,
-				auth_failure_detection_json = excluded.auth_failure_detection_json,
-				token_options_json = excluded.token_options_json,
-				enabled = excluded.enabled,
-				visibility = excluded.visibility,
-				preview_org_id = excluded.preview_org_id,
-				preview_until = excluded.preview_until,
-				updated_at = excluded.updated_at`,
+			`INSERT INTO platform_oauth_apps (${platformAppSelectColumns})
+			SELECT ${snapshotPlaceholders} WHERE ${unchanged}
+			${update} RETURNING ${platformAppSelectColumns}`,
 		)
 		.bind(
 			slug,
@@ -557,33 +578,43 @@ export async function upsertPlatformOauthApp(input: {
 			visibility,
 			preview?.orgId.trim() ?? null,
 			preview ? new Date(preview.expiresAt).toISOString() : null,
+			logo === undefined ? (existing?.logo_key ?? null) : logo.logoKey,
+			logo === undefined
+				? (existing?.logo_content_type ?? null)
+				: logo.logoContentType,
 			existing?.created_at ?? now,
 			now,
-			slug,
-			...platformAppColumns.map((column) => existing?.[column] ?? null),
+			...previous,
 		)
-		.run()
-	if (!write.meta.changes) {
+	// Keep the source row until the last statement so all three operations
+	// can use the same guard, including when there are zero connections.
+	const saved = renaming
+		? (
+				await input.db.batch<PlatformOauthAppRow>([
+					statement,
+					input.db
+						.prepare(`UPDATE user_integrations SET platform_app_slug = ?
+			WHERE platform_app_slug = ?${andLiveDeletedAtSql()} AND ${unchanged}`)
+						.bind(slug, previousSlug, ...previous),
+					input.db
+						.prepare(
+							`DELETE FROM platform_oauth_apps WHERE slug = ? AND ${unchanged}`,
+						)
+						.bind(previousSlug, ...previous),
+				])
+			)[0]?.results[0]
+		: await statement.first<PlatformOauthAppRow>()
+	if (!saved)
 		throw new PlatformOauthAppValidationError(
 			'The platform app changed while saving. Reload the registration and retry.',
 		)
-	}
-
-	const saved = await getPlatformOauthAppBySlug({
-		db: input.db,
-		slug,
-		includeDisabled: true,
-	})
-	if (!saved) {
-		throw new Error(`Failed to save platform OAuth app "${slug}".`)
-	}
-	return saved
+	return mapPlatformOauthAppRow(saved)
 }
 
 /**
- * Renames a platform app slug in place, carrying every column (including the
- * encrypted client secret and logo key — both write-only through every other
- * surface) and moving user connections atomically. Connection *names* stay
+ * Renames a platform app slug and applies its edit atomically. The secret
+ * and logo carry over unless replaced. As with ordinary saves, an existing
+ * preview closes unless explicitly renewed. Connection *names* stay
  * untouched: only the `platform_app_slug` reference moves, so tokens keep
  * working without any user action. The insert → move children → delete-old
  * sequence keeps the `user_integrations.platform_app_slug` foreign key
@@ -594,6 +625,8 @@ export async function renamePlatformOauthApp(input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	slug: string
 	newSlug: string
+	edit?: PlatformOauthAppSaveInput
+	prepareLogo?: PlatformLogoEdit
 }): Promise<PlatformOauthApp> {
 	const slug = canonicalIntegrationName(input.slug)
 	const newSlug = canonicalIntegrationName(input.newSlug)
@@ -607,11 +640,7 @@ export async function renamePlatformOauthApp(input: {
 			'New slug matches the current slug.',
 		)
 	}
-	const existing = await getPlatformOauthAppBySlug({
-		db: input.db,
-		slug,
-		includeDisabled: true,
-	})
+	const existing = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!existing) {
 		throw new PlatformOauthAppValidationError(
 			`Platform OAuth app "${slug}" was not found.`,
@@ -627,63 +656,22 @@ export async function renamePlatformOauthApp(input: {
 			`Platform OAuth app "${newSlug}" already exists.`,
 		)
 	}
-	// The ciphertext is AAD-bound to the app slug, so a carried secret must be
-	// re-encrypted under the new slug's context.
-	const secretRow = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
-	const reboundSecret = secretRow?.client_secret_encrypted
-		? await encryptPlatformOauthClientSecret(
-				input.env,
-				await decryptPlatformOauthClientSecret(
-					input.env,
-					secretRow.client_secret_encrypted,
-					platformOauthAppContext(slug),
-				),
-				platformOauthAppContext(newSlug),
-			)
-		: null
-	await input.db.batch([
-		input.db
-			.prepare(
-				`INSERT INTO platform_oauth_apps (
-					slug, provider, label, description, client_id,
-					client_secret_encrypted, token_url, authorize_url,
-					device_authorization_url, api_base_url, flow, use_pkce,
-					token_exchange_style, scope_separator,
-					extra_authorize_params_json, allowed_scopes_json,
-					default_scopes_json, required_hosts_json, auth_failure_detection_json, token_options_json,
-					enabled, visibility,
-					logo_key, logo_content_type, created_at, updated_at
-				)
-				SELECT
-					?, provider, label, description, client_id,
-					?, token_url, authorize_url, device_authorization_url,
-					api_base_url, flow, use_pkce, token_exchange_style,
-					scope_separator, extra_authorize_params_json,
-					allowed_scopes_json, default_scopes_json, required_hosts_json,
-					auth_failure_detection_json, token_options_json,
-					enabled, visibility, logo_key, logo_content_type, created_at, ?
-				FROM platform_oauth_apps WHERE slug = ?`,
-			)
-			.bind(newSlug, reboundSecret, new Date().toISOString(), slug),
-		input.db
-			.prepare(
-				`UPDATE user_integrations SET platform_app_slug = ?
-				WHERE platform_app_slug = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(newSlug, slug),
-		input.db
-			.prepare(`DELETE FROM platform_oauth_apps WHERE slug = ?`)
-			.bind(slug),
-	])
-	const renamed = await getPlatformOauthAppBySlug({
-		db: input.db,
-		slug: newSlug,
-		includeDisabled: true,
-	})
-	if (!renamed) {
-		throw new Error(`Failed to rename platform OAuth app "${slug}".`)
-	}
-	return renamed
+	return savePlatformRegistration(
+		{
+			db: input.db,
+			env: input.env,
+			prepareLogo: input.prepareLogo,
+			app: input.edit ?? {
+				slug: newSlug,
+				clientId: existing.client_id,
+				tokenUrl: existing.token_url,
+				authorizeUrl: existing.authorize_url,
+				flow: existing.flow,
+			},
+		},
+		newSlug,
+		existing,
+	)
 }
 
 export async function deletePlatformOauthApp(input: {
