@@ -325,16 +325,14 @@ export async function createApiTokenPreflightWorld() {
 		return { token: minted.token, id: minted.id }
 	}
 
-	/**
-	 * One request, with the D1 round trips it made before it answered. Work
-	 * the request deferred (token last-used, usage) runs after the snapshot.
-	 */
-	async function request(
+	type RequestOptions = { token?: string; body?: unknown }
+
+	async function send(
 		method: string,
 		path: string,
-		options: { token?: string; body?: unknown } = {},
+		options: RequestOptions,
+		body: BodyInit | undefined,
 	) {
-		tracing.reset()
 		const pending: Array<Promise<unknown>> = []
 		const headers = new Headers()
 		if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
@@ -346,20 +344,18 @@ export async function createApiTokenPreflightWorld() {
 			request: new Request(`https://api.kody.test${path}`, {
 				method,
 				headers,
-				...(options.body === undefined
-					? {}
-					: { body: JSON.stringify(options.body) }),
-			}),
+				...(body === undefined ? {} : { body, duplex: 'half' }),
+			} as RequestInit),
 			env: api.env,
 			appOrigin: openApiTestAppOrigin,
 			waitUntil: (promise) => pending.push(promise),
 		})
-		const body = (await response.json()) as Record<string, unknown> & {
+		const parsed = (await response.json()) as Record<string, unknown> & {
 			error?: { code: string; message: string }
 		}
 		const result = {
 			status: response.status,
-			body,
+			body: parsed,
 			wwwAuthenticate: response.headers.get('WWW-Authenticate'),
 			serverTiming: response.headers.get('Server-Timing'),
 			ms: performance.now() - startedAt,
@@ -370,9 +366,79 @@ export async function createApiTokenPreflightWorld() {
 		return result
 	}
 
+	/**
+	 * One request, with the D1 round trips it made before it answered. Work
+	 * the request deferred (token last-used, usage) runs after the snapshot.
+	 */
+	async function request(
+		method: string,
+		path: string,
+		options: RequestOptions = {},
+	) {
+		tracing.reset()
+		return send(
+			method,
+			path,
+			options,
+			options.body === undefined ? undefined : JSON.stringify(options.body),
+		)
+	}
+
+	/**
+	 * Start a request whose body the client has not sent yet, and return once
+	 * the handler waits for that body (or has answered without it). `trips`
+	 * is what it sent to D1 up to there. `finish` sends the body and returns
+	 * the response, with the round trips made after the body arrived (for a
+	 * request already answered, every round trip it made).
+	 */
+	async function hold(
+		method: string,
+		path: string,
+		options: RequestOptions & { body: unknown },
+	) {
+		tracing.reset()
+		const bytes = new TextEncoder().encode(JSON.stringify(options.body))
+		let sendBody = () => {}
+		const bodySent = new Promise<void>((resolve) => {
+			sendBody = resolve
+		})
+		let askedForBody = () => {}
+		const waitingForBody = new Promise<void>((resolve) => {
+			askedForBody = resolve
+		})
+		const stream = new ReadableStream<Uint8Array>(
+			{
+				async pull(controller) {
+					askedForBody()
+					await bodySent
+					controller.enqueue(bytes)
+					controller.close()
+				},
+			},
+			{ highWaterMark: 0 },
+		)
+		const responded = send(method, path, options, stream)
+		const answered = await Promise.race([
+			waitingForBody.then(() => false),
+			responded.then(() => true),
+		])
+		const trips = tracing.trips.map((trip) => [...trip])
+		return {
+			trips,
+			/** The request was answered without its body being read. */
+			answered,
+			async finish() {
+				tracing.reset()
+				sendBody()
+				return responded
+			},
+		}
+	}
+
 	return {
 		...api,
 		request,
+		hold,
 		people,
 		teamOrgId,
 		tracing,

@@ -1,7 +1,12 @@
+import {
+	formatApiToken,
+	parseApiToken,
+} from '@kody-internal/shared/api-token-format.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { apiTokenOneBatchSigninFlagKey } from '#universal/feature-flags/registry.ts'
 import * as apiContext from '#worker/open-api/context.ts'
+import * as invokeModule from '#worker/open-api/invoke.ts'
 import * as preflightModule from '#worker/open-api/api-token-preflight.ts'
 import {
 	apiTokenPreflightTeamSlug as teamSlug,
@@ -37,12 +42,50 @@ async function startIsolate(world: World, flag: 'on' | 'off' | 'absent') {
 	await world.request('GET', '/v1/me', { token: primer })
 }
 
-/** Requests until the checks' statements are remembered and sent ahead. */
+/**
+ * Requests until the checks' statements are remembered and sent ahead.
+ * Returns whether both were allowed: then the isolate holds statements for
+ * the token and workspace.
+ */
 async function warm(call: () => ReturnType<World['request']>) {
 	// First use of a token writes its last-used time during sign-in, so that
 	// request remembers sign-in only; the second remembers the rest.
-	await call()
-	await call()
+	const first = await call()
+	const second = await call()
+	return first.status === 200 && second.status === 200
+}
+
+/** What the isolate keys remembered statements by: the bearer and `?org=`. */
+function statementsKey(call: { token: string; path: string }) {
+	return `${call.token} ${call.path.split('?')[1] ?? ''}`
+}
+
+/**
+ * A read sent as a POST with a body: a read-only capability-proxy call. The
+ * operation itself needs a package run, so it is replaced by a marker that
+ * says it ran.
+ */
+const storageRead = {
+	path: ['kody', 'packageStorageGet'],
+	args: [{ key: 'a' }],
+}
+const storageReadPath = '/v1/capability-proxy/call'
+const bodyScopes = [
+	'org:execute',
+	'team:read',
+	'member:read',
+	'memory:read',
+	'memory:write',
+	'memory:create',
+]
+
+function replaceProxyOperation() {
+	const original = invokeModule.invokeApiOperation
+	vi.spyOn(invokeModule, 'invokeApiOperation').mockImplementation((input) =>
+		input.operationId === 'capabilityProxyCall'
+			? Promise.resolve({ result: 'the operation ran' })
+			: original(input),
+	)
 }
 
 const now = '2026-06-01T00:00:00.000Z'
@@ -491,8 +534,13 @@ test.each(Object.keys(changes))(
 		const calls = await mintEverything(world)
 		const takeIdentity = observeIdentity()
 		await startIsolate(world, 'on')
+		const keys = new Set(calls.map(statementsKey))
+		// Bearers and workspaces whose every warm-up request was allowed.
+		const remembered = new Set(keys)
 		for (const call of calls) {
-			await warm(() => world.request(call.method, call.path, call))
+			if (!(await warm(() => world.request(call.method, call.path, call)))) {
+				remembered.delete(statementsKey(call))
+			}
 		}
 
 		changes[change]!(world)
@@ -504,14 +552,24 @@ test.each(Object.keys(changes))(
 		}
 		await startIsolate(world, 'off')
 		const mismatches: Array<unknown> = []
-		let batches = 0
+		const seen = new Set<string>()
 		for (const [index, call] of calls.entries()) {
 			const oneByOne = await observe(world, call, takeIdentity)
 			const { batched: usedBatch, ...withBatch } = batched[index]!
 			const { batched: unexpectedBatch, ...withoutBatch } = oneByOne
 			if (unexpectedBatch)
 				mismatches.push({ call: call.label, batchedWithFlagOff: true })
-			if (usedBatch) batches++
+			// The comparison means something only if the batch path ran. The
+			// first request after the change with a bearer and workspace the
+			// isolate held statements for must have carried the batch. Later
+			// ones need not: a refusal forgets the statements. With no change,
+			// every one of them must.
+			const key = statementsKey(call)
+			const mustBatch =
+				remembered.has(key) && (change === 'nothing changes' || !seen.has(key))
+			seen.add(key)
+			if (mustBatch && !usedBatch)
+				mismatches.push({ call: call.label, sentNoBatch: true })
 			try {
 				expect(withBatch).toEqual(withoutBatch)
 			} catch {
@@ -519,8 +577,130 @@ test.each(Object.keys(changes))(
 			}
 		}
 		expect(mismatches).toEqual([])
-		// The comparison means something only if the batch path ran.
-		expect(batches).toBeGreaterThan(calls.length / 4)
+		// Half the bearers and workspaces are ones every call is allowed with.
+		expect({ keys: keys.size, remembered: remembered.size }).toEqual({
+			keys: 32,
+			remembered: 16,
+		})
+	},
+)
+
+/** Reads and a write sent with a body, for every person. */
+async function mintBodyCalls(world: World) {
+	const calls: Array<Call & { person: Person; token: string }> = []
+	for (const person of ['owner', 'member', 'guest', 'stranger'] as const) {
+		const user = await world.mint(person, { scopes: bodyScopes })
+		const teamBound = await world.mint(person, {
+			binding: 'org',
+			org: 'team',
+			scopes: bodyScopes,
+		})
+		const reads: Array<[string, string, string]> = [
+			['person token, personal workspace', user.token, ''],
+			['person token, team by slug', user.token, `?org=${teamSlug}`],
+			['token bound to the team', teamBound.token, ''],
+		]
+		for (const [shape, token, query] of reads) {
+			calls.push({
+				person,
+				token,
+				label: `${person}, ${shape}, read with a body`,
+				method: 'POST',
+				path: `${storageReadPath}${query}`,
+				body: storageRead,
+			})
+		}
+		calls.push({
+			person,
+			token: user.token,
+			label: `${person}, person token, team by slug, write`,
+			method: 'POST',
+			path: `/v1/memories?org=${teamSlug}`,
+			body: memoryBody,
+		})
+	}
+	return calls
+}
+
+test.each(Object.keys(changes))(
+	'when %s while request bodies are still arriving, the batch decides every request exactly as the one-by-one checks do',
+	async (change) => {
+		const world = await createApiTokenPreflightWorld()
+		replaceProxyOperation()
+		// A member may run code in the team only with a grant.
+		world.grantOrgWide('member', 'org:execute')
+		const calls = await mintBodyCalls(world)
+		const takeIdentity = observeIdentity()
+
+		/** Start every call and stop each where it waits for its body. */
+		async function holdAll() {
+			const held = []
+			for (const call of calls) {
+				takeIdentity()
+				const request = await world.hold(call.method, call.path, {
+					token: call.token,
+					body: call.body,
+				})
+				held.push({
+					request,
+					identity: takeIdentity().at(-1) ?? null,
+					batched: (request.trips[0]?.length ?? 0) > 1,
+				})
+			}
+			return held
+		}
+		async function finish(
+			call: Call,
+			held: Awaited<ReturnType<typeof holdAll>>[number],
+		) {
+			const response = await held.request.finish()
+			return {
+				status: response.status,
+				error: response.body.error ?? null,
+				wwwAuthenticate: response.wwwAuthenticate,
+				body: call.path.startsWith(storageReadPath) ? response.body : null,
+				identity: held.identity,
+				// What the request sent to D1 once its body had arrived, up to
+				// its operation: the account check of a read.
+				accountCheck:
+					call.path.startsWith(storageReadPath) && !held.request.answered
+						? response.trips
+						: null,
+			}
+		}
+
+		await startIsolate(world, 'on')
+		const remembered = new Set(calls.map(statementsKey))
+		for (const call of calls) {
+			if (!(await warm(() => world.request(call.method, call.path, call)))) {
+				remembered.delete(statementsKey(call))
+			}
+		}
+		// Every request has passed or failed its sign-in and authorization and
+		// is waiting for its body: first with the batch, then one by one.
+		const withBatch = await holdAll()
+		await startIsolate(world, 'off')
+		const oneByOne = await holdAll()
+
+		changes[change]!(world)
+
+		const mismatches: Array<unknown> = []
+		for (const [index, call] of calls.entries()) {
+			if (remembered.has(statementsKey(call)) && !withBatch[index]!.batched)
+				mismatches.push({ call: call.label, sentNoBatch: true })
+			if (oneByOne[index]!.batched)
+				mismatches.push({ call: call.label, batchedWithFlagOff: true })
+			const batched = await finish(call, withBatch[index]!)
+			const plain = await finish(call, oneByOne[index]!)
+			try {
+				expect(batched).toEqual(plain)
+			} catch {
+				mismatches.push({ call: call.label, batched, plain })
+			}
+		}
+		expect(mismatches).toEqual([])
+		// Eight of the twelve bearers and workspaces are allowed every call.
+		expect(remembered.size).toBe(8)
 	},
 )
 
@@ -543,6 +723,14 @@ async function refusedAfter(input: {
 	const refused = await read()
 	// The refusal came from rows the batch read on this request.
 	expect(refused.trips[0]!.length).toBeGreaterThan(1)
+	// The refusal forgot the token's statements: sent again, the bearer gets
+	// the same answer and no batch.
+	const again = await read()
+	expect(again.trips.every((trip) => trip.length === 1)).toBe(true)
+	expect({ status: again.status, error: again.body.error }).toEqual({
+		status: refused.status,
+		error: refused.body.error,
+	})
 	return {
 		status: refused.status,
 		code: refused.body.error?.code,
@@ -709,12 +897,15 @@ test('a guest whose org-wide grant is revoked loses what it allowed on the next 
 	run(world, `UPDATE grants SET deleted_at = ? WHERE id = ?`, now, grantId)
 	world.bumpAccessEpoch()
 	const refused = await read()
+	const again = await read()
 
 	expect(refused.trips[0]!.length).toBeGreaterThan(1)
 	expect(refused).toMatchObject({
 		status: 403,
 		body: { error: { code: 'insufficient_scope' } },
 	})
+	expect(again.trips.every((trip) => trip.length === 1)).toBe(true)
+	expect(again.body).toEqual(refused.body)
 })
 
 test('a suspended team is refused on the next request', async () => {
@@ -747,6 +938,253 @@ test('a read is refused on the next request once the personal workspace is being
 				),
 		}),
 	).toMatchObject({ status: 409 })
+})
+
+test('a revoked bearer sent again sends exactly the statements it sends with the flag off', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const token = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: token.token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	run(world, `UPDATE api_tokens SET revoked_at = ? WHERE id = ?`, now, token.id)
+
+	const first = await read()
+	const replays = [await read(), await read(), await read()]
+	await startIsolate(world, 'off')
+	const flagOff = await read()
+
+	expect(first.trips.map((trip) => trip.length)).toEqual([8])
+	expect(flagOff.trips).toHaveLength(1)
+	for (const replay of replays) {
+		expect(replay.status).toBe(401)
+		expect(replay.trips).toEqual(flagOff.trips)
+	}
+})
+
+test('a request refused for another secret does not make the real token forget its statements', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const token = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: token.token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	const forged = formatApiToken({
+		tokenId: parseApiToken(token.token)!.tokenId,
+		secret: 'A'.repeat(43),
+	})
+
+	const refused = await world.request('GET', teamList, { token: forged })
+	const real = await read()
+
+	expect(refused.status).toBe(401)
+	expect(refused.trips.every((trip) => trip.length === 1)).toBe(true)
+	expect(real).toMatchObject({ status: 200, waits: 2 })
+})
+
+/** State changes made while a read's body is on its way. */
+const whileTheBodyArrives: Record<
+	string,
+	(world: World, token: { id: string }) => void
+> = {
+	'the personal workspace starts being deleted': (world) =>
+		run(
+			world,
+			`UPDATE orgs SET deleting_at = ? WHERE id = ?`,
+			now,
+			world.people.member,
+		),
+	'the account starts being deleted': (world) =>
+		run(
+			world,
+			`UPDATE users SET deleting_at = ? WHERE stable_user_id = ?`,
+			now,
+			world.people.member,
+		),
+	'the token is revoked': (world, token) =>
+		run(
+			world,
+			`UPDATE api_tokens SET revoked_at = ? WHERE id = ?`,
+			now,
+			token.id,
+		),
+	'the member is removed from the team': (world) => {
+		run(
+			world,
+			`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
+			now,
+			world.teamOrgId,
+			world.people.member,
+		)
+		world.bumpAccessEpoch()
+	},
+	'the team is suspended': (world) =>
+		run(
+			world,
+			`UPDATE orgs SET suspended_at = ? WHERE id = ?`,
+			now,
+			world.teamOrgId,
+		),
+}
+
+test.each(Object.keys(whileTheBodyArrives))(
+	'when %s while a read sends its body slowly, the answer is the one the one-by-one checks give',
+	async (change) => {
+		replaceProxyOperation()
+		async function slowBodyRead(flag: 'on' | 'off') {
+			const world = await createApiTokenPreflightWorld()
+			world.grantOrgWide('member', 'org:execute')
+			const token = await world.mint('member', { scopes: bodyScopes })
+			const path = `${storageReadPath}?org=${teamSlug}`
+			const options = { token: token.token, body: storageRead }
+			await startIsolate(world, flag)
+			await warm(() => world.request('POST', path, options))
+			// Sign-in and authorization have passed; the body has not arrived.
+			const held = await world.hold('POST', path, options)
+			whileTheBodyArrives[change]!(world, token)
+			const response = await held.finish()
+			return {
+				beforeBody: held.trips,
+				afterBody: response.trips,
+				status: response.status,
+				body: response.body,
+			}
+		}
+
+		const batched = await slowBodyRead('on')
+		const oneByOne = await slowBodyRead('off')
+
+		// The checks before the body came from the batch.
+		expect(batched.beforeBody.map((trip) => trip.length)).toEqual([6])
+		expect(oneByOne.beforeBody.every((trip) => trip.length === 1)).toBe(true)
+		// The account check after the body is read from the database on both
+		// paths, statement for statement, so it sees the change.
+		expect(batched.afterBody).toEqual(oneByOne.afterBody)
+		expect(batched.afterBody.flat()).toEqual([
+			expect.stringMatching(/^SELECT deleting_at, stable_user_id/),
+			expect.stringMatching(/^SELECT deleting_at, deleted_at FROM orgs/),
+		])
+		expect({ status: batched.status, body: batched.body }).toEqual({
+			status: oneByOne.status,
+			body: oneByOne.body,
+		})
+		if (change.includes('being deleted')) {
+			expect(batched).toMatchObject({
+				status: 409,
+				body: { error: { code: 'account_deleting' } },
+			})
+		} else {
+			expect(batched).toMatchObject({
+				status: 200,
+				body: { result: 'the operation ran' },
+			})
+		}
+	},
+)
+
+test('a read with a body goes from seven waits to two: its sign-in and authorization from the batch, its account check from the database', async () => {
+	const world = await createApiTokenPreflightWorld()
+	replaceProxyOperation()
+	world.grantOrgWide('member', 'org:execute')
+	const { token } = await world.mint('member', { scopes: bodyScopes })
+	const read = () =>
+		world.request('POST', `${storageReadPath}?org=${teamSlug}`, {
+			token,
+			body: storageRead,
+		})
+
+	await startIsolate(world, 'absent')
+	await read()
+	const before = await read()
+	await startIsolate(world, 'on')
+	await warm(read)
+	const after = await read()
+
+	expect(after.body).toEqual(before.body)
+	expect({ calls: before.trips.length, waits: before.waits }).toEqual({
+		calls: 8,
+		waits: 7,
+	})
+	// One batch of the six reads of sign-in and authorization, then the two
+	// account reads side by side. The batch carries no account read.
+	expect(after.trips.map((trip) => trip.length)).toEqual([6, 1, 1])
+	expect(after.waits).toBe(2)
+	expect([...after.trips[0]!].sort()).toEqual(
+		before.trips.slice(0, 6).flat().sort(),
+	)
+	expect(after.trips.slice(1)).toEqual(before.trips.slice(6))
+})
+
+test('checks that ask more than a second after the batch was sent read the database themselves', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const { token } = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	const quick = await read()
+
+	// The batch takes 1.5 seconds to answer. The check that asked before it
+	// was sent is answered; every check after it is too late.
+	const traced = (world.env as { APP_DB: D1Database }).APP_DB
+	;(world.env as { APP_DB: D1Database }).APP_DB = {
+		prepare: traced.prepare.bind(traced),
+		exec: traced.exec.bind(traced),
+		async batch(statements: Array<D1PreparedStatement>) {
+			const results = await traced.batch(statements)
+			vi.setSystemTime(Date.now() + 1_500)
+			return results
+		},
+	} as D1Database
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const slow = await read()
+		const next = await read()
+
+		expect(slow.status).toBe(200)
+		expect(slow.body).toEqual(quick.body)
+		// The batch, then every check after the token row, one by one.
+		expect(slow.trips.map((trip) => trip.length)).toEqual([
+			8, 1, 1, 1, 1, 1, 1, 1, 1,
+		])
+		expect(slow.trips.slice(1, -1).flat().sort()).toEqual(
+			slow.trips[0]!.slice(1).sort(),
+		)
+		// The statements stay remembered for the next request.
+		expect(next.trips[0]).toEqual(slow.trips[0])
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a batch that answers with something other than its results falls back to the one-by-one checks', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const token = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: token.token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	const batched = await read()
+	consoleWarn.mockImplementation(() => {})
+
+	const traced = (world.env as { APP_DB: D1Database }).APP_DB
+	for (const answer of [null, undefined, { results: [] }, [{}], 'ok']) {
+		;(world.env as { APP_DB: D1Database }).APP_DB = {
+			prepare: traced.prepare.bind(traced),
+			exec: traced.exec.bind(traced),
+			async batch(statements: Array<D1PreparedStatement>) {
+				await traced.batch(statements)
+				return answer
+			},
+		} as unknown as D1Database
+		const fallback = await read()
+
+		expect(fallback.status).toBe(200)
+		expect(fallback.body).toEqual(batched.body)
+		expect(fallback.trips.map((trip) => trip.length)).toEqual([
+			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		])
+	}
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'api-token-preflight-batch-failed',
+		'Error: unexpected batch result',
+	)
 })
 
 test('a failed batch falls back to the one-by-one checks and still refuses a revoked token', async () => {
@@ -892,6 +1330,169 @@ test('an isolate that sat idle past the flag interval does not use the flag valu
 		answerFlagRead()
 		vi.useRealTimers()
 	}
+})
+
+/** From here no flag read answers. Returns how many were sent. */
+function hangFlagReads(world: World) {
+	const traced = (world.env as { APP_DB: D1Database }).APP_DB
+	const sent = { count: 0 }
+	;(world.env as { APP_DB: D1Database }).APP_DB = {
+		batch: traced.batch.bind(traced),
+		exec: traced.exec.bind(traced),
+		prepare(sql: string) {
+			if (!sql.includes('feature_flags f')) return traced.prepare(sql)
+			const hung = {
+				bind: () => hung,
+				all() {
+					sent.count++
+					return new Promise(() => {})
+				},
+			}
+			return hung as unknown as D1PreparedStatement
+		},
+	} as D1Database
+	return sent
+}
+
+test('flag reads that never answer turn the batch off within a minute and keep it off', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const member = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: member.token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	consoleWarn.mockImplementation(() => {})
+	const flagReads = hangFlagReads(world)
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	try {
+		const startedAt = Date.now()
+		const requests: Array<{ seconds: number; batched: boolean }> = []
+		// Twenty requests, 31 seconds apart: ten minutes.
+		for (let request = 0; request < 20; request++) {
+			const seconds = Math.round((Date.now() - startedAt) / 1000)
+			const pending = read()
+			// Time passes while the request's flag read hangs.
+			await vi.advanceTimersByTimeAsync(31_000)
+			const response = await pending
+			expect(response.status).toBe(200)
+			requests.push({ seconds, batched: response.trips[0]!.length > 1 })
+		}
+
+		// On while the last read that answered is under a minute old.
+		expect(requests.slice(0, 2)).toEqual([
+			{ seconds: 0, batched: true },
+			{ seconds: 31, batched: true },
+		])
+		expect(requests.slice(2).map((request) => request.batched)).toEqual(
+			Array.from({ length: 18 }, () => false),
+		)
+		// One read per request from the second on: each was given up on at
+		// its deadline before the next request came.
+		expect(flagReads.count).toBe(19)
+		expect(consoleWarn).toHaveBeenCalledWith(
+			'api-token-preflight-flag-read-failed',
+			expect.stringContaining('exceeded its 10000ms deadline'),
+		)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('requests that arrive while a flag read is in flight share that read', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const member = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: member.token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	consoleWarn.mockImplementation(() => {})
+	const flagReads = hangFlagReads(world)
+	vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+	try {
+		vi.setSystemTime(Date.now() + 31_000)
+		const pending = []
+		for (let request = 0; request < 5; request++) {
+			pending.push(read())
+			await vi.advanceTimersByTimeAsync(1_000)
+		}
+		await vi.advanceTimersByTimeAsync(10_000)
+		const responses = await Promise.all(pending)
+
+		expect(responses.map((response) => response.status)).toEqual([
+			200, 200, 200, 200, 200,
+		])
+		expect(flagReads.count).toBe(1)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a flag read that fails turns the batch off until a read answers', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const member = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token: member.token })
+	await startIsolate(world, 'on')
+	await warm(read)
+	consoleWarn.mockImplementation(() => {})
+	const traced = (world.env as { APP_DB: D1Database }).APP_DB
+	let failing = true
+	;(world.env as { APP_DB: D1Database }).APP_DB = {
+		batch: traced.batch.bind(traced),
+		exec: traced.exec.bind(traced),
+		prepare(sql: string) {
+			if (!failing || !sql.includes('feature_flags f')) {
+				return traced.prepare(sql)
+			}
+			const failed = {
+				bind: () => failed,
+				all: () => Promise.reject(new Error('D1_ERROR: unavailable')),
+			}
+			return failed as unknown as D1PreparedStatement
+		},
+	} as D1Database
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(Date.now() + 31_000)
+		// This request starts the read that fails; the value it had is 31
+		// seconds old and still good for it.
+		expect((await read()).waits).toBe(2)
+		expect((await read()).waits).toBe(8)
+		failing = false
+		vi.setSystemTime(Date.now() + 31_000)
+		expect((await read()).waits).toBe(8)
+		await warm(read)
+		expect((await read()).waits).toBe(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('the flag read lists "off" overrides before "on" ones, so a cap on the rows cuts only "on"', async () => {
+	const world = await createApiTokenPreflightWorld()
+	await world.mint('member')
+	await world.mint('owner')
+	const override = world.sqlite.prepare(
+		`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+		 SELECT ?, id, ? FROM users WHERE stable_user_id = ?`,
+	)
+	override.run(apiTokenOneBatchSigninFlagKey, 1, world.people.owner)
+	override.run(apiTokenOneBatchSigninFlagKey, 0, world.people.member)
+	override.run(apiTokenOneBatchSigninFlagKey, 1, world.people.guest)
+	const statements: Array<string> = []
+	const prepare = world.db.prepare.bind(world.db)
+	;(world.env as { APP_DB: D1Database }).APP_DB = {
+		...world.db,
+		prepare(sql: string) {
+			statements.push(sql)
+			return prepare(sql)
+		},
+	} as D1Database
+	await startIsolate(world, 'absent')
+	const flagRead = statements.find((sql) => sql.includes('feature_flags f'))!
+
+	const rows = world.sqlite
+		.prepare(flagRead)
+		.all(apiTokenOneBatchSigninFlagKey, apiTokenOneBatchSigninFlagKey, 1)
+
+	expect(rows).toEqual([expect.objectContaining({ enabled: 0 })])
 })
 
 test('the flag read uses indexes on every table', async () => {

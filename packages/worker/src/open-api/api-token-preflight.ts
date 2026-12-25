@@ -25,10 +25,25 @@
  * removed member, a changed grant or a suspended account changes the rows
  * the batch returns, and so the decision, on the next request.
  *
+ * Freshness. The batch reads every row as the request starts, where the
+ * one-by-one checks read each row when they reach it. A check is answered
+ * from the batch only while all of these hold, and otherwise reads D1:
+ *
+ * - at most {@link answerWindowMs} have passed since the batch was sent, so
+ *   no answer is older than the row the check would have read itself by more
+ *   than that;
+ * - nothing has started to read the request body, the one wait whose length
+ *   the client chooses, so a check that runs after the body reads D1 exactly
+ *   as it does with the flag off;
+ * - the request has not written, opened a session or sent a statement this
+ *   module cannot read.
+ *
  * When the guess is wrong (another org, a rotated token, a changed personal
  * org), the checks ask for statements the batch did not carry and those go
  * to D1 one by one, as today. When the batch fails, every statement does.
- * Nothing here can turn a refusal into an allow: it has no decision to make.
+ * A request the checks refuse forgets the token's statements, so a refused
+ * bearer sent again gets no batch. Nothing here can turn a refusal into an
+ * allow: it has no decision to make.
  */
 import {
 	parseApiToken,
@@ -42,6 +57,7 @@ import {
 } from '@kody-internal/shared/isolate-state.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { apiTokenOneBatchSigninFlagKey } from '#universal/feature-flags/registry.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 /**
@@ -73,7 +89,6 @@ const preflightTables: ReadonlySet<string> = new Set([
 	'access_cache',
 ])
 
-const tableReferencePattern = /\b(?:from|join)\s+([^\s(,]+)/gi
 const maxStatementsPerPlan = 24
 const maxBindsPerStatement = 32
 const maxSqlLength = 8_000
@@ -81,7 +96,21 @@ const maxPlans = 500
 /** A remembered statement the checks stop asking for is dropped after this many requests. */
 const maxUnusedRequests = 4
 const batchDeadlineMs = 3_000
-const flagTtlMs = 30_000
+/**
+ * How long after the batch was sent a check may still be answered from it.
+ * The checks of an ordinary request all ask within one database wait of the
+ * request starting (tens of milliseconds), and with the flag off the first
+ * row they read is already several waits old when the last check decides, so
+ * one second is no staler than the one-by-one checks are on a slow day. A
+ * request that takes longer (a slow batch, a slow budget gate) reads D1.
+ */
+const answerWindowMs = 1_000
+/** The flag is read again this long after the last read was sent. */
+const flagRefreshMs = 30_000
+/** A flag value read longer ago than this is off. */
+const flagMaxAgeMs = 60_000
+/** A flag read that has not answered by now has failed. */
+const flagReadDeadlineMs = 10_000
 const maxFlagTokenOverrides = 2_000
 
 type BoundValue = string | number | null
@@ -123,23 +152,75 @@ function isReadSql(sql: string) {
 	return /^\s*SELECT\b/i.test(sql)
 }
 
-/** A plain `SELECT` that names only {@link preflightTables}. */
+const sqlTokenPattern = /[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|\?\d*|\S/g
+const plainIdentifierPattern = /^[A-Za-z_][A-Za-z0-9_]*$/
+/** Words that can follow a table name and are not its alias. */
+const afterTableKeywords: ReadonlySet<string> = new Set([
+	'where',
+	'join',
+	'inner',
+	'left',
+	'right',
+	'full',
+	'cross',
+	'natural',
+	'on',
+	'using',
+	'group',
+	'order',
+	'limit',
+	'union',
+	'except',
+	'intersect',
+	'having',
+	'window',
+])
+
+/**
+ * Whether every table the statement reads is one of {@link preflightTables},
+ * by a parser that refuses what it does not fully understand: a quoted or
+ * bracketed name, a comment, a second statement, a `FROM` or `JOIN` not
+ * followed by a plain listed name (a subquery, a parenthesised or qualified
+ * name, a table function), and a comma after a table (a comma join).
+ */
+function readsOnlyPreflightTables(sql: string) {
+	// String literals cannot name a table; an unclosed one is not understood.
+	const text = sql.replace(/'(?:[^']|'')*'/g, ' ')
+	if (/["`'[\];]|--|\/\*/.test(text)) return false
+	const tokens = text.match(sqlTokenPattern) ?? []
+	let tables = 0
+	for (let index = 0; index < tokens.length; index++) {
+		const word = tokens[index]!.toLowerCase()
+		if (word !== 'from' && word !== 'join') continue
+		const table = tokens[index + 1]
+		if (!table || !plainIdentifierPattern.test(table)) return false
+		if (!preflightTables.has(table.toLowerCase())) return false
+		tables++
+		// Past the table and its alias, a comma names another table.
+		let next = index + 2
+		if (tokens[next]?.toLowerCase() === 'as') next++
+		const alias = tokens[next]
+		if (
+			alias &&
+			plainIdentifierPattern.test(alias) &&
+			!afterTableKeywords.has(alias.toLowerCase())
+		) {
+			next++
+		}
+		const follower = tokens[next]
+		if (follower === ',' || follower === '.' || follower === '(') return false
+	}
+	return tables > 0
+}
+
+/** A plain `SELECT` that reads only {@link preflightTables}. */
 function isPreflightRead(sql: string) {
 	const known = eligibleSql.get(sql)
 	if (known !== undefined) return known
-	let eligible = sql.length <= maxSqlLength && isReadSql(sql)
-	if (eligible) {
-		let tables = 0
-		for (const match of sql.matchAll(tableReferencePattern)) {
-			tables++
-			const table = match[1]?.replace(/["`[\]]/g, '').toLowerCase()
-			if (!table || !preflightTables.has(table)) {
-				eligible = false
-				break
-			}
-		}
-		if (tables === 0) eligible = false
-	}
+	const eligible =
+		sql.length <= maxSqlLength &&
+		isReadSql(sql) &&
+		readsOnlyPreflightTables(sql)
 	if (eligibleSql.size >= 2_000) eligibleSql.clear()
 	eligibleSql.set(sql, eligible)
 	return eligible
@@ -193,95 +274,135 @@ function clockPositions(
 	})
 }
 
-const clockMarker = '\u0001clock'
-
-/** Statement identity: SQL text and bound values, with clocks masked. */
+/**
+ * Statement identity: SQL text, which positions hold a clock, and the other
+ * bound values. The clock positions are part of the key, so no bound value
+ * can stand in for a masked clock.
+ */
 function readKey(
 	sql: string,
 	binds: ReadonlyArray<BoundValue>,
 	clocks: ReadonlyArray<number>,
 ) {
-	const masked = clocks.length
-		? binds.map((value, index) =>
-				clocks.includes(index) ? clockMarker : value,
-			)
+	const others = clocks.length
+		? binds.map((value, index) => (clocks.includes(index) ? null : value))
 		: binds
-	return `${sql}\u0000${JSON.stringify(masked)}`
+	return JSON.stringify([sql, clocks, others])
 }
 
-type FlagState = {
+type FlagValue = {
 	global: { enabled: boolean; percent: number | null } | null
 	/** Token ids of people with a user override, and the override's value. */
 	tokens: Map<string, boolean>
-	/** When the latest read started; 0 before the first. */
-	loadedAt: number
-	loading: Promise<void> | null
-	latest: object | null
+}
+
+type FlagRead = { sentAt: number; settled: Promise<void> | null }
+
+type FlagState = {
+	/** What the last read that answered said; null after one that failed. */
+	value: FlagValue | null
+	/** When the read that gave `value` was sent. */
+	valueSentAt: number
+	/** The read in flight. */
+	reading: FlagRead | null
+	/** When the last read was sent; 0 before the first. */
+	lastSentAt: number
 }
 
 const flag = isolateState<FlagState>(() => ({
-	global: null,
-	tokens: new Map(),
-	loadedAt: 0,
-	loading: null,
-	latest: null,
+	value: null,
+	valueSentAt: 0,
+	reading: null,
+	lastSentAt: 0,
 }))
+
+type FlagRow = {
+	token_id: string | null
+	enabled: number
+	rollout_percent: number | null
+}
+
+/**
+ * The flag from its rows, or null (off for everyone) when the override rows
+ * were cut short in a way that could have dropped an "off".
+ */
+function flagValueFromRows(rows: ReadonlyArray<FlagRow>): FlagValue | null {
+	let global: FlagValue['global'] = null
+	const overrides: Array<FlagRow> = []
+	for (const row of rows) {
+		if (row.token_id === null) {
+			global = {
+				enabled: row.enabled === 1,
+				percent: row.rollout_percent ?? null,
+			}
+		} else {
+			overrides.push(row)
+		}
+	}
+	// "Off" rows sort first. With more rows than the cap, every "off" is
+	// known only if the first row past the cap is an "on"; the "on" rows cut
+	// off then follow the global row.
+	if (
+		overrides.length > maxFlagTokenOverrides &&
+		overrides[maxFlagTokenOverrides]!.enabled !== 1
+	) {
+		console.warn('api-token-preflight-flag-overrides-over-cap')
+		return null
+	}
+	const tokens = new Map<string, boolean>()
+	for (const row of overrides) tokens.set(row.token_id!, row.enabled === 1)
+	return { global, tokens }
+}
 
 /**
  * Read the flag for this isolate: its global row, and the tokens of the
- * people who hold a user override. One statement, at most once every
- * {@link flagTtlMs}, started by a request but never awaited by one.
+ * people who hold a user override. One statement on the primary, started by
+ * a request but never awaited by one. It has {@link flagReadDeadlineMs} to
+ * answer; a read that fails or runs out of time turns the flag off.
  */
 function refreshFlag(db: D1Database): Promise<void> {
 	const state = flag.current
-	if (state.loading && Date.now() - state.loadedAt <= flagTtlMs) {
-		return state.loading
-	}
-	state.loadedAt = Date.now()
-	const started = {}
-	state.latest = started
-	const loading: Promise<void> = (async () => {
-		await Promise.resolve()
-		let global: FlagState['global'] = null
-		const tokens = new Map<string, boolean>()
+	const read: FlagRead = { sentAt: Date.now(), settled: null }
+	state.lastSentAt = read.sentAt
+	state.reading = read
+	read.settled = (async () => {
+		let value: FlagValue | null = null
 		try {
-			const result = await db
-				.prepare(
-					`SELECT NULL AS token_id, f.enabled AS enabled, f.rollout_percent AS rollout_percent
-					 FROM feature_flags f
-					 WHERE f.key = ?
-					 UNION ALL
-					 SELECT token_id, enabled, NULL FROM (
-					   SELECT t.id AS token_id, o.enabled AS enabled
-					   FROM feature_flag_user_overrides o
-					   INNER JOIN users u ON u.id = o.user_id
-					   INNER JOIN api_tokens t ON t.user_id = u.stable_user_id
-					   WHERE o.flag_key = ?
-					     AND t.revoked_at IS NULL
-					     AND t.deleted_at IS NULL
-					   LIMIT ?
-					 )`,
-				)
-				.bind(
-					apiTokenOneBatchSigninFlagKey,
-					apiTokenOneBatchSigninFlagKey,
-					maxFlagTokenOverrides,
-				)
-				.all<{
-					token_id: string | null
-					enabled: number
-					rollout_percent: number | null
-				}>()
-			for (const row of result.results ?? []) {
-				if (row.token_id === null) {
-					global = {
-						enabled: row.enabled === 1,
-						percent: row.rollout_percent ?? null,
-					}
-				} else {
-					tokens.set(row.token_id, row.enabled === 1)
-				}
-			}
+			const result = await withDeadline(
+				{
+					label: 'd1.api_token_preflight_flag',
+					timeoutMs: flagReadDeadlineMs,
+				},
+				() =>
+					runOnD1Primary(() =>
+						db
+							.prepare(
+								`SELECT NULL AS token_id, f.enabled AS enabled, f.rollout_percent AS rollout_percent
+								 FROM feature_flags f
+								 WHERE f.key = ?
+								 UNION ALL
+								 SELECT token_id, enabled, NULL FROM (
+								   SELECT t.id AS token_id, o.enabled AS enabled
+								   FROM feature_flag_user_overrides o
+								   INNER JOIN users u ON u.id = o.user_id
+								   INNER JOIN api_tokens t ON t.user_id = u.stable_user_id
+								   WHERE o.flag_key = ?
+								     AND t.revoked_at IS NULL
+								     AND t.deleted_at IS NULL
+								   ORDER BY o.enabled ASC
+								   LIMIT ?
+								 )`,
+							)
+							.bind(
+								apiTokenOneBatchSigninFlagKey,
+								apiTokenOneBatchSigninFlagKey,
+								maxFlagTokenOverrides + 1,
+							)
+							.all<FlagRow>(),
+					),
+			)
+			if (!Array.isArray(result?.results)) throw new Error('no rows')
+			value = flagValueFromRows(result.results)
 		} catch (error) {
 			// A failed read means off. Permanent: a database created without
 			// migrations (a test or preview database) has no flag tables; that is
@@ -289,18 +410,14 @@ function refreshFlag(db: D1Database): Promise<void> {
 			if (!String(error).includes('no such table')) {
 				console.warn('api-token-preflight-flag-read-failed', String(error))
 			}
-			global = null
-			tokens.clear()
 		}
-		// A read replaced after the interval may settle later than its
-		// replacement; only the latest one sets the flag.
-		if (state.latest !== started) return
-		state.global = global
-		state.tokens = tokens
-		state.loading = null
+		// A read given up on may still answer; only the one in flight counts.
+		if (state.reading !== read) return
+		state.reading = null
+		state.value = value
+		state.valueSentAt = read.sentAt
 	})()
-	state.loading = loading
-	return loading
+	return read.settled
 }
 
 /**
@@ -308,8 +425,14 @@ function refreshFlag(db: D1Database): Promise<void> {
  * turns it off for everyone, user overrides included. Otherwise a user
  * override (matched through the person's tokens) wins, then the global
  * rollout percent, bucketed by token id. No global row and no override: off.
- * Never waits: until the first read lands in an isolate the answer is off,
- * and a change reaches an isolate within {@link flagTtlMs}.
+ *
+ * Never waits. The answer comes from the last read that succeeded, and only
+ * while that read was sent at most {@link flagMaxAgeMs} ago: before the
+ * first read lands, after a failed read, and once the value is older than
+ * that, the answer is off. So a request that starts more than
+ * {@link flagMaxAgeMs} after the flag was turned off never uses the batch,
+ * whatever happens to the reads in between. One read is in flight at a
+ * time, started at most every {@link flagRefreshMs}.
  */
 function preflightEnabled(input: {
 	db: D1Database
@@ -317,26 +440,31 @@ function preflightEnabled(input: {
 	waitUntil: (promise: Promise<unknown>) => void
 }) {
 	const state = flag.current
-	const age = Date.now() - state.loadedAt
-	if (age > flagTtlMs) {
-		input.waitUntil(refreshFlag(input.db))
-		// A value older than two intervals is from a read that never settled
-		// or an isolate that sat idle; it is dropped, so the requests that
-		// arrive while the new read is in flight do not use it either.
-		if (age > flagTtlMs * 2) {
-			state.global = null
-			state.tokens = new Map()
-			return false
-		}
+	const now = Date.now()
+	const since = (then: number) => {
+		const elapsed = now - then
+		// A clock that went backwards says nothing about age.
+		return elapsed >= 0 ? elapsed : Number.POSITIVE_INFINITY
 	}
-	if (state.global?.enabled === false) return false
-	const override = state.tokens.get(input.tokenId)
+	// The runtime can drop a read whose request already answered, and with it
+	// the deadline timer: such a read is given up on here.
+	if (state.reading && since(state.reading.sentAt) > flagReadDeadlineMs) {
+		state.reading = null
+		state.value = null
+	}
+	if (!state.reading && since(state.lastSentAt) >= flagRefreshMs) {
+		input.waitUntil(refreshFlag(input.db))
+	}
+	const value = state.value
+	if (!value || since(state.valueSentAt) > flagMaxAgeMs) return false
+	if (value.global?.enabled === false) return false
+	const override = value.tokens.get(input.tokenId)
 	if (override !== undefined) return override
-	if (!state.global) return false
-	if (state.global.percent === null) return true
+	if (!value.global) return false
+	if (value.global.percent === null) return true
 	return (
 		fnv1a32(`${apiTokenOneBatchSigninFlagKey}:${input.tokenId}`) % 100 <
-		state.global.percent
+		value.global.percent
 	)
 }
 
@@ -362,10 +490,21 @@ export type ApiTokenPreflight = {
 	/**
 	 * End the preflight once every check has passed, before the operation
 	 * runs: the statements the checks sent are remembered and from here the
-	 * database forwards every call. A refused request never gets here, so it
-	 * leaves the remembered statements as they were.
+	 * database forwards every call.
 	 */
 	finish: () => void
+	/**
+	 * End the preflight because a check refused the request (or could not
+	 * decide): the token's remembered statements are forgotten, so the same
+	 * bearer sent again gets no batch until a request of its own is allowed.
+	 */
+	refused: () => void
+	/**
+	 * Call before waiting on anything whose length the client chooses (the
+	 * request body). From here every statement goes to D1, so a check that
+	 * runs after the wait reads rows as fresh as with the flag off.
+	 */
+	readDirectly: () => void
 }
 
 /** `env` with `APP_DB` replaced, every other binding read through. */
@@ -423,39 +562,64 @@ export function beginApiTokenPreflight(input: {
 	let serving = true
 	let interrupted = false
 	let closed = false
+	let batchFailed = false
 
 	const startedAt = Date.now()
 	const startedAtIso = new Date(startedAt).toISOString()
 	let batch: Promise<Array<D1Result<unknown>> | null> | null = null
 	if (planned.length > 0) {
+		// Read from the primary, whatever the request reads from: a check that
+		// asks the primary is then never answered with a replica's rows.
 		batch = withDeadline(
 			{ label: 'd1.api_token_preflight', timeoutMs: batchDeadlineMs },
-			() =>
-				real.batch(
-					planned.map((read) =>
-						real
-							.prepare(read.sql)
-							.bind(
-								...read.binds.map((value, index) =>
-									read.clocks.includes(index) ? startedAtIso : value,
+			async () =>
+				runOnD1Primary(() =>
+					real.batch(
+						planned.map((read) =>
+							real
+								.prepare(read.sql)
+								.bind(
+									...read.binds.map((value, index) =>
+										read.clocks.includes(index) ? startedAtIso : value,
+									),
 								),
-							),
+						),
 					),
 				),
-		).then(
-			(results) => {
+		)
+			.then((results) => {
 				input.serverTiming?.push({
 					name: 'preflight_batch',
 					durationMs: Date.now() - startedAt,
 				})
-				return results.length === planned.length ? results : null
-			},
-			(error: unknown) => {
-				// The checks then send every statement themselves, as today.
+				if (!Array.isArray(results) || results.length !== planned.length) {
+					throw new Error('unexpected batch result')
+				}
+				return results
+			})
+			.catch((error: unknown) => {
+				// The checks then send every statement themselves, as today. What
+				// they send says nothing about the remembered statements, which
+				// stay as they are for the next request.
 				console.warn('api-token-preflight-batch-failed', String(error))
+				batchFailed = true
 				return null
-			},
-		)
+			})
+	}
+
+	/**
+	 * Whether a check asking now may be answered from the batch and have its
+	 * statement remembered. False for the rest of the request once it wrote,
+	 * something started to read its body, or {@link answerWindowMs} passed.
+	 */
+	function live() {
+		if (!serving || closed) return false
+		const elapsed = Date.now() - startedAt
+		if (input.request.bodyUsed || elapsed < 0 || elapsed > answerWindowMs) {
+			stopAnswering()
+			return false
+		}
+		return true
 	}
 
 	/** The batch's result for this statement, when it carried one. */
@@ -463,7 +627,7 @@ export function beginApiTokenPreflight(input: {
 		sql: string,
 		binds: Array<BoundValue> | null,
 	): Promise<D1Result<unknown> | null> {
-		if (!serving || closed || !batch || !binds) return null
+		if (!live() || !batch || !binds) return null
 		const indexes = answers.get(
 			readKey(sql, binds, clockPositions(sql, binds, Date.now())),
 		)
@@ -483,23 +647,27 @@ export function beginApiTokenPreflight(input: {
 		const result = results?.[index]
 		if (!result || !Array.isArray(result.results)) return null
 		// A write this request made while the batch was in flight could have
-		// changed what a statement sent now would return.
+		// changed what a statement sent now would return. The time the batch
+		// itself took does not count against the window: the check asked
+		// inside it, and its own statement would have taken as long.
 		if (!serving || closed) return null
 		used.add(index)
 		return result
 	}
 
 	function remember(sql: string, binds: Array<BoundValue> | null) {
-		if (!serving || closed || !binds) return
+		if (!live() || !binds) return
 		if (sent.length >= maxStatementsPerPlan) return
 		sent.push({ sql, binds, clocks: clockPositions(sql, binds, Date.now()) })
 	}
 
 	/**
-	 * After a write, every later statement of the request reads D1 directly:
-	 * the batch was read before the write, and a later read may depend on it.
+	 * Every later statement of the request reads D1 directly and is not
+	 * remembered. After a write: the batch was read before it, and a later
+	 * read may depend on it. After the body or the window: the batch is older
+	 * than the row the check would read itself.
 	 */
-	function wrote() {
+	function stopAnswering() {
 		serving = false
 		interrupted = true
 	}
@@ -522,7 +690,7 @@ export function beginApiTokenPreflight(input: {
 				)
 			},
 			async first(column?: string) {
-				if (!read) wrote()
+				if (!read) stopAnswering()
 				if (column !== undefined) return statement.first(column)
 				if (!ahead) return statement.first()
 				const result = await answer(sql, binds)
@@ -531,7 +699,7 @@ export function beginApiTokenPreflight(input: {
 				return statement.first()
 			},
 			async all() {
-				if (!read) wrote()
+				if (!read) stopAnswering()
 				if (!ahead) return statement.all()
 				const result = await answer(sql, binds)
 				if (result) return result
@@ -539,11 +707,11 @@ export function beginApiTokenPreflight(input: {
 				return statement.all()
 			},
 			run() {
-				if (!read) wrote()
+				if (!read) stopAnswering()
 				return statement.run()
 			},
 			raw(...args: Array<unknown>) {
-				if (!read) wrote()
+				if (!read) stopAnswering()
 				return (
 					statement.raw as (...rawArgs: Array<unknown>) => Promise<unknown>
 				)(...args)
@@ -568,15 +736,14 @@ export function beginApiTokenPreflight(input: {
 				)
 			// A statement prepared elsewhere cannot be read here: assume a write.
 			if (!infos.every((info) => info && isReadSql(info.sql))) {
-				wrote()
+				stopAnswering()
 				return forward()
 			}
 			const reads = infos as Array<NonNullable<(typeof infos)[number]>>
 			if (!reads.every((info) => isPreflightRead(info.sql))) return forward()
 			// A batch the checks send is answered only as a whole.
 			if (
-				serving &&
-				!closed &&
+				live() &&
 				batch &&
 				reads.every(
 					(info) =>
@@ -601,7 +768,7 @@ export function beginApiTokenPreflight(input: {
 			return forward()
 		},
 		exec(query: string) {
-			wrote()
+			stopAnswering()
 			return real.exec(query)
 		},
 		dump: () => real.dump(),
@@ -609,7 +776,7 @@ export function beginApiTokenPreflight(input: {
 			constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint,
 		) {
 			// A session's statements are not seen here, so stop answering.
-			wrote()
+			stopAnswering()
 			return real.withSession(constraintOrBookmark)
 		},
 	} as unknown as D1Database
@@ -619,6 +786,7 @@ export function beginApiTokenPreflight(input: {
 		finish() {
 			if (closed) return
 			closed = true
+			if (batchFailed) return
 			plans.delete(planKey)
 			if (plans.size >= maxPlans) {
 				const oldest = plans.keys().next()
@@ -626,6 +794,12 @@ export function beginApiTokenPreflight(input: {
 			}
 			plans.set(planKey, nextPlan({ plan, planned, used, sent, interrupted }))
 		},
+		refused() {
+			if (closed) return
+			closed = true
+			plans.delete(planKey)
+		},
+		readDirectly: stopAnswering,
 	}
 }
 
