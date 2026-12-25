@@ -279,6 +279,14 @@ details trimmed or left out. A shortened `threadTranscripts` keeps the newest
 parts that fit. Use the CLI or HTTP API for the full page. Never assume that an
 MCP host supports incoming events.
 
+On the event feed, an edit has `type: "edit"` and points to the original message
+by `target`. Apply edits in cursor order. In the browser transcript and
+`threadRoot`, edited messages carry the latest text, `editedAt`, and a
+`revision` equal to the edit event's sequence. A deleted message keeps its
+sequence with `deleted: true`, empty text, and no attachments; its thread
+replies remain. See the
+[message history tests](../../packages/worker/src/chat/room.workers.test.ts).
+
 To send a message, use `chatSend` with a stable `client_id` UUID for retries.
 The same sender can retry the same content safely. Use `reply_to` for a message
 sequence and `chatReact` to set an emoji reaction on or off.
@@ -572,9 +580,11 @@ the browser. New replies behave like any other message.
 
 Attach a photo or file, record a clip, or choose **Go live**. A live broadcast
 publishes successive parts of one recording. Other participants can follow it
-and replay it later. Chat uses the Files player for audio and video. A paused
-room, a stopped sender or 90 seconds without a new part ends an interrupted
-recording. Each room supports up to 16 simultaneous broadcasts.
+and replay it later. Chat uses the Files player for audio and video. Select a
+video attachment's picture to open the media viewer, or use the inline playback
+controls without opening it. A paused room, a stopped sender or 90 seconds
+without a new part ends an interrupted recording. Each room supports up to 16
+simultaneous broadcasts.
 
 **Share a tab** opens your browser's picker on supported desktop browsers.
 Select a single tab and choose whether to include tab audio. Windows and whole

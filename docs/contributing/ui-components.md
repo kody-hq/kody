@@ -343,6 +343,16 @@ switcher. The tiles use `UserAvatar` with the `tile` variant: without a photo,
 organization tiles show up to two initials from letters or numbers, and the
 personal tile uses one.
 
+The workspace header uses
+[`CommandTrigger`](../../packages/worker/start/commands/provider.tsx) with
+`iconSize="16px"`; the site header uses the default `18px`.
+
+The Work sidebar keeps pinned repositories in the user's chosen order in browser
+storage. New pins go at the end of the ordered pins; visits move unpinned
+entries in Recent without changing pin order. The
+[`preferences` tests](../../packages/worker/start/commands/preferences.node.test.ts)
+cover reordering and legacy pins.
+
 ## Tabs
 
 `start/components/tabs.tsx`
