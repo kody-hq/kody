@@ -42,13 +42,13 @@ Primary operator surface:
   in-worker JWT verification) for dashboard, seal-day, isolated restore drill,
   and graduated production restore.
 - Offline CLIs under `tools/disaster-recovery/` when the UI is unavailable.
-- Edge maintenance mode: `npm run maintenance-mode -- on|off|status`.
+- Edge maintenance mode: `pnpm run maintenance-mode on|off|status`.
 - Destination provisioner: `node tools/ci/backup-resources-cli.ts plan|apply`.
 
 ## Prevention
 
-`npm run deploy-guardrails:check` protects the reviewed Durable Object migration
-and binding baseline in `tools/ci/durable-object-baseline.json`. Every
+`pnpm run deploy-guardrails:check` protects the reviewed Durable Object
+migration and binding baseline in `tools/ci/durable-object-baseline.json`. Every
 `deleted_classes` migration must exactly match
 `tools/ci/do-deletion-allowlist.json`; changing that allowlist is the explicit
 code-review gate for destructive class deletion. The same check rejects removal

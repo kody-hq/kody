@@ -227,6 +227,7 @@ export type UploadPackRequestSummary = {
 	ackMode: UploadPackAckMode
 	hasDone: boolean
 	hasHaves: boolean
+	depthRequested: boolean
 	shallowDiscovery: boolean
 }
 
@@ -248,6 +249,7 @@ export function summarizeUploadPackRequest(
 			ackMode: 'single',
 			hasDone: false,
 			hasHaves: false,
+			depthRequested: false,
 			shallowDiscovery: false,
 		}
 	}
@@ -276,6 +278,7 @@ export function summarizeUploadPackRequest(
 		ackMode,
 		hasDone,
 		hasHaves,
+		depthRequested,
 		// The first stateless RPC ends at the want-list flush. Subsequent
 		// RPCs repeat that list, then send haves or done and need the full reply.
 		shallowDiscovery:

@@ -18,7 +18,7 @@ import {
 	isWorkerHealthOk,
 	workerPortRange,
 } from './tools/dev-server.ts'
-import { resolveNpmCommand } from './tools/node-runtime.ts'
+import { resolvePnpmCommand } from './tools/node-runtime.ts'
 import { startMockArtifactsGitServer } from './tools/mock-artifacts-git-server.ts'
 const defaultMockPort = 8788
 const mockReadyTimeoutMs = 10_000
@@ -112,7 +112,7 @@ function runNpmScript(
 		mode: options.mode ?? 'live',
 	} satisfies ResolvedChildOutputConfig
 	const child = spawnInOwnProcessGroup(
-		resolveNpmCommand(),
+		resolvePnpmCommand(),
 		['run', '--silent', script, '--', ...args],
 		{
 			stdio: ['inherit', 'pipe', 'pipe'],

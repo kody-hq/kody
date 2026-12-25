@@ -103,7 +103,7 @@ test('every production lifecycle or status enum is registered for documentation'
 	scan('packages')
 	expect(
 		found.sort(),
-		'Register each XState machine or defineStatusEnum call with its definition and file in its package state-machines.ts registry, include that registry in tools/state-machines.ts, then run npm run state-machines:generate.',
+		'Register each XState machine or defineStatusEnum call with its definition and file in its package state-machines.ts registry, include that registry in tools/state-machines.ts, then run pnpm run state-machines:generate.',
 	).toEqual(
 		[...stateMachines, ...statusEnums]
 			.map((entry) =>

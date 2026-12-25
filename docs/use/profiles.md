@@ -98,10 +98,11 @@ Open API. The `/mcp` endpoint takes OAuth access tokens, not profile API tokens.
 ## Connect an MCP client or CLI as a profile
 
 Sign in to connect the client and choose an organization. If you own active
-profiles there, **Connect as** lists them and defaults to **Full account (no
-profile)**. Pick a profile to limit this connection to its grants and the grants
-of every parent. This also works on the device approval page for
-`kody login --device`.
+profiles there, open the **Agent profile** tab. **Connect as** shows them as a
+tree with each sub-profile under its parent. Collapse or expand a branch, or
+search: matches stay under their parents. Pick a profile to limit this
+connection to its grants and the grants of every parent. This also works on the
+device approval page for `kody login --device`.
 
 Grant changes take effect on the next call. If the profile or a parent expires
 or is revoked, reconnect and choose an active profile. Check **Connected apps**

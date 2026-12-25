@@ -87,3 +87,6 @@ Per-provider connect walkthroughs (`category: provider`). Indexed on the web at
 | [providers/salesforce.md](./providers/salesforce.md) | `provider_salesforce` | `salesforce` |
 | [providers/slack.md](./providers/slack.md)           | `provider_slack`      | `slack`      |
 | [providers/spotify.md](./providers/spotify.md)       | `provider_spotify`    | `spotify`    |
+| [providers/zoom.md](./providers/zoom.md)             | `provider_zoom`       | `zoom`       |
+
+The Zoom guide is unadvertised. Its direct link is for the provider review.

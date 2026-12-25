@@ -71,6 +71,7 @@ import {
 import {
 	readStreamWithCap,
 	shallowDiscoveryResponse,
+	withShallowListFlush,
 	streamPrefixThenReader,
 } from './upload-pack-stream.ts'
 import { decidePackagePushRef } from '#worker/repo/package-push-ref-policy.ts'
@@ -779,7 +780,7 @@ async function proxyArtifactsUploadPack(input: {
 	}
 
 	const requestSummary = summarizeUploadPackRequest(bodyResult.body)
-	const upstream = await fetch(upstreamUrl, {
+	let upstream = await fetch(upstreamUrl, {
 		method: 'POST',
 		headers,
 		body: Uint8Array.from(bodyResult.body),
@@ -793,6 +794,7 @@ async function proxyArtifactsUploadPack(input: {
 		)
 	}
 
+	if (requestSummary.depthRequested) upstream = withShallowListFlush(upstream)
 	const responseHeaders = filterProxiedResponseHeaders(upstream.headers)
 	if (requestSummary.shallowDiscovery) {
 		return shallowDiscoveryResponse(upstream, responseHeaders)

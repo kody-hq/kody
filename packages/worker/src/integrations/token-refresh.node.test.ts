@@ -56,6 +56,20 @@ function createHarness(d1Options: CreateD1FromSqliteOptions = {}) {
 }
 
 const platformApps = {
+	separate: {
+		slug: 'separate',
+		tokenExchangeStyle: 'basic-form' as const,
+		tokenOptions: {
+			refresh: { path: '/v1/oauth/refresh', omitGrantType: true },
+		},
+		clientId: 'separate-client',
+		clientSecret: 'separate-secret',
+		tokenUrl: 'https://api.example.com/v1/oauth/token',
+		authorizeUrl: 'https://accounts.example.com/oauth',
+		apiBaseUrl: 'https://api.example.com',
+		flow: 'confidential' as const,
+		usePkce: true,
+	},
 	github: {
 		slug: 'github',
 		clientId: 'platform-github-client-id',
@@ -146,6 +160,46 @@ function isCallerError(reason: string, ...messageParts: Array<string>) {
 		error.reason === reason &&
 		messageParts.every((part) => error.message.includes(part))
 }
+
+test('a configured client uses its separate refresh endpoint and preserves the reusable refresh token', async () => {
+	const { env } = createHarness()
+	const userId = ownerIdFromStored('separate-refresh')
+	const tokens = { env, userId, name: 'separate' }
+	await seedPlatformConnection(env, userId, 'separate')
+	const fetchMock = stubTokenEndpoint({
+		access_token: 'new-separate-token',
+		token_type: 'bearer',
+		expires_in: 7776000,
+	})
+	try {
+		const result = await refreshIntegrationTokens(tokens)
+		expect(result).toMatchObject({
+			refreshed: true,
+			refreshTokenRotated: false,
+		})
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(fetchMock).toHaveBeenCalledWith(
+			'https://api.example.com/v1/oauth/refresh',
+			expect.objectContaining({
+				method: 'POST',
+				redirect: 'manual',
+				headers: expect.objectContaining({
+					'Content-Type': 'application/x-www-form-urlencoded',
+					Authorization: 'Basic ' + btoa('separate-client:separate-secret'),
+				}),
+				body: 'refresh_token=current-refresh-token',
+			}),
+		)
+		expect((await resolveIntegrationAccessToken(tokens))?.accessToken).toBe(
+			'new-separate-token',
+		)
+		expect(await resolveIntegrationRefreshToken(tokens)).toBe(
+			'current-refresh-token',
+		)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
 
 test.each(['before refresh', 'before lease'] as const)(
 	'an id-bound refresh refuses a replacement connection %s',

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { platformTokenOptionsSchema } from '#worker/integrations/platform-token-options.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -72,6 +73,12 @@ const inputSchema = z
 		flow: z.enum(integrationFlowValues),
 		usePkce: z.boolean().nullable().optional(),
 		tokenExchangeStyle: z.enum(tokenExchangeStyleValues).nullable().optional(),
+		tokenOptions: platformTokenOptionsSchema
+			.nullable()
+			.optional()
+			.describe(
+				'Confidential built-ins only. Optional JSON body credentials, same-origin refresh and RFC 7009 revocation. Omit to retain, null to clear.',
+			),
 		scopeSeparator: z.string().min(1).nullable().optional(),
 		extraAuthorizeParams: z.record(z.string(), z.string()).optional(),
 		allowedScopes: z
@@ -112,7 +119,9 @@ const inputSchema = z
 	.strict()
 
 const outputSchema = z.object({
-	app: platformOauthAppPublicSchema,
+	app: platformOauthAppPublicSchema.extend({
+		tokenOptions: platformTokenOptionsSchema.nullable(),
+	}),
 })
 
 export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
@@ -182,6 +191,7 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 								flow: args.flow,
 								usePkce: args.usePkce,
 								tokenExchangeStyle: args.tokenExchangeStyle,
+								tokenOptions: args.tokenOptions,
 								scopeSeparator: args.scopeSeparator,
 								extraAuthorizeParams: args.extraAuthorizeParams,
 								allowedScopes: args.allowedScopes,
@@ -203,7 +213,12 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 										: base64ToBytes(args.logoBase64),
 							})
 						}
-						return { app: toPlatformOauthAppPublic(app) }
+						return {
+							app: {
+								...toPlatformOauthAppPublic(app),
+								tokenOptions: app.tokenOptions ?? null,
+							},
+						}
 					} catch (error) {
 						// The rename committed before the failing step; undo it
 						// (best effort) so a rejected edit never leaves the row

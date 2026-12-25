@@ -30,6 +30,15 @@ names use the error's `nextStep` and `/connect/secret-set`. Session approvals
 stay in that session. Provider outages are displayed in Integrations, not
 Waiting, and do not emit `integration.auth.failed`.
 
+Waiting checks app runs-as status for an org in one uncached
+[`readPackageAppsRunsAs` call](../../packages/worker/src/package-runtime/package-app-authority.ts).
+When a candidate needs a nested profile chain,
+[`loadProfileChains`](../../packages/worker/src/profiles/store.ts) loads the
+chains together in one query and returns them root first, keyed by the requested
+profile IDs found in the org. Waiting omits the runs-as item for an app whose
+individual check fails; if the initial bulk read fails, it omits these items for
+the org.
+
 ## Not Activity, not Email
 
 - **[Activity](./activity.md)** is run history: jobs, apps, webhooks, and

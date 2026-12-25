@@ -2,10 +2,8 @@
 id: provider_notion
 title: Connect Notion
 summary:
-  Verified walkthrough for connecting Notion to Kody: the personal internal
-  connection token lane (fastest), the public connection OAuth lane, the
-  page-picker access model (Notion has no OAuth scopes), prefilled connect
-  links, and a users/me smoke test for both lanes.
+  Connect through Kody's Notion app, choose pages in a workspace, and check
+  access. Also covers internal tokens and registering your own OAuth app.
 category: provider
 provider: Notion
 lastVerified: 2026-08
@@ -13,15 +11,30 @@ lastVerified: 2026-08
 
 # Connect Notion
 
-Use an internal token for selected pages in one workspace, or a public OAuth
-connection for a user-authorized workspace.
+Open
+[Connect Notion](/connect/oauth?provider=notion-platform&platform=notion-platform)
+to use Kody's built-in app. Choose your Kody workspace, continue to Notion,
+check the Notion workspace and select the pages you want to share. Child pages
+inherit access. Return to Kody and [verify the connection](#verify).
+
+If you see **Reconnect**, check the account before continuing. To keep that
+connection and add a new one, [use an unused connection name](../oauth.md).
+
+The built-in link requires a published, enabled Notion app. If Kody says “Kody
+does not have enough OAuth configuration” or asks for a client ID, use an
+internal connection token (Lane A) or your own public OAuth connection (Lane B)
+below.
+
+To change which pages you share, open [Connect an account](/connect/oauth) and
+reconnect the existing Notion account. The steps below are for creating a
+separate connection in your own Notion developer account.
 
 ## Before you start
 
 Use the free [developer portal](https://app.notion.com/developers). Access is
 per page; nothing is shared by default.
 
-## Lane A: internal connection token (fastest)
+## Lane A: internal connection token
 
 1. Open the Developer portal at
    [app.notion.com/developers](https://app.notion.com/developers) and create a
@@ -78,9 +91,10 @@ both credentials match,
 
 ## Scopes and access
 
-Notion has no OAuth scopes. Limit read/update/insert/user-info capabilities in
-the developer portal and grant only needed pages. Child pages inherit access;
-edit **Connections** for a Key or reconnect and pick pages again for OAuth.
+Notion uses connection capabilities and a page picker. Grant only needed pages.
+For a Key, edit **Connections** on the page. For OAuth, reconnect and pick pages
+again. When registering your own app, limit read, update, insert and user
+information capabilities in the developer portal.
 
 ## Troubleshooting
 

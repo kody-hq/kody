@@ -223,6 +223,14 @@ const kodyPackageImportsPlugin: Plugin = {
 	},
 }
 
+/** The worker package's own dependencies (pnpm does not hoist them to the root). */
+const workerNodeModules = path.join(
+	repoRoot,
+	'packages',
+	'worker',
+	'node_modules',
+)
+
 async function readStamp(): Promise<string | null> {
 	try {
 		return await readFile(stampPath, 'utf8')
@@ -235,16 +243,11 @@ function resolveWorkerBundlerDistDir() {
 	// Resolved by direct path: the package is ESM-only so CJS
 	// `require.resolve` cannot see its exports, and `import.meta.resolve` is
 	// unsupported inside vitest's module runner (this runs as global setup).
-	return path.join(repoRoot, 'node_modules', '@cloudflare', 'worker-bundler')
+	return path.join(workerNodeModules, '@cloudflare', 'worker-bundler')
 }
 
 function resolveOAuthProviderPackageDir() {
-	return path.join(
-		repoRoot,
-		'node_modules',
-		'@cloudflare',
-		'workers-oauth-provider',
-	)
+	return path.join(workerNodeModules, '@cloudflare', 'workers-oauth-provider')
 }
 
 async function buildStampContent(
@@ -259,10 +262,7 @@ async function buildStampContent(
 		path.join(oauthProviderPackageDir, 'package.json'),
 		'utf8',
 	)
-	const lockfile = await readFile(
-		path.join(repoRoot, 'package-lock.json'),
-		'utf8',
-	)
+	const lockfile = await readFile(path.join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
 	const generatorSource = await readFile(fileURLToPath(import.meta.url), 'utf8')
 	const localExecuteRuntimeSupportSource = await readFile(
 		localExecuteRuntimeSupportEntry,
@@ -288,7 +288,7 @@ async function buildStampContent(
 		'utf8',
 	)
 	const isomorphicGitPackageJson = await readFile(
-		path.join(repoRoot, 'node_modules', 'isomorphic-git', 'package.json'),
+		path.join(workerNodeModules, 'isomorphic-git', 'package.json'),
 		'utf8',
 	)
 	const postalMimeModuleSource = await readFile(postalMimeModuleEntry, 'utf8')
@@ -309,7 +309,7 @@ async function buildStampContent(
 		'utf8',
 	)
 	const shellPackageJson = await readFile(
-		path.join(repoRoot, 'node_modules', '@cloudflare', 'shell', 'package.json'),
+		path.join(workerNodeModules, '@cloudflare', 'shell', 'package.json'),
 		'utf8',
 	)
 	const esbuildVersion = (
@@ -339,13 +339,11 @@ async function buildStampContent(
 		.update(isomorphicGitModuleSource)
 		.update(isomorphicGitPackageJson)
 		.update(
-			await readFile(
-				path.join(repoRoot, 'node_modules/isomorphic-git/index.js'),
-			),
+			await readFile(path.join(workerNodeModules, 'isomorphic-git/index.js')),
 		)
 		.update(
 			await readFile(
-				path.join(repoRoot, 'node_modules/@cloudflare/shell/dist/git/index.js'),
+				path.join(workerNodeModules, '@cloudflare/shell/dist/git/index.js'),
 			),
 		)
 		.update(postalMimeModuleSource)

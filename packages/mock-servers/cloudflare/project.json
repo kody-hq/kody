@@ -7,7 +7,7 @@
 		"dev": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "npm run dev:mock-cloudflare"
+				"command": "pnpm run dev:mock-cloudflare"
 			}
 		}
 	},

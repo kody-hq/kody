@@ -31,8 +31,8 @@ Durable Objects from `globalSetup` or workers-unit `setupFiles`. Prefer
 `*.node.test.ts` unless real Cloudflare bindings or Workers-only APIs are
 required. Keep a shared Vitest `testTimeout` of 20s (and `CI=1` on `test:push` /
 validate’s test and e2e legs) so the pool’s per-file DO cold load does not fail
-the default budget. When `npm run validate` runs workers-unit beside the rest of
-the parallel gate (`KODY_VALIDATE_LOAD=1` on that leg only; #2939 / #2475),
+the default budget. When `pnpm run validate` runs workers-unit beside the rest
+of the parallel gate (`KODY_VALIDATE_LOAD=1` on that leg only; #2939 / #2475),
 `vitest.workers.config.ts` caps `maxWorkers` at 2 rather than the dedicated CI
 Workers shard's 3; both caps respect available CPU affinity. CI uses two
 `WORKERS_TEST_SHARD=i/2` jobs with separate Nx hashes; local runs are unsharded

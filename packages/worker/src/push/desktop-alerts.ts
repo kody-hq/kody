@@ -5,8 +5,8 @@ type Alert = { id: string; title: string; body: string; url: string }
 type Receipt = 'shown' | 'away' | 'unavailable'
 
 /** One rendezvous per person. No messages or session credentials at rest.
- * Sockets carry only a random offer ID. A fresh authenticated request under
- * the same account is required to retrieve the alert and its receipt token.
+ * Offers carry a random ID and an idle-delivery flag. The claim endpoint
+ * authenticates the same account before returning the alert and receipt token.
  */
 export class DesktopAlerts extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {

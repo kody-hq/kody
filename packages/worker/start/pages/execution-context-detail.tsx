@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Table } from '../components/table.tsx'
+import { ProfilePicker } from '../components/profile-picker.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -2078,20 +2079,14 @@ function MachineAccessGrantForm(props: {
 					</Select>
 				</label>
 				{kind === 'org' ? null : kind === 'profile' ? (
-					<label css={{ display: 'grid', gap: 2 }}>
-						Profile
-						<Select
+					<div css={{ flex: '1 1 100%', minWidth: 0 }}>
+						<ProfilePicker
+							label="Profile"
+							profiles={access.profiles}
 							value={profileId}
-							css={[target, selectCss]}
-							onChange={(event) => setProfileId(event.target.value)}
-						>
-							{access.profiles.map((profile) => (
-								<option key={profile.id} value={profile.id}>
-									{profile.name}
-								</option>
-							))}
-						</Select>
-					</label>
+							onChange={setProfileId}
+						/>
+					</div>
 				) : (
 					<label css={{ display: 'grid', gap: 2 }}>
 						{kind === 'user' ? 'Username' : 'Team slug'}

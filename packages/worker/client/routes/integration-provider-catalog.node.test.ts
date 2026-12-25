@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { getGuideBySlug } from '#worker/guides/catalog.ts'
 import {
 	buildAddAccountHref,
+	buildCustomIntegrationSetupPrompt,
 	buildIntegrationSetupPrompt,
 	integrationProviderSuggestions,
 	isAddAccountFormOpen,
@@ -35,6 +36,22 @@ test('integration provider suggestions resolve guide-backed prompts and keep a g
 	expect(slack!.guideSlug).toBeUndefined()
 	const prompt = buildIntegrationSetupPrompt(slack!)
 	expect(prompt.length).toBeGreaterThan(0)
+})
+
+test('setup prompts check sign-in options before custom setup and keep secrets out of chat', () => {
+	for (const prompt of [
+		buildCustomIntegrationSetupPrompt(),
+		...integrationProviderSuggestions.map(buildIntegrationSetupPrompt),
+	]) {
+		expect(prompt).toContain('saved connections')
+		expect(prompt).toContain('integrationPlatformAppList')
+		expect(prompt).toContain('provider-hosted tools')
+		expect(prompt.indexOf('integrationPlatformAppList')).toBeLessThan(
+			prompt.indexOf('custom setup'),
+		)
+		expect(prompt).toContain('only the permissions')
+		expect(prompt).toContain('secrets in chat')
+	}
 })
 
 test('next suggested connection name skips taken {slug}-{n} keys', () => {
