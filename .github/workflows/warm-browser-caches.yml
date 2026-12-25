@@ -1,0 +1,57 @@
+name: 🔥 Warm browser test caches
+
+# GitHub shares an Actions cache with every pull request only when main saved
+# it. Validate skips the browser jobs on main, so without this each pull request
+# migrates its own e2e D1 (2+ minutes a job) and stores its own copy of Chromium.
+on:
+  push:
+    branches:
+      - main
+    # Everything the e2e D1 and Playwright cache keys hash
+    # (tools/ci/warm-browser-caches.node.test.ts), plus the files that build them.
+    paths:
+      - packages/worker/migrations/**
+      - packages/worker/audit-migrations/**
+      - packages/jobs-worker/migrations/**
+      - packages/worker/wrangler.jsonc
+      - packages/jobs-worker/wrangler.jsonc
+      - packages/worker/.env.example
+      - wrangler-env.ts
+      - tools/apply-local-app-migrations.ts
+      - tools/check-stale-local-migrations.ts
+      - tools/ci/reset-migration-bookkeeping.ts
+      - tools/local-d1-persist.ts
+      - tools/prepare-e2e-env.ts
+      - package-lock.json
+      - .github/actions/e2e-d1-state/**
+      - .github/actions/setup-validate/**
+      - .github/workflows/warm-browser-caches.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest key is useful to new pull requests.
+concurrency:
+  group: warm-browser-caches-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    name: 🔥 Warm browser test caches
+    timeout-minutes: 15
+    steps:
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: 🧰 Setup
+        uses: ./.github/actions/setup-validate
+        with:
+          playwright: 'true'
+          worker-env: 'true'
+
+      - name: 🗄️ E2E D1 state
+        uses: ./.github/actions/e2e-d1-state
