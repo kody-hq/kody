@@ -212,11 +212,9 @@ export async function serveLocalExecutePackageGraph(input: {
 			env,
 			imports,
 		})
-		const stub = env.REPO_SESSION.get(
-			env.REPO_SESSION.idFromName(
-				`isolated-package-graph-${input.userId}-${crypto.randomUUID()}`,
-			),
-		)
+		// Used once and never looked up again. A name would add Cloudflare's
+		// global check that the name is unused before the first call.
+		const stub = env.REPO_SESSION.get(env.REPO_SESSION.newUniqueId())
 		const outcome = await withDeadline(
 			{
 				label: 'stub.serve_isolated_local_execute_package_graph',

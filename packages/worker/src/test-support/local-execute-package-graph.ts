@@ -35,9 +35,10 @@ export function addInProcessPackageGraphIsolates(env: Env) {
 	Object.assign(env, {
 		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
 		REPO_SESSION: {
-			idFromName(name: string) {
-				isolateNames.push(name)
-				return name
+			newUniqueId() {
+				const id = `isolate-${isolateNames.length}`
+				isolateNames.push(id)
+				return id
 			},
 			get() {
 				return {

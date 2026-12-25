@@ -138,7 +138,9 @@ to `durableObjectNameFromParts`).
 - `McpClientHub`: `idFromName(userId.trim())`.
 - `StorageRunner`: `idFromName(JSON.stringify([userId, storageId]))`.
 - `RepoSession`: `idFromName(sessionId)`; the key is not user-prefixed, so every
-  RPC must keep validating the catalog row's `user_id`.
+  RPC must keep validating the catalog row's `user_id`. Throwaway build and
+  check instances use `newUniqueId()` instead: nothing looks them up again, and
+  an unnamed id skips Cloudflare's first-use name check.
 - `PackageRealtimeSession`: `idFromName(JSON.stringify([userId, packageId]))`.
 - `ChatRoom` uses the name `{orgId}:chat:{roomId}:v1` for each
   [room](../../../../packages/worker/src/chat/room.ts).

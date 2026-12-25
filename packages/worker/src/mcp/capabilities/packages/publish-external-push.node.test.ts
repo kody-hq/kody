@@ -1383,7 +1383,7 @@ test.each(['normal', 'approved', 'approved with legacy org requester'])(
 		}
 		Object.assign(ctx.env, {
 			REPO_SESSION: {
-				idFromName: (name: string) => ({ name }),
+				newUniqueId: () => ({}),
 				get: () => ({
 					runIsolatedUploadedBuildPersist: (...args: Array<unknown>) =>
 						mockModule.runIsolatedUploadedBuildPersist(...args),

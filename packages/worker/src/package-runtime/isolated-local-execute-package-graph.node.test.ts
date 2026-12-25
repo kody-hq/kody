@@ -155,9 +155,10 @@ function createEnv(
 		BUNDLE_ARTIFACTS_KV: kv,
 		CF_VERSION_METADATA: { id: 'worker-version-1' },
 		REPO_SESSION: {
-			idFromName(name: string) {
-				isolateNames.push(name)
-				return name
+			newUniqueId() {
+				const id = `isolate-${isolateNames.length}`
+				isolateNames.push(id)
+				return id
 			},
 			get() {
 				return {
@@ -528,9 +529,6 @@ export default async () => small()`
 	})
 	// Each build gets its own throwaway isolate; the failed one cached nothing.
 	expect(new Set(isolateNames).size).toBe(2)
-	expect(
-		isolateNames.every((name) => name.startsWith('isolated-package-graph-')),
-	).toBe(true)
 	expect(store.size).toBe(1)
 })
 

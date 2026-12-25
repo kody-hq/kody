@@ -27,6 +27,11 @@ export function addInProcessExecuteBundleIsolates(
 				isolateNames.push(name)
 				return name
 			},
+			newUniqueId() {
+				const id = `isolate-${isolateNames.length}`
+				isolateNames.push(id)
+				return id
+			},
 			get() {
 				return {
 					async rebuildIsolatedModuleArtifact(

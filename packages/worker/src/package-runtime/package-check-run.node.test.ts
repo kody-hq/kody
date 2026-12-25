@@ -108,7 +108,8 @@ function createEnv(
 			},
 		},
 		REPO_SESSION: {
-			idFromName: (name: string) => {
+			newUniqueId: () => {
+				const name = `isolate-${isolateNames.length}`
 				isolateNames.push(name)
 				return { name }
 			},

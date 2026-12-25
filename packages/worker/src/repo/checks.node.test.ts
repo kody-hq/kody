@@ -182,7 +182,7 @@ function isolatedEnv(
 		delete: vi.fn(memory.delete.bind(memory)),
 	}
 	const namespace = {
-		idFromName: vi.fn((name: string) => ({ name })),
+		newUniqueId: vi.fn(() => ({})),
 		get: vi.fn(() => ({ runIsolatedCheckPhase })),
 	}
 	const env = {
@@ -1215,7 +1215,7 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 	expect(mockModule.buildKodyModuleBundle).not.toHaveBeenCalled()
 
 	// One typecheck phase plus ceil(targets / chunk) bundle chunks, each in a
-	// fresh throwaway isolate namespaced by the requesting user.
+	// fresh throwaway isolate.
 	const typecheckRequests = phaseRequests.filter(
 		(request) => request.phase === 'typecheck',
 	)
@@ -1223,9 +1223,6 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 	expect(typecheckRequests[0]).toMatchObject({
 		userId: ownerIdFromStored('user-123'),
 	})
-	for (const [name] of namespace.idFromName.mock.calls) {
-		expect(name).toContain('-user-123-')
-	}
 	const chunkSizes = phaseRequests
 		.filter((request) => request.phase === 'bundle-chunk')
 		.map((request) => (request.bundleTargets as Array<unknown>).length)
@@ -1235,9 +1232,7 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 	expect(chunkSizes.length).toBe(
 		Math.ceil(totalTargets / isolatedBundleChunkSize),
 	)
-	expect(
-		new Set(namespace.idFromName.mock.calls.map(([name]) => name)).size,
-	).toBe(phaseRequests.length)
+	expect(namespace.newUniqueId).toHaveBeenCalledTimes(phaseRequests.length)
 
 	expect(findCheck(result, 'bundle')).toMatchObject({
 		ok: true,

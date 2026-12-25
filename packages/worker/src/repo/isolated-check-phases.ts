@@ -170,13 +170,11 @@ export function createIsolatedCheckPhaseRunner(
 			return stagingKey
 		},
 		async run(request) {
-			// A fresh, user-namespaced id per phase invocation puts every heavy
-			// phase in its own isolate. The instance never touches its Durable
-			// Object storage, so nothing persists for the random name.
+			// A fresh id per phase invocation puts every heavy phase in its own
+			// isolate. The instance never touches its Durable Object storage, so
+			// nothing persists for the id.
 			const stub = namespace.get(
-				namespace.idFromName(
-					`isolated-check-phase-${request.userId}-${crypto.randomUUID()}`,
-				),
+				namespace.newUniqueId(),
 			) as unknown as IsolatedCheckPhaseStub
 			try {
 				return await withDeadline(

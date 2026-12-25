@@ -212,9 +212,7 @@ export async function runPackageCheckWorkflow(input: {
 	await progress({ phase: 'prepare', message: 'Reading the uploaded tree.' })
 	const prepared = await step('prepare uploaded tree', async () => {
 		const stub = env.REPO_SESSION.get(
-			env.REPO_SESSION.idFromName(
-				`package-check-prepare-${userId}-${crypto.randomUUID()}`,
-			),
+			env.REPO_SESSION.newUniqueId(),
 		) as unknown as PackageCheckPrepareStub
 		return await withDeadline(
 			{

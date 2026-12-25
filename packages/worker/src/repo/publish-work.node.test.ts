@@ -348,10 +348,11 @@ function createFakeNamespace(
 	lastStep: string | null = null,
 ) {
 	const names: Array<string> = []
+	let ids = 0
 	return {
 		names,
 		namespace: {
-			idFromName: (name: string) => ({ name }),
+			newUniqueId: () => ({ name: `isolate-${ids++}` }),
 			get: (id: { name: string }) => {
 				names.push(id.name)
 				return {
@@ -462,9 +463,6 @@ test('every publish work step runs on its own fresh throwaway isolate', async ()
 	).resolves.toEqual({ stamped: true })
 	expect(fake.names).toHaveLength(2)
 	expect(new Set(fake.names).size).toBe(2)
-	expect(fake.names[0]).toMatch(
-		/^isolated-publish-store-credential-needs-user-1-/,
-	)
 	await runner!.discard(stagingKey)
 	expect([...kv.store.keys()]).toEqual([])
 	expect(
@@ -792,8 +790,9 @@ test('a staged step records the staging step before it loads the tree', async ()
 test('a checks reset reads the recorded step through a new stub, not the broken one', async () => {
 	const kv = createFakeKv()
 	const stubsById = new Map<string, number>()
+	let ids = 0
 	const namespace = {
-		idFromName: (name: string) => ({ name }),
+		newUniqueId: () => ({ name: `isolate-${ids++}` }),
 		get: (id: { name: string }) => {
 			const seen = stubsById.get(id.name) ?? 0
 			stubsById.set(id.name, seen + 1)

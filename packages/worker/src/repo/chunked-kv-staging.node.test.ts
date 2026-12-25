@@ -118,7 +118,7 @@ test('overwriting a staged value with fewer chunks removes the trailing chunks',
 test('check and artifact rebuild runners stage a tree past one KV value without a KV 413', async () => {
 	const { kv } = limitedKv()
 	const env = {
-		REPO_SESSION: { idFromName: vi.fn(), get: vi.fn() },
+		REPO_SESSION: { newUniqueId: vi.fn(), get: vi.fn() },
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as Env
 	const sourceFiles = treePastOneKvValue()

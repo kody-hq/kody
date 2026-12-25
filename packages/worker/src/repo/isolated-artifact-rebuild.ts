@@ -243,14 +243,12 @@ export function createIsolatedArtifactRebuildRunner(
 		env as (Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace }) | undefined
 	)?.BUNDLE_ARTIFACTS_KV
 	if (!namespace || !stagingKv) return null
-	function throwawayStub(userId: OwnerId) {
-		// A fresh, user-namespaced id per call puts every heavy step in its own
-		// isolate. The instance never touches its Durable Object storage, so
-		// nothing persists for the random name.
+	function throwawayStub() {
+		// A fresh id per call puts every heavy step in its own isolate. The
+		// instance never touches its Durable Object storage, so nothing persists
+		// for the id.
 		return namespace!.get(
-			namespace!.idFromName(
-				`isolated-artifact-rebuild-${userId}-${crypto.randomUUID()}`,
-			),
+			namespace!.newUniqueId(),
 		) as unknown as IsolatedArtifactRebuildStub
 	}
 	async function runInThrowawayIsolate(
@@ -263,7 +261,7 @@ export function createIsolatedArtifactRebuildRunner(
 		) => Promise<IsolatedArtifactRebuildOutcome>,
 		limitMessage?: string,
 	): Promise<IsolatedArtifactRebuildOutcome> {
-		const stub = throwawayStub(request.userId)
+		const stub = throwawayStub()
 		try {
 			return await call(stub)
 		} catch (error) {
@@ -364,7 +362,7 @@ export function createIsolatedArtifactRebuildRunner(
 							timeoutMs: outboundTimeoutMs.durableObject,
 						},
 						() =>
-							throwawayStub(request.userId).runIsolatedArtifactReuseScan({
+							throwawayStub().runIsolatedArtifactReuseScan({
 								...request,
 								targets: chunk.map((entry) => entry.target),
 							}),

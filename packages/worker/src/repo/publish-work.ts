@@ -1016,14 +1016,8 @@ export function createIsolatedPublishWorkRunner(
 	const kv = (env as (Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace }) | undefined)
 		?.BUNDLE_ARTIFACTS_KV
 	if (!namespace || !kv) return null
-	const freshStubId = (userId: string, label: string) =>
-		namespace.idFromName(
-			`isolated-publish-${label}-${userId}-${crypto.randomUUID()}`,
-		)
 	const stubFor = (id: DurableObjectId) =>
 		namespace.get(id) as unknown as PublishWorkStub
-	const freshStub = (userId: string, label: string) =>
-		stubFor(freshStubId(userId, label))
 	return {
 		isolated: true,
 		async stage(input) {
@@ -1034,7 +1028,7 @@ export function createIsolatedPublishWorkRunner(
 			})
 		},
 		async run(request) {
-			const stubId = freshStubId(request.userId, request.op)
+			const stubId = namespace.newUniqueId()
 			const stub = stubFor(stubId)
 			try {
 				return (await withDeadline(
@@ -1086,7 +1080,7 @@ export function createIsolatedPublishWorkRunner(
 			}
 		},
 		async cloneExternalRef(request) {
-			const stub = freshStub(request.userId, 'clone')
+			const stub = stubFor(namespace.newUniqueId())
 			try {
 				return await withDeadline(
 					{

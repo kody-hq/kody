@@ -413,12 +413,10 @@ async function rebuildModuleArtifactInIsolate(
 	env: Env,
 	request: IsolatedModuleArtifactRebuildRequest,
 ): Promise<ModuleArtifactRebuildResult> {
-	// A fresh, org-namespaced id per rebuild puts it in its own isolate. The
-	// instance never touches its storage.
+	// A fresh id per rebuild puts it in its own isolate. The instance never
+	// touches its storage.
 	const stub = env.REPO_SESSION.get(
-		env.REPO_SESSION.idFromName(
-			`isolated-module-artifact-rebuild-${request.userId}-${crypto.randomUUID()}`,
-		),
+		env.REPO_SESSION.newUniqueId(),
 	) as unknown as IsolatedModuleArtifactRebuildStub
 	let outcome: IsolatedModuleArtifactRebuildOutcome
 	try {

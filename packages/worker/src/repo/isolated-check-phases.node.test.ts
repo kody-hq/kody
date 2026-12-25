@@ -7,7 +7,7 @@ test('a generic Worker memory limit during an isolated typecheck is a failed che
 	const env = {
 		BUNDLE_ARTIFACTS_KV: kv,
 		REPO_SESSION: {
-			idFromName: (name: string) => ({ name }),
+			newUniqueId: () => ({}),
 			get: () => ({
 				async runIsolatedCheckPhase() {
 					throw new Error('Worker has exceeded memory limit.')

@@ -713,7 +713,7 @@ test('deferred bundle check still typechecks in an isolate and does not start bu
 	}
 	const env = {
 		REPO_SESSION: {
-			idFromName: vi.fn((name: string) => ({ name })),
+			newUniqueId: vi.fn(() => ({})),
 			get: vi.fn(() => stub),
 		},
 		BUNDLE_ARTIFACTS_KV: {
@@ -772,7 +772,7 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 	}
 	const env = {
 		REPO_SESSION: {
-			idFromName: vi.fn((name: string) => ({ name })),
+			newUniqueId: vi.fn(() => ({})),
 			get: vi.fn(() => stub),
 		},
 		BUNDLE_ARTIFACTS_KV: {

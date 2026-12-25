@@ -76,10 +76,10 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 		ok: true,
 		message: 'rebuilt',
 	}))
-	const idFromName = vi.fn((name: string) => ({ name }))
+	const newUniqueId = vi.fn(() => ({}))
 	const getStub = vi.fn(() => ({ runIsolatedArtifactRebuild }))
 	const runner = createIsolatedArtifactRebuildRunner({
-		REPO_SESSION: { idFromName, get: getStub },
+		REPO_SESSION: { newUniqueId, get: getStub },
 		BUNDLE_ARTIFACTS_KV: { put, get, delete: del },
 	} as unknown as Env)
 	expect(runner).not.toBeNull()
@@ -123,9 +123,7 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 		baseUrl: 'https://kody.test',
 	})
 	expect(outcome.ok).toBe(true)
-	expect(idFromName).toHaveBeenCalledWith(
-		expect.stringMatching(/^isolated-artifact-rebuild-user-1-/),
-	)
+	expect(newUniqueId).toHaveBeenCalledTimes(1)
 	expect(runIsolatedArtifactRebuild).toHaveBeenCalledWith({
 		...runInput,
 		baseUrl: 'https://kody.test',
@@ -290,7 +288,7 @@ function buildCheckHarness() {
 	const { kv } = createMemoryKvNamespace()
 	const runner = createIsolatedArtifactRebuildRunner({
 		REPO_SESSION: {
-			idFromName: (name: string) => ({ name }),
+			newUniqueId: () => ({}),
 			get: () => ({
 				runIsolatedArtifactBuildCheck,
 				runIsolatedArtifactReuseScan,
@@ -472,10 +470,10 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 			}
 		},
 	)
-	const idFromName = vi.fn((name: string) => ({ name }))
+	const newUniqueId = vi.fn(() => ({}))
 	const runner = createIsolatedArtifactRebuildRunner({
 		REPO_SESSION: {
-			idFromName,
+			newUniqueId,
 			get: vi.fn(() => ({ runIsolatedArtifactReuseScan })),
 		},
 		BUNDLE_ARTIFACTS_KV: { put: vi.fn(), get: vi.fn(), delete: vi.fn() },
@@ -501,7 +499,7 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 		isolatedArtifactReuseScanChunkSize,
 		1,
 	])
-	expect(new Set(idFromName.mock.calls.map(([name]) => name)).size).toBe(5)
+	expect(newUniqueId).toHaveBeenCalledTimes(5)
 	expect(outcome).toEqual({
 		ok: true,
 		reusableIndexes: targets.flatMap((_, index) =>
@@ -553,10 +551,10 @@ test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset
 		message: 'stored',
 		results: [],
 	}))
-	const idFromName = vi.fn((name: string) => ({ name }))
+	const newUniqueId = vi.fn(() => ({}))
 	const runner = createIsolatedArtifactRebuildRunner({
 		REPO_SESSION: {
-			idFromName,
+			newUniqueId,
 			get: () => ({ runIsolatedUploadedBuildPersist }),
 		},
 		BUNDLE_ARTIFACTS_KV: {},
@@ -585,9 +583,7 @@ test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset
 		results: [],
 	})
 	expect(runIsolatedUploadedBuildPersist).toHaveBeenCalledWith(request)
-	expect(idFromName).toHaveBeenCalledWith(
-		expect.stringMatching(/^isolated-artifact-rebuild-user-1-/),
-	)
+	expect(newUniqueId).toHaveBeenCalledTimes(1)
 	runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
 		new Error(
 			"Durable Object's isolate exceeded its memory limit and was reset.",

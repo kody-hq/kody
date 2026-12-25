@@ -552,8 +552,9 @@ function createIsolateEnv(
 			offload.depth -= 1
 		}
 	}
+	let ids = 0
 	env.REPO_SESSION = {
-		idFromName: (name: string) => ({ name }),
+		newUniqueId: () => ({ name: `isolate-${ids++}` }),
 		get: (id: { name: string }) => {
 			const instance = new RepoSession(
 				createDurableObjectState(),

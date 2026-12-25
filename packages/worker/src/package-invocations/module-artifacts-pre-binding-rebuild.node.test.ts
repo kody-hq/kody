@@ -194,11 +194,8 @@ test('a pre-binding module bundle that inlines another package rebuilds before a
 	const modules = Object.values(artifact.modules).join('\n')
 	expect(modules).toContain('userEntrypoint')
 	expect(modules).not.toContain('pre-binding-bundle')
-	// The rebuild ran in its own org-namespaced throwaway isolate.
-	expect(isolateNames).toHaveLength(1)
-	expect(isolateNames[0]).toMatch(
-		new RegExp(`^isolated-module-artifact-rebuild-${userId}-`),
-	)
+	// The rebuild ran in its own throwaway isolate.
+	expect(isolateNames).toEqual(['isolate-0'])
 })
 
 const nightlyManifest = (id: string) => ({
