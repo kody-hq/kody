@@ -98,8 +98,8 @@ function setup(overrides: Partial<BuildInput> = {}) {
 					bind: (...values: Array<unknown>) => {
 						const bound = statement.bind(...values)
 						return {
-							first: async () => (await wait(), await bound.first()),
-							run: async () => (await wait(), await bound.run()),
+							first: () => wait().then(() => bound.first()),
+							run: (): Promise<D1Result> => wait().then(() => bound.run()),
 						}
 					},
 				}
