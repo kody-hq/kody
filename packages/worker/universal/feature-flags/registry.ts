@@ -264,7 +264,7 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-02-15',
 		defaultEnabled: false,
 		description:
-			'Open API requests made with an API or CLI token send the reads of their sign-in, authorization and account checks in one database batch, then run the unchanged checks on those rows. Off (the default): the checks read one after the other. A global row that is off turns it off for everyone, user overrides included. Otherwise a user override applies, then the rollout percent (by token). Audience and org overrides are ignored. A change takes up to 60 seconds to reach every Worker instance. Dogfood with user overrides.',
+			'Open API requests made with an API or CLI token send the reads of their sign-in, authorization and account checks in one database batch, then run the unchanged checks on those rows. Off (the default): the checks read one after the other. A global row that is off turns it off for everyone, user overrides included. Otherwise a user override applies, then the rollout percent (by token); a global on row with no percent is on for every token. Audience and org overrides are ignored. The checks of a request already under way decide on rows read up to 250 ms earlier; writes, reads with a body and streamed gateway calls read the account rows again. A change takes up to 60 seconds to reach every Worker instance. Dogfood with user overrides.',
 		// Intentionally no successMetric: judged by the Open API `auth`,
 		// `authorize` and `accountState` Server-Timing entries, which no usage
 		// event stream records.

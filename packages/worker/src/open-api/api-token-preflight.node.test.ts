@@ -945,6 +945,43 @@ test('a read is refused on the next request once the personal workspace is being
 	).toMatchObject({ status: 409 })
 })
 
+test('a deletion marker written after the batch read its rows is honoured by the next request', async () => {
+	const world = await createApiTokenPreflightWorld()
+	const { token } = await world.mint('member')
+	const read = () => world.request('GET', teamList, { token })
+	await startIsolate(world, 'on')
+	await warm(read)
+
+	// The marker is committed as the batch's rows are on their way back.
+	const traced = (world.env as { APP_DB: D1Database }).APP_DB
+	;(world.env as { APP_DB: D1Database }).APP_DB = {
+		prepare: traced.prepare.bind(traced),
+		exec: traced.exec.bind(traced),
+		async batch(statements: Array<D1PreparedStatement>) {
+			const results = await traced.batch(statements)
+			run(
+				world,
+				`UPDATE orgs SET deleting_at = ? WHERE id = ?`,
+				now,
+				world.people.member,
+			)
+			return results
+		},
+	} as D1Database
+	const underWay = await read()
+	const next = await read()
+
+	// The request under way decided on the rows the batch read, as a request
+	// that reached its account check just before the marker does without the
+	// batch. No later request is allowed.
+	expect(underWay.status).toBe(200)
+	expect(underWay.trips.map((trip) => trip.length)).toEqual([8, 1])
+	expect(next).toMatchObject({
+		status: 409,
+		body: { error: { code: 'account_deleting' } },
+	})
+})
+
 test('a revoked bearer sent again sends exactly the statements it sends with the flag off', async () => {
 	const world = await createApiTokenPreflightWorld()
 	const token = await world.mint('member')
@@ -1297,33 +1334,43 @@ test('a read with a body goes from seven waits to two: its sign-in and authoriza
 	expect(after.trips.slice(1)).toEqual(before.trips.slice(6))
 })
 
-test('checks that ask more than a second after the batch was sent read the database themselves', async () => {
+test('a batch that answers more than a quarter of a second after it was sent answers nothing, and none is sent for the next minute', async () => {
 	const world = await createApiTokenPreflightWorld()
 	const { token } = await world.mint('member')
 	const read = () => world.request('GET', teamList, { token })
 	await startIsolate(world, 'on')
 	await warm(read)
 	const quick = await read()
+	consoleWarn.mockImplementation(() => {})
 
-	// The batch takes 1.5 seconds to answer: too late for every check, the
-	// one that asked as it was sent included.
+	// The batch takes 300 ms to answer: too late for every check, the one
+	// that asked as it was sent included.
 	const traced = (world.env as { APP_DB: D1Database }).APP_DB
 	;(world.env as { APP_DB: D1Database }).APP_DB = {
 		prepare: traced.prepare.bind(traced),
 		exec: traced.exec.bind(traced),
 		async batch(statements: Array<D1PreparedStatement>) {
 			const results = await traced.batch(statements)
-			vi.setSystemTime(Date.now() + 1_500)
+			vi.setSystemTime(Date.now() + 300)
 			return results
 		},
 	} as D1Database
 	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
 		const slow = await read()
+		;(world.env as { APP_DB: D1Database }).APP_DB = traced
 		const next = await read()
+		// A minute on an isolate that other tokens keep busy.
+		for (let step = 0; step < 2; step++) {
+			vi.setSystemTime(Date.now() + 30_000)
+			await world.request('GET', '/v1/me', { token: world.primer! })
+		}
+		const afterAMinute = await read()
 
-		expect(slow.status).toBe(200)
-		expect(slow.body).toEqual(quick.body)
+		for (const request of [slow, next, afterAMinute]) {
+			expect(request.status).toBe(200)
+			expect(request.body).toEqual(quick.body)
+		}
 		// The batch, then every check one by one, then the operation's read.
 		expect(slow.trips.map((trip) => trip.length)).toEqual([
 			8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -1331,8 +1378,14 @@ test('checks that ask more than a second after the batch was sent read the datab
 		expect(slow.trips.slice(1, -1).flat().sort()).toEqual(
 			[...slow.trips[0]!].sort(),
 		)
-		// The statements stay remembered for the next request.
-		expect(next.trips[0]).toEqual(slow.trips[0])
+		// No batch: the statements the request sends without this module.
+		expect(next.trips).toEqual(slow.trips.slice(1))
+		// The statements stayed remembered, and the batch is sent again.
+		expect(afterAMinute.trips).toEqual(quick.trips)
+		expect(consoleWarn).toHaveBeenCalledWith(
+			'api-token-preflight-batch-failed',
+			'Error: batch answered after the answer window',
+		)
 	} finally {
 		vi.useRealTimers()
 	}
@@ -1340,15 +1393,17 @@ test('checks that ask more than a second after the batch was sent read the datab
 
 test('a batch that answers with something other than its results falls back to the one-by-one checks', async () => {
 	const world = await createApiTokenPreflightWorld()
-	const token = await world.mint('member')
-	const read = () => world.request('GET', teamList, { token: token.token })
 	await startIsolate(world, 'on')
-	await warm(read)
-	const batched = await read()
 	consoleWarn.mockImplementation(() => {})
 
 	const traced = (world.env as { APP_DB: D1Database }).APP_DB
 	for (const answer of [null, undefined, { results: [] }, [{}], 'ok']) {
+		// A token each: after a failed batch none is sent for a while.
+		const { token } = await world.mint('member')
+		const read = () => world.request('GET', teamList, { token })
+		;(world.env as { APP_DB: D1Database }).APP_DB = traced
+		await warm(read)
+		const batched = await read()
 		;(world.env as { APP_DB: D1Database }).APP_DB = {
 			prepare: traced.prepare.bind(traced),
 			exec: traced.exec.bind(traced),
@@ -1382,6 +1437,7 @@ test('a failed batch falls back to the one-by-one checks and still refuses a rev
 
 	world.tracing.failBatchesOfAtLeast = 2
 	const fallback = await read()
+	const next = await read()
 	run(world, `UPDATE api_tokens SET revoked_at = ? WHERE id = ?`, now, token.id)
 	const refused = await read()
 
@@ -1391,6 +1447,9 @@ test('a failed batch falls back to the one-by-one checks and still refuses a rev
 	expect(fallback.trips.map((trip) => trip.length)).toEqual([
 		8, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 	])
+	// The next request sends no batch.
+	expect(next.status).toBe(200)
+	expect(next.trips).toEqual(fallback.trips.slice(1))
 	expect(refused).toMatchObject({
 		status: 401,
 		body: { error: { message: 'API token was revoked.' } },

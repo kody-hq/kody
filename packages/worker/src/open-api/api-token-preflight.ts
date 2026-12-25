@@ -29,13 +29,17 @@
  * next request.
  *
  * Freshness. The batch reads every row as the request starts, where the
- * one-by-one checks read each row when they reach it. A check is answered
- * from the batch only while all of these hold, and otherwise reads D1:
+ * one-by-one checks read each row when they reach it. So a check decides on
+ * a row read up to {@link answerWindowMs} before it, where the one-by-one
+ * check decides on a row read one database wait before it. A change
+ * committed after the batch read its row (a deletion marker, a revoked
+ * token) and before the check runs is not seen by that request, which is
+ * already under way; the next request sees it. A check is answered from the
+ * batch only while all of these hold, and otherwise reads D1:
  *
  * - at most {@link answerWindowMs} have passed since the batch was sent,
  *   both when the check asks and when the batch's rows reach it, so no
- *   answer is older than the row the check would have read itself by more
- *   than that;
+ *   answer is older than that;
  * - nothing has started to read the request body, the one wait whose length
  *   the client chooses, so a check that runs after the body reads D1 exactly
  *   as it does with the flag off;
@@ -44,7 +48,9 @@
  *
  * When the guess is wrong (another org, a rotated token, a changed personal
  * org), the checks ask for statements the batch did not carry and those go
- * to D1 one by one, as today. When the batch fails, every statement does.
+ * to D1 one by one, as today. When the batch fails or has not answered
+ * within {@link answerWindowMs}, every statement does, and the bearer's
+ * next requests send no batch for a while: see {@link batchBackoffMs}.
  * A request that ends before its operation starts (a check or a gate refused
  * it) forgets the statements of its bearer and `?org=`, and a request that
  * overlapped it cannot put them back, so a refused bearer sent again gets no
@@ -103,18 +109,28 @@ const maxSqlLength = 8_000
 const maxPlans = 500
 /** A remembered statement the checks stop asking for is dropped after this many requests. */
 const maxUnusedRequests = 4
-const batchDeadlineMs = 3_000
 /**
- * How long after the batch was sent a check may still be answered from it.
- * The limit holds twice: when the check asks, and again when the batch's
- * rows reach it, so a batch that lands later than this answers nothing.
- * The checks of an ordinary request all ask within one database wait of the
- * request starting (tens of milliseconds), and with the flag off the first
- * row they read is already several waits old when the last check decides, so
- * one second is no staler than the one-by-one checks are on a slow day. A
- * request that takes longer (a slow batch, a slow budget gate) reads D1.
+ * How long after the batch was sent a check may still be answered from it,
+ * and so how old a row a check decides on can be. The limit holds twice:
+ * when the check asks, and again when the batch's rows reach it. It is also
+ * the batch's deadline: a batch that has not answered by then answers
+ * nothing, and no check waits for it longer.
+ *
+ * Measured on a team member read and an owner read with 40 ms per database
+ * wait, every check used its row 40 to 43 ms after the batch was sent: one
+ * wait, then under 3 ms for all the checks. 250 ms covers a wait six times
+ * that long. A request that takes longer (a slow batch, a slow budget gate)
+ * reads D1.
  */
-const answerWindowMs = 1_000
+const answerWindowMs = 250
+/**
+ * After a batch that failed or did not answer within {@link answerWindowMs},
+ * the requests of that bearer and `?org=` send no batch for this long, then
+ * one is tried again. Each failure in a row doubles the wait, up to
+ * {@link batchBackoffMaxMs}; a batch that answers in time ends it.
+ */
+const batchBackoffMs = 60_000
+const batchBackoffMaxMs = 15 * 60_000
 /**
  * Remembered statements are dropped this long after the last request that
  * saved them. They are never sent once they are older.
@@ -148,7 +164,7 @@ type PlannedRead = {
  * saved. No row a
  * statement returned is kept, and neither is the bearer or its secret: the
  * entry is filed under {@link planKeyOf}, the token's public id and a
- * SHA-256 digest.
+ * SHA-256 digest. It also holds until when no batch is sent after one failed.
  *
  * An entry is dropped when a request with that bearer and `?org=` ends
  * before its operation, {@link planMaxIdleMs} after the last request that
@@ -167,6 +183,10 @@ type Plan = {
 	changedOnce: Set<string>
 	/** When the request that saved it started its operation. */
 	savedAt: number
+	/** No batch is sent before this time; 0 when none has failed. */
+	retryAt: number
+	/** The wait that set `retryAt`; 0 once a batch has answered in time. */
+	backoffMs: number
 }
 
 const plans = isolateCollection(new Map<string, Plan>())
@@ -178,7 +198,11 @@ const droppedPlans = isolateCollection(new Map<string, number>())
 const planTurns = isolateState(() => ({
 	/** Counts every request begun and every drop, in order. */
 	turn: 0,
-	/** Requests begun before this turn do not save. */
+	/**
+	 * Requests begun before this turn do not save: set by a drop of every
+	 * entry, by a drop that is no longer on record, and by every flag read
+	 * that lands.
+	 */
 	saveFloor: 0,
 	sweptAt: 0,
 }))
@@ -536,6 +560,10 @@ function refreshFlag(db: D1Database): Promise<void> {
 		state.value = value
 		state.valueSentAt = read.sentAt
 		if (offForEveryone(value)) dropEveryPlan()
+		// The read may have turned the flag off for some tokens. A request of
+		// such a token that is under way saves nothing, whether or not
+		// statements were stored for it.
+		else planTurns.current.saveFloor = ++planTurns.current.turn
 	})()
 	return read.settled
 }
@@ -693,7 +721,14 @@ export function beginApiTokenPreflight(input: {
 		plans.delete(planKey)
 		plan = undefined
 	}
-	const planned = plan?.reads ?? []
+	// After a failed batch none is sent until `retryAt`: the checks read D1
+	// and the statements they send are saved, as on a first request. A clock
+	// that went backwards cannot stretch the wait.
+	const untilRetry = plan ? plan.retryAt - startedAt : 0
+	const planned =
+		plan && !(untilRetry > 0 && untilRetry <= batchBackoffMaxMs)
+			? plan.reads
+			: []
 
 	// Answers by statement identity. A statement the plan lists twice is
 	// answered twice; anything asked more often goes to D1.
@@ -713,13 +748,29 @@ export function beginApiTokenPreflight(input: {
 	let closed = false
 	let batchFailed = false
 
+	/** Record on the stored entry whether this request's batch answered in time. */
+	function batchSettled(inTime: boolean) {
+		const stored = plans.get(planKey)
+		// A failure recorded since this request began already counts for it.
+		if (!stored || stored.retryAt > startedAt) return
+		if (inTime) {
+			stored.backoffMs = 0
+			return
+		}
+		stored.backoffMs = Math.min(
+			batchBackoffMaxMs,
+			Math.max(batchBackoffMs, stored.backoffMs * 2),
+		)
+		stored.retryAt = Date.now() + stored.backoffMs
+	}
+
 	const startedAtIso = new Date(startedAt).toISOString()
 	let batch: Promise<Array<D1Result<unknown>> | null> | null = null
 	if (planned.length > 0) {
 		// Read from the primary, whatever the request reads from: a check that
 		// asks the primary is then never answered with a replica's rows.
 		batch = withDeadline(
-			{ label: 'd1.api_token_preflight', timeoutMs: batchDeadlineMs },
+			{ label: 'd1.api_token_preflight', timeoutMs: answerWindowMs },
 			async () =>
 				runOnD1Primary(() =>
 					real.batch(
@@ -743,14 +794,20 @@ export function beginApiTokenPreflight(input: {
 				if (!Array.isArray(results) || results.length !== planned.length) {
 					throw new Error('unexpected batch result')
 				}
+				const elapsed = Date.now() - startedAt
+				if (elapsed < 0 || elapsed > answerWindowMs) {
+					throw new Error('batch answered after the answer window')
+				}
+				batchSettled(true)
 				return results
 			})
 			.catch((error: unknown) => {
 				// The checks then send every statement themselves, as today. What
 				// they send says nothing about the remembered statements, which
-				// stay as they are for the next request.
+				// stay as they are; no batch is sent for them until `retryAt`.
 				console.warn('api-token-preflight-batch-failed', String(error))
 				batchFailed = true
+				batchSettled(false)
 				return null
 			})
 	}
@@ -949,6 +1006,7 @@ export function beginApiTokenPreflight(input: {
 			) {
 				return
 			}
+			const stored = plans.get(planKey)
 			plans.delete(planKey)
 			if (plans.size >= maxPlans) {
 				const oldest = plans.keys().next()
@@ -964,6 +1022,8 @@ export function beginApiTokenPreflight(input: {
 					handedOver,
 				}),
 				savedAt: Date.now(),
+				retryAt: stored?.retryAt ?? 0,
+				backoffMs: stored?.backoffMs ?? 0,
 			})
 		},
 		refused() {
@@ -996,7 +1056,7 @@ function nextPlan(input: {
 	askedDirectly: ReadonlySet<string>
 	/** The request's last checks ran where this module does not see them. */
 	handedOver: boolean
-}): Omit<Plan, 'savedAt'> {
+}): Pick<Plan, 'reads' | 'volatile' | 'changedOnce'> {
 	const volatile = new Set(input.plan?.volatile)
 	const changedOnce = new Set<string>()
 	const reads: Array<PlannedRead> = []
