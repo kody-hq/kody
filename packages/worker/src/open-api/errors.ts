@@ -286,8 +286,6 @@ const profileInactiveMessagePattern =
 	/(?:Profile|Parent profile) "[^"]+" is (?:revoked|expired), so (?:it|the profiles below it) cannot use ([a-z]+:[a-z_]+)/
 const profileGrantMessagePattern =
 	/(?:(?:Package app |Parent )?Profile|Parent profile) "[^"]+"(?:\s+\([^)]+\))? (?:was not granted|does not hold|cannot use) ([a-z]+:[a-z_]+)|This profile cannot use ([a-z]+:[a-z_]+)/
-const publishImportProfileRefusalPattern =
-	/which the publishing profile cannot run\./
 
 function inferRpcAuthorizationDenial(message: string): {
 	code?: 'profile_inactive' | 'profile_grant'
@@ -303,9 +301,6 @@ function inferRpcAuthorizationDenial(message: string): {
 			code: 'profile_grant',
 			permission: grantMatch[1] ?? grantMatch[2],
 		}
-	}
-	if (publishImportProfileRefusalPattern.test(message)) {
-		return { code: 'profile_grant' }
 	}
 	return {}
 }

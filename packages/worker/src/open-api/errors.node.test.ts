@@ -672,14 +672,15 @@ test('toApiError keeps RPC-rebuilt AuthorizationError as 403 with profile_grant'
 		},
 	})
 
-	const nonProfileMessage = 'Missing package:write.'
-	const rpcMissingPermission = Object.assign(new Error(nonProfileMessage), {
+	const scopeMessage =
+		'This version imports @acme/github, which the publishing profile cannot run. This credential is not scoped for package:execute on package @acme/github.'
+	const rpcScopeDenial = Object.assign(new Error(scopeMessage), {
 		name: 'AuthorizationError',
 	})
-	expect(toApiError(rpcMissingPermission)).toMatchObject({
+	expect(toApiError(rpcScopeDenial)).toMatchObject({
 		status: 403,
 		code: 'insufficient_scope',
-		message: nonProfileMessage,
+		message: scopeMessage,
 	})
 })
 
