@@ -2,7 +2,9 @@
 import { useMemo } from 'react'
 import Lightbox, {
 	ACTION_CLOSE,
+	CloseIcon,
 	createModule,
+	IconButton,
 	LightboxRoot,
 	MODULE_NO_SCROLL,
 	MODULE_PORTAL,
@@ -119,6 +121,33 @@ export function MediaViewer({
 			}}
 			zoom={{ maxZoomPixelRatio: 4, scrollToZoom: true }}
 			render={{
+				buttonClose: () => (
+					<IconButton
+						key="close"
+						label="Close"
+						icon={CloseIcon}
+						onClick={close}
+						onTouchEnd={(event) => {
+							// Permanent: touch release after a swipe can arrive without a click.
+							// Only activate on release inside the original button.
+							const touch = event.changedTouches[0]
+							if (
+								!touch ||
+								event.touches.length ||
+								event.changedTouches.length !== 1
+							)
+								return
+							const button = event.currentTarget
+							const target = button.ownerDocument.elementFromPoint(
+								touch.clientX,
+								touch.clientY,
+							)
+							if (!button.contains(target)) return
+							event.preventDefault()
+							close()
+						}}
+					/>
+				),
 				...(!multiple && { buttonPrev: () => null, buttonNext: () => null }),
 				// Only the active slide should hold a private video response.
 				slide: ({ slide, offset }) =>
