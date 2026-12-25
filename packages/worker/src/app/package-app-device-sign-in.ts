@@ -666,6 +666,9 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 			? jsonResponse({ error: 'forbidden' }, { status: 403 })
 			: stopped()
 	}
+	if (request.method === 'HEAD') {
+		return json ? jsonResponse({ status: 'approved' }) : { pending: false }
+	}
 	const secure = isSecureRequest(request)
 	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return stopped()

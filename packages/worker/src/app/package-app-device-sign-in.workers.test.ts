@@ -389,10 +389,11 @@ function startJson(
 	})
 }
 
-async function pollJson(cookie = '', site?: string) {
+async function pollJson(cookie = '', site?: string, method = 'GET') {
 	const response = await handlePackageAppDeviceSignInDocument({
 		env,
 		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+			method,
 			headers: {
 				Accept: 'application/json',
 				Cookie: cookie,
@@ -515,6 +516,24 @@ test.each(['form', 'json'])(
 		})
 	},
 )
+
+test('JSON HEAD does not consume an approved device sign-in before GET', async () => {
+	const cookie = await startOnLimitedBrowser('json-head', '198.51.100.44')
+	await decideOnPhone((await pendingCode(cookie)).userCode, 'approve')
+
+	const head = await pollJson(cookie, 'same-origin', 'HEAD')
+	expect(head.status).toBe(200)
+	expect(head.headers.getSetCookie()).toEqual([])
+	await expect(head.json()).resolves.toEqual({ status: 'approved' })
+
+	const get = await pollJson(cookie)
+	expect(get.status).toBe(200)
+	expect(get.headers.get('Set-Cookie')).toMatch(/kody_pkg_device=;/)
+	await expect(get.json()).resolves.toEqual({
+		status: 'approved',
+		callbackUrl: expect.stringContaining(`${redirectUri}?code=`),
+	})
+})
 
 test('JSON polling reports absent, denied, and expired requests without issuing a callback', async () => {
 	const absent = await pollJson()
