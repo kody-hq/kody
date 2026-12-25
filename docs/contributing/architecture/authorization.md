@@ -90,8 +90,9 @@ The compiler normalizes stored `integration:view` to `integration:read` and
 `secret:read` to `secret:read_local` through the
 [stored-permission reader](../../../packages/shared/src/org-permissions.ts). For
 grant-based compiles, `access_cache` rows are keyed by org access epoch and
-expire at the earliest applicable grant expiry. A row with a different compile
-format is rebuilt. The per-request memo also checks grant expiry.
+expire at the earliest applicable grant expiry. One statement reads the epoch
+and the cached row, so both come from the same snapshot. A row with a different
+compile format is rebuilt. The per-request memo also checks grant expiry.
 `compileAccessForRequests` groups requests by actor and batches reads across
 orgs, returning results in input order. Profile grants narrow access in the
 separate profile-chain step, not in the person's compile.
