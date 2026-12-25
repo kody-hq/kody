@@ -168,7 +168,7 @@ test('calls for one org that overlap share one read', async () => {
 	expect(await later).toBe(false)
 })
 
-test('calls that overlap a failed read are all off, and the next call reads again', async () => {
+test('calls that overlap a failed read are all off, and that answer is kept for 30 seconds', async () => {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	let fail: (error: Error) => void = () => {}
 	const { database, first } = createFlagDatabase(
@@ -181,6 +181,15 @@ test('calls that overlap a failed read are all off, and the next call reads agai
 	expect(await Promise.all(calls)).toEqual([false, false])
 	expect(first).toHaveBeenCalledTimes(1)
 	expect(warn).toHaveBeenCalledTimes(1)
+	// The failed read is off, and off is cached like any other answer.
+	expect(await askAt(29_999, env, 'org-a')).toBe(false)
+	expect(first).toHaveBeenCalledTimes(1)
+	// After 30 seconds the next call reads again.
+	const later = askAt(30_000, env, 'org-a')
+	await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2))
+	fail(new Error('D1 is unavailable'))
+	expect(await later).toBe(false)
+	expect(warn).toHaveBeenCalledTimes(2)
 	warn.mockRestore()
 })
 

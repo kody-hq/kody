@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
 import { afterEach, expect, test, vi } from 'vitest'
 import { executeBundleMessageBatchingFlagKey } from '#universal/feature-flags/registry.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -408,5 +409,77 @@ test(
 		const after = await countingMessageTimers(() => build(false))
 		expect(after.result).toEqual(plain)
 		expect(after.timers).toBeGreaterThan(moduleCount * 2)
+	},
+)
+
+test(
+	'two batched builds at once in two Durable Objects of this isolate both finish with their own bundle',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const firstFiles = createSourceFiles('entry.ts', 41)
+		const secondFiles = createSourceFiles('entry.ts', 42)
+		const build = (files: Record<string, string>) =>
+			bundleWorkerFiles(
+				{ files, entryPoint: 'entry.ts', batchEsbuildMessages: true },
+				null,
+			)
+		// What each build returns alone, built from the test's own request.
+		const firstAlone = await build(firstFiles)
+		const secondAlone = await build(secondFiles)
+		expect(secondAlone).not.toEqual(firstAlone)
+
+		const objectIds: Array<string> = []
+		let finished = 0
+		const overlapAtBuildStart: Array<boolean> = []
+		const starts = observeBuildStarts(() => {
+			overlapAtBuildStart.push(finished === 0)
+		})
+		/** Build inside the named RepoSession object, in that object's context. */
+		const buildInObject = (name: string, files: Record<string, string>) =>
+			runInDurableObject(
+				env.REPO_SESSION.get(env.REPO_SESSION.idFromName(name)),
+				async (_instance, state) => {
+					objectIds.push(state.id.toString())
+					try {
+						return await build(files)
+					} finally {
+						finished += 1
+					}
+				},
+			)
+		// With one queue for every batched build, one object delivered the
+		// other's messages, workerd refused the cross-object work and neither
+		// build settled. Fail in bounded time, and say so, if that returns.
+		let stop: ReturnType<typeof setTimeout> | undefined
+		const stalled = new Promise<never>((_resolve, reject) => {
+			stop = setTimeout(
+				() =>
+					reject(
+						new Error(
+							'Two batched builds in two Durable Objects did not finish within 20 seconds.',
+						),
+					),
+				20_000,
+			)
+		})
+		try {
+			const together = await Promise.race([
+				Promise.all([
+					buildInObject('esbuild-message-batching-first', firstFiles),
+					buildInObject('esbuild-message-batching-second', secondFiles),
+				]),
+				stalled,
+			])
+			expect(together[0]).toEqual(firstAlone)
+			expect(together[1]).toEqual(secondAlone)
+			// Two distinct objects, both batched, both inside esbuild at once.
+			expect(new Set(objectIds).size).toBe(2)
+			expect(starts.batched).toEqual([true, true])
+			expect(overlapAtBuildStart).toEqual([true, true])
+		} finally {
+			clearTimeout(stop)
+			starts.restore()
+		}
 	},
 )

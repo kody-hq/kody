@@ -142,8 +142,10 @@ It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
 global row that is off is off for every org, whatever its org overrides say;
 otherwise an org override wins, then the global row (on, or its rollout percent
 bucketed by org), then the registry default. Audience and user overrides never
-apply: a global row limited to `experiments_opt_in` counts as on. A failed read,
-or one slower than 2 seconds, means off.
+apply: a global row limited to `experiments_opt_in` counts as on.
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: do not set one to limit the
+flag to opted-in users. A failed read, or one slower than 2 seconds, means off.
 
 What the flag promises:
 
