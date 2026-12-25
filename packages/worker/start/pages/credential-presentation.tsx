@@ -43,7 +43,7 @@ export function CredentialStatus({
 				color: attention ? colors.error : colors.textMuted,
 			}}
 		>
-			{credential.status === 'ok' ? (
+			{credential.status === 'ok' && credential.kind !== 'mcp' ? (
 				<span
 					css={{
 						width: 7,
@@ -53,7 +53,7 @@ export function CredentialStatus({
 					}}
 				/>
 			) : null}
-			{credentialStatusLabel(credential.status)}
+			{credentialStatusLabel(credential)}
 		</span>
 	)
 }
