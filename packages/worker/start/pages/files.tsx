@@ -1784,7 +1784,15 @@ export function FilesPage({
 							else setTitleDraft(null)
 						}}
 						onKeyDown={(event) => {
-							if (event.key === 'Enter') event.currentTarget.blur()
+							if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+								event.preventDefault()
+								event.currentTarget.blur()
+								// Enter carries on into the page, as it does between
+								// blocks, instead of leaving focus nowhere.
+								fileSurface.current
+									?.querySelector<HTMLElement>('.ProseMirror')
+									?.focus()
+							}
 							if (event.key === 'Escape' && !creating) {
 								setTitleDraft(null)
 								event.preventDefault()
@@ -2558,7 +2566,10 @@ export function FilesPage({
 														)}
 												</>
 											)}
-											<span css={{ flex: 1 }} />
+											<span
+												css={{ flex: 1 }}
+												data-toolbar-break={isDirectory ? undefined : ''}
+											/>
 											{collaboration && (
 												<div
 													data-collaboration-toolbar=""
@@ -4160,20 +4171,31 @@ function WorkspaceHome({
 		pagination: { pageIndex: 0, pageSize: 50 },
 	})
 
+	const mediaTypeNames: Record<string, string> = {
+		[workspaceDirectoryMediaType]: 'Folder',
+		[workspacePageMediaType]: 'Page',
+		[workspaceWorkbookMediaType]: 'Workbook',
+		[workspacePresentationMediaType]: 'Presentation',
+		'text/markdown': 'Markdown',
+		'text/csv': 'CSV',
+		'text/html': 'HTML',
+		'text/plain': 'Text',
+	}
+	const viewerKindNames: Record<string, string> = {
+		image: 'Image',
+		pdf: 'PDF',
+		video: 'Video',
+		audio: 'Audio',
+		docx: 'Word document',
+		xlsx: 'Excel workbook',
+		pptx: 'PowerPoint',
+		zip: 'ZIP archive',
+		json: 'JSON',
+	}
 	const typeName = (file: FileMetadata) =>
-		file.mediaType === workspaceDirectoryMediaType
-			? 'Folder'
-			: file.mediaType === workspacePageMediaType
-				? 'Page'
-				: file.mediaType === 'text/markdown'
-					? 'Markdown'
-					: file.mediaType === 'text/csv'
-						? 'CSV'
-						: file.mediaType === 'text/html'
-							? 'HTML'
-							: file.mediaType.startsWith('image/')
-								? 'Image'
-								: 'File'
+		mediaTypeNames[file.mediaType] ??
+		viewerKindNames[fileViewerKind(file.name, file.mediaType) ?? ''] ??
+		'File'
 	if (!ready) return <LoadingIndicator label="Loading files" />
 
 	return (
@@ -4200,6 +4222,7 @@ function WorkspaceHome({
 		>
 			<ShortcutContext id="files" />
 			<div
+				data-sorted-by={tableState.sorting[0]?.id}
 				css={{
 					margin: `${spacing.sm} auto 0`,
 					display: 'flex',
@@ -4208,7 +4231,8 @@ function WorkspaceHome({
 					flex: 1,
 					width: '100%',
 					maxWidth: undefined,
-					// On a phone the Detailed list keeps the name and when it changed.
+					// On a phone the Detailed list keeps the name and one more value:
+					// the size while sorting by size, otherwise when it changed.
 					// The other columns pushed the row wider than the screen, and the
 					// name ran off the edge without an ellipsis.
 					'@container (max-width: 620px)': {
@@ -4219,16 +4243,22 @@ function WorkspaceHome({
 								display: 'grid',
 								gridTemplateColumns: 'minmax(0, 1fr) auto',
 							},
+							// The headings of Size and Modified stay, so both still sort.
+							'& thead tr': {
+								gridTemplateColumns: 'minmax(0, 1fr) auto auto',
+							},
 							// Stretched cells share one height, so the row rule under
 							// them is a single line.
 							'& td[data-label]': { display: 'flex', alignItems: 'center' },
-							'& th:not(:first-of-type), & td[data-label]:not([data-primary], [data-label="Modified"])':
+							'& th:not([data-column="name"], [data-column="size"], [data-column="updated"]), & td[data-label]:not([data-primary], [data-label="Size"], [data-label="Modified"])':
 								{ display: 'none' },
-							'& td[data-label="Modified"]': {
+							'& td:is([data-label="Size"], [data-label="Modified"])': {
 								whiteSpace: 'nowrap',
 								color: colors.textMuted,
 							},
 						},
+						'&[data-sorted-by="size"] tbody td[data-label="Modified"], &:not([data-sorted-by="size"]) tbody td[data-label="Size"]':
+							{ display: 'none' },
 					},
 				}}
 			>
@@ -5003,7 +5033,9 @@ function FilePreview({
 		)
 	if (mediaType === 'text/csv') return <CsvPreview content={content} />
 	if (
-		(mediaType === 'text/markdown' || mediaType === 'text/plain') &&
+		(mediaType === 'text/markdown' ||
+			mediaType === 'text/plain' ||
+			mediaType === 'text/html') &&
 		!content.trim()
 	)
 		return <WorkspaceFileStatus message="This file is empty." />

@@ -80,7 +80,7 @@ export function FileViewer({
 						action={{ label: 'Download', href: download }}
 					/>
 				) : kind === 'image' ? (
-					<ImageViewer name={name} src={src} />
+					<ImageViewer name={name} src={src} download={download} />
 				) : kind === 'zip' ? (
 					<ZipViewer {...props} />
 				) : kind === 'json' ? (

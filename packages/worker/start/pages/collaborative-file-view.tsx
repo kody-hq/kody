@@ -915,7 +915,9 @@ function CollaborationView({
 										{renderIcon('warning-triangle', { size: '1rem' })}
 										{state.status === 'forbidden'
 											? 'Access changed'
-											: 'Sync failed'}
+											: state.status === 'error'
+												? 'Sync failed'
+												: 'Comment not saved'}
 									</Popover.Trigger>
 									<Popover.Portal>
 										<Popover.Positioner
@@ -945,7 +947,10 @@ function CollaborationView({
 														size="xs"
 														onClick={() => client.retry()}
 													>
-														Retry sync
+														{state.status === 'error' ||
+														state.status === 'forbidden'
+															? 'Retry sync'
+															: 'Dismiss'}
 													</Button>
 													{props.canManageStorage &&
 														/storage|allowance|checkpoint/i.test(
