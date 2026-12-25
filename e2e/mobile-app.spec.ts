@@ -3,7 +3,12 @@ import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { readApiResult } from '../tools/control-kody/mcp-tool-result.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	clearBrowserSession,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 
 // Plays the phone: the app's user agent, and the bridge that
 // packages/mobile/www/kody-mobile.js puts on the page.
@@ -185,7 +190,7 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 		page.getByRole('heading', { name: /available in the app/ }),
 	).toBeVisible()
 
-	await page.context().clearCookies()
+	await clearBrowserSession(page)
 	await page.goto('/login')
 	await waitForClientHydration(page)
 	await expect

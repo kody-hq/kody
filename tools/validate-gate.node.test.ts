@@ -40,8 +40,8 @@ test('local validation runs the two Vite builds one at a time and profiles the c
 		expect(poolFor('startup')).toBe(vite)
 		expect(poolFor('e2e') === vite).toBe(cores === 4)
 		const legs = pools.flatMap((pool) => pool.legs)
-		expect(legs.find((leg) => leg.name === 'startup')?.command).toContain(
-			'--keep-outdir .tmp/validate-test',
+		expect(legs.find((leg) => leg.name === 'startup')?.command).toBe(
+			'pnpm run worker-startup-bundles:check --keep-outdir .tmp/validate-test',
 		)
 		expect(startupTime).toContain(
 			'--origin-build-dir .tmp/validate-test/origin',
