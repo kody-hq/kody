@@ -746,8 +746,8 @@ export default (input) => kody.fileCreate(input)`,
 	expect(changed.status).toBe(200)
 	expect(await changed.text()).toBe('{"ready":true}')
 
-	for (const headers of [{}, { Cookie: outsiderCookie }]) {
-		const denied = await read({ ...headers, 'If-None-Match': etag })
+	for (const deniedCookie of ['', outsiderCookie]) {
+		const denied = await read({ Cookie: deniedCookie, 'If-None-Match': etag })
 		expect(denied.status).toBe(404)
 		expect(denied.headers.get('Cache-Control')).toBe('private, no-store')
 		expect(denied.headers.get('ETag')).toBeNull()
