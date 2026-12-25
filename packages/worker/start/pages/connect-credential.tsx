@@ -8,13 +8,7 @@ import { readAccountSecretsSaveWarning } from './account-secrets-shared.ts'
 import { persistConnectOauthOrgSlug } from './connect-oauth-shared.ts'
 import { SiteLink } from '../components/site-link.tsx'
 
-import {
-	type ReactNode,
-	type FormEvent,
-	useCallback,
-	useRef,
-	useState,
-} from 'react'
+import { type ReactNode, type FormEvent, useCallback, useState } from 'react'
 import { useCredentialMutation } from '../credential-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -159,11 +153,13 @@ export function ConnectCredentialRoute({
 	const [saved, setSaved] = useState<{ id: string; name: string } | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [manual, setManual] = useState(false)
-	const manualFormRef = useRef<HTMLElement>(null)
 	const manualFormFocusRef = useCallback(
 		(node: HTMLElement | null) => {
-			manualFormRef.current = node
-			if (node && manual) node.focus({ preventScroll: true })
+			if (!node || !manual) return
+			// The picker can put the manual action below the fold. Once it
+			// disappears, start at the form header and its workspace notice.
+			window.scrollTo({ top: 0, behavior: 'instant' })
+			node.focus({ preventScroll: true })
 		},
 		[manual],
 	)
