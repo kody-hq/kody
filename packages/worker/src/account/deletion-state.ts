@@ -608,12 +608,38 @@ export async function assertAccountWritableDb(
 		.prepare(`SELECT deleting_at, deleted_at FROM orgs WHERE id = ?`)
 		.bind(stableUserId)
 
-	const [row, orgOutcome] = await Promise.all([
-		userStatement.first<{
-			deleting_at: string | null
-			stable_user_id: string
-			personal_org_id: string | null
-		}>(),
+	type LivePerson = {
+		deleting_at: string | null
+		stable_user_id: string
+		personal_org_id: string | null
+	}
+	type SoftDeletedPerson = { present: number }
+	// A team org needs both person reads, so send them together. They must be a
+	// batch (one snapshot): as separate concurrent reads, a tombstone stamped
+	// between them could hide the person from both and pass as a team org.
+	const readPerson = async () => {
+		try {
+			const [live, softDeleted] = (await db.batch([
+				userStatement,
+				softDeletedPersonStatement,
+			])) as [D1Result<LivePerson>, D1Result<SoftDeletedPerson>]
+			return {
+				kind: 'together' as const,
+				row: live.results[0] ?? null,
+				softDeletedPerson: softDeleted.results[0] ?? null,
+			}
+		} catch {
+			// A live person never needs the tombstone read, so its failure must not
+			// decide for them: read one at a time, tombstone last and only if needed.
+			return {
+				kind: 'separate' as const,
+				row: await userStatement.first<LivePerson>(),
+			}
+		}
+	}
+
+	const [person, orgOutcome] = await Promise.all([
+		readPerson(),
 		orgStatement
 			.first<{ deleting_at: string | null; deleted_at: string | null }>()
 			.then(
@@ -629,6 +655,7 @@ export async function assertAccountWritableDb(
 				},
 			),
 	])
+	const { row } = person
 	let { org, orgsTableMissing } = orgOutcome
 
 	if (row) {
@@ -651,9 +678,10 @@ export async function assertAccountWritableDb(
 	}
 	// Soft-deleted persons still have a users row; do not treat them as team
 	// orgs via the live-org fallback below.
-	const softDeletedPerson = await softDeletedPersonStatement.first<{
-		present: number
-	}>()
+	const softDeletedPerson =
+		person.kind === 'separate'
+			? await softDeletedPersonStatement.first<SoftDeletedPerson>()
+			: person.softDeletedPerson
 	if (softDeletedPerson) {
 		throw new AccountDeletionInProgressError()
 	}
