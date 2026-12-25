@@ -131,7 +131,14 @@ export function TabList({
 						'[role="tab"]:not(:disabled)',
 					),
 				)
-				const index = tabs.indexOf(document.activeElement as HTMLButtonElement)
+				const activeTab =
+					document.activeElement instanceof HTMLButtonElement &&
+					tabs.includes(document.activeElement)
+						? document.activeElement
+						: event.target instanceof Element
+							? event.target.closest<HTMLButtonElement>('[role="tab"]')
+							: null
+				const index = activeTab ? tabs.indexOf(activeTab) : -1
 				if (index < 0 || !tabs.length) return
 				event.preventDefault()
 				const next =
