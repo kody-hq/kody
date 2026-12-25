@@ -1,9 +1,9 @@
 {
-	"commit": "c903642b71e69558796e1c7f8162dcc4bc9e721e",
+	"commit": "0426f88dad2dfb4500528d91b1d816ca3534e871",
 	"versions": {
 		"platform": "ac40b7c8-8fc7-4053-85ed-f4d0ed2392b2",
 		"runtime": "5f6a0b80-e2c4-4777-bb40-2a3737e46982",
-		"origin": "5164aa8d-ebac-4f46-98d9-b449065138e1"
+		"origin": "5406443d-e7cc-4b30-9f1b-f08d27caa57e"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "7972adc7497ae13adb1487624e9eb5990c4ed57d:0506-platform-token-options.sql",
