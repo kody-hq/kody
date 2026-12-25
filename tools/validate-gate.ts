@@ -244,7 +244,7 @@ export function validatePlan(slots: ValidateSlots, bundleDirectory: string) {
 			leg.weight === 'vite' && slots.suite === 1 ? 'suite' : leg.weight
 		const command =
 			leg.name === 'startup'
-				? `${leg.command} -- --keep-outdir ${bundleDirectory}`
+				? `${leg.command} --keep-outdir ${bundleDirectory}`
 				: leg.command
 		groups[group].push({ ...leg, command })
 	}
