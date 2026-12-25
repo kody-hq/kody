@@ -144,6 +144,13 @@ vi.mock('@cloudflare/shell/git', () => ({
 	createGit: vi.fn(() => mockModule.git),
 }))
 
+// Staging runs real isomorphic-git against the workspace; here the mocked
+// status entries decide whether there is anything to commit.
+vi.mock('./stage-workspace-changes.ts', () => ({
+	stageWorkspaceChanges: async () =>
+		mockModule.gitState.statusEntries.length > 0,
+}))
+
 vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: async () => ({
 		git: {
@@ -998,7 +1005,6 @@ test('sessionCommit rejects empty commit messages', async () => {
 	await expect(
 		repoSession().sessionCommit({ ...session, message: '   ' }),
 	).rejects.toThrow('Commit message cannot be empty.')
-	expect(mockModule.git.add).not.toHaveBeenCalled()
 	expect(mockModule.git.commit).not.toHaveBeenCalled()
 })
 

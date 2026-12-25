@@ -1,4 +1,4 @@
-type IsomorphicGitSourceFileSystem = {
+export type IsomorphicGitSourceFileSystem = {
 	readFile(path: string): Promise<string>
 	readFileBytes(path: string): Promise<Uint8Array>
 	writeFile(path: string, data: string): Promise<void>
@@ -150,6 +150,62 @@ export function createIsomorphicGitFs(
 				return fileSystem.symlink(target, path)
 			},
 			async chmod(_path: string, _mode: number) {},
+		},
+	}
+}
+
+/**
+ * A git filesystem that keeps writes to one file in memory until `flush`.
+ * isomorphic-git rewrites the whole index after every `add` and `remove`, so
+ * staging many paths through the plain adapter writes the index once per
+ * path. Reads and stats of the held file answer from memory, which keeps
+ * isomorphic-git's cached index current between calls.
+ */
+export function createDeferredWriteGitFs(
+	fileSystem: IsomorphicGitSourceFileSystem,
+	deferredPath: string,
+) {
+	const base = createIsomorphicGitFs(fileSystem)
+	let held: { data: Uint8Array; stat: IsomorphicGitStat } | null = null
+	const fs = {
+		...base,
+		promises: {
+			...base.promises,
+			async readFile(path: string, options?: EncodingOptions) {
+				if (held && path === deferredPath) return held.data
+				return base.promises.readFile(path, options)
+			},
+			async writeFile(path: string, data: string | Uint8Array) {
+				if (path !== deferredPath || typeof data === 'string') {
+					return base.promises.writeFile(path, data)
+				}
+				held = {
+					data,
+					stat: new IsomorphicGitStat({
+						type: 'file',
+						size: data.byteLength,
+						mtime: new Date(),
+					}),
+				}
+			},
+			async stat(path: string) {
+				if (held && path === deferredPath) return held.stat
+				return base.promises.stat(path)
+			},
+			async lstat(path: string) {
+				if (held && path === deferredPath) return held.stat
+				return base.promises.lstat(path)
+			},
+		},
+	}
+	return {
+		fs,
+		/** Write the held content, if any, to the underlying filesystem. */
+		async flush() {
+			if (!held) return
+			const { data } = held
+			await base.promises.writeFile(deferredPath, data)
+			held = null
 		},
 	}
 }

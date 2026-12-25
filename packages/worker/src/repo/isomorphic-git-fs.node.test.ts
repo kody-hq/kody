@@ -1,7 +1,10 @@
 import { InMemoryFs } from '@cloudflare/shell'
 import rawGit from 'isomorphic-git'
 import { expect, test } from 'vitest'
-import { createIsomorphicGitFs } from './isomorphic-git-fs.ts'
+import {
+	createDeferredWriteGitFs,
+	createIsomorphicGitFs,
+} from './isomorphic-git-fs.ts'
 
 type RawGitInitFs = Parameters<typeof rawGit.init>[0]['fs']
 type RawGitPushHttp = Parameters<typeof rawGit.push>[0]['http']
@@ -74,4 +77,45 @@ test('workspace filesystem adapter only normalizes actual missing paths', async 
 	await expect(promises.lstat('/missing.md')).rejects.toMatchObject({
 		code: 'ENOENT',
 	})
+})
+
+test('deferred-write adapter holds one file in memory until flush and shares the lock scope', async () => {
+	const workspaceFileSystem = new InMemoryFs()
+	await workspaceFileSystem.mkdir('/session/.git', { recursive: true })
+	await workspaceFileSystem.writeFile('/session/.git/index', 'stored')
+	const deferred = createDeferredWriteGitFs(
+		workspaceFileSystem,
+		'/session/.git/index',
+	)
+	const lockScope = Symbol.for('kody.isomorphic-git.lock-scope')
+	expect((deferred.fs as Record<symbol, unknown>)[lockScope]).toBe(
+		workspaceFileSystem,
+	)
+	const { promises } = deferred.fs
+
+	// Nothing held yet: reads and a flush pass straight through.
+	expect(await promises.readFile('/session/.git/index', 'utf8')).toBe('stored')
+	await deferred.flush()
+
+	const first = new TextEncoder().encode('first held write')
+	const second = new TextEncoder().encode('second')
+	await promises.writeFile('/session/.git/index', first)
+	await promises.writeFile('/session/.git/index', second)
+	await promises.writeFile('/session/.git/other', second)
+
+	expect(await promises.readFile('/session/.git/index')).toBe(second)
+	expect((await promises.lstat('/session/.git/index')).size).toBe(6)
+	expect((await promises.stat('/session/.git/index')).isFile()).toBe(true)
+	expect(await workspaceFileSystem.readFile('/session/.git/index')).toBe(
+		'stored',
+	)
+	expect(await workspaceFileSystem.readFile('/session/.git/other')).toBe(
+		'second',
+	)
+
+	await deferred.flush()
+	expect(await workspaceFileSystem.readFile('/session/.git/index')).toBe(
+		'second',
+	)
+	expect(await promises.readFile('/session/.git/index', 'utf8')).toBe('second')
 })
