@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
-import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
+import {
+	WorkspaceFileStatus,
+	WorkspaceFileStatusPane,
+} from '../workspace-file-status.tsx'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
 import { Component, lazy, Suspense, type ReactNode } from 'react'
 import { fileViewerKind } from '#universal/file-viewers.ts'
@@ -28,7 +31,7 @@ const PptxViewer = lazy(() =>
 	})),
 )
 class PreviewBoundary extends Component<
-	{ children: ReactNode; download: string },
+	{ children: ReactNode; download: string; pane: boolean },
 	{ failed: boolean }
 > {
 	state = { failed: false }
@@ -36,13 +39,17 @@ class PreviewBoundary extends Component<
 		return { failed: true }
 	}
 	render() {
-		return this.state.failed ? (
-			<WorkspaceFileStatus
-				message="Could not preview this file."
-				action={{ label: 'Download', href: this.props.download }}
-			/>
-		) : (
-			this.props.children
+		return (
+			<WorkspaceFileStatusPane value={this.props.pane}>
+				{this.state.failed ? (
+					<WorkspaceFileStatus
+						message="Could not preview this file."
+						action={{ label: 'Download', href: this.props.download }}
+					/>
+				) : (
+					this.props.children
+				)}
+			</WorkspaceFileStatusPane>
 		)
 	}
 }
@@ -72,11 +79,11 @@ export function FileViewer({
 			: fileAssetUrl(orgSlug, fileId, revisionId, true)
 	const props = { src, name, download, inline, orgSlug }
 	return (
-		<PreviewBoundary key={src} download={download}>
+		<PreviewBoundary key={src} download={download} pane={!inline}>
 			<Suspense fallback={<LoadingIndicator label="Loading preview…" />}>
 				{!kind ? (
 					<WorkspaceFileStatus
-						message="Preview unavailable."
+						message="This file type has no preview."
 						action={{ label: 'Download', href: download }}
 					/>
 				) : kind === 'image' ? (

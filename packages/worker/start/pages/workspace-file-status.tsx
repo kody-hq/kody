@@ -1,6 +1,13 @@
 /** @jsxImportSource @emotion/react */
+import { createContext, use } from 'react'
 import { Button } from '../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
+
+/**
+ * A viewer that has a file pane to itself sets this, so every error and empty
+ * state inside it sits in the middle of the pane. Embeds and lists stay compact.
+ */
+export const WorkspaceFileStatusPane = createContext(false)
 
 export function WorkspaceFileStatus({
 	message,
@@ -9,6 +16,7 @@ export function WorkspaceFileStatus({
 	message: string
 	action?: { label: string; href: string } | { label: string; run: () => void }
 }) {
+	const pane = use(WorkspaceFileStatusPane)
 	const control = {
 		fontSize: 12,
 		minHeight: 28,
@@ -22,6 +30,10 @@ export function WorkspaceFileStatus({
 				gap: spacing.md,
 				padding: `${spacing.xl} ${spacing.md}`,
 				textAlign: 'center',
+				...(pane && {
+					alignContent: 'center',
+					minHeight: 'clamp(240px, 60vh, 520px)',
+				}),
 			}}
 		>
 			<p

@@ -259,3 +259,46 @@ for (const kind of Object.keys(formats) as Array<keyof typeof formats>)
 				/\/file-assets\//,
 			)
 	})
+
+for (const [kind, message] of [
+	['zip', 'This file is not a valid ZIP archive.'],
+	['docx', 'Could not load this file.'],
+] as const)
+	test(`${kind} that cannot be shown says so in the middle of the pane and offers a download`, async ({
+		page,
+	}) => {
+		await page.route('https://viewers.test/**', async (route) => {
+			const url = new URL(route.request().url())
+			if (url.pathname === '/app.js')
+				return route.fulfill({
+					contentType: 'application/javascript',
+					body: app,
+				})
+			if (url.pathname.startsWith('/file-assets/'))
+				return kind === 'zip'
+					? route.fulfill({
+							contentType: 'application/zip',
+							body: Buffer.from('not an archive'),
+						})
+					: route.fulfill({ status: 404, body: '' })
+			if (url.pathname.startsWith('/office-preview/'))
+				return route.fulfill({ contentType: 'text/html', body: '' })
+			return route.fulfill({
+				contentType: 'text/html',
+				body: '<html><head><style>html,body,#root{margin:0;height:100%;font:14px system-ui}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+			})
+		})
+		await page.setViewportSize({ width: 1280, height: 800 })
+		await page.goto('https://viewers.test/?kind=' + kind)
+		const status = page.getByRole('status').filter({ hasText: message })
+		await expect(status).toBeVisible()
+		const download = page.getByRole('link', { name: 'Download', exact: true })
+		await expect(download).toHaveAttribute('href', /\/file-assets\//)
+		// One pattern for every viewer: the message and its action sit in the
+		// middle of a block that takes most of the pane, not at its top edge.
+		const text = (await status.boundingBox())!
+		const action = (await download.boundingBox())!
+		const middle = (text.y + action.y + action.height) / 2
+		expect(Math.abs(middle - 240)).toBeLessThan(4)
+		expect(Math.abs(text.x + text.width / 2 - 640)).toBeLessThan(4)
+	})

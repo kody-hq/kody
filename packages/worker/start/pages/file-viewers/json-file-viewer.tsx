@@ -248,7 +248,7 @@ export default function JsonFileViewer({
 		return (
 			<WorkspaceFileStatus
 				message={error}
-				action={{ label: 'Download JSON', href: download }}
+				action={{ label: 'Download', href: download }}
 			/>
 		)
 	if (!lines) return <LoadingIndicator label="Loading JSON" />
