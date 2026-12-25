@@ -16,6 +16,8 @@ import {
 	getRunRecord,
 	listRunRecords,
 	loadRunLocationCounts,
+	readWorkflowStepExternalWrites,
+	recordRunExternalWrite,
 	updateRunningRunRecordMetadata,
 } from './service.ts'
 import {
@@ -629,6 +631,51 @@ test('webhook delivery stores executionContext while running and on completion a
 	})
 	const finishedGet = await getRunRecord({ env, userId, runId: deliveryId })
 	expect(formatRunRecord(finishedGet!.run).metadata?.['ranOn']).toMatchObject({
+		kind: 'context',
+		id: 'ec_studio',
+		name: 'Studio Mac',
+	})
+})
+
+test('updateRunningRunRecordMetadata preserves recorded external writes on running workflow rows', async () => {
+	const userId = uniqueUserId('running-external-writes')
+	const workflowId = 'wf-preserve-writes'
+	const handle = handleFor(userId, {
+		surface: 'workflow',
+		workflowId,
+		name: 'deploy',
+		metadata: { workflowName: 'deploy', step: 'publish' },
+	})
+	await ensureRunRecordStarted({ env, handle })
+	const write = {
+		method: 'POST',
+		target: 'https://hooks.example.test/notify',
+		status: 200,
+		at: '2026-12-25T00:00:00.000Z',
+	}
+	await recordRunExternalWrite({ env, userId, runId: handle.id, write })
+
+	handle.context.metadata = {
+		...handle.context.metadata,
+		executionContext: {
+			id: 'ec_studio',
+			name: 'Studio Mac',
+			attempts: [{ target: 'ec_studio', name: 'Studio Mac', outcome: 'ran' }],
+			fellBackToCloud: false,
+		},
+	}
+	await updateRunningRunRecordMetadata({ env, handle })
+
+	expect(
+		await readWorkflowStepExternalWrites({
+			env,
+			userId,
+			workflowId,
+			runId: handle.id,
+		}),
+	).toEqual({ count: 1, writes: [write] })
+	const row = await getRunRecord({ env, userId, runId: handle.id })
+	expect(formatRunRecord(row!.run).metadata?.['ranOn']).toMatchObject({
 		kind: 'context',
 		id: 'ec_studio',
 		name: 'Studio Mac',
