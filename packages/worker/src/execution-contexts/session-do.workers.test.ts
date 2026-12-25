@@ -574,6 +574,82 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 	expect(JSON.stringify(history)).not.toContain('export default')
 }, 60_000)
 
+test('an answered offer, result, cancel or control request leaves no timer to keep the object awake', async () => {
+	const ecid = 'ec_no_idle_timers'
+	const { stub, ws, next, send } = await connect(ecid, {
+		capabilities: { features: ['daemon-control'] },
+	})
+	// Shorter timers belong to frame polling and to outbound call deadlines.
+	const pending = new Set<unknown>()
+	const { setTimeout: startTimer, clearTimeout: stopTimer } = globalThis
+	const started = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+		run: () => void,
+		ms?: number,
+	) => {
+		const timer = startTimer(() => {
+			pending.delete(timer)
+			run()
+		}, ms)
+		if ((ms ?? 0) > 35_000) pending.add(timer)
+		return timer
+	}) as typeof setTimeout)
+	const cleared = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+		timer,
+	) => {
+		pending.delete(timer)
+		stopTimer(timer ?? undefined)
+	}) as typeof clearTimeout)
+	onTestFinished(() => {
+		started.mockRestore()
+		cleared.mockRestore()
+	})
+
+	const commit = async (runId: string) => {
+		const dispatching = stub.dispatch({
+			request: { ...runRequest(runId), acceptBy: Date.now() + 60_000 },
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+		const offer = await next('run.request')
+		expect(pending.size).toBe(1)
+		await send('run.accept', { runId }, { re: offer.seq })
+		expect(await dispatching).toEqual({ outcome: 'committed' })
+		expect(pending.size).toBe(0)
+	}
+
+	await commit('run_result')
+	const waiting = [300_000, 200_000].map((waitMs) =>
+		stub.awaitResult({ runId: 'run_result', waitMs }),
+	)
+	await expect.poll(() => pending.size).toBe(2)
+	await send('run.result', {
+		runId: 'run_result',
+		isError: false,
+		content: [],
+		structuredContent: { result: 1 },
+	})
+	for (const settled of await Promise.all(waiting)) {
+		expect(settled).toMatchObject({ state: 'succeeded' })
+	}
+	await expect.poll(() => pending.size).toBe(0)
+
+	await commit('run_cancel')
+	const cancelled = stub.awaitResult({ runId: 'run_cancel', waitMs: 300_000 })
+	await expect.poll(() => pending.size).toBe(1)
+	await stub.cancel({ runId: 'run_cancel', reason: 'caller_cancelled' })
+	expect(await cancelled).toMatchObject({ state: 'cancelled' })
+	await expect.poll(() => pending.size).toBe(0)
+
+	const status = stub.control({ op: 'status', timeoutMs: 60_000 })
+	const request = await next('control.request')
+	expect(pending.size).toBe(1)
+	await send('control.result', { id: request.body.id, ok: true, data: {} })
+	expect(await status).toEqual({ ok: true, data: {} })
+	expect(pending.size).toBe(0)
+	ws.close()
+})
+
 test('API-token and MCP runs carry the API origin the daemon connected through, not the app origin', async () => {
 	const ecid = 'ec_api_origin'
 	const { stub, next, send } = await connect(ecid)

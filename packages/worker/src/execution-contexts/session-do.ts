@@ -1380,10 +1380,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			input.runRecord ? JSON.stringify(input.runRecord) : null,
 			now,
 		)
+		let offerTimer: ReturnType<typeof setTimeout> | undefined
 		const accepted = new Promise<OfferAnswer>((resolve) => {
 			const waiter = { resolve, sid: live.attachment.sid }
 			this.#acceptWaiters.set(lease.runId, waiter)
-			setTimeout(
+			offerTimer = setTimeout(
 				() => {
 					if (this.#acceptWaiters.get(lease.runId) === waiter) {
 						resolve({ accepted: false, code: 'timeout' })
@@ -1418,6 +1419,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			// Hold the run ID until this dispatch resumes, even if an earlier
 			// timeout or socket replacement resolved the waiter during send.
 			this.#acceptWaiters.delete(lease.runId)
+			clearTimeout(offerTimer)
 		}
 		if (!answer || live.ws.readyState !== WebSocket.OPEN) {
 			this.#setRunState(lease.runId, 'aborted')
@@ -3075,12 +3077,13 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		const first = read()
 		if (first) return first
-		const done = await new Promise<boolean>((resolve) => {
+		let timer: ReturnType<typeof setTimeout> | undefined
+		await new Promise<boolean>((resolve) => {
 			const waiters = this.#resultWaiters.get(input.runId) ?? []
 			const waiter = { resolve }
 			waiters.push(waiter)
 			this.#resultWaiters.set(input.runId, waiters)
-			setTimeout(
+			timer = setTimeout(
 				() => {
 					// A caller that stopped waiting no longer settles the run.
 					const left = (this.#resultWaiters.get(input.runId) ?? []).filter(
@@ -3093,7 +3096,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				Math.max(0, input.waitMs),
 			)
 		})
-		void done
+		// A pending timer keeps this object from hibernating.
+		clearTimeout(timer)
 		return read() ?? { state: 'pending' }
 	}
 
@@ -3347,9 +3351,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (!live) return { ok: false, code: 'context_offline' }
 		if (!live.attachment.control) return { ok: false, code: 'daemon_outdated' }
 		const id = randomId('ctl_')
+		let timer: ReturnType<typeof setTimeout> | undefined
 		const result = new Promise<DaemonControlResult>((resolve) => {
 			this.#controlWaiters.set(id, { resolve })
-			setTimeout(
+			timer = setTimeout(
 				() => {
 					if (this.#controlWaiters.delete(id))
 						resolve({ ok: false, code: 'daemon_timeout' })
@@ -3357,16 +3362,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				Math.max(1_000, Math.min(input.timeoutMs ?? controlTimeoutMs, 60_000)),
 			)
 		})
-		const sent = await this.#send(live.ws, 'control.request', {
-			id,
-			op: input.op,
-			args: input.args ?? {},
-		})
-		if (!sent) {
+		try {
+			const sent = await this.#send(live.ws, 'control.request', {
+				id,
+				op: input.op,
+				args: input.args ?? {},
+			})
+			if (!sent) return { ok: false, code: 'context_offline' }
+			return await result
+		} finally {
 			this.#controlWaiters.delete(id)
-			return { ok: false, code: 'context_offline' }
+			clearTimeout(timer)
 		}
-		return await result
 	}
 
 	async updateGrant(input: {
