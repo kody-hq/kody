@@ -9,17 +9,20 @@ import { getMcpUserServerInstructions } from '#mcp/user-server-instructions-repo
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { workspaceScopeAgentNote } from '#universal/workspace-scope.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { resolveMcpOAuthClientKind } from '#mcp/oauth-client-kind.ts'
 
 export async function assembleMcpServerInstructionsForCaller(input: {
 	env: Env
 	callerContext: McpCallerContext
 }): Promise<string> {
 	const userId = input.callerContext.user?.userId ?? null
-	const overlay =
+	const [overlay, kind] = await Promise.all([
 		userId !== null
-			? await getMcpUserServerInstructions(input.env.APP_DB, userId)
-			: null
-	const base = buildMcpServerInstructions(overlay)
+			? getMcpUserServerInstructions(input.env.APP_DB, userId)
+			: null,
+		resolveMcpOAuthClientKind(input.env, input.callerContext.oauthClientId),
+	])
+	const base = buildMcpServerInstructions(overlay, kind)
 	const request = input.callerContext.request
 	const slug = request?.org.slug?.trim()
 	if (!slug || !request) return base

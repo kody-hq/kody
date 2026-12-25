@@ -14,6 +14,8 @@ import {
 	buildKodyAppIconUrl,
 	buildKodyCliInstallCommand,
 	buildKodyCliLoginCommand,
+	buildKodyCliSetupCommands,
+	collectOnboardingMcpSnippets,
 	buildMuseSettingsJson,
 	buildOpenClawMcpAddCommand,
 	buildOpenClawMcpJson,
@@ -34,6 +36,19 @@ import {
 } from './onboarding-mcp-clients.ts'
 
 const mcpServerUrl = defaultKodyMcpUrl
+
+test('CLI setup includes sign-in and skill install and is sent for highlighting', () => {
+	const command = buildKodyCliSetupCommands(mcpServerUrl)
+	expect(command.split('\n')).toEqual([
+		'npm install -g @kodycodes/cli',
+		'kody login --device',
+		'kody skill install',
+	])
+	expect(collectOnboardingMcpSnippets(mcpServerUrl)).toContainEqual({
+		code: command,
+		lang: 'sh',
+	})
+})
 
 test('onboarding MCP client builders emit the structured configs each host expects', () => {
 	const tabIds = mcpClientTabs.map((tab) => tab.id)

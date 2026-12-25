@@ -7,6 +7,7 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 	[
 		{ table: 'mcp_tasks', kind: 'scheduled_policy' },
 		{ table: 'mcp_tasks_revoked_grants', kind: 'scheduled_policy' },
+		{ table: 'mcp_cli_execute_nudge_claims', kind: 'scheduled_policy' },
 		{
 			table: 'oauth_org_access_lifecycle',
 			kind: 'durable_forever',

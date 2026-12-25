@@ -337,8 +337,8 @@ async function loadConnectionProfileBindings(
 	})
 }
 
-async function lookupClientBestEffort(
-	helpers: OAuthGrantListHelpers,
+export async function lookupClientBestEffort(
+	helpers: Pick<OAuthGrantListHelpers, 'lookupClient'>,
 	clientId: string,
 ): Promise<OAuthClientInfo | null> {
 	if (!helpers.lookupClient) return null

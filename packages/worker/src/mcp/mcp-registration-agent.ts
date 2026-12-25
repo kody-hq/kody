@@ -86,6 +86,7 @@ export function asMcpToolServer(server: McpServerV1 | McpServerV2) {
 
 export type McpRegistrationAgent = {
 	server: McpToolServer
+	lane?: 'stateful' | 'stateless'
 	getEnv(): Env
 	getCallerContext(): McpCallerContext
 	requireDomain(): string

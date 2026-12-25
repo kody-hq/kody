@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { loginWithDevice } from '../src/auth.js'
+import { runCli } from '../src/cli.js'
 import {
 	detectHeadlessLoginReason,
 	formatDeviceLoginNotice,
@@ -126,6 +128,83 @@ test('device login stops on denial and on expiry with a readable message', async
 				}),
 			pattern,
 		)
+	}
+})
+
+test('kody login only offers agent setup after successful interactive login', async (t) => {
+	const previousCi = process.env.CI
+	t.after(() => {
+		if (previousCi === undefined) delete process.env.CI
+		else process.env.CI = previousCi
+	})
+	const successfulToken = {
+		access_token: 'oauth-access',
+		token_type: 'bearer',
+		expires_in: 3600,
+	}
+	const { fetchFn } = deviceServer([
+		successfulToken,
+		successfulToken,
+		successfulToken,
+		successfulToken,
+		successfulToken,
+		{ error: 'access_denied' },
+	])
+	t.mock.method(globalThis, 'fetch', fetchFn)
+	for (const scenario of [
+		{ label: 'terminal', stdinTTY: true, stdoutTTY: true, prompt: true },
+		{ label: 'piped stdin', stdinTTY: false, stdoutTTY: true },
+		{ label: 'piped stdout', stdinTTY: true, stdoutTTY: false },
+		{ label: 'json', stdinTTY: true, stdoutTTY: true, json: true },
+		{ label: 'CI', stdinTTY: true, stdoutTTY: true, ci: true },
+		{ label: 'denied', stdinTTY: true, stdoutTTY: true, failure: true },
+	]) {
+		if (scenario.ci) process.env.CI = '1'
+		else delete process.env.CI
+		let output = ''
+		let error = ''
+		let reads = 0
+		const stdin = Object.assign(
+			new Readable({
+				read() {
+					reads++
+					this.push('\n')
+					this.push(null)
+				},
+			}),
+			{ isTTY: scenario.stdinTTY },
+		)
+		const code = await runCli(
+			[
+				'login',
+				'--device',
+				'--mcp-url',
+				`${origin}/mcp`,
+				'--api-url',
+				'https://api.device.test',
+				...(scenario.json ? ['--json'] : []),
+			],
+			{
+				stdin,
+				isTTY: scenario.stdoutTTY,
+				stdout: (text) => {
+					output += text
+				},
+				stderr: (text) => {
+					error += text
+				},
+			},
+		)
+		assert.equal(code, scenario.failure ? 1 : 0, `${scenario.label}: ${error}`)
+		assert.equal(reads, scenario.prompt ? 1 : 0, scenario.label)
+		if (scenario.prompt)
+			assert.match(output, /Logged in[\s\S]*Install the hosted kody-cli skill/)
+		else
+			assert.doesNotMatch(
+				output,
+				/Install the hosted kody-cli skill/,
+				scenario.label,
+			)
 	}
 })
 

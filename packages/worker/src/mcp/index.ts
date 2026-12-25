@@ -39,7 +39,6 @@ export type State = {
 	onboardingNoticeConversationIds?: Array<string>
 	onboardingNoticeLastShownAtMs?: number
 	rawFetchHostNudges?: RawFetchHostNudgeState
-	preferLocalExecuteNudgeConversationIds?: Array<string>
 }
 export type Props = McpServerProps
 
@@ -110,6 +109,7 @@ class MCPBase extends McpAgent<Env, State, Props> {
 			setState?: (state: State) => void
 		} = {
 			server: asMcpToolServer(this.server),
+			lane: 'stateful',
 			getEnv: () => self.getEnv(),
 			getCallerContext: () => self.getCallerContext(),
 			requireDomain: () => self.requireDomain(),

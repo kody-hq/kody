@@ -38,15 +38,15 @@ import {
 	hermesMcpGuideUrl,
 	hermesMcpLoginCommand,
 	hermesMcpTokensPath,
-	buildKodyCliLoginCommand,
+	buildKodyCliSetupCommands,
 	instinctSiteUrl,
-	kodyCliGlobalInstallCommand,
 	kodyAppIconFilename,
 	kodyBotTemplateLabel,
 	kodyBotTemplateSummary,
 	kodyBotTemplateUrl,
 	kodyCursorAddPluginCommand,
 	kodyCursorMarketplaceUrl,
+	mcpClientById,
 	type McpClientKind,
 	type OnboardingAgentSurface,
 	museMcpGuideUrl,
@@ -207,6 +207,34 @@ function CodexCliMcpServer(props: {
 }
 
 export function renderPanelContent(
+	kind: McpClientKind,
+	mcpServerUrl: string,
+	highlights?: Record<string, HighlightedCode>,
+	surface: OnboardingAgentSurface = 'desktop',
+) {
+	const mcp = renderMcpSetup(kind, mcpServerUrl, highlights, surface)
+	if (
+		mcpClientById(kind).isNonCodingAgent ||
+		kind === 'other' ||
+		kind === 'instinct'
+	)
+		return mcp
+	return (
+		<>
+			{mcp}
+			<CopyCardDetails
+				highlights={highlights}
+				summaryLead="Set up local execution with the Kody CLI"
+				label="Kody CLI setup (Node 22.19+)"
+				value={buildKodyCliSetupCommands(mcpServerUrl)}
+				copyLabel="Copy CLI setup commands"
+				lang="sh"
+			/>
+		</>
+	)
+}
+
+function renderMcpSetup(
 	kind: McpClientKind,
 	mcpServerUrl: string,
 	highlights?: Record<string, HighlightedCode>,
@@ -648,7 +676,7 @@ export function renderPanelContent(
 					<ConnectCopyCard
 						highlights={highlights}
 						label="Kody CLI"
-						value={`${kodyCliGlobalInstallCommand}\n${buildKodyCliLoginCommand(mcpServerUrl)}`}
+						value={buildKodyCliSetupCommands(mcpServerUrl)}
 						copyLabel="Copy commands"
 						lang="sh"
 					/>

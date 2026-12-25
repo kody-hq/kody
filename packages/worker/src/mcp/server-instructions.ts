@@ -1,17 +1,21 @@
-import { preferLocalCliExecuteGuidance } from '#mcp/instructions/prefer-local-cli-execute-guidance.ts'
+import {
+	cliExecuteGuidanceForMcpClient,
+	mcpClientCliSupport,
+} from '#universal/prefer-local-cli-execute.ts'
+import type { McpClientKind } from '#universal/onboarding-mcp-clients.ts'
 import { mcpServerInstructionsClientHeadLimitChars } from '#mcp/mcp-user-server-instruction-limits.ts'
 
 /**
  * Neutral always-on MCP server instructions. Kept short so clients that
  * truncate the head (often ~2048 characters) still see how to use search /
- * execute. No prefer-over-host wording — package lifecycle and host-vs-Kody
- * guidance belong in skills / guides, not this stub.
- *
- * Copy is Kent-locked; change only with an explicit server-instructions update.
- * Prefer-local guidance is {@link preferLocalCliExecuteGuidance} (shared with
- * execute + api tool descriptions).
+ * execute. Package lifecycle guidance belongs in skills and guides.
  */
-export const baseMcpServerInstructions = `Kody is Your agents' cloud: a software platform of primitives for individuals and teams including:
+function mcpServerInstructionStub(kind?: McpClientKind | null) {
+	const guide =
+		mcpClientCliSupport(kind) === 'web-only'
+			? ''
+			: '\n\nLearn more with `search({ entity: "guide:local_execute" })`.'
+	return `Kody is Your agents' cloud: a software platform of primitives for individuals and teams including:
 
 - memory
 - credentials
@@ -20,9 +24,10 @@ export const baseMcpServerInstructions = `Kody is Your agents' cloud: a software
 - triggers
 - apps
 
-${preferLocalCliExecuteGuidance}
+${cliExecuteGuidanceForMcpClient(kind)}${guide}`
+}
 
-Learn more with \`search({ entity: "guide:local_execute" })\`.`
+export const baseMcpServerInstructions = mcpServerInstructionStub()
 
 /** Soft budget for the always-on stub (excluding user overlay). Kent-locked ~300–600. */
 export const maxBaseMcpServerInstructionsChars = 600
@@ -44,9 +49,10 @@ ${trimmed}`
 
 export function buildMcpServerInstructions(
 	userOverlay?: string | null | undefined,
+	kind?: McpClientKind | null,
 ): string {
 	return appendUserMcpServerInstructionOverlay(
-		baseMcpServerInstructions,
+		mcpServerInstructionStub(kind),
 		userOverlay,
 	)
 }

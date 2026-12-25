@@ -896,6 +896,27 @@ async function dispatch(
 						}
 					: {}
 			const loginApiUrl = destination.apiUrl
+			const finishLogin = async (
+				result: Parameters<typeof formatLoginSuccess>[0],
+			) => {
+				write(formatLoginSuccess(result))
+				write(supersedeStoredApiTokenAfterLogin(loginApiUrl))
+				const input = stdin ?? process.stdin
+				if (
+					!addAccount &&
+					!parsed.values.desktop &&
+					!json &&
+					!process.env.CI &&
+					'isTTY' in input &&
+					input.isTTY === true &&
+					(stdoutIsTTY ?? process.stdout.isTTY) === true
+				) {
+					const { offerLoginAgentSetup } =
+						await import('./login-agent-setup.js')
+					await offerLoginAgentSetup({ stdin: input, write, writeErr })
+				}
+				return 0
+			}
 			if (parsed.values.device === true) {
 				const result = await loginWithDevice({
 					mcpUrl,
@@ -904,9 +925,7 @@ async function dispatch(
 					...(orgFlagOnly ? { org: orgFlagOnly } : {}),
 					onDeviceCode: (prompt) => write(formatDeviceLoginNotice(prompt)),
 				})
-				write(formatLoginSuccess(result))
-				write(supersedeStoredApiTokenAfterLogin(loginApiUrl))
-				return 0
+				return await finishLogin(result)
 			}
 			const headlessReason = openBrowser ? detectHeadlessLoginReason() : null
 			if (headlessReason) write(formatDeviceLoginSuggestion(headlessReason))
@@ -932,9 +951,7 @@ async function dispatch(
 					if (!opened) write(loginBrowserOpenFailedNotice)
 				},
 			})
-			write(formatLoginSuccess(result))
-			write(supersedeStoredApiTokenAfterLogin(loginApiUrl))
-			return 0
+			return await finishLogin(result)
 		}
 		case 'logout': {
 			const apiUrl = destination.apiUrl
@@ -2788,13 +2805,12 @@ async function dispatch(
 			if (action !== 'install') {
 				throw new Error('Usage: kody skill install [--project]')
 			}
-			const { installSkill } = await import('./skill.js')
+			const { formatSkillInstallResult, installSkill } =
+				await import('./skill.js')
 			const targets = await installSkill({
 				project: parsed.values.project === true,
 			})
-			write(
-				`Installed the Kody skill to:\n${targets.map((target) => `- ${target.host}: ${target.path}`).join('\n')}\n`,
-			)
+			write(formatSkillInstallResult(targets))
 			return 0
 		}
 		default: {

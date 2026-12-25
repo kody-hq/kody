@@ -1,103 +1,97 @@
-import { expect, test } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { expect, test, vi } from 'vitest'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { preferLocalExecuteNudgeWarning } from '#universal/prefer-local-cli-execute.ts'
-import {
-	applyPreferLocalExecuteNudge,
-	dailyFreshWorkersFromClaim,
-	isKnownWebOnlyMcpClient,
-	maxPreferLocalExecuteNudgeConversations,
-	preferLocalExecuteFreshCodeThreshold,
-	shouldTipPreferLocalExecuteNudge,
-} from '#mcp/prefer-local-execute-nudge.ts'
-import { userEntitlementApproachingThreshold } from '#worker/entitlements/user-entitlement-warning-emails.ts'
+import { claimPreferLocalExecuteNudge } from './prefer-local-execute-nudge.ts'
 
-test('fresh-code threshold tips at N new workers today', () => {
-	expect(
-		shouldTipPreferLocalExecuteNudge({
-			dailyFreshWorkers: preferLocalExecuteFreshCodeThreshold - 1,
-			monthlyUniqueWorkerDays: null,
-			monthlyInclude: null,
+function setup(clientName: string, db: DatabaseSync) {
+	const env = {
+		APP_DB: createD1FromSqlite(db),
+		OAUTH_PROVIDER: { lookupClient: async () => ({ clientName }) },
+	} as unknown as Env
+	return {
+		env,
+		callerContext: createMcpCallerContext({
+			baseUrl: 'https://example.com',
+			source: { kind: 'mcp-oauth' },
+			oauthClientId: `claim-${clientName}`,
+			user: {
+				userId: personIdFromStored('user-example'),
+				email: 'example@example.com',
+				displayName: 'Example',
+			},
 		}),
-	).toBe(false)
-	expect(
-		shouldTipPreferLocalExecuteNudge({
-			dailyFreshWorkers: preferLocalExecuteFreshCodeThreshold,
-			monthlyUniqueWorkerDays: null,
-			monthlyInclude: null,
-		}),
-	).toBe(true)
-})
-
-test('monthly include tips at the approaching threshold', () => {
-	const include = 350
-	const below = Math.floor(include * userEntitlementApproachingThreshold) - 1
-	const atOrAbove = Math.ceil(include * userEntitlementApproachingThreshold)
-	expect(
-		shouldTipPreferLocalExecuteNudge({
-			dailyFreshWorkers: 1,
-			monthlyUniqueWorkerDays: below,
-			monthlyInclude: include,
-		}),
-	).toBe(false)
-	expect(
-		shouldTipPreferLocalExecuteNudge({
-			dailyFreshWorkers: 1,
-			monthlyUniqueWorkerDays: atOrAbove,
-			monthlyInclude: include,
-		}),
-	).toBe(true)
-})
-
-test('dailyFreshWorkersFromClaim requires a minted worker', () => {
-	expect(dailyFreshWorkersFromClaim(null)).toBeNull()
-	expect(dailyFreshWorkersFromClaim({ created: false, used: 12 })).toBeNull()
-	expect(dailyFreshWorkersFromClaim({ created: true, used: 12 })).toBe(12)
-})
-
-test('known web-only OAuth clients are skipped', () => {
-	expect(isKnownWebOnlyMcpClient('https://chatgpt.com/connector.json')).toBe(
-		true,
-	)
-	expect(isKnownWebOnlyMcpClient('https://claude.ai/connector.json')).toBe(true)
-	expect(isKnownWebOnlyMcpClient('https://grok.com/connector.json')).toBe(true)
-	expect(isKnownWebOnlyMcpClient('https://cursor.com/mcp')).toBe(false)
-	expect(isKnownWebOnlyMcpClient(null)).toBe(false)
-	expect(isKnownWebOnlyMcpClient('unknown-client-id')).toBe(false)
-})
-
-test('prefer-local nudge fires once per conversation and evicts FIFO', () => {
-	const first = applyPreferLocalExecuteNudge({
-		state: null,
-		conversationId: 'conv-a',
-		shouldTip: true,
-	})
-	expect(first.nudges).toEqual([preferLocalExecuteNudgeWarning])
-	expect(first.state.conversationIds).toEqual(['conv-a'])
-
-	const repeat = applyPreferLocalExecuteNudge({
-		state: first.state,
-		conversationId: 'conv-a',
-		shouldTip: true,
-	})
-	expect(repeat.nudges).toEqual([])
-
-	const skipped = applyPreferLocalExecuteNudge({
-		state: first.state,
-		conversationId: 'conv-b',
-		shouldTip: false,
-	})
-	expect(skipped.nudges).toEqual([])
-	expect(skipped.state.conversationIds).toEqual(['conv-a'])
-
-	let state = first.state
-	for (let i = 0; i < maxPreferLocalExecuteNudgeConversations + 5; i++) {
-		state = applyPreferLocalExecuteNudge({
-			state,
-			conversationId: `conv-${i}`,
-			shouldTip: true,
-		}).state
+		conversationId: 'conversation',
+		callerSuppliedConversationId: true,
+		durationMs: 1,
 	}
-	expect(state.conversationIds).toHaveLength(
-		maxPreferLocalExecuteNudgeConversations,
+}
+
+test.each(['stateful', 'stateless'] as const)(
+	'dedupes across requests and lanes, starting in %s',
+	async (lane) => {
+		using db = new DatabaseSync(':memory:')
+		db.exec(
+			readFileSync(
+				new URL(
+					'../../migrations/0488-mcp-cli-execute-nudge-claims.sql',
+					import.meta.url,
+				),
+				'utf8',
+			),
+		)
+		using info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		const input = setup('Grok Bot', db)
+		const duplicateLane = lane === 'stateful' ? 'stateless' : 'stateful'
+		expect(await claimPreferLocalExecuteNudge({ ...input, lane })).toBe(
+			preferLocalExecuteNudgeWarning,
+		)
+		expect(await claimPreferLocalExecuteNudge({ ...input, lane })).toBeNull()
+		expect(
+			await claimPreferLocalExecuteNudge({
+				...setup('Grok Bot', db),
+				lane: duplicateLane,
+			}),
+		).toBeNull()
+		expect(
+			await claimPreferLocalExecuteNudge({
+				...input,
+				lane,
+				conversationId: ' ',
+			}),
+		).toBeNull()
+		expect(info).toHaveBeenCalledTimes(1)
+		expect(info.mock.calls[0]?.[0]).toBe('mcp-event')
+		expect(JSON.parse(String(info.mock.calls[0]?.[1]))).toMatchObject({
+			message: 'cli-execute-nudge-delivered',
+			context: { mcpClientKind: 'grok-bot', lane },
+		})
+		expect(
+			await claimPreferLocalExecuteNudge({
+				...input,
+				lane,
+				conversationId: 'new',
+			}),
+		).toBe(preferLocalExecuteNudgeWarning)
+	},
+)
+
+test('skips dynamically registered web and unknown clients, and fails open on storage errors', async () => {
+	using db = new DatabaseSync(':memory:')
+	using info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	for (const clientName of ['ChatGPT', 'Example Client', 'Claude Code']) {
+		expect(
+			await claimPreferLocalExecuteNudge({
+				...setup(clientName, db),
+				lane: 'stateless',
+			}),
+		).toBeNull()
+	}
+	expect(info).toHaveBeenCalledTimes(1)
+	expect(info.mock.calls[0]?.[0]).toContain(
+		'"label":"mcp-cli-execute-nudge-claim"',
 	)
-	expect(state.conversationIds[0]).toBe('conv-5')
 })

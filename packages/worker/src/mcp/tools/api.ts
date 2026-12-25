@@ -6,7 +6,11 @@ import {
 	formatLimitedExecutionOutput,
 	limitExecutionResultValue,
 } from '#mcp/executor.ts'
-import { preferLocalCliExecuteGuidance } from '#mcp/instructions/prefer-local-cli-execute-guidance.ts'
+import { resolveMcpOAuthClientKind } from '#mcp/oauth-client-kind.ts'
+import {
+	cliExecuteGuidanceForMcpClient,
+	mcpClientCliSupport,
+} from '#universal/prefer-local-cli-execute.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import { callerContextFields, logMcpEvent } from '#mcp/observability.ts'
 import {
@@ -34,10 +38,10 @@ const apiToolDescription = [
 	'- `params`: one flat object with path, query and body fields together.',
 	'',
 	'Use `execute` instead when you need to compose several calls, transform results, fetch external URLs, or call an execute-only capability.',
-	'',
-	preferLocalCliExecuteGuidance,
-	"On MCP, call `cliCredentialBootstrap` without params. Run its `cli_command` to redeem the one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli@latest execute --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login`, then `kody execute`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
 ].join('\n')
+
+const apiCliBootstrapDescription =
+	"On MCP, call `cliCredentialBootstrap` without params. Run its `cli_command` to redeem the one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli@latest execute --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login`, then `kody execute`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api."
 
 const apiToolAnnotations = {
 	readOnlyHint: false,
@@ -76,12 +80,17 @@ export const apiToolOutputSchema = {
 /** Register the MCP `api` tool for signed-in callers. */
 export async function registerApiTool(agent: McpRegistrationAgent) {
 	const env = agent.getEnv()
-	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
+	const caller = agent.getCallerContext()
+	const kind = await resolveMcpOAuthClientKind(env, caller.oauthClientId)
+	const icons = buildKodyToolIcons(caller.baseUrl)
 	agent.server.registerTool(
 		'api',
 		{
 			title: 'Kody API',
-			description: apiToolDescription,
+			description:
+				mcpClientCliSupport(kind) === 'web-only'
+					? apiToolDescription
+					: `${apiToolDescription}\n\n${cliExecuteGuidanceForMcpClient(kind)}\n${apiCliBootstrapDescription}`,
 			inputSchema: {
 				org: mcpWorkspaceField,
 				operationId: z
@@ -119,6 +128,9 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 				baseUrl: fields.baseUrl,
 				hasUser: fields.hasUser,
 				...(fields.userId ? { userId: fields.userId } : {}),
+				...(operationId === 'cliCredentialBootstrap' && {
+					context: { mcpClientKind: kind ?? 'unknown', lane: agent.lane },
+				}),
 			}
 			try {
 				const user = callerContext.user

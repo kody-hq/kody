@@ -1,4 +1,6 @@
 import type * as ObservabilityModule from '#mcp/observability.ts'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -43,6 +45,8 @@ import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
 import { testExecuteTasks } from './execute-task-test-cases.ts'
 import { testExecuteFollowEvidence } from './execute-follow-evidence.test-support.ts'
+import { preferLocalExecuteNudgeWarning } from '#universal/prefer-local-cli-execute.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof AuthorizationModule>()),
@@ -351,6 +355,7 @@ type ExecuteHandler = (
 
 type CallerContext = {
 	baseUrl: string
+	oauthClientId?: string
 	user: null | {
 		userId: string
 		email?: string
@@ -365,12 +370,14 @@ type CallerContext = {
 async function getExecuteRegistration(
 	callerContext: CallerContext = { baseUrl: 'https://example.com', user: null },
 	agentExtras: {
+		lane?: 'stateful' | 'stateless'
 		state?: Record<string, unknown>
 		setState?: (state: Record<string, unknown>) => void
 		waitUntil?: (promise: Promise<unknown>) => void
 		detachedWorkLimitMs?: number
 		startExecuteTask?: StartExecuteTask
 	} = {},
+	env: unknown = stubEnv,
 ) {
 	vi.clearAllMocks()
 	mockModule.resolveCallerFeatureFlags.mockResolvedValue({
@@ -392,7 +399,7 @@ async function getExecuteRegistration(
 
 	await registerExecuteTool({
 		server: { registerTool } as never,
-		getEnv: vi.fn(() => stubEnv),
+		getEnv: vi.fn(() => env),
 		getCallerContext: vi.fn(() => resolvedCallerContext),
 		requireDomain: vi.fn(),
 		getLoopbackExports: vi.fn(),
@@ -452,6 +459,87 @@ const cloudRanOn = {
 	workerUnits: 0,
 }
 const cloudLine = { type: 'text', text: 'Ran on Kody cloud, 0 worker units.' }
+
+test('first hosted MCP execute attaches the CLI tip even when sandbox code fails', async () => {
+	const handler = await getExecuteHandler(
+		{
+			baseUrl: 'https://example.com',
+			oauthClientId: 'https://cursor.com/mcp',
+			user: { userId: 'cli-nudge-test-user' },
+		},
+		{ lane: 'stateless' },
+	)
+	moduleThrows(new Error('module failed'))
+	const result = await handler({ code: okCode })
+	expect(result.isError).toBe(true)
+	expect(result.structuredContent['warnings']).toContain(
+		preferLocalExecuteNudgeWarning,
+	)
+	expect(result.content).toContainEqual({
+		type: 'text',
+		text: preferLocalExecuteNudgeWarning,
+	})
+	expect(observabilityMock.logMcpEvent).toHaveBeenCalledWith(
+		expect.objectContaining({
+			message: 'cli-execute-nudge-delivered',
+			context: { mcpClientKind: 'cursor', lane: 'stateless' },
+		}),
+	)
+})
+
+test('hosted executes without an ID share a daily CLI hint claim', async () => {
+	using db = new DatabaseSync(':memory:')
+	db.exec(
+		readFileSync(
+			new URL(
+				'../../../migrations/0488-mcp-cli-execute-nudge-claims.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
+	const claimsDb = createD1FromSqlite(db)
+	const env = {
+		...stubEnv,
+		APP_DB: {
+			prepare(sql: string) {
+				return sql.includes('mcp_cli_execute_nudge_claims')
+					? claimsDb.prepare(sql)
+					: stubEnv.APP_DB.prepare()
+			},
+		},
+	}
+	const caller = {
+		baseUrl: 'https://example.com',
+		oauthClientId: 'https://cursor.com/mcp',
+		user: { userId: 'cli-nudge-daily-test-user' },
+	}
+	const handler = await getExecuteHandler(caller, { lane: 'stateless' }, env)
+	const run = async (conversationId?: string) => {
+		moduleReturns({ ok: true })
+		return await handler({ code: okCode, conversationId })
+	}
+	const first = await run()
+	const second = await run()
+	const firstId = first.structuredContent['conversationId']
+	expect(typeof firstId).toBe('string')
+	expect(second.structuredContent['conversationId']).not.toBe(firstId)
+	const echoed = await run(String(firstId))
+	const hint = { type: 'text', text: preferLocalExecuteNudgeWarning }
+	expect(first.content).toContainEqual(hint)
+	expect(second.content).not.toContainEqual(hint)
+	expect(echoed.content).not.toContainEqual(hint)
+	expect(
+		db
+			.prepare('SELECT conversation_id FROM mcp_cli_execute_nudge_claims')
+			.all(),
+	).toEqual([{ conversation_id: firstId }])
+	expect(
+		observabilityMock.logMcpEvent.mock.calls.filter(
+			([event]) => event.message === 'cli-execute-nudge-delivered',
+		),
+	).toHaveLength(1)
+})
 
 test('execute tool serializes successes and errors, binds no packages helper tools, and truncates oversized returns', async () => {
 	const handler = await getExecuteHandler()

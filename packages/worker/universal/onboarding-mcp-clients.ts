@@ -52,7 +52,7 @@ export const mcpClientTabs = [
 	{ id: 'claude-desktop', label: 'Claude Desktop', isNonCodingAgent: true },
 	{ id: 'grok', label: 'Grok.com', isNonCodingAgent: true },
 	{ id: 'grok-cli', label: 'Grok CLI', isNonCodingAgent: false },
-	{ id: 'grok-bot', label: 'Grok Bot', isNonCodingAgent: true },
+	{ id: 'grok-bot', label: 'Grok Bot', isNonCodingAgent: false },
 	{ id: 'claude-code', label: 'Claude Code', isNonCodingAgent: false },
 	{ id: 'opencode', label: 'OpenCode', isNonCodingAgent: false },
 	{ id: 'copilot', label: 'Copilot', isNonCodingAgent: false },
@@ -660,6 +660,14 @@ export function buildKodyCliLoginCommand(mcpServerUrl: string) {
 	return orgScopedKodyCommand(command, orgSlug)
 }
 
+export function buildKodyCliSetupCommands(mcpServerUrl: string) {
+	return [
+		kodyCliGlobalInstallCommand,
+		buildKodyCliLoginCommand(mcpServerUrl),
+		'kody skill install',
+	].join('\n')
+}
+
 function normalizeMcpUrl(mcpServerUrl: string) {
 	return mcpServerUrl.replace(/\/+$/u, '')
 }
@@ -882,6 +890,7 @@ export function collectOnboardingMcpSnippets(mcpServerUrl: string) {
 		{ code: buildKodyAppIconUrl(mcpServerUrl) },
 		{ code: kodyCursorAddPluginCommand },
 		{ code: grokBotInstallUrl },
+		{ code: buildKodyCliSetupCommands(mcpServerUrl), lang: 'sh' },
 		{ code: buildCodexMcpAddCommand(mcpServerUrl), lang: 'sh' },
 		{ code: buildCodexMcpToml(mcpServerUrl), lang: 'toml' },
 		{ code: buildGrokCliAddCommand(mcpServerUrl), lang: 'sh' },
