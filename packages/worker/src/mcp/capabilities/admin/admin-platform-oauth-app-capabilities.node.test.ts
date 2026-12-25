@@ -195,6 +195,89 @@ test('enabling a confidential app without a client secret is an McpCallerError w
 	])
 })
 
+test('admin-only token options survive partial updates and a rename and clear explicitly', async () => {
+	const { ctx } = createHarness()
+	const tokenOptions = {
+		jsonBody: true,
+		refresh: { path: '/oauth/refresh', omitGrantType: true },
+		revocation: {
+			path: '/oauth/revoke',
+			clientAuth: 'basic',
+			token: 'refresh-only',
+		},
+	} as const
+	const save = adminPlatformOauthAppSaveCapability.handler
+	const saved = await save({ ...saveInput, tokenOptions }, ctx)
+	expect(saved.app.tokenOptions).toEqual(tokenOptions)
+	const retained = await save(
+		{ ...saveInput, clientSecret: undefined, newSlug: 'renamed' },
+		ctx,
+	)
+	expect(retained.app.tokenOptions).toEqual(tokenOptions)
+	const list = await adminPlatformOauthAppListCapability.handler({}, ctx)
+	expect(list.apps[0]?.tokenOptions).toEqual(tokenOptions)
+	const cleared = await save(
+		{
+			...saveInput,
+			slug: 'renamed',
+			clientSecret: undefined,
+			tokenOptions: null,
+		},
+		ctx,
+	)
+	expect(cleared.app.tokenOptions).toBeNull()
+})
+
+test.each([
+	'https://other.example/revoke',
+	'//other.example',
+	'/../revoke',
+	'/a/./revoke',
+	'/%2fother',
+	'/a?key=value',
+	'/test#frag',
+	'/a\\b',
+	'relative',
+	'/a b',
+	'/a\nb',
+])('platform token options reject unsafe paths (%s)', async (path) => {
+	const { ctx } = createHarness()
+	await expect(
+		adminPlatformOauthAppSaveCapability.handler(
+			{ ...saveInput, tokenOptions: { refresh: { path } } },
+			ctx,
+		),
+	).rejects.toThrow(/absolute path on the token origin/i)
+	await expect(
+		adminPlatformOauthAppSaveCapability.handler(
+			{
+				...saveInput,
+				tokenOptions: {
+					revocation: { path, clientAuth: 'body', token: 'prefer-refresh' },
+				},
+			},
+			ctx,
+		),
+	).rejects.toThrow(/absolute path on the token origin/i)
+})
+
+test('token options reject nonconfidential clients and conflicting body encodings', async () => {
+	const { ctx } = createHarness()
+	const tokenOptions = { jsonBody: true }
+	await expect(
+		adminPlatformOauthAppSaveCapability.handler(
+			{ ...saveInput, flow: 'pkce', clientSecret: undefined, tokenOptions },
+			ctx,
+		),
+	).rejects.toThrow(/confidential/i)
+	await expect(
+		adminPlatformOauthAppSaveCapability.handler(
+			{ ...saveInput, tokenExchangeStyle: 'basic-form', tokenOptions },
+			ctx,
+		),
+	).rejects.toThrow(/exchange style/i)
+})
+
 test('adminPlatformOauthAppSave persists, lists, and clears authFailureDetection', async () => {
 	const { ctx } = createHarness()
 	const rule = {

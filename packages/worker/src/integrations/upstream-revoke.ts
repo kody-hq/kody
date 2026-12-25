@@ -1,4 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { oauthBasicAuthorization } from './oauth-token-exchange.ts'
+import { platformTokenEndpoint } from './platform-token-options.ts'
+import type { PlatformOauthApp } from './platform-apps.ts'
 /**
  * Upstream revocation for an OAuth connection being wiped (ADR 0068
  * amendment 2026-10-29). GitHub OAuth Apps revoke through
@@ -28,6 +31,14 @@ export type UpstreamRevokeApp = {
 }
 
 const revokeTimeoutMs = 10_000
+
+/** Only the operator can opt a confidential platform app into revocation. */
+function platformRevocationUrl(app: PlatformOauthApp) {
+	const path = app.tokenOptions?.revocation?.path
+	return app.flow === 'confidential' && path
+		? platformTokenEndpoint(app.tokenUrl, path)
+		: null
+}
 
 /** RFC 7009 revocation endpoints for token hosts that publish one. */
 const rfc7009RevocationUrls: Record<string, string> = {
@@ -87,6 +98,7 @@ async function revokeGithub(input: {
 
 async function revokeRfc7009(input: {
 	url: string
+	clientAuth?: 'basic' | 'body'
 	app: UpstreamRevokeApp
 	clientSecret: string | null
 	token: string
@@ -101,8 +113,15 @@ async function revokeRfc7009(input: {
 		'Content-Type': 'application/x-www-form-urlencoded',
 		Accept: 'application/json',
 	}
-	if (input.clientSecret) {
-		headers.Authorization = basicAuth(input.app.clientId, input.clientSecret)
+	if (input.clientAuth === 'body') {
+		if (!input.clientSecret) return { outcome: 'failed', status: null }
+		body.set('client_id', input.app.clientId)
+		body.set('client_secret', input.clientSecret)
+	} else if (input.clientSecret) {
+		headers.Authorization = oauthBasicAuthorization(
+			input.app.clientId,
+			input.clientSecret,
+		)
 	} else {
 		body.set('client_id', input.app.clientId)
 	}
@@ -113,6 +132,15 @@ async function revokeRfc7009(input: {
 		body,
 		signal: AbortSignal.timeout(revokeTimeoutMs),
 	})
+	// RFC 7009 confirms only that the submitted token is now invalid. It
+	// cannot establish whether any other tokens for the grant remain live.
+	if (input.clientAuth) {
+		await response.body?.cancel()
+		return {
+			outcome: response.status === 200 ? 'revoked' : 'failed',
+			status: response.status,
+		}
+	}
 	// RFC 7009 answers 200 for an invalid token; some providers send 400
 	// invalid_token instead. Other 400s (invalid_request, ...) left it live.
 	if (response.status === 400) {
@@ -132,6 +160,28 @@ async function revokeRfc7009(input: {
 	await response.body?.cancel()
 	if (response.ok) return { outcome: 'revoked', status: response.status }
 	return { outcome: 'failed', status: response.status }
+}
+
+export async function revokePlatformToken(input: {
+	app: PlatformOauthApp
+	clientSecret: string
+	token: string
+	tokenTypeHint: 'access_token' | 'refresh_token'
+}): Promise<UpstreamRevokeResult> {
+	const url = platformRevocationUrl(input.app)
+	const revocation = input.app.tokenOptions?.revocation
+	if (!url || !revocation) return { outcome: 'unsupported', status: null }
+	if (
+		revocation.token === 'refresh-only' &&
+		input.tokenTypeHint !== 'refresh_token'
+	)
+		return { outcome: 'failed', status: null }
+	return revokeRfc7009({
+		...input,
+		url,
+		clientAuth: revocation.clientAuth,
+		fetchImpl: fetch,
+	})
 }
 
 export async function revokeOauthTokensUpstream(input: {

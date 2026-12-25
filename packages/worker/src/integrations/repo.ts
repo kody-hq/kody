@@ -56,6 +56,7 @@ type JoinedIntegrationRow = NullablePrefixed<UserOauthAppRow, 'a_'> &
 	NullablePrefixed<PlatformOauthAppRow, 'p_'> & {
 		user_id: string
 		connection_id: string
+		oauth_grant_version: number
 		connection_name: string
 		app_slug: string | null
 		platform_app_slug: string | null
@@ -143,6 +144,7 @@ const joinedSelectColumns = `
 	p.flow AS p_flow,
 	p.use_pkce AS p_use_pkce,
 	p.token_exchange_style AS p_token_exchange_style,
+	p.token_options_json AS p_token_options_json,
 	p.scope_separator AS p_scope_separator,
 	p.extra_authorize_params_json AS p_extra_authorize_params_json,
 	p.allowed_scopes_json AS p_allowed_scopes_json,
@@ -156,6 +158,7 @@ const joinedSelectColumns = `
 	p.created_at AS p_created_at,
 	p.updated_at AS p_updated_at,
 	i.id AS connection_id,
+	i.oauth_grant_version,
 	i.name AS connection_name,
 	i.app_slug AS app_slug,
 	i.platform_app_slug AS platform_app_slug,
@@ -801,6 +804,88 @@ export async function deleteIntegrationConnection(input: {
 		integrationConnectionDeleteStatements(input),
 	)
 	return (results.at(-1)?.meta.changes ?? 0) > 0
+}
+
+/**
+ * Only explicit disconnects that require upstream revocation need token
+ * ciphertexts. Use the deleted row itself so a stale lookup cannot revoke
+ * a replacement connection, or remove its grants. Moves do not call this.
+ */
+export async function deletePlatformConnectionForRevoke(input: {
+	db: D1Database
+	userId: string
+	name: string
+	credentialId: string
+	platformAppSlug: string
+	grantVersion: number
+}) {
+	const grant = `FROM user_integrations
+		WHERE user_id = ? AND name = ? AND id = ? AND platform_app_slug = ?
+		AND app_slug IS NULL AND oauth_grant_version = ?${andLiveDeletedAtSql()}`
+	const grantBindings = [
+		input.userId,
+		input.name,
+		input.credentialId,
+		input.platformAppSlug,
+		input.grantVersion,
+	]
+	// Let a refresh already at the provider save its successor token first.
+	// The batch checks the lease again so another refresh cannot race the
+	// delete. A lost lease holder must not indefinitely block local removal.
+	const deadline = Date.now() + 32_000
+	let delayMs = 250
+	for (;;) {
+		const now = new Date()
+		const force = now.getTime() >= deadline
+		const row = force
+			? grant
+			: `${grant} AND (token_refresh_lease_id IS NULL
+			OR token_refresh_lease_expires_at IS NULL OR token_refresh_lease_expires_at <= ?)`
+		const bindings = force
+			? grantBindings
+			: [...grantBindings, now.toISOString()]
+		const results = await input.db.batch<{
+			access_token_encrypted: string | null
+			refresh_token_encrypted: string | null
+			refresh_pending: number
+		}>([
+			...credentialGrantCleanupStatements(input.db, {
+				ownerId: input.userId,
+				credentialIdSql: `SELECT id ${row}`,
+				credentialIdBindings: bindings,
+			}),
+			input.db
+				.prepare(
+					`DELETE ${row} RETURNING access_token_encrypted, refresh_token_encrypted,
+						token_refresh_lease_id IS NOT NULL AS refresh_pending`,
+				)
+				.bind(...bindings),
+		])
+		const removed = results.at(-1)?.results[0]
+		if (removed)
+			return {
+				accessTokenEncrypted: removed.access_token_encrypted,
+				refreshTokenEncrypted: removed.refresh_token_encrypted,
+				refreshPending: removed.refresh_pending === 1,
+			}
+		if (force) return null
+		// Poll only the lease while it is held. Reconnects change the grant
+		// version, so neither the wait nor cleanup can follow a replacement.
+		for (;;) {
+			const current = await input.db
+				.prepare(`SELECT token_refresh_lease_expires_at AS expires ${grant}`)
+				.bind(...grantBindings)
+				.first<{ expires: string | null }>()
+			if (!current) return null
+			const remaining =
+				Math.min(deadline, Date.parse(current.expires ?? '')) - Date.now()
+			if (!(remaining > 0)) break
+			await new Promise((resolve) =>
+				setTimeout(resolve, Math.min(delayMs, remaining)),
+			)
+			delayMs = Math.min(delayMs * 2, 2000)
+		}
+	}
 }
 
 type PendingIntegrationCredentialIdRequest = {
@@ -1621,6 +1706,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 	if (row.platform_app_slug != null && row.p_slug != null) {
 		return {
 			lane: 'platform',
+			grantVersion: row.oauth_grant_version,
 			app: mapPlatformOauthAppRow({
 				slug: row.p_slug,
 				provider: row.p_provider ?? row.p_slug,
@@ -1635,6 +1721,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 				flow: row.p_flow ?? 'pkce',
 				use_pkce: row.p_use_pkce,
 				token_exchange_style: row.p_token_exchange_style,
+				token_options_json: row.p_token_options_json,
 				scope_separator: row.p_scope_separator,
 				extra_authorize_params_json: row.p_extra_authorize_params_json ?? '{}',
 				allowed_scopes_json: row.p_allowed_scopes_json ?? '[]',

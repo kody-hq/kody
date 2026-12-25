@@ -12,7 +12,10 @@ import {
 	accountDisclosureCss,
 } from './account-management-components.tsx'
 import type { PackageAppOauthConsentLoaderData } from '#universal/loader-data.ts'
-import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
+import {
+	optionalCredentialConsentField,
+	packageAppOauthPaths,
+} from '#universal/package-app-oauth-paths.ts'
 import {
 	colors,
 	radius,
@@ -30,75 +33,33 @@ export function PackageAppOauthConsentPage({
 	const send = useServerFn(decidePackageAppOauthConsent)
 	const [busy, setBusy] = useState(false)
 	const [error, setError] = useState<string | null>(null)
-	const [selectedScopes, setSelectedScopes] = useState(
-		// Optional credential needs start unchecked; the visitor opts in.
-		() =>
-			new Set(
-				data.optionalScopes
-					.map(({ scope }) => scope)
-					.filter((scope) => !scope.startsWith('need:')),
-			),
-	)
-	const [selectedCredentialIds, setSelectedCredentialIds] = useState(
-		() =>
-			Object.fromEntries(
-				data.executorNeeds.flatMap((need) =>
-					need.recommendedCredentialId
-						? [[need.key, need.recommendedCredentialId]]
-						: [],
-				),
-			) as Record<string, string>,
-	)
-	const missingRequiredCredential = data.executorNeeds.some(
-		(need) =>
-			need.required &&
-			!need.credentials.some(
-				(credential) => credential.id === selectedCredentialIds[need.key],
-			),
-	)
-	const missingSelectedCredential = data.executorNeeds.some((need) => {
-		const isSelected = needIsAsked(need)
-		return (
-			isSelected &&
-			!need.credentials.some(
-				(credential) => credential.id === selectedCredentialIds[need.key],
-			)
-		)
-	})
-	function needIsAsked(need: (typeof data.executorNeeds)[number]) {
-		return (
-			need.required ||
-			selectedScopes.has(need.scope) ||
-			data.alreadyAllowedScopes.includes(need.scope)
-		)
+	// New optional credentials have a single opt-in control. A recommendation
+	// can preselect an account only for a required or previously granted need.
+	function isNewOptional(need: (typeof data.executorNeeds)[number]) {
+		return !need.required && !data.alreadyAllowedScopes.includes(need.scope)
 	}
-	const needIsMissing = (need: (typeof data.executorNeeds)[number]) =>
-		needIsAsked(need) &&
-		!need.credentials.some(
-			(credential) => credential.id === selectedCredentialIds[need.key],
-		)
-	async function submit(decision: 'approve' | 'deny') {
+	const scopeChoices = data.optionalScopes.filter(
+		({ scope }) => !data.executorNeeds.some((need) => need.scope === scope),
+	)
+	// A native required group blocks submission until the user picks an
+	// account, even before hydration. Disable Allow only for an empty group.
+	const blockedNeeds = data.executorNeeds.filter(
+		(need) => !isNewOptional(need) && need.credentials.length === 0,
+	)
+	const missingSelectedCredential = blockedNeeds.length > 0
+	const missingRequiredCredential = blockedNeeds.some((need) => need.required)
+	async function submit(decision: 'approve' | 'deny', form: HTMLFormElement) {
 		if (busy) return
 		setBusy(true)
 		setError(null)
 		try {
-			const credentialFields = Object.fromEntries(
-				data.executorNeeds.flatMap((need) => {
-					const selected = selectedCredentialIds[need.key]
-					return selected
-						? [[`credential_need:${encodeURIComponent(need.key)}`, selected]]
-						: []
-				}),
+			// Read the native controls, including choices made before hydration.
+			// The server function accepts a single string per field.
+			const values = new FormData(form)
+			const fields = Object.fromEntries(
+				Array.from(values, ([name, value]) => [name, String(value)]),
 			)
-			const fields = {
-				...data.hiddenFields,
-				...credentialFields,
-				selected_scopes: [
-					...data.requiredScopes,
-					...data.alreadyAllowedScopes,
-					...selectedScopes,
-				].join(' '),
-			}
+			fields.selected_scopes = values.getAll('selected_scopes').join(' ')
 			await send({ data: { fields, decision } })
 		} catch (failure) {
 			setError(
@@ -223,27 +184,19 @@ export function PackageAppOauthConsentPage({
 						</p>
 					) : null}
 					<div css={{ display: 'grid', gap: spacing.sm }}>
-						{data.optionalScopes.map(({ scope, label }) => (
+						{scopeChoices.map(({ scope, label }) => (
 							<label key={scope} css={{ display: 'flex', gap: spacing.sm }}>
 								<Checkbox
 									name="selected_scopes"
 									value={scope}
 									form="package-app-oauth-consent-form"
-									checked={selectedScopes.has(scope)}
-									onChange={(event) =>
-										setSelectedScopes((current) => {
-											const next = new Set(current)
-											if (event.currentTarget.checked) next.add(scope)
-											else next.delete(scope)
-											return next
-										})
-									}
+									defaultChecked={!scope.startsWith('need:')}
 								/>
 								<span>{label}</span>
 							</label>
 						))}
 					</div>
-					{data.optionalScopes.some(({ scope }) => scope === 'email') ? (
+					{scopeChoices.some(({ scope }) => scope === 'email') ? (
 						<p css={mutedCss}>
 							Email visibility does not grant permission to send email. If you
 							revoke email access later, this app must stop using your address.
@@ -251,15 +204,41 @@ export function PackageAppOauthConsentPage({
 					) : null}
 				</section>
 				{data.executorNeeds.map((need) => {
-					const selected = selectedCredentialIds[need.key]
-					const recommended = need.credentials.find(
-						(credential) => credential.id === need.recommendedCredentialId,
-					)
+					const optional = isNewOptional(need)
+					const field = optional
+						? optionalCredentialConsentField(need.key)
+						: `credential_need:${encodeURIComponent(need.key)}`
+					const recommended =
+						!optional &&
+						need.credentials.find(
+							(credential) => credential.id === need.recommendedCredentialId,
+						)
 					const otherCandidates = need.credentials.filter(
 						(credential) => credential.id !== need.recommendedCredentialId,
 					)
-					const missing = needIsMissing(need)
+					const missing = !optional && !recommended
 					const wanted = describeWantedCredential(need)
+					const option = (credential: (typeof need.credentials)[number]) => (
+						<label key={credential.id} css={credentialChoiceCss}>
+							<Radio
+								name={field}
+								value={credential.id}
+								form="package-app-oauth-consent-form"
+								defaultChecked={
+									!optional && need.recommendedCredentialId === credential.id
+								}
+								required={!optional}
+							/>
+							<span>
+								<strong>{credential.name}</strong>
+								<span css={mutedCss}>
+									{credential.teamSlug ? ` in ${credential.teamSlug}.` : null}{' '}
+									Used by {credential.usedByApps}{' '}
+									{credential.usedByApps === 1 ? 'app' : 'apps'}
+								</span>
+							</span>
+						</label>
+					)
 					return (
 						<section
 							key={need.key}
@@ -273,7 +252,11 @@ export function PackageAppOauthConsentPage({
 							</h2>
 							<p css={mutedCss}>{need.description}</p>
 							<p css={mutedCss}>Needs {wanted}.</p>
-							{missing ? (
+							{missing && need.credentials.length > 0 ? (
+								<p css={mutedCss}>
+									Choose the account you want to share with this app.
+								</p>
+							) : missing ? (
 								<p
 									role="status"
 									data-testid={`package-app-oauth-need-missing-${need.key}`}
@@ -281,71 +264,38 @@ export function PackageAppOauthConsentPage({
 								>
 									{need.required
 										? `Required: create ${wanted} to allow this app. Allow stays off until you choose one.`
-										: `Choose ${wanted} or turn off this optional permission to continue.`}
+										: `Create ${wanted} to continue with the permission you already allowed.`}
 								</p>
 							) : null}
-							{recommended ? (
+							{optional && need.credentials.length > 0 ? (
 								<label css={credentialChoiceCss}>
 									<Radio
-										name={`credential_need:${encodeURIComponent(need.key)}`}
-										value={recommended.id}
+										name={field}
+										value=""
 										form="package-app-oauth-consent-form"
-										checked={selected === recommended.id}
-										onChange={() =>
-											setSelectedCredentialIds((current) => ({
-												...current,
-												[need.key]: recommended.id,
-											}))
-										}
+										defaultChecked
 									/>
-									<span>
-										<strong>{recommended.name}</strong>
-										<span css={mutedCss}>
-											{recommended.teamSlug
-												? ` in ${recommended.teamSlug}.`
-												: null}{' '}
-											Used by {recommended.usedByApps} apps
-										</span>
-									</span>
+									<span>Do not share an account</span>
 								</label>
+							) : null}
+							{recommended ? (
+								<>
+									{option(recommended)}
+									{otherCandidates.length > 0 ? (
+										<details css={alternatesCss}>
+											<summary>Choose another credential</summary>
+											{otherCandidates.map(option)}
+										</details>
+									) : null}
+								</>
+							) : need.credentials.length ? (
+								need.credentials.map(option)
 							) : (
 								<p css={mutedCss}>
 									No {need.provider} credential yet. Credentials without this
 									provider are not listed.
 								</p>
 							)}
-							{otherCandidates.length > 0 ? (
-								// A native disclosure so the alternates work without page
-								// JavaScript too.
-								<details css={alternatesCss}>
-									<summary>Choose another credential</summary>
-									{otherCandidates.map((credential) => (
-										<label key={credential.id} css={credentialChoiceCss}>
-											<Radio
-												name={`credential_need:${encodeURIComponent(need.key)}`}
-												value={credential.id}
-												form="package-app-oauth-consent-form"
-												checked={selected === credential.id}
-												onChange={() =>
-													setSelectedCredentialIds((current) => ({
-														...current,
-														[need.key]: credential.id,
-													}))
-												}
-											/>
-											<span>
-												<strong>{credential.name}</strong>
-												<span css={mutedCss}>
-													{credential.teamSlug
-														? ` in ${credential.teamSlug}.`
-														: null}{' '}
-													Used by {credential.usedByApps} apps
-												</span>
-											</span>
-										</label>
-									))}
-								</details>
-							) : null}
 							<p css={mutedCss}>
 								<a
 									href={need.createUrl}
@@ -383,7 +333,7 @@ export function PackageAppOauthConsentPage({
 							event.nativeEvent as SubmitEvent
 						).submitter?.getAttribute('value')
 						if (decision === 'approve' || decision === 'deny')
-							void submit(decision)
+							void submit(decision, event.currentTarget)
 					}}
 					css={accountActionsCss}
 				>
@@ -421,6 +371,7 @@ export function PackageAppOauthConsentPage({
 						type="submit"
 						name="decision"
 						value="deny"
+						formNoValidate
 						data-testid="package-app-oauth-deny"
 						variant="secondary"
 					>
@@ -443,7 +394,7 @@ export function PackageAppOauthConsentPage({
 					<p id="package-app-oauth-allow-blocked" css={mutedCss}>
 						{missingRequiredCredential
 							? 'Allow is off until every required credential is chosen.'
-							: 'Allow is off until each selected optional permission has a credential.'}
+							: 'Allow is off until you reconnect the account for the permission you already allowed.'}
 					</p>
 				) : null}
 				{error ? (

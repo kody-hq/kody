@@ -123,6 +123,14 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	await expect(viewer).toHaveCSS('height', '440px')
 	await expect(viewer.getByText('2 / 2')).toBeVisible()
 	const zoom = viewer.getByRole('button', { name: 'Zoom in' })
+	const counter = viewer.getByText('2 / 2')
+	const next = viewer.getByRole('button', { name: 'Next' })
+	await expect(counter).toHaveCSS('opacity', '0')
+	await expect(next).toHaveCSS('pointer-events', 'none')
+	await expect(zoom).toHaveCSS('pointer-events', 'none')
+	const image = viewer.getByRole('img', { name: 'kody-app-icon.png' })
+	await image.tap()
+	await expect(counter).toHaveCSS('opacity', '1')
 	await zoom.tap()
 	await expect(viewer.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
 	await viewer.getByRole('button', { name: 'Zoom out' }).tap()
@@ -164,6 +172,9 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 		x: bounds.x + bounds.width * fraction,
 		y: bounds.y + bounds.height / 3,
 	})
+	const center = point(0.5)
+	await page.touchscreen.tap(center.x, center.y)
+	await expect(next).toHaveCSS('opacity', '0')
 	const touch = await page.context().newCDPSession(page)
 	await touch.send('Input.dispatchTouchEvent', {
 		type: 'touchStart',
@@ -192,6 +203,9 @@ test('a mobile conversation plays private clips on demand and keeps shortcuts lo
 	await expect(
 		viewer.getByRole('img', { name: 'kody-app-icon.png' }),
 	).toBeInViewport({ ratio: 1 })
+	await expect(counter).toHaveCSS('opacity', '0')
+	await image.tap()
+	await expect(counter).toHaveCSS('opacity', '1')
 	await viewer.getByRole('button', { name: 'Close', exact: true }).tap()
 	await expect(viewer).toBeHidden()
 

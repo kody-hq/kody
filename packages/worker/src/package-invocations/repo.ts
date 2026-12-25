@@ -12,11 +12,14 @@ import {
  * those invocations get the existing `idempotency_response_unavailable`
  * outcome instead of a replay.
  */
+import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
+
 export const maxStoredInvocationResponseJsonBytes = maxRestorableTextColumnBytes
 
 export type PackageInvocationStoredResponse = {
 	status: number
 	body: Record<string, unknown>
+	executionContext?: ExecutionContextRunMetadata
 }
 
 /**
@@ -29,6 +32,9 @@ export function boundedResponseJson(
 	const responseJson = JSON.stringify({
 		status: response.status,
 		body: response.body,
+		...(response.executionContext
+			? { executionContext: response.executionContext }
+			: {}),
 	})
 	if (utf8ByteLength(responseJson) > maxStoredInvocationResponseJsonBytes) {
 		return null
@@ -82,9 +88,17 @@ export function parseStoredResponse(
 		) {
 			return null
 		}
+		const executionContext = record['executionContext']
 		return {
 			status,
 			body: body as Record<string, unknown>,
+			...(executionContext &&
+			typeof executionContext === 'object' &&
+			!Array.isArray(executionContext)
+				? {
+						executionContext: executionContext as ExecutionContextRunMetadata,
+					}
+				: {}),
 		}
 	} catch {
 		return null

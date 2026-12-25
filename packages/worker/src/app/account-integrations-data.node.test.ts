@@ -12,11 +12,18 @@ import {
 	upsertOauthAppWithoutConnection,
 } from '#worker/integrations/service.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
+import { buildNeedCreateUrl } from '#worker/credentials/need-create-url.ts'
+import { credentialCreateHandoffHref } from '../../client/routes/connect-credential-shared.ts'
+import {
+	loadPlatformIntegrationCatalog,
+	onboardingFeaturedPlatformIntegrationSlugs,
+} from './platform-integration-catalog.ts'
 import {
 	loadAccountIntegrationByName,
 	loadAccountIntegrationsData,
 	loadAccountOauthAppBySlug,
 	loadIntegrationPackageOptions,
+	readConnectOauthLookupOptions,
 } from './account-integrations-data.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
@@ -93,6 +100,152 @@ const notionAppConfig = {
 
 const githubTokenUrl = 'https://github.com/login/oauth/access_token'
 const githubAuthorizeUrl = 'https://github.com/login/oauth/authorize'
+
+test('published apps connect in the current workspace and onboarding leaves the destination open', async () => {
+	const { env, platformEnv, user } = createEnv(ownerIdFromStored('onboarding'))
+	for (const provider of [
+		'airtable',
+		'google',
+		'linear',
+		'slack',
+		'todoist',
+		'other',
+	]) {
+		await upsertPlatformOauthApp({
+			db: env.APP_DB,
+			env: platformEnv,
+			app: {
+				slug: `${provider}-platform`,
+				provider,
+				clientId: `${provider}-web`,
+				tokenUrl: 'https://api.example.com/token',
+				authorizeUrl: 'https://example.com/authorize',
+				flow: 'pkce',
+				visibility: provider === 'google' ? 'draft' : 'published',
+				enabled: provider !== 'slack',
+			},
+		})
+	}
+	const featured = await loadPlatformIntegrationCatalog({
+		env,
+		userId: null,
+		order: onboardingFeaturedPlatformIntegrationSlugs,
+	})
+	expect(featured.map(({ provider }) => provider)).toEqual([
+		'todoist',
+		'linear',
+		'airtable',
+	])
+	for (const { slug, connectHref } of featured) {
+		expect(connectHref).toBe(`/connect/oauth?provider=${slug}&platform=${slug}`)
+	}
+	const { platformCatalog } = await loadAccountIntegrationsData(env, user)
+	expect(platformCatalog).toHaveLength(4)
+	for (const { slug, connectHref } of platformCatalog) {
+		expect(connectHref).toBe(
+			`/connect/oauth?provider=${slug}&platform=${slug}&org=user`,
+		)
+	}
+})
+
+test('a package need opens the published OAuth app for its provider through the credential handoff', async () => {
+	const { env, platformEnv, lookup } = createEnv(ownerIdFromStored('user-need'))
+	const app = {
+		slug: 'workshop-cloud',
+		provider: 'workshop',
+		clientId: 'workshop-web',
+		tokenUrl: 'https://api.example.com/token',
+		authorizeUrl: 'https://api.example.com/authorize',
+		flow: 'pkce' as const,
+		visibility: 'published' as const,
+	}
+	const db = env.APP_DB
+	const need = {
+		key: 'schedule',
+		provider: 'workshop',
+		description: 'Read the workshop schedule.',
+		multiple: false,
+	}
+	const create = async (kind?: 'secret' | 'oauth') =>
+		new URL(
+			await buildNeedCreateUrl({
+				db,
+				baseUrl: 'https://kody.codes',
+				orgSlug: 'user',
+				key: need.key,
+				provider: need.provider,
+				need: { ...need, kind },
+				packageKodyId: 'brief',
+			}),
+		).searchParams
+
+	await upsertPlatformOauthApp({ db, env: platformEnv, app })
+	const required = await create('oauth')
+	expect(Object.fromEntries(required)).toMatchObject({
+		kind: 'oauth',
+		kindMode: 'required',
+		name: 'schedule',
+		provider: 'workshop',
+		platform: 'workshop-cloud',
+		forPackage: 'brief',
+		need: 'schedule',
+	})
+	const handoff = new URL(
+		credentialCreateHandoffHref({
+			kind: 'oauth',
+			orgSlug: 'user',
+			search: required,
+		}),
+		'https://kody.codes',
+	)
+	expect(handoff.pathname).toBe('/connect/oauth')
+	expect(handoff.searchParams.get('org')).toBe('user')
+	expect(
+		await lookup(
+			handoff.searchParams.get('provider')!,
+			readConnectOauthLookupOptions(handoff.searchParams),
+		),
+	).toMatchObject({
+		platform: true,
+		clientId: 'workshop-web',
+		provider: 'workshop',
+	})
+	expect(Object.fromEntries(await create())).toMatchObject({
+		kind: 'oauth',
+		platform: 'workshop-cloud',
+	})
+	const key = await create('secret')
+	expect(key.get('kind')).toBe('secret')
+	expect(key.has('platform')).toBe(false)
+
+	const other = { ...app, slug: 'workshop-tools', clientId: 'another-app' }
+	await upsertPlatformOauthApp({ db, env: platformEnv, app: other })
+	expect((await create('oauth')).get('platform')).toBeNull()
+	await upsertPlatformOauthApp({
+		db,
+		env: platformEnv,
+		app: { ...app, slug: 'workshop' },
+	})
+	expect((await create('oauth')).get('platform')).toBe('workshop')
+	await upsertPlatformOauthApp({
+		db,
+		env: platformEnv,
+		app: { ...app, slug: 'workshop', visibility: 'draft' },
+	})
+	await upsertPlatformOauthApp({
+		db,
+		env: platformEnv,
+		app: { ...other, enabled: false },
+	})
+	expect((await create('oauth')).get('platform')).toBe('workshop-cloud')
+	await upsertPlatformOauthApp({
+		db,
+		env: platformEnv,
+		app: { ...app, visibility: 'draft' },
+	})
+	expect((await create()).get('kind')).toBe('secret')
+	expect((await create('oauth')).get('platform')).toBeNull()
+})
 
 test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-slug apps', async () => {
 	const userId = ownerIdFromStored('user-integrations-loader')
