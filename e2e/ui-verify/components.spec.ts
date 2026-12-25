@@ -457,23 +457,40 @@ test.describe('Tabs', () => {
 	})
 })
 
-test('gallery profile picker keeps the focused row in view inside a tall branch', async ({
+test('gallery profile picker keeps the focused row in view', async ({
 	page,
 }) => {
 	await page.goto('/dev/ui')
 	await waitForClientHydration(page)
-	const tree = page
-		.locator('[data-ui-gallery-section="profile-picker"]')
-		.getByRole('tree')
-		.last()
-	await tree.evaluate((element) => {
-		element.parentElement!.style.maxHeight = '3rem'
+	const section = page.locator('[data-ui-gallery-section="profile-picker"]')
+	const tree = section.getByRole('tree').last()
+	const release = tree.getByRole('treeitem', { name: 'Release' })
+
+	await test.step('inside a branch taller than the list', async () => {
+		await release.evaluate((element) => {
+			element.style.minHeight = '20rem'
+			element.focus({ preventScroll: true })
+			const list = element.closest('[role="tree"]')!.parentElement!
+			list.scrollTop = element.offsetHeight
+		})
+		await page.keyboard.press('ArrowLeft')
+		const parent = tree.getByRole('treeitem', { name: 'CI', exact: true })
+		await expect(parent).toBeFocused()
+		await expect(parent.getByText('CI', { exact: true })).toBeInViewport({
+			ratio: 1,
+		})
 	})
-	await tree.getByRole('treeitem', { name: 'Release' }).focus()
-	await page.keyboard.press('ArrowLeft')
-	const parent = tree.getByRole('treeitem', { name: 'CI', exact: true })
-	await expect(parent).toBeFocused()
-	await expect(parent.getByText('CI', { exact: true })).toBeInViewport({
-		ratio: 1,
+
+	await test.step('below the sticky site header', async () => {
+		// The gallery page has no header of its own, so use the sample's height.
+		await tree.evaluate((element) => {
+			window.scrollBy(0, element.getBoundingClientRect().top + 60)
+		})
+		await page.keyboard.press('Home')
+		const first = tree.getByRole('treeitem', { name: 'Automation' })
+		await expect(first).toBeFocused()
+		const header = await page.locator('.site-header').first().boundingBox()
+		const row = await first.boundingBox()
+		expect(row!.y).toBeGreaterThanOrEqual(header!.height)
 	})
 })

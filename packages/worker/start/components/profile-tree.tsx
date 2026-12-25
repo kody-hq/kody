@@ -247,6 +247,8 @@ function rowCss(selected: boolean, inactive: boolean): CSSObject {
 		padding: `${spacing.xs} ${spacing.sm}`,
 		borderRadius: radius.md,
 		cursor: 'pointer',
+		// Clear the sticky site header when keyboard focus scrolls here.
+		scrollMarginTop: '5.5rem',
 		border: `1px solid ${selected ? colors.primary : 'transparent'}`,
 		backgroundColor: selected ? colors.primarySoftest : 'transparent',
 		opacity: inactive ? 0.72 : 1,
