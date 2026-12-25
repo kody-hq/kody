@@ -3,6 +3,7 @@ import {
 	sanitizePublicUrl,
 } from './oauth-settle-error.ts'
 import type { McpServerLastError } from './types.ts'
+import { McpOAuthFailedError } from './oauth-issuer-endpoints.ts'
 
 export const mcpOAuthTokenRecoveryStoragePrefix = 'mcp-oauth-token-recovery/'
 export const mcpOAuthRefreshTokenStoragePrefix = 'mcp-oauth-refresh-token/'
@@ -302,6 +303,23 @@ export function isMcpOAuthBlockedSignIn(error: McpServerLastError | null) {
 		error?.phase === 'resource metadata' &&
 		error.message === blockedSignInMessage
 	)
+}
+
+export function blockedMcpToolSignIn(
+	error: unknown,
+	before: McpOAuthTokenPresence | undefined,
+	hasStaticHeaders: boolean,
+) {
+	if (
+		!(error instanceof McpOAuthFailedError) ||
+		!before ||
+		before.hasAccessToken ||
+		before.hasRefreshToken ||
+		hasStaticHeaders
+	)
+		return null
+	const warning = buildMcpOAuthBlockedSignInError()
+	return { warning, failure: new McpOAuthFailedError(warning.message) }
 }
 
 /** Keep tool transport state intact. Only the account and capability views

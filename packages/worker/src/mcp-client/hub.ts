@@ -46,7 +46,7 @@ import {
 } from './oauth-settle-error.ts'
 import {
 	buildMcpOAuthMissingRefreshGrantLastError,
-	buildMcpOAuthBlockedSignInError,
+	blockedMcpToolSignIn,
 	isMcpOAuthReadyWarning,
 	isMcpOAuthBlockedSignIn,
 	buildMcpOAuthTokenRecoveryLastError,
@@ -99,10 +99,7 @@ import {
 	writeMcpOAuthAttemptIdentity,
 	type McpOAuthAttemptActor,
 } from './oauth-attempt.ts'
-import {
-	assertCallbackIssuerMatchesDiscovery,
-	McpOAuthFailedError,
-} from './oauth-issuer-endpoints.ts'
+import { assertCallbackIssuerMatchesDiscovery } from './oauth-issuer-endpoints.ts'
 import { extractMcpServerIdFromOAuthState } from './oauth-state.ts'
 import {
 	createSealedMcpOAuthStorage,
@@ -2103,15 +2100,13 @@ class McpClientHubBase extends DurableObject<Env> {
 				arguments: input.args,
 			})) as CallToolResult
 		} catch (error) {
-			if (
-				error instanceof McpOAuthFailedError &&
-				row &&
-				beforeTokens &&
-				!beforeTokens.hasAccessToken &&
-				!beforeTokens.hasRefreshToken &&
-				!this.staticTransportHeaders.has(input.serverId)
-			) {
-				const warning = buildMcpOAuthBlockedSignInError()
+			const blocked = blockedMcpToolSignIn(
+				error,
+				beforeTokens,
+				this.staticTransportHeaders.has(input.serverId),
+			)
+			if (blocked) {
+				const { warning } = blocked
 				await this.serializeServerOperation(input.serverId, async () => {
 					// A late failure must not mark a replacement connection or
 					// overwrite an intervening grant. Anonymous tools may still work.
@@ -2131,7 +2126,7 @@ class McpClientHubBase extends DurableObject<Env> {
 					this.lastDiscoverErrors.set(input.serverId, warning)
 					await this.persistTokenRecoveryLastError(input.serverId, warning)
 				})
-				throw new McpOAuthFailedError(warning.message)
+				throw blocked.failure
 			}
 			if (
 				!row ||

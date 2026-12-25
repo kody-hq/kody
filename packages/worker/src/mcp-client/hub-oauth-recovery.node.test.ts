@@ -1,5 +1,4 @@
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
-import { McpOAuthFailedError } from './oauth-issuer-endpoints.ts'
 import { outboundMcpVersionNegotiation } from './reconnect.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -8,6 +7,7 @@ import {
 } from '@modelcontextprotocol/client'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import { McpOAuthReauthorizationRequiredError } from './client-id-metadata.ts'
+import { McpOAuthFailedError } from './oauth-issuer-endpoints.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	openMcpOAuthStorageValue,

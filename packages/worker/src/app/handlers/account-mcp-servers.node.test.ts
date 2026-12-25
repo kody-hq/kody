@@ -2,7 +2,7 @@ import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authSession from '#app/auth-session.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as authorizeModule from '#worker/authorization/authorize.ts'
-import type * as pinnedConnectionPolicy from '#worker/authorization/pinned-connection-policy.ts'
+import type * as pinnedPolicy from '#worker/authorization/pinned-connection-policy.ts'
 import type * as ProviderMarks from '#worker/integrations/provider-marks.ts'
 import type * as hubClient from '#worker/mcp-client/hub-client.ts'
 import type { McpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -277,7 +277,7 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 vi.mock(
 	'#worker/authorization/pinned-connection-policy.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<typeof pinnedConnectionPolicy>()),
+		...(await importOriginal<typeof pinnedPolicy>()),
 		loadPinnedConnectionPermissions: async () => new Map(),
 	}),
 )
