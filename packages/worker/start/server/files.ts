@@ -6,6 +6,7 @@ import type { websiteCapabilityContext as WebsiteCapabilityContext } from '../..
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { readLinkedFile } from './linked-file.ts'
 import {
 	fileAccessSchema,
 	fileContentSchema,
@@ -29,9 +30,6 @@ const getSchema = z.object({
 	file: fileDocumentSchema,
 	access: fileAccessSchema,
 })
-
-/** What the Files service says for a missing or unreadable file. */
-const fileNotFoundError = 'File not found.'
 
 async function call(
 	input: Parameters<typeof WebsiteCapabilityContext>[0],
@@ -128,17 +126,21 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			'file:manage_access',
 		)
 		const input = { env, request, user }
-		const [files, selected] = await Promise.all([
+		const { fileId } = data
+		const [files, { selected, unavailable }] = await Promise.all([
 			call(input, 'fileList', { include_trash: data.includeTrash }),
 			// A link to a file that is gone, or that this person cannot read, opens
 			// Files with a notice instead of failing the whole page.
-			data.fileId
-				? previewFile(input, data.fileId).catch((error: unknown) => {
-						if (error instanceof Error && error.message === fileNotFoundError)
-							return null
-						throw error
-					})
-				: null,
+			fileId
+				? readLinkedFile(
+						fileId,
+						() => previewFile(input, fileId),
+						async () =>
+							listSchema.parse(
+								await call(input, 'fileList', { include_trash: true }),
+							).files,
+					)
+				: { selected: null },
 		])
 		const list = listSchema.parse(files)
 
@@ -153,7 +155,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			trashed: list.files.filter((file) => file.trashedAt),
 			embeds: embeds.filter((file) => file !== null),
 			selected,
-			unavailable: Boolean(data.fileId && !selected),
+			unavailable,
 			orgSlug: data.orgSlug,
 			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}

@@ -1946,12 +1946,9 @@ export function FilesPage({
 						event.target.value = ''
 					}}
 				/>
-				{(message || data.unavailable) && !selected && !creating && (
+				{message && !selected && !creating && (
 					<WorkspaceFileMessage
-						message={
-							message ||
-							'This file is not available. It may have been deleted, or you may not have access to it.'
-						}
+						message={message}
 						onOpenStorage={openStorage}
 						inset
 					/>
@@ -1965,7 +1962,8 @@ export function FilesPage({
 				<WorkspaceExplorerLayout
 					browsing={
 						embedded ||
-						(!creating && ((!selected && !showTrash) || isDirectory))
+						(!creating &&
+							((!selected && !showTrash && !data.unavailable) || isDirectory))
 					}
 					onVisibilityChange={setExplorerVisible}
 					sidebar={
@@ -2414,7 +2412,13 @@ export function FilesPage({
 							}}
 						>
 							{(!selected || isDirectory) && !creating ? (
-								showPackages ? (
+								data.unavailable ? (
+									<UnavailableFile
+										orgSlug={data.orgSlug}
+										reason={data.unavailable}
+										explorerToggle={explorerToggle}
+									/>
+								) : showPackages ? (
 									<WorkspaceRepoBrowser
 										storageControls={storageControls}
 										focusHandoff={columnFocusHandoff}
@@ -3498,6 +3502,35 @@ function itemPath(files: Array<FileMetadata>, id: string) {
 		current = file.parentId
 	}
 	return path.join(' / ')
+}
+
+/** Stands in for a linked file that the viewer can no longer open. */
+function UnavailableFile({
+	orgSlug,
+	reason,
+	explorerToggle,
+}: {
+	orgSlug: string
+	reason: NonNullable<PageData['unavailable']>
+	explorerToggle: ReactNode
+}) {
+	return (
+		<div css={{ width: '100%', margin: `${spacing.sm} auto 0` }}>
+			{explorerToggle}
+			<WorkspaceFileStatus
+				message={
+					reason === 'trashed'
+						? 'This file is in Trash.'
+						: 'This file is not available. It may have been deleted, or you may not have access to it.'
+				}
+				action={
+					reason === 'trashed'
+						? { label: 'View trash', href: `/@${orgSlug}/-/files?trash=1` }
+						: { label: 'Back to Files', href: `/@${orgSlug}/-/files` }
+				}
+			/>
+		</div>
+	)
 }
 
 function TrashView({
