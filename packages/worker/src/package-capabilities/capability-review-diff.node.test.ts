@@ -49,7 +49,7 @@ test('app grant changes preserve the target from each side of the diff', () => {
 })
 
 test('only declared folder read grants reach approval, where their live scope is visible', () => {
-	const [grant] =
+	const grants =
 		filterProfileGrantsForAppGraph({
 			hasApp: true,
 			grants: [
@@ -68,11 +68,14 @@ test('only declared folder read grants reach approval, where their live scope is
 			entries: [],
 			readFolderIds: new Set(['folder-id']),
 		}) ?? []
-	expect(grant).toEqual({
-		resourceType: 'file',
-		resourceId: 'folder-id',
-		permissions: ['file:read'],
-	})
+	expect(grants).toEqual([
+		{
+			resourceType: 'file',
+			resourceId: 'folder-id',
+			permissions: ['file:read'],
+		},
+	])
+	const [grant] = grants
 	if (!grant) throw new Error('expected a folder grant')
 	const entry: CapabilitySetEntry = {
 		kind: 'profile-grant',

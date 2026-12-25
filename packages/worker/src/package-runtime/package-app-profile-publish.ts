@@ -9,7 +9,10 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
-import { packageAppFolderLabel } from '#universal/capability-review-app-access.ts'
+import {
+	packageAppFolderApprovalReason,
+	packageAppFolderLabel,
+} from '#universal/capability-review-app-access.ts'
 import {
 	computeCredentialNeedsForPublishOrBackfill,
 	packageSourceFiles,
@@ -396,12 +399,11 @@ export async function reconcilePackageAppProfile(input: {
 			: []
 	for (const grant of notHeld) {
 		if (grant.resourceType !== 'file') continue
-		const folder = packageAppFolderLabel(
-			grant.resourceId,
-			readFolders.get(grant.resourceId)?.name,
-		)
 		approvalReasons.push(
-			`Requests read access to ${folder}, including files added later and descendants that inherit access. An org owner must approve it.`,
+			packageAppFolderApprovalReason(
+				grant.resourceId,
+				readFolders.get(grant.resourceId)?.name,
+			),
 		)
 	}
 	if (approvalReasons.length) {
@@ -436,16 +438,16 @@ export async function reconcilePackageAppProfile(input: {
 					siteRole) ||
 			notHeld.length > 0
 		if (asksForMore) {
-			await removeUndeclaredPackageAppFolderGrants({
-				db,
-				orgId,
-				profileId,
-				readFolders,
-				now,
-			})
 			// Internet-visible apps wait on their held publish and capability
 			// approval; a private app's owners get this review to decide.
 			if (!savedPackage?.isInternetVisible) {
+				await removeUndeclaredPackageAppFolderGrants({
+					db,
+					orgId,
+					profileId,
+					readFolders,
+					now,
+				})
 				await requestPackageAppProfileReview({
 					db,
 					orgId,
@@ -697,7 +699,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 			})
 			for (const grant of newFolderGrants) {
 				missing.push({
-					label: `org owner approval for ${packageAppFolderLabel(grant.resourceId, readFolders.get(grant.resourceId)?.name)}`,
+					label: `org owner approval for ${packageAppFolderLabel(grant.resourceId)}`,
 					permission: 'file:read',
 				})
 			}
@@ -744,31 +746,24 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		}
 	}
 	if (missing.length > 0) return { status: 'missing', missing }
-	const added = await replacePackageAppProfileGrants({
-		db,
-		orgId: input.orgId,
-		profileId: profile.profileId,
-		publisherId,
-		grants,
-		now: new Date().toISOString(),
-	})
-	await setPackageAppProfileSiteRole({
-		db,
-		orgId: input.orgId,
-		profileId: profile.profileId,
-		siteRole,
-		now: new Date().toISOString(),
-	})
-	await markPackageAppProfileGrantsApplied({
-		db,
-		orgId: input.orgId,
-		packageId: input.packageId,
-		commit: input.commit,
-		grantsJson: recorded.json,
-		// Needs the approval did not cover keep their review waiting.
-		keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
-		now: new Date().toISOString(),
-	})
+	const added = await replacePackageAppProfileGrants(
+		{
+			db,
+			orgId: input.orgId,
+			profileId: profile.profileId,
+			publisherId,
+			grants,
+			now: new Date().toISOString(),
+		},
+		{
+			packageId: input.packageId,
+			commit: input.commit,
+			grantsJson: recorded.json,
+			siteRole,
+			keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
+		},
+	)
+	if (!added) return { status: 'skipped' }
 	await auditAddedProfileGrants({
 		env: input.env,
 		orgId: input.orgId,

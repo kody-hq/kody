@@ -4,10 +4,19 @@ type AppAccessGrant = NonNullable<
 	AccountPackageApproveCapabilitiesLoaderData['entries'][number]['profileGrant']
 >
 
+const packageAppFolderNoun = 'Kody Files folder'
+const packageAppFolderRequestVerb = 'Requests read access to'
+
 export function packageAppFolderLabel(id: string, name?: string) {
 	return name
-		? `Kody Files folder "${name}" (${id})`
-		: `Kody Files folder ${id}`
+		? `${packageAppFolderNoun} "${name}" (${id})`
+		: `${packageAppFolderNoun} ${id}`
+}
+
+export const packageAppFolderApprovalReasonPrefix = `${packageAppFolderRequestVerb} ${packageAppFolderNoun} `
+
+export function packageAppFolderApprovalReason(id: string, name?: string) {
+	return `${packageAppFolderRequestVerb} ${packageAppFolderLabel(id, name)}, including files added later and descendants that inherit access. An org owner must approve it.`
 }
 
 export function describeCapabilityReviewAppAccess(

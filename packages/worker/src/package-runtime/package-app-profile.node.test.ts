@@ -179,7 +179,7 @@ function appManifest(capabilities: Array<string>) {
 
 const noPackages = async () => null
 
-test('a clean private app needs owner approval for folder access, which tracks live Files ancestry', async () => {
+async function setupFolderApp() {
 	consoleError.mockImplementation(() => {})
 	const t = await setup()
 	savedApp.hasApp = true
@@ -226,7 +226,11 @@ test('a clean private app needs owner approval for folder access, which tracks l
 		scope: t.scope,
 		personId: t.member,
 	})
-	const publish = (commit: string, ids: Array<string>) =>
+	const publish = (
+		commit: string,
+		ids: Array<string>,
+		publisherId = t.member,
+	) =>
 		reconcilePackageAppProfile({
 			env: t.env,
 			source: {
@@ -237,7 +241,7 @@ test('a clean private app needs owner approval for folder access, which tracks l
 				source_root: '',
 			},
 			publishedCommit: commit,
-			publisherId: t.member,
+			publisherId,
 			files: {
 				'package.json': JSON.stringify({
 					...appManifest(['fileGet']),
@@ -269,13 +273,30 @@ test('a clean private app needs owner approval for folder access, which tracks l
 		(
 			await loadProfileGrants(t.db, { orgId: t.orgId, profileIds: [profileId] })
 		).get(profileId) ?? []
+	return {
+		...t,
+		files,
+		add,
+		root,
+		folder,
+		other,
+		looseFile,
+		publish,
+		approve,
+		held,
+	}
+}
 
-	expect(await publish('missing-access', [folder])).toMatchObject({
+test('a clean private app needs owner approval for folder access, which tracks live Files ancestry', async () => {
+	const t = await setupFolderApp()
+	const { files, add, root, folder, other, looseFile, publish, approve, held } =
+		t
+	expect(await publish('missing-access', [folder])).toEqual({
 		status: 'missing',
 		missing: [
 			{
 				permission: 'file:read',
-				label: expect.stringContaining('Projects / Reports'),
+				label: `Kody Files folder ${folder}`,
 			},
 		],
 	})
@@ -354,6 +375,51 @@ test('a clean private app needs owner approval for folder access, which tracks l
 	})
 	expect(await held(profileId)).toEqual([])
 })
+
+test('a held public publish keeps the serving version folder grant until approval', async () => {
+	const { folder, other, publish, approve, held, owner, db, scope } =
+		await setupFolderApp()
+	await recordPackageAppPublisher({ db, scope, personId: owner })
+	savedApp.isInternetVisible = true
+	const first = await publish('serving', [folder], owner)
+	expect(first.status).toBe('needs-approval')
+	if (first.status !== 'needs-approval') throw new Error('expected a review')
+	expect(await approve('serving')).toEqual({ status: 'granted', added: 1 })
+	expect(await publish('held', [other], owner)).toMatchObject({
+		status: 'needs-approval',
+	})
+	expect(await held(first.profileId)).toMatchObject([{ resourceId: folder }])
+	expect(await approve('held')).toEqual({ status: 'granted', added: 1 })
+	expect(await held(first.profileId)).toMatchObject([{ resourceId: other }])
+})
+
+test.each(['newer commit', 'changed needs'])(
+	'an approval racing with %s cannot restore a removed folder grant',
+	async (supersededBy) => {
+		const { folder, publish, approve, held, owner, db, scope } =
+			await setupFolderApp()
+		await recordPackageAppPublisher({ db, scope, personId: owner })
+		const first = await publish('with-folder', [folder], owner)
+		if (first.status !== 'needs-approval') throw new Error('expected a review')
+		const batch = db.batch.bind(db)
+		const newer =
+			supersededBy === 'newer commit' ? 'without-folder' : 'with-folder'
+		const spy = vi
+			.spyOn(db, 'batch')
+			.mockImplementationOnce(async (statements) => {
+				expect(await publish(newer, [], owner)).toMatchObject({
+					status: 'granted',
+				})
+				return await batch(statements)
+			})
+		try {
+			expect(await approve('with-folder')).toEqual({ status: 'skipped' })
+			expect(await held(first.profileId)).toEqual([])
+		} finally {
+			spy.mockRestore()
+		}
+	},
+)
 
 test('the app manifest rejects a folder path in place of its ID', () => {
 	expect(

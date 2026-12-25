@@ -221,7 +221,13 @@ export function resolvePackageAppProfileNeeds(input: {
 			if (allowed) {
 				add(need.resourceType, need.resourceId, permission)
 			} else {
-				missing.push({ label: need.label, permission })
+				missing.push({
+					label:
+						need.resourceType === 'file'
+							? packageAppFolderLabel(need.resourceId)
+							: need.label,
+					permission,
+				})
 			}
 		}
 	}
@@ -270,10 +276,7 @@ export function packageAppProfileGrantsMissing(input: {
 	for (const grant of input.grants) {
 		const resourceLabel =
 			grant.resourceType === 'file'
-				? packageAppFolderLabel(
-						grant.resourceId,
-						input.readFolders?.get(grant.resourceId)?.name,
-					)
+				? packageAppFolderLabel(grant.resourceId)
 				: `${grant.resourceType} ${grant.resourceId}`
 		const label = `${input.labelPrefix ?? ''}${resourceLabel}`
 		for (const permission of grant.permissions) {
@@ -915,15 +918,35 @@ async function loadAppProfileGrantRows(input: {
 	return [...grants.values()]
 }
 
-/** Replace the profile's grants and return the permissions added for audit. */
-export async function replacePackageAppProfileGrants(input: {
+type ReplacePackageAppProfileGrantsInput = {
 	db: D1Database
 	orgId: string
 	profileId: string
 	publisherId: string
 	grants: ReadonlyArray<RequestedProfileGrant>
 	now: string
-}): Promise<Array<RequestedProfileGrant>> {
+}
+
+type PackageAppProfileApprovalState = {
+	packageId: string
+	commit: string
+	grantsJson: string
+	siteRole: RoleName | null
+	keepReview: boolean
+}
+
+/** Replace the profile's grants and return the permissions added for audit. */
+export function replacePackageAppProfileGrants(
+	input: ReplacePackageAppProfileGrantsInput,
+): Promise<Array<RequestedProfileGrant>>
+export function replacePackageAppProfileGrants(
+	input: ReplacePackageAppProfileGrantsInput,
+	approval: PackageAppProfileApprovalState,
+): Promise<Array<RequestedProfileGrant> | null>
+export async function replacePackageAppProfileGrants(
+	input: ReplacePackageAppProfileGrantsInput,
+	approval?: PackageAppProfileApprovalState,
+): Promise<Array<RequestedProfileGrant> | null> {
 	const { db } = input
 	const current = await loadAppProfileGrantRows(input)
 	const retained = new Set<string>()
@@ -953,40 +976,71 @@ export async function replacePackageAppProfileGrants(input: {
 		if (keep) retained.add(keep.id)
 		else break
 	}
-	if (retained.size === current.length && retained.size === input.grants.length)
-		return []
-	const added = addedProfilePermissions(
-		input.grants,
-		current
-			.filter((row) => row.expiresAt === null || row.expiresAt > input.now)
-			.map((row) => ({
-				...row,
-				permissions: readStoredOrgPermissions([...row.permissions]),
-			})),
-	)
-	const statements: Array<D1PreparedStatement> = [
-		db
-			.prepare(
-				`UPDATE grants SET deleted_at = ?, updated_at = ?
-				 WHERE ${appProfileGrantScope} AND deleted_at IS NULL`,
+	const unchanged =
+		retained.size === current.length && retained.size === input.grants.length
+	if (unchanged && !approval) return []
+	const added = unchanged
+		? []
+		: addedProfilePermissions(
+				input.grants,
+				current
+					.filter((row) => row.expiresAt === null || row.expiresAt > input.now)
+					.map((row) => ({
+						...row,
+						permissions: readStoredOrgPermissions([...row.permissions]),
+					})),
 			)
-			.bind(input.now, input.now, input.orgId, input.profileId),
-	]
-	const insertions = input.grants.map((grant) => ({
+	const reviewedState = `package_id = ? AND owner_id = ? AND profile_id = ?
+		AND profile_grants_commit = ? AND profile_grants_json = ? AND profile_site_role IS ?`
+	const reviewedBindings = approval
+		? [
+				approval.packageId,
+				input.orgId,
+				input.profileId,
+				approval.commit,
+				approval.grantsJson,
+				approval.siteRole,
+			]
+		: []
+	const matchesReview = approval
+		? `EXISTS (SELECT 1 FROM package_app_authority WHERE ${reviewedState})`
+		: ''
+	const andMatchesReview = matchesReview ? `AND ${matchesReview}` : ''
+	const whereMatchesReview = matchesReview ? `WHERE ${matchesReview}` : ''
+	const statements: Array<D1PreparedStatement> = []
+	if (!unchanged)
+		statements.push(
+			db
+				.prepare(
+					`UPDATE grants SET deleted_at = ?, updated_at = ?
+				 WHERE ${appProfileGrantScope} AND deleted_at IS NULL ${andMatchesReview}`,
+				)
+				.bind(
+					input.now,
+					input.now,
+					input.orgId,
+					input.profileId,
+					...reviewedBindings,
+				),
+		)
+	const insertions = (unchanged ? [] : input.grants).map((grant) => ({
 		...grant,
 		id: `grant_${crypto.randomUUID()}`,
 	}))
 	for (const batch of chunkArray(
 		insertions,
-		Math.floor(maxD1BoundParameters / 8),
+		Math.floor((maxD1BoundParameters - reviewedBindings.length) / 8),
 	)) {
+		const values = batch
+			.map(() => "(?, ?, ?, ?, 'profile', ?, NULL, ?, ?, ?, 'manual', NULL)")
+			.join(', ')
 		statements.push(
 			db
 				.prepare(
 					`INSERT INTO grants (
 					id, org_id, resource_type, resource_id, subject_type, subject_id,
 					preset, created_by_user_id, created_at, updated_at, origin, expires_at
-				) VALUES ${batch.map(() => "(?, ?, ?, ?, 'profile', ?, NULL, ?, ?, ?, 'manual', NULL)").join(', ')}`,
+				) SELECT * FROM (VALUES ${values}) ${whereMatchesReview}`,
 				)
 				.bind(
 					...batch.flatMap((grant) => [
@@ -999,6 +1053,7 @@ export async function replacePackageAppProfileGrants(input: {
 						input.now,
 						input.now,
 					]),
+					...reviewedBindings,
 				),
 		)
 	}
@@ -1007,18 +1062,42 @@ export async function replacePackageAppProfileGrants(input: {
 	)
 	for (const batch of chunkArray(
 		permissions,
-		Math.floor(maxD1BoundParameters / 2),
+		Math.floor((maxD1BoundParameters - reviewedBindings.length) / 2),
 	)) {
 		statements.push(
 			db
 				.prepare(
 					`INSERT INTO grant_permissions (grant_id, permission)
-				 VALUES ${batch.map(() => '(?, ?)').join(', ')}`,
+				 SELECT * FROM (VALUES ${batch.map(() => '(?, ?)').join(', ')}) ${whereMatchesReview}`,
 				)
-				.bind(...batch.flat()),
+				.bind(...batch.flat(), ...reviewedBindings),
 		)
 	}
-	await db.batch(statements)
+	if (approval) {
+		statements.push(
+			db
+				.prepare(
+					`UPDATE profiles SET site_role = ?, updated_at = ?
+				 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL ${andMatchesReview}`,
+				)
+				.bind(
+					approval.siteRole,
+					input.now,
+					input.profileId,
+					input.orgId,
+					...reviewedBindings,
+				),
+			db
+				.prepare(
+					`UPDATE package_app_authority SET profile_grants_applied_at = ?
+				 ${approval.keepReview ? '' : ', profile_grants_review = NULL, profile_grants_review_reasons_json = NULL'}
+				 WHERE ${reviewedState}`,
+				)
+				.bind(input.now, ...reviewedBindings),
+		)
+	}
+	const results = await db.batch(statements)
+	if (approval && !results.at(-1)?.meta.changes) return null
 	return added
 }
 

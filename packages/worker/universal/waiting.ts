@@ -157,11 +157,12 @@ type WaitingHeldPublishSignal = {
 	heldCommit: string
 }
 
-/** A private app whose access waits for an owner after an uncertain publish scan. */
+/** A private app whose new access waits for approval. */
 type WaitingAppAccessApprovalSignal = {
 	id: string
 	name: string
 	kodyId: string
+	folderReasons?: Array<string>
 }
 
 type WaitingMergeRequestSignal = {
@@ -459,7 +460,7 @@ export function buildWaitingItems(
 			id: `app-access-approval:${app.id}`,
 			kind: 'app-access-approval',
 			title: `${app.name} waits for you to approve its access`,
-			why: 'The latest version asks for new app access that requires approval. Until then, its calls that need that access fail.',
+			why: `${app.folderReasons?.join(' ') || 'The latest version asks for new app access that requires approval.'} Until then, its calls that need that access fail.`,
 			who: 'you',
 			doLabel: 'Review and approve',
 			href: routes.communityPackageApproveCapabilities.href({
