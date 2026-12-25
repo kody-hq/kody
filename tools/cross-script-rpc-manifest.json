@@ -2598,7 +2598,7 @@
 			"export type RuntimePackageAppServeOwner = {\n    userId: OwnerId;\n    username: string;\n    email: string;\n    displayName: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 		],
 		"packages/shared/src/runtime-worker.ts:RuntimePackageAppVisitSession": [
-			"export type RuntimePackageAppVisitSession = {\n    stableUserId: string;\n    issuedAt: number;\n    expiresAt: number;\n    handle: string;\n    kodyId: string;\n    credential?: RuntimePackageAppVisitSessionCredential | null;\n}; /* resolves: packages/shared/src/runtime-worker.ts:RuntimePackageAppVisitSessionCredential */"
+			"export type RuntimePackageAppVisitSession = {\n    stableUserId: string;\n    issuedAt: number;\n    expiresAt: number;\n    handle: string;\n    kodyId: string;\n    frame?: {\n        sessionId: string;\n        activationId: string;\n    };\n    credential?: RuntimePackageAppVisitSessionCredential | null;\n}; /* resolves: packages/shared/src/runtime-worker.ts:RuntimePackageAppVisitSessionCredential */"
 		],
 		"packages/shared/src/runtime-worker.ts:RuntimePackageAppVisitSessionCredential": [
 			"export type RuntimePackageAppVisitSessionCredential = Pick<RequestCredential, 'kind' | 'id' | 'scopes'> & {\n    profileId?: string;\n    profileChain?: ReadonlyArray<string>;\n    profileOrgId?: OwnerId;\n}; /* resolves: packages/shared/src/request-context.ts:RequestCredential, packages/shared/src/owner-person-ids.ts:OwnerId */"
