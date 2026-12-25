@@ -152,6 +152,42 @@ subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
   for the window or almost none subscribe. Enable for members with
   `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
 
+**`api-token-one-batch-signin`** (default **off**). An Open API request with an
+API or CLI token runs its sign-in, authorization and account checks one database
+wait after another. On: `open-api/api-token-preflight.ts` sends the read
+statements those checks sent on the token's last allowed request in one batch as
+the request starts, and the unchanged checks take their rows from that batch.
+Only the list of statements is kept between requests, in the isolate. Every row
+is read on the request it decides, so a revoked token, a removed member, a
+changed role or a suspended account is refused on the next request. A check
+whose statement or bound values differ from the batch, a write, or a failed
+batch reads the database directly, as with the flag off.
+
+The module reads the flag itself, in this order. Org overrides and audience
+never apply:
+
+1. Global row off → off for every token, user overrides included.
+2. User override → its value, for that person's API tokens.
+3. Global row on → on, or the rollout percent bucketed by token.
+4. No global row → off.
+
+The flag is read in the background, never on a request's path, at most once
+every 30 seconds in each isolate. Until the first read lands, after a failed
+read, and when the last read is over 60 seconds old, it is off.
+
+- Dogfood: `adminFeatureFlagOverride` on for one person, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "api-token-one-batch-signin", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "api-token-one-batch-signin", enabled: false })`.
+  Within 30 seconds of the next request in each isolate, requests there run as
+  they did before the flag existed.
+
+Judge it by the `auth`, `authorize` and `accountState` entries of the Open API
+`Server-Timing` header, which drop to about one wait in total (`preflight_batch`
+is the batch itself), and watch for `api-token-preflight-batch-failed` warnings
+and a change in 401, 403 or 5xx rates.
+
 ## Success metrics
 
 `successMetric` states in code review what the flag should move:

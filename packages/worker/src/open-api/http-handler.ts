@@ -51,6 +51,7 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import { beginApiTokenPreflight } from './api-token-preflight.ts'
 import {
 	emitHopDiagnostic,
 	hopDiagnosticHeader,
@@ -503,11 +504,15 @@ async function handleOperation(
 
 	// Phases on the response, so a slow call shows where its time went.
 	const { serverTiming } = input
+	// Null unless the one-batch flag is on for this API token: then the checks
+	// below read through `preflight.env` until the operation starts.
+	const preflight = beginApiTokenPreflight(input)
 	let ctx
 	try {
 		ctx = await pushServerTiming(serverTiming, 'auth', () =>
 			authenticateApiRequest({
 				...input,
+				...(preflight ? { env: preflight.env } : {}),
 				// CLI `kody login` OAuth is accepted on local-execute routes (older
 				// CLIs) and on POST /v1/tokens/device (mint a device kody_at_).
 				// Other Open API ops stay `kody_at_`-only (ADR 0053/0055).
@@ -527,6 +532,7 @@ async function handleOperation(
 		}
 		throw error
 	}
+	if (preflight) ctx.env = input.env
 	if (input.loopbackExports) ctx.loopbackExports = input.loopbackExports
 	ctx.serverTiming = serverTiming
 	if (executeTrace) ctx.executeTrace = executeTrace
@@ -540,7 +546,10 @@ async function handleOperation(
 	try {
 		await pushServerTiming(serverTiming, 'authorize', () =>
 			authorizeApiRoute(
-				{ env: ctx.env, request: ctx.callerContext.request },
+				{
+					env: preflight?.env ?? ctx.env,
+					request: ctx.callerContext.request,
+				},
 				matchedOperation,
 				resolved.permission,
 			),
@@ -557,6 +566,7 @@ async function handleOperation(
 		throw error
 	}
 	if (isCapabilityProxyGatewayFetchOperation(matchedOperation)) {
+		preflight?.finish()
 		return handleCapabilityProxyGatewayFetchStream({
 			request: input.request,
 			ctx,
@@ -656,11 +666,14 @@ async function handleOperation(
 	if (!writes) {
 		if (checksAccountStateHere(ctx)) {
 			await pushServerTiming(serverTiming, 'accountState', () =>
-				assertAccountWritableDb(input.env.APP_DB, userId),
+				assertAccountWritableDb((preflight?.env ?? input.env).APP_DB, userId),
 			)
 		}
+		preflight?.finish()
 		return respond(await run())
 	}
+	// A write keeps its own account check, inside its write lease.
+	preflight?.finish()
 	return respond(
 		await withOperationWriteLease({
 			ctx,

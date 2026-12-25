@@ -257,7 +257,22 @@ export const featureFlagDefinitions = [
 		description:
 			'Enforce the per-org 5 CPU-seconds/min capability-proxy CPU budget with HTTP 429 org_cpu_budget_exceeded. When off, over-budget decisions are logged in shadow mode without refusing requests.',
 	},
+	{
+		key: 'api-token-one-batch-signin',
+		removeWhen:
+			'The `auth`, `authorize` and `accountState` Server-Timing entries of API-token requests stay low for two weeks at 100 percent with no rise in Open API 401, 403 or 5xx rates; make the batch unconditional and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'Open API requests made with an API or CLI token send the reads of their sign-in, authorization and account checks in one database batch, then run the unchanged checks on those rows. Off (the default): the checks read one after the other. A global row that is off turns it off for everyone, user overrides included. Otherwise a user override applies, then the rollout percent (by token). Audience and org overrides are ignored. A change takes up to 30 seconds to reach every Worker instance. Dogfood with user overrides.',
+		// Intentionally no successMetric: judged by the Open API `auth`,
+		// `authorize` and `accountState` Server-Timing entries, which no usage
+		// event stream records.
+	},
 ] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+
+export const apiTokenOneBatchSigninFlagKey =
+	'api-token-one-batch-signin' satisfies FeatureFlagKey
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey
