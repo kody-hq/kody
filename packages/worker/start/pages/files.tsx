@@ -2608,6 +2608,28 @@ export function FilesPage({
 																	: 'Saved'}
 													</span>
 												)}
+											{selected?.access.manage_access && !historical && (
+												<Button
+													variant="secondary"
+													size="lg"
+													css={{
+														...button,
+														// Phones keep it in More actions; the row is full.
+														'@media (max-width: 760px)': { display: 'none' },
+													}}
+													onClick={() => {
+														setContextAction({
+															item: {
+																...selected.file,
+																access: selected.access,
+															},
+															action: 'details',
+														})
+													}}
+												>
+													Share
+												</Button>
+											)}
 											{selected && (
 												<Menu open={actionsOpen} onOpenChange={setActionsOpen}>
 													<MenuTrigger
