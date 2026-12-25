@@ -31,7 +31,8 @@ import {
 	useRouter,
 	useRouterState,
 } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import {
 	useExternalInstanceSync,
 	useResourceLifetime,
@@ -268,7 +269,27 @@ function Root() {
 }
 
 function LoadedAppLayout() {
-	useResourceLifetime(listenForAccountChanges, [])
+	const [leaving, setLeaving] = useState(false)
+	useResourceLifetime(() => listenForAccountChanges(() => setLeaving(true)), [])
+	return leaving ? <LeavingAccount /> : <ActiveAppLayout />
+}
+
+function LeavingAccount() {
+	const { queryClient } = Route.useRouteContext()
+	useResourceLifetime(() => {
+		// Unmount the old account before clearing its queries. A deferred read
+		// under the new identity could redirect back to the page we just left.
+		queryClient.clear()
+		function restore(event: PageTransitionEvent) {
+			if (event.persisted) window.location.reload()
+		}
+		window.addEventListener('pageshow', restore)
+		return () => window.removeEventListener('pageshow', restore)
+	}, [queryClient])
+	return <LoadingIndicator />
+}
+
+function ActiveAppLayout() {
 	const { shellLocation, appShell } = Route.useLoaderData()
 	const pathname = shellLocation.pathname
 	const { session, youtubeWatch } = useShellData()

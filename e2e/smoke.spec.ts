@@ -125,10 +125,37 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await expect(page.getByRole('region', { name: 'Session' })).toHaveCount(0)
 	await waitForClientHydration(page)
 	await page.getByTestId('account-menu').click()
-	await page
-		.getByTestId('account-menu-panel')
-		.getByRole('menuitem', { name: 'Log out' })
-		.click()
+	// Hold the new document so a deferred read on the old account page
+	// would have a chance to redirect back to /account after sign-out.
+	let releaseLogin!: () => void
+	const held = new Promise<void>((resolve) => {
+		releaseLogin = resolve
+	})
+	await page.route(
+		'**/login',
+		async (route) => {
+			await held
+			await route.continue()
+		},
+		{ times: 1 },
+	)
+	try {
+		// Start observing before the click. Locator assertions wait for the
+		// pending document navigation to finish.
+		await Promise.all([
+			page.waitForFunction(
+				() =>
+					!document.querySelector('[data-testid="account-menu"]') &&
+					!!document.querySelector('[role="status"][aria-label="Loading"]'),
+			),
+			page
+				.getByTestId('account-menu-panel')
+				.getByRole('menuitem', { name: 'Log out' })
+				.click({ noWaitAfter: true }),
+		])
+	} finally {
+		releaseLogin()
+	}
 	await expect(page).toHaveURL(/\/login$/)
 	// The redesigned login screen renders without the site header, so the
 	// logged-out state shows the auth card instead of a header "Log in" link.

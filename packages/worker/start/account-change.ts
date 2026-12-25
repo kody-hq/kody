@@ -1,4 +1,5 @@
 const channelName = 'kody-browser-account'
+const leavingAccount = 'kody:leaving-account'
 let browserChannel: BroadcastChannel | undefined
 
 type AccountChangeScope = 'all' | 'apps'
@@ -18,6 +19,7 @@ export function navigateAfterAccountChange(
 	scope?: AccountChangeScope,
 ) {
 	broadcastAccountChange(scope)
+	window.dispatchEvent(new Event(leavingAccount))
 	window.location.assign(location)
 }
 
@@ -29,11 +31,14 @@ export function announceAccountSwitch(event: string | null) {
 	broadcastAccountChange()
 }
 
-export function listenForAccountChanges() {
-	if (typeof BroadcastChannel === 'undefined') return () => {}
-	const channel = new BroadcastChannel(channelName)
+export function listenForAccountChanges(onLeave: () => void) {
+	window.addEventListener(leavingAccount, onLeave)
+	const channel =
+		typeof BroadcastChannel === 'undefined'
+			? undefined
+			: new BroadcastChannel(channelName)
 	browserChannel = channel
-	channel.addEventListener('message', ({ data }) => {
+	channel?.addEventListener('message', ({ data }) => {
 		// Ordinary sign-out leaves unrelated tabs alone. An embedded app can
 		// keep running even when hidden behind the app grid or another app.
 		if (
@@ -41,10 +46,12 @@ export function listenForAccountChanges() {
 			!document.querySelector('iframe[data-workspace-app-frame]')
 		)
 			return
+		onLeave()
 		window.location.reload()
 	})
 	return () => {
+		window.removeEventListener(leavingAccount, onLeave)
 		if (browserChannel === channel) browserChannel = undefined
-		channel.close()
+		channel?.close()
 	}
 }
