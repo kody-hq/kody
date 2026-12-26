@@ -6,6 +6,7 @@ import {
 import { checkpointBranch, checkpointFile } from './deploy-worker-checkpoint.ts'
 import { readLedgerTuple } from './production-worker-ledger.ts'
 import { frozen, github, repository } from './ship-readiness.ts'
+import { confirmApiDeployment } from './ship-timeline.ts'
 
 const origin = 'https://kody.codes'
 const apiHealth = new URL('https://api.kody.codes/health')
@@ -20,6 +21,7 @@ type Target = 'product' | 'api' | 'workers'
 type Release = {
 	commit: string
 	tree: string
+	apiDeployment?: string
 	workerCheckpoint?: string
 	recordedAt?: string
 	runId?: string
@@ -96,7 +98,9 @@ async function releaseRecord(
 	return record
 }
 
-async function publicVersion(target: 'product' | 'api' | BackgroundWorker) {
+async function publicVersion(
+	target: 'product' | 'api' | BackgroundWorker,
+): Promise<{ commit: string; apiDeployment?: string }> {
 	const url =
 		target === 'product'
 			? new URL('/health', origin)
@@ -114,16 +118,26 @@ async function publicVersion(target: 'product' | 'api' | BackgroundWorker) {
 		ok?: boolean
 		commitSha?: string
 		commit?: string
+		deployment?: unknown
 	}
 	const serving = target === 'product' ? status?.commitSha : status?.commit
 	if (status?.ok !== true || typeof serving !== 'string' || !oid.test(serving))
 		throw new Error(
 			`Public health did not confirm the running version of ${target}.`,
 		)
-	return serving
+	return {
+		commit: serving,
+		apiDeployment:
+			target === 'api' && typeof status.deployment === 'string'
+				? status.deployment
+				: undefined,
+	}
 }
 
-async function production(target: Target): Promise<Production> {
+async function production(
+	target: Target,
+	previous?: Release,
+): Promise<Production> {
 	const source =
 		target === 'product'
 			? 'release.json?ref=deploy-state%2Fproduction'
@@ -136,13 +150,20 @@ async function production(target: Target): Promise<Production> {
 	const record: Partial<Release> = await releaseRecord(
 		Buffer.from(data.content, 'base64').toString(),
 		target,
-		serving,
+		serving?.commit,
 	)
 	if (!record.commit || !oid.test(record.commit))
 		throw new Error('Missing production commit.')
-	const { tree } = await github<{ tree: { sha: string } }>(
-		`/repos/${repository}/git/commits/${record.commit}`,
-	)
+	// A completed job is immutable for one attempt. On subsequent reads the
+	// verifier compares the serving attempt with the one confirmed here.
+	const [{ tree }] = await Promise.all([
+		github<{ tree: { sha: string } }>(
+			`/repos/${repository}/git/commits/${record.commit}`,
+		),
+		target === 'api' &&
+			!previous &&
+			confirmApiDeployment(record.commit, serving?.apiDeployment),
+	])
 	if (
 		!oid.test(tree.sha) ||
 		(record.tree !== undefined && record.tree !== tree.sha)
@@ -152,11 +173,12 @@ async function production(target: Target): Promise<Production> {
 		release: {
 			commit: record.commit,
 			tree: tree.sha,
+			apiDeployment: serving?.apiDeployment,
 			workerCheckpoint: target === 'api' ? record.workerCheckpoint : undefined,
 			recordedAt: record.recordedAt,
 			runId: record.runId,
 		},
-		health: serving,
+		health: serving?.commit,
 		frozen: freeze,
 	}
 }
@@ -211,6 +233,7 @@ export async function verifyRelease(
 		expected?: string
 		verifiedCommit?: string
 		verifiedApiCommit?: string
+		verifiedApiDeployment?: string
 		verifiedWorkerCheckpoint?: string
 		verifiedWorkerVersions?: string
 		evidence?: string
@@ -226,6 +249,7 @@ export async function verifyRelease(
 	const {
 		verifiedCommit,
 		verifiedApiCommit,
+		verifiedApiDeployment,
 		verifiedWorkerCheckpoint,
 		verifiedWorkerVersions,
 		evidence,
@@ -235,6 +259,7 @@ export async function verifyRelease(
 	const direct =
 		verifiedCommit !== undefined ||
 		verifiedApiCommit !== undefined ||
+		verifiedApiDeployment !== undefined ||
 		verifiedWorkerCheckpoint !== undefined ||
 		verifiedWorkerVersions !== undefined ||
 		evidence !== undefined
@@ -272,6 +297,12 @@ export async function verifyRelease(
 		throw new Error(
 			'Pass the full --verified-api-commit for the API version you tested.',
 		)
+	if (api && direct && !verifiedApiDeployment)
+		throw new Error(
+			'Pass --verified-api-deployment with the apiDeployment you tested.',
+		)
+	if (!api && verifiedApiDeployment !== undefined)
+		throw new Error('Only API changes take --verified-api-deployment.')
 	if (verifiedWorkerCheckpoint !== undefined && !needsCheckpoint)
 		throw new Error(
 			'Only mixed Worker releases take --verified-worker-checkpoint.',
@@ -298,7 +329,10 @@ export async function verifyRelease(
 		)
 
 	const read = async (target: Target, previous?: Release) => {
-		const { release, health, frozen } = await checks.production(target)
+		const { release, health, frozen } = await checks.production(
+			target,
+			previous,
+		)
 		const checkWorkers = target === 'api' && hasWorkers
 		if (checkWorkers && !release.workerCheckpoint)
 			throw new Error('Missing successful Worker checkpoint.')
@@ -309,6 +343,7 @@ export async function verifyRelease(
 				unhealthy ||
 				release.commit !== previous.commit ||
 				release.tree !== previous.tree ||
+				release.apiDeployment !== previous.apiDeployment ||
 				(checkWorkers &&
 					release.workerCheckpoint !== previous.workerCheckpoint) ||
 				release.runId !== previous.runId ||
@@ -334,6 +369,7 @@ export async function verifyRelease(
 		needsApiCommit ? read('api') : undefined,
 		product && hasWorkers && !api ? read('workers') : undefined,
 	])
+	const apiDeployment = (apiRelease ?? release).apiDeployment
 	const workerCheckpoint = needsCheckpoint
 		? (workerRelease?.commit ?? (apiRelease ?? release).workerCheckpoint)
 		: undefined
@@ -345,7 +381,7 @@ export async function verifyRelease(
 		if (!checkpoint) throw new Error('Missing successful Worker checkpoint.')
 		const versions = await Promise.all(
 			workers.map(async (worker) => {
-				const commit = await checks.publicVersion(worker)
+				const { commit } = await checks.publicVersion(worker)
 				if (!recheck) {
 					if (!(await checks.contains(merge, commit)))
 						throw new Error(
@@ -366,11 +402,12 @@ export async function verifyRelease(
 		direct &&
 		(verifiedCommit !== release.commit ||
 			verifiedApiCommit !== apiRelease?.commit ||
+			verifiedApiDeployment !== apiDeployment ||
 			verifiedWorkerCheckpoint !== workerCheckpoint ||
 			verifiedWorkerVersions !== workerVersions)
 	)
 		throw new Error(
-			'The tested commit is no longer live. Test the current release again.',
+			'The tested release is no longer live. Test the current release again.',
 		)
 	let visible = false
 	let url: string | undefined
@@ -407,7 +444,11 @@ export async function verifyRelease(
 			target: 'product' | 'api',
 			expected: Release,
 		) => {
-			if ((await checks.publicVersion(target)) !== expected.commit)
+			const serving = await checks.publicVersion(target)
+			if (
+				serving.commit !== expected.commit ||
+				serving.apiDeployment !== expected.apiDeployment
+			)
 				throw new Error('A new release or rollback interrupted verification.')
 		}
 		await Promise.all([
@@ -427,6 +468,7 @@ export async function verifyRelease(
 		workerVersions,
 		apiCommit: apiRelease?.commit,
 		apiTree: apiRelease?.tree,
+		apiDeployment,
 		superseded:
 			merge !== release.commit ||
 			(apiRelease !== undefined && merge !== apiRelease.commit) ||

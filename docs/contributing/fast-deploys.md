@@ -122,7 +122,18 @@ pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --verified-comm
 
 Use a link like `https://factory.kody.build/c/123`. This records your direct
 check and repeats the version checks. If the release changed, test the new
-version first. Mark `notified` after telling the requester.
+version first. `Live` describes what the checks observed at `verifiedAt`.
+Deploys can continue between probes. Repeat the verification command right
+before telling the requester if you waited or another deploy started. Mark
+`notified` after telling them.
+
+For any API change, the verifier reads `apiDeployment` from API health. It
+identifies the Deploy run and attempt, for example `602.2` for run 602,
+attempt 2. That attempt must have deployed this commit and passed its API health
+and OpenAPI checks. A previous success for the same commit won't count. If
+health doesn't identify the attempt, wait for a successful API deploy that
+reports it. For a direct check, save `apiDeployment` on the card and pass it
+back unchanged. Test again if the attempt changes.
 
 When the API Worker ships without the site, use `--target api` on both calls.
 The check reads `https://api.kody.codes/health`, confirms the serving commit
@@ -131,7 +142,7 @@ API-only changes, other Workers can deploy without invalidating the API check.
 
 ```bash
 pnpm run ship:status verify --pr "$pr" --id "$id" --target api
-pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-api-deployment "$apiDeployment" --evidence "$card_url"
 ```
 
 For Jobs, Highlight or the push queue, omit `--expect`. The first call returns
@@ -148,7 +159,7 @@ example, when Jobs and the API ship together without the site, use
 
 ```bash
 pnpm run ship:status verify --pr "$pr" --id "$id" --target api
-pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --verified-worker-versions "$workerVersions" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-api-deployment "$apiDeployment" --verified-worker-checkpoint "$workerCheckpoint" --verified-worker-versions "$workerVersions" --evidence "$card_url"
 ```
 
 The verifier checks the affected Workers before and after it rereads the release
@@ -173,7 +184,7 @@ right. For a direct check, run without `--expect` first. Test the returned
 test again.
 
 ```bash
-pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --verified-api-commit "$apiCommit" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --verified-commit "$commit" --verified-api-commit "$apiCommit" --verified-api-deployment "$apiDeployment" --evidence "$card_url"
 ```
 
 ## Check the rollout

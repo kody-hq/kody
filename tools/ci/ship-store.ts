@@ -31,6 +31,7 @@ export type ShipEvent = {
 	tree?: string
 	target?: 'product' | 'api' | 'workers'
 	apiCommit?: string
+	apiDeployment?: string
 	apiTree?: string
 	workerCheckpoint?: string
 	workerVersions?: string
@@ -113,6 +114,7 @@ export function eventsFor(root: string, id: string) {
 									event.evidence,
 									...(event.workerCheckpoint ? [event.workerCheckpoint] : []),
 									...(event.workerVersions ? [event.workerVersions] : []),
+									...(event.apiDeployment ? [event.apiDeployment] : []),
 								]
 							: []),
 					])

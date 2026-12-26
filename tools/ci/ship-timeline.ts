@@ -384,6 +384,45 @@ function productionCommit(run: Run) {
 		return run.head_sha
 }
 
+// A manual redeploy or a rerun can serve the same commit even if its own
+// OpenAPI check failed. The Worker checkpoint alone can't distinguish them.
+export async function confirmApiDeployment(
+	commit: string,
+	deployment: string | undefined,
+	api = github,
+) {
+	if (!deployment || !/^[1-9]\d*\.[1-9]\d*$/.test(deployment))
+		throw new Error('API health did not identify a production Deploy attempt.')
+	const [id, attempt] = deployment.split('.')
+	const path = `${prefix}/runs/${id}/attempts/${attempt}`
+	type ApiJob = Job & { run_id: number; run_attempt: number }
+	const [run, { jobs }] = await Promise.all([
+		api<Run & { path: string }>(path),
+		api<{ jobs: Array<ApiJob> }>(path + '/jobs?per_page=100'),
+	])
+	if (
+		run.path !== '.github/workflows/deploy.yml' ||
+		run.head_branch !== 'main' ||
+		run.head_repository?.full_name !== repository ||
+		`${run.id}.${run.run_attempt}` !== deployment ||
+		productionCommit(run) !== commit ||
+		!jobs.some(
+			(job) =>
+				job.run_id === run.id &&
+				job.run_attempt === run.run_attempt &&
+				job.conclusion === 'success' &&
+				['☁️ Deploy API worker', '🩺 Healthcheck (API worker)'].every((name) =>
+					job.steps.some(
+						(step) => step.name === name && step.conclusion === 'success',
+					),
+				),
+		)
+	)
+		throw new Error(
+			'The serving API deployment has no successful production deploy and health check for this attempt.',
+		)
+}
+
 async function* productionRuns(mergedAt: string, api: typeof github) {
 	const url =
 		prefix +

@@ -30,6 +30,7 @@ async function main() {
 			'reserved-until': { type: 'string' },
 			'verified-commit': { type: 'string' },
 			'verified-api-commit': { type: 'string' },
+			'verified-api-deployment': { type: 'string' },
 			'verified-worker-checkpoint': { type: 'string' },
 			'verified-worker-versions': { type: 'string' },
 			evidence: { type: 'string' },
@@ -160,6 +161,7 @@ async function main() {
 		!journal &&
 		(values['verified-commit'] !== undefined ||
 			values['verified-api-commit'] !== undefined ||
+			values['verified-api-deployment'] !== undefined ||
 			values['verified-worker-checkpoint'] !== undefined ||
 			values['verified-worker-versions'] !== undefined ||
 			values.evidence !== undefined)
@@ -172,6 +174,7 @@ async function main() {
 		expected: values.expect,
 		verifiedCommit: values['verified-commit'],
 		verifiedApiCommit: values['verified-api-commit'],
+		verifiedApiDeployment: values['verified-api-deployment'],
 		verifiedWorkerCheckpoint: values['verified-worker-checkpoint'],
 		verifiedWorkerVersions: values['verified-worker-versions'],
 		evidence: values.evidence,
@@ -195,6 +198,7 @@ async function main() {
 			commit: result.commit,
 			tree: result.tree,
 			apiCommit: result.apiCommit,
+			apiDeployment: result.apiDeployment,
 			apiTree: result.apiTree,
 			workerCheckpoint: result.workerCheckpoint,
 			workerVersions: result.workerVersions,

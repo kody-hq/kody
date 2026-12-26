@@ -9,15 +9,34 @@ import {
 	parseExpectedContractFromWorkflowSource,
 } from './deploy-workflow-contract.ts'
 
-function deploySteps(workflow: 'deploy' | 'preview') {
+function deploySteps(workflow: 'deploy' | 'preview', job = 'deploy') {
 	const source = readFileSync(
 		new URL(`../../.github/workflows/${workflow}.yml`, import.meta.url),
 		'utf8',
 	)
-	type Step = { env?: Record<string, string>; run?: string }
-	const { jobs } = parse(source) as { jobs: { deploy: { steps: Array<Step> } } }
-	return jobs.deploy.steps
+	type Step = { name?: string; env?: Record<string, string>; run?: string }
+	const { jobs } = parse(source) as {
+		jobs: Record<string, { steps: Array<Step> }>
+	}
+	return jobs[job]!.steps
 }
+
+test('the API job checks the serving Deploy attempt before checking OpenAPI', () => {
+	const steps = deploySteps('deploy', 'deploy-api-worker')
+	const deploy = steps.find((step) => step.name === '☁️ Deploy API worker')
+	const health = steps.find(
+		(step) => step.name === '🩺 Healthcheck (API worker)',
+	)
+	expect(deploy?.run).toContain(
+		'--var "APP_DEPLOYMENT_ID:${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"',
+	)
+	expect(health?.run).toContain(
+		"process.env.GITHUB_RUN_ID + '.' + process.env.GITHUB_RUN_ATTEMPT",
+	)
+	expect(health?.run).toMatch(
+		/json\?\.deployment !== deployment[\s\S]*\$API_URL\/openapi\.json/,
+	)
+})
 
 test('origin and platform send pushes with the same optional browser and phone keys', () => {
 	const steps = deploySteps('deploy')

@@ -29,7 +29,10 @@ const release = { commit: merge, tree, runId: '4' }
 const current = { health: merge, release, frozen: false }
 const check = {
 	deployTargets: async () => ({ product: true, api: false, workers: [] }),
-	publicVersion: async () => merge,
+	publicVersion: async (target: string) => ({
+		commit: merge,
+		apiDeployment: target === 'api' ? '602.2' : undefined,
+	}),
 	production: async () => current,
 	contains: async () => true,
 	readPage: async () => ({ tree, visible: true }),
@@ -122,7 +125,7 @@ test('direct checks need evidence for the same healthy release that is still ser
 test('a working page cannot hide a pending, failed or changing API deployment', async () => {
 	const api = {
 		health: head,
-		release: { commit: head, tree: base },
+		release: { commit: head, tree: base, apiDeployment: '602.2' },
 		frozen: false,
 	}
 	const checks = {
@@ -161,12 +164,14 @@ test('a working page cannot hide a pending, failed or changing API deployment', 
 		tree,
 		apiCommit: head,
 		apiTree: base,
+		apiDeployment: '602.2',
 		superseded: true,
 	}
 	await expect(verifyRelease(input, checks)).resolves.toMatchObject(both)
 	const direct = {
 		pull,
 		verifiedCommit: merge,
+		verifiedApiDeployment: '602.2',
 		evidence: 'https://factory.kody.build/c/mixed',
 	}
 	await expect(verifyRelease(direct, checks)).rejects.toThrow(
@@ -196,7 +201,11 @@ test.each([true, false])(
 				if (target === 'api')
 					return {
 						...current,
-						release: { ...release, workerCheckpoint: checkpoint },
+						release: {
+							...release,
+							apiDeployment: '602.2',
+							workerCheckpoint: checkpoint,
+						},
 					}
 				return { frozen: false, release: { commit: checkpoint, tree } }
 			},
@@ -205,6 +214,7 @@ test.each([true, false])(
 			pull,
 			verifiedCommit: merge,
 			verifiedApiCommit: api ? merge : undefined,
+			verifiedApiDeployment: api ? '602.2' : undefined,
 			evidence: 'https://factory.kody.build/c/check-workers',
 		}
 		await expect(verifyRelease(input, checks)).rejects.toThrow(
@@ -235,7 +245,7 @@ test.each([true, false])(
 				...checks,
 				publicVersion: async (target) => {
 					if (target === 'jobs') probes++
-					return merge
+					return check.publicVersion(target)
 				},
 				production: async (target) =>
 					target === 'product' && probes === 2
@@ -247,7 +257,8 @@ test.each([true, false])(
 			await expect(
 				verifyRelease(proof, {
 					...checks,
-					publicVersion: async (target) => (target === changed ? head : merge),
+					publicVersion: async (target) =>
+						target === changed ? { commit: head } : check.publicVersion(target),
 				}),
 			).rejects.toThrow('interrupted verification')
 		}
@@ -538,6 +549,20 @@ test('the journal keeps distinct evidence on one release and deduplicates retrie
 		{ ...live, url: 'https://kody.codes/chats', evidence: card + 'second' },
 		{ ...live, expected: 'Download asset' },
 		{ ...live, evidence: card + 'second', apiCommit: head, apiTree: base },
+		{
+			...live,
+			evidence: card + 'second',
+			apiCommit: head,
+			apiTree: base,
+			apiDeployment: '602.1',
+		},
+		{
+			...live,
+			evidence: card + 'second',
+			apiCommit: head,
+			apiTree: base,
+			apiDeployment: '602.2',
+		},
 		{ ...live, evidence: card + 'second', workerCheckpoint: head },
 		{ ...live, evidence: card + 'second', workerCheckpoint: base },
 		{
@@ -555,7 +580,8 @@ test('the journal keeps distinct evidence on one release and deduplicates retrie
 	]
 	const first = checks.map((event, i) => ({ ...event, at: iso(2 + i) }))
 	for (const event of first) journal().record(event)
-	for (const event of first) journal().record({ ...event, at: iso(12) })
+	for (const event of first)
+		journal().record({ ...event, at: iso(2 + first.length) })
 	const report = summarizeTrip(journal().events())
 	expect(report.events.filter((event) => event.kind === 'live')).toEqual(first)
 	expect(report.requestToLiveMs).toBe(1000)

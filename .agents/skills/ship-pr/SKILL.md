@@ -84,12 +84,16 @@ and save `workerVersions`. Mixed releases also return `workerCheckpoint`. Test
 each affected Worker and record its serving commit, checkpoint and result on the
 factory card. Repeat `verify` with
 `--verified-commit "$commit" --evidence "$card_url"`. Add
-`--verified-api-commit "$apiCommit"` when both the site and API ship. When the
-first call returns `workerVersions`, pass
+`--verified-api-commit "$apiCommit"` when both the site and API ship. For any
+API change, save the returned `apiDeployment` on the card and pass
+`--verified-api-deployment "$apiDeployment"` on the direct check. When the first
+call returns `workerVersions`, pass
 `--verified-worker-versions "$workerVersions"`. If it also returns
 `workerCheckpoint`, add `--verified-worker-checkpoint "$workerCheckpoint"`. If
-the recheck finds a new commit or checkpoint, get the current versions and test
-again. Include the ID, timings, evidence and any block or failure from
+the recheck finds a new commit, API attempt or checkpoint, get the current
+versions and test again. `Live` records what the probes saw. Repeat `verify`
+just before notifying the requester if you waited or another deploy started.
+Include the ID, timings, evidence and any block or failure from
 `pnpm run ship:status report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the

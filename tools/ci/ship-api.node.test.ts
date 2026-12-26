@@ -8,12 +8,14 @@ const serving = 'b'.repeat(40)
 const later = 'c'.repeat(40)
 const tree = 'd'.repeat(40)
 const health = 'https://api.kody.codes/health'
+const deployment = '602.2'
 const apiFile = { filename: 'packages/api-worker/src/index.ts' }
 const pull = { number: 42, changed_files: 1, merge_commit_sha: merge }
 const input = { pull, apiOnly: true }
 const direct = {
 	...input,
 	verifiedCommit: serving,
+	verifiedApiDeployment: deployment,
 	evidence: 'https://factory.kody.build/c/test-42',
 }
 
@@ -27,12 +29,36 @@ function fixture() {
 		files: [apiFile] as Array<{ filename: string; previous_filename?: string }>,
 		checkpoint: later,
 		containsMerge: true,
+		deployment,
+		run: {
+			id: 602,
+			run_attempt: 2,
+			path: '.github/workflows/deploy.yml',
+			head_branch: 'main',
+			head_repository: { full_name: readiness.repository },
+			head_sha: later,
+			event: 'workflow_run',
+			display_title: '🚀 Deploy ' + serving,
+		},
+		job: {
+			run_id: 602,
+			run_attempt: 2,
+			conclusion: 'success',
+			steps: [
+				{ name: '☁️ Deploy API worker', conclusion: 'success' },
+				{ name: '🩺 Healthcheck (API worker)', conclusion: 'success' },
+			],
+		},
 		versions: new Map<string, string>(),
 	}
 	const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
 		expect(options).toMatchObject({ cache: 'no-store', redirect: 'error' })
 		if (String(url) === health)
-			return Response.json({ ok: true, commit: serving })
+			return Response.json({
+				ok: true,
+				commit: serving,
+				deployment: state.deployment,
+			})
 		const name =
 			/^https:\/\/kody-(jobs|highlight|push-queue)\.kody-a99\.workers\.dev\/health$/.exec(
 				String(url),
@@ -48,6 +74,10 @@ function fixture() {
 	const root = '/repos/kody-hq/kody'
 	vi.spyOn(readiness, 'github').mockImplementation(async <T>(path: string) => {
 		switch (path) {
+			case root + '/actions/runs/602/attempts/2':
+				return state.run as T
+			case root + '/actions/runs/602/attempts/2/jobs?per_page=100':
+				return { jobs: [state.job] } as T
 			case root + '/pulls/42/files?per_page=100&page=1':
 				return state.files.slice(0, 100) as T
 			case root + '/pulls/42/files?per_page=100&page=2':
@@ -81,6 +111,7 @@ test('an independent API deployment can go live without the product ledger or a 
 	await expect(verifyRelease(input)).resolves.toMatchObject({
 		state: 'Version verified',
 		commit: serving,
+		apiDeployment: deployment,
 		url: health,
 	})
 	// A later successful deploy did not change the API.
@@ -93,6 +124,84 @@ test('an independent API deployment can go live without the product ledger or a 
 		evidence: direct.evidence,
 	})
 	expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+test('a manual API redeploy must pass its own health and OpenAPI checks even at the same commit', async () => {
+	const { state } = fixture()
+	state.checkpoint = serving
+	Object.assign(state.run, {
+		event: 'workflow_dispatch',
+		head_sha: serving,
+		display_title: '🚀 Deploy ' + serving + ' (production)',
+	})
+	await expect(verifyRelease(direct)).resolves.toMatchObject({
+		state: 'Live',
+		apiDeployment: deployment,
+	})
+	await expect(
+		verifyRelease({ ...direct, verifiedApiDeployment: '602.1' }),
+	).rejects.toThrow('no longer live')
+	await expect(
+		verifyRelease({ ...direct, verifiedApiDeployment: undefined }),
+	).rejects.toThrow('--verified-api-deployment')
+	for (const result of ['failure', 'skipped', 'cancelled']) {
+		state.job.steps[1]!.conclusion = result
+		await expect(verifyRelease(direct)).rejects.toThrow('API deployment')
+	}
+	state.job.steps[1]!.conclusion = 'success'
+	state.job.conclusion = 'failure'
+	await expect(verifyRelease(input)).rejects.toThrow('API deployment')
+})
+
+test('the serving API must identify a successful production job for its exact run, attempt and commit', async () => {
+	const { state } = fixture()
+	for (const mismatch of [
+		{ path: '.github/workflows/validate.yml' },
+		{ head_branch: 'feature' },
+		{ head_repository: { full_name: 'another/repo' } },
+		{ display_title: '🚀 Deploy ' + later },
+		{
+			event: 'workflow_dispatch',
+			display_title: '🚀 Deploy ' + later + ' (rehearsal)',
+		},
+		{ id: 603 },
+		{ run_attempt: 1 },
+	]) {
+		const previous = state.run
+		state.run = { ...previous, ...mismatch }
+		await expect(verifyRelease(input)).rejects.toThrow('API deployment')
+		state.run = previous
+	}
+	for (const mismatch of [
+		{ run_id: 601 },
+		{ run_attempt: 1 },
+		{ conclusion: 'in_progress' },
+		{ steps: state.job.steps.slice(1) },
+		{ steps: state.job.steps.slice(0, 1) },
+	]) {
+		const previous = state.job
+		state.job = { ...previous, ...mismatch }
+		await expect(verifyRelease(input)).rejects.toThrow('API deployment')
+		state.job = previous
+	}
+	for (const bad of ['', '602', '602.0', '602.1/other']) {
+		state.deployment = bad
+		await expect(verifyRelease(input)).rejects.toThrow('API health')
+	}
+})
+
+test('the same API commit on a different attempt interrupts a direct check', async () => {
+	const { fetch } = fixture()
+	fetch
+		.mockResolvedValueOnce(
+			Response.json({ ok: true, commit: serving, deployment }),
+		)
+		.mockResolvedValueOnce(
+			Response.json({ ok: true, commit: serving, deployment: '602.3' }),
+		)
+	await expect(verifyRelease(direct)).rejects.toThrow(
+		'interrupted verification',
+	)
 })
 
 test.each(['jobs', 'highlight', 'push-queue'])(
@@ -161,7 +270,7 @@ test.each([
 		let probes = 0
 		fetch.mockImplementation(async (url) => {
 			if (String(url) === health)
-				return Response.json({ ok: true, commit: api })
+				return Response.json({ ok: true, commit: api, deployment })
 			if (++probes === probe) {
 				await setImmediate()
 				api = later
@@ -183,6 +292,34 @@ test.each([
 		expect(probes).toBe(probe)
 	},
 )
+
+test('an API rerun on the same commit during the final Jobs probe interrupts verification', async () => {
+	const { state, fetch } = fixture()
+	state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
+	let probes = 0
+	fetch.mockImplementation(async (url) => {
+		if (String(url) === health)
+			return Response.json({
+				ok: true,
+				commit: serving,
+				deployment: state.deployment,
+			})
+		if (++probes === 3) {
+			await setImmediate()
+			state.deployment = '602.3'
+		}
+		return Response.json({ ok: true, commit: serving })
+	})
+	await expect(
+		verifyRelease({
+			...direct,
+			pull: { ...pull, changed_files: 2 },
+			verifiedWorkerCheckpoint: state.checkpoint,
+			verifiedWorkerVersions: 'jobs=' + serving,
+		}),
+	).rejects.toThrow('interrupted verification')
+	expect(probes).toBe(3)
+})
 
 test('a checkpoint change during verification invalidates only evidence that depends on it', async () => {
 	const { state } = fixture()
@@ -216,6 +353,7 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 		const change = {
 			...direct,
 			apiOnly: false,
+			verifiedApiDeployment: undefined,
 			verifiedWorkerVersions: workerVersions,
 		}
 		await expect(verifyRelease({ pull })).resolves.toMatchObject({
@@ -261,6 +399,7 @@ test.each([false, true])(
 		const change = {
 			...direct,
 			apiOnly: api,
+			verifiedApiDeployment: api ? deployment : undefined,
 			pull: { ...pull, changed_files: state.files.length },
 			verifiedWorkerCheckpoint: api ? serving : undefined,
 			verifiedWorkerVersions: 'jobs=' + serving,
@@ -316,6 +455,7 @@ test('rejects unhealthy, stale or changing running Workers before recording Live
 		...direct,
 		verifiedCommit: later,
 		apiOnly: false,
+		verifiedApiDeployment: undefined,
 		verifiedWorkerVersions: 'jobs=' + serving,
 	}
 	for (const body of [
@@ -354,14 +494,20 @@ test('API evidence must match the tested version through the final health and fr
 	for (const body of [
 		{ ok: false, commit: serving },
 		{ ok: true, commitSha: serving },
+		{ ok: true, commit: serving },
+		{ ok: true, commit: serving, deployment: 602.2 },
 		{ ok: true, commit: 'bad' },
 	]) {
 		fetch.mockResolvedValueOnce(Response.json(body))
 		await expect(verifyRelease(direct)).rejects.toThrow('health')
 	}
 	fetch
-		.mockResolvedValueOnce(Response.json({ ok: true, commit: serving }))
-		.mockResolvedValueOnce(Response.json({ ok: true, commit: later }))
+		.mockResolvedValueOnce(
+			Response.json({ ok: true, commit: serving, deployment }),
+		)
+		.mockResolvedValueOnce(
+			Response.json({ ok: true, commit: later, deployment }),
+		)
 	await expect(verifyRelease(direct)).rejects.toThrow('rollback')
 	frozen.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 	await expect(verifyRelease(direct)).rejects.toThrow('rollback')
