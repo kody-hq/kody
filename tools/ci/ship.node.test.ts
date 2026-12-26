@@ -229,6 +229,20 @@ test.each([true, false])(
 			workerCheckpoint: head,
 			superseded: true,
 		})
+		let probes = 0
+		await expect(
+			verifyRelease(proof, {
+				...checks,
+				workerVersion: async () => {
+					probes++
+					return merge
+				},
+				production: async (target) =>
+					target === 'product' && probes === 2
+						? { ...current, health: head }
+						: checks.production(target),
+			}),
+		).rejects.toThrow('interrupted verification')
 		await expect(
 			verifyRelease(proof, {
 				...checks,

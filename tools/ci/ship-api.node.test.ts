@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import { afterEach, expect, test, vi } from 'vitest'
 import { verifyRelease } from './ship-live.ts'
 import * as readiness from './ship-readiness.ts'
@@ -141,6 +142,37 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 		)
 		state.checkpoint = merge
 		await expect(verifyRelease(change)).rejects.toThrow('checkpoint')
+	},
+)
+
+test.each([true, false])(
+	'rejects an API change during the final Jobs probe (checkpoint covers new commit=%s)',
+	async (covered) => {
+		const { state, fetch } = fixture()
+		state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
+		state.checkpoint = covered ? later : serving
+		let api = serving
+		let probes = 0
+		fetch.mockImplementation(async (url) => {
+			if (String(url) === health)
+				return Response.json({ ok: true, commit: api })
+			if (++probes === 2) {
+				await setImmediate()
+				api = later
+			}
+			return Response.json({ ok: true, commit: serving })
+		})
+		await expect(
+			verifyRelease({
+				...direct,
+				pull: { ...pull, changed_files: 2 },
+				verifiedWorkerCheckpoint: state.checkpoint,
+				verifiedWorkerVersions: 'jobs=' + serving,
+			}),
+		).rejects.toThrow(
+			covered ? 'interrupted verification' : 'does not cover the API version',
+		)
+		expect(probes).toBe(2)
 	},
 )
 

@@ -385,16 +385,17 @@ export async function verifyRelease(
 			throw new Error('The page is serving a different build.')
 		visible = !!input.expected?.trim() && page.visible
 	} else if (primary === 'api') url = apiHealth.href
+	// The site or API can switch versions before the checkpoint advances.
+	// Recheck production only after all the Worker probes have returned.
+	if (hasWorkers && (await readWorkers(true)) !== workerVersions)
+		throw new Error(
+			'A new Worker release or rollback interrupted verification.',
+		)
 	await Promise.all([
 		read(primary, release),
 		apiRelease && read('api', apiRelease),
 		workerRelease && read('workers', workerRelease),
 	])
-	// Probe the serving versions last, after the slower ledger and ancestry reads.
-	if (hasWorkers && (await readWorkers(true)) !== workerVersions)
-		throw new Error(
-			'A new Worker release or rollback interrupted verification.',
-		)
 	return {
 		state: direct || visible ? 'Live' : 'Version verified',
 		expected: visible ? input.expected?.trim() : undefined,
