@@ -1612,11 +1612,12 @@ export async function refreshKodyRuntimeModules(
 	const refreshed: WorkerLoaderModules = { ...modules }
 	const includeCanonicalRoot = options?.includeDefaultRuntimePath !== false
 	const importedPaths = collectResolvedRuntimeImportPaths(modules)
-	const runtimePaths = collectReferencedRuntimeModulePaths(
-		modules,
-		importedPaths,
-		options,
+	const runtimePaths = new Set(
+		collectReferencedRuntimeModulePaths(modules, importedPaths, options),
 	)
+	if (includeCanonicalRoot) {
+		runtimePaths.add(runtimeModulePath)
+	}
 	const packageRuntimeEntries = [
 		...collectReferencedPackageRuntimeModulePaths(modules, importedPaths),
 	]
