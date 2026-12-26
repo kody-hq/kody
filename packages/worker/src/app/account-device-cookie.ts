@@ -103,8 +103,8 @@ type DeviceBrowser = {
 	reservation?: string
 	/** A new form submission after the browser missed a sign-out response. */
 	recoveredFrom?: string
-	/** Digest of the completed sign-outs still present when this marker was issued. */
-	completedSignOuts?: string
+	/** Reservation IDs the sign-in page already saw complete. */
+	completedSignOuts?: ReadonlySet<string>
 }
 
 // Two sign-outs can share a device group. Track each confirmation separately
@@ -187,7 +187,7 @@ export async function readAccountDeviceBrowsers(
 			browsers.push({ id: value, slot, confirm: '', issuedAt: 0 })
 			continue
 		}
-		const [id, issued, confirm, recoveredFrom, completedSignOuts] =
+		const [id, issued, confirm, recoveredFrom, ...completedSignOuts] =
 			value.split('.')
 		const at = Number(issued)
 		if (!id || !Number.isSafeInteger(at)) continue
@@ -208,7 +208,7 @@ export async function readAccountDeviceBrowsers(
 			confirm,
 			issuedAt: at,
 			recoveredFrom,
-			completedSignOuts,
+			completedSignOuts: new Set(completedSignOuts),
 		})
 	}
 	return browsers.sort((a, b) => a.id.localeCompare(b.id))
@@ -235,23 +235,26 @@ export async function rememberDeviceSignOutGroup(
 export async function issueAccountDeviceBrowser(
 	request: Request,
 	env: Env,
-	previous: Pick<DeviceBrowser, 'id' | 'confirm'> | null,
+	previous: Pick<DeviceBrowser, 'id' | 'confirm' | 'completedSignOuts'> | null,
 	at: number,
 	recoveredFrom?: string,
-	completedSignOuts?: string,
+	completedSignOuts: Array<string> = [],
 ) {
 	const { browserSecret } = await getCookies(env)
 	const secure = isSecureRequest(request)
 	const id = previous?.id ?? crypto.randomUUID()
-	// Concurrent refreshes overwrite the same cookie. Share a confirmation
-	// only when they saw the same previous marker and completed sign-outs.
+	// A cookie can expire between two tabs refreshing the same marker.
+	// Only newly completed sign-outs distinguish their confirmations.
+	const newlyCompleted = completedSignOuts
+		.filter((reservation) => !previous?.completedSignOuts?.has(reservation))
+		.sort()
 	const confirm = previous
 		? await sha256Base64Url(
-				`kody-account-device-confirm:v1:${id}:${previous.confirm}:${completedSignOuts ?? ''}`,
+				`kody-account-device-confirm:v1:${id}:${previous.confirm}:${newlyCompleted.join(',')}`,
 			)
 		: crypto.randomUUID()
 	const cookie = await browserCookie(browserSecret, secure, '_' + id).serialize(
-		[id, at, confirm, recoveredFrom, completedSignOuts].join('.'),
+		[id, at, confirm, recoveredFrom, ...completedSignOuts].join('.'),
 		{ maxAge: deviceBrowserLifetimeSeconds },
 	)
 	return { cookie, confirm, id }

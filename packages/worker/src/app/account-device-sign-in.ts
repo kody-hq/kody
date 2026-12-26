@@ -1,6 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	accountDeviceCodeTtlSeconds,
 	deviceBrowserLifetimeSeconds,
@@ -228,7 +227,7 @@ async function deviceBrowserState(request: Request, env: Env) {
 	])
 	const markers = cookies.filter((item) => !item.reservation)
 	const reservations = cookies.flatMap((item) =>
-		item.reservation ? [deviceSignOutKey(item.reservation)] : [],
+		item.reservation ? [item.reservation] : [],
 	)
 	const epoch = group?.id
 	// An existing code may predate the browser marker. Keep its sign-out link.
@@ -245,23 +244,28 @@ async function deviceBrowserState(request: Request, env: Env) {
 	const ids = candidates.map((item) => item.id)
 	if (fallback) ids.push(fallback)
 	const retired = await runOnD1Primary(() =>
-		retiredAccountDeviceBrowsers(env.APP_DB, [...ids, ...reservations]),
+		retiredAccountDeviceBrowsers(env.APP_DB, [
+			...ids,
+			...reservations.map(deviceSignOutKey),
+		]),
 	)
-	// A lost reply leaves completed sign-out cookies in the browser. Match
-	// the set the page already saw, independent of browser cookie order.
-	const completed = reservations.filter((key) => retired.has(key))
-	const completedSignOuts = completed.length
-		? await sha256Base64Url(completed.sort().join(','))
-		: undefined
+	const completed: Array<string> = []
+	const pending: Array<string> = []
+	for (const reservation of reservations) {
+		const key = deviceSignOutKey(reservation)
+		if (retired.has(key)) completed.push(reservation)
+		else pending.push(key)
+	}
+	// Each sign-out cookie expires separately. Only a completion the page
+	// has not seen yet requires another click.
 	const active = candidates.filter((item) => !retired.has(item.id))
-	const browsers = active.filter(
-		(item) =>
-			!completedSignOuts || item.completedSignOuts === completedSignOuts,
+	const browsers = active.filter((item) =>
+		completed.every((id) => item.completedSignOuts?.has(id)),
 	)
-	const previousMarker = browsers[0] ?? active[0]
-	const id =
-		previousMarker?.id ?? (fallback && !retired.has(fallback) ? fallback : null)
-	const pending = reservations.filter((key) => !retired.has(key))
+	const previousMarker =
+		browsers[0] ??
+		active[0] ??
+		(fallback && !retired.has(fallback) ? { id: fallback, confirm: '' } : null)
 	function linkSignOuts(browserId: string, issuedAt: number) {
 		return linkAccountDeviceReservations(
 			env.APP_DB,
@@ -276,15 +280,15 @@ async function deviceBrowserState(request: Request, env: Env) {
 	return {
 		browsers,
 		linkSignOuts,
-		needsRecovery: unconfirmed || (!id && ids.length > 0),
+		needsRecovery: unconfirmed || (!previousMarker && ids.length > 0),
 		async issueMarker(now: number) {
 			const marker = await issueAccountDeviceBrowser(
 				request,
 				env,
-				id ? { id, confirm: previousMarker?.confirm ?? '' } : null,
+				previousMarker,
 				now,
 				epoch && retired.has(epoch) ? epoch : undefined,
-				completedSignOuts,
+				completed,
 			)
 			const linked = await linkSignOuts(marker.id, now)
 			return linked ? marker : null

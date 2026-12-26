@@ -403,9 +403,10 @@ expires with the device browser cookie.
 
 If a sign-out finishes during either check, the link write fails and Kody
 returns to the sign-in page. A missed reply can leave a completed sign-out's
-cookie in the browser. The signed device cookie records a digest of the
-completed sign-outs the page saw. A later sign-out requires a fresh click on the
-sign-in page. A failed sign-out leaves existing approvals usable.
+cookie in the browser. The signed device cookie records the IDs of the sign-outs
+the page saw finish. Those cookies can expire one at a time without interrupting
+the next click. A later sign-out requires a fresh click on the sign-in page. A
+failed sign-out leaves existing approvals usable.
 
 In one transaction Kody marks the sign-out complete, follows its links, retires
 the groups, cancels pending and approved codes and revokes sessions they issued.

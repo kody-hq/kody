@@ -1000,6 +1000,74 @@ test.each(signOutDuringDeviceSignIn)(
 	},
 )
 
+test.each(['before', 'after'])(
+	'the first cookie expires with the second sign-out completed %s the recovery page loaded',
+	async (when) => {
+		const { confirmed, cookie, initial, second } =
+			await overlappingSignOuts(true)
+		const first = await signOutBrowserAccount(confirmed, env, null, true)
+		// The two reservations arrive five minutes apart. Neither tab gets
+		// its completion reply, so only the browser expires their cookies.
+		const now = Date.now()
+		using clock = vi.spyOn(Date, 'now').mockReturnValue(now + 300_000)
+		const other = confirmSignOut(second, cookie)
+		expect(await prepareBrowserSignOut(other, env)).toBeNull()
+		const finish = () => signOutBrowserAccount(other, env, null, true)
+		if (when === 'before') await finish()
+
+		clock.mockReturnValue(now + 500_000)
+		// A delayed page request may have left before the second reservation.
+		const page = await visitSignIn(when === 'before' ? cookie : initial)
+		if (when === 'after') await finish()
+
+		clock.mockReturnValue(now + 602_000)
+		const expired = first.cookies.filter((line) =>
+			line.includes('_browser_pending_'),
+		)
+		expect(expired).toHaveLength(1)
+		const remaining = withCookies(withCookies(page, second), expired)
+		expect(
+			remaining
+				.split('; ')
+				.filter((pair) => pair.includes('_browser_pending_')),
+		).toHaveLength(1)
+		const click = await startOnLimitedBrowser({ cookie: remaining })
+		if (when === 'before') {
+			expect(click.headers.get('Location')).toBe('/login/device')
+			await pendingCode(withCookies(remaining, click))
+		} else {
+			expect(click.headers.get('Location')).toBe('/login')
+			expect(click.headers.getSetCookie()).toEqual([])
+			await pendingCode(await started({ cookie: await visitSignIn(remaining) }))
+		}
+	},
+)
+
+test('two tabs can refresh the same marker across sign-out cookie expiry', async () => {
+	const { confirmed, initial } = await overlappingSignOuts(true)
+	await signOutBrowserAccount(confirmed, env, null, true)
+	const page = await visitSignIn(initial)
+	// Only the long-lived device marker remains after the sign-out cookies expire.
+	const retained = page
+		.split('; ')
+		.filter(
+			(pair) =>
+				!pair.includes('_browser_pending_') && !pair.includes('_signed_out='),
+		)
+		.join('; ')
+	const now = Date.now()
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(now + 600_000)
+	const left = await startOnLimitedBrowser({ cookie: page })
+	clock.mockReturnValue(now + 602_000)
+	const right = await startOnLimitedBrowser({ cookie: retained })
+	expect([left.status, right.status]).toEqual([307, 307])
+	const cookie = withCookies(retained, right)
+	for (const redirect of [left, right]) {
+		const path = redirect.headers.get('Location')!
+		await pendingCode(await started({ cookie, path }))
+	}
+})
+
 test.each([
 	{ stage: 'page', prepare: () => overlappingSignOuts() },
 	{ stage: 'same group page', prepare: () => overlappingSignOuts(true) },
