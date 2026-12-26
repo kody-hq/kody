@@ -59,13 +59,15 @@ function ConfirmAccountLink({
 	choice,
 }: NonNullable<Awaited<ReturnType<typeof loadAuthPage>>['accountLink']>) {
 	const hydrated = useHydrated()
-	// The browser keeps the fragment across the redirect to this page.
-	const href = choice.link.destination + (hydrated ? window.location.hash : '')
+	// Only the browser knows the fragment carried over from the original link.
+	const destination = () => choice.link.destination + window.location.hash
 	const activate = useServerFn(switchAccount)
 	const change = useMutation({
 		mutationFn: () => activate({ data: choice }),
-		onSuccess: () => navigateAfterAccountChange(href),
+		onSuccess: () => navigateAfterAccountChange(destination()),
 	})
+	const canChoose = hydrated && !change.isPending
+	const keepLabel = `Keep using @${currentUsername}`
 	return (
 		<AuthLayout
 			title="Choose an account"
@@ -74,23 +76,30 @@ function ConfirmAccountLink({
 			<Button
 				type="button"
 				css={accountChoiceCss}
-				disabled={!hydrated || change.isPending}
+				disabled={!canChoose}
 				onClick={() => change.mutate()}
 			>
 				{change.isPending ? 'Switching…' : `Switch to @${targetUsername}`}
 			</Button>
-			<Button
-				variant="secondary"
-				css={accountChoiceCss}
-				href={href}
-				reloadDocument
-				aria-disabled={change.isPending}
-				onClick={(event) => {
-					if (change.isPending) event.preventDefault()
-				}}
-			>
-				Keep using @{currentUsername}
-			</Button>
+			{canChoose ? (
+				<Button
+					variant="secondary"
+					css={accountChoiceCss}
+					href={destination()}
+					reloadDocument
+				>
+					{keepLabel}
+				</Button>
+			) : (
+				<Button
+					type="button"
+					variant="secondary"
+					css={accountChoiceCss}
+					disabled
+				>
+					{keepLabel}
+				</Button>
+			)}
 			{change.error ? <p role="alert">{change.error.message}</p> : null}
 		</AuthLayout>
 	)

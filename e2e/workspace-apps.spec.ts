@@ -295,6 +295,22 @@ async function openActiveAndHiddenApps(page: Page, username: string) {
 	return frames
 }
 
+async function pauseHydration(page: Page) {
+	const hydration = createRequestGate()
+	// Let the parser run the head script, but keep the server-rendered
+	// controls in place until the test releases the page scripts.
+	await page.route('**/*', async (route) => {
+		const resource = route.request()
+		if (
+			resource.resourceType() === 'script' &&
+			!new URL(resource.url()).pathname.endsWith('/page-init.js')
+		)
+			await hydration.promise
+		await route.fallback()
+	})
+	return hydration
+}
+
 test('an outside link leaves apps open until the user confirms an account switch', async ({
 	page,
 	seedE2eUser,
@@ -319,6 +335,8 @@ test('an outside link leaves apps open until the user confirms an account switch
 	const other = await page.context().newPage()
 	const outside = 'https://mail.example.test/inbox'
 	const origin = new URL(page.url()).origin
+	const hydration = await pauseHydration(other)
+	const keepName = `Keep using @${active.username}`
 	try {
 		await other.route(outside, (route) =>
 			route.fulfill({
@@ -333,8 +351,18 @@ test('an outside link leaves apps open until the user confirms an account switch
 			const change = other.getByRole('button', {
 				name: `Switch to @${saved.username}`,
 			})
-			await expect(change).toBeVisible()
+			const keep = other.getByRole('link', { name: keepName })
+			if (!confirm) {
+				await expect(change).toBeDisabled()
+				await expect(keep).toHaveCount(0)
+				await expect(
+					other.getByRole('button', { name: keepName }),
+				).toBeDisabled()
+				hydration.resolve()
+			}
 			await waitForClientHydration(other)
+			await expect(keep).toHaveAttribute('href', '/account?keep=1#details')
+			await expect(change).toBeEnabled()
 			expect(
 				await other.evaluate(
 					() => document.documentElement.scrollWidth <= innerWidth,
@@ -342,10 +370,7 @@ test('an outside link leaves apps open until the user confirms an account switch
 			).toBe(true)
 			for (const frame of frames) expect(frame.isDetached()).toBe(false)
 			if (confirm) await change.click()
-			else
-				await other
-					.getByRole('link', { name: `Keep using @${active.username}` })
-					.click()
+			else await keep.click()
 			await expect(other).toHaveURL(/\/account\?keep=1#details$/)
 			await waitForClientHydration(other)
 			await expect(other.getByTestId('account-username')).toContainText(
@@ -356,6 +381,7 @@ test('an outside link leaves apps open until the user confirms an account switch
 			.poll(() => frames.every((frame) => frame.isDetached()))
 			.toBe(true)
 	} finally {
+		hydration.resolve()
 		await other.close()
 	}
 })
@@ -378,19 +404,8 @@ test('an inline OAuth sign-in closes active and hidden apps without another Kody
 		prompt: 'login',
 	})
 	const other = await page.context().newPage()
-	const hydration = createRequestGate()
+	const hydration = await pauseHydration(other)
 	try {
-		// Let the parser run the head script, then hold hydration until we
-		// verify that the server-rendered form cannot submit credentials.
-		await other.route('**/*', async (route) => {
-			const resource = route.request()
-			if (
-				resource.resourceType() === 'script' &&
-				!new URL(resource.url()).pathname.endsWith('/page-init.js')
-			)
-				await hydration.promise
-			await route.continue()
-		})
 		await other.goto(authorize, { waitUntil: 'commit' })
 		const email = other.locator('input[name="email"]')
 		const password = other.locator('input[name="password"]')
