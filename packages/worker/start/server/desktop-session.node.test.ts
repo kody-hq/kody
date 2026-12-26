@@ -28,6 +28,7 @@ import {
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
+import { isAuthSessionRevoked } from '#app/auth-session-revocation.ts'
 import { desktopSessionHttp } from './desktop-session.ts'
 let db: DatabaseSync
 const code = 'c'.repeat(43)
@@ -66,6 +67,7 @@ beforeEach(async () => {
 		'0463-desktop-package-app-grants.sql',
 		'0507-browser-account-recovery.sql',
 		'0508-browser-visit-rollback.sql',
+		'0509-desktop-grant-visit.sql',
 	])
 		db.exec(
 			readFileSync(
@@ -277,7 +279,10 @@ test('cross-origin and non-JSON redemption fail before consuming a grant', async
 	db.close()
 })
 
-async function issuePackageGrant(issuedAt = Date.now() - 15 * 86_400_000) {
+async function issuePackageGrant(
+	issuedAt = Date.now() - 15 * 86_400_000,
+	activationId?: string,
+) {
 	const personId = 'a'.repeat(64)
 	const sid = 'a'.repeat(32)
 	setAuthSessionSecret(state.env.COOKIE_SECRET)
@@ -290,6 +295,7 @@ async function issuePackageGrant(issuedAt = Date.now() - 15 * 86_400_000) {
 		true,
 		issuedAt,
 		sid,
+		activationId,
 	)
 	const body = {
 		kind: 'package-app-grant',
@@ -328,6 +334,7 @@ test('package-app handoff issues a nonrenewable cookie in the same revocation fa
 	expect(parsed).toMatchObject({
 		issuedAt: grant.issuedAt,
 		sessionId: grant.sid,
+		activationId: grant.sid,
 		desktopPackageApp: true,
 		setCookie: null,
 	})
@@ -350,15 +357,87 @@ test('sign-out of the source session invalidates an unredeemed helper grant', as
 	db.close()
 })
 
-test('a saved account can redeem a new helper grant after an earlier visit ended', async () => {
+test.each([undefined, 'b'.repeat(32)])(
+	'a desktop grant expires with its issuing visit, including a restored visit (%s)',
+	async (activationId) => {
+		const grant = await issuePackageGrant(undefined, activationId)
+		db.prepare(
+			`INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at, requires_visit_check)
+			 VALUES (?, ?, ?, 1), (?, ?, ?, 0)`,
+		).run(
+			grant.personId,
+			grant.sid,
+			Date.now() + 60_000,
+			grant.personId,
+			'activation:' + (activationId ?? grant.sid),
+			Date.now() + 60_000,
+		)
+		const exchange = (code: string) =>
+			redeem({ kind: 'package-app-session', code, verifier })
+		const refused = await exchange(grant.code)
+		expect(refused.status).toBe(400)
+		expect(refused.headers.has('Set-Cookie')).toBe(false)
+
+		// Returning to the same saved account creates a different visit.
+		const restoredId = 'c'.repeat(32)
+		const restored = await issuePackageGrant(grant.issuedAt, restoredId)
+		const response = await exchange(restored.code)
+		expect(response.status).toBe(204)
+		const parsed = await readParsedAuthSession(
+			new Request('https://kody.test', {
+				headers: { Cookie: response.headers.get('Set-Cookie')!.split(';')[0]! },
+			}),
+		)
+		expect(parsed).toMatchObject({
+			desktopPackageApp: true,
+			sessionId: grant.sid,
+			activationId: restoredId,
+		})
+		const helper = {
+			personId: parsed!.session.stableUserId,
+			sessionId: parsed!.sessionId!,
+			activationId: parsed!.activationId,
+		}
+		expect(await isAuthSessionRevoked(state.env.APP_DB, helper)).toBe(false)
+		db.prepare(
+			'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)',
+		).run(grant.personId, 'activation:' + restoredId, Date.now() + 60_000)
+		expect(await isAuthSessionRevoked(state.env.APP_DB, helper)).toBe(true)
+		db.close()
+	},
+)
+
+test('a pending grant from the previous Worker still works for an uninterrupted sign-in', async () => {
 	const grant = await issuePackageGrant()
+	db.exec('UPDATE desktop_package_app_grants SET source_activation_id = NULL')
+	const response = await redeem({
+		kind: 'package-app-session',
+		code: grant.code,
+		verifier,
+	})
+	expect(response.status).toBe(204)
+	const parsed = await readParsedAuthSession(
+		new Request('https://kody.test', {
+			headers: { Cookie: response.headers.get('Set-Cookie')!.split(';')[0]! },
+		}),
+	)
+	expect(parsed?.activationId).toBe(grant.sid)
+	db.close()
+})
+
+test('a grant issued by an older Worker cannot bypass a visit check', async () => {
+	const grant = await issuePackageGrant()
+	db.exec('UPDATE desktop_package_app_grants SET source_activation_id = NULL')
 	db.prepare(
 		'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at, requires_visit_check) VALUES (?, ?, ?, 1)',
 	).run(grant.personId, grant.sid, Date.now() + 60_000)
-	expect(
-		(await redeem({ kind: 'package-app-session', code: grant.code, verifier }))
-			.status,
-	).toBe(204)
+	const response = await redeem({
+		kind: 'package-app-session',
+		code: grant.code,
+		verifier,
+	})
+	expect(response.status).toBe(400)
+	expect(response.headers.has('Set-Cookie')).toBe(false)
 	db.close()
 })
 

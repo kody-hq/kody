@@ -20,6 +20,8 @@ type VisitOrder = {
 	activatedAt?: number
 	/** Only a retry of a lost response starts a new cookie generation. */
 	generation?: number
+	/** Later sign-ins can reuse a retry's cookie name without being retries. */
+	isRetry?: boolean
 	/** The original visit or saved account list shared by replacement attempts. */
 	retryRoot?: string
 }
@@ -165,6 +167,7 @@ export function isStoredAuthSession(
 			(typeof record.generation === 'number' &&
 				Number.isSafeInteger(record.generation) &&
 				record.generation > 0)) &&
+		(record.isRetry === undefined || record.isRetry === true) &&
 		(record.retryRoot === undefined ||
 			(typeof record.retryRoot === 'string' && record.retryRoot.length > 0)) &&
 		(record.desktopPackageApp === undefined ||
@@ -296,13 +299,14 @@ export async function createAuthCookie(
 	now = Date.now(),
 	sessionId: string = createAuthSessionId(),
 	activationId?: string,
-	{ generation = 0, activatedAt, retryRoot }: VisitOrder = {},
+	{ generation = 0, activatedAt, retryRoot, isRetry }: VisitOrder = {},
 ) {
 	return getSessionCookie(secure, generation).serialize(
 		JSON.stringify({
 			...createStoredAuthSession(session, now, sessionId, activationId),
 			activatedAt,
 			retryRoot,
+			isRetry: isRetry || undefined,
 			generation: generation || undefined,
 		}),
 		{
@@ -382,7 +386,8 @@ export async function restoreAuthCookie(
 	{
 		generation = 0,
 		retryRoot,
-	}: Pick<VisitOrder, 'generation' | 'retryRoot'> = {},
+		isRetry,
+	}: Pick<VisitOrder, 'generation' | 'retryRoot' | 'isRetry'> = {},
 ) {
 	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
 	if (maxAge <= 0) return expireAuthCookie(secure, generation)
@@ -396,6 +401,7 @@ export async function restoreAuthCookie(
 			),
 			activatedAt: now,
 			retryRoot,
+			isRetry: isRetry || undefined,
 			generation: generation || undefined,
 			desktopPackageApp: session.desktopPackageApp,
 		}),
@@ -429,6 +435,7 @@ export function updateAuthCookieEmail(
 		parsed.activationId,
 		{
 			generation: parsed.generation,
+			isRetry: parsed.isRetry,
 			activatedAt: parsed.activatedAt ?? parsed.issuedAt,
 			retryRoot: parsed.retryRoot,
 		},
@@ -513,11 +520,11 @@ function visitRoot(visit: StoredAuthSession) {
 	)
 }
 
-// A fresh sign-in can reuse the original cookie name in the same millisecond
-// as a delayed recovery. Read the base slot first. Only attempts descended
-// from the same visit or picker can use their generation to break a tie.
+// At the same signed time, take the last attempt for each visit or picker
+// before preferring a fresh sign-in over a retry from another visit.
 async function readLatestVisit(header: string, secure: boolean) {
-	let latest: StoredAuthSession | null = null
+	let latestStart = 0
+	const latest = new Map<string | undefined, StoredAuthSession>()
 	const generations = [...authCookieGenerations(header, secure)].sort(
 		(a, b) => a - b,
 	)
@@ -533,17 +540,23 @@ async function readLatestVisit(header: string, secure: boolean) {
 			)
 			if (renewed && matchesRenewal(candidate, renewed)) candidate = renewed
 		}
+		if (generations.length === 1) return candidate
 		if (!candidate) continue
 		const start = candidate.activatedAt ?? candidate.issuedAt ?? 0
-		const current = latest?.activatedAt ?? latest?.issuedAt ?? 0
-		if (
-			!latest ||
-			start > current ||
-			(start === current && visitRoot(candidate) === visitRoot(latest))
-		)
-			latest = candidate
+		if (start < latestStart) continue
+		if (start > latestStart) {
+			latestStart = start
+			latest.clear()
+		}
+		// Generations are read in ascending order.
+		latest.set(visitRoot(candidate), candidate)
 	}
-	return latest
+	let retry: StoredAuthSession | null = null
+	for (const visit of latest.values()) {
+		if (!visit.isRetry) return visit
+		retry ??= visit
+	}
+	return retry
 }
 
 /**
@@ -589,6 +602,7 @@ export async function readParsedAuthSession(
 			...(parsed.activationId && { activationId: parsed.activationId }),
 			...(parsed.activatedAt && { activatedAt: parsed.activatedAt }),
 			...(parsed.generation && { generation: parsed.generation }),
+			...(parsed.isRetry && { isRetry: true }),
 			retryRoot: visitRoot(parsed),
 			setCookie,
 			...(parsed.desktopPackageApp ? { desktopPackageApp: true } : {}),

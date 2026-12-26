@@ -312,29 +312,48 @@ person must still sign in or select a saved account. A successful retry ends the
 visit from the missing response and records its own visit in the same database
 write. The retry uses a new cookie name with a signed attempt number. It leaves
 the previous cookie alone because another tab may have reused that name after it
-expired. If more than one cookie arrives, the signed start time of the visit
-takes precedence. When two visits start in the same millisecond, a fresh sign-in
-wins over an unrelated retry. The attempt number breaks ties only when the
-signed cookies trace back to the same visit or saved account list. If the
-missing visit has already changed accounts, the retry is stale.
+expired. The [session reader](../../packages/worker/src/app/auth-session.ts)
+uses the latest signed visit start time. For visits starting in the same
+millisecond, it takes the last attempt for each original visit or saved list.
+Then a
+[fresh sign-in wins over an unrelated retry](../../packages/worker/src/app/auth-session-revocation.node.test.ts),
+even when the sign-in reuses a recovery cookie name. If the missing visit has
+already changed accounts, the retry is stale.
 
-Each saved account list has a signed ID. Two tabs using the same list compete
-for one change. A credential sign-in advances the claim in a separate cookie
-bound to that list. A delayed sign-in response cannot replace a newer list, and
-each saved sign-in keeps its original expiry. A device sign-in consumes its
-approval in the same transaction as the browser account change. If either write
-fails, the person can retry with the same approval.
+Each
+[saved account list](../../packages/worker/src/app/account-switch-cookies.ts)
+has a signed ID on the first row of the array. Older Workers can still
+[read and edit the array](../../packages/worker/src/app/account-switch-cookies.node.test.ts).
+Two tabs using the same list compete for one change. Signing in or selecting a
+saved account with no active account advances the claim in a separate cookie
+without rewriting the list. If a switch from an active account is interrupted, a
+recovered visit keeps a signed copy of its saved accounts alongside its session
+cookie. Only that visit reads the copy, so
+[a late switch cannot remove a saved account](../../packages/worker/src/app/browser-account-switch.node.test.ts).
+Each saved sign-in keeps its original expiry. Signing out of all accounts covers
+both lists.
+
+A device sign-in consumes its approval in the same transaction as the browser
+account change. If either write fails, the person can retry with the same
+approval.
+[Desktop app grants](../../packages/worker/start/server/desktop-package-app-session.ts)
+record the sign-in and the issuing visit. The
+[exchange checks both](../../packages/worker/start/server/desktop-session.node.test.ts)
+when consuming the grant. The desktop helper keeps that visit ID and cannot
+renew the session. An older grant without a visit ID is refused if the sign-in
+has any revocation record.
 
 Remember-me renewal keeps both IDs and the visit start time in a separate
 cookie. Clearing the sign-in also clears any renewal. While the original cookie
 exists, a renewal only extends the same person's current visit. If the original
 expires first, the renewal still has to pass all session checks. Signing out
 ends the visit and revokes the requested sign-ins in one write. Each ended visit
-also leaves a record under the sign-in ID so an older Worker will refuse that
-sign-in after a rollback. Current Workers can still distinguish a new visit to a
-saved account from a visit that ended. Signing out of all accounts includes
-every signed visit and renewal the browser sends, as well as the saved accounts.
-Other devices stay signed in. See the
+also leaves a record under the sign-in ID so an
+[older Worker will refuse that sign-in after a rollback](../../packages/worker/src/app/auth-session-revocation.node.test.ts).
+Current Workers can still distinguish a new visit to a saved account from a
+visit that ended. Signing out of all accounts includes every signed visit and
+renewal the browser sends, as well as the saved accounts. Other devices stay
+signed in. See the
 [rollback guidance](./rollback.md#g-the-target-predates-account-visits) before
 reverting these checks.
 

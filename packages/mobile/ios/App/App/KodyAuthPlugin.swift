@@ -104,9 +104,11 @@ public class KodyAuthPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPre
     }
 
     static func isPreviousVisit(_ cookie: HTTPCookie, session: HTTPCookie) -> Bool {
-        guard cookie.domain == session.domain, cookie.path == "/", cookie.name.hasPrefix(session.name) else { return false }
-        let suffix = String(cookie.name.dropFirst(session.name.count))
-        return suffix.range(of: #"^_(renewal|retry_[1-9][0-9]*(_renewal)?)$"#, options: .regularExpression) != nil
+        let prefix = session.name == "__Host-kody_session" ? "__Host-kody_" : "kody_"
+        guard cookie.domain == session.domain, cookie.path == "/", cookie.name.hasPrefix(prefix) else { return false }
+        let suffix = String(cookie.name.dropFirst(prefix.count))
+        return suffix.range(of: #"^session_(renewal|retry_[1-9][0-9]*(_renewal)?)$"#, options: .regularExpression) != nil
+            || suffix.range(of: #"^accounts_retry_[1-9][0-9]*$"#, options: .regularExpression) != nil
     }
 
     // POST /desktop/session, as packages/desktop/main.cjs does, with no shared

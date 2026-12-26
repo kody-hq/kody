@@ -42,7 +42,8 @@ part changes.
 Sign-in is the desktop PKCE flow (`/desktop/login`, then `/desktop/session`)
 with the callback `<app ID>://auth/callback`. The session cookie goes straight
 into the web view and never to JavaScript. After an exchange, both shells remove
-the previous visit's recovery and renewal cookies for that Kody host.
+the previous visit's renewal cookies, recovery cookies and saved account
+recovery copy for that Kody host. They keep the shared saved account list.
 
 The app sells nothing and shows no prices, because both stores take a cut of
 plans sold inside an app and reject links around that. `AppPurchaseGate` hides

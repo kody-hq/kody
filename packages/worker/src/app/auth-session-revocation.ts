@@ -21,6 +21,8 @@ import {
 	readPickerClaim,
 	writeAccountChangeAttempt,
 	writeAccountSwitchMarker,
+	writeVisitAccounts,
+	type BackgroundAccount,
 } from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { prepareAccountDeviceApproval } from '#worker/oauth-device/store.ts'
@@ -167,7 +169,15 @@ export async function endBrowserAccountActivation(
 			return { status: 'stale' as const, generation: 0 }
 		return { status: 'absent' as const, generation: 0 }
 	}
-	const entries = options.signOut ?? []
+	// The shared and recovered pickers may contain the same sign-in.
+	const entries = [
+		...new Map(
+			options.signOut?.map((entry) => [
+				entry.personId + ':' + entry.sessionId,
+				entry,
+			]),
+		).values(),
+	]
 	const now = Date.now()
 	// The first claim requires an absent row. A retry requires the exact
 	// revision shown on its sign-in page. Retire the previous response's
@@ -233,6 +243,7 @@ export async function endBrowserAccountActivation(
 	return {
 		status: changed ? ('ended' as const) : ('stale' as const),
 		generation: key.generation + key.attempt,
+		isRetry: key.attempt > 0,
 		retryRoot: key.retryRoot,
 		picker: key.picker,
 	}
@@ -243,7 +254,11 @@ export async function clearBrowserSessionForLogin(request: Request, env: Env) {
 	return publishBrowserSession(request, env, null)
 }
 
-type BrowserSignInOptions = { issuedAt?: number; deviceId?: string }
+type BrowserSignInOptions = {
+	issuedAt?: number
+	deviceId?: string
+	savedAccounts?: ReadonlyArray<BackgroundAccount>
+}
 
 /** A fresh sign-in replaces a visit. A remember-me renewal keeps it. */
 export async function replaceBrowserSession(
@@ -296,6 +311,16 @@ async function publishBrowserSession(
 	if (previous.status === 'ended' && previous.picker)
 		cookies.push(
 			await advancePickerClaim(request, env.COOKIE_SECRET, previous.picker),
+		)
+	if (sessionId && !previous.picker)
+		cookies.push(
+			...(await writeVisitAccounts(
+				request,
+				env.COOKIE_SECRET,
+				previous.generation,
+				sessionId,
+				options.savedAccounts,
+			)),
 		)
 	if (previous.status === 'ended')
 		cookies.push(

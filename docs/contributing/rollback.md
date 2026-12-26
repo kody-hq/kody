@@ -424,18 +424,33 @@ separately and still honor a full sign-out.
 
 Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
-Keep the columns and records from migrations 0507 and 0508, including rows with
-`requires_visit_check = 1`. Keep the renewal and recovery cookie readers in
-`auth-session.ts` so a late response cannot replace a newer sign-in. Keep the
-saved account list reader and its separate revision cookie in
-`account-switch-cookies.ts` and `auth-session-revocation.ts`. Check that a visit
-from before an account switch stays signed out, a saved account can still start
-a fresh visit, and a delayed sign-in response cannot undo a retry.
+Keep the columns and records from migrations 0507 through 0509, including
+`requires_visit_check = 1` and the desktop grant's `source_activation_id`. Keep
+the renewal and recovery readers in `auth-session.ts`, the saved account and
+revision readers in `account-switch-cookies.ts`, and the visit check in
+`desktop-package-app-session.ts`. The shared saved account list is still an
+array that older Workers can read and edit.
 
-If automatic recovery restored older Workers, confirm that a test account's
-ended visit stays signed out. The older reader can also hide saved accounts with
-the new list format. Use Path B to restore the current readers through CI, then
-verify that a fresh switch works and a signed-out account stays signed out.
+If automatic recovery served an older Worker, a sign-in or account switch during
+that interval may have left the previous visit active. Restoring the current
+Worker cannot create the missing revocations.
+
+1. Record the affected Worker versions and the UTC interval from the first
+   request served by an older version through the last. Use Path B to restore
+   the compatible versions through CI.
+2. Review account changes during that interval, including the accounts people
+   switched away from. Revoke the affected sign-ins, including any previous
+   sign-in the older Worker left active. If you cannot identify all affected
+   sessions, escalate to the incident lead. Use an audited platform suspension
+   for affected accounts that still need containment. A suspension alone doesn't
+   revoke sessions. Before lifting it, verify revocation or invalidate all
+   earlier sessions through the password reset process. See the
+   [session and password change rules](./security.md#accepted-residual-risks-and-out-of-scope-items).
+3. Verify that the old sessions are refused. With test accounts, check a switch
+   before recovery and a change made during recovery. An ended visit and its
+   unused desktop grant must both fail. Confirm that switching back starts a new
+   visit, a delayed reply preserves saved accounts, and a full sign-out still
+   holds.
 
 ## 4. Path B — forward fix via `main`
 

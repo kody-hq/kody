@@ -36,6 +36,7 @@ const {
 const {
 	browserLogin,
 	cliLogin,
+	isDesktopRecoveryPicker,
 	isDesktopSessionCookie,
 	readDesktopAccountCookies,
 	readDesktopSessionCookie,
@@ -435,7 +436,9 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 			headers.Cookie = cookies
 				.filter(
 					({ name, hostOnly, httpOnly, path }) =>
-						(names.has(name) || isDesktopSessionCookie(name, secure)) &&
+						(names.has(name) ||
+							isDesktopSessionCookie(name, secure) ||
+							isDesktopRecoveryPicker(name, secure)) &&
 						hostOnly &&
 						httpOnly &&
 						path === '/',
@@ -465,7 +468,11 @@ ipcMain.handle('kody:authentication', async (event, mode, adding = false) => {
 		if (!adding) {
 			const existing = await targetSession.cookies.get({ url: appOrigin })
 			for (const { name } of existing) {
-				if (name !== cookies[0].name && isDesktopSessionCookie(name, secure))
+				if (
+					name !== cookies[0].name &&
+					(isDesktopSessionCookie(name, secure) ||
+						isDesktopRecoveryPicker(name, secure))
+				)
 					cookies.push({ name, maxAge: 0 })
 			}
 		}

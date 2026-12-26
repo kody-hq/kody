@@ -312,6 +312,47 @@ test.each([0, 190])(
 	},
 )
 
+test('an ordinary sign-in using a recovery slot wins a tie with an unrelated retry', async () => {
+	const issuedAt = Date.now()
+	const original = await createAuthCookie(session, true, issuedAt - 1000)
+	await replaceBrowserSession(requestWith(original), env, session)
+	const attempt = (await retryInterruptedAccountChange(
+		requestWith(original),
+		env,
+	))!
+	const delayed = (await replaceBrowserSession(
+		requestWith(original, attempt),
+		env,
+		session,
+		{ issuedAt },
+	))![0]!
+	expect(delayed).toMatch(/^__Host-kody_session_retry_1=/)
+	// An ordinary sign-in after recovery reuses the current cookie name.
+	const previous = await createAuthCookie(
+		session,
+		true,
+		issuedAt - 500,
+		undefined,
+		undefined,
+		{ generation: 2 },
+	)
+	const fresh = (await replaceBrowserSession(
+		requestWith(previous),
+		env,
+		session,
+		{ issuedAt },
+	))![0]!
+	expect(fresh).toMatch(/^__Host-kody_session_retry_2=/)
+	const current = await readParsedAuthSession(requestWith(fresh))
+	for (const pair of [
+		[delayed, fresh],
+		[fresh, delayed],
+	]) {
+		const selected = await readParsedAuthSession(requestWith(...pair))
+		expect(selected?.sessionId).toBe(current?.sessionId)
+	}
+})
+
 test('a late renewal keeps its visit start and restoring a saved account starts a new visit', async () => {
 	const now = Date.now()
 	const remembered = { ...session, rememberMe: true }

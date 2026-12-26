@@ -10,6 +10,12 @@ function isDesktopSessionCookie(name, secure) {
 		: /^kody_session(?:_retry_[1-9]\d*)?(?:_renewal)?$/.test(name)
 }
 
+function isDesktopRecoveryPicker(name, secure) {
+	return secure
+		? /^__Host-kody_accounts_retry_[1-9]\d*$/.test(name)
+		: /^kody_accounts_retry_[1-9]\d*$/.test(name)
+}
+
 function readDesktopSessionCookie(setCookies, origin) {
 	const secure = new URL(origin).protocol === 'https:'
 	const active = setCookies
@@ -37,6 +43,10 @@ function readDesktopAccountCookies(setCookies, origin) {
 	const secure = new URL(origin).protocol === 'https:'
 	const prefix = secure ? '__Host-' : ''
 	const active = readDesktopSessionCookie(setCookies, origin)
+	const picker = active.name.replace(
+		'kody_session_retry_',
+		'kody_accounts_retry_',
+	)
 	const expected = new Set([
 		`${prefix}kody_accounts`,
 		`${prefix}kody_add_account`,
@@ -46,6 +56,8 @@ function readDesktopAccountCookies(setCookies, origin) {
 		.filter(
 			(cookie) =>
 				expected.has(cookie.name) ||
+				(isDesktopRecoveryPicker(cookie.name, secure) &&
+					(cookie.name === picker || cookie.maxAge === 0)) ||
 				(isDesktopSessionCookie(cookie.name, secure) && cookie.maxAge === 0),
 		)
 	const names = new Set(accountCookies.map(({ name }) => name))
@@ -210,6 +222,7 @@ function cliLogin({ grant, exchange }) {
 module.exports = {
 	browserLogin,
 	cliLogin,
+	isDesktopRecoveryPicker,
 	isDesktopSessionCookie,
 	readDesktopSessionCookie,
 	readDesktopAccountCookies,

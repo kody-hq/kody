@@ -9,12 +9,15 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { writeBackgroundAccounts } from './account-switch-cookies.ts'
 import {
 	createAuthCookie,
+	getAuthSessionId,
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from './auth-session.ts'
 import {
+	issueBrowserSession,
 	loadBrowserAccountPicker,
 	signOutBrowserAccount,
+	startBrowserAccountAdd,
 	switchBrowserAccount,
 } from './browser-account-switch.ts'
 import { readLiveAuthSession } from './request-auth-cache.ts'
@@ -23,6 +26,140 @@ import {
 	replaceBrowserSession,
 	retryInterruptedAccountChange,
 } from './auth-session-revocation.ts'
+
+test.each([
+	{ active: false, add: false, usePicker: false },
+	{ active: true, add: false, usePicker: false },
+	{ active: true, add: true, usePicker: false },
+	{ active: true, add: false, usePicker: true },
+])(
+	'a delayed switch keeps saved accounts after recovery (active account: $active, later addition: $add, picker recovery: $usePicker)',
+	async ({ active, add, usePicker }) => {
+		const { sqlite, db } = createMigratedDb()
+		const env = createAppEnv(db)
+		setAuthSessionSecret(testCookieSecret)
+		const now = Date.now()
+		const makeAccount = async (id: number, username: string) => {
+			const email = username + '@example.test'
+			await seedUser(sqlite, { id, email, username, emailVerified: true })
+			return {
+				stableUserId: testStableUserIdFromEmail(email),
+				email,
+				rememberMe: true,
+				issuedAt: now,
+				lastActiveAt: now,
+			}
+		}
+		const saved = await makeAccount(1, 'saved')
+		const original = await makeAccount(2, 'original')
+		const recovery = await makeAccount(3, 'recovery')
+		const jar = new Map<string, string>()
+		function deliver(cookies: Array<string>) {
+			for (const cookie of cookies) {
+				const name = cookie.split('=')[0]!
+				if (cookie.includes('Max-Age=0')) jar.delete(name)
+				else jar.set(name, cookie.split(';')[0]!)
+			}
+		}
+		const request = () =>
+			new Request('https://example.test/account', {
+				headers: { Cookie: [...jar.values()].join('; ') },
+			})
+		deliver([
+			await writeBackgroundAccounts(
+				request(),
+				testCookieSecret,
+				usePicker ? [saved, recovery] : [saved],
+			),
+		])
+		const originalSid = 'a'.repeat(32)
+		if (active)
+			deliver([await createAuthCookie(original, true, now, originalSid)])
+		const late = await switchBrowserAccount(
+			request(),
+			env,
+			active ? original.stableUserId : null,
+			0,
+			saved.stableUserId,
+		)
+		deliver([(await retryInterruptedAccountChange(request(), env))!])
+		deliver(
+			usePicker
+				? await switchBrowserAccount(
+						request(),
+						env,
+						null,
+						1,
+						recovery.stableUserId,
+					)
+				: (await replaceBrowserSession(request(), env, recovery))!,
+		)
+		let current = recovery
+		if (add) {
+			current = await makeAccount(4, 'added')
+			deliver([
+				await startBrowserAccountAdd(
+					request(),
+					env,
+					recovery.stableUserId,
+					undefined,
+				),
+			])
+			deliver(await issueBrowserSession(request(), env, current))
+		}
+		deliver(late)
+		const picker = await loadBrowserAccountPicker(request(), env)
+		expect(picker.expectedActor).toBe(current.stableUserId)
+		const target = picker.rows.find(
+			(row) => row.targetId === saved.stableUserId,
+		)
+		expect(target?.status).toBe('ready')
+		if (add) {
+			expect(
+				picker.rows.find((row) => row.targetId === recovery.stableUserId)
+					?.status,
+			).toBe('ready')
+			const result = await signOutBrowserAccount(
+				request(),
+				env,
+				current.stableUserId,
+				true,
+			)
+			deliver(result.cookies)
+			expect(
+				[...jar.keys()].filter((name) =>
+					name.startsWith('__Host-kody_accounts'),
+				),
+			).toEqual([])
+			// The late switch saved the previous account to the shared list.
+			// Signing out of all accounts covers both lists, including that one.
+			for (const account of [original, saved]) {
+				expect(
+					await isAuthSessionRevoked(db, {
+						personId: account.stableUserId,
+						sessionId:
+							account === original
+								? originalSid
+								: getAuthSessionId(account.issuedAt),
+					}),
+				).toBe(true)
+			}
+			return
+		}
+		deliver(
+			await switchBrowserAccount(
+				request(),
+				env,
+				current.stableUserId,
+				target!.index,
+				saved.stableUserId,
+			),
+		)
+		expect(
+			(await readLiveAuthSession(request(), env)).parsed?.session.stableUserId,
+		).toBe(saved.stableUserId)
+	},
+)
 
 test('two tabs switching from the same activation can publish only one replacement', async () => {
 	const { sqlite, db } = createMigratedDb()

@@ -22,13 +22,15 @@ import {
 	replaceBrowserSession,
 } from '#app/auth-session-revocation.ts'
 import {
+	advancePickerClaim,
 	clearAddAccountIntent,
 	hasAddAccountIntent,
+	readAccountsForSignOut,
 	readAddAccountIntent,
 	readBackgroundAccounts,
 	writeAddAccountIntent,
 	writeAccountSwitchMarker,
-	writeBackgroundAccounts,
+	writeVisitAccounts,
 	type BackgroundAccount,
 } from '#app/account-switch-cookies.ts'
 import { buildUserAvatarUrl } from '#app/community-public.ts'
@@ -268,11 +270,18 @@ async function publishBrowserAccountSwitch(
 			result,
 		),
 		...(await clearPreviousAuthCookies(request, result.generation)),
-		await writeBackgroundAccounts(
-			request,
-			env.COOKIE_SECRET,
-			current ? [current, ...remaining] : remaining,
-		),
+		// With no previous account to save, the list need not change. The
+		// picker already hides its active account. A late response must not
+		// erase the only copy of that account after sign-in recovery.
+		...(result.picker
+			? [await advancePickerClaim(request, env.COOKIE_SECRET, result.picker)]
+			: await writeVisitAccounts(
+					request,
+					env.COOKIE_SECRET,
+					result.generation,
+					activationId,
+					current ? [current, ...remaining] : undefined,
+				)),
 		await clearAddAccountIntent(request, env.COOKIE_SECRET),
 	]
 }
@@ -362,7 +371,9 @@ export async function signOutBrowserAccount(
 ) {
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
-	const stored = await readBackgroundAccounts(request, env.COOKIE_SECRET)
+	const stored = all
+		? await readAccountsForSignOut(request, env.COOKIE_SECRET)
+		: await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const background = all ? [] : stored
 	const users = await loadAccountUsers(env, background)
 	const remaining = background
@@ -413,15 +424,17 @@ export async function signOutBrowserAccount(
 		location: promoted ? '/account' : '/login',
 		cookies: [
 			...cookies,
-			await writeBackgroundAccounts(
+			...(await writeVisitAccounts(
 				request,
 				env.COOKIE_SECRET,
+				result.generation,
+				promoted ? activationId : null,
 				promoted
 					? remaining.filter(
 							(account) => account.stableUserId !== promoted.stableUserId,
 						)
 					: [],
-			),
+			)),
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		],
 	}
@@ -509,6 +522,7 @@ export async function issueBrowserSession(
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const cookies: Array<string> = []
+	let savedAccounts: Array<BackgroundAccount> | undefined
 	const state = options.ignoreAddIntent
 		? 'absent'
 		: await browserAccountAddState(request, env)
@@ -537,13 +551,12 @@ export async function issueBrowserSession(
 			throw new BrowserAccountAddError(
 				'Sign out of an account before adding another.',
 			)
-		cookies.push(
-			await writeBackgroundAccounts(request, env.COOKIE_SECRET, remaining),
-			await clearAddAccountIntent(request, env.COOKIE_SECRET),
-		)
+		savedAccounts = remaining
+		cookies.push(await clearAddAccountIntent(request, env.COOKIE_SECRET))
 	}
 	const replacement = await replaceBrowserSession(request, env, session, {
 		issuedAt: options.issuedAt,
+		savedAccounts,
 	})
 	if (!replacement)
 		throw new BrowserAccountAddError(browserAccountChangedMessage)

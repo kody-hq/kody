@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto')
 const {
 	browserLogin,
 	cliLogin,
+	isDesktopRecoveryPicker,
 	isDesktopSessionCookie,
 	readDesktopAccountCookies,
 	readDesktopSessionCookie,
@@ -70,10 +71,24 @@ test('desktop adds an account after recovery and clears its previous renewal', (
 		'__Host-kody_session_retry_2_renewal=; Max-Age=0; Path=/; HttpOnly; Secure',
 		'__Host-kody_session_retry_2=active; Path=/; HttpOnly; Secure',
 		'__Host-kody_accounts=saved; Path=/; HttpOnly; Secure',
+		'__Host-kody_accounts_retry_2=recovered; Path=/; HttpOnly; Secure',
+		'__Host-kody_accounts_retry_3=unrelated; Path=/; HttpOnly; Secure',
 		'__Host-kody_add_account=; Max-Age=0; Path=/; HttpOnly; Secure',
 	]
 	const cookies = readDesktopAccountCookies(headers, origin)
 	assert.equal(cookies.at(-1).value, 'active')
+	assert.deepEqual(
+		cookies
+			.filter(({ name }) => isDesktopRecoveryPicker(name, true))
+			.map(({ value }) => value),
+		['recovered'],
+	)
+	assert.equal(isDesktopRecoveryPicker('kody_accounts_retry_2', true), false)
+	assert.equal(isDesktopRecoveryPicker('kody_accounts_retry_2', false), true)
+	assert.equal(
+		isDesktopRecoveryPicker('__Host-kody_accounts_retry_02', true),
+		false,
+	)
 	assert.deepEqual(
 		cookies
 			.filter((cookie) => cookie.maxAge === 0)

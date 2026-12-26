@@ -52,12 +52,15 @@ export async function desktopPackageAppSession(
 				'DELETE FROM desktop_package_app_grants WHERE expires_at < ?',
 			).bind(now),
 			env.APP_DB.prepare(
-				'INSERT INTO desktop_package_app_grants (code_hash, challenge, person_id, source_session_id, source_issued_at, source_remember_me, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+				`INSERT INTO desktop_package_app_grants
+				 (code_hash, challenge, person_id, source_session_id, source_activation_id, source_issued_at, source_remember_me, expires_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			).bind(
 				await desktopAuthHash(code),
 				data.challenge,
 				user.sessionUserId,
 				parsed.sessionId,
+				parsed.activationId ?? parsed.sessionId,
 				parsed.issuedAt,
 				parsed.session.rememberMe ? 1 : 0,
 				Math.min(now + 60_000, expiry),
@@ -72,16 +75,18 @@ export async function desktopPackageAppSession(
 		!secretPattern.test(data.verifier)
 	)
 		return reject()
+	// Consume only while both the sign-in and the issuing visit are live.
+	// Older grants have no visit ID, so any record for the sign-in blocks them.
 	const grant = await env.APP_DB.prepare(
 		`DELETE FROM desktop_package_app_grants
 		 WHERE code_hash = ? AND challenge = ? AND expires_at > ?
 		 AND NOT EXISTS (
 		   SELECT 1 FROM revoked_auth_sessions
 		   WHERE person_id = desktop_package_app_grants.person_id
-		   AND session_id = desktop_package_app_grants.source_session_id
-		   AND requires_visit_check = 0
+		   AND session_id IN (source_session_id, 'activation:' || COALESCE(source_activation_id, source_session_id))
+		   AND (requires_visit_check = 0 OR source_activation_id IS NULL)
 		 )
-		 RETURNING person_id, source_session_id, source_issued_at, source_remember_me`,
+		 RETURNING person_id, source_session_id, source_activation_id, source_issued_at, source_remember_me`,
 	)
 		.bind(
 			await desktopAuthHash(data.code),
@@ -91,6 +96,7 @@ export async function desktopPackageAppSession(
 		.first<{
 			person_id: string
 			source_session_id: string
+			source_activation_id: string | null
 			source_issued_at: number
 			source_remember_me: number
 		}>()
@@ -122,6 +128,7 @@ export async function desktopPackageAppSession(
 		source,
 		isSecureRequest(request),
 		restoreAt,
+		grant.source_activation_id ?? grant.source_session_id,
 	)
 	return new Response(null, {
 		status: 204,

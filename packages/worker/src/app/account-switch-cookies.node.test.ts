@@ -95,6 +95,37 @@ test('signed lists from before picker IDs still work and each new list gets its 
 	expect(second?.id).not.toBe(first?.id)
 })
 
+test('an older Worker can read a new saved list and add an account without losing the first one', async () => {
+	const saved = {
+		stableUserId: personId,
+		email: 'saved@example.test',
+		rememberMe: true,
+		issuedAt: now,
+		lastActiveAt: now,
+	}
+	const added = {
+		...saved,
+		stableUserId: '2'.repeat(64),
+		email: 'new@example.test',
+	}
+	const list = await writeBackgroundAccounts(browser(), secret, [saved], now)
+	const older = createCookie('__Host-kody_accounts', { secrets: [secret] })
+	const rows = JSON.parse((await older.parse(pair(list))) as string)
+	expect(Array.isArray(rows)).toBe(true)
+	expect(rows).toMatchObject([{ ...saved, v: 2 }])
+	// The older reader copies only the fields it recognizes.
+	const updated = await older.serialize(
+		JSON.stringify([
+			{ ...added, v: 2 },
+			{ ...rows[0], pickerId: undefined },
+		]),
+	)
+	expect(await readBackgroundAccounts(browser(pair(updated)), secret)).toEqual([
+		added,
+		saved,
+	])
+})
+
 test('add intent is bound to the exact active session and is absent after clearing', async () => {
 	const active = '__Host-kody_session=original'
 	const cookie = pair(

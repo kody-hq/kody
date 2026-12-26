@@ -164,8 +164,9 @@ public class KodyAuthPlugin extends Plugin {
     }
 
     static boolean isPreviousVisit(String name, boolean secure) {
-        String primary = secure ? "__Host-kody_session" : "kody_session";
-        return name.matches(primary + "_(renewal|retry_[1-9][0-9]*(_renewal)?)");
+        String prefix = secure ? "__Host-kody_" : "kody_";
+        return name.matches(prefix + "session_(renewal|retry_[1-9][0-9]*(_renewal)?)")
+            || name.matches(prefix + "accounts_retry_[1-9][0-9]*");
     }
 
     private void fail(String message) {

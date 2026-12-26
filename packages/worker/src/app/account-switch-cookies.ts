@@ -42,10 +42,9 @@ function readJson(value: unknown): unknown {
 	}
 }
 
-export async function readAccountPicker(request: Request, secret: string) {
-	const cookie = browserCookie('kody_accounts', request, secret)
-	const stored = readJson(await cookie.parse(cookieHeader(request)))
-	// Older browsers have a signed array without a picker ID.
+function parsePicker(stored: unknown) {
+	// Accept the object from the first version of the picker as well as
+	// the signed arrays that Workers on either side of a rollback can read.
 	let rows = stored
 	let id: string | undefined
 	if (stored && typeof stored === 'object' && 'accounts' in stored) {
@@ -55,6 +54,8 @@ export async function readAccountPicker(request: Request, secret: string) {
 		rows = stored.accounts
 	}
 	if (!Array.isArray(rows) || rows.length >= maxBrowserAccounts) return null
+	if (typeof rows[0]?.pickerId === 'string' && rows[0].pickerId)
+		id = rows[0].pickerId
 	const accounts: Array<BackgroundAccount> = []
 	for (const row of rows) {
 		if (
@@ -76,6 +77,73 @@ export async function readAccountPicker(request: Request, secret: string) {
 		})
 	}
 	return { accounts, id }
+}
+
+const recoveryPrefix = 'kody_accounts_retry_'
+
+function recoveryPickerNames(request: Request) {
+	const header = cookieHeader(request)
+	const names = new Set<string>()
+	if (!header.includes(recoveryPrefix)) return names
+	const prefix = isSecureRequest(request) ? '__Host-' : ''
+	for (const pair of header.split(';')) {
+		const name = pair.trimStart().split('=', 1)[0]!
+		if (!name.startsWith(prefix + recoveryPrefix)) continue
+		const slot = name.slice(prefix.length)
+		if (/^[1-9]\d*$/.test(slot.slice(recoveryPrefix.length))) names.add(slot)
+	}
+	return names
+}
+
+async function readPickerCookie(
+	request: Request,
+	secret: string,
+	name: string,
+) {
+	const cookie = browserCookie(name, request, secret)
+	return readJson(await cookie.parse(cookieHeader(request)))
+}
+
+export async function readAccountPicker(request: Request, secret: string) {
+	const shared = parsePicker(
+		await readPickerCookie(request, secret, 'kody_accounts'),
+	)
+	// An older Worker may have edited the shared list during rollback.
+	if (shared && !shared.id) return shared
+	if (!cookieHeader(request).includes(recoveryPrefix)) return shared
+	// The missing switch can still deliver its own kody_accounts cookie.
+	// Only the recovered visit can use the copy sent with its session.
+	const visit = await readParsedAuthSession(request)
+	if (!visit?.generation || !visit.sessionId) return shared
+	const saved = await readPickerCookie(
+		request,
+		secret,
+		recoveryPrefix + visit.generation,
+	)
+	if (
+		saved &&
+		typeof saved === 'object' &&
+		'visit' in saved &&
+		saved.visit === (visit.activationId ?? visit.sessionId) &&
+		'rows' in saved
+	)
+		return parsePicker(saved.rows)
+	return shared
+}
+
+// Sign-out-all must include accounts in a late response even if the
+// recovered visit is currently showing a different list.
+export async function readAccountsForSignOut(request: Request, secret: string) {
+	const shared = parsePicker(
+		await readPickerCookie(request, secret, 'kody_accounts'),
+	)
+	const accounts = shared?.accounts ?? []
+	for (const name of recoveryPickerNames(request)) {
+		const saved = await readPickerCookie(request, secret, name)
+		if (saved && typeof saved === 'object' && 'rows' in saved)
+			accounts.push(...(parsePicker(saved.rows)?.accounts ?? []))
+	}
+	return accounts
 }
 
 export async function readBackgroundAccounts(request: Request, secret: string) {
@@ -125,11 +193,9 @@ export function advancePickerClaim(
 	)
 }
 
-export async function writeBackgroundAccounts(
-	request: Request,
-	secret: string,
+function prepareAccountList(
 	rows: ReadonlyArray<BackgroundAccount>,
-	now = Date.now(),
+	now: number,
 ) {
 	const accounts = rows.filter(
 		(entry) => getAuthSessionExpiresAtMs(entry) > now,
@@ -140,21 +206,76 @@ export async function writeBackgroundAccounts(
 			accounts.length
 	)
 		throw new Error('Invalid background account count.')
-	const cookie = browserCookie('kody_accounts', request, secret)
 	const maxAge = Math.ceil(
 		Math.max(
 			0,
 			...accounts.map((entry) => getAuthSessionExpiresAtMs(entry) - now),
 		) / 1000,
 	)
-	if (!maxAge) return cookie.serialize('', { maxAge: 0, expires: new Date(0) })
-	return cookie.serialize(
-		JSON.stringify({
-			id: crypto.randomUUID(),
-			accounts: accounts.map((entry) => ({ ...entry, v: 2 })),
-		}),
-		{ maxAge },
-	)
+	// The earlier reader copies the account fields it knows from each row.
+	// Keep the list ID on the first row so it can still read and edit this list.
+	return {
+		rows: accounts.map((entry, index) => ({
+			...entry,
+			v: 2,
+			...(index === 0 && { pickerId: crypto.randomUUID() }),
+		})),
+		maxAge,
+	}
+}
+
+export async function writeBackgroundAccounts(
+	request: Request,
+	secret: string,
+	rows: ReadonlyArray<BackgroundAccount>,
+	now = Date.now(),
+) {
+	const list = prepareAccountList(rows, now)
+	return serializeList(request, secret, 'kody_accounts', list.rows, list.maxAge)
+}
+
+function serializeList(
+	request: Request,
+	secret: string,
+	name: string,
+	value: unknown,
+	maxAge: number,
+) {
+	const cookie = browserCookie(name, request, secret)
+	return maxAge
+		? cookie.serialize(JSON.stringify(value), { maxAge })
+		: cookie.serialize('', { maxAge: 0, expires: new Date(0) })
+}
+
+// An ordinary sign-in leaves the shared list alone. When recovering from a
+// missing response, keep the list alongside the new session cookie instead.
+export async function writeVisitAccounts(
+	request: Request,
+	secret: string,
+	generation: number,
+	visit: string | null,
+	changed?: ReadonlyArray<BackgroundAccount>,
+) {
+	const cookies: Array<string> = []
+	const oldNames = recoveryPickerNames(request)
+	const copy = generation && visit ? recoveryPrefix + generation : null
+	if (changed || copy) {
+		const accounts = changed ?? (await readBackgroundAccounts(request, secret))
+		const { rows, maxAge } = prepareAccountList(accounts, Date.now())
+		if (changed)
+			cookies.push(
+				await serializeList(request, secret, 'kody_accounts', rows, maxAge),
+			)
+		if (copy && maxAge) {
+			cookies.push(
+				await serializeList(request, secret, copy, { visit, rows }, maxAge),
+			)
+			oldNames.delete(copy)
+		}
+	}
+	for (const name of oldNames)
+		cookies.push(await serializeList(request, secret, name, null, 0))
+	return cookies
 }
 
 async function sessionFingerprint(request: Request) {
