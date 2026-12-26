@@ -1,11 +1,10 @@
-import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	hasPublishedRuntimeArtifacts,
 	readPublishedCredentialStamp,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
+
 /**
  * Any stored blob, including an invalid stamp, removes the unstamped author
  * exemption so a malformed stamp cannot restore undeclared credential access.
@@ -14,62 +13,34 @@ export function storedCredentialStampEnforces(stored: unknown): boolean {
 	return stored != null
 }
 
-const presenceByRequest = new WeakMap<
-	RequestContext,
-	Map<string, Promise<boolean>>
->()
-
-async function readPackageCarriesCredentialStamp(input: {
-	env: Env
-	orgId: string
-	packageId: string
-}): Promise<boolean> {
-	if (!hasPublishedRuntimeArtifacts(input.env)) return false
-	// The acting org is not the package owner for an imported dependency.
-	// Stamp presence is a fact about the package, like its manifest.
-	const saved = await getSavedPackageByIdInAnyOrg(
-		input.env.APP_DB,
-		input.packageId,
-	)
-	if (!saved) return false
-	const row = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
-	// The stamp of the commit the app runs, not one held for approval.
-	const source = row ? toUnheldSourceView(row) : null
-	const publishedCommit = source?.published_commit
-	if (!publishedCommit || source.user_id !== saved.userId) return false
-	const stored = await readPublishedCredentialStamp({
-		env: input.env,
-		sourceId: saved.sourceId,
-		publishedCommit,
-	})
-	return storedCredentialStampEnforces(stored)
-}
-
 /**
- * True when this package's published commit has a sealed credential stamp.
- * Cached for the request.
+ * True when the commit this package runs has a sealed credential stamp.
+ * Enforcement caches the answer for the request.
  */
 export async function packageCarriesCredentialStamp(input: {
 	env: Env
-	request: RequestContext | null
-	orgId: string
-	packageId: string
+	/**
+	 * The package's own row. The acting org is not the owner of an imported
+	 * dependency, and stamp presence is a fact about the package.
+	 */
+	saved: Pick<SavedPackageRecord, 'sourceId' | 'userId'>
+	/**
+	 * The package's source as `toUnheldSourceView` gives it, so a commit held
+	 * for approval is never read. Called only when a stamp can exist.
+	 */
+	unheldSource: () => Promise<Pick<
+		EntitySourceRow,
+		'published_commit' | 'user_id'
+	> | null>
 }): Promise<boolean> {
-	const load = () => readPackageCarriesCredentialStamp(input)
-	if (!input.request) return load()
-	let byPackage = presenceByRequest.get(input.request)
-	if (!byPackage) {
-		byPackage = new Map()
-		presenceByRequest.set(input.request, byPackage)
-	}
-	const cacheKey = `${input.orgId}\n${input.packageId}`
-	let pending = byPackage.get(cacheKey)
-	if (!pending) {
-		pending = load().catch((error: unknown) => {
-			byPackage.delete(cacheKey)
-			throw error
-		})
-		byPackage.set(cacheKey, pending)
-	}
-	return pending
+	if (!hasPublishedRuntimeArtifacts(input.env)) return false
+	const source = await input.unheldSource()
+	const publishedCommit = source?.published_commit
+	if (!publishedCommit || source.user_id !== input.saved.userId) return false
+	const stored = await readPublishedCredentialStamp({
+		env: input.env,
+		sourceId: input.saved.sourceId,
+		publishedCommit,
+	})
+	return storedCredentialStampEnforces(stored)
 }
