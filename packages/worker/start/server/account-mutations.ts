@@ -1527,6 +1527,29 @@ export const updateExperiments = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const updateOrganizationOrder = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			slugs: z.array(z.string().trim().min(1).max(100)).max(500),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ saveOrganizationOrder },
+			{ requireOperationResult },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/handlers/organization-order.ts'),
+			import('../../src/app/operation-result.ts'),
+		])
+		return withWebsiteMutation({}, async (context) =>
+			requireOperationResult(
+				await saveOrganizationOrder({ ...context, slugs: data.slugs }),
+			),
+		)
+	})
+
 export const revokeConnectedApp = createServerFn({ method: 'POST' })
 	.validator(
 		z.object({

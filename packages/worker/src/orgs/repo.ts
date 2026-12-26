@@ -325,7 +325,8 @@ export async function listOrganizationsForPerson(
 	const grantOrgIds = personGrantOrgIdsSql(personId)
 	const membershipStatement = db
 		.prepare(
-			`SELECT o.slug AS slug,
+			`SELECT o.id AS id,
+			        o.slug AS slug,
 			        o.display_name AS display_name,
 			        o.avatar_key AS avatar_key,
 			        m.role AS role,
@@ -357,11 +358,16 @@ export async function listOrganizationsForPerson(
 			   )`,
 		)
 		.bind(...grantOrgIds.binds, personId)
-	const [memberships, grants] = (await db.batch([
+	const orderStatement = db
+		.prepare(`SELECT org_ids_json FROM person_org_order WHERE person_id = ?`)
+		.bind(personId)
+	const [memberships, grants, order] = (await db.batch([
 		membershipStatement,
 		grantStatement,
+		orderStatement,
 	])) as [
 		D1Result<{
+			id: string
 			slug: string
 			display_name: string | null
 			avatar_key: string | null
@@ -373,7 +379,20 @@ export async function listOrganizationsForPerson(
 			display_name: string | null
 			avatar_key: string | null
 		}>,
+		D1Result<{ org_ids_json: string }>,
 	]
+	const position = new Map(
+		parseOrgOrder(order.results?.[0]?.org_ids_json).map((id, index) => [
+			id,
+			index,
+		]),
+	)
+	const positionOf = new Map(
+		(memberships.results ?? []).flatMap((row) => {
+			const index = position.get(row.id)
+			return index === undefined ? [] : [[row.slug, index] as const]
+		}),
+	)
 	const listed = [
 		...(memberships.results ?? []).map((row) => ({
 			slug: row.slug,
@@ -390,11 +409,68 @@ export async function listOrganizationsForPerson(
 			avatarKey: row.avatar_key,
 		})),
 	]
+	// Signup organization first, then the person's own order, then by slug.
 	listed.sort((left, right) => {
 		if (left.personal !== right.personal) return left.personal ? -1 : 1
+		const leftAt = positionOf.get(left.slug) ?? Infinity
+		const rightAt = positionOf.get(right.slug) ?? Infinity
+		if (leftAt !== rightAt) return leftAt - rightAt
 		return left.slug.localeCompare(right.slug)
 	})
 	return listed
+}
+
+/** Saved organization tile order; anything unreadable counts as none. */
+function parseOrgOrder(json: string | undefined): Array<string> {
+	if (!json) return []
+	try {
+		const value: unknown = JSON.parse(json)
+		return Array.isArray(value)
+			? value.filter((id): id is string => typeof id === 'string')
+			: []
+	} catch {
+		return []
+	}
+}
+
+/**
+ * Save the order of the person's organization tiles, given as slugs first
+ * to last. Only organizations they belong to are kept, by id so a renamed
+ * organization keeps its place.
+ */
+export async function savePersonOrgOrder(
+	db: D1Database,
+	input: { personId: string; slugs: ReadonlyArray<string>; now: string },
+) {
+	const slugs = [...new Set(input.slugs)]
+	const rows = await db
+		.prepare(
+			`SELECT o.id AS id, o.slug AS slug
+			 FROM org_memberships m
+			 INNER JOIN orgs o ON o.id = m.org_id
+			 WHERE m.user_id = ?
+			   AND m.deleted_at IS NULL${andActiveOrgSql('o')}`,
+		)
+		.bind(input.personId)
+		.all<{ id: string; slug: string }>()
+	const idBySlug = new Map(
+		(rows.results ?? []).map((row) => [row.slug, row.id]),
+	)
+	const orgIds = slugs.flatMap((slug) => {
+		const id = idBySlug.get(slug)
+		return id ? [id] : []
+	})
+	await db
+		.prepare(
+			`INSERT INTO person_org_order (person_id, org_ids_json, updated_at)
+			 VALUES (?, ?, ?)
+			 ON CONFLICT (person_id) DO UPDATE SET
+			   org_ids_json = excluded.org_ids_json,
+			   updated_at = excluded.updated_at`,
+		)
+		.bind(input.personId, JSON.stringify(orgIds), input.now)
+		.run()
+	return orgIds.length
 }
 
 // Only show shareable room invites. The recipient has no room access yet.
