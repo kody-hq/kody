@@ -19,7 +19,11 @@ import {
 	writeAddAccountIntent,
 	writeBackgroundAccounts,
 } from '#app/account-switch-cookies.ts'
-import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
+import {
+	replaceBrowserSession,
+	retryInterruptedAccountChange,
+} from '#app/auth-session-revocation.ts'
+import { signOutBrowserAccount } from '#app/browser-account-switch.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
 	decideDeviceAuthorizationForPerson,
@@ -250,14 +254,177 @@ test('an approved full-account sign-in signs the browser in once and emails the 
 	delete mutableEnv.CLOUDFLARE_ACCOUNT_ID
 })
 
-test('a stale saved-account choice leaves the device approval available for a fresh attempt', async () => {
-	await clearApproveLimit()
+async function savedAccount() {
 	const account = { stableUserId: person.personId, email, rememberMe: true }
 	const saved = (
 		await writeBackgroundAccounts(limitedRequest(''), env.COOKIE_SECRET, [
 			{ ...account, issuedAt: Date.now(), lastActiveAt: Date.now() },
 		])
 	).split(';')[0]!
+	return { account, saved }
+}
+
+test.each(['pending', 'approved', 'retry'])(
+	'signing out of all accounts cancels only this browser’s device sign-in (%s)',
+	async (stage) => {
+		await clearApproveLimit()
+		const { saved, account } = await savedAccount()
+		const device = await started({ cookie: saved })
+		const cookie = device + '; ' + saved
+		const { userCode } = await pendingCode(cookie)
+		const other = await started({})
+		const { userCode: otherCode } = await pendingCode(other)
+		await decide(otherCode, 'approve', true)
+		if (stage !== 'pending') await decide(userCode, 'approve', true)
+		let poll = cookie
+		if (stage === 'retry') {
+			await replaceBrowserSession(limitedRequest(saved), env, account)
+			const interrupted = await handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			})
+			if (!(interrupted instanceof Response))
+				throw new Error('Expected a retry')
+			expect(interrupted.headers.get('Location')).toBe(accountDeviceSignInPath)
+			poll += '; ' + interrupted.headers.getSetCookie()[0]!.split(';')[0]
+		}
+		const signedOut = await signOutBrowserAccount(
+			limitedRequest(cookie),
+			env,
+			null,
+			true,
+		)
+		if (stage === 'pending')
+			await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+				kind: 'not_found',
+			})
+		for (const remaining of [poll, device]) {
+			await expect(
+				handleAccountDeviceSignInDocument({
+					env,
+					request: limitedRequest(remaining),
+				}),
+			).resolves.toEqual({ refreshSeconds: null })
+		}
+		expect(signedOut.cookies).toContainEqual(
+			expect.stringMatching(/^__Host-kody_account_device=;.*Max-Age=0/i),
+		)
+		await expect(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(device),
+				error: null,
+			}),
+		).resolves.toMatchObject({ kind: 'none' })
+		const finished = await handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(other),
+		})
+		if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+		expect(finished.headers.get('Location')).toBe('/account')
+	},
+)
+
+test.each(['old list', 'new login retry', 'no list'])(
+	'a late device request stops after full sign-out (%s)',
+	async (stage) => {
+		await clearApproveLimit()
+		const { saved } = await savedAccount()
+		const device = await started({ cookie: saved })
+		// The sign-out request left before the device response reached this tab.
+		await signOutBrowserAccount(limitedRequest(saved), env, null, true)
+		const { userCode } = await pendingCode(device)
+		await decide(userCode, 'approve', true)
+		let cookie = stage === 'no list' ? device : device + '; ' + saved
+		if (stage === 'new login retry') {
+			const retry = await retryInterruptedAccountChange(
+				limitedRequest(saved),
+				env,
+			)
+			expect(retry).toBeTruthy()
+			cookie += '; ' + retry!.split(';')[0]
+		}
+		await expect(
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		).resolves.toEqual({ refreshSeconds: null })
+		await expect(
+			loadAccountDeviceSignInView({
+				env,
+				request: limitedRequest(device),
+				error: null,
+			}),
+		).resolves.toMatchObject({ kind: 'none' })
+	},
+)
+
+test('full sign-out can cancel a device request even with no saved accounts', async () => {
+	await clearApproveLimit()
+	const device = await started({})
+	const { userCode } = await pendingCode(device)
+	await decide(userCode, 'approve', true)
+	await signOutBrowserAccount(limitedRequest(device), env, null, true)
+	await expect(
+		handleAccountDeviceSignInDocument({ env, request: limitedRequest(device) }),
+	).resolves.toEqual({ refreshSeconds: null })
+})
+
+test('a failed sign-out rolls back device cancellation with the saved accounts', async () => {
+	await clearApproveLimit()
+	const { saved } = await savedAccount()
+	const cookie = (await started({ cookie: saved })) + '; ' + saved
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+	await env.APP_DB.prepare(`CREATE TRIGGER fail_device_sign_out BEFORE INSERT ON revoked_auth_sessions
+		BEGIN SELECT RAISE(ABORT, 'sign-out failed'); END`).run()
+	try {
+		await expect(
+			signOutBrowserAccount(limitedRequest(cookie), env, null, true),
+		).rejects.toThrow(/sign-out failed/)
+	} finally {
+		await env.APP_DB.prepare('DROP TRIGGER fail_device_sign_out').run()
+	}
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(cookie),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	expect(finished.headers.get('Location')).toBe('/account')
+})
+
+test('full sign-out covers a completed device sign-in whose response has not arrived', async () => {
+	await clearApproveLimit()
+	const device = await started({})
+	const { userCode } = await pendingCode(device)
+	await decide(userCode, 'approve', true)
+	const finished = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(device),
+	})
+	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
+	const session = finished.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_session='))
+	expect(session).toBeDefined()
+	const { saved } = await savedAccount()
+	await signOutBrowserAccount(
+		limitedRequest(device + '; ' + saved),
+		env,
+		null,
+		true,
+	)
+	const live = await readLiveAuthSession(
+		limitedRequest(session!.split(';')[0]!),
+		env,
+	)
+	expect(live.parsed).toBeNull()
+})
+
+test('a stale saved-account choice leaves the device approval available for a fresh attempt', async () => {
+	await clearApproveLimit()
+	const { saved, account } = await savedAccount()
 	const device = await started({ cookie: saved })
 	const cookie = device + '; ' + saved
 	const { userCode } = await pendingCode(cookie)
@@ -296,17 +463,7 @@ test('a stale saved-account choice leaves the device approval available for a fr
 
 test('a failed device approval write rolls back the account change too', async () => {
 	await clearApproveLimit()
-	const saved = (
-		await writeBackgroundAccounts(limitedRequest(''), env.COOKIE_SECRET, [
-			{
-				stableUserId: person.personId,
-				email,
-				rememberMe: true,
-				issuedAt: Date.now(),
-				lastActiveAt: Date.now(),
-			},
-		])
-	).split(';')[0]!
+	const { saved } = await savedAccount()
 	const cookie = (await started({ cookie: saved })) + '; ' + saved
 	const { userCode } = await pendingCode(cookie)
 	await decide(userCode, 'approve', true)

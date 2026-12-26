@@ -28,7 +28,14 @@ import {
 	type BackgroundAccount,
 } from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
-import { prepareAccountDeviceApproval } from '#worker/oauth-device/store.ts'
+import {
+	prepareAccountDeviceApproval,
+	prepareAccountDeviceSignOut,
+} from '#worker/oauth-device/store.ts'
+import {
+	readAccountDeviceCodeHash,
+	serializeDeviceCookie,
+} from '#app/account-device-cookie.ts'
 import { personalOrgMembershipSql } from '#worker/orgs/personal-org-sql.ts'
 
 // Older Workers only check the family ID. They must refuse a family with
@@ -110,21 +117,33 @@ async function accountChangeSource(
 	}
 }
 
+/** Remember which visit or saved list requested the code, even if its
+ * response arrives after the browser cleared that list. */
+export async function deviceSignInSource(request: Request, env: Env) {
+	return (await accountChangeSource(request, env, true))?.source
+}
+
 /** Offer another attempt only when signing in without a live account. */
 export async function retryInterruptedAccountChange(
 	request: Request,
 	env: Env,
+	method: 'credentials' | 'device' = 'credentials',
 ) {
 	const key = await accountChangeSource(request, env, true)
 	if (!key) return
 	const previous = await runOnD1Primary(() =>
 		env.APP_DB.prepare(
-			'SELECT retry_count FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?',
+			'SELECT retry_count, replacement_activation_id FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?',
 		)
 			.bind(key.personId, key.source)
-			.first<{ retry_count: number }>(),
+			.first<{
+				retry_count: number
+				replacement_activation_id: string | null
+			}>(),
 	)
 	if (!previous || key.attempt === previous.retry_count + 1) return
+	// A code can recover a lost response, but cannot restart after sign-out.
+	if (method === 'device' && !previous.replacement_activation_id) return
 	return writeAccountChangeAttempt(
 		request,
 		env.COOKIE_SECRET,
@@ -200,7 +219,8 @@ export async function endBrowserAccountActivation(
 					db,
 					replacement.deviceId,
 					replacement.personId,
-					key !== null,
+					replacement.sessionId,
+					key?.source ?? null,
 				)
 			: null
 	// Order the visit and its saved list by the start of the same change.
@@ -249,6 +269,7 @@ export async function endBrowserAccountActivation(
 				   ON r.person_id = p.replacement_person_id
 				   AND r.session_id = 'activation:' || p.replacement_activation_id
 				 )${guard ? ' AND ' + guard.condition : ''}
+				 ${device ? 'AND NOT EXISTS (SELECT 1 FROM prior WHERE replacement_activation_id IS NULL)' : ''}
 				 ON CONFLICT(person_id, session_id) DO UPDATE SET
 				   replacement_person_id = excluded.replacement_person_id,
 				   replacement_activation_id = excluded.replacement_activation_id,
@@ -376,9 +397,10 @@ type RevocationKey = { personId: string; sessionId: string }
  * switch. A saved account or an older renewal can have its own pending reply. */
 export async function revokeAllBrowserSessions(request: Request, env: Env) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const [signed, { accounts, claims }] = await Promise.all([
+	const [signed, { accounts, claims }, deviceHash] = await Promise.all([
 		readBrowserSignOutKeys(request),
 		readAccountsForSignOut(request, env.COOKIE_SECRET),
+		readAccountDeviceCodeHash(request, env),
 	])
 	const keys: Array<RevocationKey> = []
 	function addVisit(
@@ -405,29 +427,46 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 		keys.push({ personId, sessionId: 'picker:' + listId })
 		if (id !== listId) keys.push({ personId, sessionId: 'picker:' + id })
 	}
-	await revokeAuthSessions(env.APP_DB, keys)
-	return { hadSession: signed.length > 0 }
+	const clearDevice = deviceHash
+		? await serializeDeviceCookie({
+				env,
+				secure: isSecureRequest(request),
+				deviceCode: null,
+			})
+		: null
+	await revokeAuthSessions(env.APP_DB, keys, deviceHash)
+	return { hadSession: signed.length > 0, clearDevice }
 }
 
 export async function revokeAuthSessions(
 	db: D1Database,
 	sessions: ReadonlyArray<RevocationKey>,
+	deviceHash?: string | null,
 ) {
-	if (!sessions.length) return
+	if (!sessions.length && !deviceHash) return
 	const now = Date.now()
+	const device = deviceHash ? prepareAccountDeviceSignOut(db, deviceHash) : null
+	const deviceTargets = device
+		? `UNION SELECT person_id, session_id FROM issued
+		   UNION SELECT person_id, 'activation:' || session_id FROM issued`
+		: ''
 	// Only visit and picker rows point at replacements. A family ID alone
 	// revokes just that sign-in. Follow replacements before clearing the
 	// pointers, including a second switch made from a response we never saw.
 	// UNION visits each key once even if several cookies refer to it.
 	await db.batch([
+		...(device ? [device.cancel] : []),
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
 		db
 			.prepare(
-				`WITH RECURSIVE targets(person_id, session_id) AS MATERIALIZED (
+				`WITH RECURSIVE
+				 ${device ? `issued(person_id, session_id) AS (${device.issued}),` : ''}
+				 targets(person_id, session_id) AS MATERIALIZED (
 				   SELECT json_extract(value, '$.personId'), json_extract(value, '$.sessionId')
 				   FROM json_each(?)
+				   ${deviceTargets}
 				   UNION
 				   SELECT r.replacement_person_id, r.replacement_session_id
 				   FROM targets JOIN revoked_auth_sessions r USING (person_id, session_id)
@@ -445,7 +484,11 @@ export async function revokeAuthSessions(
 				   replacement_person_id = NULL, replacement_session_id = NULL, replacement_activation_id = NULL,
 				   expires_at = MAX(revoked_auth_sessions.expires_at, excluded.expires_at)`,
 			)
-			.bind(JSON.stringify(sessions), now + rememberedSessionMaxAgeMs),
+			.bind(
+				...(deviceHash ? [deviceHash] : []),
+				JSON.stringify(sessions),
+				now + rememberedSessionMaxAgeMs,
+			),
 	])
 }
 

@@ -472,11 +472,15 @@ export async function signOutBrowserAccount(
 		if (!all) return signOutPreviousAccount(request, env)
 	} else requireExpectedActor(current, expectedActor)
 	if (all) {
-		const { hadSession } = await revokeAllBrowserSessions(request, env)
+		const { hadSession, clearDevice } = await revokeAllBrowserSessions(
+			request,
+			env,
+		)
 		return {
 			location: '/login',
 			cookies: [
 				...(hadSession ? await clearPreviousAuthCookies(request) : []),
+				...(clearDevice ? [clearDevice] : []),
 				...(await writeVisitAccounts(
 					request,
 					env.COOKIE_SECRET,

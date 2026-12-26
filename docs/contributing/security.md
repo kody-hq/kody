@@ -373,11 +373,16 @@ including accounts held only in a recovery list. The same transaction follows
 pending sign-ins from each visit and each saved list, even if another account is
 now active. It cancels earlier retries and revokes those sign-ins so a
 [late response](../../e2e/browser-account-switch.spec.ts) cannot sign the
-browser back in. A tab waiting for a switch can still sign out of the account
-named in its signed cookie. That action leaves the new account alone. Other
-devices stay signed in. See the
-[rollback guidance](./rollback.md#g-the-target-predates-account-visits) before
-reverting these checks.
+browser back in. It also cancels this browser's pending or approved
+[device sign-in](../../packages/worker/src/app/account-device-sign-in.workers.test.ts).
+If Kody already issued a sign-in, the same transaction revokes it even if the
+response is still on its way. A device request that started from a saved list
+can only finish with that list and cannot retry after sign-out.
+
+A tab waiting for a switch can still sign out of the account named in its signed
+cookie. That action leaves the new account alone. Other devices stay signed in.
+See the [rollback guidance](./rollback.md#g-the-target-predates-account-visits)
+before reverting these checks.
 
 Account changes notify other tabs to unload active and hidden frames. A sleeping
 tab that misses the notification cannot continue using the previous visit. A

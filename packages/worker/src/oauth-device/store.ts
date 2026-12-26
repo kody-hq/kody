@@ -41,7 +41,8 @@ export type DeviceAuthorizationRow = {
 	kind: DeviceAuthorizationKind
 	/**
 	 * Package-app rows: the rest of the authorize request. Account rows: the
-	 * requesting browser and where it lands. JSON either way.
+	 * requesting browser, its opening account or list, where it lands, and
+	 * the ID to revoke once a sign-in has been issued. JSON either way.
 	 */
 	request_json: string | null
 	/** Package-app rows only: the scopes the approver allowed. */
@@ -53,6 +54,10 @@ const decisionGuard = sqlSourcesOf(deviceAuthorizationState, 'APPROVE', [
 	'pending',
 ])
 const consumeGuard = sqlSourcesOf(deviceAuthorizationState, 'CONSUME', [
+	'approved',
+])
+const cancelGuard = sqlSourcesOf(deviceAuthorizationState, 'CANCEL', [
+	'pending',
 	'approved',
 ])
 
@@ -314,21 +319,55 @@ export function prepareAccountDeviceApproval(
 	db: D1Database,
 	id: string,
 	personId: string,
-	afterClaim: boolean,
+	sessionId: string,
+	source: string | null,
 ) {
 	const now = nowSeconds()
+	// The source cookie may have gone away while the code was being approved.
+	// A request that began with a saved list must still present that list.
 	const eligible = `id = ? AND kind = 'account' AND user_id = ?
-		AND status IN ${consumeGuard} AND expires_at > ?`
-	const bindings = [id, personId, now] as const
+		AND status IN ${consumeGuard} AND expires_at > ?
+		AND (json_extract(request_json, '$.openingSource') IS NULL
+			OR json_extract(request_json, '$.openingSource') = ?)`
+	const bindings = [id, personId, now, source] as const
 	return {
 		condition: `EXISTS (SELECT 1 FROM ${table} WHERE ${eligible})`,
 		bindings,
+		// A browser may sign out before it receives the new session cookie.
+		// Retain the revocation ID with the request until the row is purged.
 		consume: db
 			.prepare(
-				`UPDATE ${table} SET status = 'consumed', consumed_at = ?
-			 WHERE ${eligible}${afterClaim ? ' AND changes() > 0' : ''}`,
+				`UPDATE ${table} SET status = 'consumed', consumed_at = ?,
+			   request_json = json_set(request_json, '$.issuedSessionId', ?)
+			 WHERE ${eligible}${source ? ' AND changes() > 0' : ''}`,
 			)
-			.bind(now, ...bindings),
+			.bind(now, sessionId, ...bindings),
+	}
+}
+
+/** A cancellation has no denying user. A decision on the other device does. */
+export function prepareAccountDeviceCancellation(
+	db: D1Database,
+	deviceCodeHash: string,
+) {
+	return db
+		.prepare(
+			`UPDATE ${table} SET status = 'denied', user_id = NULL, decided_at = ?
+			 WHERE kind = 'account' AND device_code_hash = ? AND status IN ${cancelGuard}`,
+		)
+		.bind(nowSeconds(), deviceCodeHash)
+}
+
+/** Run both parts in the same batch as the browser's other revocations. */
+export function prepareAccountDeviceSignOut(
+	db: D1Database,
+	deviceCodeHash: string,
+) {
+	return {
+		cancel: prepareAccountDeviceCancellation(db, deviceCodeHash),
+		issued: `SELECT user_id, json_extract(request_json, '$.issuedSessionId')
+		         FROM ${table} WHERE kind = 'account' AND device_code_hash = ? AND status = 'consumed'
+		         AND json_extract(request_json, '$.issuedSessionId') IS NOT NULL`,
 	}
 }
 

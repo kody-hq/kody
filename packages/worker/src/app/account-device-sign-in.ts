@@ -1,13 +1,13 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { createCookie } from 'remix/cookie'
-import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
-	hostCookiesToRead,
-	isSecureRequest,
-	setAuthSessionSecret,
-} from '#app/auth-session.ts'
+	accountDeviceCodeTtlSeconds,
+	readAccountDeviceCodeHash,
+	serializeDeviceCookie,
+} from '#app/account-device-cookie.ts'
+import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
+	deviceSignInSource,
 	replaceBrowserSession,
 	retryInterruptedAccountChange,
 } from '#app/auth-session-revocation.ts'
@@ -40,17 +40,13 @@ import {
 	findDeviceAuthorizationByDeviceCodeHash,
 	insertDeviceAuthorization,
 	nowSeconds,
+	prepareAccountDeviceCancellation,
 	purgeExpiredDeviceAuthorizations,
 	updateAccountDeviceRequestJson,
 	type DeviceAuthorizationRow,
 } from '#worker/oauth-device/store.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
-import {
-	accountDeviceSignInCookieName,
-	accountDeviceSignInCookieNameInsecure,
-	accountDeviceSignInPath,
-	oauthPaths,
-} from '#universal/oauth-paths.ts'
+import { accountDeviceSignInPath, oauthPaths } from '#universal/oauth-paths.ts'
 import {
 	normalizeRedirectTo,
 	resolvePostAuthLandingPath,
@@ -73,9 +69,6 @@ import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /** `client_id` stored on account rows; it is never an OAuth client. */
 const accountDeviceClientId = 'kody-account'
-
-/** Full-account codes live half as long as CLI and app codes. */
-const accountDeviceCodeTtlSeconds = 5 * 60
 
 /** Seconds between the asking browser's automatic checks. */
 const accountDeviceRefreshSeconds = devicePollIntervalSeconds
@@ -112,6 +105,7 @@ export type AccountDeviceLocation = {
 
 export type AccountDeviceRequest = {
 	v: 1
+	openingSource?: string
 	/** Plain label for the browser that asked, e.g. "Chrome 80 on Linux". */
 	requester: string
 	/** Cloudflare's IP geolocation for the asking browser. */
@@ -165,6 +159,10 @@ function parseAccountDeviceRequest(
 				: null
 		return {
 			v: 1,
+			openingSource:
+				typeof parsed.openingSource === 'string'
+					? parsed.openingSource
+					: undefined,
 			requester:
 				typeof parsed.requester === 'string'
 					? parsed.requester
@@ -180,72 +178,11 @@ function parseAccountDeviceRequest(
 	}
 }
 
-const cookieSecretPurpose = 'kody-account-device-sign-in:v1'
-
-let cachedCookies: {
-	sourceSecret: string
-	secure: ReturnType<typeof createCookie>
-	insecure: ReturnType<typeof createCookie>
-} | null = null
-
-async function getCookies(env: Env) {
-	const secret = env.COOKIE_SECRET?.trim()
-	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for account device sign-in.')
-	}
-	if (cachedCookies?.sourceSecret === secret) return cachedCookies
-	const derived = await sha256Base64Url(`${cookieSecretPurpose}:${secret}`)
-	const shared = {
-		httpOnly: true,
-		sameSite: 'Lax' as const,
-		path: '/',
-		maxAge: accountDeviceCodeTtlSeconds,
-		secrets: [derived],
-	}
-	cachedCookies = {
-		sourceSecret: secret,
-		secure: createCookie(accountDeviceSignInCookieName, {
-			...shared,
-			secure: true,
-		}),
-		insecure: createCookie(accountDeviceSignInCookieNameInsecure, shared),
-	}
-	return cachedCookies
-}
-
-async function serializeDeviceCookie(input: {
-	env: Env
-	secure: boolean
-	deviceCode: string | null
-}) {
-	const cookies = await getCookies(input.env)
-	const cookie = input.secure ? cookies.secure : cookies.insecure
-	return input.deviceCode
-		? await cookie.serialize(input.deviceCode, {
-				secure: input.secure,
-				maxAge: accountDeviceCodeTtlSeconds,
-			})
-		: await cookie.serialize('', {
-				secure: input.secure,
-				maxAge: 0,
-				expires: new Date(0),
-			})
-}
-
 async function readDeviceRow(request: Request, env: Env) {
-	const header = request.headers.get('Cookie')
-	if (!header) return null
-	const cookies = await getCookies(env)
-	for (const cookie of hostCookiesToRead(request, cookies)) {
-		const value = await cookie.parse(header)
-		if (typeof value !== 'string' || !value.startsWith('kody_dc_')) continue
-		const row = await findDeviceAuthorizationByDeviceCodeHash(
-			env.APP_DB,
-			await hashDeviceCode(value),
-		)
-		return row?.kind === 'account' ? row : null
-	}
-	return null
+	const hash = await readAccountDeviceCodeHash(request, env)
+	if (!hash) return null
+	const row = await findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash)
+	return row?.kind === 'account' ? row : null
 }
 
 function isSameOriginPost(request: Request, env: Env) {
@@ -328,6 +265,7 @@ export async function startAccountDeviceSignIn(input: {
 	const deviceCodeHash = await hashDeviceCode(deviceCode)
 	const details: AccountDeviceRequest = {
 		v: 1,
+		openingSource: await deviceSignInSource(request, env),
 		requester: describeRequestingBrowser(request.headers.get('User-Agent')),
 		location: readRequestLocation(request),
 		redirectTo,
@@ -421,7 +359,12 @@ export async function loadAccountDeviceSignInView(input: {
 		input.error === 'rate_limited' || input.error === 'invalid_request'
 			? input.error
 			: null
-	if (!row || row.status === 'consumed') return { kind: 'none', error }
+	if (
+		!row ||
+		row.status === 'consumed' ||
+		(row.status === 'denied' && !row.user_id)
+	)
+		return { kind: 'none', error }
 	const now = nowSeconds()
 	if (row.status === 'denied' || row.expires_at <= now) {
 		return {
@@ -520,8 +463,14 @@ export async function handleAccountDeviceSignInDocument(input: {
 			return { refreshSeconds: null }
 		// The device can arrive here without ever visiting /login. Keep the
 		// approval and check the browser's current account again on redirect.
-		const retry = await retryInterruptedAccountChange(request, env)
+		const retry = await retryInterruptedAccountChange(request, env, 'device')
 		if (retry) return seeOther(devicePagePath(), [retry])
+		// A code delivered after its original account was cleared cannot
+		// finish. Stop showing it as if approving it again would work.
+		await prepareAccountDeviceCancellation(
+			env.APP_DB,
+			row.device_code_hash,
+		).run()
 		return fail('account_changed')
 	}
 	await touchLastActiveAt(env.APP_DB, { stableUserId })

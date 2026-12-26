@@ -1,5 +1,6 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
+import { openAccounts, openAddAccount } from './account-fixtures.ts'
 import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
@@ -375,6 +376,63 @@ test('a limited browser signs in to the full Kody account from another device', 
 	).toBeVisible()
 	await limited.close()
 	await phone.close()
+})
+
+test('signing out of all accounts cancels the code on this browser and the approval on the phone', async ({
+	page,
+	browser,
+	baseURL,
+	seedE2eUser,
+	login,
+}) => {
+	const first = await seedE2eUser({ username: 'first-' + Date.now() })
+	const second = await seedE2eUser({ username: 'second-' + Date.now() })
+	await page.goto('/login')
+	await page
+		.getByTestId('account-sign-in-on-another-device')
+		.getByRole('button', { name: 'Sign in with another device' })
+		.click()
+	const code = (
+		await page.getByTestId('account-device-user-code').innerText()
+	).trim()
+	// Leave the code screen and sign in another way before the phone responds.
+	await page.goto('about:blank')
+	const phone = await browser.newContext({ baseURL })
+	try {
+		await signInPhone(phone, first)
+		const approval = await phone.newPage()
+		await approval.goto(`/device?user_code=${code}`)
+		await expect(approval.getByTestId('account-device-grant')).toBeVisible()
+
+		await login({ ...first, mode: 'login' })
+		await page.goto('/account')
+		await openAddAccount(page)
+		await page.locator('input[name=email]').fill(second.email)
+		await page.locator('input[name=password]').fill(second.password)
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(second.username),
+		)
+		const accounts = await openAccounts(page)
+		await accounts
+			.getByRole('menuitem', { name: 'Sign out of all accounts' })
+			.click()
+		await expect(page).toHaveURL(/\/login$/)
+		await approval.getByTestId('account-device-confirm').check()
+		await approval.getByRole('button', { name: 'Sign that browser in' }).click()
+		await expect(
+			approval.getByText(/That code is not valid or has expired/),
+		).toBeVisible()
+		await page.goto('/login/device')
+		await expect(
+			page.getByRole('heading', { name: 'No sign-in in progress' }),
+		).toBeVisible()
+		await expect(
+			page.getByRole('link', { name: 'Go to sign in' }),
+		).toHaveAttribute('href', '/login')
+	} finally {
+		await phone.close()
+	}
 })
 
 test('a sign-in that resumes a package app offers only the app device flow', async ({
