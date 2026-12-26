@@ -5,6 +5,7 @@ import {
 import { fileTreePermission, loadFileAncestors } from './tree-access.ts'
 import { fileStoreRpc } from './client.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { FileMetadata } from '#universal/files.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type {
 	CollaborationAccess,
@@ -79,6 +80,8 @@ export async function fileCollaborationAccess(
 	access: CollaborationAccess
 	actor: CollaborationActor
 	enabled: boolean
+	/** The file as this check read it; missing when it does not exist. */
+	file: FileMetadata | undefined
 }> {
 	const { actor } = request
 	if (!actor) throw new Error('Sign in to open this file.')
@@ -98,9 +101,15 @@ export async function fileCollaborationAccess(
 		(enabledOnce ??= memo(lookups?.enabled, personOrg, () =>
 			fileCollaborationEnabled(env, fresh),
 		))
+	// A failed flag read is thrown after both reads below, so it never hides a
+	// permission or file error.
+	const settledFlag = () => Promise.allSettled([enabledLookup()])
 	const store = fileStoreRpc(env, request.org.id)
-	const [effective, files] = await Promise.all([
-		fileEffectivePermissions(env, fresh, enabledLookup),
+	const [effective, files, [flag]] = await Promise.all([
+		fileEffectivePermissions(env, fresh, async () => {
+			const [flag] = await settledFlag()
+			return flag.status === 'fulfilled' && flag.value
+		}),
 		typeof store.ancestors === 'function'
 			? withDeadline(
 					{
@@ -120,7 +129,10 @@ export async function fileCollaborationAccess(
 						),
 					fileId,
 				),
+		settledFlag(),
 	])
+	if (flag.status === 'rejected') throw flag.reason
+	const enabled = flag.value
 	const holds = (
 		permission:
 			| 'file:read'
@@ -130,7 +142,6 @@ export async function fileCollaborationAccess(
 	) => fileTreePermission(effective, files, permission, fileId)
 	const read =
 			holds('file:read') && ![...files.values()].some((file) => file.trashedAt),
-		enabled = await enabledLookup(),
 		write = read && enabled && holds('file:write')
 	const profileId = request.credential.profileId ?? null
 	const agent = request.credential.kind !== 'session'
@@ -139,6 +150,7 @@ export async function fileCollaborationAccess(
 	return {
 		request: fresh,
 		enabled,
+		file: files.get(fileId),
 		access: {
 			read,
 			write,

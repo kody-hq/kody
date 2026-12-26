@@ -30,6 +30,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 import {
 	collaborationLimits,
@@ -1776,4 +1777,273 @@ test('flushForRead skips room binding when clean and checkpoints when dirty', as
 	)
 	expect(await f.room.flushForRead(f.request, f.fileId)).toBe(false)
 	typist.socket.close()
+})
+
+const flagPersonRead = 'SELECT id FROM users WHERE stable_user_id ='
+const flagValueRead = 'FROM feature_flags'
+/**
+ * Calls `before` with the SQL or `store.<method>` of every outside read the
+ * room starts, and turns Files on through its stored flag so that read runs.
+ */
+async function withRoomReads<T>(
+	f: Awaited<ReturnType<typeof fixture>>,
+	before: (read: string) => Promise<void> | void,
+	run: (room: FileRoom) => Promise<T>,
+) {
+	await setFeatureFlagOrgOverride(env.APP_DB, {
+		key: 'files-workspace',
+		orgId: f.ownerId,
+		enabled: true,
+		updatedByStableUserId: null,
+	})
+	return runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const { env: roomEnv } = instance as unknown as { env: Env }
+		const { APP_DB: db, FILE_STORE: stores } = roomEnv
+		const bindings = roomEnv as AppEnv
+		const localDev = bindings.WRANGLER_IS_LOCAL_DEV
+		const sources = new WeakMap<object, [D1PreparedStatement, string]>()
+		const statement = (
+			source: D1PreparedStatement,
+			sql: string,
+		): D1PreparedStatement => {
+			const watched = {
+				bind: (...values: Array<unknown>) =>
+					statement(source.bind(...values), sql),
+				first: async () => (await before(sql), source.first()),
+				all: async () => (await before(sql), source.all()),
+				run: async () => (await before(sql), source.run()),
+			} as unknown as D1PreparedStatement
+			sources.set(watched, [source, sql])
+			return watched
+		}
+		const prepareSource = db.prepare.bind(db),
+			batchSource = db.batch.bind(db),
+			getSource = stores.get.bind(stores)
+		const prepare = vi
+			.spyOn(db, 'prepare')
+			.mockImplementation((sql) => statement(prepareSource(sql), sql))
+		const batch = vi
+			.spyOn(db, 'batch')
+			.mockImplementation(async (statements) => {
+				const real = statements.map((item) => sources.get(item)!)
+				await before(real.map(([, sql]) => sql).join(';'))
+				return batchSource(real.map(([source]) => source))
+			})
+		const get = vi.spyOn(stores, 'get').mockImplementation((id) => {
+			const store = getSource(id) as unknown as Record<
+				string,
+				(...args: Array<unknown>) => Promise<unknown>
+			>
+			return new Proxy(store, {
+				get:
+					(_target, method: string) =>
+					async (...args: Array<unknown>) => {
+						await before(`store.${method}`)
+						return store[method]!(...args)
+					},
+			}) as unknown as ReturnType<typeof stores.get>
+		})
+		bindings.WRANGLER_IS_LOCAL_DEV = 'false'
+		try {
+			return await run(instance)
+		} finally {
+			bindings.WRANGLER_IS_LOCAL_DEV = localDev
+			for (const spy of [prepare, batch, get]) spy.mockRestore()
+		}
+	})
+}
+
+async function addMember(f: Awaited<ReturnType<typeof fixture>>) {
+	const userId = personIdFromStored(`user_${crypto.randomUUID()}`)
+	const username = `member-${crypto.randomUUID().slice(0, 8)}`
+	await env.APP_DB.prepare(
+		"INSERT INTO users (stable_user_id,username,email,password_hash,email_verified_at) VALUES (?,?,?,'test',CURRENT_TIMESTAMP)",
+	)
+		.bind(userId, username, `${username}@example.com`)
+		.run()
+	await env.APP_DB.prepare(
+		"INSERT INTO org_memberships (org_id,user_id,role,created_at) VALUES (?,?,'member',CURRENT_TIMESTAMP)",
+	)
+		.bind(f.ownerId, userId)
+		.run()
+	return deriveRequestContext({
+		user: {
+			userId,
+			username,
+			personalOrgId: ownerIdFromStored(String(userId)),
+		},
+		source: { kind: 'session' },
+		orgBinding: { org: f.request.org, role: 'member' },
+	})
+}
+
+test('an open room starts the flag read beside permissions and ancestry, and never reads the file twice', async () => {
+	const f = await fixture()
+	await f.room.read(f.request, f.fileId)
+	const member = await addMember(f)
+	for (const [request, expected] of [
+		[f.request, ['flag', 'ancestors']],
+		[member, ['flag', 'ancestors', 'permissions']],
+	] as const) {
+		const started: Array<string> = []
+		const overlapped = Promise.withResolvers<void>()
+		await withRoomReads(
+			f,
+			async (sql) => {
+				const read = sql.includes(flagPersonRead)
+					? 'flag'
+					: sql.includes('access_epoch')
+						? 'permissions'
+						: sql.replace('store.', '')
+				started.push(read)
+				if ((expected as ReadonlyArray<string>).includes(read))
+					await overlapped.promise
+			},
+			async (room) => {
+				const result = room.read(request, f.fileId)
+				try {
+					// Every held read has to start while the others are unanswered.
+					await vi.waitFor(() =>
+						expect(started).toEqual(expect.arrayContaining([...expected])),
+					)
+				} finally {
+					overlapped.resolve()
+				}
+				expect((await result).content).toBe('Hello team')
+			},
+		)
+		expect(started).not.toContain('metadata')
+	}
+})
+
+test('an open room notices a rename, a move, trash and lost membership on the next operation', async () => {
+	const f = await fixture()
+	const member = await addMember(f)
+	const folderId = crypto.randomUUID()
+	await f.store.write({
+		ownerId: f.ownerId,
+		fileId: folderId,
+		writeId: crypto.randomUUID(),
+		baseRevisionId: null,
+		content: '',
+		actorId: f.personId,
+		profileId: null,
+		author: 'Owner',
+		maxBytes: 1_000_000,
+		create: { name: 'Folder', mediaType: 'application/vnd.kody.directory' },
+	})
+	const manage = async (
+		change:
+			| { action: 'rename'; name: string }
+			| { action: 'move'; parentId: string }
+			| { action: 'trash' | 'restore' },
+	) => {
+		const file = await f.store.metadata(f.ownerId, f.fileId)
+		await f.store.manage({
+			ownerId: f.ownerId,
+			fileId: f.fileId,
+			operationId: crypto.randomUUID(),
+			expectedVersion: file!.metadataVersion ?? 0,
+			allowedIds: [f.fileId, folderId],
+			writableParents: [folderId],
+			canCreate: true,
+			...change,
+		})
+	}
+	const read = () => f.room.read(member, f.fileId)
+	const refusal = () =>
+		runInDurableObject(f.stub, (room: FileRoom) =>
+			room.read(member, f.fileId).then(
+				() => null,
+				(error: Error) => error.message,
+			),
+		)
+	expect(await read()).toMatchObject({ name: 'Notes.md' })
+	await manage({ action: 'rename', name: 'Plan.md' })
+	expect(await read()).toMatchObject({ name: 'Plan.md' })
+	await manage({ action: 'move', parentId: folderId })
+	expect(await read()).toMatchObject({ parentId: folderId })
+	await manage({ action: 'trash' })
+	expect(await refusal()).toBe('File access was revoked.')
+	await manage({ action: 'restore' })
+	expect(await read()).toMatchObject({ content: 'Hello team' })
+	await env.APP_DB.prepare(
+		'UPDATE org_memberships SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND user_id = ?',
+	)
+		.bind(f.ownerId, member.actor!.userId)
+		.run()
+	expect(await refusal()).toBe('File access was revoked.')
+})
+
+test('a first open pairs content with its own revision when the file changes after the access check', async () => {
+	const f = await fixture()
+	const revisionId = crypto.randomUUID()
+	let changed = false
+	const opened = await withRoomReads(
+		f,
+		async (read) => {
+			if (changed || !['store.metadata', 'store.read'].includes(read)) return
+			changed = true
+			// The room cannot use a store connection opened outside it.
+			await fileStoreRpc(env, f.ownerId).write({
+				ownerId: f.ownerId,
+				fileId: f.fileId,
+				writeId: revisionId,
+				baseRevisionId: f.revisionId,
+				content: 'Changed while opening',
+				actorId: f.personId,
+				profileId: null,
+				author: 'Owner',
+				maxBytes: 1_000_000,
+			})
+		},
+		(room) => room.read(f.request, f.fileId),
+	)
+	expect(opened).toMatchObject({
+		headVersion: revisionId,
+		content: 'Changed while opening',
+	})
+})
+
+test('a failed flag read refuses or limits a room operation without hiding a file error', async () => {
+	const f = await fixture()
+	await f.room.read(f.request, f.fileId)
+	const member = await addMember(f)
+	const failing = (sql: string) => (read: string) => {
+		if (read.includes(sql)) throw new Error('Flag storage failed.')
+	}
+	// A failed flag value counts as off: owners read only, members lose access.
+	await withRoomReads(f, failing(flagValueRead), async (room) => {
+		expect((await room.snapshot(f.request, f.fileId)).access).toMatchObject({
+			read: true,
+			write: false,
+			comment: false,
+		})
+		await expect(room.snapshot(member, f.fileId)).rejects.toThrow(
+			'File access was revoked.',
+		)
+	})
+	// A failed person lookup fails the operation.
+	await withRoomReads(f, failing(flagPersonRead), async (room) => {
+		for (const request of [f.request, member])
+			await expect(room.snapshot(request, f.fileId)).rejects.toThrow(
+				'Flag storage failed.',
+			)
+	})
+	await withRoomReads(
+		f,
+		async (read) => {
+			if (read.includes(flagPersonRead)) throw new Error('Flag storage failed.')
+			if (read !== 'store.ancestors') return
+			// The flag and permission reads have already settled when this fails.
+			await scheduler.wait(50)
+			throw new Error('File storage failed.')
+		},
+		async (room) => {
+			for (const request of [f.request, member])
+				await expect(room.snapshot(request, f.fileId)).rejects.toThrow(
+					'File storage failed.',
+				)
+		},
+	)
 })

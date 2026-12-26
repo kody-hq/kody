@@ -158,7 +158,10 @@ type ObserverAttachment = {
 type Attachment = Omit<ObserverAttachment, 'revisionId'> & {
 	presence: FilePresence
 }
-type SessionAccess = Awaited<ReturnType<typeof fileCollaborationAccess>>
+type SessionAccess = Omit<
+	Awaited<ReturnType<typeof fileCollaborationAccess>>,
+	'file'
+>
 /**
  * Access resolved during one handler run, keyed by session. Sockets from the
  * same session share one lookup; the next handler run resolves again, so a
@@ -455,15 +458,22 @@ export class FileRoom extends DurableObject<Env> {
 	private async bound(request: RequestContext, fileId: string) {
 		const verified = await fileCollaborationAccess(this.env, request, fileId)
 		if (!verified.access.read) throw new Error('File access was revoked.')
-		const store = fileStoreRpc(this.env, request.org.id),
-			file = await withDeadline(
-				{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
-				() => store.metadata(request.org.id, fileId),
-			)
+		const store = fileStoreRpc(this.env, request.org.id)
+		let state = await this.room()
+		// The first open pairs this row's revision and hash with content from a
+		// separate read, so read the row again right before that content.
+		const file = state
+			? verified.file
+			: await withDeadline(
+					{
+						label: 'store.metadata',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => store.metadata(request.org.id, fileId),
+				)
 		if (!file?.revisionId || file.trashedAt)
 			throw new McpCallerError('File not found.')
 		this.textFile = file.encoding !== 'base64'
-		let state = await this.room()
 		if (state && (state.ownerId !== request.org.id || state.fileId !== fileId))
 			throw new Error('File room scope mismatch.')
 		if (!state) {
