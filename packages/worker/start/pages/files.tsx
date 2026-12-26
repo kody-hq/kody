@@ -33,7 +33,11 @@ import {
 	RecordTableSearch,
 	type RecordTableRow,
 } from './record-table.tsx'
-import type { RecordTableState } from './record-table-model.ts'
+import {
+	compareNaturalText,
+	type RecordTableState,
+} from './record-table-model.ts'
+import { selectionAfterTrash } from './workspace-trash-selection.ts'
 import { useFileItemHotkeys } from '../components/use-file-item-hotkeys.ts'
 import { workspaceUploadTarget } from '../components/workspace-upload-target.ts'
 import { useHotkey } from '@tanstack/react-hotkeys'
@@ -47,6 +51,7 @@ import {
 } from '../components/use-file-browser-preferences.ts'
 import {
 	WorkspaceEmptyFolder,
+	WorkspaceEmptyFolderActions,
 	WorkspaceEmptyPreview,
 	WorkspaceEmptyTrash,
 } from './workspace-empty-folder.tsx'
@@ -245,6 +250,7 @@ const hover = `color-mix(in srgb, ${colors.text} 7%, transparent)`
 const iconPaths = {
 	upload: 'M8 11V2.5m-3 3 3-3 3 3M3 10v3.5h10V10',
 	open: 'M9 3h4v4m0-4L7 9m5 0v4H3V4h4',
+	trash: 'M2 4h12M6 2h4M4 4l.5 10h7L12 4M6.5 6v5.5M9.5 6v5.5',
 }
 
 function WorkspaceIcon({ name }: { name: keyof typeof iconPaths }) {
@@ -832,11 +838,41 @@ export function FilesPage({
 			pendingManage.current = null
 			setContextAction(null)
 			if (action === 'trash') {
-				await invalidateBeforeNavigation()
-				await router.navigate({
-					href: `/@${data.orgSlug}/-/files?trash=1`,
-					ignoreBlocker: true,
+				const filesHref = `/@${data.orgSlug}/-/files`
+				toast.success(`Moved “${item.name}” to trash.`, {
+					action: {
+						label: 'View trash',
+						onClick: () =>
+							void router.navigate({ href: `${filesHref}?trash=1` }),
+					},
 				})
+				// Stay in the folder; the selection moves to a neighbour.
+				const next = selectionAfterTrash(data.files, item.id)
+				if (selected && isDescendant(data.files, selected.file.id, item.id)) {
+					const search = new URLSearchParams()
+					if (item.parentId) search.set('file', item.parentId)
+					if (next && next !== item.parentId) search.set('active', next)
+					await invalidateBeforeNavigation()
+					await router.navigate({
+						href: search.size ? `${filesHref}?${search}` : filesHref,
+						ignoreBlocker: true,
+					})
+				} else {
+					if (finderActive && isDescendant(data.files, finderActive, item.id))
+						onFinderSelectionChange?.(next)
+					await refresh()
+					// The row that opened the dialog is gone, so focus its neighbour
+					// once the dialog has closed.
+					window.setTimeout(() => {
+						const focused = document.activeElement
+						if (!next || (focused && focused !== document.body)) return
+						fileSurface.current
+							?.querySelector<HTMLElement>(
+								`[data-browser-item="${CSS.escape(next)}"]`,
+							)
+							?.focus({ preventScroll: true })
+					}, 50)
+				}
 			} else await refresh()
 			return true
 		} catch {
@@ -2423,6 +2459,9 @@ export function FilesPage({
 								) : (
 									<WorkspaceHome
 										storageControls={storageControls}
+										trashHref={
+											embedded ? undefined : `/@${data.orgSlug}/-/files?trash=1`
+										}
 										focusHandoff={columnFocusHandoff}
 										finderHover={finderHover}
 										files={data.files}
@@ -4009,6 +4048,7 @@ function WorkspaceHome({
 	onCreatePageFromTemplate,
 	pageData,
 	storageControls,
+	trashHref,
 	finderActive,
 	onSelectionChange,
 	onRename,
@@ -4027,6 +4067,7 @@ function WorkspaceHome({
 	finderHover?: [boolean, (value: boolean) => void]
 	pageData?: PageData
 	storageControls?: ReactNode
+	trashHref?: string
 	finderActive?: string
 	onSelectionChange?: (id: string | undefined) => void
 	onCommitRename?: (
@@ -4145,9 +4186,9 @@ function WorkspaceHome({
 		)
 		.sort((a, b) =>
 			sort === 'name'
-				? a.name.localeCompare(b.name)
+				? compareNaturalText(a.name, b.name)
 				: b.updatedAt.localeCompare(a.updatedAt) ||
-					a.name.localeCompare(b.name),
+					compareNaturalText(a.name, b.name),
 		)
 	const galleryActive = files.find((file) => file.id === galleryActiveId)
 	const galleryFiles =
@@ -4158,11 +4199,23 @@ function WorkspaceHome({
 					.filter((file) => file.parentId === galleryActive.parentId)
 					.sort((a, b) =>
 						sort === 'name'
-							? a.name.localeCompare(b.name)
+							? compareNaturalText(a.name, b.name)
 							: b.updatedAt.localeCompare(a.updatedAt),
 					)
 			: visible
 
+	const emptyFolder = (
+		<WorkspaceEmptyFolder
+			actions={
+				!repoBrowser && canCreate(creationParent) ? (
+					<WorkspaceEmptyFolderActions
+						newPageHref={workspaceNewPageHref(orgSlug, creationParent)}
+						onUpload={onUpload}
+					/>
+				) : undefined
+			}
+		/>
+	)
 	const href =
 		repoBrowser?.href ?? ((id: string) => `/@${orgSlug}/-/files?file=${id}`)
 	const [tableToolbar, setTableToolbar] = useState<HTMLDivElement | null>(null)
@@ -4350,6 +4403,19 @@ function WorkspaceHome({
 						/>
 					)}
 					{storageControls}
+					{/* The explorer, which lists Trash, is hidden while browsing. */}
+					{trashHref && (
+						<Button
+							href={trashHref}
+							variant="ghost"
+							size="xs"
+							iconOnly
+							aria-label="Trash"
+							title="Trash"
+						>
+							<WorkspaceIcon name="trash" />
+						</Button>
+					)}
 					<WorkspaceViewControls
 						view={view}
 						changeView={changeView}
@@ -4388,9 +4454,9 @@ function WorkspaceHome({
 						filter={filter}
 						files={[...(repoBrowser?.columnFiles ?? files)].sort((a, b) =>
 							sort === 'name'
-								? a.name.localeCompare(b.name)
+								? compareNaturalText(a.name, b.name)
 								: b.updatedAt.localeCompare(a.updatedAt) ||
-									a.name.localeCompare(b.name),
+									compareNaturalText(a.name, b.name),
 						)}
 						rootId={columnRootId}
 						selectionKey={
@@ -4403,6 +4469,7 @@ function WorkspaceHome({
 							setColumnParent(id)
 							onDestinationChange?.(id)
 						}}
+						emptyFolder={emptyFolder}
 						emptyPreview={
 							repoBrowser ? undefined : (
 								<WorkspaceEmptyPreview
@@ -4438,6 +4505,7 @@ function WorkspaceHome({
 				) : view === 'gallery' ? (
 					<WorkspaceGallery
 						itemHref={repoBrowser?.href}
+						emptyFolder={emptyFolder}
 						files={galleryFiles}
 						orgSlug={orgSlug}
 						activeId={galleryActiveId}
@@ -4472,6 +4540,7 @@ function WorkspaceHome({
 				) : view === 'icons' ? (
 					<WorkspaceIconGrid
 						itemHref={repoBrowser?.href}
+						emptyFolder={emptyFolder}
 						thumbnailSize={thumbnailSize}
 						pointerHover={pointerHover}
 						includePackages={
@@ -4659,7 +4728,7 @@ function WorkspaceHome({
 							search || tableState.globalFilter ? (
 								<WorkspaceFileStatus message="No matching files." />
 							) : (
-								<WorkspaceEmptyFolder />
+								emptyFolder
 							)
 						}
 					/>
@@ -4974,7 +5043,7 @@ function treeRows(
 			(a, b) =>
 				Number(isWorkspaceContainer(b.mediaType)) -
 					Number(isWorkspaceContainer(a.mediaType)) ||
-				a.name.localeCompare(b.name),
+				compareNaturalText(a.name, b.name),
 		)) {
 			if (file.name.toLowerCase().includes(search.toLowerCase()))
 				rows.push(
