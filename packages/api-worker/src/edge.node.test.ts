@@ -159,7 +159,7 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 		'ETag',
 	)
 	expect(await request?.json()).toEqual({ path: ['kody', 'x'], args: [] })
-	expect(limited).toEqual(['ip:203.0.113.9', `token:${'a'.repeat(20)}`])
+	expect(limited).toEqual([`token:${'a'.repeat(20)}`])
 	expect(limited.join()).not.toContain('B'.repeat(43))
 })
 
@@ -199,8 +199,8 @@ test('opaque OAuth bearers get a hashed per-credential rate-limit key', async ()
 	)
 	expect(response.status).toBe(200)
 	expect(forwarded).toHaveLength(1)
-	expect(limited[0]).toBe('ip:203.0.113.9')
-	expect(limited[1]).toMatch(/^bearer:[0-9a-f]{32}$/)
+	expect(limited).toHaveLength(1)
+	expect(limited[0]).toMatch(/^bearer:[0-9a-f]{32}$/)
 	expect(limited.join()).not.toContain(oauth)
 
 	const tokenLimited = createEnv({ tokenAllowed: false })
@@ -213,6 +213,113 @@ test('opaque OAuth bearers get a hashed per-credential rate-limit key', async ()
 	expect(blocked.status).toBe(429)
 	expect(tokenLimited.forwarded).toHaveLength(0)
 })
+
+test.each([
+	['POST', '/v1/local-execute/package-graph'],
+	['GET', `/v1/local-execute/package-wasm/${'a'.repeat(64)}`],
+	['POST', '/v1/local-execute/runs'],
+	['POST', '/v1/local-execute/runs/heartbeat'],
+	['POST', '/v1/local-execute//runs/finish/'],
+	['GET', '/v1/capability-proxy/session'],
+	['POST', '/v1/capability-proxy/call'],
+	['POST', '/v1/capability-proxy/gateway-fetch'],
+])(
+	'skips the shared IP bucket for credentialed %s %s',
+	async (method, path) => {
+		const { env, forwarded, limited } = createEnv({ ipAllowed: false })
+		for (const credential of [
+			{ Authorization: `Bearer ${token}` },
+			{ 'Kody-ECP-Signature': 'test-signature', 'Kody-ECP-Run': 'test-run' },
+		]) {
+			const headers = new Headers()
+			headers.set('CF-Connecting-IP', '203.0.113.9')
+			for (const [name, value] of Object.entries(credential)) {
+				headers.set(name, value)
+			}
+			const response = await handleApiEdgeRequest(
+				new Request(`https://api.kody.test${path}`, { method, headers }),
+				env,
+			)
+			expect(response.status).toBe(200)
+		}
+		expect(forwarded).toHaveLength(2)
+		expect(limited).toEqual([`token:${'a'.repeat(20)}`])
+	},
+)
+
+test.each([
+	['POST', '/v1/local-execute/package-graph', {}],
+	['POST', '/v1/capability-proxy/call', {}],
+	[
+		'POST',
+		'/v1/capability-proxy/call',
+		{ 'Kody-ECP-Signature': 'test-signature' },
+	],
+	[
+		'POST',
+		'/v1/capability-proxy/call',
+		{ 'Kody-ECP-Run': 'test-run', 'Kody-ECP-Signature': '' },
+	],
+	[
+		'GET',
+		'/v1/local-execute/package-graph',
+		{ Authorization: `Bearer ${token}` },
+	],
+	[
+		'GET',
+		'/v1/local-execute/package-wasm/not-a-hash',
+		{ Authorization: `Bearer ${token}` },
+	],
+	[
+		'POST',
+		'/v1/capability-proxy/call/extra',
+		{ Authorization: `Bearer ${token}` },
+	],
+	['POST', '/v1/execute', { Authorization: `Bearer ${token}` }],
+	['GET', '/v1/me', { Authorization: `Bearer ${token}` }],
+] satisfies Array<[string, string, HeadersInit]>)(
+	'keeps the shared IP bucket for nonexempt %s %s',
+	async (method, path, credential) => {
+		const { env, forwarded, limited } = createEnv({ ipAllowed: false })
+		const headers = new Headers(credential)
+		headers.set('CF-Connecting-IP', '203.0.113.9')
+		const response = await handleApiEdgeRequest(
+			new Request(`https://api.kody.test${path}`, { method, headers }),
+			env,
+		)
+		expect(response.status).toBe(429)
+		expect(forwarded).toHaveLength(0)
+		expect(limited).toEqual([
+			'ip:203.0.113.9',
+			...(headers.has('Authorization') ? [`token:${'a'.repeat(20)}`] : []),
+		])
+	},
+)
+
+async function expectRateLimit(
+	response: Response,
+	scope: string,
+	limit: number,
+	subject: string,
+) {
+	const policy = 'ip;q=600;w=60, token;q=300;w=60'
+	expect(response.status).toBe(429)
+	expect(response.headers.get('Retry-After')).toBe('60')
+	expect(response.headers.get('RateLimit-Policy')).toBe(policy)
+	expect(await response.json()).toEqual({
+		error: {
+			code: 'rate_limited',
+			message: `Too many requests for ${subject} (${limit} per 60s). Retry after 60s.`,
+			details: {
+				limit,
+				scope,
+				window_seconds: 60,
+				retry_after_seconds: 60,
+				policy,
+			},
+		},
+	})
+}
 
 test('answers CORS preflight without forwarding', async () => {
 	const { env, forwarded } = createEnv()
@@ -257,23 +364,20 @@ test('rejects unknown paths, oversize bodies, and rate-limited callers', async (
 		}),
 		ipLimited.env,
 	)
-	expect(ipResponse.status).toBe(429)
-	expect(ipResponse.headers.get('Retry-After')).toBe('60')
-	expect(ipResponse.headers.get('RateLimit-Policy')).toBe(
-		'ip;q=600;w=60, token;q=300;w=60',
-	)
-	expect(await ipResponse.json()).toMatchObject({
-		error: { code: 'rate_limited' },
-	})
+	await expectRateLimit(ipResponse, 'ip', 600, 'this IP')
 
-	const tokenLimited = createEnv({ tokenAllowed: false })
+	const tokenLimited = createEnv({ ipAllowed: false, tokenAllowed: false })
 	const tokenResponse = await handleApiEdgeRequest(
-		new Request('https://api.kody.test/v1/me', {
-			headers: { Authorization: `Bearer ${token}` },
+		new Request('https://api.kody.test/v1/capability-proxy/call', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'CF-Connecting-IP': '203.0.113.9',
+			},
 		}),
 		tokenLimited.env,
 	)
-	expect(tokenResponse.status).toBe(429)
+	await expectRateLimit(tokenResponse, 'token', 300, 'this API token')
 	expect(tokenLimited.forwarded).toHaveLength(0)
 })
 
@@ -712,7 +816,12 @@ test('execution context connect is rate limited per context and IP', async () =>
 		),
 		env,
 	)
-	expect(response.status).toBe(429)
+	await expectRateLimit(
+		response,
+		'execution_context_ip',
+		600,
+		'this execution context and IP',
+	)
 	expect(forwarded).toHaveLength(0)
 })
 

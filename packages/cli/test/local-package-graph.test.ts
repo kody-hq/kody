@@ -309,6 +309,32 @@ test('fetchLocalPackageGraph fails clearly when the platform endpoint is missing
 	)
 })
 
+test('fetchLocalPackageGraph reports the edge 429 policy and retry interval', async () => {
+	const message = 'Too many requests for this IP (600 per 60s).'
+	const policy = 'ip;q=600;w=60, token;q=300;w=60'
+	await assert.rejects(
+		fetchLocalPackageGraph({
+			apiUrl: 'https://api.kody.codes',
+			token: goodToken,
+			code: 'export default () => null',
+			fetchFn: async () =>
+				Response.json(
+					{ error: { code: 'rate_limited', message } },
+					{
+						status: 429,
+						headers: { 'Retry-After': '60', 'RateLimit-Policy': policy },
+					},
+				),
+		}),
+		{
+			name: 'LocalPackageGraphError',
+			status: 429,
+			code: 'rate_limited',
+			message: `${message} (Retry-After: 60; RateLimit-Policy: ${policy})`,
+		},
+	)
+})
+
 test('fetchLocalPackageGraph surfaces oversized code limit and actual size from the API', async () => {
 	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
 	const sizeMessage =
