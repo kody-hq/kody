@@ -81,15 +81,28 @@ test('two tabs switching from the same activation can publish only one replaceme
 	const savedWinner = savedOnly.find(
 		(result) => result.status === 'fulfilled',
 	)!.value
+	// The account picker and a retry of its missing response may complete
+	// within one millisecond. Both changes came from the same signed list.
+	const savedVisit = await readParsedAuthSession(request(savedWinner))
+	expect(savedVisit?.activatedAt).toBeDefined()
 	const retry = await retryInterruptedAccountChange(request([initial[1]!]), env)
 	const recovered = await replaceBrowserSession(
 		request([initial[1]!, retry!]),
 		env,
 		first,
+		{ issuedAt: savedVisit!.activatedAt },
 	)
 	expect(
 		(await readLiveAuthSession(request(savedWinner), env)).parsed,
 	).toBeNull()
+	// A previous Worker only knows the restored account's family ID.
+	expect(
+		sqlite
+			.prepare(
+				'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ? LIMIT 1',
+			)
+			.get(savedVisit!.session.stableUserId, savedVisit!.sessionId),
+	).toMatchObject({ revoked: 1 })
 	expect(
 		(await readLiveAuthSession(request([...savedWinner, ...recovered!]), env))
 			.parsed?.session.stableUserId,

@@ -20,9 +20,9 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
-	createAuthCookie,
 	isSecureRequest,
 	setAuthSessionSecret,
+	updateAuthCookieEmail,
 } from '#app/auth-session.ts'
 import {
 	browserAccountChangedMessage,
@@ -1130,31 +1130,17 @@ async function resolveAuthorizeSession(request: Request, env: Env) {
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
 		const { parsed, setCookie } = await readLiveAuthSession(request, env)
-		if (!parsed) {
-			return {
-				session: null,
-				email: null,
-				stableUserId: null,
-				issuedAt: undefined,
-				setCookie,
-			}
-		}
-		const email = parsed.session.email.trim().toLowerCase()
 		return {
-			session: parsed.session,
-			email,
-			stableUserId: parsed.session.stableUserId,
-			issuedAt: parsed.issuedAt,
-			sessionId: parsed.sessionId,
-			activationId: parsed.activationId,
-			activatedAt: parsed.activatedAt,
-			generation: parsed.generation,
+			parsed,
+			email: parsed?.session.email.trim().toLowerCase() ?? null,
+			stableUserId: parsed?.session.stableUserId ?? null,
+			issuedAt: parsed?.issuedAt,
 			setCookie,
 		}
 	} catch (error) {
 		reportHandledError('resolve-authorize-session', error)
 		return {
-			session: null,
+			parsed: null,
 			email: null,
 			stableUserId: null,
 			issuedAt: undefined,
@@ -1289,7 +1275,7 @@ export async function loadOAuthAuthorizeData(
 	// Consent has its own sign-in form. Reloading it after a lost response
 	// must offer the same next attempt as /login, without replacing a live visit.
 	const sessionSetCookie =
-		!authorizeSession.session &&
+		!authorizeSession.parsed &&
 		!authorizeSession.setCookie &&
 		request.headers.has('Cookie')
 			? ((await retryInterruptedAccountChange(request, env)) ?? null)
@@ -2193,7 +2179,8 @@ export async function decideOAuthAuthorization({
 	const normalizedEmail = email.toLowerCase()
 	let sessionCookies: Array<string | null> = [authorizeSession.setCookie].flat()
 	const sessionEmail = oidcGate.treatAsSignedOut ? null : authorizeSession.email
-	const session = oidcGate.treatAsSignedOut ? null : authorizeSession.session
+	const parsed = oidcGate.treatAsSignedOut ? null : authorizeSession.parsed
+	const session = parsed?.session
 	const hasFormCredentials = Boolean(email && password)
 	const hasSession = Boolean(sessionEmail)
 
@@ -2409,21 +2396,9 @@ export async function decideOAuthAuthorization({
 			username,
 		)
 		approvedUserId = personIdFromStored(userRecord.stable_user_id)
-		if (session && approvedEmail !== sessionEmail) {
+		if (parsed && approvedEmail !== sessionEmail) {
 			sessionCookies = [
-				await createAuthCookie(
-					{
-						stableUserId: session.stableUserId,
-						email: approvedEmail,
-						rememberMe: session.rememberMe,
-					},
-					isSecureRequest(request),
-					Date.now(),
-					authorizeSession.sessionId ?? undefined,
-					authorizeSession.activationId,
-					authorizeSession.generation,
-					authorizeSession.activatedAt ?? authorizeSession.issuedAt,
-				),
+				await updateAuthCookieEmail(request, parsed, approvedEmail),
 			]
 		}
 	}

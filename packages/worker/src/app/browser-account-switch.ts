@@ -256,7 +256,7 @@ async function publishBrowserAccountSwitch(
 	const activationId = createAuthSessionId()
 	const result = await endBrowserAccountActivation(request, env, {
 		includePicker: true,
-		replacement: { personId: target.stableUserId, activationId },
+		replacement: { ...sessionKey(target), activationId },
 	})
 	if (result.status === 'stale') return 'stale'
 	return [
@@ -265,7 +265,7 @@ async function publishBrowserAccountSwitch(
 			isSecureRequest(request),
 			now,
 			activationId,
-			result.generation,
+			result,
 		),
 		...(await clearPreviousAuthCookies(request, result.generation)),
 		await writeBackgroundAccounts(
@@ -391,7 +391,7 @@ export async function signOutBrowserAccount(
 				? [sessionKey(current)]
 				: [],
 		replacement: promoted
-			? { personId: promoted.stableUserId, activationId }
+			? { ...sessionKey(promoted), activationId }
 			: undefined,
 	})
 	if (result.status === 'stale') throw new Error(browserAccountChangedMessage)
@@ -406,7 +406,7 @@ export async function signOutBrowserAccount(
 				isSecureRequest(request),
 				Date.now(),
 				activationId,
-				result.generation,
+				result,
 			),
 		)
 	return {

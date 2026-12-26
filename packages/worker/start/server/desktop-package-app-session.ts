@@ -79,6 +79,7 @@ export async function desktopPackageAppSession(
 		   SELECT 1 FROM revoked_auth_sessions
 		   WHERE person_id = desktop_package_app_grants.person_id
 		   AND session_id = desktop_package_app_grants.source_session_id
+		   AND requires_visit_check = 0
 		 )
 		 RETURNING person_id, source_session_id, source_issued_at, source_remember_me`,
 	)

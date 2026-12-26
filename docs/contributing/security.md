@@ -313,12 +313,15 @@ visit from the missing response and records its own visit in the same database
 write. The retry uses a new cookie name with a signed attempt number. It leaves
 the previous cookie alone because another tab may have reused that name after it
 expired. If more than one cookie arrives, the signed start time of the visit
-takes precedence. The attempt number breaks ties. If the missing visit has
-already changed accounts, the retry is stale.
+takes precedence. When two visits start in the same millisecond, a fresh sign-in
+wins over an unrelated retry. The attempt number breaks ties only when the
+signed cookies trace back to the same visit or saved account list. If the
+missing visit has already changed accounts, the retry is stale.
 
 Each saved account list has a signed ID. Two tabs using the same list compete
-for one change. A successful sign-in from that list gives it a new ID and keeps
-the original expiry of each saved sign-in. A device sign-in consumes its
+for one change. A credential sign-in advances the claim in a separate cookie
+bound to that list. A delayed sign-in response cannot replace a newer list, and
+each saved sign-in keeps its original expiry. A device sign-in consumes its
 approval in the same transaction as the browser account change. If either write
 fails, the person can retry with the same approval.
 
@@ -326,9 +329,12 @@ Remember-me renewal keeps both IDs and the visit start time in a separate
 cookie. Clearing the sign-in also clears any renewal. While the original cookie
 exists, a renewal only extends the same person's current visit. If the original
 expires first, the renewal still has to pass all session checks. Signing out
-ends the visit and revokes the requested sign-ins in one write. Signing out of
-all accounts includes every signed visit and renewal the browser sends, as well
-as the saved accounts. Other devices stay signed in. See the
+ends the visit and revokes the requested sign-ins in one write. Each ended visit
+also leaves a record under the sign-in ID so an older Worker will refuse that
+sign-in after a rollback. Current Workers can still distinguish a new visit to a
+saved account from a visit that ended. Signing out of all accounts includes
+every signed visit and renewal the browser sends, as well as the saved accounts.
+Other devices stay signed in. See the
 [rollback guidance](./rollback.md#g-the-target-predates-account-visits) before
 reverting these checks.
 

@@ -416,25 +416,26 @@ existing replies before taking action.
 ### (g) The target predates account visits
 
 Keep the current sign-in checks when rolling back the embedded app viewer. Older
-Workers check only the sign-in ID in `revoked_auth_sessions`. They can accept an
-unexpired cookie from a visit that ended when the person switched accounts. They
-still reject revoked sign-ins and v3 app handoffs.
+Workers check only the sign-in ID in `revoked_auth_sessions`. When a visit ends,
+Kody also writes a record under that ID. An older Worker refuses the whole
+sign-in, including any later visit restored from the same saved account. The
+person may need to sign in again. Current Workers check the ended visit
+separately and still honor a full sign-out.
 
 Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
-Leave the replacement visit and retry columns on `revoked_auth_sessions` in
-place. Keep the renewal and recovery cookie readers in `auth-session.ts` so a
-late response cannot replace a newer sign-in. Keep the saved account list reader
-and ID rotation in `account-switch-cookies.ts` and `auth-session-revocation.ts`.
-Check that a visit from before an account switch stays signed out, a saved
-account can still start a fresh visit, and a delayed sign-in response cannot
-undo a retry.
+Keep the columns and records from migrations 0507 and 0508, including rows with
+`requires_visit_check = 1`. Keep the renewal and recovery cookie readers in
+`auth-session.ts` so a late response cannot replace a newer sign-in. Keep the
+saved account list reader and its separate revision cookie in
+`account-switch-cookies.ts` and `auth-session-revocation.ts`. Check that a visit
+from before an account switch stays signed out, a saved account can still start
+a fresh visit, and a delayed sign-in response cannot undo a retry.
 
-If automatic recovery already restored older Workers, record when they started
-serving traffic. Use Path B to restore a compatible release through CI and
-record when it took over. During that interval an unexpired cookie from before
-an account switch could still work. Verify with a test account that the old
-visit is refused and a fresh switch works. Keep the revocation records intact.
+If automatic recovery restored older Workers, confirm that a test account's
+ended visit stays signed out. The older reader can also hide saved accounts with
+the new list format. Use Path B to restore the current readers through CI, then
+verify that a fresh switch works and a signed-out account stays signed out.
 
 ## 4. Path B — forward fix via `main`
 

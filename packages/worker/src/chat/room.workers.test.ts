@@ -1785,6 +1785,14 @@ test.each(['room grant', 'stream grant', 'browser session'])(
 			await received
 			expect(messages).toContainEqual({ type: 'event', event: sent })
 			if (revoked === 'browser session') {
+				// A rollback record for an earlier visit leaves the saved sign-in
+				// available. A full sign-out must still disconnect this socket.
+				await env.APP_DB.prepare(
+					'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at, requires_visit_check) VALUES (?, ?, ?, 1)',
+				)
+					.bind(partner.userId, session.sessionId, session.expiresAt)
+					.run()
+				expect(await canReceiveChat(env, session, room_id)).toBe(true)
 				await revokeAuthSessions(env.APP_DB, [
 					{ personId: partner.userId, sessionId: session.sessionId },
 				])

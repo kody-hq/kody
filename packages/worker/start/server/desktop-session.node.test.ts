@@ -65,6 +65,7 @@ beforeEach(async () => {
 		'0396-revoked-auth-sessions.sql',
 		'0463-desktop-package-app-grants.sql',
 		'0507-browser-account-recovery.sql',
+		'0508-browser-visit-rollback.sql',
 	])
 		db.exec(
 			readFileSync(
@@ -346,6 +347,18 @@ test('sign-out of the source session invalidates an unredeemed helper grant', as
 		(await redeem({ kind: 'package-app-session', code: grant.code, verifier }))
 			.status,
 	).toBe(400)
+	db.close()
+})
+
+test('a saved account can redeem a new helper grant after an earlier visit ended', async () => {
+	const grant = await issuePackageGrant()
+	db.prepare(
+		'INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at, requires_visit_check) VALUES (?, ?, ?, 1)',
+	).run(grant.personId, grant.sid, Date.now() + 60_000)
+	expect(
+		(await redeem({ kind: 'package-app-session', code: grant.code, verifier }))
+			.status,
+	).toBe(204)
 	db.close()
 })
 

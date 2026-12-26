@@ -82,6 +82,49 @@ export async function readBackgroundAccounts(request: Request, secret: string) {
 	return (await readAccountPicker(request, secret))?.accounts ?? []
 }
 
+// A credential sign-in can use a saved list without changing its contents.
+// Rotate only the claim for that list. An older response cannot overwrite
+// accounts saved in the meantime or change the claim for a different list.
+export async function readPickerClaim(request: Request, secret: string) {
+	const picker = await readAccountPicker(request, secret)
+	if (!picker?.accounts[0]) return null
+	const listId =
+		picker.id ?? (await sha256Base64Url(JSON.stringify(picker.accounts)))
+	const revision = readJson(
+		await browserCookie('kody_picker_revision', request, secret).parse(
+			cookieHeader(request),
+		),
+	)
+	const id =
+		revision &&
+		typeof revision === 'object' &&
+		'listId' in revision &&
+		revision.listId === listId &&
+		'id' in revision &&
+		typeof revision.id === 'string' &&
+		revision.id
+			? revision.id
+			: listId
+	return {
+		id,
+		listId,
+		personId: picker.accounts[0].stableUserId,
+		expiresAt: Math.max(...picker.accounts.map(getAuthSessionExpiresAtMs)),
+	}
+}
+
+export function advancePickerClaim(
+	request: Request,
+	secret: string,
+	picker: { listId: string; expiresAt: number },
+) {
+	const maxAge = Math.max(0, Math.ceil((picker.expiresAt - Date.now()) / 1000))
+	return browserCookie('kody_picker_revision', request, secret).serialize(
+		JSON.stringify({ listId: picker.listId, id: crypto.randomUUID() }),
+		{ maxAge },
+	)
+}
+
 export async function writeBackgroundAccounts(
 	request: Request,
 	secret: string,

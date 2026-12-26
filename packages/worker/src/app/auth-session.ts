@@ -15,7 +15,16 @@ export type AuthSession = {
 	rememberMe: boolean
 }
 
-type StoredAuthSession = {
+type VisitOrder = {
+	/** The visit's start stays fixed across renewals and email updates. */
+	activatedAt?: number
+	/** Only a retry of a lost response starts a new cookie generation. */
+	generation?: number
+	/** The original visit or saved account list shared by replacement attempts. */
+	retryRoot?: string
+}
+
+type StoredAuthSession = VisitOrder & {
 	v: 2
 	stableUserId: string
 	email: string
@@ -25,10 +34,6 @@ type StoredAuthSession = {
 	sid?: string
 	/** A restored account starts a new active visit within the same family. */
 	activationId?: string
-	/** The visit's start stays fixed across renewals and email updates. */
-	activatedAt?: number
-	/** Only a retry of a lost response starts a new cookie generation. */
-	generation?: number
 	desktopPackageApp?: true
 }
 
@@ -160,6 +165,8 @@ export function isStoredAuthSession(
 			(typeof record.generation === 'number' &&
 				Number.isSafeInteger(record.generation) &&
 				record.generation > 0)) &&
+		(record.retryRoot === undefined ||
+			(typeof record.retryRoot === 'string' && record.retryRoot.length > 0)) &&
 		(record.desktopPackageApp === undefined ||
 			record.desktopPackageApp === true)
 	)
@@ -289,13 +296,13 @@ export async function createAuthCookie(
 	now = Date.now(),
 	sessionId: string = createAuthSessionId(),
 	activationId?: string,
-	generation = 0,
-	activatedAt?: number,
+	{ generation = 0, activatedAt, retryRoot }: VisitOrder = {},
 ) {
 	return getSessionCookie(secure, generation).serialize(
 		JSON.stringify({
 			...createStoredAuthSession(session, now, sessionId, activationId),
 			activatedAt,
+			retryRoot,
 			generation: generation || undefined,
 		}),
 		{
@@ -372,7 +379,10 @@ export async function restoreAuthCookie(
 	secure: boolean,
 	now = Date.now(),
 	activationId = createAuthSessionId(),
-	generation = 0,
+	{
+		generation = 0,
+		retryRoot,
+	}: Pick<VisitOrder, 'generation' | 'retryRoot'> = {},
 ) {
 	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
 	if (maxAge <= 0) return expireAuthCookie(secure, generation)
@@ -385,6 +395,7 @@ export async function restoreAuthCookie(
 				activationId,
 			),
 			activatedAt: now,
+			retryRoot,
 			generation: generation || undefined,
 			desktopPackageApp: session.desktopPackageApp,
 		}),
@@ -392,17 +403,36 @@ export async function restoreAuthCookie(
 	)
 }
 
-export type ParsedAuthSession = {
+export type ParsedAuthSession = VisitOrder & {
 	session: AuthSession
 	issuedAt: number | undefined
 	/** Revocation key checked by `resolveRequestAuth`; null only without `issuedAt`. */
 	sessionId: string | null
 	/** The first activation uses the session id. Only a switch changes it. */
 	activationId?: string
-	activatedAt?: number
-	generation?: number
 	setCookie: string | null
 	desktopPackageApp?: true
+}
+
+/** Correcting the email keeps the same visit, including its order among retries. */
+export function updateAuthCookieEmail(
+	request: Request,
+	parsed: ParsedAuthSession,
+	email: string,
+) {
+	if (!parsed.sessionId) return null
+	return createAuthCookie(
+		{ ...parsed.session, email },
+		isSecureRequest(request),
+		Date.now(),
+		parsed.sessionId,
+		parsed.activationId,
+		{
+			generation: parsed.generation,
+			activatedAt: parsed.activatedAt ?? parsed.issuedAt,
+			retryRoot: parsed.retryRoot,
+		},
+	)
 }
 
 async function readStoredAuthSession(
@@ -472,12 +502,26 @@ function matchesRenewal(
 	)
 }
 
-// A recovery can arrive after an unrelated, fresh sign-in has reused the
-// original cookie name. Compare signed visit starts, not renewal dates or
-// header order. Two successive recoveries can start in the same millisecond.
+// A fresh sign-in starts its own series of attempts. Older cookies and the
+// first visit in a series already have a unique activation or session ID.
+function visitRoot(visit: StoredAuthSession) {
+	return (
+		visit.retryRoot ??
+		visit.activationId ??
+		visit.sid ??
+		(visit.issuedAt ? getAuthSessionId(visit.issuedAt) : undefined)
+	)
+}
+
+// A fresh sign-in can reuse the original cookie name in the same millisecond
+// as a delayed recovery. Read the base slot first. Only attempts descended
+// from the same visit or picker can use their generation to break a tie.
 async function readLatestVisit(header: string, secure: boolean) {
 	let latest: StoredAuthSession | null = null
-	for (const generation of authCookieGenerations(header, secure)) {
+	const generations = [...authCookieGenerations(header, secure)].sort(
+		(a, b) => a - b,
+	)
+	for (const generation of generations) {
 		let candidate = await readStoredAuthSession(header, secure, generation)
 		const name = getAuthSessionCookieName(secure, generation)
 		if (header.includes(name + '_renewal=')) {
@@ -495,7 +539,7 @@ async function readLatestVisit(header: string, secure: boolean) {
 		if (
 			!latest ||
 			start > current ||
-			(start === current && generation > (latest.generation ?? 0))
+			(start === current && visitRoot(candidate) === visitRoot(latest))
 		)
 			latest = candidate
 	}
@@ -545,6 +589,7 @@ export async function readParsedAuthSession(
 			...(parsed.activationId && { activationId: parsed.activationId }),
 			...(parsed.activatedAt && { activatedAt: parsed.activatedAt }),
 			...(parsed.generation && { generation: parsed.generation }),
+			retryRoot: visitRoot(parsed),
 			setCookie,
 			...(parsed.desktopPackageApp ? { desktopPackageApp: true } : {}),
 		}

@@ -15,20 +15,20 @@ import {
 	setAuthSessionSecret,
 	type AuthSession,
 } from '#app/auth-session.ts'
-import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
+	advancePickerClaim,
 	readAccountChangeAttempt,
-	readAccountPicker,
-	writeBackgroundAccounts,
-	type BackgroundAccount,
+	readPickerClaim,
 	writeAccountChangeAttempt,
 	writeAccountSwitchMarker,
 } from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { prepareAccountDeviceApproval } from '#worker/oauth-device/store.ts'
 
+// Older Workers only check the family ID. They must refuse a family with
+// ended visits. Here the activation record tells us which visit ended.
 const revokedAuthSessionLookupSql =
-	'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ? LIMIT 1'
+	'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ? AND requires_visit_check = 0 LIMIT 1'
 export const browserAccountChangedMessage =
 	'Your browser account changed. Reload and try again.'
 
@@ -46,7 +46,7 @@ export function prepareRevokedAuthSessionLookup(
 		return db
 			.prepare(
 				`SELECT 1 AS revoked, session_id LIKE 'activation:%' AS activation
-				 FROM revoked_auth_sessions WHERE person_id = ? AND session_id IN (?, ?)
+				 FROM revoked_auth_sessions WHERE person_id = ? AND session_id IN (?, ?) AND requires_visit_check = 0
 				 ORDER BY activation DESC LIMIT 1`,
 			)
 			.bind(input.personId, input.sessionId, activationKey(input.activationId))
@@ -75,23 +75,19 @@ async function accountChangeSource(
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const parsed = await readParsedAuthSession(request)
+	const picker =
+		!parsed?.sessionId && includePicker
+			? await readPickerClaim(request, env.COOKIE_SECRET)
+			: null
 	let personId: string
 	let source: string
-	let saved: Array<BackgroundAccount> | undefined
 	if (parsed?.sessionId) {
 		personId = parsed.session.stableUserId
 		source = activationKey(parsed.activationId ?? parsed.sessionId)
-	} else {
-		if (!includePicker) return null
-		// Two tabs using the same picker compete for one transition. A new
-		// picker may contain exactly the same accounts after a later expiry.
-		const picker = await readAccountPicker(request, env.COOKIE_SECRET)
-		if (!picker?.accounts[0]) return null
-		saved = picker.accounts
-		personId = picker.accounts[0].stableUserId
-		source =
-			'picker:' + (picker.id ?? (await sha256Base64Url(JSON.stringify(saved))))
-	}
+	} else if (picker) {
+		personId = picker.personId
+		source = 'picker:' + picker.id
+	} else return null
 	const attempt = await readAccountChangeAttempt(
 		request,
 		env.COOKIE_SECRET,
@@ -99,10 +95,12 @@ async function accountChangeSource(
 	)
 	return {
 		personId,
+		sessionId: parsed?.sessionId,
 		source,
 		attempt,
-		saved,
+		picker,
 		generation: parsed?.generation ?? 0,
+		retryRoot: parsed?.retryRoot ?? source,
 	}
 }
 
@@ -138,7 +136,12 @@ export async function endBrowserAccountActivation(
 	env: Env,
 	options: {
 		includePicker?: boolean
-		replacement?: { personId: string; activationId: string; deviceId?: string }
+		replacement?: {
+			personId: string
+			activationId: string
+			sessionId: string
+			deviceId?: string
+		}
 		signOut?: ReadonlyArray<{ personId: string; sessionId: string }>
 	} = {},
 ) {
@@ -176,23 +179,36 @@ export async function endBrowserAccountActivation(
 		db
 			.prepare(
 				`WITH prior AS MATERIALIZED (
-				   SELECT retry_count, replacement_person_id, replacement_activation_id
+				   SELECT retry_count, replacement_person_id, replacement_activation_id, replacement_session_id
 				   FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ?
-				 ), entries(person_id, session_id, replacement_person_id, replacement_activation_id, retry_count) AS (
-				   VALUES (?, ?, ?, ?, ?)${entries.map(() => ', (?, ?, NULL, NULL, 0)').join('')}
+				 ), entries(person_id, session_id, replacement_person_id, replacement_activation_id, replacement_session_id, retry_count, requires_visit_check) AS (
+				   VALUES (?, ?, ?, ?, ?, ?, 0),
+				          (?, ?, NULL, NULL, NULL, 0, 1)${entries.map(() => ', (?, ?, NULL, NULL, NULL, 0, 0)').join('')}
 				   UNION ALL
-				   SELECT replacement_person_id, 'activation:' || replacement_activation_id, NULL, NULL, 0
+				   SELECT replacement_person_id, 'activation:' || replacement_activation_id, NULL, NULL, NULL, 0, 0
 				   FROM prior WHERE replacement_activation_id IS NOT NULL
+				   UNION ALL
+				   SELECT replacement_person_id, replacement_session_id, NULL, NULL, NULL, 0, 1
+				   FROM prior WHERE replacement_session_id IS NOT NULL
 				 )
-				 INSERT OR REPLACE INTO revoked_auth_sessions
-				   (person_id, session_id, replacement_person_id, replacement_activation_id, retry_count, expires_at)
+				 INSERT INTO revoked_auth_sessions
+				   (person_id, session_id, replacement_person_id, replacement_activation_id, replacement_session_id, retry_count, requires_visit_check, expires_at)
 				 SELECT *, ? FROM entries
-				 WHERE COALESCE((SELECT retry_count FROM prior), -1) = ?
+				 WHERE session_id IS NOT NULL AND COALESCE((SELECT retry_count FROM prior), -1) = ?
 				 AND NOT EXISTS (
 				   SELECT 1 FROM prior p JOIN revoked_auth_sessions r
 				   ON r.person_id = p.replacement_person_id
 				   AND r.session_id = 'activation:' || p.replacement_activation_id
-				 )${device ? ' AND ' + device.condition : ''}`,
+				 )${device ? ' AND ' + device.condition : ''}
+				 ON CONFLICT(person_id, session_id) DO UPDATE SET
+				   replacement_person_id = excluded.replacement_person_id,
+				   replacement_activation_id = excluded.replacement_activation_id,
+				   replacement_session_id = excluded.replacement_session_id,
+				   retry_count = excluded.retry_count,
+				   expires_at = MAX(revoked_auth_sessions.expires_at, excluded.expires_at),
+				   requires_visit_check = excluded.requires_visit_check
+				 -- A compatibility record must never weaken an existing full sign-out.
+				 WHERE excluded.requires_visit_check = 0 OR revoked_auth_sessions.requires_visit_check = 1`,
 			)
 			.bind(
 				key.personId,
@@ -201,7 +217,10 @@ export async function endBrowserAccountActivation(
 				key.source,
 				options.replacement?.personId ?? null,
 				options.replacement?.activationId ?? null,
+				options.replacement?.sessionId ?? null,
 				key.attempt,
+				key.personId,
+				key.sessionId ?? null,
 				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
 				now + rememberedSessionMaxAgeMs,
 				key.attempt - 1,
@@ -214,7 +233,8 @@ export async function endBrowserAccountActivation(
 	return {
 		status: changed ? ('ended' as const) : ('stale' as const),
 		generation: key.generation + key.attempt,
-		saved: key.saved,
+		retryRoot: key.retryRoot,
+		picker: key.picker,
 	}
 }
 
@@ -252,6 +272,7 @@ async function publishBrowserSession(
 				? {
 						personId: session.stableUserId,
 						activationId: sessionId,
+						sessionId,
 						deviceId: options.deviceId,
 					}
 				: undefined,
@@ -269,14 +290,12 @@ async function publishBrowserSession(
 				options.issuedAt,
 				sessionId,
 				undefined,
-				previous.generation,
+				previous,
 			),
 		)
-	// Selection and sign-out already rewrite the list. A credential sign-in
-	// must also retire its picker ID without extending any saved sign-in.
-	if (previous.status === 'ended' && previous.saved)
+	if (previous.status === 'ended' && previous.picker)
 		cookies.push(
-			await writeBackgroundAccounts(request, env.COOKIE_SECRET, previous.saved),
+			await advancePickerClaim(request, env.COOKIE_SECRET, previous.picker),
 		)
 	if (previous.status === 'ended')
 		cookies.push(

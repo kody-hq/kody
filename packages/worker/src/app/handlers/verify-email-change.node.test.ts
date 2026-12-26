@@ -127,6 +127,11 @@ test('successful email change notifies the previous address with masked new emai
 	const expiresAt = Date.now() + 60_000
 	const sessionId = 'b'.repeat(32)
 	const activationId = 'c'.repeat(32)
+	const visit = {
+		generation: 1,
+		activatedAt: Date.now() - 1000,
+		retryRoot: 'd'.repeat(32),
+	}
 	sqlite.exec(`
 		INSERT INTO pending_email_changes (user_id, new_email, token_hash, expires_at)
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${expiresAt});
@@ -146,6 +151,7 @@ test('successful email change notifies the previous address with masked new emai
 					Date.now(),
 					sessionId,
 					activationId,
+					visit,
 				),
 				'CF-Connecting-IP': '203.0.113.10',
 				'User-Agent': 'KodySecurityTest/1.0',
@@ -180,6 +186,7 @@ test('successful email change notifies the previous address with masked new emai
 	expect(reissued?.session.email).toBe(newEmail)
 	expect(reissued?.sessionId).toBe(sessionId)
 	expect(reissued?.activationId).toBe(activationId)
+	expect(reissued).toMatchObject(visit)
 	expect(mockSendCloudflareEmail).toHaveBeenCalledTimes(1)
 	const [, message] = mockSendCloudflareEmail.mock.calls[0]!
 	expect(message).toMatchObject({

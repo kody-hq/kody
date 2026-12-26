@@ -272,7 +272,7 @@ test('a plain login closes the previous app while the new account waits for veri
 async function openActiveAndHiddenApps(page: Page, username: string) {
 	const grid = await hostedApps(page, username)
 	await page
-		.getByRole('navigation', { name: 'Workspace sections' })
+		.getByRole('navigation', { name: 'Library pages' })
 		.getByRole('link', { name: 'Apps', exact: true })
 		.click()
 	for (const name of ['Notes', 'Calendar']) {

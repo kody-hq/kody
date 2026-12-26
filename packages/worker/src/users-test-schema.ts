@@ -196,7 +196,7 @@ export async function ensureUsersTestSchema(input: {
 }
 
 /**
- * Mirrors `0396-revoked-auth-sessions.sql` and `0507-browser-account-recovery.sql`.
+ * Mirrors migrations 0396, 0507 and 0508.
  * Every website session resolution reads it, so it is created with `users`.
  */
 async function ensureRevokedAuthSessionsTestTable(db: D1Database) {
@@ -209,6 +209,8 @@ async function ensureRevokedAuthSessionsTestTable(db: D1Database) {
 				replacement_person_id TEXT,
 				replacement_activation_id TEXT,
 				retry_count INTEGER NOT NULL DEFAULT 0,
+				requires_visit_check INTEGER NOT NULL DEFAULT 0,
+				replacement_session_id TEXT,
 				PRIMARY KEY (person_id, session_id)
 			)`,
 		)

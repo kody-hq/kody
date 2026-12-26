@@ -313,7 +313,7 @@ async function checkDelivery(
 			JOIN chat_rooms r ON r.org_id=? AND r.id=? AND r.deleted_at IS NULL
 			WHERE u.stable_user_id=? AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.deleting_at IS NULL
 			AND (r.kind='room' OR u.stable_user_id=r.created_by OR u.stable_user_id=r.direct_user_id)
-			AND NOT EXISTS (SELECT 1 FROM revoked_auth_sessions s WHERE s.person_id=u.stable_user_id AND s.session_id=?)
+			AND NOT EXISTS (SELECT 1 FROM revoked_auth_sessions s WHERE s.person_id=u.stable_user_id AND s.session_id=? AND s.requires_visit_check=0)
 			AND NOT EXISTS (SELECT 1 FROM user_mcp_oauth_clients c WHERE c.client_id=? AND c.revoked_at IS NOT NULL)`)
 			.bind(
 				request.org.id,
