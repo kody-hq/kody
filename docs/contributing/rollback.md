@@ -134,7 +134,9 @@ gh run list --workflow=validate.yml --branch main --limit 5
    abort Path A if it landed a DO, D1 or secrets change).
 4. **Do not cancel**: `gh run cancel` races the run leaving `queued` and can
    land after jobs or highlight go live or a D1 migration applies.
-5. Confirm nothing is queued or running before rolling back.
+5. Confirm nothing is queued or running before rolling back. Check
+   [OAuth delivery and scope reports](#oauth-delivery-and-scope-reports) before
+   switching to Workers without those capabilities.
 
 ### Commands
 
@@ -264,14 +266,42 @@ is the Deploy **run id** plus the version ids it uploaded.
 are in the dashboard **Deployments** tab. Check a candidate with
 `pnpm exec wrangler versions view <VERSION_ID> --name <script>`.
 
-### OAuth device sign-ins during a rollback
+### OAuth delivery and scope reports
 
-A Worker that predates the `integration-device-session-v2:` KV prefix cannot
-resume device sign-ins started on the newer version. Check the saved connection
-before starting a fresh sign-in. Leave the sealed sessions and D1 receipts in
-place. A Worker with device notification recovery can resume pending events
-within one hour of the save, even if the session has expired. See
+An approved device poll confirms the save. Package delivery can still be
+pending. Before rolling origin back to a version without device notification
+recovery, check `APP_DB` for unacknowledged events, including leased ones.
+
+```sql
+SELECT count(*) AS outstanding, min(expires_at) AS first_expiry
+FROM oauth_authorization_code_claims
+WHERE code_hash GLOB 'device:*' AND state = 'consumed'
+  AND claim_id NOT IN ('device-access', 'device-refresh');
+```
+
+Keep a compatible origin serving `JobsHost` until the count reaches zero. The
+jobs cron schedules `oauth_purge_expired` every five minutes. Each run attempts
+up to ten due records. Allow for backlog and interrupted package claims. **Use
+Path B** if events remain, new device saves can race the switch, or you cannot
+verify the count. Freezing deploys leaves sign-ins live.
+
+If an older version is already serving, restore recovery before the earliest
+expiry and recheck delivery. Each record expires one hour after the save. Expiry
+or cleanup can also reduce the count. After expiry, record possible missed
+events and reconcile subscriber state against the saved connections. Restoring
+code cannot replay expired events. Preserve the D1 records and sealed sessions.
+A Worker without the `integration-device-session-v2:` KV prefix cannot resume
+those sign-ins. Check the saved connection before restarting. See
 [device authorization](./architecture/integrations.md#connectoauth-and-authenticated-fetch).
+
+Record the UTC window for any Worker that refreshes tokens without recording
+reported scopes. At cutover, identify live `user_integrations` rows whose
+`token_refreshed_at` falls in that window. Keep only their opaque IDs in the
+incident record. A later refresh can move that timestamp and still preserve the
+old report if the provider omits `scope`. If checking late, include later
+refreshes whose `granted_scopes_checked_at` is missing or predates the refresh.
+Verify affected grants with the provider or ask the owner to reconnect before
+relying on **Granted scopes**.
 
 ## 3. When Path A is not safe
 

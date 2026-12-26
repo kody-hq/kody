@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { buildPackageSubscriptionArtifactName } from '#worker/package-runtime/subscription-artifacts.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
@@ -286,6 +287,9 @@ test('integration.auth.succeeded fans out a lean payload only to packages on tha
 	})
 	expect(results).toHaveLength(1)
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
+	expect(
+		mocks.invokePackageSubscription.mock.lastCall?.[0].idempotencyHashParams,
+	).toBeUndefined()
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledWith(
 		expect.objectContaining({
 			savedPackage,
@@ -372,6 +376,57 @@ test('recoverable success requires discovery and reuses the package key after pa
 	expect(
 		mocks.invokePackageSubscription.mock.lastCall?.[0].idempotencyKey,
 	).toBe(original?.idempotencyKey)
+})
+
+test('a device retry keeps the original invocation when account details change', async () => {
+	const { createRequestHash } =
+		await import('#worker/package-invocations/idempotency.ts')
+	consoleWarn.mockImplementation(() => {})
+	subscribeToSuccess()
+	mocks.invokePackageSubscription.mockResolvedValueOnce({
+		status: 409,
+		body: { error: { code: 'invocation_in_progress' } },
+	})
+	await expect(
+		dispatchIntegrationAuthSucceededSubscriptionEvents(deviceEvent),
+	).rejects.toThrow(/incomplete/)
+	const edited = {
+		...deviceEvent.integration,
+		account_label: 'Sales',
+		description: 'Team inbox',
+		token_refreshed_at: '2026-08-18T18:05:00.000Z',
+	}
+	subscribeToSuccess()
+	await dispatchIntegrationAuthSucceededSubscriptionEvents({
+		...deviceEvent,
+		orgSlug: 'new-team',
+		integration: edited,
+	})
+	const calls = mocks.invokePackageSubscription.mock.calls.map(([call]) => call)
+	expect(calls).toHaveLength(2)
+	const [original, retry] = calls
+	expect(retry!.idempotencyKey).toBe(original!.idempotencyKey)
+	expect(retry!.params).toMatchObject({
+		integration: edited,
+		account_url: 'https://example.com/@new-team/-/integrations/google',
+	})
+	const hashes = await Promise.all(
+		calls.map((call) =>
+			createRequestHash({
+				packageId: call.savedPackage.id,
+				exportName: buildPackageSubscriptionArtifactName(call.topic),
+				params: call.idempotencyHashParams ?? call.params,
+				source: call.source ?? null,
+				topic: call.topic,
+			}),
+		),
+	)
+	expect(hashes[1]).toBe(hashes[0])
+	expect(retry!.idempotencyHashParams).toEqual({
+		event_id: deviceEvent.eventId,
+		owner_id: deviceEvent.userId,
+		credential_id: deviceEvent.credentialId,
+	})
 })
 
 test('recoverable success retries infrastructure failures and accepts terminal handler results', async () => {

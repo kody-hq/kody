@@ -177,6 +177,15 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 			userId: ownerIdFromStored(input.userId),
 			name: input.integrationName,
 		}))
+	// The device receipt fixes the event and its audience. A retry may
+	// deliver an updated label, description or account URL to the handler.
+	const idempotencyHashParams = input.retryIncomplete
+		? {
+				event_id: input.eventId,
+				owner_id: input.userId,
+				credential_id: credentialId,
+			}
+		: undefined
 	const { subscriptions, discoveryErrors } =
 		await loadMatchingAuthSubscriptions({
 			env: input.env,
@@ -194,6 +203,7 @@ async function dispatchIntegrationAuthSubscriptionEvents(input: {
 						savedPackage,
 						topic: input.topic,
 						params: input.eventPayload,
+						idempotencyHashParams,
 						idempotencyKey: buildSubscriptionIdempotencyKey({
 							topic: input.topic,
 							eventId: input.eventId,
