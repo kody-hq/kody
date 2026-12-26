@@ -1,9 +1,9 @@
 {
-	"commit": "cf0e81e34fd5e05d30c21734c859f4e7ffd1f92b",
+	"commit": "06a4881007e5a2a3604731f24f89c30b42e7a30d",
 	"versions": {
 		"platform": "d8331fe7-eaa6-4060-bd27-067bedfafe07",
 		"runtime": "20149efc-c526-41f9-b0b7-be8704aa24ef",
-		"origin": "2fc17c59-9875-4483-a776-d974173e81d7"
+		"origin": "934a73d0-eb4c-4e35-aa3f-32cb40c2395c"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "784c580348097c91be175e8d67fb5d985e84f7ad:0510-person-org-order.sql",
