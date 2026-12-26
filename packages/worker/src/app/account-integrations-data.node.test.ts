@@ -9,6 +9,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	upsertIntegration,
+	upsertPlatformIntegration,
 	upsertOauthAppWithoutConnection,
 } from '#worker/integrations/service.ts'
 import { upsertPlatformOauthApp } from '#worker/integrations/platform-apps.ts'
@@ -100,6 +101,93 @@ const notionAppConfig = {
 
 const githubTokenUrl = 'https://github.com/login/oauth/access_token'
 const githubAuthorizeUrl = 'https://github.com/login/oauth/authorize'
+
+test('only an explicit preview in the selected workspace prefills a hidden app', async () => {
+	const orgId = 'preview-workspace'
+	const { env, user, platformEnv, lookup } = createEnv(orgId)
+	const db = env.APP_DB
+	await db
+		.prepare(
+			"INSERT INTO orgs (id,slug,created_at,updated_at) VALUES (?, 'workspace', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+		)
+		.bind(orgId)
+		.run()
+	const app = await upsertPlatformOauthApp({
+		db,
+		env: platformEnv,
+		app: {
+			slug: 'workshop-draft',
+			provider: 'workshop',
+			flow: 'confidential',
+			tokenUrl: 'https://api.example.com/token',
+			authorizeUrl: 'https://example.com/authorize',
+			clientId: 'workshop-web',
+			clientSecret: 'fixture-only-value',
+			description: 'Check your upcoming workshops.',
+			allowedScopes: ['schedule.read', 'schedule.write'],
+			defaultScopes: ['schedule.read'],
+			preview: {
+				orgId,
+				expiresAt: new Date(Date.now() + 600_000).toISOString(),
+			},
+		},
+	})
+	const direct = { platformSlug: app.slug }
+	const name = 'trial'
+	expect(
+		(await loadAccountIntegrationsData(env, user)).platformCatalog,
+	).toEqual([])
+	expect(await lookup(name)).toBeNull()
+	expect(await lookup(name, { appSlug: app.slug })).toBeNull()
+	expect(
+		await loadAccountIntegrationByName(
+			env,
+			fakeUser('unrelated'),
+			name,
+			direct,
+		),
+	).toBeNull()
+	const record = await lookup(name, direct)
+	expect(record).toMatchObject({
+		platform: true,
+		clientId: app.clientId,
+		name,
+		platformDescription:
+			'Private preview for this workspace. Check your upcoming workshops.',
+		platformAllowedScopes: app.allowedScopes,
+		authorization: { scopes: ['schedule.read'] },
+	})
+	expect(JSON.stringify(record)).not.toMatch(
+		/fixture-only-value|preview-workspace|expiresAt/,
+	)
+	await upsertPlatformIntegration({
+		env: platformEnv,
+		userId: orgId,
+		platformAppSlug: app.slug,
+		browserApp: app,
+		name,
+		scopes: ['schedule.read'],
+		audit: null,
+	})
+	expect(await lookup(name)).toMatchObject({ platform: false, clientId: '' })
+	expect(await lookup(name, direct)).toMatchObject({
+		platform: true,
+		platformDescription: record?.platformDescription,
+	})
+	expect(await lookup(name, { platformSlug: 'another' })).toMatchObject({
+		platform: false,
+		clientId: '',
+	})
+	await db
+		.prepare('UPDATE platform_oauth_apps SET preview_until=? WHERE slug=?')
+		.bind(new Date(0).toISOString(), app.slug)
+		.run()
+	expect(await lookup('another', direct)).toBeNull()
+	expect(await lookup(name, direct)).toMatchObject({
+		platform: false,
+		clientId: '',
+	})
+})
 
 test('published apps connect in the current workspace and onboarding leaves the destination open', async () => {
 	const { env, platformEnv, user } = createEnv(ownerIdFromStored('onboarding'))

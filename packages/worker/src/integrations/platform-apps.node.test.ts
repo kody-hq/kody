@@ -6,7 +6,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	countConnectionsForPlatformApp,
 	deletePlatformOauthApp,
-	getDiscoverablePlatformOauthApp,
+	getConnectablePlatformOauthApp,
 	getPlatformOauthAppBySlug,
 	getPlatformOauthAppClientSecret,
 	listDiscoverablePlatformOauthApps,
@@ -56,6 +56,93 @@ const baseGithubApp = {
 	defaultScopes: ['read:user'],
 	requiredHosts: ['api.github.com', 'github.com'],
 }
+
+test('a private preview accepts explicit sign-in in one org and never changes discovery', async () => {
+	const { sqlite, db, upsert, env } = createHarness()
+	sqlite.exec(
+		`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('org-a', 'alpha', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), ('org-b', 'beta', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+	const preview = {
+		orgId: 'org-a',
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	const app = await upsert({ ...baseGithubApp, preview })
+	const resolve = (connectOrgId?: string) =>
+		getConnectablePlatformOauthApp({ db, slug: app.slug, connectOrgId })
+	const secret = (connectOrgId: string) =>
+		getPlatformOauthAppClientSecret({
+			db,
+			env,
+			slug: app.slug,
+			expectedApp: app,
+			connectOrgId,
+		})
+	expect(app.preview).toEqual(preview)
+	expect(await listDiscoverablePlatformOauthApps({ db })).toEqual([])
+	expect(await resolve()).toBeNull()
+	expect(await resolve('org-b')).toBeNull()
+	expect(await resolve('alpha')).toBeNull()
+	expect(await resolve('org-a')).toMatchObject({
+		slug: app.slug,
+		visibility: 'draft',
+	})
+	expect(await secret('org-b')).toBeNull()
+	expect(await secret('org-a')).toBe(githubSecret)
+	sqlite
+		.prepare('UPDATE platform_oauth_apps SET preview_until = ? WHERE slug = ?')
+		.run(new Date(Date.now() - 1_000).toISOString(), app.slug)
+	expect(await resolve('org-a')).toBeNull()
+	expect(await secret('org-a')).toBeNull()
+	// Expiry only limits enrollment. Existing connections can still refresh.
+	expect(
+		await getPlatformOauthAppClientSecret({ db, env, slug: app.slug }),
+	).toBe(githubSecret)
+	await upsert({ ...coreGithubApp, preview })
+	await upsert({ ...coreGithubApp, label: 'Changed' })
+	expect(await resolve('org-a')).toBeNull()
+	await upsert({ ...coreGithubApp, preview })
+	await upsert({ ...coreGithubApp, enabled: false })
+	expect(await resolve('org-a')).toBeNull()
+	await upsert({ ...coreGithubApp, enabled: true, visibility: 'published' })
+	expect(await resolve('org-b')).toMatchObject({ slug: app.slug })
+	await upsert({ ...coreGithubApp, visibility: 'draft' })
+	expect(await resolve('org-a')).toBeNull()
+})
+
+test('invalid previews fail before changing the registration', async () => {
+	const { sqlite, db, upsert } = createHarness()
+	sqlite.exec(
+		`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('org-a', 'alpha', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+	sqlite.exec(
+		"INSERT INTO orgs (id,slug,created_at,updated_at,suspended_at) VALUES ('inactive','inactive',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const preview = {
+		orgId: 'org-a',
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	for (const input of [
+		{ ...baseGithubApp, preview: { ...preview, orgId: 'org-missing' } },
+		{ ...baseGithubApp, preview: { ...preview, orgId: 'inactive' } },
+		{ ...baseGithubApp, preview: { ...preview, expiresAt: 'invalid' } },
+		{
+			...baseGithubApp,
+			preview: { ...preview, expiresAt: new Date(0).toISOString() },
+		},
+		{
+			...baseGithubApp,
+			preview: {
+				...preview,
+				expiresAt: new Date(Date.now() + 25 * 3_600_000).toISOString(),
+			},
+		},
+		{ ...baseGithubApp, preview, enabled: false },
+		{ ...baseGithubApp, preview, visibility: 'published' as const },
+		{ ...baseGithubApp, preview, flow: 'pkce' as const, clientSecret: null },
+	])
+		await expect(upsert(input)).rejects.toThrow(PlatformOauthAppValidationError)
+	expect(await listPlatformOauthApps({ db, includeDisabled: true })).toEqual([])
+})
 
 test('a partial save cannot overwrite a concurrent policy change in the same millisecond', async () => {
 	const { sqlite, upsert, db } = createHarness()
@@ -139,6 +226,29 @@ test('a partial save leaves unrecognized stored token options intact until expli
 	await expect(
 		upsert({ ...coreGithubApp, tokenOptions: null }),
 	).resolves.toMatchObject({ tokenOptions: null })
+})
+
+test('resubmitting the same secret preserves ciphertext only under the original slug', async () => {
+	const { sqlite, db, env, upsert, readSecret } = createHarness()
+	const ciphertext = () =>
+		sqlite
+			.prepare('SELECT client_secret_encrypted FROM platform_oauth_apps')
+			.get()?.client_secret_encrypted
+	const original = await upsert(baseGithubApp)
+	const stored = ciphertext()
+	expect(stored).toBeTruthy()
+	const edited = await upsert({ ...baseGithubApp, label: 'Renamed label' })
+	expect(edited.registrationRevision).not.toBe(original.registrationRevision)
+	expect(ciphertext()).toBe(stored)
+	const renamed = await renamePlatformOauthApp({
+		db,
+		env,
+		slug: original.slug,
+		newSlug: 'other-app',
+		edit: baseGithubApp,
+	})
+	expect(ciphertext()).not.toBe(stored)
+	expect(await readSecret(renamed.slug)).toBe(githubSecret)
 })
 
 test('upsert lifecycle encrypts secrets, omits retain fields, null clears, and partial disable preserves data', async () => {
@@ -268,7 +378,7 @@ test('visibility defaults to draft, survives partial saves, and only enabled + p
 	expect(created.visibility).toBe('draft')
 	expect(await listDiscoverablePlatformOauthApps({ db })).toEqual([])
 	expect(
-		await getDiscoverablePlatformOauthApp({ db, slug: 'github' }),
+		await getConnectablePlatformOauthApp({ db, slug: 'github' }),
 	).toBeNull()
 	// Draft still resolves for existing-connection paths (refresh, fetch).
 	expect(await getPlatformOauthAppBySlug({ db, slug: 'github' })).toMatchObject(
@@ -281,7 +391,7 @@ test('visibility defaults to draft, survives partial saves, and only enabled + p
 		(await listDiscoverablePlatformOauthApps({ db })).map((app) => app.slug),
 	).toEqual(['github'])
 	expect(
-		await getDiscoverablePlatformOauthApp({ db, slug: 'github' }),
+		await getConnectablePlatformOauthApp({ db, slug: 'github' }),
 	).toMatchObject({ slug: 'github', visibility: 'published' })
 
 	const retained = await upsert({ ...coreGithubApp, label: 'GitHub' })
@@ -293,7 +403,7 @@ test('visibility defaults to draft, survives partial saves, and only enabled + p
 	expect(disabled.visibility).toBe('published')
 	expect(await listDiscoverablePlatformOauthApps({ db })).toEqual([])
 	expect(
-		await getDiscoverablePlatformOauthApp({ db, slug: 'github' }),
+		await getConnectablePlatformOauthApp({ db, slug: 'github' }),
 	).toBeNull()
 
 	await upsert({ ...coreGithubApp, enabled: true, visibility: 'draft' })
@@ -399,6 +509,115 @@ test('renamePlatformOauthApp carries the secret and moves connections atomically
 	await expect(rename('github-platform', 'occupied')).rejects.toThrow(
 		'already exists',
 	)
+})
+
+function createPreviewHarness() {
+	const harness = createHarness()
+	harness.sqlite.exec(
+		"INSERT INTO orgs (id,slug,created_at,updated_at) VALUES ('org-a','alpha',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+	)
+	const preview = {
+		orgId: 'org-a',
+		expiresAt: new Date(Date.now() + 600_000).toISOString(),
+	}
+	return { ...harness, preview }
+}
+
+test.each(['rename', 'update'])(
+	'a delayed %s cannot replace a newer secret or preview',
+	async (operation) => {
+		const { db, env, upsert, readSecret, connect, preview } =
+			createPreviewHarness()
+		await upsert(baseGithubApp)
+		connect('user-1', 'github')
+		const prepareLogo = async () => {
+			await upsert({ ...coreGithubApp, clientSecret: 'new-secret', preview })
+			return { logoKey: null, logoContentType: null }
+		}
+		const write =
+			operation === 'rename'
+				? renamePlatformOauthApp({
+						db,
+						env,
+						slug: 'github',
+						newSlug: 'other',
+						prepareLogo,
+					})
+				: upsertPlatformOauthApp({ db, env, app: coreGithubApp, prepareLogo })
+		await expect(write).rejects.toThrow('changed while saving')
+		expect(await readSecret()).toBe('new-secret')
+		expect(
+			await getPlatformOauthAppBySlug({ db, slug: 'github' }),
+		).toMatchObject({ preview })
+		expect(await getPlatformOauthAppBySlug({ db, slug: 'other' })).toBeNull()
+		expect(await countConnectionsForPlatformApp({ db, slug: 'github' })).toBe(1)
+	},
+)
+
+test.each(['collision', 'move failed'])(
+	'a rename rolls back on %s and preserves the original enrollment',
+	async (failure) => {
+		const { db, env, upsert, connect, readSecret, sqlite, preview } =
+			createPreviewHarness()
+		await upsert({ ...baseGithubApp, preview })
+		connect('user-1', 'github')
+		const original = sqlite.prepare(
+			"SELECT * FROM platform_oauth_apps WHERE slug='github'",
+		)
+		const before = original.get()
+		await expect(
+			renamePlatformOauthApp({
+				db,
+				env,
+				slug: 'github',
+				newSlug: 'other',
+				edit: { ...coreGithubApp, label: 'Edited' },
+				async prepareLogo() {
+					if (failure === 'collision') {
+						await upsert({
+							...baseGithubApp,
+							slug: 'other',
+							clientSecret: 'other-secret',
+						})
+					} else {
+						sqlite.exec(
+							"CREATE TRIGGER reject_move BEFORE UPDATE OF platform_app_slug ON user_integrations BEGIN SELECT RAISE(ABORT,'move failed'); END;",
+						)
+					}
+					return { logoKey: null, logoContentType: null }
+				},
+			}),
+		).rejects.toThrow(
+			failure === 'collision'
+				? /already exists|UNIQUE constraint/
+				: /move failed/,
+		)
+		expect(original.get()).toEqual(before)
+		expect(await readSecret()).toBe(githubSecret)
+		expect(await readSecret('other')).toBe(
+			failure === 'collision' ? 'other-secret' : null,
+		)
+		expect(await countConnectionsForPlatformApp({ db, slug: 'github' })).toBe(1)
+		expect(await countConnectionsForPlatformApp({ db, slug: 'other' })).toBe(0)
+	},
+)
+
+test('a workspace suspended during logo processing cannot enter a preview', async () => {
+	const { db, env, sqlite, preview } = createPreviewHarness()
+	await expect(
+		upsertPlatformOauthApp({
+			db,
+			env,
+			app: { ...baseGithubApp, preview },
+			async prepareLogo() {
+				sqlite.exec(
+					"UPDATE orgs SET suspended_at = CURRENT_TIMESTAMP WHERE id='org-a'",
+				)
+				return { logoKey: null, logoContentType: null }
+			},
+		}),
+	).rejects.toThrow('active workspace')
+	expect(await listPlatformOauthApps({ db, includeDisabled: true })).toEqual([])
 })
 
 test('user_integrations enforces exactly one of app_slug / platform_app_slug', async () => {

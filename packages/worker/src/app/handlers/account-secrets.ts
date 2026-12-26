@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { IntegrationConnectTarget } from '#worker/integrations/repo.ts'
 import { IntegrationConnectConflictError } from '#worker/integrations/credentials.ts'
 import {
 	persistConnectOauthTokens,
@@ -35,6 +36,7 @@ import {
 	type SecretAuthorizationContext,
 } from '#mcp/capabilities/secrets/authorize-secret.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import {
 	planOptInCredentialFieldsForOrg,
 	withCredentialAudit,
@@ -91,6 +93,7 @@ import {
 	type TokenExchangeStyle,
 } from '#worker/integrations/oauth-token-exchange.ts'
 import { getPlatformOauthAppClientSecret } from '#worker/integrations/platform-apps.ts'
+import { oauthTokenEndpointDefaults } from '#universal/oauth-token-endpoint.ts'
 import {
 	assertSafeDeviceAuthorizationUrl,
 	assertSafeTokenUrl,
@@ -99,6 +102,9 @@ import {
 	getAvailablePlatformApp,
 	assertOauthAppReplaceConfirmed,
 	LiveOauthAppReplaceError,
+	OauthConnectionNameTakenError,
+	type PlatformOauthApp,
+	assertScopesAllowedForPlatformApp,
 	upsertOauthAppWithoutConnection,
 } from '#worker/integrations/service.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
@@ -112,6 +118,8 @@ import {
 	requireWebsitePermission,
 	requireWebsiteIntegrationPermission,
 	requireWebsiteOauthAppConnectAccess,
+	requireWebsiteConnectionAccess,
+	recheckWebsitePlatformAccess,
 } from '#app/handlers/website-integration-access.ts'
 import {
 	buildAccountSecretId,
@@ -292,7 +300,10 @@ export async function connectAccountOAuth(input: AccountOAuthConnectInput) {
 	try {
 		return await saveAccountOAuthConnection(input)
 	} catch (error) {
-		if (error instanceof IntegrationConnectConflictError) {
+		if (
+			error instanceof IntegrationConnectConflictError ||
+			error instanceof OauthConnectionNameTakenError
+		) {
 			return operationResult({ ok: false, error: error.message }, 409)
 		}
 		throw error
@@ -301,6 +312,22 @@ export async function connectAccountOAuth(input: AccountOAuthConnectInput) {
 
 async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	const pinnedAppSlug = input.fields.pinnedAppSlug?.trim() ?? null
+	const platformCode = input.fields.platformCode
+	if (
+		platformCode &&
+		(pinnedAppSlug ||
+			!input.fields.platformAppSlug?.trim() ||
+			input.fields.tokenPayload !== undefined ||
+			input.fields.clientSecret != null)
+	) {
+		return operationResult(
+			{
+				ok: false,
+				error: 'Use one built-in registration with its authorization code.',
+			},
+			400,
+		)
+	}
 	if (pinnedAppSlug) {
 		const target = await resolvePinnedConnectTarget({
 			env: input.env,
@@ -341,7 +368,11 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	const provider = input.fields.provider?.trim() || null
 	const platformAppSlug = input.fields.platformAppSlug?.trim() ?? null
 	const platformApp = platformAppSlug
-		? await getAvailablePlatformApp({ env: input.env, slug: platformAppSlug })
+		? await getAvailablePlatformApp({
+				env: input.env,
+				slug: platformAppSlug,
+				connectOrgId: input.user.request.org.id,
+			})
 		: null
 	if (platformAppSlug && !platformApp) {
 		return operationResult(
@@ -385,7 +416,9 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	const scopes = input.fields.scopes ?? []
 	const scopeSeparator = input.fields.scopeSeparator ?? null
 	const extraAuthorizeParams = input.fields.extraAuthorizeParams ?? {}
-	const tokenPayload = input.fields.tokenPayload
+	let tokenPayload = input.fields.tokenPayload
+	let connectTarget: IntegrationConnectTarget | null | undefined
+	let platformAccess
 
 	if (!provider) {
 		return operationResult({ ok: false, error: 'Provider is required.' }, 400)
@@ -410,6 +443,94 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 	}
 	if (!clientId) {
 		return operationResult({ ok: false, error: 'Client ID is required.' }, 400)
+	}
+	if (platformApp) {
+		// The platform owns the OAuth client. The workspace still controls the connection.
+		const connectionName = canonicalIntegrationName(provider)
+		if (!/[a-z0-9]/.test(connectionName))
+			return operationResult(
+				{ ok: false, error: 'Provider must contain letters or numbers.' },
+				400,
+			)
+		try {
+			assertScopesAllowedForPlatformApp(platformApp, scopes)
+		} catch {
+			return operationResult(
+				{
+					ok: false,
+					error: 'Requested scopes are not allowed for this integration.',
+				},
+				400,
+			)
+		}
+		if (!platformCode && platformApp.visibility === 'draft')
+			return restartPlatformSignIn()
+		connectTarget = await requireWebsiteConnectionAccess({
+			env: input.env,
+			user: input.user,
+			name: connectionName,
+		})
+		if (
+			platformApp.visibility === 'draft' &&
+			connectTarget &&
+			connectTarget.platformAppSlug !== platformApp.slug
+		)
+			throw new OauthConnectionNameTakenError(connectionName)
+		if (platformCode) {
+			const redirectUri = new URL('/connect/oauth', input.request.url).href
+			const requiresVerifier =
+				usePkce ??
+				(flow === 'pkce' ||
+					oauthTokenEndpointDefaults(tokenUrl).confidentialWithPkce)
+			if (
+				platformCode.redirectUri !== redirectUri ||
+				input.fields.clientId !== clientId ||
+				!platformCode.code ||
+				flow === 'device' ||
+				(requiresVerifier && !platformCode.verifier)
+			) {
+				return operationResult(
+					{
+						ok: false,
+						error: 'The sign-in details changed. Start the connection again.',
+					},
+					400,
+				)
+			}
+			const params = new URLSearchParams({
+				grant_type: 'authorization_code',
+				code: platformCode.code,
+				redirect_uri: redirectUri,
+			})
+			if (platformCode.verifier)
+				params.set('code_verifier', platformCode.verifier)
+			const exchanged = await exchangeSelectedPlatformCode({
+				env: input.env,
+				connectOrgId: input.user.request.org.id,
+				platformApp,
+				paramsRaw: params.toString(),
+			})
+			if (exchanged.status < 200 || exchanged.status >= 300) {
+				const reason = exchanged.data.error
+				return operationResult(
+					{
+						ok: false,
+						error:
+							typeof reason === 'string'
+								? reason
+								: 'The provider could not complete sign-in. Start the connection again.',
+					},
+					exchanged.status,
+				)
+			}
+			platformAccess = await recheckWebsitePlatformAccess({
+				env: input.env,
+				user: input.user,
+				name: connectionName,
+				target: connectTarget,
+			})
+			tokenPayload = exchanged.data
+		}
 	}
 	if (!tokenPayload || typeof tokenPayload !== 'object') {
 		return operationResult(
@@ -442,6 +563,9 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 				},
 			})
 	const saved = await persistConnectOauthTokens({
+		connectTarget,
+		platformAccess,
+		browserAttemptId: platformCode?.attemptId,
 		authorizedReuse,
 		env: input.env,
 		request: input.user.request,
@@ -548,11 +672,13 @@ export async function startAccountDeviceConnect(input: {
 }) {
 	const deviceTokenUrl = input.fields.tokenUrl?.trim()
 	const deviceClientId = input.fields.clientId?.trim()
-	if (
-		!input.fields.platformAppSlug?.trim() &&
-		deviceTokenUrl &&
-		deviceClientId
-	) {
+	if (input.fields.platformAppSlug?.trim()) {
+		await requireWebsiteConnectionAccess({
+			env: input.env,
+			user: input.user,
+			name: input.fields.provider,
+		})
+	} else if (deviceTokenUrl && deviceClientId) {
 		const authorizeUrl = input.fields.authorizeUrl?.trim() || null
 		await requireWebsiteOauthAppConnectAccess({
 			env: input.env,
@@ -647,8 +773,18 @@ export async function pollAccountDeviceConnect(input: {
 		request: input.user.request,
 		mcpUser: input.user.mcpUser,
 		sessionId,
-		authorizePersist: (session) =>
-			requireWebsiteOauthAppConnectAccess({
+		authorizePersist: async (session) => {
+			if (session.platformAppSlug) {
+				return {
+					platformAccess: await recheckWebsitePlatformAccess({
+						env: input.env,
+						user: input.user,
+						name: session.provider,
+						target: session.connectTarget,
+					}),
+				}
+			}
+			return requireWebsiteOauthAppConnectAccess({
 				env: input.env,
 				user: input.user,
 				appSlug: session.appSlug,
@@ -674,7 +810,8 @@ export async function pollAccountDeviceConnect(input: {
 							}
 						: null,
 				},
-			}),
+			})
+		},
 	})
 	if (!polled.ok) {
 		return operationResult(
@@ -731,6 +868,8 @@ export async function exchangeAccountOAuthToken(input: {
 	if (platformAppSlug) {
 		return handlePlatformOAuthExchange({
 			env: input.env,
+			user: input.user,
+			connectionName: input.fields.provider?.trim() || platformAppSlug,
 			paramsRaw,
 			platformAppSlug,
 		})
@@ -861,17 +1000,20 @@ async function handlePinnedOAuthExchange(input: {
 /**
  * Every exchange input comes from the operator-provisioned app row, never
  * from the request body, so a caller cannot point the decrypted shared client
- * secret at an arbitrary token URL. Only discoverable (enabled + published)
- * apps exchange; drafts keep refreshing existing connections server-side.
+ * secret at an arbitrary token URL. A private preview also requires the
+ * authenticated workspace, at both app selection and secret resolution.
  */
 async function handlePlatformOAuthExchange(input: {
 	env: Env
+	user: WebsiteUser
+	connectionName: string
 	paramsRaw: string
 	platformAppSlug: string
 }) {
 	const platformApp = await getAvailablePlatformApp({
 		env: input.env,
 		slug: input.platformAppSlug,
+		connectOrgId: input.user.request.org.id,
 	})
 	if (!platformApp) {
 		return operationResult(
@@ -879,18 +1021,62 @@ async function handlePlatformOAuthExchange(input: {
 			400,
 		)
 	}
+	// Older browser tabs may finish a published connection. A draft must
+	// exchange and save through one server-selected registration.
+	if (platformApp.visibility === 'draft') return restartPlatformSignIn()
+	await requireWebsiteConnectionAccess({
+		env: input.env,
+		user: input.user,
+		name: input.connectionName,
+	})
+	return exchangeSelectedPlatformCode({
+		env: input.env,
+		connectOrgId: input.user.request.org.id,
+		paramsRaw: input.paramsRaw,
+		platformApp,
+	})
+}
+
+function restartPlatformSignIn() {
+	return operationResult(
+		{
+			ok: false,
+			error: 'Reload Kody and restart sign-in to use this private preview.',
+		},
+		409,
+	)
+}
+
+async function exchangeSelectedPlatformCode(input: {
+	env: Env
+	connectOrgId: string
+	platformApp: PlatformOauthApp
+	paramsRaw: string
+}) {
+	const { platformApp } = input
 	let clientSecret: string | null = null
 	if (platformApp.flow === 'confidential') {
+		if (!platformApp.hasClientSecret) {
+			return operationResult(
+				{ ok: false, error: 'Platform client secret is not configured.' },
+				500,
+			)
+		}
 		clientSecret = await getPlatformOauthAppClientSecret({
 			db: input.env.APP_DB,
 			env: input.env,
 			slug: platformApp.slug,
 			expectedApp: platformApp,
+			connectOrgId: input.connectOrgId,
 		})
 		if (!clientSecret) {
 			return operationResult(
-				{ ok: false, error: 'Platform client secret is not configured.' },
-				500,
+				{
+					ok: false,
+					error:
+						'Platform integration is no longer available. Please restart sign-in.',
+				},
+				409,
 			)
 		}
 	}

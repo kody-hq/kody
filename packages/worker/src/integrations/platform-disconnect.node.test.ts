@@ -77,7 +77,7 @@ async function setup(
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	}
 	const audit = createTestOrgAuditWriter({ db: auditDb, appDb: db })
-	const app = { ...bodyAuth, ...options.app }
+	const app = { ...bodyAuth, visibility: 'published' as const, ...options.app }
 	await upsertPlatformOauthApp({ db, env, app })
 	const connect = async (name: string) => {
 		await upsertPlatformIntegration({

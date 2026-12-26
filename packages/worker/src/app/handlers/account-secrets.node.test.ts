@@ -1,301 +1,14 @@
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as AllowedHosts from '#worker/secrets/allowed-hosts.ts'
 import type * as HostApproval from '#worker/secrets/host-approval.ts'
-import type * as secretsService from '#worker/secrets/service.ts'
 import type * as CredentialFields from '#worker/credentials/credential-fields.ts'
 import type * as IntegrationsCredentials from '#worker/integrations/credentials.ts'
-import type * as packageSubscriptions from '#worker/integrations/package-subscriptions.ts'
-import type * as platformApps from '#worker/integrations/platform-apps.ts'
 import type * as IntegrationsRepo from '#worker/integrations/repo.ts'
 import type * as IntegrationsService from '#worker/integrations/service.ts'
-import type * as packageRepo from '#worker/package-registry/repo.ts'
-import { sessionRequestContext } from '#worker/test-support/request-context.ts'
-import {
-	ownerIdFromStored,
-	personIdFromStored,
-} from '@kody-internal/shared/owner-person-ids.ts'
+import { mockModule } from '#worker/test-support/account-secrets-mocks.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
-const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn<
-		typeof authenticatedUserModule.readAuthenticatedAppUser
-	>(async () => ({
-		sessionUserId: '42',
-		userId: 42,
-		username: 'test-user',
-		email: 'user@example.com',
-		emailVerified: true,
-		emailVerificationDelivery: null,
-		displayName: 'user',
-		roles: ['user'],
-		permissions: [],
-		artifactOwnerIds: [],
-		mcpUser: {
-			userId: personIdFromStored('stable-user-1'),
-			email: 'user@example.com',
-			displayName: 'user',
-		},
-		request: sessionRequestContext('stable-user-1'),
-	})),
-	readAuthSessionResult: async () => ({ session: null, setCookie: null }),
-	saveSecret: vi.fn<typeof secretsService.saveSecret>(async () => ({
-		name: 'githubAccessToken',
-		scope: 'user',
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-		disconnected: false,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-		expiresAt: null,
-		ttlMs: null,
-	})),
-	setSecretAllowedHosts: vi.fn<typeof secretsService.setSecretAllowedHosts>(
-		async (input) => ({
-			name: input.name,
-			scope: input.scope,
-			description: '',
-			packageId: null,
-			allowedHosts: input.allowedHosts,
-			allowedPackages: [],
-			placement: null,
-			disconnected: false,
-			createdAt: new Date(0).toISOString(),
-			updatedAt: new Date(0).toISOString(),
-			expiresAt: null,
-			ttlMs: null,
-		}),
-	),
-	setSecretsAllowedHosts: vi.fn<typeof secretsService.setSecretsAllowedHosts>(
-		async (input) =>
-			input.updates.map((update) => ({
-				name: update.name,
-				scope: input.scope,
-				description: '',
-				packageId: null,
-				allowedHosts: update.allowedHosts,
-				allowedPackages: [],
-				placement: null,
-				disconnected: false,
-				createdAt: new Date(0).toISOString(),
-				updatedAt: new Date(0).toISOString(),
-				expiresAt: null,
-				ttlMs: null,
-			})),
-	),
-	buildSecretHostApprovalUrl: vi.fn<
-		typeof HostApproval.buildSecretHostApprovalUrl
-	>(
-		(input: { name: string; requestedHost: string }) =>
-			`https://example.com/account/secrets/user/${input.name}?allowed-host=${input.requestedHost}`,
-	),
-	listSavedPackagesByUserId: vi.fn<
-		typeof packageRepo.listSavedPackagesByUserId
-	>(async () => []),
-	listSecrets: vi.fn<typeof secretsService.listSecrets>(async () => []),
-	listPackageSecretsByPackageIds: vi.fn<
-		typeof secretsService.listPackageSecretsByPackageIds
-	>(async () => new Map()),
-	resolveSecret: vi.fn<typeof secretsService.resolveSecret>(async () => ({
-		credentialId: null,
-		found: false,
-		value: null,
-		scope: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-	})),
-	deleteSecret: vi.fn<typeof secretsService.deleteSecret>(async () => false),
-	renameSecret: vi.fn<typeof secretsService.renameSecret>(async (input) => ({
-		name: input.toName,
-		scope: input.scope,
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-		disconnected: false,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-		expiresAt: null,
-		ttlMs: null,
-	})),
-	findSecret: vi.fn<typeof secretsService.findSecret>(async () => ({
-		found: true,
-		credentialId: 'cred-saved',
-		scope: 'user',
-		allowedHosts: [],
-		allowedPackages: [],
-		placement: null,
-	})),
-	updateCredentialFields: vi.fn<typeof CredentialFields.updateCredentialFields>(
-		async () => ({}) as never,
-	),
-	readStoredCredentialPlacement: vi.fn<
-		typeof CredentialFields.readStoredCredentialPlacement
-	>(async () => null),
-	setSecretAllowedPackages: vi.fn<
-		typeof secretsService.setSecretAllowedPackages
-	>(async (input) => ({
-		credentialId: 'saved-credential-id',
-		name: input.name,
-		scope: input.scope,
-		description: '',
-		packageId: null,
-		allowedHosts: [],
-		allowedPackages: input.allowedPackages,
-		placement: null,
-		disconnected: false,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-		expiresAt: null,
-		ttlMs: null,
-	})),
-	setSecretsAllowedPackages: vi.fn<
-		typeof secretsService.setSecretsAllowedPackages
-	>(async (input) =>
-		input.updates.map((update) => ({
-			credentialId: `fixture-${update.name}`,
-			name: update.name,
-			scope: input.scope,
-			description: '',
-			packageId: null,
-			allowedHosts: [],
-			allowedPackages: update.allowedPackages,
-			placement: null,
-			disconnected: false,
-			createdAt: new Date(0).toISOString(),
-			updatedAt: new Date(0).toISOString(),
-			expiresAt: null,
-			ttlMs: null,
-		})),
-	),
-	upsertIntegration: vi.fn<typeof IntegrationsService.upsertIntegration>(
-		async (input) => {
-			input.signIn?.onCommitted?.('cred-integration')
-			return {
-				...input.config,
-				name: String(input.config.name).toLowerCase(),
-			}
-		},
-	),
-	upsertOauthAppWithoutConnection: vi.fn<
-		typeof IntegrationsService.upsertOauthAppWithoutConnection
-	>(async (input) => ({
-		userId: ownerIdFromStored('stable-user-1'),
-		slug: String(input.config.name).toLowerCase().replace(/\s+/g, '-'),
-		provider:
-			String(input.config.name)
-				.toLowerCase()
-				.replace(/\s+/g, '-')
-				.split('-')[0] ?? '',
-		label: null,
-		clientId: input.config.clientId,
-		hasClientSecret: false,
-		tokenUrl: input.config.tokenUrl,
-		authorizeUrl: null,
-		deviceAuthorizationUrl: null,
-		apiBaseUrl: input.config.apiBaseUrl ?? null,
-		flow: input.config.flow,
-		usePkce: input.config.usePkce ?? null,
-		tokenExchangeStyle: input.config.tokenExchangeStyle ?? null,
-		scopeSeparator: null,
-		extraAuthorizeParams: {},
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-	})),
-	getAvailablePlatformApp: vi.fn<
-		typeof IntegrationsService.getAvailablePlatformApp
-	>(async () => null),
-	upsertPlatformIntegration: vi.fn<
-		typeof IntegrationsService.upsertPlatformIntegration
-	>(async (input) => {
-		input.signIn?.onCommitted?.('cred-integration')
-		return {
-			name: String(input.name ?? input.platformAppSlug).toLowerCase(),
-			tokenUrl: 'https://example.com/oauth/token',
-			flow: 'confidential',
-			clientId: 'platform-client-id',
-			platform: true,
-		}
-	}),
-	getPlatformOauthAppClientSecret: vi.fn<
-		typeof platformApps.getPlatformOauthAppClientSecret
-	>(async () => null),
-	dispatchIntegrationAuthSucceededSubscriptionEvents: vi.fn<
-		typeof packageSubscriptions.dispatchIntegrationAuthSucceededSubscriptionEvents
-	>(async () => []),
-	persistIntegrationTokens: vi.fn<
-		typeof IntegrationsCredentials.persistIntegrationTokens
-	>(async (input) => {
-		await input.writeConnection?.({
-			userId: input.userId,
-			name: input.name,
-			target: input.connectTarget ?? null,
-			accessTokenEncrypted: 'test-only',
-			refreshTokenEncrypted: null,
-			refreshPolicy: input.refreshPolicy,
-			grantedScopes: input.grantedScopes ?? null,
-		})
-	}),
-	persistUserOauthAppClientSecret: vi.fn<
-		typeof IntegrationsCredentials.persistUserOauthAppClientSecret
-	>(async () => undefined),
-	resolveUserOauthAppClientSecret: vi.fn<
-		typeof IntegrationsCredentials.resolveUserOauthAppClientSecret
-	>(async () => null),
-	getOauthApp: vi.fn<typeof IntegrationsService.getOauthApp>(async () => null),
-	findOauthAppForProviderSetup: vi.fn<
-		typeof IntegrationsService.findOauthAppForProviderSetup
-	>(async () => null),
-	getJoinedIntegration: vi.fn<typeof IntegrationsService.getJoinedIntegration>(
-		async (input) => {
-			const name = String(input.name).toLowerCase()
-			return {
-				lane: 'user',
-				app: {
-					userId: ownerIdFromStored('stable-user-1'),
-					slug: name,
-					provider: name,
-					label: null,
-					clientId: `${name}-client-id`,
-					hasClientSecret: false,
-					tokenUrl: 'https://example.com/oauth/token',
-					authorizeUrl: null,
-					deviceAuthorizationUrl: null,
-					apiBaseUrl: null,
-					flow: 'pkce',
-					usePkce: null,
-					tokenExchangeStyle: null,
-					scopeSeparator: null,
-					extraAuthorizeParams: {},
-					createdAt: new Date(0).toISOString(),
-					updatedAt: new Date(0).toISOString(),
-				},
-				connection: {
-					userId: ownerIdFromStored('stable-user-1'),
-					credentialId: 'cred-integration',
-					name,
-					appSlug: name,
-					platformAppSlug: null,
-					accountLabel: null,
-					description: '',
-					scopes: [],
-					requiredHosts: [],
-					usageMode: 'any',
-					allowedPackageIds: [],
-					connectedAt: null,
-					tokenRefreshedAt: null,
-					createdAt: new Date(0).toISOString(),
-					updatedAt: new Date(0).toISOString(),
-				},
-			}
-		},
-	),
-}))
 
 const signingKeyPem = generateKeyPairSync('ec', {
 	namedCurve: 'prime256v1',
@@ -371,6 +84,7 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 		// Real scope validation so handler ordering tests exercise the actual
 		// allowlist semantics.
 		assertScopesAllowedForPlatformApp: actual.assertScopesAllowedForPlatformApp,
+		OauthConnectionNameTakenError: actual.OauthConnectionNameTakenError,
 	}
 })
 
@@ -400,7 +114,7 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
 	getJoinedIntegrationByName: async () => null,
 	getOauthAppBySlug: async () => null,
-	readIntegrationConnectTarget: async ({ name }: { name: string }) => ({
+	readIntegrationConnectTarget: vi.fn(async ({ name }: { name: string }) => ({
 		credentialId: 'fixture-id',
 		grantVersion: 0,
 		provider: name,
@@ -412,7 +126,7 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 		accountLabel: null,
 		description: '',
 		hasAccessToken: 0,
-	}),
+	})),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -1762,7 +1476,8 @@ test('platform oauth exchange reports the reason the provider gave and logs it w
 	vi.unstubAllGlobals()
 })
 
-test('platform-lane oauth exchange and connect reject apps that are not discoverable', async () => {
+test('platform exchange and save check the signed-in workspace and reject unavailable apps', async () => {
+	mockModule.getAvailablePlatformApp.mockClear()
 	const fetchMock = vi.fn()
 	vi.stubGlobal('fetch', fetchMock)
 	mockModule.getAvailablePlatformApp.mockResolvedValue(null)
@@ -1796,11 +1511,67 @@ test('platform-lane oauth exchange and connect reject apps that are not discover
 	)
 	expect(connectResponse.status).toBe(400)
 	expect(connectResponse.data).toEqual(unavailable)
+	expect(mockModule.getAvailablePlatformApp).toHaveBeenCalledTimes(2)
+	for (const [lookup] of mockModule.getAvailablePlatformApp.mock.calls) {
+		expect(lookup).toMatchObject({
+			slug: 'google-platform',
+			connectOrgId: 'stable-user-1',
+		})
+	}
 	expect(mockModule.upsertPlatformIntegration).not.toHaveBeenCalled()
 	expect(mockModule.persistIntegrationTokens).not.toHaveBeenCalled()
 
 	vi.unstubAllGlobals()
 })
+
+test.each([
+	[
+		true,
+		409,
+		'Platform integration is no longer available. Please restart sign-in.',
+	],
+	[false, 500, 'Platform client secret is not configured.'],
+] as const)(
+	'platform exchange distinguishes a changed selection from a missing secret (configured: %s)',
+	async (hasClientSecret, status, error) => {
+		const fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
+		try {
+			const app = {
+				...publishedGithubPlatformApp,
+				visibility: 'draft' as const,
+				preview: {
+					orgId: 'stable-user-1',
+					expiresAt: new Date(Date.now() + 60000).toISOString(),
+				},
+				hasClientSecret,
+			}
+			mockModule.getAvailablePlatformApp.mockResolvedValueOnce(app)
+			const { readIntegrationConnectTarget } =
+				await import('#worker/integrations/repo.ts')
+			vi.mocked(readIntegrationConnectTarget).mockResolvedValueOnce(null)
+			mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(null)
+			const result = await createHandler()(
+				postRequest({
+					action: 'connect_oauth',
+					provider: app.slug,
+					platformAppSlug: app.slug,
+					clientId: app.clientId,
+					platformCode: {
+						code: 'auth-code',
+						redirectUri: 'https://example.com/connect/oauth',
+						verifier: 'v'.repeat(64),
+					},
+				}),
+			)
+			expect(result.status).toBe(status)
+			expect(result.data).toEqual({ ok: false, error })
+			expect(fetchMock).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)
 
 test('a built-in can send JSON body credentials only under operator configuration', async () => {
 	const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
@@ -1888,6 +1659,12 @@ test('published platform apps exchange with the app row credentials and connect 
 	const exchangeBody = new URLSearchParams(String(exchangeInit?.body))
 	expect(exchangeBody.get('client_id')).toBe('platform-client-id')
 	expect(exchangeBody.get('client_secret')).toBe('shared-platform-secret')
+	expect(mockModule.getPlatformOauthAppClientSecret).toHaveBeenCalledWith(
+		expect.objectContaining({
+			connectOrgId: 'stable-user-1',
+			slug: 'github-platform',
+		}),
+	)
 	expect(exchangeBody.get('code')).toBe('auth-code')
 
 	const rejectedScopes = await call(
@@ -1926,6 +1703,7 @@ test('published platform apps exchange with the app row credentials and connect 
 	})
 	expect(mockModule.upsertPlatformIntegration).toHaveBeenCalledWith(
 		expect.objectContaining({
+			browserApp: expect.objectContaining({ slug: 'github-platform' }),
 			platformAppSlug: 'github-platform',
 			name: 'github-platform',
 			scopes: ['read:user'],
