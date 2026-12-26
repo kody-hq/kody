@@ -34,7 +34,7 @@ import { attestedPackageStampFromCaller } from '#worker/credentials/package-stam
 import { roomActorId } from './actor-id.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
 
-export type RoomRow = {
+type RoomRow = {
 	id: string
 	name: string
 	kind: 'room' | 'direct'
@@ -134,7 +134,7 @@ const roomColumns = `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
 			AND u.deleted_at IS NULL
 	),'Deleted user') ELSE r.name END AS name`
 
-export type ChatRoomListWorkspace = {
+type ChatRoomListWorkspace = {
 	request: RequestContext
 	access: EffectivePermissions
 }
