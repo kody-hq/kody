@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { Response } from '@playwright/test'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -49,15 +50,15 @@ test('opening files keeps the list on screen without downloading it again, and s
 		ids,
 	)
 
-	// Each Files page read and its body; a body that cannot be read fails the
-	// test where it is awaited, not silently.
+	// Inspect the Files responses for the two opens below. Chromium discards
+	// outstanding response bodies on the later full-page reload.
 	const pending: Array<Promise<{ url: string; body: string }>> = []
-	page.on('response', (response) => {
+	const collectRead = (response: Response) => {
 		if (!isFilesPageRead(response.url())) return
 		pending.push(
 			response.text().then((body) => ({ url: response.url(), body })),
 		)
-	})
+	}
 	const settled = async () => {
 		await page.waitForLoadState('networkidle')
 		return Promise.all(pending.splice(0, pending.length))
@@ -74,7 +75,8 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page).toHaveTitle('alpha-listed.md | Kody')
 	for (const name of ['alpha', 'bravo', 'charlie', 'delta'])
 		await expect(row(name)).toBeVisible()
-	await settled()
+	await page.waitForLoadState('networkidle')
+	page.on('response', collectRead)
 
 	// Opening another file reads that file, not the list.
 	await row('bravo').click()
@@ -105,6 +107,7 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(row('foxtrot')).toBeVisible()
 	await expect(row('delta')).toHaveCount(0)
 	const changed = await settled()
+	page.off('response', collectRead)
 	expect(changed.some((read) => read.body.includes('echo-listed.md'))).toBe(
 		true,
 	)
@@ -124,7 +127,6 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page.getByText('Text of charlie.')).toBeVisible()
 	for (const name of ['alpha', 'bravo', 'charlie', 'echo', 'foxtrot'])
 		await expect(row(name)).toBeVisible()
-	await settled()
 
 	// A second tab has its own list and sees a file trashed elsewhere.
 	await elsewhere(
