@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { chatMentions } from '@kody-internal/shared/chat-mentions.ts'
 import { chatLinks } from '#universal/chat-links.ts'
 import type {
@@ -8,7 +8,10 @@ import type {
 	ChatParticipant,
 	ChatSnapshot,
 } from '#universal/kody-chat.ts'
-import { colors, radius } from '#universal/styles/tokens.ts'
+import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import { renderHighlightedCode } from '../../components/syntax-highlight.tsx'
+import { plainHighlightedCode } from '#universal/highlighted-code.ts'
+import { workspaceProse } from '../workspace-prose.ts'
 import { handle } from './shared.tsx'
 
 export function restrictedMention(room: ChatSnapshot['room'], text: string) {
@@ -27,7 +30,114 @@ export function restrictedMention(room: ChatSnapshot['room'], text: string) {
 	}
 }
 
+/**
+ * Fenced blocks and inline code in a message, in order. Only these two
+ * Markdown forms are read: a message is otherwise plain text.
+ */
+export function chatCode(text: string) {
+	const ranges: Array<{
+		start: number
+		end: number
+		code: string
+		lang?: string
+	}> = []
+	if (!text.includes('`')) return ranges
+	// A fence opens and closes on lines of their own. Its range takes the
+	// line breaks around it, which the block's own box replaces.
+	const fence = /(?:^|\n)```([^\n`]*)\n([\s\S]*?)\n```[^\S\n]*(?:\n|$)/g
+	const inline = /`([^`\n]+)`/g
+	let from = 0
+	const inlineThrough = (to: number) => {
+		inline.lastIndex = from
+		for (let match; (match = inline.exec(text)) && inline.lastIndex <= to;)
+			ranges.push({
+				start: match.index,
+				end: inline.lastIndex,
+				code: match[1]!,
+			})
+	}
+	for (const match of text.matchAll(fence)) {
+		inlineThrough(match.index)
+		from = match.index + match[0].length
+		ranges.push({
+			start: match.index,
+			end: from,
+			code: match[2]!,
+			lang: match[1]!.trim(),
+		})
+	}
+	inlineThrough(text.length)
+	return ranges
+}
+
+const inlineCodeCss = {
+	fontFamily: workspaceProse.code.fontFamily,
+	background: workspaceProse.code.background,
+	borderRadius: radius.sm,
+	fontSize: '0.9em',
+	paddingInline: spacing.xs,
+}
+
+// The block scrolls sideways on its own, so a long line never widens the
+// message list.
+const codeBlockCss = {
+	'& pre': {
+		...workspaceProse.code,
+		margin: `${spacing.xs} 0`,
+		maxWidth: '100%',
+		boxSizing: 'border-box' as const,
+		overflowX: 'auto' as const,
+		whiteSpace: 'pre' as const,
+		overflowWrap: 'normal' as const,
+		fontSize: '0.8125rem',
+		lineHeight: 1.55,
+		tabSize: 2,
+	},
+}
+
 export function messageText(text: string, { links } = chatLinks(text)) {
+	const code = chatCode(text)
+	if (!code.length) return plainMessageText(text, links)
+	const output: Array<ReactNode> = []
+	let start = 0
+	const plain = (end: number) => {
+		if (end <= start) return
+		output.push(
+			<Fragment key={'text-' + start}>
+				{plainMessageText(
+					text.slice(start, end),
+					links.flatMap((link) =>
+						link.start >= start && link.end <= end
+							? [{ ...link, start: link.start - start, end: link.end - start }]
+							: [],
+					),
+				)}
+			</Fragment>,
+		)
+	}
+	for (const range of code) {
+		plain(range.start)
+		output.push(
+			range.lang === undefined ? (
+				<code key={'code-' + range.start} dir="ltr" css={inlineCodeCss}>
+					{range.code}
+				</code>
+			) : (
+				<div key={'code-' + range.start} dir="ltr" css={codeBlockCss}>
+					{renderHighlightedCode(plainHighlightedCode(range.code, range.lang))}
+				</div>
+			),
+		)
+		start = range.end
+	}
+	plain(text.length)
+	return output
+}
+
+function plainMessageText(
+	text: string,
+	links: ReturnType<typeof chatLinks>['links'],
+) {
 	if (!text.includes('@') && !links.length) return text
 	const output: Array<ReactNode> = []
 	let start = 0

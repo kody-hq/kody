@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { ChatParticipant } from '#universal/kody-chat.ts'
 import {
 	bindBotMentions,
+	chatCode,
 	botMentionChange,
 	continueNameSearch,
 	joinedBots,
@@ -284,4 +285,23 @@ test('replacing a partial mention preserves closing punctuation and following wo
 		value: 'Review @marley now',
 		position: 15,
 	})
+})
+
+test('code in a message is read as fenced blocks and inline spans, in order', () => {
+	const text =
+		'Run `npm test` first:\n```ts\nconst a = `x`\n@marley\n```\nthen `go`.'
+	expect(chatCode(text).map(({ code, lang }) => ({ code, lang }))).toEqual([
+		{ code: 'npm test', lang: undefined },
+		{ code: 'const a = `x`\n@marley', lang: 'ts' },
+		{ code: 'go', lang: undefined },
+	])
+	const [, block] = chatCode(text)
+	// The block takes the line breaks around it.
+	expect(text.slice(block!.start, block!.end)).toBe(
+		'\n```ts\nconst a = `x`\n@marley\n```\n',
+	)
+	expect(chatCode('a lone ` tick\n```\nand an unclosed fence')).toEqual([])
+	expect(chatCode('```\nplain\n```')).toMatchObject([
+		{ code: 'plain', lang: '', start: 0 },
+	])
 })
