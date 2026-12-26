@@ -641,6 +641,31 @@ export async function listEnablementsForInstance(input: {
 	return (result.results ?? []).map(toRecord)
 }
 
+/**
+ * Which of `instanceIds` have an enablement that is not off: what
+ * {@link listEnablementsForInstance} answers non-empty for, in one read
+ * whatever the number of instances. The ids travel as one JSON parameter, so
+ * D1's bound parameter cap does not apply.
+ */
+export async function listInstanceIdsWithLiveEnablement(input: {
+	db: D1Database
+	orgId: string
+	triggerKind: EnablementTriggerKind
+	instanceIds: ReadonlyArray<string>
+}): Promise<Set<string>> {
+	const instanceIds = [...new Set(input.instanceIds)]
+	if (instanceIds.length === 0) return new Set()
+	const result = await input.db
+		.prepare(
+			`SELECT DISTINCT instance_id FROM enablements
+			 WHERE org_id = ? AND trigger_kind = ? AND state <> 'off'
+			   AND instance_id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(input.orgId, input.triggerKind, JSON.stringify(instanceIds))
+		.all<{ instance_id: string }>()
+	return new Set((result.results ?? []).map((row) => row.instance_id))
+}
+
 export async function areCronEnablementsOff(input: {
 	db: D1Database
 	orgId: string
