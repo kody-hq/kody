@@ -61,6 +61,7 @@ test('same-millisecond password changes each invalidate the preceding session', 
 		unusablePasswordHash: 'second',
 		requireWritableAccount: true,
 	})
+	expect(clock).toHaveBeenCalled()
 	expect(first).toMatchObject({ ok: true, changedAtMs: now + 1 })
 	expect(second).toMatchObject({ ok: true, changedAtMs: now + 2 })
 	if (!first.ok || !second.ok)
