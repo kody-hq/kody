@@ -154,7 +154,10 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	await row.click()
 	await expect(message).toHaveValue('Half a thought')
 
-	// What the app sends for a tapped notification.
+	// The draft can return before history loads. A notification for a message
+	// outside the loaded history opens the Earlier message dialog instead.
+	const target = page.locator('#' + id)
+	await expect(target).toBeVisible()
 	const handled = await page.evaluate(
 		(url) =>
 			!window.dispatchEvent(
@@ -164,7 +167,7 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	)
 	expect(handled).toBe(true)
 	await expect(page).toHaveURL(/focus=message-/)
-	await expect(page.locator('#' + id)).toBeFocused()
+	await expect(target).toBeFocused()
 	await receive('visible', alertUrl, 'Already visible')
 	await expect(page.getByText('Already visible')).toHaveCount(0)
 	const quickMessage = page
