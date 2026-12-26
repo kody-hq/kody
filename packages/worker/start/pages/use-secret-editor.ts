@@ -15,6 +15,7 @@ import type { AccountSecretListItem } from '#universal/loader-data.ts'
 import type { PageMutationDependencies } from '../page-invalidation-cache.ts'
 import { secretMutationOptions } from '../secret-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
+import { useStatusMessage } from './account-management-components.tsx'
 import {
 	type EditorState,
 	applyStuckRenameRecovery,
@@ -49,9 +50,12 @@ export function useSecretEditor(input: {
 }) {
 	const [editorState, setEditorState] = useState(input.initialEditorState)
 	const [savedEditorState, setSavedEditorState] = useState(editorState)
-	const [message, setMessage] = useState<string | null>(
-		input.initialMessage ?? null,
-	)
+	const {
+		status: messageStatus,
+		message,
+		setMessage,
+		setErrorMessage,
+	} = useStatusMessage(input.initialMessage ?? null, 'error')
 	const [showSecretValue, setShowSecretValue] = useState(false)
 	const [revealedValue, setRevealedValue] = useState<string | null>(null)
 
@@ -103,7 +107,7 @@ export function useSecretEditor(input: {
 				await run()
 			} catch (error) {
 				if (!isCurrent()) return
-				setMessage(error instanceof Error ? error.message : fallback)
+				setErrorMessage(error instanceof Error ? error.message : fallback)
 			} finally {
 				if (isCurrent()) resetMutations()
 			}
@@ -177,7 +181,7 @@ export function useSecretEditor(input: {
 			hideSecretValue()
 			setDeleteArmed(false)
 			setDisconnectArmed(false)
-			setMessage(warning)
+			setErrorMessage(warning)
 			if (!warning)
 				toast.success(wasCreating ? 'Created secret.' : 'Saved secret.')
 			input.onSaved(payload.selectedSecret, wasCreating)
@@ -235,7 +239,9 @@ export function useSecretEditor(input: {
 		savedEditorState,
 		setSavedEditorState,
 		message,
+		messageStatus,
 		setMessage,
+		setErrorMessage,
 		showSecretValue,
 		hideSecretValue,
 		deleteArmed,

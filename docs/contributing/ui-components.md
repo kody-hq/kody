@@ -475,6 +475,15 @@ wraps it with a heading and verdict badge for an internet-visible package page;
 it never shows the summary, recorder, or prompt. An audit from before the rubric
 renders a note instead of grades.
 
+## PageSection
+
+`PageSection` (`start/components/page-section.tsx`) loads one part of a page
+with its own query. Give it a `minBlockSize` close to the loaded height and a
+placeholder of the same shape, so the content below does not move when the data
+arrives. For a section that usually resolves to nothing, pass
+`reserveSpace={false}`: it stays out of flow while loading and takes space only
+when it has content.
+
 ## Alert
 
 `start/components/alert.tsx`

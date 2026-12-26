@@ -173,7 +173,7 @@ function renderReadyView(input: {
 						query={input.usageQuery}
 						label="Agent usage"
 						loadWhenVisible
-						minBlockSize="8rem"
+						minBlockSize="clamp(10rem, calc(12.7rem - 3vw), 12rem)"
 						placeholder={null}
 					>
 						{(usage) => (
