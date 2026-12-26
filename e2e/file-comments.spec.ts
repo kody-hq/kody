@@ -228,6 +228,45 @@ test('mentions, retry drafts, reply, resolve, undo, and filters work with the ke
 	).toBeVisible()
 })
 
+test('Escape while editing a comment ends the edit and keeps the panel open', async ({
+	page,
+}) => {
+	await page.goto('https://comments.test/')
+	await page.getByRole('button', { name: 'Comments', exact: true }).click()
+	await page.getByRole('combobox', { name: 'Filter discussions' }).click()
+	await page.getByRole('option', { name: 'Resolved', exact: true }).click()
+	await page
+		.getByRole('button', { name: 'Open discussion by kent', exact: true })
+		.click()
+	const actions = page.getByRole('button', {
+		name: 'Actions for comment by jane',
+		exact: true,
+	})
+	const editItem = page.getByRole('menuitem', { name: 'Edit', exact: true })
+	const edit = page.getByRole('textbox', { name: 'Edit comment', exact: true })
+	await actions.click()
+	await editItem.click()
+	await edit.fill('Half an edit, @')
+	// The first Escape closes the mention list, the second ends the edit.
+	await expect(page.getByRole('listbox')).toBeVisible()
+	await edit.press('Escape')
+	await expect(page.getByRole('listbox')).toHaveCount(0)
+	await expect(edit).toBeFocused()
+	await edit.press('Escape')
+	await expect(edit).toHaveCount(0)
+	await expect(
+		page.getByRole('complementary', { name: 'File comments' }),
+	).toBeVisible()
+	await expect(
+		page.getByText('Invitation reviewed.', { exact: true }),
+	).toBeVisible()
+	// Unlike Cancel, Escape keeps what was typed.
+	await actions.click()
+	await editItem.click()
+	await expect(edit).toHaveValue('Half an edit, @')
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+})
+
 test('failed edits stay editable and explicit cancel discards the edit draft', async ({
 	page,
 }) => {
