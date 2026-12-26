@@ -1,11 +1,11 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
-import { openAccounts, openAddAccount } from './account-fixtures.ts'
+import { openAccounts } from './account-fixtures.ts'
 import {
 	clearAuthRateLimitsInE2eDatabase,
 	executeE2eD1Command,
 } from './d1-utils.ts'
-import { expect, test } from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 /**
  * Limited browsers (ADR 0094), for package-app visitors and full Kody
@@ -130,6 +130,10 @@ async function signInPhone(
 
 test.beforeEach(() => {
 	clearAuthRateLimitsInE2eDatabase()
+	// Each browser starts with its own allowance, even on a shared test IP.
+	executeE2eD1Command(
+		"DELETE FROM _rate_limits WHERE key LIKE 'oauth-device:account-start:ip:%'",
+	)
 })
 
 test('the device document route negotiates JSON before rendering HTML', async ({
@@ -382,16 +386,36 @@ test('signing out of all accounts cancels the code on this browser and the appro
 	page,
 	browser,
 	baseURL,
+	isMobile,
 	seedE2eUser,
 	login,
 }) => {
+	async function chooseAccountAction(
+		name: 'Add account' | 'Sign out of all accounts',
+	) {
+		if (!isMobile) {
+			const accounts = await openAccounts(page)
+			await accounts.getByRole('menuitem', { name }).click()
+			return
+		}
+		await page.goto('/')
+		await waitForClientHydration(page)
+		await page.getByRole('button', { name: 'Menu', exact: true }).click()
+		const accounts = page.getByTestId('site-menu-account')
+		await accounts.getByTestId('switch-account').click()
+		await accounts.getByRole('button', { name }).click()
+	}
+
 	const first = await seedE2eUser({ username: 'first-' + Date.now() })
 	const second = await seedE2eUser({ username: 'second-' + Date.now() })
 	await page.goto('/login')
+	await waitForClientHydration(page)
 	await page
 		.getByTestId('account-sign-in-on-another-device')
 		.getByRole('button', { name: 'Sign in with another device' })
 		.click()
+	await expect(page).toHaveURL(/\/login\/device$/)
+	await waitForClientHydration(page)
 	const code = (
 		await page.getByTestId('account-device-user-code').innerText()
 	).trim()
@@ -404,25 +428,29 @@ test('signing out of all accounts cancels the code on this browser and the appro
 		await approval.goto(`/device?user_code=${code}`)
 		await expect(approval.getByTestId('account-device-grant')).toBeVisible()
 
+		await page.bringToFront()
 		await login({ ...first, mode: 'login' })
-		await page.goto('/account')
-		await openAddAccount(page)
+		if (!isMobile) await page.goto('/account')
+		await chooseAccountAction('Add account')
+		await expect(page).toHaveURL(/\/login\?intent=add-account/)
+		await waitForClientHydration(page)
 		await page.locator('input[name=email]').fill(second.email)
 		await page.locator('input[name=password]').fill(second.password)
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
-			new RegExp(second.username),
+		await expect(page.getByTestId('account-username')).toContainText(
+			second.username,
 		)
-		const accounts = await openAccounts(page)
-		await accounts
-			.getByRole('menuitem', { name: 'Sign out of all accounts' })
-			.click()
+		await waitForClientHydration(page)
+		await chooseAccountAction('Sign out of all accounts')
 		await expect(page).toHaveURL(/\/login$/)
+		await waitForClientHydration(page)
+		await approval.bringToFront()
 		await approval.getByTestId('account-device-confirm').check()
 		await approval.getByRole('button', { name: 'Sign that browser in' }).click()
 		await expect(
 			approval.getByText(/That code is not valid or has expired/),
 		).toBeVisible()
+		await page.bringToFront()
 		await page.goto('/login/device')
 		await expect(
 			page.getByRole('heading', { name: 'No sign-in in progress' }),
