@@ -1,4 +1,5 @@
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
 	createRequestGate,
 	expect,
@@ -37,12 +38,21 @@ test('logging out of the last account wins over a stale account reload', async (
 	seedE2eUser,
 	login,
 }) => {
+	test.setTimeout(60_000)
 	const user = await seedE2eUser()
 	await login({ email: user.email, password: user.password, mode: 'login' })
 
 	const releaseRead = createRequestGate()
 	const readStarted = createRequestGate()
 	const readHandled = createRequestGate()
+	await page.route(
+		'**/login',
+		async (route) => {
+			await delay(10_500)
+			await route.continue()
+		},
+		{ times: 1 },
+	)
 	await page.route('**/_serverFn/**', async (route) => {
 		const id = new URL(route.request().url()).pathname.slice(
 			'/_serverFn/'.length,
@@ -77,7 +87,7 @@ test('logging out of the last account wins over a stale account reload', async (
 		await page.evaluate(() => window.dispatchEvent(new Event('focus')))
 		await readStarted.promise
 		await menu.getByRole('menuitem', { name: 'Log out' }).click()
-		await expect(page).toHaveURL(/\/login$/)
+		await expect(page).toHaveURL(/\/login$/, { timeout: 20_000 })
 		await expect(
 			page.getByRole('heading', { name: 'Welcome back' }),
 		).toBeVisible()
