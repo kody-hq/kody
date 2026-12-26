@@ -50,6 +50,7 @@ import type { RoleName } from '#universal/permissions.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementStatusToast,
+	useStatusMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AdminPageHeader,
@@ -168,7 +169,7 @@ export function AdminUsersPage(props: {
 		})
 	}
 
-	const [message, setMessage] = useState<string | null>(null)
+	const { status, setMessage, setErrorMessage } = useStatusMessage()
 	const runExclusiveActor = useActorRef(submissionGateState)
 	const actionState: AdminUsersActionState = write.isPending
 		? (write.variables?.action ?? 'idle')
@@ -281,7 +282,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to update user roles.',
@@ -335,7 +336,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to update verification.',
@@ -382,7 +383,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to update the account.',
@@ -429,7 +430,7 @@ export function AdminUsersPage(props: {
 				} catch (error) {
 					if (!isSubmissionCurrent()) return
 
-					setMessage(
+					setErrorMessage(
 						error instanceof Error ? error.message : 'Unable to create user.',
 					)
 				}
@@ -538,8 +539,11 @@ export function AdminUsersPage(props: {
 				description="Review account metadata and manage role assignments. Plans and billing live on organizations. User content is never shown here."
 				currentHref={currentHref}
 			/>
-			<AccountManagementStatusToast tone="info">
-				{message}
+			<AccountManagementStatusToast
+				tone={status?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{status?.text}
 			</AccountManagementStatusToast>
 			{props.payload.deletionReviews?.length ? (
 				<AccountManagementPanel title="Your pending deletion requests">

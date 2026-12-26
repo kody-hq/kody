@@ -29,7 +29,6 @@ import { TextLink } from '../components/text-link.tsx'
 import { orgSettingsMutationOptions } from '../org-settings-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -352,7 +351,10 @@ export function SessionInsightsPage({
 				description="How agent sessions go: the same numbers Kody staff see, limited to your own data. You can delete entries, never edit them."
 				currentHref={href}
 			/>
-			<AccountManagementStatusToast tone={message?.tone}>
+			<AccountManagementStatusToast
+				tone={message?.tone}
+				onDismiss={() => setMessage(null)}
+			>
 				{message?.text}
 			</AccountManagementStatusToast>
 			{data.state !== 'enabled' ? (

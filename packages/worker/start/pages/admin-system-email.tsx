@@ -36,7 +36,6 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -321,7 +320,10 @@ export function AdminSystemEmailPage({
 				currentHref={currentHref}
 			/>
 
-			<AccountManagementStatusToast tone={message?.tone}>
+			<AccountManagementStatusToast
+				tone={message?.tone}
+				onDismiss={() => setMessage(null)}
+			>
 				{message?.text}
 			</AccountManagementStatusToast>
 			{data ? (

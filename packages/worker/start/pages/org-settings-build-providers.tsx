@@ -26,7 +26,6 @@ import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { Table } from '../components/table.tsx'
 import { orgDomainMutationOptions } from './org-domain-mutation.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
@@ -120,7 +119,10 @@ export function OrgSettingsBuildProviders({
 			}
 		>
 			<Stack data-testid="org-settings-build-providers">
-				<AccountManagementStatusToast tone={message?.tone}>
+				<AccountManagementStatusToast
+					tone={message?.tone}
+					onDismiss={() => setMessage(null)}
+				>
 					{message?.text}
 				</AccountManagementStatusToast>
 				{targets.map((target) => {

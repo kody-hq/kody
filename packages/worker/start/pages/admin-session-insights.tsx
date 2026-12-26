@@ -20,7 +20,6 @@ import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { RecordTable } from './record-table.tsx'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -83,7 +82,10 @@ export function AdminSessionInsightsRoute({
 				description={`How agent sessions go across organizations that turned on session analytics. Combined totals only. The opt-in count, category names and statuses, and category name checks always show; other session counts and rates show once they have ${minimum}.`}
 				currentHref={currentHref}
 			/>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			<AccountManagementPanel title={`Last ${data.windowDays} days`}>

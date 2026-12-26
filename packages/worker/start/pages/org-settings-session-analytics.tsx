@@ -110,7 +110,10 @@ export function OrgSettingsSessionAnalytics({
 						.
 					</p>
 				) : null}
-				<AccountManagementStatusToast tone={message?.tone}>
+				<AccountManagementStatusToast
+					tone={message?.tone}
+					onDismiss={() => setMessage(null)}
+				>
 					{message?.text}
 				</AccountManagementStatusToast>
 				{!canChange ? (

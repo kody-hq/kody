@@ -111,7 +111,10 @@ function ConfirmPanel({
 					{codeNote}
 				</AccountManagementMessage>
 			) : null}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			<div>

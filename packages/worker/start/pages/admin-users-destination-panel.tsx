@@ -8,7 +8,6 @@ import { adminDestinationMutationOptions } from '../admin-user-controls-query.ts
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { mq, spacing } from '#universal/styles/tokens.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
@@ -66,7 +65,10 @@ export function AdminUserDestinationPanel({
 			title="Email destination"
 			description="Mark an additional destination verified after the person proves they own it (for example they mailed their inbox from it). Use when destination verification mail never arrives."
 		>
-			<AccountManagementStatusToast tone={tone}>
+			<AccountManagementStatusToast
+				tone={tone}
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 			<form

@@ -99,7 +99,10 @@ export function PackageSettingsRoute({
 				}
 			/>
 			<PackageRepoTabPanel>
-				<AccountManagementStatusToast tone="error">
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setMessage(null)}
+				>
 					{message}
 				</AccountManagementStatusToast>
 				<AccountPackageOwnerDetails

@@ -22,7 +22,6 @@ import { SiteLink } from '../components/site-link.tsx'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import {
 	AccountManagementInlineLinkNav,
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementShell,
 	AdminPageHeader,
@@ -166,7 +165,8 @@ export function AdminCommunityReportsPage({
 				<LoadingIndicator label="Loading community reports…" />
 			) : null}
 			<AccountManagementStatusToast
-				tone={status === 'error' ? 'error' : 'info'}
+				tone="error"
+				onDismiss={() => setMessage(null)}
 			>
 				{message}
 			</AccountManagementStatusToast>

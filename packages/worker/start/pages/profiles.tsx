@@ -761,7 +761,10 @@ function GrantsList(props: {
 					</tbody>
 				</Table>
 			)}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 		</section>
@@ -892,7 +895,10 @@ function AddProfileGrantForm(props: {
 					</div>
 				</>
 			)}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 		</form>
@@ -967,7 +973,10 @@ function ShortenExpiryForm(props: {
 					{pending ? 'Saving…' : 'Shorten expiry'}
 				</Button>
 			</div>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 		</form>
@@ -1021,7 +1030,10 @@ function RevokeProfileButton(props: {
 						: ', and so would any sub-profile below it'}
 					.
 				</p>
-				<AccountManagementStatusToast tone="error">
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setMessage(null)}
+				>
 					{message}
 				</AccountManagementStatusToast>
 				<DialogActions>
@@ -1239,7 +1251,10 @@ function ProfileTokens(props: {
 					</div>
 				</form>
 			) : null}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 		</section>
@@ -1412,7 +1427,10 @@ function CreateProfilePanel(props: {
 							: 'Kody refuses any permission you do not hold on that resource.'}
 					</span>
 				</fieldset>
-				<AccountManagementStatusToast tone="error">
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setMessage(null)}
+				>
 					{message}
 				</AccountManagementStatusToast>
 				<div css={accountActionsCss}>

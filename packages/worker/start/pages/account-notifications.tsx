@@ -19,7 +19,6 @@ import { usePageInvalidation } from '../page-invalidation.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -564,7 +563,10 @@ export function AccountNotificationsPage({
 				currentHref={currentHref}
 			/>
 			<Stack gap="lg">
-				<AccountManagementStatusToast tone={feedback?.tone}>
+				<AccountManagementStatusToast
+					tone={feedback?.tone}
+					onDismiss={() => setFeedback(null)}
+				>
 					{feedback?.message}
 				</AccountManagementStatusToast>
 				{mac ? <MacNotifications person={actorKey} /> : null}

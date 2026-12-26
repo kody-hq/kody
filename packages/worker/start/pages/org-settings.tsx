@@ -51,7 +51,6 @@ import { OrgSettingsMemberCreation } from './org-settings-member-creation.tsx'
 import { OrgSettingsSessionAnalytics } from './org-settings-session-analytics.tsx'
 import { OrgSettingsUsageWarnings } from './org-settings-usage-warnings.tsx'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -220,7 +219,10 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 				description="The organization's name, handle, photo, and who can see its page."
 				currentHref={`/@${data.org.slug}/-/settings`}
 			/>
-			<AccountManagementStatusToast tone={message?.tone}>
+			<AccountManagementStatusToast
+				tone={message?.tone}
+				onDismiss={() => setMessage(null)}
+			>
 				{message?.text}
 			</AccountManagementStatusToast>
 			{data.org.personal ? (

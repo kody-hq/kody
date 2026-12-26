@@ -25,7 +25,6 @@ import { secretMutationOptions } from '../secret-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	accountDisclosureCss,
 	AccountManagementPanel,
@@ -213,7 +212,10 @@ export function AccountSecretProvidersPage({
 				description="Connect external vaults, create Keys for individual item fields, and manage package grants. Vault values never appear here."
 				currentHref={currentHref}
 			/>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 			{approval ? (

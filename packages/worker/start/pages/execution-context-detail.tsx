@@ -417,7 +417,10 @@ function DeleteControls(props: {
 					chain, share and org it was in. You cannot undo this. Past runs still
 					show it in their history.
 				</p>
-				<AccountManagementStatusToast tone="error">
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
 					{error}
 				</AccountManagementStatusToast>
 				<DialogActions>
@@ -833,7 +836,10 @@ function useDaemonControls(props: {
 
 	const messages = (
 		<>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			{notice ? (
@@ -1177,7 +1183,10 @@ function CommandsPanel(props: {
 						) : null}
 					</p>
 				)}
-				<AccountManagementStatusToast tone="error">
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
 					{error}
 				</AccountManagementStatusToast>
 				{on && canTurnOff && confirming ? (
@@ -1309,7 +1318,10 @@ function OptInControls(props: {
 	if (control.leftLocally !== leftLocally) setLeftLocally(control.leftLocally)
 	return (
 		<section css={sectionCss} aria-label="Your access">
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			{control.kind === 'opted-in' ? (
@@ -1596,7 +1608,10 @@ function SharingPanel(props: {
 			{sharing.accessRoster ? (
 				<AccessRosterPanel roster={sharing.accessRoster} />
 			) : null}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			{sharing.allMembers ? (
@@ -1831,7 +1846,10 @@ function MachineAccessPanel(props: {
 					? `What ${context.name} lets a run do on the machine itself. The machine defines each entry; you choose who else can use it. Your own runs can use all of them.`
 					: `What your profiles can use on ${context.name}.`}
 			</p>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			{access.capabilities.length === 0 ? (
@@ -2101,7 +2119,10 @@ function MachineAccessGrantForm(props: {
 					They also need {context.name} itself shared with them under Sharing.
 				</p>
 			)}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 		</form>

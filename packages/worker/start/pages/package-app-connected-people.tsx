@@ -23,7 +23,6 @@ import { UserAvatar } from '../components/user-avatar.tsx'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 	TimestampValue,
@@ -204,7 +203,10 @@ export function PackageAppConnectedPeopleRoute({
 		>
 			<PackageRepoHeader {...shell} active="connected-people" />
 			<PackageRepoTabPanel>
-				<AccountManagementStatusToast tone={message?.tone}>
+				<AccountManagementStatusToast
+					tone={message?.tone}
+					onDismiss={() => setMessage(null)}
+				>
 					{message?.text}
 				</AccountManagementStatusToast>
 				<AccountManagementPanel

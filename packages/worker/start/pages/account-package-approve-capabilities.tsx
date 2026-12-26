@@ -543,7 +543,10 @@ export function AccountPackageApproveCapabilitiesRoute({
 				title={pageCopy.title}
 				description={pageCopy.description}
 			/>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setMessage(null)}
+			>
 				{message}
 			</AccountManagementStatusToast>
 			{publishWorkflowId ? (

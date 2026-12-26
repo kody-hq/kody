@@ -11,7 +11,6 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { requestAddReferrer } from '../billing-checkout.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementStatusToast,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
@@ -114,7 +113,10 @@ export function ReferredByPanel(props: {
 						</Button>
 					</div>
 				</div>
-				<AccountManagementStatusToast tone="error">
+				<AccountManagementStatusToast
+					tone="error"
+					onDismiss={() => setError(null)}
+				>
 					{error}
 				</AccountManagementStatusToast>
 			</form>

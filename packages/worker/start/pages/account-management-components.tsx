@@ -8,13 +8,16 @@ import type { MatchedPageNavigation } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
 import type { CSSObject } from '@emotion/react'
 import {
+	useCallback,
 	useContext,
+	useEffectEvent,
 	useId,
+	useState,
 	type ReactNode,
 	type FormEvent,
 	type Ref,
 } from 'react'
-import { toast } from '#client/toast.ts'
+import { listToasts, subscribeToasts, toast } from '#client/toast.ts'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import {
@@ -560,17 +563,50 @@ type AccountManagementMessageProps = {
 export function AccountManagementStatusToast(props: {
 	tone: AccountManagementMessageProps['tone'] | undefined
 	children: string | null | undefined
+	/**
+	 * Clear the message state here. It runs when the toast times out or the
+	 * person closes it, so the same message can show again on the next attempt.
+	 */
+	onDismiss: () => void
 }) {
 	const id = useId()
 	const text = props.children
 	const tone = props.tone
+	const onDismiss = useEffectEvent(props.onDismiss)
 	useExternalInstanceSync(() => {
 		if (!text) return
 		if (tone === 'error') toast.error(text, { id })
 		else toast.success(text, { id })
-		return () => toast.dismiss(id)
+		const unsubscribe = subscribeToasts(() => {
+			if (listToasts().some((item) => item.id === id)) return
+			unsubscribe()
+			onDismiss()
+		})
+		return () => {
+			unsubscribe()
+			toast.dismiss(id)
+		}
 	}, [id, text, tone])
 	return null
+}
+
+type StatusMessage = { text: string; tone: 'info' | 'error' }
+
+/** One status message for a page whose actions report both results and failures. */
+export function useStatusMessage(
+	initial: string | null = null,
+	initialTone: StatusMessage['tone'] = 'info',
+) {
+	const [status, setStatus] = useState<StatusMessage | null>(
+		initial ? { text: initial, tone: initialTone } : null,
+	)
+	const setMessage = useCallback((text: string | null) => {
+		setStatus(text ? { text, tone: 'info' } : null)
+	}, [])
+	const setErrorMessage = useCallback((text: string | null) => {
+		setStatus(text ? { text, tone: 'error' } : null)
+	}, [])
+	return { status, message: status?.text ?? null, setMessage, setErrorMessage }
 }
 
 export function AccountManagementMessage(props: AccountManagementMessageProps) {

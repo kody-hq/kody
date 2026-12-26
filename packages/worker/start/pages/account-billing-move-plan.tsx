@@ -346,7 +346,10 @@ function PreviewPanel({
 					value becomes a credit for {targetName}.
 				</span>
 			</label>
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			<div>
@@ -476,7 +479,10 @@ function TransferStatusPanel({
 					{transfer.errorMessage}
 				</AccountManagementMessage>
 			) : null}
-			<AccountManagementStatusToast tone="error">
+			<AccountManagementStatusToast
+				tone="error"
+				onDismiss={() => setError(null)}
+			>
 				{error}
 			</AccountManagementStatusToast>
 			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
