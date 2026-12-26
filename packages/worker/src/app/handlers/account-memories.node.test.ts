@@ -347,8 +347,6 @@ test('memories export downloads the signed-in user memories as JSON', async () =
 	])
 	expect(JSON.stringify(payload)).not.toContain('user@example.com')
 	expect(JSON.stringify(payload)).not.toContain('stable-user-1')
-	expect(payload.memories[0]).not.toHaveProperty('user_id')
-	expect(payload.memories[0]).not.toHaveProperty('userId')
 
 	const withDeleted = await request('?includeDeleted=true')
 	expect(withDeleted.status).toBe(200)

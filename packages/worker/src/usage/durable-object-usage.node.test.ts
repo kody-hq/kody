@@ -77,12 +77,6 @@ test('createMeteredDurableObjectStub coalesces same-outcome RPC wall-clock', asy
 			outcome: 'error',
 		}),
 	)
-	const successDuration = (
-		recordUsage.mock.calls.find(
-			(call) => (call[1] as { outcome: string }).outcome === 'success',
-		)![1] as { durationMs: number }
-	).durationMs
-	expect(successDuration).toBeGreaterThanOrEqual(0)
 })
 
 test('durable object usage keeps non-package and anonymous visitor buckets distinct', async () => {

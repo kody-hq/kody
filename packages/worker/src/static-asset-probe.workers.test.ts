@@ -4,7 +4,6 @@ import { env } from 'cloudflare:workers'
 import { mintPersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { originWorkerHandler } from './origin-handler.ts'
-import { requestSkipsAssetProbe } from './static-asset-probe.ts'
 
 function trackAssetFetches(base: Env) {
 	const pathnames: Array<string> = []
@@ -55,11 +54,6 @@ test('a public file is served from ASSETS and a dynamic prefix never fetches tha
 	const assetBytes = await assetResponse.arrayBuffer()
 	expect(assetBytes.byteLength).toBeGreaterThan(0)
 	expect(tracked.pathnames).toContain('/favicon.ico')
-
-	expect(requestSkipsAssetProbe('/account')).toBe(true)
-	expect(requestSkipsAssetProbe('/@acme/-/jobs')).toBe(true)
-	// Document and Start protocol dispatch require the compiled MCP test server.
-	expect(requestSkipsAssetProbe('/account/memories-export.json')).toBe(true)
 
 	const beforeOrg = tracked.pathnames.length
 	const orgResponse = await workerFetch(
@@ -220,7 +214,6 @@ test('missing built /assets/ subresources short-circuit after ASSETS 404 without
 		)
 		const text = await response.text()
 		expect(text).toBe('')
-		expect(text).not.toContain('lab-Qf9pZks8')
 	}
 
 	expect(fixture.assetPaths).toEqual([

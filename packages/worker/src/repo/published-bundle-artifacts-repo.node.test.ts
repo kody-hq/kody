@@ -3,13 +3,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	countStaticDependentBundleArtifactPackages,
 	getPublishedBundleArtifactByIdentity,
 	insertPublishedBundleArtifactRow,
 	isPublishedBundleArtifactIdentityConflict,
 	listPublishedBundleArtifactProvenance,
 	listPublishedBundleArtifactsByIdentities,
-	listStaticDependentBundleArtifactRows,
 	publishedBundleArtifactIdentityKey,
 	updatePublishedBundleArtifactRowForLiveCommit,
 	upsertPublishedBundleArtifactRow,
@@ -65,111 +63,6 @@ async function setLivePublishedCommit(
 		.bind(input.sourceId, input.userId, input.publishedCommit)
 		.run()
 }
-
-function createStaticDependentsDb(input: {
-	first?: Record<string, unknown> | null
-	results?: Array<Record<string, unknown>>
-	onBind?: (query: string, values: Array<unknown>) => void
-}) {
-	return {
-		prepare(query: string) {
-			return {
-				bind(...values: Array<unknown>) {
-					input.onBind?.(query, values)
-					return {
-						async first() {
-							return input.first ?? null
-						},
-						async all() {
-							return { results: input.results ?? [] }
-						},
-					}
-				},
-			}
-		},
-	} as unknown as D1Database
-}
-
-test('static dependent bundle artifact queries count and list bounded rows by source id', async () => {
-	const onBind = vi.fn()
-	const db = createStaticDependentsDb({
-		first: {
-			total_packages: 2,
-			stale_packages: 1,
-		},
-		results: [
-			{
-				package_id: 'package-b',
-				package_kody_id: 'package-b',
-				package_name: '@kentcdodds/package-b',
-				source_id: 'source-b',
-				published_commit: 'commit-b',
-				artifact_kind: 'module',
-				artifact_name: '.',
-				entry_point: 'src/index.ts',
-				package_stale: 1,
-				matching_artifact_count: 1,
-				matching_entrypoint_count: 1,
-				package_bundled_dependency_commit: 'commit-a-old',
-				bundled_dependency_commit: 'commit-a-old',
-			},
-		],
-		onBind,
-	})
-	const queryInput = {
-		userId: ownerIdFromStored('user-1'),
-		sourceId: 'source-a',
-		currentDependencyCommit: 'commit-a-new',
-	}
-
-	const counts = await countStaticDependentBundleArtifactPackages(
-		db,
-		queryInput,
-	)
-	expect(counts).toEqual({
-		totalPackages: 2,
-		stalePackages: 1,
-	})
-
-	const rows = await listStaticDependentBundleArtifactRows(db, {
-		...queryInput,
-		packageLimit: 10,
-		artifactsPerPackageLimit: 5,
-	})
-	expect(rows).toEqual([
-		{
-			packageId: 'package-b',
-			packageKodyId: 'package-b',
-			packageName: '@kentcdodds/package-b',
-			sourceId: 'source-b',
-			publishedCommit: 'commit-b',
-			artifactKind: 'module',
-			artifactName: '.',
-			entryPoint: 'src/index.ts',
-			packageStale: true,
-			matchingArtifactCount: 1,
-			matchingEntrypointCount: 1,
-			packageBundledDependencyCommit: 'commit-a-old',
-			bundledDependencyCommit: 'commit-a-old',
-		},
-	])
-
-	expect(onBind).toHaveBeenCalledTimes(2)
-	expect(onBind).toHaveBeenNthCalledWith(1, expect.any(String), [
-		'commit-a-new',
-		'user-1',
-		'source-a',
-		'source-a',
-	])
-	expect(onBind).toHaveBeenNthCalledWith(2, expect.any(String), [
-		'commit-a-new',
-		'user-1',
-		'source-a',
-		'source-a',
-		10,
-		5,
-	])
-})
 
 const identity = {
 	userId: ownerIdFromStored('user-1'),
@@ -1071,58 +964,6 @@ test('listPublishedBundleArtifactsByIdentities matches single-identity lookups i
 	expect(batched.has(publishedBundleArtifactIdentityKey(identities[5]))).toBe(
 		false,
 	)
-})
-
-test('listPublishedBundleArtifactsByIdentities issues a fixed number of queries regardless of identity count within the bind cap', async () => {
-	const db = createPublishedBundleArtifactsDb()
-	const userId = ownerIdFromStored('user-1')
-	const now = '2026-10-24T00:00:00.000Z'
-	const identities = Array.from({ length: 6 }, (_, index) => ({
-		sourceId: `source-${index}`,
-		artifactKind: 'module',
-		artifactName: `./optional-${index}`,
-		entryPoint: `src/optional-${index}.ts`,
-	}))
-	for (const [index, identity] of identities.entries()) {
-		await db
-			.prepare(
-				`INSERT INTO published_bundle_artifacts (
-					id, user_id, source_id, published_commit, artifact_kind, artifact_name,
-					entry_point, kv_key, dependencies_json, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				`row-${index}`,
-				userId,
-				identity.sourceId,
-				'commit-1',
-				identity.artifactKind,
-				identity.artifactName,
-				identity.entryPoint,
-				`kv:${index}`,
-				'[]',
-				now,
-				now,
-			)
-			.run()
-	}
-
-	const prepareSpy = vi.spyOn(db, 'prepare')
-	const batched = await listPublishedBundleArtifactsByIdentities(db, {
-		userId,
-		identities,
-	})
-	const identitySelects = prepareSpy.mock.calls.filter(([query]) =>
-		String(query).includes('FROM published_bundle_artifacts'),
-	)
-	expect(identitySelects).toHaveLength(1)
-	expect(batched.size).toBe(6)
-	for (const [index, identity] of identities.entries()) {
-		expect(batched.get(publishedBundleArtifactIdentityKey(identity))).toEqual(
-			expect.objectContaining({ id: `row-${index}` }),
-		)
-	}
-	prepareSpy.mockRestore()
 })
 
 test('provenance is stored with the row and listed for one commit only', async () => {

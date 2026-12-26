@@ -130,23 +130,6 @@ test('protected package approval URL directs owners to merge requests', async ()
 	expect(html).toContain('# Gmail drafts')
 })
 
-test('unlocked approve-publish SSR offers Publish HEAD', async () => {
-	const html = await renderToString(
-		jsx(AccountPackageApprovePublishRoute, {
-			payload: {
-				...loaderData,
-				package: { ...loaderData.package, lockedAt: null },
-			},
-			username: 'kodykoala',
-			kodyId: 'gmail-drafts',
-		}),
-		approvePublishHref,
-	)
-
-	expect(html).toContain('Publish HEAD')
-	expect(html).toContain('data-testid="approve-package-publish"')
-})
-
 test('an unpublished commit pin is labeled as a pinned commit, not HEAD', async () => {
 	const html = await renderToString(
 		jsx(AccountPackageApprovePublishRoute, {
@@ -230,6 +213,7 @@ test('approve-publish holds Publish HEAD while checks run for an unlocked commit
 		approvePublishHref,
 	)
 	expect(html).toContain('data-testid="approve-publish-checks-running"')
+	expect(html).toContain('Publish HEAD')
 	const actionIndex = html.indexOf('data-testid="approve-package-publish"')
 	const publish = html.slice(html.lastIndexOf('<button', actionIndex))
 	expect(publish.slice(0, publish.indexOf('>'))).toContain('disabled')

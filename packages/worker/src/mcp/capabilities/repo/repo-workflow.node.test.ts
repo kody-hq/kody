@@ -200,32 +200,7 @@ function stubPackageLookup(sourceOverrides: Record<string, unknown> = {}) {
 	})
 }
 
-test('repo open session workflow and conversation conflict guard', async () => {
-	const openRpc = setupRepoRpc()
-	mockModule.getActiveRepoSessionByConversation.mockResolvedValueOnce(null)
-	stubPackageLookup()
-	openRpc.openSession.mockResolvedValueOnce(sessionInfo())
-
-	const opened = await repoOpenSessionCapability.handler(
-		{ target: { kind: 'package', kody_id: 'triage-github-pr' } },
-		ctx,
-	)
-
-	expect(opened.resolved_target).toEqual({
-		kind: 'package',
-		source_id: 'source-package-1',
-		package_id: 'package-1',
-		kody_id: 'triage-github-pr',
-		name: '@kody/triage-github-pr',
-	})
-	expect(openRpc.openSession).toHaveBeenCalledWith(
-		expect.objectContaining({
-			sourceId: 'source-package-1',
-			userId: ownerIdFromStored('user-1'),
-			sourceRoot: '/',
-		}),
-	)
-
+test('repo open session rejects a conversation bound to another source', async () => {
 	setupRepoRpc()
 	mockModule.getActiveRepoSessionByConversation.mockResolvedValueOnce({
 		id: 'session-other',

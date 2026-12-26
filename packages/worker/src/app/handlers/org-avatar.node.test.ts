@@ -19,11 +19,8 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 		mocks.loadOrgBindingForSlug(...args),
 }))
 
-vi.mock('#worker/orgs/org-avatar.ts', () => ({
-	parseOrgAvatarCacheKey: (avatarKey: string) => {
-		const match = /^org-avatars\/[^/]+\/([^/]+)$/.exec(avatarKey)
-		return match?.[1] ?? null
-	},
+vi.mock(import('#worker/orgs/org-avatar.ts'), async (importOriginal) => ({
+	...(await importOriginal()),
 	getOrgAvatarObject: (...args: Array<unknown>) =>
 		mocks.getOrgAvatarObject(...args),
 }))
