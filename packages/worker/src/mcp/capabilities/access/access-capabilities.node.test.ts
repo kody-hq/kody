@@ -4,6 +4,8 @@ import { compileAccessForRequest } from '#worker/authorization/access-compile.ts
 import { LivePersonRequiredError } from '#worker/authorization/authorize.ts'
 import { orgEpochFromRow } from '#worker/mcp-auth-cache.ts'
 import {
+	acceptMembershipInvite,
+	getInviteById,
 	softDeleteGrant,
 	updatePendingInvite,
 	upsertGrant,
@@ -544,6 +546,27 @@ test('accepting a membership invite applies its updated role, teams, and live st
 	await softDeleteGrant({ db, orgId: org.id, grantId: authority.id, audit })
 	await expect(accept()).rejects.toThrow(/staged grant authorizer/)
 	await authorizeGrantor()
+	const pending = await getInviteById({
+		db,
+		orgId: org.id,
+		inviteId: invited.invite.id,
+	})
+	const orgEpoch = await db
+		.prepare(`SELECT access_epoch FROM orgs WHERE id = ?`)
+		.bind(org.id)
+		.first<{ access_epoch: number }>()
+	expect(pending?.status).toBe('pending')
+	await expect(
+		acceptMembershipInvite({
+			db,
+			invite: pending!,
+			userId: guestId,
+			accessEpoch: orgEpoch!.access_epoch,
+			authorityExpiresAt: '2000-01-01T00:00:00.000Z',
+			grants: [],
+			audit,
+		}),
+	).rejects.toThrow('This invite or its access changed.')
 	await db
 		.prepare(
 			`CREATE TRIGGER fail_grant BEFORE INSERT ON grant_permissions

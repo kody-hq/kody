@@ -429,6 +429,45 @@ test('account write lease repair export redacts the foreign party for both persp
 	])
 })
 
+test('invite export redacts foreign grant authorizers but keeps staged access', async () => {
+	const { sqlite, db } = createMigratedDb()
+	insertTestUser(sqlite, {
+		id: 1,
+		username: 'inviter',
+		stableUserId: ownerIdFromStored('user-inviter'),
+	})
+	const grants = [
+		{
+			id: 'package-grant',
+			resourceType: 'package',
+			resourceId: 'package-id',
+			permissions: ['package:read'],
+			authorizedByUserId: 'user-editor',
+		},
+		{
+			id: 'org-grant',
+			resourceType: 'org',
+			resourceId: null,
+			permissions: ['org:read'],
+			authorizedByUserId: 'user-inviter',
+		},
+	]
+	sqlite
+		.prepare(`INSERT INTO invites
+		(id, org_id, kind, token_hash, status, invited_by_user_id, invitee_email, expires_at, created_at,
+		 role_authorized_by_user_id, staged_grants_json)
+		VALUES ('invite', 'org-id', 'membership', 'token', 'pending', 'user-inviter', 'guest@example.com',
+		 '2026-07-12', '2026-07-05', 'user-editor', ?)`)
+		.run(JSON.stringify(grants))
+	const exported = await exportFor({ APP_DB: db } as Env, 1, 'user-inviter')
+	const [row] = d1Table(exported, 'invites').rows
+	expect(row?.role_authorized_by_user_id).toBe('[redacted]')
+	expect(JSON.parse(String(row?.staged_grants_json))).toEqual([
+		{ ...grants[0], authorizedByUserId: '[redacted]' },
+		grants[1],
+	])
+})
+
 test('visitor attribution export keeps the owner-paid sentinel and redacts foreign payers', async () => {
 	const { sqlite, db } = createMigratedDbWithUser()
 	sqlite.exec(`

@@ -315,7 +315,7 @@ async function assertInviterStillValid(
 		) {
 			throw noLongerAllowed()
 		}
-		return
+		return access.validUntil
 	}
 	// A grant invite stays valid only while its inviter could still make it:
 	// they hold the permission that manages access to that resource today.
@@ -396,6 +396,7 @@ async function assertStagedGrantAuthority(
 			'This invite is no longer valid because a staged grant authorizer can no longer grant this access.',
 		)
 	}
+	return access.validUntil
 }
 
 /**
@@ -577,7 +578,23 @@ async function acceptStoredInvite(input: {
 			'This invite is no longer valid because the organization is not active.',
 		)
 	}
-	await assertInviterStillValid(input.env, input.db, invite)
+	let authorityExpiresAt =
+		(await assertInviterStillValid(input.env, input.db, invite)) ?? null
+	const checkStagedAuthority = async (
+		target: GrantInviteTarget,
+		authorizer: string,
+		permissions: ReadonlyArray<OrgPermission>,
+	) => {
+		const expiry = await assertStagedGrantAuthority(
+			input.db,
+			invite,
+			target,
+			authorizer,
+			permissions,
+		)
+		if (expiry && (!authorityExpiresAt || expiry < authorityExpiresAt))
+			authorityExpiresAt = expiry
+	}
 	if (
 		invite.resourceType === 'chat' ||
 		invite.permissions?.some(isChatPermission)
@@ -627,9 +644,7 @@ async function acceptStoredInvite(input: {
 						(permission) => !isChatPermission(permission),
 					)
 					if (nonChatPermissions.length === 0) continue
-					await assertStagedGrantAuthority(
-						input.db,
-						invite,
+					await checkStagedAuthority(
 						target,
 						authorizedByUserId,
 						nonChatPermissions,
@@ -641,13 +656,7 @@ async function acceptStoredInvite(input: {
 					continue
 				}
 			}
-			await assertStagedGrantAuthority(
-				input.db,
-				invite,
-				target,
-				authorizedByUserId,
-				permissions,
-			)
+			await checkStagedAuthority(target, authorizedByUserId, permissions)
 			stagedGrants.push({ grant, target })
 		}
 	}
@@ -672,6 +681,7 @@ async function acceptStoredInvite(input: {
 			invite,
 			userId: input.acceptedByUserId,
 			accessEpoch: org.access_epoch,
+			authorityExpiresAt,
 			grants: stagedGrants.map(({ grant, target }) => ({
 				...target,
 				preset: grant.preset ?? null,

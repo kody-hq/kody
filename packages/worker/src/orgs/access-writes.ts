@@ -1394,6 +1394,7 @@ export async function acceptMembershipInvite(input: {
 	invite: StoredInvite
 	userId: string
 	accessEpoch: number
+	authorityExpiresAt: string | null
 	grants: ReadonlyArray<
 		Omit<Parameters<typeof planGrantUpsert>[0], 'db' | 'orgId' | 'subject'>
 	>
@@ -1434,7 +1435,9 @@ export async function acceptMembershipInvite(input: {
 		.prepare(
 			`UPDATE invites
 		 SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
-		 WHERE id = ? AND status IN ${inviteDecisionGuard} AND expires_at > ?
+		 WHERE id = ? AND status IN ${inviteDecisionGuard}
+		   AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		   AND (? IS NULL OR ? > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 		   AND role IS ? AND role_authorized_by_user_id IS ?
 		   AND json(COALESCE(team_ids_json, '[]')) = ?
 		   AND json(COALESCE(staged_grants_json, '[]')) = ?
@@ -1445,7 +1448,8 @@ export async function acceptMembershipInvite(input: {
 			userId,
 			now,
 			invite.id,
-			now,
+			input.authorityExpiresAt,
+			input.authorityExpiresAt,
 			invite.role,
 			invite.roleAuthorizedByUserId,
 			JSON.stringify(invite.teamIds),
