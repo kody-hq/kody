@@ -246,6 +246,32 @@ test('lists Keys, OAuth integrations, and MCP servers as one shape', async () =>
 	expect(byName.linear?.placement).toBeNull()
 })
 
+test('the credential list identifies built-in registrations independently of the provider', async () => {
+	const t = await setup()
+	t.sqlite.exec(`INSERT INTO platform_oauth_apps
+		(slug,provider,client_id,token_url,authorize_url,flow)
+		VALUES ('studio-cloud','github','example-id','https://example.com/token','https://example.com/auth','pkce')`)
+	t.sqlite
+		.prepare(`INSERT INTO user_integrations
+		(id,user_id,name,platform_app_slug,access_token_encrypted,connected_at)
+		VALUES ('i-studio',?,'studio','studio-cloud','ct',?)`)
+		.run(t.acmeId, now)
+	const items = await listCredentialsForViewer({
+		env: t.env,
+		request: t.requestAs(t.bea, 'owner'),
+	})
+	expect(items.find((item) => item.name === 'github')).not.toHaveProperty(
+		'platformAppSlug',
+	)
+	expect(items.find((item) => item.name === 'studio')).toMatchObject({
+		kind: 'oauth',
+		scope: 'org',
+		provider: 'github',
+		platformAppSlug: 'studio-cloud',
+	})
+	expect(JSON.stringify(items)).not.toContain('example-id')
+})
+
 test('listCredentialsForViewer preserves non-null fill placement on Keys and OAuth', async () => {
 	const t = await setup()
 	t.sqlite

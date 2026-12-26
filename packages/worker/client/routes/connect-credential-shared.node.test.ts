@@ -114,7 +114,7 @@ test.each([
 			'kind=mcp&name=lists&url=https://example.org/mcp&private=omit&' + extra,
 		)
 		const link = new URL(
-			credentialCreateHandoffHref({ kind: 'mcp', search, orgSlug: 'test' }),
+			credentialCreateHandoffHref({ kind: 'mcp', search, orgSlug: 'test' })!,
 			'https://example.org',
 		)
 		for (const key of ['listing', 'name', 'url']) {
@@ -138,18 +138,58 @@ test('a new built-in account for a package uses a free name without changing exp
 					{ kind: 'oauth', name: 'mail-2', scope: 'org' },
 					{ kind: 'mcp', name: 'mail-3', scope: 'org' },
 				],
-			}),
+			})!,
 			'https://kody.example',
 		).searchParams
 	expect(Object.fromEntries(handoff('&forPackage=brief&need=inbox'))).toEqual({
 		kind: 'oauth',
-		provider: 'mail-3',
+		provider: 'mail-4',
 		platform: 'mail-platform',
 		org: 'workshop',
 		forPackage: 'brief',
 		need: 'inbox',
 	})
 	expect(handoff('').get('provider')).toBe('mail')
+})
+
+test('the package handoff waits for saved names and only reuses the named built-in in this workspace', () => {
+	const input = {
+		kind: 'oauth' as const,
+		orgSlug: 'workshop',
+		search: new URLSearchParams(
+			'provider=mail&platform=mail-platform&forPackage=brief&need=inbox',
+		),
+	}
+	expect(credentialCreateHandoffHref(input)).toBeNull()
+	const saved = {
+		kind: 'oauth' as const,
+		scope: 'org' as const,
+		name: 'mail',
+		platformAppSlug: 'mail-platform',
+	}
+	const provider = (
+		credentials: NonNullable<
+			Parameters<typeof credentialCreateHandoffHref>[0]['credentials']
+		>,
+	) =>
+		new URL(
+			credentialCreateHandoffHref({ ...input, credentials })!,
+			'https://kody.example',
+		).searchParams.get('provider')
+	expect(provider([])).toBe('mail')
+	expect(provider([saved])).toBe('mail')
+	expect(provider([{ ...saved, platformAppSlug: 'mail-admin' }])).toBe('mail-2')
+	expect(provider([{ ...saved, kind: 'mcp' }])).toBe('mail-2')
+	expect(
+		provider([{ ...saved, scope: 'personal', platformAppSlug: 'other' }]),
+	).toBe('mail')
+	expect(
+		provider([
+			{ ...saved, name: 'mail-work' },
+			{ ...saved, platformAppSlug: 'other' },
+		]),
+	).toBe('mail-2')
+	expect(input.search.get('provider')).toBe('mail')
 })
 
 test('the Key form starts from the link and saves an org Key', () => {

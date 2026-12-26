@@ -366,6 +366,38 @@ function createCallbackClient() {
 	}
 }
 
+test('hosted identity comes from server settings even before discovery finishes', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	const custom = await mockModule.getMcpServerSettingById({
+		env,
+		userId: user.request.org.id,
+		id: 'server-1',
+	})
+	if (!custom) throw new Error('Missing test setting')
+	mockModule.listMcpServerSettings.mockResolvedValueOnce([
+		custom,
+		{ ...custom, id: 'alias', name: 'linear-2', provider: 'linear' },
+	])
+	const { servers } = await loadAccountMcpServersData({
+		env,
+		user,
+		includeStatus: false,
+		packageOptions: {},
+	})
+	expect(servers[0]).not.toHaveProperty('provider')
+	expect(servers[1]).toMatchObject({
+		name: 'linear-2',
+		provider: 'linear',
+		url: custom.url,
+	})
+})
+
 test('the MCP Servers page only reads the package named by an approval link', async () => {
 	const { loadAccountMcpServersData } =
 		await import('#app/account-mcp-servers-data.ts')

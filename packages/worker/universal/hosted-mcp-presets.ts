@@ -50,6 +50,7 @@ export function resolveHostedMcpSetup(
 		id: string
 		name: string
 		url: string
+		provider?: string
 		oauthScopes?: { requested: Array<string> }
 	}>,
 ) {
@@ -61,13 +62,13 @@ export function resolveHostedMcpSetup(
 			preset.revision !== prefill.listingRevision)
 	)
 		return undefined
-	// An older connection at the same address might have a much wider grant.
-	// An unknown request must never count as a match for a limited listing.
+	// Only a stored directory identity proves this is a reviewed connection.
+	// A custom server at the same address cannot satisfy a package need.
 	const existing = servers.find(
 		(item) =>
 			item.url === preset.url &&
-			(!preset.oauthScopes ||
-				item.oauthScopes?.requested.join(' ') === preset.oauthScopes.join(' ')),
+			item.provider === preset.name &&
+			item.oauthScopes?.requested.join(' ') === preset.oauthScopes?.join(' '),
 	)
 	const nameTaken =
 		!existing && servers.some((item) => item.name === preset.name)

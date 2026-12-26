@@ -157,7 +157,14 @@ test('only a reviewed server carries the directory provider for package matching
 		userId: 'workshop',
 		id: 'local-alias',
 	})
-	expect(row).toBeTruthy()
+	expect(row?.provider).toBe('studio')
+	expect(
+		await getMcpServerSettingRowById({
+			db,
+			userId: 'workshop',
+			id: 'studio',
+		}),
+	).not.toHaveProperty('provider')
 	expect(
 		await updateMcpServerSettingRow({
 			db,

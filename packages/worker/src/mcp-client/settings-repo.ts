@@ -14,7 +14,7 @@ import {
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const selectColumns =
-	'id, user_id, name, url, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
+	'id, user_id, name, url, provider, enabled, created_at, updated_at, logo_key, logo_content_type, logo_source, favicon_source_host, usage_mode, allowed_packages_json, last_error'
 
 export async function listMcpServerSettingRows(input: {
 	db: D1Database
@@ -258,6 +258,9 @@ function mapMcpServerSettingRow(
 		user_id: String(row['user_id']),
 		name: String(row['name']),
 		url: String(row['url']),
+		...(typeof row['provider'] === 'string'
+			? { provider: row['provider'] }
+			: {}),
 		enabled: Boolean(Number(row['enabled'])),
 		created_at: String(row['created_at']),
 		updated_at: String(row['updated_at']),

@@ -14,6 +14,7 @@ import {
 	parseCredentialHostsInput,
 } from '#universal/credential-host-input.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { nextSuggestedConnectionName } from '#universal/oauth-connect.ts'
 import { routes } from '#universal/routes.ts'
 
@@ -121,7 +122,7 @@ export function credentialCreateHandoffHref(input: {
 	search: URLSearchParams
 	orgSlug: string
 	credentials?: ReadonlyArray<
-		Pick<CredentialListItem, 'kind' | 'name' | 'scope'>
+		Pick<CredentialListItem, 'kind' | 'name' | 'scope' | 'platformAppSlug'>
 	>
 }) {
 	switch (input.kind) {
@@ -130,17 +131,35 @@ export function credentialCreateHandoffHref(input: {
 			// Only a new connection for a package need has an implicit name.
 			// An explicit reconnect must still open the named account.
 			const provider = params.get('provider')
+			const platform = params.get('platform')
 			if (
 				provider &&
-				params.get('platform') &&
+				platform &&
 				params.get('forPackage') &&
-				params.get('need') &&
-				input.credentials
+				params.get('need')
 			) {
-				const names = input.credentials
-					.filter((item) => item.kind === 'oauth' && item.scope === 'org')
-					.map((item) => item.name)
-				params.set('provider', nextSuggestedConnectionName(provider, names))
+				// An unknown list cannot establish that a suggested name is free.
+				if (!input.credentials) return null
+				const connections = input.credentials.filter(
+					(item) =>
+						item.scope === 'org' &&
+						(item.kind === 'oauth' || item.kind === 'mcp'),
+				)
+				const key = normalizeProviderKey(provider)
+				const matching = connections.find(
+					(item) =>
+						item.kind === 'oauth' &&
+						normalizeProviderKey(item.name) === key &&
+						item.platformAppSlug === platform,
+				)
+				params.set(
+					'provider',
+					matching?.name ??
+						nextSuggestedConnectionName(
+							provider,
+							connections.map((item) => item.name),
+						),
+				)
 			}
 			params.set('org', input.orgSlug)
 			const query = params.toString()

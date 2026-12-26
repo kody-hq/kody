@@ -106,6 +106,7 @@ export function resolveMcpServerOAuthClientUrls(input: {
 function toMetadata(row: McpServerSettingRow): McpServerSettingMetadata {
 	return {
 		id: row.id,
+		...(row.provider ? { provider: row.provider } : {}),
 		name: row.name,
 		url: row.url,
 		enabled: row.enabled,
@@ -358,6 +359,7 @@ export async function addMcpServer(input: {
 	return {
 		setting: toMetadata({
 			...row,
+			provider: input.hostedProvider,
 			last_error: lastErrorJson,
 		}),
 		connection,

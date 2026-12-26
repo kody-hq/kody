@@ -97,6 +97,7 @@ export async function loadAccountMcpServersData(input: {
 						oauthClientMetadataUrl: oauth.clientMetadataUrl,
 					}),
 					state: server?.state ?? 'unknown',
+					...(setting.provider ? { provider: setting.provider } : {}),
 					autoLogoPath: buildMcpServerAutoLogoPath(setting),
 					oauthClientId: server?.oauthClientId ?? null,
 				},

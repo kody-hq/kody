@@ -813,6 +813,13 @@ function renderKindBody(input: {
 		case 'handoff': {
 			const kind = input.kind === 'oauth' ? 'oauth' : 'mcp'
 			const provider = input.search.get('provider')?.trim()
+			const href = credentialCreateHandoffHref({
+				kind,
+				credentials: input.credentials,
+				search: input.search,
+				orgSlug: input.orgSlug,
+			})
+			if (!href) return <p role="status">Checking saved connections…</p>
 			return (
 				<section css={cardCss} data-testid="connect-credential-handoff">
 					<p css={{ margin: 0 }}>
@@ -824,12 +831,7 @@ function renderKindBody(input: {
 					</p>
 
 					<Button
-						href={credentialCreateHandoffHref({
-							kind,
-							credentials: input.credentials,
-							search: input.search,
-							orgSlug: input.orgSlug,
-						})}
+						href={href}
 						variant="primary"
 						size="md"
 						mobileFullWidth

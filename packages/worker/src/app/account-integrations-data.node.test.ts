@@ -328,7 +328,8 @@ test('a package need opens the published OAuth app for its provider through the 
 			kind: 'oauth',
 			orgSlug: 'user',
 			search: required,
-		}),
+			credentials: [],
+		})!,
 		'https://kody.codes',
 	)
 	expect(handoff.pathname).toBe('/connect/oauth')
