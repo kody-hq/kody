@@ -1,5 +1,4 @@
-import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { checkRateLimitPair } from '#worker/rate-limit.ts'
 import type { PlanName } from '#universal/plans.ts'
 import { getCachedUserPlan } from '#worker/entitlements/service.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
@@ -57,8 +56,8 @@ export function searchDailyRateLimitKey(userId: string) {
 /**
  * Consume burst + daily search slots for a signed-in user before paid AI
  * (embeddings / Jev). No-ops when `userId` is null (nothing to attribute).
- * If the daily window rejects after burst was consumed, the burst slot is
- * refunded so a day-cap trip does not also spend the minute budget.
+ * A search takes a slot from both windows or from neither, so a day-cap trip
+ * does not also spend the minute budget.
  * Returns the plan the ceilings were resolved against (`free` without a
  * user) so callers do not look it up again.
  */
@@ -76,36 +75,27 @@ export async function consumeSearchRateLimit(input: {
 		email: input.email,
 	})
 	const limits = searchRateLimitByPlan[plan]
-	const burstKey = searchBurstRateLimitKey(input.userId)
-	const dailyKey = searchDailyRateLimitKey(input.userId)
+	const burst = {
+		key: searchBurstRateLimitKey(input.userId),
+		...limits.burst,
+	}
+	const daily = {
+		key: searchDailyRateLimitKey(input.userId),
+		...limits.daily,
+	}
 
 	// The slot is a check-and-record the primary row decides, so it runs there
 	// even when the search reads a replica.
-	return await runOnD1Primary(async () => {
-		const burst = await checkRateLimit(input.db, burstKey, limits.burst)
-		if (!burst.allowed) {
-			throw new SearchRateLimitError({
-				window: 'burst',
-				retryAfterSeconds:
-					burst.retryAfterSeconds ?? limits.burst.windowSeconds,
-				limit: limits.burst.maxRequests,
-				plan,
-			})
-		}
-
-		const daily = await checkRateLimit(input.db, dailyKey, limits.daily)
-		if (!daily.allowed) {
-			await releaseRateLimit(input.db, burstKey).catch((error: unknown) =>
-				reportHandledError('consume-search-rate-limit-release-burst', error),
-			)
-			throw new SearchRateLimitError({
-				window: 'day',
-				retryAfterSeconds:
-					daily.retryAfterSeconds ?? limits.daily.windowSeconds,
-				limit: limits.daily.maxRequests,
-				plan,
-			})
-		}
-		return plan
-	})
+	const refused = await runOnD1Primary(() =>
+		checkRateLimitPair(input.db, burst, daily),
+	)
+	if (refused) {
+		throw new SearchRateLimitError({
+			window: refused === burst ? 'burst' : 'day',
+			retryAfterSeconds: refused.windowSeconds,
+			limit: refused.maxRequests,
+			plan,
+		})
+	}
+	return plan
 }
