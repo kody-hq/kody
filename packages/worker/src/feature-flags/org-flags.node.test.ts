@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { runInFeatureFlagExecution } from './execution-scope.ts'
 import {
 	evaluateRepoFeatureFlag,
 	setFeatureFlagRepoOverride,
@@ -12,6 +14,7 @@ import {
 	clearFeatureFlagOrgOverride,
 	enabledPeopleForFeature,
 	evaluateFeatureFlag,
+	evaluateFeatureFlagForPerson,
 	getFeatureFlagEvaluationsForUser,
 	listFeatureFlagsForAdmin,
 	setFeatureFlagGlobalState,
@@ -24,7 +27,8 @@ const createdAt = '2026-10-20T00:00:00.000Z'
 async function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = createD1FromSqlite(sqlite)
+	const queries: Array<string> = []
+	const db = createD1FromSqlite(sqlite, { queries })
 
 	async function insertUser(username: string, experimentsOptIn = false) {
 		const stableUserId = testStableUserIdFromEmail(`${username}@example.com`)
@@ -71,7 +75,7 @@ async function setup() {
 	}
 
 	const admin = await insertUser('flag-admin')
-	return { sqlite, db, insertUser, insertTeamOrg, addMember, admin }
+	return { sqlite, db, queries, insertUser, insertTeamOrg, addMember, admin }
 }
 
 test('delivery honors the same experimental, rollout, membership and override rules as an interactive read', async () => {
@@ -483,4 +487,212 @@ test('admin list shows audited org rows; clearing leaves user overrides untouche
 			enabled: true,
 		}),
 	])
+})
+
+test('looking a person up by stable id decides every flag state as the numeric id does', async () => {
+	const { sqlite, db, insertUser, insertTeamOrg, addMember, admin } =
+		await setup()
+	const plain = await insertUser('plain')
+	const optedIn = await insertUser('opted-in', true)
+	const outsider = await insertUser('outsider')
+	const forcedOn = await insertUser('forced-on')
+	const forcedOff = await insertUser('forced-off', true)
+	const suspended = await insertUser('suspended', true)
+	const deleting = await insertUser('deleting', true)
+	const people = {
+		plain,
+		optedIn,
+		outsider,
+		forcedOn,
+		forcedOff,
+		suspended,
+		deleting,
+	}
+	for (const column of ['suspended_at', 'deleting_at'] as const) {
+		sqlite
+			.prepare(`UPDATE users SET ${column} = ? WHERE id = ?`)
+			.run(createdAt, (column === 'suspended_at' ? suspended : deleting).id)
+	}
+	const on = insertTeamOrg('org-on', 'org-on')
+	const off = insertTeamOrg('org-off', 'org-off')
+	for (const person of Object.values(people)) {
+		if (person === outsider) continue
+		addMember(on.orgId, person.stableUserId)
+		addMember(off.orgId, person.stableUserId)
+	}
+	// `mcp-tasks` is opt-in only: a global off is a kill switch over personal
+	// overrides. For `execution-contexts` a personal override still wins.
+	const keys = ['execution-contexts', 'mcp-tasks'] as const
+	for (const key of keys) {
+		for (const [orgId, enabled] of [
+			[on.orgId, true],
+			[off.orgId, false],
+			[plain.stableUserId, true],
+		] as const) {
+			await setFeatureFlagOrgOverride(db, {
+				key,
+				orgId,
+				enabled,
+				updatedByStableUserId: null,
+			})
+		}
+		for (const [person, enabled] of [
+			[forcedOn, true],
+			[forcedOff, false],
+		] as const) {
+			await setFeatureFlagUserOverride(db, {
+				key,
+				userId: person.id,
+				enabled,
+				updatedBy: admin.id,
+			})
+		}
+	}
+
+	const compareEveryone = async (state: string) => {
+		for (const key of keys) {
+			for (const [name, person] of Object.entries(people)) {
+				for (const org of [
+					null,
+					on,
+					off,
+					{ orgId: plain.stableUserId },
+					{ orgId: 'org-missing' },
+				]) {
+					const at = `${key} ${state} ${name} ${org?.orgId}`
+					expect({
+						at,
+						...(await evaluateFeatureFlagForPerson(
+							db,
+							key,
+							person.stableUserId,
+							org,
+						)),
+					}).toEqual({
+						at,
+						...(await evaluateFeatureFlag(db, key, person.id, org)),
+					})
+				}
+			}
+		}
+	}
+	await compareEveryone('no global row')
+	for (const audience of ['everyone', 'experiments_opt_in']) {
+		for (const enabled of [true, false]) {
+			for (const key of keys) {
+				await setFeatureFlagGlobalState(db, {
+					key,
+					enabled,
+					rolloutPercent: null,
+					audience,
+					updatedBy: admin.id,
+				})
+			}
+			await compareEveryone(`${audience} ${enabled}`)
+		}
+	}
+})
+
+test('a rollout picks the same people by stable id as by numeric id', async () => {
+	const { db, insertUser, admin } = await setup()
+	await setFeatureFlagGlobalState(db, {
+		key: 'execution-contexts',
+		enabled: true,
+		rolloutPercent: 50,
+		audience: 'everyone',
+		updatedBy: admin.id,
+	})
+	const byNumericId: Array<boolean> = []
+	const byStableId: Array<boolean> = []
+	for (let index = 0; index < 40; index += 1) {
+		const person = await insertUser(`rollout-${index}`)
+		byNumericId.push(
+			(await evaluateFeatureFlag(db, 'execution-contexts', person.id)).enabled,
+		)
+		byStableId.push(
+			await isExecutionContextsEnabledFor(db, person.stableUserId, null),
+		)
+	}
+	expect(new Set(byNumericId)).toEqual(new Set([true, false]))
+	expect(byStableId).toEqual(byNumericId)
+})
+
+test('execution contexts are off for a missing person and a failed read, even when on for everyone', async () => {
+	const { sqlite, db, insertUser, admin } = await setup()
+	const person = await insertUser('person')
+	await setFeatureFlagGlobalState(db, {
+		key: 'execution-contexts',
+		enabled: true,
+		rolloutPercent: null,
+		audience: 'everyone',
+		updatedBy: admin.id,
+	})
+	const enabled = (stableUserId: string, database = db) =>
+		isExecutionContextsEnabledFor(database, stableUserId, 'org-alpha')
+
+	expect(await enabled('nobody')).toBe(false)
+	const failing = {
+		prepare: db.prepare,
+		batch: async () => {
+			throw new Error('D1 is down')
+		},
+	} as unknown as D1Database
+	expect(await enabled(person.stableUserId, failing)).toBe(false)
+
+	// One execution id reuses other flag reads; a deletion still shows.
+	const duringRun = () =>
+		runInFeatureFlagExecution('person-deleted-mid-run', () =>
+			enabled(person.stableUserId),
+		)
+	expect(await duringRun()).toBe(true)
+	sqlite
+		.prepare('UPDATE users SET deleted_at = ? WHERE id = ?')
+		.run(createdAt, person.id)
+	expect(await duringRun()).toBe(false)
+})
+
+test('the execution-contexts check is one round trip of indexed lookups', async () => {
+	const { sqlite, db, queries, insertUser, insertTeamOrg, addMember } =
+		await setup()
+	const person = await insertUser('person')
+	const { orgId } = insertTeamOrg('org-alpha', 'alpha')
+	addMember(orgId, person.stableUserId)
+	await setFeatureFlagOrgOverride(db, {
+		key: 'execution-contexts',
+		orgId,
+		enabled: true,
+		updatedByStableUserId: null,
+	})
+	queries.length = 0
+	const batches: Array<number> = []
+	// Any read outside the batch would be a second wait, so none is offered.
+	const batchOnly = {
+		prepare: (sql: string) => ({
+			bind: (...values: Array<unknown>) => ({
+				batched: db.prepare(sql).bind(...values),
+			}),
+		}),
+		batch: (statements: Array<{ batched: D1PreparedStatement }>) => {
+			batches.push(statements.length)
+			return db.batch(statements.map((statement) => statement.batched))
+		},
+	} as unknown as D1Database
+	expect(
+		await isExecutionContextsEnabledFor(batchOnly, person.stableUserId, orgId),
+	).toBe(true)
+	expect(batches).toEqual([4])
+
+	const plans = queries.map((query) =>
+		sqlite
+			.prepare(`EXPLAIN QUERY PLAN ${query}`)
+			.all(...Array.from(query.matchAll(/\?/g), () => ''))
+			.map((row) => String(row['detail'])),
+	)
+	for (const detail of plans.flat()) expect(detail).not.toMatch(/^SCAN/)
+	const personLookups = plans.filter((plan) =>
+		plan.some((detail) =>
+			detail.includes('idx_users_stable_user_id (stable_user_id=?)'),
+		),
+	)
+	expect(personLookups).toHaveLength(3)
 })

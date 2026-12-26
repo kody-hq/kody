@@ -333,18 +333,21 @@ export type FeatureFlagOrgContext = { orgId: string } | null
 
 function orgOverrideStatement(
 	db: D1Database,
-	input: { userId: number; key?: FeatureFlagKey } & (
-		| { orgId: string }
-		| { orgSlug: string }
-	),
+	input: { key?: FeatureFlagKey } & (
+		| { userId: number }
+		| { stableUserId: string }
+	) &
+		({ orgId: string } | { orgSlug: string }),
 ) {
+	const byStableId = 'stableUserId' in input
+	const person = byStableId ? input.stableUserId : input.userId
 	const bySlug = 'orgSlug' in input
 	const org = bySlug ? input.orgSlug : input.orgId
 	return db
 		.prepare(
 			`SELECT f.flag_key, f.enabled
 			 FROM feature_flag_org_overrides f
-			 JOIN users u ON u.id = ?${andLiveDeletedAtSql('u')}
+			 JOIN users u ON ${byStableId ? 'u.stable_user_id' : 'u.id'} = ?${andLiveDeletedAtSql('u')}
 			 JOIN orgs o ON o.id = f.org_id${andActiveOrgSql('o')}
 			 WHERE ${bySlug ? 'o.slug' : 'f.org_id'} = ?${input.key ? ' AND f.flag_key = ?' : ''}
 			 AND (
@@ -356,7 +359,7 @@ function orgOverrideStatement(
 				)
 			 )`,
 		)
-		.bind(...(input.key ? [input.userId, org, input.key] : [input.userId, org]))
+		.bind(...(input.key ? [person, org, input.key] : [person, org]))
 }
 
 /**
@@ -384,19 +387,81 @@ export async function evaluateFeatureFlag(
 	)
 }
 
-async function readFeatureFlagEvaluation(
+/**
+ * {@link evaluateFeatureFlag} for a caller that holds only the person's
+ * stable id: the same rows in the same single batch, with the numeric id read
+ * alongside instead of in a round trip before it. Null means no live person,
+ * which is not the same as signed out: the global row may be on for everyone,
+ * so the caller decides. Never memoized, so a person deleted during a run is
+ * seen by the next check.
+ */
+export async function evaluateFeatureFlagForPerson(
 	db: D1Database,
 	key: FeatureFlagKey,
-	userId: number | null,
-	orgContext: FeatureFlagOrgContext,
-): Promise<FeatureFlagEvaluation> {
-	const globalStatement = db
+	stableUserId: string,
+	orgContext: FeatureFlagOrgContext = null,
+): Promise<FeatureFlagEvaluation | null> {
+	const [globalResult, overrideResult, personResult, orgResult] =
+		await db.batch([
+			globalFlagStatement(db, key),
+			db
+				.prepare(
+					`SELECT v.enabled
+					 FROM feature_flag_user_overrides v
+					 JOIN users u ON u.id = v.user_id${andLiveDeletedAtSql('u')}
+					 WHERE v.flag_key = ? AND u.stable_user_id = ?`,
+				)
+				.bind(key, stableUserId),
+			db
+				.prepare(
+					`SELECT id, experiments_opt_in FROM users
+					 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(stableUserId),
+			...(orgContext
+				? [
+						orgOverrideStatement(db, {
+							stableUserId,
+							orgId: orgContext.orgId,
+							key,
+						}),
+					]
+				: []),
+		])
+	const person = d1ResultRows<{ id: number; experiments_opt_in: number }>(
+		personResult as
+			| D1Result<{ id: number; experiments_opt_in: number }>
+			| undefined,
+	)[0]
+	if (!person) return null
+	return evaluateFlagResults({
+		key,
+		// Rollout buckets are keyed by the numeric id everywhere.
+		userId: person.id,
+		experimentsOptIn: person.experiments_opt_in === 1,
+		globalResult,
+		overrideResult,
+		orgResult,
+	})
+}
+
+function globalFlagStatement(db: D1Database, key: FeatureFlagKey) {
+	return db
 		.prepare(
 			`SELECT enabled, rollout_percent, audience
 			 FROM feature_flags
 			 WHERE key = ?`,
 		)
 		.bind(key)
+}
+
+async function readFeatureFlagEvaluation(
+	db: D1Database,
+	key: FeatureFlagKey,
+	userId: number | null,
+	orgContext: FeatureFlagOrgContext,
+): Promise<FeatureFlagEvaluation> {
+	const globalStatement = globalFlagStatement(db, key)
 	// Without a user only the global row applies.
 	const [globalResult, overrideResult, optInResult, orgResult] =
 		userId === null
@@ -425,19 +490,39 @@ async function readFeatureFlagEvaluation(
 							]
 						: []),
 				])
+	const optIn = d1ResultRows<{ experiments_opt_in: number }>(
+		optInResult as D1Result<{ experiments_opt_in: number }> | undefined,
+	)[0]
+	return evaluateFlagResults({
+		key,
+		userId,
+		experimentsOptIn: optIn?.experiments_opt_in === 1,
+		globalResult,
+		overrideResult,
+		orgResult,
+	})
+}
+
+/** Resolve one flag from its batch results, however the person was looked up. */
+function evaluateFlagResults(input: {
+	key: FeatureFlagKey
+	userId: number | null
+	experimentsOptIn: boolean
+	globalResult: D1Result | undefined
+	overrideResult: D1Result | undefined
+	orgResult: D1Result | undefined
+}): FeatureFlagEvaluation {
+	const { key, userId, experimentsOptIn } = input
 	const global = d1ResultRows<{
 		enabled: number
 		rollout_percent: number | null
 		audience: string | null
-	}>(globalResult as D1Result<GlobalEvaluationRow>)[0]
+	}>(input.globalResult as D1Result<GlobalEvaluationRow>)[0]
 	const override = d1ResultRows<{ enabled: number }>(
-		overrideResult as D1Result<{ enabled: number }> | undefined,
-	)[0]
-	const optIn = d1ResultRows<{ experiments_opt_in: number }>(
-		optInResult as D1Result<{ experiments_opt_in: number }> | undefined,
+		input.overrideResult as D1Result<{ enabled: number }> | undefined,
 	)[0]
 	const orgRow = d1ResultRows<OverrideEnabledRow>(
-		orgResult as D1Result<OverrideEnabledRow> | undefined,
+		input.orgResult as D1Result<OverrideEnabledRow> | undefined,
 	)[0]
 	return evaluateFlagState({
 		key,
@@ -453,7 +538,7 @@ async function readFeatureFlagEvaluation(
 			: null,
 		defaultEnabled: getFeatureFlagDefinition(key).defaultEnabled,
 		defaultAudience: getFeatureFlagDefaultAudience(key),
-		experimentsOptIn: optIn?.experiments_opt_in === 1,
+		experimentsOptIn,
 	})
 }
 
