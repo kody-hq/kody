@@ -45,8 +45,11 @@ export function deterministicEmbedding(
 ): Array<number> {
 	const normalized = text.toLowerCase().trim()
 	const vec = new Float64Array(dimensions)
+	// Hash the text once and continue per dimension: search runs this in
+	// production over the full tool text of every connected MCP server.
+	const textState = fnv1a32(`${normalized}:`)
 	for (let i = 0; i < dimensions; i += 1) {
-		const h = fnv1a32(`${normalized}:${i}`)
+		const h = fnv1a32(String(i), textState)
 		vec[i] = h / 2 ** 32 - 0.5
 	}
 	let norm = 0
