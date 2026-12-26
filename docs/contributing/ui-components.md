@@ -50,6 +50,35 @@ the same actions all day.
 - Pending work: set `disabled` and change the label ("Saving..."). There is no
   `loading` prop.
 
+## ConfirmButton
+
+`start/components/confirm-button.tsx`
+
+```tsx
+<ConfirmButton
+	icon={renderIcon('user-cross')}
+	confirmLabel="Confirm remove"
+	pending={removing}
+	pendingLabel="Removing…"
+	onConfirm={remove}
+>
+	Remove
+</ConfirmButton>
+```
+
+A destructive row action confirmed in place. The first press arms the button and
+swaps the label, the second runs `onConfirm`. Moving focus away or pressing
+Escape disarms it. Do not hand-build this with `onBlur` and an "armed" state.
+
+- Labels: the resting label is the verb ("Remove"), `confirmLabel` is "Confirm"
+  plus the same verb ("Confirm remove"), `pendingLabel` is the verb in progress
+  ("Removing…").
+- `variant` defaults to `danger`. `size` and `mobileFullWidth` pass to `Button`.
+- `confirmAriaLabel`: the armed accessible name, when the resting one comes from
+  `aria-label` (an icon-only or per-row name).
+- Use an alert `Dialog` instead when the user must read the consequences or type
+  something to confirm.
+
 ## Stack, Inline, Section, Toolbar
 
 `packages/worker/start/components/layout.tsx` owns spacing between siblings.

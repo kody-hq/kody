@@ -4,6 +4,7 @@ import { ProfilePicker } from '../components/profile-picker.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
+import { ConfirmButton } from '../components/confirm-button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { PackageCollaboratorInvites } from './package-collaborators-invites.tsx'
@@ -102,7 +103,6 @@ export function PackageCollaboratorsRoute({
 	const page = { username, kodyId }
 	const mutationKey = collaboratorsMutationKey(actorKey, page)
 	const captureSubmitter = useSubmitterScope()
-	const [confirmed, setConfirmed] = useState<string | null>(null)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
 	)
@@ -431,7 +431,6 @@ export function PackageCollaboratorsRoute({
 	}
 
 	function renderCollaborator(collaborator: PackageCollaboratorView) {
-		const checkKey = collaborator.grantId
 		const name = collaboratorName(collaborator)
 		return (
 			<li
@@ -493,17 +492,11 @@ export function PackageCollaboratorsRoute({
 							{renderPresetOptions(collaborator.preset)}
 						</Select>
 					)}
-					<Button
-						type="button"
+					<ConfirmButton
 						disabled={busy !== null}
-						variant="danger"
-						onBlur={() => setConfirmed(null)}
-						onClick={() => {
-							if (confirmed !== checkKey) {
-								setConfirmed(checkKey)
-								return
-							}
-							setConfirmed(null)
+						icon={renderIcon('user-cross', { size: '1.05rem' })}
+						confirmLabel="Confirm remove"
+						onConfirm={() => {
 							void postChange(
 								`revoke:${collaborator.grantId}`,
 								{ intent: 'revoke', grantId: collaborator.grantId },
@@ -511,9 +504,8 @@ export function PackageCollaboratorsRoute({
 							)
 						}}
 					>
-						{renderIcon('user-cross', { size: '1.05rem' })}
-						{confirmed === checkKey ? 'Confirm remove' : 'Remove'}
-					</Button>
+						Remove
+					</ConfirmButton>
 				</span>
 			</li>
 		)
