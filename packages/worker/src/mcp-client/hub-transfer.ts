@@ -14,6 +14,7 @@ import {
 	mcpOAuthTokenRecoveryStorageKey,
 } from './oauth-token-recovery.ts'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
+import { mcpToolLimitKey } from './tool-limit.ts'
 import { mcpPreRegisteredOAuthClientStorageKey } from './preregistered-oauth-client.ts'
 import { mcpStaticTransportHeadersStorageKey } from './sealed-oauth-storage.ts'
 import type { McpHubConnectResult } from './types.ts'
@@ -140,6 +141,7 @@ export function mcpServerSidecarStorageKeys(serverId: string) {
 		mcpOAuthRefreshGrantOmittedStorageKey(serverId),
 		mcpPreRegisteredOAuthClientStorageKey(serverId),
 		mcpOAuthScopeLimitKey(serverId),
+		mcpToolLimitKey(serverId),
 		mcpOAuthAttemptStorageKey(serverId),
 		mcpOAuthAttemptVerifiedStorageKey(serverId),
 		mcpStaticTransportHeadersStorageKey(serverId),

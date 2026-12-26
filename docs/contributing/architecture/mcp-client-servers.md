@@ -80,14 +80,29 @@ event.
    or address fails. To withdraw or edit a listing, save a draft with the
    current revision. This leaves saved servers and grants intact.
 
-Integrations includes published entries in its deferred catalog read. The setup
-page looks up the requested name and checks the exact URL. It opens an existing
-server for the same address. For a listing with a permission limit, it checks
-that the saved request matches before offering to open that server. A name
-collision can use a separate local name while keeping the reviewed listing.
-Before adding a listed server, the website rechecks the address and revision,
-loads the permission list from D1 and rejects static credentials. Listing and
-publishing never contact a provider or grant access.
+Integrations reads published entries when the service list opens. Setup checks
+the name, address and revision again on add. Reuse requires the same stored
+directory identity, endpoint and requested permissions. An editable provider
+label cannot identify a reviewed connection. A custom server or an older account
+without a stored listing stays separate, even at the same URL. Offer an unused
+local name when needed. The host loads permissions from D1 and rejects a bearer
+token for a reviewed listing. Publishing never contacts a provider or grants
+access.
+
+### Enforcing stored tool permissions
+
+The hub deploys before the picker can offer a list of allowed tools. This keeps
+existing limits in force if the next release rolls back. A separate
+`addToolLimitedServer` RPC stores an exact list before connecting. The hub
+filters discovery and checks the exact tool name on every call. An invalid
+stored list blocks all tools. A replacement connection cannot inherit a waiting
+call. The list survives reconnect, restart and workspace transfer. Removing the
+server deletes it. Without a list the connection keeps its existing behavior.
+Tool names cannot restrict arguments or narrow the provider’s own OAuth grant.
+
+Before rolling back beyond the first hub that enforces tool limits, withdraw
+limited listings and disable affected connections. A withdrawn listing alone
+leaves already saved connections active.
 
 ### Optional permissions on hosted servers
 

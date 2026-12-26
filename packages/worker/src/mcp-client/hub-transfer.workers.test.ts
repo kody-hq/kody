@@ -14,6 +14,7 @@ import {
 	type McpHubServerTransfer,
 } from './hub-transfer.ts'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
+import { mcpToolLimitKey } from './tool-limit.ts'
 import { mcpOAuthRefreshTokenStorageKey } from './oauth-token-recovery.ts'
 import {
 	openMcpOAuthStorageValue,
@@ -144,6 +145,7 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 	const toUserId = ownerIdFromStored(`hub-to-${crypto.randomUUID()}`)
 	const serverId = 'transfer-server'
 	const limitKey = mcpOAuthScopeLimitKey(serverId)
+	const toolKey = mcpToolLimitKey(serverId)
 	const tokenKey = `/Kody/${serverId}/client-1/token`
 	// Seed an authorization still pending (auth_url set) so the import does not
 	// dial a real MCP server.
@@ -164,6 +166,7 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 		const seeded: Record<string, unknown> = {
 			[tokenKey]: { access_token: 'tok', token_type: 'Bearer', scope: 'read' },
 			[limitKey]: ['read'],
+			[toolKey]: ['show_tasks'],
 			[mcpOAuthRefreshTokenStorageKey(serverId)]: { refresh_token: 'r' },
 			'/Kody/other-server/client-2/token': { access_token: 'other' },
 		}
@@ -183,7 +186,12 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 	const exported = await from.exportServerForTransfer({ serverId })
 	expect(exported?.row.id).toBe(serverId)
 	expect(exported?.entries.map(([key]) => key).sort()).toEqual(
-		[tokenKey, limitKey, mcpOAuthRefreshTokenStorageKey(serverId)].sort(),
+		[
+			tokenKey,
+			limitKey,
+			toolKey,
+			mcpOAuthRefreshTokenStorageKey(serverId),
+		].sort(),
 	)
 
 	expect(await to.listServerIdsForTransfer()).toEqual([])
@@ -197,6 +205,7 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 		// Resealed for the destination owner: ciphertext at rest, never the
 		// source hub's ciphertext.
 		expect(await state.storage.get(limitKey)).toEqual(['read'])
+		expect(await state.storage.get(toolKey)).toEqual(['show_tasks'])
 		const raw = await state.storage.get(tokenKey)
 		expect(raw).toMatch(/^v2\./)
 		expect(JSON.stringify(raw)).not.toContain('tok')
@@ -232,7 +241,10 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 		to.connectTransferredServer({ serverId }),
 	).resolves.toMatchObject({ serverId, state: 'authenticating' })
 	expect(await to.listServerIdsForTransfer()).toEqual([serverId])
-	await runInDurableObject(hubFor(toUserId), async (_instance, state) => {
+	await runInDurableObject(hubFor(toUserId), async (instance, state) => {
+		await expect(
+			instance.callTool({ serverId, toolName: 'delete_task', args: {} }),
+		).rejects.toThrow(/does not allow/)
 		expect(
 			await openMcpOAuthStorageValue({
 				env,
@@ -268,6 +280,7 @@ test('a server moves between hubs with its stored OAuth state', async () => {
 	await runInDurableObject(hubFor(fromUserId), async (_instance, state) => {
 		expect(await state.storage.get(tokenKey)).toBeUndefined()
 		expect(await state.storage.get(limitKey)).toBeUndefined()
+		expect(await state.storage.get(toolKey)).toBeUndefined()
 		expect(
 			await state.storage.get(mcpOAuthRefreshTokenStorageKey(serverId)),
 		).toBeUndefined()

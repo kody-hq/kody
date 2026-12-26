@@ -21,6 +21,7 @@ export function projectMcpReadSnapshot(
 			tools: server.tools,
 			oauthClientId: server.oauthClientId,
 			oauthScopes: server.oauthScopes,
+			allowedTools: server.allowedTools,
 		})),
 	}
 }

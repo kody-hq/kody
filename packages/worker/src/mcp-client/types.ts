@@ -86,6 +86,7 @@ export type McpHubServerSnapshot = {
 	/** Public id of the admin's pre-registered OAuth client, when one is set. */
 	oauthClientId?: string | null
 	oauthScopes?: McpOAuthScopeSummary
+	allowedTools?: Array<string>
 }
 
 export type McpHubSnapshot = {
@@ -137,6 +138,7 @@ export type McpServerPendingAuthorization = {
 	authorizationUrl: string
 	clientMode: McpOAuthClientMode
 	oauthScopes?: Array<string>
+	allowedTools?: Array<string>
 }
 
 export type McpServerOAuthCallbackOutcome = {
