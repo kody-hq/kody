@@ -37,7 +37,7 @@ Run `kody:@kody-ops/kody-factory/friction/file` on Kody cloud
 (`--context cloud`) with `target` and `items` (a one-element array is fine):
 
 ```bash
-npx @kodycodes/cli execute --org kody-ops --context cloud \
+pnpm dlx @kodycodes/cli execute --org kody-ops --context cloud \
   --invoke kody:@kody-ops/kody-factory/friction/file \
   --params '{"target":{"host":"github","repo":"kody-hq/kody"},"items":[{"title":"…","whatHappened":"…","whatYouWanted":"…","howToReproduce":"…","preliminaryInvestigation":"…"}]}'
 ```

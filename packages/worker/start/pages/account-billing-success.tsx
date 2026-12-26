@@ -56,21 +56,19 @@ export function AccountBillingSuccessPage({
 	return (
 		<section css={pageCss}>
 			<header css={pageHeaderCss}>
-				<h1 css={pageTitleCss}>You&rsquo;re in</h1>
-				<p css={pageDescriptionCss}>
-					{data.giftTrialFirstChargeAt
-						? 'Your Pro subscription is set up.'
-						: 'Your paid plan is active. Same factory, more room for jobs, workflows, and daily volume.'}
-				</p>
+				<h1 css={pageTitleCss}>Your plan is active</h1>
+				{data.giftTrialFirstChargeAt ? (
+					<p css={pageDescriptionCss}>Your Pro subscription is set up.</p>
+				) : null}
 			</header>
 			<div css={cardCss}>
-				<p css={statusCss} role="status">
-					{data.giftTrialFirstChargeAt
-						? giftTrialFirstChargeCopy(data.giftTrialFirstChargeAt)
-						: data.giftTrialSingleInvoicePromo
-							? giftTrialSingleInvoicePromoCopy
-							: 'Thanks for paying for the volume you actually use.'}
-				</p>
+				{data.giftTrialFirstChargeAt || data.giftTrialSingleInvoicePromo ? (
+					<p css={statusCss} role="status">
+						{data.giftTrialFirstChargeAt
+							? giftTrialFirstChargeCopy(data.giftTrialFirstChargeAt)
+							: giftTrialSingleInvoicePromoCopy}
+					</p>
+				) : null}
 				<div css={ctaRowCss}>
 					<Button
 						href={kodyDiscordInviteUrl}

@@ -8,6 +8,10 @@ import {
 	resolveOrgManagementAccess,
 	type ManagedOrg,
 } from '#app/org-management-access.ts'
+import {
+	listOrgCredentialsByIds,
+	type OrgCredential,
+} from '#worker/credentials/credential-ids.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { chatEnabled } from '#worker/chat/feature.ts'
 import { isChatPermission } from '#universal/chat-permissions.ts'
@@ -59,13 +63,46 @@ import {
 } from '@kody-internal/shared/org-permissions.ts'
 
 /**
+ * What the revoke checks of a list of grants need, read once for the list:
+ * each credential the grants name, or null when the id names none.
+ */
+export type GrantRevokeTargets = {
+	credentials: ReadonlyMap<string, OrgCredential | null>
+}
+
+/**
+ * Reads the credentials that the revoke checks of `grants` name, in one round
+ * trip, so that a list does not read one credential per grant. The reads use
+ * the request's organization, the one each revoke check resolves against.
+ */
+export async function loadGrantRevokeTargets(
+	env: Env,
+	user: AuthenticatedAppUser,
+	grants: ReadonlyArray<Pick<ListedOrgGrant, 'resourceType' | 'resourceId'>>,
+): Promise<GrantRevokeTargets> {
+	const ids = grants
+		.filter((grant) => grant.resourceType === 'credential')
+		.map((grant) => grant.resourceId)
+	const found = await listOrgCredentialsByIds(
+		env.APP_DB,
+		user.request.org.id,
+		ids,
+	)
+	return {
+		credentials: new Map(ids.map((id) => [id, found.get(id) ?? null])),
+	}
+}
+
+/**
  * Resource-level revoke check for a listed grant. Chat targets have already
  * been filtered for visibility; the revoke handler checks the target again.
+ * Pass `targets` from `loadGrantRevokeTargets` when checking a list.
  */
 export async function grantRevokeAllowed(
 	env: Env,
 	user: AuthenticatedAppUser,
 	grant: ListedOrgGrant,
+	targets?: GrantRevokeTargets,
 ) {
 	if (!isGrantResourceType(grant.resourceType)) return false
 	// The list already checked that each room is live and shareable in this
@@ -89,6 +126,7 @@ export async function grantRevokeAllowed(
 					user: user.mcpUser,
 					request: user.request,
 				},
+				knownCredentials: targets?.credentials,
 			},
 			grant.resourceType,
 			grant.resourceId,
@@ -121,11 +159,14 @@ export async function loadOrgGrantsData(input: {
 			request: input.user.request,
 		},
 	)
-	const subjects = await listGrantSubjects(input.env.APP_DB, {
-		orgId: input.org.id,
-		grants,
-		includeEveryone: canManage && !input.org.personal,
-	})
+	const [subjects, revokeTargets] = await Promise.all([
+		listGrantSubjects(input.env.APP_DB, {
+			orgId: input.org.id,
+			grants,
+			includeEveryone: canManage && !input.org.personal,
+		}),
+		loadGrantRevokeTargets(input.env, input.user, grants),
+	])
 	return {
 		ok: true,
 		org: input.org,
@@ -145,7 +186,12 @@ export async function loadOrgGrantsData(input: {
 		grants: await Promise.all(
 			grants.map(async (grant) => ({
 				...grant,
-				canRevoke: await grantRevokeAllowed(input.env, input.user, grant),
+				canRevoke: await grantRevokeAllowed(
+					input.env,
+					input.user,
+					grant,
+					revokeTargets,
+				),
 			})),
 		),
 		people:

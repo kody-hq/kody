@@ -5,11 +5,9 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useSidebarPreferences } from './sidebar-preferences.tsx'
 
 /**
- * The size a virtual list assumes on the server and in the first client
- * render. The real size is measured right after mount, while the page can
- * still be hydrating. Rows added then have no server HTML to adopt: hydration
- * fails and the list is built again. Rows removed then are fine, so this is
- * larger than a screen.
+ * A fixed initial size for the server and first client render. The generous
+ * estimate reduces the chance that measuring the list during hydration adds
+ * rows with no server HTML to adopt.
  */
 export const serverWindow = { width: 2600, height: 1600 }
 
@@ -32,8 +30,8 @@ export function VirtualCollection({
 	label?: string
 }) {
 	const root = useRef<HTMLDivElement>(null)
-	// A grid is never wider than the last viewport the browser reported, so
-	// the server never renders fewer columns than the client will measure.
+	// Estimate initial grid columns from the saved viewport to reduce hydration
+	// mismatches before measuring the container.
 	const { viewport } = useSidebarPreferences()
 	const [columns, setColumns] = useState(
 		grid ? Math.max(1, Math.floor((viewport + 12) / (itemWidth + 12))) : 1,

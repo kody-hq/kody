@@ -6,13 +6,11 @@
  * `credential` resource type, so renaming a credential keeps its grants and
  * a deleted then recreated name starts with none.
  */
-import {
-	chunkArray,
-	maxD1BoundParameters,
-} from '@kody-internal/shared/chunk.ts'
+import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import type { CredentialPermissionFamily } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgResource } from '#worker/authorization/authorize.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 
 export const credentialKinds = [
 	'secret',
@@ -93,23 +91,27 @@ export async function listOrgCredentialsByIds(
 ): Promise<Map<string, OrgCredential>> {
 	const credentials = new Map<string, OrgCredential>()
 	const unique = [...new Set(ids.filter(Boolean))]
-	for (const chunk of chunkArray(unique, maxD1BoundParameters - 1)) {
-		const result = await db
-			.prepare(
-				`SELECT id, kind, name, (deleted_at IS NULL) AS live
-				FROM credentials
-				WHERE org_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`,
-			)
-			.bind(orgId, ...chunk)
-			.all<CredentialRow>()
-		for (const row of result.results ?? []) {
-			credentials.set(row.id, {
-				id: row.id,
-				kind: row.kind,
-				name: row.name,
-				live: Boolean(row.live),
-			})
-		}
+	// One parameter is the org id. Every chunk travels in one round trip.
+	const rows = await allInChunks<CredentialRow, string>(
+		db,
+		unique,
+		maxD1BoundParameters - 1,
+		(chunk) =>
+			db
+				.prepare(
+					`SELECT id, kind, name, (deleted_at IS NULL) AS live
+					FROM credentials
+					WHERE org_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`,
+				)
+				.bind(orgId, ...chunk),
+	)
+	for (const row of rows) {
+		credentials.set(row.id, {
+			id: row.id,
+			kind: row.kind,
+			name: row.name,
+			live: Boolean(row.live),
+		})
 	}
 	return credentials
 }

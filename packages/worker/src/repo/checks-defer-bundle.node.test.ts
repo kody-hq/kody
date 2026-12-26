@@ -15,6 +15,10 @@ const mockModule = vi.hoisted(() => ({
 	buildKodyModuleBundle: vi.fn(),
 }))
 
+vi.mock('#worker/identity/background-mcp-user.ts', () => ({
+	resolveBackgroundMcpUser: vi.fn(async () => ({ email: '' })),
+}))
+
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
 		createWorker: async (options: CreateWorkerOptions) => {

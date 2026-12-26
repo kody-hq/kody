@@ -23,6 +23,7 @@ import {
 	PickerButton,
 } from './account-picker.tsx'
 import { navigateAfterAccountChange } from '../account-change.ts'
+import { signOutWithNavigation } from '../sign-out-navigation.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { useHydrated } from './use-hydrated.ts'
 import { renderIcon, type IconName } from './icon.tsx'
@@ -41,7 +42,7 @@ import {
 	orgRoleLabel,
 } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { signOut } from '#start/server/security-mutations'
 import {
 	colors,
@@ -52,17 +53,17 @@ import {
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const preview = useContext(AccountPickerPreview)
-	const queryClient = useQueryClient()
 	const logout = useServerFn(signOut)
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const mutation = useMutation({
-		mutationFn: () => logout({ data: { expectedActor: actorKey } }),
-		onSuccess: async ({ location }) => {
-			await queryClient.cancelQueries()
-			queryClient.clear()
-			if (location === '/login') window.location.assign(location)
-			else navigateAfterAccountChange(location)
-		},
+		mutationFn: () =>
+			signOutWithNavigation(
+				() => logout({ data: { expectedActor: actorKey } }),
+				({ location }) => {
+					if (location === '/login') window.location.assign(location)
+					else navigateAfterAccountChange(location)
+				},
+			),
 	})
 	const button = (
 		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher menu row, rendered inside MenuItem like the other rows

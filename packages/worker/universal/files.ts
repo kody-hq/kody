@@ -11,11 +11,12 @@ export const fileMediaTypeSchema = z
 	.regex(/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i)
 
 export const fileIdSchema = z.string().uuid()
+export const textFileByteLimit = 65_536
 export const fileContentSchema = z
 	.string()
-	.max(65_536)
+	.max(textFileByteLimit)
 	.refine(
-		(value) => new TextEncoder().encode(value).byteLength <= 65_536,
+		(value) => new TextEncoder().encode(value).byteLength <= textFileByteLimit,
 		'Text files may contain at most 64 KiB.',
 	)
 export const fileNameSchema = z.string().trim().min(1).max(200)

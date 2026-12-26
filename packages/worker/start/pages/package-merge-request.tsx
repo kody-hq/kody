@@ -50,6 +50,8 @@ import type {
 } from '#universal/loader-data.ts'
 import {
 	inlineSpinnerCss,
+	stretchedLinkCss,
+	stretchedLinkRowCss,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 import {
@@ -312,10 +314,15 @@ function MergeRequestListItem(props: {
 		<article
 			data-testid="package-merge-request-item"
 			data-status={props.request.status}
-			css={props.request.status === 'open' ? requestItemCss : historyItemCss}
+			css={[
+				props.request.status === 'open' ? requestItemCss : historyItemCss,
+				stretchedLinkRowCss,
+			]}
 		>
 			<div css={requestItemTitleCss}>
-				<SiteLink href={props.href}>{props.request.title}</SiteLink>
+				<SiteLink href={props.href} css={stretchedLinkCss}>
+					{props.request.title}
+				</SiteLink>
 				{merging ? (
 					<Badge
 						data-testid="package-merge-request-merging-badge"

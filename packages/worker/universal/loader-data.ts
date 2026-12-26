@@ -25,7 +25,10 @@ import type {
 } from '#universal/community-public-types.ts'
 import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
-import type { OrgSubjectAccessItem } from './org-people-mutations.ts'
+import type {
+	OrgSubjectAccessItem,
+	StagedInviteGrant,
+} from './org-people-mutations.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 import type { AdminFeatureFlag } from '#universal/feature-flags/types.ts'
@@ -1518,6 +1521,9 @@ export type OrgInviteView = {
 	kind: string
 	role: OrgRole | null
 	roleLabel: string | null
+	teamIds: Array<string>
+	teamNames: Array<string>
+	stagedGrants: Array<StagedInviteGrant>
 	inviteeEmail: string | null
 	inviteeUsername: string | null
 	expiresAt: string

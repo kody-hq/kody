@@ -120,10 +120,13 @@ async function openPage(page: Page, query: string) {
 	await page.goto(`https://files.test/?${query}`)
 }
 
-async function openWorkspace(page: Page, query: string) {
+async function openWorkspace(page: Page, query: string, withExplorer = true) {
 	await openPage(page, query)
 	const explorer = page.getByRole('navigation', { name: 'Pages and files' })
-	await expect(explorer.locator('[data-workspace-item]').first()).toBeAttached()
+	if (withExplorer)
+		await expect(
+			explorer.locator('[data-workspace-item]').first(),
+		).toBeAttached()
 	return {
 		explorer,
 		rows: explorer.locator('[data-workspace-item]'),
@@ -137,6 +140,39 @@ async function openWorkspace(page: Page, query: string) {
 			}, top),
 	}
 }
+
+test('the Files browser links to Trash while the explorer is hidden', async ({
+	page,
+}) => {
+	await openPage(page, 'files=40')
+	const trash = page
+		.getByRole('region', { name: 'Document' })
+		.getByRole('link', { name: 'Trash', exact: true })
+	await expect(trash).toBeVisible()
+	await expect(trash).toHaveAttribute('href', '/@acme/-/files?trash=1')
+})
+
+test('Move stays disabled until another destination is chosen', async ({
+	page,
+}) => {
+	await openWorkspace(page, 'files=60&open=item-0', false)
+	await page.getByRole('button', { name: 'Detailed list', exact: true }).click()
+	await page
+		.getByRole('row')
+		.filter({ hasText: 'Note 3.txt' })
+		.getByRole('link', { name: 'Note 3.txt' })
+		.click({ button: 'right' })
+	await page.getByRole('menuitem', { name: 'Move to…' }).click()
+	const dialog = page.getByRole('dialog', { name: 'Move to Note 3.txt' })
+	const destination = dialog.getByRole('combobox', { name: 'Destination' })
+	await expect(destination).toHaveValue('item-0')
+	const move = dialog.getByRole('button', { name: 'Move', exact: true })
+	await expect(move).toBeDisabled()
+	await destination.selectOption({ label: 'Folder 00020' })
+	await expect(move).toBeEnabled()
+	await destination.selectOption({ label: 'Folder 00000' })
+	await expect(move).toBeDisabled()
+})
 
 test('a large workspace renders a window of rows and keeps the open file, focus, and keyboard order', async ({
 	page,
@@ -186,6 +222,19 @@ test('a large workspace renders a window of rows and keeps the open file, focus,
 		.fill('note 777')
 	await expect(rows).toHaveCount(1)
 	await expect(rows).toHaveText('Note 777.txtFolder 00760')
+})
+
+test('Escape from a list row menu opened on a plain cell returns focus to the row', async ({
+	page,
+}) => {
+	await openWorkspace(page, 'files=40&open=item-0', false)
+	await page.getByRole('button', { name: 'Detailed list', exact: true }).click()
+	const row = page.getByRole('row').filter({ hasText: 'Note 3.txt' })
+	await row.getByRole('cell').nth(1).click({ button: 'right' })
+	await expect(page.getByRole('menu')).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(page.getByRole('menu')).toHaveCount(0)
+	await expect(row.getByRole('link', { name: 'Note 3.txt' })).toBeFocused()
 })
 
 test('the Detailed list names the type of a file', async ({ page }) => {
@@ -395,4 +444,24 @@ test('a long name in the Detailed list leaves the other columns on screen', asyn
 		await name.evaluate((element) => element.scrollWidth > element.clientWidth),
 	).toBe(true)
 	await expect(name).toHaveAttribute('title', `${'L'.repeat(160)}.txt`)
+})
+
+test('an empty folder offers a new page and an upload into that folder', async ({
+	page,
+}, testInfo) => {
+	// An open folder shows the browser, without the explorer.
+	await openWorkspace(page, 'files=1&open=item-0', false)
+	const empty = page.getByRole('region', { name: 'Preview Folder 00000' })
+	await expect(empty.getByRole('link', { name: 'New page' })).toHaveAttribute(
+		'href',
+		/[?&]parent=item-0(&|$)/,
+	)
+	const upload = testInfo.outputPath('first.txt')
+	await writeFile(upload, 'first')
+	const chooser = page.waitForEvent('filechooser')
+	await empty.getByRole('button', { name: 'Upload files' }).click()
+	await (await chooser).setFiles(upload)
+	await expect(page.getByRole('region', { name: 'Uploads' })).toContainText(
+		'Folder 00000',
+	)
 })

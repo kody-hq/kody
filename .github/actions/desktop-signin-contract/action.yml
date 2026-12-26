@@ -11,6 +11,12 @@ inputs:
   wait-for-release:
     description: Wait for a matching publication when deploying release intent.
     default: 'false'
+  on-rate-limit:
+    description:
+      What to do when the GitHub API is still rate limited after the retries.
+      `fail` fails the step. `skip` passes it with a warning and is ignored when
+      wait-for-release is true, so a deploy is never skipped.
+    default: 'fail'
 runs:
   using: composite
   steps:
@@ -20,14 +26,29 @@ runs:
         DESKTOP_SIGNIN_GITHUB_TOKEN: ${{ inputs.github-token }}
         DESKTOP_SIGNIN_INTENT_BASE: ${{ inputs.intent-base }}
         WAIT_FOR_DESKTOP_RELEASE: ${{ inputs.wait-for-release }}
+        ON_RATE_LIMIT: ${{ inputs.on-rate-limit }}
       run: |
         set -euo pipefail
+        # Exit status of latest_source when the GitHub API stays rate limited.
+        rate_limited=75
+        # Reads the latest release once, then once more after each wait in $1
+        # (seconds) while the GitHub API answers that it is rate limited.
         latest_source() {
-          local source
-          source="$(GH_TOKEN="$DESKTOP_SIGNIN_GITHUB_TOKEN" timeout 30s gh api repos/kody-hq/kody-desktop/releases/latest --jq '
-            select(.draft == false and .prerelease == false) | .body |
-            capture("^Source: https://github[.]com/kody-hq/kody/commit/(?<sha>[a-f0-9]{40})\nPlatforms: (mac|mac-win|all)$").sha
-          ')" || return 1
+          local source errors wait
+          errors="$(mktemp)"
+          for wait in ${1-} ''; do
+            if source="$(GH_TOKEN="$DESKTOP_SIGNIN_GITHUB_TOKEN" timeout 30s gh api repos/kody-hq/kody-desktop/releases/latest --jq '
+              select(.draft == false and .prerelease == false) | .body |
+              capture("^Source: https://github[.]com/kody-hq/kody/commit/(?<sha>[a-f0-9]{40})\nPlatforms: (mac|mac-win|all)$").sha
+            ' 2>"$errors")"; then
+              break
+            fi
+            cat "$errors" >&2
+            grep -qi 'rate limit' "$errors" - <<<"$source" || return 1
+            [[ -n "$wait" ]] || return "$rate_limited"
+            echo "GitHub API rate limited; reading the latest desktop release again in ${wait}s." >&2
+            sleep "$wait"
+          done
           if [[ ! "$source" =~ ^[a-f0-9]{40}$ ]]; then
             echo "::error::Latest desktop release has no valid Source commit." >&2
             return 1
@@ -39,7 +60,15 @@ runs:
             pnpm exec vitest run --project node-unit-threads \
             packages/worker/start/desktop-signin-contract.node.test.ts
         }
-        source="$(latest_source)"
+        status=0
+        source="$(latest_source '15 30 60 120')" || status=$?
+        if (( status == rate_limited )) && [[ "$ON_RATE_LIMIT" == 'skip' && "$WAIT_FOR_DESKTOP_RELEASE" != 'true' ]]; then
+          echo "::warning title=Desktop sign-in contract not checked::The GitHub API rate limit kept this job from reading the latest desktop release, so the published sign-in client was not tested against this change. The production deploy runs this check again and fails if the client is not compatible."
+          exit 0
+        fi
+        if (( status != 0 )); then
+          exit 1
+        fi
         if [[ "$WAIT_FOR_DESKTOP_RELEASE" != 'true' ]]; then
           probe "$source"
           exit

@@ -52,7 +52,7 @@ import {
 	FollowUnhandledNotice,
 } from '../components/follow-recent-updates.tsx'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -165,11 +165,12 @@ export function OrgFollowsPage({
 				description="Packages and repositories this workspace follows. Updates no package handles land in Recent updates."
 				currentHref={currentHref}
 			/>
-			{message ? (
-				<AccountManagementMessage tone={message.tone}>
-					{message.text}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={message?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{message?.text}
+			</AccountManagementStatusToast>
 			<AccountManagementPanel title="Following" ariaLabel="Follows">
 				<FollowUnhandledNotice events={unhandledEvents} where="below" />
 				{data.follows.length === 0 ? (
@@ -260,12 +261,9 @@ function FollowRow({
 						) : (
 							<span css={rowNameCss}>{follow.name}</span>
 						)}
-						<Badge
-							data-testid="org-follow-status"
-							tone={follow.status === 'paused' ? 'neutral' : 'accent'}
-						>
-							{follow.status === 'paused' ? 'Paused' : 'Active'}
-						</Badge>
+						{follow.status === 'paused' ? (
+							<Badge data-testid="org-follow-status">Paused</Badge>
+						) : null}
 					</span>
 					<span css={rowDetailCss}>
 						{follow.kind === 'repo' ? 'Repository' : 'Package'} ·{' '}

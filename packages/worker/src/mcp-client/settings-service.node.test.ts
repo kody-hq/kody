@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { buildMcpOAuthBlockedSignInError } from './oauth-token-recovery.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 
@@ -377,6 +378,18 @@ test('persistMcpServerLastErrorIfChanged writes token-recovery errors, skips unc
 	expect(lastWrite()).toMatchObject({
 		id: 'server-1',
 		lastError: expect.stringContaining('"phase":"token exchange"'),
+	})
+	const blocked = buildMcpOAuthBlockedSignInError()
+	await persistMcpServerLastErrorIfChanged({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		id: 'server-1',
+		state: 'ready',
+		lastError: blocked,
+	})
+	expect(lastWrite()).toMatchObject({
+		id: 'server-1',
+		lastError: expect.stringContaining('could not verify'),
 	})
 	for (const state of ['ready', 'authenticating'] as const) {
 		repo.updateMcpServerSettingLastErrorRow.mockClear()

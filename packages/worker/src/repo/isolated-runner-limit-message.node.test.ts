@@ -195,3 +195,28 @@ test('every publish phase that runs out of compute on the package is one user fa
 		expect(isPublishUserComputeLimitFailure(error)).toBe(false)
 	}
 })
+
+test('external publish resource-limit fallback names the last observed step when the exact step is unavailable', () => {
+	const fallback = externalPublishResourceLimitMessage(
+		null,
+		false,
+		'checking and recording the source commit',
+	)
+	expect(fallback).toContain(
+		'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit while cloning, checking, or rebuilding this package',
+	)
+	expect(fallback).toContain(
+		'Last observed step before the limit: checking and recording the source commit (the exact failing step could not be confirmed).',
+	)
+	expect(fallback).toContain('Memory and CPU use vary between runs')
+	expect(fallback).toContain('`kody dev check` runs the same checks')
+	expect(isPublishUserComputeLimitFailure(new Error(fallback))).toBe(true)
+
+	const exact = externalPublishResourceLimitMessage(
+		'lint',
+		false,
+		'checking and recording the source commit',
+	)
+	expect(exact).toContain('during the lint check')
+	expect(exact).not.toContain('Last observed step before the limit')
+})

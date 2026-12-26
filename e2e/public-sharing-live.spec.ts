@@ -172,12 +172,47 @@ test('a shared file stays viewable without an account and can be copied into a d
 		expect((await request.get(asset)).status()).toBe(404)
 		const revokedLink = await sharedPage.goto(shared)
 		expect(await revokedLink?.text()).toMatch(
-			/<title\b[^>]*>Shared file<\/title>/,
+			/<title\b[^>]*>Link unavailable<\/title>/,
 		)
-		await expect(sharedPage).toHaveTitle('Shared file')
+		await expect(sharedPage).toHaveTitle('Link unavailable')
 		await expect(
 			sharedPage.getByRole('heading', { name: 'This link is unavailable' }),
 		).toBeVisible()
+		// This visitor signed in above, so the page does not ask them to sign in.
+		await expect(
+			sharedPage.getByRole('link', { name: 'Go to Kody' }),
+		).toHaveAttribute('href', '/')
+		await expect(
+			sharedPage.getByRole('link', { name: 'Sign in to Kody' }),
+		).toHaveCount(0)
+		const signedOut = await browser.newContext({ baseURL })
+		try {
+			const signedOutPage = await signedOut.newPage()
+			await signedOutPage.goto(shared)
+			await expect(
+				signedOutPage.getByRole('link', { name: 'Sign in to Kody' }),
+			).toHaveAttribute('href', '/login')
+			await expect(
+				signedOutPage.getByRole('link', { name: 'Go to Kody' }),
+			).toHaveCount(0)
+			// A link cut off in transit is an unavailable link, not an error page.
+			await signedOutPage.goto(shared.slice(0, -6))
+			await expect(signedOutPage).toHaveTitle('Link unavailable')
+			await expect(
+				signedOutPage.getByRole('heading', {
+					name: 'This link is unavailable',
+				}),
+			).toBeVisible()
+			await signedOutPage.goto(`${shared}?item=cut-off`)
+			await expect(signedOutPage).toHaveTitle('Link unavailable')
+			await expect(
+				signedOutPage.getByRole('heading', {
+					name: 'This link is unavailable',
+				}),
+			).toBeVisible()
+		} finally {
+			await signedOut.close()
+		}
 	} finally {
 		await visitor.close()
 	}

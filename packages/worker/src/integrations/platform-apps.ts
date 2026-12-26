@@ -2,7 +2,11 @@ import {
 	validatePlatformAppPreview,
 	type PlatformAppPreview,
 } from './platform-app-preview.ts'
-import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
+import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
+import {
+	parseJsonStringArray,
+	parseJsonWithFallback,
+} from '@kody-internal/shared/json-parsing.ts'
 import {
 	decryptPlatformOauthClientSecret,
 	encryptPlatformOauthClientSecret,
@@ -13,6 +17,7 @@ import {
 	type integrationFlowValues,
 	type tokenExchangeStyleValues,
 } from '#mcp/capabilities/integrations/integration-shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	assertSafeDeviceAuthorizationUrl,
@@ -92,6 +97,8 @@ export type PlatformOauthApp = {
 	visibility: PlatformOauthAppVisibility
 	/** Admin only. Never expose the preview workspace in a public projection. */
 	preview?: PlatformAppPreview | null
+	/** Host-only revision of the registration selected for a new sign-in. */
+	registrationRevision?: string | null
 	/** R2 key of the operator-uploaded logo asset, or null. */
 	logoKey: string | null
 	logoContentType: string | null
@@ -122,9 +129,10 @@ export type PlatformOauthAppRow = {
 	auth_failure_detection_json: string | null
 	enabled: number
 	visibility: PlatformOauthAppVisibility
-	// Joined credential reads deliberately omit operator preview information.
+	// Joined credential reads omit sign-in revision and operator preview data.
 	preview_org_id?: string | null
 	preview_until?: string | null
+	registration_revision?: string | null
 	logo_key: string | null
 	logo_content_type: string | null
 	created_at: string
@@ -156,11 +164,30 @@ const platformAppColumns = [
 	'visibility',
 	'preview_org_id',
 	'preview_until',
+	'registration_revision',
 	'logo_key',
 	'logo_content_type',
 	'created_at',
 	'updated_at',
 ] as const satisfies ReadonlyArray<keyof PlatformOauthAppRow>
+// Keep these exclusions in sync with deviceGrantPolicy. Display fields and
+// detection of expired credentials on later API calls do not affect approval.
+const devicePolicyColumns = platformAppColumns.filter(
+	(column) =>
+		![
+			'label',
+			'description',
+			'logo_key',
+			'logo_content_type',
+			'auth_failure_detection_json',
+			'updated_at',
+			'registration_revision',
+		].includes(column),
+)
+export const devicePolicyMatchSql = devicePolicyColumns
+	.map((column) => `${column} IS ?`)
+	.join(' AND ')
+
 const platformAppSelectColumns = platformAppColumns.join(', ')
 const snapshotPlaceholders = platformAppColumns.map(() => '?').join(', ')
 
@@ -330,6 +357,54 @@ export async function upsertPlatformOauthApp(
 	)
 }
 
+// D1 compares the stored JSON in the device grant transaction. Preserve the
+// original bytes for equivalent maps, including older, unsorted registrations.
+// Arrays keep their order. Invalid JSON can still be repaired by an edit.
+function preserveEquivalentJson(
+	previous: string | null | undefined,
+	next: string | null,
+) {
+	if (!previous || !next || previous === next) return next
+	const oldValue = parseJsonWithFallback<unknown>(previous, undefined)
+	if (oldValue === undefined) return next
+	return canonicalJsonStringify(oldValue) ===
+		canonicalJsonStringify(JSON.parse(next))
+		? previous
+		: next
+}
+
+async function secretForRegistrationSave(
+	{ app, env }: PlatformRegistrationEdit,
+	slug: string,
+	existing: PlatformOauthAppRow | null,
+) {
+	const stored = existing?.client_secret_encrypted ?? null
+	const context = platformOauthAppContext(slug)
+	if (app.clientSecret === undefined) {
+		if (!existing || existing.slug === slug) return stored
+		// A rename must bind the carried secret to its new slug.
+		const carried = await readRegistrationSecret(env, existing)
+		return carried
+			? encryptPlatformOauthClientSecret(env, carried, context)
+			: null
+	}
+
+	const secret = app.clientSecret?.trim()
+	if (!secret) return null
+	// The device grant transaction compares ciphertext. Keep the original
+	// value on an identical save, without persisting a separate fingerprint.
+	if (stored && existing?.slug === slug) {
+		try {
+			if ((await readRegistrationSecret(env, existing)) === secret)
+				return stored
+		} catch (error) {
+			// An explicit replacement can repair an unreadable secret.
+			reportHandledError('replace-unreadable-platform-client-secret', error)
+		}
+	}
+	return encryptPlatformOauthClientSecret(env, secret, context)
+}
+
 async function savePlatformRegistration(
 	input: PlatformRegistrationEdit,
 	slug: string,
@@ -378,30 +453,11 @@ async function savePlatformRegistration(
 		}
 	}
 
-	// A carried secret must be bound to the destination slug. Do this
-	// before any row changes so a rejected edit leaves the source intact.
-	let retainedSecret = existing?.client_secret_encrypted ?? null
-	if (input.app.clientSecret === undefined && renaming && retainedSecret) {
-		retainedSecret = await encryptPlatformOauthClientSecret(
-			input.env,
-			await decryptPlatformOauthClientSecret(
-				input.env,
-				retainedSecret,
-				platformOauthAppContext(existing.slug),
-			),
-			platformOauthAppContext(slug),
-		)
-	}
-	const clientSecretEncrypted =
-		input.app.clientSecret === undefined
-			? retainedSecret
-			: input.app.clientSecret === null || input.app.clientSecret.trim() === ''
-				? null
-				: await encryptPlatformOauthClientSecret(
-						input.env,
-						input.app.clientSecret.trim(),
-						platformOauthAppContext(slug),
-					)
+	const clientSecretEncrypted = await secretForRegistrationSave(
+		input,
+		slug,
+		existing,
+	)
 	const enabled =
 		input.app.enabled === undefined
 			? (existing?.enabled ?? 1)
@@ -565,18 +621,25 @@ async function savePlatformRegistration(
 				: (input.app.scopeSeparator ?? null),
 			input.app.extraAuthorizeParams === undefined
 				? (existing?.extra_authorize_params_json ?? '{}')
-				: JSON.stringify(input.app.extraAuthorizeParams),
+				: preserveEquivalentJson(
+						existing?.extra_authorize_params_json,
+						JSON.stringify(input.app.extraAuthorizeParams),
+					),
 			JSON.stringify(allowedScopes),
 			JSON.stringify(defaultScopes),
 			input.app.requiredHosts === undefined
 				? (existing?.required_hosts_json ?? '[]')
 				: JSON.stringify(input.app.requiredHosts),
-			authFailureDetectionJson,
-			tokenOptionsJson,
+			preserveEquivalentJson(
+				existing?.auth_failure_detection_json,
+				authFailureDetectionJson,
+			),
+			preserveEquivalentJson(existing?.token_options_json, tokenOptionsJson),
 			enabled,
 			visibility,
 			preview?.orgId.trim() ?? null,
 			preview ? new Date(preview.expiresAt).toISOString() : null,
+			crypto.randomUUID(),
 			logo === undefined ? (existing?.logo_key ?? null) : logo.logoKey,
 			logo === undefined
 				? (existing?.logo_content_type ?? null)
@@ -730,18 +793,23 @@ export async function getPlatformOauthAppClientSecret(input: {
 		| 'flow'
 		| 'tokenExchangeStyle'
 		| 'tokenOptions'
+		| 'registrationRevision'
 	>
 }): Promise<string | null> {
 	const slug = canonicalIntegrationName(input.slug)
 	if (!slug) return null
 	const row = await getPlatformOauthAppRowBySlug({ db: input.db, slug })
 	if (!row?.client_secret_encrypted) return null
-	if (
-		input.connectOrgId !== undefined &&
-		!canConnect(mapPlatformOauthAppRow(row), input.connectOrgId)
-	)
-		return null
 	const expected = input.expectedApp
+	if (input.connectOrgId !== undefined) {
+		const current = mapPlatformOauthAppRow(row)
+		if (
+			!canConnect(current, input.connectOrgId) ||
+			(expected &&
+				current.registrationRevision !== expected.registrationRevision)
+		)
+			return null
+	}
 	if (
 		expected &&
 		(row.provider !== expected.provider ||
@@ -754,11 +822,49 @@ export async function getPlatformOauthAppClientSecret(input: {
 				JSON.stringify(expected.tokenOptions ?? null))
 	)
 		return null
-	return decryptPlatformOauthClientSecret(
-		input.env,
-		row.client_secret_encrypted,
-		platformOauthAppContext(slug),
+	return readRegistrationSecret(input.env, row)
+}
+
+function readRegistrationSecret(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	row: PlatformOauthAppRow,
+) {
+	return row.client_secret_encrypted
+		? decryptPlatformOauthClientSecret(
+				env,
+				row.client_secret_encrypted,
+				platformOauthAppContext(row.slug),
+			)
+		: null
+}
+
+/** Host only. Keep the stored settings, including ciphertext, out of the app projection. */
+export type PlatformDeviceRegistration = {
+	app: PlatformOauthApp
+	policy: ReadonlyArray<string | number | null>
+}
+
+/** Check the sealed session's secret and capture the SQL guard from the same row. */
+export async function getPublishedDeviceRegistration(input: {
+	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
+	slug: string
+	clientSecret: string | null
+}): Promise<PlatformDeviceRegistration | null> {
+	const row = await getPlatformOauthAppRowBySlug({
+		db: input.env.APP_DB,
+		slug: input.slug,
+	})
+	if (
+		!row ||
+		!row.enabled ||
+		row.visibility !== 'published' ||
+		(await readRegistrationSecret(input.env, row)) !== input.clientSecret
 	)
+		return null
+	return {
+		app: mapPlatformOauthAppRow(row),
+		policy: devicePolicyColumns.map((column) => row[column] ?? null),
+	}
 }
 
 async function getPlatformOauthAppRowBySlug(input: {
@@ -786,7 +892,7 @@ export function mapPlatformOauthAppRow(
 		label: row.label,
 		description: row.description ?? null,
 		clientId: row.client_id,
-		hasClientSecret: row.client_secret_encrypted != null,
+		hasClientSecret: Boolean(row.client_secret_encrypted),
 		tokenUrl: row.token_url,
 		authorizeUrl: row.authorize_url,
 		deviceAuthorizationUrl: row.device_authorization_url ?? null,
@@ -808,6 +914,7 @@ export function mapPlatformOauthAppRow(
 		...(row.preview_org_id && row.preview_until
 			? { preview: { orgId: row.preview_org_id, expiresAt: row.preview_until } }
 			: {}),
+		registrationRevision: row.registration_revision ?? null,
 		logoKey: row.logo_key ?? null,
 		logoContentType: row.logo_content_type ?? null,
 		createdAt: row.created_at,

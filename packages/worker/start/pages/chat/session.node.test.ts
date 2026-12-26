@@ -1,7 +1,10 @@
+import type * as reactQuery from '@tanstack/react-query'
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import {
 	legacyChatEvent,
 	chatMessageSchema,
+	chatSnapshotSchema,
 	type ChatAction,
 	type ChatActionResult,
 	type ChatActor,
@@ -9,9 +12,13 @@ import {
 	type ChatMessage,
 	type ChatSnapshot,
 } from '#universal/kody-chat.ts'
+import { chatChanges } from '../../test-support/chat-changes.ts'
 import { ChatSession, withLiveChanges } from './session.ts'
 
-const { readChat, chatAction } = vi.hoisted(() => ({
+const { readChat, chatAction, keep } = vi.hoisted(() => ({
+	// Off, the session replaces every object on every read and heartbeat, as
+	// it did before it kept equal ones.
+	keep: { equal: true },
 	readChat:
 		vi.fn<
 			(input: {
@@ -27,6 +34,14 @@ const { readChat, chatAction } = vi.hoisted(() => ({
 		>(),
 }))
 vi.mock('#start/server/chat', () => ({ readChat, chatAction }))
+vi.mock('@tanstack/react-query', async (original) => {
+	const query = await original<typeof reactQuery>()
+	return {
+		...query,
+		replaceEqualDeep: (previous: unknown, next: unknown) =>
+			keep.equal ? query.replaceEqualDeep(previous, next) : next,
+	}
+})
 
 const self: ChatActor = {
 	id: 'one',
@@ -135,7 +150,14 @@ function connect(initial = page()) {
 	vi.stubGlobal('document', tab)
 	vi.stubGlobal('location', new URL('https://kody.local'))
 	const session = new ChatSession(initial)
-	const stop = session.start()
+	const end = session.start()
+	let stopped = false
+	// A test that opens two rooms in turn stops the first one itself.
+	function stop() {
+		if (stopped) return
+		stopped = true
+		end()
+	}
 	onTestFinished(() => {
 		stop()
 		vi.unstubAllGlobals()
@@ -771,3 +793,448 @@ test('older live edits cannot replace a newer message revision on a history page
 		withLiveChanges(revised, [{ ...edit, sequence: 2, text: 'older' }]),
 	).toBe(revised)
 })
+
+test('a read or heartbeat that repeats the room keeps the viewer, the room and each person, and a change replaces only what it touched', async () => {
+	const initial = {
+		...page(message(1, 'Hi')),
+		participants: [participant(self), participant(peer)],
+	}
+	const { session, sockets, tab } = connect(initial)
+	let server = initial
+	// Each response is parsed from the network, so none of its objects repeat.
+	readChat.mockImplementation(async ({ data }) => ({
+		...structuredClone(server),
+		events: server.events.filter((event) => event.sequence > data.after),
+	}))
+	const reread = async () => {
+		tab.dispatchEvent(new Event('visibilitychange'))
+		sockets.at(-1)!.open()
+		await vi.advanceTimersByTimeAsync(0)
+		return session.read().snapshot
+	}
+	const first = await reread()
+	expect(readChat).toHaveBeenCalled()
+	expect(first.self).toBe(initial.self)
+	expect(first.room).toBe(initial.room)
+	expect(first.participants.map(({ actor }) => actor)).toEqual([self, peer])
+	expect(first.participants[0]?.actor).toBe(initial.participants[0]?.actor)
+	expect(first.participants[1]?.actor).toBe(initial.participants[1]?.actor)
+	// A read tells that a heartbeat arrived by the roster being a new list.
+	expect(first.participants).not.toBe(initial.participants)
+
+	// The room may list the same people in another order.
+	sockets.at(-1)!.frame({
+		type: 'presence',
+		participants: [
+			{
+				...participant(peer),
+				activity: { state: 'typing', expiresAt: at },
+			},
+			participant(self),
+		],
+	})
+	const typing = session.read().snapshot
+	expect(typing.participants.map(({ activity }) => activity?.state)).toEqual([
+		'typing',
+		undefined,
+	])
+	expect(typing.participants[0]?.actor).toBe(initial.participants[1]?.actor)
+	expect(typing.participants[1]?.actor).toBe(initial.participants[0]?.actor)
+
+	server = {
+		...server,
+		self: { ...self, name: 'Alexis' },
+		room: { ...server.room, actions: ['read'], canWrite: false },
+		participants: [participant(self), participant({ ...peer, name: 'Samira' })],
+	}
+	const changed = await reread()
+	expect(changed).toMatchObject({
+		self: { name: 'Alexis' },
+		room: { actions: ['read'], canWrite: false },
+		participants: [{ actor: self }, { actor: { name: 'Samira' } }],
+	})
+	expect(changed.participants[0]?.actor).toBe(initial.participants[0]?.actor)
+	expect(changed.events[0]).toBe(initial.events[0])
+})
+
+test('every field of the room, the viewer and each person holds the value a read or heartbeat carried, as it did before equal objects were kept', async () => {
+	const bot = {
+		...peer,
+		id: 'three',
+		kind: 'agent' as const,
+		name: 'Planner',
+		profile: 'Planner',
+		source: 'oauth',
+	}
+	// The server and the tab share no object.
+	const start = (): ChatSnapshot =>
+		structuredClone({
+			...page(message(1, 'Hi')),
+			self: { ...self, avatarUrl: '/me.png' },
+			participants: [
+				participant({ ...self, avatarUrl: '/me.png' }),
+				participant({ ...peer, avatarUrl: '/sam.png' }),
+				{ ...participant(bot), botHandle: 'planner', canControl: true },
+			],
+		})
+	async function play(equal: boolean) {
+		keep.equal = equal
+		onTestFinished(() => {
+			keep.equal = true
+		})
+		const server = start()
+		const { session, sockets, tab, stop } = connect(start())
+		readChat.mockImplementation(async () => ({
+			...structuredClone(server),
+			events: [],
+		}))
+		const steps: Array<{ label: string; state: Partial<ChatSnapshot> }> = []
+		const record = (label: string) => {
+			const { self, room, participants } = session.read().snapshot
+			steps.push({ label, state: { self, room, participants } })
+		}
+		for (const change of chatChanges(server)) {
+			const before = session.read().snapshot
+			change.apply(server)
+			if (change.heartbeat) {
+				sockets.at(-1)!.frame({
+					type: 'presence',
+					participants: structuredClone(server.participants),
+				})
+				record(change.label + ', heartbeat')
+			}
+			// A newcomer starts a read of its own. Let it finish.
+			await vi.advanceTimersByTimeAsync(0)
+			tab.dispatchEvent(new Event('visibilitychange'))
+			sockets.at(-1)!.open()
+			await vi.advanceTimersByTimeAsync(0)
+			record(change.label + ', read')
+			const after = session.read().snapshot
+			// A read with no heartbeat during it delivers the page as sent.
+			const sent = chatSnapshotSchema.parse(server)
+			const { label } = change
+			expect({
+				label,
+				self: after.self,
+				room: after.room,
+				participants: after.participants,
+			}).toStrictEqual({
+				label,
+				self: sent.self,
+				room: sent.room,
+				participants: sent.participants,
+			})
+			if (!equal) continue
+			// Only what the change touched is a new object.
+			const actors = (snapshot: ChatSnapshot) =>
+				snapshot.participants.map(({ actor }) => actor)
+			const [kind] = change.field.split('.')
+			expect({
+				label,
+				room: after.room === before.room,
+				self: after.self === before.self,
+				people: actors(after).filter(
+					(actor, index) => actor === actors(before)[index],
+				).length,
+			}).toEqual({
+				label,
+				room: kind !== 'room',
+				self: kind !== 'self',
+				people: kind === 'actor' ? 2 : 3,
+			})
+		}
+		stop()
+		return steps
+	}
+	const replaced = await play(false)
+	const kept = await play(true)
+	expect(kept.map(({ label }) => label)).toEqual(
+		replaced.map(({ label }) => label),
+	)
+	for (const [index, step] of kept.entries())
+		expect(step).toStrictEqual(replaced[index])
+})
+
+test('equal data keeps its object only when it is plain data, so a value the comparison cannot read is passed on', () => {
+	class Person {
+		name = 'Sam'
+	}
+	// None of these occur in a parsed page or frame. If one ever does, the
+	// new value must win.
+	for (const [previous, next] of [
+		[new Date(0), new Date(0)],
+		[new Map([['a', 1]]), new Map([['a', 1]])],
+		[new Set(['a']), new Set(['a'])],
+		[new Person(), new Person()],
+		[{ a: undefined }, {}],
+		[{}, { a: undefined }],
+		[
+			{ a: 1, b: undefined },
+			{ a: 1, c: undefined },
+		],
+		[{ a: null }, { a: undefined }],
+		[[1, undefined], [1]],
+	]) {
+		const result = replaceEqualDeep<unknown>(previous, next)
+		expect(result).not.toBe(previous)
+		expect(result).toStrictEqual(next)
+		const inside = replaceEqualDeep({ value: previous }, { value: next })
+		expect(inside.value).not.toBe(previous)
+		expect(inside).toStrictEqual({ value: next })
+	}
+	const known = { name: 'Sam', tags: ['a'], photo: null }
+	expect(replaceEqualDeep(known, structuredClone(known))).toBe(known)
+})
+
+// The page a read returns, the roster the room already shows and the roster
+// a heartbeat repeats. Equal data is the hard case: nothing in the heartbeat
+// differs from what is on screen, and it must still outrank an older read.
+const me = { ...self, avatarUrl: '/me.png' }
+const shown = [participant(me), participant(peer)]
+const older = (): ChatSnapshot => ({
+	...page(),
+	self: me,
+	participants: [
+		participant(me),
+		{ ...participant({ ...peer, avatarUrl: '/sam.png' }), online: false },
+	],
+	trustedActorIds: ['older'],
+})
+// The heartbeat's people and presence, with the photo only a read carries.
+const heartbeatWins = [
+	participant(me),
+	participant({ ...peer, avatarUrl: '/sam.png' }),
+]
+const readWins = older().participants
+type Play = {
+	session: ChatSession
+	socket: () => ReturnType<typeof connect>['sockets'][number]
+	tab: EventTarget
+	// Each read in the order it started. `finish` answers it.
+	reads: Array<{ signal?: AbortSignal; finish: (page?: ChatSnapshot) => void }>
+	heartbeat: (participants?: Array<(typeof shown)[number]>) => void
+	trust: (ids: Array<string>) => Promise<void>
+	flush: () => Promise<void>
+}
+const orders: Array<{
+	name: string
+	run: (play: Play) => Promise<void>
+	participants: Array<(typeof shown)[number]>
+	trustedActorIds?: Array<string>
+}> = [
+	{
+		name: 'heartbeat, read starts, read finishes',
+		async run({ socket, reads, heartbeat }) {
+			heartbeat()
+			socket().open()
+			reads[0]!.finish()
+		},
+		participants: readWins,
+	},
+	{
+		name: 'read starts, heartbeat, read finishes',
+		async run({ socket, reads, heartbeat }) {
+			socket().open()
+			heartbeat()
+			reads[0]!.finish()
+		},
+		participants: heartbeatWins,
+	},
+	{
+		name: 'read starts, read finishes, heartbeat',
+		async run({ socket, reads, heartbeat, flush }) {
+			socket().open()
+			reads[0]!.finish()
+			await flush()
+			heartbeat()
+		},
+		participants: heartbeatWins,
+	},
+	{
+		name: 'read starts, its response arrives, heartbeat, the session publishes',
+		async run({ socket, reads, heartbeat }) {
+			socket().open()
+			reads[0]!.finish()
+			// The response is in hand and the session has not run yet.
+			heartbeat()
+		},
+		participants: heartbeatWins,
+	},
+	{
+		name: 'read starts, a different heartbeat, the same heartbeat, read finishes',
+		async run({ socket, reads, heartbeat }) {
+			socket().open()
+			heartbeat([participant(me), { ...participant(peer), online: false }])
+			heartbeat()
+			reads[0]!.finish()
+		},
+		participants: heartbeatWins,
+	},
+	{
+		name: 'first read starts, heartbeat, a second read replaces the first, both finish',
+		async run({ socket, reads, heartbeat, tab, flush }) {
+			socket().open()
+			heartbeat()
+			tab.dispatchEvent(new Event('visibilitychange'))
+			expect(reads).toHaveLength(2)
+			expect(reads[0]!.signal?.aborted).toBe(true)
+			// The heartbeat was before the second read began, so that read is newer.
+			reads[1]!.finish()
+			await flush()
+			reads[0]!.finish({ ...older(), participants: shown })
+		},
+		participants: readWins,
+	},
+	{
+		name: 'first read starts, a second read replaces it, heartbeat, both finish',
+		async run({ socket, reads, heartbeat, tab }) {
+			socket().open()
+			tab.dispatchEvent(new Event('visibilitychange'))
+			heartbeat()
+			reads[0]!.finish()
+			reads[1]!.finish()
+		},
+		participants: heartbeatWins,
+	},
+	{
+		name: 'read starts, heartbeat, a queued read follows the first and finishes with no heartbeat',
+		async run({ socket, reads, heartbeat, flush }) {
+			socket().open()
+			// A room ahead of this tab asks for another read while one is out.
+			socket().frame({ type: 'sync', cursor: 1 })
+			heartbeat()
+			reads[0]!.finish()
+			await flush()
+			expect(reads).toHaveLength(2)
+			reads[1]!.finish({ ...older(), ...page(message(1, 'Hi')), self: me })
+		},
+		participants: [participant(self)],
+	},
+	{
+		name: 'read starts and finishes, a queued read follows it, heartbeat, the queued read finishes',
+		async run({ socket, reads, heartbeat, flush }) {
+			socket().open()
+			socket().frame({ type: 'sync', cursor: 1 })
+			reads[0]!.finish()
+			await flush()
+			heartbeat()
+			reads[1]!.finish({
+				...older(),
+				events: [message(1, 'Hi')],
+				cursor: 1,
+			})
+		},
+		participants: heartbeatWins,
+	},
+	{
+		name: 'trust change, read starts, read finishes',
+		async run({ socket, reads, trust }) {
+			await trust([peer.id])
+			socket().open()
+			reads[0]!.finish()
+		},
+		participants: readWins,
+		trustedActorIds: ['older'],
+	},
+	{
+		name: 'read starts, trust change, read finishes',
+		async run({ socket, reads, trust }) {
+			socket().open()
+			await trust([peer.id])
+			reads[0]!.finish()
+		},
+		participants: readWins,
+		trustedActorIds: [peer.id],
+	},
+	{
+		name: 'read starts, a trust change that repeats the list, read finishes',
+		async run({ socket, reads, trust }) {
+			socket().open()
+			await trust([])
+			reads[0]!.finish()
+		},
+		participants: readWins,
+		trustedActorIds: [],
+	},
+	{
+		name: 'read starts, its response and a trust change arrive together',
+		async run({ socket, reads, trust }) {
+			socket().open()
+			reads[0]!.finish()
+			await trust([peer.id])
+		},
+		participants: readWins,
+		trustedActorIds: [peer.id],
+	},
+	{
+		name: 'read starts, read finishes, trust change',
+		async run({ socket, reads, trust, flush }) {
+			socket().open()
+			reads[0]!.finish()
+			await flush()
+			await trust([peer.id])
+		},
+		participants: readWins,
+		trustedActorIds: [peer.id],
+	},
+]
+
+test.for(orders)(
+	'a read never replaces a newer heartbeat or trust change: $name',
+	async ({ run, participants, trustedActorIds }) => {
+		async function play(equal: boolean) {
+			keep.equal = equal
+			onTestFinished(() => {
+				keep.equal = true
+			})
+			const { session, sockets, tab, stop } = connect({
+				...page(),
+				self: me,
+				participants: shown,
+			})
+			const reads: Play['reads'] = []
+			readChat.mockImplementation(({ signal }) => {
+				const read = deferred<ChatSnapshot>()
+				reads.push({
+					signal,
+					finish: (page = older()) => read.resolve(structuredClone(page)),
+				})
+				return read.promise
+			})
+			const flush = async () => {
+				await vi.advanceTimersByTimeAsync(0)
+			}
+			await run({
+				session,
+				socket: () => sockets.at(-1)!,
+				tab,
+				reads,
+				heartbeat: (roster = shown) =>
+					sockets.at(-1)!.frame({
+						type: 'presence',
+						participants: structuredClone(roster),
+					}),
+				async trust(ids) {
+					chatAction.mockResolvedValueOnce({ trustedActorIds: ids })
+					await session.submit({
+						type: 'control',
+						action: 'trust',
+						room_id: session.roomId,
+						participant_id: peer.id,
+					})
+				},
+				flush,
+			})
+			await flush()
+			const { self, room, participants, trustedActorIds } =
+				session.read().snapshot
+			stop()
+			return { self, room, participants, trustedActorIds }
+		}
+		const replaced = await play(false)
+		const kept = await play(true)
+		expect(kept).toStrictEqual(replaced)
+		expect(kept.participants).toEqual(participants)
+		if (trustedActorIds) expect(kept.trustedActorIds).toEqual(trustedActorIds)
+	},
+)

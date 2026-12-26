@@ -4,6 +4,7 @@ import {
 } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	runIsolatedExecuteBundleBuild,
+	runPooledExecuteBundleBuild,
 	type IsolatedExecuteBundleRequest,
 } from '#worker/package-runtime/isolated-execute-bundle.ts'
 
@@ -48,6 +49,14 @@ export function addInProcessExecuteBundleIsolates(
 						return isolate
 							? await isolate(cloned)
 							: await runIsolatedExecuteBundleBuild(env, cloned)
+					},
+					async buildPooledExecuteBundle(input: IsolatedExecuteBundleRequest) {
+						const cloned = structuredClone(input)
+						return structuredClone(
+							isolate
+								? await isolate(cloned)
+								: await runPooledExecuteBundleBuild(env, cloned),
+						)
 					},
 				}
 			},

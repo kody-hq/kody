@@ -16,8 +16,8 @@ import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-wor
 import {
 	cachePackageAppAccessDecision,
 	readCachedPackageAppAccessDecision,
-	readOrgAccessEpoch,
 } from '#app/package-app-access-decision.ts'
+import { readOrgAccessEpoch } from '#worker/authorization/org-access-epoch.ts'
 import {
 	resolveCurrentPackageAppOwner,
 	resolvePackageAppOrgOwnerByHandle,

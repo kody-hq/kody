@@ -219,3 +219,98 @@ test('switching orgs from Credentials loads the destination org, not the one you
 	await expect(page.getByText('personalOnlySecret')).toHaveCount(0)
 	await expect(addFirstCredential).toBeVisible()
 })
+
+test('organization tiles reorder by drag and keyboard, and keep the order', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const owner = await seedE2eUser({ admin: true })
+	const member = await seedE2eUser()
+	const id = Date.now()
+	const slugs = ['alpha', 'beta', 'gamma'].map((name) => `${name}-${id}`)
+	executeE2eD1Command(
+		slugs
+			.map((slug) =>
+				buildSeedTeamOrgSql({
+					slug,
+					ownerEmail: owner.email,
+					memberEmail: member.email,
+				}),
+			)
+			.join('\n'),
+	)
+	await login({ email: owner.email, password: owner.password, mode: 'login' })
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await page.goto(`/@${owner.username}/-/library`)
+	await waitForClientHydration(page)
+	const tiles = page.getByRole('navigation', {
+		name: 'Organizations',
+		exact: true,
+	})
+	const order = () =>
+		tiles
+			.locator('[data-reorder-item]')
+			.evaluateAll((items) =>
+				items.map((item) => item.getAttribute('data-reorder-key')),
+			)
+	const [alpha, beta, gamma] = slugs as [string, string, string]
+	await expect.poll(order).toEqual([alpha, beta, gamma])
+
+	// Mouse: drag the last tile above the first.
+	const from = await tiles
+		.getByRole('link', { name: new RegExp(gamma) })
+		.boundingBox()
+	const to = await tiles
+		.getByRole('link', { name: new RegExp(alpha) })
+		.boundingBox()
+	if (!from || !to) throw new Error('Tiles are not laid out.')
+	await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+	await page.mouse.down()
+	await page.mouse.move(from.x + from.width / 2, to.y + 4, { steps: 8 })
+	await page.mouse.up()
+	await expect.poll(order).toEqual([gamma, alpha, beta])
+	// The drop is not a click: the page stays put.
+	await expect(page).toHaveURL(`/@${owner.username}/-/library`)
+
+	// Keyboard: Alt+ArrowDown moves the focused tile one place down.
+	await tiles.getByRole('link', { name: new RegExp(alpha) }).focus()
+	// Saves run one at a time; a reload before this one lands would drop it.
+	const saved = page.waitForResponse((response) => {
+		const body = response.request().postData() ?? ''
+		const at = [gamma, beta, alpha].map((slug) => body.indexOf(slug))
+		return (
+			response.request().method() === 'POST' &&
+			at.every((index, i) => index !== -1 && (i === 0 || index > at[i - 1]!))
+		)
+	})
+	await page.keyboard.press('Alt+ArrowDown')
+	await expect.poll(order).toEqual([gamma, beta, alpha])
+	await expect(
+		tiles.getByRole('link', { name: new RegExp(alpha) }),
+	).toBeFocused()
+
+	expect((await saved).ok()).toBe(true)
+
+	// Saved to the account: a fresh document lists the same order, in the
+	// tiles and in the narrow switcher.
+	await expect
+		.poll(async () => {
+			await page.reload()
+			await waitForClientHydration(page)
+			return order()
+		})
+		.toEqual([gamma, beta, alpha])
+	await page.setViewportSize({ width: 1279, height: 800 })
+	const { panel } = await openSwitcher(page)
+	const listed = await panel
+		.locator('[data-testid^="org-switcher-"]')
+		.evaluateAll((items) =>
+			items.map((item) => item.getAttribute('data-testid')),
+		)
+	expect(
+		listed.filter((testId) =>
+			slugs.some((slug) => testId === `org-switcher-${slug}`),
+		),
+	).toEqual([gamma, beta, alpha].map((slug) => `org-switcher-${slug}`))
+})

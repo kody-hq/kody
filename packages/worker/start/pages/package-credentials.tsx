@@ -69,9 +69,7 @@ function renderViewError(input: {
 			role="alert"
 			data-testid="package-credentials-error"
 			css={{
-				...getCardCss({
-					accentEdge: { side: 'left', tone: 'danger', width: 'lg' },
-				}),
+				...getCardCss({ outlineTone: 'danger' }),
 				justifyItems: 'start',
 				gap: spacing.sm,
 			}}

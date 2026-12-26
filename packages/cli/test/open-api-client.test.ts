@@ -760,6 +760,44 @@ test('callOpenApiOperation preserves rate limit errors from the operation itself
 	assert.deepEqual(calls, ['/openapi.json', '/v1/account/usage'])
 })
 
+test('Open API operation and schema edge refusals report the 429 policy and retry interval', async () => {
+	const message = 'Too many requests for this IP (600 per 60s).'
+	const policy = 'ip;q=600;w=60, token;q=300;w=60'
+	const apiUrl = 'https://api.openapi-edge-refusal.test'
+	const fetchFn = async () =>
+		Response.json(
+			{ error: { code: 'rate_limited', message } },
+			{
+				status: 429,
+				headers: { 'Retry-After': '60', 'RateLimit-Policy': policy },
+			},
+		)
+	const diagnostics = `(Retry-After: 60; RateLimit-Policy: ${policy})`
+	await assert.rejects(
+		openApiRequest({
+			token: 'tok',
+			apiUrl,
+			method: 'GET',
+			path: 'v1/me',
+			fetchFn,
+		}),
+		{
+			status: 429,
+			code: 'rate_limited',
+			retryAfterSeconds: 60,
+			message: `${message} ${diagnostics}`,
+		},
+	)
+	await assert.rejects(
+		loadOpenApiOperations({ apiUrl, fetchFn, bustCache: true }),
+		{
+			status: 429,
+			retryAfterSeconds: 60,
+			message: `Could not load OpenAPI from ${apiUrl}/openapi.json (HTTP 429 ${diagnostics}).`,
+		},
+	)
+})
+
 test('openApiRequest keeps the status, error code, reason and request id of a server failure', async () => {
 	const events: Array<OpenApiHttpDebugEvent> = []
 	const fetchFn = (async () =>

@@ -27,13 +27,12 @@ conditions, and test hooks; its messages say what to do.
 
 ## Accent borders
 
-- An element with a solid accent border on one side (a callout's left bar, a
-  status stripe) gets no border radius on that side; round only the corners
-  facing away from the accent. A rounded corner dissolving into a straight
-  accent bar is a design tell.
-- For callouts, use `getAccentCalloutCss()` from
-  `packages/worker/universal/styles/style-primitives.ts` instead of hand-rolling
-  the pattern.
+- Do not mark a card, row, or callout with a thick colored border on one side (a
+  left bar, a status stripe). It is a design tell. Say the state in text, or
+  outline the whole surface in a tone.
+- For a toned surface use `getToneOutlineCss(tone)` or the `outlineTone` option
+  of the card helpers, and for callouts use `getAccentCalloutCss()`, all from
+  `packages/worker/universal/styles/style-primitives.ts`.
 
 ## Page containers
 

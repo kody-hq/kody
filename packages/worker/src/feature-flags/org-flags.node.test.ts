@@ -10,6 +10,7 @@ import {
 } from './repo-flags.ts'
 import {
 	clearFeatureFlagOrgOverride,
+	enabledOrgsForFeature,
 	enabledPeopleForFeature,
 	evaluateFeatureFlag,
 	getFeatureFlagEvaluationsForUser,
@@ -483,4 +484,78 @@ test('admin list shows audited org rows; clearing leaves user overrides untouche
 			enabled: true,
 		}),
 	])
+})
+
+test('enabledOrgsForFeature evaluates one person across many orgs with the same membership and override rules', async () => {
+	const { sqlite, db, insertUser, insertTeamOrg, addMember, admin } =
+		await setup()
+	const member = await insertUser('multi-org-member', false)
+	const { orgId: orgOn } = insertTeamOrg('org-flag-on', 'flag-on')
+	const { orgId: orgOff } = insertTeamOrg('org-flag-off', 'flag-off')
+	const { orgId: orgGuest } = insertTeamOrg('org-flag-guest', 'flag-guest')
+	const { orgId: orgDeleted } = insertTeamOrg(
+		'org-flag-deleted',
+		'flag-deleted',
+	)
+	addMember(orgOn, member.stableUserId)
+	addMember(orgOff, member.stableUserId)
+	addMember(orgDeleted, member.stableUserId)
+	sqlite
+		.prepare('UPDATE orgs SET deleted_at = ? WHERE id = ?')
+		.run(createdAt, orgDeleted)
+
+	const key = 'kody-chat'
+	for (const targetOrgId of [orgOn, orgGuest, orgDeleted]) {
+		await setFeatureFlagOrgOverride(db, {
+			key,
+			orgId: targetOrgId,
+			enabled: true,
+			updatedByStableUserId: null,
+		})
+	}
+	await setFeatureFlagOrgOverride(db, {
+		key,
+		orgId: orgOff,
+		enabled: false,
+		updatedByStableUserId: null,
+	})
+
+	const allOrgs = [
+		member.stableUserId,
+		orgOn,
+		orgOff,
+		orgGuest,
+		orgDeleted,
+		orgOn,
+		'org-missing',
+	]
+	expect(
+		await enabledOrgsForFeature(db, key, member.stableUserId, allOrgs),
+	).toEqual(new Set([orgOn]))
+
+	// Personal org override applies to the owner's personal org only.
+	await setFeatureFlagOrgOverride(db, {
+		key,
+		orgId: member.stableUserId,
+		enabled: true,
+		updatedByStableUserId: null,
+	})
+	expect(
+		await enabledOrgsForFeature(db, key, member.stableUserId, allOrgs),
+	).toEqual(new Set([member.stableUserId, orgOn]))
+
+	// Explicit user override beats org overrides across every org.
+	await setFeatureFlagUserOverride(db, {
+		key,
+		userId: member.id,
+		enabled: false,
+		updatedBy: admin.id,
+	})
+	expect(
+		await enabledOrgsForFeature(db, key, member.stableUserId, allOrgs),
+	).toEqual(new Set())
+
+	expect(await enabledOrgsForFeature(db, key, member.stableUserId, [])).toEqual(
+		new Set(),
+	)
 })

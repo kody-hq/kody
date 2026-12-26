@@ -39,6 +39,7 @@ import {
 	findCredentialIdsByLegacyName,
 	getOrgCredential,
 	legacyNamedCredentialTargets,
+	type OrgCredential,
 } from '#worker/credentials/credential-ids.ts'
 import {
 	getUsernameFormatValidationError,
@@ -287,6 +288,14 @@ type GrantChangeContext = {
 		user?: McpCallerContext['user']
 		request: McpCallerContext['request']
 	}
+	/**
+	 * Credentials of the request's organization that the caller already read
+	 * in this request, by id, with null for an id it asked for that names no
+	 * credential there. A revoke check for a listed id skips its own read; a
+	 * check for any other id, and every grant check, reads it. Lists pass this
+	 * so that they do not read one credential per grant.
+	 */
+	knownCredentials?: ReadonlyMap<string, OrgCredential | null>
 }
 
 function grantTargetNoun(
@@ -368,11 +377,12 @@ async function grantTargetCheck(
 			}
 			return { family: 'org', permission: 'member:write' }
 		case 'credential': {
-			const credential = await getOrgCredential(
-				ctx.env.APP_DB,
-				orgId,
-				resourceId,
-			)
+			const known =
+				purpose === 'revoke' ? ctx.knownCredentials?.get(resourceId) : undefined
+			const credential =
+				known === undefined
+					? await getOrgCredential(ctx.env.APP_DB, orgId, resourceId)
+					: known
 			if (!credential || (purpose === 'grant' && !credential.live)) {
 				if (purpose === 'revoke') {
 					// The credential is gone, so its family is unknown: revoking a
@@ -591,6 +601,17 @@ const restrictedOrgGrantPermissions: ReadonlySet<OrgPermission> =
 		...orgWideManagePermissions,
 	])
 
+export function canGrantOrgPermission(
+	access: Parameters<typeof hasOwnerAuthority>[0],
+	permission: OrgPermission,
+) {
+	return (
+		!restrictedOrgGrantPermissions.has(permission) ||
+		access.isOwner ||
+		(hasOwnerAuthority(access) && permission !== 'org:delete')
+	)
+}
+
 /**
  * Whether a grant hands out or takes away member or billing permissions. Only
  * an organization grant can, and that change needs a live person. Organization
@@ -658,9 +679,9 @@ export async function resolveAuthorizedGrantPermissions(
 	})
 	// An Admin holds every Owner permission but org:delete, so it may hand
 	// out the rest.
-	const allowed = access.isOwner
-		? true
-		: hasOwnerAuthority(access) && !restricted.includes('org:delete')
+	const allowed = restricted.every((permission) =>
+		canGrantOrgPermission(access, permission),
+	)
 	if (!allowed) {
 		throw new McpCallerError(
 			`Only an ${restricted.includes('org:delete') ? 'Owner' : 'Owner or Admin'} can grant ${restricted.join(', ')} on an organization.`,

@@ -6,6 +6,7 @@ import type { websiteCapabilityContext as WebsiteCapabilityContext } from '../..
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { readLinkedFile } from './linked-file.ts'
 import {
 	fileAccessSchema,
 	fileContentSchema,
@@ -49,6 +50,10 @@ async function previewFile(
 	input: Parameters<typeof call>[0],
 	fileId: string,
 	revisionId?: string,
+	// The Files page read also runs when a pointer rests on a link, so by
+	// default a read does not list the reader as a viewer. Opening the file
+	// connects to its room, which does.
+	{ noteView = false } = {},
 ) {
 	const [
 		{ websiteCapabilityContext },
@@ -64,6 +69,7 @@ async function previewFile(
 	return getSchema.parse(
 		await getFile(websiteCapabilityContext(input), fileId, revisionId, {
 			streamBinary: true,
+			noteView,
 		}),
 	)
 }
@@ -79,7 +85,10 @@ export const readFilePreview = createServerFn({ method: 'GET' })
 		const { withWebsiteRead } = await import('./mutation-context.ts')
 		return withWebsiteRead(
 			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
-			(context) => previewFile(context, data.fileId, data.revisionId),
+			(context) =>
+				previewFile(context, data.fileId, data.revisionId, {
+					noteView: true,
+				}),
 		)
 	})
 export const loadFilesPage = createServerFn({ method: 'GET' })
@@ -88,6 +97,11 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			orgSlug,
 			fileId: fileIdSchema.optional(),
 			includeTrash: z.literal(true).optional(),
+			/** `listVersion` of the list the browser already holds. */
+			knownList: z
+				.string()
+				.regex(/^[0-9a-f]{64}$/)
+				.optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -125,11 +139,24 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			'file:manage_access',
 		)
 		const input = { env, request, user }
-		const [files, selected] = await Promise.all([
+		const { fileId } = data
+		const [files, { selected, unavailable }] = await Promise.all([
 			call(input, 'fileList', { include_trash: data.includeTrash }),
-			data.fileId ? previewFile(input, data.fileId) : null,
+			// A link to a file that is gone, or that this person cannot read, opens
+			// Files with a notice instead of failing the whole page.
+			fileId
+				? readLinkedFile(
+						fileId,
+						() => previewFile(input, fileId),
+						async () =>
+							listSchema.parse(
+								await call(input, 'fileList', { include_trash: true }),
+							).files,
+					)
+				: { selected: null, unavailable: undefined },
 		])
 		const list = listSchema.parse(files)
+		const { filesPageList } = await import('./files-page-list.ts')
 
 		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
 		return {
@@ -138,10 +165,10 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			canManageStorage,
 			personId: user.request.actor?.userId ?? user.mcpUser.userId,
 			collaborationEnabled: true,
-			files: list.files.filter((file) => !file.trashedAt),
-			trashed: list.files.filter((file) => file.trashedAt),
+			...(await filesPageList(list.files, data.knownList)),
 			embeds: embeds.filter((file) => file !== null),
 			selected,
+			unavailable,
 			orgSlug: data.orgSlug,
 			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}

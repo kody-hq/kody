@@ -217,6 +217,49 @@ export async function listEntitySourcesByIdsForUser(
 	return sources
 }
 
+/**
+ * {@link listEntitySourcesByIdsForUser} with each row's artifact publication
+ * (`includeArtifactPublication` of {@link listEntitySourcesByIds}), in one
+ * read whatever the number of ids. The ids travel as one JSON parameter, so
+ * D1's bound parameter cap does not apply. Each row and its publication are
+ * found by primary key.
+ */
+export async function listEntitySourcesWithArtifactPublicationForUser(
+	db: D1Database,
+	input: {
+		userId: string
+		ids: ReadonlyArray<string>
+	},
+): Promise<Array<EntitySourceRow>> {
+	const uniqueIds = [...new Set(input.ids)]
+	if (uniqueIds.length === 0) return []
+	const { results } = await db
+		.prepare(
+			`SELECT entity_sources.*,
+			        (SELECT publication.transfer_id
+			         FROM committed_org_transfer_artifact_publications publication
+			         WHERE publication.source_id = entity_sources.id
+			           AND publication.published_commit = entity_sources.published_commit
+			        ) AS artifact_transfer_id
+			 FROM entity_sources
+			 WHERE entity_sources.id IN (SELECT value FROM json_each(?))${andLiveDeletedAtSql('entity_sources')}`,
+		)
+		.bind(JSON.stringify(uniqueIds))
+		.all<Record<string, unknown>>()
+	return (results ?? []).flatMap((row) => {
+		const source = mapEntitySourceRow(row)
+		if (source.user_id !== input.userId) return []
+		source.artifactPublication = {
+			publishedCommit: source.published_commit,
+			transferId:
+				row.artifact_transfer_id == null
+					? null
+					: String(row.artifact_transfer_id),
+		}
+		return [source]
+	})
+}
+
 export async function getEntitySourceByEntity(
 	db: D1Database,
 	input: {

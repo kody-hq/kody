@@ -11,6 +11,7 @@ import {
 	writeMcpOAuthAttemptIdentity,
 	type McpOAuthLiveServerIdentity,
 } from './oauth-attempt.ts'
+import { listMcpOAuthServerRowsWithoutAttempts } from './oauth-attempt-storage.ts'
 import { mcpOAuthAttemptIdentityInvalidMessage } from './oauth-identity.ts'
 import { assertTrustedMcpOAuthDiscovery } from './oauth-issuer-endpoints.ts'
 import {
@@ -603,7 +604,11 @@ async function collectStoredMcpOAuthTokenSources(
 		clientName: mcpClientName,
 		serverId,
 	})
-	const entries = await provider.storage.list({ prefix })
+	const entries = await listMcpOAuthServerRowsWithoutAttempts(
+		provider.storage,
+		prefix,
+		[readProviderString(provider, 'clientId')],
+	)
 	const siblings: Array<{
 		clientId: string
 		value: unknown
@@ -681,7 +686,11 @@ async function listMcpOAuthTokenBlobKeys(
 		clientName: mcpClientName,
 		serverId,
 	})
-	const entries = await provider.storage.list({ prefix })
+	const entries = await listMcpOAuthServerRowsWithoutAttempts(
+		provider.storage,
+		prefix,
+		[readProviderString(provider, 'clientId')],
+	)
 	for (const key of entries.keys()) {
 		if (
 			clientIdFromMcpOAuthTokenStorageKey({

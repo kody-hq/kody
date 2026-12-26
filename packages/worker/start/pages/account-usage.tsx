@@ -475,7 +475,7 @@ export function AccountUsagePage({
 						query={usageLimitsQuery(actorKey, { orgSlug })}
 						label="Plan limits"
 						loadWhenVisible
-						minBlockSize="8rem"
+						minBlockSize="clamp(66.6rem, calc(98rem - 61.1vw), 94rem)"
 						placeholder={null}
 					>
 						{(limits) => (
