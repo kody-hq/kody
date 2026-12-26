@@ -1,7 +1,21 @@
 import type { JsonSchemaToolDescriptor } from '@cloudflare/codemode'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+import type {
+	McpOAuthClientMode,
+	McpOAuthScopeSummary,
+} from '@kody-internal/shared/mcp-servers.ts'
 import type { McpServerConnectionEvent } from './connection-episodes.ts'
+import type { McpOAuthAttemptActor } from './oauth-attempt.ts'
+
+export type McpHubAddServer = {
+	serverId: string
+	name: string
+	url: string
+	callbackUrl: string
+	actor?: McpOAuthAttemptActor | null
+	/** Static credentials stay sealed in the hub and never enter snapshots. */
+	headers?: Record<string, string>
+}
 
 export type McpServerConnectionState =
 	| 'authenticating'
@@ -71,6 +85,7 @@ export type McpHubServerSnapshot = {
 	tools: Array<McpServerToolDescriptor>
 	/** Public id of the admin's pre-registered OAuth client, when one is set. */
 	oauthClientId?: string | null
+	oauthScopes?: McpOAuthScopeSummary
 }
 
 export type McpHubSnapshot = {
@@ -121,6 +136,7 @@ export type McpServerPendingAuthorization = {
 	serverUrl: string
 	authorizationUrl: string
 	clientMode: McpOAuthClientMode
+	oauthScopes?: Array<string>
 }
 
 export type McpServerOAuthCallbackOutcome = {

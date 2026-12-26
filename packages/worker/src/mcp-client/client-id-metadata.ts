@@ -14,6 +14,12 @@ import {
 import { mcpOAuthAttemptIdentityInvalidMessage } from './oauth-identity.ts'
 import { assertTrustedMcpOAuthDiscovery } from './oauth-issuer-endpoints.ts'
 import {
+	checkMcpOAuthGrant,
+	providerScopeLimit,
+	requestedMcpOAuthScope,
+	withMcpOAuthRegistrationScopes,
+} from './oauth-scopes.ts'
+import {
 	releaseMcpOAuthRefreshCoalesce,
 	wrapFetchForMcpOAuthRefreshCoalesce,
 } from './oauth-refresh-coalesce.ts'
@@ -198,7 +204,10 @@ export function createMcpClientOAuthProvider(
 	if (clientMetadataUrl) {
 		provider.clientMetadataUrl = clientMetadataUrl
 	}
-	provider.coalesceFetch = wrapFetchForMcpOAuthRefreshCoalesce(provider)
+	provider.coalesceFetch = withMcpOAuthRegistrationScopes(
+		provider,
+		wrapFetchForMcpOAuthRefreshCoalesce(provider),
+	)
 	return provider
 }
 
@@ -299,6 +308,15 @@ function installMcpOAuthAttemptBinding(
 			// transient refresh failure; deleting first would drop a recoverable
 			// token. consumeVerifiedAttempt clears sibling blobs when the new
 			// authorization-code grant is saved.
+			const limit = await providerScopeLimit(provider)
+			if (limit) {
+				// This is the last SDK hook before the URL is stored. Also applies
+				// on reauthorization and a resource's insufficient_scope challenge.
+				authUrl.searchParams.set(
+					'scope',
+					requestedMcpOAuthScope(limit, authUrl.searchParams.get('scope')),
+				)
+			}
 			if (clientId) provider.clientId = clientId
 			await redirect(authUrl)
 			try {
@@ -390,10 +408,20 @@ function installMcpOAuthTokenPreservation(
 		const blob = await readTokens(context).catch((error) =>
 			reportHandledError('mcp-oauth-tokens-read-blob', error),
 		)
-		return restoreReadableMcpOAuthTokens({
+		const tokens = restoreReadableMcpOAuthTokens({
 			blob,
 			sources: stored.sources,
 		}) as McpOAuthStoredTokens
+		if (!tokens) return tokens
+		const limit = await providerScopeLimit(provider)
+		return limit
+			? checkMcpOAuthGrant({
+					limit,
+					incoming: tokens,
+					existing: undefined,
+					newAuthorization: true,
+				})
+			: tokens
 	}
 	provider.saveTokens = async (incoming, context) => {
 		const run = saveQueue.then(async () => {
@@ -535,8 +563,17 @@ async function savePreservedMcpOAuthTokens(input: {
 	if (activeClientId) {
 		input.provider.clientId = activeClientId
 	}
+	const limit = serverId ? await providerScopeLimit(input.provider) : null
+	const incoming = limit
+		? checkMcpOAuthGrant({
+				limit,
+				incoming: input.incoming,
+				existing: existing ?? undefined,
+				newAuthorization: consumeVerifiedAttempt,
+			})
+		: input.incoming
 	const merged = withPreservedMcpOAuthRefreshToken({
-		incoming: input.incoming,
+		incoming,
 		sources: consumeVerifiedAttempt ? [] : [existing, ...stored.sources],
 	})
 	// Save the replacement first. Deleting sibling blobs before saveTokens
@@ -544,7 +581,7 @@ async function savePreservedMcpOAuthTokens(input: {
 	await input.saveTokens(
 		merged && typeof merged === 'object'
 			? (merged as McpOAuthSaveTokens)
-			: input.incoming,
+			: incoming,
 		input.context,
 	)
 	if (consumeVerifiedAttempt && serverId) {
@@ -574,7 +611,17 @@ async function savePreservedMcpOAuthTokens(input: {
 				mcpOAuthRefreshTokenStorageKey(serverId),
 			)
 		}
-		if (mcpOAuthDiscoveryAdvertisesRefresh(discovery)) {
+		// A permission-limited sign-in can deliberately leave offline access
+		// out. Do not tell the user to reconnect to get a wider grant.
+		if (
+			limit &&
+			!limit.includes('offline_access') &&
+			!limit.includes('refresh_token')
+		) {
+			await input.provider.storage.delete(
+				mcpOAuthRefreshGrantOmittedStorageKey(serverId),
+			)
+		} else if (mcpOAuthDiscoveryAdvertisesRefresh(discovery)) {
 			await input.provider.storage.put(
 				mcpOAuthRefreshGrantOmittedStorageKey(serverId),
 				{ omitted: true, at: new Date().toISOString() },

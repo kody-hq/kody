@@ -141,6 +141,7 @@ export function AccountMcpServersPage({
 				authUrl,
 				error,
 				hasRefreshToken,
+				oauthScopes,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -153,6 +154,7 @@ export function AccountMcpServersPage({
 				authUrl,
 				error,
 				hasRefreshToken,
+				oauthScopes,
 				tools,
 				catalogLogoPath,
 				oauthClientId,
@@ -318,11 +320,13 @@ export function AccountMcpServersPage({
 		url,
 		bearerToken,
 		hostedRevision,
+		hostedName,
 	}: {
 		name: string
 		url: string
 		bearerToken?: string
 		hostedRevision?: number
+		hostedName?: string
 	}) {
 		if (!name) {
 			showMessage('Server name is required.', 'error')
@@ -340,6 +344,7 @@ export function AccountMcpServersPage({
 					url,
 					...(bearerToken ? { bearerToken } : {}),
 					...(hostedRevision !== undefined ? { hostedRevision } : {}),
+					...(hostedName ? { hostedName } : {}),
 				}),
 			successMessage: (payload) => {
 				setAddName('')
@@ -425,7 +430,7 @@ export function AccountMcpServersPage({
 		)
 	}
 	if (hosted && orgSlug) {
-		const { preset, existingId, nameTaken } = hosted
+		const { preset, existingId, nameTaken, alternateName } = hosted
 		return (
 			<AccountManagementShell
 				ref={finishOAuthReturn}
@@ -443,11 +448,16 @@ export function AccountMcpServersPage({
 							: null
 					}
 					nameTaken={nameTaken}
-					busy={isMutating}
+					alternateName={alternateName}
+					busy={
+						isMutating ||
+						Boolean(preset.oauthScopes && servers.length && statusPending)
+					}
 					error={messageTone === 'error' ? message : null}
 					onAdd={() =>
 						void submitServer({
-							name: preset.name,
+							name: alternateName ?? preset.name,
+							...(alternateName ? { hostedName: preset.name } : {}),
 							url: preset.url,
 							hostedRevision: preset.revision,
 						})

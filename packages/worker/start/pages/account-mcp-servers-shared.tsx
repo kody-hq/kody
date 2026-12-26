@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { McpOAuthScopeSummary } from '@kody-internal/shared/mcp-servers.ts'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import { recordCellClamp } from './record-table.tsx'
 import { matchesSearchQuery } from '#client/search-filter.ts'
@@ -72,6 +73,7 @@ export type McpServerListItem = {
 	authUrl: string | null
 	error: string | null
 	hasRefreshToken: boolean
+	oauthScopes?: McpOAuthScopeSummary
 	tools: Array<string>
 	createdAt: string
 	updatedAt: string

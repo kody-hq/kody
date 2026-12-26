@@ -220,6 +220,49 @@ test.each([
 	)
 })
 
+test('a publication must match the draft’s exact permission list, including order and omissions', async () => {
+	const { ctx, env, sqlite } = createHarness()
+	const oauthScopes = ['tasks:read', 'tasks:create']
+	const result = await save.handler({ ...draft, oauthScopes }, ctx)
+	expect((await list.handler({}, ctx)).entries).toContainEqual({
+		...draft,
+		oauthScopes,
+		revision: 1,
+	})
+	const publish = {
+		...draft,
+		visibility: 'published' as const,
+		expectedRevision: result.entry.revision,
+	}
+	for (const changed of [
+		undefined,
+		['tasks:read'],
+		[...oauthScopes, 'tasks:publish'],
+		oauthScopes.toReversed(),
+	]) {
+		await expect(
+			save.handler({ ...publish, oauthScopes: changed }, ctx),
+		).rejects.toThrow(McpCallerError)
+	}
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
+	await save.handler({ ...publish, oauthScopes }, ctx)
+	expect(
+		await getPublishedHostedMcpPreset(env.APP_DB, draft.name),
+	).toMatchObject({ oauthScopes, revision: 2 })
+	for (const invalid of [
+		'read  write',
+		'read read',
+		'read*',
+		new Uint8Array([1]),
+	]) {
+		sqlite
+			.prepare('UPDATE platform_hosted_mcp SET oauth_scopes=? WHERE name=?')
+			.run(invalid, draft.name)
+		expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
+		expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
+	}
+})
+
 test('an invalid stored address cannot be presented as trusted', async () => {
 	const { sqlite, env } = createHarness()
 	sqlite

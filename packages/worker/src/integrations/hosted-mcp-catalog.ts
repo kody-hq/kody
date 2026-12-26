@@ -5,6 +5,7 @@ import {
 import { z } from 'zod'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
 import type { HostedMcpPreset } from '#universal/hosted-mcp-presets.ts'
+import { mcpOAuthScopesSchema } from '#worker/mcp-client/oauth-scopes.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 // Directory entries are public, stable OAuth endpoints. Signed URLs,
@@ -51,6 +52,11 @@ const fields = z.object({
 		.describe(
 			'Short public guidance on the permissions, risks and costs of this connection.',
 		),
+	oauthScopes: mcpOAuthScopesSchema
+		.optional()
+		.describe(
+			'Optional list of public permission names verified in an isolated workspace. The provider must report granted scopes. Omit for SDK defaults.',
+		),
 	visibility: z.enum(['draft', 'published']),
 })
 
@@ -72,18 +78,31 @@ export const hostedMcpSaveSchema = fields
 
 type Entry = z.infer<typeof hostedMcpEntrySchema>
 
-const columns = 'name, label, url, description, visibility, revision'
+type Row = Omit<Entry, 'oauthScopes'> & { oauth_scopes: string | null }
+
+const columns =
+	'name, label, url, description, visibility, revision, oauth_scopes'
+function entryFields({ oauth_scopes, ...fields }: Row) {
+	return oauth_scopes === null
+		? fields
+		: {
+				...fields,
+				oauthScopes:
+					typeof oauth_scopes === 'string' ? oauth_scopes.split(' ') : [],
+			}
+}
 
 export async function listHostedMcpEntries(db: D1Database) {
 	const { results } = await db
 		.prepare(`SELECT ${columns} FROM platform_hosted_mcp ORDER BY label`)
-		.all<Entry>()
-	return results.map((row) => hostedMcpEntrySchema.parse(row))
+		.all<Row>()
+	return results.map((row) => hostedMcpEntrySchema.parse(entryFields(row)))
 }
 
 /** A malformed row never becomes a trusted destination or hides other entries. */
-function publishedPreset(row: Entry | null): HostedMcpPreset | null {
-	const parsed = hostedMcpEntrySchema.safeParse(row)
+function publishedPreset(row: Row | null): HostedMcpPreset | null {
+	if (!row) return null
+	const parsed = hostedMcpEntrySchema.safeParse(entryFields(row))
 	if (!parsed.success || parsed.data.visibility !== 'published') return null
 	const { visibility: _visibility, ...preset } = parsed.data
 	return preset
@@ -94,7 +113,7 @@ export async function listPublishedHostedMcpPresets(db: D1Database) {
 		.prepare(
 			`SELECT ${columns} FROM platform_hosted_mcp WHERE visibility = 'published' ORDER BY label`,
 		)
-		.all<Entry>()
+		.all<Row>()
 	return results.map(publishedPreset).filter((preset) => preset !== null)
 }
 
@@ -107,7 +126,7 @@ export async function getPublishedHostedMcpPreset(
 			`SELECT ${columns} FROM platform_hosted_mcp WHERE visibility = 'published' AND name = ?`,
 		)
 		.bind(name)
-		.first<Entry>()
+		.first<Row>()
 	return publishedPreset(row)
 }
 
@@ -115,8 +134,16 @@ export async function saveHostedMcpEntry(
 	db: D1Database,
 	input: z.infer<typeof hostedMcpSaveSchema>,
 ) {
-	const { name, label, url, description, visibility, expectedRevision } =
-		hostedMcpSaveSchema.parse(input)
+	const {
+		name,
+		label,
+		url,
+		description,
+		visibility,
+		expectedRevision,
+		oauthScopes,
+	} = hostedMcpSaveSchema.parse(input)
+	const scopeList = oauthScopes?.join(' ') ?? null
 	// Publish only the exact reviewed draft. Both revision checks and uniqueness
 	// constraints apply in the write, including concurrent operator edits.
 	let write: D1PreparedStatement
@@ -128,33 +155,33 @@ export async function saveHostedMcpEntry(
 		}
 		write = db
 			.prepare(
-				`INSERT OR IGNORE INTO platform_hosted_mcp (name, label, url, description)
-			 VALUES (?, ?, ?, ?) RETURNING ${columns}`,
+				`INSERT OR IGNORE INTO platform_hosted_mcp (name, label, url, description, oauth_scopes)
+			 VALUES (?, ?, ?, ?, ?) RETURNING ${columns}`,
 			)
-			.bind(name, label, url, description)
+			.bind(name, label, url, description, scopeList)
 	} else if (visibility === 'published') {
 		write = db
 			.prepare(
 				`UPDATE platform_hosted_mcp SET visibility = 'published', revision = revision + 1
 			 WHERE name = ? AND revision = ? AND visibility = 'draft'
-			   AND label = ? COLLATE BINARY AND url = ? AND description = ?
+			   AND label = ? COLLATE BINARY AND url = ? AND description = ? AND oauth_scopes IS ?
 			 RETURNING ${columns}`,
 			)
-			.bind(name, expectedRevision, label, url, description)
+			.bind(name, expectedRevision, label, url, description, scopeList)
 	} else {
 		write = db
 			.prepare(
 				`UPDATE OR IGNORE platform_hosted_mcp
-			 SET label = ?, url = ?, description = ?, visibility = 'draft', revision = revision + 1
+			 SET label = ?, url = ?, description = ?, oauth_scopes = ?, visibility = 'draft', revision = revision + 1
 			 WHERE name = ? AND revision = ? RETURNING ${columns}`,
 			)
-			.bind(label, url, description, name, expectedRevision)
+			.bind(label, url, description, scopeList, name, expectedRevision)
 	}
-	const row = await write.first<Entry>()
+	const row = await write.first<Row>()
 	if (!row) {
 		throw new McpCallerError(
 			'List hosted connections again. Check the revision, unique name, label and URL, and publish only the unchanged draft.',
 		)
 	}
-	return hostedMcpEntrySchema.parse(row)
+	return hostedMcpEntrySchema.parse(entryFields(row))
 }

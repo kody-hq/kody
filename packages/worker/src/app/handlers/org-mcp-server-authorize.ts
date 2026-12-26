@@ -155,6 +155,7 @@ async function buildConsentLoaderData(input: {
 			? {
 					authorizationServerHost: new URL(pending.authorizationUrl).host,
 					clientMode: pending.clientMode,
+					...(pending.oauthScopes ? { oauthScopes: pending.oauthScopes } : {}),
 					csrfToken: await createMcpServerAuthorizeConsentToken({
 						secret: env.COOKIE_SECRET,
 						binding: consentTokenBinding(context, pending),

@@ -10,6 +10,12 @@ export type McpServerRef = {
  */
 export type McpOAuthClientMode = 'cimd' | 'dcr' | 'pre-registered'
 
+/** Only public permission names verified against this connection's request. */
+export type McpOAuthScopeSummary = {
+	requested: Array<string>
+	granted: Array<string> | null
+}
+
 export const mcpServerNamePattern = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 
 /** Upper bound for static Authorization header values stored for MCP clients. */

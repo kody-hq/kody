@@ -28,6 +28,12 @@ export const mcpServerStatusSchema = z.object({
 	authUrl: z.string().nullable(),
 	error: z.string().nullable(),
 	hasRefreshToken: z.boolean(),
+	oauthScopes: z
+		.object({
+			requested: z.array(z.string()),
+			granted: z.array(z.string()).nullable(),
+		})
+		.optional(),
 	tools: z.array(z.string()),
 	createdAt: z.string(),
 	updatedAt: z.string(),
@@ -113,6 +119,7 @@ export function buildMcpServerStatusView(input: {
 			: null,
 		error,
 		hasRefreshToken: snapshot?.hasRefreshToken ?? false,
+		...(snapshot?.oauthScopes ? { oauthScopes: snapshot.oauthScopes } : {}),
 		tools: hasDiscovery ? (snapshot?.tools.map((tool) => tool.name) ?? []) : [],
 		createdAt: setting.createdAt,
 		updatedAt: setting.updatedAt,

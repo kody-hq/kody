@@ -1,4 +1,10 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import {
+	auth,
+	StreamableHTTPClientTransport,
+	UnauthorizedError,
+} from '@modelcontextprotocol/client'
+import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
 import {
 	buildMcpClientIdMetadataDocument,
 	createMcpClientOAuthProvider,
@@ -556,6 +562,233 @@ function asDiscoveryMetadata(overrides: Record<string, unknown> = {}) {
 		},
 	}
 }
+
+// Agents 0.22 uses this transport from @modelcontextprotocol/client. Exercise
+// the real 401 challenge and finishAuth path, including implicit offline_access.
+test.each([
+	['dcr', 'lists:read lists:write'],
+	['cimd', 'lists:read lists:write'],
+	['dcr', 'lists:read offline_access'],
+	['cimd', 'lists:read offline_access'],
+] as const)(
+	'selected scopes bind %s registration, consent, grant and renewal for %s',
+	async (mode, requested) => {
+		const { storage, values } = createMemoryStorage()
+		const limit = requested.split(' ')
+		const serverUrl = 'https://mcp.example/mcp'
+		const serverId = 'server-home'
+		const clientId =
+			mode === 'cimd'
+				? new URL(mcpClientIdMetadataPath, callbackUrl).href
+				: 'client-1'
+		values.set(mcpOAuthScopeLimitKey(serverId), limit)
+		const registrations: Array<unknown> = []
+		const grants: Array<string | undefined> = []
+		let scope: string | undefined = limit.join(' ')
+		const sent: Array<string | null> = []
+		const transport: typeof fetch = async (input, init) => {
+			const url = String(input)
+			if (url === serverUrl) {
+				const token = new Headers(init?.headers).get('authorization')
+				sent.push(token)
+				return new Response(null, {
+					status: token === 'Bearer access-1' ? 202 : 401,
+				})
+			}
+			if (url === 'https://auth.example/register') {
+				const body = JSON.parse(String(init?.body))
+				registrations.push(body)
+				return Response.json({ ...body, client_id: clientId }, { status: 201 })
+			}
+			if (url !== 'https://auth.example/token')
+				throw new Error('Unexpected request')
+			const params = new URLSearchParams(String(init?.body))
+			expect(params.has('scope')).toBe(false)
+			if (params.get('grant_type') === 'authorization_code') {
+				expect(params.get('code_verifier')).toBeTruthy()
+				expect(params.get('redirect_uri')).toBe(callbackUrl)
+			}
+			grants.push(params.get('grant_type') ?? undefined)
+			return Response.json({
+				...bearer('access-' + grants.length, 'rotation-' + grants.length),
+				scope,
+			})
+		}
+		vi.stubGlobal('fetch', transport)
+		let client: StreamableHTTPClientTransport | undefined
+		try {
+			const make = () => {
+				const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
+					resolveLiveServerIdentity: async () => ({
+						serverId,
+						serverUrl,
+						clientId,
+						ownerOrgId: 'org-1',
+						personId: 'person-1',
+						name: 'lists',
+					}),
+				})
+				provider.serverId = serverId
+				return provider
+			}
+			const provider = make()
+			await provider.saveDiscoveryState({
+				...asDiscoveryMetadata({
+					client_id_metadata_document_supported: mode === 'cimd',
+					registration_endpoint: 'https://auth.example/register',
+					scopes_supported: [
+						'lists:read',
+						'lists:write',
+						'publish',
+						'offline_access',
+					],
+					grant_types_supported: ['authorization_code', 'refresh_token'],
+				}),
+				resourceMetadata: {
+					resource: serverUrl,
+					authorization_servers: ['https://auth.example'],
+					scopes_supported: [...limit, 'publish'],
+				},
+			})
+			const http = new StreamableHTTPClientTransport(new URL(serverUrl), {
+				authProvider: provider,
+				fetch: provider.coalesceFetch,
+			})
+			client = http
+			await http.start()
+			const list = () =>
+				http.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+			await expect(list()).rejects.toBeInstanceOf(UnauthorizedError)
+			expect(sent).toEqual([null])
+			expect(registrations).toEqual(
+				mode === 'dcr'
+					? [
+							expect.objectContaining({
+								scope: requested,
+								grant_types: ['authorization_code', 'refresh_token'],
+								redirect_uris: [callbackUrl],
+							}),
+						]
+					: [],
+			)
+			const url = new URL(provider.authUrl!)
+			expect(url.searchParams.getAll('scope')).toEqual([requested])
+			expect(url.searchParams.get('client_id')).toBe(clientId)
+			expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+			const state = url.searchParams.get('state')!
+			expect(await provider.checkState(state)).toMatchObject({
+				valid: true,
+				serverId,
+			})
+			await provider.runWithCodeVerifierState(state, () =>
+				http.finishAuth('sample-code'),
+			)
+			await list()
+			expect(sent).toEqual([null, 'Bearer access-1'])
+			expect(await provider.tokens()).toMatchObject({
+				scope: requested,
+				refresh_token: 'rotation-1',
+			})
+			const restored = make()
+			restored.clientId = clientId
+			const renew = () =>
+				auth(restored, { serverUrl, fetchFn: restored.coalesceFetch })
+			scope = 'lists:read'
+			expect(await renew()).toBe('AUTHORIZED')
+			scope = undefined
+			expect(await renew()).toBe('AUTHORIZED')
+			expect(await restored.tokens()).toMatchObject({
+				access_token: 'access-3',
+				refresh_token: 'rotation-3',
+				scope: 'lists:read',
+			})
+			scope = 'lists:read lists:write'
+			await expect(renew()).rejects.toThrow(McpOAuthFailedError)
+			expect(await restored.tokens()).toMatchObject({
+				access_token: 'access-3',
+				refresh_token: 'rotation-3',
+				scope: 'lists:read',
+			})
+			expect(grants).toEqual([
+				'authorization_code',
+				'refresh_token',
+				'refresh_token',
+				'refresh_token',
+			])
+			await expect(
+				auth(restored, {
+					serverUrl,
+					fetchFn: restored.coalesceFetch,
+					forceReauthorization: true,
+					scope: 'publish',
+				}),
+			).rejects.toThrow(/did not offer/)
+			expect(restored.authUrl).toBeFalsy()
+		} finally {
+			vi.unstubAllGlobals()
+			await client?.close()
+		}
+	},
+)
+
+test('a missing or excessive scope cannot replace the last verified grant or its refresh token', async () => {
+	const { storage, values } = createMemoryStorage()
+	const live = {
+		serverId: 'server-home',
+		serverUrl: 'https://example.com/mcp',
+		clientId: 'client-1',
+		ownerOrgId: 'org-1',
+		personId: 'person-1',
+		name: 'tasks',
+	}
+	const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
+		resolveLiveServerIdentity: async () => live,
+	})
+	provider.serverId = live.serverId
+	provider.clientId = live.clientId
+	values.set(mcpOAuthScopeLimitKey(live.serverId), [
+		'lists:read',
+		'lists:write',
+	])
+	const prior = { ...bearer('current', 'saved'), scope: 'lists:read' }
+	values.set(tokenKey, prior)
+	values.set(refreshKey, { refresh_token: 'saved' })
+	await provider.saveDiscoveryState(
+		asDiscoveryMetadata({ scopes_supported: ['offline_access'] }),
+	)
+	const pending = buildMcpOAuthAttemptIdentity({
+		...live,
+		discovery: discoveryOnIssuer,
+	})
+	await writeMcpOAuthAttemptIdentity(storage, pending!)
+	await markMcpOAuthAttemptVerified(storage, live.serverId)
+	for (const scope of [
+		undefined,
+		'',
+		'lists:read publish',
+		'lists:READ',
+		'lists:read,lists:write',
+	]) {
+		await expect(
+			provider.saveTokens({ ...bearer('discard', 'discard-rt'), scope }),
+		).rejects.toThrow(McpOAuthFailedError)
+		expect(await provider.tokens()).toMatchObject(prior)
+		expect(values.get(refreshKey)).toEqual({ refresh_token: 'saved' })
+	}
+	await provider.saveTokens({ ...bearer('approved'), scope: 'lists:write' })
+	expect(values.get(tokenKey)).toEqual({
+		...bearer('approved'),
+		scope: 'lists:write',
+	})
+	expect(values.has(refreshKey)).toBe(false)
+	expect(values.has(mcpOAuthRefreshGrantOmittedStorageKey(live.serverId))).toBe(
+		false,
+	)
+	values.set(tokenKey, { ...bearer('invalid'), scope: 'publish' })
+	await expect(makeProvider(storage, live.clientId).tokens()).rejects.toThrow(
+		McpOAuthFailedError,
+	)
+})
 
 const offIssuerSite = (field: string) =>
 	new RegExp(

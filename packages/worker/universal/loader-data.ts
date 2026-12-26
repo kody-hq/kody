@@ -23,7 +23,10 @@ import type {
 	PublicProfilePackageItem,
 	ViewerListingInstall,
 } from '#universal/community-public-types.ts'
-import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+import type {
+	McpOAuthClientMode,
+	McpOAuthScopeSummary,
+} from '@kody-internal/shared/mcp-servers.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import type { OrgSubjectAccessItem } from './org-people-mutations.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
@@ -2399,6 +2402,7 @@ type AccountMcpServerListItem = {
 	authUrl: string | null
 	error: string | null
 	hasRefreshToken: boolean
+	oauthScopes?: McpOAuthScopeSummary
 	tools: Array<string>
 	createdAt: string
 	updatedAt: string
@@ -2441,6 +2445,7 @@ export type McpServerAuthorizeLoaderData = {
 	pending: {
 		authorizationServerHost: string
 		clientMode: McpOAuthClientMode
+		oauthScopes?: Array<string>
 		csrfToken: string
 	} | null
 	error: string | null
