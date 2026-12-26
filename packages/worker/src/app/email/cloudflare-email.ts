@@ -111,11 +111,13 @@ async function sendViaCloudflareApi(
 		`client/v4/accounts/${config.accountId}/email/sending/send`,
 		normalizeApiBaseUrl(config.apiBaseUrl),
 	)
-	const send = () =>
-		withDeadline(
+	let receivedStatus: number | undefined
+	const send = () => {
+		receivedStatus = undefined
+		return withDeadline(
 			{ label: 'cloudflare_email.send', timeoutMs: outboundTimeoutMs.http },
-			(signal) =>
-				fetch(endpoint.toString(), {
+			async (signal) => {
+				const response = await fetch(endpoint.toString(), {
 					method: 'POST',
 					headers: {
 						Authorization: `Bearer ${config.apiToken}`,
@@ -123,11 +125,22 @@ async function sendViaCloudflareApi(
 					},
 					body: JSON.stringify(toCloudflareSendBody(message)),
 					signal,
-				}),
+				})
+				receivedStatus = response.ok ? undefined : response.status
+				try {
+					const payload = (await response.json()) as CloudflareApiEnvelope
+					return { response, payload, bodyError: undefined }
+				} catch (error) {
+					if (!response.ok && !config.privateDelivery)
+						reportHandledError('send-via-cloudflare-api-error-body-read', error)
+					return { response, payload: null, bodyError: error }
+				}
+			},
 		)
-	let response: Response
+	}
+	let result: Awaited<ReturnType<typeof send>>
 	try {
-		response = await send().catch(async (error: unknown) => {
+		result = await send().catch(async (error: unknown) => {
 			// workerd flags transient transport drops ("Network connection
 			// lost.") as retryable; retry those once (#5077).
 			if (
@@ -145,6 +158,7 @@ async function sendViaCloudflareApi(
 			console.warn('cloudflare-email-api-request-failed', error)
 		return {
 			ok: false,
+			...(receivedStatus === undefined ? {} : { status: receivedStatus }),
 			error:
 				error instanceof Error
 					? error.message
@@ -154,17 +168,8 @@ async function sendViaCloudflareApi(
 
 	// A 2xx must parse: it may have queued mail. An unreadable error body is
 	// still a definite rejection with its status.
-	let bodyError: string | undefined
-	const payload = (
-		response.ok
-			? await response.json()
-			: await response.json().catch((error: unknown) => {
-					if (!config.privateDelivery)
-						reportHandledError('send-via-cloudflare-api-error-body-read', error)
-					bodyError = error instanceof Error ? error.message : String(error)
-					return null
-				})
-	) as CloudflareApiEnvelope | null
+	const { response, payload, bodyError } = result
+	if (response.ok && bodyError !== undefined) throw bodyError
 	if (!response.ok || payload?.success !== true) {
 		if (!config.privateDelivery)
 			console.warn(
@@ -172,7 +177,14 @@ async function sendViaCloudflareApi(
 				JSON.stringify({
 					status: response.status,
 					body: payload,
-					...(bodyError ? { bodyError } : {}),
+					...(bodyError === undefined
+						? {}
+						: {
+								bodyError:
+									bodyError instanceof Error
+										? bodyError.message
+										: String(bodyError),
+							}),
 					to: redactRecipients(message.to),
 					from: message.from,
 				}),
