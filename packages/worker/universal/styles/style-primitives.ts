@@ -362,96 +362,41 @@ export const pageHeadCss = {
 	},
 }
 
-type AccentEdgeSide = 'left' | 'right' | 'top' | 'bottom'
-/** Semantic tones for an accent edge, drawn from the theme color tokens. */
-export type AccentEdgeTone =
-	| 'neutral'
-	| 'muted'
-	| 'accent'
-	| 'warning'
-	| 'danger'
-type AccentEdgeWidth = 'md' | 'lg'
-export type AccentEdge = {
-	side: AccentEdgeSide
-	tone: AccentEdgeTone
-	/** `md` (default) is 3px, `lg` is 4px. */
-	width?: AccentEdgeWidth
-}
+/** Semantic tones for a surface outline, drawn from the theme color tokens. */
+export type OutlineTone = 'neutral' | 'accent' | 'warning' | 'danger'
 
-const accentEdgeToneColors = {
+const outlineToneColors = {
 	neutral: colors.border,
-	muted: colors.textMuted,
 	accent: colors.primary,
 	warning: colors.warning,
 	danger: colors.danger,
-} as const satisfies Record<AccentEdgeTone, string>
-
-const accentEdgeWidths = {
-	md: '3px',
-	lg: '4px',
-} as const satisfies Record<AccentEdgeWidth, string>
-
-const accentEdgeSides = {
-	left: {
-		border: 'borderLeft',
-		corners: ['borderTopLeftRadius', 'borderBottomLeftRadius'],
-	},
-	right: {
-		border: 'borderRight',
-		corners: ['borderTopRightRadius', 'borderBottomRightRadius'],
-	},
-	top: {
-		border: 'borderTop',
-		corners: ['borderTopLeftRadius', 'borderTopRightRadius'],
-	},
-	bottom: {
-		border: 'borderBottom',
-		corners: ['borderBottomLeftRadius', 'borderBottomRightRadius'],
-	},
-} as const satisfies Record<
-	AccentEdgeSide,
-	{ border: string; corners: readonly [string, string] }
->
-
-function accentEdgeCss(
-	side: AccentEdgeSide,
-	color: string,
-	width: AccentEdgeWidth = 'md',
-): CSSObject {
-	const { border, corners } = accentEdgeSides[side]
-	return {
-		[border]: `${accentEdgeWidths[width]} solid ${color}`,
-		[corners[0]]: 0,
-		[corners[1]]: 0,
-	}
-}
+} as const satisfies Record<OutlineTone, string>
 
 /**
- * A solid accent edge on one side of a rounded surface. The two corners on
- * that side get radius 0, so the bold edge stays square and never curves;
- * the other corners keep the surface radius. Spread it after the surface
- * (or pass `accentEdge` to the card helpers). `kody-custom/no-rounded-accent-edge`
- * rejects hand-rolled thick single-side borders on rounded elements.
+ * A 1px outline in a semantic tone, for a surface that reads as a result, a
+ * warning, or an error. Spread it after the surface (or pass `outlineTone` to
+ * the card helpers). Kody does not mark a surface with a thick colored stripe
+ * on one side; `kody-custom/no-rounded-accent-edge` rejects hand-rolled ones.
  */
-export function getAccentEdgeCss(edge: AccentEdge): CSSObject {
-	return accentEdgeCss(edge.side, accentEdgeToneColors[edge.tone], edge.width)
+export function getToneOutlineCss(tone: OutlineTone): CSSObject {
+	return { border: `1px solid ${outlineToneColors[tone]}` }
 }
 
 /**
- * Accent-bar callout: a quiet labeled aside with a solid accent edge on its
- * left side, square against the bar and rounded away from it.
+ * Callout: a quiet labeled aside on a tinted surface, outlined in its accent
+ * color.
  */
 export function getAccentCalloutCss(options?: {
 	accentColor?: string
 }): CSSObject {
 	const accent =
-		options?.accentColor ?? `oklch(from ${colors.primary} l c h / 0.45)`
+		options?.accentColor ?? `oklch(from ${colors.primary} l c h / 0.3)`
 	return {
 		display: 'grid',
 		gap: '0.35rem',
 		padding: '0.9rem 1.1rem',
 		borderRadius: radius.md,
-		...accentEdgeCss('left', accent),
+		border: `1px solid ${accent}`,
 		backgroundColor: `oklch(from ${colors.primary} l c h / 0.08)`,
 		'&::selection, & *::selection': {
 			backgroundColor: `oklch(from ${colors.primary} l c h / 0.32)`,
@@ -713,7 +658,7 @@ export const proseCss = {
 
 type SurfaceCardCssOptions = {
 	interactive?: boolean
-	accentEdge?: AccentEdge
+	outlineTone?: OutlineTone
 }
 
 export function getSurfaceCardCss(
@@ -736,7 +681,7 @@ export function getSurfaceCardCss(
 					},
 				}
 			: {}),
-		...(options.accentEdge ? getAccentEdgeCss(options.accentEdge) : {}),
+		...(options.outlineTone ? getToneOutlineCss(options.outlineTone) : {}),
 	}
 }
 
@@ -881,19 +826,39 @@ export const insetCardCss = {
 	gap: spacing.xs,
 }
 
-type CardCssOptions = { accentEdge?: AccentEdge | null }
+type CardCssOptions = { outlineTone?: OutlineTone | null }
 
-/** `cardCss`, optionally with a square accent edge on one side. */
+/**
+ * Makes a link cover its nearest positioned ancestor, so the whole row or
+ * card is the target while the link names it. Give the row
+ * `position: relative`, and lift any other control inside it with
+ * `position: relative; z-index: 1`.
+ */
+export const stretchedLinkCss = {
+	'&::after': {
+		content: '""',
+		position: 'absolute',
+		inset: 0,
+	},
+} satisfies CSSObject
+
+/** A row or card that a `stretchedLinkCss` link covers. */
+export const stretchedLinkRowCss = {
+	position: 'relative',
+	'&:hover': { borderColor: colors.textMuted },
+} satisfies CSSObject
+
+/** `cardCss`, optionally outlined in a semantic tone. */
 export function getCardCss(options: CardCssOptions = {}): CSSObject {
-	return options.accentEdge
-		? { ...cardCss, ...getAccentEdgeCss(options.accentEdge) }
+	return options.outlineTone
+		? { ...cardCss, ...getToneOutlineCss(options.outlineTone) }
 		: cardCss
 }
 
-/** `insetCardCss`, optionally with a square accent edge on one side. */
+/** `insetCardCss`, optionally outlined in a semantic tone. */
 export function getInsetCardCss(options: CardCssOptions = {}): CSSObject {
-	return options.accentEdge
-		? { ...insetCardCss, ...getAccentEdgeCss(options.accentEdge) }
+	return options.outlineTone
+		? { ...insetCardCss, ...getToneOutlineCss(options.outlineTone) }
 		: insetCardCss
 }
 
