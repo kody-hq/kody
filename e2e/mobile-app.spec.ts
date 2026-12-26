@@ -153,6 +153,7 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	// Unfinished posts survive the trip to the list and back.
 	await row.click()
 	await expect(message).toHaveValue('Half a thought')
+	await expect(page.locator('#' + id)).toBeVisible()
 
 	// What the app sends for a tapped notification.
 	const handled = await page.evaluate(
