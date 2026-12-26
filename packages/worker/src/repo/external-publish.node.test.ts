@@ -3,11 +3,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { validatePackageAppAssetsDirectory } from '#worker/package-runtime/package-app-assets-directory.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { applyMigrations } from '#worker/test-support/account-export.ts'
 import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
 import type * as NeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as CommunityIcon from '#worker/community/community-icon.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as RepoChecks from './checks.ts'
 import type * as EntitySources from './entity-sources.ts'
 import type * as Follows from '#worker/follow/notify.ts'
 import type * as IdentityIcon from './identity-icon.ts'
@@ -1269,6 +1271,76 @@ test('check failure leaves D1 untouched', async () => {
 	})
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
+
+test.each(['team', 'personal'] as const)(
+	'external publish refuses a job below the credit-wallet Pro floor before finalize for a %s org',
+	async (orgKind) => {
+		using sqlite = new DatabaseSync(':memory:')
+		applyMigrations(sqlite)
+		const userId = ownerIdFromStored('a'.repeat(64))
+		sqlite
+			.prepare(
+				`INSERT INTO orgs (id, slug, stripe_plan, stripe_credits_eligible, created_at, updated_at)
+			 VALUES (?, 'publisher', 'pro', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+			.run(userId)
+		if (orgKind === 'personal') {
+			sqlite
+				.prepare(
+					`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+				 VALUES ('publisher', 'publisher@example.com', 'hash', ?, ?)`,
+				)
+				.run('b'.repeat(64), userId)
+		}
+		setupPublish({ user_id: userId })
+		const { runRepoChecks } =
+			await vi.importActual<typeof RepoChecks>('./checks.ts')
+		mockModule.runRepoChecks.mockImplementationOnce(runRepoChecks)
+		const files = {
+			'package.json': JSON.stringify({
+				...manifest,
+				kody: {
+					...manifest.kody,
+					jobs: {
+						poll: {
+							entry: './src/index.ts',
+							schedule: { type: 'cron', expression: '*/5 * * * *' },
+						},
+					},
+				},
+			}),
+		}
+		const beforeFinalize = vi.fn()
+		const readChanges = () => sqlite.prepare('SELECT total_changes()').get()
+		const before = readChanges()
+		const result = await publish({
+			env: { APP_DB: createD1FromSqlite(sqlite) } as Env,
+			userId,
+			files,
+			workspace: {
+				readFile: async () => files['package.json'],
+				glob: async () => [],
+			},
+			beforeFinalize,
+		})
+
+		expect(result).toMatchObject({
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					kind: 'manifest',
+					ok: false,
+					message:
+						'kody.jobs.poll.schedule: Your "pro" plan cannot run jobs more often than every 15 minutes. Space this job out.',
+				},
+			],
+		})
+		expect(beforeFinalize).not.toHaveBeenCalled()
+		expect(mockModule.claimEntitySourcePublishAttempt).not.toHaveBeenCalled()
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+		expect(readChanges()).toEqual(before)
+	},
+)
 
 test.each([null, 'new-publisher'])(
 	'a stamp staging failure preserves the live commit and publisher (requester: %s)',
