@@ -1,5 +1,12 @@
 export const nonJsonErrorBodyMaxChars = 200
 
+export function appendEdgeRateLimitHeaders(message: string, headers: Headers) {
+	const policy = headers.get('RateLimit-Policy')
+	if (!policy) return message
+	const retryAfter = headers.get('Retry-After')
+	return `${message} (${retryAfter ? `Retry-After: ${retryAfter}; ` : ''}RateLimit-Policy: ${policy})`
+}
+
 /**
  * A wrong `--api-url` (for example a preview's app origin instead of its
  * `-api` host) answers `/v1/*` with a full HTML page. Reduce a non-JSON error

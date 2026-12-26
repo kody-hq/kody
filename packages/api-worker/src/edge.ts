@@ -101,8 +101,42 @@ const corsAllowHeaders = [
 	'X-Kody-Client-Install-Id',
 ].join(', ')
 
+const apiEdgeRateLimitWindowSeconds = 60
+const apiEdgeRateLimits = { ip: 600, token: 300 } as const
+const packageWasmGrantHeader = 'Kody-Package-Wasm-Grant'
 /** Static policy advertisement (CF RateLimit binding does not expose remaining). */
-const apiEdgeRateLimitPolicy = 'ip;q=600;w=60, token;q=300;w=60'
+const apiEdgeRateLimitPolicy = `ip;q=${apiEdgeRateLimits.ip};w=${apiEdgeRateLimitWindowSeconds}, token;q=${apiEdgeRateLimits.token};w=${apiEdgeRateLimitWindowSeconds}`
+
+const localRunSupportRoutes = new Set([
+	'POST v1/local-execute/package-graph',
+	'POST v1/local-execute/runs',
+	'POST v1/local-execute/runs/heartbeat',
+	'POST v1/local-execute/runs/finish',
+	'GET v1/capability-proxy/session',
+	'POST v1/capability-proxy/call',
+	'POST v1/capability-proxy/gateway-fetch',
+])
+
+function skipsSharedIpRateLimit(
+	request: Request,
+	pathname: string,
+	hasBearer: boolean,
+) {
+	const path = apiRoutePathSegments(pathname).join('/')
+	const isWasmDownload =
+		request.method === 'GET' &&
+		/^v1\/local-execute\/package-wasm\/[0-9a-f]{64}$/.test(path)
+	// Only origin verifies credentials. Keep this exception on exact support routes.
+	const hasSupportCredential =
+		hasBearer ||
+		(Boolean(request.headers.get(ecpSignatureHeader)) &&
+			Boolean(request.headers.get(ecpRunHeader))) ||
+		(isWasmDownload && Boolean(request.headers.get(packageWasmGrantHeader)))
+	return (
+		hasSupportCredential &&
+		(isWasmDownload || localRunSupportRoutes.has(`${request.method} ${path}`))
+	)
+}
 
 const corsHeaders = {
 	'Access-Control-Allow-Origin': '*',
@@ -122,12 +156,40 @@ function errorResponse(
 	code: string,
 	message: string,
 	headers: Record<string, string> = {},
+	details?: Record<string, unknown>,
 ) {
 	return withEdgeHeaders(
 		Response.json(
-			{ error: { code, message } },
+			{ error: { code, message, details } },
 			{ status, headers: { 'Cache-Control': 'no-store', ...headers } },
 		),
+	)
+}
+
+function rateLimitResponse(scope: 'ip' | 'token' | 'execution_context_ip') {
+	const limit = apiEdgeRateLimits[scope === 'token' ? 'token' : 'ip']
+	const windowSeconds = apiEdgeRateLimitWindowSeconds
+	const subject =
+		scope === 'token'
+			? 'this API token'
+			: scope === 'ip'
+				? 'this IP'
+				: 'this execution context and IP'
+	return errorResponse(
+		429,
+		'rate_limited',
+		`Too many requests for ${subject} (${limit} per ${windowSeconds}s). Retry after ${windowSeconds}s.`,
+		{
+			'Retry-After': String(windowSeconds),
+			'RateLimit-Policy': apiEdgeRateLimitPolicy,
+		},
+		{
+			limit,
+			scope,
+			window_seconds: windowSeconds,
+			retry_after_seconds: windowSeconds,
+			policy: apiEdgeRateLimitPolicy,
+		},
 	)
 }
 
@@ -183,7 +245,7 @@ function buildForwardHeaders(
 		'User-Agent',
 		'CF-Connecting-IP',
 		// Local package Wasm grant; origin verifies it per hash.
-		'Kody-Package-Wasm-Grant',
+		packageWasmGrantHeader,
 		// Module kinds the CLI can load. Public, unlike other X-Kody-* headers:
 		// it picks which module kinds origin may return, never what the
 		// caller may read.
@@ -438,20 +500,16 @@ async function routeApiEdgeRequest(
 	}
 
 	const keys = await rateLimitKeys(request)
+	const ipLimited =
+		keys.ip &&
+		!skipsSharedIpRateLimit(request, url.pathname, keys.token !== null) &&
+		(await isRateLimited(env.API_IP_RATE_LIMITER, keys.ip))
+	if (ipLimited) return rateLimitResponse('ip')
 	if (
-		(keys.ip && (await isRateLimited(env.API_IP_RATE_LIMITER, keys.ip))) ||
-		(keys.token &&
-			(await isRateLimited(env.API_TOKEN_RATE_LIMITER, keys.token)))
+		keys.token &&
+		(await isRateLimited(env.API_TOKEN_RATE_LIMITER, keys.token))
 	) {
-		return errorResponse(
-			429,
-			'rate_limited',
-			'Too many requests. Retry after a minute.',
-			{
-				'Retry-After': '60',
-				'RateLimit-Policy': apiEdgeRateLimitPolicy,
-			},
-		)
+		return rateLimitResponse('token')
 	}
 
 	if (
@@ -642,12 +700,7 @@ async function forwardExecutionContextConnect(input: {
 	if (
 		await isRateLimited(env.API_IP_RATE_LIMITER, `ecp-connect:${ecid}:${ip}`)
 	) {
-		return errorResponse(
-			429,
-			'rate_limited',
-			'Too many connect attempts. Back off and retry.',
-			{ 'Retry-After': '60' },
-		)
+		return rateLimitResponse('execution_context_ip')
 	}
 	const forwarded = new Request(url.toString(), {
 		method: 'GET',
