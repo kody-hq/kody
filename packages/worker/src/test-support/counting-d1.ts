@@ -9,6 +9,8 @@ export type CountingD1 = {
 	statements: Array<string>
 	/** D1 calls made: one per statement run outside a batch, one per batch. */
 	readonly roundTrips: number
+	/** Back-to-back waits: overlapping calls share one, serial calls add up. */
+	readonly waits: number
 	reset: () => void
 }
 
@@ -21,6 +23,19 @@ function normalizeSql(sql: string) {
 export function createCountingD1(real: D1Database): CountingD1 {
 	const statements: Array<string> = []
 	let roundTrips = 0
+	let waits = 0
+	let inFlight = 0
+
+	async function trackCall<Result>(run: () => Promise<Result>) {
+		roundTrips++
+		if (inFlight === 0) waits++
+		inFlight++
+		try {
+			return await run()
+		} finally {
+			inFlight--
+		}
+	}
 
 	function wrapStatement(
 		realStatement: D1PreparedStatement,
@@ -30,11 +45,10 @@ export function createCountingD1(real: D1Database): CountingD1 {
 			<Method extends 'first' | 'all' | 'run' | 'raw'>(method: Method) =>
 			(...args: Array<unknown>) => {
 				statements.push(sql)
-				roundTrips++
 				const call = realStatement[method] as (
 					...methodArgs: Array<unknown>
-				) => unknown
-				return call.apply(realStatement, args)
+				) => Promise<unknown>
+				return trackCall(() => call.apply(realStatement, args))
 			}
 		const wrapped = {
 			bind: (...values: Array<unknown>) =>
@@ -59,18 +73,16 @@ export function createCountingD1(real: D1Database): CountingD1 {
 			return wrapStatement(realPrepare(sql), normalizeSql(sql))
 		},
 		batch(batch: Array<D1PreparedStatement>) {
-			roundTrips++
 			const unwrapped = batch.map((statement) => {
 				const recorded = statementSql.get(statement)
 				statements.push(recorded?.sql ?? '<unknown>')
 				return (recorded?.real ?? statement) as D1PreparedStatement
 			})
-			return realBatch(unwrapped)
+			return trackCall(() => realBatch(unwrapped))
 		},
 		exec(sql: string) {
 			statements.push(normalizeSql(sql))
-			roundTrips++
-			return realExec(sql)
+			return trackCall(() => realExec(sql))
 		},
 		dump() {
 			return real.dump()
@@ -86,9 +98,13 @@ export function createCountingD1(real: D1Database): CountingD1 {
 		get roundTrips() {
 			return roundTrips
 		},
+		get waits() {
+			return waits
+		},
 		reset() {
 			statements.length = 0
 			roundTrips = 0
+			waits = 0
 		},
 	}
 }

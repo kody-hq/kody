@@ -293,7 +293,12 @@ export function createDatabase(
 									publish_attempt_seq: publishAttemptSeq,
 								} as T
 							}
-							if (query.includes('SELECT 1 AS ok FROM orgs')) {
+							// No org row for the budget gate, so it does not apply.
+							if (
+								query.includes('SELECT 1 AS ok FROM orgs') ||
+								query.includes('default_user_budget_micro_usd') ||
+								query.includes('FROM org_user_budgets')
+							) {
 								return null
 							}
 							// Org rows: an explicit orgs row (soft-deleted when it has
