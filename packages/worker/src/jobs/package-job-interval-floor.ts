@@ -1,10 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	isJobIntervalFloorError,
-	JobIntervalFloorError,
-} from '#worker/entitlements/errors.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { JobIntervalFloorError } from '#worker/entitlements/errors.ts'
 import { getCachedUserEntitlement } from '#worker/entitlements/service.ts'
+import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	resolvePlanLimits,
 	type CreditWalletState,
@@ -13,6 +13,7 @@ import {
 } from '#universal/plans.ts'
 import { jobsData } from './jobs-data.ts'
 import {
+	computeNextRunAt,
 	estimateScheduleMinIntervalMs,
 	normalizeJobSchedule,
 	normalizeJobTimezone,
@@ -20,9 +21,13 @@ import {
 import type { JobSchedule } from './types.ts'
 
 type PackageManifestJobs = NonNullable<AuthoredPackageJson['kody']['jobs']>
+type ExistingPackageJob = {
+	name: string
+	record: { schedule: JobSchedule; timezone: string }
+}
 
 /** An unchanged package job keeps its schedule even under a newer floor. */
-export function packageJobNeedsIntervalFloor(input: {
+function packageJobNeedsIntervalFloor(input: {
 	existingSchedule?: JobSchedule
 	existingTimezone?: string | null
 	schedule: JobSchedule
@@ -59,37 +64,37 @@ export function assertJobScheduleIntervalFloor(input: {
 	})
 }
 
-/**
- * The schedule refusal publishing these manifest jobs would hit in
- * `syncPackageJobsForPackage` (an unreadable schedule, or the plan interval
- * floor), found without writing anything. Like publish, only new or
- * rescheduled jobs are held to the floor.
- */
-export async function findPackageJobIntervalFloorViolation(input: {
-	env: Env
+export async function findPackageJobScheduleRefusal(input: {
+	db: D1Database
 	userId: OwnerId
 	email: string | null
-	sourceId?: string
 	jobs: PackageManifestJobs
-}): Promise<string | null> {
+	existingJobs: Array<ExistingPackageJob>
+}): Promise<{ jobName: string; error: unknown } | null> {
 	const entries = Object.entries(input.jobs)
 	if (entries.length === 0) return null
-	const entitlement = await getCachedUserEntitlement(input.env.APP_DB, {
+	const entitlement = await getCachedUserEntitlement(input.db, {
 		userId: input.userId,
 		email: input.email,
 	})
-	const violations: Array<{
-		jobName: string
-		schedule: JobSchedule
-		timezone: string
-		message: string
-	}> = []
+	const existing = new Map(
+		input.existingJobs.map(({ name, record }) => [name, record] as const),
+	)
 	for (const [jobName, definition] of entries) {
-		let schedule: JobSchedule
-		let timezone: string
 		try {
-			schedule = normalizeJobSchedule(definition.schedule)
-			timezone = normalizeJobTimezone(definition.timezone)
+			const schedule = normalizeJobSchedule(definition.schedule)
+			const timezone = normalizeJobTimezone(definition.timezone)
+			const prior = existing.get(jobName)
+			if (
+				!packageJobNeedsIntervalFloor({
+					existingSchedule: prior?.schedule,
+					existingTimezone: prior?.timezone,
+					schedule,
+					timezone,
+				})
+			) {
+				continue
+			}
 			assertJobScheduleIntervalFloor({
 				plan: entitlement.plan,
 				ladder: entitlement.ladder,
@@ -97,36 +102,36 @@ export async function findPackageJobIntervalFloorViolation(input: {
 				schedule,
 				timezone,
 			})
+			computeNextRunAt({ schedule, timezone })
 		} catch (error) {
-			// Job sync on publish refuses a schedule it cannot read, too.
-			if (!isJobIntervalFloorError(error)) {
-				return `kody.jobs.${jobName}.schedule: ${error instanceof Error ? error.message : String(error)}`
-			}
-			violations.push({
-				jobName,
-				schedule: normalizeJobSchedule(definition.schedule),
-				timezone: normalizeJobTimezone(definition.timezone),
-				message: error.message,
-			})
+			return { jobName, error }
 		}
 	}
-	if (violations.length === 0) return null
-	const existing = input.sourceId
-		? new Map(
-				(await jobsData(input.env).listJobsForUser({ userId: input.userId }))
-					.filter((row) => row.source_id === input.sourceId)
-					.map((row) => [row.name, row.record] as const),
-			)
-		: new Map()
-	const violation = violations.find((entry) =>
-		packageJobNeedsIntervalFloor({
-			existingSchedule: existing.get(entry.jobName)?.schedule,
-			existingTimezone: existing.get(entry.jobName)?.timezone,
-			schedule: entry.schedule,
-			timezone: entry.timezone,
-		}),
-	)
+	return null
+}
+
+export async function findPackageJobIntervalFloorViolation(input: {
+	env: Env
+	userId: OwnerId
+	sourceId?: string
+	jobs: PackageManifestJobs
+}): Promise<string | null> {
+	if (Object.keys(input.jobs).length === 0) return null
+	const existingJobs = input.sourceId
+		? (
+				await jobsData(input.env).listJobsForUser({ userId: input.userId })
+			).filter((row) => row.source_id === input.sourceId)
+		: []
+	const db = input.env.APP_DB
+	const user = await resolveBackgroundMcpUser(db, input.userId)
+	const violation = await findPackageJobScheduleRefusal({
+		db,
+		userId: input.userId,
+		email: entitlementEmailForOwner({ user }, input.userId),
+		jobs: input.jobs,
+		existingJobs,
+	})
 	return violation
-		? `kody.jobs.${violation.jobName}.schedule: ${violation.message}`
+		? `kody.jobs.${violation.jobName}.schedule: ${getErrorMessage(violation.error)}`
 		: null
 }
