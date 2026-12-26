@@ -4,6 +4,7 @@ import {
 	IntegrationConnectConflictError,
 } from './connection-sign-in.ts'
 import { deviceCompletionStatement } from './device-completion.ts'
+import { runAppDbBatchWithOrgAudit } from '#worker/orgs/org-audit.ts'
 import { integrationAppOwnerSql } from './connected.ts'
 import { resolveTokenExchangeStyle } from './oauth-token-exchange.ts'
 import {
@@ -27,7 +28,10 @@ import {
 	mapPlatformOauthAppRow,
 	type PlatformOauthAppRow,
 } from './platform-apps.ts'
-import { parseAuthFailureDetectionJson } from './auth-failure-detection.ts'
+import {
+	parseAuthFailureDetectionJson,
+	serializeAuthFailureDetectionRule,
+} from './auth-failure-detection.ts'
 import {
 	isIntegrationRefreshPolicy,
 	type IntegrationRefreshPolicy,
@@ -698,7 +702,10 @@ function guardSignInApp(
 			WHERE user_id = ? AND slug = ? AND deleted_at IS NULL
 			AND created_at = ? AND updated_at = ? AND client_id = ?
 			AND token_url = ? AND authorize_url IS ? AND device_authorization_url IS ?
-			AND api_base_url IS ? AND token_exchange_style IS ?)` +
+			AND api_base_url IS ? AND token_exchange_style IS ?
+			AND provider = ? AND label IS ? AND flow = ? AND use_pkce IS ?
+			AND scope_separator IS ? AND extra_authorize_params_json = ?
+			AND auth_failure_detection_json IS ?)` +
 			(exclusive
 				? ` AND NOT EXISTS (SELECT 1 FROM user_integrations
 				WHERE app_owner_id = ? AND app_slug = ? AND deleted_at IS NULL
@@ -716,6 +723,13 @@ function guardSignInApp(
 			previous.deviceAuthorizationUrl,
 			previous.apiBaseUrl,
 			previous.tokenExchangeStyle,
+			previous.provider,
+			previous.label,
+			previous.flow,
+			previous.usePkce == null ? null : Number(previous.usePkce),
+			previous.scopeSeparator,
+			JSON.stringify(previous.extraAuthorizeParams),
+			serializeAuthFailureDetectionRule(previous.authFailureDetection),
 			...(exclusive ? [userId, slug, signIn.target?.credentialId ?? null] : []),
 		],
 	}
@@ -826,7 +840,7 @@ export async function upsertIntegrationConnection(input: {
 	if (signIn && guard) {
 		// A skipped app or connection must never update an existing grant.
 		// D1 executes the batch in a transaction and rolls it back on any error.
-		const results = await input.db.batch([
+		const statements = [
 			...(pendingApp
 				? [oauthAppWriteStatement({ ...pendingApp, db: input.db }, guard)]
 				: []),
@@ -843,12 +857,25 @@ export async function upsertIntegrationConnection(input: {
 							input.db,
 							signIn.deviceCompletionKey,
 							!!signIn.refreshTokenEncrypted,
+							{ userId: signIn.userId, name: signIn.name },
 						),
 					]
 				: []),
-		])
-		if (!results.at(-1)?.meta.changes)
-			throw new IntegrationConnectConflictError()
+		]
+		// A committed replacement always has a durable audit record, even
+		// if this worker loses the response to the batch.
+		const changed = signIn.replacementAudit
+			? (
+					await runAppDbBatchWithOrgAudit({
+						appDb: input.db,
+						statements,
+						...signIn.replacementAudit,
+						onlyIfChanged: true,
+					})
+				).changed
+			: (await input.db.batch(statements)).at(-1)?.meta.changes
+		if (!changed) throw new IntegrationConnectConflictError()
+		signIn.onCommitted?.()
 		return
 	}
 	const result = await connection.run()

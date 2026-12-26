@@ -171,7 +171,6 @@ export const packageCheckCapability = defineDomainCapability(
 				durableParams: {
 					upload_id: args.upload_id,
 					owner_scope: owner.ownerScope,
-					owner_email: packageOwnerEntitlementEmail(owner) ?? null,
 					base_url: ctx.callerContext.baseUrl,
 				},
 			})

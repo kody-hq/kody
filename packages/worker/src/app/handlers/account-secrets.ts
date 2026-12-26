@@ -421,31 +421,32 @@ async function saveAccountOAuthConnection(input: AccountOAuthConnectInput) {
 			400,
 		)
 	}
-	if (!platformApp) {
-		await requireWebsiteOauthAppConnectAccess({
-			env: input.env,
-			user: input.user,
-			appSlug: input.fields.appSlug,
-			clientSecret: input.fields.clientSecret,
-			config: {
-				name: provider,
-				tokenUrl,
-				apiBaseUrl,
-				flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
-				usePkce,
-				clientId,
-				tokenExchangeStyle: resolveTokenExchangeStyle({
+	const authorizedReuse = platformApp
+		? undefined
+		: await requireWebsiteOauthAppConnectAccess({
+				env: input.env,
+				user: input.user,
+				appSlug: input.fields.appSlug,
+				writesClientSecret: Boolean(input.fields.clientSecret?.trim()),
+				config: {
+					name: provider,
 					tokenUrl,
-					tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
-				}),
-				deviceAuthorizationUrl,
-				authorization: authorizeUrl
-					? { authorizeUrl, scopes, scopeSeparator, extraAuthorizeParams }
-					: null,
-			},
-		})
-	}
+					apiBaseUrl,
+					flow: flow === 'confidential' || flow === 'device' ? flow : 'pkce',
+					usePkce,
+					clientId,
+					tokenExchangeStyle: resolveTokenExchangeStyle({
+						tokenUrl,
+						tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
+					}),
+					deviceAuthorizationUrl,
+					authorization: authorizeUrl
+						? { authorizeUrl, scopes, scopeSeparator, extraAuthorizeParams }
+						: null,
+				},
+			})
 	const saved = await persistConnectOauthTokens({
+		authorizedReuse,
 		env: input.env,
 		request: input.user.request,
 		mcpUser: input.user.mcpUser,
@@ -561,7 +562,7 @@ export async function startAccountDeviceConnect(input: {
 			env: input.env,
 			user: input.user,
 			appSlug: input.fields.appSlug,
-			clientSecret: input.fields.clientSecret,
+			writesClientSecret: Boolean(input.fields.clientSecret?.trim()),
 			config: {
 				name: input.fields.provider,
 				tokenUrl: deviceTokenUrl,
@@ -654,6 +655,7 @@ export async function pollAccountDeviceConnect(input: {
 				env: input.env,
 				user: input.user,
 				appSlug: session.appSlug,
+				writesClientSecret: session.clientSecretFromInput === true,
 				config: {
 					name: session.provider,
 					tokenUrl: session.tokenUrl,
