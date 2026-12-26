@@ -911,7 +911,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
 										<p css={smallMutedCss}>
-											{`${describeCapabilityReviewAppAccess(entry.profileGrant)}.`}
+											{`${describeCapabilityReviewAppAccess(entry.profileGrant, entry.name)}.`}
 										</p>
 									</CapabilityCard>
 								))}

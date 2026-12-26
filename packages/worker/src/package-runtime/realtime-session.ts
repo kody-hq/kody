@@ -50,6 +50,7 @@ import {
 } from './package-app.ts'
 import {
 	endPackageAppVisit,
+	endPackageAppVisits,
 	type PackageAppRequestVisit,
 } from './package-app-visit-ticket.ts'
 import type { RunStartedBy } from '#worker/run-records/run-started-by.ts'
@@ -896,6 +897,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		string,
 		PendingRealtimeMessages
 	>()
+	private readonly pendingVisitEnds = new Set<string>()
+	private pendingVisitEndFlush: Promise<void> | null = null
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
@@ -1544,6 +1547,25 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		}
 	}
 
+	private scheduleVisitEnd(nonce: string) {
+		this.pendingVisitEnds.add(nonce)
+		if (this.pendingVisitEndFlush) return this.pendingVisitEndFlush
+		const flush = Promise.resolve().then(async () => {
+			try {
+				while (this.pendingVisitEnds.size) {
+					const nonces = [...this.pendingVisitEnds]
+					this.pendingVisitEnds.clear()
+					await endPackageAppVisits(this.env.APP_DB, nonces)
+				}
+			} finally {
+				this.pendingVisitEndFlush = null
+			}
+		})
+		this.pendingVisitEndFlush = flush
+		this.ctx.waitUntil(flush)
+		return flush
+	}
+
 	private async resolveRealtimeHookResult(input: {
 		binding: PackageRealtimeBindingState
 		payload: PackageRealtimeHookInput
@@ -1609,10 +1631,13 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			if (visit.pending) {
 				this.ctx.waitUntil(
 					visit.pending.then(
-						(result) =>
-							result.nonce
-								? endPackageAppVisit(this.env.APP_DB, result.nonce, result)
-								: undefined,
+						(result) => {
+							if (!result.nonce) return
+							if (result.lazy) {
+								return endPackageAppVisit(this.env.APP_DB, result.nonce, result)
+							}
+							this.scheduleVisitEnd(result.nonce)
+						},
 						(error: unknown) => {
 							reportHandledError('package-realtime-visit-mint', error)
 						},

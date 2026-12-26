@@ -1,5 +1,9 @@
 import { expect, test, vi } from 'vitest'
-import { auth } from '@modelcontextprotocol/client'
+import {
+	auth,
+	StreamableHTTPClientTransport,
+	UnauthorizedError,
+} from '@modelcontextprotocol/client'
 import { mcpOAuthScopeLimitKey } from './oauth-scopes.ts'
 import {
 	buildMcpClientIdMetadataDocument,
@@ -559,12 +563,13 @@ function asDiscoveryMetadata(overrides: Record<string, unknown> = {}) {
 	}
 }
 
-// Exercise the SDK used by the Agents transport, including its automatic
-// offline_access selection, without talking to an authorization server.
+// Agents 0.22 uses this transport from @modelcontextprotocol/client. Exercise
+// the real 401 challenge and finishAuth path, including implicit offline_access.
 test.each([
 	['dcr', 'lists:read lists:write'],
 	['cimd', 'lists:read lists:write'],
 	['dcr', 'lists:read offline_access'],
+	['cimd', 'lists:read offline_access'],
 ] as const)(
 	'selected scopes bind %s registration, consent, grant and renewal for %s',
 	async (mode, requested) => {
@@ -580,8 +585,16 @@ test.each([
 		const registrations: Array<unknown> = []
 		const grants: Array<string | undefined> = []
 		let scope: string | undefined = limit.join(' ')
+		const sent: Array<string | null> = []
 		const transport: typeof fetch = async (input, init) => {
 			const url = String(input)
+			if (url === serverUrl) {
+				const token = new Headers(init?.headers).get('authorization')
+				sent.push(token)
+				return new Response(null, {
+					status: token === 'Bearer access-1' ? 202 : 401,
+				})
+			}
 			if (url === 'https://auth.example/register') {
 				const body = JSON.parse(String(init?.body))
 				registrations.push(body)
@@ -602,6 +615,7 @@ test.each([
 			})
 		}
 		vi.stubGlobal('fetch', transport)
+		let client: StreamableHTTPClientTransport | undefined
 		try {
 			const make = () => {
 				const provider = createMcpClientOAuthProvider(storage, callbackUrl, {
@@ -636,8 +650,16 @@ test.each([
 					scopes_supported: [...limit, 'publish'],
 				},
 			})
-			const opts = { serverUrl, fetchFn: provider.coalesceFetch }
-			expect(await auth(provider, opts)).toBe('REDIRECT')
+			const http = new StreamableHTTPClientTransport(new URL(serverUrl), {
+				authProvider: provider,
+				fetch: provider.coalesceFetch,
+			})
+			client = http
+			await http.start()
+			const list = () =>
+				http.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+			await expect(list()).rejects.toBeInstanceOf(UnauthorizedError)
+			expect(sent).toEqual([null])
 			expect(registrations).toEqual(
 				mode === 'dcr'
 					? [
@@ -658,11 +680,11 @@ test.each([
 				valid: true,
 				serverId,
 			})
-			expect(
-				await provider.runWithCodeVerifierState(state, () =>
-					auth(provider, { ...opts, authorizationCode: 'sample-code' }),
-				),
-			).toBe('AUTHORIZED')
+			await provider.runWithCodeVerifierState(state, () =>
+				http.finishAuth('sample-code'),
+			)
+			await list()
+			expect(sent).toEqual([null, 'Bearer access-1'])
 			expect(await provider.tokens()).toMatchObject({
 				scope: requested,
 				refresh_token: 'rotation-1',
@@ -704,6 +726,7 @@ test.each([
 			expect(restored.authUrl).toBeFalsy()
 		} finally {
 			vi.unstubAllGlobals()
+			await client?.close()
 		}
 	},
 )
