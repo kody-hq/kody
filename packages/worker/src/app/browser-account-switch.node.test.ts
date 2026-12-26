@@ -27,6 +27,147 @@ import {
 	retryInterruptedAccountChange,
 } from './auth-session-revocation.ts'
 
+async function accountBrowser() {
+	const { sqlite, db } = createMigratedDb()
+	const env = createAppEnv(db)
+	setAuthSessionSecret(testCookieSecret)
+	const now = Date.now()
+	const makeAccount = async (id: number, username: string) => {
+		const email = username + '@example.test'
+		await seedUser(sqlite, { id, email, username, emailVerified: true })
+		return {
+			stableUserId: testStableUserIdFromEmail(email),
+			email,
+			rememberMe: true,
+			issuedAt: now,
+			lastActiveAt: now,
+		}
+	}
+	const saved = await makeAccount(1, 'saved')
+	const original = await makeAccount(2, 'original')
+	const recovery = await makeAccount(3, 'recovery')
+	const jar = new Map<string, string>()
+	function deliver(cookies: Array<string>) {
+		for (const cookie of cookies) {
+			const name = cookie.split('=')[0]!
+			if (cookie.includes('Max-Age=0')) jar.delete(name)
+			else jar.set(name, cookie.split(';')[0]!)
+		}
+	}
+	const request = () =>
+		new Request('https://example.test/account', {
+			headers: { Cookie: [...jar.values()].join('; ') },
+		})
+	return {
+		env,
+		db,
+		now,
+		makeAccount,
+		saved,
+		original,
+		recovery,
+		jar,
+		deliver,
+		request,
+	}
+}
+
+async function expiredRecovery() {
+	const browser = await accountBrowser()
+	const { env, now, saved, original, recovery, jar, deliver, request } = browser
+	deliver([
+		await createAuthCookie({ ...original, rememberMe: false }, true, now),
+		await writeBackgroundAccounts(request(), testCookieSecret, [saved]),
+	])
+	const late = await switchBrowserAccount(
+		request(),
+		env,
+		original.stableUserId,
+		0,
+		saved.stableUserId,
+	)
+	deliver([(await retryInterruptedAccountChange(request(), env))!])
+	deliver(
+		(await replaceBrowserSession(request(), env, {
+			...recovery,
+			rememberMe: false,
+		}))!,
+	)
+	deliver(late)
+	// The browser drops the two session cookies and the short-lived shared list.
+	// Only the remembered account in the recovery list remains.
+	for (const name of jar.keys())
+		if (!name.startsWith('__Host-kody_accounts_retry_')) jar.delete(name)
+	expect(jar.size).toBe(1)
+	return browser
+}
+
+test('a remembered account remains available after the recovered sign-in and shared list expire', async () => {
+	const { env, saved, request, deliver } = await expiredRecovery()
+	const picker = await loadBrowserAccountPicker(request(), env)
+	expect(picker.expectedActor).toBeNull()
+	expect(picker.rows).toMatchObject([
+		{ targetId: saved.stableUserId, status: 'ready' },
+	])
+	deliver(
+		await switchBrowserAccount(request(), env, null, 0, saved.stableUserId),
+	)
+	expect(
+		(await readLiveAuthSession(request(), env)).parsed?.session.stableUserId,
+	).toBe(saved.stableUserId)
+})
+
+test('ordinary sign-ins leave the only saved copy of a recovered account intact', async () => {
+	const { env, saved, original, recovery, request, deliver } =
+		await expiredRecovery()
+	for (const user of [original, recovery]) {
+		deliver((await replaceBrowserSession(request(), env, user))!)
+		const picker = await loadBrowserAccountPicker(request(), env)
+		expect(picker.expectedActor).toBe(user.stableUserId)
+		expect(picker.rows).toContainEqual(
+			expect.objectContaining({
+				targetId: saved.stableUserId,
+				status: 'ready',
+			}),
+		)
+	}
+})
+
+test('sign out of all accounts revokes a remembered account held only in the recovery list', async () => {
+	const { env, db, saved, request, jar, deliver } = await expiredRecovery()
+	const remaining = request()
+	const result = await signOutBrowserAccount(request(), env, null, true)
+	expect(result.location).toBe('/login')
+	deliver(result.cookies)
+	expect(jar.size).toBe(0)
+	expect(
+		await isAuthSessionRevoked(db, {
+			personId: saved.stableUserId,
+			sessionId: getAuthSessionId(saved.issuedAt),
+		}),
+	).toBe(true)
+	await expect(
+		switchBrowserAccount(remaining, env, null, 0, saved.stableUserId),
+	).rejects.toThrow('Sign in again')
+})
+
+test('sign out of all accounts still works while a saved account switch response is in flight', async () => {
+	const { env, saved, request, deliver } = await accountBrowser()
+	deliver([await writeBackgroundAccounts(request(), testCookieSecret, [saved])])
+	const late = await switchBrowserAccount(
+		request(),
+		env,
+		null,
+		0,
+		saved.stableUserId,
+	)
+	const result = await signOutBrowserAccount(request(), env, null, true)
+	expect(result.location).toBe('/login')
+	deliver(result.cookies)
+	deliver(late)
+	expect((await readLiveAuthSession(request(), env)).parsed).toBeNull()
+})
+
 test.each([
 	{ active: false, add: false, usePicker: false },
 	{ active: true, add: false, usePicker: false },
@@ -35,36 +176,18 @@ test.each([
 ])(
 	'a delayed switch keeps saved accounts after recovery (active account: $active, later addition: $add, picker recovery: $usePicker)',
 	async ({ active, add, usePicker }) => {
-		const { sqlite, db } = createMigratedDb()
-		const env = createAppEnv(db)
-		setAuthSessionSecret(testCookieSecret)
-		const now = Date.now()
-		const makeAccount = async (id: number, username: string) => {
-			const email = username + '@example.test'
-			await seedUser(sqlite, { id, email, username, emailVerified: true })
-			return {
-				stableUserId: testStableUserIdFromEmail(email),
-				email,
-				rememberMe: true,
-				issuedAt: now,
-				lastActiveAt: now,
-			}
-		}
-		const saved = await makeAccount(1, 'saved')
-		const original = await makeAccount(2, 'original')
-		const recovery = await makeAccount(3, 'recovery')
-		const jar = new Map<string, string>()
-		function deliver(cookies: Array<string>) {
-			for (const cookie of cookies) {
-				const name = cookie.split('=')[0]!
-				if (cookie.includes('Max-Age=0')) jar.delete(name)
-				else jar.set(name, cookie.split(';')[0]!)
-			}
-		}
-		const request = () =>
-			new Request('https://example.test/account', {
-				headers: { Cookie: [...jar.values()].join('; ') },
-			})
+		const {
+			env,
+			db,
+			now,
+			makeAccount,
+			saved,
+			original,
+			recovery,
+			deliver,
+			request,
+			jar,
+		} = await accountBrowser()
 		deliver([
 			await writeBackgroundAccounts(
 				request(),

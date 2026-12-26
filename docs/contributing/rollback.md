@@ -422,6 +422,24 @@ sign-in, including any later visit restored from the same saved account. The
 person may need to sign in again. Current Workers check the ended visit
 separately and still honor a full sign-out.
 
+The [release bundle](../../tools/ci/worker-release-bundles.ts) marks origins
+that understand visits with the plain text binding `APP_BROWSER_VISITS=1`. After
+an origin promotion starts,
+[automatic recovery](../../tools/ci/worker-promotion.ts) can restore the
+starting versions only if the previous origin has that marker. An error from the
+promotion command can come after the origin began serving traffic. If the marker
+is missing, Deploy attempts to freeze the queue and stops before restoring any
+Worker. Verify the freeze and the live versions, then use Path B. A failure
+before the origin step still allows recovery of the other Workers. The
+[approved rollback](../../tools/ci/production-worker-ledger.ts) also checks the
+exact target origin version before changing any Worker.
+
+Deploy also checks the freeze before it can ship a forward fix. Once the fix is
+ready, have an approved operator review the failure, verify the live versions
+and confirm the queue is clear before
+[lifting the freeze](./production-deploy-operations.md#production-freeze-and-release-ledger)
+for Path B.
+
 Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
 Keep the columns and records from migrations 0507 through 0509, including
@@ -431,20 +449,21 @@ revision readers in `account-switch-cookies.ts`, and the visit check in
 `desktop-package-app-session.ts`. The shared saved account list is still an
 array that older Workers can read and edit.
 
-If automatic recovery served an older Worker, a sign-in or account switch during
-that interval may have left the previous visit active. Restoring the current
+If an older Worker served requests during recovery, a sign-in or account switch
+may have left the previous visit active. An older Worker also misses recovered
+visits when someone chooses **Sign out of all accounts**. Restoring the current
 Worker cannot create the missing revocations.
 
 1. Record the affected Worker versions and the UTC interval from the first
    request served by an older version through the last. Use Path B to restore
    the compatible versions through CI.
-2. Review account changes during that interval, including the accounts people
-   switched away from. Revoke the affected sign-ins, including any previous
-   sign-in the older Worker left active. If you cannot identify all affected
-   sessions, escalate to the incident lead. Use an audited platform suspension
-   for affected accounts that still need containment. A suspension alone doesn't
-   revoke sessions. Before lifting it, verify revocation or invalidate all
-   earlier sessions through the password reset process. See the
+2. Review sign-outs and account changes during that interval, including the
+   accounts people switched away from. Revoke the affected sign-ins, including
+   saved and recovered sign-ins the older Worker missed. If you cannot identify
+   all affected sessions, escalate to the incident lead. Use an audited platform
+   suspension for affected accounts that still need containment. A suspension
+   alone doesn't revoke sessions. Before lifting it, verify revocation or
+   invalidate all earlier sessions through the password reset process. See the
    [session and password change rules](./security.md#accepted-residual-risks-and-out-of-scope-items).
 3. Verify that the old sessions are refused. With test accounts, check a switch
    before recovery and a change made during recovery. An ended visit and its
@@ -584,10 +603,12 @@ Cloudflare 503 or `error code: 1105`, or any serves another commit. An
 inconclusive Globalping result only warns if no regional failure was detected.
 After a failure, every affected probe location must report the expected commit.
 If a retry cannot confirm recovery, Deploy attempts to freeze production merges
-and restore the starting Worker versions. Verify that those versions are live
-and healthy before following the manual rollback procedure. Roll back manually
-only if automatic recovery did not restore service or a further rollback is
-needed.
+and restore compatible starting versions. Check the freeze, live versions and
+health. If the previous origin
+[predates account visits](#g-the-target-predates-account-visits) and promotion
+reached the origin, use Path B. Roll back manually only if the target is
+compatible and automatic recovery did not restore service or a further rollback
+is needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed

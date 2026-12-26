@@ -1,6 +1,9 @@
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
-import type { AccountPickerData } from '#universal/account-switching.ts'
+import {
+	hasSavedAccountCookie,
+	type AccountPickerData,
+} from '#universal/account-switching.ts'
 import { oauthAuthorizeRequiresFreshAuth } from '#universal/safe-redirect.ts'
 
 export const loadAuthPage = createServerFn({ method: 'GET' })
@@ -80,9 +83,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		if (
 			!user &&
 			!oauthAuthorizeRequiresFreshAuth(data.redirectTo) &&
-			/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
-				request.headers.get('Cookie') ?? '',
-			)
+			hasSavedAccountCookie(request.headers.get('Cookie'))
 		) {
 			const { loadBrowserAccountPicker } =
 				await import('#app/browser-account-switch.ts')

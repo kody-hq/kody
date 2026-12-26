@@ -14,6 +14,7 @@ import {
 	type OAuthHelpers,
 } from '@cloudflare/workers-oauth-provider'
 import { createCookie } from 'remix/cookie'
+import { hasSavedAccountCookie } from '#universal/account-switching.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -2072,9 +2073,7 @@ export async function decideOAuthAuthorization({
 	const expectedActor = formData.get('expectedActor')
 	if (
 		(expectedActor !== null ||
-			/(?:^|;\s*)(?:__Host-)?kody_accounts=/.test(
-				request.headers.get('Cookie') ?? '',
-			)) &&
+			hasSavedAccountCookie(request.headers.get('Cookie'))) &&
 		expectedActor !== (authorizeSession.stableUserId ?? '')
 	) {
 		return decisionError(

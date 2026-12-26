@@ -19,6 +19,7 @@ function fixture(overrides: Partial<PromotionOperations> = {}) {
 	let attempts = 0
 	const starting = { platform: 'p1', runtime: 'r1', origin: 'o1' }
 	const operations: PromotionOperations = {
+		canRestoreOrigin: true,
 		async readLive() {
 			events.push('starting tuple')
 			return starting
@@ -124,6 +125,46 @@ test('two failed live attempts freeze and only re-promote versions read at the s
 		'promote platform p1',
 		'pause',
 		'promote origin o1',
+	])
+})
+
+test.each(['promote', 'probe'] as const)(
+	'freezes without restoring a pre-visit origin after a failed %s',
+	async (failure) => {
+		const { operations, events } = fixture({ canRestoreOrigin: false })
+		operations.promote = async (worker, version) => {
+			events.push(`promote ${worker} ${version}`)
+			if (worker === 'origin' && failure === 'promote')
+				throw new Error('origin may already be live')
+		}
+		operations.probe = async (phase) => {
+			if (phase === 'after') throw new Error('failed health check')
+		}
+		await expect(runWorkerPromotion(operations)).rejects.toThrow(
+			'browser visits',
+		)
+		expect(events.filter((event) => event.startsWith('promote'))).toEqual([
+			'promote platform p2',
+			'promote origin o2',
+		])
+		expect(events.at(-1)).toBe('freeze')
+		expect(events).not.toContain('record')
+	},
+)
+
+test('a failure before origin promotion still restores the attempted Workers', async () => {
+	const { operations, events } = fixture({ canRestoreOrigin: false })
+	operations.promote = async (worker, version) => {
+		events.push(`promote ${worker} ${version}`)
+		if (version === 'p2') throw new Error('platform failed')
+	}
+	await expect(runWorkerPromotion(operations)).rejects.toThrow(
+		'rollback attempted',
+	)
+	expect(events.slice(-3)).toEqual([
+		'promote platform p2',
+		'freeze',
+		'promote platform p1',
 	])
 })
 

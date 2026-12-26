@@ -169,15 +169,7 @@ export async function endBrowserAccountActivation(
 			return { status: 'stale' as const, generation: 0 }
 		return { status: 'absent' as const, generation: 0 }
 	}
-	// The shared and recovered pickers may contain the same sign-in.
-	const entries = [
-		...new Map(
-			options.signOut?.map((entry) => [
-				entry.personId + ':' + entry.sessionId,
-				entry,
-			]),
-		).values(),
-	]
+	const entries = options.signOut ?? []
 	const now = Date.now()
 	// The first claim requires an absent row. A retry requires the exact
 	// revision shown on its sign-in page. Retire the previous response's
@@ -242,6 +234,9 @@ export async function endBrowserAccountActivation(
 		claim!.meta.changes > 0 && (!device || approval!.meta.changes === 1)
 	return {
 		status: changed ? ('ended' as const) : ('stale' as const),
+		// Order saved lists by when the change started, before the database
+		// write. A delayed response can finish after a successful retry.
+		savedAt: now,
 		generation: key.generation + key.attempt,
 		isRetry: key.attempt > 0,
 		retryRoot: key.retryRoot,
@@ -317,7 +312,7 @@ async function publishBrowserSession(
 			...(await writeVisitAccounts(
 				request,
 				env.COOKIE_SECRET,
-				previous.generation,
+				previous,
 				sessionId,
 				options.savedAccounts,
 			)),
@@ -329,16 +324,46 @@ async function publishBrowserSession(
 	return cookies
 }
 
+/** Signing out of all accounts never publishes a replacement. Reserve the
+ * source if it is still free, but revoke every signed family the browser
+ * presented even if a switch already claimed the source or it expired. */
+export async function revokeAllBrowserSessions(
+	request: Request,
+	env: Env,
+	sessions: ReadonlyArray<{ personId: string; sessionId: string }>,
+) {
+	const source = await accountChangeSource(request, env, true)
+	const unique = new Map(
+		sessions.map((entry) => [entry.personId + ':' + entry.sessionId, entry]),
+	)
+	await revokeAuthSessions(env.APP_DB, [...unique.values()], source)
+}
+
 export async function revokeAuthSessions(
 	db: D1Database,
 	sessions: ReadonlyArray<{ personId: string; sessionId: string }>,
+	source?: { personId: string; source: string } | null,
 ) {
-	if (sessions.length === 0) return
+	if (!sessions.length && !source) return
 	const now = Date.now()
 	await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
+		...(source
+			? [
+					db
+						.prepare(
+							`INSERT INTO revoked_auth_sessions (person_id, session_id, expires_at) VALUES (?, ?, ?)
+			 ON CONFLICT(person_id, session_id) DO NOTHING`,
+						)
+						.bind(
+							source.personId,
+							source.source,
+							now + rememberedSessionMaxAgeMs,
+						),
+				]
+			: []),
 		...sessions.map(({ personId, sessionId }) =>
 			db
 				.prepare(

@@ -358,60 +358,104 @@ for (const [scenario, expires] of [
 	})
 }
 
-test('continues as a background account after the active session disappears', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	test.setTimeout(90_000)
-	const suffix = Date.now()
-	const background = await seedE2eUser({
-		email: `continue-saved-${suffix}@example.test`,
-		username: `continue-saved-${suffix}`,
-		password: 'test-background-password',
-	})
-	const active = await seedE2eUser({
-		email: `continue-active-${suffix}@example.test`,
-		username: `continue-active-${suffix}`,
-		password: 'test-active-password',
-	})
-	await page.setViewportSize({ width: 1440, height: 900 })
-	await login({
-		email: background.email,
-		password: background.password,
-		mode: 'login',
-	})
-	await page.goto('/account')
-	await openAddAccount(page)
-	await page.locator('input[name=email]').fill(active.email)
-	await page.locator('input[name=password]').fill(active.password)
-	await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-	await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
-		new RegExp(active.username),
-	)
+for (const [scenario, recovered] of [
+	[
+		'continues as a background account after the active session disappears',
+		false,
+	],
+	[
+		'continues as a background account when only its recovery list remains',
+		true,
+	],
+] as const) {
+	test(scenario, async ({ page, browser, seedE2eUser, login }) => {
+		test.setTimeout(90_000)
+		const suffix = Date.now()
+		const background = await seedE2eUser({
+			email: `continue-saved-${suffix}@example.test`,
+			username: `continue-saved-${suffix}`,
+			password: 'test-background-password',
+		})
+		const active = await seedE2eUser({
+			email: `continue-active-${suffix}@example.test`,
+			username: `continue-active-${suffix}`,
+			password: 'test-active-password',
+		})
+		await page.setViewportSize({ width: 1440, height: 900 })
+		await login({
+			email: background.email,
+			password: background.password,
+			mode: 'login',
+		})
+		await page.goto('/account')
+		const signInAsActive = async () => {
+			await page.locator('input[name=email]').fill(active.email)
+			await page.locator('input[name=password]').fill(active.password)
+			await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+			await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+				new RegExp(active.username),
+			)
+			await waitForClientHydration(page)
+		}
+		await openAddAccount(page)
+		await signInAsActive()
 
-	await page.goto('about:blank')
-	await page.context().clearCookies({ name: 'kody_session' })
-	const continueAs = page.getByRole('button', {
-		name: new RegExp(`Continue as ${background.username}`),
-	})
-	for (const constraint of ['prompt=login%20consent', 'max_age=0']) {
-		const redirectTo = `/oauth/authorize?${constraint}`
-		await page.goto(`/login?${new URLSearchParams({ redirectTo })}`)
+		if (recovered) {
+			// Let an account switch finish without delivering its response, then
+			// sign in again in the original browser to recover the saved list.
+			const origin = new URL(page.url()).origin
+			await page.goto('about:blank')
+			const other = await browser.newContext({
+				storageState: await page.context().storageState(),
+			})
+			try {
+				const response = await other.request.get(
+					origin + '/account?authuser=' + background.username,
+					{
+						headers: {
+							'Sec-Fetch-Mode': 'navigate',
+							'Sec-Fetch-Dest': 'document',
+							'Sec-Fetch-Site': 'same-origin',
+						},
+						maxRedirects: 0,
+					},
+				)
+				expect(response.status()).toBe(303)
+			} finally {
+				await other.close()
+			}
+			await page.goto('/login?redirectTo=/account')
+			await waitForClientHydration(page)
+			await signInAsActive()
+			expect(
+				(await page.context().cookies(origin)).map((cookie) => cookie.name),
+			).toContain('kody_accounts_retry_1')
+		}
+		await page.goto('about:blank')
+		if (recovered) await page.context().clearCookies({ name: 'kody_accounts' })
+		await page.context().clearCookies({ name: /^kody_session(?:_|$)/ })
+		const continueAs = page.getByRole('button', {
+			name: new RegExp(`Continue as ${background.username}`),
+		})
+		for (const constraint of ['prompt=login%20consent', 'max_age=0']) {
+			const redirectTo = `/oauth/authorize?${constraint}`
+			await page.goto(`/login?${new URLSearchParams({ redirectTo })}`)
+			await waitForClientHydration(page)
+			await expect(
+				page.getByRole('button', { name: 'Sign in', exact: true }),
+			).toBeVisible()
+			await expect(continueAs).toHaveCount(0)
+		}
+		await page.goto('/login?redirectTo=%2Faccount%2Fsecurity')
+		await expect(page).toHaveURL(/\/login\?redirectTo=/)
 		await expect(
 			page.getByRole('button', { name: 'Sign in', exact: true }),
 		).toBeVisible()
-		await expect(continueAs).toHaveCount(0)
-	}
-	await page.goto('/login?redirectTo=%2Faccount%2Fsecurity')
-	await expect(page).toHaveURL(/\/login\?redirectTo=/)
-	await expect(
-		page.getByRole('button', { name: 'Sign in', exact: true }),
-	).toBeVisible()
-	await waitForClientHydration(page)
-	await continueAs.click()
-	await expect(page).toHaveURL(/\/account\/security$/)
-	await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
-		new RegExp(background.username),
-	)
-})
+		await waitForClientHydration(page)
+		await continueAs.click()
+		await expect(page).toHaveURL(/\/account\/security$/)
+		await expect(page.getByTestId('account-menu')).toHaveAccessibleName(
+			new RegExp(background.username),
+		)
+	})
+}

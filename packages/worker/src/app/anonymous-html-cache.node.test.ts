@@ -36,6 +36,8 @@ test.each([
 	'__Host-kody_session',
 	'kody_accounts',
 	'__Host-kody_accounts',
+	'kody_accounts_retry_1',
+	'__Host-kody_accounts_retry_20',
 	'kody_add_account',
 	'__Host-kody_add_account',
 ])('anonymous HTML is not shared with a %s cookie', (name) => {

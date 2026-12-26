@@ -322,16 +322,19 @@ already changed accounts, the retry is stale.
 
 Each
 [saved account list](../../packages/worker/src/app/account-switch-cookies.ts)
-has a signed ID on the first row of the array. Older Workers can still
+has a signed ID and save time on the first row of the array. Older Workers can
+still
 [read and edit the array](../../packages/worker/src/app/account-switch-cookies.node.test.ts).
 Two tabs using the same list compete for one change. Signing in or selecting a
 saved account with no active account advances the claim in a separate cookie
 without rewriting the list. If a switch from an active account is interrupted, a
-recovered visit keeps a signed copy of its saved accounts alongside its session
-cookie. Only that visit reads the copy, so
-[a late switch cannot remove a saved account](../../packages/worker/src/app/browser-account-switch.node.test.ts).
-Each saved sign-in keeps its original expiry. Signing out of all accounts covers
-both lists.
+recovered visit keeps a signed copy of its saved accounts. That visit uses its
+own copy even if an earlier response arrives late. If the visit expires first,
+Kody uses the latest saved list with an unexpired account. The save time comes
+from before the account change was recorded, so response order does not decide
+which list wins. Each saved sign-in keeps its original expiry. The
+[login page](../../e2e/browser-account-switch.spec.ts) offers the person a
+choice. Selecting a saved account still requires a fresh eligibility check.
 
 A device sign-in consumes its approval in the same transaction as the browser
 account change. If either write fails, the person can retry with the same
@@ -351,9 +354,12 @@ ends the visit and revokes the requested sign-ins in one write. Each ended visit
 also leaves a record under the sign-in ID so an
 [older Worker will refuse that sign-in after a rollback](../../packages/worker/src/app/auth-session-revocation.node.test.ts).
 Current Workers can still distinguish a new visit to a saved account from a
-visit that ended. Signing out of all accounts includes every signed visit and
-renewal the browser sends, as well as the saved accounts. Other devices stay
-signed in. See the
+visit that ended.
+[Signing out of all accounts](../../packages/worker/src/app/browser-account-switch.node.test.ts)
+revokes every signed visit, renewal and saved account the browser sends,
+including accounts held only in a recovery list. This also works when no account
+is active or another tab has already started switching to a saved account. Other
+devices stay signed in. See the
 [rollback guidance](./rollback.md#g-the-target-predates-account-visits) before
 reverting these checks.
 

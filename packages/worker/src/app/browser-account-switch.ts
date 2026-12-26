@@ -20,6 +20,7 @@ import {
 	endBrowserAccountActivation,
 	isAuthSessionRevoked,
 	replaceBrowserSession,
+	revokeAllBrowserSessions,
 } from '#app/auth-session-revocation.ts'
 import {
 	advancePickerClaim,
@@ -278,7 +279,7 @@ async function publishBrowserAccountSwitch(
 			: await writeVisitAccounts(
 					request,
 					env.COOKIE_SECRET,
-					result.generation,
+					result,
 					activationId,
 					current ? [current, ...remaining] : undefined,
 				)),
@@ -371,10 +372,29 @@ export async function signOutBrowserAccount(
 ) {
 	const current = await readActive(request, env)
 	requireExpectedActor(current, expectedActor)
-	const stored = all
-		? await readAccountsForSignOut(request, env.COOKIE_SECRET)
-		: await readBackgroundAccounts(request, env.COOKIE_SECRET)
-	const background = all ? [] : stored
+	if (all) {
+		const signed = await readBrowserSignOutKeys(request)
+		const saved = await readAccountsForSignOut(request, env.COOKIE_SECRET)
+		await revokeAllBrowserSessions(request, env, [
+			...signed,
+			...saved.map(sessionKey),
+		])
+		return {
+			location: '/login',
+			cookies: [
+				...(signed.length ? await clearPreviousAuthCookies(request) : []),
+				...(await writeVisitAccounts(
+					request,
+					env.COOKIE_SECRET,
+					{ generation: 0 },
+					null,
+					[],
+				)),
+				await clearAddAccountIntent(request, env.COOKIE_SECRET),
+			],
+		}
+	}
+	const background = await readBackgroundAccounts(request, env.COOKIE_SECRET)
 	const users = await loadAccountUsers(env, background)
 	const remaining = background
 		.filter(
@@ -396,11 +416,7 @@ export async function signOutBrowserAccount(
 	const activationId = createAuthSessionId()
 	const result = await endBrowserAccountActivation(request, env, {
 		includePicker: true,
-		signOut: all
-			? [...(await readBrowserSignOutKeys(request)), ...stored.map(sessionKey)]
-			: current
-				? [sessionKey(current)]
-				: [],
+		signOut: current ? [sessionKey(current)] : [],
 		replacement: promoted
 			? { ...sessionKey(promoted), activationId }
 			: undefined,
@@ -427,7 +443,7 @@ export async function signOutBrowserAccount(
 			...(await writeVisitAccounts(
 				request,
 				env.COOKIE_SECRET,
-				result.generation,
+				result,
 				promoted ? activationId : null,
 				promoted
 					? remaining.filter(
