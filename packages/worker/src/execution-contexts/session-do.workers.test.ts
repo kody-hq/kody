@@ -3590,7 +3590,7 @@ test('a nonce is refused for its whole window, across sweeps, a restart and the 
 		).toContain('WITHOUT ROWID')
 	})
 
-	for (const elapsed of [30_000, 60_000, 90_000, 119_999]) {
+	for (const elapsed of [30_000, 60_000, 90_000, 120_000]) {
 		vi.setSystemTime(start + elapsed)
 		// A different nonce sweeps first.
 		expect(await consume(`other-${elapsed}`)).toBe(true)
