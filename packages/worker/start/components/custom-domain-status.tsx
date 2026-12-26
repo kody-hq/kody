@@ -21,12 +21,19 @@ export function CustomDomainStatusBadge({
 }: {
 	status: PackageAppCustomDomainStatus
 }) {
-	const tone =
-		status.state === 'active'
-			? 'accent'
-			: status.state === 'needs_attention'
-				? 'warning'
-				: 'neutral'
+	// Active is the normal state, so it is plain text; only the states that
+	// need the owner get a badge.
+	if (status.state === 'active') {
+		return (
+			<span
+				data-custom-domain-state={status.state}
+				css={{ color: colors.textMuted, fontSize: typography.fontSize.sm }}
+			>
+				{stateLabels[status.state]}
+			</span>
+		)
+	}
+	const tone = status.state === 'needs_attention' ? 'warning' : 'neutral'
 	return (
 		<Badge tone={tone} data-custom-domain-state={status.state}>
 			{stateLabels[status.state]}

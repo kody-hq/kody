@@ -260,6 +260,17 @@ export const featureFlagDefinitions = [
 		},
 	},
 	{
+		key: 'execute-bundle-message-batching',
+		removeWhen:
+			'The `bundle` Server-Timing entry of hosted execute calls with new source and an npm import stays lower for two weeks at 100 percent with no rise in execute bundle errors; batch every bundler build and delete the flag and its read.',
+		reviewBy: '2027-02-15',
+		defaultEnabled: false,
+		description:
+			'Hosted execute builds a module that imports npm packages with the messages of that build to the bundler delivered in batches from microtasks, not one timer each, so a build of a package with many files stops waiting between timers. The built code is the same. Off (the default): one timer for each message, as before. Decided for each build by its org: a global row that is off turns it off for every org; otherwise an org override wins, then the rollout percent (by org). Audience and user overrides are ignored. A change reaches builds that start more than 30 seconds later; a build already running finishes as it started. Dogfood with org overrides and no global row.',
+		// Intentionally no successMetric: judged by the execute `bundle`
+		// Server-Timing entry, which no usage event stream records.
+	},
+	{
 		key: 'capability-proxy-cpu-budget-enforce',
 		removeWhen:
 			'Remove after the proxy CPU policy decision and any rollout are complete (wi_ba579457583f427b).',
@@ -283,6 +294,9 @@ export const featureFlagDefinitions = [
 
 export const executeWarmBundlerPoolFlagKey =
 	'execute-warm-bundler-pool' satisfies FeatureFlagKey
+
+export const executeBundleMessageBatchingFlagKey =
+	'execute-bundle-message-batching' satisfies FeatureFlagKey
 
 export const capabilityProxyCpuBudgetEnforceFlagKey =
 	'capability-proxy-cpu-budget-enforce' satisfies FeatureFlagKey

@@ -214,15 +214,10 @@ export function WorkspaceBillingPanel({
 						</div>
 					))}
 					{billing?.creditsAlarm ? (
-						<SiteLink
-							href={`${base}/usage#credits`}
-							css={{
-								...barLinkCss,
-								borderLeft: `3px solid ${chartColor.amber}`,
-								paddingLeft: spacing.md,
-							}}
-						>
-							<strong>{billing.creditsAlarm.title}</strong>
+						<SiteLink href={`${base}/usage#credits`} css={barLinkCss}>
+							<strong css={{ color: colors.warningText }}>
+								{billing.creditsAlarm.title}
+							</strong>
 							<span css={mutedCss}>{billing.creditsAlarm.body}</span>
 						</SiteLink>
 					) : null}
