@@ -129,6 +129,55 @@ Values: `everyone` (default) | `experiments_opt_in`.
 **Permanent flag:** `demo-indicator` (app chrome badge) keeps the system
 exercised. Experiments are removed by deleting the definition and every gate.
 
+**`execute-bundle-message-batching`** (default **off**). Hosted `execute` builds
+a module that imports npm packages with that build's messages to the bundler
+delivered in batches from microtasks
+(`package-runtime/esbuild-message-batching.ts`), not one `setTimeout` each. The
+built modules are the same bytes either way; only the waiting between messages
+goes. Off: the bundler calls `setTimeout` for every message. Other builds
+(publish, saved packages, an execute module with no npm import) never read the
+flag.
+
+It is evaluated with `isOrgRoutingFeatureEnabled` against the request org: a
+global row that is off is off for every org, whatever its org overrides say;
+otherwise an org override wins, then the global row (on, or its rollout percent
+bucketed by org), then the registry default. Audience and user overrides never
+apply: a global row limited to `experiments_opt_in` counts as on.
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: do not set one to limit the
+flag to opted-in users. A failed read, or one slower than 2 seconds, means off.
+
+What the flag promises:
+
+- **Each build goes by its own org.** The answer is taken once, when a build
+  starts, and holds for that build. The bundler is one service for every build
+  in an isolate, but a build with the flag off sets one timer for each of its
+  messages even while a build with the flag on runs beside it, and a build with
+  the flag on is batched even while a plain build runs beside it. Their messages
+  can reach the bundler in a different order from the one they were sent in; the
+  messages of one build always keep their order.
+- **How long after a change.** An isolate keeps an org's answer for 30 seconds
+  and overlapping builds share one read, so a build that starts up to 30 seconds
+  after the change can still use the old answer. A build that started batched
+  stays batched until it ends. After that, no build of that org is batched.
+- **Reads.** One read per org every 30 seconds in each isolate. The cache holds
+  256 orgs; an isolate that builds for more than that within 30 seconds reads
+  again for an org it dropped.
+- **The event loop.** A batched build gives the event loop a turn after every 64
+  messages. On a laptop that left other work in the isolate waiting as long as
+  it waits with the flag off (longest wait 72 to 92 ms either way, set by one
+  long step inside the bundler).
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "execute-bundle-message-batching", enabled: false })`.
+  That is complete on its own: org overrides that are on stop applying.
+
+Judge it by the `bundle` entry of execute's `serverTiming` for calls with new
+source that import an npm package with many files (`date-fns`, `lodash-es`).
+
 **`mcp-events-extension`** (default **off**,
 `defaultAudience: experiments_opt_in`;
 [ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md),
@@ -151,6 +200,88 @@ subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
   (`advertisesNotSubscribed + subscribed`) only. Remove if they stay below 10
   for the window or almost none subscribe. Enable for members with
   `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
+
+**`execute-warm-bundler-pool`** (default **off**). Hosted `execute` builds a
+module that imports a saved or npm package on one of `executeBundlePoolSize`
+build instances kept per org (`package-runtime/isolated-execute-bundle.ts`), so
+new source reaches a bundler that has already started. Off: every build runs on
+the instance named for its source, with the same instance names and calls as
+before the pool existed.
+
+It is evaluated with `isOrgRoutingFeatureEnabled` against the request org, in
+this order, and audience and user overrides never apply:
+
+1. Global row off → off for every org, org overrides included.
+2. Org override → its value.
+3. Global row on → on, or the rollout percent bucketed by org.
+4. No global row → off.
+
+The result is read at most once per org every 30 seconds in each isolate. A
+failed read, or one slower than 2 seconds, means off.
+
+- Dogfood: `adminFeatureFlagOrgOverride` on for one org, with no global row.
+- Roll out:
+  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: true, rolloutPercent: 10 })`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "execute-warm-bundler-pool", enabled: false })`.
+  Within 30 seconds every new build in every org runs on the instance named for
+  its source, whatever org overrides exist. A build already running on a pool
+  instance is not stopped: it finishes there and answers its caller, and the
+  instance gets no further builds.
+
+To dogfood again after a rollback, set the global row on with
+`rolloutPercent: 0`, which leaves only org overrides on. Judge the pool by the
+`bundle` entry of execute's `serverTiming` for calls with new source.
+
+**`anonymous-html-stale-refresh`** (default **off**). An anonymous marketing
+page whose shared copy is older than 60 seconds is rendered again while the
+visitor waits. On: a copy 60 to 120 seconds old is served at once and one
+background render replaces it
+([anonymous marketing HTML cache](./request-lifecycle.md#anonymous-marketing-html-cache)).
+
+In the stale window: pages whose content ships with the deploy or is written by
+the Kody team (home, pricing, solutions, use cases, comparisons, `/for/*`,
+`/with/*`, integrations, FAQ, about, contact, brand guide, case studies, docs,
+blog, onboarding, login, signup, `/llms.txt`, `/docs/llms.txt`).
+
+Out of it, with the flag on or off: the Community index (`/community`, with any
+search or filter), because it lists what members published and a delisted or
+unpublished listing must leave it within the fresh minute; and profile, package
+and listing pages (`anonymousDocumentCache: 'visibility'`). For these the store
+and the lookup keep no render time and nothing is served past 60 seconds. A
+marketing route whose content follows a moderation or visibility decision sets
+`staticData.anonymousDocumentStaleWindow: false`.
+
+Anonymous pages answer without a database read, so
+`app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row
+only, in the background, at most once every 30 seconds in each isolate, started
+by a document request. Audience and user or org overrides never apply.
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: an enabled row limited to
+`experiments_opt_in` is on for every anonymous visitor to a page in the stale
+window, so do not set one to limit the flag to opted-in users. A rollout percent
+selects pages by path, so a page is in or out for every visitor. It is off until
+the first read lands, after a failed read, while a read has gone unanswered for
+over 10 seconds, and when the last good read is over 5 minutes old.
+
+- Try on some pages:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: true, rolloutPercent: 10 })`.
+- Turn on: the same call without `rolloutPercent`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
+  An isolate that serves pages without a pause stops within 40 seconds: it
+  starts a read 30 seconds after the last one, and a read that fails, or has not
+  answered after 10 seconds, means off. One that serves them less often answers
+  the old way only until the read its next document request starts has landed or
+  has been out for 10 seconds, and never later than 5 minutes after the switch.
+  From then on a copy older than 60 seconds is a miss, including copies stored
+  while the flag was on.
+
+Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
+`MISS` for a visit that arrives 60 to 120 seconds after the copy was rendered,
+by a visitor's miss or a background render, in the same location. A hit does not
+restart that window: after a render at 0 seconds and a hit at 59, a visit at 125
+is a `MISS`. Watch for `serve-anonymous-html-from-cache-refresh` errors.
 
 ## Success metrics
 

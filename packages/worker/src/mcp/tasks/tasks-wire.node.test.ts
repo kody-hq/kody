@@ -451,12 +451,16 @@ test.each(['user', 'org'] as const)(
 			id: 'mcp-tasks',
 			enabled: false,
 		})
+		// Personal opt-out stops advertising and issuing new tasks, while
+		// already-issued tasks remain pollable so clients still get their result
+		// (for example, the confirmation from an experimentSet opt-out run).
+		expect(await discovered()).toBeUndefined()
 		expect((await executeInTeam()).result.resultType).toBe('complete')
-		expect((await rpc('tasks/get', { taskId }, taskId)).error.code).toBe(-32601)
-		await setSelfServeExperimentForUser(taskEnv.APP_DB, {
-			userId: id,
-			id: 'mcp-tasks',
-			enabled: true,
+		await results.finish()
+		expect((await rpc('tasks/get', { taskId }, taskId)).result).toMatchObject({
+			resultType: 'complete',
+			status: 'completed',
+			result: results.final,
 		})
 		sqlite.exec(
 			"UPDATE orgs SET require_dedicated_connection = 1 WHERE id = 'task-team'",

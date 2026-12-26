@@ -8,7 +8,7 @@ const root = '11111111-1111-4111-8111-111111111111',
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import{PublicFileShell}from'./packages/worker/start/pages/public-file-shell.tsx';const params=new URLSearchParams(location.search);const root='${root}',child='${child}';const files=[{id:root,name:'Launch',mediaType:'application/vnd.kody.directory'},{id:child,name:'Brief.md',parentId:root,mediaType:'text/markdown'}];const file=params.has('folder')?files[0]:files[1];createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient()}><PublicFileShell scope={{orgSlug:'team',rootId:root,token:'a'.repeat(64)}} file={file} files={files} openUse={params.has('use')}><article style={{padding:32}}><h1>Launch brief</h1><p>Shared source material.</p></article></PublicFileShell></QueryClientProvider>)`,
+			contents: `import React from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import{PublicFileShell}from'./packages/worker/start/pages/public-file-shell.tsx';const params=new URLSearchParams(location.search);const root='${root}',child='${child}';const files=[{id:root,name:'Launch',mediaType:'application/vnd.kody.directory'},{id:child,name:'Brief.md',parentId:root,mediaType:'text/markdown'}];const file=params.has('folder')?files[0]:{id:child,name:'Brief.md',mediaType:'text/markdown'};createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient()}><PublicFileShell scope={{orgSlug:'team',rootId:root,token:'a'.repeat(64)}} file={file} files={files} openUse={params.has('use')}><article style={{padding:32}}><h1>Launch brief</h1><p>Shared source material.</p></article></PublicFileShell></QueryClientProvider>)`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -63,6 +63,11 @@ test('visitors can read and download before signing in, and sign-in returns to t
 	await expect(
 		page.getByRole('navigation', { name: 'Shared file path' }),
 	).toContainText('Brief.md')
+	await expect(
+		page
+			.getByRole('navigation', { name: 'Shared file path' })
+			.getByRole('link', { name: 'Launch', exact: true }),
+	).toHaveAttribute('href', new RegExp(`item=${root}$`))
 	await expect(
 		page.getByRole('link', { name: 'Download', exact: true }),
 	).toHaveAttribute(

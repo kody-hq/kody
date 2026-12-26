@@ -7,8 +7,12 @@ import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
+import { serverWindow } from '../components/virtual-collection.tsx'
 
-import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
+import {
+	WorkspaceEmptyFolder,
+	WorkspaceEmptyPreview,
+} from './workspace-empty-folder.tsx'
 
 export function WorkspaceGallery({
 	files,
@@ -19,7 +23,9 @@ export function WorkspaceGallery({
 	renderIcon,
 	renderPreview,
 	pointerHover = true,
+	emptyFolder = <WorkspaceEmptyFolder />,
 }: {
+	emptyFolder?: ReactNode
 	files: Array<FileMetadata>
 	orgSlug: string
 	itemHref?: (id: string) => string
@@ -48,7 +54,7 @@ export function WorkspaceGallery({
 		estimateSize: () => 104,
 		getItemKey: (index) => files[index]!.id,
 		overscan: 5,
-		initialRect: { width: 1000, height: 120 },
+		initialRect: { ...serverWindow, height: 120 },
 		rangeExtractor: (range) =>
 			[
 				...new Set([
@@ -87,7 +93,7 @@ export function WorkspaceGallery({
 		setSelectedId(file.id)
 		onSelect?.(file.id)
 	}
-	if (!files.length) return <WorkspaceEmptyFolder />
+	if (!files.length) return emptyFolder
 	return (
 		<section
 			aria-label="Workspace gallery"
@@ -114,6 +120,7 @@ export function WorkspaceGallery({
 					background: colors.background,
 				}}
 			>
+				{!selected && <WorkspaceEmptyPreview />}
 				{selected &&
 					(selected.mediaType === workspaceDirectoryMediaType ? (
 						<SiteLink

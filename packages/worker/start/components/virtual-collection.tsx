@@ -2,6 +2,16 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useLayoutMeasure } from '../lib/primitives.ts'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import { useSidebarPreferences } from './sidebar-preferences.tsx'
+
+/**
+ * The size a virtual list assumes on the server and in the first client
+ * render. The real size is measured right after mount, while the page can
+ * still be hydrating. Rows added then have no server HTML to adopt: hydration
+ * fails and the list is built again. Rows removed then are fine, so this is
+ * larger than a screen.
+ */
+export const serverWindow = { width: 2600, height: 1600 }
 
 /** Window rows while retaining the focused item, including across resize. */
 export function VirtualCollection({
@@ -22,7 +32,12 @@ export function VirtualCollection({
 	label?: string
 }) {
 	const root = useRef<HTMLDivElement>(null)
-	const [columns, setColumns] = useState(1)
+	// A grid is never wider than the last viewport the browser reported, so
+	// the server never renders fewer columns than the client will measure.
+	const { viewport } = useSidebarPreferences()
+	const [columns, setColumns] = useState(
+		grid ? Math.max(1, Math.floor((viewport + 12) / (itemWidth + 12))) : 1,
+	)
 	const [focused, setFocused] = useState<string | null>(activeKey ?? null)
 	const focusTarget = useRef<string | null>(activeKey ?? null)
 	const pending = useRef<string | null>(null)
@@ -33,7 +48,7 @@ export function VirtualCollection({
 		estimateSize: () => rowHeight,
 		getItemKey: (index) => keys[index * columns]!,
 		overscan: 5,
-		initialRect: { width: 800, height: 600 },
+		initialRect: serverWindow,
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range)
 			if (focusedIndex >= 0) indexes.push(Math.floor(focusedIndex / columns))
