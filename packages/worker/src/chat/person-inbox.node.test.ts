@@ -23,7 +23,7 @@ const isFlagQuery = (sql: string) =>
 	sql.includes('feature_flag_org_overrides')
 
 const isChatRoomsQuery = (sql: string) =>
-	sql.includes('FROM chat_rooms r') && sql.includes('deleted_at IS NULL')
+	sql.includes('chat_rooms r') && sql.includes('deleted_at IS NULL')
 
 const isOrgBindingQuery = (sql: string) =>
 	sql.includes('FROM orgs o LEFT JOIN org_memberships m')

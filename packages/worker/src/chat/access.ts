@@ -127,12 +127,14 @@ function roomSummary(
 	}
 }
 
-const roomColumns = `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
+function roomColumns(userBind = '?') {
+	return `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
 	CASE WHEN r.kind='direct' THEN coalesce((
 		SELECT '@'||u.username FROM users u
-		WHERE u.stable_user_id=CASE WHEN r.created_by=? THEN r.direct_user_id ELSE r.created_by END
+		WHERE u.stable_user_id=CASE WHEN r.created_by=${userBind} THEN r.direct_user_id ELSE r.created_by END
 			AND u.deleted_at IS NULL
 	),'Deleted user') ELSE r.name END AS name`
+}
 
 type ChatRoomListWorkspace = {
 	request: RequestContext
@@ -149,7 +151,6 @@ export async function listChatRoomsForWorkspaces(
 	let userId: PersonId | null = null
 	const allOrgIds: Array<string> = []
 	const grantedPairs: Array<[string, string]> = []
-	const queryOrgIds = new Set<string>()
 
 	for (const workspace of workspaces) {
 		const actor = requireActor(workspace.request)
@@ -161,60 +162,60 @@ export async function listChatRoomsForWorkspaces(
 		const orgId = workspace.request.org.id
 		byOrg.set(orgId, workspace)
 		roomsByOrg.set(orgId, [])
+	}
+
+	for (const [orgId, workspace] of byOrg) {
 		const scope = resourceListScope(workspace.access, 'chat:read', 'chat')
 		if (scope.kind === 'all') {
 			allOrgIds.push(orgId)
-			queryOrgIds.add(orgId)
 		} else if (scope.ids.size > 0) {
-			queryOrgIds.add(orgId)
 			for (const roomId of scope.ids) {
 				grantedPairs.push([orgId, roomId])
 			}
 		}
 	}
 
-	if (queryOrgIds.size === 0 || userId === null) return roomsByOrg
+	if (
+		(allOrgIds.length === 0 && grantedPairs.length === 0) ||
+		userId === null
+	) {
+		return roomsByOrg
+	}
 
-	const scopeClause =
-		grantedPairs.length === 0
-			? ''
-			: allOrgIds.length === 0
-				? `AND EXISTS (
-					SELECT 1 FROM json_each(?) g
-					WHERE json_extract(g.value, '$[0]') = r.org_id
-						AND json_extract(g.value, '$[1]') = r.id
-				)`
-				: `AND (
-					r.org_id IN (SELECT value FROM json_each(?))
-					OR EXISTS (
-						SELECT 1 FROM json_each(?) g
-						WHERE json_extract(g.value, '$[0]') = r.org_id
-							AND json_extract(g.value, '$[1]') = r.id
-					)
-				)`
-	const scopeBinds =
-		grantedPairs.length === 0
-			? []
-			: allOrgIds.length === 0
-				? [JSON.stringify(grantedPairs)]
-				: [JSON.stringify(allOrgIds), JSON.stringify(grantedPairs)]
-
-	const rows = await env.APP_DB.prepare(
-		`SELECT r.org_id, ${roomColumns}
+	const columns = roomColumns('?1')
+	const allBranch = (bindIndex: number) =>
+		`SELECT r.org_id, ${columns}
 		 FROM chat_rooms r
-		 WHERE r.org_id IN (SELECT value FROM json_each(?))
+		 WHERE r.org_id IN (SELECT value FROM json_each(?${bindIndex}))
 		 AND r.deleted_at IS NULL
-		 AND (r.kind='room' OR r.created_by=? OR r.direct_user_id=?)
-		 ${scopeClause}
-		 ORDER BY r.created_at DESC, r.id`,
-	)
-		.bind(
-			userId,
-			JSON.stringify([...queryOrgIds]),
-			userId,
-			userId,
-			...scopeBinds,
-		)
+		 AND (r.kind='room' OR r.created_by=?1 OR r.direct_user_id=?1)`
+	const grantedBranch = (bindIndex: number) =>
+		`SELECT r.org_id, ${columns}
+		 FROM json_each(?${bindIndex}) g
+		 JOIN chat_rooms r
+			ON r.id = json_extract(g.value, '$[1]')
+			AND r.org_id = json_extract(g.value, '$[0]')
+		 WHERE r.deleted_at IS NULL
+		 AND (r.kind='room' OR r.created_by=?1 OR r.direct_user_id=?1)`
+
+	const sql =
+		allOrgIds.length > 0 && grantedPairs.length > 0
+			? `${allBranch(2)}
+			 UNION ALL
+			 ${grantedBranch(3)}
+			 ORDER BY created_at DESC, id`
+			: allOrgIds.length > 0
+				? `${allBranch(2)}
+				 ORDER BY r.created_at DESC, r.id`
+				: `${grantedBranch(2)}
+				 ORDER BY r.created_at DESC, r.id`
+
+	const binds: Array<string> = [userId]
+	if (allOrgIds.length > 0) binds.push(JSON.stringify(allOrgIds))
+	if (grantedPairs.length > 0) binds.push(JSON.stringify(grantedPairs))
+
+	const rows = await env.APP_DB.prepare(sql)
+		.bind(...binds)
 		.all<RoomRow & { org_id: OwnerId }>()
 
 	for (const row of rows.results) {
@@ -300,7 +301,7 @@ export async function chatAccess(
 	const [, access, row] = await Promise.all([
 		authorize({ env, request }, 'chat:read', resource),
 		computeEffectivePermissions({ env, request }),
-		env.APP_DB.prepare(`SELECT ${roomColumns}
+		env.APP_DB.prepare(`SELECT ${roomColumns()}
 		 FROM chat_rooms r WHERE org_id=? AND id=? AND deleted_at IS NULL`)
 			.bind(userId, orgId, roomId)
 			.first<RoomRow>(),
