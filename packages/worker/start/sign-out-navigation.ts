@@ -49,7 +49,9 @@ export async function signOutWithNavigation(
 	}
 }
 
-export async function deferReadRedirectDuringSignOut(error: unknown) {
+export async function deferReadRedirectDuringSignOut(
+	error: unknown,
+): Promise<never> {
 	// A stale document's reads can request a reload after the session is revoked
 	// but before the sign-out response has even reached this tab.
 	if (isRedirect(error)) {
