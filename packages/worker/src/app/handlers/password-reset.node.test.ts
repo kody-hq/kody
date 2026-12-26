@@ -8,7 +8,9 @@ import { honeypotFieldName } from '#universal/public-form-protection.ts'
 const mockModule = vi.hoisted(() => ({
 	createRecord: vi.fn(async () => undefined),
 	deleteMany: vi.fn(async () => undefined),
-	update: vi.fn(async () => undefined),
+	stampPassword: vi.fn(async (_query: string, args: Array<unknown>) => ({
+		password_changed_at: args[1] as string,
+	})),
 	findOne: vi.fn(
 		async (_table: unknown, query?: { where?: Record<string, unknown> }) => {
 			if (query?.where && 'token_hash' in query.where) {
@@ -38,7 +40,6 @@ vi.mock('#worker/db.ts', () => ({
 		create: mockModule.createRecord,
 		deleteMany: mockModule.deleteMany,
 		findOne: mockModule.findOne,
-		update: mockModule.update,
 	}),
 	passwordResetsTable: {},
 	usersTable: {},
@@ -87,6 +88,9 @@ function createEnv(
 					},
 					first: async () => {
 						options.queries?.push(query)
+						if (query.includes('RETURNING password_changed_at')) {
+							return mockModule.stampPassword(query, args)
+						}
 						if (
 							options.hardBounce &&
 							query.includes('email_recipient_suppressions')
@@ -314,10 +318,15 @@ test('password reset confirm revokes MCP grants before stamping password_changed
 		cursor: undefined,
 	})
 	expect(revokedGrantIds).toEqual(['grant-1', 'grant-2'])
-	expect(mockModule.update).toHaveBeenCalledWith(
-		{},
-		123,
-		expect.objectContaining({ password_changed_at: expect.any(String) }),
+	expect(mockModule.stampPassword).toHaveBeenCalledWith(
+		expect.stringContaining('RETURNING password_changed_at'),
+		[
+			expect.any(String),
+			expect.any(String),
+			expect.any(String),
+			expect.any(String),
+			123,
+		],
 	)
 	expect(mockModule.deleteMany).toHaveBeenCalled()
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -341,14 +350,15 @@ test('password reset confirm revokes a grant created between first revoke and pa
 	const { helpers, revokedGrantIds, liveGrants } = createTrackingGrantHelpers([
 		{ id: 'grant-a', clientId: 'client-a' },
 	])
-	mockModule.update.mockImplementationOnce(async () => {
+	mockModule.stampPassword.mockImplementationOnce(async (_query, args) => {
 		liveGrants.push({ id: 'grant-raced', clientId: 'client-b' })
+		return { password_changed_at: args[1] as string }
 	})
 	const response = await confirm(helpers)
 
 	expect(response.status).toBe(200)
 	expect(revokedGrantIds).toEqual(['grant-a', 'grant-raced'])
-	expect(mockModule.update).toHaveBeenCalled()
+	expect(mockModule.stampPassword).toHaveBeenCalled()
 	expect(mockModule.deleteMany).toHaveBeenCalled()
 })
 
@@ -367,7 +377,7 @@ test('password reset confirm fails closed when MCP grants cannot be revoked', as
 	expect(await Promise.resolve(response.data)).toEqual({
 		error: 'Unable to finish password reset right now.',
 	})
-	expect(mockModule.update).not.toHaveBeenCalled()
+	expect(mockModule.stampPassword).not.toHaveBeenCalled()
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
 		expect.objectContaining({
 			category: 'auth',

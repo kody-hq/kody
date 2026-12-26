@@ -8,10 +8,14 @@ export const Route = createFileRoute('/reset-password')({
 	staticData: { sessionVerification: 'public' },
 	head: staticDocumentHead('resetPassword'),
 	loader: async ({ abortController }) => {
-		const { turnstileSiteKey } = await readWebsiteAuthProviders({
-			signal: abortController.signal,
-		})
-		return { turnstileSiteKey }
+		const { signal } = abortController
+		try {
+			const { turnstileSiteKey } = await readWebsiteAuthProviders({ signal })
+			return { turnstileSiteKey }
+		} catch {
+			signal.throwIfAborted()
+			return { turnstileSiteKey: null }
+		}
 	},
 	component: ResetPassword,
 })

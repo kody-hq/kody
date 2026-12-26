@@ -1,12 +1,13 @@
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createDb } from '#worker/db.ts'
 import { applyPasswordChange } from './apply-password-change.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { isIssuedAtInvalidatedByPasswordChange } from '#worker/password-change-lockout.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 async function seedUserWithFactors() {
@@ -35,6 +36,48 @@ const helpers = {
 	listUserGrants: async () => ({ items: [] }),
 	revokeGrant: async () => {},
 } as never
+
+test('same-millisecond password changes each invalidate the preceding session', async () => {
+	const { sqlite, d1, db, stableUserId } = await seedUserWithFactors()
+	const now = Date.parse('2026-01-02T03:04:05.999Z')
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+	sqlite.exec(
+		"UPDATE users SET password_changed_at = '2026-01-02 03:04:05' WHERE id = 1",
+	)
+	const input = {
+		db,
+		d1,
+		helpers,
+		userId: 1,
+		stableUserId: ownerIdFromStored(stableUserId),
+	}
+
+	const first = await applyPasswordChange({
+		...input,
+		unusablePasswordHash: 'first',
+	})
+	const second = await applyPasswordChange({
+		...input,
+		unusablePasswordHash: 'second',
+		requireWritableAccount: true,
+	})
+	expect(first).toMatchObject({ ok: true, changedAtMs: now + 1 })
+	expect(second).toMatchObject({ ok: true, changedAtMs: now + 2 })
+	if (!first.ok || !second.ok)
+		throw new Error('Expected password changes to succeed')
+	expect(
+		isIssuedAtInvalidatedByPasswordChange({
+			issuedAtMs: first.changedAtMs + 1,
+			passwordChangedAtMs: second.changedAtMs,
+		}),
+	).toBe(true)
+	expect(
+		isIssuedAtInvalidatedByPasswordChange({
+			issuedAtMs: second.changedAtMs + 1,
+			passwordChangedAtMs: second.changedAtMs,
+		}),
+	).toBe(false)
+})
 
 test('a failed factor cleanup leaves the password, stamp, and reset token untouched', async () => {
 	const { sqlite, d1, db, stableUserId, passwordHash } =

@@ -234,21 +234,19 @@ export function VerifyRoute({
 				>
 					{isSubmitting ? 'Verifying...' : 'Verify'}
 				</Button>
-				<div css={{ display: 'grid', '& > p': { gridArea: '1 / 1' } }}>
-					<p
-						aria-live="polite"
-						css={{
-							color: colors.error,
-							fontSize: typography.fontSize.sm,
-							minBlockSize: '3lh',
-						}}
-					>
-						{restartError ?? message ?? formErrorMessage}
-					</p>
-					{turnstileSiteKey ? (
-						<HumanCheckHelp deviceSignIn={Boolean(deviceSignInTarget)} />
-					) : null}
-				</div>
+				<p
+					aria-live="polite"
+					css={{
+						color: colors.error,
+						fontSize: typography.fontSize.sm,
+						minBlockSize: '3lh',
+					}}
+				>
+					{restartError ?? message ?? formErrorMessage}
+				</p>
+				{turnstileSiteKey ? (
+					<HumanCheckHelp deviceSignIn={Boolean(deviceSignInTarget)} />
+				) : null}
 				{addExpectedActor ? (
 					<RestartAccountAdd
 						visible={requiresRestart}

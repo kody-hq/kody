@@ -1,10 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	type AppDatabase,
-	passwordResetsTable,
-	usersTable,
-} from '#worker/db.ts'
+import { type AppDatabase, passwordResetsTable } from '#worker/db.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import {
@@ -115,28 +111,33 @@ export async function applyPasswordChange(
 		? await clearSecondFactorsAndConnections(input.d1, input.userId)
 		: null
 
-	const changedAtMs = Date.now()
-	const changedAt = new Date(changedAtMs).toISOString()
+	const changedAt = new Date(Date.now()).toISOString()
 	const updatedAt = utcSqliteTimestamp()
-	if (input.requireWritableAccount) {
-		const stamped = await input.d1
-			.prepare(
-				`UPDATE users
-				 SET password_hash = ?, password_changed_at = ?, updated_at = ?
-				 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-			)
-			.bind(passwordHash, changedAt, updatedAt, input.userId)
-			.run()
-		if ((stamped.meta.changes ?? 0) !== 1) {
+	const writableFence = input.requireWritableAccount
+		? ` AND deleting_at IS NULL${andLiveDeletedAtSql()}`
+		: ''
+	const stamped = await input.d1
+		.prepare(
+			`UPDATE users
+			 SET password_hash = ?,
+			     password_changed_at = COALESCE(MAX(?, strftime(
+			         '%Y-%m-%dT%H:%M:%fZ', password_changed_at,
+			         CASE WHEN instr(password_changed_at, '.') > 0
+			              THEN '+0.001 seconds' ELSE '+1 second' END
+			     )), ?),
+			     updated_at = ?
+			 WHERE id = ?${writableFence}
+			 RETURNING password_changed_at`,
+		)
+		.bind(passwordHash, changedAt, changedAt, updatedAt, input.userId)
+		.first<{ password_changed_at: string }>()
+	if (!stamped) {
+		if (input.requireWritableAccount) {
 			throw new AccountDeletionInProgressError()
 		}
-	} else {
-		await input.db.update(usersTable, input.userId, {
-			password_hash: passwordHash,
-			password_changed_at: changedAt,
-			updated_at: updatedAt,
-		})
+		throw new Error('Missing account during password change')
 	}
+	const changedAtMs = Date.parse(stamped.password_changed_at)
 
 	// Invalidate immediately after the stamp so same-isolate package-app
 	// sessions issued before password_changed_at fail closed even if a later

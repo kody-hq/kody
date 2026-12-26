@@ -381,6 +381,9 @@ const uiGallerySections: ReadonlyArray<{
 				<GalleryRow label="Without device sign-in">
 					<HumanCheckHelp deviceSignIn={false} hidden={false} />
 				</GalleryRow>
+				<GalleryRow label="Hidden with space reserved">
+					<HumanCheckHelp deviceSignIn={false} />
+				</GalleryRow>
 			</Stack>
 		),
 	},
