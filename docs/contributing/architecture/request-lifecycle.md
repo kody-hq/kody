@@ -373,9 +373,12 @@ duplicate SDK traces ([environment variables](../environment-variables.md)).
 ingested, 10 GB-month stored). A span is ~1.7 KB and a `kody-production` request
 emits ~18, so production head-samples traces at 2%
 (`observability.traces.head_sampling_rate`;
-`tools/ci/worker-observability.node.test.ts` pins every Worker). Use
-`console.info` only for rare events; log per-request calls (such as Cloudflare
-REST) on failure with `console.warn`.
+`tools/ci/worker-observability.node.test.ts` pins every Worker). `kody-platform`
+and `kody-runtime` turn `invocation_logs` off in production, because they would
+store one record per Durable Object call. To see CPU, wall time or
+`exceededMemory` for single calls, use sampled traces or turn it on for a while.
+Use `console.info` only for rare events; log per-request calls (such as
+Cloudflare REST) on failure with `console.warn`.
 
 ### Browser errors and session replay
 
