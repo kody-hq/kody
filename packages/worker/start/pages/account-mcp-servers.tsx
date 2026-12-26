@@ -50,6 +50,7 @@ import {
 	readAddServerPrefill,
 	readOAuthResultFromHref,
 	renderNamedServer,
+	discoveredToolCount,
 	stateColor,
 	stateLabel,
 } from './account-mcp-servers-shared.tsx'
@@ -501,7 +502,12 @@ export function AccountMcpServersPage({
 						{ key: 'state', label: 'State' },
 						{ key: 'enabled', label: 'Enabled' },
 						{ key: 'url', label: 'URL' },
-						{ key: 'tools', label: 'Tools', align: 'end', sortType: 'number' },
+						{
+							key: 'tools',
+							label: 'Discovered tools',
+							align: 'end',
+							sortType: 'number',
+						},
 					]}
 					dataControls={{
 						// The expanded record must stay on screen, so the list never pages.
@@ -545,7 +551,7 @@ export function AccountMcpServersPage({
 								/>
 							),
 							url: <span css={clampedCellCss}>{item.url}</span>,
-							tools: item.connected ? String(item.toolCount) : '—',
+							tools: String(discoveredToolCount(item) ?? '—'),
 						},
 						values: {
 							name: item.name,
@@ -553,7 +559,7 @@ export function AccountMcpServersPage({
 								statusPending && item.enabled ? 'Checking…' : stateLabel(item),
 							enabled: item.enabled ? 'Enabled' : 'Disabled',
 							url: item.url,
-							tools: item.connected ? item.toolCount : '',
+							tools: discoveredToolCount(item) ?? '',
 						},
 					}))}
 					record={

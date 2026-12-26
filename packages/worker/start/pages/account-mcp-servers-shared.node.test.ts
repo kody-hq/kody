@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	discoveredToolCount,
 	readOAuthResultFromHref,
 	stateLabel,
 	stateColor,
@@ -18,6 +19,21 @@ test('readOAuthResultFromHref ignores untrusted reason text on auth=error', () =
 		message: 'MCP server authorization failed.',
 		tone: 'error',
 	})
+})
+
+test('discovery counts stay visible through blocked sign-in without implying tool access', () => {
+	const server = {
+		state: 'authorization_failed',
+		connected: false,
+		toolCount: 3,
+	}
+	expect(discoveredToolCount(server)).toBe(3)
+	expect(discoveredToolCount({ ...server, toolCount: 0 })).toBe(0)
+	expect(
+		discoveredToolCount({ ...server, state: 'ready', connected: true }),
+	).toBe(3)
+	expect(discoveredToolCount({ ...server, state: 'unknown' })).toBeNull()
+	expect(discoveredToolCount({ ...server, state: 'authenticating' })).toBeNull()
 })
 
 test('an OAuth metadata refusal takes priority over discovery but never over disabled', () => {

@@ -125,6 +125,15 @@ export function filterServers(
 	)
 }
 
+/** Discovery can finish before sign-in fails. A known count does not imply access. */
+export function discoveredToolCount(
+	server: Pick<McpServerListItem, 'connected' | 'state' | 'toolCount'>,
+) {
+	return server.connected || server.state === 'authorization_failed'
+		? server.toolCount
+		: null
+}
+
 export function stateLabel(
 	server: Pick<McpServerListItem, 'state' | 'enabled' | 'error'>,
 ) {

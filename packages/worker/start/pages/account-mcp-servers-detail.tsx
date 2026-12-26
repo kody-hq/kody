@@ -25,6 +25,7 @@ import {
 	hostFromUrl,
 	mcpCodeCss,
 	mcpDetailSectionCss,
+	discoveredToolCount,
 	stateColor,
 	stateLabel,
 } from './account-mcp-servers-shared.tsx'
@@ -338,8 +339,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onOAuthClientRemove,
 	} = props
 	const host = hostFromUrl(server.url)
-	const showDiscoveredTools =
-		server.connected || server.state === 'authorization_failed'
+	const discoveredCount = discoveredToolCount(server)
 	const needsAuthorization = Boolean(
 		server.authUrl && server.state === 'authenticating',
 	)
@@ -394,8 +394,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 						value:
 							props.statusPending && server.enabled
 								? 'Checking…'
-								: showDiscoveredTools
-									? `${server.toolCount} discovered`
+								: discoveredCount !== null
+									? `${discoveredCount} discovered`
 									: 'Available once connected',
 					},
 				]}
@@ -484,7 +484,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				</p>
 			</div>
 
-			{showDiscoveredTools && server.tools.length > 0 ? (
+			{discoveredCount !== null && server.tools.length > 0 ? (
 				<McpServerDiscoveredTools key={server.id} tools={server.tools} />
 			) : null}
 
