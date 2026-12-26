@@ -38,10 +38,7 @@ import {
 	HumanCheckHelp,
 } from '../components/device-sign-in-option.tsx'
 import { Honeypot } from '../components/honeypot-field.tsx'
-import {
-	usePublicAuthProtection,
-	useTurnstileRef,
-} from '../components/public-auth-protection.ts'
+import { useTurnstileRef } from '../components/public-auth-protection.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Input } from '../components/input.tsx'
 import { navigateAfterAccountChange } from '../account-change.ts'
@@ -53,8 +50,10 @@ function buildLoginHref(redirectTo: string | null) {
 
 export function VerifyRoute({
 	addExpectedActor,
+	turnstileSiteKey,
 }: {
 	addExpectedActor: string | null
+	turnstileSiteKey: string | null
 }) {
 	const verifyTwoFactor = useServerFn(verifyWebsiteTwoFactor)
 	const startAdd = useServerFn(startAddAccount)
@@ -75,7 +74,6 @@ export function VerifyRoute({
 	const status = flow.status
 	const message = 'message' in flow ? flow.message : null
 	const [formErrorDismissed, setFormErrorDismissed] = useState(false)
-	const turnstileSiteKey = usePublicAuthProtection()
 	const turnstileRef = useTurnstileRef(turnstileSiteKey)
 	const search = useMatchedPageScope().pageLocation.searchStr
 	const deviceSignInTarget = packageAppDeviceSignInTarget(
@@ -238,17 +236,18 @@ export function VerifyRoute({
 				>
 					{isSubmitting ? 'Verifying...' : 'Verify'}
 				</Button>
-				{(restartError ?? message ?? formErrorMessage) || addExpectedActor ? (
-					<p
-						aria-live="polite"
-						css={{
-							color: colors.error,
-							fontSize: typography.fontSize.sm,
-							minBlockSize: addExpectedActor ? '3lh' : undefined,
-						}}
-					>
-						{restartError ?? message ?? formErrorMessage}
-					</p>
+				<p
+					aria-live="polite"
+					css={{
+						color: colors.error,
+						fontSize: typography.fontSize.sm,
+						minBlockSize: '3lh',
+					}}
+				>
+					{restartError ?? message ?? formErrorMessage}
+				</p>
+				{turnstileSiteKey ? (
+					<HumanCheckHelp deviceSignIn={Boolean(deviceSignInTarget)} />
 				) : null}
 				{addExpectedActor ? (
 					<RestartAccountAdd
@@ -258,9 +257,6 @@ export function VerifyRoute({
 					/>
 				) : null}
 			</form>
-			{turnstileSiteKey ? (
-				<HumanCheckHelp deviceSignIn={Boolean(deviceSignInTarget)} />
-			) : null}
 			{deviceSignInTarget ? (
 				<DeviceSignInOption target={deviceSignInTarget} />
 			) : null}

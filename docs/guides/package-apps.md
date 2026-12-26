@@ -439,8 +439,10 @@ The
 [folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
 cover inheritance and loss of access when the publisher loses access.
 Republishing with the same publisher and folder retains the grant. To revoke it,
-remove the folder declaration and publish a version that takes over serving. A
-[held public publish keeps the serving version's folder grant until approval](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
+remove the folder declaration and publish a version that takes over serving. For
+a public app, publishing alone does not revoke access if the new version is held
+for approval: a
+[held public publish keeps the serving version's folder grant until the replacement is approved](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
 
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as
@@ -752,7 +754,10 @@ apart by status and headers:
 | `500` "Package app could not be prepared"                    | Kody could not set up the app, and the failure is reported to Kody. Republish if it persists.                                         |
 
 An app can also return these statuses itself. A browser does not retry a failed
-module script, so reload the page after the first kind of `503`.
+module script, so reload the page after the first kind of `503`. `appFetch`
+strips `X-Kody-*` response headers (keeping `retry-after`), so a missing
+`X-Kody-Transient-Overload` header in `appFetch` output cannot rule out
+overload.
 
 ## Smoke with appFetch
 

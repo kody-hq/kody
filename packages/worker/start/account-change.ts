@@ -26,10 +26,11 @@ export function broadcastAccountChange(scope: AccountChangeScope = 'all') {
 export function navigateAfterAccountChange(
 	location: string,
 	scope?: AccountChangeScope,
+	method: 'assign' | 'replace' = 'assign',
 ) {
 	broadcastAccountChange(scope)
 	browser?.onLeave({ kind: 'redirect', href: location })
-	window.location.assign(location)
+	window.location[method](location)
 }
 
 function reloadAfterAccountChange() {

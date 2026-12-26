@@ -16,6 +16,8 @@ const completedAccountMessages = {
 		'Your account was created. Sign in to add it to this browser.',
 	account_restored_sign_in: 'Your account was restored. Sign in to use it.',
 	account_claimed_sign_in: 'You claimed your account. Sign in to use it.',
+	password_reset_sign_in:
+		'Your password was updated. Sign in with your new password.',
 }
 
 type CompletedAccountCode = keyof typeof completedAccountMessages
@@ -36,7 +38,7 @@ export type AuthFormError =
 	| CompletedAccountCode
 
 /** An account change finished in another tab. Keep that account active while
- * offering sign-in to the account this form has already restored or claimed. */
+ * offering sign-in after this form's action succeeded. */
 export function completedAccountSignInPath(code: CompletedAccountCode) {
 	return '/login?intent=add-account&formError=' + code
 }

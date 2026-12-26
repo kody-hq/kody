@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readE2eCloudflareMockState } from '../tools/e2e-cloudflare-mock-state.ts'
+import { openPasswordResetLink } from './account-fixtures.ts'
 import { requestHasMutationDataFields } from './server-function-requests.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
@@ -14,12 +15,21 @@ test('password reset feedback supports a successful request and retries a reject
 	await page
 		.getByRole('button', { name: 'Send reset link', exact: true })
 		.click()
-	await expect(page.locator('form [aria-live="polite"]')).toContainText(
-		/reset link|reset email|inbox/i,
-	)
+	await expect(
+		page.getByRole('heading', { name: 'Check your inbox' }),
+	).toBeVisible()
+	await expect(
+		page.getByText('If the account exists, a reset email has been sent.'),
+	).toBeVisible()
+	await expect(page.getByLabel('Email', { exact: true })).toHaveCount(0)
+	await expect(page.locator('.kody-turnstile')).toHaveCount(0)
 	await expect(
 		page.getByRole('button', { name: 'Send reset link', exact: true }),
-	).toBeEnabled()
+	).toHaveCount(0)
+	await expect(
+		page.getByRole('link', { name: 'Back to sign in' }),
+	).toBeVisible()
+	await expect(page.getByRole('link', { name: 'Back home' })).toBeVisible()
 	await page.goto('/reset-password?token=invalid-e2e-token')
 	await waitForClientHydration(page)
 	await page
@@ -39,6 +49,25 @@ test('password reset feedback supports a successful request and retries a reject
 		/invalid|expired/i,
 	)
 	await expect(submit).toBeEnabled()
+})
+
+test('password reset signs in the account from the reset email', async ({
+	page,
+	seedE2eUser,
+}) => {
+	const user = await seedE2eUser()
+	await openPasswordResetLink(page, user.email)
+	await page
+		.getByLabel('New password', { exact: true })
+		.fill('new-test-password')
+	await page.getByRole('button', { name: 'Update password' }).click()
+	await expect(page).toHaveURL(/\/account$/)
+	await expect(page.getByText(`Email: ${user.email}`)).toBeVisible()
+	await expect(page.getByLabel('New password', { exact: true })).toHaveCount(0)
+	await expect(page.locator('.kody-turnstile')).toHaveCount(0)
+	await expect(
+		page.getByRole('button', { name: 'Update password' }),
+	).toHaveCount(0)
 })
 
 test('password change retries a rejected password and persists a successful update', async ({

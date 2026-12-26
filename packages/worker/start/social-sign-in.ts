@@ -1,9 +1,6 @@
 import { useServerFn } from '@tanstack/react-start'
 import { useCallback } from 'react'
-import {
-	readWebsiteAuthProviders,
-	startWebsiteOAuth,
-} from '#start/server/auth-mutations'
+import { startWebsiteOAuth } from '#start/server/auth-mutations'
 
 type AuthProviderInfo = { id: string; label: string }
 export type PublicAuthConfig = {
@@ -16,37 +13,6 @@ function buildProviderStartPath(providerId: string, redirectTo: string | null) {
 	if (redirectTo) params.set('redirectTo', redirectTo)
 	const query = params.toString()
 	return query ? `/auth/${providerId}?${query}` : `/auth/${providerId}`
-}
-
-export function usePublicAuthConfig() {
-	const send = useServerFn(readWebsiteAuthProviders)
-	return useCallback(
-		async function fetchPublicAuthConfig(
-			signal?: AbortSignal,
-		): Promise<PublicAuthConfig | null> {
-			try {
-				const payload = await send({ signal })
-				if (!payload) return null
-				const providers = (
-					Array.isArray(payload.providers) ? payload.providers : []
-				).filter(
-					(provider: unknown): provider is AuthProviderInfo =>
-						typeof provider === 'object' &&
-						provider !== null &&
-						typeof (provider as AuthProviderInfo).id === 'string' &&
-						typeof (provider as AuthProviderInfo).label === 'string',
-				)
-				const turnstileSiteKey =
-					typeof payload.turnstileSiteKey === 'string'
-						? payload.turnstileSiteKey
-						: null
-				return { providers, turnstileSiteKey }
-			} catch {
-				return null
-			}
-		},
-		[send],
-	)
 }
 
 /**

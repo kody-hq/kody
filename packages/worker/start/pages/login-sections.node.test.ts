@@ -3,7 +3,7 @@ import { expect, test, vi } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { AuthForm } from './login-sections.tsx'
 
-test.each(['loading', 'error', 'ready', 'slow'] as const)(
+test.each(['loading', 'pending', 'error', 'ready', 'slow'] as const)(
 	'protected password sign-in waits for verification: %s',
 	async (turnstileStatus) => {
 		const html = await renderStartPage(
@@ -33,13 +33,14 @@ test.each(['loading', 'error', 'ready', 'slow'] as const)(
 		const submit = html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]
 		expect(submit).toBeDefined()
 		expect(submit?.includes('disabled')).toBe(turnstileStatus !== 'ready')
-		expect(html.includes('Retry human check')).toBe(
-			turnstileStatus === 'error' || turnstileStatus === 'slow',
-		)
-		expect(html.includes('use Sign in with another device')).toBe(
-			turnstileStatus === 'error' || turnstileStatus === 'slow',
-		)
-		expect(html.includes('taking longer than usual')).toBe(
+		const retry = html.match(/<button[^>]*>Retry human check<\/button>/)?.[0]
+		const canRetry = turnstileStatus === 'error' || turnstileStatus === 'slow'
+		expect(retry).toBeDefined()
+		expect(retry?.includes('aria-hidden="true"')).toBe(!canRetry)
+		expect(retry?.includes('disabled')).toBe(!canRetry)
+		const status = html.match(/<p role="status"[^>]*>([^<]*)<\/p>/)?.[1]
+		expect(status?.includes('use Sign in with another device')).toBe(canRetry)
+		expect(status?.includes('taking longer than usual')).toBe(
 			turnstileStatus === 'slow',
 		)
 	},

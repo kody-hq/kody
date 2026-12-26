@@ -304,14 +304,18 @@ active account visit against `revoked_auth_sessions`. Switching accounts ends
 the visit while keeping the sign-in available in the account picker. Switching
 back starts a fresh visit. Only the first request to end a visit can replace it.
 A new sign-in also ends the previous visit, including when Kody clears the old
-session to wait for a second factor. Adding another account keeps the current
-one active until verification succeeds. If a switch response is lost, the stale
-cookie can no longer sign in or renew. Reloading the sign-in or OAuth consent
-page offers the next attempt for that retired visit or saved account list. The
-person must still sign in or select a saved account. A successful retry ends the
-visit from the missing response and records its own visit in the same database
-write. The retry uses a new cookie name with a signed attempt number. It leaves
-the previous cookie alone because another tab may have reused that name after it
+session to wait for a second factor. A
+[password reset](../../packages/worker/src/app/handlers/password-reset-confirm.node.test.ts)
+signs the person in and closes the previous account's apps. If another tab
+changed accounts first, Kody saves the new password and offers sign-in without
+replacing the newer visit. Adding another account keeps the current one active
+until verification succeeds. If a switch response is lost, the stale cookie can
+no longer sign in or renew. Reloading the sign-in or OAuth consent page offers
+the next attempt for that retired visit or saved account list. The person must
+still sign in or select a saved account. A successful retry ends the visit from
+the missing response and records its own visit in the same database write. The
+retry uses a new cookie name with a signed attempt number. It leaves the
+previous cookie alone because another tab may have reused that name after it
 expired. The [session reader](../../packages/worker/src/app/auth-session.ts)
 uses the latest signed visit start time. For visits starting in the same
 millisecond, it takes the last attempt for each original visit or saved list.

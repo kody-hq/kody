@@ -27,15 +27,17 @@ import {
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import { navigateAfterAccountChange } from '../account-change.ts'
 import { Honeypot } from '../components/honeypot-field.tsx'
-import {
-	usePublicAuthProtection,
-	useTurnstileRef,
-} from '../components/public-auth-protection.ts'
+import { useTurnstileRef } from '../components/public-auth-protection.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Input } from '../components/input.tsx'
-export function ResetPasswordRoute() {
+export function ResetPasswordRoute({
+	turnstileSiteKey,
+}: {
+	turnstileSiteKey: string | null
+}) {
 	const hydrated = useHydrated()
 	const [flowSnapshot, , flowActor] = useActor(passwordResetState)
 	const flow = uiState<PasswordResetState>(flowSnapshot)
@@ -50,7 +52,6 @@ export function ResetPasswordRoute() {
 	)
 	const status = flow.status
 	const message = 'message' in flow ? flow.message : null
-	const turnstileSiteKey = usePublicAuthProtection()
 	const turnstileRef = useTurnstileRef(turnstileSiteKey)
 	const search = useMatchedPageScope().pageLocation.searchStr
 
@@ -149,8 +150,16 @@ export function ResetPasswordRoute() {
 			}
 			sendFormEvent({
 				type: 'RESPONSE_OK',
-				data: { message: 'Password updated. You can sign in.' },
+				data: {
+					message: payload.requiresSignIn
+						? 'Sign in with your new password.'
+						: 'Signing you in...',
+				},
 			})
+			// Keep the reset link out of history after the password is saved.
+			const destination = payload.redirectTo ?? '/account'
+			if (payload.requiresSignIn) window.location.replace(destination)
+			else navigateAfterAccountChange(destination, 'apps', 'replace')
 		} catch {
 			sendFormEvent({
 				type: 'RESPONSE_ERROR',
@@ -163,8 +172,14 @@ export function ResetPasswordRoute() {
 	const token = String(searchParams.get('token') ?? '').trim()
 	const mode = token ? 'confirm' : 'request'
 	const isSubmitting = status === 'submitting'
-	const title =
-		mode === 'confirm' ? 'Choose a new password' : 'Reset your password'
+	const isSuccess = status === 'success'
+	const title = isSuccess
+		? mode === 'confirm'
+			? 'Password updated'
+			: 'Check your inbox'
+		: mode === 'confirm'
+			? 'Choose a new password'
+			: 'Reset your password'
 	const description =
 		mode === 'confirm'
 			? 'Enter a new password for your account.'
@@ -174,70 +189,79 @@ export function ResetPasswordRoute() {
 		<section css={pageCss}>
 			<header css={pageHeaderCss}>
 				<h1 css={pageTitleCss}>{title}</h1>
-				<p css={pageDescriptionCss}>{description}</p>
+				{isSuccess ? null : <p css={pageDescriptionCss}>{description}</p>}
 			</header>
-			<form
-				aria-busy={isSubmitting}
-				method="post"
-				{...passwordManagerIgnoreProps}
-				css={cardCss}
-				onSubmit={(event) =>
-					mode === 'confirm'
-						? submitResetConfirm(event, token)
-						: submitResetRequest(event)
-				}
-			>
-				<Honeypot />
-				{mode === 'confirm' ? (
-					<Field label="New password">
-						<Input
-							type="password"
-							name="password"
-							required
-							{...passwordManagerIgnoreProps}
-							placeholder="At least 8 characters"
-							disabled={!hydrated || isSubmitting}
-						/>
-					</Field>
-				) : (
-					<Field label="Email">
-						<Input
-							type="email"
-							name="email"
-							required
-							autoComplete="email"
-							placeholder="you@example.com"
-							disabled={!hydrated || isSubmitting}
-						/>
-					</Field>
-				)}
-				{turnstileSiteKey ? (
-					<div ref={turnstileRef} className={turnstileWidgetClassName}></div>
-				) : null}
-				<Button
-					type="submit"
-					disabled={!hydrated || isSubmitting}
-					variant="primary"
-					size="md"
+			{isSuccess ? (
+				<div role="status" css={cardCss}>
+					<p css={pageDescriptionCss}>{message}</p>
+				</div>
+			) : (
+				<form
+					aria-busy={isSubmitting}
+					method="post"
+					{...passwordManagerIgnoreProps}
+					css={cardCss}
+					onSubmit={(event) =>
+						mode === 'confirm'
+							? submitResetConfirm(event, token)
+							: submitResetRequest(event)
+					}
 				>
-					{isSubmitting
-						? 'Submitting...'
-						: mode === 'confirm'
-							? 'Update password'
-							: 'Send reset link'}
-				</Button>
-				{message ? (
+					<Honeypot />
+					{mode === 'confirm' ? (
+						<Field label="New password">
+							<Input
+								type="password"
+								name="password"
+								required
+								{...passwordManagerIgnoreProps}
+								placeholder="At least 8 characters"
+								disabled={!hydrated || isSubmitting}
+							/>
+						</Field>
+					) : (
+						<Field label="Email">
+							<Input
+								type="email"
+								name="email"
+								required
+								autoComplete="email"
+								placeholder="you@example.com"
+								disabled={!hydrated || isSubmitting}
+							/>
+						</Field>
+					)}
+					{turnstileSiteKey ? (
+						<div
+							ref={turnstileRef}
+							className={turnstileWidgetClassName}
+							data-sitekey={turnstileSiteKey}
+						/>
+					) : null}
+					<Button
+						type="submit"
+						disabled={!hydrated || isSubmitting}
+						variant="primary"
+						size="md"
+					>
+						{isSubmitting
+							? 'Submitting...'
+							: mode === 'confirm'
+								? 'Update password'
+								: 'Send reset link'}
+					</Button>
 					<p
 						aria-live="polite"
 						css={{
-							color: status === 'error' ? colors.error : colors.text,
+							color: colors.error,
 							fontSize: typography.fontSize.sm,
+							minBlockSize: '3lh',
 						}}
 					>
 						{message}
 					</p>
-				) : null}
-			</form>
+				</form>
+			)}
 			<div css={{ display: 'grid', gap: spacing.sm }}>
 				<TextLink href="/login">Back to sign in</TextLink>
 				<TextLink tone="muted" href="/">

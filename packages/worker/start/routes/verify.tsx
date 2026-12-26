@@ -18,7 +18,5 @@ export const Route = createFileRoute('/verify')({
 })
 
 function VerifyPage() {
-	return (
-		<VerifyRoute addExpectedActor={Route.useLoaderData().addExpectedActor} />
-	)
+	return <VerifyRoute {...Route.useLoaderData()} />
 }

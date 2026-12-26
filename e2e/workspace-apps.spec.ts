@@ -6,7 +6,7 @@ import {
 	seedStableUserIdFromEmail,
 } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { openAddAccount } from './account-fixtures.ts'
+import { openAddAccount, openPasswordResetLink } from './account-fixtures.ts'
 import {
 	buildAuthorizePath,
 	callbackRedirectUri,
@@ -575,6 +575,40 @@ test('canceling a reload after sign-out in another tab leaves apps closed and le
 			reload.click(),
 		])
 		await page.waitForURL(/\/login(?:\?|$)/, { waitUntil: 'commit' })
+	} finally {
+		await other.close()
+	}
+})
+
+test('a password reset in another tab closes the previous account’s active and hidden apps', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const first = await seedE2eUser()
+	const second = await seedE2eUser()
+	await login({ ...first, mode: 'login' })
+	const frames = await openActiveAndHiddenApps(page, first.username)
+	const other = await page.context().newPage()
+	try {
+		await openPasswordResetLink(other, second.email)
+		expect(frames.every((frame) => !frame.isDetached())).toBe(true)
+		await other.getByLabel('New password').fill('new-test-password')
+		// The reset itself must close both apps even if the account page
+		// hasn't loaded the scripts that announce a change to other tabs.
+		const hydration = await pauseHydration(other)
+		try {
+			await other.getByRole('button', { name: 'Update password' }).click()
+			await other.waitForURL(/\/account$/, { waitUntil: 'commit' })
+			await expect
+				.poll(() => frames.every((frame) => frame.isDetached()))
+				.toBe(true)
+		} finally {
+			hydration.resolve()
+		}
+		await expect(other.getByTestId('account-username')).toContainText(
+			second.username,
+		)
 	} finally {
 		await other.close()
 	}

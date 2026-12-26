@@ -25,6 +25,9 @@ import {
 	passwordResetTokenExpiryMs,
 } from '#worker/identity/password-reset-tokens.ts'
 import { applyPasswordChange } from '#app/apply-password-change.ts'
+import { appendSessionCookies } from '#app/auth-session.ts'
+import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
+import { completedAccountSignInPath } from '#universal/auth-form-errors.ts'
 import { clearedFactorsAuditReason } from '#app/clear-account-factors.ts'
 import { getPasswordPolicyError } from '@kody-internal/shared/password-policy.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
@@ -372,14 +375,13 @@ export async function confirmWebsitePasswordReset({
 
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers })
 		.OAUTH_PROVIDER
+	const stableUserId = personIdFromStored(userRecord.stable_user_id)
 	const result = await applyPasswordChange({
 		db,
 		d1: env.APP_DB,
 		helpers,
 		userId: resetRecord.user_id,
-		stableUserId: brandPersonKeyedOwner(
-			personIdFromStored(userRecord.stable_user_id),
-		),
+		stableUserId: brandPersonKeyedOwner(stableUserId),
 		password,
 		clearSecondFactorsAndConnections: true,
 	})
@@ -464,5 +466,21 @@ export async function confirmWebsitePasswordReset({
 		}
 	}
 
-	return authOperationResult({ ok: true })
+	const cookies = await replaceBrowserSession(
+		request,
+		env,
+		{ stableUserId, email: userRecord.email, rememberMe: false },
+		{ issuedAt: result.changedAtMs + 1 },
+	)
+	// The password was saved even if another tab changed accounts first.
+	if (!cookies)
+		return authOperationResult({
+			ok: true,
+			requiresSignIn: true,
+			redirectTo: completedAccountSignInPath('password_reset_sign_in'),
+		})
+	return authOperationResult(
+		{ ok: true, redirectTo: '/account' },
+		{ headers: appendSessionCookies(new Headers(), cookies) },
+	)
 }

@@ -1,4 +1,5 @@
 import { buildCredentialCreateHref } from '../packages/worker/universal/credential-contracts.ts'
+import { listE2eCloudflareMockMessages } from './cloudflare-mock.ts'
 import {
 	expect,
 	waitForClientHydration,
@@ -27,6 +28,33 @@ export async function openAddAccount(page: Page) {
 		waitUntil: 'commit',
 		timeout: 20_000,
 	})
+	await waitForClientHydration(page)
+}
+
+export async function openPasswordResetLink(page: Page, email: string) {
+	await page.goto('/reset-password')
+	await waitForClientHydration(page)
+	await page.getByLabel('Email', { exact: true }).fill(email)
+	await page.getByRole('button', { name: 'Send reset link' }).click()
+	await expect(
+		page.getByRole('heading', { name: 'Check your inbox' }),
+	).toBeVisible()
+
+	let resetPath: string | undefined
+	await expect
+		.poll(async () => {
+			const { messages } = await listE2eCloudflareMockMessages()
+			const letter = messages.find(
+				(message) =>
+					message.subject === 'Reset your Kody password' &&
+					message.to_json.includes(email),
+			)
+			resetPath = letter?.text?.match(/\/reset-password\?token=[a-f0-9]+/i)?.[0]
+			return Boolean(resetPath)
+		})
+		.toBe(true)
+
+	await page.goto(resetPath!)
 	await waitForClientHydration(page)
 }
 
