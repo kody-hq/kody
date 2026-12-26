@@ -11,6 +11,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { hashPasswordResetToken } from '#worker/identity/password-reset-tokens.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 
 const mockSendCloudflareEmail = vi.fn(
 	async (..._args: Parameters<typeof CloudflareEmail.sendCloudflareEmail>) => ({
@@ -76,6 +77,7 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	const revokedGrantIds = new Array<string>()
 	const env = {
 		APP_DB: db,
+		COOKIE_SECRET: 'test-cookie-secret',
 		APP_BASE_URL: 'https://kody.codes',
 		SYSTEM_EMAIL_DOMAIN: 'kody.codes',
 		CLOUDFLARE_ACCOUNT_ID: 'account-id',
@@ -108,7 +110,18 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	})
 
 	expect(response.status).toBe(200)
-	expect(response.data).toEqual({ ok: true })
+	expect(response.data).toEqual({ ok: true, redirectTo: '/account' })
+	const cookie = response.headers.get('Set-Cookie')
+	expect(cookie).toMatch(/^__Host-kody_session=/)
+	expect(cookie).toContain('Secure')
+	expect(cookie).toContain('HttpOnly')
+	const auth = await loadResolvedRequestAuth(
+		new Request('https://kody.codes/account', {
+			headers: { Cookie: cookie!.split(';')[0]! },
+		}),
+		env,
+	)
+	expect(auth.user?.mcpUser.userId).toBe(stableUserId)
 	expect(revokedGrantIds).toEqual(['grant-1'])
 
 	const row = sqlite
@@ -151,4 +164,13 @@ test('password reset confirm clears TOTP, passkeys, and linked providers', async
 	expect((message as { text: string }).text).toContain(
 		'Two-factor authentication, passkeys, and linked sign-in providers were removed',
 	)
+
+	const replay = await confirmWebsitePasswordReset({
+		env,
+		body: { token, password: 'brand-new-password' },
+		request: new Request('https://kody.codes/password-reset/confirm'),
+		url: new URL('https://kody.codes/password-reset/confirm'),
+	})
+	expect(replay.status).toBe(400)
+	expect(replay.headers.has('Set-Cookie')).toBe(false)
 })

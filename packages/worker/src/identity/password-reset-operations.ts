@@ -25,6 +25,11 @@ import {
 	passwordResetTokenExpiryMs,
 } from '#worker/identity/password-reset-tokens.ts'
 import { applyPasswordChange } from '#app/apply-password-change.ts'
+import {
+	createAuthCookie,
+	isSecureRequest,
+	setAuthSessionSecret,
+} from '#app/auth-session.ts'
 import { clearedFactorsAuditReason } from '#app/clear-account-factors.ts'
 import { getPasswordPolicyError } from '@kody-internal/shared/password-policy.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
@@ -372,14 +377,13 @@ export async function confirmWebsitePasswordReset({
 
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers })
 		.OAUTH_PROVIDER
+	const stableUserId = personIdFromStored(userRecord.stable_user_id)
 	const result = await applyPasswordChange({
 		db,
 		d1: env.APP_DB,
 		helpers,
 		userId: resetRecord.user_id,
-		stableUserId: brandPersonKeyedOwner(
-			personIdFromStored(userRecord.stable_user_id),
-		),
+		stableUserId: brandPersonKeyedOwner(stableUserId),
 		password,
 		clearSecondFactorsAndConnections: true,
 	})
@@ -464,5 +468,14 @@ export async function confirmWebsitePasswordReset({
 		}
 	}
 
-	return authOperationResult({ ok: true })
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const cookie = await createAuthCookie(
+		{ stableUserId, email: userRecord.email, rememberMe: false },
+		isSecureRequest(request),
+		result.changedAtMs + 1,
+	)
+	return authOperationResult(
+		{ ok: true, redirectTo: '/account' },
+		{ headers: { 'Set-Cookie': cookie } },
+	)
 }

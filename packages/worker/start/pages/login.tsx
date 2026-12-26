@@ -47,7 +47,6 @@ import { AuthLayout } from '../components/auth-layout.tsx'
 import {
 	AccountDeviceSignInOption,
 	DeviceSignInOption,
-	HumanCheckHelp,
 } from '../components/device-sign-in-option.tsx'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
@@ -617,7 +616,9 @@ export function LoginPage({
 				}}
 				status={restartError || formErrorMessage ? 'error' : status}
 				message={restartError ?? message ?? formErrorMessage}
-				reserveMessageLines={isAdding ? 3 : isSignup ? 1 : 0}
+				reserveMessageLines={
+					isAdding || turnstileSiteKey ? 3 : isSignup ? 1 : 0
+				}
 				isSubmitting={isSubmitting}
 				requiresRestart={requiresRestart}
 				isInteractive={hydrated}
@@ -652,8 +653,6 @@ export function LoginPage({
 					onClick={() => void restartAdd()}
 				/>
 			) : null}
-
-			{turnstileSiteKey ? <HumanCheckHelp deviceSignIn={deviceSignIn} /> : null}
 
 			{showSocial ? (
 				<>

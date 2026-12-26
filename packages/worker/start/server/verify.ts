@@ -17,12 +17,14 @@ export const loadVerifyPage = createServerFn({ method: 'GET' })
 			{ getEnv },
 			{ readVerifySession, setVerifySessionSecret },
 			{ normalizeRedirectTo },
+			{ getTurnstileSiteKey },
 		] = await Promise.all([
 			import('cloudflare:workers'),
 			import('@tanstack/react-start/server'),
 			import('../../src/app/env.ts'),
 			import('../../src/app/verify-session.ts'),
 			import('../../universal/safe-redirect.ts'),
+			import('#app/public-form-protection.ts'),
 		])
 		const appEnv = getEnv(env)
 		const request = getRequest()
@@ -39,10 +41,14 @@ export const loadVerifyPage = createServerFn({ method: 'GET' })
 				statusCode: 302,
 			})
 		}
-		if (!pending.addAccount) return { addExpectedActor: null }
+		const turnstileSiteKey = getTurnstileSiteKey(appEnv)
+		if (!pending.addAccount) return { addExpectedActor: null, turnstileSiteKey }
 		const { readLiveAuthSession } = await import('#app/request-auth-cache.ts')
 		const { setAuthSessionSecret } = await import('#app/auth-session.ts')
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
 		const active = await readLiveAuthSession(request, appEnv)
-		return { addExpectedActor: active.parsed?.session.stableUserId ?? null }
+		return {
+			addExpectedActor: active.parsed?.session.stableUserId ?? null,
+			turnstileSiteKey,
+		}
 	})

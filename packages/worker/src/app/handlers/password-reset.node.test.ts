@@ -106,6 +106,7 @@ function createEnv(
 				Promise.all(statements.map((statement) => statement.run())),
 		},
 		CLOUDFLARE_ACCOUNT_ID: 'account-id',
+		COOKIE_SECRET: 'test-cookie-secret',
 		CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
 		CLOUDFLARE_API_TOKEN: 'api-token',
 		// Form protection may omit Turnstile only on known non-production runtimes.
@@ -305,7 +306,10 @@ test('password reset confirm revokes MCP grants before stamping password_changed
 	const response = await confirm(helpers)
 
 	expect(response.status).toBe(200)
-	expect(await Promise.resolve(response.data)).toEqual({ ok: true })
+	expect(await Promise.resolve(response.data)).toEqual({
+		ok: true,
+		redirectTo: '/account',
+	})
 	expect(helpers.listUserGrants).toHaveBeenCalledWith('a'.repeat(64), {
 		cursor: undefined,
 	})
@@ -359,6 +363,7 @@ test('password reset confirm fails closed when MCP grants cannot be revoked', as
 	})
 
 	expect(response.status).toBe(500)
+	expect(response.headers.has('Set-Cookie')).toBe(false)
 	expect(await Promise.resolve(response.data)).toEqual({
 		error: 'Unable to finish password reset right now.',
 	})
@@ -411,7 +416,10 @@ test('password reset confirmation skips a hard-bounced address without consuming
 	])
 	const response = await confirm(helpers, { hardBounce: true, queries })
 	expect(response.status).toBe(200)
-	expect(await Promise.resolve(response.data)).toEqual({ ok: true })
+	expect(await Promise.resolve(response.data)).toEqual({
+		ok: true,
+		redirectTo: '/account',
+	})
 	expect(mockModule.sendCloudflareEmail).not.toHaveBeenCalled()
 	expect(queries.join('\n')).not.toMatch(/_rate_limits|verify-email:recipient/)
 	expect(consoleInfo.mock.calls).toContainEqual([
