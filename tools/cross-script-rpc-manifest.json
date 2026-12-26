@@ -3423,13 +3423,13 @@
 			"export type IsolatedLocalExecutePackageGraphServeOutcome = {\n    ok: true;\n    served: ServedPackageGraph;\n} | IsolatedPackageGraphFailure; /* resolves: packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:ServedPackageGraph, packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:IsolatedPackageGraphFailure */"
 		],
 		"packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:IsolatedLocalExecutePackageGraphServeRequest": [
-			"export type IsolatedLocalExecutePackageGraphServeRequest = IsolatedLocalExecutePackageGraphRequest & {\n    actorUserId: string | null;\n    imports: Array<string>;\n    cache: PackageGraphCache | null;\n    knownRevision?: string;\n    validateOutput: boolean;\n    packageAppBaseUrl: string | null;\n}; /* resolves: packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:IsolatedLocalExecutePackageGraphRequest, packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:PackageGraphCache */"
+			"export type IsolatedLocalExecutePackageGraphServeRequest = IsolatedLocalExecutePackageGraphRequest & {\n    actorUserId: string | null;\n    imports: Array<string>;\n    graphCache: PackageGraphCache | null;\n    knownRevision?: string;\n    validateOutput: boolean;\n    packageAppBaseUrl: string | null;\n}; /* resolves: packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:IsolatedLocalExecutePackageGraphRequest, packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:PackageGraphCache */"
 		],
 		"packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:IsolatedPackageGraphFailure": [
 			"type IsolatedPackageGraphFailure = {\n    ok: false;\n    kind: 'graph';\n    code: LocalExecutePackageGraphError['code'];\n    message: string;\n    details?: Record<string, unknown>;\n} | {\n    ok: false;\n    kind: 'authorization';\n    error: ConstructorParameters<typeof AuthorizationError>[0];\n}; /* resolves: typeof packages/worker/src/authorization/authorize.ts:AuthorizationError */"
 		],
 		"packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:PackageGraphCache": [
-			"type PackageGraphCache = {\n    key: string;\n    revision: string;\n    packageIds: Array<string>;\n};"
+			"type PackageGraphCache = {\n    builder: string;\n    key: string;\n    revision: string;\n    packageIds: Array<string>;\n};"
 		],
 		"packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts:ServedPackageGraph": [
 			"type ServedPackageGraph = Pick<LocalExecutePackageGraph, 'entryPackageIds' | 'firstBundleMissingDependencyIds'> & {\n    response: Response;\n    packageIds: Array<string>;\n    firstWasmModuleName?: string;\n}; /* resolves: packages/worker/src/package-runtime/local-execute-package-graph.ts:LocalExecutePackageGraph */"
