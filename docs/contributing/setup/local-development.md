@@ -7,9 +7,9 @@ Prerequisites, install, and `pnpm run dev` notes. See the
 
 - Node 26 and pnpm 12.30.1 (used for installs and scripts). Root `package.json`
   enforces both through `devEngines` with `onFail: "error"`, so older versions
-  stop with an error. `.nvmrc` pins `26` for `nvm use`. Install pnpm with
-  `npm install --global pnpm@12.30.1`; any recent pnpm switches itself to the
-  `packageManager` pin.
+  stop with an error. `.nvmrc` pins the same Node 26 patch as Validate and
+  Deploy. Install pnpm with `npm install --global pnpm@12.30.1`; any recent pnpm
+  switches itself to the `packageManager` pin.
 - Each worktree's `node_modules` links into pnpm's shared content-addressable
   store, so extra worktrees cost little disk.
 

@@ -30,8 +30,8 @@ export type TestModuleMapShard = {
 }
 
 export type TestModuleMap = {
-	commit: string
-	tree: string | null
+	commits: ReadonlyArray<string>
+	tree: string
 	projects: Map<string, Map<string, ReadonlySet<string>>>
 }
 
@@ -77,6 +77,71 @@ export function encodeTestModuleMapShard(input: {
 	}
 }
 
+const gitObject = /^[a-f0-9]{40}$/
+
+function record(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function repoPath(path: unknown): path is string {
+	return (
+		typeof path === 'string' &&
+		path.length > 0 &&
+		!path.startsWith('/') &&
+		!path.includes('\\') &&
+		!path.split('/').includes('..') &&
+		posix.normalize(path) === path
+	)
+}
+
+// Never use a partial or malformed map to rule a test out of pre-push.
+export function isTestModuleMapShard(
+	value: unknown,
+): value is TestModuleMapShard {
+	if (
+		!record(value) ||
+		value.version !== 2 ||
+		typeof value.commit !== 'string' ||
+		!gitObject.test(value.commit) ||
+		typeof value.tree !== 'string' ||
+		!gitObject.test(value.tree)
+	)
+		return false
+	const { shard, projects, modules } = value
+	if (
+		shard !== null &&
+		!(
+			record(shard) &&
+			typeof shard.index === 'number' &&
+			typeof shard.count === 'number' &&
+			Number.isSafeInteger(shard.index) &&
+			Number.isSafeInteger(shard.count) &&
+			shard.index >= 1 &&
+			shard.index <= shard.count
+		)
+	)
+		return false
+	if (!Array.isArray(modules) || !modules.every(repoPath) || !record(projects))
+		return false
+	return Object.entries(projects).every(
+		([name, tests]) =>
+			(name === 'node-unit' || name === 'workers-unit') &&
+			record(tests) &&
+			Object.entries(tests).every(
+				([file, loaded]) =>
+					repoPath(file) &&
+					Array.isArray(loaded) &&
+					loaded.every(
+						(index) =>
+							Number.isSafeInteger(index) &&
+							index >= 0 &&
+							index < modules.length,
+					) &&
+					loaded.some((index) => modules[index] === file),
+			),
+	)
+}
+
 /**
  * Merges one run's shards. A project is kept only when every one of its shards
  * is present, so a test is never mistaken for one that loads nothing.
@@ -84,20 +149,26 @@ export function encodeTestModuleMapShard(input: {
 export function mergeTestModuleMapShards(
 	shards: ReadonlyArray<TestModuleMapShard>,
 ): TestModuleMap | null {
-	const commit = shards[0]?.commit
-	if (!commit || shards.some((shard) => shard.commit !== commit)) return null
+	// The producer can be a local merge, a PR merge or its squash on main.
+	// Only identical source trees may contribute to one import graph.
+	const tree = shards[0]?.tree
+	if (!tree || !gitObject.test(tree)) return null
+	const commits = new Set<string>()
 	const seen = new Map<string, { count: number; indexes: Set<number> }>()
 	const projects = new Map<string, Map<string, ReadonlySet<string>>>()
 	for (const shard of shards) {
-		if (shard.version !== 2) return null
+		if (!isTestModuleMapShard(shard) || shard.tree !== tree) return null
+		commits.add(shard.commit)
 		for (const [project, tests] of Object.entries(shard.projects)) {
 			const count = shard.shard?.count ?? 1
 			const entry = seen.get(project) ?? { count, indexes: new Set() }
-			if (entry.count !== count) return null
+			if (entry.count !== count || entry.indexes.has(shard.shard?.index ?? 1))
+				return null
 			entry.indexes.add(shard.shard?.index ?? 1)
 			seen.set(project, entry)
 			const merged = projects.get(project) ?? new Map()
 			for (const [test, loaded] of Object.entries(tests)) {
+				if (merged.has(test)) return null
 				merged.set(test, new Set(loaded.map((index) => shard.modules[index]!)))
 			}
 			projects.set(project, merged)
@@ -106,26 +177,22 @@ export function mergeTestModuleMapShards(
 	for (const [project, { count, indexes }] of seen) {
 		if (indexes.size !== count) projects.delete(project)
 	}
-	return { commit, tree: shards[0]?.tree ?? null, projects }
+	return { commits: [...commits], tree, projects }
 }
 
 /**
- * The first map (newest first) with `project` whose tree is in the local
- * history, so its import edges match this branch's base. Otherwise the newest
- * map with `project`. Stops reading `maps` at the first match.
+ * Use the newest map in this branch's history. Another branch may have
+ * removed imports that are still important here. Fall back to Vitest then.
  */
 export function pickTestModuleMap(
 	maps: Iterable<TestModuleMap | null>,
 	project: string,
 	localTrees: ReadonlySet<string>,
 ): TestModuleMap | null {
-	let newest: TestModuleMap | null = null
 	for (const map of maps) {
-		if (!map?.projects.has(project)) continue
-		if (map.tree && localTrees.has(map.tree)) return map
-		newest ??= map
+		if (map?.projects.has(project) && localTrees.has(map.tree)) return map
 	}
-	return newest
+	return null
 }
 
 /**

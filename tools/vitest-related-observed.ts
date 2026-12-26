@@ -8,7 +8,7 @@ import {
 	statSync,
 	writeFileSync,
 } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import type { TestSpecification, Vitest } from 'vitest/node'
 import { isExecutedDirectly } from './node-runtime.ts'
 import { unitTestProjects } from './unit-test-projects.ts'
@@ -20,6 +20,7 @@ import {
 	readFileOrNull,
 	selectObservedTests,
 	testModuleMapArtifactPrefix,
+	type TestModuleMap,
 	type TestModuleMapShard,
 } from './test-module-map.ts'
 
@@ -33,7 +34,6 @@ import {
 
 const mapRepo = 'kody-hq/kody'
 const selectionEnvName = 'KODY_PRE_PUSH_TEST_SELECTION'
-const cacheDir = resolve('node_modules/.cache/kody/test-module-map')
 // Newest Validate runs to look through for a tree in local history.
 const scannedRuns = 10
 const localHistoryDepth = 2000
@@ -65,7 +65,7 @@ function readShards(dir: string): Array<TestModuleMapShard> {
 	return shards
 }
 
-function cachedRunFiles() {
+function cachedRunFiles(cacheDir: string) {
 	try {
 		return readdirSync(cacheDir)
 			.filter((name) => /^run-\d+\.json$/.test(name))
@@ -76,12 +76,11 @@ function cachedRunFiles() {
 	}
 }
 
-function downloadRunShards(runId: string) {
-	const cached = join(cacheDir, `run-${runId}.json`)
+function downloadRunShards(runId: string, cached: string) {
 	const existing = readFileOrNull(cached)
 	if (existing)
 		return JSON.parse(existing.toString('utf8')) as Array<TestModuleMapShard>
-	const dir = mkdtempSync(join(cacheDir, 'download-'))
+	const dir = mkdtempSync(join(dirname(cached), 'download-'))
 	try {
 		const ok = gh(
 			[
@@ -100,7 +99,6 @@ function downloadRunShards(runId: string) {
 		if (ok === null) return null
 		const shards = readShards(dir)
 		writeFileSync(cached, JSON.stringify(shards))
-		for (const stale of cachedRunFiles().slice(scannedRuns)) rmSync(stale)
 		return shards
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
@@ -116,8 +114,9 @@ function localTrees() {
 	return new Set(result.status === 0 ? result.stdout.split('\n') : [])
 }
 
-/** Map from recent Validate runs (cached ones when GitHub is unreachable). */
+/** Prefer the latest matching Validate run, then look at past downloads. */
 function loadTestModuleMap(project: string) {
+	const cacheDir = resolve('node_modules/.cache/kody/test-module-map')
 	mkdirSync(cacheDir, { recursive: true })
 	const runIds = gh(
 		[
@@ -137,19 +136,51 @@ function loadTestModuleMap(project: string) {
 	)
 		?.split('\n')
 		.filter(Boolean)
+	return readTestModuleMap(cacheDir, project, localTrees(), runIds ?? [])
+}
+
+export function readTestModuleMap(
+	cacheDir: string,
+	project: string,
+	trees: ReadonlySet<string>,
+	runIds: ReadonlyArray<string>,
+) {
+	const checked = new Set<string>()
+	let candidate: string | undefined
 	function* maps() {
-		if (runIds) {
-			for (const runId of runIds) {
-				const shards = downloadRunShards(runId)
-				yield shards && mergeTestModuleMapShards(shards)
-			}
-			return
+		for (const runId of runIds) {
+			candidate = join(cacheDir, `run-${runId}.json`)
+			checked.add(candidate)
+			const shards = downloadRunShards(runId, candidate)
+			yield shards && mergeTestModuleMapShards(shards)
 		}
-		for (const file of cachedRunFiles()) {
+		// Other branches can fill GitHub's entire first page. Apply the same
+		// project, shard and tree checks to the runs still on disk.
+		for (const file of cachedRunFiles(cacheDir)) {
+			if (checked.has(file)) continue
+			candidate = file
 			yield mergeTestModuleMapShards(JSON.parse(readFileSync(file, 'utf8')))
 		}
 	}
-	return pickTestModuleMap(maps(), project, localTrees())
+	let map: TestModuleMap | null = null
+	try {
+		map = pickTestModuleMap(maps(), project, trees)
+	} catch {
+		// A damaged download or local cache falls back to Vitest.
+	}
+	// Wait until selection finishes so new downloads can't evict this
+	// branch's only usable run. Count that run toward the cache limit.
+	const others = cachedRunFiles(cacheDir).filter(
+		(file) => !map || file !== candidate,
+	)
+	for (const stale of others.slice(map ? scannedRuns - 1 : scannedRuns)) {
+		try {
+			rmSync(stale, { force: true })
+		} catch {
+			// Cache cleanup should never block a push.
+		}
+	}
+	return map
 }
 
 function listTestFiles(files: ReadonlyArray<string>) {
@@ -236,7 +267,7 @@ async function main() {
 				changed: new Set(pushed),
 			})
 			console.log(
-				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${pushed.length} pushed path${pushed.length === 1 ? '' : 's'} in CI run ${map.commit.slice(0, 12)}` +
+				`pre-push: ${selected.length} of ${byPath.size} ${project} test files loaded one of ${pushed.length} pushed path${pushed.length === 1 ? '' : 's'} in tree ${map.tree.slice(0, 12)}` +
 					(unmapped.length > 0 ? ` (${unmapped.length} new or unmapped)` : '') +
 					`. ${selectionEnvName}=related uses vitest related instead.`,
 			)
@@ -258,7 +289,7 @@ async function main() {
 			? `pre-push: no CI test module map for ${project}; every ${project} test is related because ${setupPathPrefix} changed`
 			: forceRelated
 				? `pre-push: ${selectionEnvName}=related; using vitest related`
-				: `pre-push: no CI test module map for ${project} (needs an authenticated gh); using vitest related`,
+				: `pre-push: no matching CI test module map for ${project}; using vitest related`,
 	)
 	const vitest = await createVitest('test', {
 		...options,

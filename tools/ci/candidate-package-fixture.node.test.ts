@@ -1,6 +1,118 @@
-import { expect, test } from 'vitest'
+import * as childProcess from 'node:child_process'
+import { afterEach, expect, test, vi } from 'vitest'
 import { validateRequiredPackageDocs } from '../../packages/worker/src/repo/required-package-docs.ts'
-import { candidatePackageFiles } from './candidate-package-fixture.ts'
+import { loginToApp } from '../mcp-oauth-client.ts'
+import { openRehearsalSession } from '../preview-rehearsal/kody-session.ts'
+import {
+	candidatePackageFiles,
+	seedCandidateProbe,
+} from './candidate-package-fixture.ts'
+import { waitForCandidateOrigin } from './worker-release-health.ts'
+
+vi.mock('node:child_process', async (importOriginal) => ({
+	...(await importOriginal<typeof childProcess>()),
+	execFileSync: vi.fn(),
+}))
+vi.mock('../mcp-oauth-client.ts', () => ({ loginToApp: vi.fn() }))
+vi.mock('../preview-rehearsal/kody-session.ts', () => ({
+	openRehearsalSession: vi.fn(),
+}))
+
+afterEach(() => {
+	vi.restoreAllMocks()
+	vi.clearAllMocks()
+	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
+})
+
+const origin = 'https://candidate.example.test'
+const expectedCommit = 'a'.repeat(40)
+const target = { url: origin, expectedCommit }
+const input = {
+	origin,
+	expectedCommit,
+	api: 'https://api.example.test',
+	config: 'test',
+	broken: false,
+}
+const ready = () => Response.json({ ok: true, commitSha: expectedCommit })
+
+test('waits for the intended origin and its storage bindings with only public reads', async () => {
+	const fetchImpl = vi
+		.fn<typeof fetch>()
+		.mockRejectedValueOnce(new Error('network'))
+		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(Response.json({ ok: true, commitSha: 'old' }))
+		.mockResolvedValueOnce(
+			Response.json({ ok: false, commitSha: expectedCommit }),
+		)
+		.mockResolvedValueOnce(ready())
+	const pause = vi.fn(async () => {})
+	await waitForCandidateOrigin(target, fetchImpl, pause)
+	expect(pause).toHaveBeenCalledTimes(4)
+	for (const [url, options] of fetchImpl.mock.calls) {
+		expect(String(url)).toBe(origin + '/health/components')
+		expect(options).toEqual({
+			headers: { accept: 'application/json' },
+			cache: 'no-store',
+			redirect: 'error',
+			signal: expect.any(AbortSignal),
+		})
+	}
+})
+
+test('a stale origin times out and an access denial stops before seeding or login', async () => {
+	const stale = vi.fn(async () => Response.json({ ok: true, commitSha: 'old' }))
+	await expect(
+		waitForCandidateOrigin(target, stale, async () => {}),
+	).rejects.toThrow('wrong commit')
+	expect(stale).toHaveBeenCalledTimes(6)
+	const denied = vi.fn(
+		async () => new Response('sensitive upstream body', { status: 403 }),
+	)
+	vi.stubGlobal('fetch', denied)
+	await expect(seedCandidateProbe(input)).rejects.toThrow(
+		/^Candidate origin was not ready \(HTTP 403\)\.$/,
+	)
+	expect(denied).toHaveBeenCalledTimes(1)
+	expect(childProcess.execFileSync).not.toHaveBeenCalled()
+	expect(loginToApp).not.toHaveBeenCalled()
+})
+
+test.each(['sign-in', 'connect-mcp'])(
+	'isolates a %s failure without replaying credentials or logging them',
+	async (phase) => {
+		vi.stubEnv('KODY_RELEASE_TIMING', '1')
+		vi.stubGlobal('fetch', ready)
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+		const error = new Error('sensitive response')
+		if (phase === 'sign-in') vi.mocked(loginToApp).mockRejectedValueOnce(error)
+		else {
+			vi.mocked(loginToApp).mockResolvedValueOnce('sensitive cookie')
+			vi.mocked(openRehearsalSession).mockRejectedValueOnce(error)
+		}
+		await expect(seedCandidateProbe(input)).rejects.toThrow(
+			/^Could not seed isolated deployment probe fixtures\.$/,
+		)
+		expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
+		expect(loginToApp).toHaveBeenCalledTimes(1)
+		expect(openRehearsalSession).toHaveBeenCalledTimes(
+			phase === 'sign-in' ? 0 : 1,
+		)
+		if (phase === 'connect-mcp')
+			expect(openRehearsalSession).toHaveBeenCalledWith(
+				origin,
+				expect.anything(),
+				{
+					cookieHeader: 'sensitive cookie',
+					orgSlug: 'deploy-probe',
+				},
+			)
+		expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive')
+		expect(log.mock.calls.at(-1)?.[0]).toContain(`"phase":"${phase}"`)
+		expect(log.mock.calls.at(-1)?.[0]).toContain('"ok":false')
+	},
+)
 
 test('candidate fixtures satisfy the saved-package publishing docs check', () => {
 	const files = candidatePackageFiles('test', 'export default () => true')

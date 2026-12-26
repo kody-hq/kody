@@ -40,11 +40,15 @@ test('local validation runs the two Vite builds one at a time and profiles the c
 		expect(poolFor('startup')).toBe(vite)
 		expect(poolFor('e2e') === vite).toBe(cores === 4)
 		const legs = pools.flatMap((pool) => pool.legs)
+		// pnpm forwards a standalone -- to the bundle check, which rejects it.
 		expect(legs.find((leg) => leg.name === 'startup')?.command).toBe(
 			'pnpm run worker-startup-bundles:check --keep-outdir .tmp/validate-test',
 		)
-		expect(startupTime).toContain(
-			'--origin-build-dir .tmp/validate-test/origin',
+		expect(legs.find((leg) => leg.name === 'cli')?.command).toContain(
+			'KODY_VALIDATE_LOAD=1 pnpm run cli:validate',
+		)
+		expect(startupTime).toBe(
+			'pnpm run worker-startup-time:check --origin-build-dir .tmp/validate-test/origin',
 		)
 		return legs.map((leg) => leg.name).sort()
 	})

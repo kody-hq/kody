@@ -7,33 +7,45 @@ The worker implements the
 [Nx self-hosted cache OpenAPI spec](https://nx.dev/docs/kb/self-hosted-caching):
 `GET`/`PUT /v1/cache/{hash}` with bearer auth, `409` on overwrite, `403` when a
 read-only token PUTs, and artifacts stored in R2. `neverConnectToCloud` stays on
-so Nx does not prompt for Nx Cloud. Same-repo validate and Cloud Agent
-environments use the write token. Fork `pull_request` jobs use the read token.
+so Nx does not prompt for Nx Cloud. Approved agents and trusted same-repo
+validation jobs can write. Forks and merge groups get at most a reader. With no
+reader they run locally.
 
 Public URL: `https://nx-cache.kody.codes`.
 
 ## Clients
 
-Nx always reads `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`. The value is the
-write token on trusted writers (Cloud Agent environments and same-repo validate)
-and the read token on fork `pull_request` validate
-(`NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN`).
+Use [the preparation commands](../../docs/contributing/fast-deploys.md) to share
+checks from a trusted agent. Sign in to the Kody CLI with Use access to the Kody
+org's `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` Key. Restrict that Key to
+`nx-cache.kody.codes` and leave **Local reads** off. Grant Use only to trusted
+writers. The Key's host permission also allows direct requests through Kody.
 
-```bash
-export NX_SELF_HOSTED_REMOTE_CACHE_SERVER=https://nx-cache.kody.codes
-export NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN="<write-or-read-token>"
-```
+The [coordinator](../../tools/ci/kody-cache-grants.ts) uses `credential.named`
+to send `POST /v1/grants` through Kody. Kody attaches the writer on the server.
+The [Worker](./grants.node.test.ts) accepts only a writer for this request. Each
+grant lasts 90 seconds and covers one Nx task hash and one method. The
+coordinator requests up to 32 grants at a time. The [limit](./wrangler.jsonc) of
+120 requests per minute per source IP at each Cloudflare location applies only
+to the exchange.
 
-Leave them unset to run with the local `.nx` cache only. Validate and
-`test:push` use `CI=1` so test cache hashes match GitHub Actions (`CI=true`
-would miss); typecheck and build hashes ignore `CI`, so `pnpm run typecheck`
-matches CI with or without it. On Cloud Agent VMs, `pnpm run hooks:ensure`
-composes Husky through Cursor's hook dispatcher so `git push` runs `test:push`
-when the push includes a non-docs path, and can upload those artifacts before CI
-starts. Docs-only pushes skip `test:push`. `tools/nx-remote-cache-probe.ts` is
-the one place that checks the server: GitHub Actions only sets the server URL
+The [coordinator](../../tools/ci/agent-cache.ts) sends each grant directly to
+the cache. Test processes get a loopback token. If the exchange fails, checks
+continue locally without reading the Key. After checking the head, base and
+checkout, the coordinator requests upload grants for
+[successful tasks with no retries](../../tools/ci/prepare.node.test.ts). Each
+upload grant includes the SHA-256 digest of the staged bytes.
+[R2 checks the digest and refuses overwrites](../../tools/ci/kody-cache-grants.node.test.ts).
+
+Direct clients in trusted CI use `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and
+`NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`. Leave both unset to use local
+caching. The repository scripts normalize test inputs to `CI=1`. Typechecks can
+cross operating systems on matching Node versions. Test hashes separate
+platforms, runtime versions, suite settings and shard numbers.
+
+`tools/nx-remote-cache-probe.ts` checks the server. GitHub sets the server URL
 after `GET /health` succeeds and an authorized `GET /v1/cache/{hash}` returns
-200 or 404 — Nx fails the job if the host is configured but unreachable or
+200 or 404. Nx fails the job if the host is configured but unreachable or
 unauthorized, so validate can still pass before the worker exists or after a
 token rotation that has not been synced yet. The same probe then `PUT`s a fixed
 non-hash key (`00000000000000000000000000000001`): 200 or 409 means the token
@@ -42,7 +54,7 @@ so every cached script ends with one line next to Nx's own hit count, for
 example
 `Nx remote cache enabled (https://nx-cache.kody.codes) READ-ONLY: PUT returned 403 ... Cache: 0/12 hit (0%)`.
 A read-only or failed write never fails the run; it is the signal that the token
-or the worker secret needs fixing before any hit can happen. Cached npm scripts
+or the worker secret needs fixing before any hit can happen. Cached pnpm scripts
 (`test:node`, `test:workers`, `test:e2e:run`, `test:mcp`, `test`, and
 `typecheck`) run through `tools/run-nx.ts`. Before Nx starts, that wrapper
 probes the cache the same way CI does and unsets
@@ -96,6 +108,18 @@ R2 bucket, applies the 14-day lifecycle, uploads the worker, and syncs
 secrets when cache-related paths change or when that workflow is dispatched on
 `main`. The job no-ops when the write secret is missing so a first merge does
 not block production.
+
+Deploy the Worker before relying on agent uploads. A Worker without `/v1/grants`
+returns 404 and agents continue locally. After deployment, run
+`pnpm run ci:prepare:kody` on a clean, trusted revision with an uncached task.
+In the first `KODY_PREPARED` record, find a task with
+`cacheStatus: "cache-miss"` and `uploads[hash].result` equal to `uploaded`. Run
+the command again on the same head and base. Confirm that the same task ID and
+hash now report `remote-cache-hit`. Two runs that only restore existing entries
+leave the upload path untested.
+
+If you rotate the GitHub writer, update the Kody Key too. The Worker rejects
+grants signed with the previous writer as soon as its secret changes.
 
 To redeploy only the cache worker (for example after rotating either token), run
 **Actions → 🧊 Nx cache worker → Run workflow** on `main`

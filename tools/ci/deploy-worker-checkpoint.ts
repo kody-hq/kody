@@ -2,10 +2,11 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { runBoundedGitRemoteRead } from './git-remote-read.ts'
 
-const remoteRef = 'refs/heads/deploy-state/successful-workers'
-const trackingRef = 'refs/remotes/origin/deploy-state/successful-workers'
+export const checkpointBranch = 'deploy-state/successful-workers'
+export const checkpointFile = 'deploy-sha'
+const remoteRef = `refs/heads/${checkpointBranch}`
+const trackingRef = `refs/remotes/origin/${checkpointBranch}`
 const shaPattern = /^[a-f0-9]{40}$/
-const checkpointFile = 'deploy-sha'
 
 function git(args: Array<string>, input?: string) {
 	return execFileSync('git', args, {

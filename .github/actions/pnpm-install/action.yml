@@ -13,6 +13,10 @@ inputs:
       VALIDATE_NO_CACHE is true.
     required: false
     default: 'true'
+  production:
+    description: Keep the production store separate from validation jobs.
+    required: false
+    default: 'false'
   retry:
     description: >-
       Run pnpm install through tools/ci/pnpm-install-with-retry.ts so registry
@@ -42,7 +46,27 @@ runs:
     - name: 📦 Setup pnpm
       uses: pnpm/action-setup@v6.1.1
       with:
-        cache: ${{ steps.mode.outputs.cache }}
+        cache:
+          ${{ inputs.production != 'true' && steps.mode.outputs.cache == 'true'
+          }}
+
+    # The built-in cache has no key prefix for separating trusted deploys.
+    # Only restore package contents. Always link from the frozen lockfile.
+    - name: Locate production pnpm store
+      if: inputs.production == 'true' && steps.mode.outputs.cache == 'true'
+      id: store
+      shell: bash
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache production pnpm store
+      if: inputs.production == 'true' && steps.mode.outputs.cache == 'true'
+      uses: actions/cache@v5.0.3
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key:
+          production-v1-pnpm-${{ runner.os }}-${{ runner.arch }}-${{
+          hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+          'patches/**') }}
 
     - name: 📥 pnpm install
       shell: bash

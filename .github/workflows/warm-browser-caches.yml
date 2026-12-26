@@ -39,7 +39,13 @@ concurrency:
 
 jobs:
   warm:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    # Keep the runner selection in sync with Validate's E2E job.
+    runs-on: >-
+      ${{ (github.event_name == 'merge_group' || github.event_name ==
+      'pull_request' && (github.event.pull_request.head.repo.fork != false ||
+      github.event.pull_request.head.repo.full_name != github.repository)) &&
+      'ubuntu-24.04' || vars.VALIDATE_RUNNER || vars.CI_RUNNER || 'ubuntu-24.04'
+      }}
     name: 🔥 Warm browser test caches
     timeout-minutes: 15
     steps:

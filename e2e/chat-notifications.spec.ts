@@ -69,6 +69,7 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 		true,
 	)
 	// The transcript folds replies and the thread itself loads 50 at a time.
+	const proofs: Array<string> = []
 	for (let index = 1; index <= 51; index++) {
 		// A wrapped reply changes the height of the composer twice while sending.
 		// A late scroll event must not strand the reader above the latest reply.
@@ -76,6 +77,7 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 			index === 51
 				? 'The score area needs room for the longer title. Can we use gold for the lettering, or do we need a dark backing?'
 				: 'Proof ' + index
+		proofs.push(text)
 		await reply.fill(text)
 		await reply.press('Enter')
 		await expect(
@@ -89,6 +91,11 @@ test('Chat alerts reveal the exact decision after account routing, reload and sa
 	await expect(first).toBeInViewport({ ratio: 0.95 })
 	await reply.fill('Draft notes for this proof.\n'.repeat(5))
 	await expect(first).toBeInViewport({ ratio: 0.95 })
+	// The thread sends replies in order. A pending row is already visible,
+	// but the quote below needs the server to confirm the earlier replies.
+	const posted = thread.getByRole('log').getByRole('article')
+	for (const text of proofs)
+		await expect(posted.getByText(text, { exact: true })).toBeAttached()
 	// Quote a reply that will fall outside the 50-message window on reload.
 	const proofId = await thread
 		.getByRole('article')

@@ -39,6 +39,7 @@ export type ApiWorkerEnv = {
 	API_IP_RATE_LIMITER?: RateLimit
 	API_TOKEN_RATE_LIMITER?: RateLimit
 	APP_COMMIT_SHA?: string
+	APP_DEPLOYMENT_ID?: string
 }
 
 /** Matches `maxApiRequestBodyBytes` in origin's open-api request parsing. */
@@ -409,7 +410,11 @@ async function routeApiEdgeRequest(
 	if (url.pathname === '/health') {
 		return withEdgeHeaders(
 			Response.json(
-				{ ok: true, commit: env.APP_COMMIT_SHA ?? null },
+				{
+					ok: true,
+					commit: env.APP_COMMIT_SHA ?? null,
+					deployment: env.APP_DEPLOYMENT_ID,
+				},
 				{ headers: { 'Cache-Control': 'no-store' } },
 			),
 		)

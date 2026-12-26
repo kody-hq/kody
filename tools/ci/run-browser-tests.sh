@@ -13,4 +13,5 @@ if ! node tools/ci/retry-classifiers.ts e2e "$log"; then
 	exit "$status"
 fi
 echo "::warning::Playwright web server crashed. Retrying once with a fresh server."
-"$@"
+# Keep the retry out of Nx and include it in the new reporter's evidence.
+KODY_BROWSER_SUITE_RETRY=1 NX_SKIP_NX_CACHE=true "$@"

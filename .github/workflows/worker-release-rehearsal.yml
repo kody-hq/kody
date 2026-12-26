@@ -140,6 +140,7 @@ jobs:
       - name: Exercise the candidate-only release path
         if: steps.tree.outcome == 'success'
         env:
+          KODY_RELEASE_TIMING: '1'
           CLOUDFLARE_ENV: preview
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

@@ -53,8 +53,7 @@ function expectErrorsMention(
 	).toEqual([])
 }
 
-// Runs the live checkMigrationsDirectory() path (git subprocess per migration
-// file), which can exceed the default test timeout on loaded local machines.
+// Runs the live checkMigrationsDirectory() path, including the repository scan.
 test(
 	'migration filename helpers parse, score prefixes, and accept unique plus grandfathered pairs',
 	{ timeout: 30_000 },
@@ -295,7 +294,18 @@ test('trusted history allows a listed migration-repairs digest rewrite', async (
 	expect(wrongDestination.ok).toBe(false)
 })
 
-test('migration content hashing canonicalizes CRLF to LF', () => {
+test('migration text and bytes handle one leading UTF-8 BOM and line endings alike', () => {
+	for (const sql of [
+		'\uFEFFSELECT 1;\r\n',
+		'\uFEFF\uFEFFSELECT 1;',
+		"SELECT '\uFEFF';",
+	])
+		expect(hashMigrationContent(sql)).toBe(
+			hashMigrationContent(Buffer.from(sql)),
+		)
+	expect(hashMigrationContent('\uFEFFSELECT 1;')).toBe(
+		hashMigrationContent('SELECT 1;'),
+	)
 	expect(hashMigrationContent('CREATE TABLE example (id TEXT);\r\n')).toBe(
 		hashMigrationContent('CREATE TABLE example (id TEXT);\n'),
 	)
@@ -387,6 +397,54 @@ test('mainline migration filenames come from the base ref, not the trusted base'
 		local: ['0001-a.sql', '0002-b.sql', '0003-c.sql'],
 		noMainline: [],
 	})
+})
+
+test('trusted history preserves byte boundaries and duplicate blobs in a batch larger than 1 MiB', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'kody-migration-batch-'))
+	const options = {
+		cwd: root,
+		env: withoutInheritedGitEnv(process.env),
+		encoding: 'utf8',
+	} as const
+	const dir = path.join(root, 'packages/worker/migrations')
+	const large = '-- ' + 'é'.repeat(270_000) + "\r\nSELECT '雪';"
+	const migrations = [
+		['0001-first.sql', large],
+		['0002-empty.sql', ''],
+		['0003-repeat.sql', large],
+		['0004-last.sql', '\uFEFFSELECT 1;\n\n'],
+	] as const
+	try {
+		await mkdir(dir, { recursive: true })
+		for (const [name, sql] of migrations)
+			await writeFile(path.join(dir, name), sql)
+		await writeFile(path.join(dir, 'README.md'), 'Ignored')
+		execFileSync('git', ['init', '-q'], options)
+		execFileSync('git', ['-c', 'core.autocrlf=false', 'add', '.'], options)
+		const tree = execFileSync('git', ['write-tree'], options).trim()
+		await writeFile(path.join(dir, '0004-last.sql'), 'uncommitted change')
+		const checker = new URL('./check-migrations.ts', import.meta.url).href
+		const result = execFileSync(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`import { readTrustedMigrationHistory } from ${JSON.stringify(checker)}
+			const history = await readTrustedMigrationHistory(process.argv[1])
+			console.log(JSON.stringify(history.files))`,
+				tree,
+			],
+			options,
+		)
+		expect(JSON.parse(result)).toEqual(
+			migrations.map(([filename, sql]) => ({
+				filename,
+				sha256: hashMigrationContent(Buffer.from(sql)),
+			})),
+		)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
 })
 
 // Bootstraps a real temp git repo and spawns the checker script, which can

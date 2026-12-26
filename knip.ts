@@ -30,9 +30,7 @@ export default defineConfig({
 				...toolCliEntryFiles(process.cwd()),
 				// Husky hooks and Nx targets run these directly.
 				'tools/git-hook-checks.ts',
-				'tools/run-tsc.ts',
 				'tools/run-unit-test-shards.ts',
-				'tools/run-workers-tests.ts',
 				'tools/files-spike/browser.ts',
 				'tools/files-spike/worker.ts',
 				'tools/files-spike/vitest.config.ts',

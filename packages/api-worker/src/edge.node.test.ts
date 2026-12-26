@@ -107,6 +107,21 @@ test('health answers at the edge with the deployed commit', async () => {
 	expect(forwarded).toHaveLength(0)
 })
 
+test('health identifies the serving Deploy attempt without caching or forwarding', async () => {
+	const { env, forwarded } = createEnv()
+	const response = await handleApiEdgeRequest(
+		new Request('https://api.kody.test/health'),
+		{ ...env, APP_DEPLOYMENT_ID: '602.2' },
+	)
+	expect(response.headers.get('cache-control')).toBe('no-store')
+	expect(await response.json()).toEqual({
+		ok: true,
+		commit: 'abc123',
+		deployment: '602.2',
+	})
+	expect(forwarded).toHaveLength(0)
+})
+
 test('forwards API routes with only safe headers and CORS on the response', async () => {
 	const { env, forwarded, limited } = createEnv()
 	const response = await handleApiEdgeRequest(
