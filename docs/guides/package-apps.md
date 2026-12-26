@@ -425,8 +425,10 @@ The
 [folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
 cover inheritance and loss of access when the publisher loses access.
 Republishing with the same publisher and folder retains the grant. To revoke it,
-remove the folder declaration and publish a version that takes over serving. A
-[held public publish keeps the serving version's folder grant until approval](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
+remove the folder declaration and publish a version that takes over serving. For
+a public app, publishing alone does not revoke access if the new version is held
+for approval: a
+[held public publish keeps the serving version's folder grant until the replacement is approved](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts).
 
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as

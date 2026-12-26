@@ -450,11 +450,37 @@ test.each(['newer commit', 'changed needs'])(
 				expect(await publish(newer, [], owner)).toMatchObject({
 					status: 'granted',
 				})
+				await db
+					.prepare(`UPDATE profiles SET site_role = 'admin' WHERE id = ?`)
+					.bind(first.profileId)
+					.run()
+				await db
+					.prepare(
+						`UPDATE package_app_authority
+						 SET profile_grants_applied_at = '2026-01-01T00:00:00.000Z'
+						 WHERE package_id = ?`,
+					)
+					.bind(scope.packageId)
+					.run()
 				return await batch(statements)
 			})
 		try {
-			expect(await approve('with-folder')).toEqual({ status: 'skipped' })
+			expect(await approve('with-folder')).toEqual({ status: 'superseded' })
 			expect(await held(first.profileId)).toEqual([])
+			const profileRow = await db
+				.prepare(`SELECT site_role FROM profiles WHERE id = ?`)
+				.bind(first.profileId)
+				.first<{ site_role: string | null }>()
+			expect(profileRow?.site_role).toBe('admin')
+			const authorityRow = await db
+				.prepare(
+					`SELECT profile_grants_applied_at FROM package_app_authority WHERE package_id = ?`,
+				)
+				.bind(scope.packageId)
+				.first<{ profile_grants_applied_at: string | null }>()
+			expect(authorityRow?.profile_grants_applied_at).toBe(
+				'2026-01-01T00:00:00.000Z',
+			)
 		} finally {
 			spy.mockRestore()
 		}
