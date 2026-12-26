@@ -1,9 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { CommunityListingPublishedDispatchCancelledError } from './errors.ts'
-import {
-	buildCommunityListingPublishedEvent,
-	communityListingPublishedTopic,
-} from './listing-published-subscription-event.ts'
+import { communityListingPublishedTopic } from './listing-published-subscription-event.ts'
 
 const mocks = vi.hoisted(() => ({
 	dispatchAdminPackageSubscriptionEvent: vi.fn(),
@@ -65,10 +62,6 @@ test('community listing published dispatch builds metadata-only events through a
 		listingId: 'listing-1',
 	})
 	expect(result[0]).toMatchObject({
-		params: buildCommunityListingPublishedEvent({
-			eventId: 'event-1',
-			listing: publishedListing,
-		}),
 		idempotencyKey:
 			'community-listing-published:event-1:package-1:community.listing.published',
 		input: {

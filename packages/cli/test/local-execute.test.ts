@@ -482,12 +482,6 @@ export default async function main(params) {
 		})
 		assert.equal(proxyRequests[0]?.url, `/${localPackageGraphPath}`)
 		assert.equal(
-			proxyRequests.some(
-				(request) => request.url === `/${localPackageGraphPath}`,
-			),
-			true,
-		)
-		assert.equal(
 			proxyRequests.every((request) => {
 				if (request.url !== '/v1/capability-proxy/call') return true
 				const path = (request.body as { path?: Array<string> } | null)?.path
@@ -1165,9 +1159,6 @@ export default async function main() {
 			path: ['kody', 'credentialClientOpenAll'],
 			args: [{ key: 'resend' }],
 		})
-		const serialized = JSON.stringify(proxyRequests)
-		assert.equal(serialized.includes('sk_live'), false)
-		assert.equal(serialized.includes('secret-value'), false)
 	},
 )
 

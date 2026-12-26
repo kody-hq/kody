@@ -21,7 +21,7 @@ export const adminInsightsRunLogSnapshotKvKey = 'admin-insights-runlog:v1'
  * so the scheduled invocation cannot exhaust the Worker subrequest budget.
  * Overflow marks the snapshot incomplete instead of paging across ticks.
  */
-export const adminInsightsRunLogConcurrency = 8
+const adminInsightsRunLogConcurrency = 8
 export const adminInsightsRunLogMaxUsersPerTick = 1_500
 
 const hourMs = 60 * 60 * 1000

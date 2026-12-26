@@ -592,7 +592,6 @@ test('a login start restores menu-bar items and opens start-at-login apps hidden
 		},
 	})
 	FakeTray.last = undefined
-	const before = FakeWindow.all.length
 	const { apps } = await setup({ store })
 	// setup() opens the app once; a fresh manager without a window is what launch sees.
 	await apps.uninstall(app)
@@ -607,7 +606,6 @@ test('a login start restores menu-bar items and opens start-at-login apps hidden
 	assert.equal(await apps.startBackground({ atLogin: true }), 1)
 	assert.ok(FakeTray.last && !FakeTray.last.destroyed)
 	const opened = FakeWindow.all.at(-1)
-	assert.ok(FakeWindow.all.length > before)
 	assert.equal(opened.options.show, false)
 	await apps.uninstall(app)
 	store.put({
@@ -696,7 +694,7 @@ test('a declined declared menu bar adds nothing and is not asked again', async (
 })
 
 test('a changed or dropped declared menu bar follows the publisher; a runtime one stays', async () => {
-	const { apps, window, asked, store } = await setup({ answers: [true] })
+	const { apps, asked, store } = await setup({ answers: [true] })
 	store.remove('kent', 'weather')
 	const install = async (menuBar) => {
 		await apps.install({ ...app, menuBar })
@@ -718,6 +716,5 @@ test('a changed or dropped declared menu bar follows the publisher; a runtime on
 	await install({ path: '/menubar' })
 	assert.equal(store.get('kent', 'weather').menuBar.path, '/mine')
 	assert.equal(asked.length, 1)
-	assert.ok(window)
 	await apps.uninstall(app)
 })

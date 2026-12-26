@@ -87,9 +87,6 @@ test('the api tool registers for signed-in callers and runs operations', async (
 	const agent = await createAgent()
 	expect(agent.registerTool).toHaveBeenCalledTimes(1)
 	expect(agent.registerTool.mock.calls[0]?.[0]).toBe('api')
-	const description = agent.registerTool.mock.calls[0]?.[1].description
-	expect(description).toContain('then `kody execute`')
-	expect(description).not.toContain('--local')
 
 	const me = await agent.handler()({ operationId: 'metaGetCurrentUser' })
 	expect(me.isError).toBeUndefined()

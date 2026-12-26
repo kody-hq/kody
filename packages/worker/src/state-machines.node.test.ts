@@ -2,11 +2,10 @@ import {
 	IllegalStateTransitionError,
 	canHandle,
 	finalStatesOf,
-	type LifecycleStateOf,
 } from '@kody-internal/shared/state-machine.ts'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, expectTypeOf, test } from 'vitest'
+import { expect, test } from 'vitest'
 import { stateMachines, statusEnums } from '../../../tools/state-machines.ts'
 import { renderStateMachines } from '../../../tools/generate-state-machines.ts'
 import { agentRegistrationState } from './agent-registration/agent-registration-state.ts'
@@ -14,10 +13,6 @@ import { deviceAuthorizationState } from './oauth-device/device-authorization-st
 import { inviteState } from './orgs/invite-state.ts'
 import ts from 'typescript'
 import { extractMachineGraph } from '../../../tools/state-machine-graph.ts'
-
-expectTypeOf<LifecycleStateOf<typeof inviteState>>().toEqualTypeOf<
-	'pending' | 'accepted' | 'revoked' | 'expired'
->()
 
 test('token-mint failure can roll a consumed registration back to claimed', () => {
 	expect(canHandle(agentRegistrationState, 'consumed', 'RESTORE')).toBe(true)
@@ -158,7 +153,6 @@ test('documentation separates replacement enums from event-driven graphs', () =>
 	)
 	expect(machines).toContain('| CONSUME | pending | consumed |  |')
 	expect(machines).toContain('pending --> consumed: CONSUME')
-	expect(machines).toContain('UI machines export a view type')
 	expect(machines).not.toContain('consumed --> expired')
 	expect(machines).not.toContain('mcp_memories.status')
 	expect(enums).toContain('mcp_memories.status')

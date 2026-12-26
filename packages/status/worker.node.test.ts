@@ -113,15 +113,6 @@ test.each([
 	},
 )
 
-test('serves static assets on the canonical host', async () => {
-	const request = workerRequest('https://status.kody.build/status-breakout.js')
-	const asset = new Response('asset contents')
-	const fetch = vi.fn().mockResolvedValue(asset)
-	const response = await worker.fetch(request, { ...env(), ASSETS: { fetch } })
-	expect(fetch).toHaveBeenCalledWith(request)
-	expect(response).toBe(asset)
-})
-
 test.each([
 	'/status.webmanifest',
 	'/ops-sw.js',

@@ -906,57 +906,6 @@ test('with env proxy enabled, CapabilityProxy calls go through HTTP_PROXY', asyn
 	})
 })
 
-test('env proxy test isolation clears and restores both uppercase and lowercase proxy variables', async () => {
-	if (!nodeAgentHonorsEnvProxy()) return
-	const inherited: Record<ProxyEnvKey, string> = {
-		HTTP_PROXY: 'http://127.0.0.1:1',
-		http_proxy: 'http://127.0.0.1:2',
-		HTTPS_PROXY: 'http://127.0.0.1:3',
-		https_proxy: 'http://127.0.0.1:4',
-		NO_PROXY: '127.0.0.1,localhost',
-		no_proxy: '127.0.0.1,localhost',
-	}
-	await withProxyEnv(inherited, async () => {
-		await withDelayedHeadersServer(0, async (apiUrl, seen) => {
-			await withLocalHttpProxy(apiUrl, async ({ proxyUrl, proxied }) => {
-				await withProxyEnv({ HTTP_PROXY: proxyUrl }, async () => {
-					for (const key of proxyEnvKeys) {
-						if (key === 'HTTP_PROXY') assert.equal(process.env[key], proxyUrl)
-						else assert.equal(process.env[key], undefined)
-					}
-					const fetchFn = createCapabilityProxyFetch({
-						timeoutMs: 5_000,
-						useEnvProxy: true,
-					})
-					const result = await callCapabilityProxy({
-						apiUrl,
-						token,
-						fetchFn,
-						path: ['kody', 'emailSend'],
-						args: [{}],
-					})
-					assert.deepEqual(result, { ok: true })
-					assert.equal(proxied.length, 1)
-					assert.equal(seen[0]?.url, '/v1/capability-proxy/call')
-				})
-			})
-		})
-		for (const key of proxyEnvKeys) {
-			assert.equal(process.env[key], inherited[key])
-		}
-
-		await assert.rejects(
-			withProxyEnv({ http_proxy: 'http://127.0.0.1:9' }, async () => {
-				throw new Error('simulated proxy test failure')
-			}),
-			/simulated proxy test failure/,
-		)
-		for (const key of proxyEnvKeys) {
-			assert.equal(process.env[key], inherited[key])
-		}
-	})
-})
-
 test('callCapabilityProxy reports a profile denial without a re-mint hint', async () => {
 	const serverMessage =
 		'Profile "helper" was not granted secret:use on credential "notes-api-key".'

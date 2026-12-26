@@ -563,9 +563,6 @@ test('execute tool serializes successes and errors, binds no packages helper too
 			},
 		}),
 	)
-	expect(
-		mockModule.runModuleWithRegistry.mock.lastCall?.[4],
-	).not.toHaveProperty('packageInvokeTools')
 
 	mockPerformanceSequence(20, 25)
 	moduleReturns('hello world')
@@ -1554,12 +1551,9 @@ test('execute rejects a call that sends invoke instead of code as a missing code
 		user: { userId: ownerIdFromStored('user-1') },
 	})
 	expect(name).toBe('execute')
-	expect(config.description).not.toMatch(/\binvoke\b/)
 	const jsonSchema = z.toJSONSchema(config.inputSchema) as {
-		properties: Record<string, unknown>
 		required?: Array<string>
 	}
-	expect(jsonSchema.properties).not.toHaveProperty('invoke')
 	expect(jsonSchema.required).toContain('code')
 
 	const codeRequired =

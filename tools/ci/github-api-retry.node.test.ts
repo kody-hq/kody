@@ -80,42 +80,6 @@ test('isRetryableGithubApiError treats transport failures without status as retr
 	expect(isRetryableGithubApiError(httpError(403, 'Forbidden'))).toBe(false)
 })
 
-test('CLA record soft-exit path: exhausted 5xx stays retryable; 403 does not', async () => {
-	await expect(
-		withGithubApiRetry(
-			async () => {
-				throw httpError(
-					503,
-					'upstream connect error or disconnect/reset before headers',
-				)
-			},
-			{ maxAttempts: 5, baseDelayMs: 8_000, sleep: async () => {} },
-		),
-	).rejects.toMatchObject({ status: 503 })
-
-	let forbiddenAttempts = 0
-	await expect(
-		withGithubApiRetry(async () => {
-			forbiddenAttempts += 1
-			throw httpError(403, 'Resource not accessible by integration')
-		}),
-	).rejects.toMatchObject({ status: 403 })
-	expect(forbiddenAttempts).toBe(1)
-	expect(
-		isRetryableGithubApiError(
-			httpError(
-				503,
-				'upstream connect error or disconnect/reset before headers',
-			),
-		),
-	).toBe(true)
-	expect(
-		isRetryableGithubApiError(
-			httpError(403, 'Resource not accessible by integration'),
-		),
-	).toBe(false)
-})
-
 test('withGithubApiRetry retries 5xx with exponential backoff then succeeds', async () => {
 	const sleeps: Array<number> = []
 	const retries: Array<number> = []

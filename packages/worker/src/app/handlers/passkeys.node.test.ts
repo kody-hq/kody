@@ -193,7 +193,6 @@ test('account passkeys API lists labels/dates, renames owned keys, and deletes w
 		passkeyId: 'passkey-user-1',
 	})
 	expect(ownDelete.status).toBe(200)
-	expect(ownDelete.payload.ok).toBe(true)
 	expect(ownDelete.payload).toEqual({ ok: true })
 	expect(
 		sqlite

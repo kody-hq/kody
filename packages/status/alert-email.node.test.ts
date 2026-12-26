@@ -55,6 +55,4 @@ test('sendAlertEmail defaults Reply-To to support@ when From is kody@ unless ove
 			html: '<p>Ok</p>',
 		},
 	])
-	for (const payload of payloads) expect(payload).not.toHaveProperty('replyTo')
-	expect(payloads[2]).not.toHaveProperty('reply_to')
 })

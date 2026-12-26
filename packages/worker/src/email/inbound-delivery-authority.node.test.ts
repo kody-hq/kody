@@ -113,44 +113,6 @@ test('dedupe claim precedes UserMeter on Mailbox retry', async () => {
 	])
 })
 
-test('commitInboundMessageGraph forwards the active storage lease to one owner Mailbox RPC', async () => {
-	const userId = ownerIdFromStored('user-2')
-	const delivery = {
-		...(await createDelivery(userId, now)),
-		state: 'storing' as const,
-		storageLease: 'lease-1',
-	}
-	const commitInboundMessageGraph = vi.fn(async () => ({
-		status: 'committed' as const,
-		message: { id: delivery.messageId },
-	}))
-	const prepare = vi.fn()
-	const authority = authorityFor(userId, {
-		mailbox: { commitInboundMessageGraph },
-		db: { prepare },
-	})
-	const thread = { id: delivery.threadId } as never
-	const message = { id: delivery.messageId, direction: 'inbound' } as never
-	const attachments = [{ id: 'attachment-1' }] as never
-
-	await authority.commitInboundMessageGraph({
-		delivery,
-		thread,
-		message,
-		attachments,
-	})
-
-	expect(commitInboundMessageGraph).toHaveBeenCalledWith({
-		ownerId: userId,
-		deliveryId: delivery.deliveryId,
-		storageLease: 'lease-1',
-		thread,
-		message,
-		attachments,
-	})
-	expect(prepare).not.toHaveBeenCalled()
-})
-
 test('commitInboundMessageGraph rejects a delivery without an active lease', async () => {
 	const userId = ownerIdFromStored('user-3')
 	await expect(

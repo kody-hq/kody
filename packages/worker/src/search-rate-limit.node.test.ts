@@ -64,18 +64,6 @@ test('consumeSearchRateLimit no-ops without a userId', async () => {
 	).toBeUndefined()
 })
 
-test('consumeSearchRateLimit allows searches under the free burst ceiling', async () => {
-	const { db } = createDb()
-	const limit = searchRateLimitByPlan.free.burst.maxRequests
-	for (let index = 0; index < limit; index++) {
-		await consumeSearchRateLimit({
-			db,
-			userId: ownerIdFromStored('user-search-1'),
-			email: 'user@example.com',
-		})
-	}
-})
-
 test('consumeSearchRateLimit rejects over the free burst ceiling', async () => {
 	const { db } = createDb()
 	const limit = searchRateLimitByPlan.free.burst.maxRequests

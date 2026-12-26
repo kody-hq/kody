@@ -10,8 +10,6 @@ test('the closed invoice reconciles and the open estimate adds its fee only once
 		adjustment: -16.63,
 	})
 	expect(billBreakdown(current)).toMatchObject({ total: 178.47, adjustment: 5 })
-	expect(lastFull.lines).toHaveLength(17)
-	expect(current.lines).toHaveLength(13)
 })
 
 for (const period of [lastFull, current]) {

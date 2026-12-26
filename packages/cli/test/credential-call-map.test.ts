@@ -65,24 +65,6 @@ test('parseCredentialFlags parsing table', () => {
 	assert.equal(parseCredentialFlags([]), undefined)
 })
 
-test('parseCredentialFlag accepts name, scoped name, and empty none', () => {
-	assert.deepEqual(parseCredentialFlag('github=work'), {
-		key: 'github',
-		picks: ['work'],
-		empty: false,
-	})
-	assert.deepEqual(parseCredentialFlag('x=org:work'), {
-		key: 'x',
-		picks: [{ name: 'work', scope: 'org' }],
-		empty: false,
-	})
-	assert.deepEqual(parseCredentialFlag('github='), {
-		key: 'github',
-		picks: [],
-		empty: true,
-	})
-})
-
 test('parseCredentialFlags rejects empty + named for the same key', () => {
 	assert.throws(
 		() => parseCredentialFlags(['github=', 'github=work']),

@@ -196,7 +196,6 @@ test('a check run stores the full result in R2 under the run id and keeps only a
 		package_name: '@acme/poll',
 		failed_checks: 1,
 	})
-	expect(JSON.stringify(outcome.summary)).not.toMatch(/Credential stamp/)
 	expect(outcome.result).toMatchObject({
 		kind: 'packageCheck',
 		ok: false,

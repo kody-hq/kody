@@ -95,14 +95,6 @@ export function optInCopy(input: {
 	}
 }
 
-export const sharingLevelLabels: Record<ExecutionContextSharingLevel, string> =
-	{
-		only_me: 'Only me',
-		people: 'Specific people',
-		team: 'Team',
-		org: 'Everyone in an org',
-	}
-
 export function sharingLevelHelp(input: {
 	level: ExecutionContextSharingLevel
 	orgSlug: string

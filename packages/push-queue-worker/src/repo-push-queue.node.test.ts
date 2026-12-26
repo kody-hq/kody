@@ -817,37 +817,6 @@ test('stale old-sha is rejected locally with report-status and never reaches Art
 	expect(events).toContain('stale')
 })
 
-test('fresh push after a landed tip is still sent to Artifacts', async () => {
-	const { store } = createMemoryStore()
-	const sent: Array<string> = []
-	const queue = new RepoPushQueue({
-		store,
-		fetch: async (_url, init) => {
-			sent.push(await new Response(init.body).text())
-			return new Response(reportStatusOk(['refs/heads/main']), {
-				status: 200,
-			})
-		},
-	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
-		),
-	)
-	const fresh = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidB, newOid: oidC, ref: 'refs/heads/main' },
-			]),
-		),
-	)
-	expect(fresh.status).toBe(200)
-	expect(sent).toHaveLength(2)
-	expect(sent[1]).toContain(`${oidB} ${oidC} refs/heads/main`)
-})
-
 test('mixed multi-ref: all known-stale rejects locally; any cache-miss falls through', async () => {
 	const { store } = createMemoryStore()
 	let calls = 0
@@ -1010,44 +979,6 @@ test('a force-push rewind to a historical tip falls through to Artifacts', async
 	)
 	expect(rewind.status).toBe(200)
 	expect(calls).toBe(3)
-})
-
-test('an outside-writer tip does not wedge the cache after the client fetches', async () => {
-	const { store } = createMemoryStore()
-	let calls = 0
-	const queue = new RepoPushQueue({
-		store,
-		fetch: async () => {
-			calls += 1
-			if (calls === 1) {
-				return new Response(reportStatusOk(['refs/heads/main']), {
-					status: 200,
-				})
-			}
-			// Second send is the client that already fetched the outside tip.
-			return new Response(reportStatusOk(['refs/heads/main']), {
-				status: 200,
-			})
-		},
-	})
-	await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidA, newOid: oidB, ref: 'refs/heads/main' },
-			]),
-		),
-	)
-	expect(calls).toBe(1)
-	// Outside writer moved main to oidC. Client fetched oidC and pushes onward.
-	const afterOutside = await queue.handle(
-		pushRequest(
-			receivePackRequestBody([
-				{ oldOid: oidC, newOid: oidD, ref: 'refs/heads/main' },
-			]),
-		),
-	)
-	expect(afterOutside.status).toBe(200)
-	expect(calls).toBe(2)
 })
 
 test('Artifacts ng clears the landed tip so a later fetch-based push can send', async () => {

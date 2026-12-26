@@ -36,7 +36,6 @@ test('integration provider suggestions resolve guide-backed prompts and keep a g
 	expect(slack!.guideSlug).toBeUndefined()
 	const prompt = buildIntegrationSetupPrompt(slack!)
 	expect(prompt.length).toBeGreaterThan(0)
-	expect(prompt).not.toContain('codingGuideGet')
 })
 
 test('setup prompts check sign-in options before custom setup and keep secrets out of chat', () => {

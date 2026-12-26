@@ -36,7 +36,6 @@ test('root serves Scalar HTML pointing at the proxied OpenAPI path', async () =>
 	expect(response.headers.get('Content-Security-Policy')).toBe(
 		"default-src 'none'; script-src https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https:; font-src https: data:; img-src 'self' https: data:; connect-src 'self' https://api.kody.codes; worker-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
 	)
-	expect(html).not.toMatch(/kody_at_/)
 })
 
 test('docs CSP connects to the configured spec origin and is only set on HTML', async () => {

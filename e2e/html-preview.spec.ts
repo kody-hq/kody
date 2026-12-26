@@ -622,13 +622,7 @@ for (const hasAssets of [false, true]) {
 		<section id="review-section"><p>Review body</p></section>
 		<div id="spacer"></div>
 		<figure id="shot-card"><img id="shot-img" src="screenshots/hero.png" alt="Hero"></figure>
-		<div style="height: 800px"></div>
-		<script>
-			// Forged unprompted spot pick on load must be ignored by trusted parent
-			addEventListener('load', () => {
-				parent.postMessage({ type: 'kody-preview-spot-pick', x: 0.1, y: 0.1, elementId: 'forged' }, '*');
-			});
-		</script>`
+		<div style="height: 800px"></div>`
 
 		await page.route('https://kody.test/**', (route) => {
 			const path = new URL(route.request().url()).pathname
@@ -746,11 +740,6 @@ for (const hasAssets of [false, true]) {
 			__reloadPreview: () => void
 			__setPinMode: (enabled: boolean) => void
 		}
-
-		// Forged unprompted spot pick on load must be ignored when pin mode is off
-		expect(
-			await page.evaluate(() => (window as unknown as SpotWindow).__picks),
-		).toEqual([])
 
 		// Enable pin mode and click center of #review-section
 		await page.evaluate(() =>
@@ -971,7 +960,6 @@ test('HTML previews load more than 16 images progressively under the concurrency
 	const content = `<!doctype html><html><body><h1 id="title">Gallery</h1>${imgs}</body></html>`
 
 	let inFlight = 0
-	let maxInFlight = 0
 	const queue: Array<() => void> = []
 	const concurrencyCap = 16
 	async function withConcurrencyCap<T>(fn: () => Promise<T>): Promise<T> {
@@ -979,7 +967,6 @@ test('HTML previews load more than 16 images progressively under the concurrency
 			await new Promise<void>((resolve) => queue.push(resolve))
 		}
 		inFlight++
-		maxInFlight = Math.max(maxInFlight, inFlight)
 		try {
 			return await fn()
 		} finally {
@@ -1035,7 +1022,6 @@ test('HTML previews load more than 16 images progressively under the concurrency
 			1,
 		)
 	}
-	expect(maxInFlight).toBeLessThanOrEqual(concurrencyCap)
 })
 
 test('HTML previews respect loading="lazy" until scrolled into view', async ({

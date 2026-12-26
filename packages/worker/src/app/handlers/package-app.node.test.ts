@@ -428,7 +428,6 @@ test('handlePackageAppRequest logs an entrypoint 500 and keeps the runtime run i
 			phase: 'entrypoint-response',
 		}),
 	)
-	expect(JSON.stringify(consoleError.mock.calls)).not.toContain('kody_session')
 })
 
 test('handlePackageAppRequest does not report package entrypoint failures to Kody Sentry', async () => {

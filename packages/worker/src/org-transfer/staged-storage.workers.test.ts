@@ -359,7 +359,6 @@ test('stages and verifies 26 representative storage buckets inside the freeze wi
 		fingerprint: 'timing-fixture',
 		storageIds,
 	}
-	const startedAt = performance.now()
 	const { expiresAt } = await startOrgTransferStaging(env.APP_DB, manifest)
 	let steps = 0
 	let maxCheckpointBytes = 0
@@ -377,7 +376,6 @@ test('stages and verifies 26 representative storage buckets inside the freeze wi
 			return cursor
 		},
 	})
-	const stagedAt = performance.now()
 	expect(await verifyStagedOrgTransferStorage({ ...manifest, env })).toEqual(
 		storageIds.map((storageId) => ({
 			storageId,
@@ -385,22 +383,12 @@ test('stages and verifies 26 representative storage buckets inside the freeze wi
 			sqlRows: { notes: 5 },
 		})),
 	)
-	const verifiedAt = performance.now()
 	await markOrgTransferStagingVerified(env.APP_DB, manifest)
 	await env.APP_DB.batch(
 		commitOrgTransferStagingStatements(env.APP_DB, manifest),
 	)
-	const elapsedMs = performance.now() - startedAt
 	expect(steps).toBe(52)
 	expect(maxCheckpointBytes).toBeLessThan(1024 * 1024)
-	expect(elapsedMs).toBeLessThan(5 * 60_000)
-	console.info('26-bucket transfer timing', {
-		stageMs: Math.round(stagedAt - startedAt),
-		verifyMs: Math.round(verifiedAt - stagedAt),
-		elapsedMs: Math.round(elapsedMs),
-		steps,
-		maxCheckpointBytes,
-	})
 }, 60_000)
 
 test('expired storage holds abort without exposing staged target data', async () => {

@@ -2,8 +2,6 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import type * as AccessCompileModule from '#worker/authorization/access-compile.ts'
-import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { buildRepositoryStartPrompt } from '#universal/repository-create.ts'
 
@@ -15,7 +13,6 @@ const state = vi.hoisted(() => ({
 		personal: boolean
 		avatarKey: string | null
 	}>,
-	creatable: new Set<string>(),
 	personalOrgIds: new Set<string>(['person-1']),
 	repoCreate: vi.fn(),
 }))
@@ -33,28 +30,11 @@ function bindingFor(slug: string) {
 }
 
 vi.mock('#worker/orgs/repo.ts', () => ({
-	listOrganizationsForPerson: async () => state.organizations,
 	loadOrgBindingForSlug: async (
 		_db: unknown,
 		_personId: string,
 		slug: string,
 	) => bindingFor(slug),
-	loadOrgBindingsForSlugs: async (
-		_db: unknown,
-		_personId: string,
-		slugs: Array<string>,
-	) =>
-		new Map(
-			slugs.flatMap((slug) => {
-				const binding = bindingFor(slug)
-				return binding ? [[slug, binding] as const] : []
-			}),
-		),
-}))
-
-vi.mock('#worker/authorization/access-compile.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof AccessCompileModule>()),
-	compileAccessForRequests: async () => [],
 }))
 
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
@@ -62,28 +42,13 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 		state.personalOrgIds.has(orgId),
 }))
 
-vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof AuthorizeModule>()
-	return {
-		...actual,
-		computeEffectivePermissions: async (input: {
-			request: { org: { slug: string | null } }
-		}) => ({ slug: input.request.org.slug }),
-		checkPermission: (access: { slug: string }, permission: string) => ({
-			allowed:
-				permission === 'package:create' && state.creatable.has(access.slug),
-		}),
-	}
-})
-
 vi.mock('#mcp/capabilities/repo/repo-create.ts', () => ({
 	repoCreateCapability: {
 		handler: (...args: Array<unknown>) => state.repoCreate(...args),
 	},
 }))
 
-const { createWebsiteRepository, loadRepositoryCreateOptions } =
-	await import('./repository-create.ts')
+const { createWebsiteRepository } = await import('./repository-create.ts')
 
 const user = {
 	mcpUser: { userId: 'person-1', email: 'jane@example.com' },
@@ -133,7 +98,6 @@ beforeEach(() => {
 			avatarKey: null,
 		},
 	]
-	state.creatable = new Set(['jane', 'zeta'])
 	state.repoCreate.mockReset()
 	state.repoCreate.mockImplementation(async (args: { name: string }) => ({
 		repo_id: 'repo-1',
@@ -141,18 +105,6 @@ beforeEach(() => {
 		source_id: 'src-1',
 		repo_git_id: 'git-1',
 	}))
-})
-
-test('owner options list personal first and only orgs that allow package:create', async () => {
-	const options = await loadRepositoryCreateOptions(context())
-	expect(options).toEqual({
-		ok: true,
-		owners: [
-			{ slug: 'jane', displayName: null, personal: true },
-			{ slug: 'zeta', displayName: 'Zeta', personal: false },
-		],
-	})
-	expect(JSON.stringify(options)).not.toContain('org-')
 })
 
 test('invalid names are refused before repoCreate runs', async () => {

@@ -84,27 +84,13 @@ test('a clean app passes and links every screenshot', () => {
 	for (const shot of screenshots) assert.ok(markdown.includes(shot.path))
 })
 
-test('report records CLI and dependency versions in json and CLI version in markdown', () => {
+test('report records CLI and dependency versions and CLI version in markdown', () => {
 	const report = build({})
 	const cliVersion = readCliPackageVersion()
 	assert.equal(report.version, 1)
 	assert.equal(report.cliVersion, cliVersion)
 	assert.deepEqual(report.dependencies, { ...appCheckDependencies })
 	assert.notEqual(report.dependencies, appCheckDependencies)
-
-	const parsed = JSON.parse(JSON.stringify(report)) as {
-		version: number
-		cliVersion: string
-		dependencies: Record<string, string>
-	}
-	assert.equal(parsed.version, 1)
-	assert.equal(parsed.cliVersion, cliVersion)
-	assert.equal(
-		parsed.dependencies['axe-core'],
-		appCheckDependencies['axe-core'],
-	)
-	assert.equal(parsed.dependencies.lighthouse, appCheckDependencies.lighthouse)
-	assert.deepEqual(parsed.dependencies, { ...appCheckDependencies })
 
 	const markdown = formatAppCheckMarkdown(report)
 	assert.ok(

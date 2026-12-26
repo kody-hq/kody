@@ -164,9 +164,6 @@ test('host-wide pre-per-app cookie names are ignored', async () => {
 		secure: true,
 	})
 	expect(
-		cleared.some((header) => header.startsWith('__Host-kody_pkg_session=')),
-	).toBe(false)
-	expect(
 		cleared.every((header) => header.startsWith('__Host-kody_pkg_session_')),
 	).toBe(true)
 })

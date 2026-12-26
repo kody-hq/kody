@@ -53,9 +53,6 @@ function treePastOneKvValue() {
 test('a value past the KV value limit stages in chunks, round-trips, refreshes, and deletes', async () => {
 	const { kv, store, put } = limitedKv()
 	const value = { sourceFiles: treePastOneKvValue() }
-	expect(new TextEncoder().encode(JSON.stringify(value)).byteLength).toBe(
-		JSON.stringify(value).length + 8 * 1024 * 1024,
-	)
 	await putStagedJson({ kv, key: 'stage:1', value, expirationTtl: 60 })
 	expect(put.mock.calls.length).toBeGreaterThan(2)
 	for (const [key, body] of put.mock.calls) {

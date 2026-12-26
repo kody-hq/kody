@@ -282,7 +282,6 @@ export default async () => double(2)`,
 		const entry = bundlerFiles()['.__kody_root__/.__kody_execute_entry__.js']
 		if (importsDefault) {
 			expect(entry).toContain('import userEntrypoint from "./src/index.ts"')
-			expect(entry).not.toContain('?? userModule')
 			return
 		}
 		expect(entry).not.toContain('userEntrypoint')

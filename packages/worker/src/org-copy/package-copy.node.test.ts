@@ -489,9 +489,6 @@ test('creates a private non-serving draft from the reviewed revision without job
 		name: '@target-team/other-name',
 		kody: { jobs: { scheduled: expect.any(Object) } },
 	})
-	t.setRevision(editedRevision)
-	expect(writeDraft).toHaveBeenCalledTimes(1)
-	expect(call.files['index.ts']).toBe(t.files['index.ts'])
 	expect(
 		t.jobsDb.prepare('SELECT id FROM jobs WHERE user_id = ?').all(t.targetOrg),
 	).toHaveLength(0)

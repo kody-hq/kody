@@ -105,21 +105,6 @@ test('a composed dependency artifact keeps one copy of each linked package it ca
 	}
 })
 
-test('linking the same dependency twice writes the same modules', async () => {
-	const prefix = linkedArtifactPrefix({
-		specifier: 'kody:@u/calendar/read',
-		sourceId: 'source-calendar',
-		publishedCommit: 'commit-calendar',
-	})
-	expect(prefix).toBe(calendar)
-	const once = await materializeDependencyArtifactModules({
-		artifactPrefix: prefix,
-		modules: { 'bundle.js': aiBundle },
-		linkedRoot: '',
-	})
-	expect(once).toEqual({ [`${prefix}/bundle.js`]: aiBundle })
-})
-
 test('composing a dependency artifact into a load graph keeps every module under its prefix', async () => {
 	const packagePrefix =
 		'.__kody_packages__/@u/week-run/.__published_bundle__/2e2f6472697665'

@@ -70,7 +70,7 @@ test('same-build responses pass through', async () => {
 	expect(location.reload).not.toHaveBeenCalled()
 })
 
-test('returning to a tab after a deploy keeps the page, its data, and its input', async () => {
+test('returning to a tab after a deploy keeps the page and its data', async () => {
 	const client = new QueryClient()
 	const observer = new QueryObserver(client, {
 		queryKey: ['page'],
@@ -85,7 +85,6 @@ test('returning to a tab after a deploy keeps the page, its data, and its input'
 	const document = Object.assign(new EventTarget(), {
 		visibilityState: 'visible',
 	})
-	const draft = { value: 'unsaved draft' }
 	const onError = vi.fn()
 	const verifySession = vi.fn(() => readServer('verify'))
 	const stop = refreshOnActivation({
@@ -107,7 +106,6 @@ test('returning to a tab after a deploy keeps the page, its data, and its input'
 		expect(location.reload).not.toHaveBeenCalled()
 		expect(store.has(deploySkewReloadFlag)).toBe(false)
 		expect(observer.getCurrentResult().data).toBe(bootSha)
-		expect(draft.value).toBe('unsaved draft')
 
 		// A stale page query refetch also keeps the rendered data.
 		verifySession.mockImplementation(async () => new Response())

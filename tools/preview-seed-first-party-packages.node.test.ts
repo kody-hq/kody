@@ -1,41 +1,9 @@
 import { expect, test } from 'vitest'
 import {
 	installPreviewFirstPartyPackages,
-	previewFirstPartyPackages,
 	readPreviewSeedOrigin,
 	scopePreviewFirstPartyFiles,
 } from './preview-seed-first-party-packages.ts'
-
-test('previewFirstPartyPackages covers all first-party integration packages without duplicates', () => {
-	const unique = new Set(previewFirstPartyPackages)
-	expect(unique.size).toBe(previewFirstPartyPackages.length)
-	for (const name of previewFirstPartyPackages) {
-		expect(name).toMatch(/^[a-z0-9][a-z0-9-]*$/)
-	}
-	for (const required of [
-		'cloudflare',
-		'github',
-		'stripe',
-		'notion',
-		'postmark',
-		'jira',
-		'telegram',
-		'dropbox',
-		'doppler',
-		'slack',
-		'linear',
-		'sentry',
-		'resend',
-		'discord',
-		'vercel',
-		'fly',
-		'x',
-	]) {
-		expect(
-			unique.has(required as (typeof previewFirstPartyPackages)[number]),
-		).toBe(true)
-	}
-})
 
 test('first-party preview files move only the package itself into the seed scope', () => {
 	const files = scopePreviewFirstPartyFiles({

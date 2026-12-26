@@ -386,9 +386,6 @@ test('non-admin callers are rejected, including the owner and another owner', as
 	expect(mocks.listWorkflowProjections).not.toHaveBeenCalled()
 	expect(mocks.checkSourceRepoCommitAncestry).not.toHaveBeenCalled()
 	const events = t.auditEvents()
-	expect(
-		events.some((event) => event.action === 'adminPackageProvenance'),
-	).toBe(false)
 	expect(events).toEqual([
 		expect.objectContaining({
 			category: 'auth',

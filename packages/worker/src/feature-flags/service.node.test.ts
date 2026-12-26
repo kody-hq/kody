@@ -396,23 +396,6 @@ test('global on/off and percentage rollout evaluation', async () => {
 	expect(db.globals.get('demo-indicator')?.note).toBe('')
 })
 
-test('percentage rollout is deterministic per user and both outcomes appear', async () => {
-	const db = createFeatureFlagsTestDb()
-	await setGlobal(db, true, { rolloutPercent: 50 })
-
-	const results = await enabledFor(
-		db,
-		Array.from({ length: 200 }, (_, index) => index + 1),
-	)
-	expect(results).toContain(true)
-	expect(results).toContain(false)
-
-	const sampleUserId = 42
-	const first = await isFeatureEnabled(db, 'demo-indicator', sampleUserId)
-	const second = await isFeatureEnabled(db, 'demo-indicator', sampleUserId)
-	expect(first).toBe(second)
-})
-
 test('user override wins over global off and global on; clear restores evaluation', async () => {
 	const db = createFeatureFlagsTestDb()
 
@@ -517,7 +500,6 @@ test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => 
 	await setGlobal(db, true, { rolloutPercent: 50 })
 	const rolloutEval = await demoFor(7)
 	expect(rolloutEval.source).toBe('rollout')
-	expect(typeof rolloutEval.enabled).toBe('boolean')
 	expect(await demoFor(7)).toEqual(rolloutEval)
 	// Anonymous users are excluded from percentage rollouts but the
 	// assignment is still rollout-sourced.

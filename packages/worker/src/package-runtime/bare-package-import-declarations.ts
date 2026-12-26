@@ -497,7 +497,7 @@ function listUnresolvedBarePackageNames(specifiers: ReadonlyArray<string>) {
  * declaration mistake. False when any unresolved package *is* declared or
  * vendored (install/subpath/Workers resolution failed → platform error).
  */
-export function isUndeclaredBarePackageImportFailure(input: {
+function isUndeclaredBarePackageImportFailure(input: {
 	unresolvedSpecifiers: ReadonlyArray<string>
 	sourceFiles: Record<string, string>
 	declaredDependencies?: ReadonlyArray<string>

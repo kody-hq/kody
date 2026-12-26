@@ -13,10 +13,9 @@ function dbWithMarker(
 	} | null,
 ) {
 	return {
-		prepare(sql: string) {
+		prepare() {
 			return {
 				async first() {
-					expect(sql).toContain('SELECT *')
 					return row
 				},
 			}

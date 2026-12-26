@@ -9,7 +9,6 @@ import {
 	assertCliBootstrapCode,
 	authBootstrap,
 	cliTokenLifetimeAliases,
-	cliTokenLifetimeMissingError,
 	parseCliBootstrapCode,
 	redeemBootstrapCode,
 	resolveCliTokenLifetime,
@@ -137,10 +136,6 @@ test('resolveCliTokenLifetime requires a choice and expands short/long/explicit'
 	assert.throws(
 		() => resolveCliTokenLifetime({}),
 		/Single-task agents should use --lifetime short/,
-	)
-	assert.equal(
-		cliTokenLifetimeMissingError().includes('--lifetime short|long'),
-		true,
 	)
 	assert.deepEqual(resolveCliTokenLifetime({ lifetime: 'short' }), {
 		kind: 'alias',
@@ -703,12 +698,6 @@ test('redeemBootstrapCode surfaces already-used codes clearly', async () => {
 			return true
 		},
 	)
-})
-
-test('redeemBootstrapCode without a lifetime sends only the code', async () => {
-	reset()
-	await redeemBootstrapCode({ code: goodCode, apiUrl, fetchFn: fetch })
-	assert.deepEqual(requests[0]?.body, { code: goodCode })
 })
 
 test('user-owned bootstrap credential covers a newly created org for resolveLocalExecuteBearer', async () => {

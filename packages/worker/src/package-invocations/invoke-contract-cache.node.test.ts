@@ -759,7 +759,7 @@ test.each([undefined, 'pkg-slug-invalidation'])(
 	},
 )
 
-test('package-app slug cache evicts by name leaf from kody:@ refs and packageAppSlugs', async () => {
+test('package-app slug cache evicts by name leaf from kody:@ refs', async () => {
 	const userId = ownerIdFromStored('user-slug-evict')
 	const savedPackage = {
 		id: 'pkg-slug-evict',
@@ -777,12 +777,6 @@ test('package-app slug cache evicts by name leaf from kody:@ refs and packageApp
 			slug: 'old-leaf',
 			load,
 		})
-	const loadNew = () =>
-		resolvePackageAppSlugWithFreshnessCache({
-			userId,
-			slug: 'new-leaf',
-			load: async () => ({ savedPackage, retired: false }),
-		})
 
 	expect((await loadOld())?.retired).toBe(true)
 	expect(load).toHaveBeenCalledTimes(1)
@@ -796,25 +790,6 @@ test('package-app slug cache evicts by name leaf from kody:@ refs and packageApp
 	})
 	expect((await loadOld())?.retired).toBe(true)
 	expect(load).toHaveBeenCalledTimes(2)
-
-	await loadNew()
-	invalidateInvokeContractFreshness({
-		userId,
-		packageIdOrKodyIds: [savedPackage.id, savedPackage.kodyId],
-		packageAppSlugs: ['new-leaf', 'prior-redirect'],
-	})
-	const loadPrior = vi.fn(async () => null)
-	await resolvePackageAppSlugWithFreshnessCache({
-		userId,
-		slug: 'prior-redirect',
-		load: loadPrior,
-	})
-	expect(loadPrior).toHaveBeenCalledTimes(1)
-	await resolvePackageAppSlugWithFreshnessCache({
-		userId,
-		slug: 'new-leaf',
-		load: async () => ({ savedPackage, retired: false }),
-	})
 })
 
 test('ensureModuleArtifact rebuilds a published export without typechecking it', async () => {

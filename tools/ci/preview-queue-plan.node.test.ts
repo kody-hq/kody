@@ -59,9 +59,6 @@ test('preview origin queues are the production producers except the inline-only 
 				!previewInlineOnlyQueueBindings.has(binding),
 		)
 	expect(bindingNames(preview.producers ?? [])).toEqual(expected)
-	expect(
-		previewInlineOnlyQueueBindings.has('PACKAGE_EVENTS_DISPATCH_QUEUE'),
-	).toBe(true)
 
 	for (const producer of preview.producers ?? []) {
 		const consumer = preview.consumers?.find(

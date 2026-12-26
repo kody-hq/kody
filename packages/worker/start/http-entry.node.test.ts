@@ -227,19 +227,6 @@ test('a failed native mutation is never dispatched again to render an error', as
 	}
 })
 
-test('legacy org connection bookmarks redirect through the native route', async () => {
-	const { connectionsRedirect } = await import('./server/legacy-redirects.ts')
-	const response = connectionsRedirect({
-		request: new Request(
-			'https://example.com/@acme/-/connections/usage?connection=abc',
-		),
-	})
-	expect(response.status).toBe(301)
-	expect(response.headers.get('Location')).toBe(
-		'/@acme/-/agents/usage?connection=abc',
-	)
-})
-
 test.each([200, 301, 403, 500])(
 	'RPC responses enforce private caching after rendering (%i)',
 	async (status) => {

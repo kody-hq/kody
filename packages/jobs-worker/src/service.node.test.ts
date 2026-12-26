@@ -829,9 +829,6 @@ test('job rollback is replay-safe and cannot undo a newer transfer with the same
 	await rollback('job-a')
 	expect(
 		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
-	).not.toBeNull()
-	expect(
-		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
 	).toMatchObject({
 		callerContextJson: '{}',
 		record: { enabled: false },

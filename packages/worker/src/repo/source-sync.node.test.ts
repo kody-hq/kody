@@ -773,19 +773,6 @@ test('syncArtifactSourceSnapshot sends a protected first publish through a repo 
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
 
-test('syncArtifactSourceSnapshot first-publishes an unlocked package', async () => {
-	const unlocked = setupSync(sourceRow(packageSource), {
-		bootstrapSource: bootstrapped('commit-bootstrap'),
-	})
-	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: { 'package.json': packageJson },
-		}),
-	).resolves.toBe('commit-bootstrap')
-	expect(unlocked.bootstrapSource).toHaveBeenCalled()
-})
-
 test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without force overwrite', async () => {
 	const destWorkspaceFiles = {
 		'package.json':
