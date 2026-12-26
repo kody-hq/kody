@@ -15,6 +15,10 @@ import type {
 	PackageForkView,
 	PackageForksLoaderData,
 } from '#universal/package-forks.ts'
+import {
+	stretchedLinkCss,
+	stretchedLinkRowCss,
+} from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	listCss,
@@ -78,7 +82,7 @@ function renderFork(fork: PackageForkView) {
 			key={fork.id}
 			data-testid="package-fork"
 			data-private={fork.isPrivate ? 'true' : undefined}
-			css={rowCss}
+			css={[rowCss, stretchedLinkRowCss]}
 		>
 			<IdentityIconMark name={fork.name} iconUrl={fork.iconUrl} size="card" />
 			<span css={rowTextCss}>
@@ -109,6 +113,7 @@ function renderFork(fork: PackageForkView) {
 }
 
 const forkNameLinkCss: CSSObject = {
+	...stretchedLinkCss,
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': {

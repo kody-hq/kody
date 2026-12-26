@@ -34,11 +34,14 @@ export default function JsonFileViewer({
 	download,
 	inline = false,
 	content,
+	hideDownload = false,
 }: {
 	src: string
 	download: string
 	inline?: boolean
 	content?: string
+	/** The surrounding page already has the download action. */
+	hideDownload?: boolean
 }) {
 	const comments = useContext(FileAnchorContext)
 	const selected = comments?.threads.find(
@@ -244,6 +247,9 @@ export default function JsonFileViewer({
 		// oxlint-disable-next-line react/exhaustive-deps -- a new pointer or rendered range reveals the target
 	}, [pointer, selected?.id, root, children, pending])
 
+	// An empty file is not a syntax error to report.
+	if (content !== undefined && !content.trim())
+		return <WorkspaceFileStatus message="This file is empty." />
 	if (error)
 		return (
 			<WorkspaceFileStatus
@@ -293,10 +299,14 @@ export default function JsonFileViewer({
 						{value === 'tree' ? 'Tree' : 'Raw'}
 					</Button>
 				))}
-				<span css={{ flex: 1 }} />
-				<Button variant="secondary" size="xs" href={download} download>
-					Download
-				</Button>
+				{!hideDownload && (
+					<>
+						<span css={{ flex: 1 }} />
+						<Button variant="secondary" size="xs" href={download} download>
+							Download
+						</Button>
+					</>
+				)}
 			</div>
 			{invalid && (
 				<p

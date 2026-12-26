@@ -87,7 +87,9 @@ function mapCommunityListingRow(
 	}
 }
 
-const activeListingSql = communityListingState.sql(['active'])
+// Equality, not `IN ('active')`: SQLite matches a partial index's
+// `WHERE status = 'active'` only against the same comparison.
+const activeListingSql = `= '${communityListingState.parse('active')}'`
 const resolveReportGuard = sqlSourcesOf(communityReportState, 'RESOLVE', [
 	'open',
 ])
@@ -529,7 +531,7 @@ async function readCommunityListingById(
 ) {
 	const statusClause = input.includeDelisted
 		? ''
-		: `AND community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`
+		: `AND community_listings.status ${activeListingSql} ${publicListingPackageClause}`
 	const publicationSelect = includeArtifactPublication
 		? ', publication.transfer_id AS artifact_transfer_id'
 		: ''
@@ -566,7 +568,7 @@ export async function getCommunityListingsByIds(
 	const uniqueIds = [...new Set(input.listingIds)]
 	const statusClause = input.includeDelisted
 		? ''
-		: `AND community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`
+		: `AND community_listings.status ${activeListingSql} ${publicListingPackageClause}`
 	const byId = new Map<string, CommunityListingRecord>()
 	for (const idChunk of chunkArray(uniqueIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
@@ -610,7 +612,7 @@ export async function getActiveCommunityListingWithPublisherUsername(
 			${communityListingSourceJoin}
 			LEFT JOIN users ON users.stable_user_id = community_listings.owner_user_id
 			WHERE community_listings.id = ?
-				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
+				AND community_listings.status ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
 				${publicListingPackageClause}
 				AND users.deleted_at IS NULL`,
 		)
@@ -665,7 +667,7 @@ export async function listActiveCommunityListingsWithoutLicense(
 				entity_sources.published_commit AS source_published_commit
 			FROM community_listings
 			${communityListingSourceJoin}
-			WHERE community_listings.status IN ${activeListingSql}
+			WHERE community_listings.status ${activeListingSql}
 				AND TRIM(community_listings.license) = ''
 				AND community_listings.id > ?
 				${andLiveDeletedAtSql('community_listings')}
@@ -699,7 +701,7 @@ export async function listActiveCommunityListingsBehindPublished(
 				ON package_app_authority.package_id = community_listings.package_id
 				AND package_app_authority.owner_id = community_listings.owner_user_id
 				AND COALESCE(package_app_authority.publisher_unknown, 0) = 0
-			WHERE community_listings.status IN ${activeListingSql}
+			WHERE community_listings.status ${activeListingSql}
 				AND entity_sources.published_commit IS NOT NULL
 				AND TRIM(entity_sources.published_commit) != ''
 				AND community_listings.pinned_commit != entity_sources.published_commit
@@ -742,7 +744,7 @@ export async function getCommunityListingByOwnerAndKodyId(
 			${communityListingSourceJoin}
 			WHERE community_listings.owner_user_id = ?
 				AND community_listings.kody_id = ?
-				AND community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
+				AND community_listings.status ${activeListingSql}${andLiveDeletedAtSql('community_listings')}
 				${publicListingPackageClause}`,
 		)
 		.bind(input.ownerUserId, input.kodyId)
@@ -797,7 +799,7 @@ export async function listCommunityListingCandidates(
 	const bindings: Array<unknown> = []
 	if (!input.includeDelisted) {
 		conditions.push(
-			`community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`,
+			`community_listings.status ${activeListingSql} ${publicListingPackageClause}`,
 		)
 	}
 	if (input.excludeHiddenPackages) {
@@ -951,7 +953,7 @@ export async function listFeaturedCommunityListings(
 			`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
-			WHERE community_listings.status IN ${activeListingSql}
+			WHERE community_listings.status ${activeListingSql}
 				AND community_listings.featured_at IS NOT NULL${andLiveDeletedAtSql('community_listings')}
 				${publicListingPackageClause}
 			ORDER BY community_listings.featured_at ASC

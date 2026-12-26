@@ -13,7 +13,7 @@ test.beforeAll(async () => {
 				createRoot(document.getElementById('root')).render(
 					<>
 						<main style={{height:'70vh'}}>
-							<ImageViewer src="/image.svg" name="Landscape" />
+							<ImageViewer src="/image.svg" name="Landscape" download="/image.svg?download=true" />
 						</main>
 						<button>After viewer</button>
 					</>,
@@ -153,3 +153,41 @@ for (const { layout, width, height } of [
 		await expect(viewport).toBeFocused()
 	})
 }
+
+test('a broken image offers the original file instead of zoom tools', async ({
+	page,
+}) => {
+	await page.route('https://image.test/', (route) =>
+		route.fulfill({
+			contentType: 'text/html',
+			body: '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+		}),
+	)
+	await page.route('https://image.test/styles.css', async (route) =>
+		route.fulfill({
+			contentType: 'text/css',
+			body: await readFile('packages/worker/public/styles.css'),
+		}),
+	)
+	await page.route('https://image.test/app.js', (route) =>
+		route.fulfill({ contentType: 'application/javascript', body: script }),
+	)
+	let release = () => {}
+	const held = new Promise<void>((resolve) => (release = resolve))
+	await page.route('https://image.test/image.svg', async (route) => {
+		await held
+		await route.fulfill({ status: 404 })
+	})
+	// The page's load event waits for the image, which is held back here.
+	await page.goto('https://image.test/', { waitUntil: 'commit' })
+	// Nothing is painted before the image has a size.
+	await expect(
+		page.getByRole('status', { name: 'Loading image' }),
+	).toBeVisible()
+	release()
+	await expect(page.getByText('Could not load this image.')).toBeVisible()
+	await expect(
+		page.getByRole('link', { name: 'Download', exact: true }),
+	).toHaveAttribute('href', '/image.svg?download=true')
+	await expect(page.getByRole('button', { name: 'Zoom in' })).toHaveCount(0)
+})

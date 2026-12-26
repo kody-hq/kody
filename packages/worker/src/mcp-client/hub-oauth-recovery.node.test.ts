@@ -7,6 +7,7 @@ import {
 } from '@modelcontextprotocol/client'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import { McpOAuthReauthorizationRequiredError } from './client-id-metadata.ts'
+import { listMemoryDurableObjectStorage } from '#worker/test-support/memory-do-storage.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	openMcpOAuthStorageValue,
@@ -397,11 +398,9 @@ function createHub() {
 				},
 			),
 			get: vi.fn(async (key: string) => values.get(key)),
-			list: vi.fn(async ({ prefix }: { prefix: string }) => {
-				return new Map(
-					[...values.entries()].filter(([key]) => key.startsWith(prefix)),
-				)
-			}),
+			list: vi.fn(async (options?: DurableObjectListOptions) =>
+				listMemoryDurableObjectStorage(values, options),
+			),
 			delete: vi.fn(async (keys: string | Array<string>) => {
 				for (const key of Array.isArray(keys) ? keys : [keys]) {
 					values.delete(key)

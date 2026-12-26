@@ -31,6 +31,9 @@ vi.mock('#app/authenticated-user.ts', () => ({
 vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageRegistrySourceModule>()),
 	loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
+	loadPackageManifestsBySourceIds: (
+		await import('#worker/test-support/package-manifest-mocks.ts')
+	).loadManifestsOneByOne(mocks.loadPackageManifestBySourceId),
 }))
 
 const teamParams = { username: 'acme-clients', kodyId: 'digest' }

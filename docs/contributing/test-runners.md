@@ -111,8 +111,10 @@ other packages that share the root projects, for example
     2; node-unit keeps the shared 20s budget. That flag does not loosen
     production startup CPU budgets. On a machine with at most 8 cores, or under
     48 GiB of RAM, the gate also runs one suite leg at a time (#3147).
-  - Pool cold load is inherent today; suite wall clock will not match production
-    RPC latency until the upstream pool improves.
+  - The first file in a run transforms the whole Worker entry. Later files
+    receive those modules in one response (`tools/workers-entry-modules.ts`) and
+    only evaluate them, so a file's first Durable Object RPC is still slower
+    than production. Watch mode requests modules one at a time.
 - Vitest is configured with `clearMocks` and `mockReset` globally
   (`vitest-shared.ts`). Each test starts with a clean mock slate; inline the
   setup a test needs rather than relying on leftover state from a prior case.

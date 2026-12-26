@@ -10,6 +10,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import { disclosureCss as sharedDisclosureCss } from '#universal/styles/style-primitives.ts'
 import {
 	assetCacheControls,
 	defaultFileAssetSettings,
@@ -42,6 +43,7 @@ import { Field } from '../components/field.tsx'
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox, Switch } from '../components/choice-controls.tsx'
 import { Button } from '../components/button.tsx'
+import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { inlineCss, stackCss } from '../components/layout.tsx'
 
 const headingCss: CSSObject = {
@@ -61,11 +63,21 @@ const groupCss: CSSObject = {
 	borderTop: `1px solid ${colors.borderSubtle}`,
 	paddingTop: spacing.md,
 }
+/**
+ * The shared disclosure look with its muted tone. The `details` stay raw so
+ * their long bodies keep their place in this file.
+ */
 const disclosureCss: CSSObject = {
+	...sharedDisclosureCss,
 	fontSize: typography.fontSize.sm,
-	'& > summary': { cursor: 'pointer' },
-	'&[open] > summary': { marginBottom: spacing.sm },
+	'& > summary': {
+		...sharedDisclosureCss['& > summary'],
+		color: colors.textMuted,
+		fontSize: typography.fontSize.sm,
+	},
 }
+/** Links inside the panel's muted notes: the app link colour, not the browser's. */
+const inlineLinkCss = { color: colors.primaryText }
 /** Combobox input changes that mean the person edited or cleared the text. */
 const recipientEditReasons = new Set([
 	'input-change',
@@ -214,34 +226,24 @@ function CopyField({
 	label,
 	value,
 	copyLabel,
-	copied,
-	onCopy,
 	children,
 }: {
 	label: string
 	value: string
 	copyLabel: string
-	copied: boolean
-	onCopy: () => void
 	children?: ReactNode
 }) {
+	const href = new URL(value, location.origin).href
 	return (
 		<div css={inlineCss('sm')}>
-			<Input
-				aria-label={label}
-				readOnly
-				value={new URL(value, location.origin).href}
-				css={linkInputCss}
-			/>
-			<Button
-				type="button"
+			<Input aria-label={label} readOnly value={href} css={linkInputCss} />
+			<CopyTextButton
+				value={href}
 				variant="secondary"
 				size="sm"
-				aria-label={copied ? undefined : copyLabel}
-				onClick={onCopy}
-			>
-				{copied ? 'Copied' : 'Copy'}
-			</Button>
+				idleLabel="Copy"
+				ariaLabel={copyLabel}
+			/>
 			{children}
 		</div>
 	)
@@ -277,7 +279,6 @@ export default function FilePermissionsPanel({
 	const [publicLink, setPublicLink] = useState('')
 	const [signedAssetLink, setSignedAssetLink] = useState('')
 	const [assetDraft, setAssetDraft] = useState<Partial<FileAssetSettings>>({})
-	const [copied, setCopied] = useState('')
 	const [tab, setTab] = useState<'sharing' | 'details'>('sharing')
 	const [confirmRotate, setConfirmRotate] = useState(false)
 	async function mutate(work: () => Promise<unknown>) {
@@ -300,14 +301,6 @@ export default function FilePermissionsPanel({
 		} finally {
 			lock.current = false
 			setBusy(false)
-		}
-	}
-	async function copy(value: string) {
-		try {
-			await navigator.clipboard.writeText(new URL(value, location.origin).href)
-			setCopied(value)
-		} catch {
-			setError('Could not copy. Select the link below.')
 		}
 	}
 	function changeCollaborator(
@@ -362,6 +355,7 @@ export default function FilePermissionsPanel({
 			id: `team:${team.id}`,
 			label: team.name,
 			keywords: ['team'],
+			description: 'Team',
 		})) ?? []),
 		...(options?.members.flatMap((person) => {
 			const label = person.displayName || person.username
@@ -371,6 +365,10 @@ export default function FilePermissionsPanel({
 							id: `user:${person.userId}`,
 							label,
 							keywords: person.username ? [person.username] : [],
+							description:
+								person.username && person.displayName
+									? `@${person.username}`
+									: undefined,
 						},
 					]
 				: []
@@ -511,6 +509,18 @@ export default function FilePermissionsPanel({
 						<>
 							<section aria-label="Who has access" css={stackCss('sm')}>
 								<h3 css={headingCss}>Who has access</h3>
+								{!data.access.manage && (
+									<p role="note" css={mutedCss}>
+										You can see how this{' '}
+										{item.mediaType === workspaceDirectoryMediaType
+											? 'folder'
+											: item.mediaType === workspacePageMediaType
+												? 'page'
+												: 'file'}{' '}
+										is shared, but only someone who can manage it can change who
+										has access.
+									</p>
+								)}
 								<Select
 									aria-label="General access"
 									disabled={busy || !data.access.manage}
@@ -719,7 +729,7 @@ export default function FilePermissionsPanel({
 										.filter((parent) => parent.grants.length)
 										.map((parent) => (
 											<details key={parent.id} css={disclosureCss}>
-												<summary css={{ color: colors.textMuted }}>
+												<summary>
 													Inherited from {parent.name} (
 													{grantCountLabel(parent.grants)})
 												</summary>
@@ -754,6 +764,7 @@ export default function FilePermissionsPanel({
 														<SiteLink
 															href={`/@${orgSlug}/-/files?file=${parent.id}`}
 															onClick={onClose}
+															css={inlineLinkCss}
 														>
 															{parent.name}
 														</SiteLink>
@@ -838,8 +849,6 @@ export default function FilePermissionsPanel({
 											label="Invitation link"
 											value={inviteLink}
 											copyLabel="Copy invitation link"
-											copied={copied === inviteLink}
-											onCopy={() => void copy(inviteLink)}
 										/>
 										<p css={mutedCss}>
 											Send this link to the invited person. They must accept
@@ -908,6 +917,7 @@ export default function FilePermissionsPanel({
 											<SiteLink
 												href={`/@${orgSlug}/-/files?file=${data.publicVia.id}`}
 												onClick={onClose}
+												css={inlineLinkCss}
 											>
 												{data.publicVia.name}
 											</SiteLink>
@@ -921,8 +931,6 @@ export default function FilePermissionsPanel({
 												label="Public link URL"
 												value={link}
 												copyLabel="Copy public link"
-												copied={copied === link}
-												onCopy={() => void copy(link)}
 											>
 												<Button
 													type="button"
@@ -1009,8 +1017,6 @@ export default function FilePermissionsPanel({
 													label="Public asset URL"
 													value={publicAssetLink}
 													copyLabel="Copy asset URL"
-													copied={copied === publicAssetLink}
-													onCopy={() => void copy(publicAssetLink)}
 												/>
 											) : (
 												<p css={mutedCss}>
@@ -1126,8 +1132,6 @@ export default function FilePermissionsPanel({
 													label="Signed asset URL"
 													value={signedAssetLink}
 													copyLabel="Copy signed URL"
-													copied={copied === signedAssetLink}
-													onCopy={() => void copy(signedAssetLink)}
 												/>
 											)}
 										</div>
@@ -1135,21 +1139,25 @@ export default function FilePermissionsPanel({
 								)}
 						</>
 					)}
-					{error && (
-						<p
-							role="alert"
-							css={{
-								color: colors.danger,
-								overflowWrap: 'anywhere',
-								margin: 0,
-							}}
-						>
-							{error}
-						</p>
-					)}
-					{busy && <LoadingIndicator inline label="Saving permissions" />}
 				</TabPanel>
 			</Tabs>
+			{/* Outside the scrolling panel, so a failure far down the list is seen. */}
+			{error && (
+				<p
+					role="alert"
+					css={{
+						margin: 0,
+						padding: `${spacing.sm} ${spacing.lg}`,
+						borderTop: `1px solid ${colors.border}`,
+						color: colors.danger,
+						fontSize: typography.fontSize.sm,
+						overflowWrap: 'anywhere',
+						flexShrink: 0,
+					}}
+				>
+					{error}
+				</p>
+			)}
 			<footer
 				css={{
 					display: 'flex',
@@ -1161,18 +1169,21 @@ export default function FilePermissionsPanel({
 					flexShrink: 0,
 				}}
 			>
-				<Button
-					variant="ghost"
+				<CopyTextButton
+					value={
+						new URL(`/@${orgSlug}/-/files?file=${item.id}`, location.origin)
+							.href
+					}
+					variant="secondary"
 					size="sm"
-					onClick={() => void copy(`/@${orgSlug}/-/files?file=${item.id}`)}
-				>
-					{copied === `/@${orgSlug}/-/files?file=${item.id}`
-						? 'Copied'
-						: 'Copy internal link'}
-				</Button>
-				<Button size="sm" onClick={onClose}>
-					Done
-				</Button>
+					idleLabel="Copy internal link"
+				/>
+				<div css={inlineCss('sm', 'center')}>
+					{busy && <LoadingIndicator inline label="Saving permissions" />}
+					<Button size="sm" onClick={onClose}>
+						Done
+					</Button>
+				</div>
 			</footer>
 		</Dialog>
 	)
