@@ -1,5 +1,6 @@
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
 import {
+	createRequestGate,
 	expect,
 	test,
 	waitForClientHydration,
@@ -30,6 +31,63 @@ async function openAddAccount(page: Page) {
 	})
 	await waitForClientHydration(page)
 }
+
+test('logging out of the last account wins over a stale account reload', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const user = await seedE2eUser()
+	await login({ email: user.email, password: user.password, mode: 'login' })
+
+	const releaseRead = createRequestGate()
+	const readStarted = createRequestGate()
+	const readHandled = createRequestGate()
+	await page.route('**/_serverFn/**', async (route) => {
+		const id = new URL(route.request().url()).pathname.slice(
+			'/_serverFn/'.length,
+		)
+		const serverFn = Buffer.from(id, 'base64url').toString()
+		if (serverFn.includes('"export":"verifySession_createServerFn_handler"')) {
+			readStarted.resolve()
+			await releaseRead.promise
+			try {
+				const response = await route.fetch()
+				expect(response.headers().location).toBe('/account')
+				await route.fulfill({ response })
+			} finally {
+				readHandled.resolve()
+			}
+			return
+		}
+		if (serverFn.includes('"export":"signOut_createServerFn_handler"')) {
+			const response = await route.fetch()
+			releaseRead.resolve()
+			await readHandled.promise
+			await route.fulfill({ response })
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto('/account')
+
+	try {
+		const menu = await openAccountMenu(page)
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+		await readStarted.promise
+		await menu.getByRole('menuitem', { name: 'Log out' }).click()
+		await expect(page).toHaveURL(/\/login$/)
+		await expect(
+			page.getByRole('heading', { name: 'Welcome back' }),
+		).toBeVisible()
+	} finally {
+		releaseRead.resolve()
+	}
+
+	await page.goto('/account')
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Faccount$/)
+})
 
 test('adds a password account, scopes organizations to the active account, and signs out', async ({
 	page,
