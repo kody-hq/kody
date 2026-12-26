@@ -520,6 +520,19 @@ test('signing out of all accounts cancels the latest code and the earlier one op
 		await expect(
 			page.getByRole('link', { name: 'Go to sign in' }),
 		).toHaveAttribute('href', '/login')
+
+		// The same browser can deliberately start again right after sign-out.
+		const fresh = await requestCode()
+		await approval.bringToFront()
+		await approval.goto(`/device?user_code=${fresh}`)
+		await approval.getByTestId('account-device-confirm').check()
+		await approval.getByRole('button', { name: 'Sign that browser in' }).click()
+		await expect(approval).toHaveURL(/\/device\?result=approved&kind=account/)
+		await page.bringToFront()
+		await page.goto('/login/device')
+		await expect(page.getByTestId('account-username')).toContainText(
+			first.username,
+		)
 	} finally {
 		await phone.close()
 	}

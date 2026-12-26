@@ -5,6 +5,7 @@ import {
 	issueAccountDeviceBrowser,
 	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
+	readAccountDeviceEpoch,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { isSecureRequest, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -185,12 +186,23 @@ function parseAccountDeviceRequest(
 async function readDeviceRow(request: Request, env: Env) {
 	const hash = await readAccountDeviceCodeHash(request, env)
 	if (!hash) return null
-	const row = await findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash)
-	return row?.kind === 'account' ? row : null
+	const [row, epoch] = await Promise.all([
+		findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash),
+		readAccountDeviceEpoch(request, env),
+	])
+	// When the first sign-out and start shared no cookies, the sign-out
+	// reply still tells us to ignore codes issued for an earlier group.
+	if (row?.kind !== 'account' || (epoch && row.account_browser_id !== epoch))
+		return null
+	return row
 }
 
 async function deviceBrowser(request: Request, env: Env, now: number) {
-	const browsers = await readAccountDeviceBrowsers(request, env)
+	const [markers, epoch] = await Promise.all([
+		readAccountDeviceBrowsers(request, env),
+		readAccountDeviceEpoch(request, env),
+	])
+	const browsers = epoch ? markers.filter((item) => item.id === epoch) : markers
 	const confirm = new URL(request.url).searchParams.get('confirm')
 	const ready = browsers.filter((browser) => browser.startBy > now)
 	// Never loop when cookies are disabled, or continue a redirect from
@@ -200,13 +212,16 @@ async function deviceBrowser(request: Request, env: Env, now: number) {
 	if (ready[0]) return ready[0]
 
 	// An existing code may predate the browser marker. Keep its sign-out link.
-	const previous = browsers.length
-		? null
-		: await runOnD1Primary(() => readDeviceRow(request, env))
-	const id = browsers[0]?.id ?? previous?.account_browser_id ?? previous?.id
+	const previous =
+		epoch || browsers.length
+			? null
+			: await runOnD1Primary(() => readDeviceRow(request, env))
+	const id =
+		epoch ?? browsers[0]?.id ?? previous?.account_browser_id ?? previous?.id
 	const retired =
 		id &&
 		(await runOnD1Primary(() => isAccountDeviceBrowserRetired(env.APP_DB, id)))
+	if (epoch && retired) return seeOther(devicePagePath('invalid_request'))
 	const marker = await issueAccountDeviceBrowser(
 		request,
 		env,

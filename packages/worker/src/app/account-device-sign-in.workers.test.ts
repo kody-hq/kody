@@ -620,6 +620,121 @@ test('a first redirect cannot issue a code without its cookie or after full sign
 	await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
 })
 
+async function signedOutBrowser() {
+	const result = await signOutBrowserAccount(
+		limitedRequest(''),
+		env,
+		null,
+		true,
+	)
+	return withCookies('', result.cookies)
+}
+
+test('full sign-out blocks a first code even before the browser marker arrives', async () => {
+	const before = await signedOutBrowser()
+	const other = await started({ cookie: await signedOutBrowser() })
+	const start = await startOnLimitedBrowser({ cookie: before })
+	expect(start.status).toBe(307)
+	const signOut = await signOutBrowserAccount(
+		limitedRequest(before),
+		env,
+		null,
+		true,
+	)
+	// The browser follows the first redirect before receiving the sign-out reply.
+	const late = withCookies(before, start)
+	const result = await startOnLimitedBrowser({
+		cookie: late,
+		path: start.headers.get('Location')!,
+	})
+	expect(result.headers.get('Location')).toBe(
+		'/login/device?error=invalid_request',
+	)
+	expect(result.headers.getSetCookie()).toEqual([])
+	const fresh = await started({ cookie: withCookies(late, signOut.cookies) })
+	await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
+	await expect(pendingCode(other)).resolves.toMatchObject({ kind: 'pending' })
+})
+
+test.each(['pending', 'approved', 'issued'])(
+	'full sign-out covers the %s sign-in when only the earlier sign-out cookie was sent',
+	async (stage) => {
+		await clearApproveLimit()
+		const before = await signedOutBrowser()
+		const request = limitedRequest(before)
+		// Both requests left the browser before it received the new marker.
+		const device = await started({ cookie: before })
+		const { userCode } = await pendingCode(device)
+		if (stage !== 'pending')
+			await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+				kind: 'approved',
+			})
+		const finish = () =>
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(device),
+			})
+		if (stage === 'issued') {
+			const held = await finish()
+			if (!(held instanceof Response)) throw new Error('Expected a sign-in')
+			const cookie = withCookies(device, held)
+			const session = () => readLiveAuthSession(limitedRequest(cookie), env)
+			expect((await session()).parsed).not.toBeNull()
+			await signOutBrowserAccount(request, env, null, true)
+			expect((await session()).parsed).toBeNull()
+		} else {
+			await signOutBrowserAccount(request, env, null, true)
+			await expect(finish()).resolves.toEqual({ refreshSeconds: null })
+		}
+	},
+)
+
+test('the first sign-out reply stops an unseen code issued before that reply arrived', async () => {
+	await clearApproveLimit()
+	const redirect = await startOnLimitedBrowser()
+	const signedOut = await signedOutBrowser()
+	const now = Date.now()
+	using clock = vi.spyOn(Date, 'now').mockReturnValue(now + 295_000)
+	const device = await started({
+		cookie: withCookies('', redirect),
+		path: redirect.headers.get('Location')!,
+	})
+	const { userCode } = await pendingCode(device)
+	clock.mockReturnValue(now + 305_000)
+	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'approved',
+	})
+	const current = device + '; ' + signedOut
+	await expect(
+		handleAccountDeviceSignInDocument({
+			env,
+			request: limitedRequest(current),
+		}),
+	).resolves.toEqual({ refreshSeconds: null })
+	const fresh = await started({ cookie: current })
+	await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
+})
+
+test('a new sign-in can finish after the sign-out cookie expires', async () => {
+	await clearApproveLimit()
+	const device = await started({ cookie: await signedOutBrowser() })
+	const { userCode } = await pendingCode(device)
+	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'approved',
+	})
+	const remaining = device
+		.split('; ')
+		.filter(
+			(pair) => !pair.startsWith('__Host-kody_account_device_signed_out='),
+		)
+	const result = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(remaining.join('; ')),
+	})
+	if (!(result instanceof Response)) throw new Error('Expected a sign-in')
+	expect(result.headers.get('Location')).toBe('/account')
+})
+
 test('full sign-out retires the browser before an in-flight replacement can insert', async () => {
 	const cookie = await started({})
 	let signedOut = ''

@@ -386,9 +386,14 @@ anyone in. A code requested from a saved list still needs that list to finish.
 
 **Sign out of all accounts** retires every group the browser sends, cancels its
 pending and approved codes and revokes the sign-ins they issued in one
-transaction. A late request cannot add a code to a retired group. A five-minute
-sign-out cookie also stops an earlier redirect that had yet to reach the
-browser.
+transaction. A late request cannot add a code to a retired group.
+
+Full sign-out also sets a signed cookie that reserves the next group. This lets
+a second sign-out cancel a device request even before the browser receives its
+first redirect. If the first sign-out and device request shared no cookie, the
+server rejects the earlier code once the browser sends the new cookie. It lasts
+just over ten minutes to cover both the redirect and the code it can issue.
+Someone can start a new sign-in immediately.
 
 The browser cookie lasts long enough to request and use the code and cover the
 longest session. Full sign-out removes the link between the browser, account and

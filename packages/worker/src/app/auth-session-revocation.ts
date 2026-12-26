@@ -39,6 +39,7 @@ import {
 	deviceBrowserLifetimeSeconds,
 	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
+	readAccountDeviceEpoch,
 	serializeDeviceCookie,
 } from '#app/account-device-cookie.ts'
 import { personalOrgMembershipSql } from '#worker/orgs/personal-org-sql.ts'
@@ -418,12 +419,13 @@ type RevocationKey = { personId: string; sessionId: string }
  * switch. A saved account or an older renewal can have its own pending reply. */
 export async function revokeAllBrowserSessions(request: Request, env: Env) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const [signed, { accounts, claims }, browsers, deviceCodeHash] =
+	const [signed, { accounts, claims }, browsers, deviceCodeHash, epoch] =
 		await Promise.all([
 			readBrowserSignOutKeys(request),
 			readAccountsForSignOut(request, env.COOKIE_SECRET),
 			readAccountDeviceBrowsers(request, env),
 			readAccountDeviceCodeHash(request, env),
+			readAccountDeviceEpoch(request, env),
 		])
 	const keys: Array<RevocationKey> = []
 	function addVisit(
@@ -450,10 +452,13 @@ export async function revokeAllBrowserSessions(request: Request, env: Env) {
 		keys.push({ personId, sessionId: 'picker:' + listId })
 		if (id !== listId) keys.push({ personId, sessionId: 'picker:' + id })
 	}
+	// The first device redirect may not have delivered its marker yet.
+	const browserIds = new Set(browsers.map((browser) => browser.id))
+	if (epoch) browserIds.add(epoch)
 	const device =
-		browsers.length || deviceCodeHash
+		browserIds.size || deviceCodeHash
 			? {
-					browserIds: browsers.map((browser) => browser.id),
+					browserIds: [...browserIds],
 					deviceCodeHash,
 					retainUntil:
 						Math.ceil(Date.now() / 1000) + deviceBrowserLifetimeSeconds,

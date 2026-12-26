@@ -13,10 +13,11 @@ import {
 
 /** Full-account codes live half as long as CLI and app codes. */
 export const accountDeviceCodeTtlSeconds = 5 * 60
-// A browser has five minutes to request a code. That code has another five
-// to issue a session. Keep the sign-out link through the longest such session.
+// A redirect has five minutes to request a code. That code has another
+// five to issue a session. Allow for rounding to whole seconds.
+const deviceSignOutWindowSeconds = 2 * accountDeviceCodeTtlSeconds + 1
 export const deviceBrowserLifetimeSeconds =
-	2 * accountDeviceCodeTtlSeconds + rememberedSessionMaxAgeMs / 1000 + 1
+	deviceSignOutWindowSeconds + rememberedSessionMaxAgeMs / 1000
 
 function makeCookies(suffix: string, secret: string) {
 	const shared = {
@@ -96,6 +97,18 @@ type DeviceBrowser = {
 	startBy: number
 }
 
+/** Full sign-out reserves the next group before any device redirect. The
+ * next sign-out can therefore retire it even if that redirect is delayed. */
+export async function readAccountDeviceEpoch(request: Request, env: Env) {
+	const header = request.headers.get('Cookie')
+	if (!header?.includes(accountDeviceSignInCookieNameInsecure + '_signed_out='))
+		return null
+	const { signOut } = await getCookies(env)
+	const cookie = isSecureRequest(request) ? signOut.secure : signOut.insecure
+	const id = await cookie.parse(header)
+	return typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id) ? id : null
+}
+
 /** Two tabs may both open the first form before either response arrives.
  * Keep distinct names so neither reply can erase the other's sign-out key.
  * Once a tab sees both, use the same group regardless of cookie order. */
@@ -108,8 +121,7 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 			? accountDeviceSignInCookieName
 			: accountDeviceSignInCookieNameInsecure) + '_browser'
 	if (!header.includes(prefix)) return browsers
-	const { browserSecret, signOut } = await getCookies(env)
-	const epoch = await (secure ? signOut.secure : signOut.insecure).parse(header)
+	const { browserSecret } = await getCookies(env)
 	const now = Math.floor(Date.now() / 1000)
 	for (const pair of header.split(';')) {
 		const name = pair.trimStart().split('=', 1)[0]!
@@ -123,7 +135,7 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 			browsers.push({ id: value, slot, confirm: '', startBy: 0 })
 			continue
 		}
-		const [id, issued, confirm, after] = value.split('.')
+		const [id, issued, confirm] = value.split('.')
 		if (!id || '_' + id !== slot || !confirm || !issued) continue
 		const at = Number(issued)
 		if (!Number.isSafeInteger(at) || at + deviceBrowserLifetimeSeconds <= now)
@@ -132,8 +144,7 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 			id,
 			slot,
 			confirm,
-			// A full sign-out can finish while the very first redirect is in flight.
-			startBy: epoch && epoch !== after ? 0 : at + accountDeviceCodeTtlSeconds,
+			startBy: at + accountDeviceCodeTtlSeconds,
 		})
 	}
 	return browsers.sort((a, b) => a.id.localeCompare(b.id))
@@ -146,21 +157,18 @@ export async function issueAccountDeviceBrowser(
 	previous: Pick<DeviceBrowser, 'id' | 'confirm'> | null,
 	at: number,
 ) {
-	const { browserSecret, signOut } = await getCookies(env)
+	const { browserSecret } = await getCookies(env)
 	const secure = isSecureRequest(request)
-	const epoch = await (secure ? signOut.secure : signOut.insecure).parse(
-		request.headers.get('Cookie') ?? '',
-	)
 	const id = previous?.id ?? crypto.randomUUID()
 	// Concurrent refreshes overwrite the same cookie. Give them the same
 	// confirmation, but rotate it on the next refresh or full sign-out.
 	const confirm = previous
 		? await sha256Base64Url(
-				`kody-account-device-confirm:v1:${id}:${previous.confirm}:${epoch ?? ''}`,
+				`kody-account-device-confirm:v1:${id}:${previous.confirm}`,
 			)
 		: crypto.randomUUID()
 	const cookie = await browserCookie(browserSecret, secure, '_' + id).serialize(
-		[id, at, confirm, epoch ?? ''].join('.'),
+		[id, at, confirm].join('.'),
 		{ maxAge: deviceBrowserLifetimeSeconds },
 	)
 	return { cookie, confirm }
@@ -174,7 +182,12 @@ export async function clearAccountDeviceBrowsers(
 	const { browserSecret, signOut } = await getCookies(env)
 	const secure = isSecureRequest(request)
 	return Promise.all([
-		(secure ? signOut.secure : signOut.insecure).serialize(crypto.randomUUID()),
+		(secure ? signOut.secure : signOut.insecure).serialize(
+			crypto.randomUUID(),
+			{
+				maxAge: deviceSignOutWindowSeconds,
+			},
+		),
 		...browsers.map(({ slot }) =>
 			browserCookie(browserSecret, secure, slot).serialize('', {
 				maxAge: 0,

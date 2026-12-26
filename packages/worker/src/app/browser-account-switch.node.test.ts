@@ -1070,7 +1070,7 @@ test('background sessions never authenticate requests and promotion skips expire
 	expect(all.cookies.filter((cookie) => !cookie.includes('Max-Age=0'))).toEqual(
 		[
 			expect.stringMatching(
-				/^kody_account_device_signed_out=.+;.*Max-Age=300;/,
+				/^kody_account_device_signed_out=.+;.*Max-Age=601;/,
 			),
 		],
 	)
