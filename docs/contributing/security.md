@@ -380,8 +380,9 @@ A
 lasts five minutes. Before issuing one, Kody checks that the browser saved a
 signed cookie for sign-out. A redirect repeats the form without JavaScript. Two
 tabs starting at once can each set a cookie without replacing the other. They
-use the same group once they see both cookies. Neither cookie can sign anyone
-in. A code requested from a saved list still needs that list to finish.
+use the same group once they see both cookies. If both tabs refresh the same
+cookie, they share a confirmation but get separate codes. The cookie cannot sign
+anyone in. A code requested from a saved list still needs that list to finish.
 
 **Sign out of all accounts** retires every group the browser sends, cancels its
 pending and approved codes and revokes the sign-ins they issued in one
@@ -389,13 +390,18 @@ transaction. A late request cannot add a code to a retired group. A five-minute
 sign-out cookie also stops an earlier redirect that had yet to reach the
 browser.
 
-The sign-out link lasts longer than the code. Kody keeps the browser, account
-and session IDs until sign-out or session expiry (seven days, or 30 with **Keep
-this browser signed in**). The browser cookie allows time to request and use the
-code plus the longest session lifetime. The original device request still
-expires from storage a day after the code expires. Clearing site data or losing
-these cookies can prevent Kody from linking a delayed response to this browser.
-Other browsers keep their own sign-ins.
+The browser cookie lasts long enough to request and use the code and cover the
+longest session. Full sign-out removes the link between the browser, account and
+session IDs. Otherwise the link expires with the session after seven days, or 30
+with **Keep this browser signed in**. Clearing site data or losing these cookies
+can prevent Kody from linking a delayed response to this browser. Other browsers
+keep their own sign-ins.
+
+When someone requests a device code,
+[cleanup](../../packages/worker/src/oauth-device/store.ts) deletes expired links
+and device requests whose codes expired more than a day ago. Records can stay in
+storage until the next cleanup. This does not extend the life of a code or
+session.
 
 A tab waiting for a switch can still sign out of the account named in its signed
 cookie. That action leaves the new account alone. Other devices stay signed in.

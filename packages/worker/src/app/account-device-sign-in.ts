@@ -210,7 +210,7 @@ async function deviceBrowser(request: Request, env: Env, now: number) {
 	const marker = await issueAccountDeviceBrowser(
 		request,
 		env,
-		id && !retired ? id : crypto.randomUUID(),
+		id && !retired ? { id, confirm: browsers[0]?.confirm ?? '' } : null,
 		now,
 	)
 	// Repeat the same form POST without putting the code or destination in

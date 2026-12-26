@@ -143,7 +143,7 @@ export async function readAccountDeviceBrowsers(request: Request, env: Env) {
 export async function issueAccountDeviceBrowser(
 	request: Request,
 	env: Env,
-	id: string,
+	previous: Pick<DeviceBrowser, 'id' | 'confirm'> | null,
 	at: number,
 ) {
 	const { browserSecret, signOut } = await getCookies(env)
@@ -151,7 +151,14 @@ export async function issueAccountDeviceBrowser(
 	const epoch = await (secure ? signOut.secure : signOut.insecure).parse(
 		request.headers.get('Cookie') ?? '',
 	)
-	const confirm = crypto.randomUUID()
+	const id = previous?.id ?? crypto.randomUUID()
+	// Concurrent refreshes overwrite the same cookie. Give them the same
+	// confirmation, but rotate it on the next refresh or full sign-out.
+	const confirm = previous
+		? await sha256Base64Url(
+				`kody-account-device-confirm:v1:${id}:${previous.confirm}:${epoch ?? ''}`,
+			)
+		: crypto.randomUUID()
 	const cookie = await browserCookie(browserSecret, secure, '_' + id).serialize(
 		[id, at, confirm, epoch ?? ''].join('.'),
 		{ maxAge: deviceBrowserLifetimeSeconds },

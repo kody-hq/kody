@@ -521,6 +521,57 @@ test('two first requests share the browser before either tab receives a code', a
 	})
 })
 
+test.each(['first', 'second'])(
+	'two tabs can refresh the same retained marker when the %s reply arrives last',
+	async (last) => {
+		const initial = await startOnLimitedBrowser()
+		const cookie = withCookies('', initial)
+		const path = initial.headers.get('Location')!
+		const original = await pendingCode(await started({ cookie, path }))
+
+		// Both tabs send the same old cookie, even across a clock tick.
+		const now = Date.now()
+		using clock = vi.spyOn(Date, 'now').mockReturnValue(now + 301_000)
+		const left = await startOnLimitedBrowser({ cookie })
+		clock.mockReturnValue(now + 303_000)
+		const right = await startOnLimitedBrowser({ cookie })
+		expect([left.status, right.status]).toEqual([307, 307])
+		const jar = (last === 'first' ? [right, left] : [left, right]).reduce(
+			withCookies,
+			cookie,
+		)
+		const follow = (response: Response) =>
+			started({ cookie: jar, path: response.headers.get('Location')! })
+		const [first, second] = await Promise.all([follow(left), follow(right)])
+		const codes = await Promise.all([pendingCode(first), pendingCode(second)])
+		expect(codes[0].userCode).not.toBe(codes[1].userCode)
+		const groups = await env.APP_DB.prepare(
+			'SELECT DISTINCT account_browser_id FROM oauth_device_authorizations WHERE user_code IN (?, ?, ?)',
+		)
+			.bind(
+				...[original, ...codes].map(({ userCode }) =>
+					userCode.replace('-', ''),
+				),
+			)
+			.all()
+		expect(groups.results).toHaveLength(1)
+		const stale = await startOnLimitedBrowser({ cookie: jar, path })
+		expect(stale.headers.get('Location')).toBe(
+			'/login/device?error=invalid_request',
+		)
+
+		await signOutBrowserAccount(limitedRequest(second), env, null, true)
+		for (const tab of [first, second])
+			await expect(
+				loadAccountDeviceSignInView({
+					env,
+					request: limitedRequest(tab),
+					error: null,
+				}),
+			).resolves.toMatchObject({ kind: 'none' })
+	},
+)
+
 test('sign-out covers the first tab even if its redirect ran before the second response arrived', async () => {
 	await clearApproveLimit()
 	const [left, right] = await Promise.all([
