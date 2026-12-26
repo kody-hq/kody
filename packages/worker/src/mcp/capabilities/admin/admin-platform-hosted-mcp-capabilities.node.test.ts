@@ -230,3 +230,42 @@ test('an invalid stored address cannot be presented as trusted', async () => {
 	expect(await getPublishedHostedMcpPreset(env.APP_DB, 'wix')).toBeNull()
 	expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(9)
 })
+
+test('a Worker without scope support cannot offer, edit or publish a limited listing', async () => {
+	const { ctx, env, sqlite } = createHarness()
+	const { entry } = await save.handler(draft, ctx)
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp SET oauth_scopes = 'tasks:read' WHERE name = ?",
+		)
+		.run(draft.name)
+	const edit = { ...draft, expectedRevision: entry.revision }
+	expect(
+		(await list.handler({}, ctx)).entries.map((item) => item.name),
+	).not.toContain(draft.name)
+	await expect(save.handler(edit, ctx)).rejects.toThrow(McpCallerError)
+	await expect(
+		save.handler({ ...edit, visibility: 'published' }, ctx),
+	).rejects.toThrow(McpCallerError)
+	sqlite
+		.prepare(
+			"UPDATE platform_hosted_mcp SET visibility = 'published' WHERE name = ?",
+		)
+		.run(draft.name)
+	expect(await getPublishedHostedMcpPreset(env.APP_DB, draft.name)).toBeNull()
+	expect(await listPublishedHostedMcpPresets(env.APP_DB)).toHaveLength(10)
+	await expect(
+		save.handler({ ...edit, label: 'Changed' }, ctx),
+	).rejects.toThrow(McpCallerError)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT visibility, revision, oauth_scopes FROM platform_hosted_mcp WHERE name = ?',
+			)
+			.get(draft.name),
+	).toEqual({
+		visibility: 'published',
+		revision: entry.revision,
+		oauth_scopes: 'tasks:read',
+	})
+})

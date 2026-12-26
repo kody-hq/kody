@@ -74,9 +74,15 @@ type Entry = z.infer<typeof hostedMcpEntrySchema>
 
 const columns = 'name, label, url, description, visibility, revision'
 
+// On rollback, never offer a newer listing through unrestricted discovery.
+// Apply the same condition in each write in case another Worker just edited it.
+const supportedListing = 'oauth_scopes IS NULL'
+
 export async function listHostedMcpEntries(db: D1Database) {
 	const { results } = await db
-		.prepare(`SELECT ${columns} FROM platform_hosted_mcp ORDER BY label`)
+		.prepare(
+			`SELECT ${columns} FROM platform_hosted_mcp WHERE ${supportedListing} ORDER BY label`,
+		)
 		.all<Entry>()
 	return results.map((row) => hostedMcpEntrySchema.parse(row))
 }
@@ -92,7 +98,7 @@ function publishedPreset(row: Entry | null): HostedMcpPreset | null {
 export async function listPublishedHostedMcpPresets(db: D1Database) {
 	const { results } = await db
 		.prepare(
-			`SELECT ${columns} FROM platform_hosted_mcp WHERE visibility = 'published' ORDER BY label`,
+			`SELECT ${columns} FROM platform_hosted_mcp WHERE visibility = 'published' AND ${supportedListing} ORDER BY label`,
 		)
 		.all<Entry>()
 	return results.map(publishedPreset).filter((preset) => preset !== null)
@@ -104,7 +110,7 @@ export async function getPublishedHostedMcpPreset(
 ) {
 	const row = await db
 		.prepare(
-			`SELECT ${columns} FROM platform_hosted_mcp WHERE visibility = 'published' AND name = ?`,
+			`SELECT ${columns} FROM platform_hosted_mcp WHERE visibility = 'published' AND name = ? AND ${supportedListing}`,
 		)
 		.bind(name)
 		.first<Entry>()
@@ -136,7 +142,7 @@ export async function saveHostedMcpEntry(
 		write = db
 			.prepare(
 				`UPDATE platform_hosted_mcp SET visibility = 'published', revision = revision + 1
-			 WHERE name = ? AND revision = ? AND visibility = 'draft'
+			 WHERE name = ? AND revision = ? AND visibility = 'draft' AND ${supportedListing}
 			   AND label = ? COLLATE BINARY AND url = ? AND description = ?
 			 RETURNING ${columns}`,
 			)
@@ -146,7 +152,7 @@ export async function saveHostedMcpEntry(
 			.prepare(
 				`UPDATE OR IGNORE platform_hosted_mcp
 			 SET label = ?, url = ?, description = ?, visibility = 'draft', revision = revision + 1
-			 WHERE name = ? AND revision = ? RETURNING ${columns}`,
+			 WHERE name = ? AND revision = ? AND ${supportedListing} RETURNING ${columns}`,
 			)
 			.bind(label, url, description, name, expectedRevision)
 	}

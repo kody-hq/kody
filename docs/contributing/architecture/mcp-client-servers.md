@@ -61,6 +61,12 @@ The migration seeds the ten existing listings. Subsequent updates are data
 changes. Both operator capabilities require a site admin and record an audit
 event.
 
+The directory migration also reserves `oauth_scopes` for the next release. This
+version can use only listings with a null value. On rollback it hides listings
+that require explicit scopes and refuses to edit or publish them. Hiding a
+listing leaves existing grants intact. Check saved connections at the provider
+before allowing users to reconnect on an older release.
+
 1. Call `adminPlatformHostedMcpList` to check existing names and endpoints. Use
    `adminPlatformHostedMcpSave` with a stable `name`, unique `label`, canonical
    public HTTPS `url`, a plain language `description` and `visibility: "draft"`.
