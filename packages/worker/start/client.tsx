@@ -40,6 +40,7 @@ function clearReloadFlagsAfterSuccessfulHydration(router: AnyRouter) {
 		router.state.matches.length > 0 &&
 		router.state.matches.every((match) => match.status === 'success')
 	) {
+		window.dispatchEvent(new Event('kody:client-booted'))
 		clearDeploySkewReloadFlag()
 		clearStaleRouteChunkReloadFlag()
 	}

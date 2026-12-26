@@ -92,7 +92,8 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 		exact: true,
 	})
 	await addPeople.fill('Wri')
-	await panel.getByRole('option', { name: 'Writers', exact: true }).click()
+	// The suggestion says it is a team, since a person can share the name.
+	await panel.getByRole('option', { name: /^Writers\s*Team$/ }).click()
 	await panel.getByRole('button', { name: 'Share', exact: true }).click()
 	const writers = panel.getByLabel('Access for Writers', { exact: true })
 	await expect(writers).toHaveValue('read')
