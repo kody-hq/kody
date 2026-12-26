@@ -15,26 +15,27 @@ export async function assembleMcpServerInstructionsForCaller(input: {
 	callerContext: McpCallerContext
 }): Promise<string> {
 	const userId = input.callerContext.user?.userId ?? null
-	const overlay =
+	const org = input.callerContext.request?.org
+	const slug = org?.slug?.trim()
+	const [overlay, kind] = await Promise.all([
 		userId !== null
-			? await getMcpUserServerInstructions(input.env.APP_DB, userId)
-			: null
+			? getMcpUserServerInstructions(input.env.APP_DB, userId)
+			: null,
+		org && slug ? readOrgKind(input.env.APP_DB, org.id) : null,
+	])
 	const base = buildMcpServerInstructions(overlay)
-	const request = input.callerContext.request
-	const slug = request?.org.slug?.trim()
-	if (!slug || !request) return base
-	let personal: boolean
+	if (!slug || !kind) return base
+	return `${base}
+
+${workspaceScopeAgentNote({ slug, kind })}`
+}
+
+async function readOrgKind(db: D1Database, orgId: string) {
 	try {
-		personal = await isPersonalOrg(input.env.APP_DB, request.org.id)
+		return (await isPersonalOrg(db, orgId)) ? 'personal' : 'team'
 	} catch (error) {
 		reportHandledError('assemble-mcp-server-instructions-org-kind-read', error)
 		// Kind unknown: omit the note rather than guessing team.
-		return base
+		return null
 	}
-	return `${base}
-
-${workspaceScopeAgentNote({
-	slug,
-	kind: personal ? 'personal' : 'team',
-})}`
 }

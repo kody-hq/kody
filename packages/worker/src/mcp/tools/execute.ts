@@ -349,17 +349,20 @@ function executeCodeMissingError(issue: { input: unknown }) {
 const executeCodeFieldDescription =
 	'Single ESM module string with imports/exports and a default export to execute. Imports may be arbitrary npm packages compatible with the Cloudflare Workers runtime; prefer packages over rewriting helpers.'
 
-export async function registerExecuteTool(agent: McpRegistrationAgent) {
-	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
+export async function registerExecuteTool(
+	agent: McpRegistrationAgent,
+	registrationContext: McpCallerContext = agent.getCallerContext(),
+) {
+	const icons = buildKodyToolIcons(registrationContext.baseUrl)
 	const featureFlags = await resolveCallerFeatureFlags(
 		agent.getEnv(),
-		agent.getCallerContext(),
+		registrationContext,
 	)
 	const executionContextsEnabled =
 		featureFlags[executionContextsFlagKey] === true
 	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
 		agent.getEnv(),
-		agent.getCallerContext(),
+		registrationContext,
 	)
 	agent.server.registerTool(
 		executeTool.name,
