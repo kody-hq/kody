@@ -20,6 +20,10 @@ import { usePageInvalidation } from '../page-invalidation.ts'
 import { useQueryClient } from '@tanstack/react-query'
 import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
 import { PendingPlatformSignIns } from './pending-platform-sign-ins.tsx'
+import {
+	forgetSubmission,
+	type SubmissionScope,
+} from '../platform-submissions.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState, useRef, useCallback, useMemo, type FormEvent } from 'react'
 import {
@@ -473,6 +477,15 @@ export function ConnectOauthRoute({
 		() => mounted.current && navigationScope.isActive(),
 		[navigationScope],
 	)
+	const savedAttempt = useRef<(SubmissionScope & { attemptId: string }) | null>(
+		null,
+	)
+	useExternalInstanceSync(() => {
+		const attempt = savedAttempt.current
+		if (currentStep !== 'success' || !attempt || !isFlowActive()) return
+		forgetSubmission(attempt, attempt.attemptId)
+		savedAttempt.current = null
+	}, [currentStep, isFlowActive])
 	const update = useCallback(
 		(next: Partial<OauthState>) => {
 			setState((previous) => ({ ...previous, ...next }))
@@ -843,6 +856,13 @@ export function ConnectOauthRoute({
 				}
 				persistConnectOauthOrgSlug(null)
 
+				if ('saved' in exchange && exchange.attemptId) {
+					savedAttempt.current = {
+						actorKey,
+						orgSlug: saveOrg,
+						attemptId: exchange.attemptId,
+					}
+				}
 				update({
 					accessTokenSaved: payload.accessTokenSaved === true,
 					refreshTokenSaved: payload.refreshTokenSaved === true,

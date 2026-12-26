@@ -102,7 +102,11 @@ export type ConnectOauthDevicePollResult =
 
 type OAuthExchangeResult =
 	| { ok: true; data: Record<string, unknown>; status: number }
-	| { ok: true; saved: ReturnType<typeof readSavedConnection> }
+	| {
+			ok: true
+			saved: ReturnType<typeof readSavedConnection>
+			attemptId?: string
+	  }
 	| { ok: false; status: number; error: string }
 
 type SaveOauthAppResult =
@@ -651,9 +655,13 @@ async function exchangeConnectOauthCode(
 				throw error
 			})
 			.finally(onSaveSettled)
-		if (attemptId && confirmation) forgetSubmission(confirmation, attemptId)
-		if (saved.ok === false) return saved
-		return { ok: true, saved: readSavedConnection(saved) }
+		if (saved.ok === false) {
+			if (attemptId && confirmation) forgetSubmission(confirmation, attemptId)
+			return saved
+		}
+		// The caller may have left while the host saved the grant. Only a
+		// callback that displays the result can acknowledge a successful save.
+		return { ok: true, saved: readSavedConnection(saved), attemptId }
 	}
 	const payload = (await exchangeOAuthToken({
 		data: {

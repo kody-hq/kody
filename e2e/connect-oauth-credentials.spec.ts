@@ -139,11 +139,15 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	expect(hydrationErrors).toEqual([])
 })
 
-for (const loseResponse of [false, true]) {
+for (const outcome of ['success', 'lost', 'navigated'] as const) {
 	test(
-		loseResponse
-			? 'a built-in save can be confirmed from Credentials after the callback loses the response'
-			: 'built-in sign-in finishes the code exchange on the host and keeps provider tokens out of the browser',
+		{
+			success:
+				'built-in sign-in finishes the code exchange on the host and keeps provider tokens out of the browser',
+			lost: 'a built-in save can be confirmed from Credentials after the callback loses the response',
+			navigated:
+				'a built-in save can be confirmed when the response arrives after in-app navigation',
+		}[outcome],
 		async ({ page, seedE2eUser, login }) => {
 			const id = crypto.randomUUID().slice(0, 8)
 			const slug = `planner-${id}`
@@ -183,6 +187,15 @@ for (const loseResponse of [false, true]) {
 				).toBeVisible()
 				let submissions = 0
 				let summary = ''
+				const credentials = `/@${user.username}/-/credentials?kind=oauth`
+				let markSaved!: () => void
+				const saved = new Promise<void>((resolve) => {
+					markSaved = resolve
+				})
+				let release!: () => void
+				const held = new Promise<void>((resolve) => {
+					release = resolve
+				})
 				await page.route('**/*', async (route) => {
 					const request = route.request()
 					if (
@@ -195,11 +208,31 @@ for (const loseResponse of [false, true]) {
 					submissions++
 					const response = await route.fetch()
 					summary = await response.text()
-					if (loseResponse) await route.abort('failed')
+					markSaved()
+					if (outcome === 'navigated') await held
+					if (outcome === 'lost') await route.abort('failed')
 					else await route.fulfill({ response })
 				})
 				await page.getByRole('button', { name: /^Continue to / }).click()
-				if (loseResponse) {
+				if (outcome === 'navigated') {
+					await saved
+					const finished = page.waitForEvent(
+						'requestfinished',
+						(request) => request.postData()?.includes('platformCode') === true,
+					)
+					try {
+						await page.evaluate(
+							(url) => window.history.pushState(null, '', url),
+							credentials,
+						)
+						await expect(
+							page.getByRole('row', { name: new RegExp(name) }),
+						).toBeVisible()
+					} finally {
+						release()
+					}
+					await finished
+				} else if (outcome === 'lost') {
 					await expect(
 						page.getByText(
 							'Connection interrupted. Check Credentials before starting another sign-in.',
@@ -225,12 +258,13 @@ for (const loseResponse of [false, true]) {
 					authorizations[0]?.searchParams.get('code_challenge_method'),
 				).toBe('S256')
 				expect(providerRequests).toHaveLength(0)
-				await page.goto(`/@${user.username}/-/credentials?kind=oauth`)
+				if (outcome !== 'navigated') await page.goto(credentials)
 				await expect(
 					page.getByRole('row', { name: new RegExp(name) }),
 				).toBeVisible()
 				const confirm = page.getByRole('button', { name: 'Check sign-in' })
-				if (loseResponse) {
+				if (outcome !== 'success') {
+					await expect(confirm).toBeVisible()
 					await confirm.click()
 					await expect(
 						page.getByText('Kody saved the sign-in for', { exact: false }),

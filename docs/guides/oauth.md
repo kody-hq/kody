@@ -227,11 +227,12 @@ server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
 If saving fails temporarily, keep the same page open so Kody can retry the
-approval. If Kody says the connection changed while you were signing in, reopen
-the connection and check its current settings before trying again. If Kody finds
-that the built-in app was disabled or unpublished before it could save your
-approval, that sign-in ends. Remove the unused approval in the provider's
-connected apps settings. Start a new sign-in when the app is available again.
+approval. If Kody says the connection changed, stop retrying that sign-in and
+check **Credentials**. Kody tries to clear that pending sign-in when it finds a
+built-in app disabled or unpublished. If cleanup fails and the app becomes
+available again before the code expires, another check can still save the
+approval. Remove any unused approval in the provider's connected apps settings
+before starting a new sign-in.
 
 A saved client secret stays with its OAuth app. Re-enter it to change the app's
 browser authorization, device authorization, or token URL, or to change the

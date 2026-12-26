@@ -282,14 +282,15 @@ export async function startIntegrationDeviceConnect(
 	})
 }
 
-// Bind device authorization to the grant settings, independent of display edits.
-// Include new registration settings by default. No secrets enter this digest.
+// Match devicePolicyColumns at commit. Include new settings by default, but
+// ignore presentation and response handling after sign-in. No secrets enter this digest.
 function deviceGrantPolicy(app: PlatformOauthApp) {
 	const {
 		label: _label,
 		description: _description,
 		logoKey: _logoKey,
 		logoContentType: _logoContentType,
+		authFailureDetection: _authFailureDetection,
 		registrationRevision: _revision,
 		updatedAt: _updatedAt,
 		...policy

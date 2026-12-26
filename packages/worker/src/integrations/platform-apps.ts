@@ -170,8 +170,8 @@ const platformAppColumns = [
 	'created_at',
 	'updated_at',
 ] as const satisfies ReadonlyArray<keyof PlatformOauthAppRow>
-// Include new settings by default. A display-only save rotates the registration
-// revision but cannot change where an approved device grant will be used.
+// Keep these exclusions in sync with deviceGrantPolicy. Display fields and
+// detection of expired credentials on later API calls do not affect approval.
 const devicePolicyColumns = platformAppColumns.filter(
 	(column) =>
 		![
@@ -179,6 +179,7 @@ const devicePolicyColumns = platformAppColumns.filter(
 			'description',
 			'logo_key',
 			'logo_content_type',
+			'auth_failure_detection_json',
 			'updated_at',
 			'registration_revision',
 		].includes(column),

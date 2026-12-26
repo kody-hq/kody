@@ -30,7 +30,10 @@ import {
 	upsertPlatformOauthApp,
 	getPlatformOauthAppClientSecret,
 } from './platform-apps.ts'
-import { readIntegrationConnectTarget } from './repo.ts'
+import {
+	getJoinedIntegrationByName,
+	readIntegrationConnectTarget,
+} from './repo.ts'
 import * as service from './service.ts'
 import {
 	deviceCompletionKey,
@@ -582,6 +585,64 @@ test.each([false, true])(
 	},
 )
 
+test.each([
+	['before poll', false],
+	['before poll', true],
+	['at commit', false],
+	['at commit', true],
+] as const)(
+	'device approval survives a new response failure rule %s (reconnect %s)',
+	async (timing, reconnect) => {
+		const { poll, save, changeAtCommit, snapshot, fetchImpl, db, connection } =
+			await approvedPlatformDevice(reconnect)
+		const edit = {
+			authFailureDetection: { json: { equals: { code: 403, ok: false } } },
+		}
+		if (timing === 'before poll') await save(edit)
+		else changeAtCommit(edit)
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(snapshot().connections).toMatchObject([
+			{ oauth_grant_version: reconnect ? 2 : 1 },
+		])
+		await expect(
+			getJoinedIntegrationByName({
+				db,
+				userId: connection.userId,
+				name: connection.name,
+			}),
+		).resolves.toMatchObject({ lane: 'platform', app: edit })
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
+test.each([false, true])(
+	'a disabled or unpublished app blocks the poll even if session cleanup fails (disabled %s)',
+	async (disable) => {
+		const { poll, input, save, snapshot, handle, fetchImpl } =
+			await approvedPlatformDevice()
+		const before = snapshot()
+		await save(disable ? { enabled: false } : { visibility: 'draft' })
+		vi.spyOn(input.env.OAUTH_KV, 'delete').mockRejectedValueOnce(
+			new Error('Session cleanup unavailable'),
+		)
+		await expect(poll()).resolves.toMatchObject({
+			status: 'invalid_session',
+			httpStatus: 409,
+		})
+		expect(snapshot()).toEqual(before)
+		expect(emit).not.toHaveBeenCalled()
+		expect(
+			(await loadDevicePendingSession(handle))?.approvedTokenPayload,
+		).toBeTruthy()
+		await save({ enabled: true, visibility: 'published' })
+		await expect(poll()).resolves.toMatchObject({ status: 'approved' })
+		expect(emit).toHaveBeenCalledTimes(1)
+		expect(fetchImpl).not.toHaveBeenCalled()
+	},
+)
+
 test.each([false, true])(
 	're-entering the same client secret at commit keeps a device approval (reconnect %s)',
 	async (reconnect) => {
@@ -789,7 +850,7 @@ test('a display edit cannot revive a device approval for a replaced grant', asyn
 test.each([
 	{ clientId: 'new-client' },
 	{ extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' } },
-	{ authFailureDetection: { json: { equals: { code: 403, ok: false } } } },
+	{ authFailureDetection: null, requiredHosts: ['new.example.org'] },
 	{ clientSecret: 'different-secret' },
 	{ provider: 'changed' },
 	{ tokenUrl: 'https://other.example.org/token' },

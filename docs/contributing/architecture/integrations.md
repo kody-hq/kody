@@ -122,9 +122,11 @@ in-app navigation or a lost response. Only an active callback updates its status
 or clears the browser's workspace selection.
 
 For up to one hour, **Check sign-in** can confirm a submitted save after a lost
-response. The original tab keeps the last ten pending attempts per person and
-workspace in session storage. Each entry contains a random ID, connection name,
-app slug and deadline. The grant transaction inserts a
+response or navigation away from the callback. A successful response clears the
+pending check only when the active callback displays the success screen. The
+original tab keeps the last ten pending attempts per person and workspace in
+session storage. Each entry contains a random ID, connection name, app slug and
+deadline. The grant transaction inserts a
 [receipt](../../../packages/worker/src/integrations/browser-completion.ts) in
 `oauth_authorization_code_claims` under a separate `browser-connect:` prefix.
 Its key binds the attempt, workspace, person, name and slug by digest. The
@@ -474,18 +476,23 @@ code, stores token ciphertext and saves the connection.
 - For a published device app, the host verifies the client secret on the same
   registration row it uses to check the approved settings. The
   [transaction](../../../packages/worker/src/integrations/repo.ts) compares all
-  stored settings including the encrypted secret, except the label, description,
-  logo, revision and update timestamp. Saving an identical secret under the same
-  slug keeps its ciphertext. Reordering keys in an equivalent settings map
-  preserves the stored JSON. Array order still matters. Display edits and these
-  equivalent saves leave the approval usable. If Kody cannot read or decrypt the
-  registration, poll the same session again before the code expires.
+  grant settings including the encrypted secret. The label, description, logo,
+  revision, update timestamp and response failure rule do not affect this check.
+  The rule applies to API responses after sign-in. Saving an identical secret
+  under the same slug keeps its ciphertext. Reordering keys in an equivalent
+  settings map preserves the stored JSON. Array order still matters. Display
+  edits and these equivalent saves leave the approval usable. If Kody cannot
+  read or decrypt the registration, poll the same session again before the code
+  expires.
 - If a poll or the grant transaction sees the app disabled or unpublished, Kody
-  first checks for a committed receipt. Without a prior commit, it discards that
-  approval. Restoring the app cannot resume the discarded session. A change that
-  starts and ends between checks may go unobserved. An incompatible registration
-  or changed credential also requires a fresh sign-in. Check for an unused
-  approval at the provider and remove it before starting again.
+  checks for a committed receipt. If none exists, it tries to delete the sealed
+  session from KV and returns `invalid_session`. If deletion fails, Kody logs
+  the error and returns the same status. Restoring the app before expiry can
+  then let a later poll save the cached approval if the grant settings, access
+  and original target still match. A change between checks can go unobserved. If
+  those approvals should lapse, let outstanding polls finish and device codes
+  expire before restoring the app. Check for an unused approval at the provider
+  and remove it before starting again.
   [Device sign-in tests](../../../packages/worker/src/integrations/connection-sign-in.node.test.ts)
   cover both creation and replacement.
 - New sessions use the `integration-device-session-v2:` KV prefix so a
