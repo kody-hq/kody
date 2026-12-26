@@ -1,3 +1,5 @@
+import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { listGrants, type GrantView } from '#worker/orgs/access-writes.ts'
 
 export type ListedOutsideCollaborator = {
@@ -35,40 +37,48 @@ export async function listOutsideCollaborators(
 	}
 
 	const userIds = [...byUser.keys()]
-	const members = await db
-		.prepare(
-			`SELECT user_id FROM org_memberships
-			 WHERE org_id = ?
-			   AND deleted_at IS NULL
-			   AND user_id IN (${userIds.map(() => '?').join(', ')})`,
-		)
-		.bind(orgId, ...userIds)
-		.all<{ user_id: string }>()
-	const memberIds = new Set((members.results ?? []).map((row) => row.user_id))
+	// D1 binds at most 100 parameters per statement; one here is the org id.
+	const members = await allInChunks<{ user_id: string }, string>(
+		db,
+		userIds,
+		maxD1BoundParameters - 1,
+		(chunk) =>
+			db
+				.prepare(
+					`SELECT user_id FROM org_memberships
+					 WHERE org_id = ?
+					   AND deleted_at IS NULL
+					   AND user_id IN (${chunk.map(() => '?').join(', ')})`,
+				)
+				.bind(orgId, ...chunk),
+	)
+	const memberIds = new Set(members.map((row) => row.user_id))
 
 	const collaboratorIds = userIds.filter((id) => !memberIds.has(id))
 	if (collaboratorIds.length === 0) return []
 
-	const people = await db
-		.prepare(
-			`SELECT stable_user_id AS user_id,
-			        username,
-			        display_name,
-			        avatar_key
-			 FROM users
-			 WHERE deleted_at IS NULL
-			   AND stable_user_id IN (${collaboratorIds.map(() => '?').join(', ')})`,
-		)
-		.bind(...collaboratorIds)
-		.all<{
+	const people = await allInChunks<
+		{
 			user_id: string
 			username: string | null
 			display_name: string | null
 			avatar_key: string | null
-		}>()
-	const identity = new Map(
-		(people.results ?? []).map((row) => [row.user_id, row]),
+		},
+		string
+	>(db, collaboratorIds, maxD1BoundParameters, (chunk) =>
+		db
+			.prepare(
+				`SELECT stable_user_id AS user_id,
+				        username,
+				        display_name,
+				        avatar_key
+				 FROM users
+				 WHERE deleted_at IS NULL
+				   AND stable_user_id IN (${chunk.map(() => '?').join(', ')})`,
+			)
+			.bind(...chunk),
 	)
+	const identity = new Map(people.map((row) => [row.user_id, row]))
 
 	return collaboratorIds
 		.map((userId) => {
