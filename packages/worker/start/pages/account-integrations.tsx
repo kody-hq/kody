@@ -35,7 +35,8 @@ import { useCallback, useState, useRef, useMemo } from 'react'
 import { useUndoableAction } from '../components/use-undoable-action.ts'
 import { UndoToast } from '../components/undo-toast.tsx'
 import {
-	AccountManagementMessage,
+	AccountManagementStatusToast,
+	useStatusMessage,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
@@ -129,7 +130,7 @@ export function AccountIntegrationsPage({
 	)
 	const [usageSavingName, setUsageSavingName] = useState<string | null>(null)
 	const [approvalSubmitting, setApprovalSubmitting] = useState(false)
-	const [message, setMessage] = useState<string | null>(null)
+	const { status, setMessage, setErrorMessage } = useStatusMessage()
 
 	const router = useRouter()
 	const navigate = (href: string) =>
@@ -212,6 +213,7 @@ export function AccountIntegrationsPage({
 	async function submitUsage(connection: AccountIntegrationListItem) {
 		if (usageSavingName) return
 		const isCurrent = capture()
+		setMessage(null)
 		const draft = usageDraftFor(connection)
 		setUsageSavingName(connection.name)
 		try {
@@ -240,7 +242,7 @@ export function AccountIntegrationsPage({
 			setMessage(`Updated usage for ${connectionLabel(connection)}.`)
 		} catch (error) {
 			if (!isCurrent()) return
-			setMessage(
+			setErrorMessage(
 				error instanceof Error
 					? error.message
 					: 'Unable to update integration usage.',
@@ -253,6 +255,7 @@ export function AccountIntegrationsPage({
 	async function submitApproval() {
 		if (!approval || approvalSubmitting) return
 		const isCurrent = capture()
+		setMessage(null)
 		setApprovalSubmitting(true)
 		try {
 			await mutation.mutateAsync({
@@ -274,7 +277,7 @@ export function AccountIntegrationsPage({
 			navigate(relocateAccountHref('/account/integrations', currentHref))
 		} catch (error) {
 			if (!isCurrent()) return
-			setMessage(
+			setErrorMessage(
 				error instanceof Error
 					? error.message
 					: 'Unable to approve that package.',
@@ -289,6 +292,7 @@ export function AccountIntegrationsPage({
 		accountLabel?: string | null
 	}) {
 		const isCurrent = capture()
+		setMessage(null)
 		let decide!: (commit: boolean) => void
 		const decision = new Promise<boolean>((resolve) => {
 			decide = resolve
@@ -319,7 +323,7 @@ export function AccountIntegrationsPage({
 				} catch (error) {
 					if (!isCurrent()) return
 					setHoldingOptimisticRemoval(false)
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to disconnect that account.',
@@ -337,6 +341,7 @@ export function AccountIntegrationsPage({
 
 	async function startDeleteApp(app: AccountOauthAppListItem) {
 		const isCurrent = capture()
+		setMessage(null)
 		const title = oauthAppTitle(app)
 		const connectionCount = app.connections.length
 		let decide!: (commit: boolean) => void
@@ -370,7 +375,7 @@ export function AccountIntegrationsPage({
 				} catch (error) {
 					if (!isCurrent()) return
 					setHoldingOptimisticRemoval(false)
-					setMessage(
+					setErrorMessage(
 						error instanceof Error
 							? error.message
 							: 'Unable to delete that integration.',
@@ -473,11 +478,12 @@ export function AccountIntegrationsPage({
 				}
 			/>
 
-			{message ? (
-				<AccountManagementMessage tone="info">
-					{message}
-				</AccountManagementMessage>
-			) : null}
+			<AccountManagementStatusToast
+				tone={status?.tone}
+				onDismiss={() => setMessage(null)}
+			>
+				{status?.text}
+			</AccountManagementStatusToast>
 
 			{approval
 				? renderApprovalCard({

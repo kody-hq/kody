@@ -2,7 +2,10 @@ import { expect, test } from 'vitest'
 import { createRouter, createMemoryHistory } from '@tanstack/react-router'
 import { QueryClient } from '@tanstack/react-query'
 import { routeTree } from './routeTree.gen.ts'
-import { anonymousDocumentCachePolicy } from './document-cache-policy.ts'
+import {
+	anonymousDocumentCachePolicy,
+	anonymousDocumentStaleWindow,
+} from './document-cache-policy.ts'
 import { documentCache } from './document-cache.ts'
 const router = createRouter({
 	origin: 'https://kody.test',
@@ -60,4 +63,44 @@ test('native routes explicitly own anonymous cache eligibility and visibility TT
 		'/docs/nested/unknown',
 	])
 		expect(policy(path)).toBeUndefined()
+})
+test('pages whose content follows a moderation or visibility decision stay out of the stale window', () => {
+	const staleWindow = (path: string) =>
+		anonymousDocumentStaleWindow(router, path)
+	// Content that ships with the deploy: copy, docs, blog, auth entry pages.
+	for (const path of [
+		'/',
+		'/pricing',
+		'/for/business',
+		'/with/claude',
+		'/use-cases/mcp-gateway',
+		'/blog',
+		'/docs/connect',
+		'/docs/secrets',
+		'/llms.txt',
+		'/docs/llms.txt',
+		'/login',
+		'/signup',
+	])
+		expect({ path, staleWindow: staleWindow(path) }).toEqual({
+			path,
+			staleWindow: true,
+		})
+	for (const path of [
+		// A marketing page that lists what members published: a delisted
+		// listing leaves it within the fresh minute.
+		'/community',
+		// Visibility-gated pages never had a stale window.
+		'/community/id',
+		'/community/id/files/src',
+		'/@alice',
+		'/@alice/tool',
+		// Not shared at all.
+		'/account',
+		'/verify-email',
+	])
+		expect({ path, staleWindow: staleWindow(path) }).toEqual({
+			path,
+			staleWindow: false,
+		})
 })

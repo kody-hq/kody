@@ -441,13 +441,16 @@ export type WorkspaceSwitchTarget = {
 	rest?: string
 }
 
+/**
+ * Signup organization first, then the others in the order given: the server
+ * lists them in the person's saved tile order.
+ */
 export function orderOrganizations<T extends OrganizationSummary>(
 	orgs: ReadonlyArray<T>,
 ) {
-	return [...orgs].sort((left, right) => {
-		if (left.personal !== right.personal) return left.personal ? -1 : 1
-		return left.slug.localeCompare(right.slug)
-	})
+	return [...orgs].sort(
+		(left, right) => Number(right.personal) - Number(left.personal),
+	)
 }
 
 /**

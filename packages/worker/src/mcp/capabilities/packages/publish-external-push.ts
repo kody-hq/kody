@@ -263,13 +263,18 @@ function throwIfExternalPublishResourceLimit(
 	error: unknown,
 	step: RepoCheckStep | null = null,
 	offloadedBuild = false,
+	lastObservedStep: string | null = null,
 ): never | void {
 	if (isMcpCallerError(error)) throw error
 	if (isDurableObjectIsolateResourceLimitResetError(error)) {
 		throw new McpCallerError(
 			isPublishUserComputeLimitFailure(error)
 				? getErrorMessage(error)
-				: externalPublishResourceLimitMessage(step, offloadedBuild),
+				: externalPublishResourceLimitMessage(
+						step,
+						offloadedBuild,
+						lastObservedStep,
+					),
 			{ cause: error },
 		)
 	}
@@ -1884,9 +1889,15 @@ async function runExternalPublishAttempt(input: {
 						error,
 						step,
 						input.uploadedBuild != null,
+						phase || null,
 					)
 				}
-				throwIfExternalPublishResourceLimit(error)
+				throwIfExternalPublishResourceLimit(
+					error,
+					null,
+					input.uploadedBuild != null,
+					phase || null,
+				)
 			} catch (limitOrCallerError) {
 				if (!input.durableReentry) throw limitOrCallerError
 				throw failureDuringPublishPhase(limitOrCallerError, phase)

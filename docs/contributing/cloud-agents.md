@@ -261,13 +261,14 @@ commented Cloudflare always-pass test values in `.env.example` are enough.
 
 ## Local Kody execute (CLI)
 
-Prefer `npx @kodycodes/cli execute` over hosted MCP `execute` for one-off
+Prefer `pnpm dlx @kodycodes/cli execute` over hosted MCP `execute` for one-off
 modules and smoke tests, including static `kody:@...` imports. The workspace CLI
-builds `dist/bin.js` during `pnpm install`; use `npx @kodycodes/cli@latest` for
-the published build against production. Credentials: `cliCredentialBootstrap` or
-`kody login`; Cloud Agents without login may put a scoped `KODY_API_TOKEN` in
-environment secrets (never the prompt). Mint with `tokenCreate` only as a last
-resort. See [local CLI execute](../guides/local-execute.md),
+builds `dist/bin.js` during `pnpm install`; use `pnpm dlx @kodycodes/cli@latest`
+for the published build against production. Credentials:
+`cliCredentialBootstrap` or `kody login`; Cloud Agents without login may put a
+scoped `KODY_API_TOKEN` in environment secrets (never the prompt). Mint with
+`tokenCreate` only as a last resort. See
+[local CLI execute](../guides/local-execute.md),
 [prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md),
 [Open API](../guides/open-api.md).
 
@@ -308,7 +309,7 @@ browser device approval), then pass the host with `--api-url` or the exported
 pnpm run control-kody api --origin https://kody-pr-<n>.kody-a99.workers.dev \
   --operation cliCredentialBootstrap --json
 export KODY_API_URL=https://kody-pr-<n>-api.kody-a99.workers.dev
-npx @kodycodes/cli auth bootstrap --code 'kody_bc_…' --lifetime short
+pnpm dlx @kodycodes/cli auth bootstrap --code 'kody_bc_…' --lifetime short
 ```
 
 `control-kody execute --origin <preview>` is different: it calls the preview's

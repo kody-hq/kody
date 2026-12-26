@@ -3,12 +3,7 @@ import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { readApiResult } from '../tools/control-kody/mcp-tool-result.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import {
-	clearBrowserSession,
-	expect,
-	test,
-	waitForClientHydration,
-} from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 // Plays the phone: the app's user agent, and the bridge that
 // packages/mobile/www/kody-mobile.js puts on the page.
@@ -158,6 +153,7 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 	// Unfinished posts survive the trip to the list and back.
 	await row.click()
 	await expect(message).toHaveValue('Half a thought')
+	await expect(page.locator('#' + id)).toBeVisible()
 
 	// What the app sends for a tapped notification.
 	const handled = await page.evaluate(
@@ -190,7 +186,10 @@ test('the phone app opens on chats, turns on notifications, follows a tapped one
 		page.getByRole('heading', { name: /available in the app/ }),
 	).toBeVisible()
 
-	await clearBrowserSession(page)
+	// Leave first: a request still running on /pricing would come back signed out
+	// and reload that page, cancelling the visit to /login.
+	await page.goto('about:blank')
+	await page.context().clearCookies()
 	await page.goto('/login')
 	await waitForClientHydration(page)
 	await expect

@@ -33,7 +33,7 @@ test('D1 returns the exact preview written by a rename and preserves the connect
 			"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES ('review','review',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
 		)
 		.run()
-	await upsertPlatformOauthApp({
+	const original = await upsertPlatformOauthApp({
 		...context,
 		app: { ...app, clientSecret: 'fake-secret' },
 	})
@@ -50,6 +50,9 @@ test('D1 returns the exact preview written by a rename and preserves the connect
 		edit: { ...app, preview, label: 'Mail' },
 	})
 	expect(saved).toMatchObject({ slug: newSlug, preview, label: 'Mail' })
+	expect(original.registrationRevision).toBeTruthy()
+	expect(saved.registrationRevision).toBeTruthy()
+	expect(saved.registrationRevision).not.toBe(original.registrationRevision)
 	expect(await getPlatformOauthAppBySlug({ db, slug: app.slug })).toBeNull()
 	expect(await getPlatformOauthAppBySlug({ db, slug: newSlug })).toEqual(saved)
 	expect(

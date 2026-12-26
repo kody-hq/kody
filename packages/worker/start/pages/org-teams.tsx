@@ -32,7 +32,6 @@ import { renderIcon } from '../components/icon.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
@@ -40,6 +39,16 @@ import {
 } from './account-management-components.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
 import { Input } from '../components/input.tsx'
+import { toast } from '#client/toast.ts'
+
+const statusToastId = 'org-teams-status'
+
+// A toast floats over the page, so a status never shifts the team cards.
+function showStatus(text: string, tone: 'info' | 'error') {
+	if (!text) toast.dismiss(statusToastId)
+	else if (tone === 'error') toast.error(text, { id: statusToastId })
+	else toast.success(text, { id: statusToastId })
+}
 
 function memberLabel(member: {
 	displayName: string | null
@@ -83,10 +92,6 @@ function OrgTeamsContent({
 		addMutation.isPending ||
 		removeMutation.isPending
 	const capture = useSubmitterScope()
-	const [message, setMessage] = useState<{
-		text: string
-		tone: 'info' | 'error'
-	} | null>(null)
 	const [createSlug, setCreateSlug] = useState(''),
 		[createName, setCreateName] = useState(''),
 		[createDescription, setCreateDescription] = useState('')
@@ -105,19 +110,18 @@ function OrgTeamsContent({
 		done?: (result: T) => void,
 	) {
 		const active = capture()
-		setMessage(null)
+		showStatus('', 'info')
 		try {
 			const result = await perform()
 			if (!active()) return
 			done?.(result)
-			setMessage({ text: success, tone: 'info' })
+			showStatus(success, 'info')
 		} catch (error) {
 			if (active())
-				setMessage({
-					text:
-						error instanceof Error ? error.message : 'Unable to save changes.',
-					tone: 'error',
-				})
+				showStatus(
+					error instanceof Error ? error.message : 'Unable to save changes.',
+					'error',
+				)
 		}
 	}
 
@@ -132,11 +136,6 @@ function OrgTeamsContent({
 				description="Groups inside this organization for package grants and shared work."
 				currentHref={routes.orgTeams.href(args)}
 			/>
-			{message ? (
-				<AccountManagementMessage tone={message.tone}>
-					{message.text}
-				</AccountManagementMessage>
-			) : null}
 			<AccountManagementPanel title="Teams" ariaLabel="Organization teams">
 				{data.teams.length === 0 ? (
 					<p css={mutedCopyCss} data-testid="org-teams-empty">
@@ -309,7 +308,7 @@ function OrgTeamsContent({
 										<OrgTeamInviteLinks
 											team={team}
 											orgSlug={data.org.slug}
-											onMessage={(text, tone) => setMessage({ text, tone })}
+											onMessage={showStatus}
 										/>
 									) : null}
 								</li>

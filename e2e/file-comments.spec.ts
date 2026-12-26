@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { build } from 'esbuild'
 import { peleAsset } from './pele-asset.ts'
@@ -17,12 +17,12 @@ const self={id:'jane',personId:'jane',name:'jane',kind:'person',profileId:null,r
 const blocks=['Confirm the launch date with Kent.','Review the invitation before sending.'].map((text,i)=>({id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),kind:'paragraph',text}));const content=JSON.stringify({version:1,blocks});const doc=createCollaborativeDocument(content,'application/vnd.kody.page+json');const room={doc,awareness:new Awareness(doc),subscribeToAgentEdits:()=>()=>{},getSnapshot:()=>({snapshot:{actor:self,revisionId:'revision'}})};
 const initialThreads=blocks.map((block,i)=>({id:'thread-'+i,fileId:'file',anchor:{kind:'block',blockId:block.id,quote:block.text},anchorVersion:1,revisionId:'revision',createdAt:'2026-11-06T00:00:00Z',createdBy:kent,resolvedAt:i?'2026-11-06T01:00:00Z':null,resolvedBy:i?self:null,version:0,outdated:false}));
 const initialComments=initialThreads.map((thread,i)=>({id:'comment-'+i,threadId:thread.id,body:i?'Invitation reviewed.':'Please check the date, @jane.',author:i?self:kent,createdAt:thread.createdAt,editedAt:null,deletedAt:null,version:0}));
-function App(){const [people,setPeople]=useState([self,kent]);window.updateCandidates=(keys)=>setPeople(keys.map(index=>[self,kent][index]));const root=useRef(null),fail=useRef(false);const[threads,setThreads]=useState(initialThreads),[comments,setComments]=useState(initialComments),[open,setOpen]=useState(false),[active,setActive]=useState(null),[composing,setComposing]=useState(false),[anchor,setAnchor]=useState({kind:'file'}),[error,setError]=useState(''),[notifications,setNotifications]=useState([{id:'notice',threadId:'thread-0',read:false}]);
+function App(){const [people,setPeople]=useState([self,kent]);window.updateCandidates=(keys)=>setPeople(keys.map(index=>[self,kent][index]));const root=useRef(null),fail=useRef(false),queue=useRef(false);const[threads,setThreads]=useState(initialThreads),[comments,setComments]=useState(initialComments),[open,setOpen]=useState(false),[active,setActive]=useState(null),[composing,setComposing]=useState(false),[anchor,setAnchor]=useState({kind:'file'}),[error,setError]=useState(''),[notifications,setNotifications]=useState([{id:'notice',threadId:'thread-0',read:false}]);
 function select(thread){setActive(thread.id);setAnchor(thread.anchor);setComposing(false);setOpen(true);setNotifications([])}
 function start(value){setAnchor(value);setActive(null);setComposing(true);setOpen(true)}
 function close(){setOpen(false);setActive(null);setComposing(false);requestAnimationFrame(()=>root.current?.querySelector('[aria-label="Page content"]')?.focus({preventScroll:true}))}
-async function run(command){setError('');await new Promise(resolve=>setTimeout(resolve,30));if(fail.current){fail.current=false;setError('Connection lost. Try again.');return false}const now=new Date().toISOString();if(command.kind==='create'){setThreads(all=>[...all,{...initialThreads[0],id:command.threadId,anchor:command.anchor,createdBy:self,createdAt:now}]);setComments(all=>[...all,{...initialComments[0],id:command.commentId,threadId:command.threadId,body:command.body,author:self,createdAt:now}])}else if(command.kind==='reply'){setComments(all=>[...all,{...initialComments[0],id:command.commentId,threadId:command.threadId,body:command.body,author:self,createdAt:now}])}else if(command.kind==='resolve'){setThreads(all=>all.map(thread=>thread.id===command.threadId?{...thread,version:thread.version+1,resolvedAt:command.resolved?now:null,resolvedBy:command.resolved?self:null}:thread))}else if(command.kind==='edit'){setComments(all=>all.map(comment=>comment.id===command.commentId?{...comment,version:comment.version+1,body:command.body,editedAt:now}:comment))}else if(command.kind==='remove'){setComments(all=>all.map(comment=>comment.id===command.commentId?{...comment,body:'',deletedAt:now,version:comment.version+1}:comment))}return true}
-return <><header><output aria-label="Comment anchor">{anchor.kind}</output><button onClick={()=>setOpen(true)}>Comments</button><button onClick={()=>{fail.current=true}}>Fail next save</button></header><main style={{display:'grid',gridTemplateColumns:open?'minmax(0,1fr) 300px':'minmax(0,1fr)',gap:24,padding:32}}><div ref={root}><h1>Launch</h1><WorkspacePageEditor content={content} onChange={()=>{}} collaboration={room} files={[]} renderFile={()=>null} threads={threads} activeThreadId={open?active:null} draftAnchor={composing?anchor:undefined} onSelectThread={select} onComment={start}/></div>{open&&<FileComments threads={threads} comments={comments} actor={self} actors={people} canComment={true} manage={true} notifications={notifications} activeId={active} composing={composing} anchor={anchor} draftScope="test.comment-draft" onSelect={select} onCreated={(id,value)=>{setActive(id);setAnchor(value);setComposing(false)}} onBack={()=>{setActive(null);setComposing(false)}} onClose={close} onNew={()=>start({kind:'file'})} run={run} commandError={error} documentRoot={root} moreThreads={false} moreComments={false} loadThreads={async()=>{}} loadComments={async()=>{}}/>}</main></>};createRoot(document.getElementById('root')).render(<App/>);
+async function run(command){setError('');await new Promise(resolve=>setTimeout(resolve,30));if(fail.current){fail.current=false;setError('Connection lost. Try again.');return false}if(queue.current){queue.current=false;return true}const now=new Date().toISOString();if(command.kind==='create'){setThreads(all=>[...all,{...initialThreads[0],id:command.threadId,anchor:command.anchor,createdBy:self,createdAt:now}]);setComments(all=>[...all,{...initialComments[0],id:command.commentId,threadId:command.threadId,body:command.body,author:self,createdAt:now}])}else if(command.kind==='reply'){setComments(all=>[...all,{...initialComments[0],id:command.commentId,threadId:command.threadId,body:command.body,author:self,createdAt:now}])}else if(command.kind==='resolve'){setThreads(all=>all.map(thread=>thread.id===command.threadId?{...thread,version:thread.version+1,resolvedAt:command.resolved?now:null,resolvedBy:command.resolved?self:null}:thread))}else if(command.kind==='edit'){setComments(all=>all.map(comment=>comment.id===command.commentId?{...comment,version:comment.version+1,body:command.body,editedAt:now}:comment))}else if(command.kind==='remove'){setComments(all=>all.map(comment=>comment.id===command.commentId?{...comment,body:'',deletedAt:now,version:comment.version+1}:comment))}return true}
+return <><header><output aria-label="Comment anchor">{anchor.kind}</output><button onClick={()=>setOpen(true)}>Comments</button><button onClick={()=>{fail.current=true}}>Fail next save</button><button onClick={()=>{queue.current=true}}>Queue next save</button></header><main style={{display:'grid',gridTemplateColumns:open?'minmax(0,1fr) 300px':'minmax(0,1fr)',gap:24,padding:32}}><div ref={root}><h1>Launch</h1><WorkspacePageEditor content={content} onChange={()=>{}} collaboration={room} files={[]} renderFile={()=>null} threads={threads} activeThreadId={open?active:null} draftAnchor={composing?anchor:undefined} onSelectThread={select} onComment={start}/></div>{open&&<FileComments threads={threads} comments={comments} actor={self} actors={people} canComment={true} manage={true} notifications={notifications} activeId={active} composing={composing} anchor={anchor} draftScope="test.comment-draft" onSelect={select} onCreated={(id,value)=>{setActive(id);setAnchor(value);setComposing(false)}} onBack={()=>{setActive(null);setComposing(false)}} onClose={close} onNew={()=>start({kind:'file'})} run={run} commandError={error} documentRoot={root} moreThreads={false} moreComments={false} loadThreads={async()=>{}} loadComments={async()=>{}}/>}</main></>};createRoot(document.getElementById('root')).render(<App/>);
 `,
 		},
 		bundle: true,
@@ -37,7 +37,8 @@ return <><header><output aria-label="Comment anchor">{anchor.kind}</output><butt
 	})
 	script = result.outputFiles[0]!.text
 })
-test.beforeEach(async ({ page }) => {
+test.beforeEach(({ page }) => serveFixture(page))
+async function serveFixture(page: Page) {
 	await page.route('https://comments.test/**', (route) =>
 		route.fulfill(
 			new URL(route.request().url()).pathname === '/app.js'
@@ -48,7 +49,7 @@ test.beforeEach(async ({ page }) => {
 					},
 		),
 	)
-})
+}
 
 test('selection creates a real Yjs text anchor, focuses the composer, and preserves document focus when reopening a thread', async ({
 	page,
@@ -126,6 +127,39 @@ test('selection creates a real Yjs text anchor, focuses the composer, and preser
 	expect(errors).toEqual([])
 })
 
+test('a text comment highlight stays on its words while typing earlier in the page', async ({
+	page,
+}) => {
+	await page.goto('https://comments.test/')
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.focus()
+	await editor.press('Home')
+	for (let step = 0; step < 8; step++) await editor.press('ArrowRight')
+	for (let step = 0; step < 3; step++) await editor.press('Shift+ArrowRight')
+	await page
+		.getByRole('button', { name: 'Comment on selection', exact: true })
+		.click()
+	const composer = page.getByRole('textbox', {
+		name: 'New comment',
+		exact: true,
+	})
+	await composer.fill('Which launch?')
+	await composer.press('ControlOrMeta+Enter')
+	await expect(
+		page.getByRole('textbox', { name: 'Reply to discussion' }),
+	).toBeFocused()
+	const highlight = editor.locator('span[data-comment-thread]')
+	await expect(highlight).toHaveText('the')
+	await page
+		.getByRole('button', { name: 'Close comments', exact: true })
+		.click()
+	await expect(editor).toBeFocused()
+	await editor.press('Home')
+	await editor.pressSequentially('Hi ')
+	await expect(editor).toContainText('Hi Confirm the launch date')
+	await expect(highlight).toHaveText('the')
+})
+
 test('mentions, retry drafts, reply, resolve, undo, and filters work with the keyboard', async ({
 	page,
 }) => {
@@ -192,6 +226,45 @@ test('mentions, retry drafts, reply, resolve, undo, and filters work with the ke
 	await expect(
 		page.getByText('Invitation reviewed.', { exact: true }),
 	).toBeVisible()
+})
+
+test('Escape while editing a comment ends the edit and keeps the panel open', async ({
+	page,
+}) => {
+	await page.goto('https://comments.test/')
+	await page.getByRole('button', { name: 'Comments', exact: true }).click()
+	await page.getByRole('combobox', { name: 'Filter discussions' }).click()
+	await page.getByRole('option', { name: 'Resolved', exact: true }).click()
+	await page
+		.getByRole('button', { name: 'Open discussion by kent', exact: true })
+		.click()
+	const actions = page.getByRole('button', {
+		name: 'Actions for comment by jane',
+		exact: true,
+	})
+	const editItem = page.getByRole('menuitem', { name: 'Edit', exact: true })
+	const edit = page.getByRole('textbox', { name: 'Edit comment', exact: true })
+	await actions.click()
+	await editItem.click()
+	await edit.fill('Half an edit, @')
+	// The first Escape closes the mention list, the second ends the edit.
+	await expect(page.getByRole('listbox')).toBeVisible()
+	await edit.press('Escape')
+	await expect(page.getByRole('listbox')).toHaveCount(0)
+	await expect(edit).toBeFocused()
+	await edit.press('Escape')
+	await expect(edit).toHaveCount(0)
+	await expect(
+		page.getByRole('complementary', { name: 'File comments' }),
+	).toBeVisible()
+	await expect(
+		page.getByText('Invitation reviewed.', { exact: true }),
+	).toBeVisible()
+	// Unlike Cancel, Escape keeps what was typed.
+	await actions.click()
+	await editItem.click()
+	await expect(edit).toHaveValue('Half an edit, @')
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 })
 
 test('failed edits stay editable and explicit cancel discards the edit draft', async ({
@@ -344,4 +417,93 @@ test('the block picker searches descriptions and inserts the highlighted block w
 	await expect(
 		page.locator('[aria-label="Page content"] [data-kind="code"]'),
 	).toHaveCount(1)
+})
+
+test('a thread on a touch screen lines up, hides the keyboard hint, and does not read an email address as a mention', async ({
+	browser,
+	page: desktop,
+}) => {
+	const hint = /^(⌘|Ctrl).*(Enter|↵)$/
+	const open = async (page: Page) => {
+		await page.goto('https://comments.test/')
+		await page.getByRole('button', { name: 'Comments', exact: true }).click()
+		await page
+			.getByRole('button', {
+				name: 'Open discussion by kent, unread',
+				exact: true,
+			})
+			.click()
+	}
+	await open(desktop)
+	await expect(desktop.getByText(hint)).toBeVisible()
+	const context = await browser.newContext({
+		viewport: { width: 390, height: 780 },
+		hasTouch: true,
+		isMobile: true,
+	})
+	const page = await context.newPage()
+	await serveFixture(page)
+	await open(page)
+	const reply = page.getByRole('textbox', {
+		name: 'Reply to discussion',
+		exact: true,
+	})
+	await reply.fill('Write to kent@example.com, or ask @kent.')
+	await page.getByRole('button', { name: 'Send reply', exact: true }).click()
+	const sent = page.getByRole('article', { name: 'Comment by jane' })
+	await expect(sent.getByText('@kent', { exact: true })).toBeVisible()
+	await expect(sent.getByText('@example', { exact: true })).toHaveCount(0)
+	await expect(page.getByText(hint)).toBeHidden()
+	const first = page.getByRole('article', { name: 'Comment by kent' })
+	const middle = async (target: ReturnType<Page['locator']>) => {
+		const box = (await target.boundingBox())!
+		return box.y + box.height / 2
+	}
+	expect(
+		Math.abs(
+			(await middle(first.locator('strong'))) -
+				(await middle(first.locator('span[title="kent"]'))),
+		),
+	).toBeLessThanOrEqual(2)
+	await context.close()
+})
+
+test('the resolved notice waits for a real resolve and then goes away by itself', async ({
+	page,
+}) => {
+	await page.clock.install()
+	await page.goto('https://comments.test/')
+	await page.getByRole('button', { name: 'Comments', exact: true }).click()
+	const thread = page.getByRole('button', {
+		name: 'Open discussion by kent, unread',
+		exact: true,
+	})
+	const resolve = page.getByRole('button', {
+		name: 'Resolve discussion',
+		exact: true,
+	})
+	const notice = page
+		.getByRole('status')
+		.filter({ hasText: 'Discussion resolved' })
+	// Offline the change is accepted into a queue and nothing is resolved yet.
+	await thread.click()
+	await page.getByRole('button', { name: 'Queue next save' }).click()
+	await resolve.click()
+	await expect(resolve).toHaveCount(0)
+	await expect(
+		thread.or(
+			page.getByRole('button', {
+				name: 'Open discussion by kent',
+				exact: true,
+			}),
+		),
+	).toBeVisible()
+	await expect(notice).toHaveCount(0)
+	await page.getByRole('button', { name: /^Open discussion by kent/ }).click()
+	await resolve.click()
+	await expect(notice).toBeVisible()
+	await expect(notice.getByRole('button', { name: 'Undo' })).toBeVisible()
+	await page.mouse.move(0, 0)
+	await page.clock.fastForward(9000)
+	await expect(notice).toHaveCount(0)
 })

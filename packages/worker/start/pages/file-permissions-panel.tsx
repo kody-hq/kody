@@ -10,6 +10,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import { disclosureCss as sharedDisclosureCss } from '#universal/styles/style-primitives.ts'
 import {
 	assetCacheControls,
 	defaultFileAssetSettings,
@@ -62,11 +63,21 @@ const groupCss: CSSObject = {
 	borderTop: `1px solid ${colors.borderSubtle}`,
 	paddingTop: spacing.md,
 }
+/**
+ * The shared disclosure look with its muted tone. The `details` stay raw so
+ * their long bodies keep their place in this file.
+ */
 const disclosureCss: CSSObject = {
+	...sharedDisclosureCss,
 	fontSize: typography.fontSize.sm,
-	'& > summary': { cursor: 'pointer' },
-	'&[open] > summary': { marginBottom: spacing.sm },
+	'& > summary': {
+		...sharedDisclosureCss['& > summary'],
+		color: colors.textMuted,
+		fontSize: typography.fontSize.sm,
+	},
 }
+/** Links inside the panel's muted notes: the app link colour, not the browser's. */
+const inlineLinkCss = { color: colors.primaryText }
 /** Combobox input changes that mean the person edited or cleared the text. */
 const recipientEditReasons = new Set([
 	'input-change',
@@ -718,7 +729,7 @@ export default function FilePermissionsPanel({
 										.filter((parent) => parent.grants.length)
 										.map((parent) => (
 											<details key={parent.id} css={disclosureCss}>
-												<summary css={{ color: colors.textMuted }}>
+												<summary>
 													Inherited from {parent.name} (
 													{grantCountLabel(parent.grants)})
 												</summary>
@@ -753,6 +764,7 @@ export default function FilePermissionsPanel({
 														<SiteLink
 															href={`/@${orgSlug}/-/files?file=${parent.id}`}
 															onClick={onClose}
+															css={inlineLinkCss}
 														>
 															{parent.name}
 														</SiteLink>
@@ -905,6 +917,7 @@ export default function FilePermissionsPanel({
 											<SiteLink
 												href={`/@${orgSlug}/-/files?file=${data.publicVia.id}`}
 												onClick={onClose}
+												css={inlineLinkCss}
 											>
 												{data.publicVia.name}
 											</SiteLink>

@@ -523,6 +523,36 @@ test('a file invitation is visible only to its recipient and accepts into file a
 	f.sqlite.close()
 })
 
+test('only a read that asks not to be noted reaches the room without noting a view', async () => {
+	const f = await fixture()
+	await f.grant('file', f.file.id, ['file:read'])
+	f.env.FILES_COLLABORATION_ENABLED = 'true'
+	f.env.WRANGLER_IS_LOCAL_DEV = 'true'
+	const read = vi.fn(async (..._args: Array<unknown>) => ({
+		...f.file,
+		content: 'live text',
+	}))
+	Object.assign(f.env, {
+		FILE_ROOM: { idFromName: (id: string) => id, get: () => ({ read }) },
+	})
+
+	await getFile(f.context(), f.file.id)
+	await getFile(f.context(), f.file.id, undefined, { streamBinary: true })
+	expect(read.mock.calls.map((args) => args.slice(1))).toEqual([
+		[f.file.id],
+		[f.file.id],
+	])
+
+	read.mockClear()
+	expect(
+		await getFile(f.context(), f.file.id, undefined, { noteView: false }),
+	).toMatchObject({ file: { content: 'live text' } })
+	expect(read.mock.calls.map((args) => args.slice(1))).toEqual([
+		[f.file.id, { noteView: false }],
+	])
+	f.sqlite.close()
+})
+
 test('binary previews enforce grants without loading file contents', async () => {
 	const f = await fixture()
 	f.store.metadata.mockResolvedValue({

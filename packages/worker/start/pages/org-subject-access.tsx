@@ -77,42 +77,10 @@ import {
 } from './record-table.tsx'
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { orgResourcePresetChoices as presetChoices } from './org-resource-preset-choices.ts'
 
 type Preset = GrantPreset
 type Message = { tone: 'info' | 'error'; text: string }
-
-const presetChoices: Record<
-	OrgSubjectAccessItem['resourceType'],
-	ReadonlyArray<{ value: Preset; label: string }>
-> = {
-	package: [
-		{ value: 'read', label: 'Read: see and fork the source' },
-		{ value: 'use', label: 'Use: run it' },
-		{ value: 'contribute', label: 'Contribute: run and change it' },
-		{ value: 'manage', label: 'Manage: also publish, delete, and share' },
-	],
-	app: [
-		{ value: 'use', label: 'Use: open the app' },
-		{ value: 'manage', label: 'Manage: also share the app' },
-	],
-	credential: [
-		{ value: 'use', label: 'Use: runs can use it, value stays hidden' },
-		{ value: 'contribute', label: 'Contribute: use and update it' },
-		{ value: 'manage', label: 'Manage: also delete and share it' },
-	],
-	chat: [
-		{ value: 'read', label: 'Read messages, streams, and attachments' },
-		{ value: 'use', label: 'Use presence, alerts, trust, and events' },
-		{
-			value: 'contribute',
-			label: 'Contribute messages, replies, and approvals',
-		},
-		{
-			value: 'manage',
-			label: 'Manage access, moderation, imports, and deletion',
-		},
-	],
-}
 
 function isEditableType(
 	resourceType: string,

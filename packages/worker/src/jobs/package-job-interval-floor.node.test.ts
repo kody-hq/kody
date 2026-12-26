@@ -3,12 +3,17 @@ import { beforeEach, expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
 	rows: [] as Array<unknown>,
+	resolveBackgroundMcpUser: vi.fn(async () => ({ email: '' })),
 }))
 
 vi.mock('./jobs-data.ts', () => ({
 	jobsData: () => ({
 		listJobsForUser: async () => mockModule.rows,
 	}),
+}))
+
+vi.mock('#worker/identity/background-mcp-user.ts', () => ({
+	resolveBackgroundMcpUser: mockModule.resolveBackgroundMcpUser,
 }))
 
 const { findPackageJobIntervalFloorViolation } =
@@ -20,13 +25,13 @@ const everyTen = { type: 'cron' as const, expression: '*/10 * * * *' }
 
 beforeEach(() => {
 	mockModule.rows = []
+	mockModule.resolveBackgroundMcpUser.mockClear()
 })
 
 function find(input: { sourceId?: string; timezone?: string }) {
 	return findPackageJobIntervalFloorViolation({
 		env,
 		userId,
-		email: null,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
 		jobs: {
 			poll: {
@@ -50,7 +55,6 @@ test('a job at the floor passes', async () => {
 		findPackageJobIntervalFloorViolation({
 			env,
 			userId,
-			email: null,
 			jobs: {
 				poll: {
 					entry: './src/poll.ts',
@@ -59,6 +63,18 @@ test('a job at the floor passes', async () => {
 			},
 		}),
 	).resolves.toBeNull()
+})
+
+test('no jobs need no account or schedule lookup', async () => {
+	await expect(
+		findPackageJobIntervalFloorViolation({
+			env,
+			userId,
+			sourceId: 'source-1',
+			jobs: {},
+		}),
+	).resolves.toBeNull()
+	expect(mockModule.resolveBackgroundMcpUser).not.toHaveBeenCalled()
 })
 
 test('an unchanged published schedule keeps passing, a rescheduled one does not', async () => {
@@ -87,7 +103,6 @@ test('an unreadable schedule is reported with its path, as job sync would', asyn
 	const message = await findPackageJobIntervalFloorViolation({
 		env,
 		userId,
-		email: null,
 		jobs: {
 			poll: {
 				entry: './src/poll.ts',

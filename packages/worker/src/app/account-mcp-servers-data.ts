@@ -96,7 +96,8 @@ export async function loadAccountMcpServersData(input: {
 						oauthClientOrigin: oauth.clientOrigin,
 						oauthClientMetadataUrl: oauth.clientMetadataUrl,
 					}),
-					state: server?.state ?? 'unknown',
+					// A live view can report blocked sign-in even on a ready transport.
+					...(server ? {} : { state: 'unknown' }),
 					autoLogoPath: buildMcpServerAutoLogoPath(setting),
 					oauthClientId: server?.oauthClientId ?? null,
 				},

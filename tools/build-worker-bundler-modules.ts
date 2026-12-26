@@ -198,6 +198,72 @@ const externalsPlugin: Plugin = {
 	},
 }
 
+/**
+ * Same value as `esbuildMessageSchedulerKey` in
+ * `packages/worker/src/package-runtime/esbuild-message-batching.ts`, which
+ * explains the scheduler. The generator's test checks the two agree.
+ */
+const esbuildMessageSchedulerKey = 'kody.esbuild.message-scheduler'
+const esbuildMessageHop = 'postMessage: (data) => setTimeout(() => {'
+const esbuildBuildStart =
+	'function buildOrContextImpl(callName, buildKey, sendRequest, sendResponse, refs, streamIn, requestCallbacks, options, isTTY, defaultWD, callback) {'
+
+function replaceOnce(input: {
+	source: string
+	find: string
+	replacement: string
+	what: string
+}) {
+	const parts = input.source.split(input.find)
+	if (parts.length !== 2) {
+		throw new Error(
+			`Expected one ${input.what} (${JSON.stringify(input.find)}) in esbuild-wasm/lib/browser.js, found ${parts.length - 1}. esbuild-wasm changed; update routeEsbuildMessageHopThroughScheduler in tools/build-worker-bundler-modules.ts.`,
+		)
+	}
+	return parts.join(input.replacement)
+}
+
+/**
+ * esbuild-wasm delivers each JavaScript-to-Go message from its own
+ * `setTimeout`. Let the Worker put a scheduler in front of that hop, and let
+ * the scheduler see each build start so it can tell one build's messages from
+ * another's. With none installed the hop is still a plain `setTimeout` call
+ * and a build uses the send functions it was given. Fails when esbuild's
+ * source no longer has exactly that hop and that build start, so an upgrade
+ * cannot drop the change unnoticed.
+ */
+export function routeEsbuildMessageHopThroughScheduler(source: string) {
+	const scheduler = `globalThis[Symbol.for(${JSON.stringify(esbuildMessageSchedulerKey)})]`
+	const hopRouted = replaceOnce({
+		source,
+		find: esbuildMessageHop,
+		replacement: `postMessage: (data) => (${scheduler}?.schedule ?? setTimeout)(() => {`,
+		what: 'message hop',
+	})
+	return replaceOnce({
+		source: hopRouted,
+		find: esbuildBuildStart,
+		replacement: `${esbuildBuildStart}
+  if (${scheduler}) [sendRequest, sendResponse] = ${scheduler}.sendsForBuild(options, sendRequest, sendResponse);`,
+		what: 'build start',
+	})
+}
+
+const esbuildMessageSchedulerPlugin: Plugin = {
+	name: 'esbuild-message-scheduler',
+	setup(pluginBuild) {
+		pluginBuild.onLoad(
+			{ filter: /[\\/]esbuild-wasm[\\/]lib[\\/]browser\.js$/ },
+			async (args) => ({
+				contents: routeEsbuildMessageHopThroughScheduler(
+					await readFile(args.path, 'utf8'),
+				),
+				loader: 'js',
+			}),
+		)
+	},
+}
+
 const workerSrcRoot = path.join(repoRoot, 'packages/worker/src')
 
 /** Resolve `#worker/…` and `#mcp/…` / `#universal/…` / `#app/…` package imports. */
@@ -525,9 +591,21 @@ export async function ensureWorkerBundlerModules() {
 		plugins: [
 			externalsPlugin,
 			embeddedTypescriptLibsPlugin({ compressed: true }),
+			esbuildMessageSchedulerPlugin,
 		],
 		logLevel: 'silent',
 	})
+	// The plugin matches esbuild-wasm by path; a bundler that loads it from
+	// another file would skip the change without this check.
+	const bundlerModule = await readFile(
+		path.join(workerBundlerGeneratedDir, 'worker-bundler.mjs'),
+		'utf8',
+	)
+	if (bundlerModule.split(esbuildMessageSchedulerKey).length !== 4) {
+		throw new Error(
+			'worker-bundler.mjs was built without the esbuild message scheduler hop. @cloudflare/worker-bundler no longer loads esbuild-wasm/lib/browser.js; update esbuildMessageSchedulerPlugin in tools/build-worker-bundler-modules.ts.',
+		)
+	}
 	await buildLocalExecuteRuntimeSupportModule()
 	await buildIsomorphicGitModule()
 	await buildPackageAppWorkerSourceModule()

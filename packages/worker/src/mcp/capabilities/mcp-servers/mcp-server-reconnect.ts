@@ -8,6 +8,7 @@ import {
 import { authorizeMcpServer } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { mcpServerDisplayState } from '#worker/mcp-client/oauth-token-recovery.ts'
 import { mcpOAuthAttemptActorFromIds } from '#worker/mcp-client/oauth-attempt.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import { enrichMcpOAuthProviderError } from '#worker/mcp-client/oauth-provider-error.ts'
@@ -81,7 +82,7 @@ export const mcpServerReconnectCapability = defineDomainCapability(
 			return {
 				id: setting.id,
 				name: setting.name,
-				state: result.state,
+				state: mcpServerDisplayState(result),
 				toolCount: result.toolCount,
 				authUrl: result.authorizationPending
 					? buildMcpServerAuthorizeUrl({

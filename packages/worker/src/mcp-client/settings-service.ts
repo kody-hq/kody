@@ -42,7 +42,7 @@ import {
 	parseStoredMcpServerLastError,
 	stringifyMcpServerLastError,
 } from './oauth-settle-error.ts'
-import { isMcpOAuthMissingRefreshGrantLastError } from './oauth-token-recovery.ts'
+import { isMcpOAuthReadyWarning } from './oauth-token-recovery.ts'
 import {
 	filterEnabledMcpServerRefsForCaller,
 	type EnabledMcpServerRef,
@@ -746,7 +746,7 @@ export async function persistMcpServerLastErrorIfChanged(input: {
 		if (
 			lastError &&
 			input.state === 'ready' &&
-			isMcpOAuthMissingRefreshGrantLastError(lastError)
+			isMcpOAuthReadyWarning(lastError)
 		) {
 			if (existing.lastError === lastError.message) return
 			await setMcpServerLastError({

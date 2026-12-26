@@ -3081,7 +3081,7 @@ test('a live audience follows muted media and sees only the data it can read', a
 			await expect(
 				guest.getByRole('heading', { name: 'This link is unavailable' }),
 			).toBeVisible()
-			await expect(guest).toHaveTitle('Shared file')
+			await expect(guest).toHaveTitle('Link unavailable')
 			await expect(reveal).toHaveText(nextReveal)
 		} finally {
 			await guest.close()

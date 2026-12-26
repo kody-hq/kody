@@ -26,6 +26,7 @@ import {
 } from './network-error.js'
 import type { ToolCallResult } from './tool-result.js'
 import { cliApiHeaders } from './client-telemetry.js'
+import { appendEdgeRateLimitHeaders } from './http-error-body.js'
 import { userCacheDir } from './workerd-binary.js'
 
 /** One Open API HTTP exchange, reported to `onHttpDebug` (`--debug`). */
@@ -352,13 +353,7 @@ export async function openApiRequest(
 		options: input.cpuBudgetRetry,
 	})
 	if (!response.ok) {
-		throw describeOpenApiFailure(
-			response.status,
-			responseBody,
-			url,
-			requestId,
-			readRetryAfterSeconds(response.headers.get('retry-after')) ?? undefined,
-		)
+		throw describeOpenApiFailure(response, responseBody, url, requestId)
 	}
 	return responseBody
 }
@@ -572,7 +567,11 @@ export async function loadOpenApiOperations(input: {
 		: null
 	const status = `HTTP ${response.status}`
 	const failure =
-		retryAfter === null ? status : `${status}; retry after ${retryAfter}s`
+		rateLimited && response.headers.has('RateLimit-Policy')
+			? appendEdgeRateLimitHeaders(status, response.headers)
+			: retryAfter === null
+				? status
+				: `${status}; retry after ${retryAfter}s`
 	if ((rateLimited || response.status >= 500) && persisted) {
 		await response.body?.cancel().catch(() => undefined)
 		return usePersisted(persisted.operations, failure)
@@ -860,24 +859,35 @@ function readErrorBody(body: unknown): ErrorBody | null {
 }
 
 function describeOpenApiFailure(
-	status: number,
+	response: Response,
 	body: unknown,
 	url: URL,
 	requestId: string | null = null,
-	retryAfterSeconds?: number,
 ): OpenApiError {
+	const { status, headers } = response
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const meta = {
 		status,
 		code,
-		retryAfterSeconds,
+		retryAfterSeconds:
+			readRetryAfterSeconds(headers.get('retry-after')) ?? undefined,
 		requestId,
 		reason: failure?.reason ?? null,
 		runId: failure?.runId ?? null,
 		idempotencyKey: failure?.idempotencyKey ?? null,
 	}
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
+	if (status === 429 && headers.has('RateLimit-Policy')) {
+		return new OpenApiError(
+			appendEdgeRateLimitHeaders(
+				failure?.message ||
+					`Kody API request failed with HTTP ${status} (${url.pathname}).`,
+				headers,
+			),
+			meta,
+		)
+	}
 	if (status === 401) {
 		return new OpenApiError(rejectedApiTokenMessage(detail), meta)
 	}

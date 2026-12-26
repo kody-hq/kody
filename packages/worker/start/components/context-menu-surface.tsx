@@ -127,10 +127,18 @@ export function ContextMenuSurface({
 		y: number,
 		actions: Array<ContextAction>,
 	) {
+		const nearest = target.closest<HTMLElement>(
+			'a, button, input[data-context-menu-input], [tabindex]',
+		)
+		// A plain cell of a table row has no focusable ancestor inside the row.
+		// Return focus to the row's own link, not to the scroll region around it.
+		const row = target.closest<HTMLElement>('tr')
 		trigger.current =
-			target.closest<HTMLElement>(
-				'a, button, input[data-context-menu-input], [tabindex]',
-			) ?? null
+			(row && !(nearest && row.contains(nearest))
+				? row.querySelector<HTMLElement>('a, button')
+				: null) ??
+			nearest ??
+			null
 		setOpen({
 			anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
 			container: target.closest<HTMLElement>('dialog, [popover], :fullscreen'),

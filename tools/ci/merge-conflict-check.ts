@@ -34,6 +34,12 @@ export const mergeConflictCheckName = '🚧 Merge conflicts'
 
 export const mergeConflictPollAttempts = 20
 export const mergeConflictPollDelayMs = 3_000
+// After a base push GitHub keeps the old `base.sha` on almost every open
+// pull request, so each one polls for the whole window. The scan reads at 0,
+// 30 and 60 seconds: the same window as 20 reads 3 seconds apart, for 3
+// requests instead of 20 against the 1,000 an hour the Actions token allows.
+const openPullRequestPollAttempts = 3
+const openPullRequestPollDelayMs = 30_000
 const openPullRequestPageSize = 100
 const openPullRequestMaxPages = 20
 const openPullRequestScanConcurrency = 4
@@ -359,6 +365,8 @@ export async function main(env: NodeJS.ProcessEnv = process.env) {
 					'BASE_SHA',
 				),
 				detailsUrl: workflowRunUrl(env),
+				maxAttempts: openPullRequestPollAttempts,
+				delayMs: openPullRequestPollDelayMs,
 			})
 			return
 		}

@@ -31,6 +31,7 @@ import { Field } from '../components/field.tsx'
 import { HumanCheckHelp } from '../components/device-sign-in-option.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
 import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
+import { PageSection } from '../components/page-section.tsx'
 import { MediaPlayer } from '../components/media-player.tsx'
 import { YouTubeLightPlayer } from '../components/youtube-light-player.tsx'
 import samplePoster from '../../../../e2e/fixtures/files/mark.svg?url&no-inline'
@@ -95,7 +96,6 @@ import {
 import {
 	getAccentCalloutCss,
 	getCardCss,
-	getInsetCardCss,
 	layoutMaxWidths,
 	type ButtonSize,
 	type ButtonVariant,
@@ -200,6 +200,14 @@ const galleryWorkspace: WorkspaceSwitcherData = {
 
 // Exercise image errors locally without a network request.
 const unreadableImage = 'data:image/png;base64,AA=='
+
+// Never resolves, so the gallery shows the loading state.
+function galleryPendingQuery(name: string) {
+	return {
+		queryKey: ['ui-gallery', 'page-section', name] as const,
+		queryFn: () => new Promise<null>(() => {}),
+	}
+}
 
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
@@ -381,6 +389,9 @@ const uiGallerySections: ReadonlyArray<{
 				</GalleryRow>
 				<GalleryRow label="Without device sign-in">
 					<HumanCheckHelp deviceSignIn={false} hidden={false} />
+				</GalleryRow>
+				<GalleryRow label="Hidden with space reserved">
+					<HumanCheckHelp deviceSignIn={false} />
 				</GalleryRow>
 			</Stack>
 		),
@@ -979,6 +990,43 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'page-section',
+		title: 'PageSection',
+		render: () => (
+			<>
+				<GalleryRow label="loading, space reserved">
+					<Stack gap="sm">
+						<p css={{ margin: 0 }}>Content above</p>
+						<PageSection
+							query={galleryPendingQuery('reserved')}
+							label="Reserved gallery section"
+							minBlockSize="4rem"
+							placeholder={<Alert role="status">Loading section…</Alert>}
+						>
+							{() => null}
+						</PageSection>
+						<p css={{ margin: 0 }}>Content below keeps its place</p>
+					</Stack>
+				</GalleryRow>
+				<GalleryRow label="loading, no space reserved">
+					<div>
+						<p css={{ margin: 0 }}>Content above</p>
+						<PageSection
+							query={galleryPendingQuery('unreserved')}
+							label="Unreserved gallery section"
+							minBlockSize="4rem"
+							placeholder={null}
+							reserveSpace={false}
+						>
+							{() => null}
+						</PageSection>
+						<p css={{ margin: 0 }}>Content below sits directly under it</p>
+					</div>
+				</GalleryRow>
+			</>
+		),
+	},
+	{
 		id: 'disclosure',
 		title: 'Disclosure',
 		render: () => (
@@ -1006,28 +1054,13 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
-		id: 'accent-edge',
-		title: 'Accent edge',
+		id: 'tone-outline',
+		title: 'Tone outline',
 		render: () => (
 			<>
-				<GalleryRow label="sides">
-					{accentEdgeSides.map((side) => (
-						<div
-							key={side}
-							css={getInsetCardCss({ accentEdge: { side, tone: 'accent' } })}
-						>
-							{side}
-						</div>
-					))}
-				</GalleryRow>
 				<GalleryRow label="tones">
-					{accentEdgeTones.map((tone) => (
-						<div
-							key={tone}
-							css={getCardCss({
-								accentEdge: { side: 'left', tone, width: 'lg' },
-							})}
-						>
+					{outlineTones.map((tone) => (
+						<div key={tone} css={getCardCss({ outlineTone: tone })}>
 							{tone}
 						</div>
 					))}
@@ -1185,14 +1218,7 @@ const uiGallerySections: ReadonlyArray<{
 ]
 
 const badgeTones = ['neutral', 'accent', 'warning', 'danger'] as const
-const accentEdgeSides = ['left', 'right', 'top', 'bottom'] as const
-const accentEdgeTones = [
-	'neutral',
-	'muted',
-	'accent',
-	'warning',
-	'danger',
-] as const
+const outlineTones = ['neutral', 'accent', 'warning', 'danger'] as const
 
 function MenuDemo() {
 	const [wrap, setWrap] = useState(true)

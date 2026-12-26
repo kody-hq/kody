@@ -1,7 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import type { z } from 'zod'
 import type { fileStorageUsageSchema } from '#universal/file-storage.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
@@ -16,6 +21,9 @@ export function formatStorageMebibytes(bytes: number) {
 				mebibytes,
 			)
 }
+
+/** From here on the meter warns before uploads start to fail. */
+const almostFullFraction = 0.9
 
 export function describeStorageUsage({
 	usage,
@@ -34,19 +42,47 @@ export function describeStorageUsage({
 		usedBytes === null
 			? 'Storage usage is unavailable'
 			: `${formatStorageMebibytes(usedBytes)} MiB of ${formatStorageMebibytes(includedBytes)} MiB included storage used`
+	const fraction =
+		usedBytes === null || includedBytes <= 0
+			? 0
+			: Math.min(1, usedBytes / includedBytes)
+	const almostFull = !external && !full && fraction >= almostFullFraction
 	const notes = [
 		external && 'New revisions use your bucket.',
 		full && 'Included storage is full.',
+		almostFull && 'Included storage is almost full.',
 		!writesEnabled && 'File storage is unavailable.',
 	].filter((note) => typeof note === 'string')
 	return {
-		fraction:
-			usedBytes === null || includedBytes <= 0
-				? 0
-				: Math.min(1, usedBytes / includedBytes),
+		fraction,
 		blocked: full || !writesEnabled,
+		/** Shown beside the bar: a colour alone does not say what is wrong. */
+		status: full
+			? ('Full' as const)
+			: almostFull
+				? ('Almost full' as const)
+				: null,
 		label: [`${summary}.`, ...notes].join(' '),
 	}
+}
+
+const storageTooltipShift = '--storage-tooltip-shift'
+const storageTooltipGutter = 16
+
+/**
+ * The tooltip ends at the meter's right edge. Where the meter sits near the
+ * left of a narrow screen, that puts its start off screen: move it right by
+ * the missing distance, and its arrow back by the same.
+ */
+function keepStorageTooltipOnScreen(event: { currentTarget: HTMLElement }) {
+	const meter = event.currentTarget
+	const tooltip = meter.querySelector<HTMLElement>('[role="tooltip"]')
+	if (!tooltip) return
+	const start = meter.getBoundingClientRect().right - tooltip.offsetWidth
+	meter.style.setProperty(
+		storageTooltipShift,
+		`${Math.max(0, storageTooltipGutter - start)}px`,
+	)
 }
 
 /** Files toolbar storage: a usage meter plus the bucket settings cog. */
@@ -60,7 +96,7 @@ export function WorkspaceStorageControls({
 	/** Omitted for members who cannot manage storage. */
 	onOpenSettings?: () => void
 }) {
-	const { fraction, blocked, label } = describeStorageUsage({
+	const { fraction, blocked, status, label } = describeStorageUsage({
 		usage,
 		writesEnabled,
 	})
@@ -83,9 +119,12 @@ export function WorkspaceStorageControls({
 				aria-valuenow={fraction}
 				aria-valuetext={label}
 				aria-describedby={storageTooltipId}
+				onFocus={keepStorageTooltipOnScreen}
+				onPointerEnter={keepStorageTooltipOnScreen}
 				css={{
 					display: 'inline-flex',
 					alignItems: 'center',
+					gap: spacing.xs,
 					height: 28,
 					paddingInline: spacing.xs,
 					borderRadius: radius.sm,
@@ -108,6 +147,10 @@ export function WorkspaceStorageControls({
 						borderRadius: radius.full,
 						background: colors.border,
 						overflow: 'hidden',
+						// A phone toolbar has no room for both: the words say more.
+						'@media (max-width: 600px)': status
+							? { display: 'none' }
+							: undefined,
 					}}
 				>
 					<span
@@ -118,11 +161,43 @@ export function WorkspaceStorageControls({
 							width: `${fraction * 100}%`,
 							minWidth: fraction > 0 ? 2 : 0,
 							borderRadius: radius.full,
-							background: blocked ? colors.danger : colors.primary,
+							background: blocked
+								? colors.danger
+								: status
+									? colors.warning
+									: colors.primary,
 						}}
 					/>
 				</span>
-				<Tooltip id={storageTooltipId} side="bottom" align="end">
+				{status && (
+					// The meter's value text already says this to assistive tech.
+					<span
+						aria-hidden="true"
+						data-storage-status=""
+						css={{
+							fontSize: typography.fontSize.xs,
+							fontWeight: typography.fontWeight.medium,
+							lineHeight: 1,
+							whiteSpace: 'nowrap',
+							color: blocked ? colors.danger : colors.warningText,
+						}}
+					>
+						{status}
+					</span>
+				)}
+				<Tooltip
+					id={storageTooltipId}
+					side="bottom"
+					align="end"
+					css={{
+						'&&': {
+							right: `calc(-1 * var(${storageTooltipShift}, 0px))`,
+							'&::after': {
+								right: `calc(1rem + var(${storageTooltipShift}, 0px))`,
+							},
+						},
+					}}
+				>
 					{label}
 				</Tooltip>
 			</span>

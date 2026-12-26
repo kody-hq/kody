@@ -103,7 +103,6 @@ test('packageCheck dispatches a durable run keyed on the caller upload and its c
 			durableParams: {
 				upload_id: uploadId,
 				owner_scope: 'acme',
-				owner_email: 'user-1@example.com',
 				base_url: 'https://kody.test',
 			},
 		}),

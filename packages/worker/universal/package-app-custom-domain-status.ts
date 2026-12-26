@@ -56,11 +56,27 @@ export function isPackageAppCustomDomainFailedStatus(input: {
 	)
 }
 
+type CertificateValidationKind = 'txt' | 'http' | 'unknown'
+
+function certificateValidationKind(
+	records: ReadonlyArray<{ type: string }> | undefined,
+): CertificateValidationKind {
+	if (!records || records.length === 0) return 'unknown'
+	let sawHttp = false
+	for (const record of records) {
+		const type = record.type.trim().toLowerCase()
+		if (type === 'txt') return 'txt'
+		if (type === 'http') sawHttp = true
+	}
+	return sawHttp ? 'http' : 'unknown'
+}
+
 export function describePackageAppCustomDomainStatus(input: {
 	hostnameStatus: string
 	sslStatus: string
 	needsAttentionAt: string | null
 	verificationErrors: ReadonlyArray<string>
+	sslValidationRecords?: ReadonlyArray<{ type: string }>
 }): PackageAppCustomDomainStatus {
 	if (input.hostnameStatus === 'active' && input.sslStatus === 'active') {
 		return { state: 'active', reason: null }
@@ -78,23 +94,67 @@ export function describePackageAppCustomDomainStatus(input: {
 				: failedReason,
 		}
 	}
-	const waitingOn =
+	const sslKind =
 		input.hostnameStatus === 'active'
-			? 'the certificate validation TXT record'
-			: 'the CNAME and ownership TXT records'
+			? certificateValidationKind(input.sslValidationRecords)
+			: null
 	if (input.needsAttentionAt) {
+		if (cloudflareReason) {
+			return {
+				state: 'needs_attention',
+				reason: `Still not active after 48 hours. Cloudflare says: ${cloudflareReason}`,
+			}
+		}
+		if (sslKind === 'http') {
+			return {
+				state: 'needs_attention',
+				reason:
+					'Still not active after 48 hours. Cloudflare has not finished HTTP certificate validation. Check that the CNAME points at Kody and is DNS only (proxy off), then sync to start checking again.',
+			}
+		}
+		if (sslKind === 'unknown') {
+			return {
+				state: 'needs_attention',
+				reason:
+					'Still not active after 48 hours. Cloudflare has not finished certificate validation. Check that each record matches exactly and is DNS only (proxy off), then sync to start checking again.',
+			}
+		}
+		const waitingOn =
+			sslKind === 'txt'
+				? 'the certificate validation TXT record'
+				: 'the CNAME and ownership TXT records'
 		return {
 			state: 'needs_attention',
-			reason: cloudflareReason
-				? `Still not active after 48 hours. Cloudflare says: ${cloudflareReason}`
-				: `Still not active after 48 hours. Cloudflare has not found ${waitingOn}. Check that each record matches exactly and is DNS only (proxy off), then sync to start checking again.`,
+			reason: `Still not active after 48 hours. Cloudflare has not found ${waitingOn}. Check that each record matches exactly and is DNS only (proxy off), then sync to start checking again.`,
 		}
 	}
+	if (cloudflareReason) {
+		return {
+			state: 'pending',
+			reason: `Waiting on Cloudflare: ${cloudflareReason}`,
+		}
+	}
+	if (sslKind === 'http') {
+		return {
+			state: 'pending',
+			reason:
+				'Waiting for Cloudflare to finish HTTP certificate validation. No extra DNS record is needed; Kody checks again every few minutes.',
+		}
+	}
+	if (sslKind === 'unknown') {
+		return {
+			state: 'pending',
+			reason:
+				'Waiting for Cloudflare to finish certificate validation. Kody checks again every few minutes.',
+		}
+	}
+	const waitingOn =
+		sslKind === 'txt'
+			? 'the certificate validation TXT record'
+			: 'the CNAME and ownership TXT records'
 	return {
 		state: 'pending',
-		reason: cloudflareReason
-			? `Waiting on Cloudflare: ${cloudflareReason}`
-			: `Waiting for Cloudflare to find ${waitingOn}. Kody checks again every few minutes.`,
+		reason: `Waiting for Cloudflare to find ${waitingOn}. Kody checks again every few minutes.`,
 	}
 }
 

@@ -4,7 +4,14 @@ import { parseCsvPreview } from '#universal/csv-preview.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 const hover = colors.borderSubtle
-export function CsvPreview({ content }: { content: string }) {
+export function CsvPreview({
+	content,
+	fill = false,
+}: {
+	content: string
+	/** In a flex column: take up to the height left and scroll inside it. */
+	fill?: boolean
+}) {
 	const rows = parseCsvPreview(content)
 	if (!rows)
 		return (
@@ -27,7 +34,15 @@ export function CsvPreview({ content }: { content: string }) {
 		<div
 			css={{
 				overflow: 'auto',
-				maxHeight: '60vh',
+				...(fill
+					? {
+							flex: '0 1 auto',
+							minHeight: 160,
+							// A phone pane grows with its content, so the table keeps a
+							// height of its own there and its header stays in view.
+							'@media (max-width: 760px)': { maxHeight: '70dvh' },
+						}
+					: { maxHeight: '60vh' }),
 				border: `1px solid ${colors.border}`,
 				borderRadius: 6,
 			}}

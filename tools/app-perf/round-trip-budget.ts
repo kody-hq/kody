@@ -30,7 +30,7 @@ const roundTripBudgets: Record<string, number> = {
 	'/@{org}/-/secrets': 3,
 	'/@{org}/-/integrations': 10,
 	'/@{org}/-/mcp-servers': 3,
-	'/@{org}/-/webhooks': 14,
+	'/@{org}/-/webhooks': 9,
 	'/@{org}/-/memories': 11,
 	'/@{org}/-/activity': 10,
 	'/@{org}/-/waiting': 12,

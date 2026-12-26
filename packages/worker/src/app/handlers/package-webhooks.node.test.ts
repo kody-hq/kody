@@ -78,8 +78,10 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	resolveSavedPackageRef: vi.fn(),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: vi.fn(async () => ({
+vi.mock('#worker/package-registry/source.ts', async () => {
+	const { loadManifestsOneByOne } =
+		await import('#worker/test-support/package-manifest-mocks.ts')
+	const loadPackageManifestBySourceId = vi.fn(async () => ({
 		manifest: {
 			name: '@owner/sentry-bridge',
 			exports: {
@@ -111,8 +113,14 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 				],
 			},
 		},
-	})),
-}))
+	}))
+	return {
+		loadPackageManifestBySourceId,
+		loadPackageManifestsBySourceIds: loadManifestsOneByOne(
+			loadPackageManifestBySourceId,
+		),
+	}
+})
 
 const apiUrl =
 	'https://kody.example/profiles/owner/packages/sentry-bridge/webhooks.json'

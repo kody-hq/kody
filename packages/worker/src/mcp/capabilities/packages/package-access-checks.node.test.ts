@@ -75,20 +75,26 @@ vi.mock('#worker/repo/source-safety-policy.ts', async (importOriginal) => {
 
 vi.mock('#worker/package-registry/source.ts', async (importOriginal) => {
 	const actual = await importOriginal<Record<string, unknown>>()
+	const { loadManifestsOneByOne } =
+		await import('#worker/test-support/package-manifest-mocks.ts')
+	const loadPackageManifestBySourceId = async () => ({
+		manifest: {
+			name: '@owner/pkg',
+			exports: { '.': './src/index.ts' },
+			kody: {
+				id: 'pkg',
+				description: 'pkg',
+				subscriptions: { 'repo.pushed': { handler: './on-push' } },
+				webhooks: [{ name: 'hook', export: './hook', responseMode: 'ack' }],
+			},
+		},
+	})
 	return {
 		...actual,
-		loadPackageManifestBySourceId: async () => ({
-			manifest: {
-				name: '@owner/pkg',
-				exports: { '.': './src/index.ts' },
-				kody: {
-					id: 'pkg',
-					description: 'pkg',
-					subscriptions: { 'repo.pushed': { handler: './on-push' } },
-					webhooks: [{ name: 'hook', export: './hook', responseMode: 'ack' }],
-				},
-			},
-		}),
+		loadPackageManifestBySourceId,
+		loadPackageManifestsBySourceIds: loadManifestsOneByOne(
+			loadPackageManifestBySourceId,
+		),
 	}
 })
 

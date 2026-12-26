@@ -1,5 +1,8 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import type { ConnectionSignIn } from './connection-sign-in.ts'
+import {
+	type ConnectionSignIn,
+	IntegrationConnectConflictError,
+} from './connection-sign-in.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -35,6 +38,7 @@ import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
 	getConnectablePlatformOauthApp,
 	listDiscoverablePlatformOauthApps,
+	type PlatformDeviceRegistration,
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
@@ -61,7 +65,7 @@ import {
 	upsertIntegrationConnection,
 	updateMemberIntegrationConnection,
 	upsertOauthApp,
-	type OauthAppWrite,
+	type SignInApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -580,18 +584,30 @@ export async function upsertIntegration(
 			existing.app.clientId !== config.clientId),
 	)
 
-	const { appSlug, pendingApp } = await resolveOrCreateOauthApp({
-		env: input.env,
-		userId: input.userId,
-		config: appConfig,
-		deferAppWrite: Boolean(input.signIn),
-		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
-		appSlug: input.appSlug,
-		connecting: input.connecting,
-		clientSecret: input.clientSecret,
-		resetRefreshToken,
-		authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
-	})
+	// Reuse is an authorization decision. Do not resolve it a second time
+	// after the provider call or fall back to creating or editing an app.
+	const reuse = input.signIn?.reuseApp
+	if (
+		reuse &&
+		(input.clientSecret?.trim() ||
+			input.logoBase64 !== undefined ||
+			(input.appSlug && canonicalizeOauthAppSlug(input.appSlug) !== reuse.slug))
+	)
+		throw new IntegrationConnectConflictError()
+	const { appSlug, signInApp } = reuse
+		? { appSlug: reuse.slug, signInApp: { previous: reuse } }
+		: await resolveOrCreateOauthApp({
+				env: input.env,
+				userId: input.userId,
+				config: appConfig,
+				deferAppWrite: Boolean(input.signIn),
+				existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
+				appSlug: input.appSlug,
+				connecting: input.connecting,
+				clientSecret: input.clientSecret,
+				resetRefreshToken,
+				authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
+			})
 
 	// Repoint only after clearing the old app's refresh token. In-place app
 	// edits instead clear it atomically with the app write.
@@ -609,7 +625,7 @@ export async function upsertIntegration(
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		signIn: input.signIn,
-		pendingApp,
+		signInApp,
 		resetRefreshToken,
 		row: {
 			user_id: input.userId,
@@ -650,7 +666,12 @@ export async function upsertIntegration(
 		)
 	}
 
-	if (existing && existing.lane === 'user' && existing.app.slug !== appSlug) {
+	if (
+		!reuse &&
+		existing &&
+		existing.lane === 'user' &&
+		existing.app.slug !== appSlug
+	) {
 		await deleteOauthAppIfNoConnections({
 			env: input.env,
 			userId: input.userId,
@@ -660,13 +681,14 @@ export async function upsertIntegration(
 
 	if (existing && input.logoBase64 !== undefined)
 		await input.authorizeAppWrite?.()
-	await applyUserOauthAppLogoWrite({
-		env: input.env,
-		userId: input.userId,
-		slug: appSlug,
-		logoBase64: input.logoBase64,
-		waitUntil: input.waitUntil,
-	})
+	if (!reuse)
+		await applyUserOauthAppLogoWrite({
+			env: input.env,
+			userId: input.userId,
+			slug: appSlug,
+			logoBase64: input.logoBase64,
+			waitUntil: input.waitUntil,
+		})
 
 	const saved = await getIntegration({
 		env: input.env,
@@ -801,6 +823,7 @@ export async function upsertPlatformIntegration(input: {
 	platformAppSlug: string
 	/** The server-selected registration from this sign-in. */
 	browserApp?: PlatformOauthApp
+	deviceRegistration?: PlatformDeviceRegistration
 	signIn?: ConnectionSignIn
 	name?: string | null
 	scopes: Array<string>
@@ -809,21 +832,36 @@ export async function upsertPlatformIntegration(input: {
 	audit: OrgAuditWriter | null
 }): Promise<IntegrationConfig> {
 	const selected = input.browserApp
-	const app = await getConnectablePlatformOauthApp({
-		db: input.env.APP_DB,
-		slug: input.platformAppSlug,
-		connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
-	})
+	const device = input.deviceRegistration
+	if (
+		device &&
+		(!input.signIn?.deviceCompletionKey ||
+			device.app !== selected ||
+			device.app.slug !== input.platformAppSlug ||
+			device.app.visibility !== 'published')
+	)
+		throw new IntegrationConnectConflictError()
+	// The device registration was read together with the approved client secret.
+	// Its grant settings are checked again in the write, even across a new label.
+	const app =
+		device?.app ??
+		(await getConnectablePlatformOauthApp({
+			db: input.env.APP_DB,
+			slug: input.platformAppSlug,
+			connectOrgId: selected?.visibility === 'draft' ? input.userId : undefined,
+		}))
 	if (
 		!app ||
 		(selected &&
 			(app.slug !== selected.slug ||
 				app.visibility !== selected.visibility ||
 				app.updatedAt !== selected.updatedAt ||
+				app.registrationRevision !== selected.registrationRevision ||
 				app.clientId !== selected.clientId ||
 				app.preview?.expiresAt !== selected.preview?.expiresAt ||
 				app.preview?.orgId !== selected.preview?.orgId))
 	) {
+		if (selected && input.signIn) throw new IntegrationConnectConflictError()
 		throw new Error(
 			`Platform integration "${input.platformAppSlug}" is not available.`,
 		)
@@ -861,13 +899,13 @@ export async function upsertPlatformIntegration(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db: input.env.APP_DB,
-		previewGuard:
-			app.visibility === 'draft' && app.preview
-				? {
-						until: app.preview.expiresAt,
-						updatedAt: app.updatedAt,
-					}
-				: undefined,
+		platformGuard: {
+			until:
+				app.visibility === 'draft' ? (app.preview?.expiresAt ?? null) : null,
+			updatedAt: app.updatedAt,
+			revision: app.registrationRevision ?? null,
+			devicePolicy: device?.policy,
+		},
 		signIn: input.signIn,
 		resetRefreshToken,
 		row: {
@@ -1528,6 +1566,7 @@ export async function findOauthAppReusedByConfig(input: {
 	userId: string
 	config: OauthAppConfigInput
 	appSlug?: string | null
+	preferredSlug?: string
 }): Promise<UserOauthApp | null> {
 	let config: OauthAppWriteConfig
 	try {
@@ -1540,6 +1579,7 @@ export async function findOauthAppReusedByConfig(input: {
 		userId: input.userId,
 		config,
 		appSlug: input.appSlug,
+		preferredSlug: input.preferredSlug,
 	})
 }
 
@@ -1602,7 +1642,7 @@ async function resolveOrCreateOauthApp(input: {
 	resetRefreshToken?: boolean
 	deferAppWrite?: boolean
 	authorizeAppWrite?: (() => Promise<void>) | undefined
-}): Promise<{ appSlug: string; pendingApp?: OauthAppWrite }> {
+}): Promise<{ appSlug: string; signInApp?: SignInApp }> {
 	const db = input.env.APP_DB
 	const now = new Date().toISOString()
 	const clientSecret = input.clientSecret?.trim()
@@ -1631,6 +1671,7 @@ async function resolveOrCreateOauthApp(input: {
 				: undefined
 		const row = buildRow(slug, app)
 		if (reuse && app) {
+			row.provider = app.provider
 			row.api_base_url = app.apiBaseUrl
 			row.flow = app.flow
 			row.use_pkce = app.usePkce == null ? null : Number(app.usePkce)
@@ -1641,8 +1682,16 @@ async function resolveOrCreateOauthApp(input: {
 				app.authFailureDetection,
 			)
 		}
-		if (input.deferAppWrite)
-			return { appSlug: slug, pendingApp: { row, clientSecretEncrypted } }
+		if (input.deferAppWrite) {
+			return {
+				appSlug: slug,
+				signInApp: {
+					previous: app ?? null,
+					write: { row, clientSecretEncrypted },
+					requireUnshared: Boolean(app && !reuse),
+				},
+			}
+		}
 		await upsertOauthApp({
 			db,
 			row,
@@ -1713,11 +1762,13 @@ async function resolveOrCreateOauthApp(input: {
 		'Re-enter the client secret to create a separate OAuth app. Nothing was changed.'
 
 	if (matchedApp && !needsSecretForRematch(matchedApp)) {
-		// Additive reuse: attach/return only. Do not rewrite slug-derived
-		// identity (provider), label, created_at, or updated_at on the app.
-		if (clientSecret)
-			return save(matchedApp.slug, matchedApp, Boolean(selected))
-		return { appSlug: matchedApp.slug }
+		// Only explicit secret replacement writes the matching app. Preserve
+		// its existing client settings even when adding an account under an alias.
+		if (clientSecret) return save(matchedApp.slug, matchedApp, true)
+		return {
+			appSlug: matchedApp.slug,
+			signInApp: input.deferAppWrite ? { previous: matchedApp } : undefined,
+		}
 	}
 	if (input.appSlug) {
 		throw new Error(

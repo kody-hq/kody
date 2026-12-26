@@ -76,7 +76,8 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 									new: true,
 									parent: parseUuid(search.parent),
 								}
-							: { active }
+							: // A damaged `file` would otherwise reach the loader unvalidated.
+								{ active, file: undefined }
 	},
 	loaderDeps: ({ search }) => ({
 		fileId: search.file,
@@ -230,8 +231,10 @@ function EnabledFiles({
 
 	return (
 		<FilesPage
+			// A file that was unavailable and now opens starts from a fresh page:
+			// the page reads its file once, when it mounts.
 			key={
-				file ??
+				(file && data.unavailable ? file + ':unavailable' : file) ??
 				(isNew ? `new:${page}:${folder}:${parent}` : trash ? 'trash' : 'index')
 			}
 			finderActive={active}
