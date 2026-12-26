@@ -47,9 +47,10 @@ const privateOrigin = `https://${privateApp.slug}--${orgSlug}.packages.isolated.
 
 type TestInstance = {
 	env: Env
+	webSocketClose: PackageRealtimeSession['webSocketClose']
 	broadcast: (input: { data: string }) => Promise<{ deliveredCount: number }>
 	resolveRealtimeHookResult: (input: {
-		payload: { event: string; facet: string }
+		payload: { event: string; facet: string; session: { id: string } }
 	}) => Promise<Array<unknown>>
 	recordSessionUsage: () => void
 	alarm: () => Promise<void>
@@ -131,6 +132,15 @@ async function prepare(binding: TestBinding) {
 	await inInstance(binding, async (instance) => {
 		instance.resolveRealtimeHookResult = async () => []
 		instance.recordSessionUsage = () => undefined
+	})
+}
+
+function failRevocationLookup(db: D1Database) {
+	const original = db.prepare.bind(db)
+	return vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+		if (sql.includes('FROM revoked_auth_sessions'))
+			throw new Error('Read unavailable')
+		return original(sql)
 	})
 }
 
@@ -218,6 +228,78 @@ test('a member connect without the visit session it was opened from is refused',
 	const refused = await connect(binding, 'room', null)
 	expect(refused.response.status).toBe(403)
 })
+
+test.each(['live', 'switched', 'signed out', 'expired', 'unavailable'])(
+	'closing a frame removes its subscription and only calls disconnect for a live visit (%s)',
+	async (status) => {
+		const binding = createBinding()
+		const afterConnect = vi.fn()
+		await inInstance(binding, async (instance, state) => {
+			instance.recordSessionUsage = () => undefined
+			instance.resolveRealtimeHookResult = async ({ payload }) => {
+				if (payload.event === 'connect')
+					return [{ type: 'subscribe', topic: 'presence' }]
+				const id = payload.session.id
+				afterConnect({
+					event: payload.event,
+					id,
+					session: instance.stateSnapshot.sessions[id],
+					stored: await state.storage.get(`session-state:${id}`),
+				})
+				return []
+			}
+		})
+		const { request, visit } = await memberFrame(binding)
+		const frame = await connect(binding, 'frame', visit)
+		const rpc = packageRealtimeSessionRpc(binding)
+		const { sessions } = await rpc.listSessions({ topic: 'presence' })
+		expect(sessions).toHaveLength(1)
+		const id = sessions[0]!.session_id
+		if (status === 'switched') await endBrowserAccountActivation(request, env)
+		if (status === 'signed out') await revokeRequestAuthSession(request, env)
+		if (status === 'unavailable')
+			silenceExpectedConsoleWarns(['package-realtime-frame-check-failed'])
+		await inInstance(binding, async (instance, state) => {
+			const key = `session-state:${id}`
+			expect(await state.storage.get(key)).toMatchObject({
+				topics: ['presence'],
+			})
+			if (status === 'expired')
+				instance.stateSnapshot.sessions[id]!.visitSession!.expiresAt =
+					Date.now() - 1
+			const failure =
+				status === 'unavailable'
+					? failRevocationLookup(instance.env.APP_DB)
+					: null
+			try {
+				// Await the whole close handler, including the visit check after removal.
+				const [socket] = state.getWebSockets(`session:${id}`)
+				await instance.webSocketClose(socket!, 1000, 'done', true)
+			} finally {
+				failure?.mockRestore()
+			}
+			expect(instance.stateSnapshot.sessions[id]).toBeUndefined()
+			expect(await state.storage.get(key)).toBeUndefined()
+		})
+		await expect(frame.closed).resolves.toEqual({ code: 1000, reason: 'done' })
+		expect((await rpc.listSessions({ topic: 'presence' })).sessions).toEqual([])
+		if (status === 'live') {
+			expect(afterConnect).toHaveBeenCalledExactlyOnceWith({
+				event: 'disconnect',
+				id,
+				session: undefined,
+				stored: undefined,
+			})
+		} else {
+			expect(afterConnect).not.toHaveBeenCalled()
+		}
+		if (status === 'unavailable')
+			expect(consoleWarn).toHaveBeenCalledWith(
+				'package-realtime-frame-check-failed',
+				expect.objectContaining({ message: 'Read unavailable' }),
+			)
+	},
+)
 
 test.each([
 	{ change: 'account switch', delivery: 'alarm' },
@@ -342,19 +424,13 @@ test('a failed visit check blocks embedded delivery without closing an independe
 	silenceExpectedConsoleWarns(['package-realtime-frame-check-failed'])
 	await inInstance(binding, async (instance) => {
 		await instance.alarm()
-		const db = instance.env.APP_DB
-		const original = db.prepare.bind(db)
-		const prepare = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
-			if (sql.includes('FROM revoked_auth_sessions'))
-				throw new Error('Read unavailable')
-			return original(sql)
-		})
+		const failure = failRevocationLookup(instance.env.APP_DB)
 		try {
 			expect((await instance.broadcast({ data: 'hello' })).deliveredCount).toBe(
 				1,
 			)
 		} finally {
-			prepare.mockRestore()
+			failure.mockRestore()
 		}
 	})
 	await expect(frame.closed).resolves.toEqual({
