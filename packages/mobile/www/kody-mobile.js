@@ -75,6 +75,12 @@
 		value: Object.freeze({
 			version: 1,
 			platform: app.platform,
+			// Permanent: Android WebView can use a legacy Java interface that
+			// only has postMessage. Only the WebMessageListener checks the frame.
+			embeddedApps:
+				app.platform === 'ios' ||
+				(app.platform === 'android' &&
+					typeof window.androidBridge?.addEventListener === 'function'),
 			openAppInBrowser: (path) =>
 				call('KodyShell', 'openAppInBrowser', { path }),
 			authentication: Object.freeze({

@@ -3420,6 +3420,63 @@ test('website authorization binds org to the document query rather than the RPC 
 	expect(completion).not.toHaveBeenCalled()
 })
 
+test('reloading consent can recover a missing sign-in response without a detour through login', async () => {
+	const email = `retry-${crypto.randomUUID()}@example.test`
+	await seedWorkerUser(email)
+	const completeAuthorization = completingWith(
+		'https://example.com/callback?code=done',
+	)
+	const bindings = createEnv(
+		createHelpers({
+			completeAuthorization,
+			parseAuthRequest: async () => ({
+				...baseAuthRequest,
+				scope: ['profile'],
+			}),
+		}),
+		env.APP_DB,
+	)
+	const params = { ...baseAuthorizeParams, scope: 'profile' }
+	const reload = (cookie: string) =>
+		handleAuthorizeInfo(
+			new Request(exampleOAuthUrl('authorize-info', params), {
+				headers: { ...jsonAccept, Cookie: cookie },
+			}),
+			bindings,
+		)
+	const submit = async (cookie: string) => {
+		const request = formRequest(
+			{ ...approveWithPassword, email },
+			{ ...jsonAccept, Cookie: cookie },
+			'https://example.com/_serverFn/oauth',
+		)
+		return decideOAuthAuthorization({
+			request,
+			env: bindings,
+			authorizeUrl: new URL(exampleOAuthUrl('authorize', params)),
+			formData: await request.clone().formData(),
+		})
+	}
+	const original = getCookiePair(await sessionCookie(email))
+	expect(
+		(await reload(original)).headers.getSetCookie().join(' '),
+	).not.toContain('kody_account_retry=')
+	const lost = await submit(original)
+	expect(lost.data.ok).toBe(true)
+	expect((await submit(original)).status).toBe(409)
+	const consent = await reload(original)
+	const retry = consent.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_account_retry='))
+	expect(retry).toBeDefined()
+	const recovered = await submit(original + '; ' + getCookiePair(retry!))
+	expect(recovered.data.ok).toBe(true)
+	expect(recovered.headers.getSetCookie()).toContainEqual(
+		expect.stringMatching(/^__Host-kody_session_retry_1=/),
+	)
+	expect(completeAuthorization).toHaveBeenCalledTimes(2)
+})
+
 test.each(['organization', 'scope', 'binding', 'completion'])(
 	'an inline login keeps its replacement session after an authorization failure during %s',
 	async (failure) => {

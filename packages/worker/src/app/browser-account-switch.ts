@@ -10,6 +10,7 @@ import {
 	getAuthSessionId,
 	isAuthSessionExpired,
 	isSecureRequest,
+	readBrowserSignOutKeys,
 	restoreAuthCookie,
 	setAuthSessionSecret,
 	type AuthSession,
@@ -384,9 +385,11 @@ export async function signOutBrowserAccount(
 	const activationId = createAuthSessionId()
 	const result = await endBrowserAccountActivation(request, env, {
 		includePicker: true,
-		signOut: [...(current ? [current] : []), ...(all ? stored : [])].map(
-			sessionKey,
-		),
+		signOut: all
+			? [...(await readBrowserSignOutKeys(request)), ...stored.map(sessionKey)]
+			: current
+				? [sessionKey(current)]
+				: [],
 		replacement: promoted
 			? { personId: promoted.stableUserId, activationId }
 			: undefined,
@@ -539,12 +542,9 @@ export async function issueBrowserSession(
 			await clearAddAccountIntent(request, env.COOKIE_SECRET),
 		)
 	}
-	const replacement = await replaceBrowserSession(
-		request,
-		env,
-		session,
-		options.issuedAt,
-	)
+	const replacement = await replaceBrowserSession(request, env, session, {
+		issuedAt: options.issuedAt,
+	})
 	if (!replacement)
 		throw new BrowserAccountAddError(browserAccountChangedMessage)
 	return [...replacement, ...cookies]

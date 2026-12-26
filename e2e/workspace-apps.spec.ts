@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { toCrossJSONAsync } from 'seroval'
 import {
 	buildSeedFeatureFlagOverrideSql,
@@ -508,48 +509,81 @@ test('approving an app in the browser once keeps the default in Kody', async ({
 	await expect(draft).toHaveValue('Here in Kody')
 })
 
+// Run the shipped script with the two Android bridge shapes. Only WebView's
+// message listener supports main-frame checks. Both can open a browser.
+async function installPhoneShell(
+	page: Page,
+	mode: 'ios' | 'android' | 'legacy',
+) {
+	const script = await readFile('packages/mobile/www/kody-mobile.js', 'utf8')
+	const platform = mode === 'ios' ? 'ios' : 'android'
+	await page.addInitScript({
+		content: `
+			window.Capacitor = {
+				addListener() {},
+				async nativePromise(plugin, method, options) {
+					if (plugin === 'KodyShell' && method === 'openAppInBrowser')
+						document.body.dataset.opened = options.path
+				},
+			}
+			window.androidBridge = ${mode === 'android' ? '{ postMessage() {}, addEventListener() {} }' : '{ postMessage() {} }'}
+			${script.replace('const app = __KODY_APP__', `const app = { platform: '${platform}', origin: location.origin }`)}
+		`,
+	})
+}
+
 test.describe('on a phone', () => {
 	test.use({
 		userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile KodyMobile/0',
 		viewport: { width: 390, height: 780 },
 		hasTouch: true,
 	})
-	test('Apps opens full screen and hands the normal link to the phone browser', async ({
-		page,
-		login,
-		seedE2eUser,
-	}) => {
-		const user = await seedE2eUser({
-			username: 'phone-' + randomUUID().slice(0, 8),
-		})
-		await page.addInitScript(() => {
-			Object.defineProperty(window, 'kodyMobile', {
-				value: {
-					version: 1,
-					platform: 'ios',
-					openAppInBrowser: async (path: string) => {
-						document.body.dataset.opened = path
-					},
-				},
+	for (const [mode, title] of [
+		[
+			'ios',
+			'Apps opens full screen and hands the normal link to the phone browser',
+		],
+		[
+			'android',
+			'Android can open an app in Kody or the browser with the message listener',
+		],
+		[
+			'legacy',
+			'Android opens hosted apps in the browser with the legacy bridge',
+		],
+	] as const) {
+		test(title, async ({ page, login, seedE2eUser }) => {
+			const user = await seedE2eUser({
+				username: 'phone-' + randomUUID().slice(0, 8),
 			})
+			await installPhoneShell(page, mode)
+			await login({ ...user, mode: 'login' })
+			const grid = await hostedApps(page, user.username)
+			const tabs = page.getByRole('navigation', { name: 'App', exact: true })
+			const apps = tabs.getByRole('link', { name: 'Apps' })
+			await apps.click()
+			await expect(apps).toHaveAttribute('aria-current', 'page')
+			await grid.getByRole('link', { name: 'Calendar' }).click()
+			const frame = page.locator('iframe[data-workspace-app-frame]')
+			if (mode !== 'legacy') {
+				await expect(tabs).toBeHidden()
+				await expect(frame).toBeVisible()
+				await page.getByRole('link', { name: 'Open in browser' }).click()
+			}
+			await expect(page.locator('body')).toHaveAttribute(
+				'data-opened',
+				'/@' + user.username + '/packages/calendar/open',
+			)
+			if (mode === 'legacy') {
+				await expect(frame).toHaveCount(0)
+				await expect(page.getByText('Always', { exact: true })).toHaveCount(0)
+			} else {
+				await page.evaluate(() =>
+					window.dispatchEvent(new Event('kody:back', { cancelable: true })),
+				)
+			}
+			await expect(grid).toBeVisible()
+			await expect(tabs).toBeVisible()
 		})
-		await login({ ...user, mode: 'login' })
-		const grid = await hostedApps(page, user.username)
-		const tabs = page.getByRole('navigation', { name: 'App', exact: true })
-		const apps = tabs.getByRole('link', { name: 'Apps' })
-		await apps.click()
-		await expect(apps).toHaveAttribute('aria-current', 'page')
-		await grid.getByRole('link', { name: 'Calendar' }).click()
-		await expect(tabs).toBeHidden()
-		await page.getByRole('link', { name: 'Open in browser' }).click()
-		await expect(page.locator('body')).toHaveAttribute(
-			'data-opened',
-			'/@' + user.username + '/packages/calendar/open',
-		)
-		await page.evaluate(() =>
-			window.dispatchEvent(new Event('kody:back', { cancelable: true })),
-		)
-		await expect(grid).toBeVisible()
-		await expect(tabs).toBeVisible()
-	})
+	}
 })

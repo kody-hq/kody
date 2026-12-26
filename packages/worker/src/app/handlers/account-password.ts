@@ -237,7 +237,7 @@ export async function changeAccountPassword({
 					email: sessionEmail,
 					rememberMe: parsedSession?.session.rememberMe ?? false,
 				},
-				passwordChangeIssuedAt(result),
+				{ issuedAt: passwordChangeIssuedAt(result) },
 			)) ?? undefined
 		)
 	}

@@ -58,8 +58,10 @@ const subscribeNever = () => () => {}
 // frame redirects like top-level links and cannot open a fresh browser visit.
 function supportsAppFrames() {
 	if (window.kodyDesktop) return window.kodyDesktop.apps?.embedded === true
+	if (!isInMobileApp()) return true
+	const phone = mobileShell()
 	return (
-		!isInMobileApp() || typeof mobileShell()?.openAppInBrowser === 'function'
+		phone?.embeddedApps === true && typeof phone.openAppInBrowser === 'function'
 	)
 }
 
@@ -111,7 +113,8 @@ export function useAppLauncher(slug: string) {
 
 	/** Keep the real browser link for copy, middle click and modified clicks. */
 	function link(app: App, destination?: 'browser' | 'kody') {
-		const hosted = frames !== false && appFramePath(slug, app) !== null
+		const framePath = appFramePath(slug, app)
+		const hosted = frames !== false && framePath !== null
 		const publicLink =
 			app.appHref &&
 			URL.canParse(app.appHref) &&
@@ -134,6 +137,19 @@ export function useAppLauncher(slug: string) {
 					event.altKey
 				)
 					return
+				const open = mobileShell()?.openAppInBrowser
+				if (open && framePath && (browser || !hosted)) {
+					event.preventDefault()
+					void open(
+						buildPackageAppOpenPath({ username: slug, kodyId: app.kodyId }),
+					).then(
+						() => {
+							if (hosted) suggestBrowser(app)
+						},
+						() => toast.error('Couldn’t open your browser.'),
+					)
+					return
+				}
 				if (!hosted) {
 					// A full navigation cancels a queued Web Lock request. On Home
 					// recording a visit can also move the link to Recently used.
@@ -146,18 +162,7 @@ export function useAppLauncher(slug: string) {
 					return
 				}
 				if (browser) {
-					const open = mobileShell()?.openAppInBrowser
-					if (open) {
-						event.preventDefault()
-						void open(
-							buildPackageAppOpenPath({ username: slug, kodyId: app.kodyId }),
-						).then(
-							() => suggestBrowser(app),
-							() => toast.error('Couldn’t open your browser.'),
-						)
-					} else {
-						suggestBrowser(app)
-					}
+					suggestBrowser(app)
 					return
 				}
 				event.preventDefault()

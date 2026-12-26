@@ -20,6 +20,7 @@ import {
 	writeBackgroundAccounts,
 } from '#app/account-switch-cookies.ts'
 import { replaceBrowserSession } from '#app/auth-session-revocation.ts'
+import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
 	decideDeviceAuthorizationForPerson,
 	lookupDeviceAuthorization,
@@ -291,6 +292,50 @@ test('a stale saved-account choice leaves the device approval available for a fr
 	expect(
 		await handleAccountDeviceSignInDocument({ env, request: retried }),
 	).toEqual({ refreshSeconds: null })
+})
+
+test('a failed device approval write rolls back the account change too', async () => {
+	await clearApproveLimit()
+	const saved = (
+		await writeBackgroundAccounts(limitedRequest(''), env.COOKIE_SECRET, [
+			{
+				stableUserId: person.personId,
+				email,
+				rememberMe: true,
+				issuedAt: Date.now(),
+				lastActiveAt: Date.now(),
+			},
+		])
+	).split(';')[0]!
+	const cookie = (await started({ cookie: saved })) + '; ' + saved
+	const { userCode } = await pendingCode(cookie)
+	await decide(userCode, 'approve', true)
+	const finish = () =>
+		handleAccountDeviceSignInDocument({ env, request: limitedRequest(cookie) })
+	await env.APP_DB.prepare(`CREATE TRIGGER fail_device_consumption BEFORE UPDATE OF status ON oauth_device_authorizations
+		WHEN NEW.status = 'consumed' BEGIN SELECT RAISE(ABORT, 'consumption failed'); END`).run()
+	try {
+		await expect(finish()).rejects.toThrow(/consumption failed/)
+	} finally {
+		await env.APP_DB.prepare('DROP TRIGGER fail_device_consumption').run()
+	}
+	expect((await pendingCode(cookie)).userCode).toBe(userCode)
+	const completions = await Promise.all([finish(), finish()])
+	const winners = completions.filter(
+		(value): value is Response => value instanceof Response,
+	)
+	expect(winners).toHaveLength(1)
+	const result = winners[0]!
+	expect(result.headers.get('Location')).toBe('/account')
+	const session = result.headers
+		.getSetCookie()
+		.find((value) => value.startsWith('__Host-kody_session='))
+	expect(session).toBeDefined()
+	const live = await readLiveAuthSession(
+		limitedRequest(session!.split(';')[0]!),
+		env,
+	)
+	expect(live.parsed?.session.stableUserId).toBe(person.personId)
 })
 
 test('remember-me on the asking browser carries into the session', async () => {

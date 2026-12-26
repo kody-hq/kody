@@ -28,6 +28,7 @@ import {
 	browserAccountChangedMessage,
 	clearBrowserSessionForLogin,
 	replaceBrowserSession,
+	retryInterruptedAccountChange,
 } from '#app/auth-session-revocation.ts'
 import { readLiveAuthSession } from '#app/request-auth-cache.ts'
 import {
@@ -1285,7 +1286,14 @@ export async function loadOAuthAuthorizeData(
 		}
 	}
 	const authorizeSession = await resolveAuthorizeSession(request, env)
-	const sessionSetCookie = authorizeSession.setCookie
+	// Consent has its own sign-in form. Reloading it after a lost response
+	// must offer the same next attempt as /login, without replacing a live visit.
+	const sessionSetCookie =
+		!authorizeSession.session &&
+		!authorizeSession.setCookie &&
+		request.headers.has('Cookie')
+			? ((await retryInterruptedAccountChange(request, env)) ?? null)
+			: authorizeSession.setCookie
 	const requireCredentials = oidcGate.treatAsSignedOut
 	const sessionEmail = requireCredentials ? null : authorizeSession.email
 	let emailVerified: boolean | null = null

@@ -305,6 +305,33 @@ export async function updateAccountDeviceRequestJson(
 	return (result.meta.changes ?? 0) > 0
 }
 
+/**
+ * With an existing browser account, guard its replacement and the following
+ * consume with the same approval and timestamp. In a D1 batch, changes() is
+ * the number of rows written by the immediately preceding claim.
+ */
+export function prepareAccountDeviceApproval(
+	db: D1Database,
+	id: string,
+	personId: string,
+	afterClaim: boolean,
+) {
+	const now = nowSeconds()
+	const eligible = `id = ? AND kind = 'account' AND user_id = ?
+		AND status IN ${consumeGuard} AND expires_at > ?`
+	const bindings = [id, personId, now] as const
+	return {
+		condition: `EXISTS (SELECT 1 FROM ${table} WHERE ${eligible})`,
+		bindings,
+		consume: db
+			.prepare(
+				`UPDATE ${table} SET status = 'consumed', consumed_at = ?
+			 WHERE ${eligible}${afterClaim ? ' AND changes() > 0' : ''}`,
+			)
+			.bind(now, ...bindings),
+	}
+}
+
 /** Moves an approved row to consumed. Only one caller can win. */
 export async function consumeApprovedDeviceAuthorization(
 	db: D1Database,

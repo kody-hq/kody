@@ -18,8 +18,9 @@ part changes.
   outlive deploys: keep every part optional, and never rename one.
 - **Apps** opens hosted apps in sandboxed frames. **Open in browser** calls
   `openAppInBrowser` with the Kody `/@owner/packages/name/open` path. Both
-  shells validate the path and use their configured origin. Older shells keep
-  ordinary links until updated.
+  shells validate the path and use their configured origin. Android opens apps
+  in the browser if WebView uses the legacy bridge. Older shells keep ordinary
+  links until updated.
 - The bridge sends two cancelable events: `kody:open` (a tapped notification or
   link) and `kody:back` (Android's back button). An arriving push is a separate,
   non-cancelable `kody:notification` event with `{ id, title, body, url }` in
@@ -40,7 +41,8 @@ part changes.
 
 Sign-in is the desktop PKCE flow (`/desktop/login`, then `/desktop/session`)
 with the callback `<app ID>://auth/callback`. The session cookie goes straight
-into the web view and never to JavaScript.
+into the web view and never to JavaScript. After an exchange, both shells remove
+the previous visit's recovery and renewal cookies for that Kody host.
 
 The app sells nothing and shows no prices, because both stores take a cut of
 plans sold inside an app and reject links around that. `AppPurchaseGate` hides
@@ -94,6 +96,15 @@ To check Android frame navigation, open a hosted app that shows previews in
 iframes using a web URL, `srcdoc`, a `blob:` URL and a `data:` URL. All four
 should render inside Kody. **Open in browser** should open the app in the
 phone's browser.
+
+Before a phone release, check that only the main Kody page can use native
+sign-in, shell and notification plugins. In Capacitor 9.2.0, iOS checks the
+frame and origin in `WebViewDelegationHandler`. Android checks the frame in
+`MessageHandler` when it uses
+[WebMessageListener](https://developer.android.com/reference/androidx/webkit/WebViewCompat.WebMessageListener).
+Check that a hosted app loads with that listener and opens in the system browser
+on a WebView that uses the legacy interface. The phone cases in
+`e2e/workspace-apps.spec.ts` run the shipped bridge script with both interfaces.
 
 ## Kody Beta
 

@@ -421,6 +421,32 @@ async function readStoredAuthSession(
 		: null
 }
 
+// A browser can still carry a recovery visit that lost to a newer sign-in.
+// Signing out of all accounts revokes every signed family in this browser,
+// including a renewal whose primary cookie has already expired.
+export async function readBrowserSignOutKeys(request: Request) {
+	const header = request.headers.get('Cookie') ?? ''
+	const secure = isSecureRequest(request)
+	const keys = new Map<string, { personId: string; sessionId: string }>()
+	for (const generation of authCookieGenerations(header, secure)) {
+		const name = getAuthSessionCookieName(secure, generation)
+		for (const renewal of [false, true]) {
+			if (!header.includes(name + (renewal ? '_renewal=' : '='))) continue
+			const value = await readStoredAuthSession(
+				header,
+				secure,
+				generation,
+				renewal,
+			)
+			if (!value?.issuedAt) continue
+			const sessionId = getAuthSessionId(value.issuedAt, value.sid)
+			const personId = value.stableUserId
+			keys.set(personId + ':' + sessionId, { personId, sessionId })
+		}
+	}
+	return [...keys.values()]
+}
+
 // The original cookie can expire before its rolling renewal. While both
 // are present, the renewal may only extend that exact visit.
 function matchesRenewal(

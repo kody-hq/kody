@@ -8,6 +8,8 @@ import type { DesktopShell } from './desktop-shell.ts'
  */
 export type MobileShell = {
 	version: 1
+	/** Only shells with a main-frame-only native bridge can host apps. */
+	embeddedApps?: boolean
 	/** Opens a canonical package /open path in the system browser. */
 	openAppInBrowser?: (path: string) => Promise<void>
 	platform?: 'ios' | 'android'

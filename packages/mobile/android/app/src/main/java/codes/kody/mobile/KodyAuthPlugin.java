@@ -136,16 +136,36 @@ public class KodyAuthPlugin extends Plugin {
 
     private void signedIn(String cookie) {
         CookieManager cookies = CookieManager.getInstance();
-        cookies.setCookie(KodyShellPlugin.origin(getBridge()), cookie, (saved) -> {
+        String origin = KodyShellPlugin.origin(getBridge());
+        cookies.setCookie(origin, cookie, (saved) -> {
             if (!saved) {
                 fail(FAILED);
                 return;
+            }
+            // The exchange runs outside the web view. Clear the previous visit's
+            // renewal and recovery cookies before loading the new account.
+            String header = cookies.getCookie(origin);
+            if (header != null) {
+                boolean secure = origin.startsWith("https:");
+                for (String pair : header.split(";")) {
+                    int separator = pair.indexOf('=');
+                    if (separator < 0) continue;
+                    String name = pair.substring(0, separator).trim();
+                    if (isPreviousVisit(name, secure)) {
+                        cookies.setCookie(origin, name + "=; Max-Age=0; Path=/; HttpOnly" + (secure ? "; Secure" : ""));
+                    }
+                }
             }
             cookies.flush();
             getBridge().getWebView().loadUrl(KodyShellPlugin.startUrl(getBridge()));
             if (pending != null) pending.resolve();
             pending = null;
         });
+    }
+
+    static boolean isPreviousVisit(String name, boolean secure) {
+        String primary = secure ? "__Host-kody_session" : "kody_session";
+        return name.matches(primary + "_(renewal|retry_[1-9][0-9]*(_renewal)?)");
     }
 
     private void fail(String message) {

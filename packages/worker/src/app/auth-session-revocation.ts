@@ -25,6 +25,7 @@ import {
 	writeAccountSwitchMarker,
 } from '#app/account-switch-cookies.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { prepareAccountDeviceApproval } from '#worker/oauth-device/store.ts'
 
 const revokedAuthSessionLookupSql =
 	'SELECT 1 AS revoked FROM revoked_auth_sessions WHERE person_id = ? AND session_id = ? LIMIT 1'
@@ -105,7 +106,7 @@ async function accountChangeSource(
 	}
 }
 
-/** Called only when displaying the sign-in page without a live account. */
+/** Offer another attempt only when signing in without a live account. */
 export async function retryInterruptedAccountChange(
 	request: Request,
 	env: Env,
@@ -137,7 +138,7 @@ export async function endBrowserAccountActivation(
 	env: Env,
 	options: {
 		includePicker?: boolean
-		replacement?: { personId: string; activationId: string }
+		replacement?: { personId: string; activationId: string; deviceId?: string }
 		signOut?: ReadonlyArray<{ personId: string; sessionId: string }>
 	} = {},
 ) {
@@ -146,14 +147,29 @@ export async function endBrowserAccountActivation(
 		env,
 		options.includePicker === true,
 	)
-	if (!key) return { status: 'absent' as const, generation: 0 }
+	const db = env.APP_DB
+	const device =
+		options.replacement?.deviceId !== undefined
+			? prepareAccountDeviceApproval(
+					db,
+					options.replacement.deviceId,
+					options.replacement.personId,
+					key !== null,
+				)
+			: null
+	if (!key) {
+		// With no visit or picker to replace, consuming the approval is the
+		// only write. A concurrent completion cannot issue a second session.
+		if (device && !(await device.consume.run()).meta.changes)
+			return { status: 'stale' as const, generation: 0 }
+		return { status: 'absent' as const, generation: 0 }
+	}
 	const entries = options.signOut ?? []
 	const now = Date.now()
-	const db = env.APP_DB
 	// The first claim requires an absent row. A retry requires the exact
 	// revision shown on its sign-in page. Retire the previous response's
 	// activation and store the new one under that same condition.
-	const [, claim] = await db.batch([
+	const [, claim, approval] = await db.batch([
 		db
 			.prepare('DELETE FROM revoked_auth_sessions WHERE expires_at < ?')
 			.bind(now),
@@ -176,7 +192,7 @@ export async function endBrowserAccountActivation(
 				   SELECT 1 FROM prior p JOIN revoked_auth_sessions r
 				   ON r.person_id = p.replacement_person_id
 				   AND r.session_id = 'activation:' || p.replacement_activation_id
-				 )`,
+				 )${device ? ' AND ' + device.condition : ''}`,
 			)
 			.bind(
 				key.personId,
@@ -189,10 +205,14 @@ export async function endBrowserAccountActivation(
 				...entries.flatMap(({ personId, sessionId }) => [personId, sessionId]),
 				now + rememberedSessionMaxAgeMs,
 				key.attempt - 1,
+				...(device?.bindings ?? []),
 			),
+		...(device ? [device.consume] : []),
 	])
+	const changed =
+		claim!.meta.changes > 0 && (!device || approval!.meta.changes === 1)
 	return {
-		status: claim!.meta.changes > 0 ? ('ended' as const) : ('stale' as const),
+		status: changed ? ('ended' as const) : ('stale' as const),
 		generation: key.generation + key.attempt,
 		saved: key.saved,
 	}
@@ -203,14 +223,16 @@ export async function clearBrowserSessionForLogin(request: Request, env: Env) {
 	return publishBrowserSession(request, env, null)
 }
 
+type BrowserSignInOptions = { issuedAt?: number; deviceId?: string }
+
 /** A fresh sign-in replaces a visit. A remember-me renewal keeps it. */
 export async function replaceBrowserSession(
 	request: Request,
 	env: Env,
 	session: AuthSession,
-	issuedAt?: number,
+	options?: BrowserSignInOptions,
 ) {
-	return publishBrowserSession(request, env, session, issuedAt)
+	return publishBrowserSession(request, env, session, options)
 }
 
 /** A plain form or a provider redirect has no client handler to alert other tabs. */
@@ -218,7 +240,7 @@ async function publishBrowserSession(
 	request: Request,
 	env: Env,
 	session: AuthSession | null,
-	issuedAt?: number,
+	options: BrowserSignInOptions = {},
 ) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const secure = isSecureRequest(request)
@@ -227,7 +249,11 @@ async function publishBrowserSession(
 		includePicker: session !== null,
 		replacement:
 			session && sessionId
-				? { personId: session.stableUserId, activationId: sessionId }
+				? {
+						personId: session.stableUserId,
+						activationId: sessionId,
+						deviceId: options.deviceId,
+					}
 				: undefined,
 	})
 	if (previous.status === 'stale') return null
@@ -240,7 +266,7 @@ async function publishBrowserSession(
 			await createAuthCookie(
 				session,
 				secure,
-				issuedAt,
+				options.issuedAt,
 				sessionId,
 				undefined,
 				previous.generation,

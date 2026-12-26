@@ -17,6 +17,7 @@ import {
 	revokeRequestAuthSession,
 } from '#app/auth-session-revocation.ts'
 import { createSessionHandler } from '#app/handlers/session.ts'
+import { signOutBrowserAccount } from '#app/browser-account-switch.ts'
 import {
 	writeBackgroundAccounts,
 	readBackgroundAccounts,
@@ -167,10 +168,64 @@ test('a session read that finishes after account replacement cannot rewrite the 
 	).toBeNull()
 })
 
+test('sign out of all accounts ends every visit sent by this browser and leaves other devices alone', async () => {
+	const now = Date.now()
+	const current = await createAuthCookie(session, true, now)
+	const otherDevice = await createAuthCookie(session, true, now)
+	const recovery = await createAuthCookie(
+		session,
+		true,
+		now - dayMs,
+		undefined,
+		undefined,
+		1,
+	)
+	const remembered = await createAuthCookie(
+		{ ...session, rememberMe: true },
+		true,
+		now - 15 * dayMs,
+		undefined,
+		undefined,
+		2,
+	)
+	const renewal = (await readParsedAuthSession(
+		requestWith(remembered),
+		now - 1000,
+	))!.setCookie!
+	// An email update can finish preparing its response while the older
+	// visit is still active. That update keeps the sign-in family.
+	const earlier = (await readParsedAuthSession(requestWith(recovery)))!
+	const emailUpdate = await createAuthCookie(
+		{ ...session, email: 'changed@example.com' },
+		true,
+		now,
+		earlier.sessionId!,
+		earlier.activationId,
+		earlier.generation,
+		earlier.issuedAt,
+	)
+	expect(await isSignedIn(recovery)).toBe(true)
+	const result = await signOutBrowserAccount(
+		requestWith(recovery, current, renewal),
+		env,
+		stableUserId,
+		true,
+	)
+	expect(result.location).toBe('/login')
+	for (const cookie of [current, recovery, remembered, renewal, emailUpdate]) {
+		expect(
+			(await loadResolvedRequestAuth(requestWith(cookie), env)).user,
+		).toBeNull()
+	}
+	expect(await isSignedIn(otherDevice)).toBe(true)
+})
+
 test('a fresh sign-in after expiry wins over a delayed recovery in either header order', async () => {
 	const now = Date.now()
 	const original = await createAuthCookie(session, true, now - 7 * dayMs + 100)
-	await replaceBrowserSession(requestWith(original), env, session, now)
+	await replaceBrowserSession(requestWith(original), env, session, {
+		issuedAt: now,
+	})
 	const retry = (await retryInterruptedAccountChange(
 		requestWith(original),
 		env,
@@ -179,14 +234,11 @@ test('a fresh sign-in after expiry wins over a delayed recovery in either header
 		requestWith(original, retry),
 		env,
 		session,
-		now + 10,
+		{ issuedAt: now + 10 },
 	))!
-	const fresh = (await replaceBrowserSession(
-		requestWith(),
-		env,
-		session,
-		now + 200,
-	))![0]!
+	const fresh = (await replaceBrowserSession(requestWith(), env, session, {
+		issuedAt: now + 200,
+	}))![0]!
 	const newest = await readParsedAuthSession(requestWith(fresh))
 	for (const cookies of [
 		[fresh, recovery[0]!],

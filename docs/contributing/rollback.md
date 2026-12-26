@@ -430,6 +430,12 @@ Check that a visit from before an account switch stays signed out, a saved
 account can still start a fresh visit, and a delayed sign-in response cannot
 undo a retry.
 
+If automatic recovery already restored older Workers, record when they started
+serving traffic. Use Path B to restore a compatible release through CI and
+record when it took over. During that interval an unexpired cookie from before
+an account switch could still work. Verify with a test account that the old
+visit is refused and a fresh switch works. Keep the revocation records intact.
+
 ## 4. Path B — forward fix via `main`
 
 For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.

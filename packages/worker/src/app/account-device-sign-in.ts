@@ -37,7 +37,6 @@ import {
 	hashDeviceCode,
 } from '#worker/oauth-device/device-grant.ts'
 import {
-	consumeApprovedDeviceAuthorization,
 	findDeviceAuthorizationByDeviceCodeHash,
 	insertDeviceAuthorization,
 	nowSeconds,
@@ -506,27 +505,24 @@ export async function handleAccountDeviceSignInDocument(input: {
 	})
 	if (!user || user.deleted_at) return fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
-	const sessionCookies = await replaceBrowserSession(request, env, {
-		stableUserId,
-		email: user.email,
-		rememberMe: details.rememberMe,
-	})
+	const sessionCookies = await replaceBrowserSession(
+		request,
+		env,
+		{
+			stableUserId,
+			email: user.email,
+			rememberMe: details.rememberMe,
+		},
+		{ deviceId: row.id },
+	)
 	if (!sessionCookies) {
+		if ((await readDeviceRow(request, env))?.status !== 'approved')
+			return { refreshSeconds: null }
 		// The device can arrive here without ever visiting /login. Keep the
 		// approval and check the browser's current account again on redirect.
 		const retry = await retryInterruptedAccountChange(request, env)
 		if (retry) return seeOther(devicePagePath(), [retry])
 		return fail('account_changed')
-	}
-	// Only the request that consumes the still-live approval may send its cookies.
-	if (
-		!(await consumeApprovedDeviceAuthorization(
-			env.APP_DB,
-			row.id,
-			nowSeconds(),
-		))
-	) {
-		return { refreshSeconds: null }
 	}
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
 	deferAuditEvent({
