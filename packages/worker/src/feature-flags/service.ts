@@ -472,29 +472,38 @@ export async function isFeatureEnabled(
 	return (await evaluateFeatureFlag(db, key, userId, orgContext, read)).enabled
 }
 
-/**
- * Re-evaluate a delivery audience in one D1 read. Long-lived connections and
- * delayed notifications must not reuse the initiating request's flag memo.
- * Use the same numeric rollout subject and org membership rules as the
- * single-user path. An outside grantee cannot inherit a team's override.
- */
-export async function enabledPeopleForFeature(
+type FeatureAudienceRow = {
+	id: number
+	stable_user_id: string
+	org_id: string
+	experiments_opt_in: number
+	enabled: number | null
+	rollout_percent: number | null
+	audience: string | null
+	user_enabled: number | null
+	org_enabled: number | null
+}
+
+async function enabledFeaturePairs(
 	db: D1Database,
 	key: FeatureFlagKey,
-	orgId: string,
+	orgIds: ReadonlyArray<string>,
 	people: ReadonlyArray<string>,
 ) {
-	const enabled = new Set<string>()
-	if (!people.length) return enabled
+	const uniqueOrgs = [...new Set(orgIds)]
+	const uniquePeople = [...new Set(people)]
+	const pairs: Array<{ orgId: string; userId: string }> = []
+	if (!uniqueOrgs.length || !uniquePeople.length) return pairs
 	const rows = await db
 		.prepare(
-			`SELECT u.id, u.stable_user_id, u.experiments_opt_in,
+			`SELECT u.id, u.stable_user_id, org_req.value AS org_id, u.experiments_opt_in,
 			f.enabled, f.rollout_percent, f.audience,
 			v.enabled AS user_enabled, g.enabled AS org_enabled
 		FROM users u
+		JOIN json_each(?2) org_req
 		LEFT JOIN feature_flags f ON f.key = ?1
 		LEFT JOIN feature_flag_user_overrides v ON v.flag_key = ?1 AND v.user_id = u.id
-		LEFT JOIN orgs o ON o.id = ?2${andActiveOrgSql('o')}
+		LEFT JOIN orgs o ON o.id = org_req.value${andActiveOrgSql('o')}
 		LEFT JOIN feature_flag_org_overrides g ON g.org_id = o.id AND g.flag_key = ?1
 			AND (u.personal_org_id = o.id OR EXISTS (
 				SELECT 1 FROM org_memberships m WHERE m.org_id = o.id
@@ -503,17 +512,8 @@ export async function enabledPeopleForFeature(
 		WHERE u.stable_user_id IN (SELECT value FROM json_each(?3))
 		AND u.deleted_at IS NULL AND u.deleting_at IS NULL AND u.suspended_at IS NULL`,
 		)
-		.bind(key, orgId, JSON.stringify(people))
-		.all<{
-			id: number
-			stable_user_id: string
-			experiments_opt_in: number
-			enabled: number | null
-			rollout_percent: number | null
-			audience: string | null
-			user_enabled: number | null
-			org_enabled: number | null
-		}>()
+		.bind(key, JSON.stringify(uniqueOrgs), JSON.stringify(uniquePeople))
+		.all<FeatureAudienceRow>()
 	const { defaultEnabled } = getFeatureFlagDefinition(key)
 	const defaultAudience = getFeatureFlagDefaultAudience(key)
 	for (const row of rows.results) {
@@ -535,9 +535,42 @@ export async function enabledPeopleForFeature(
 			defaultAudience,
 			experimentsOptIn: row.experiments_opt_in === 1,
 		})
-		if (evaluation.enabled) enabled.add(row.stable_user_id)
+		if (evaluation.enabled) {
+			pairs.push({ orgId: row.org_id, userId: row.stable_user_id })
+		}
 	}
-	return enabled
+	return pairs
+}
+
+/**
+ * Re-evaluate a delivery audience in one D1 read. Long-lived connections and
+ * delayed notifications must not reuse the initiating request's flag memo.
+ * Use the same numeric rollout subject and org membership rules as the
+ * single-user path. An outside grantee cannot inherit a team's override.
+ */
+export async function enabledPeopleForFeature(
+	db: D1Database,
+	key: FeatureFlagKey,
+	orgId: string,
+	people: ReadonlyArray<string>,
+) {
+	const pairs = await enabledFeaturePairs(db, key, [orgId], people)
+	return new Set(pairs.map((pair) => pair.userId))
+}
+
+/**
+ * Evaluate a feature flag for one person across many orgs in one D1 read,
+ * using the same rollout, override, and org membership rules as
+ * {@link enabledPeopleForFeature}.
+ */
+export async function enabledOrgsForFeature(
+	db: D1Database,
+	key: FeatureFlagKey,
+	userId: string,
+	orgIds: ReadonlyArray<string>,
+) {
+	const pairs = await enabledFeaturePairs(db, key, orgIds, [userId])
+	return new Set(pairs.map((pair) => pair.orgId))
 }
 
 type GlobalEvaluationRow = {

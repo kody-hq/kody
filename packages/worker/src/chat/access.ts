@@ -34,7 +34,7 @@ import { attestedPackageStampFromCaller } from '#worker/credentials/package-stam
 import { roomActorId } from './actor-id.ts'
 import { chatEnabled, requireChatEnabled } from './feature.ts'
 
-export type RoomRow = {
+type RoomRow = {
 	id: string
 	name: string
 	kind: 'room' | 'direct'
@@ -127,37 +127,113 @@ function roomSummary(
 	}
 }
 
-const roomColumns = `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
+function roomColumns(userBind = '?') {
+	return `r.id, r.kind, r.created_by, r.direct_user_id, r.created_at,
 	CASE WHEN r.kind='direct' THEN coalesce((
 		SELECT '@'||u.username FROM users u
-		WHERE u.stable_user_id=CASE WHEN r.created_by=? THEN r.direct_user_id ELSE r.created_by END
+		WHERE u.stable_user_id=CASE WHEN r.created_by=${userBind} THEN r.direct_user_id ELSE r.created_by END
 			AND u.deleted_at IS NULL
 	),'Deleted user') ELSE r.name END AS name`
+}
+
+type ChatRoomListWorkspace = {
+	request: RequestContext
+	access: EffectivePermissions
+}
+
+export async function listChatRoomsForWorkspaces(
+	env: Env,
+	workspaces: ReadonlyArray<ChatRoomListWorkspace>,
+): Promise<Map<OwnerId, Array<ChatRoomSummary>>> {
+	const roomsByOrg = new Map<OwnerId, Array<ChatRoomSummary>>()
+	if (workspaces.length === 0) return roomsByOrg
+	const byOrg = new Map<OwnerId, ChatRoomListWorkspace>()
+	let userId: PersonId | null = null
+	const allOrgIds: Array<string> = []
+	const grantedPairs: Array<[string, string]> = []
+
+	for (const workspace of workspaces) {
+		const actor = requireActor(workspace.request)
+		if (userId === null) {
+			userId = actor.userId
+		} else if (actor.userId !== userId) {
+			throw new Error('listChatRoomsForWorkspaces expects one actor.')
+		}
+		const orgId = workspace.request.org.id
+		byOrg.set(orgId, workspace)
+		roomsByOrg.set(orgId, [])
+	}
+
+	for (const [orgId, workspace] of byOrg) {
+		const scope = resourceListScope(workspace.access, 'chat:read', 'chat')
+		if (scope.kind === 'all') {
+			allOrgIds.push(orgId)
+		} else if (scope.ids.size > 0) {
+			for (const roomId of scope.ids) {
+				grantedPairs.push([orgId, roomId])
+			}
+		}
+	}
+
+	if (
+		(allOrgIds.length === 0 && grantedPairs.length === 0) ||
+		userId === null
+	) {
+		return roomsByOrg
+	}
+
+	const columns = roomColumns('?1')
+	const allBranch = (bindIndex: number) =>
+		`SELECT r.org_id, ${columns}
+		 FROM chat_rooms r
+		 WHERE r.org_id IN (SELECT value FROM json_each(?${bindIndex}))
+		 AND r.deleted_at IS NULL
+		 AND (r.kind='room' OR r.created_by=?1 OR r.direct_user_id=?1)`
+	const grantedBranch = (bindIndex: number) =>
+		`SELECT r.org_id, ${columns}
+		 FROM json_each(?${bindIndex}) g
+		 JOIN chat_rooms r
+			ON r.id = json_extract(g.value, '$[1]')
+			AND r.org_id = json_extract(g.value, '$[0]')
+		 WHERE r.deleted_at IS NULL
+		 AND (r.kind='room' OR r.created_by=?1 OR r.direct_user_id=?1)`
+
+	const sql =
+		allOrgIds.length > 0 && grantedPairs.length > 0
+			? `${allBranch(2)}
+			 UNION ALL
+			 ${grantedBranch(3)}
+			 ORDER BY created_at DESC, id`
+			: allOrgIds.length > 0
+				? `${allBranch(2)}
+				 ORDER BY r.created_at DESC, r.id`
+				: `${grantedBranch(2)}
+				 ORDER BY r.created_at DESC, r.id`
+
+	const binds: Array<string> = [userId]
+	if (allOrgIds.length > 0) binds.push(JSON.stringify(allOrgIds))
+	if (grantedPairs.length > 0) binds.push(JSON.stringify(grantedPairs))
+
+	const rows = await env.APP_DB.prepare(sql)
+		.bind(...binds)
+		.all<RoomRow & { org_id: OwnerId }>()
+
+	for (const row of rows.results) {
+		const workspace = byOrg.get(row.org_id)
+		if (!workspace) continue
+		const summary = roomSummary(workspace.request, workspace.access, row)
+		if (summary) roomsByOrg.get(row.org_id)?.push(summary)
+	}
+	return roomsByOrg
+}
 
 export async function listChatRooms(
 	env: Env,
 	request: RequestContext,
 	access: EffectivePermissions,
 ) {
-	const { userId } = requireActor(request)
-	const scope = resourceListScope(access, 'chat:read', 'chat')
-	if (scope.kind === 'granted' && scope.ids.size === 0) return []
-	const rows = await env.APP_DB.prepare(
-		`SELECT ${roomColumns}
-		 FROM chat_rooms r WHERE org_id = ? AND deleted_at IS NULL
-		 AND (kind='room' OR created_by=? OR direct_user_id=?)
-		 ${scope.kind === 'granted' ? 'AND id IN (SELECT value FROM json_each(?))' : ''}
-		 ORDER BY created_at DESC,id`,
-	)
-		.bind(
-			userId,
-			request.org.id,
-			userId,
-			userId,
-			...(scope.kind === 'granted' ? [JSON.stringify([...scope.ids])] : []),
-		)
-		.all<RoomRow>()
-	return rows.results.flatMap((row) => roomSummary(request, access, row) ?? [])
+	const rooms = await listChatRoomsForWorkspaces(env, [{ request, access }])
+	return rooms.get(request.org.id) ?? []
 }
 
 /** Names come only from the authenticated account, source and profile chain. */
@@ -225,7 +301,7 @@ export async function chatAccess(
 	const [, access, row] = await Promise.all([
 		authorize({ env, request }, 'chat:read', resource),
 		computeEffectivePermissions({ env, request }),
-		env.APP_DB.prepare(`SELECT ${roomColumns}
+		env.APP_DB.prepare(`SELECT ${roomColumns()}
 		 FROM chat_rooms r WHERE org_id=? AND id=? AND deleted_at IS NULL`)
 			.bind(userId, orgId, roomId)
 			.first<RoomRow>(),
