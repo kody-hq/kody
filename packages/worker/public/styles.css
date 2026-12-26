@@ -74,6 +74,52 @@
 		U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/*
+ * Metric-matched fallbacks. While a web font loads (font-display: swap) text
+ * renders in local Arial scaled to the web font's average glyph width and
+ * vertical metrics, so the swap does not rewrap lines or move content.
+ */
+@font-face {
+	font-family: 'Wix Madefor Text Fallback';
+	font-weight: 100 549;
+	src: local('Arial'), local('Helvetica'), local('Liberation Sans');
+	size-adjust: 105%;
+	ascent-override: 96%;
+	descent-override: 24%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: 'Wix Madefor Text Fallback';
+	font-weight: 550 900;
+	src:
+		local('Arial Bold'), local('Arial-BoldMT'), local('Helvetica Bold'),
+		local('Helvetica-Bold'), local('Liberation Sans Bold');
+	size-adjust: 100%;
+	ascent-override: 100.8%;
+	descent-override: 25.2%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: 'Bricolage Grotesque Fallback';
+	font-weight: 100 549;
+	src: local('Arial'), local('Helvetica'), local('Liberation Sans');
+	size-adjust: 108%;
+	ascent-override: 86.1%;
+	descent-override: 25%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: 'Bricolage Grotesque Fallback';
+	font-weight: 550 900;
+	src:
+		local('Arial Bold'), local('Arial-BoldMT'), local('Helvetica Bold'),
+		local('Helvetica-Bold'), local('Liberation Sans Bold');
+	size-adjust: 99%;
+	ascent-override: 93.9%;
+	descent-override: 27.3%;
+	line-gap-override: 0%;
+}
+
 :root {
 	color-scheme: light dark;
 
@@ -163,8 +209,10 @@
 	tab-size: 2;
 
 	/* Typography */
-	--font-display: 'Bricolage Grotesque', system-ui, sans-serif;
-	--font-body: 'Wix Madefor Text', system-ui, sans-serif;
+	--font-display:
+		'Bricolage Grotesque', 'Bricolage Grotesque Fallback', system-ui, sans-serif;
+	--font-body:
+		'Wix Madefor Text', 'Wix Madefor Text Fallback', system-ui, sans-serif;
 	--font-family: var(--font-body);
 	--font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 	--font-size-xs: 0.75rem;
