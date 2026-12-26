@@ -1398,7 +1398,7 @@
 				"(input: { resource: string; day: string; updatedAt: string; }): Promise<UserMeterRefundResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterRefundResult */"
 			],
 			"releaseWriteLease": [
-				"(input: { token: string; }): Promise<UserMeterReleaseWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterReleaseWriteLeaseResult */"
+				"(input: { token: string; unused?: boolean; }): Promise<UserMeterReleaseWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterReleaseWriteLeaseResult */"
 			],
 			"renewWriteLease": [
 				"(input: { token: string; }): Promise<UserMeterRenewWriteLeaseResult> /* resolves: packages/worker/src/entitlements/user-meter-do.ts:UserMeterRenewWriteLeaseResult */"

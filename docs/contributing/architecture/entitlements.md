@@ -480,6 +480,11 @@ ALS per `stableUserId`.
 - MCP `/mcp` takes the lease only for mutating JSON-RPC; `initialize`,
   `tools/list`, `ping` and `search` check `deleting_at` only and still return
   `409 account_deleting`.
+- A write reads the D1 gate and acquires its lease at the same time, and starts
+  only when D1 passed and the lease is held. D1 is judged first: a refusal or
+  failure releases the lease, then throws the D1 error. A deletion that marks
+  the meter while such a lease is out counts it and asks for a retry; if the
+  release fails, the lease lapses after its 2-minute TTL.
 - `markAccountDeleting` sets D1 (idempotent `COALESCE`) then the DO tombstone,
   returning the active lease count; a DO failure rolls back a fence this call
   created.
