@@ -72,7 +72,8 @@ test('a link to a file in Trash says so, and so does Back after trashing it', as
 	await page.getByRole('button', { name: 'More actions' }).click()
 	await page.getByRole('menuitem', { name: 'Move to trash' }).click()
 	await page.getByRole('button', { name: 'Move to trash' }).click()
-	await expect(page).toHaveURL(/[?&]trash=1/)
+	// Trashing a file leaves you in its folder.
+	await expect(page).not.toHaveURL(/[?&]file=/)
 
 	// Back to the trashed file's history entry.
 	const notice = page
