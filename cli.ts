@@ -113,7 +113,9 @@ function runNpmScript(
 	} satisfies ResolvedChildOutputConfig
 	const child = spawnInOwnProcessGroup(
 		resolvePnpmCommand(),
-		['run', '--silent', script, '--', ...args],
+		// No `--` separator: pnpm passes it on to the script, and Vite then
+		// treats `--port` as a positional argument and picks its own port.
+		['run', '--silent', script, ...args],
 		{
 			stdio: ['inherit', 'pipe', 'pipe'],
 			cwd: options.cwd,

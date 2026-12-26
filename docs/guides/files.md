@@ -18,8 +18,10 @@ workspace for you and your agents. It may change or go away.
 Turn on **Files** at `/account/experiments`, or ask your agent to call
 `experimentSet({ experiment: "files", enabled: true })`. The setting is yours.
 Each person who works in Files needs it on, and an agent uses the setting of the
-person it acts for. `experimentList` shows whether it is on. Accounts that opted
-into experiments, and workspaces that already have Files, see it on.
+person it acts for. `experimentList` shows whether it is on. Workspaces that
+already have Files keep it; opting into experiments alone only turns Files on
+when Kody rolls it out to that audience, so use the toggle above if it is still
+off.
 
 Turning it off stops your access to Files. Stored files stay and still count
 toward the workspace's storage.
@@ -53,7 +55,12 @@ edits the live page with `fileCollaborationGet` and `fileLiveUpdate`.
 
 ## Sharing
 
-Files start private to the workspace. Items inherit access from their folder, or
-you can restrict one and invite the people who need it. Public share links also
-need Files turned on for the whole workspace, so turning it on only for yourself
-does not allow them.
+Files start
+[private to the workspace](../../packages/worker/src/files/feature.ts) (verified
+by the
+[Files service tests](../../packages/worker/src/files/service.node.test.ts)).
+Items
+[inherit access from their folder, or you can restrict one](../../packages/worker/src/files/tree-access.node.test.ts)
+and invite the people who need it. Public share links also
+[need Files turned on for the whole workspace](../../packages/worker/src/files/feature.ts),
+so turning it on only for yourself does not allow them.

@@ -1063,10 +1063,19 @@ export class FileRoom extends DurableObject<Env> {
 		await this.notifyObservers(live.state)
 		if (live.logEntries >= liveRoomTiming.compactEntries) await this.room()
 	}
-	async read(request: RequestContext, fileId: string) {
+	/**
+	 * `noteView: false` reads without listing the reader among recent viewers,
+	 * for a read that may only be a pointer resting on a link. Opening the file
+	 * connects a session, which lists them.
+	 */
+	async read(
+		request: RequestContext,
+		fileId: string,
+		{ noteView = true }: { noteView?: boolean } = {},
+	) {
 		return this.serial(async () => {
 			const { state, file, actor } = await this.bound(request, fileId)
-			await this.touch(actor, 'viewed')
+			if (noteView) await this.touch(actor, 'viewed')
 			return { ...this.metadata(file, state), content: this.content(state) }
 		})
 	}

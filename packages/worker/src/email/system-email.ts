@@ -1,3 +1,4 @@
+import { deleteEmptySystemEmailThreads } from './system-email-graph-store.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import { maxRawMimeBytes } from './parser.ts'
@@ -683,34 +684,11 @@ export async function pruneSystemEmailRetention(input: {
 	)
 
 	if (Date.now() < deadlineMs) {
-		const threadRows = await input.db
-			.prepare(
-				`SELECT id FROM system_email_threads
-				WHERE NOT EXISTS (
-						SELECT 1 FROM system_email_messages
-						WHERE system_email_messages.thread_id =
-							system_email_threads.id
-					)
-				ORDER BY created_at ASC, id ASC
-				LIMIT ?`,
-			)
-			.bind(systemEmailDeleteIdsMaxParameters)
-			.all<{ id: string }>()
-		const threadIds = (threadRows.results ?? []).map((row) => row.id)
-		if (threadIds.length === 0) return result
-		const placeholders = threadIds.map(() => '?').join(', ')
-		const deletes = await commitSystemEmailAuthorityBatch({
+		result.deletedThreads += await deleteEmptySystemEmailThreads({
 			db: input.db,
-			statements: [
-				input.db
-					.prepare(
-						`DELETE FROM system_email_threads
-						WHERE id IN (${placeholders})`,
-					)
-					.bind(...threadIds),
-			],
+			now,
+			limit: systemEmailDeleteIdsMaxParameters,
 		})
-		result.deletedThreads += Number(deletes[0]?.meta.changes ?? 0)
 	}
 
 	return result

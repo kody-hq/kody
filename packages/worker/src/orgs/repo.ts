@@ -158,8 +158,12 @@ const grantTargetLiveSql = `(g.resource_type NOT IN ('package', 'app')
 
 /**
  * A `SELECT 1` over grants that `personId` holds, directly or through a live
- * team seat, in the org named by `orgIdSql`. Bind the binds after any
- * placeholders in `orgIdSql`.
+ * team seat, in the org named by `orgIdSql`, a column of an outer row with
+ * no placeholders of its own. Bind the binds where the SQL is placed.
+ *
+ * Reads each grant table by its own org index, with the same conditions as
+ * the `all_grants` view. When the org comes from an outer row, SQLite cannot
+ * push it into the view and reads every grant in the database instead.
  */
 export function liveGrantForPersonSql(
 	orgIdSql: string,
@@ -169,13 +173,16 @@ export function liveGrantForPersonSql(
 		subjects: grantOnlyBindingSubjects,
 		personId,
 	})
-	return {
-		sql: `SELECT 1 FROM all_grants g
+	const select = (table: 'grants' | 'chat_grants') =>
+		`SELECT 1 FROM ${table} g
 	        WHERE g.org_id = ${orgIdSql}
+	          ${table === 'grants' ? "AND g.resource_type <> 'chat'" : ''}
 	          AND g.deleted_at IS NULL
 	          AND ${grantTargetLiveSql}
-	          AND ${subjectMatch.sql}`,
-		binds: subjectMatch.binds,
+	          AND ${subjectMatch.sql}`
+	return {
+		sql: `${select('grants')} UNION ALL ${select('chat_grants')}`,
+		binds: [...subjectMatch.binds, ...subjectMatch.binds],
 	}
 }
 

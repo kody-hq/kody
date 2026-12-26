@@ -41,7 +41,9 @@ test('subscription checkout, portal return, and credit payment persist through r
 	expect(new URL(page.url()).hostname).toBe('127.0.0.1')
 	await page.getByRole('button', { name: 'Complete test payment' }).click()
 	await expect(page).toHaveURL(/\/billing\/success\?session_id=cs_/)
-	await expect(page.getByRole('heading', { name: 'You’re in' })).toBeVisible()
+	await expect(
+		page.getByRole('heading', { name: 'Your plan is active' }),
+	).toBeVisible()
 	// Completion links the customer and reconciles the real org subscription.
 	await page.goto(billing)
 	await waitForClientHydration(page)

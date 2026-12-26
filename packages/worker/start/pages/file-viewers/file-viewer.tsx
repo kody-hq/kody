@@ -55,6 +55,7 @@ export function FileViewer({
 	inline = false,
 	content,
 	assetUrl,
+	hideDownload = false,
 }: {
 	orgSlug: string
 	fileId: string
@@ -64,6 +65,11 @@ export function FileViewer({
 	inline?: boolean
 	content?: string
 	assetUrl?: string
+	/**
+	 * The surrounding page already has the download action, so a working
+	 * preview does not repeat it. Failed previews still offer the download.
+	 */
+	hideDownload?: boolean
 }) {
 	const kind = fileViewerKind(name, mediaType)
 	const src = assetUrl ?? fileAssetUrl(orgSlug, fileId, revisionId),
@@ -80,11 +86,15 @@ export function FileViewer({
 						action={{ label: 'Download', href: download }}
 					/>
 				) : kind === 'image' ? (
-					<ImageViewer name={name} src={src} />
+					<ImageViewer name={name} src={src} download={download} />
 				) : kind === 'zip' ? (
-					<ZipViewer {...props} />
+					<ZipViewer {...props} hideDownload={hideDownload} />
 				) : kind === 'json' ? (
-					<JsonViewer {...props} content={content} />
+					<JsonViewer
+						{...props}
+						content={content}
+						hideDownload={hideDownload}
+					/>
 				) : kind === 'docx' ? (
 					<DocxViewer {...props} />
 				) : kind === 'xlsx' ? (
