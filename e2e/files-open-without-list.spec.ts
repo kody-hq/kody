@@ -114,9 +114,11 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page.getByText('Text of bravo.')).toBeVisible()
 	await expect(row('bravo')).toHaveAttribute('aria-current', 'page')
 	await expect(row('echo')).toBeVisible()
+	await settled()
 	await page.goForward()
 	await expect(page.getByText('Text of charlie.')).toBeVisible()
 	await expect(row('foxtrot')).toBeVisible()
+	await settled()
 
 	// A reload on the file URL starts over from the whole list.
 	await page.reload()
@@ -153,4 +155,5 @@ test('opening files keeps the list on screen without downloading it again, and s
 	await expect(page.getByText('Text of bravo.')).toBeVisible()
 	await expect(row('alpha')).toHaveCount(0)
 	await expect(row('echo')).toBeVisible()
+	await settled()
 })
