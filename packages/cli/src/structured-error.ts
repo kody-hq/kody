@@ -5,22 +5,8 @@
 
 import type { KodyTarget } from './target.js'
 
-type StructuredErrorCode =
-	| 'not_implemented_in_mock'
-	| 'unmocked_request'
-	| 'unresolved_import'
-	| 'missing_secret'
-	| 'bundle_failed'
-	| 'package_manifest_invalid'
-	| 'dev_handler_missing'
-	| 'dev_surface_missing'
-	| 'invalid_target'
-	| 'invalid_port'
-	| 'dev_port_in_use'
-	| 'dev_already_running'
-
 export type StructuredErrorBody = {
-	code: StructuredErrorCode | string
+	code: string
 	message: string
 	target?: KodyTarget
 	where?: string

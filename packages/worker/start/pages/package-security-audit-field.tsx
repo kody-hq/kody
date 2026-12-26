@@ -41,17 +41,11 @@ export function PackageSecurityAuditField({
 	hasPausedPublish: boolean
 }) {
 	const [open, setOpen] = useState(false)
-	function openDialog() {
-		setOpen(true)
-	}
 	// The audited link mounts once the audit lands, so a deep link opens it then.
 	const openFromHash = useCallback((node: HTMLAnchorElement | null) => {
 		if (node && window.location.hash === `#${packageSecurityAuditAnchor}`)
 			setOpen(true)
 	}, [])
-	function closeDialog() {
-		setOpen(false)
-	}
 
 	return (
 		<section
@@ -75,7 +69,7 @@ export function PackageSecurityAuditField({
 					data-testid="package-security-audit-open"
 					aria-haspopup="dialog"
 					css={linkButtonCss}
-					onClick={openDialog}
+					onClick={() => setOpen(true)}
 				>
 					No security audit performed
 				</button>
@@ -90,7 +84,7 @@ export function PackageSecurityAuditField({
 						css={linkButtonCss}
 						onClick={(event) => {
 							event.preventDefault()
-							openDialog()
+							setOpen(true)
 						}}
 					>
 						{auditedLabel(audit)}
@@ -119,7 +113,7 @@ export function PackageSecurityAuditField({
 					data-testid="package-security-audit-dialog"
 					size="lg"
 					dismissOnOutsideClick
-					onClose={closeDialog}
+					onClose={() => setOpen(false)}
 				>
 					<div css={dialogBodyCss}>
 						{audit.status === 'not_audited' ? (
@@ -147,7 +141,7 @@ export function PackageSecurityAuditField({
 										type="button"
 										data-testid="package-security-audit-close"
 										variant="secondary"
-										onClick={closeDialog}
+										onClick={() => setOpen(false)}
 									>
 										Close
 									</Button>
@@ -191,7 +185,7 @@ export function PackageSecurityAuditField({
 										type="button"
 										data-testid="package-security-audit-close"
 										variant="secondary"
-										onClick={closeDialog}
+										onClick={() => setOpen(false)}
 									>
 										Close
 									</Button>

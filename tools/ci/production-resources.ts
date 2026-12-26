@@ -42,8 +42,6 @@ import {
 	type OriginProductionScriptState,
 } from './origin-production-deploy-state.ts'
 
-type Command = 'ensure'
-
 type CliOptions = {
 	wranglerConfigPath: string
 	outConfigPath: string
@@ -94,12 +92,8 @@ type ResolvedProductionBindings = {
 	packageAppLegacyHostnames: Array<string>
 }
 
-function parseArgs(argv: Array<string>): {
-	command: Command
-	options: CliOptions
-} {
-	const command = argv[0]
-	if (command !== 'ensure') {
+function parseArgs(argv: Array<string>): CliOptions {
+	if (argv[0] !== 'ensure') {
 		fail(
 			'Missing or invalid command. Usage: node tools/ci/production-resources.ts ensure [--out-config <path>]',
 		)
@@ -157,7 +151,7 @@ function parseArgs(argv: Array<string>): {
 		fail('Missing required flag: --out-config <path>')
 	}
 
-	return { command, options }
+	return options
 }
 
 export function defaultOauthKvTitle(workerName: string) {
@@ -1176,7 +1170,7 @@ async function ensureProductionResources(options: CliOptions) {
 }
 
 async function main() {
-	const { command, options } = parseArgs(process.argv.slice(2))
+	const options = parseArgs(process.argv.slice(2))
 
 	if (!process.env.CLOUDFLARE_API_TOKEN && !options.dryRun) {
 		fail(
@@ -1184,10 +1178,7 @@ async function main() {
 		)
 	}
 
-	if (command === 'ensure') {
-		await ensureProductionResources(options)
-		return
-	}
+	await ensureProductionResources(options)
 }
 
 if (isExecutedDirectly(import.meta.url)) {

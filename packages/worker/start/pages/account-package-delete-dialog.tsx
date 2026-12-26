@@ -98,7 +98,7 @@ export function AccountPackageDeleteDialog(props: {
 				}),
 			})
 		} catch {
-			if (!isCurrent()) return
+			// The mutation keeps the error for the dialog.
 		} finally {
 			busyRef.current = false
 		}

@@ -297,7 +297,7 @@ export function pruneUnusedWorkerMainModules(input: {
 		return [...input.loaded]
 	}
 	const usedSet = new Set(input.usedMainExports)
-	const usedRoots: Array<string> = [input.testFile]
+	const usedRoots: Array<string> = []
 	const unusedRoots: Array<string> = []
 	for (const [exportName, filePath] of input.mainExports) {
 		if (usedSet.has(exportName)) usedRoots.push(filePath)
@@ -323,7 +323,7 @@ export function pruneUnusedWorkerMainModules(input: {
 	)
 	const reachableFromUsedExports = collectReachable(
 		input.root,
-		usedRoots.slice(1),
+		usedRoots,
 		input.cache,
 		false,
 	)

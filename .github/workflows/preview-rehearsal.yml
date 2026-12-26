@@ -58,7 +58,7 @@ permissions:
   actions: read
 
 # Prefix before jobs run so `cig-0110` and `kody-branch-cig-0110` share a lock.
-# Same rule as rehearsalConcurrencyGroup in tools/preview-rehearsal/d1-rehearsal.ts
+# Same rule as resolveRehearsalWorkerName in tools/preview-rehearsal/d1-rehearsal.ts
 # (GHA expressions cannot lowercase or cut the slug to 32).
 concurrency:
   group: >-

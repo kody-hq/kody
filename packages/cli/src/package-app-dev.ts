@@ -180,12 +180,6 @@ export type PackageAppDevOptions = {
 	 * `.kody/mocks.ts` is active (never carries real secrets).
 	 */
 	passthroughHosts?: ReadonlyArray<string>
-	/**
-	 * Extra Host header values allowed at the Node proxy (in addition to the
-	 * listen host and loopback aliases). Unknown Hosts are rejected before
-	 * workerd — never copy the incoming Host through (DNS rebinding).
-	 */
-	hostAliases?: ReadonlyArray<string>
 	workerdPath?: string
 	localKody?: LocalKodyUpstream
 	fetchFn?: typeof fetch
@@ -442,7 +436,6 @@ export async function startPackageAppDev(
 			incomingHost: req.headers.host,
 			trustedHost: trustedDevHostFromHostedUrl(hostedUrl),
 			aliases: [
-				...(options.hostAliases ?? []),
 				...listenPlan.extraAllowedHosts(),
 				...(appOrigin ? [new URL(appOrigin).host] : []),
 			],

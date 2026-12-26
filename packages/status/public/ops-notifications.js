@@ -27,9 +27,6 @@ if (
 	form.hidden = false
 	proofField.addEventListener('focus', () => {
 		document.dispatchEvent(new Event('pause-status-updates'))
-		// Cached pages from before in-place refresh used a plain timer.
-		const refreshTimer = Number(document.documentElement.dataset.refreshTimer)
-		if (refreshTimer) clearTimeout(refreshTimer)
 	})
 	form.addEventListener('submit', async (event) => {
 		event.preventDefault()

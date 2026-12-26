@@ -2286,10 +2286,6 @@
 		display: none;
 	}
 
-	.it-flood-board {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-
 	.it-tool-chips,
 	.it-tool-who {
 		display: none;
@@ -2328,10 +2324,6 @@
 	.it-pillars .it-stage {
 		grid-template-rows: auto 1fr;
 		align-content: stretch;
-	}
-
-	.it-pillars-list ol {
-		display: grid;
 	}
 
 	.it-pillar {

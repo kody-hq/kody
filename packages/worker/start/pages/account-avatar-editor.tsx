@@ -553,12 +553,8 @@ async function createPreviewObjectUrl(
 			scaled.width,
 			scaled.height,
 		)
-		const blob = await new Promise<Blob | null>((resolve, reject) => {
-			try {
-				canvas.toBlob(resolve, 'image/jpeg', 0.82)
-			} catch (caught) {
-				reject(caught)
-			}
+		const blob = await new Promise<Blob | null>((resolve) => {
+			canvas.toBlob(resolve, 'image/jpeg', 0.82)
 		})
 		if (!blob) throw new Error('Unable to convert that image in the browser.')
 		return URL.createObjectURL(blob)

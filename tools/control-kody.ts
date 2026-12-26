@@ -1,8 +1,4 @@
-import {
-	execFileSync,
-	spawnSync,
-	type ExecFileSyncOptions,
-} from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -35,7 +31,6 @@ import {
 	findFeature,
 	formatRouteInventory,
 	type Feature,
-	type GeneratedRoute,
 } from './control-kody/feature-catalog.ts'
 import {
 	createPreviewPackage,
@@ -733,15 +728,15 @@ type DoctorDeps = {
 	homeDir: string
 	hooksPath: string | null
 	inspectPlaywright: (homeDir: string) => PlaywrightBrowserCheck
-	inspectInstalledLockfile?: () =>
+	inspectInstalledLockfile: () =>
 		| { ok: boolean; detail: string }
 		| Promise<{ ok: boolean; detail: string }>
 	probeHealth: (origin: string) => Promise<boolean>
 	ports: ReadonlyArray<number>
 	origin: string | null
 	persistRoot: string
-	probeLocalLogin?: (origin: string) => Promise<LocalLoginProbe>
-	hasLocalUsersTable?: (persistRoot: string) => boolean
+	probeLocalLogin: (origin: string) => Promise<LocalLoginProbe>
+	hasLocalUsersTable: (persistRoot: string) => boolean
 }
 
 async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
@@ -772,11 +767,9 @@ async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
 			: 'git core.hooksPath is empty. Run pnpm run hooks:ensure.',
 	})
 
-	const inspectInstalledLockfile =
-		deps.inspectInstalledLockfile ?? checkInstalledLockfile
 	let installedLockfile: { ok: boolean; detail: string }
 	try {
-		installedLockfile = await inspectInstalledLockfile()
+		installedLockfile = await deps.inspectInstalledLockfile()
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error)
 		installedLockfile = {
@@ -827,7 +820,7 @@ async function runLocalAppDbCheck(
 		}
 	}
 
-	if (origin && deps.probeLocalLogin) {
+	if (origin) {
 		try {
 			const probe = await deps.probeLocalLogin(origin)
 			if (probe.ok) {
@@ -1087,22 +1080,9 @@ function looksLikeHtml(rawBody: string, headers: Record<string, string>) {
 	)
 }
 
-export function isGitAncestor(
-	ancestor: string,
-	descendant: string,
-	options: {
-		execFile?: (
-			file: string,
-			args: ReadonlyArray<string>,
-			options: ExecFileSyncOptions,
-		) => unknown
-		cwd?: string
-	} = {},
-) {
-	const execFile = options.execFile ?? execFileSync
+export function isGitAncestor(ancestor: string, descendant: string) {
 	try {
-		execFile('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
-			cwd: options.cwd ?? process.cwd(),
+		execFileSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], {
 			stdio: 'ignore',
 		})
 		return true
@@ -1145,25 +1125,12 @@ export function mergeCommitMessageNamesHead(
 
 export function readLocalHealthCommitInfo(
 	sha: string,
-	options: {
-		execFile?: (
-			file: string,
-			args: ReadonlyArray<string>,
-			options: ExecFileSyncOptions,
-		) => string
-		cwd?: string
-	} = {},
 ): HealthCommitInfo | null {
-	const execFile =
-		options.execFile ??
-		((file, args, execOptions) =>
-			execFileSync(file, args, execOptions).toString())
 	try {
-		const output = execFile(
+		const output = execFileSync(
 			'git',
 			['log', '-1', '--format=%P%x00%s', '--end-of-options', sha],
 			{
-				cwd: options.cwd ?? process.cwd(),
 				encoding: 'utf8',
 				stdio: ['ignore', 'pipe', 'ignore'],
 			},
@@ -1183,21 +1150,10 @@ export function readLocalHealthCommitInfo(
 
 export function readGithubHealthCommitInfo(
 	sha: string,
-	options: {
-		execFile?: (
-			file: string,
-			args: ReadonlyArray<string>,
-			options: ExecFileSyncOptions,
-		) => string
-	} = {},
 ): HealthCommitInfo | null {
-	const execFile =
-		options.execFile ??
-		((file, args, execOptions) =>
-			execFileSync(file, args, execOptions).toString())
 	try {
 		const repo = JSON.parse(
-			execFile('gh', ['repo', 'view', '--json', 'nameWithOwner'], {
+			execFileSync('gh', ['repo', 'view', '--json', 'nameWithOwner'], {
 				encoding: 'utf8',
 				stdio: ['ignore', 'pipe', 'ignore'],
 				timeout: 10_000,
@@ -1206,7 +1162,7 @@ export function readGithubHealthCommitInfo(
 		const nameWithOwner = repo.nameWithOwner?.trim()
 		if (!nameWithOwner) return null
 		const commit = JSON.parse(
-			execFile('gh', ['api', `repos/${nameWithOwner}/commits/${sha}`], {
+			execFileSync('gh', ['api', `repos/${nameWithOwner}/commits/${sha}`], {
 				encoding: 'utf8',
 				stdio: ['ignore', 'pipe', 'ignore'],
 				timeout: 10_000,
@@ -1226,27 +1182,15 @@ export function readGithubHealthCommitInfo(
 	}
 }
 
-export function loadHealthCommitInfo(
-	sha: string,
-	options: {
-		readLocal?: (sha: string) => HealthCommitInfo | null
-		readGithub?: (sha: string) => HealthCommitInfo | null
-	} = {},
-): HealthCommitInfo | null {
-	const readLocal = options.readLocal ?? readLocalHealthCommitInfo
-	const readGithub = options.readGithub ?? readGithubHealthCommitInfo
-	return readLocal(sha) ?? readGithub(sha)
+export function loadHealthCommitInfo(sha: string): HealthCommitInfo | null {
+	return readLocalHealthCommitInfo(sha) ?? readGithubHealthCommitInfo(sha)
 }
 
 export async function readHealth(input: {
 	origin: string
 	expectedSha: string | null
-	fetchImpl?: typeof fetch
-	isAncestor?: (ancestor: string, descendant: string) => boolean
-	loadCommitInfo?: (sha: string) => HealthCommitInfo | null
 }) {
-	const fetchImpl = input.fetchImpl ?? fetch
-	const response = await fetchImpl(healthUrlForOrigin(input.origin), {
+	const response = await fetch(healthUrlForOrigin(input.origin), {
 		headers: { 'User-Agent': controlKodyUserAgent },
 	})
 	let body: unknown = null
@@ -1264,16 +1208,14 @@ export async function readHealth(input: {
 		isHealthCommitSha(evaluated.commitSha) &&
 		isHealthCommitSha(input.expectedSha)
 	) {
-		const isAncestor = input.isAncestor ?? isGitAncestor
-		if (isAncestor(input.expectedSha, evaluated.commitSha)) {
+		if (isGitAncestor(input.expectedSha, evaluated.commitSha)) {
 			evaluated = {
 				ok: true,
 				commitSha: evaluated.commitSha,
 				detail: `ok, commitSha ${evaluated.commitSha} (descendant of ${input.expectedSha})`,
 			}
 		} else {
-			const loadCommitInfo = input.loadCommitInfo ?? loadHealthCommitInfo
-			const info = loadCommitInfo(evaluated.commitSha)
+			const info = loadHealthCommitInfo(evaluated.commitSha)
 			if (info) {
 				const withParents = evaluateAppHealth(
 					body,
@@ -1313,25 +1255,16 @@ export async function waitForHealth(input: {
 	origin: string
 	expectedSha: string
 	timeoutMs: number
-	intervalMs?: number
-	read?: (expectedSha: string) => ReturnType<typeof readHealth>
-	sleep?: (ms: number) => Promise<void>
-	now?: () => number
 	onPoll?: (line: string) => void
 }) {
-	const read =
-		input.read ??
-		((expectedSha: string) => readHealth({ origin: input.origin, expectedSha }))
-	const sleep =
-		input.sleep ??
-		((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-	const now = input.now ?? Date.now
-	const intervalMs = input.intervalMs ?? healthWaitIntervalMs
-	const deadline = now() + input.timeoutMs
+	const deadline = Date.now() + input.timeoutMs
 	for (;;) {
 		let result: Awaited<ReturnType<typeof readHealth>>
 		try {
-			result = await read(input.expectedSha)
+			result = await readHealth({
+				origin: input.origin,
+				expectedSha: input.expectedSha,
+			})
 		} catch (error) {
 			result = {
 				ok: false,
@@ -1342,7 +1275,7 @@ export async function waitForHealth(input: {
 			}
 		}
 		if (result.ok) return result
-		const remainingMs = deadline - now()
+		const remainingMs = deadline - Date.now()
 		if (remainingMs <= 0) {
 			const minutes = Math.round(input.timeoutMs / 60_000)
 			return {
@@ -1353,7 +1286,9 @@ export async function waitForHealth(input: {
 		input.onPoll?.(
 			`waiting for ${input.expectedSha.slice(0, 9)} on ${input.origin}: ${result.detail}`,
 		)
-		await sleep(Math.min(intervalMs, remainingMs))
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(healthWaitIntervalMs, remainingMs)),
+		)
 	}
 }
 
@@ -1438,14 +1373,6 @@ async function loginAndStoreCookie(
 		options.email ?? defaults.email,
 	)
 	return { ok: true, cookieHeader: session.cookieHeader }
-}
-
-export function formatFeatureMap(
-	routes: ReadonlyArray<GeneratedRoute>,
-	features: ReadonlyArray<Feature> = featureCatalog,
-	filter?: { featureId?: string | null; prefix?: string | null },
-) {
-	return formatRouteInventory(routes, features, filter)
 }
 
 export function repoRootFromHere(here = import.meta.dirname) {
@@ -2180,7 +2107,7 @@ async function runCommand(options: ControlKodyOptions) {
 					console.log(readFileSync(filePath, 'utf8'))
 					console.log('')
 					console.log(
-						formatFeatureMap(routes, featureCatalog, {
+						formatRouteInventory(routes, featureCatalog, {
 							featureId: feature.id,
 						}),
 					)
@@ -2189,7 +2116,7 @@ async function runCommand(options: ControlKodyOptions) {
 			}
 			if (options.json)
 				printJson({ catalog: featureCatalog, routes: inventory })
-			else console.log(formatFeatureMap(inventory))
+			else console.log(formatRouteInventory(inventory))
 			return 0
 		}
 		default: {

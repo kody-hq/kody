@@ -49,7 +49,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	IdValue,
 	MetadataGrid,
 	TimestampValue,
@@ -1299,10 +1299,9 @@ export function AdminFeatureFlagsPage({
 			currentHref={currentHref}
 			busy={isMutating}
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Admin feature flags"
 				description="Search and filter flags, see the rollout, who it is on for, and whether the success metric is on track versus off or its target."
-				currentHref={currentHref}
 			/>
 
 			{message ? (

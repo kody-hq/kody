@@ -252,7 +252,7 @@ test.each([
 	[
 		'incident_reminder',
 		'reminder:today',
-		`# Recovery\n\n**Service restored.**\n\nStatus page: ${page.url}`,
+		'# Recovery\n\n**Service restored.**',
 	],
 	['sentry', 'sentry:app', '# Recovery\n\n**Service restored.**'],
 ] as const)('styles %s operator email (%s)', async (kind, id, body) => {

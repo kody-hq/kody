@@ -1,11 +1,9 @@
 /** @jsxImportSource @emotion/react */
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { spacing, typography } from '#universal/styles/tokens.ts'
 import {
-	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import type { AdminRolesLoaderData } from '#universal/loader-data.ts'
 export function AdminRolesPage({
@@ -15,29 +13,13 @@ export function AdminRolesPage({
 	payload: AdminRolesLoaderData
 	currentHref: string
 }) {
-	const pending = false
-	const message = null
-	const status: string = 'ready'
 	const roles = data.roles
 	return (
-		<AccountManagementShell
-			layout="list"
-			currentHref={currentHref}
-			busy={pending}
-		>
-			<AdminPageHeader
+		<AccountManagementShell layout="list" currentHref={currentHref}>
+			<AccountManagementHeader
 				title="Admin roles"
 				description="Read-only view of roles and the permissions attached to each."
-				currentHref={currentHref}
 			/>
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading roles…" />
-			) : null}
-			{message ? (
-				<AccountManagementMessage tone={status === 'error' ? 'error' : 'info'}>
-					{message}
-				</AccountManagementMessage>
-			) : null}
 			<div css={{ display: 'grid', gap: spacing.lg }}>
 				{roles.map((role) => (
 					<AccountManagementPanel

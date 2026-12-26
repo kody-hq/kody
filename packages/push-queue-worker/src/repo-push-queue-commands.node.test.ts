@@ -3,7 +3,7 @@ import {
 	allReceivePackCommandsKnownStale,
 	applyReportStatusToLandedRefs,
 	buildStaleFetchFirstReportStatus,
-	collectReportStatusOkRefs,
+	collectReportStatusRefOutcomes,
 	encodeGitFlushPktBytes,
 	encodeGitPktLineBytes,
 	type LandedRefState,
@@ -152,7 +152,7 @@ test('buildStaleFetchFirstReportStatus emits unpack ok and ng fetch first', () =
 	expect(decoded).toContain('\x01')
 	expect(decoded).toContain('ng refs/heads/main fetch first\n')
 	expect(decoded.endsWith('0000')).toBe(true)
-	expect(collectReportStatusOkRefs(plain).size).toBe(0)
+	expect(collectReportStatusRefOutcomes(plain).ok.size).toBe(0)
 })
 
 test('applyReportStatusToLandedRefs records command old-oid as previous and clears on ng', () => {
@@ -231,7 +231,7 @@ test('applyReportStatusToLandedRefs records command old-oid as previous and clea
 	expect(landed.has('refs/heads/main')).toBe(false)
 })
 
-test('collectReportStatusOkRefs reads sideband-wrapped ok lines', () => {
+test('collectReportStatusRefOutcomes reads sideband-wrapped ok lines', () => {
 	const inner = concat(
 		encodeGitPktLineBytes('unpack ok\n'),
 		encodeGitPktLineBytes('ok refs/heads/main\n'),
@@ -241,7 +241,9 @@ test('collectReportStatusOkRefs reads sideband-wrapped ok lines', () => {
 	framed[0] = 1
 	framed.set(inner, 1)
 	const body = concat(encodeGitPktLineBytes(framed), encodeGitFlushPktBytes())
-	expect([...collectReportStatusOkRefs(body)]).toEqual(['refs/heads/main'])
+	expect([...collectReportStatusRefOutcomes(body).ok]).toEqual([
+		'refs/heads/main',
+	])
 })
 
 test('only complete, successful reports confirm a ref across sideband boundaries', () => {
@@ -254,23 +256,23 @@ test('only complete, successful reports confirm a ref across sideband boundaries
 	const side = (band: number, payload: Uint8Array) =>
 		encodeGitPktLineBytes(concat(new Uint8Array([band]), payload))
 	expect([
-		...collectReportStatusOkRefs(
+		...collectReportStatusRefOutcomes(
 			concat(
 				side(1, report.slice(0, 19)),
 				side(2, new Uint8Array([5])),
 				side(1, report.slice(19)),
 				encodeGitFlushPktBytes(),
 			),
-		),
+		).ok,
 	]).toEqual([ref])
-	expect(collectReportStatusOkRefs(report.slice(0, -1)).size).toBe(0)
+	expect(collectReportStatusRefOutcomes(report.slice(0, -1)).ok.size).toBe(0)
 	expect(
-		collectReportStatusOkRefs(
+		collectReportStatusRefOutcomes(
 			concat(
 				side(1, report),
 				side(3, new Uint8Array([5])),
 				encodeGitFlushPktBytes(),
 			),
-		).size,
+		).ok.size,
 	).toBe(0)
 })

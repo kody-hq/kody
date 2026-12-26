@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import type { QueryKey } from '@tanstack/react-query'
 import {
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -40,7 +39,6 @@ export function OrgCollaboratorsPage({
 	data,
 }: {
 	data: OrgCollaboratorsLoaderData
-	queryKey: QueryKey
 }) {
 	const collaborators = useListWindow(
 		data?.ok ? data.collaborators : [],

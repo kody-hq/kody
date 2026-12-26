@@ -137,8 +137,6 @@ export async function withDevServer(
 
 export async function startLocalKodyPackageAppDev(input: {
 	manifest: KodyPackageManifest
-	host?: string
-	attempts?: number
 	simulation?: Parameters<typeof startLocalKody>[0]['simulation']
 	createUpstream?: (
 		kody: LocalKody,
@@ -154,14 +152,13 @@ export async function startLocalKodyPackageAppDev(input: {
 	localKody: ReturnType<typeof createLocalKodyUpstream>
 	server: PackageAppDevServer
 }> {
-	const host = input.host ?? '127.0.0.1'
-	const attempts = input.attempts ?? 3
+	const attempts = 3
 	for (let attempt = 1; attempt <= attempts; attempt += 1) {
 		let kody: LocalKody | undefined
 		let server: PackageAppDevServer | undefined
 		try {
 			const port = await reserveDevPort({
-				host,
+				host: '127.0.0.1',
 				port: defaultDevPort(input.manifest.kodyId),
 				explicit: false,
 			})

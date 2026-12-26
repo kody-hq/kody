@@ -8,15 +8,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test } from 'vitest'
+import { assessCanonicalReadiness } from './readiness-assessment.ts'
+import type {
+	EvidenceContent,
+	EvidenceDetailsByKind,
+	EvidenceKind,
+	SignedEvidenceEnvelope,
+} from './readiness-contracts.ts'
 import {
-	type EvidenceContent,
-	type EvidenceDetailsByKind,
-	type EvidenceKind,
-	type SignedEvidenceEnvelope,
-	assessCanonicalReadiness,
 	canonicalEvidencePayload,
 	parseSignedEvidenceEnvelope,
-} from './canonical-readiness.ts'
+} from './readiness-evidence-schema.ts'
 import {
 	type TrustedPublicKeyRegistry,
 	parseTrustedPublicKeyRegistry,

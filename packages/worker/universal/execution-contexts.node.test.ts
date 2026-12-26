@@ -16,13 +16,10 @@ import {
 	normalizeChain,
 	ordinal,
 	removeChainContext,
-	reorderChainContexts,
 	runFallbackLabel,
 	sharingSummary,
 	unutilizedNote,
 	visibleContexts,
-	withCloud,
-	withoutCloud,
 } from './execution-contexts.ts'
 
 function context(
@@ -75,12 +72,6 @@ test('moving a context keeps cloud last and clamps at the ends', () => {
 	expect(
 		moveChainContext<ExecutionChainEntry>([a, b, cloud], 'ec_b', 1),
 	).toEqual([a, b, cloud])
-	expect(
-		reorderChainContexts<ExecutionChainEntry>(
-			[a, b, c, cloud],
-			['ec_c', 'ec_a'],
-		),
-	).toEqual([c, a, b, cloud])
 })
 
 test('unusable stored entries count toward the eight-context cap', () => {
@@ -105,12 +96,7 @@ test('insertBeforeCloud appends after the last context and never duplicates', ()
 	])
 })
 
-test('cloud removal and re-adding', () => {
-	expect(withoutCloud([a, cloud])).toEqual([a])
-	expect(withCloud([cloud, { kind: 'context', id: 'ec_a' }])).toEqual([
-		{ kind: 'context', id: 'ec_a' },
-		cloud,
-	])
+test('context removal and position', () => {
 	expect(
 		removeChainContext<ExecutionChainEntry>([a, b, cloud], 'ec_a'),
 	).toEqual([b, cloud])

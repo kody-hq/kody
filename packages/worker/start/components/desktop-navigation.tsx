@@ -125,9 +125,6 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 					</Button>
 					{addressOpen ? (
 						<div
-							onKeyDown={(event) => {
-								if (event.key === 'Escape') setAddressOpen(false)
-							}}
 							css={{
 								position: 'absolute',
 								left: 16,

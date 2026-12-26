@@ -1,9 +1,4 @@
-import {
-	upsertServer,
-	type AgentType,
-	type InstallResult,
-	type McpServerConfig,
-} from 'add-mcp'
+import type { AgentType, InstallResult, McpServerConfig } from 'add-mcp'
 import type { HostId } from './host-catalog.js'
 
 /**
@@ -75,13 +70,4 @@ export function addMcpUsesProjectScope(
 
 export function kodyRemoteConfig(mcpUrl: string): McpServerConfig {
 	return { type: 'http', url: mcpUrl }
-}
-
-export function defaultUpsertServer(
-	agentType: AgentType,
-	serverName: string,
-	serverConfig: McpServerConfig,
-	options?: { local?: boolean; cwd?: string },
-): InstallResult {
-	return upsertServer(agentType, serverName, serverConfig, options)
 }

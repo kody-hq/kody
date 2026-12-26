@@ -32,16 +32,6 @@ export type MockGatewayFetchResult = {
 }
 
 export type MockFetchGateway = {
-	/**
-	 * True when `.kody/mocks.ts` loaded — install the ambient fetch shim and
-	 * fail closed on unmatched hosts (unless `--passthrough`).
-	 */
-	enabled: boolean
-	/** Fail-closed MSW mode vs public-network passthrough when no mocks file. */
-	mode: 'msw' | 'passthrough-all'
-	handlers: ReadonlyArray<unknown>
-	passthroughHosts: ReadonlyArray<string>
-	allowPrivateNetwork: boolean
 	handle: (
 		args: unknown,
 		signal?: AbortSignal,
@@ -78,13 +68,7 @@ export function createMockFetchGateway(input: {
 	const allowPrivateNetwork = input.allowPrivateNetwork === true
 	const passthroughAll = input.passthroughAll === true
 	const fetchFn = input.fetchFn ?? fetch
-	const mode = passthroughAll ? 'passthrough-all' : 'msw'
 	return {
-		enabled: !passthroughAll,
-		mode,
-		handlers: input.handlers,
-		passthroughHosts,
-		allowPrivateNetwork,
 		handle: async (args, signal) => {
 			const request = readGatewayRequest(args)
 			return await dispatchMockGatewayFetch({

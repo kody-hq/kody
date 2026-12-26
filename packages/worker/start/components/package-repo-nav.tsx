@@ -63,8 +63,6 @@ function renderPackageRepoNav(input: {
 	showCollaboratorsTab: boolean
 	/** Manage on a package with an app: who signed in with Kody. */
 	showConnectedPeopleTab: boolean
-	/** Defaults to true. Pass false only to hide Files intentionally. */
-	showFilesNav?: boolean
 	active: PackageRepoNavActive
 	installOrg?: string | null
 }) {
@@ -79,7 +77,6 @@ function renderPackageRepoNav(input: {
 		username: input.username,
 		kodyId: input.kodyId,
 	})
-	const showFilesNav = input.showFilesNav !== false
 	const { openMergeRequestCount } = input
 	return (
 		<nav
@@ -96,16 +93,14 @@ function renderPackageRepoNav(input: {
 			>
 				Repo
 			</SiteLink>
-			{showFilesNav ? (
-				<SiteLink
-					href={withInstallOrg(input.filesHref, input.installOrg)}
-					aria-current={input.active === 'files' ? 'page' : undefined}
-					data-testid="package-repo-nav-files"
-					css={underlineLinkTabCss}
-				>
-					Files
-				</SiteLink>
-			) : null}
+			<SiteLink
+				href={withInstallOrg(input.filesHref, input.installOrg)}
+				aria-current={input.active === 'files' ? 'page' : undefined}
+				data-testid="package-repo-nav-files"
+				css={underlineLinkTabCss}
+			>
+				Files
+			</SiteLink>
 			{openMergeRequestCount !== undefined ? (
 				<SiteLink
 					href={withInstallOrg(
@@ -211,7 +206,6 @@ type PackageRepoHeaderProps = {
 	ownerProfilePublic?: boolean
 	iconUrl?: string | null
 	iconName?: string
-	iconTestId?: string
 	animate?: boolean
 	repoActions: PackageRepoActions | null
 	/** Picked install org (`?org=`), kept on tab and catalog links. */
@@ -305,10 +299,9 @@ function PackageRepoChrome(input: PackageRepoHeaderProps) {
 					iconUrl={input.iconUrl ?? null}
 					size="detail"
 					testId={
-						input.iconTestId ??
-						(isListed
+						isListed
 							? 'community-listing-icon-detail'
-							: 'package-identity-icon-detail')
+							: 'package-identity-icon-detail'
 					}
 				/>
 				<h1 css={titleCss}>

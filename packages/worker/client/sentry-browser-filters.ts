@@ -125,29 +125,13 @@ function isBrowserAbortSentryEvent(
 	originalException?: unknown,
 ) {
 	if (isBrowserAbortError(originalException)) return true
-	if (
-		event.exception?.values?.some(
-			(value) =>
-				value.type === 'AbortError' ||
-				(value.type === 'DOMException' &&
-					typeof value.value === 'string' &&
-					isBrowserAbortErrorMessage(value.value)),
-		)
-	) {
+	if (event.exception?.values?.some((value) => value.type === 'AbortError')) {
 		return true
 	}
 	return sentryEventMessages(event).some(
 		(message) =>
 			typeof message === 'string' && isBrowserAbortErrorMessage(message),
 	)
-}
-
-function filterBrowserAbortSentryEvent<T extends SentryErrorEventLike>(
-	event: T,
-	originalException?: unknown,
-): T | null {
-	if (isBrowserAbortSentryEvent(event, originalException)) return null
-	return event
 }
 
 /**
@@ -184,15 +168,6 @@ function isFirefoxDomPermissionDeniedSentryEvent(
 			typeof message === 'string' &&
 			isFirefoxDomPermissionDeniedMessage(message),
 	)
-}
-
-function filterFirefoxDomPermissionDeniedSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isFirefoxDomPermissionDeniedSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -241,23 +216,12 @@ function isBrowserInjectedGlobalNoiseSentryEvent(
 	)
 }
 
-function filterBrowserInjectedGlobalNoiseSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isBrowserInjectedGlobalNoiseSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 const darkReaderMissingGlobalMessage =
 	/^(?:ReferenceError:\s*)?Can't find variable: DarkReader$/
 
-function filterDarkReaderMissingGlobalSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T): T | null {
+function isDarkReaderMissingGlobalSentryEvent(event: SentryErrorEventLike) {
 	const values = event.exception?.values
-	if (values?.length !== 1) return event
+	if (values?.length !== 1) return false
 	const [value] = values
 	if (
 		value?.type !== 'ReferenceError' ||
@@ -266,7 +230,7 @@ function filterDarkReaderMissingGlobalSentryEvent<
 		(event.message !== undefined &&
 			!darkReaderMissingGlobalMessage.test(event.message.trim()))
 	) {
-		return event
+		return false
 	}
 	const frames = value.stacktrace?.frames
 	const frame = frames?.[0]
@@ -275,17 +239,17 @@ function filterDarkReaderMissingGlobalSentryEvent<
 		frame?.function !== 'global code' ||
 		frame.lineno !== 1
 	) {
-		return event
+		return false
 	}
 	const urls = stackFrameUrls(frame)
 		.map((url) => url.trim())
 		.filter((url) => !isInjectedAnonymousCodeStackFrameUrl(url))
-	return urls.length > 0 &&
+	return (
+		urls.length > 0 &&
 		!urls.some((url) =>
 			isFirstPartyKodyAssetStackFrameUrl(url, 'https://kody.codes'),
 		)
-		? null
-		: event
+	)
 }
 
 /**
@@ -355,13 +319,6 @@ function isFathomDomNullChildSentryEvent(event: SentryErrorEventLike) {
 	return sentryEventStackFrameUrls(event).some(isFathomAnalyticsStackFrameUrl)
 }
 
-function filterFathomDomNullChildSentryEvent<T extends SentryErrorEventLike>(
-	event: T,
-): T | null {
-	if (isFathomDomNullChildSentryEvent(event)) return null
-	return event
-}
-
 /**
  * Chrome extension messaging noise: when an extension calls a Chrome API
  * (e.g. `tabs.update`) against an object id that no longer exists, Chromium
@@ -401,15 +358,6 @@ function isChromeExtensionObjectNotFoundSentryEvent(
 			typeof message === 'string' &&
 			isChromeExtensionObjectNotFoundMessage(message),
 	)
-}
-
-function filterChromeExtensionObjectNotFoundSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isChromeExtensionObjectNotFoundSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -455,17 +403,6 @@ function isChromeExtensionReceivingEndMissingSentryEvent(
 	)
 }
 
-function filterChromeExtensionReceivingEndMissingSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (
-		isChromeExtensionReceivingEndMissingSentryEvent(event, originalException)
-	) {
-		return null
-	}
-	return event
-}
-
 /**
  * Browser-extension messaging noise: content scripts / page-injected extension
  * code call `runtime.sendMessage` against a tab id that no longer exists
@@ -509,17 +446,6 @@ function isChromeExtensionSendMessageTabNotFoundSentryEvent(
 			typeof message === 'string' &&
 			isChromeExtensionSendMessageTabNotFoundMessage(message),
 	)
-}
-
-function filterChromeExtensionSendMessageTabNotFoundSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (
-		isChromeExtensionSendMessageTabNotFoundSentryEvent(event, originalException)
-	) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -581,14 +507,6 @@ function isMetaMaskExtensionSentryEvent(
 	)
 }
 
-function filterMetaMaskExtensionSentryEvent<T extends SentryErrorEventLike>(
-	event: T,
-	originalException?: unknown,
-): T | null {
-	if (isMetaMaskExtensionSentryEvent(event, originalException)) return null
-	return event
-}
-
 /**
  * MetaMask (and forks) inject `window.ethereum` and sometimes reject on the
  * host page with a plain EIP-1193-shaped object `{ code, message }` when the
@@ -629,15 +547,6 @@ function isMetaMaskWalletNoAccountSentryEvent(
 		(message) =>
 			typeof message === 'string' && isMetaMaskWalletNoAccountMessage(message),
 	)
-}
-
-function filterMetaMaskWalletNoAccountSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isMetaMaskWalletNoAccountSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -739,20 +648,6 @@ function isChromeExtensionMessageChannelDisconnectedSentryEvent(
 	return sentryEventStackFrameUrls(event).some(isChromeExtensionStackFrameUrl)
 }
 
-function filterChromeExtensionMessageChannelDisconnectedSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (
-		isChromeExtensionMessageChannelDisconnectedSentryEvent(
-			event,
-			originalException,
-		)
-	) {
-		return null
-	}
-	return event
-}
-
 /**
  * Chrome extension page hooks reject with "Client has been destroyed" when
  * their background/service-worker client is gone (reload, update, or tab
@@ -797,15 +692,6 @@ function isChromeExtensionClientDestroyedSentryEvent(
 	if (!hasClientDestroyedMessage) return false
 	const frameUrls = sentryEventStackFrameUrls(event)
 	return frameUrls.length > 0 && frameUrls.every(isChromeExtensionStackFrameUrl)
-}
-
-function filterChromeExtensionClientDestroyedSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isChromeExtensionClientDestroyedSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -876,15 +762,6 @@ function isChromeExtensionCallStackExceededSentryEvent(
 	if (frameUrls.length === 0) return false
 	if (!frameUrls.some(isChromeExtensionStackFrameUrl)) return false
 	return frameUrls.every(isChromeExtensionOrAnonymousStackFrameUrl)
-}
-
-function filterChromeExtensionCallStackExceededSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isChromeExtensionCallStackExceededSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -958,15 +835,6 @@ function isChromeExtensionOnlyReportedStack(event: SentryErrorEventLike) {
 	return hasChromeExtension
 }
 
-function filterChromeExtensionUndefinedMIdSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isChromeExtensionUndefinedMIdSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * Twitter/X iOS in-app browser chrome (`updateFooterPositions` /
  * `updateGapFiller`) references a host-page `CONFIG` global that Kody never
@@ -1020,15 +888,6 @@ function isTwitterInAppBrowserConfigSentryEvent(
 	)
 }
 
-function filterTwitterInAppBrowserConfigSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isTwitterInAppBrowserConfigSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * Twitter/X iOS in-app browser chrome (`sendScrollEvent`) reaches for the
  * WKWebView bridge `window.webkit.messageHandlers` without guarding
@@ -1072,20 +931,6 @@ function isTwitterInAppBrowserWebkitMessageHandlersSentryEvent(
 	return sentryEventStackFrameFunctions(event).some(
 		(name) => name === 'sendScrollEvent',
 	)
-}
-
-function filterTwitterInAppBrowserWebkitMessageHandlersSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (
-		isTwitterInAppBrowserWebkitMessageHandlersSentryEvent(
-			event,
-			originalException,
-		)
-	) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -1135,15 +980,6 @@ function isOgTypeMetaQuerySelectorContentSentryEvent(
 	)
 }
 
-function filterOgTypeMetaQuerySelectorContentSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isOgTypeMetaQuerySelectorContentSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * Web Worker `importScripts` failing to load a `blob:` URL. Observed when a
  * page navigates away (or HeadlessChrome tears down) while an editor/worker
@@ -1176,15 +1012,6 @@ function isBrowserBlobImportScriptsNetworkSentryEvent(
 			typeof message === 'string' &&
 			isBrowserBlobImportScriptsNetworkErrorMessage(message),
 	)
-}
-
-function filterBrowserBlobImportScriptsNetworkSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isBrowserBlobImportScriptsNetworkSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
 }
 
 /**
@@ -1305,15 +1132,6 @@ function isTanStackServerFnFetchNetworkSentryEvent(
 	)
 }
 
-function filterTanStackServerFnFetchNetworkSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isTanStackServerFnFetchNetworkSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * Corporate secure web gateway block pages (Cisco Umbrella / OpenDNS
  * "intelligent proxy", Cisco Secure Access). The gateway answers a
@@ -1368,32 +1186,20 @@ function isThirdPartyProxyBlockPageSentryEvent(
 	)
 }
 
-function filterThirdPartyProxyBlockPageSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isThirdPartyProxyBlockPageSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * Expected deploy-skew recovery (KODY-DP): the client throws this so a newer
  * build's server-fn payload never reaches older route components.
  */
-function filterDeploySkewRecoverySentryEvent<T extends SentryErrorEventLike>(
-	event: T,
+function isDeploySkewRecoverySentryEvent(
+	event: SentryErrorEventLike,
 	originalException?: unknown,
-): T | null {
-	if (isDeploySkewRecoveryError(originalException)) return null
-	if (
+) {
+	return (
+		isDeploySkewRecoveryError(originalException) ||
 		event.exception?.values?.some(
 			(value) => value.type === 'DeploySkewRecovery',
 		)
-	) {
-		return null
-	}
-	return event
+	)
 }
 
 /**
@@ -1437,20 +1243,6 @@ function isSyntaxHighlightCoreDynamicImportFailureSentryEvent(
 	)
 }
 
-function filterSyntaxHighlightCoreDynamicImportFailureSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (
-		isSyntaxHighlightCoreDynamicImportFailureSentryEvent(
-			event,
-			originalException,
-		)
-	) {
-		return null
-	}
-	return event
-}
-
 /**
  * Local `pnpm run dev` Vite / wrangler sessions (KODY-6Z, KODY-6T, KODY-6Y).
  * Production wrangler vars copy `SENTRY_ENVIRONMENT=production` into local
@@ -1480,14 +1272,6 @@ function isLocalViteDevSentryEvent(
 ) {
 	if (isLocalViteDevError(originalException)) return true
 	return sentryEventStackFrameUrls(event).some(stackTextLooksLikeLocalViteDev)
-}
-
-function filterLocalViteDevSentryEvent<T extends SentryErrorEventLike>(
-	event: T,
-	originalException?: unknown,
-): T | null {
-	if (isLocalViteDevSentryEvent(event, originalException)) return null
-	return event
 }
 
 /**
@@ -1534,15 +1318,6 @@ function isCloudflareTurnstileClientSentryEvent(
 	)
 }
 
-function filterCloudflareTurnstileClientSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isCloudflareTurnstileClientSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * TanStack Router `notFound()` control flow (KODY-AH). `usePageQuery`
  * rethrows a `{ isNotFound: true }` object during render so the router's
@@ -1557,13 +1332,6 @@ export function isTanStackRouterNotFoundError(error: unknown) {
 		'isNotFound' in error &&
 		error.isNotFound === true
 	)
-}
-
-function filterTanStackRouterNotFoundSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isTanStackRouterNotFoundError(originalException)) return null
-	return event
 }
 
 /**
@@ -1725,15 +1493,6 @@ function isSentryReplayCrossOriginIframeSentryEvent(
 	)
 }
 
-function filterSentryReplayCrossOriginIframeSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isSentryReplayCrossOriginIframeSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
 /**
  * Browser extensions (and other page-injected scripts) that call `eval` /
  * `new Function` in page context trip our CSP: `script-src` intentionally
@@ -1773,13 +1532,9 @@ function isEvalErrorName(name: string | undefined) {
 
 function isSentrySdkStackFrameUrl(url: string) {
 	const normalized = url.replace(/\\/g, '/')
-	return (
-		normalized.includes('/@sentry/') ||
-		normalized.includes('/node_modules/@sentry/') ||
-		// Minified / CDN paths sometimes keep the package segment without a
-		// leading slash (e.g. `…npm/esm/prod/helpers.js` still carries `@sentry`).
-		normalized.includes('@sentry/')
-	)
+	// Minified / CDN paths sometimes keep the package segment without a
+	// leading slash (e.g. `…npm/esm/prod/helpers.js` still carries `@sentry`).
+	return normalized.includes('@sentry/')
 }
 
 function isFirstPartyKodyAssetStackFrameUrl(
@@ -1858,60 +1613,17 @@ function exceptionValueIsCspUnsafeEvalRefusal(value: SentryExceptionValue) {
 	return isAnonymousOrSentryOnlyReportedFrames(value.stacktrace?.frames)
 }
 
-function isCspUnsafeEvalRefusalError(error: unknown) {
-	if (typeof error === 'string') {
-		return isCspUnsafeEvalRefusalMessage(error)
-	}
-	if (typeof error !== 'object' || error === null) return false
-	const name =
-		'name' in error && typeof error.name === 'string' ? error.name : undefined
-	const message =
-		'message' in error && typeof error.message === 'string'
-			? error.message
-			: undefined
-	if (!message || !isCspUnsafeEvalRefusalMessage(message)) return false
-	// Prefer EvalError when a name is present; bare string messages already
-	// matched above. Non-EvalError names with this wording are still CSP
-	// refusal (Chromium always uses EvalError, but tolerate missing name).
-	if (name && !isEvalErrorName(name)) return false
-	return true
-}
-
 /**
  * Drop only when type + message + frames agree on the same exception.values
  * entry (and every sibling value also fully matches). Never pair a CSP
  * message from one value with frames from another. originalException /
  * bare event.message alone cannot borrow frames from an unrelated value.
  */
-function isCspUnsafeEvalRefusalSentryEvent(
-	event: SentryErrorEventLike,
-	originalException?: unknown,
-) {
+function isCspUnsafeEvalRefusalSentryEvent(event: SentryErrorEventLike) {
+	// Without structured exception values the event stays visible (could be
+	// first-party).
 	const values = event.exception?.values ?? []
-	if (values.length > 0) {
-		return values.every(exceptionValueIsCspUnsafeEvalRefusal)
-	}
-
-	// No structured exception values: originalException / event.message
-	// without frames stay visible (could be first-party).
-	if (isCspUnsafeEvalRefusalError(originalException)) return false
-	if (
-		typeof event.message === 'string' &&
-		isCspUnsafeEvalRefusalMessage(event.message)
-	) {
-		return false
-	}
-	return false
-}
-
-function filterCspUnsafeEvalRefusalSentryEvent<T extends SentryErrorEventLike>(
-	event: T,
-	originalException?: unknown,
-): T | null {
-	if (isCspUnsafeEvalRefusalSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
+	return values.length > 0 && values.every(exceptionValueIsCspUnsafeEvalRefusal)
 }
 
 /**
@@ -1968,17 +1680,14 @@ function exceptionValueIsInjectedSymbolHasInstanceRedefine(
 	return isInjectedAnonymousCodeOnlyReportedFrames(value.stacktrace?.frames)
 }
 
-function filterInjectedSymbolHasInstanceRedefineSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, _originalException?: unknown): T | null {
+function isInjectedSymbolHasInstanceRedefineSentryEvent(
+	event: SentryErrorEventLike,
+) {
 	const values = event.exception?.values ?? []
-	if (
+	return (
 		values.length > 0 &&
 		values.every(exceptionValueIsInjectedSymbolHasInstanceRedefine)
-	) {
-		return null
-	}
-	return event
+	)
 }
 
 /**
@@ -2023,223 +1732,56 @@ function isCrabAppleUserAgentSpoofSentryEvent(
 	)
 }
 
-function filterCrabAppleUserAgentSpoofSentryEvent<
-	T extends SentryErrorEventLike,
->(event: T, originalException?: unknown): T | null {
-	if (isCrabAppleUserAgentSpoofSentryEvent(event, originalException)) {
-		return null
-	}
-	return event
-}
-
-/**
- * Transient D1 platform-unavailability messages that already reach the
- * browser via SSR / serverFn dehydration (KODY-B7). Shares
- * {@link isBrowserRetryableD1LockSentryEvent} with the Worker / jobs-worker
- * bare-message predicate so lock, long-running export, overload, and related
- * D1 blips are not re-reported by the browser SDK after the server filter
- * already treats them as expected platform noise.
- */
-function filterRetryableD1LockSentryEvent<T extends SentryErrorEventLike>(
-	event: T,
-	_originalException?: unknown,
-): T | null {
-	if (isBrowserRetryableD1LockSentryEvent(event)) return null
-	return event
-}
-
 /** Combined browser beforeSend / capture gate used by the client SDK. */
-/**
- * Route boundaries render a 403 explainer for expected permission denials
- * (`PermissionDeniedError`, rebuilt from the Start serialization adapter).
- */
-function filterPermissionDeniedSentryEvent<T>(
-	event: T,
-	originalException?: unknown,
-): T | null {
-	return isPermissionDeniedError(originalException) ? null : event
-}
-
 export function filterBrowserSentryEvent<T extends SentryErrorEventLike>(
 	event: T,
 	originalException?: unknown,
 ): T | null {
-	if (filterBrowserAbortSentryEvent(event, originalException) === null) {
-		return null
-	}
-	if (
-		filterFirefoxDomPermissionDeniedSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (
-		filterBrowserInjectedGlobalNoiseSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (filterDarkReaderMissingGlobalSentryEvent(event) === null) return null
-	if (filterFathomDomNullChildSentryEvent(event) === null) {
-		return null
-	}
-	if (
-		filterChromeExtensionObjectNotFoundSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (
-		filterChromeExtensionReceivingEndMissingSentryEvent(
+	const isExpectedNoise =
+		isBrowserAbortSentryEvent(event, originalException) ||
+		isFirefoxDomPermissionDeniedSentryEvent(event, originalException) ||
+		isBrowserInjectedGlobalNoiseSentryEvent(event, originalException) ||
+		isDarkReaderMissingGlobalSentryEvent(event) ||
+		isFathomDomNullChildSentryEvent(event) ||
+		isChromeExtensionObjectNotFoundSentryEvent(event, originalException) ||
+		isChromeExtensionReceivingEndMissingSentryEvent(event, originalException) ||
+		isChromeExtensionSendMessageTabNotFoundSentryEvent(
 			event,
 			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterChromeExtensionSendMessageTabNotFoundSentryEvent(
+		) ||
+		isMetaMaskExtensionSentryEvent(event, originalException) ||
+		isMetaMaskWalletNoAccountSentryEvent(event, originalException) ||
+		isChromeExtensionMessageChannelDisconnectedSentryEvent(
 			event,
 			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (filterMetaMaskExtensionSentryEvent(event, originalException) === null) {
-		return null
-	}
-	if (
-		filterMetaMaskWalletNoAccountSentryEvent(event, originalException) === null
-	) {
-		return null
-	}
-	if (
-		filterChromeExtensionMessageChannelDisconnectedSentryEvent(
+		) ||
+		isChromeExtensionClientDestroyedSentryEvent(event, originalException) ||
+		isChromeExtensionCallStackExceededSentryEvent(event, originalException) ||
+		isChromeExtensionUndefinedMIdSentryEvent(event, originalException) ||
+		isTwitterInAppBrowserConfigSentryEvent(event, originalException) ||
+		isTwitterInAppBrowserWebkitMessageHandlersSentryEvent(
 			event,
 			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterChromeExtensionClientDestroyedSentryEvent(
+		) ||
+		isOgTypeMetaQuerySelectorContentSentryEvent(event, originalException) ||
+		isBrowserBlobImportScriptsNetworkSentryEvent(event, originalException) ||
+		isDeploySkewRecoverySentryEvent(event, originalException) ||
+		isTanStackServerFnFetchNetworkSentryEvent(event, originalException) ||
+		isThirdPartyProxyBlockPageSentryEvent(event, originalException) ||
+		isSyntaxHighlightCoreDynamicImportFailureSentryEvent(
 			event,
 			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterChromeExtensionCallStackExceededSentryEvent(
-			event,
-			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterChromeExtensionUndefinedMIdSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (
-		filterTwitterInAppBrowserConfigSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (
-		filterTwitterInAppBrowserWebkitMessageHandlersSentryEvent(
-			event,
-			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterOgTypeMetaQuerySelectorContentSentryEvent(
-			event,
-			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterBrowserBlobImportScriptsNetworkSentryEvent(
-			event,
-			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (filterDeploySkewRecoverySentryEvent(event, originalException) === null) {
-		return null
-	}
-	if (
-		filterTanStackServerFnFetchNetworkSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (
-		filterThirdPartyProxyBlockPageSentryEvent(event, originalException) === null
-	) {
-		return null
-	}
-	if (
-		filterSyntaxHighlightCoreDynamicImportFailureSentryEvent(
-			event,
-			originalException,
-		) === null
-	) {
-		return null
-	}
-
-	if (filterLocalViteDevSentryEvent(event, originalException) === null) {
-		return null
-	}
-	if (
-		filterCloudflareTurnstileClientSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (
-		filterTanStackRouterNotFoundSentryEvent(event, originalException) === null
-	) {
-		return null
-	}
-
-	if (
-		filterCrabAppleUserAgentSpoofSentryEvent(event, originalException) === null
-	) {
-		return null
-	}
-	if (
-		filterCspUnsafeEvalRefusalSentryEvent(event, originalException) === null
-	) {
-		return null
-	}
-	if (
-		filterInjectedSymbolHasInstanceRedefineSentryEvent(
-			event,
-			originalException,
-		) === null
-	) {
-		return null
-	}
-	if (
-		filterSentryReplayCrossOriginIframeSentryEvent(event, originalException) ===
-		null
-	) {
-		return null
-	}
-	if (filterRetryableD1LockSentryEvent(event, originalException) === null) {
-		return null
-	}
-	if (filterPermissionDeniedSentryEvent(event, originalException) === null) {
-		return null
-	}
-	return event
+		) ||
+		isLocalViteDevSentryEvent(event, originalException) ||
+		isCloudflareTurnstileClientSentryEvent(event, originalException) ||
+		isTanStackRouterNotFoundError(originalException) ||
+		isCrabAppleUserAgentSpoofSentryEvent(event, originalException) ||
+		isCspUnsafeEvalRefusalSentryEvent(event) ||
+		isInjectedSymbolHasInstanceRedefineSentryEvent(event) ||
+		isSentryReplayCrossOriginIframeSentryEvent(event, originalException) ||
+		// Expected platform noise the server filter already drops.
+		isBrowserRetryableD1LockSentryEvent(event) ||
+		// Route boundaries render a 403 explainer for expected permission denials.
+		isPermissionDeniedError(originalException)
+	return isExpectedNoise ? null : event
 }

@@ -20,13 +20,10 @@ const sandboxUsage =
 export async function runSandboxCommand(
 	input: {
 		values: { name?: string; file?: string }
-		/** Writes a line to stderr. */
-		warn?: (line: string) => void
 	},
 	[action, program, ...args]: Array<string>,
 ): Promise<number> {
-	const warn =
-		input.warn ?? ((line: string) => process.stderr.write(`${line}\n`))
+	const warn = (line: string) => process.stderr.write(`${line}\n`)
 	if (action !== 'exec' || !program) throw new Error(sandboxUsage)
 	if (input.values.name && input.values.file) {
 		throw new Error(`Pass --name or --file, not both. ${sandboxUsage}`)

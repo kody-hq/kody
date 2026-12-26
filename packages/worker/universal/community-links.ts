@@ -1,7 +1,3 @@
-import {
-	orgResourcePath,
-	type OrgOwnedAccountSection,
-} from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 
 /** Public invite for the Kody community Discord. */
@@ -83,26 +79,6 @@ export function packageSettingsHrefFromScope(scope: PackageScope) {
 		username: scope.ownerUsername,
 		kodyId: scope.kodyId,
 	})
-}
-
-/** Canonical `/@owner/kody-id/approve-publish` for a resolved package scope. */
-export function packageApprovePublishHrefFromScope(scope: PackageScope) {
-	return routes.communityPackageApprovePublish.href({
-		username: scope.ownerUsername,
-		kodyId: scope.kodyId,
-	})
-}
-
-/**
- * Org-scoped account section under the package owner's slug:
- * `/@owner/-/<section>`.
- */
-export function orgSectionHrefFromPackageScope(
-	scope: PackageScope,
-	section: OrgOwnedAccountSection,
-	rest = '',
-) {
-	return orgResourcePath(scope.ownerUsername, section, rest)
 }
 
 /** Canonical `/@owner/kody-id` for a scoped package name, or null. */

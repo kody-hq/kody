@@ -225,7 +225,6 @@ export function renderSecondAgentPanel(
 		hasSecondMcpClient: boolean
 		secondAgentGift?: Pick<SecondAgentStandardGiftState, 'active' | 'status'>
 		connectedAgents?: ReadonlyArray<OnboardingConnectedAgentListItem>
-		firstAgent: McpClientKind | null
 		selectedAgent: McpClientKind | null
 		selectedAgentLabel: string | null
 		agentChooser: OnboardingAgentChooserPick | null
@@ -519,7 +518,6 @@ function waitingForAgentLabel(selectedAgentLabel: string | null) {
 
 function connectWaitLabel(props: {
 	awaitingConnect?: boolean
-	hasMcpClient?: boolean
 	selectedAgent: McpClientKind | null
 	selectedAgentLabel: string | null
 	connectedAgents?: ReadonlyArray<OnboardingConnectedAgentListItem>

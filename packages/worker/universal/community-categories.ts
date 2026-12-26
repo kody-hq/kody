@@ -120,13 +120,6 @@ export function readStoredCommunityListingCategory(
 	return parseCommunityListingCategory(raw) ?? defaultCommunityListingCategory
 }
 
-export function parseCommunityPackageCategory(
-	raw: string | null | undefined,
-): CommunityPackageCategory | null {
-	const parsed = parseCommunityListingCategory(raw)
-	return parsed != null && parsed !== 'other' ? parsed : null
-}
-
 export function inferCommunityListingCategoryFromTags(
 	tags: ReadonlyArray<string>,
 ): CommunityPackageCategory | null {
@@ -189,40 +182,4 @@ export function visibleCommunityBrowseCategories(input: {
 	return communityListingCategories.filter((category) => {
 		return category === input.selected || input.counts[category] > 0
 	})
-}
-
-export function groupCommunityListingsByCategory<
-	T extends { category: CommunityListingCategory },
->(
-	listings: ReadonlyArray<T>,
-	limitPerCategory?: number,
-): Array<{
-	category: CommunityListingCategory
-	listings: Array<T>
-	total: number
-}> {
-	const byCategory = new Map<CommunityListingCategory, Array<T>>()
-	for (const listing of listings) {
-		const group = byCategory.get(listing.category) ?? []
-		group.push(listing)
-		byCategory.set(listing.category, group)
-	}
-	const groups: Array<{
-		category: CommunityListingCategory
-		listings: Array<T>
-		total: number
-	}> = []
-	for (const category of communityListingCategories) {
-		const groupListings = byCategory.get(category)
-		if (groupListings == null || groupListings.length === 0) continue
-		groups.push({
-			category,
-			listings:
-				limitPerCategory == null
-					? groupListings
-					: groupListings.slice(0, limitPerCategory),
-			total: groupListings.length,
-		})
-	}
-	return groups
 }

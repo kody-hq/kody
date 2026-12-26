@@ -487,11 +487,7 @@ export function assertRequestedDatabase(
 export function createAdapters(
 	token: string,
 	targetAccountId: string,
-	writeTemporaryConfig: DrillAdapters['writeTemporaryConfig'] = async (input) =>
-		await writeTemporaryD1RestoreConfig({
-			...input,
-			migrationsDirectory: applicationMigrationsDirectory,
-		}),
+	writeTemporaryConfig: DrillAdapters['writeTemporaryConfig'],
 ): DrillAdapters {
 	const drillEnvironment = {
 		CLOUDFLARE_API_TOKEN: token,

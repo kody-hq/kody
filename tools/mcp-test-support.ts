@@ -132,21 +132,6 @@ export function createUniqueTestUser(): TestUser {
 }
 
 async function startSharedMcpE2eServer(): Promise<SharedMcpE2eServerHandle> {
-	const started = await startHarnessWithCloudflareMock()
-	return {
-		origin: started.origin,
-		ensureUser: started.ensureUser,
-		markEmailVerified: started.markEmailVerified,
-		seedFileWorkspace: started.seedFileWorkspace,
-		assignRole: started.assignRole,
-		clearAuthRateLimits: started.clearAuthRateLimits,
-		seedHeroVideos: started.seedHeroVideos,
-		seedOAuthClient: started.seedOAuthClient,
-		close: started.close,
-	}
-}
-
-async function startHarnessWithCloudflareMock() {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
 	const compiled = await buildOriginTestApp()
 	const cloudflareMock = await startCloudflareMock(

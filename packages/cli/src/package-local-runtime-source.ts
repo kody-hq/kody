@@ -424,11 +424,6 @@ export const KodyRuntime = Object.freeze({ defaultValue: __kodyRuntimeDefault })
 export function __kodyRunInLocalRuntime(callback) {
 	return __kodyRuntimeStorage.run(__kodyRuntimeDefault, callback);
 }
-
-// Keep unused helpers referenced so esbuild/workerd does not strip them in future.
-void __kodyNullBodyStatuses;
-void __kodyBytesToBase64;
-void __kodyBase64ToBytes;
 `.trimStart()
 }
 
@@ -507,11 +502,6 @@ export default {
 `.trimStart()
 }
 
-/**
- * App fetch entry: wraps user `kody.app.entry` so the host always sees a Worker
- * `{ fetch }` export. Mount is already stripped by the Node proxy before this
- * request reaches workerd (pathname is the rest path).
- */
 /**
  * workerd entry for `kody dev` apps. Beyond resolving the fetch handler it:
  * tags every `console.*` call with the proxy's request id (written to stdout

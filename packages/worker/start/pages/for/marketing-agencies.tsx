@@ -836,7 +836,6 @@ const fanNoteCss: CSSObject = {
 	maxWidth: '40rem',
 	color: '#fff',
 	textShadow: '0 2px 5px #000',
-	'& strong': { color: colors.text },
 }
 
 const reportWrapCss: CSSObject = { display: 'grid', gap: spacing.lg }

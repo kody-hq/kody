@@ -7,8 +7,6 @@ import {
 	type FilterableAccountJob,
 } from './account-jobs-filter.ts'
 
-const nowMs = Date.parse('2026-07-27T12:00:00.000Z')
-
 function job(
 	id: string,
 	overrides: Partial<FilterableAccountJob> = {},
@@ -72,7 +70,7 @@ test('account jobs filters cover active/history views and search', () => {
 		job('disabled-package', { name: 'Old package digest', enabled: false }),
 	]
 	const ids = (view: 'active' | 'history' | 'all', search = '', list = jobs) =>
-		filterAccountJobs(list, { view, search, nowMs }).map((item) => item.id)
+		filterAccountJobs(list, { view, search }).map((item) => item.id)
 
 	expect(ids('active')).toEqual(['live-cron', 'live-package'])
 	expect(ids('history')).toEqual(['failed-package', 'disabled-package'])

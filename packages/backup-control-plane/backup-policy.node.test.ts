@@ -10,7 +10,6 @@ import {
 	errorCode,
 	isBackupEnabled,
 	primarySourceDatabase,
-	resolveSourceDatabase,
 	restoreImportOrder,
 	workflowBackupErrorMessage,
 } from './backup-policy.ts'
@@ -73,21 +72,11 @@ test('guards configured account/database allowlists and live D1 UUID/name', () =
 test('falls back to SOURCE_DATABASE_ID when SOURCE_DATABASES is unset', () => {
 	const env = environment()
 	assert.deepEqual(configuredSourceDatabases(env), [APP_DB])
-	assert.deepEqual(resolveSourceDatabase(env, undefined), APP_DB)
 })
 
-test('resolves each SOURCE_DATABASES entry by name or id', () => {
+test('lists each SOURCE_DATABASES entry', () => {
 	const env = multiDatabaseEnv()
 	assert.deepEqual(configuredSourceDatabases(env), [APP_DB, JOBS_DB])
-	assert.deepEqual(resolveSourceDatabase(env, 'kody-jobs'), JOBS_DB)
-	assert.deepEqual(
-		resolveSourceDatabase(env, JOBS_DATABASE_ID.toUpperCase()),
-		JOBS_DB,
-	)
-	assert.throws(
-		() => resolveSourceDatabase(env, 'unknown-db'),
-		backupError('unknown-source-database'),
-	)
 })
 
 test('rejects SOURCE_DATABASES missing from the allowlist or missing SOURCE_DATABASE_ID/NAME', () => {

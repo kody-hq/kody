@@ -32,12 +32,9 @@ const compress = promisify(gzip)
 
 const homepageRouteIds = ['__root__', '/'] as const
 
-function collectRouteJsAssets(
-	manifest: StartManifest,
-	routeIds: ReadonlyArray<string> = homepageRouteIds,
-): Array<string> {
+function collectRouteJsAssets(manifest: StartManifest): Array<string> {
 	const assets = new Set<string>()
-	for (const routeId of routeIds) {
+	for (const routeId of homepageRouteIds) {
 		const route = manifest.routes?.[routeId]
 		if (!route) {
 			throw new Error(

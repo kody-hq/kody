@@ -59,21 +59,9 @@ export function isCheckGroupName(value: string): value is CheckGroupName {
 	return Object.hasOwn(checkGroups, value)
 }
 
-export function runNodeTool(
-	tool: string,
-	options: {
-		spawnImpl?: typeof spawn
-		cwd?: string
-		env?: NodeJS.ProcessEnv
-	} = {},
-): Promise<number> {
-	const spawnImpl = options.spawnImpl ?? spawn
+export function runNodeTool(tool: string): Promise<number> {
 	return new Promise((resolve, reject) => {
-		const child = spawnImpl(process.execPath, [tool], {
-			cwd: options.cwd,
-			env: options.env ?? process.env,
-			stdio: 'inherit',
-		})
+		const child = spawn(process.execPath, [tool], { stdio: 'inherit' })
 		child.once('error', reject)
 		child.once('close', (code) => {
 			resolve(code ?? 1)
@@ -83,38 +71,32 @@ export function runNodeTool(
 
 export async function runCheckGroup(
 	groupName: CheckGroupName,
-	options: {
-		log?: (line: string) => void
-		runMember?: (member: CheckGroupMember) => Promise<number>
-	} = {},
 ): Promise<{ ok: boolean; failed: Array<string> }> {
-	const log = options.log ?? ((line) => console.log(line))
-	const runMember = options.runMember ?? ((member) => runNodeTool(member.tool))
 	const members = checkGroups[groupName]
 	const failed: Array<string> = []
 	for (const member of members) {
-		log(`${groupName}: running ${member.name}`)
+		console.log(`${groupName}: running ${member.name}`)
 		let code: number
 		try {
-			code = await runMember(member)
+			code = await runNodeTool(member.tool)
 		} catch (error) {
 			failed.push(member.name)
 			const detail = error instanceof Error ? error.message : String(error)
-			log(`${groupName}: ${member.name} failed (${detail})`)
+			console.log(`${groupName}: ${member.name} failed (${detail})`)
 			continue
 		}
 		if (code !== 0) {
 			failed.push(member.name)
-			log(`${groupName}: ${member.name} failed (exit ${String(code)})`)
+			console.log(`${groupName}: ${member.name} failed (exit ${String(code)})`)
 		} else {
-			log(`${groupName}: ${member.name} passed`)
+			console.log(`${groupName}: ${member.name} passed`)
 		}
 	}
 	if (failed.length > 0) {
-		log(`${groupName}: failed checks: ${failed.join(', ')}`)
+		console.log(`${groupName}: failed checks: ${failed.join(', ')}`)
 		return { ok: false, failed }
 	}
-	log(`${groupName}: all ${String(members.length)} checks passed`)
+	console.log(`${groupName}: all ${String(members.length)} checks passed`)
 	return { ok: true, failed: [] }
 }
 

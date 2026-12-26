@@ -5,9 +5,6 @@ import { isExecutedDirectly } from './node-runtime.ts'
 import { isSoftDeleteTable } from '../packages/worker/src/soft-delete/tables.ts'
 import { softDeleteReadFilterOptOutMarker } from '../packages/worker/src/soft-delete/live-sql.ts'
 
-/** Grandfather set for production scan (must only shrink). Empty until rollout. */
-export const softDeleteReadFilterAllowlist = new Set<string>()
-
 const scanRoots = ['packages/worker/src', 'packages/jobs-worker/src'] as const
 
 const sqlIdentifier =
@@ -162,17 +159,6 @@ export type SoftDeleteReadFilterViolation = {
 	message: string
 }
 
-function violationKey(violation: SoftDeleteReadFilterViolation): string {
-	return `${violation.file}:${violation.line}`
-}
-
-function isAllowlisted(violation: SoftDeleteReadFilterViolation): boolean {
-	if (softDeleteReadFilterAllowlist.size === 0) return false
-	const key = violationKey(violation)
-	if (softDeleteReadFilterAllowlist.has(key)) return true
-	return softDeleteReadFilterAllowlist.has(violation.file)
-}
-
 export async function scanSoftDeleteReadFilter(
 	root: string = process.cwd(),
 ): Promise<Array<SoftDeleteReadFilterViolation>> {
@@ -200,10 +186,7 @@ export async function scanSoftDeleteReadFilter(
 			const report = (node: ts.Node, message: string) => {
 				const line =
 					source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
-				const violation = { file, line, message }
-				if (!isAllowlisted(violation)) {
-					violations.push(violation)
-				}
+				violations.push({ file, line, message })
 			}
 			const visit = (node: ts.Node) => {
 				if (
@@ -270,18 +253,17 @@ export async function scanSoftDeleteReadFilter(
 
 export async function main(cwd: string = process.cwd()): Promise<void> {
 	const violations = await scanSoftDeleteReadFilter(cwd)
-	const actionable = violations.filter((violation) => !isAllowlisted(violation))
-	if (actionable.length === 0) {
+	if (violations.length === 0) {
 		console.log('Soft-delete read-filter check passed.')
 		return
 	}
 	console.error(
 		[
-			`Soft-delete read-filter check failed (${String(actionable.length)} issue(s)).`,
+			`Soft-delete read-filter check failed (${String(violations.length)} issue(s)).`,
 			'Live SQL on soft-delete tables must include deleted_at IS NULL (or liveDeletedAtSql helpers).',
 			'Purge/restore writers may opt out with soft-delete-read-filter: opt-out.',
 			'',
-			...actionable.map(
+			...violations.map(
 				(violation) =>
 					`${violation.file}:${String(violation.line)}: ${violation.message}`,
 			),

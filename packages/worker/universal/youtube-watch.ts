@@ -20,10 +20,6 @@ function isYoutubePlaylistId(value: string): boolean {
 	return youtubePlaylistIdPattern.test(value)
 }
 
-export function youtubeWatchHref(videoId: string): string {
-	return `/?${youtubeWatchSearchParam}=${videoId}`
-}
-
 export function youtubeThumbPath(videoId: string): string {
 	return `${youtubeThumbPathPrefix}${videoId}`
 }
@@ -35,16 +31,9 @@ const youtubeThumbnailFileNames = [
 ] as const
 
 export function youtubeThumbnailSourceUrls(videoId: string): Array<string> {
-	return youtubeThumbnailFileNames.map((fileName) =>
-		youtubeThumbnailUrl(videoId, fileName),
+	return youtubeThumbnailFileNames.map(
+		(fileName) => `https://i.ytimg.com/vi/${videoId}/${fileName}`,
 	)
-}
-
-function youtubeThumbnailUrl(
-	videoId: string,
-	fileName: (typeof youtubeThumbnailFileNames)[number],
-): string {
-	return `https://i.ytimg.com/vi/${videoId}/${fileName}`
 }
 
 export function youtubePlaylistFeedUrl(playlistId: string): string {

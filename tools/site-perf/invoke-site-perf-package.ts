@@ -82,7 +82,6 @@ export async function invokeSitePerfPackage(input: {
 	repository: string
 	startingRef: string
 	runId: string
-	fetchImpl?: typeof fetch
 }): Promise<InvokeSitePerfPackageResult> {
 	if (!shouldInvokeSitePerfPackage(input.report)) {
 		return { skipped: 'ok' }
@@ -93,7 +92,7 @@ export async function invokeSitePerfPackage(input: {
 	}
 
 	const body = buildInvokeBody(input)
-	const response = await (input.fetchImpl ?? fetch)(webhook.url, {
+	const response = await fetch(webhook.url, {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',

@@ -2,7 +2,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgGrants } from '#start/server/org-management'
-import { OrgGrantsPage } from '../pages/org-management.tsx'
+import { OrgGrantsPage } from '../pages/org-grants.tsx'
 const pageQuery = createPageQuery('loadOrgGrants', loadOrgGrants)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/grants')({
 	staticData: {

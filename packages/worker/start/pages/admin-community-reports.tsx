@@ -4,7 +4,6 @@ import { sendUiEvent } from '#client/ui-actor.ts'
 import { useActorRef } from '@xstate/react'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import {
 	dismissAdminCommunityReport,
 	delistAdminCommunityReport,
@@ -24,7 +23,7 @@ import {
 	AccountManagementInlineLinkNav,
 	AccountManagementMessage,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	IdValue,
 } from './account-management-components.tsx'
 import { Input } from '../components/input.tsx'
@@ -138,18 +137,11 @@ export function AdminCommunityReportsPage({
 		)
 	}
 	const isMutating = mutation.isPending
-	const pending = false
-	const status: string = 'ready'
 	return (
-		<AccountManagementShell
-			layout="list"
-			currentHref={currentHref}
-			busy={pending}
-		>
-			<AdminPageHeader
+		<AccountManagementShell layout="list" currentHref={currentHref}>
+			<AccountManagementHeader
 				title="Community reports"
 				description="Review open reports and moderate community listings."
-				currentHref={currentHref}
 			/>
 
 			<AccountManagementInlineLinkNav
@@ -161,250 +153,237 @@ export function AdminCommunityReportsPage({
 				}))}
 			/>
 
-			{status === 'loading' ? (
-				<LoadingIndicator label="Loading community reports…" />
-			) : null}
 			{message ? (
-				<AccountManagementMessage tone={status === 'error' ? 'error' : 'info'}>
+				<AccountManagementMessage tone="info">
 					{message}
 				</AccountManagementMessage>
 			) : null}
 
 			<div css={{ display: 'grid', gap: spacing.lg }}>
-				{status === 'ready' && reports.length === 0 ? (
+				{reports.length === 0 ? (
 					<p css={descriptionCss}>No reports in this view.</p>
 				) : null}
-				{status === 'ready'
-					? reports.map((report) => (
-							<article key={report.id} css={cardCss}>
-								<h2
-									css={{
-										margin: 0,
-										fontSize: typography.fontSize.lg,
-										fontWeight: typography.fontWeight.semibold,
-									}}
-								>
-									<SiteLink
-										href={`/community/${report.listingId}`}
-										css={{
-											color: colors.primaryText,
-											textDecoration: 'none',
-										}}
-									>
-										{report.listingName}
-									</SiteLink>
-								</h2>
-								<p css={descriptionCss}>
-									<strong>Status:</strong> {report.status}
-								</p>
-								{report.pendingAction && (
-									<p css={descriptionCss}>
-										{report.awaitingRestoration
-											? `The listing was removed. Retry ${report.pendingAction === 'delist' ? 'Delist' : 'Delete'} after restoration or permanent deletion.`
-											: report.pendingAction === 'delist'
-												? 'Delisting started. If it was interrupted, choose Delist again to finish.'
-												: 'Deletion started. If it was interrupted, choose Delete again to finish.'}
-									</p>
-								)}
-								<p css={idLineCss}>
-									<strong>Reporter:</strong>
-									<IdValue
-										value={report.reporterUserId}
-										label="reporter user id"
-									/>
-								</p>
-								<p css={idLineCss}>
-									<strong>Owner:</strong>
-									<IdValue
-										value={report.listingOwnerUserId}
-										label="listing owner user id"
-									/>
-								</p>
-								<p css={descriptionCss}>
-									<strong>Created:</strong> {formatTimestamp(report.createdAt)}
-								</p>
-								<p css={descriptionCss}>{report.reason}</p>
+				{reports.map((report) => (
+					<article key={report.id} css={cardCss}>
+						<h2
+							css={{
+								margin: 0,
+								fontSize: typography.fontSize.lg,
+								fontWeight: typography.fontWeight.semibold,
+							}}
+						>
+							<SiteLink
+								href={`/community/${report.listingId}`}
+								css={{
+									color: colors.primaryText,
+									textDecoration: 'none',
+								}}
+							>
+								{report.listingName}
+							</SiteLink>
+						</h2>
+						<p css={descriptionCss}>
+							<strong>Status:</strong> {report.status}
+						</p>
+						{report.pendingAction && (
+							<p css={descriptionCss}>
+								{report.awaitingRestoration
+									? `The listing was removed. Retry ${report.pendingAction === 'delist' ? 'Delist' : 'Delete'} after restoration or permanent deletion.`
+									: report.pendingAction === 'delist'
+										? 'Delisting started. If it was interrupted, choose Delist again to finish.'
+										: 'Deletion started. If it was interrupted, choose Delete again to finish.'}
+							</p>
+						)}
+						<p css={idLineCss}>
+							<strong>Reporter:</strong>
+							<IdValue value={report.reporterUserId} label="reporter user id" />
+						</p>
+						<p css={idLineCss}>
+							<strong>Owner:</strong>
+							<IdValue
+								value={report.listingOwnerUserId}
+								label="listing owner user id"
+							/>
+						</p>
+						<p css={descriptionCss}>
+							<strong>Created:</strong> {formatTimestamp(report.createdAt)}
+						</p>
+						<p css={descriptionCss}>{report.reason}</p>
 
-								<Field label="Moderation note">
-									<Input
-										value={getNote(report.id)}
-										disabled={isMutating}
-										placeholder="Optional note for dismiss, delist, delete, or ban"
-										onInput={(event) => {
-											setNote(
-												report.id,
-												(event.target as HTMLInputElement).value,
+						<Field label="Moderation note">
+							<Input
+								value={getNote(report.id)}
+								disabled={isMutating}
+								placeholder="Optional note for dismiss, delist, delete, or ban"
+								onInput={(event) => {
+									setNote(report.id, (event.target as HTMLInputElement).value)
+								}}
+							/>
+						</Field>
+
+						<div
+							css={{
+								display: 'flex',
+								gap: spacing.sm,
+								flexWrap: 'wrap',
+							}}
+						>
+							<Button
+								disabled={
+									isMutating ||
+									report.status !== 'open' ||
+									report.pendingAction != null
+								}
+								onClick={() => void submitReportAction(report.id, 'dismiss')}
+								variant="secondary"
+							>
+								Dismiss
+							</Button>
+							<Button
+								disabled={
+									isMutating ||
+									report.status !== 'open' ||
+									report.pendingAction === 'delete' ||
+									report.awaitingRestoration
+								}
+								{...{
+									onBlur: () => {
+										if (
+											pendingDoubleCheckKey ===
+											getDoubleCheckKey(report.id, 'delist')
+										)
+											setPendingDoubleCheckKey(null)
+									},
+									onClick: (event: MouseEvent<HTMLButtonElement>) => {
+										if (
+											pendingDoubleCheckKey !==
+											getDoubleCheckKey(report.id, 'delist')
+										) {
+											event.preventDefault()
+											setPendingDoubleCheckKey(
+												getDoubleCheckKey(report.id, 'delist'),
 											)
-										}}
-									/>
-								</Field>
-
-								<div
-									css={{
-										display: 'flex',
-										gap: spacing.sm,
-										flexWrap: 'wrap',
-									}}
-								>
-									<Button
-										disabled={
-											isMutating ||
-											report.status !== 'open' ||
-											report.pendingAction != null
+											return
 										}
-										onClick={() =>
-											void submitReportAction(report.id, 'dismiss')
+										setPendingDoubleCheckKey(null)
+										;(() => {
+											void submitReportAction(report.id, 'delist')
+										})()
+									},
+								}}
+								variant="danger"
+							>
+								{isDoubleCheckActive(report.id, 'delist')
+									? 'Confirm delist'
+									: 'Delist'}
+							</Button>
+							<Button
+								disabled={
+									isMutating ||
+									report.status !== 'open' ||
+									report.pendingAction === 'delist' ||
+									report.awaitingRestoration
+								}
+								{...{
+									onBlur: () => {
+										if (
+											pendingDoubleCheckKey ===
+											getDoubleCheckKey(report.id, 'delete')
+										)
+											setPendingDoubleCheckKey(null)
+									},
+									onClick: (event: MouseEvent<HTMLButtonElement>) => {
+										if (
+											pendingDoubleCheckKey !==
+											getDoubleCheckKey(report.id, 'delete')
+										) {
+											event.preventDefault()
+											setPendingDoubleCheckKey(
+												getDoubleCheckKey(report.id, 'delete'),
+											)
+											return
 										}
-										variant="secondary"
-									>
-										Dismiss
-									</Button>
-									<Button
-										disabled={
-											isMutating ||
-											report.status !== 'open' ||
-											report.pendingAction === 'delete' ||
-											report.awaitingRestoration
+										setPendingDoubleCheckKey(null)
+										;(() => {
+											void submitReportAction(report.id, 'delete')
+										})()
+									},
+								}}
+								variant="danger"
+							>
+								{isDoubleCheckActive(report.id, 'delete')
+									? 'Confirm delete'
+									: 'Delete'}
+							</Button>
+							<Button
+								disabled={isMutating}
+								{...{
+									onBlur: () => {
+										if (
+											pendingDoubleCheckKey ===
+											getDoubleCheckKey(report.id, 'ban_reporter')
+										)
+											setPendingDoubleCheckKey(null)
+									},
+									onClick: (event: MouseEvent<HTMLButtonElement>) => {
+										if (
+											pendingDoubleCheckKey !==
+											getDoubleCheckKey(report.id, 'ban_reporter')
+										) {
+											event.preventDefault()
+											setPendingDoubleCheckKey(
+												getDoubleCheckKey(report.id, 'ban_reporter'),
+											)
+											return
 										}
-										{...{
-											onBlur: () => {
-												if (
-													pendingDoubleCheckKey ===
-													getDoubleCheckKey(report.id, 'delist')
-												)
-													setPendingDoubleCheckKey(null)
-											},
-											onClick: (event: MouseEvent<HTMLButtonElement>) => {
-												if (
-													pendingDoubleCheckKey !==
-													getDoubleCheckKey(report.id, 'delist')
-												) {
-													event.preventDefault()
-													setPendingDoubleCheckKey(
-														getDoubleCheckKey(report.id, 'delist'),
-													)
-													return
-												}
-												setPendingDoubleCheckKey(null)
-												;(() => {
-													void submitReportAction(report.id, 'delist')
-												})()
-											},
-										}}
-										variant="danger"
-									>
-										{isDoubleCheckActive(report.id, 'delist')
-											? 'Confirm delist'
-											: 'Delist'}
-									</Button>
-									<Button
-										disabled={
-											isMutating ||
-											report.status !== 'open' ||
-											report.pendingAction === 'delist' ||
-											report.awaitingRestoration
+										setPendingDoubleCheckKey(null)
+										;(() => {
+											void submitReportAction(report.id, 'ban_reporter')
+										})()
+									},
+								}}
+								variant="danger"
+							>
+								{isDoubleCheckActive(report.id, 'ban_reporter')
+									? 'Confirm ban reporter'
+									: 'Ban reporter'}
+							</Button>
+							<Button
+								disabled={isMutating}
+								{...{
+									onBlur: () => {
+										if (
+											pendingDoubleCheckKey ===
+											getDoubleCheckKey(report.id, 'ban_reportee')
+										)
+											setPendingDoubleCheckKey(null)
+									},
+									onClick: (event: MouseEvent<HTMLButtonElement>) => {
+										if (
+											pendingDoubleCheckKey !==
+											getDoubleCheckKey(report.id, 'ban_reportee')
+										) {
+											event.preventDefault()
+											setPendingDoubleCheckKey(
+												getDoubleCheckKey(report.id, 'ban_reportee'),
+											)
+											return
 										}
-										{...{
-											onBlur: () => {
-												if (
-													pendingDoubleCheckKey ===
-													getDoubleCheckKey(report.id, 'delete')
-												)
-													setPendingDoubleCheckKey(null)
-											},
-											onClick: (event: MouseEvent<HTMLButtonElement>) => {
-												if (
-													pendingDoubleCheckKey !==
-													getDoubleCheckKey(report.id, 'delete')
-												) {
-													event.preventDefault()
-													setPendingDoubleCheckKey(
-														getDoubleCheckKey(report.id, 'delete'),
-													)
-													return
-												}
-												setPendingDoubleCheckKey(null)
-												;(() => {
-													void submitReportAction(report.id, 'delete')
-												})()
-											},
-										}}
-										variant="danger"
-									>
-										{isDoubleCheckActive(report.id, 'delete')
-											? 'Confirm delete'
-											: 'Delete'}
-									</Button>
-									<Button
-										disabled={isMutating}
-										{...{
-											onBlur: () => {
-												if (
-													pendingDoubleCheckKey ===
-													getDoubleCheckKey(report.id, 'ban_reporter')
-												)
-													setPendingDoubleCheckKey(null)
-											},
-											onClick: (event: MouseEvent<HTMLButtonElement>) => {
-												if (
-													pendingDoubleCheckKey !==
-													getDoubleCheckKey(report.id, 'ban_reporter')
-												) {
-													event.preventDefault()
-													setPendingDoubleCheckKey(
-														getDoubleCheckKey(report.id, 'ban_reporter'),
-													)
-													return
-												}
-												setPendingDoubleCheckKey(null)
-												;(() => {
-													void submitReportAction(report.id, 'ban_reporter')
-												})()
-											},
-										}}
-										variant="danger"
-									>
-										{isDoubleCheckActive(report.id, 'ban_reporter')
-											? 'Confirm ban reporter'
-											: 'Ban reporter'}
-									</Button>
-									<Button
-										disabled={isMutating}
-										{...{
-											onBlur: () => {
-												if (
-													pendingDoubleCheckKey ===
-													getDoubleCheckKey(report.id, 'ban_reportee')
-												)
-													setPendingDoubleCheckKey(null)
-											},
-											onClick: (event: MouseEvent<HTMLButtonElement>) => {
-												if (
-													pendingDoubleCheckKey !==
-													getDoubleCheckKey(report.id, 'ban_reportee')
-												) {
-													event.preventDefault()
-													setPendingDoubleCheckKey(
-														getDoubleCheckKey(report.id, 'ban_reportee'),
-													)
-													return
-												}
-												setPendingDoubleCheckKey(null)
-												;(() => {
-													void submitReportAction(report.id, 'ban_reportee')
-												})()
-											},
-										}}
-										variant="danger"
-									>
-										{isDoubleCheckActive(report.id, 'ban_reportee')
-											? 'Confirm ban owner'
-											: 'Ban owner'}
-									</Button>
-								</div>
-							</article>
-						))
-					: null}
+										setPendingDoubleCheckKey(null)
+										;(() => {
+											void submitReportAction(report.id, 'ban_reportee')
+										})()
+									},
+								}}
+								variant="danger"
+							>
+								{isDoubleCheckActive(report.id, 'ban_reportee')
+									? 'Confirm ban owner'
+									: 'Ban owner'}
+							</Button>
+						</div>
+					</article>
+				))}
 			</div>
 		</AccountManagementShell>
 	)

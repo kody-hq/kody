@@ -7,7 +7,6 @@
 import {
 	createServer,
 	type IncomingMessage,
-	type Server,
 	type ServerResponse,
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -315,14 +314,6 @@ async function handleRequest(
 			)
 		}
 
-		// Generic Open API POST /v1/... by operation is not fully routed; refuse.
-		if (url.pathname.startsWith('/v1/')) {
-			const err = notImplementedInMock({
-				operation: `${method} ${url.pathname}`,
-			})
-			return sendJson(res, 501, { error: err.toJSON() })
-		}
-
 		const err = notImplementedInMock({ operation: `${method} ${url.pathname}` })
 		return sendJson(res, 501, { error: err.toJSON() })
 	} catch (error) {
@@ -402,7 +393,6 @@ async function dispatchCapabilityCall(
 				note: 'Mock usage — not real entitlement data.',
 			}
 		case 'kody.execute': {
-			const params = (args[0] ?? {}) as { code?: string; invoke?: string }
 			throw notImplementedInMock({
 				operation: 'kody.execute (cloud sandbox)',
 				fix: 'Use `kody execute --target mock` so the module runs in local workerd against this mock.',
@@ -808,6 +798,3 @@ export async function withMockServer<T>(
 		await server.close()
 	}
 }
-
-// Silence unused Server type import lint when only createServer is needed in some builds
-void (null as unknown as Server)

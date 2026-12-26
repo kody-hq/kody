@@ -66,24 +66,18 @@ export function accessClaims(
 
 class TestDigestStream extends WritableStream<Uint8Array> {
 	readonly digest: Promise<ArrayBuffer>
-	private readonly bytes: () => number
 
 	constructor() {
 		const hash = createHash('sha256')
-		let byteCount = 0
 		let resolveDigest: (value: ArrayBuffer) => void = () => undefined
 		const digest = new Promise<ArrayBuffer>((resolve) => {
 			resolveDigest = resolve
 		})
 		super({
 			write(chunk) {
-				const bytes = new Uint8Array(
-					chunk.buffer,
-					chunk.byteOffset,
-					chunk.byteLength,
+				hash.update(
+					new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
 				)
-				byteCount += bytes.byteLength
-				hash.update(bytes)
 			},
 			close() {
 				const result = hash.digest()
@@ -96,11 +90,6 @@ class TestDigestStream extends WritableStream<Uint8Array> {
 			},
 		})
 		this.digest = digest
-		this.bytes = () => byteCount
-	}
-
-	get bytesWritten(): number {
-		return this.bytes()
 	}
 }
 
@@ -134,8 +123,6 @@ Object.assign(globalThis, {
 export class MemoryBucket {
 	readonly puts: Array<{ key: string; options: R2PutOptions }> = []
 	private readonly objects = new Map<string, Uint8Array>()
-	private readonly reportedSizes = new Map<string, number>()
-	private readonly failedGets = new Set<string>()
 	private nextPutRace: { key: string; bytes: Uint8Array } | undefined
 	private lockPolicyEnabled = false
 
@@ -195,7 +182,6 @@ export class MemoryBucket {
 	}
 
 	async get(key: string): Promise<R2ObjectBody | null> {
-		if (this.failedGets.has(key)) throw new Error('simulated R2 get failure')
 		const bytes = this.objects.get(key)
 		if (!bytes) return null
 		const metadata = this.metadata(key)
@@ -216,18 +202,6 @@ export class MemoryBucket {
 		} as R2ObjectBody
 	}
 
-	corrupt(key: string, value: string): void {
-		this.objects.set(key, new TextEncoder().encode(value))
-	}
-
-	setReportedSize(key: string, size: number): void {
-		this.reportedSizes.set(key, size)
-	}
-
-	failGetFor(key: string): void {
-		this.failedGets.add(key)
-	}
-
 	raceOnNextPut(key: string, value: string): void {
 		this.nextPutRace = { key, bytes: new TextEncoder().encode(value) }
 	}
@@ -237,7 +211,7 @@ export class MemoryBucket {
 		return {
 			key,
 			version: '1',
-			size: this.reportedSizes.get(key) ?? bytes.byteLength,
+			size: bytes.byteLength,
 			etag: createHash('md5').update(bytes).digest('hex'),
 			httpEtag: `"${createHash('md5').update(bytes).digest('hex')}"`,
 			uploaded: new Date(0),

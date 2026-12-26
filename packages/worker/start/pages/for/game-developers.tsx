@@ -213,7 +213,7 @@ function Ground(props: {
 	y: number
 	w: number
 	h: number
-	label?: string
+	label: string
 }) {
 	const { x, y, w, h } = props
 	return (
@@ -235,11 +235,9 @@ function Ground(props: {
 			/>
 			<path d={grassPath(x, y, w)} className="grass" />
 			<rect x={x} y={y} width={w} height="1" className="blade" />
-			{props.label ? (
-				<text x={x + w / 2} y={y + 10.4} className="label">
-					{props.label}
-				</text>
-			) : null}
+			<text x={x + w / 2} y={y + 10.4} className="label">
+				{props.label}
+			</text>
 		</g>
 	)
 }

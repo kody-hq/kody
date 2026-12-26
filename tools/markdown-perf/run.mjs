@@ -21,10 +21,6 @@ function required(flag) {
 const before = required('--before')
 const after = required('--after')
 const out = required('--out')
-if (args.includes('--reuse-builds'))
-	throw new Error(
-		'Build reuse is not supported. Run without --reuse-builds to build fresh production artifacts.',
-	)
 if (before === after)
 	throw new Error('Before and after must be separate source snapshots.')
 const beforeRef = args[args.indexOf('--before-ref') + 1]

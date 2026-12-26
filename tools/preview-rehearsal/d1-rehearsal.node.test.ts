@@ -4,7 +4,6 @@ import {
 	formatD1SnapshotMarkdown,
 	parseD1RehearsalSnapshot,
 	previewBranchSlugMaxLength,
-	rehearsalConcurrencyGroup,
 	resolveRehearsalWorkerName,
 	restoreD1RehearsalSnapshot,
 	takeD1RehearsalSnapshot,
@@ -151,12 +150,6 @@ test('resolveRehearsalWorkerName prefixes the preview.yml slug', () => {
 	)
 	expect(resolveRehearsalWorkerName(`kody-branch-${longSlug}`)).toBe(
 		`kody-branch-${longSlug}`,
-	)
-	expect(rehearsalConcurrencyGroup('cig-0110')).toBe(
-		rehearsalConcurrencyGroup('kody-branch-cig-0110'),
-	)
-	expect(rehearsalConcurrencyGroup('  CIG-0110  ')).toBe(
-		'preview-rehearsal-kody-branch-cig-0110',
 	)
 	for (const name of ['kody-pr-12', 'kody-branch-', 'CIG_0110', '']) {
 		expect(() => resolveRehearsalWorkerName(name)).toThrow(

@@ -18,7 +18,6 @@ function requireRuntimeEnv(
 	if (!runtimeEnv || typeof runtimeEnv !== 'object') {
 		throw new Error(`${runtimeConfigPath} is missing "env.${envName}".`)
 	}
-	return envs as JsonRecord
 }
 
 function localizeRuntimeConfigMigrations(config: JsonRecord, envName: string) {

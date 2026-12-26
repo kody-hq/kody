@@ -102,12 +102,8 @@ export function AccountJobsPage({
 
 	const router = useRouter()
 
-	function getCurrentHref() {
-		return currentHref
-	}
-
 	function getCurrentSearch() {
-		return new URL(getCurrentHref(), 'http://localhost').search
+		return new URL(currentHref, 'http://localhost').search
 	}
 
 	function updateFilters(next: {

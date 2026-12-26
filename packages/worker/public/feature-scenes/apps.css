@@ -360,12 +360,6 @@
 	margin-top: 0.7em;
 }
 
-.pw .pw-apx-action-quiet {
-	border: 1px solid var(--pw-line);
-	background: var(--pw-surface);
-	color: var(--pw-text);
-}
-
 .feature-detail .pw .ia-record {
 	gap: 0.6em;
 	padding: 0.75em 0.2em;
@@ -461,10 +455,6 @@
 	color: var(--pw-muted);
 	font-size: max(12px, 0.78em);
 	overflow-wrap: break-word;
-}
-
-.pw .pw-apx-card-new {
-	border-style: solid;
 }
 
 .pw .pw-apx-newtag {

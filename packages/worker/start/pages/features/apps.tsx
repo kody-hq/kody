@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../../components/button.tsx'
 import { publicAsset } from '../../public-assets.ts'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { AppsSharing } from './apps-sharing.tsx'
 import { AppsIntake, type Brief } from './apps-intake.tsx'
@@ -32,10 +32,8 @@ export function AppsFeature() {
 	const [promptShot, setPromptShot] = useState(0)
 	const [saveShot, setSaveShot] = useState(0)
 	const [flyingName, setFlyingName] = useState(initialBrief.name)
-	const savedBriefHeading = useRef<HTMLHeadingElement>(null)
 	const savedBriefHeadingRef = useCallback(
 		(node: HTMLHeadingElement | null) => {
-			savedBriefHeading.current = node
 			if (node && view === 'detail') node.focus()
 		},
 		// oxlint-disable-next-line react/exhaustive-deps -- opening another brief refocuses its heading

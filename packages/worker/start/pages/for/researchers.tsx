@@ -24,17 +24,14 @@ const palette: ForPalette = {
 const groups = [
 	{
 		name: 'Vehicle',
-		first: 1,
 		values: [2.3, 2.1, 2.45, 1.95, 2.2, 2.6, 2.05, 2.35, 1.85, 2.25, 2.5, 2.15],
 	},
 	{
 		name: 'Inhibitor',
-		first: 13,
 		values: [0.9, 1.1, 0.75, 1.2, 1, 0.85, 1.9, 1.05, 0.95, 1.3, 0.8, 1.15],
 	},
 	{
 		name: 'Washout',
-		first: 25,
 		values: [1.8, 1.95, 1.6, 2.1, 1.7, 1.75, 2.2, 1.5, 1.9, 1.65, 2, 1.85],
 	},
 ] as const

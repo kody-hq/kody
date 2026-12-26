@@ -102,8 +102,6 @@ const accountSectionLedeCss: CSSObject = {
 	[mq.mobile]: { textWrap: 'pretty' },
 }
 
-/** `.verified` — the little green status pill next to the account email. */
-
 /** `.account-actions` — wrapping row of small pill/ghost actions. */
 export const accountActionsCss: CSSObject = {
 	display: 'flex',
@@ -500,42 +498,23 @@ export function pageRail(input: {
  * beside the H1.
  */
 export function AccountPageHeader(props: AccountPageHeaderProps) {
-	{
-		const session = useShellData().session
-		const explainer = resolveEntityExplainer(props.entity)
-		const { pageNavigation } = useRouteContext({ strict: false })
-		const rail = pageRail({ session, navigation: pageNavigation })
-		const tabs = railTabsForSelection(rail.groups, pageNavigation?.item)
+	const session = useShellData().session
+	const explainer = resolveEntityExplainer(props.entity)
+	const { pageNavigation } = useRouteContext({ strict: false })
+	const rail = pageRail({ session, navigation: pageNavigation })
+	const tabs = railTabsForSelection(rail.groups, pageNavigation?.item)
 
-		return (
-			<>
-				<AccountManagementHeader
-					eyebrow={props.eyebrow}
-					title={props.title}
-					description={props.description}
-					actions={props.actions}
-					titleAside={explainer ? <EntityExplainer copy={explainer} /> : null}
-				/>
-				{tabs ? (
-					<AccountSectionTabs label={tabs.label} tabs={tabs.tabs} />
-				) : null}
-			</>
-		)
-	}
-}
-
-type AdminPageHeaderProps = {
-	title: string
-	description: string
-	currentHref: string
-}
-
-export function AdminPageHeader(props: AdminPageHeaderProps) {
 	return (
-		<AccountManagementHeader
-			title={props.title}
-			description={props.description}
-		/>
+		<>
+			<AccountManagementHeader
+				eyebrow={props.eyebrow}
+				title={props.title}
+				description={props.description}
+				actions={props.actions}
+				titleAside={explainer ? <EntityExplainer copy={explainer} /> : null}
+			/>
+			{tabs ? <AccountSectionTabs label={tabs.label} tabs={tabs.tabs} /> : null}
+		</>
 	)
 }
 

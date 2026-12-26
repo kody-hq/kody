@@ -715,11 +715,8 @@ test('print preserves row bands, headers, footers, and manual fills', async () =
 })
 
 test('merging keeps content and covered styles intact, blocks covered writes, and supports undo', async () => {
-	const {
-		createWorkbookUndoManager,
-		setCollaborativeWorkbookMerges,
-		updateCollaborativeWorkbookCells,
-	} = await import('./collaborative-document.ts')
+	const { setCollaborativeWorkbookMerges } =
+		await import('./collaborative-document.ts')
 	const { resolveWorkbookMerges } = await import('./workspace-workbook.ts')
 	const workbook = createWorkspaceWorkbook()
 	const sheet = workbook.sheets[0]!

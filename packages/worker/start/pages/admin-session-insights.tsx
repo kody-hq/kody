@@ -23,7 +23,7 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 	MetadataGrid,
 } from './account-management-components.tsx'
 
@@ -77,10 +77,9 @@ export function AdminSessionInsightsRoute({
 			currentHref={currentHref}
 			maxWidth="min(100%, 92rem)"
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Session insights"
 				description={`How agent sessions go across organizations that turned on session analytics. Combined totals only. The opt-in count, category names and statuses, and category name checks always show; other session counts and rates show once they have ${minimum}.`}
-				currentHref={currentHref}
 			/>
 			{error ? (
 				<AccountManagementMessage tone="error">

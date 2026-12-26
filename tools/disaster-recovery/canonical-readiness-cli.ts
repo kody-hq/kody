@@ -5,12 +5,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
-	type VerifiedEvidenceArtifact,
 	assessCanonicalReadiness,
+	renderReadinessReport,
+} from './readiness-assessment.ts'
+import type { VerifiedEvidenceArtifact } from './readiness-contracts.ts'
+import {
 	canonicalEvidencePayload,
 	parseSignedEvidenceEnvelope,
-	renderReadinessReport,
-} from './canonical-readiness.ts'
+} from './readiness-evidence-schema.ts'
 import { sha256 } from './canonical-json.ts'
 import { parseBaseline, parseRestoreTrustRegistry } from './d1-restore-drill.ts'
 import { parseTrustedRestoreBaselineRegistry } from './restore-trust.ts'

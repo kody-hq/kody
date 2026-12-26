@@ -222,35 +222,25 @@ const faqItems: ReadonlyArray<FaqItem> = [
 			</>
 		),
 	},
+	{
+		id: 'get-started',
+		question: 'How do I get started?',
+		answer: (
+			<>
+				<p>
+					Read <SiteLink href={whatIsKodyHref}>What is Kody?</SiteLink>. It
+					needs no account. Then open{' '}
+					<SiteLink href={routes.onboarding.href()}>Get started</SiteLink>, pick
+					the agent you want to connect, and complete OAuth.
+				</p>
+				<p>
+					Create a free account from{' '}
+					<SiteLink href={publicSignupHref}>Sign up</SiteLink>.
+				</p>
+			</>
+		),
+	},
 ]
-
-function renderGetStartedAnswer() {
-	return (
-		<>
-			<p>
-				Read <SiteLink href={whatIsKodyHref}>What is Kody?</SiteLink>. It needs
-				no account. Then open{' '}
-				<SiteLink href={routes.onboarding.href()}>Get started</SiteLink>, pick
-				the agent you want to connect, and complete OAuth.
-			</p>
-			<p>
-				Create a free account from{' '}
-				<SiteLink href={publicSignupHref}>Sign up</SiteLink>.
-			</p>
-		</>
-	)
-}
-
-function getFaqItems(): ReadonlyArray<FaqItem> {
-	return [
-		...faqItems,
-		{
-			id: 'get-started',
-			question: 'How do I get started?',
-			answer: renderGetStartedAnswer(),
-		},
-	]
-}
 
 export function FaqRoute() {
 	return (
@@ -265,7 +255,7 @@ export function FaqRoute() {
 			</header>
 
 			<div css={faqListCss}>
-				{getFaqItems().map((item, index) => (
+				{faqItems.map((item, index) => (
 					<details
 						key={item.id}
 						data-faq={item.id}

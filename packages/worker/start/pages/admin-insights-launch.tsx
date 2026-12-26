@@ -13,7 +13,7 @@ import type {
 	AdminInsightsLaunchSignals,
 	AdminInsightsOnboardingFunnel,
 } from '#universal/loader-data.ts'
-import { onboardingFunnelStageLabels } from '#universal/onboarding-funnel.ts'
+import { onboardingFunnelStageLabels } from '#universal/onboarding-funnel-point.ts'
 import {
 	formatPlanLabel,
 	formatUsdFromCents,
@@ -47,12 +47,6 @@ const mcpClientColors: Record<string, string> = {
 	'claude-desktop': chartColor.rose,
 	chatgpt: chartColor.emerald,
 	other: chartColor.cyan,
-}
-
-function formatOpenedDay(day: string) {
-	const [year, month, dayOfMonth] = day.split('-')
-	if (!year || !month || !dayOfMonth) return day
-	return `${year}-${month}-${dayOfMonth}`
 }
 
 function renderLaunchFunnel(input: {
@@ -209,7 +203,7 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 					id="stat-since-open"
 					label="New since open"
 					value={formatIntegerNumber(sinceOpenSignups)}
-					sub={`Cohort from ${formatOpenedDay(signals.openedDay)}`}
+					sub={`Cohort from ${signals.openedDay}`}
 					color={chartColor.violet}
 				/>
 				<StatCard
@@ -235,7 +229,7 @@ export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 				</ChartCard>
 				<ChartCard
 					title="Since open"
-					sub={`Same funnel for accounts created on or after ${formatOpenedDay(signals.openedDay)}.`}
+					sub={`Same funnel for accounts created on or after ${signals.openedDay}.`}
 					span={6}
 				>
 					{renderLaunchFunnel({

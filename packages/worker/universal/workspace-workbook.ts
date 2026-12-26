@@ -1,6 +1,6 @@
 import {
 	loadWorkbookFormulaOffsetter,
-	type loadWorkbookSheetReferenceRewriter,
+	loadWorkbookSheetReferenceRewriter,
 	type loadWorkbookLineInsertionRewriter,
 	type loadWorkbookLineReferenceRewriter,
 } from '#universal/workbook-sheet-references.ts'
@@ -2480,8 +2480,6 @@ export async function appendCopiedWorkbookSheet(
 		new Set(target.sheets.map(({ name }) => name.toLowerCase())),
 	)
 	if (name !== copy.name) {
-		const { loadWorkbookSheetReferenceRewriter } =
-			await import('#universal/workbook-sheet-references.ts')
 		renameWorkbookSheet(
 			copyWorkbook,
 			copy.id,

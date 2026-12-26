@@ -11,7 +11,6 @@ import {
 	normalizeEd25519PublicJwk,
 	parseEnvelope,
 	verifyDetached,
-	type EcpEnvelope,
 	type Ed25519PrivateJwk,
 	type Ed25519PublicJwk,
 } from './envelope.ts'
@@ -191,5 +190,3 @@ export function frameSigningKeyExpiryWarning(
 		daysLeft: Math.floor(daysLeft),
 	}
 }
-
-export type { EcpEnvelope }

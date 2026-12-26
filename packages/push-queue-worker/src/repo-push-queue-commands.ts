@@ -206,10 +206,9 @@ export function buildStaleFetchFirstReportStatus(
 /**
  * Collect refs that report-status marked `ok` or `ng`. Understands plain and
  * sideband-wrapped (band 1) result bodies. Progress (band 2) is skipped;
- * fatals (band 3) end the scan. Callers that only need `ok` use
- * {@link collectReportStatusOkRefs}.
+ * fatals (band 3) end the scan.
  */
-function collectReportStatusRefOutcomes(body: Uint8Array): {
+export function collectReportStatusRefOutcomes(body: Uint8Array): {
 	ok: Set<string>
 	ng: Set<string>
 } {
@@ -234,11 +233,6 @@ function collectReportStatusRefOutcomes(body: Uint8Array): {
 	if (!complete || !unpacked) ok.clear()
 	for (const ref of ng) ok.delete(ref)
 	return { ok, ng }
-}
-
-/** Refs that report-status marked `ok`. `ng` stays internal to landed-ref cache updates. */
-export function collectReportStatusOkRefs(body: Uint8Array): Set<string> {
-	return collectReportStatusRefOutcomes(body).ok
 }
 
 // Sideband packet boundaries need not coincide with the inner pkt-lines.

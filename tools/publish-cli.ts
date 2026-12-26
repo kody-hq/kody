@@ -248,8 +248,8 @@ async function completePhase(work: Array<Promise<void>>) {
 	}
 }
 
-const defaultPromoteAttempts = 3
-const defaultPromoteRetryDelayMs = 5_000
+const promoteAttempts = 3
+const promoteRetryDelayMs = 5_000
 const publishAttempts = 5
 
 function defaultSleep(ms: number): Promise<void> {
@@ -281,8 +281,6 @@ export async function releasePackages({
 	waitFor = waitForNpmPackage,
 	log = console.log,
 	sleep = defaultSleep,
-	promoteAttempts = defaultPromoteAttempts,
-	promoteRetryDelayMs = defaultPromoteRetryDelayMs,
 }: {
 	releases: Array<Release>
 	runtimeContractVersion?: string
@@ -295,8 +293,6 @@ export async function releasePackages({
 	waitFor?: typeof waitForNpmPackage
 	log?: (message: string) => void
 	sleep?: (ms: number) => Promise<void>
-	promoteAttempts?: number
-	promoteRetryDelayMs?: number
 }) {
 	const ordered = releases
 		.map((release) => ({ ...release }))
@@ -421,13 +417,12 @@ export async function releasePackages({
 	)
 
 	log('Phase 2: Promote the runtime, then the CLI, to latest.')
-	const maxAttempts = Math.max(1, promoteAttempts)
 	async function promote({ name, version }: Release, tag: string) {
 		if (readVersion(name, tag)?.version === version) {
 			log(`Skipping promotion: ${name}@${tag} is already ${version}.`)
 			return
 		}
-		for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+		for (let attempt = 1; attempt <= promoteAttempts; attempt += 1) {
 			try {
 				await run(['dist-tag', 'add', `${name}@${version}`, tag])
 				break
@@ -446,9 +441,9 @@ export async function releasePackages({
 					)
 					break
 				}
-				if (attempt >= maxAttempts) throw error
+				if (attempt >= promoteAttempts) throw error
 				log(
-					`Promotion attempt ${attempt}/${maxAttempts} for ${name}@${version} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${promoteRetryDelayMs}ms with a fresh npm OIDC exchange.`,
+					`Promotion attempt ${attempt}/${promoteAttempts} for ${name}@${version} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${promoteRetryDelayMs}ms with a fresh npm OIDC exchange.`,
 				)
 				await sleep(promoteRetryDelayMs)
 			}

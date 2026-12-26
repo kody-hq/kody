@@ -49,14 +49,6 @@ export function normalizeHandle(value: unknown) {
 }
 
 /**
- * True when the value is a valid handle after trim + lowercase. Use on the
- * client where the person may still be typing mixed case.
- */
-export function isValidHandle(value: string) {
-	return dnsSafeUsernamePattern.test(normalizeHandle(value))
-}
-
-/**
  * True when the value is already in canonical form (lowercase DNS label).
  * Server paths that receive a pre-normalized username must use this — do not
  * accept uppercase here or callers skip their own canonicalize step.
@@ -118,11 +110,7 @@ export function diagnoseHandleFormat(raw: string): HandleFormatIssue | null {
 		return 'consecutive-hyphens'
 	}
 
-	if (!dnsSafeUsernamePattern.test(normalized)) {
-		if (/[^a-z0-9-]/.test(normalized)) return 'other-characters'
-		return 'other-characters'
-	}
-	return null
+	return dnsSafeUsernamePattern.test(normalized) ? null : 'other-characters'
 }
 
 function issueMessage(

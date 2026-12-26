@@ -16,10 +16,6 @@ type BrowsePlaywrightCookie = {
 	sameSite: 'Strict' | 'Lax' | 'None'
 }
 
-type BrowseChromium = {
-	launch: (options: { headless: boolean }) => Promise<Browser>
-}
-
 export type BrowseSessionInput = {
 	origin: string
 	path: string
@@ -36,7 +32,6 @@ export type BrowseSessionInput = {
 	colorSchemes?: ReadonlyArray<BrowseColorScheme> | null
 	/** Close the browser after this many ms (scripted smoke / tests). */
 	closeAfterMs?: number | null
-	chromium?: BrowseChromium
 }
 
 export type BrowseSessionReport = {
@@ -235,10 +230,9 @@ export async function openBrowseSession(
 	const closeAfterMs =
 		input.closeAfterMs == null && screenshotPath ? 0 : input.closeAfterMs
 
-	const launcher = input.chromium ?? chromium
 	let browser: Browser
 	try {
-		browser = await launcher.launch({ headless: !headed })
+		browser = await chromium.launch({ headless: !headed })
 	} catch (error) {
 		throw new Error(formatBrowseLaunchError(error, { headed, record }), {
 			cause: error instanceof Error ? error : undefined,

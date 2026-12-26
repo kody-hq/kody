@@ -8,7 +8,6 @@ import {
 	setPackageCodemodsOptOut,
 	setPackageRedirectToApp,
 } from '#start/server/package-mutations'
-import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import type { CSSObject } from '@emotion/react'
 import { type ReactNode, useState } from 'react'
 import { usePackageMutation } from '../package-mutation.ts'
@@ -94,7 +93,7 @@ export function AccountPackageOwnerDetails(props: {
 	 * Server-built Open app href. Omitted in unit renders, which fall back to
 	 * the path mount. Null means the package has no app link.
 	 */
-	packageAppHref?: string | null
+	packageAppHref: string | null
 	/** Credits panel, shown under the overview. */
 	usage?: ReactNode
 	/** Webhooks panel, shown after publishing and before the fork and delete panels. */
@@ -192,7 +191,6 @@ export function AccountPackageOwnerDetails(props: {
 				packageId: props.packageDetail.id,
 				optedOut,
 			})
-			if (!isCurrent()) return
 		} catch (error) {
 			if (!isCurrent()) return
 			setCodemodsMessage(
@@ -371,16 +369,7 @@ export function AccountPackageOwnerDetails(props: {
 						{
 							label: 'App',
 							value: packageDetail.hasApp ? (
-								<PackageAppLinks
-									openHref={
-										props.packageAppHref !== undefined
-											? props.packageAppHref
-											: buildPackageAppOpenPath({
-													username: props.ownerUsername,
-													kodyId: packageDetail.kodyId,
-												})
-									}
-								/>
+								<PackageAppLinks openHref={props.packageAppHref} />
 							) : (
 								'No app'
 							),
@@ -642,44 +631,42 @@ export function AccountPackageOwnerDetails(props: {
 									) : null}
 								</div>
 							</AccountManagementPanel>
-							{props.viewerCanPublish ? (
-								<AccountManagementPanel
-									testId="package-settings-codemods"
-									headingId="package-codemods-heading"
-									title="Kody migrations"
-									description="Control package migration proposals."
-								>
-									<div css={settingBodyCss}>
-										<p css={mutedTextCss}>
-											{codemodsOptedOut
-												? 'Kody migrations are off for this package.'
-												: 'Turn off to stop Kody migrations for this package.'}
-										</p>
-										<div css={settingActionsCss}>
-											<Button
-												type="button"
-												disabled={codemodsPending}
-												data-testid="package-codemods-opt-out"
-												variant="secondary"
-												onClick={() =>
-													void submitCodemodsOptOut(!codemodsOptedOut)
-												}
-											>
-												{codemodsPending
-													? 'Saving…'
-													: codemodsOptedOut
-														? 'Turn on Kody migrations'
-														: 'Turn off Kody migrations'}
-											</Button>
-										</div>
-										{codemodsMessage ? (
-											<p css={errorTextCss} role="alert">
-												{codemodsMessage}
-											</p>
-										) : null}
+							<AccountManagementPanel
+								testId="package-settings-codemods"
+								headingId="package-codemods-heading"
+								title="Kody migrations"
+								description="Control package migration proposals."
+							>
+								<div css={settingBodyCss}>
+									<p css={mutedTextCss}>
+										{codemodsOptedOut
+											? 'Kody migrations are off for this package.'
+											: 'Turn off to stop Kody migrations for this package.'}
+									</p>
+									<div css={settingActionsCss}>
+										<Button
+											type="button"
+											disabled={codemodsPending}
+											data-testid="package-codemods-opt-out"
+											variant="secondary"
+											onClick={() =>
+												void submitCodemodsOptOut(!codemodsOptedOut)
+											}
+										>
+											{codemodsPending
+												? 'Saving…'
+												: codemodsOptedOut
+													? 'Turn on Kody migrations'
+													: 'Turn off Kody migrations'}
+										</Button>
 									</div>
-								</AccountManagementPanel>
-							) : null}
+									{codemodsMessage ? (
+										<p css={errorTextCss} role="alert">
+											{codemodsMessage}
+										</p>
+									) : null}
+								</div>
+							</AccountManagementPanel>
 							{packageDetail.hasApp ? (
 								<AccountManagementPanel
 									testId="package-settings-redirect-to-app"

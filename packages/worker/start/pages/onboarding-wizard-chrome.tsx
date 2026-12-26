@@ -382,12 +382,7 @@ const confettiBitCss = {
 export function WizardNavigation(props: {
 	activeStep: OnboardingWizardStepNumber
 	onSelectStep: (step: OnboardingWizardStepNumber) => void
-	/** Optional overrides when a step owns custom Back/Next behavior. */
-	onBack?: () => void
-	onNext?: () => void
 	confirmUnconnectedNext?: boolean
-	skipLabel?: string
-	onSkip?: () => void
 	/**
 	 * Shown in Next's slot after a plugin/install or copy-command click,
 	 * while that client is still connecting. Absent until that click.
@@ -412,45 +407,30 @@ export function WizardNavigation(props: {
 		lastStepNumber != null && props.activeStep < lastStepNumber
 			? ((props.activeStep + 1) as OnboardingWizardStepNumber)
 			: null
-	const { onBack, onNext, onSkip, skipLabel, lastStep, connectWaitLabel } =
-		props
+	const { lastStep, connectWaitLabel } = props
 	const requiresConnectionConfirmation = props.confirmUnconnectedNext === true
 	const nextLabels =
 		requiresConnectionConfirmation && confirmed
 			? { full: 'Not connected, continue anyway?', terse: 'Continue?' }
 			: { full: 'Next', terse: 'Next' }
 	const advance = () => {
-		if (onNext) return onNext()
 		if (nextStep) props.onSelectStep(nextStep)
 	}
 	return (
 		<footer css={wizardNavCss}>
 			<Button
 				type="button"
-				disabled={!onBack && previousStep == null}
+				disabled={previousStep == null}
 				variant="secondary"
 				size="lg"
 				css={wizardBackButtonCss}
 				onClick={() => {
-					if (onBack) onBack()
-					else if (previousStep) props.onSelectStep(previousStep)
+					if (previousStep) props.onSelectStep(previousStep)
 				}}
 			>
 				Back
 			</Button>
 			<div css={wizardNavTrailingCss}>
-				{onSkip && skipLabel ? (
-					<Button
-						type="button"
-						variant="secondary"
-						size="lg"
-						css={wizardSkipButtonCss}
-						onClick={onSkip}
-						data-testid="onboarding-wizard-skip"
-					>
-						{skipLabel}
-					</Button>
-				) : null}
 				{connectWaitLabel ? (
 					<div
 						role="status"
@@ -473,7 +453,7 @@ export function WizardNavigation(props: {
 				) : (
 					<Button
 						type="button"
-						disabled={!onNext && nextStep == null}
+						disabled={nextStep == null}
 						aria-label={nextLabels.full}
 						variant="primary"
 						size="lg"
@@ -608,10 +588,6 @@ const wizardNavTrailingCss = {
 	// Lets a long trailing label (Explore packages) wrap inside the card on a
 	// phone instead of running past its padding.
 	minWidth: 0,
-} satisfies CSSObject
-
-const wizardSkipButtonCss = {
-	minWidth: '6.5rem',
 } satisfies CSSObject
 
 const wizardButtonDisabledCss = {

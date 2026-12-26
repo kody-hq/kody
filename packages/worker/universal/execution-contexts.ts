@@ -38,7 +38,7 @@ type ExecutionContextPermission =
 	| 'command'
 
 export type ExecutionContextPreset = 'use' | 'contribute' | 'manage'
-export type ExecutionContextSharingLevel = 'only_me' | 'people' | 'team' | 'org'
+type ExecutionContextSharingLevel = 'only_me' | 'people' | 'team' | 'org'
 export type ExecutionContextEgressMode =
 	| 'public'
 	| 'public-and-lan'
@@ -465,26 +465,6 @@ export function moveChainContext<T extends { kind: string; id?: string }>(
 		: next
 }
 
-/** Reorder contexts to match `orderedIds` (ids not listed keep their place at the end). */
-export function reorderChainContexts<T extends { kind: string; id?: string }>(
-	entries: ReadonlyArray<T>,
-	orderedIds: ReadonlyArray<string>,
-): Array<T> {
-	const normalized = normalizeChain(entries)
-	const contexts = normalized.filter((entry) => entry.kind === 'context')
-	const byId = new Map(contexts.map((entry) => [entry.id, entry]))
-	const ordered = orderedIds.flatMap((id) => {
-		const entry = byId.get(id)
-		return entry ? [entry] : []
-	})
-	const rest = contexts.filter((entry) => !orderedIds.includes(entry.id ?? ''))
-	return [
-		...ordered,
-		...rest,
-		...normalized.filter((entry) => entry.kind === 'cloud'),
-	]
-}
-
 export function removeChainContext<T extends { kind: string; id?: string }>(
 	entries: ReadonlyArray<T>,
 	contextId: string,
@@ -509,18 +489,6 @@ export function insertBeforeCloud(
 		{ kind: 'context', id: contextId },
 		...normalized.filter((entry) => entry.kind === 'cloud'),
 	]
-}
-
-export function withoutCloud<T extends { kind: string }>(
-	entries: ReadonlyArray<T>,
-): Array<T> {
-	return entries.filter((entry) => entry.kind !== 'cloud')
-}
-
-export function withCloud(
-	entries: ReadonlyArray<ExecutionChainEntryInput>,
-): Array<ExecutionChainEntryInput> {
-	return [...withoutCloud(normalizeChain(entries)), { kind: 'cloud' }]
 }
 
 export function chainPosition(

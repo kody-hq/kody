@@ -9,7 +9,6 @@ type JsonRecord = Record<string, unknown>
 const localOriginDevVarKeys = [
 	'FILES_INCLUDED_BYTES',
 	'FILES_COLLABORATION_ENABLED',
-	'WRANGLER_IS_LOCAL_DEV',
 	'CLOUDFLARE_API_BASE_URL',
 	'CLOUDFLARE_API_TOKEN',
 	'CLOUDFLARE_ACCOUNT_ID',
@@ -37,7 +36,6 @@ export function collectLocalOriginDevVars(
 	}
 	const skipLiveCloudflareToken = env.SKIP_CLOUDFLARE_MOCK?.trim() === '1'
 	for (const key of localOriginDevVarKeys) {
-		if (key === 'WRANGLER_IS_LOCAL_DEV') continue
 		if (key === 'CLOUDFLARE_API_TOKEN' && skipLiveCloudflareToken) continue
 		const value = env[key]?.trim()
 		if (value) vars[key] = value

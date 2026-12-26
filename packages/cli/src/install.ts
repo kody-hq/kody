@@ -4,7 +4,7 @@ import {
 	detectRunningHosts,
 	listRunningProcesses,
 } from './detect-running-hosts.js'
-import { hostById, parseHostIds, type HostId } from './host-catalog.js'
+import { parseHostIds, type HostId } from './host-catalog.js'
 import {
 	applyHost,
 	type ApplyResult,
@@ -127,9 +127,8 @@ function formatInstallReport(input: {
 }): string {
 	const lines: Array<string> = []
 	for (const result of input.results) {
-		const host = hostById(result.id)
 		const headline = statusHeadline(result)
-		lines.push(`${host.label}: ${headline}`)
+		lines.push(`${result.label}: ${headline}`)
 		if (result.path) lines.push(`  ${result.path}`)
 		if (result.command) lines.push(`  ${result.command}`)
 		for (const instruction of result.instructions) {

@@ -35,17 +35,14 @@ export function WorkspaceCharts({
 		{
 			label: 'Success',
 			color: chartColor.emerald,
-			values: (charts?.days ?? []).map((day) => day.success),
 		},
 		{
 			label: 'Error',
 			color: chartColor.rose,
-			values: (charts?.days ?? []).map((day) => day.error),
 		},
 		{
 			label: 'Running',
 			color: chartColor.blue,
-			values: (charts?.days ?? []).map((day) => day.running),
 		},
 	]
 	const partialSince = charts ? workspaceChartsPartialSince(charts) : null
@@ -280,8 +277,6 @@ const bodyCss: CSSObject = {
 }
 const billingGridCss: CSSObject = {
 	...bodyCss,
-	display: 'grid',
-	gap: spacing.md,
 	gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
 	'@media (max-width: 700px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
 }

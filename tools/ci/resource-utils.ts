@@ -85,20 +85,6 @@ export function isTransientCloudflareGone(error: unknown) {
 	return /Cloudflare API request failed \((404|410)\)/.test(error.message)
 }
 
-/**
- * Account / service quota failures that must surface as a distinct class
- * (not a generic ensure flake). Cloudflare 10067 is the Durable Object
- * namespace cap (~500); 10090 is the broader Workers service limit (#3707).
- */
-export function isCloudflareQuotaExceededFailure(message: string) {
-	return (
-		/\[code:\s*10067\]/.test(message) ||
-		/\[code:\s*10090\]/.test(message) ||
-		/Cloudflare API request failed \(\d+\):.*\b10067\b/.test(message) ||
-		/Cloudflare API request failed \(\d+\):.*\b10090\b/.test(message)
-	)
-}
-
 /** Account Durable Object namespace cap that preview leftovers fill (#3396). */
 const cloudflareDurableObjectNamespaceLimit = 500
 
@@ -2987,10 +2973,6 @@ function stripTrailingCommas(source: string) {
 					lookahead += 1
 					continue
 				}
-				if (next === '}' || next === ']') {
-					// Skip comma before a closing token, preserve whitespace.
-					break
-				}
 				break
 			}
 			const nextNonWhitespace = source[lookahead] ?? ''
@@ -3116,22 +3098,6 @@ function readHostnamesVar(input: {
 	return hostnames
 }
 
-function readLegacyHostsVar(input: {
-	resolvedVars: Record<string, unknown>
-	baseConfigPath: string
-	envName: WranglerEnvName
-}) {
-	return readHostnamesVar({ ...input, varName: 'APP_LEGACY_HOSTS' })
-}
-
-function readPackageAppLegacyHostsVar(input: {
-	resolvedVars: Record<string, unknown>
-	baseConfigPath: string
-	envName: WranglerEnvName
-}) {
-	return readHostnamesVar({ ...input, varName: 'PACKAGE_APP_LEGACY_HOSTS' })
-}
-
 /**
  * Publish the Worker's Cloudflare routes, derived from the environment's
  * `APP_BASE_URL`, `APP_LEGACY_HOSTS`, and `PACKAGE_APP_BASE_URL`.
@@ -3196,12 +3162,14 @@ function addPackageAppCustomDomainRoute(input: {
 		)
 	}
 
-	const legacyHostnames = readLegacyHostsVar(input).filter(
-		(hostname) => hostname !== appHostname,
-	)
-	const packageAppLegacyHostnames = readPackageAppLegacyHostsVar(input).filter(
-		(hostname) => hostname !== packageAppHostname,
-	)
+	const legacyHostnames = readHostnamesVar({
+		...input,
+		varName: 'APP_LEGACY_HOSTS',
+	}).filter((hostname) => hostname !== appHostname)
+	const packageAppLegacyHostnames = readHostnamesVar({
+		...input,
+		varName: 'PACKAGE_APP_LEGACY_HOSTS',
+	}).filter((hostname) => hostname !== packageAppHostname)
 	const packageAppHostnames = [packageAppHostname, ...packageAppLegacyHostnames]
 	const overlappingAppHost = packageAppHostnames.find((hostname) =>
 		legacyHostnames.includes(hostname),

@@ -211,9 +211,7 @@ export function SkillMetricsPanel({
 					alignItems: 'baseline',
 				}}
 			>
-				<h2 css={{ fontSize: '1.1rem', margin: 0 }}>
-					{compact ? <SiteLink href={href}>Skills</SiteLink> : 'Reads'}
-				</h2>
+				<h2 css={{ fontSize: '1.1rem', margin: 0 }}>Reads</h2>
 				<span css={{ color: colors.textMuted }}>Last 30 days</span>
 			</div>
 			<dl
@@ -229,41 +227,33 @@ export function SkillMetricsPanel({
 					['Instruction reads', metrics.instructionReads],
 					['Supporting-file reads', metrics.supportingFileReads],
 					['Readers', metrics.readers],
-				]
-					.filter(
-						([label]) =>
-							!compact ||
-							(label !== 'Packages with skills' &&
-								label !== 'Supporting-file reads'),
-					)
-					.map(([label, value]) => (
-						<div key={label}>
-							<dt css={{ color: colors.textMuted, fontSize: '0.85rem' }}>
-								{label}
-							</dt>
-							<dd
-								css={{
-									margin: `${spacing.xs} 0 0`,
-									fontSize: '1.4rem',
-									fontWeight: 600,
-								}}
-							>
-								{value?.toLocaleString('en-US')}
-							</dd>
-						</div>
-					))}
+				].map(([label, value]) => (
+					<div key={label}>
+						<dt css={{ color: colors.textMuted, fontSize: '0.85rem' }}>
+							{label}
+						</dt>
+						<dd
+							css={{
+								margin: `${spacing.xs} 0 0`,
+								fontSize: '1.4rem',
+								fontWeight: 600,
+							}}
+						>
+							{value?.toLocaleString('en-US')}
+						</dd>
+					</div>
+				))}
 			</dl>
 			<div
 				css={{
 					display: 'grid',
-					gridTemplateColumns: compact
-						? '1fr'
-						: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
+					gridTemplateColumns:
+						'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
 					gap: spacing.lg,
 				}}
 			>
 				{/* An empty chart only repeats the "no reads" line beside it. */}
-				{!compact && metrics.topSkills.length > 0 ? (
+				{metrics.topSkills.length > 0 ? (
 					<div css={{ minWidth: 0 }}>
 						<h3
 							css={{
@@ -298,19 +288,17 @@ export function SkillMetricsPanel({
 						<div
 							css={{ display: 'flex', alignItems: 'center', gap: spacing.md }}
 						>
-							{!compact ? (
-								<DonutChart
-									showLegend={false}
-									size={120}
-									centerLabel="Reads"
-									ariaLabel="Instruction reads among the five most-read skills"
-									slices={metrics.topSkills.map((skill, index) => ({
-										label: `${skill.name} · ${skill.packageName}`,
-										value: skill.reads,
-										color: skillColors[index] ?? chartColor.emerald,
-									}))}
-								/>
-							) : null}
+							<DonutChart
+								showLegend={false}
+								size={120}
+								centerLabel="Reads"
+								ariaLabel="Instruction reads among the five most-read skills"
+								slices={metrics.topSkills.map((skill, index) => ({
+									label: `${skill.name} · ${skill.packageName}`,
+									value: skill.reads,
+									color: skillColors[index] ?? chartColor.emerald,
+								}))}
+							/>
 							<ul
 								css={{
 									padding: 0,
@@ -320,48 +308,44 @@ export function SkillMetricsPanel({
 									minWidth: 0,
 								}}
 							>
-								{metrics.topSkills
-									.slice(0, compact ? 3 : 5)
-									.map((skill, index) => (
-										<li
-											key={skill.uri}
+								{metrics.topSkills.slice(0, 5).map((skill, index) => (
+									<li
+										key={skill.uri}
+										css={{
+											display: 'flex',
+											gap: spacing.sm,
+											justifyContent: 'space-between',
+											padding: `${spacing.xs} 0`,
+											position: 'relative',
+											flexWrap: 'wrap',
+										}}
+									>
+										<span
+											aria-hidden="true"
 											css={{
-												display: 'flex',
-												gap: spacing.sm,
-												justifyContent: 'space-between',
-												padding: `${spacing.xs} 0`,
-												position: 'relative',
-												flexWrap: 'wrap',
+												width: '0.5rem',
+												height: '0.5rem',
+												borderRadius: '50%',
+												flexShrink: 0,
+												marginTop: spacing.sm,
+												background: skillColors[index],
 											}}
+										/>
+										<SiteLink
+											href={`${href}?skill=${encodeURIComponent(skill.uri)}`}
+											css={{ overflowWrap: 'anywhere', flex: 1 }}
 										>
-											{!compact ? (
-												<span
-													aria-hidden="true"
-													css={{
-														width: '0.5rem',
-														height: '0.5rem',
-														borderRadius: '50%',
-														flexShrink: 0,
-														marginTop: spacing.sm,
-														background: skillColors[index],
-													}}
-												/>
-											) : null}
-											<SiteLink
-												href={`${href}?skill=${encodeURIComponent(skill.uri)}`}
-												css={{ overflowWrap: 'anywhere', flex: 1 }}
-											>
-												{skill.name}{' '}
-												<span css={{ color: colors.textMuted }}>
-													{' '}
-													· {skill.packageName}
-												</span>
-											</SiteLink>
-											<span css={{ whiteSpace: 'nowrap' }}>
-												{skill.reads} {skill.reads === 1 ? 'read' : 'reads'}
+											{skill.name}{' '}
+											<span css={{ color: colors.textMuted }}>
+												{' '}
+												· {skill.packageName}
 											</span>
-										</li>
-									))}
+										</SiteLink>
+										<span css={{ whiteSpace: 'nowrap' }}>
+											{skill.reads} {skill.reads === 1 ? 'read' : 'reads'}
+										</span>
+									</li>
+								))}
 							</ul>
 						</div>
 					</div>
@@ -371,59 +355,55 @@ export function SkillMetricsPanel({
 					</p>
 				)}
 			</div>
-			{!compact ? (
-				<>
-					<p css={{ color: colors.textMuted, fontSize: '0.85rem' }}>
-						Reads record files opened in Kody or fetched by connected agents,
-						not confirmed execution. Cached and offline reads aren't visible.
-					</p>
-					{metrics.recentReads.length > 0 ? (
-						<details css={accountDisclosureCss}>
-							<summary>Recent reads</summary>
-							<div css={{ overflowX: 'auto' }}>
-								<Table
-									css={{
-										fontSize: '0.85rem',
-										'& th, & td': { padding: spacing.sm },
-									}}
-								>
-									<thead>
-										<tr>
-											<th>Reader</th>
-											<th>File</th>
-											<th>Source</th>
-											<th>When</th>
-										</tr>
-									</thead>
-									<tbody>
-										{metrics.recentReads.map((read) => (
-											<tr key={read.id}>
-												<td>
-													{read.actorUsername ??
-														read.actorId ??
-														(read.attribution.kind === 'automation'
-															? `${read.attribution.source} automation`
-															: 'Unknown reader')}
-												</td>
-												<td>
-													<SiteLink
-														href={`${href}?skill=${encodeURIComponent(read.skillUri)}`}
-													>
-														{read.packageName}/{read.filePath}
-													</SiteLink>
-												</td>
-												<td>{channelLabels[read.channel]}</td>
-												<td css={{ whiteSpace: 'nowrap' }}>
-													{formatTimestamp(read.occurredAt)}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</Table>
-							</div>
-						</details>
-					) : null}
-				</>
+			<p css={{ color: colors.textMuted, fontSize: '0.85rem' }}>
+				Reads record files opened in Kody or fetched by connected agents, not
+				confirmed execution. Cached and offline reads aren't visible.
+			</p>
+			{metrics.recentReads.length > 0 ? (
+				<details css={accountDisclosureCss}>
+					<summary>Recent reads</summary>
+					<div css={{ overflowX: 'auto' }}>
+						<Table
+							css={{
+								fontSize: '0.85rem',
+								'& th, & td': { padding: spacing.sm },
+							}}
+						>
+							<thead>
+								<tr>
+									<th>Reader</th>
+									<th>File</th>
+									<th>Source</th>
+									<th>When</th>
+								</tr>
+							</thead>
+							<tbody>
+								{metrics.recentReads.map((read) => (
+									<tr key={read.id}>
+										<td>
+											{read.actorUsername ??
+												read.actorId ??
+												(read.attribution.kind === 'automation'
+													? `${read.attribution.source} automation`
+													: 'Unknown reader')}
+										</td>
+										<td>
+											<SiteLink
+												href={`${href}?skill=${encodeURIComponent(read.skillUri)}`}
+											>
+												{read.packageName}/{read.filePath}
+											</SiteLink>
+										</td>
+										<td>{channelLabels[read.channel]}</td>
+										<td css={{ whiteSpace: 'nowrap' }}>
+											{formatTimestamp(read.occurredAt)}
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</Table>
+					</div>
+				</details>
 			) : null}
 		</section>
 	)

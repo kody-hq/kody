@@ -42,7 +42,6 @@ export function YouTubeLightPlayer(props: {
 	videoId: string
 	/** Chat uses a bounded thumbnail. A null poster skips the public site allowlist. */
 	poster?: string | null
-	playlistId?: string
 	startSeconds?: number
 	title?: string
 	playTestId?: string
@@ -71,7 +70,6 @@ export function YouTubeLightPlayer(props: {
 			<iframe
 				title={title}
 				src={youtubeNocookieEmbedUrl(videoId, {
-					playlistId: props.playlistId,
 					startSeconds: props.startSeconds,
 				})}
 				allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

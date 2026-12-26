@@ -248,18 +248,7 @@ export function handleRealtimeEvent(payload: {
 			)
 		}
 	} finally {
-		for (const ws of openSockets) {
-			if (
-				ws.readyState === WebSocket.OPEN ||
-				ws.readyState === WebSocket.CONNECTING
-			) {
-				try {
-					ws.close()
-				} catch {
-					// Best-effort cleanup so proxy shutdown does not stall on failure.
-				}
-			}
-		}
+		for (const ws of openSockets) ws.close()
 		await Promise.allSettled([
 			kody?.close(),
 			server?.close(),

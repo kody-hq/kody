@@ -5,8 +5,8 @@ import {
 	buildTrustedDevForwardUrl,
 	buildTrustedDevPublicUrl,
 	defaultLoopbackHostAliases,
-	isAllowedDevHost,
 	normalizeHostHeader,
+	resolveAllowedDevHost,
 	trustedDevHostFromHostedUrl,
 	devPublicUrlHeader,
 } from '../src/dev/dev-proxy-origin.js'
@@ -20,42 +20,42 @@ test('normalizeHostHeader lowercases and takes the first value', () => {
 	assert.equal(normalizeHostHeader(undefined), null)
 })
 
-test('isAllowedDevHost accepts listen host and loopback aliases only', () => {
+test('resolveAllowedDevHost accepts listen host and loopback aliases only', () => {
 	assert.equal(
-		isAllowedDevHost({
+		resolveAllowedDevHost({
 			incomingHost: '127.0.0.1:4777',
 			trustedHost: '127.0.0.1:4777',
 		}),
-		true,
+		'127.0.0.1:4777',
 	)
 	assert.equal(
-		isAllowedDevHost({
+		resolveAllowedDevHost({
 			incomingHost: 'localhost:4777',
 			trustedHost: '127.0.0.1:4777',
 		}),
-		true,
+		'localhost:4777',
 	)
 	assert.equal(
-		isAllowedDevHost({
+		resolveAllowedDevHost({
 			incomingHost: 'evil.example',
 			trustedHost: '127.0.0.1:4777',
 		}),
-		false,
+		null,
 	)
 	assert.equal(
-		isAllowedDevHost({
+		resolveAllowedDevHost({
 			incomingHost: '127.0.0.1:9999',
 			trustedHost: '127.0.0.1:4777',
 		}),
-		false,
+		null,
 	)
 	assert.equal(
-		isAllowedDevHost({
+		resolveAllowedDevHost({
 			incomingHost: 'dev.local:4777',
 			trustedHost: '127.0.0.1:4777',
 			aliases: ['dev.local:4777'],
 		}),
-		true,
+		'dev.local:4777',
 	)
 })
 

@@ -3,7 +3,6 @@ import {
 	diagnoseHandleFormat,
 	getHandleFormatError,
 	getHandleFormatProblem,
-	isValidHandle,
 	suggestHandle,
 } from './handle-rules.ts'
 
@@ -37,16 +36,8 @@ test('diagnoseHandleFormat covers spaces, diacritics, length, and edge hyphens',
 	expect(diagnoseHandleFormat('  kent')).toBeNull()
 })
 
-test('isValidHandle matches the DNS-safe username pattern', () => {
-	expect(isValidHandle('kent')).toBe(true)
-	expect(isValidHandle('Kent')).toBe(true)
-	expect(isValidHandle('kent ')).toBe(true)
-	expect(isValidHandle('kent_cdodds')).toBe(false)
-	expect(isValidHandle('ján')).toBe(false)
+test('getHandleFormatError rejects two hyphens in a row', () => {
 	// `--` separates the package leaf from the handle in a per-app host label.
-	expect(isValidHandle('joe-cool-guy')).toBe(true)
-	expect(isValidHandle('joe--cool')).toBe(false)
-	expect(isValidHandle('notes--kent')).toBe(false)
 	expect(getHandleFormatError('joe--cool')).toBe(
 		"Username can't include two hyphens in a row.",
 	)

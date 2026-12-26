@@ -92,7 +92,6 @@ export const errorAgentPromptMarker = 'data-error-agent-prompt'
  * outside adopt+skip fails the guard so someone classifies it.
  */
 export const errorAgentPromptCandidatePatterns = [
-	/(^|\/)internal-error-page\./,
 	/(^|\/)not-found-page\./,
 	/package-app-serve\./,
 	// New dedicated *error-page* modules must be classified in adopt or skip.

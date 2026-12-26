@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
 import {
 	productionOriginScriptName,
 	stripOriginDurableObjectMigrations,
@@ -27,18 +26,6 @@ function run(
 	})
 	const status = result.status ?? 1
 	if (status !== 0) process.exit(status)
-}
-
-function resolveWranglerCommand() {
-	const localWranglerPath = path.join(
-		process.cwd(),
-		'node_modules',
-		'.bin',
-		process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler',
-	)
-	return existsSync(localWranglerPath)
-		? localWranglerPath
-		: resolveLocalBinary('wrangler')
 }
 
 export const originViteWranglerConfigPath = 'dist/server/wrangler.json'
@@ -152,7 +139,7 @@ export async function deploy(args: ReadonlyArray<string>) {
 		})
 	}
 	const result = await runWorkerDeploy({
-		command: resolveWranglerCommand(),
+		command: resolveLocalBinary('wrangler'),
 		args: originViteDeployArgs(args, workerName),
 		env: {
 			...process.env,

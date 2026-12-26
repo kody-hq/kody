@@ -197,7 +197,7 @@ export function AppsReturnScene(props: {
 									</small>
 								</div>
 							))}
-							<div className="pw-apx-card pw-apx-card-new">
+							<div className="pw-apx-card">
 								<span className="pw-apx-card-top">
 									<strong>{tomorrowBrief.name}</strong>
 									<span className="pw-apx-newtag">New</span>

@@ -47,14 +47,6 @@ export function defaultLoopbackHostAliases(trustedHost: string): Array<string> {
 	return [...aliases]
 }
 
-export function isAllowedDevHost(input: {
-	incomingHost: string | undefined
-	trustedHost: string
-	aliases?: ReadonlyArray<string>
-}): boolean {
-	return resolveAllowedDevHost(input) !== null
-}
-
 /**
  * The allowlisted `host:port` this request arrived on, or null for an unknown
  * Host. Only ever returns a value from the allowlist (listen host, loopback

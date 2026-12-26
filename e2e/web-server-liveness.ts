@@ -7,8 +7,6 @@
  * `request.clone()` tee fix.
  */
 
-const e2eWebServerDeadCode = 'E2E_WEB_SERVER_DEAD'
-
 /**
  * Stable pointer for agents: unread `request.clone()` tees are the common
  * wrangler-dev killer.
@@ -22,8 +20,6 @@ const e2eUnreadRequestCloneTeeRemediation =
 	'Do not restart wrangler as the fix.'
 
 export class E2eWebServerDeadError extends Error {
-	readonly code = e2eWebServerDeadCode
-
 	constructor(message: string) {
 		super(message)
 		this.name = 'E2eWebServerDeadError'

@@ -24,17 +24,10 @@ import { renderActivityRunDetail } from './account-activity-detail.tsx'
 import { AccountActivityToggleChanges } from './account-activity-toggle-changes.tsx'
 import { AccountActivityAppPerformance } from './account-activity-app-performance.tsx'
 import {
-	activityEmptyLabel,
 	activityErrorReviewPrompt,
 	activityRanOnOptions,
 	activityRoute,
-	buildActivitySearch,
 	formatDurationMs,
-	readRanOnFilter,
-	readStatusFilter,
-	readSurfaceFilter,
-	readTriageFilter,
-	readViewFilter,
 	runAttributionSubtitle,
 	runDisplayName,
 	statusColor,
@@ -59,8 +52,15 @@ import {
 } from './record-table.tsx'
 import { renderWorkflowNameCell } from './workflow-name-display.tsx'
 import {
+	activityEmptyLabel,
+	buildActivitySearch,
 	defaultAccountActivityStatusFilter,
 	defaultAccountActivityTriageFilter,
+	readAccountActivityRanOnFilter as readRanOnFilter,
+	readAccountActivityStatusFilter as readStatusFilter,
+	readAccountActivitySurfaceFilter as readSurfaceFilter,
+	readAccountActivityTriageFilter as readTriageFilter,
+	readAccountActivityViewFilter as readViewFilter,
 	type AccountActivityStatusFilter,
 	type AccountActivitySurfaceFilter,
 	type AccountActivityTriageFilter,
@@ -190,10 +190,6 @@ export function AccountActivityPage({
 	const replaceLocation = (href: string) =>
 		void router.navigate({ to: href, replace: true, resetScroll: false })
 
-	function getCurrentHref() {
-		return currentHref
-	}
-
 	function loadMoreRuns() {
 		if (!query.isFetching && query.hasNextPage) void query.fetchNextPage()
 	}
@@ -205,7 +201,7 @@ export function AccountActivityPage({
 		triage?: AccountActivityTriageFilter
 		ranOn?: string
 	}) {
-		const href = getCurrentHref()
+		const href = currentHref
 		const currentView = readViewFilter(href)
 		const view = input.view ?? currentView
 		const viewChanged = input.view != null && input.view !== currentView
@@ -401,15 +397,9 @@ export function AccountActivityPage({
 									label="Activity view"
 									value={viewFilter}
 									onChange={(rawValue) => {
-										const value = rawValue as AccountActivityViewFilter
-										if (
-											!viewFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ view: value })
+										updateFilters({
+											view: rawValue as AccountActivityViewFilter,
+										})
 									}}
 								>
 									{viewFilterOptions.map((option) => (
@@ -422,15 +412,9 @@ export function AccountActivityPage({
 									label="Status filter"
 									value={statusFilter}
 									onChange={(rawValue) => {
-										const value = rawValue as AccountActivityStatusFilter
-										if (
-											!statusFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ status: value })
+										updateFilters({
+											status: rawValue as AccountActivityStatusFilter,
+										})
 									}}
 								>
 									{statusFilterOptions.map((option) => (
@@ -443,15 +427,9 @@ export function AccountActivityPage({
 									label="Surface filter"
 									value={surfaceFilter}
 									onChange={(rawValue) => {
-										const value = rawValue as AccountActivitySurfaceFilter
-										if (
-											!surfaceFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ surface: value })
+										updateFilters({
+											surface: rawValue as AccountActivitySurfaceFilter,
+										})
 									}}
 								>
 									{surfaceFilterOptions.map((option) => (
@@ -471,15 +449,9 @@ export function AccountActivityPage({
 									label="Triage filter"
 									value={triageFilter}
 									onChange={(rawValue) => {
-										const value = rawValue as AccountActivityTriageFilter
-										if (
-											!triageFilterOptions.some(
-												(option) => option.value === value,
-											)
-										) {
-											return
-										}
-										updateFilters({ triage: value })
+										updateFilters({
+											triage: rawValue as AccountActivityTriageFilter,
+										})
 									}}
 								>
 									{triageFilterOptions.map((option) => (

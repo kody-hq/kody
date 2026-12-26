@@ -9346,7 +9346,6 @@ function WorkbookGrid(props: {
 								Select current data region
 							</MenuItem>
 							<MenuSeparator />
-							<MenuSeparator />
 							{(
 								[
 									['input', 'Clear contents'],

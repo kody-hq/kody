@@ -19,10 +19,7 @@ function hasUnpublishedPackageCommit(packageDetail: AccountPackageDetail) {
 	if (!packageDetail.pendingCommitKnown) return false
 	const pending = packageDetail.pendingCommit
 	if (!pending) return false
-	return (
-		packageDetail.publishedCommit == null ||
-		packageDetail.publishedCommit !== pending
-	)
+	return packageDetail.publishedCommit !== pending
 }
 
 function liveVersionLabel(packageDetail: AccountPackageDetail) {
@@ -101,10 +98,8 @@ function publicReleaseIntro(
 export function PackagePublishingPanel(input: {
 	ownerUsername: string
 	packageDetail: AccountPackageDetail
-	headingId?: string
 }): ReactNode {
 	const { packageDetail, ownerUsername } = input
-	const headingId = input.headingId ?? 'package-public-release-heading'
 	const liveVersion = liveVersionLabel(packageDetail)
 	const commitCount = unpublishedCommitCountCopy(packageDetail)
 	const newer = commitCount ?? newerChangesCopy(packageDetail)
@@ -117,20 +112,16 @@ export function PackagePublishingPanel(input: {
 		kodyId: packageDetail.kodyId,
 	})
 	const publishHref = packageDetail.lockedAt ? mergeRequestsHref : approveHref
-	const needsAction =
-		!packageDetail.pendingCommitKnown ||
-		hasUnpublishedPackageCommit(packageDetail)
-	const emptyState =
-		packageDetail.pendingCommitKnown &&
-		!hasUnpublishedPackageCommit(packageDetail)
-	const pickerCommits = hasUnpublishedPackageCommit(packageDetail)
+	const hasUnpublishedCommit = hasUnpublishedPackageCommit(packageDetail)
+	const needsAction = !packageDetail.pendingCommitKnown || hasUnpublishedCommit
+	const pickerCommits = hasUnpublishedCommit
 		? (packageDetail.unpublishedCommits?.commits ?? [])
 		: []
 
 	return (
 		<AccountManagementPanel
 			testId="package-publishing-panel"
-			headingId={headingId}
+			headingId="package-public-release-heading"
 			title="Public release"
 			description={
 				<span data-testid="package-public-release-intro">
@@ -188,7 +179,7 @@ export function PackagePublishingPanel(input: {
 						{newer}
 					</p>
 				) : null}
-				{emptyState ? (
+				{!needsAction ? (
 					<p
 						css={css({ margin: 0, color: colors.textMuted })}
 						data-testid="package-publishing-empty"

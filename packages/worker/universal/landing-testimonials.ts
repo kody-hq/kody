@@ -2,9 +2,7 @@
  * Homepage testimonials. Keep this list data-only — the carousel scales to
  * about eight entries without a layout rewrite. Do not invent quotes or fill
  * empty slots; add real cleared quotes only. Opt a card into a longer story
- * with `storyAnchor` matching that heading id (accents strip to ASCII). Omit
- * `storyPath` to use the case-studies blog post; set it only when the longer
- * note lives elsewhere (for example a temporary surface).
+ * with `storyAnchor` matching that heading id (accents strip to ASCII).
  */
 
 import { routes } from '#universal/routes.ts'
@@ -25,11 +23,6 @@ export type LandingTestimonial = {
 	company?: string
 	/** Heading id on the story page. Omit when there is no longer note. */
 	storyAnchor?: string
-	/**
-	 * Path for the longer story (no hash). Defaults to the case-studies blog
-	 * post when omitted.
-	 */
-	storyPath?: string
 }
 
 export const landingTestimonials = [
@@ -128,11 +121,8 @@ export function testimonialAttribution(entry: {
 /** Story page + heading when this person has a longer note; otherwise no link. */
 export function testimonialStoryHref(entry: {
 	storyAnchor?: string
-	storyPath?: string
 }): string | null {
 	if (!entry.storyAnchor) return null
-	const path =
-		entry.storyPath ??
-		routes.blogPost.href({ slug: landingTestimonialsStorySlug })
+	const path = routes.blogPost.href({ slug: landingTestimonialsStorySlug })
 	return `${path}#${entry.storyAnchor}`
 }

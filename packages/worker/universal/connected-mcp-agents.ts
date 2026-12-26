@@ -166,23 +166,6 @@ const clientIdUrlKindRules = [
 	prefixes: ReadonlyArray<string>
 }>
 
-export function uniqueOAuthClientIds(
-	grants: ReadonlyArray<{ clientId?: string | null }>,
-): Array<string> {
-	const ids = new Set<string>()
-	for (const grant of grants) {
-		const clientId = grant.clientId?.trim()
-		if (clientId) ids.add(clientId)
-	}
-	return [...ids]
-}
-
-export function countUniqueOAuthClientIds(
-	grants: ReadonlyArray<{ clientId?: string | null }>,
-): number {
-	return uniqueOAuthClientIds(grants).length
-}
-
 export function oauthGrantCreatedAtIso(
 	createdAt: number | null | undefined,
 ): string | null {

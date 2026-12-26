@@ -2,7 +2,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgCollaborators } from '#start/server/org-management'
-import { OrgCollaboratorsPage } from '../pages/org-management.tsx'
+import { OrgCollaboratorsPage } from '../pages/org-collaborators.tsx'
 const pageQuery = createPageQuery('loadOrgCollaborators', loadOrgCollaborators)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/collaborators')({
 	staticData: {
@@ -26,5 +26,5 @@ function Page() {
 	const { orgSlug } = Route.useParams()
 	const query = pageQuery(actorKey, { slug: orgSlug })
 	const { data } = usePageQuery(query)
-	return <OrgCollaboratorsPage data={data} queryKey={query.queryKey} />
+	return <OrgCollaboratorsPage data={data} />
 }

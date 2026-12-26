@@ -3,8 +3,6 @@ import {
 	boundOrgSlugForUrls,
 	getCommunityListingHref,
 	getCommunityPackageHrefFromName,
-	orgSectionHrefFromPackageScope,
-	packageApprovePublishHrefFromScope,
 	packageHrefFromScope,
 	packageScopeFromName,
 	packageScopeFromNameOrOwner,
@@ -80,22 +78,13 @@ test('packageScopeFromNameOrOwner ignores a mismatched page-level owner', () => 
 	})
 })
 
-test('package and org URL helpers build from package scope', () => {
+test('package URL helpers build from package scope', () => {
 	const scope = packageScopeFromName('@team-org/ci-alerts')
 	expect(scope).not.toBeNull()
 	if (!scope) return
 	expect(packageHrefFromScope(scope)).toBe('/@team-org/ci-alerts')
 	expect(packageSettingsHrefFromScope(scope)).toBe(
 		'/@team-org/ci-alerts/settings',
-	)
-	expect(packageApprovePublishHrefFromScope(scope)).toBe(
-		'/@team-org/ci-alerts/approve-publish',
-	)
-	expect(orgSectionHrefFromPackageScope(scope, 'webhooks')).toBe(
-		'/@team-org/-/webhooks',
-	)
-	expect(orgSectionHrefFromPackageScope(scope, 'jobs', 'job-1')).toBe(
-		'/@team-org/-/jobs/job-1',
 	)
 })
 

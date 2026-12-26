@@ -338,7 +338,6 @@ export function OnboardingRoute({
 								secondAgentGift,
 								orgSlug,
 								connectedAgents,
-								firstAgent,
 								selectedAgent: visibleSelectedAgent,
 								selectedAgentLabel,
 								agentChooser,

@@ -16,22 +16,11 @@ import {
 import { Select } from '../../components/input.tsx'
 import { Checkbox } from '../../components/choice-controls.tsx'
 const examplePackageSource = 'README.md\nAGENTS.md\npackage.json\nsrc/brief.ts'
-const packageTabs = ['Intent', 'Source', 'Result'] as const
-type PackageTabLabel = (typeof packageTabs)[number]
-function tabFromLabel(label: PackageTabLabel): PackageTab {
-	switch (label) {
-		case 'Intent':
-			return 'intent'
-		case 'Source':
-			return 'source'
-		case 'Result':
-			return 'result'
-		default: {
-			const exhaustive: never = label
-			return exhaustive
-		}
-	}
-}
+const packageTabs = [
+	{ id: 'intent', label: 'Intent' },
+	{ id: 'source', label: 'Source' },
+	{ id: 'result', label: 'Result' },
+] as const satisfies ReadonlyArray<{ id: PackageTab; label: string }>
 function tabStatus(tab: PackageTab) {
 	switch (tab) {
 		case 'intent':
@@ -110,24 +99,21 @@ export function PackagesFeature() {
 							<span className="ui-state">Published</span>
 						</div>
 						<div className="controls" aria-label="Package contents">
-							{packageTabs.map((label) => {
-								const next = tabFromLabel(label)
-								return (
-									<Button
-										size="xs"
-										variant={tab === next ? 'primary' : 'secondary'}
-										key={label}
-										type="button"
-										aria-pressed={tab === next}
-										onClick={() => {
-											setTab(next)
-											setHeroShot((value) => value + 1)
-										}}
-									>
-										{label}
-									</Button>
-								)
-							})}
+							{packageTabs.map(({ id, label }) => (
+								<Button
+									size="xs"
+									variant={tab === id ? 'primary' : 'secondary'}
+									key={label}
+									type="button"
+									aria-pressed={tab === id}
+									onClick={() => {
+										setTab(id)
+										setHeroShot((value) => value + 1)
+									}}
+								>
+									{label}
+								</Button>
+							))}
 						</div>
 						<p className="visually-hidden" aria-live="polite">
 							{tabStatus(tab)}

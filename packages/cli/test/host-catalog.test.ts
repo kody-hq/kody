@@ -62,29 +62,29 @@ test('Cursor is not classified as VS Code', () => {
 test('hostConfigPath uses user-level files by default', () => {
 	assert.equal(
 		hostConfigPath({
-			id: 'cursor',
+			id: 'qwen-code',
 			home: '/home/me',
 			cwd: '/proj',
 			project: false,
 		}),
-		join('/home/me', '.cursor', 'mcp.json'),
+		join('/home/me', '.qwen', 'settings.json'),
 	)
 	assert.equal(
 		hostConfigPath({
-			id: 'claude-desktop',
+			id: 'visual-studio',
 			home: '/home/me',
 			cwd: '/proj',
-			project: false,
+			project: true,
 		}),
 		null,
 	)
 	assert.equal(
 		hostConfigPath({
-			id: 'cursor',
+			id: 'qwen-code',
 			home: '/home/me',
 			cwd: '/proj',
 			project: true,
 		}),
-		join('/proj', '.cursor', 'mcp.json'),
+		join('/proj', '.qwen', 'settings.json'),
 	)
 })

@@ -24,7 +24,6 @@ export function WorkbookSparklineView({
 				insetBlock: 3,
 				insetInlineStart: 5,
 				insetInlineEnd: 5 + accessories * 18,
-				width: 'auto',
 				height: 'calc(100% - 6px)',
 				pointerEvents: 'none',
 				overflow: 'hidden',

@@ -4,13 +4,11 @@ import {
 	connectedAgentConnectionLabel,
 	connectedAgentScopeLabels,
 	classifyMcpClientName,
-	countUniqueOAuthClientIds,
 	groupConnectedAgents,
 	labelInboundMcpClient,
 	latestConnectedAt,
 	oauthGrantCreatedAtIso,
 	truncateClientIdLabel,
-	uniqueOAuthClientIds,
 } from './connected-mcp-agents.ts'
 
 function agent(
@@ -38,29 +36,6 @@ test('connection labels preserve grant scope and deduplicate multiple grants', (
 		'Selected workspaces (2)',
 		'@team only',
 	])
-})
-
-test('unique client counting treats two grants for the same client as one', () => {
-	expect(
-		countUniqueOAuthClientIds([
-			{ clientId: 'client-a' },
-			{ clientId: 'client-a' },
-		]),
-	).toBe(1)
-	expect(
-		uniqueOAuthClientIds([
-			{ clientId: 'client-a' },
-			{ clientId: ' client-b ' },
-			{ clientId: '' },
-			{ clientId: null },
-		]),
-	).toEqual(['client-a', 'client-b'])
-	expect(
-		countUniqueOAuthClientIds([
-			{ clientId: 'client-a' },
-			{ clientId: 'client-b' },
-		]),
-	).toBe(2)
 })
 
 test('inbound labels prefer a known kind, then clientName, then hostname, then a truncated clientId', () => {

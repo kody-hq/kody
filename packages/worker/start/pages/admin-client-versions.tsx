@@ -6,7 +6,7 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	AccountManagementPanel,
 	AccountManagementShell,
-	AdminPageHeader,
+	AccountManagementHeader,
 } from './account-management-components.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import { RecordTable } from './record-table.tsx'
@@ -37,10 +37,9 @@ export function AdminClientVersionsPage({
 			currentHref={currentHref}
 			maxWidth="min(100%, 92rem)"
 		>
-			<AdminPageHeader
+			<AccountManagementHeader
 				title="Client version age"
 				description={`How many Kody CLI and desktop ${mode} seen in the last ${data.activeDays} days are using a build older than N days?`}
-				currentHref={currentHref}
 			/>
 			<AccountManagementPanel title="Percentage on older builds">
 				<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.md }}>

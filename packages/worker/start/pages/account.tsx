@@ -437,15 +437,9 @@ export function AccountPage({
 							},
 							onAvatarSelected: handleAvatarSelected,
 							onRemoveAvatar: () => void handleRemoveAvatar(),
-							onDraftDisplayNameChange: (value) => {
-								setDraftDisplayName(value)
-							},
-							onDraftBioChange: (value) => {
-								setDraftBio(value)
-							},
-							onDraftProfileVisibilityChange: (value) => {
-								setDraftProfileVisibility(value)
-							},
+							onDraftDisplayNameChange: setDraftDisplayName,
+							onDraftBioChange: setDraftBio,
+							onDraftProfileVisibilityChange: setDraftProfileVisibility,
 							onDraftEmailInput: accountEmailClaims.updateDraftEmail,
 							onEmailChangeToggle: accountEmailClaims.handleEmailChangeToggle,
 							onEmailChangePasswordInput:

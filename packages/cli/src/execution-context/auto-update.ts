@@ -352,14 +352,13 @@ export type PublishedVersion = {
 async function fetchLatestVersion(input: {
 	fetchFn?: typeof fetch
 	registry?: string
-	timeoutMs?: number
 }): Promise<PublishedVersion> {
 	const registry = (input.registry ?? registryUrl).replace(/\/$/, '')
 	const response = await (input.fetchFn ?? fetch)(
 		`${registry}/${packageName.replace('/', '%2F')}/latest`,
 		{
 			headers: { accept: 'application/json' },
-			signal: AbortSignal.timeout(input.timeoutMs ?? 30_000),
+			signal: AbortSignal.timeout(30_000),
 		},
 	)
 	if (!response.ok) throw new Error(`npm registry answered ${response.status}`)

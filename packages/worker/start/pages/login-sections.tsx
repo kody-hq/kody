@@ -86,7 +86,7 @@ export function renderLoginVisualPanel(visitor: AuthVisitor = 'returning') {
 			{renderBrand(authBrandCss, { decorative: true })}
 			<div css={authSceneCss}>
 				<div css={authStageWrapCss}>
-					<HeroStage size="auth" alt="" />
+					<HeroStage />
 				</div>
 				<p css={authGreetingCss}>{greeting.title}</p>
 				<p css={authGreetingSubCss}>{greeting.body}</p>

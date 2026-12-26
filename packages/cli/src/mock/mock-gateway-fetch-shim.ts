@@ -19,7 +19,6 @@ export function createMockGatewayFetchShimSource(): string {
 	return `
 import { kody } from ${JSON.stringify(localWorkerModuleNames.runtime)};
 
-const __kodyNativeFetch = globalThis.fetch.bind(globalThis);
 const __kodyNullBodyStatuses = new Set([101, 103, 204, 205, 304]);
 
 function __kodyBytesToBase64(bytes) {
@@ -98,8 +97,6 @@ globalThis.fetch = async (input, init) => {
 	);
 };
 
-// Retain a reference so workerd keeps the binding available for debugging.
-void __kodyNativeFetch;
 export {};
 `.trimStart()
 }

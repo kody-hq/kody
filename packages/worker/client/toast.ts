@@ -39,12 +39,6 @@ const defaultToastDurationMs = {
 let nextToastId = 0
 
 function createToastId() {
-	if (
-		typeof crypto !== 'undefined' &&
-		typeof crypto.randomUUID === 'function'
-	) {
-		return crypto.randomUUID()
-	}
 	nextToastId += 1
 	return `toast-${nextToastId}`
 }

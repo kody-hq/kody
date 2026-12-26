@@ -249,8 +249,6 @@ it('checkpoints Page tables with merged cells and formatted cell text', () => {
 })
 
 it('applies a suggested edit after text is inserted before the selection', async () => {
-	const { createPageSuggestionAnchor, applyCollaborativePageSuggestion } =
-		await import('./collaborative-document.ts')
 	const paragraph = { id: a, kind: 'paragraph' as const, text: 'Ship Friday' }
 	const doc = createCollaborativeDocument(
 		writeWorkspacePage([paragraph]),
@@ -279,8 +277,6 @@ it('applies a suggested edit after text is inserted before the selection', async
 })
 
 it('keeps concurrent text intact when a suggestion targets changed text', async () => {
-	const { createPageSuggestionAnchor, applyCollaborativePageSuggestion } =
-		await import('./collaborative-document.ts')
 	const paragraph = { id: a, kind: 'paragraph' as const, text: 'Ship Friday' }
 	const doc = createCollaborativeDocument(
 		writeWorkspacePage([paragraph]),
@@ -307,8 +303,6 @@ it('keeps concurrent text intact when a suggestion targets changed text', async 
 })
 
 it('preserves block identity and formatting when applying a multiline suggestion', async () => {
-	const { createPageSuggestionAnchor, applyCollaborativePageSuggestion } =
-		await import('./collaborative-document.ts')
 	const doc = createCollaborativeDocument(
 		writeWorkspacePage([
 			{

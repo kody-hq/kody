@@ -151,15 +151,7 @@ export async function readCappedResponseText(
 		// Return whatever we sniffed before an unexpected failure.
 		console.info('read-capped-response-text-decode', error)
 	} finally {
-		try {
-			reader.releaseLock()
-		} catch {
-			try {
-				await reader.cancel()
-			} catch (error) {
-				console.info('read-capped-response-text-cancel', error)
-			}
-		}
+		reader.releaseLock()
 	}
 	return result
 }

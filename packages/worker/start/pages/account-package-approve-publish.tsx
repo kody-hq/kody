@@ -117,29 +117,19 @@ export function AccountPackageApprovePublishRoute({
 	async function promoteCommit() {
 		if (payload.package.lockedAt) return
 		if (!payload.pendingCommit || busyRef.current) return
-		await submit(
-			{
-				packageId: payload.package.id,
-				commit: payload.pendingCommit,
-				target: payload.pendingIsDefaultHead ? 'head' : 'pinned',
-			},
-			payload.packageHref,
-		)
-	}
-	async function submit(
-		body: Parameters<typeof approvePackagePublish>[0]['data'],
-		destination: string,
-	) {
-		if (busyRef.current) return
 		busyRef.current = true
 		setBusy(true)
 		setMessage(null)
 		const isCurrent = capture()
 		try {
-			const accepted = await mutation.submit(body)
+			const accepted = await mutation.submit({
+				packageId: payload.package.id,
+				commit: payload.pendingCommit,
+				target: payload.pendingIsDefaultHead ? 'head' : 'pinned',
+			})
 			if (isCurrent()) {
 				if (accepted.listing?.behind) setPromotedListing(accepted.listing)
-				else await router.navigate({ to: destination })
+				else await router.navigate({ to: payload.packageHref })
 			}
 		} catch (error) {
 			if (isCurrent())

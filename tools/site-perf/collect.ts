@@ -341,16 +341,12 @@ async function probePackageApp(input: {
 
 export async function collectSitePerf(input: {
 	url: string
-	budget?: SitePerfBudget
-	now?: Date
 	/** Hello-world package app id to probe; null skips it. */
 	packageAppId?: string | null
 	/** Open API token for `appFetch`; without one the probe is anonymous. */
 	apiToken?: string | null
-	/** Anonymous fallback URL; only used for the default package app. */
-	packageAppHostedUrl?: string | null
 }): Promise<SitePerfReport> {
-	const budget = input.budget ?? (await loadSitePerfBudget())
+	const budget = await loadSitePerfBudget()
 	const startedAt = performance.now()
 	const response = await fetch(input.url, {
 		headers: { Accept: 'text/html' },
@@ -379,11 +375,9 @@ export async function collectSitePerf(input: {
 			: input.packageAppId
 	const apiToken = input.apiToken?.trim()
 	const hostedUrl =
-		input.packageAppHostedUrl === undefined
-			? packageAppId === defaultPackageAppProbePackageId
-				? defaultPackageAppHostedUrl
-				: null
-			: input.packageAppHostedUrl
+		packageAppId === defaultPackageAppProbePackageId
+			? defaultPackageAppHostedUrl
+			: null
 	const packageApp = !packageAppId
 		? null
 		: apiToken
@@ -437,7 +431,7 @@ export async function collectSitePerf(input: {
 		pages: extraPages,
 		packageApp,
 	})
-	report.fetchedAt = (input.now ?? new Date()).toISOString()
+	report.fetchedAt = new Date().toISOString()
 	return report
 }
 

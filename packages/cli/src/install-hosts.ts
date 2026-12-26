@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { upsertServer } from 'add-mcp'
 import {
 	addMcpAgentByHostId,
 	addMcpUsesProjectScope,
-	defaultUpsertServer,
 	isAddMcpHostId,
 	kodyRemoteConfig,
 	type AddMcpHostId,
@@ -138,7 +138,7 @@ function runtimeMethods(runtime: InstallRuntime) {
 			runtime.mkdir ??
 			((path: string) =>
 				mkdir(path, { recursive: true }).then(() => undefined)),
-		upsertServer: runtime.upsertServer ?? defaultUpsertServer,
+		upsertServer: runtime.upsertServer ?? upsertServer,
 	}
 }
 

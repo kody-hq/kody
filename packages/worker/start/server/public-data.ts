@@ -1,7 +1,7 @@
 import { profilePackageClientFilterParams } from '#universal/profile-search.ts'
 import type { CommunityDetailApiPayload } from '../community-types.ts'
 import { createServerFn } from '@tanstack/react-start'
-import { notFound } from '@tanstack/react-router'
+import { notFound, redirect } from '@tanstack/react-router'
 import { parseRouteInput } from './route-input.ts'
 
 import { z } from 'zod'
@@ -190,7 +190,6 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			{ loadDocumentHead },
 			{ resolvePackageListIconUrl },
 			{ routes },
-			{ redirect },
 		] = await Promise.all([
 			import('cloudflare:workers'),
 			import('../../src/app/env.ts'),
@@ -200,7 +199,6 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			import('./document-head.ts'),
 			import('../../universal/identity-icon-urls.ts'),
 			import('../../universal/routes.ts'),
-			import('@tanstack/react-router'),
 		])
 		const bindings = getEnv(env)
 		setAuthSessionSecret(bindings.COOKIE_SECRET)

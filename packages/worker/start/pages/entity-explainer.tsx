@@ -401,14 +401,7 @@ export type EntityExplainerId =
 export function resolveEntityExplainer(
 	id: EntityExplainerId | undefined,
 ): EntityExplainerCopy | null {
-	const entry = entityExplainerDefinitions.find((item) => item.id === id)
-	if (!entry) return null
-	return {
-		id: entry.id,
-		question: entry.question,
-		paragraphs: entry.paragraphs,
-		...('learnMore' in entry ? { learnMore: entry.learnMore } : {}),
-	}
+	return entityExplainerDefinitions.find((item) => item.id === id) ?? null
 }
 
 /** One anchor for the single explainer mounted on a page. */
@@ -429,53 +422,51 @@ export function EntityExplainer(props: EntityExplainerProps) {
 		dismissOpenPopoverPanel,
 	)
 
-	{
-		const copy = props.copy
-		const titleId = `${panelId}-title`
-		return (
-			<>
-				<Button
-					size="md"
-					variant="ghost"
-					iconOnly
-					type="button"
-					popoverTarget={panelId}
-					aria-label={copy.question}
-					data-entity-explainer-trigger={copy.id}
-					css={entityExplainerButtonCss}
-				>
-					{renderIcon('information', { size: '1rem' })}
-				</Button>
-				<div
-					ref={closeOnNavigation}
-					id={panelId}
-					popover="auto"
-					role="dialog"
-					aria-labelledby={titleId}
-					data-entity-explainer={copy.id}
-					css={entityExplainerPanelCss}
-				>
-					<p id={titleId} css={entityExplainerTitleCss}>
-						{copy.question}
+	const copy = props.copy
+	const titleId = `${panelId}-title`
+	return (
+		<>
+			<Button
+				size="md"
+				variant="ghost"
+				iconOnly
+				type="button"
+				popoverTarget={panelId}
+				aria-label={copy.question}
+				data-entity-explainer-trigger={copy.id}
+				css={entityExplainerButtonCss}
+			>
+				{renderIcon('information', { size: '1rem' })}
+			</Button>
+			<div
+				ref={closeOnNavigation}
+				id={panelId}
+				popover="auto"
+				role="dialog"
+				aria-labelledby={titleId}
+				data-entity-explainer={copy.id}
+				css={entityExplainerPanelCss}
+			>
+				<p id={titleId} css={entityExplainerTitleCss}>
+					{copy.question}
+				</p>
+				{copy.paragraphs.map((paragraph) => (
+					<p key={paragraph} css={entityExplainerBodyCss}>
+						{paragraph}
 					</p>
-					{copy.paragraphs.map((paragraph) => (
-						<p key={paragraph} css={entityExplainerBodyCss}>
-							{paragraph}
-						</p>
-					))}
-					{copy.learnMore?.map((link) => (
-						<SiteLink
-							key={link.href}
-							href={link.href}
-							css={entityExplainerLinkCss}
-						>
-							{link.label}
-						</SiteLink>
-					))}
-				</div>
-			</>
-		)
-	}
+				))}
+				{copy.learnMore?.map((link) => (
+					<SiteLink
+						key={link.href}
+						href={link.href}
+						css={entityExplainerLinkCss}
+					>
+						{link.label}
+					</SiteLink>
+				))}
+			</div>
+		</>
+	)
 }
 
 const entityExplainerButtonCss: CSSObject = {

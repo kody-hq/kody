@@ -65,7 +65,6 @@ function renderHostSelect(
 	hosts: WalkthroughHostPick,
 	slot: WalkthroughHostSlot,
 	onChange: (slot: WalkthroughHostSlot, hostId: string) => void,
-	label: string = walkthroughHostSlotLabel(slot),
 ) {
 	const selected = hosts[slot]
 	const options = listWalkthroughHostOptions(hosts, slot)
@@ -97,7 +96,7 @@ function renderHostSelect(
 			/>
 			{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- inline select set in running prose */}
 			<select
-				aria-label={label}
+				aria-label={walkthroughHostSlotLabel(slot)}
 				value={selected.id}
 				translate="no"
 				className="notranslate"

@@ -68,7 +68,7 @@ export function parseGithubRepository(remoteOrSlug: string): string | null {
 	try {
 		const parsed = new URL(trimmed)
 		if (parsed.hostname === 'github.com') {
-			return repositorySlugFromPath(parsed.pathname, { exact: true })
+			return repositorySlugFromPath(parsed.pathname)
 		}
 		// Proxy remotes keep the GitHub path after another host, for example
 		// https://git-manager.devin.ai/proxy/github.com/owner/repo.
@@ -82,9 +82,9 @@ export function parseGithubRepository(remoteOrSlug: string): string | null {
 	}
 }
 
-function repositorySlugFromPath(pathname: string, options: { exact: boolean }) {
+function repositorySlugFromPath(pathname: string) {
 	const parts = pathname.split('/').filter((part) => part.length > 0)
-	if (options.exact && parts.length !== 2) return null
+	if (parts.length !== 2) return null
 	return repositorySlug(parts[0], parts[1])
 }
 

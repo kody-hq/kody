@@ -52,21 +52,9 @@ function dim(text: string) {
 	return `${ansiDim}${text}${ansiReset}`
 }
 
-type OutputFilterKey = 'client' | 'worker' | 'default'
-
 type ChildOutputConfig = {
-	filterKey?: OutputFilterKey
 	label?: string
 	mode?: ProcessOutputMode
-	cwd?: string
-}
-
-type ResolvedChildOutputConfig = Required<Omit<ChildOutputConfig, 'cwd'>>
-
-const outputFilters: Record<OutputFilterKey, Array<RegExp>> = {
-	client: [],
-	worker: [],
-	default: [],
 }
 
 const extraArgs = process.argv.slice(2)
@@ -106,11 +94,6 @@ function runNpmScript(
 	envOverrides: Record<string, string> = {},
 	options: ChildOutputConfig = {},
 ): ChildProcess {
-	const outputConfig = {
-		filterKey: options.filterKey ?? 'default',
-		label: options.label ?? script,
-		mode: options.mode ?? 'live',
-	} satisfies ResolvedChildOutputConfig
 	const child = spawnInOwnProcessGroup(
 		resolvePnpmCommand(),
 		// No `--` separator: pnpm passes it on to the script, and Vite then
@@ -118,13 +101,13 @@ function runNpmScript(
 		['run', '--silent', script, ...args],
 		{
 			stdio: ['inherit', 'pipe', 'pipe'],
-			cwd: options.cwd,
 			env: { ...process.env, ...envOverrides },
 		},
 	)
 
 	pipeOutput(child, {
-		...outputConfig,
+		label: options.label ?? script,
+		mode: options.mode ?? 'live',
 	})
 
 	child.on('exit', (code, signal) => {
@@ -137,12 +120,8 @@ function runNpmScript(
 	return child
 }
 
-function pipeOutput(child: ChildProcess, options: ResolvedChildOutputConfig) {
-	const controller = createProcessOutputController({
-		label: options.label,
-		mode: options.mode,
-		filters: outputFilters[options.filterKey],
-	})
+function pipeOutput(child: ChildProcess, options: Required<ChildOutputConfig>) {
+	const controller = createProcessOutputController(options)
 
 	if (child.stdout) {
 		pipeStream(child.stdout, 'stdout', controller.writeLine)
@@ -258,8 +237,7 @@ function setupInteractiveCli(options: {
 	})
 }
 
-function showHelp(header?: string) {
-	if (header) console.log(header)
+function showHelp() {
 	console.log(`\n${bright('CLI shortcuts:')}`)
 	console.log(
 		`  ${colorize('o', 'cyan')} - ${colorize('open browser', 'green')}`,
@@ -299,7 +277,6 @@ async function restartDev(
 			...mockEnv,
 		},
 		{
-			filterKey: 'worker',
 			label: 'vite',
 			mode: 'live',
 		},
@@ -454,15 +431,6 @@ async function ensureMockServers() {
 		hasEnvValue(mockEnvOverrides.CLOUDFLARE_ACCOUNT_ID)
 
 	if (canReuseCachedCloudflareEnv) {
-		const cloudflareForAnchor = new URL(
-			mockEnvOverrides.CLOUDFLARE_API_BASE_URL ??
-				`http://127.0.0.1:${defaultMockPort + 240}`,
-		)
-		const anchorFromReuse = Number.parseInt(
-			cloudflareForAnchor.port || String(defaultMockPort + 240),
-			10,
-		)
-		await attachCloudflareMock(mockEnvOverrides, anchorFromReuse)
 		return mockEnvOverrides
 	}
 

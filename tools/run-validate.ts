@@ -84,30 +84,14 @@ export function runShellCommand(command: string): Promise<number> {
 	})
 }
 
-export async function runValidate(
-	options: {
-		availableParallelism?: number
-		totalMemoryBytes?: number
-		log?: (line: string) => void
-		runPool?: (input: {
-			legs: ReadonlyArray<ValidateLeg>
-			maxProcesses: number | undefined
-		}) => Promise<ValidatePoolResult>
-		runSerial?: (command: string) => Promise<number>
-	} = {},
-): Promise<number> {
-	const cores = options.availableParallelism ?? availableParallelism()
-	const totalMemoryBytes = options.totalMemoryBytes ?? totalmem()
+export async function runValidate(): Promise<number> {
+	const cores = availableParallelism()
+	const totalMemoryBytes = totalmem()
 	const slots = validateConcurrency({
 		availableParallelism: cores,
 		totalMemoryBytes,
 	})
-	const log =
-		options.log ??
-		((line: string) => {
-			console.log(line)
-		})
-	log(
+	console.log(
 		formatValidatePlan({
 			availableParallelism: cores,
 			totalMemoryBytes,
@@ -124,32 +108,32 @@ export async function runValidate(
 	}
 	// Fingerprint before suites so a mid-run edit cannot be certified (#3745).
 	const treeShaBefore = treeShaForWorktree(git)
-	const runSerial = options.runSerial ?? runShellCommand
-	const prepareStatus = await runSerial(prepareValidateCommand)
+	const prepareStatus = await runShellCommand(prepareValidateCommand)
 	if (prepareStatus !== 0) {
-		log(`validate: ${prepareValidateCommand} failed`)
+		console.log(`validate: ${prepareValidateCommand} failed`)
 		return prepareStatus
 	}
 	await mkdir('.tmp', { recursive: true })
 	await using bundles = await mkdtempDisposable('.tmp/validate-')
 	const plan = validatePlan(slots, bundles.path)
-	const runPool = options.runPool ?? runValidatePool
-	const results = await Promise.all(plan.pools.map((pool) => runPool(pool)))
+	const results = await Promise.all(
+		plan.pools.map((pool) => runValidatePool(pool)),
+	)
 	const failed = results.flatMap((result) => result.failed)
 	if (failed.length > 0) {
-		log(`validate: failed legs: ${failed.join(', ')}`)
+		console.log(`validate: failed legs: ${failed.join(', ')}`)
 		return 1
 	}
-	const status = await runSerial(plan.startupTime)
+	const status = await runShellCommand(plan.startupTime)
 	if (status !== 0) return status
 	// Same tree already proven green: pre-push can skip knip + test:push (#3653).
 	const treeSha = recordValidateTreeProvenance(git, undefined, treeShaBefore)
 	if (treeSha) {
-		log(
+		console.log(
 			`validate: recorded knip and test:push provenance for tree ${treeSha.slice(0, 12)}`,
 		)
 	} else if (treeShaBefore) {
-		log(
+		console.log(
 			'validate: skipped knip/test:push provenance (worktree changed during validate, or untracked files present)',
 		)
 	}

@@ -111,7 +111,7 @@ modifies production.
 ## Canonical readiness
 
 Evidence is an array of exact-shape, schema-versioned `ResourceEvidence` index
-records from `canonical-readiness.ts`. Each index record binds its resource,
+records from `readiness-contracts.ts`. Each index record binds its resource,
 verifier, change, system/build version, performed timestamp, freshness interval,
 and artifact metadata. The index `expiresAt` must exactly match every artifact's
 metadata and signed content. Every resource requires inventory,

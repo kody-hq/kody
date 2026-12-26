@@ -152,7 +152,6 @@ const footerNavCss: CSSObject = {
 	   instead of one 10-row ladder or a nowrap row that clips. auto-fit with
 	   min(100%, …) collapses to a single column before it overflows. */
 	[footerStackMq]: {
-		display: 'grid',
 		width: '100%',
 		gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${footerLinkColumnMin}), max-content))`,
 		justifySelf: 'center',

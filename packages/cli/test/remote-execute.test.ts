@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
 	formatExecuteCapabilityResult,
-	resolveRemoteExecuteCode,
 	runRemoteExecuteWithToken,
 } from '../src/remote-execute.js'
 import {
@@ -40,19 +39,15 @@ test('isPublishedPackageInvokeSpecifier distinguishes local export keys', () => 
 	)
 })
 
-test('resolveRemoteExecuteCode prefers invoke minting and rejects empty input', () => {
-	assert.match(
-		resolveRemoteExecuteCode({ invoke: '@scope/pkg#go' }),
-		/kody:@scope\/pkg\/go/,
-	)
-	assert.equal(
-		resolveRemoteExecuteCode({ code: 'export default () => 1' }),
-		'export default () => 1',
-	)
-	assert.throws(() => resolveRemoteExecuteCode({}), /Provide --invoke, --code/)
-	assert.throws(
-		() => resolveRemoteExecuteCode({ code: 'a', invoke: 'kody:@x/y' }),
-		/--invoke cannot be combined/,
+test('runRemoteExecuteWithToken rejects empty input', async () => {
+	await assert.rejects(
+		runRemoteExecuteWithToken({
+			token: 't',
+			apiUrl: 'https://api.kody.dev',
+			code: ' ',
+			fetchFn: async () => assert.fail('no request expected'),
+		}),
+		/Provide --invoke, --code/,
 	)
 })
 
