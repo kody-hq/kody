@@ -93,8 +93,14 @@ check and merge for up to 45 seconds on this machine. GitHub remains
 authoritative. Save the returned `reservedUntil` as `reserved_until`. Release
 that reservation in a finally block with
 `pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
-a different agent merged, refresh the combination. Keep full validation on a
-miss. Investigate `checkMain` after 60 seconds using the
+a different agent merged, refresh the combination.
+
+Use the same reservation when `VALIDATE_NO_CACHE=true`. A fresh PR run still
+publishes a tested-tree stamp and release archive. If either is missing, rerun
+PR validation before merging. Require `Ready to ship` and an unexpired
+`reservedUntil`. When `mainValidation` is `fresh`, follow the full Validate run
+on main. With `reuse-if-matched`, main still runs the full suite on a miss.
+Investigate `checkMain` after 60 seconds using the
 [main watchdog](../../tools/ci/main-validate-watchdog.ts). Avoid duplicate
 dispatches.
 
@@ -128,26 +134,34 @@ pnpm run ship:status verify --pr "$pr" --id "$id" --target api
 pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --evidence "$card_url"
 ```
 
-When Jobs, Highlight or the push queue ship alongside the API or site, omit
-`--expect`. The first call also returns `workerCheckpoint`. Test each affected
-Worker and record the checkpoint, serving commits and results on the factory
-card. Add `--verified-worker-checkpoint "$workerCheckpoint"` to the second call.
-For example, when Jobs and the API ship together without the site, use
+For Jobs, Highlight or the push queue, omit `--expect`. The first call returns
+`workerVersions`, the serving commits reported by the affected Workers. Each
+commit must include the merge and be covered by the successful deployment
+checkpoint. An unrelated deployment can advance that checkpoint without changing
+a Worker's version. Test each affected Worker and record the checkpoint, serving
+commits and results on the factory card. Pass the original `workerVersions`
+string unchanged on the second call.
+
+When these Workers ship with the API or site, the first call also returns
+`workerCheckpoint`. Add `--verified-worker-checkpoint "$workerCheckpoint"`. For
+example, when Jobs and the API ship together without the site, use
 
 ```bash
 pnpm run ship:status verify --pr "$pr" --id "$id" --target api
-pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --evidence "$card_url"
+pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-worker-checkpoint "$workerCheckpoint" --verified-worker-versions "$workerVersions" --evidence "$card_url"
 ```
 
-The check reads the checkpoint again before recording the result. If the
-checkpoint or any serving commit changes, get the current versions and test
-again, even if the API commit stayed the same.
+The check reads the checkpoint and probes the affected Workers again before
+recording the result. If the checkpoint or any serving commit changes, get the
+current versions and test again, even if the API commit stayed the same.
 
 If only Jobs, Highlight or the push queue changed, omit `--target`, `--page` and
-`--expect`. The returned `commit` is the last successful Worker checkpoint. It
-can include later changes to other Workers. Test the affected behavior and pass
-that checkpoint with `--verified-commit` and the card with `--evidence`. If the
-checkpoint moves, verify again.
+`--expect`. The returned `commit` is the last successful Worker checkpoint.
+
+```bash
+pnpm run ship:status verify --pr "$pr" --id "$id"
+pnpm run ship:status verify --pr "$pr" --id "$id" --verified-commit "$commit" --verified-worker-versions "$workerVersions" --evidence "$card_url"
+```
 
 If a PR deploys both the site and the API, use the site command. It checks both
 serving versions against the merge and requires a successful API deployment. If
@@ -167,13 +181,15 @@ Run an independent control with
 for the selected task. Keep the matching `.tmp/ci-preparation` reports in the
 checkout running `pnpm run ship:metrics "$validate_log" "$deploy_log"`. Supply
 text logs from GitHub Actions. The report separates matching keys, uploads, late
-writes and actual hits. A missing control needs investigation. A mismatch or
-test failure exits nonzero. Check coverage, skips, retries and failures against
-fresh runs across 30 eligible PRs before expanding. The pilot counts each PR
-once. A result counts when an upload finished before the CI task started, CI
-restored that key and an independent fresh run agreed. A second attempt cannot
-erase a mismatch. `readyForReview` only reports the evidence. It never changes
-routing or cache access.
+writes and actual hits. Check `investigate` even when the command exits zero.
+Missing controls, release failures and failed preparations without a matching CI
+receipt can set it to `true`. A failed CI receipt or a mismatch with a fresh
+control sets `pilot.unsafe` and exits nonzero. Check coverage, skips, retries
+and failures against fresh runs across 30 eligible PRs before expanding. The
+pilot counts each PR once. A result counts when an upload finished before the CI
+task started, CI restored that key and an independent fresh run agreed. A second
+attempt cannot erase a mismatch. `readyForReview` only reports the evidence. It
+never changes routing or cache access.
 
 - Compare the first 20 production runs by phase. Keep the fresh candidate
   account, dependency-first saves, both execution probes, ordered promotions,
@@ -220,13 +236,14 @@ folder `/srv/kody-ci`. Keep that folder separate from the source checkout.
 Discard the slot after collecting its report. A missing dependency fails the
 shadow check offline.
 
-Run `pnpm --silent run ci:provider plan "$input"` with a JSON object. Set
-`request` to the plan's head, base, tree, workflow, lock and node fields plus
-`suite` (node or e2e), `shard`, `expectedIds` (the matching test ID digest) and
-`deadline` (Unix milliseconds, at most 30 minutes away). Include `githubMs`,
-`maxCents` and an array of `offers`. Each offer supplies `context`, `slots`,
-`image` (`ubuntu-24.04-x64`), `approved`, `disposable`, `queueMs`, `setupMs`,
-`runMs`, `returnMs` and `cents`.
+Write the plan as a JSON object in a file and set `input` to its path. Run
+`pnpm --silent run ci:provider plan "$input"`. Set `request` to the plan's head,
+base, tree, workflow, lock and node fields plus `suite` (node or e2e), `shard`
+(`1/2` or `2/2` for node, `1/4` through `4/4` for e2e), `expectedIds` (the
+matching test ID digest) and `deadline` (Unix milliseconds, at most 30 minutes
+away). Include `githubMs`, `maxCents` and an array of `offers`. Each offer
+supplies `context`, `slots`, `image` (`ubuntu-24.04-x64`), `approved`,
+`disposable`, `queueMs`, `setupMs`, `runMs`, `returnMs` and `cents`.
 
 Only dispatch a shadow choice on its approved context. Pass its `command` to
 `kody.command.start` once per key. Keep the GitHub verdict on timeout, loss,
@@ -236,11 +253,12 @@ changes with no false passes, a two-minute improvement at the 90th percentile or
 a 25% reduction in peak GitHub demand with no slowdown, and an agreed cost limit
 before expanding capacity.
 
-Run `pnpm run ci:provider compare "$pairs"` with `maxCents` for the entire
-experiment and a `samples` array. Use one assignment per distinct tree and
-include the original `request`, the fresh `KODY_CI_CACHE` row as `github`, and
-the named command result as `shadow`. Omit `shadow` on host loss. Include these
-measurements for each change.
+Write a second JSON file with `maxCents` for the entire experiment and a
+`samples` array. Set `pairs` to its path and run
+`pnpm run ci:provider compare "$pairs"`. Use one assignment per distinct tree
+and include the original `request`, the fresh `KODY_CI_CACHE` row as `github`,
+and the named command result as `shadow`. Omit `shadow` on host loss. Include
+these measurements for each change.
 
 - Measure `githubMs` through the required verdict, `otherMs` until the last
   other prerequisite finishes, and `returnedMs` until the provider result

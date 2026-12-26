@@ -111,10 +111,15 @@ not block production.
 
 Deploy the Worker before relying on agent uploads. A Worker without `/v1/grants`
 returns 404 and agents continue locally. After deployment, run
-`pnpm run ci:prepare:kody` twice on one clean, trusted revision. Check that the
-second run reports shared hits. If you rotate the GitHub writer, update the Kody
-Key too. The Worker rejects grants signed with the previous writer as soon as
-its secret changes.
+`pnpm run ci:prepare:kody` on a clean, trusted revision with an uncached task.
+In the first `KODY_PREPARED` record, find a task with
+`cacheStatus: "cache-miss"` and `uploads[hash].result` equal to `uploaded`. Run
+the command again on the same head and base. Confirm that the same task ID and
+hash now report `remote-cache-hit`. Two runs that only restore existing entries
+leave the upload path untested.
+
+If you rotate the GitHub writer, update the Kody Key too. The Worker rejects
+grants signed with the previous writer as soon as its secret changes.
 
 To redeploy only the cache worker (for example after rotating either token), run
 **Actions → 🧊 Nx cache worker → Run workflow** on `main`

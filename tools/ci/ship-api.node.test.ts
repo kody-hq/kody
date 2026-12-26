@@ -26,11 +26,21 @@ function fixture() {
 		files: [apiFile] as Array<{ filename: string; previous_filename?: string }>,
 		checkpoint: later,
 		containsMerge: true,
+		versions: new Map<string, string>(),
 	}
 	const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
-		expect(String(url)).toBe(health)
 		expect(options).toMatchObject({ cache: 'no-store', redirect: 'error' })
-		return Response.json({ ok: true, commit: serving })
+		if (String(url) === health)
+			return Response.json({ ok: true, commit: serving })
+		const name =
+			/^https:\/\/kody-(jobs|highlight|push-queue)\.kody-a99\.workers\.dev\/health$/.exec(
+				String(url),
+			)?.[1]
+		if (!name) throw new Error('Unexpected health URL: ' + String(url))
+		return Response.json({
+			ok: true,
+			commit: state.versions.get(name) ?? serving,
+		})
 	})
 	vi.stubGlobal('fetch', fetch)
 	const frozen = vi.spyOn(readiness, 'frozen').mockResolvedValue(false)
@@ -45,14 +55,17 @@ function fixture() {
 				return {
 					content: Buffer.from(state.checkpoint + '\n').toString('base64'),
 				} as T
+			case root + '/git/commits/' + merge:
 			case root + '/git/commits/' + serving:
 			case root + '/git/commits/' + later:
 				return { tree: { sha: tree } } as T
 			case root + '/compare/' + merge + '...' + serving + '?per_page=1':
 				return { status: state.containsMerge ? 'ahead' : 'diverged' } as T
+			case root + '/compare/' + merge + '...' + later + '?per_page=1':
 			case root + '/compare/' + serving + '...' + later + '?per_page=1':
 				return { status: 'ahead' } as T
 			case root + '/compare/' + serving + '...' + merge + '?per_page=1':
+			case root + '/compare/' + later + '...' + serving + '?per_page=1':
 				return { status: 'behind' } as T
 			default:
 				throw new Error('Unexpected production read: ' + path)
@@ -87,12 +100,19 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 		const { state, fetch } = fixture()
 		state.files.push({ filename: `packages/${worker}-worker/src/index.ts` })
 		const mixed = { ...pull, changed_files: 2 }
-		const change = { ...direct, pull: mixed, verifiedWorkerCheckpoint: later }
+		const workerVersions = worker + '=' + serving
+		const change = {
+			...direct,
+			pull: mixed,
+			verifiedWorkerCheckpoint: later,
+			verifiedWorkerVersions: workerVersions,
+		}
 		await expect(verifyRelease({ pull: mixed })).resolves.toMatchObject({
 			state: 'Version verified',
 			target: 'api',
 			commit: serving,
 			workerCheckpoint: later,
+			workerVersions,
 		})
 		for (const verifiedWorkerCheckpoint of [undefined, 'invalid'])
 			await expect(
@@ -112,7 +132,13 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 				url: health,
 			})
 		}
-		expect(fetch).toHaveBeenCalledTimes(7)
+		expect(
+			fetch.mock.calls.filter(([url]) => String(url) === health),
+		).toHaveLength(7)
+		expect(fetch).toHaveBeenCalledWith(
+			new URL('https://kody-' + worker + '.kody-a99.workers.dev/health'),
+			expect.objectContaining({ cache: 'no-store', redirect: 'error' }),
+		)
 		state.checkpoint = merge
 		await expect(verifyRelease(change)).rejects.toThrow('checkpoint')
 	},
@@ -131,7 +157,11 @@ test('a checkpoint change during verification invalidates only evidence that dep
 	await expect(verifyRelease(direct)).resolves.toMatchObject({ state: 'Live' })
 	state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
 	await expect(
-		verifyRelease({ ...proof, pull: { ...pull, changed_files: 2 } }),
+		verifyRelease({
+			...proof,
+			verifiedWorkerVersions: 'jobs=' + serving,
+			pull: { ...pull, changed_files: 2 },
+		}),
 	).rejects.toThrow('interrupted verification')
 	expect(reads).toBe(4)
 })
@@ -142,11 +172,17 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 		const { state, fetch, frozen } = fixture()
 		state.files = [{ filename: `packages/${worker}-worker/src/index.ts` }]
 		state.checkpoint = serving
-		const change = { ...direct, apiOnly: false }
+		const workerVersions = worker + '=' + serving
+		const change = {
+			...direct,
+			apiOnly: false,
+			verifiedWorkerVersions: workerVersions,
+		}
 		await expect(verifyRelease({ pull })).resolves.toMatchObject({
 			state: 'Version verified',
 			target: 'workers',
 			commit: serving,
+			workerVersions,
 		})
 		await expect(
 			verifyRelease({ pull, expected: 'unrelated' }),
@@ -163,9 +199,92 @@ test.each(['jobs', 'highlight', 'push-queue'])(
 		await expect(verifyRelease(change)).rejects.toThrow('contain the merge')
 		state.checkpoint = 'invalid'
 		await expect(verifyRelease(change)).rejects.toThrow('production commit')
-		expect(fetch).not.toHaveBeenCalled()
+		expect(
+			fetch.mock.calls.every(
+				([url]) =>
+					String(url) ===
+					'https://kody-' + worker + '.kody-a99.workers.dev/health',
+			),
+		).toBe(true)
 	},
 )
+
+test.each([false, true])(
+	'a new Jobs deploy cannot use the previous checkpoint (API=%s)',
+	async (api) => {
+		const { state } = fixture()
+		state.files = [
+			{ filename: 'packages/jobs-worker/src/index.ts' },
+			...(api ? [apiFile] : []),
+		]
+		state.checkpoint = serving
+		const change = {
+			...direct,
+			apiOnly: api,
+			pull: { ...pull, changed_files: state.files.length },
+			verifiedWorkerCheckpoint: api ? serving : undefined,
+			verifiedWorkerVersions: 'jobs=' + serving,
+		}
+		await expect(verifyRelease(change)).resolves.toMatchObject({
+			state: 'Live',
+		})
+		state.versions.set('jobs', later)
+		// The API and the last successful checkpoint still match the card.
+		await expect(verifyRelease(change)).rejects.toThrow(/jobs.*checkpoint/i)
+		await expect(verifyRelease({ pull: change.pull })).rejects.toThrow(
+			/jobs.*checkpoint/i,
+		)
+	},
+)
+
+test('binds evidence to every affected Worker even when the checkpoint is unchanged', async () => {
+	const { state } = fixture()
+	state.files = ['push-queue', 'jobs', 'highlight'].map((worker) => ({
+		filename: 'packages/' + worker + '-worker/src/index.ts',
+	}))
+	state.versions.set('highlight', later)
+	const change = { pull: { ...pull, changed_files: 3 } }
+	const workerVersions =
+		'jobs=' + serving + ',highlight=' + later + ',push-queue=' + serving
+	await expect(verifyRelease(change)).resolves.toMatchObject({ workerVersions })
+	const proof = { ...change, verifiedCommit: later, evidence: direct.evidence }
+	await expect(verifyRelease(proof)).rejects.toThrow(
+		'--verified-worker-versions',
+	)
+	const tested = { ...proof, verifiedWorkerVersions: workerVersions }
+	await expect(verifyRelease(tested)).resolves.toMatchObject({
+		state: 'Live',
+		workerVersions,
+	})
+	state.versions.set('push-queue', later)
+	await expect(verifyRelease(tested)).rejects.toThrow('no longer live')
+})
+
+test('rejects unhealthy, stale or changing running Workers before recording Live', async () => {
+	const { state, fetch } = fixture()
+	state.files = [{ filename: 'packages/jobs-worker/src/index.ts' }]
+	const change = {
+		...direct,
+		verifiedCommit: later,
+		apiOnly: false,
+		verifiedWorkerVersions: 'jobs=' + serving,
+	}
+	for (const body of [
+		{ ok: false, commit: serving },
+		{ ok: true, commit: null },
+	]) {
+		fetch.mockResolvedValueOnce(Response.json(body))
+		await expect(verifyRelease(change)).rejects.toThrow(/health/i)
+	}
+	fetch
+		.mockResolvedValueOnce(Response.json({ ok: true, commit: serving }))
+		.mockResolvedValueOnce(Response.json({ ok: true, commit: later }))
+	await expect(verifyRelease(change)).rejects.toThrow(
+		'interrupted verification',
+	)
+	state.containsMerge = false
+	await expect(verifyRelease(change)).rejects.toThrow(/jobs.*merge/i)
+})
 
 test('the API must include the merge and be covered by a successful deployment', async () => {
 	const { state } = fixture()

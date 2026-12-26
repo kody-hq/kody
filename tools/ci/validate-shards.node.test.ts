@@ -227,6 +227,34 @@ test('manual and emergency cold runs disable both caches and any trusted tree sh
 	}
 })
 
+test('cold runs still publish the PR evidence required to reserve a merge', () => {
+	const repository = 'kody-hq/kody'
+	const context = {
+		github: {
+			event_name: 'pull_request',
+			repository,
+			event: { pull_request: { head: { repo: { full_name: repository } } } },
+		},
+		env: { VALIDATE_NO_CACHE: 'true' },
+		vars: { VALIDATE_NO_CACHE: 'true' },
+		steps: {
+			passed: { outcome: 'success' },
+			worker_bundles: { outcome: 'success' },
+		},
+		needs: { static: { outputs: { skew_checked_base: 'true' } } },
+	}
+	const archive = jobs.static!.steps.find((step) =>
+		String(step.with?.name).startsWith('worker-release-'),
+	)
+	const stamp = jobs.validate!.steps.find(
+		(step) => step.run === 'node tools/ci/tested-tree.ts stamp',
+	)
+	expect(evaluate(archive!.if!, context)).toBe(true)
+	expect(evaluate(stamp!.if!, context)).toBe(true)
+	context.needs.static.outputs.skew_checked_base = 'false'
+	expect(evaluate(stamp!.if!, context)).toBe(false)
+})
+
 test('the validation pool never receives forks, queued trees or deploy credentials', () => {
 	const vars = { VALIDATE_RUNNER: 'validation', CI_RUNNER: 'deploy' }
 	const pr = (fork: boolean, full_name = 'kody-hq/kody') => ({

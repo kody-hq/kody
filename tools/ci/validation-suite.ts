@@ -30,7 +30,11 @@ export function suiteEnvironment(
 	source: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
 	const parsed = parseCiShard(shard)
-	if (!parsed || parsed.total !== shardCounts[suite])
+	if (
+		!parsed ||
+		parsed.total !== shardCounts[suite] ||
+		shard !== `${parsed.current}/${parsed.total}`
+	)
 		throw new Error(
 			`Expected a ${shardCounts[suite]}-way ${suite} shard, got ${shard}`,
 		)

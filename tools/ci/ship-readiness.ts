@@ -137,17 +137,15 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 	using temporary = mkdtempDisposableSync(join(tmpdir(), 'kody-readiness-'))
 	const directory = join(temporary.path, 'source')
 	const { tree } = checkoutMerge(cwd, directory, inputs)
-	// Resolve only the non-secret runner labels used to stamp this exact tree.
+	// Resolve the runner labels used to stamp this tree and main's cache policy.
 	const variables = await gh<Record<string, string>>([
 		'api',
 		`repos/${repository}/actions/variables?per_page=100`,
 		'--jq',
 		'if .total_count > 100 then error("too many variables") else [.variables[] | select(.name=="VALIDATE_RUNNER" or .name=="CI_RUNNER" or .name=="VALIDATE_NO_CACHE") | {key:.name,value:.value}] | from_entries end',
 	])
-	if (variables.VALIDATE_NO_CACHE?.toLowerCase() === 'true')
-		return blocked(
-			'Fresh validation is required. Tested-tree reuse is disabled.',
-		)
+	// Cold PR runs still stamp the tested tree and upload the release archive.
+	// Main decides whether to reuse them. Require the same proof either way.
 	const description = treeStampDescription({
 		tree,
 		baseTree: git(cwd, 'rev-parse', inputs.base + '^{tree}'),
@@ -189,6 +187,10 @@ export async function checkReadiness(pr: number, highRisk: boolean) {
 		tree,
 		...inputs,
 		run: stamp.runUrl,
+		mainValidation:
+			variables.VALIDATE_NO_CACHE?.toLowerCase() === 'true'
+				? 'fresh'
+				: 'reuse-if-matched',
 		description,
 		checkedAt: new Date().toISOString(),
 	}

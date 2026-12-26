@@ -33,6 +33,7 @@ export type ShipEvent = {
 	apiCommit?: string
 	apiTree?: string
 	workerCheckpoint?: string
+	workerVersions?: string
 	run?: number
 	attempt?: number
 	runnerMs?: number
@@ -111,6 +112,7 @@ export function eventsFor(root: string, id: string) {
 									event.expected,
 									event.evidence,
 									...(event.workerCheckpoint ? [event.workerCheckpoint] : []),
+									...(event.workerVersions ? [event.workerVersions] : []),
 								]
 							: []),
 					])

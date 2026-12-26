@@ -55,12 +55,12 @@ validation works locally without a credential. Use `pnpm run ci:prepare:kody`
 from a trusted checkout to share results without installing the Nx key on the
 machine. Leave local reads off. A fork or other untrusted run gets no writer.
 
-For a trusted VM already configured with the
-[remote cache](../../packages/nx-cache/readme.md), validation and `test:push`
-run the same two Node, two Workers and four browser shards as GitHub. Shards run
-in sequence inside one checkout, so only one test owns its database, port and
-report at a time. Hooks may select related tests. Only a complete matching Nx
-task can warm the corresponding CI check.
+On a trusted VM configured with the
+[remote cache](../../packages/nx-cache/readme.md), `pnpm run test:push` runs two
+Node shards and two Workers shards. `pnpm run validate` also runs the four
+browser shards. Each suite runs its shards in sequence so they can share a
+checkout. Hooks may select related tests. Only a complete matching Nx task can
+warm the corresponding CI check.
 
 ## Git hooks
 

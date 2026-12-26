@@ -31,6 +31,7 @@ async function main() {
 			'verified-commit': { type: 'string' },
 			'verified-api-commit': { type: 'string' },
 			'verified-worker-checkpoint': { type: 'string' },
+			'verified-worker-versions': { type: 'string' },
 			evidence: { type: 'string' },
 		},
 	})
@@ -160,6 +161,7 @@ async function main() {
 		(values['verified-commit'] !== undefined ||
 			values['verified-api-commit'] !== undefined ||
 			values['verified-worker-checkpoint'] !== undefined ||
+			values['verified-worker-versions'] !== undefined ||
 			values.evidence !== undefined)
 	)
 		throw new Error('Pass --id to record direct verification.')
@@ -171,6 +173,7 @@ async function main() {
 		verifiedCommit: values['verified-commit'],
 		verifiedApiCommit: values['verified-api-commit'],
 		verifiedWorkerCheckpoint: values['verified-worker-checkpoint'],
+		verifiedWorkerVersions: values['verified-worker-versions'],
 		evidence: values.evidence,
 	})
 	if (result.recordedAt && !result.apiCommit)
@@ -194,6 +197,7 @@ async function main() {
 			apiCommit: result.apiCommit,
 			apiTree: result.apiTree,
 			workerCheckpoint: result.workerCheckpoint,
+			workerVersions: result.workerVersions,
 			url: result.url,
 			expected: result.expected,
 			evidence: result.evidence,

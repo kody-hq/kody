@@ -101,6 +101,22 @@ test('keep GitHub if the alternative is full, slow, costly or incompatible', () 
 	expect(pickContext(plan, now - 30 * 60_000).route).toBe('github')
 })
 
+test.each([
+	['node', '01/2'],
+	['node', '1/02'],
+	['e2e', '04/4'],
+	['e2e', '2/04'],
+] as const)(
+	'rejects a %s shard the named command cannot accept (%s)',
+	(suite, shard) => {
+		const invalid = { ...request, suite, shard }
+		expect(() => checkKey(invalid)).toThrow(/shard/i)
+		expect(() => pickContext({ ...plan, request: invalid }, now)).toThrow(
+			/shard/i,
+		)
+	},
+)
+
 test('a moved base, new workflow, expired request or unrelated task invalidates the assignment', () => {
 	const key = checkKey(request)
 	validateAssignment(key, request, snapshot, now)

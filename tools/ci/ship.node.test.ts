@@ -28,7 +28,8 @@ const head = 'c'.repeat(40),
 const release = { commit: merge, tree, runId: '4' }
 const current = { health: merge, release, frozen: false }
 const check = {
-	deployTargets: async () => ({ product: true, api: false, workers: false }),
+	deployTargets: async () => ({ product: true, api: false, workers: [] }),
+	workerVersion: async () => merge,
 	production: async () => current,
 	contains: async () => true,
 	readPage: async () => ({ tree, visible: true }),
@@ -126,7 +127,7 @@ test('a working page cannot hide a pending, failed or changing API deployment', 
 	}
 	const checks = {
 		...check,
-		deployTargets: async () => ({ product: true, api: true, workers: false }),
+		deployTargets: async () => ({ product: true, api: true, workers: [] }),
 		production: async (target: 'product' | 'api' | 'workers') =>
 			target === 'api' ? api : current,
 	}
@@ -185,7 +186,11 @@ test.each([true, false])(
 		let checkpoint = head
 		const checks = {
 			...check,
-			deployTargets: async () => ({ product: true, api, workers: true }),
+			deployTargets: async () => ({
+				product: true,
+				api,
+				workers: ['jobs' as const],
+			}),
 			production: async (target: 'product' | 'api' | 'workers') => {
 				if (target === 'product') return current
 				if (target === 'api')
@@ -213,7 +218,11 @@ test.each([true, false])(
 		await expect(verifyRelease(direct, checks)).rejects.toThrow(
 			'--verified-worker-checkpoint',
 		)
-		const proof = { ...direct, verifiedWorkerCheckpoint: head }
+		const proof = {
+			...direct,
+			verifiedWorkerCheckpoint: head,
+			verifiedWorkerVersions: 'jobs=' + merge,
+		}
 		await expect(verifyRelease(proof, checks)).resolves.toMatchObject({
 			state: 'Live',
 			commit: merge,
@@ -509,6 +518,18 @@ test('the journal keeps distinct evidence on one release and deduplicates retrie
 		{ ...live, evidence: card + 'second', apiCommit: head, apiTree: base },
 		{ ...live, evidence: card + 'second', workerCheckpoint: head },
 		{ ...live, evidence: card + 'second', workerCheckpoint: base },
+		{
+			...live,
+			evidence: card + 'second',
+			workerCheckpoint: head,
+			workerVersions: 'jobs=' + merge,
+		},
+		{
+			...live,
+			evidence: card + 'second',
+			workerCheckpoint: head,
+			workerVersions: 'jobs=' + head,
+		},
 	]
 	const first = checks.map((event, i) => ({ ...event, at: iso(2 + i) }))
 	for (const event of first) journal().record(event)

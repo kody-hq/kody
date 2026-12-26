@@ -33,9 +33,12 @@ agent holds the reservation, wait for that merge and recheck. Resolve feedback
 and stale checks first. Merge only the checked head before the reservation
 expires. Save the returned `reservedUntil` as `reserved_until`. Release that
 reservation even on error with
-`pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`. If
-exact reuse is unavailable, keep the usual reviews, checks and full verification
-on main. Turn `applySafeAutomations` on only for a tick authorized to merge.
+`pnpm run ship:status release --id "$id" --reserved-until "$reserved_until"`.
+With `VALIDATE_NO_CACHE=true`, use the same reservation. Require `Ready to ship`
+and an unexpired `reservedUntil`. When `mainValidation` is `fresh`, follow the
+full Validate run on main after the merge. A missing PR stamp or archive still
+requires a successful PR run. Turn `applySafeAutomations` on only for a tick
+authorized to merge.
 
 ```bash
 npx @kodycodes/cli execute --org kody-ops \
@@ -76,15 +79,18 @@ Choose exact text specific to the change. For other changes, omit `--expect` to
 get the current `commit` (exit 2). If the API Worker ships without the site, use
 `--target api` instead of `--page` on both calls to `verify`. If only Jobs,
 Highlight or the push queue changed, omit both flags and use the successful
-Worker checkpoint. When any of those Workers ship with the site or API, omit
-`--expect` and save the returned `workerCheckpoint` too. Test each affected
-Worker and record the commits, checkpoint and results on the factory card.
-Repeat `verify` with `--verified-commit "$commit" --evidence "$card_url"`. Add
-`--verified-api-commit "$apiCommit"` when both the site and API ship, and
-`--verified-worker-checkpoint "$workerCheckpoint"` whenever the first call
-returned it. If the recheck finds a new commit or checkpoint, get the current
-versions and test again. Include the ID, timings, evidence and any block or
-failure from `pnpm run ship:status report --id "$id"` in the summary.
+Worker checkpoint as `commit`. For any change to these Workers, omit `--expect`
+and save `workerVersions`. Mixed releases also return `workerCheckpoint`. Test
+each affected Worker and record its serving commit, checkpoint and result on the
+factory card. Repeat `verify` with
+`--verified-commit "$commit" --evidence "$card_url"`. Add
+`--verified-api-commit "$apiCommit"` when both the site and API ship. When the
+first call returns `workerVersions`, pass
+`--verified-worker-versions "$workerVersions"`. If it also returns
+`workerCheckpoint`, add `--verified-worker-checkpoint "$workerCheckpoint"`. If
+the recheck finds a new commit or checkpoint, get the current versions and test
+again. Include the ID, timings, evidence and any block or failure from
+`pnpm run ship:status report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the
 factory card with `kody:@kody-ops/kody-factory/cards/report` via
