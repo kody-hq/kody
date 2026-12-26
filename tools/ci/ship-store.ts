@@ -25,6 +25,7 @@ function database(root: string) {
 export type ShipEvent = {
 	kind: string
 	at: string
+	observedAt?: string
 	pr?: number
 	commit?: string
 	mergeCommit?: string

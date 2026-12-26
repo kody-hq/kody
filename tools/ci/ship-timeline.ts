@@ -438,13 +438,15 @@ async function* productionRuns(mergedAt: string, api: typeof github) {
 }
 
 export async function collectDeployEvents(
-	pr: Pick<Pull, 'number' | 'merged_at' | 'merge_commit_sha'>,
+	pr: Pick<Pull, 'number' | 'merged_at' | 'merge_commit_sha'> & {
+		servingCommits?: ReadonlyArray<string>
+	},
 	record: (event: Event) => void,
 	previous: ReadonlyArray<Event>,
 	api = github,
 ) {
 	if (!pr.merged_at || !pr.merge_commit_sha) return
-	const commits = new Set([pr.merge_commit_sha])
+	const commits = new Set([pr.merge_commit_sha, ...(pr.servingCommits ?? [])])
 	for (const event of previous) {
 		if (event.kind !== 'live') continue
 		if (event.commit) commits.add(event.commit)

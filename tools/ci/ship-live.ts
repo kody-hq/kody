@@ -5,7 +5,12 @@ import {
 } from './deploy-path-filter.ts'
 import { checkpointBranch, checkpointFile } from './deploy-worker-checkpoint.ts'
 import { readLedgerTuple } from './production-worker-ledger.ts'
-import { frozen, github, repository } from './ship-readiness.ts'
+import {
+	frozen,
+	github,
+	productionActivity,
+	repository,
+} from './ship-readiness.ts'
 import { confirmApiDeployment } from './ship-timeline.ts'
 
 const origin = 'https://kody.codes'
@@ -237,10 +242,12 @@ export async function verifyRelease(
 		verifiedWorkerCheckpoint?: string
 		verifiedWorkerVersions?: string
 		evidence?: string
+		loadDeployTimings?: (commits: Array<string>) => Promise<void>
 	},
 	checks = {
 		deployTargets,
 		production,
+		productionActivity,
 		readPage,
 		contains,
 		publicVersion,
@@ -362,7 +369,8 @@ export async function verifyRelease(
 		}
 		return release
 	}
-	// The API read already verified the checkpoint covers its serving commit.
+	const activity = hasWorkers ? await checks.productionActivity() : undefined
+	// The API read verifies the checkpoint covers its serving commit.
 	// Reuse that same snapshot when Jobs, Highlight or the push queue also ship.
 	const [release, apiRelease, workerRelease] = await Promise.all([
 		read(primary),
@@ -422,6 +430,14 @@ export async function verifyRelease(
 			throw new Error('The page is serving a different build.')
 		visible = !!input.expected?.trim() && page.visible
 	} else if (primary === 'api') url = apiHealth.href
+	// A timing lookup can take many GitHub requests. Finish it before the
+	// closing checks so nothing slow separates those checks from the journal.
+	if ((direct || visible) && (api || hasWorkers))
+		await input.loadDeployTimings?.([
+			release.commit,
+			...(apiRelease ? [apiRelease.commit] : []),
+			...(workerCheckpoint ? [workerCheckpoint] : []),
+		])
 	const recheckWorkers = async () => {
 		if ((await readWorkers(true)) !== workerVersions)
 			throw new Error(
@@ -431,6 +447,9 @@ export async function verifyRelease(
 	// A Worker can start serving a new commit before Deploy advances the
 	// checkpoint. Check both sides of the slower production record reads.
 	if (hasWorkers) await recheckWorkers()
+	// The reported observation falls between two matching sets of reads.
+	// Keep the time spent confirming it in the end-to-end ship measurement.
+	const observedAt = new Date().toISOString()
 	await Promise.all([
 		read(primary, release),
 		apiRelease && read('api', apiRelease),
@@ -438,8 +457,7 @@ export async function verifyRelease(
 	])
 	if (hasWorkers) {
 		await recheckWorkers()
-		// A site or API rollout can also overtake the last Worker probe.
-		// Compare live health directly without another round of GitHub reads.
+		// A site or API rollout can also overtake the Worker probe.
 		const recheckHealth = async (
 			target: 'product' | 'api',
 			expected: Release,
@@ -455,6 +473,14 @@ export async function verifyRelease(
 			primary !== 'workers' && recheckHealth(primary, release),
 			apiRelease && recheckHealth('api', apiRelease),
 		])
+		if (primary !== 'workers') await recheckWorkers()
+		// Any service can move after its own last probe. A production job that
+		// started or finished in the meantime invalidates the whole observation,
+		// including when it failed before advancing the successful checkpoint.
+		if ((await checks.productionActivity()) !== activity)
+			throw new Error(
+				'A production deployment interrupted verification. Verify again.',
+			)
 	}
 	return {
 		state: direct || visible ? 'Live' : 'Version verified',
@@ -473,6 +499,7 @@ export async function verifyRelease(
 			merge !== release.commit ||
 			(apiRelease !== undefined && merge !== apiRelease.commit) ||
 			(workerCheckpoint !== undefined && merge !== workerCheckpoint),
+		observedAt,
 		verifiedAt: new Date().toISOString(),
 	}
 }

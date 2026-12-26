@@ -75,6 +75,63 @@ export async function frozen() {
 	)
 }
 
+const deploymentWindow = 100
+type Deployments = {
+	totalCount: number
+	nodes: Array<{
+		id: string
+		latestStatus: { id: string; state: string } | null
+	}>
+}
+
+async function readProductionDeployments() {
+	const [owner, name] = repository.split('/')
+	const { data } = await gh<{
+		data: { repository: { deployments: Deployments } }
+	}>([
+		'api',
+		'graphql',
+		'-f',
+		`query=query {
+			repository(owner: "${owner}", name: "${name}") {
+				deployments(environments: ["production"], first: ${deploymentWindow},
+					orderBy: {field: CREATED_AT, direction: DESC}) {
+					totalCount
+					nodes { id latestStatus { id state } }
+				}
+			}
+		}`,
+	])
+	return data.repository.deployments
+}
+
+// The production environment records a job before it can promote a Worker.
+// The successful checkpoint alone can't reveal a pending or failed promotion.
+// Include status IDs because a queued job can start behind newer entries.
+export async function productionActivity(read = readProductionDeployments) {
+	const { totalCount, nodes } = await read()
+	if (
+		!nodes.length ||
+		nodes.length !== Math.min(totalCount, deploymentWindow) ||
+		new Set(nodes.map((node) => node.id)).size !== nodes.length
+	)
+		throw new Error('Could not confirm production deployment history.')
+	const statuses = nodes.map(({ id, latestStatus }) => {
+		if (!id || !latestStatus?.id)
+			throw new Error('Could not confirm production deployment status.')
+		if (
+			!['SUCCESS', 'INACTIVE', 'FAILURE', 'ERROR'].includes(latestStatus.state)
+		)
+			throw new Error(
+				'A production deployment is still pending. Verify again when it finishes.',
+			)
+		return [id, latestStatus.id, latestStatus.state] as const
+	})
+	// Concurrent jobs can have the same creation timestamp.
+	statuses.sort(([left], [right]) => left.localeCompare(right))
+	return JSON.stringify([totalCount, statuses])
+}
+
 export function reviewState(
 	pr: Pull & { mainSha: string },
 	expected: { head: string; base: string },

@@ -29,6 +29,7 @@ function fixture() {
 		files: [apiFile] as Array<{ filename: string; previous_filename?: string }>,
 		checkpoint: later,
 		containsMerge: true,
+		activity: 'settled',
 		deployment,
 		run: {
 			id: 602,
@@ -71,6 +72,9 @@ function fixture() {
 	})
 	vi.stubGlobal('fetch', fetch)
 	const frozen = vi.spyOn(readiness, 'frozen').mockResolvedValue(false)
+	const activity = vi
+		.spyOn(readiness, 'productionActivity')
+		.mockImplementation(async () => state.activity)
 	const root = '/repos/kody-hq/kody'
 	vi.spyOn(readiness, 'github').mockImplementation(async <T>(path: string) => {
 		switch (path) {
@@ -102,11 +106,11 @@ function fixture() {
 				throw new Error('Unexpected production read: ' + path)
 		}
 	})
-	return { state, fetch, frozen }
+	return { state, fetch, frozen, activity }
 }
 
 test('an independent API deployment can go live without the product ledger or a page', async () => {
-	const { state, fetch } = fixture()
+	const { state, fetch, activity } = fixture()
 	state.checkpoint = serving
 	await expect(verifyRelease(input)).resolves.toMatchObject({
 		state: 'Version verified',
@@ -124,6 +128,7 @@ test('an independent API deployment can go live without the product ledger or a 
 		evidence: direct.evidence,
 	})
 	expect(fetch).toHaveBeenCalledTimes(4)
+	expect(activity).not.toHaveBeenCalled()
 })
 
 test('a manual API redeploy must pass its own health and OpenAPI checks even at the same commit', async () => {
@@ -293,7 +298,7 @@ test.each([
 	},
 )
 
-test('an API rerun on the same commit during the final Jobs probe interrupts verification', async () => {
+test('an API rerun on the same commit during the post-checkpoint Jobs probe interrupts verification', async () => {
 	const { state, fetch } = fixture()
 	state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
 	let probes = 0
@@ -319,6 +324,97 @@ test('an API rerun on the same commit during the final Jobs probe interrupts ver
 		}),
 	).rejects.toThrow('interrupted verification')
 	expect(probes).toBe(3)
+})
+
+test('a deployment during the last Worker response invalidates the earlier API result', async () => {
+	const { state, fetch } = fixture()
+	state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
+	const serve = fetch.getMockImplementation()!
+	let jobsReads = 0
+	fetch.mockImplementation(async (url, options) => {
+		const response = await serve(url, options)
+		if (String(url) !== health && ++jobsReads === 4) {
+			state.deployment = '602.3'
+			state.activity = 'API rerun'
+		}
+		return response
+	})
+	await expect(
+		verifyRelease({
+			...direct,
+			pull: { ...pull, changed_files: 2 },
+			verifiedWorkerCheckpoint: state.checkpoint,
+			verifiedWorkerVersions: 'jobs=' + serving,
+		}),
+	).rejects.toThrow('production deployment interrupted verification')
+})
+
+test.each(['jobs changed', 'deploy failed'])(
+	'rejects activity during the last API response even if the checkpoint stays put (%s)',
+	async (event) => {
+		const { state, fetch, activity } = fixture()
+		state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
+		let apiReads = 0
+		const serve = fetch.getMockImplementation()!
+		fetch.mockImplementation(async (url, options) => {
+			if (String(url) === health && ++apiReads === 3) {
+				await setImmediate()
+				if (event === 'jobs changed') state.versions.set('jobs', later)
+				else state.activity = 'new failed deployment'
+			}
+			return serve(url, options)
+		})
+		await expect(
+			verifyRelease({
+				...direct,
+				pull: { ...pull, changed_files: 2 },
+				verifiedWorkerCheckpoint: state.checkpoint,
+				verifiedWorkerVersions: 'jobs=' + serving,
+			}),
+		).rejects.toThrow('interrupted verification')
+		expect(apiReads).toBe(3)
+		if (event === 'deploy failed') expect(activity).toHaveBeenCalledTimes(2)
+	},
+)
+
+test('a change during timing recovery invalidates direct evidence before publication', async () => {
+	const { state, activity } = fixture()
+	state.files.push({ filename: 'packages/jobs-worker/src/index.ts' })
+	const loadDeployTimings = vi.fn(async () => {
+		await setImmediate()
+		state.versions.set('jobs', later)
+	})
+	const mixed = { ...pull, changed_files: 2 }
+	const first = await verifyRelease({ pull: mixed, loadDeployTimings })
+	expect(loadDeployTimings).not.toHaveBeenCalled()
+	expect(Date.parse(first.observedAt)).toBeLessThanOrEqual(
+		Date.parse(first.verifiedAt),
+	)
+	expect(activity).toHaveBeenCalledTimes(2)
+	await expect(
+		verifyRelease({
+			...direct,
+			pull: mixed,
+			verifiedWorkerCheckpoint: first.workerCheckpoint,
+			verifiedWorkerVersions: first.workerVersions,
+			loadDeployTimings,
+		}),
+	).rejects.toThrow('interrupted verification')
+	expect(loadDeployTimings).toHaveBeenCalledWith([serving, later])
+})
+
+test('a busy production environment prevents Worker verification even with a matching checkpoint', async () => {
+	const { state, activity, fetch } = fixture()
+	state.files = [{ filename: 'packages/jobs-worker/src/index.ts' }]
+	activity.mockRejectedValueOnce(
+		new Error('A production deployment is still pending.'),
+	)
+	await expect(verifyRelease({ pull })).rejects.toThrow('still pending')
+	expect(fetch).not.toHaveBeenCalled()
+	activity.mockResolvedValueOnce('settled').mockResolvedValueOnce('changed')
+	await expect(verifyRelease({ pull })).rejects.toThrow(
+		'interrupted verification',
+	)
 })
 
 test('a checkpoint change during verification invalidates only evidence that depends on it', async () => {

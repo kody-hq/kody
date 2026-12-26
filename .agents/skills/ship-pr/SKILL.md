@@ -91,9 +91,11 @@ call returns `workerVersions`, pass
 `--verified-worker-versions "$workerVersions"`. If it also returns
 `workerCheckpoint`, add `--verified-worker-checkpoint "$workerCheckpoint"`. If
 the recheck finds a new commit, API attempt or checkpoint, get the current
-versions and test again. `Live` records what the probes saw. Repeat `verify`
-just before notifying the requester if you waited or another deploy started.
-Include the ID, timings, evidence and any block or failure from
+versions and test again. `Live` records what the probes saw at `observedAt`. Run
+the final `verify` immediately before notifying the requester. Repeat it after a
+wait, restart or overlapping production deployment. An earlier journal entry
+only shows what was live then. Mark `notified` after telling them. Include the
+ID, timings, evidence and any block or failure from
 `pnpm run ship:status report --id "$id"` in the summary.
 
 For the report step, even when using the fallback, post the summary to the

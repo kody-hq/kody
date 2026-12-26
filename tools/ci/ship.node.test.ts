@@ -11,6 +11,7 @@ import { expect, test } from 'vitest'
 import { publicPage, verifyRelease } from './ship-live.ts'
 import {
 	backgroundCapacity,
+	productionActivity,
 	repository,
 	reviewState,
 } from './ship-readiness.ts'
@@ -28,6 +29,7 @@ const head = 'c'.repeat(40),
 const release = { commit: merge, tree, runId: '4' }
 const current = { health: merge, release, frozen: false }
 const check = {
+	productionActivity: async () => 'settled',
 	deployTargets: async () => ({ product: true, api: false, workers: [] }),
 	publicVersion: async (target: string) => ({
 		commit: merge,
@@ -275,6 +277,50 @@ test.each([true, false])(
 	},
 )
 
+test('production activity distinguishes completed attempts and rejects incomplete or pending histories', async () => {
+	const status = (id: string, state: string) => ({ id, state })
+	const newest = { id: 'new', latestStatus: status('ok', 'SUCCESS') }
+	const read = (
+		latestStatus: typeof newest.latestStatus | null,
+		totalCount = 2,
+	) =>
+		productionActivity(async () => ({
+			totalCount,
+			nodes: [newest, { id: 'old', latestStatus }],
+		}))
+	const baseline = await read(status('one', 'INACTIVE'))
+	await expect(
+		productionActivity(async () => ({
+			totalCount: 2,
+			nodes: [{ id: 'old', latestStatus: status('one', 'INACTIVE') }, newest],
+		})),
+	).resolves.toBe(baseline)
+	await expect(
+		productionActivity(async () => ({
+			totalCount: 2,
+			nodes: [newest, newest],
+		})),
+	).rejects.toThrow('deployment history')
+	await expect(read(status('one', 'INACTIVE'))).resolves.toBe(baseline)
+	await expect(read(status('two', 'INACTIVE'))).resolves.not.toBe(baseline)
+	await expect(read(status('three', 'FAILURE'))).resolves.not.toBe(baseline)
+	for (const state of [
+		'QUEUED',
+		'IN_PROGRESS',
+		'PENDING',
+		'WAITING',
+		'UNKNOWN',
+	])
+		await expect(read(status('two', state))).rejects.toThrow('pending')
+	await expect(read(null)).rejects.toThrow('deployment status')
+	await expect(read(status('one', 'SUCCESS'), 3)).rejects.toThrow(
+		'deployment history',
+	)
+	await expect(
+		productionActivity(async () => ({ totalCount: 0, nodes: [] })),
+	).rejects.toThrow('deployment history')
+})
+
 test('readiness uses the live main ref and requires approval on the exact PR head', () => {
 	const pr = {
 		state: 'OPEN',
@@ -451,13 +497,6 @@ test.each([
 		const journal = () => eventsFor(tmp.path, 'superseded')
 		const details = { ...pull, merged_at: iso(10) }
 		journal().record({ kind: 'api-released', commit: tree, at: iso(15) })
-		journal().record({
-			kind: 'live',
-			mergeCommit: merge,
-			commit: site,
-			apiCommit: api,
-			at: iso(90),
-		})
 		const run = (id: number, sha: string) => ({
 			id,
 			event: 'workflow_run',
@@ -510,6 +549,30 @@ test.each([
 				],
 			} as T
 		}
+		// During verification there is no Live entry yet. A later sync must
+		// recover the same commits from the journal after an interruption.
+		await collectDeployEvents(
+			{ ...details, servingCommits: [site, api] },
+			journal().record,
+			journal().events(),
+			read,
+		)
+		const recorded = journal().events()
+		expect(recorded.some((event) => event.kind === 'live')).toBe(false)
+		expect(
+			new Set(
+				recorded
+					.filter((event) => event.kind === 'deploy-created')
+					.map((event) => event.commit),
+			),
+		).toEqual(new Set([site, api]))
+		journal().record({
+			kind: 'live',
+			mergeCommit: merge,
+			commit: site,
+			apiCommit: api,
+			at: iso(90),
+		})
 		const sync = async () => {
 			await collectDeployEvents(
 				details,

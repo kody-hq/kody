@@ -178,6 +178,20 @@ async function main() {
 		verifiedWorkerCheckpoint: values['verified-worker-checkpoint'],
 		verifiedWorkerVersions: values['verified-worker-versions'],
 		evidence: values.evidence,
+		async loadDeployTimings(servingCommits) {
+			if (!journal) return
+			try {
+				await collectDeployEvents(
+					{ ...details, servingCommits },
+					journal.record,
+					journal.events(),
+				)
+			} catch {
+				console.error(
+					'Could not load deployment timings. Run sync to recover them.',
+				)
+			}
+		},
 	})
 	if (result.recordedAt && !result.apiCommit)
 		journal?.record({
@@ -192,6 +206,7 @@ async function main() {
 		journal?.record({
 			kind: 'live',
 			at: result.verifiedAt,
+			observedAt: result.observedAt,
 			pr,
 			target: result.target,
 			mergeCommit: result.merge,
@@ -206,20 +221,6 @@ async function main() {
 			expected: result.expected,
 			evidence: result.evidence,
 		})
-		if (
-			journal &&
-			(result.apiCommit ||
-				result.workerCheckpoint ||
-				result.target !== 'product')
-		) {
-			try {
-				await collectDeployEvents(details, journal.record, journal.events())
-			} catch {
-				console.error(
-					'Could not load deployment timings. Run sync to recover them.',
-				)
-			}
-		}
 	} else process.exitCode = 2
 	return result
 }

@@ -122,10 +122,11 @@ pnpm run ship:status verify --pr "$pr" --id "$id" --page "$page" --verified-comm
 
 Use a link like `https://factory.kody.build/c/123`. This records your direct
 check and repeats the version checks. If the release changed, test the new
-version first. `Live` describes what the checks observed at `verifiedAt`.
-Deploys can continue between probes. Repeat the verification command right
-before telling the requester if you waited or another deploy started. Mark
-`notified` after telling them.
+version first. `observedAt` falls between matching sets of checks. `verifiedAt`
+is when the verifier finished confirming them. Deploys can continue after either
+time. Run the final `verify` command immediately before telling the requester.
+Repeat it if you waited, restarted or saw another deploy start. Use
+`mark notified` only to record when you told them.
 
 For any API change, the verifier reads `apiDeployment` from API health. It
 identifies the Deploy run and attempt, for example `602.2` for run 602,
@@ -162,11 +163,12 @@ pnpm run ship:status verify --pr "$pr" --id "$id" --target api
 pnpm run ship:status verify --pr "$pr" --id "$id" --target api --verified-commit "$commit" --verified-api-deployment "$apiDeployment" --verified-worker-checkpoint "$workerCheckpoint" --verified-worker-versions "$workerVersions" --evidence "$card_url"
 ```
 
-The verifier checks the affected Workers before and after it rereads the release
-records. It then rechecks the site and API when they're part of the release.
-Deploys can continue during these checks. If the checkpoint or any serving
-commit changes, get the current versions and test again, even if the API commit
-stayed the same.
+The verifier checks the affected Workers again after reading the release records
+and any site or API health responses. It also compares the last 100 GitHub
+production deployments before and after the checks. This catches a promotion
+that fails before the checkpoint advances. Even an unrelated production job can
+interrupt verification. Wait for it to finish and repeat `verify`. If the
+checkpoint or a serving version changed, test again.
 
 If only Jobs, Highlight or the push queue changed, omit `--target`, `--page` and
 `--expect`. The returned `commit` is the last successful Worker checkpoint.
