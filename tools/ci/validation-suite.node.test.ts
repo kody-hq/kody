@@ -1,4 +1,13 @@
-import { readFileSync, existsSync } from 'node:fs'
+import {
+	existsSync,
+	mkdtempDisposableSync,
+	readdirSync,
+	readFileSync,
+	utimesSync,
+	writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 import { workersUnitTestArgs } from '../run-workers-tests.ts'
@@ -7,6 +16,7 @@ import {
 	mergeTestModuleMapShards,
 	pickTestModuleMap,
 } from '../test-module-map.ts'
+import { readTestModuleMap } from '../vitest-related-observed.ts'
 import { matchesUnitReport } from './unit-report.ts'
 import { completeSelection } from './test-evidence.ts'
 import {
@@ -152,4 +162,38 @@ test('pre-push ignores results from an unrelated branch even when no other run i
 	)
 	expect(pickTestModuleMap([unrelated, null], 'workers-unit', trees)).toBeNull()
 	expect(pickTestModuleMap([current], 'node-unit', trees)).toBeNull()
+})
+
+test('pre-push keeps a complete branch map when other branches fill the recent runs', () => {
+	using dir = mkdtempDisposableSync(join(tmpdir(), 'test-maps-'))
+	const complete = [makeShard(1), makeShard(2), makeShard(3)]
+	const prior = join(dir.path, 'run-1.json')
+	writeFileSync(prior, JSON.stringify(complete))
+	utimesSync(prior, 1, 1)
+	const other = 'b'.repeat(40)
+	const recent = Array.from({ length: 10 }, (_, index) => String(index + 2))
+	for (const id of recent) {
+		writeFileSync(
+			join(dir.path, `run-${id}.json`),
+			JSON.stringify(complete.map((shard) => ({ ...shard, tree: other }))),
+		)
+	}
+	const read = (trees: Array<string>, ids: Array<string>) =>
+		readTestModuleMap(dir.path, 'workers-unit', new Set(trees), ids)
+	expect(read([tree], recent)?.tree).toBe(tree)
+	expect(readdirSync(dir.path)).toHaveLength(10)
+	expect(existsSync(prior)).toBe(true)
+	const retained = recent.filter((id) =>
+		existsSync(join(dir.path, `run-${id}.json`)),
+	)
+	expect(read([tree, other], retained)?.tree).toBe(other)
+	expect(read([tree], [])?.tree).toBe(tree)
+	expect(read(['c'.repeat(40)], [])).toBeNull()
+	expect(
+		readTestModuleMap(dir.path, 'node-unit', new Set([tree]), []),
+	).toBeNull()
+	writeFileSync(prior, JSON.stringify(complete.slice(0, 2)))
+	expect(read([tree], [])).toBeNull()
+	writeFileSync(prior, '{')
+	expect(read([tree], [])).toBeNull()
 })

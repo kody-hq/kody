@@ -21,19 +21,21 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   `origin/main`, or `main`. The hook prints that base and the paths. Related
   tests are the tests that loaded one of those paths in a recent Validate test
   module map (`tools/vitest-related-observed.ts`) whose tree is in this branch's
-  history. Without a compatible map (or with
-  `KODY_PRE_PUSH_TEST_SELECTION=related`) the hook uses `vitest related`. A
-  shared module such as a run log or a search tool definition relates to most of
-  a project, so each project is capped (40 `workers-unit` and 150 `node-unit`
-  test files): the hook runs the tests closest to the pushed paths (pushed
-  tests, then tests named after a pushed module, then by directory distance),
-  prints which test files ran and which were skipped, and leaves the skipped
-  ones to CI's full suites. Pushes touching `packages/worker/src` or
-  `packages/jobs-worker/src` scripts also run CI Static's
-  `node tools/soft-delete-read-filter.ts` (under a second). Projects with no
-  related tests pass. CI and `pnpm run validate` remain the full gates; local
-  `test:node` runs once and validate uses CI shards when a shared cache is set
-  or `KODY_CI_SHARDS=1`.
+  history. If the ten most recent runs on GitHub have no match, the hook also
+  checks previously downloaded maps. It requires a complete set of shards for
+  that project from a single tree in the same history. Without a compatible map
+  (or with `KODY_PRE_PUSH_TEST_SELECTION=related`) the hook uses
+  `vitest related`. A shared module such as a run log or a search tool
+  definition relates to most of a project, so each project is capped (40
+  `workers-unit` and 150 `node-unit` test files): the hook runs the tests
+  closest to the pushed paths (pushed tests, then tests named after a pushed
+  module, then by directory distance), prints which test files ran and which
+  were skipped, and leaves the skipped ones to CI's full suites. Pushes touching
+  `packages/worker/src` or `packages/jobs-worker/src` scripts also run CI
+  Static's `node tools/soft-delete-read-filter.ts` (under a second). Projects
+  with no related tests pass. CI and `pnpm run validate` remain the full gates;
+  local `test:node` runs once and validate uses CI shards when a shared cache is
+  set or `KODY_CI_SHARDS=1`.
 - Global pushed paths fall back to full `pnpm run test:push`: any package.json,
   pnpm-lock.yaml, pnpm-workspace.yaml, vitest*.ts, vite.config.ts, tsconfig*,
   nx.json, project.json, wrangler*.jsonc, migrations directory, `patches/**`, or
