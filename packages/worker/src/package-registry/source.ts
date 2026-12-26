@@ -149,7 +149,9 @@ export async function loadPackageSourceRowsForUser(input: {
 			const row = await getEntitySourceById(input.env.APP_DB, singleId)
 			return row ? [row] : []
 		}
-		return await listEntitySourcesByIds(input.env.APP_DB, uniqueIds)
+		return await listEntitySourcesByIds(input.env.APP_DB, uniqueIds, {
+			includeArtifactPublication: true,
+		})
 	})
 	const byId = new Map<string, EntitySourceRow>()
 	for (const row of rows) {
@@ -222,7 +224,11 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 				})
 			: new Map(
 					(
-						await runD1WithRetry(() => listEntitySourcesByIds(db, uniqueIds))
+						await runD1WithRetry(() =>
+							listEntitySourcesByIds(db, uniqueIds, {
+								includeArtifactPublication: true,
+							}),
+						)
 					).map((row) => [row.id, row]),
 				))().then(
 		(rowsById) => ({ ok: true as const, rowsById }),

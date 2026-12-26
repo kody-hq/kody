@@ -7,6 +7,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import { emptyArtifactPublicationsViewSql } from '#worker/repo/entity-sources-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const kv = new Map<string, unknown>()
@@ -40,6 +41,7 @@ const { computeCredentialNeedsForPublishOrBackfill } =
 	await import('./credential-needs-closure.ts')
 
 function createTables(sqlite: DatabaseSync) {
+	sqlite.exec(emptyArtifactPublicationsViewSql)
 	sqlite.exec(`
 		CREATE TABLE entity_sources (
 			id TEXT PRIMARY KEY,
@@ -214,6 +216,6 @@ test('credential-needs dependency walk keeps a lone source as id = ?', async () 
 	expect(
 		queries.filter((query) => query.includes('FROM entity_sources')),
 	).toEqual([
-		'SELECT * FROM entity_sources WHERE id = ? AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id = ? AND deleted_at IS NULL',
 	])
 })

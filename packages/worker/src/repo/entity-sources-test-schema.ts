@@ -31,3 +31,14 @@ export const entitySourcesTableSql = `CREATE TABLE IF NOT EXISTS entity_sources 
 	pending_assets_digest TEXT,
 	previous_serving_commit TEXT
 )`
+
+/**
+ * Empty stand-in for the view of artifacts republished by org transfers,
+ * which source row reads look at. For schemas that hold no transfers.
+ */
+export const emptyArtifactPublicationsViewSql = `CREATE VIEW IF NOT EXISTS committed_org_transfer_artifact_publications AS
+	SELECT NULL AS source_id, NULL AS published_commit, NULL AS transfer_id WHERE 0`
+
+/** Both of the above: what a source row read needs. */
+export const entitySourceReadsSql = `${entitySourcesTableSql};
+${emptyArtifactPublicationsViewSql}`

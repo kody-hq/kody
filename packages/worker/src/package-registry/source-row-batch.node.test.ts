@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import { emptyArtifactPublicationsViewSql } from '#worker/repo/entity-sources-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 vi.mock('#worker/repo/published-source.ts', () => ({
@@ -24,6 +25,7 @@ const {
 } = await import('./source.ts')
 
 function createEntitySourcesTable(sqlite: DatabaseSync) {
+	sqlite.exec(emptyArtifactPublicationsViewSql)
 	sqlite.exec(`
 		CREATE TABLE entity_sources (
 			id TEXT PRIMARY KEY,
@@ -116,7 +118,7 @@ test('queue-style concurrent manifest loads issue one entity_sources IN query', 
 		query.includes('FROM entity_sources'),
 	)
 	expect(sourceQueries).toEqual([
-		'SELECT * FROM entity_sources WHERE id IN (?, ?, ?) AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id IN (?, ?, ?) AND deleted_at IS NULL',
 	])
 
 	await expect(
@@ -142,7 +144,7 @@ test('queue-style concurrent manifest loads issue one entity_sources IN query', 
 	})
 	expect(lone.id).toBe('source-a')
 	expect(queries.slice(loneQueriesStart)).toEqual([
-		'SELECT * FROM entity_sources WHERE id = ? AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id = ? AND deleted_at IS NULL',
 	])
 
 	const explicit = await loadPackageSourceRowsForUser({
@@ -154,6 +156,6 @@ test('queue-style concurrent manifest loads issue one entity_sources IN query', 
 	expect(
 		queries.filter((query) => query.includes('WHERE id IN (')).at(-1),
 	).toBe(
-		'SELECT * FROM entity_sources WHERE id IN (?, ?, ?, ?) AND deleted_at IS NULL',
+		'SELECT entity_sources.*, (SELECT publication.transfer_id FROM committed_org_transfer_artifact_publications publication WHERE publication.source_id = entity_sources.id AND publication.published_commit = entity_sources.published_commit ) AS artifact_transfer_id FROM entity_sources WHERE id IN (?, ?, ?, ?) AND deleted_at IS NULL',
 	)
 })
