@@ -107,7 +107,7 @@ function titleOnly(title: string): DocumentHeadDescriptor {
 
 export function fileDocumentHead(
 	name: string | undefined,
-	fallback: 'Files' | 'Shared file',
+	fallback: 'Files' | 'Shared file' | 'Link unavailable',
 ): ResolvedDocumentHead {
 	const title = name?.trim()
 	return { title: title ? `${title} | Kody` : fallback }

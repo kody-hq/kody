@@ -12,6 +12,7 @@ import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-wor
 import {
 	createPackageAppRequestVisit,
 	endPackageAppVisit,
+	endPackageAppVisits,
 	endPackageAppVisitWithResponse,
 	settlePackageAppVisitWork,
 	mintPackageAppAnonymousVisitTicket,
@@ -571,6 +572,89 @@ test('visit cleanup failure does not replace successful HTTP responses', async (
 		failedCleanup,
 	)
 	await expect(streamed.text()).resolves.toBe('chunk')
+})
+
+test.each([
+	{ workPending: 0, responseDone: 0, changes: [0, 1], remains: false },
+	{ workPending: 1, responseDone: 0, changes: [1, 0], remains: true },
+	{ workPending: 1, responseDone: 1, changes: [0, 0], remains: true },
+])(
+	'ending an eager visit with work=$workPending and response=$responseDone',
+	async ({ workPending, responseDone, changes, remains }) => {
+		const nonce = crypto.randomUUID()
+		sqlite
+			.prepare('INSERT INTO package_app_visits VALUES (?, ?, ?, ?)')
+			.run(nonce, Date.now() + 60_000, workPending, responseDone)
+		const db = createD1FromSqlite(sqlite)
+		const batch = vi.spyOn(db, 'batch')
+		await endPackageAppVisit(db, nonce)
+		expect(batch).toHaveBeenCalledTimes(1)
+		const results: Array<D1Result> = await batch.mock.results[0]!.value
+		expect(results.map((result) => Number(result.meta.changes))).toEqual(
+			changes,
+		)
+		expect(
+			sqlite
+				.prepare(
+					'SELECT work_pending, response_done FROM package_app_visits WHERE nonce = ?',
+				)
+				.get(nonce),
+		).toEqual(remains ? { work_pending: 1, response_done: 1 } : undefined)
+	},
+)
+
+test('ending mixed eager visits deduplicates nonces and chunks statements within one D1 batch', async () => {
+	const db = createD1FromSqlite(sqlite, { maxBindings: 50 })
+	const counted = createCountingD1(db)
+	const nonces = Array.from({ length: 51 }, () => crypto.randomUUID())
+	const ids = nonces.map(() => '?').join(', ')
+	const insert = sqlite.prepare(
+		'INSERT INTO package_app_visits VALUES (?, ?, ?, 0)',
+	)
+	for (const [index, nonce] of nonces.entries()) {
+		insert.run(nonce, Date.now() + 60_000, index % 2)
+	}
+	await endPackageAppVisits(counted.db, [...nonces, '', nonces[0]!])
+	expect(counted.roundTrips).toBe(1)
+	expect(counted.statements).toHaveLength(4)
+	const rows = sqlite
+		.prepare(
+			`SELECT nonce, work_pending, response_done FROM package_app_visits WHERE nonce IN (${ids}) ORDER BY nonce`,
+		)
+		.all(...nonces)
+	expect(rows).toEqual(
+		nonces
+			.filter((_, index) => index % 2 === 1)
+			.sort()
+			.map((nonce) => ({
+				nonce,
+				work_pending: 1,
+				response_done: 1,
+			})),
+	)
+})
+
+test('ending no eager visits skips D1', async () => {
+	const counted = createCountingD1(secretEnv.APP_DB)
+	await endPackageAppVisits(counted.db, [])
+	await endPackageAppVisits(counted.db, [''])
+	expect(counted.roundTrips).toBe(0)
+})
+
+test('an eager visit batch failure is reported without rejecting cleanup', async () => {
+	const db = createD1FromSqlite(sqlite)
+	vi.spyOn(db, 'batch').mockRejectedValueOnce(new Error('D1 unavailable'))
+	const report = vi.spyOn(console, 'info').mockImplementation(() => {})
+	try {
+		await expect(
+			endPackageAppVisits(db, ['test-nonce']),
+		).resolves.toBeUndefined()
+		expect(report).toHaveBeenCalledWith(
+			expect.stringContaining('package-app-visit-delete'),
+		)
+	} finally {
+		report.mockRestore()
+	}
 })
 
 test.each(['response', 'work'] as const)(

@@ -193,13 +193,20 @@ export function evaluateFlagState(input: {
 	})
 }
 
-/** Evaluate a link with no user identity or personal experiment opt-in. */
-export async function isFeatureEnabledForAnonymousOrg(
+type AnonymousOrgFlagRow = {
+	enabled: number | null
+	rollout_percent: number | null
+	audience: string | null
+	org_enabled: number | null
+}
+
+/** The global row and one org's row for a flag, in one D1 read. */
+async function readAnonymousOrgFlagRow(
 	db: D1Database,
 	key: FeatureFlagKey,
 	orgId: string,
 ) {
-	const row = await db
+	return await db
 		.prepare(
 			`SELECT f.enabled, f.rollout_percent, f.audience, o.enabled AS org_enabled
 		 FROM (SELECT ? AS key) k
@@ -207,12 +214,16 @@ export async function isFeatureEnabledForAnonymousOrg(
 		 LEFT JOIN feature_flag_org_overrides o ON o.flag_key = k.key AND o.org_id = ?`,
 		)
 		.bind(key, orgId)
-		.first<{
-			enabled: number | null
-			rollout_percent: number | null
-			audience: string | null
-			org_enabled: number | null
-		}>()
+		.first<AnonymousOrgFlagRow>()
+}
+
+/** Evaluate a link with no user identity or personal experiment opt-in. */
+export async function isFeatureEnabledForAnonymousOrg(
+	db: D1Database,
+	key: FeatureFlagKey,
+	orgId: string,
+) {
+	const row = await readAnonymousOrgFlagRow(db, key, orgId)
 	const definition = getFeatureFlagDefinition(key)
 	return evaluateFlagState({
 		key,
@@ -231,6 +242,40 @@ export async function isFeatureEnabledForAnonymousOrg(
 					},
 		defaultEnabled: definition.defaultEnabled,
 		defaultAudience: getFeatureFlagDefaultAudience(key),
+		experimentsOptIn: false,
+	}).enabled
+}
+
+/**
+ * Evaluate an org-level switch that routes server work and has no user: a
+ * global row that is off turns it off for every org, org rows included, so
+ * the global off action is a complete rollback. Otherwise the org row wins,
+ * then the rollout percent (bucketed by org), then the registry default.
+ * Audience is ignored, because there is no user to have opted in.
+ */
+export async function isOrgRoutingFeatureEnabled(
+	db: D1Database,
+	key: FeatureFlagKey,
+	orgId: string,
+) {
+	const row = await readAnonymousOrgFlagRow(db, key, orgId)
+	const global = row?.enabled == null ? null : row.enabled === 1
+	if (global === false) return false
+	return evaluateFlagState({
+		key,
+		rolloutSubject: orgId,
+		overrideEnabled: null,
+		orgEnabled: row?.org_enabled == null ? null : row.org_enabled === 1,
+		global:
+			global === null
+				? null
+				: {
+						enabled: true,
+						rolloutPercent: row?.rollout_percent ?? null,
+						audience: defaultFeatureFlagAudience,
+					},
+		defaultEnabled: getFeatureFlagDefinition(key).defaultEnabled,
+		defaultAudience: defaultFeatureFlagAudience,
 		experimentsOptIn: false,
 	}).enabled
 }

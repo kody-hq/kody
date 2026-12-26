@@ -1,3 +1,11 @@
+// Install the SDK doubles before any module imports its OAuth provider.
+import {
+	McpClientHub,
+	currentHubManager,
+	type StoredTokens,
+	type FakeConnection,
+	type FakeManager,
+} from './hub-manager.test-support.ts'
 import { mcpReadSnapshotStorageKey } from './read-snapshot.ts'
 import { outboundMcpVersionNegotiation } from './reconnect.ts'
 import { expect, test, vi } from 'vitest'
@@ -7,334 +15,17 @@ import {
 } from '@modelcontextprotocol/client'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 import { McpOAuthReauthorizationRequiredError } from './client-id-metadata.ts'
+import { McpOAuthFailedError } from './oauth-issuer-endpoints.ts'
+import { listMemoryDurableObjectStorage } from '#worker/test-support/memory-do-storage.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	openMcpOAuthStorageValue,
 	sealMcpOAuthStorageValue,
 } from './sealed-oauth-storage.ts'
-import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
 	mcpOAuthRefreshGrantOmittedStorageKey,
 	mcpOAuthRefreshTokenStorageKey,
 } from './oauth-token-recovery.ts'
-
-type FakeServerRow = {
-	id: string
-	name: string
-	server_url: string
-	callback_url: string
-	client_id: string | null
-	auth_url: string | null
-	server_options: string | null
-}
-
-type StoredTokens = { access_token?: string; refresh_token?: string } | null
-
-type FakeConnection = {
-	connectionState: string
-	connectionError: string | null
-	instructions: string | null
-	tools: Array<never>
-	options: {
-		client: Record<string, unknown>
-		transport: {
-			type: string
-			headers?: Record<string, string>
-			sessionId?: string
-			protocolVersion?: string
-			authProvider: {
-				serverId: string
-				clientId?: string
-				authUrl?: string
-				redirectUrl: string
-				storedTokens?: StoredTokens
-				storedDiscovery?: unknown
-				tokens?: () => Promise<unknown>
-				discoveryState?: () => Promise<unknown>
-			}
-		}
-	}
-}
-
-type ConnectBehavior =
-	| 'oauth'
-	| 'ready'
-	| 'disconnected'
-	| 'connected'
-	| 'authenticating-no-url'
-	| 'probe-silent'
-
-type FakeManager = {
-	rows: Array<FakeServerRow>
-	mcpConnections: Record<string, FakeConnection>
-	connectCount: number
-	connectModes: Array<string>
-	registerCount: number
-	discoverCount: number
-	discoverSucceedsOn: 'never' | 'always' | 'legacy'
-	connectBehavior: ConnectBehavior
-	connectBehaviors: Array<ConnectBehavior>
-	registerFailuresRemaining: number
-	connectGate: Promise<void> | null
-	callbackMatches: boolean
-	callbackResult: {
-		serverId?: string
-		authSuccess: boolean
-		authError?: string
-	}
-	callTool: (input: { serverId: string; name: string }) => Promise<unknown>
-}
-
-const mockModule = vi.hoisted(() => ({
-	manager: null as FakeManager | null,
-}))
-
-vi.mock('@sentry/cloudflare', () => ({
-	instrumentDurableObjectWithSentry: (
-		_factory: unknown,
-		durableObjectClass: new (...args: Array<never>) => unknown,
-	) => durableObjectClass,
-}))
-
-vi.mock('cloudflare:workers', async (importOriginal) => {
-	const actual = await importOriginal<typeof CloudflareWorkers>()
-	return {
-		...actual,
-		DurableObject: class {
-			protected readonly ctx: DurableObjectState
-			protected readonly env: Env
-
-			constructor(ctx: DurableObjectState, env: Env) {
-				this.ctx = ctx
-				this.env = env
-			}
-		},
-	}
-})
-
-vi.mock('agents/mcp/do-oauth-client-provider', async (importOriginal) => {
-	const actual = await importOriginal<{
-		DurableObjectOAuthClientProvider: typeof DurableObjectOAuthClientProvider
-	}>()
-	return {
-		DurableObjectOAuthClientProvider: class
-			extends actual.DurableObjectOAuthClientProvider
-		{
-			override get authUrl() {
-				return super.authUrl
-			}
-
-			set authUrl(value: string | undefined) {
-				Reflect.set(this, '_authUrl_', value)
-			}
-		},
-	}
-})
-
-vi.mock('agents/lifecycle', () => ({
-	Lifecycle: class {
-		static install() {
-			return new this()
-		}
-
-		private capabilities: Array<{ onStart?: () => Promise<void> }> = []
-
-		use(capability: { onStart?: () => Promise<void> }) {
-			this.capabilities.push(capability)
-			return this
-		}
-
-		async start() {
-			for (const capability of this.capabilities) {
-				await capability.onStart?.()
-			}
-		}
-	},
-}))
-
-vi.mock('agents/mcp/client', () => ({
-	MCPClientManager: class {
-		rows: Array<FakeServerRow> = []
-		mcpConnections: Record<string, FakeConnection> = {}
-		connectCount = 0
-		connectModes: Array<string> = []
-		registerCount = 0
-		discoverCount = 0
-		discoverSucceedsOn: 'never' | 'always' | 'legacy' = 'never'
-		connectBehavior: ConnectBehavior = 'oauth'
-		connectBehaviors: Array<ConnectBehavior> = []
-		registerFailuresRemaining = 0
-		connectGate: Promise<void> | null = null
-		callbackMatches = true
-		callbackResult = {
-			serverId: 'server-1',
-			authSuccess: false,
-			authError: 'State not found or already used',
-		}
-
-		constructor() {
-			mockModule.manager = this
-		}
-
-		async onStart() {}
-
-		saveServerToStorage() {}
-
-		async waitForConnections() {}
-
-		callTool = vi.fn<FakeManager['callTool']>()
-
-		listServers() {
-			return this.rows
-		}
-
-		async removeServer(serverId: string) {
-			this.rows = this.rows.filter((row) => row.id !== serverId)
-			delete this.mcpConnections[serverId]
-		}
-
-		async registerServer(
-			serverId: string,
-			options: {
-				url: string
-				name: string
-				callbackUrl: string
-				clientId?: string
-				authUrl?: string
-				client?: Record<string, unknown>
-				transport: FakeConnection['options']['transport']
-			},
-		) {
-			if (this.registerFailuresRemaining > 0) {
-				this.registerFailuresRemaining -= 1
-				throw new Error('Replacement registration failed.')
-			}
-			this.registerCount += 1
-			this.rows.push({
-				id: serverId,
-				name: options.name,
-				server_url: options.url,
-				callback_url: options.callbackUrl,
-				client_id: options.clientId ?? null,
-				auth_url: options.authUrl ?? null,
-				server_options: null,
-			})
-			this.mcpConnections[serverId] = {
-				connectionState: 'disconnected',
-				connectionError: null,
-				instructions: null,
-				tools: [],
-				options: {
-					client: options.client ?? {},
-					transport: options.transport,
-				},
-			}
-		}
-
-		async establishConnection() {}
-
-		async connectToServer(serverId: string) {
-			this.connectCount += 1
-			const connection = this.mcpConnections[serverId]
-			if (!connection) {
-				throw new Error(
-					`Server ${serverId} is not registered. Call registerServer() first.`,
-				)
-			}
-			await this.connectGate
-			const provider = connection.options.transport.authProvider
-			const connectBehavior =
-				this.connectBehaviors.shift() ?? this.connectBehavior
-			const mode =
-				Reflect.get(
-					Reflect.get(connection.options.client, 'versionNegotiation') ?? {},
-					'mode',
-				) ?? 'auto'
-			this.connectModes.push(String(mode))
-			if (connectBehavior === 'probe-silent') {
-				if (mode === 'legacy') {
-					connection.connectionState = 'connected'
-					connection.connectionError = null
-					return { state: 'connected' }
-				}
-				connection.connectionState = 'failed'
-				return {
-					state: 'failed',
-					error: 'Version negotiation probe timed out after 10000ms',
-				}
-			}
-			if (connectBehavior === 'ready') {
-				connection.connectionState = 'ready'
-				connection.connectionError = null
-				return { state: 'connected' }
-			}
-			if (connectBehavior === 'connected') {
-				connection.connectionState = 'connected'
-				connection.connectionError = null
-				return { state: 'connected' }
-			}
-			if (connectBehavior === 'disconnected') {
-				connection.connectionState = 'disconnected'
-				connection.connectionError = 'upstream closed'
-				return { state: 'disconnected' }
-			}
-			if (connectBehavior === 'authenticating-no-url') {
-				// Stuck authenticating with a grant but no authorize URL — remint
-				// must keep leftover refresh tokens (read presence before remove).
-				connection.connectionState = 'authenticating'
-				connection.connectionError = null
-				provider.authUrl = undefined
-				const row = this.rows.find((item) => item.id === serverId)
-				if (row) row.auth_url = null
-				return { state: 'authenticating' }
-			}
-			if (provider.storedTokens) provider.storedTokens = null
-			const row = this.rows.find((item) => item.id === serverId)
-			if (!row) throw new Error('Missing fake server row.')
-			provider.clientId = row.client_id ?? `client-${this.connectCount}`
-			provider.authUrl = `https://auth.example/authorize?state=fresh-${this.connectCount}.${serverId}&redirect_uri=${encodeURIComponent(provider.redirectUrl)}`
-			connection.connectionState = 'authenticating'
-			row.client_id = provider.clientId
-			row.auth_url = provider.authUrl
-			return {
-				state: 'authenticating',
-				authUrl: provider.authUrl,
-				clientId: provider.clientId,
-			}
-		}
-
-		async discoverIfConnected(serverId: string) {
-			this.discoverCount += 1
-			const connection = this.mcpConnections[serverId]
-			if (!connection) return
-			const negotiation = Reflect.get(
-				connection.options.client,
-				'versionNegotiation',
-			)
-			const isLegacy =
-				negotiation != null &&
-				typeof negotiation === 'object' &&
-				Reflect.get(negotiation, 'mode') === 'legacy'
-			if (
-				this.discoverSucceedsOn === 'always' ||
-				(this.discoverSucceedsOn === 'legacy' && isLegacy)
-			) {
-				connection.connectionState = 'ready'
-				connection.connectionError = null
-			}
-		}
-
-		isCallbackRequest() {
-			return this.callbackMatches
-		}
-
-		async handleCallbackRequest() {
-			return this.callbackResult
-		}
-	},
-}))
-
-const { McpClientHub } = await import('./hub.ts')
 
 type Hub = InstanceType<typeof McpClientHub>
 
@@ -397,11 +88,9 @@ function createHub() {
 				},
 			),
 			get: vi.fn(async (key: string) => values.get(key)),
-			list: vi.fn(async ({ prefix }: { prefix: string }) => {
-				return new Map(
-					[...values.entries()].filter(([key]) => key.startsWith(prefix)),
-				)
-			}),
+			list: vi.fn(async (options?: DurableObjectListOptions) =>
+				listMemoryDurableObjectStorage(values, options),
+			),
 			delete: vi.fn(async (keys: string | Array<string>) => {
 				for (const key of Array.isArray(keys) ? keys : [keys]) {
 					values.delete(key)
@@ -411,8 +100,7 @@ function createHub() {
 		id: { name: testHubOwner },
 	} as unknown as DurableObjectState
 	const hub = new McpClientHub(state, testHubEnv as Env)
-	const manager = mockModule.manager
-	if (!manager) throw new Error('Fake manager was not constructed.')
+	const manager = currentHubManager()
 	return { state, values, hub, manager }
 }
 
@@ -1931,6 +1619,224 @@ test.each([
 		await transport.close()
 	},
 )
+
+test('discovery cannot clear a blocked sign-in, while anonymous calls and later grants still work', async () => {
+	const { hub, manager, values } = createHub()
+	const connection = await seedReadyHomeServer(hub, manager)
+	manager.rows[0]!.auth_url = null
+	const call = {
+		serverId: 'server-1',
+		toolName: 'personal-search',
+		args: { query: 'private-query' },
+	}
+	const key = 'mcp-oauth-token-recovery/server-1'
+	const publicResult = { content: [] }
+	vi.mocked(manager.callTool)
+		.mockRejectedValueOnce(
+			new McpOAuthFailedError(
+				'private-body https://unverified.example/?secret=do-not-copy',
+			),
+		)
+		.mockResolvedValueOnce(publicResult)
+	const failure = hub.callTool(call)
+	await expect(failure).rejects.toThrow(/could not verify/)
+	await expect(failure).rejects.not.toThrow(
+		/private-body|do-not-copy|unverified\.example/,
+	)
+	const first = (await hub.readSnapshot()).servers[0]!
+	expect(first).toMatchObject({
+		error: expect.stringMatching(/could not verify/),
+		lastError: {
+			phase: 'resource metadata',
+			httpBodySnippet: null,
+			mcpEndpoint: null,
+			authServer: null,
+			resource: null,
+		},
+		authorizationPending: false,
+	})
+	expect(await opened(values, key)).toEqual(first.lastError)
+	expect(JSON.stringify(first.lastError)).not.toMatch(
+		/personal-search|private-query|private-body|do-not-copy|unverified\.example/,
+	)
+	expect(await hub.callTool({ ...call, toolName: 'public', args: {} })).toEqual(
+		publicResult,
+	)
+	expect((await hub.getSnapshot()).servers[0]?.lastError).toEqual(
+		first.lastError,
+	)
+	expect((await hub.peekServers()).servers[0]?.lastError).toEqual(
+		first.lastError,
+	)
+	expect(await hub.peekConnectionEvents()).toEqual([])
+	expect(manager.connectCount).toBe(0)
+
+	const restored = createHub()
+	const restoredConnection = seedServer(restored.manager)
+	restoredConnection.connectionState = 'ready'
+	restored.manager.rows[0]!.auth_url = null
+	restored.values.set(key, values.get(key))
+	expect((await restored.hub.getSnapshot()).servers[0]?.lastError).toEqual(
+		first.lastError,
+	)
+	await restored.hub.removeServer({ serverId: call.serverId })
+	expect(restored.values.has(key)).toBe(false)
+
+	setTokens(connection, { access_token: 'valid-grant' })
+	expect((await hub.getSnapshot()).servers[0]).toMatchObject({
+		state: 'ready',
+		lastError: null,
+		error: null,
+	})
+	expect(values.has(key)).toBe(false)
+})
+
+test.each(['before', 'during', 'replacement', 'unrelated'] as const)(
+	'a late tool error does not break another grant or connection (%s)',
+	async (when) => {
+		const { hub, manager, values } = createHub()
+		const connection = await seedReadyHomeServer(hub, manager)
+		const call = { serverId: 'server-1', toolName: 'search', args: {} }
+		if (when === 'before') setTokens(connection, { access_token: 'active' })
+		vi.mocked(manager.callTool).mockImplementationOnce(async () => {
+			if (when === 'during') setTokens(connection, { access_token: 'new' })
+			if (when === 'replacement') seedServer(manager).connectionState = 'ready'
+			if (when === 'unrelated')
+				throw new Error(
+					'mcp_oauth_failed: a server cannot forge a local refusal',
+				)
+			throw new McpOAuthFailedError('provider returned unverified metadata')
+		})
+		await expect(hub.callTool(call)).rejects.toThrow(/mcp_oauth_failed/)
+		expect((await hub.getSnapshot()).servers[0]).toMatchObject({
+			state: 'ready',
+			error: null,
+			lastError: null,
+		})
+		expect(values.has('mcp-oauth-token-recovery/server-1')).toBe(false)
+		expect(await hub.peekConnectionEvents()).toEqual([])
+	},
+)
+
+test('refresh and anonymous reconnection preserve the warning until the client or endpoint changes', async () => {
+	const { hub, manager, values } = createHub()
+	manager.connectBehavior = 'ready'
+	await addServer(hub)
+	const call = { serverId: 'server-1', toolName: 'protected', args: {} }
+	vi.mocked(manager.callTool).mockRejectedValue(
+		new McpOAuthFailedError('refused'),
+	)
+	await expect(hub.callTool(call)).rejects.toThrow(/could not verify/)
+	const warning = (await hub.readSnapshot()).servers[0]!.lastError
+	expect(warning?.phase).toBe('resource metadata')
+	expect(
+		(await hub.refreshServer({ serverId: call.serverId })).lastError,
+	).toEqual(warning)
+	expect((await reconnect(hub)).lastError).toEqual(warning)
+	expect(
+		(await setOAuthClient(hub, sealedClient('new-client'))).connection
+			.lastError,
+	).toBeNull()
+	expect(values.has('mcp-oauth-token-recovery/server-1')).toBe(false)
+	await expect(hub.callTool(call)).rejects.toThrow(/could not verify/)
+	const replaced = await addServer(hub, { url: 'https://new.example/mcp' })
+	expect(replaced.lastError).toBeNull()
+	expect(values.has('mcp-oauth-token-recovery/server-1')).toBe(false)
+})
+
+test('a static bearer connection does not acquire a new OAuth warning', async () => {
+	const { hub, manager, values } = createHub()
+	manager.connectBehavior = 'ready'
+	await hub.addServer({
+		name: 'public',
+		serverId: 'server-1',
+		url: 'https://public.example/mcp',
+		callbackUrl,
+		headers: { Authorization: 'Bearer static-test' },
+	})
+	vi.mocked(manager.callTool).mockRejectedValueOnce(
+		new McpOAuthFailedError('refused'),
+	)
+	await expect(
+		hub.callTool({ serverId: 'server-1', toolName: 'search', args: {} }),
+	).rejects.toThrow(/mcp_oauth_failed/)
+	expect((await hub.readSnapshot()).servers[0]!.lastError).toBeNull()
+	expect(values.has('mcp-oauth-token-recovery/server-1')).toBe(false)
+})
+
+test('a real SDK tool challenge stops before cross-site token exchange and reports the refusal', async () => {
+	const { hub, manager } = createHub()
+	manager.connectBehavior = 'ready'
+	const serverId = 'server-1'
+	const endpoint = 'https://mcp.example.com/mcp'
+	const issuer = 'https://accounts.example.org'
+	await hub.addServer({ name: 'files', serverId, url: endpoint, callbackUrl })
+	const provider = manager.mcpConnections[serverId]!.options.transport
+		.authProvider as unknown as DurableObjectOAuthClientProvider
+	const contacted: Array<string> = []
+	const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+		authProvider: provider,
+		fetch: async (resource, init) => {
+			const url = new URL(
+				resource instanceof Request ? resource.url : String(resource),
+			)
+			contacted.push(url.href)
+			expect(new Headers(init?.headers).get('Authorization')).toBeNull()
+			if (url.href === endpoint)
+				return new Response(null, {
+					status: 401,
+					headers: {
+						'WWW-Authenticate':
+							'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"',
+					},
+				})
+			if (
+				url.origin === 'https://mcp.example.com' &&
+				url.pathname.startsWith('/.well-known/oauth-protected-resource')
+			)
+				return Response.json({
+					resource: endpoint,
+					authorization_servers: [issuer],
+				})
+			if (url.origin === issuer && url.pathname.startsWith('/.well-known/'))
+				return Response.json({
+					issuer,
+					authorization_endpoint: issuer + '/authorize',
+					token_endpoint: 'https://tokens.example.net/token',
+					response_types_supported: ['code'],
+					code_challenge_methods_supported: ['S256'],
+				})
+			throw new Error('Unexpected provider request')
+		},
+	})
+	await transport.start()
+	try {
+		vi.mocked(manager.callTool).mockImplementationOnce(async ({ name }) => {
+			await transport.send({
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'tools/call',
+				params: { name, arguments: {} },
+			})
+			return { content: [] }
+		})
+		await expect(
+			hub.callTool({ serverId, toolName: 'search', args: {} }),
+		).rejects.toThrow(McpOAuthFailedError)
+		expect(contacted).toContain(endpoint)
+		expect(contacted.some((x) => x.startsWith(issuer + '/.well-known/'))).toBe(
+			true,
+		)
+		expect(contacted.some((x) => x.includes('tokens.example.net'))).toBe(false)
+		expect((await hub.getSnapshot()).servers[0]?.lastError).toMatchObject({
+			phase: 'resource metadata',
+			message: expect.stringMatching(/could not verify/),
+		})
+		expect(await provider.tokens()).toBeUndefined()
+	} finally {
+		await transport.close()
+	}
+})
 
 test('callTool parks on SDK UnauthorizedError but not on an unrelated tool error', async () => {
 	consoleWarn.mockImplementation(() => {})

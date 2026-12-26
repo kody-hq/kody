@@ -11,6 +11,8 @@ export type ComboboxOption = {
 	label: string
 	/** Extra prefix-match strings for the filterable picker. */
 	keywords?: Array<string>
+	/** Short muted text after the label, such as a handle or the kind of thing. */
+	description?: string
 }
 
 export type ComboboxFieldProps = {

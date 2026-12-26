@@ -7,7 +7,10 @@ import { videoTime, type FileThread } from '#universal/file-collaboration.ts'
 import { Button } from '../../components/button.tsx'
 import { MediaPlayer } from '../../components/media-player.tsx'
 import { CommentIcon } from '../file-comments.tsx'
-import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
+import {
+	WorkspaceFileStatus,
+	WorkspaceFileStatusPane,
+} from '../workspace-file-status.tsx'
 
 const markerButtonCss = {
 	background: 'transparent',
@@ -54,10 +57,12 @@ export function VideoCommentPlayer({
 			src={src}
 			name={name}
 			fallback={
-				<WorkspaceFileStatus
-					message="Could not play this file."
-					action={{ label: 'Download', href: download }}
-				/>
+				<WorkspaceFileStatusPane value>
+					<WorkspaceFileStatus
+						message="Could not play this file."
+						action={{ label: 'Download', href: download }}
+					/>
+				</WorkspaceFileStatusPane>
 			}
 			renderExtras={({ time, duration, hasKeyboard }) => {
 				function exitFullscreen() {

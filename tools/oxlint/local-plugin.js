@@ -1308,12 +1308,12 @@ const noRoundedAccentEdgeRule = {
 		type: 'problem',
 		docs: {
 			description:
-				'A thick single-side border on a rounded element goes through the accent-edge primitive, so the bold edge is square instead of curving at the corners.',
+				'No thick single-side border on a rounded element. A colored stripe on one edge of a card or callout is a design tell, and it curves at the corners.',
 		},
 		schema: [],
 		messages: {
 			useAccentEdge:
-				'{{property}} draws a thick single-side border on a rounded element, so the bold edge curves at the corners. Use getAccentEdgeCss({ side, tone }) or the accentEdge option of getCardCss / getInsetCardCss / getSurfaceCardCss from #universal/styles/style-primitives.ts.',
+				'{{property}} draws a thick single-side border on a rounded element. Kody does not mark surfaces with a colored stripe. Use getToneOutlineCss(tone), the outlineTone option of getCardCss / getInsetCardCss / getSurfaceCardCss, or getAccentCalloutCss() from #universal/styles/style-primitives.ts.',
 		},
 	},
 	createOnce(context) {

@@ -19,7 +19,7 @@ import {
 /**
  * Measures the latency Kody adds on top of the underlying call for the hosted
  * MCP paths (noop execute, `kody.mcp[...]`, `{{secret:}}` fetch through the
- * gateway, saved package export, search) and the direct baselines (plain fetch,
+ * gateway, npm import, saved package export, search) and the direct baselines (plain fetch,
  * direct MCP tool call). Each path records one cold sample followed by `n`
  * warm samples. Execute paths also record the server-reported tool duration and
  * `serverTiming` phases returned in `structuredContent.timing`.
@@ -327,11 +327,23 @@ export async function runLatencyBench(
 		if (connected) await direct.close().catch(() => undefined)
 	}
 
+	// The paths above and `execute-package-export` send the same source every
+	// sample, so after the first they measure the bundle cache. Agents mostly
+	// send source the server has never seen: the `-fresh` paths change a
+	// leading comment per sample so every sample is bundled.
+	const runId = crypto.randomUUID()
+	let freshSample = 0
+	const fresh = (code: string) =>
+		`// latency-bench ${runId} ${++freshSample}\n${code}`
+	const npmImport = `import kleur from 'kleur'\nexport default async () => typeof kleur.red`
+	await measure('execute-npm-import', () => execute(npmImport))
+	await measure('execute-npm-import-fresh', () => execute(fresh(npmImport)))
+
 	if (options.packageImport) {
-		await measure('execute-package-export', () =>
-			execute(
-				`import run from ${JSON.stringify(options.packageImport)}\nexport default async () => run({})`,
-			),
+		const packageExport = `import run from ${JSON.stringify(options.packageImport)}\nexport default async () => run({})`
+		await measure('execute-package-export', () => execute(packageExport))
+		await measure('execute-package-export-fresh', () =>
+			execute(fresh(packageExport)),
 		)
 	}
 

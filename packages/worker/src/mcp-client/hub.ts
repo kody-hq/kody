@@ -46,6 +46,9 @@ import {
 } from './oauth-settle-error.ts'
 import {
 	buildMcpOAuthMissingRefreshGrantLastError,
+	blockedMcpToolSignIn,
+	isMcpOAuthReadyWarning,
+	isMcpOAuthBlockedSignIn,
 	buildMcpOAuthTokenRecoveryLastError,
 	isMcpOAuthGrantIssueLastError,
 	isMcpOAuthMissingRefreshGrantLastError,
@@ -89,6 +92,7 @@ import {
 	sanitizePersistedMcpServerOptions,
 	sanitizeStoredMcpSessions,
 } from './restore.ts'
+import { listMcpOAuthServerRowsWithoutAttempts } from './oauth-attempt-storage.ts'
 import {
 	mcpOAuthAttemptStorageKey,
 	mcpOAuthAttemptVerifiedStorageKey,
@@ -642,7 +646,8 @@ class McpClientHubBase extends DurableObject<Env> {
 		return this.withOAuthActor(input.actor, () =>
 			this.serializeServerOperation(input.serverId, async () => {
 				await this.forgetLegacyHandshakeFallback(input.serverId)
-				this.clearIncompleteDiscoverStamp(input.serverId)
+				// A replacement endpoint cannot inherit the old provider’s warning.
+				this.lastDiscoverErrors.delete(input.serverId)
 				this.tokenPresence.delete(input.serverId)
 				await this.persistTokenRecoveryLastError(input.serverId, null)
 				const existing = this.manager.mcpConnections[input.serverId]
@@ -1448,7 +1453,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		) {
 			return
 		}
-		if (isMcpOAuthMissingRefreshGrantLastError(existing)) {
+		if (isMcpOAuthReadyWarning(existing)) {
 			return
 		}
 		const connection = this.manager.mcpConnections[serverId]
@@ -1677,7 +1682,7 @@ class McpClientHubBase extends DurableObject<Env> {
 		if (!isIncompleteDiscoverState(result.state)) {
 			if (result.state === 'ready') {
 				const existing = this.lastDiscoverErrors.get(serverId) ?? null
-				if (isMcpOAuthMissingRefreshGrantLastError(existing)) {
+				if (isMcpOAuthReadyWarning(existing)) {
 					return {
 						result: {
 							...this.buildConnectResult(serverId),
@@ -1924,8 +1929,10 @@ class McpClientHubBase extends DurableObject<Env> {
 		resource: string | null
 		authServer: string | null
 	}> {
-		const prefix = `/${mcpClientName}/${serverId}/`
-		const entries = await this.oauthStorage.list({ prefix })
+		const entries = await listMcpOAuthServerRowsWithoutAttempts(
+			this.oauthStorage,
+			mcpServerOAuthStoragePrefix(serverId),
+		)
 		for (const [key, value] of entries) {
 			if (
 				!key.endsWith('/oauth_discovery') &&
@@ -2096,6 +2103,34 @@ class McpClientHubBase extends DurableObject<Env> {
 				arguments: input.args,
 			})) as CallToolResult
 		} catch (error) {
+			const blocked = blockedMcpToolSignIn(
+				error,
+				beforeTokens,
+				this.staticTransportHeaders.has(input.serverId),
+			)
+			if (blocked) {
+				const { warning } = blocked
+				await this.serializeServerOperation(input.serverId, async () => {
+					// A late failure must not mark a replacement connection or
+					// overwrite an intervening grant. Anonymous tools may still work.
+					if (
+						this.manager.mcpConnections[input.serverId] !== connection ||
+						connection.connectionState !== 'ready' ||
+						this.staticTransportHeaders.has(input.serverId)
+					)
+						return
+					const tokens = await this.readTokenPresence(input.serverId)
+					if (
+						tokens.hasAccessToken ||
+						tokens.hasRefreshToken ||
+						this.lastDiscoverErrors.has(input.serverId)
+					)
+						return
+					this.lastDiscoverErrors.set(input.serverId, warning)
+					await this.persistTokenRecoveryLastError(input.serverId, warning)
+				})
+				throw blocked.failure
+			}
 			if (
 				!row ||
 				!(
@@ -2573,6 +2608,12 @@ class McpClientHubBase extends DurableObject<Env> {
 
 	private async stampMissingRefreshGrantIfReady(serverId: string) {
 		const presence = await this.readTokenPresence(serverId)
+		if (
+			!presence.hasAccessToken &&
+			!presence.hasRefreshToken &&
+			isMcpOAuthBlockedSignIn(this.lastDiscoverErrors.get(serverId) ?? null)
+		)
+			return
 		if (presence.hasRefreshToken) {
 			await this.ctx.storage.delete(
 				mcpOAuthRefreshGrantOmittedStorageKey(serverId),
@@ -2640,8 +2681,10 @@ class McpClientHubBase extends DurableObject<Env> {
 				// Fall through to stored discovery blobs.
 			}
 		}
-		const prefix = `/${mcpClientName}/${serverId}/`
-		const entries = await this.oauthStorage.list({ prefix })
+		const entries = await listMcpOAuthServerRowsWithoutAttempts(
+			this.oauthStorage,
+			mcpServerOAuthStoragePrefix(serverId),
+		)
 		for (const value of entries.values()) {
 			if (mcpOAuthDiscoveryAdvertisesRefresh(value)) return true
 		}

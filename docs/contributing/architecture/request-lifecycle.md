@@ -176,6 +176,34 @@ Eligible anonymous pages such as `/`, `/pricing`, `/blog`, `/community`,
   (`/llms.txt`, `/docs/llms.txt`) need a nonempty body.
 - Stored copies drop `Vary: Cookie`; hits restore browser `Vary` (`Cookie`, plus
   `Accept` on negotiated routes).
+- The Workers Cache API does not support `stale-while-revalidate`: `cache.match`
+  returns nothing once `max-age` has passed, so a copy older than 60 seconds is
+  a miss and the visitor waits for the render. The
+  [`anonymous-html-stale-refresh`](./feature-flags.md) flag (default off) makes
+  the Worker serve a shorter window itself, for marketing pages only and not for
+  the Community index (`/community`), whose listings answer to delisting and
+  which opts out with `staticData.anonymousDocumentStaleWindow: false`. On: a
+  copy is stored for 120 seconds with its render time, and its age counts from
+  that render whatever is read in between. Younger than 60 seconds it is a
+  `HIT`. From 60 to 120 seconds it is served at once as `X-Kody-Cache: STALE`
+  with `Cache-Control: private, no-store`, and one background render per isolate
+  replaces it. Later it is a miss. `Age` reports the copy's age on both. The
+  background render is a new `GET` for the same URL with none of the visitor's
+  headers, run through `handleRequest`, and it stores under the same rules as a
+  miss, and only over the copy it set out to replace: it reads the entry again
+  and stores when that entry has the stale copy's render time or is gone. An
+  entry with another render time (a visitor's miss or another isolate's refresh
+  stored it meanwhile) stays, with its own render time. The Cache API has no
+  conditional write, so a copy stored between that read and the write is still
+  replaced. A render that finishes with nothing storeable (an error page, a
+  redirect, a cookie, a truncated body) deletes the stale copy, so the next
+  visitor gets a render of their own. It deletes only the copy it set out to
+  replace: it reads the entry again and leaves one with another render time,
+  such as a copy a visitor's miss stored meanwhile. A render that throws or
+  hangs leaves the copy to run out its 120 seconds. The Worker version in the
+  key keeps a stale copy from crossing a deploy. Off: the store and the lookup
+  are the ones from before the window existed, and a copy stored while the flag
+  was on is a miss after 60 seconds.
 - Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
   bypasses the store, because workerd honors SWR and persists `caches.default`
   under `.wrangler/state`, replaying stale pages for minutes; `workers-unit`
@@ -185,8 +213,9 @@ Public profile and package surfaces (`/@:username`, `/@:username/:kodyId`,
 `/@:username/:kodyId/tree/:ref/*`, `/@:username/:kodyId/raw/:ref/*`,
 `/community/:id`, `/community/:id/files/*`, `/community/:id/raw/*`) use
 `public, max-age=60` without SWR (`anonymousDocumentCache: 'visibility'`):
-unpublish or private has no purge, so staleness is bounded to one minute. Only
-`200`s are shared (`401` / `404` stay `no-store`), as enforced by the
+unpublish or private has no purge, so staleness is bounded to one minute and
+these pages are never served stale. Only `200`s are shared (`401` / `404` stay
+`no-store`), as enforced by the
 [response policy](../../../packages/worker/src/app/anonymous-html-cache.ts).
 That policy also returns `no-store` for a session cookie, a resolved session, a
 response cookie, or a page without a cache policy. Landing-hero video metadata
@@ -315,9 +344,13 @@ throws `McpCallerError` for a path missing at the restore commit;
 [MCP observability](../../../packages/worker/src/mcp/observability.ts)
 classifies it by error name rather than matching the restore message.
 
-Auth denials are **not** `McpCallerError`: `/mcp` rejects anonymous callers
-first, so a handler-level denial is a defect; attack visibility is the audit log
-([security](../security.md)).
+The
+[`/mcp` admission check](../../../packages/worker/src/mcp-auth.workers.test.ts)
+rejects anonymous protocol requests before dispatch. A permission refusal during
+dispatch can be an
+[`AuthorizationError`](../../../packages/worker/src/authorization/authorize.ts),
+a `McpCallerError` subclass with its own
+[Open API mapping](../../../packages/worker/src/open-api/errors.ts).
 
 ### Workers native tracing (OpenTelemetry)
 

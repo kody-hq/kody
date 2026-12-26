@@ -33,7 +33,7 @@ test.beforeAll(async () => {
 	const appBuild = await build({
 		...shared,
 		stdin: {
-			contents: `import React from'react';import{createRoot}from'react-dom/client';import JsonFileViewer from'./packages/worker/start/pages/file-viewers/json-file-viewer.tsx';createRoot(document.getElementById('root')).render(<JsonFileViewer src="/asset.json" download="/asset.json?download" content={new URLSearchParams(location.search).has('draft')?' {"current":true}':undefined}/>);`,
+			contents: `import React from'react';import{createRoot}from'react-dom/client';import JsonFileViewer from'./packages/worker/start/pages/file-viewers/json-file-viewer.tsx';createRoot(document.getElementById('root')).render(<JsonFileViewer src="/asset.json" download="/asset.json?download" content={new URLSearchParams(location.search).has('draft')?' {"current":true}':undefined} hideDownload={new URLSearchParams(location.search).has('nodownload')}/>);`,
 			loader: 'tsx',
 			resolveDir: process.cwd(),
 		},
@@ -118,6 +118,18 @@ test('large JSON uses virtual source and batched, keyboard accessible tree rows'
 	await expect
 		.poll(() => source.locator('[data-json-line]').count())
 		.toBeLessThan(80)
+})
+test('a page with its own download action does not get a second one from the viewer', async ({
+	page,
+}) => {
+	const download = page.getByRole('link', { name: 'Download', exact: true })
+	await page.goto('https://json.test/')
+	await expect(page.getByRole('tree', { name: 'JSON tree' })).toBeVisible()
+	await expect(download).toHaveAttribute('href', '/asset.json?download')
+	await page.goto('https://json.test/?nodownload')
+	await expect(page.getByRole('tree', { name: 'JSON tree' })).toBeVisible()
+	await expect(page.getByRole('button', { name: 'Raw' })).toBeVisible()
+	await expect(download).toHaveCount(0)
 })
 test('invalid JSON stays readable in raw mode', async ({ page }) => {
 	await page.route('https://json.test/asset.json', (route) =>

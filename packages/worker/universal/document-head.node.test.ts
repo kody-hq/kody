@@ -20,4 +20,7 @@ test('file heads use the selected name and keep the view label as the fallback',
 	)
 	expect(fileDocumentHead(' ', 'Files').title).toBe('Files')
 	expect(fileDocumentHead(undefined, 'Shared file').title).toBe('Shared file')
+	expect(fileDocumentHead(undefined, 'Link unavailable').title).toBe(
+		'Link unavailable',
+	)
 })

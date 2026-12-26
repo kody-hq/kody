@@ -92,7 +92,8 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 		exact: true,
 	})
 	await addPeople.fill('Wri')
-	await panel.getByRole('option', { name: 'Writers', exact: true }).click()
+	// The suggestion says it is a team, since a person can share the name.
+	await panel.getByRole('option', { name: /^Writers\s*Team$/ }).click()
 	await panel.getByRole('button', { name: 'Share', exact: true }).click()
 	const writers = panel.getByLabel('Access for Writers', { exact: true })
 	await expect(writers).toHaveValue('read')
@@ -105,10 +106,13 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 	const saveCustom = panel.getByRole('button', {
 		name: 'Save custom permissions',
 	})
+	// A short window puts the end of the list below the fold.
+	await page.setViewportSize({ width: 1280, height: 420 })
 	await saveCustom.click()
 	await expect(
 		panel.getByText('Could not save custom permissions.'),
-	).toBeVisible()
+	).toBeInViewport()
+	await page.setViewportSize({ width: 1280, height: 720 })
 	await expect(comment).toBeChecked()
 	await saveCustom.click()
 	await expect(saveCustom).toHaveCount(0)
@@ -154,6 +158,14 @@ test('one panel manages team grants, custom permissions, invitations, restrictio
 	await expect(linkUrl).toHaveValue(
 		'https://permissions.test/shared-files/test/token-1',
 	)
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+	const copyLink = panel.getByRole('button', { name: 'Copy public link' })
+	await copyLink.click()
+	await expect(copyLink.locator('[data-active]')).toHaveText('Copied')
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+		'https://permissions.test/shared-files/test/token-1',
+	)
+	await expect(copyLink.locator('[data-active]')).toHaveText('Copy')
 	await panel.getByRole('button', { name: 'Replace public link' }).click()
 	await panel.getByRole('button', { name: 'Replace link', exact: true }).click()
 	await expect(linkUrl).toHaveValue(
@@ -177,6 +189,14 @@ test('inherited access and asset URLs stay collapsed until opened', async ({
 	).toHaveText('Inherit access from Plans')
 	const inherited = panel.getByText('Inherited from Plans (2 people and teams)')
 	await expect(inherited).toBeVisible()
+	// Both use the shared disclosure look: a drawn chevron, no browser marker.
+	for (const summary of [
+		inherited,
+		panel.getByText('Advanced: asset URLs', { exact: true }),
+	]) {
+		await expect(summary).toHaveCSS('list-style-type', 'none')
+		await expect(summary).toHaveCSS('display', 'flex')
+	}
 	const sam = panel.getByRole('listitem').filter({ hasText: 'Sam' })
 	await expect(sam).toBeHidden()
 	await inherited.click()
@@ -215,6 +235,9 @@ test('restricted parents block public links and read-only viewers cannot edit pe
 	await expect(storedLink).toHaveAttribute('aria-checked', 'false')
 	await expect(storedLink).toBeDisabled()
 	await page.goto('https://permissions.test/?readonly')
+	await expect(page.getByRole('note')).toContainText(
+		'only someone who can manage it can change who has access',
+	)
 	await expect(
 		page.getByRole('combobox', { name: 'General access', exact: true }),
 	).toBeDisabled()

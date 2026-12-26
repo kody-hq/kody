@@ -380,6 +380,44 @@ capability, app and importing package; add it and republish. For
 There is no `mcp:<server>:*` wildcard, so new server tools never inherit
 authority without a publish. `createAuthenticatedFetch(name)` needs no entry.
 
+### Read a Kody Files folder
+
+To read workspace files as the app's publisher, declare the Files capabilities
+you call and list the folders the app needs in `kody.app.files.readFolders`:
+
+```json
+{
+	"kody": {
+		"app": {
+			"entry": "src/index.ts",
+			"capabilities": ["fileGet", "fileList"],
+			"files": {
+				"readFolders": [
+					{ "id": "c8ca5a9d-2409-414c-a708-773864db6a68", "name": "Resources" }
+				]
+			}
+		}
+	}
+}
+```
+
+Use the folder's ID in the app's owning org (for example, from `fileList`). The
+optional `name` is a hint for authors; the approval shows the folder's current
+path and ID. Declaring a capability like `fileGet` does not itself grant access.
+
+After publishing, an org owner opens the capability approval link in the publish
+result or opens **Review and approve** from the app's access item in Waiting.
+Review the named folders and approve the app access. This is required for new
+folders even when the app is private, and does not by itself make the app
+internet-visible.
+
+Approval grants read access to the folder, not to a fixed list of files. It
+covers files added later and nested files and folders that inherit access.
+Restricted files and folders still follow the normal Files access rules, and the
+app can never read more than its publisher can. Republishing with the same
+publisher and folder retains the grant. Remove the folder declaration and
+republish to revoke it.
+
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as
 person, permission or credential refusals need that person's access fixed.
@@ -676,6 +714,21 @@ The `x-kody-default` response header marks a platform response or head rewrite.
   `.git` except `.well-known`
   ([resolver](../../packages/worker/src/package-runtime/package-app-assets-directory.ts)).
   Secrets belong in `kody.credentials` via `credential(key)`.
+
+### When a request answers 429, 500 or 503
+
+Pages, API routes and `/_assets/*` use the same platform responses. Tell them
+apart by status and headers:
+
+| Response                                                     | Meaning and what to do                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `503` with `X-Kody-Transient-Overload: d1` and `Retry-After` | Kody's database was briefly unavailable. Wait the `Retry-After` seconds, then retry a `GET` or `HEAD`.                                |
+| `429`                                                        | Too many write requests (`Retry-After` says when to retry), or the monthly include is used up. Asset reads never hit the write limit. |
+| `503` without `X-Kody-Transient-Overload`                    | The published version cannot serve yet: not published, still building, or missing credential needs. The body names which.             |
+| `500` "Package app could not be prepared"                    | Kody could not set up the app, and the failure is reported to Kody. Republish if it persists.                                         |
+
+An app can also return these statuses itself. A browser does not retry a failed
+module script, so reload the page after the first kind of `503`.
 
 ## Smoke with appFetch
 

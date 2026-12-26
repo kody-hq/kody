@@ -127,7 +127,7 @@ async function fileAccess(ctx: CapabilityContext) {
 	}
 }
 
-/** Used bytes describe the whole workspace, so only its file readers see them. */
+/** Used bytes describe the whole workspace and require workspace-wide file:read. */
 async function visibleStorageUsage({
 	request,
 	store,
@@ -376,7 +376,7 @@ export async function getFile(
 	ctx: CapabilityContext,
 	fileId: string,
 	revisionId?: string,
-	{ streamBinary = false } = {},
+	{ streamBinary = false, noteView = true } = {},
 ) {
 	const s = await scope(ctx, fileId)
 	s.require('file:read', fileId)
@@ -397,11 +397,12 @@ export async function getFile(
 						label: 'file_room.read',
 						timeoutMs: outboundTimeoutMs.durableObject,
 					},
-					() =>
-						fileRoomRpc(ctx.env, s.request.org.id, fileId).read(
-							s.request,
-							fileId,
-						),
+					() => {
+						const room = fileRoomRpc(ctx.env, s.request.org.id, fileId)
+						return noteView
+							? room.read(s.request, fileId)
+							: room.read(s.request, fileId, { noteView })
+					},
 				)
 			if (
 				revisionId &&
