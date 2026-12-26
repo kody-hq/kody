@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 import { expect, onTestFinished, test } from 'vitest'
-import { hasCurrentE2eMigrations } from '../tools/apply-local-app-migrations.ts'
+import { hasCurrentLocalMigrations } from '../tools/apply-local-app-migrations.ts'
 import { listMigrationNames } from '../tools/check-stale-local-migrations.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 
@@ -68,23 +68,23 @@ test('the running D1 binding sees complete fixtures and no partial writes', asyn
 test('only a complete set of matching E2E migration ledgers can skip Wrangler', async () => {
 	const { persist, runtime } = startD1()
 	for (const [binding, dir] of Object.entries(directories)) {
-		expect(hasCurrentE2eMigrations(persist)).toBe(false)
+		expect(hasCurrentLocalMigrations(persist)).toBe(false)
 		const db = await runtime.getD1Database(binding)
 		await db.prepare('CREATE TABLE d1_migrations (name TEXT)').run()
 		const insert = db.prepare('INSERT INTO d1_migrations VALUES (?)')
 		await db.batch(listMigrationNames(dir).map((name) => insert.bind(name)))
 	}
-	expect(hasCurrentE2eMigrations(persist)).toBe(true)
+	expect(hasCurrentLocalMigrations(persist)).toBe(true)
 	for (const binding of Object.keys(directories)) {
 		const db = await runtime.getD1Database(binding)
 		await db.prepare("UPDATE d1_migrations SET name = name || '.renamed'").run()
-		expect(hasCurrentE2eMigrations(persist)).toBe(false)
+		expect(hasCurrentLocalMigrations(persist)).toBe(false)
 		await db
 			.prepare("UPDATE d1_migrations SET name = replace(name, '.renamed', '')")
 			.run()
-		expect(hasCurrentE2eMigrations(persist)).toBe(true)
+		expect(hasCurrentLocalMigrations(persist)).toBe(true)
 	}
 	const jobs = await runtime.getD1Database('JOBS_DB')
 	await jobs.prepare('DELETE FROM d1_migrations WHERE rowid = 1').run()
-	expect(hasCurrentE2eMigrations(persist)).toBe(false)
+	expect(hasCurrentLocalMigrations(persist)).toBe(false)
 })

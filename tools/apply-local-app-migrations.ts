@@ -1,9 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import {
-	isDisposableLocalPersistPath,
-	listMigrationNames,
-} from './check-stale-local-migrations.ts'
+import { listMigrationNames } from './check-stale-local-migrations.ts'
 import {
 	ensureWorkerEnvFile,
 	workerEnvExampleRelativePath,
@@ -14,6 +11,12 @@ import {
 	localPersistEnv,
 	resolveLocalD1PersistPath,
 } from './local-d1-persist.ts'
+import {
+	currentManifest,
+	hasLocalD1State,
+	restoreMigrationSnapshot,
+	saveMigrationSnapshot,
+} from './local-migration-snapshots.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 import { jobsWorkerWranglerConfigPath } from './wrangler-env-config.ts'
 
@@ -74,26 +77,33 @@ const localMigrationTargets = [
 	},
 ] as const
 
-// A restored browser database has already gone through Wrangler. Check all
-// three ledgers by filename, just as Wrangler does. Any discrepancy goes
-// through the normal stale-name checks, bookkeeping and migration commands.
-export function hasCurrentE2eMigrations(persistTo: string) {
-	if (!isDisposableLocalPersistPath(persistTo)) return false
+// A state directory that already went through Wrangler has nothing to apply.
+// Check all three ledgers by filename, just as Wrangler does. Any discrepancy
+// goes through the normal stale-name checks, bookkeeping and migration
+// commands.
+export function hasCurrentLocalMigrations(persistTo: string) {
+	return localMigrationTargets.every((target) =>
+		hasCurrentLedger(persistTo, target),
+	)
+}
+
+function hasCurrentLedger(
+	persistTo: string,
+	{ binding, migrationsDir }: (typeof localMigrationTargets)[number],
+) {
 	try {
-		return localMigrationTargets.every(({ binding, migrationsDir }) => {
-			using db = new DatabaseSync(e2eD1File(persistTo, binding), {
-				readOnly: true,
-			})
-			const files = listMigrationNames(migrationsDir).sort()
-			const rows = db
-				.prepare('SELECT name FROM d1_migrations ORDER BY name')
-				.all()
-			return (
-				files.length > 0 &&
-				rows.length === files.length &&
-				rows.every(({ name }, i) => name === files[i])
-			)
+		using db = new DatabaseSync(e2eD1File(persistTo, binding), {
+			readOnly: true,
 		})
+		const files = listMigrationNames(migrationsDir).sort()
+		const rows = db
+			.prepare('SELECT name FROM d1_migrations ORDER BY name')
+			.all()
+		return (
+			files.length > 0 &&
+			rows.length === files.length &&
+			rows.every(({ name }, i) => name === files[i])
+		)
 	} catch {
 		return false
 	}
@@ -160,6 +170,21 @@ export function buildLocalMigrationCommands(input: {
 	]
 }
 
+function persistDirectory(persistArguments: ReadonlyArray<string>) {
+	const last = persistArguments.at(-1)!
+	return last.startsWith('--persist-to=')
+		? last.slice('--persist-to='.length)
+		: last
+}
+
+/**
+ * GitHub runners keep their own migrated-database cache, and a from-scratch
+ * run (`VALIDATE_NO_CACHE`) must replay every migration.
+ */
+function usesMigrationSnapshots(env: NodeJS.ProcessEnv) {
+	return env.GITHUB_ACTIONS !== 'true' && env.VALIDATE_NO_CACHE !== 'true'
+}
+
 /**
  * Wrangler killed by a signal or a spawn error leaves no output of its own,
  * so name the step and why it ended (#5069).
@@ -199,10 +224,49 @@ function main() {
 			`Created ${workerEnvRelativePath} from ${workerEnvExampleRelativePath}`,
 		)
 	}
-	for (const command of buildLocalMigrationCommands({
+	const input = {
 		argv: process.argv.slice(2),
 		env: localPersistEnv(process.env, envFile.path),
-	})) {
+	}
+	const persistTo = persistDirectory(
+		resolveLocalMigrationPersistArguments(input.argv, input.env),
+	)
+	const snapshots = usesMigrationSnapshots(process.env)
+	const wasEmpty = !hasLocalD1State(persistTo)
+	const manifest = currentManifest(localMigrationTargets)
+	if (snapshots && wasEmpty) {
+		try {
+			const count = restoreMigrationSnapshot({
+				persistTo,
+				targets: localMigrationTargets,
+			})
+			if (count > 0) {
+				console.log(`Restored ${count} local D1 migrations from a snapshot.`)
+			}
+		} catch (error) {
+			console.warn('Could not restore a local D1 migration snapshot:', error)
+		}
+	}
+	if (
+		process.env.VALIDATE_NO_CACHE !== 'true' &&
+		hasCurrentLocalMigrations(persistTo)
+	) {
+		console.log('All local D1 migrations are applied.')
+		return
+	}
+	// The bookkeeping and stale-name steps repair state left by older checkouts.
+	// A directory that started empty has none, so only pending applies run.
+	const commands = wasEmpty
+		? localMigrationTargets
+				.filter((target) => !hasCurrentLedger(persistTo, target))
+				.map((target) =>
+					applyCommand(
+						target,
+						resolveLocalMigrationPersistArguments(input.argv, input.env),
+					),
+				)
+		: buildLocalMigrationCommands(input)
+	for (const command of commands) {
 		const result = runNode(command)
 		if (result.status !== 0) {
 			console.error(
@@ -213,6 +277,17 @@ function main() {
 			)
 			process.exitCode = result.status ?? 1
 			return
+		}
+	}
+	if (snapshots && wasEmpty) {
+		try {
+			saveMigrationSnapshot({
+				persistTo,
+				targets: localMigrationTargets,
+				manifest,
+			})
+		} catch (error) {
+			console.warn('Could not save the local D1 migration snapshot:', error)
 		}
 	}
 }
