@@ -217,5 +217,8 @@ page (`setMcpServerOAuthClient` / `removeMcpServerOAuthClient`,
   mutations, dispatches to same-user subscribers (`waitUntil` on account,
   waiting and callback requests) and acks only dispatched ids. Incomplete
   discovery, retryable invoke failures and failed enabled-server lookups leave
-  the notice pending. Recovery emits `mcp.server.reconnected`
+  the notice pending. After a tool call that succeeded, the snapshot save and
+  this delivery run together, behind the result when the caller has `waitUntil`;
+  their failures are logged and never change the call's outcome. Recovery emits
+  `mcp.server.reconnected`
   ([package subscriptions](../../guides/package-subscriptions.md)).

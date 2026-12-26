@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import type { McpServerConnectionEvent } from './connection-episodes.ts'
 import type { McpOAuthAttemptActor } from './oauth-attempt.ts'
@@ -110,8 +111,9 @@ export async function callMcpServerTool(
 	},
 ): Promise<CallToolResult> {
 	const stub = getMcpClientHubStub(input)
+	let result: CallToolResult
 	try {
-		const result = (await withDeadline(
+		result = (await withDeadline(
 			{
 				label: 'stub.call_tool',
 				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
@@ -123,14 +125,39 @@ export async function callMcpServerTool(
 					args: input.args,
 				}),
 		)) as CallToolResult
-		await saveReadSnapshot(input, stub)
-		await emitPendingConnectionEvents(input, stub)
-		return result
 	} catch (error) {
 		invalidateMcpClientHubSnapshotCache(input)
 		await saveReadSnapshot(input, stub)
-		await emitPendingConnectionEvents(input, stub)
+		await emitConnectionEventsAfterToolCall(input, stub)
 		throw error
+	}
+	// The save may finish after this returns. Until then a status read must ask
+	// the hub, not reuse what this isolate cached before the call.
+	mcpReadSnapshotCache.delete(mcpClientHubKey(input.userId))
+	// `waitUntil` holds the whole follow-up, so delivery does not take it again.
+	const { waitUntil, ...followUpInput } = input
+	const followUps = Promise.all([
+		saveReadSnapshot(followUpInput, stub),
+		emitConnectionEventsAfterToolCall(followUpInput, stub),
+	])
+	if (waitUntil) waitUntil(followUps)
+	else await followUps
+	return result
+}
+
+/**
+ * A failure here must not replace the call's own result or error: a caller told
+ * that a finished call failed could repeat its side effect. Undelivered events
+ * stay pending in the hub, and the next peek delivers them.
+ */
+async function emitConnectionEventsAfterToolCall(
+	input: McpClientHubClientInput,
+	stub: ReturnType<typeof getMcpClientHubStub>,
+) {
+	try {
+		await emitPendingConnectionEvents(input, stub)
+	} catch (error) {
+		reportHandledError('mcp-tool-call-connection-events', error)
 	}
 }
 
