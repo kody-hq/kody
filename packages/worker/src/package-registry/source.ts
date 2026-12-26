@@ -5,15 +5,18 @@ import {
 } from '#worker/repo/serving-commit.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
+	listEntitySourcesWithArtifactPublicationForUser,
 } from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	loadPublishedEntityManifest,
 	loadPublishedEntitySource,
 } from '#worker/repo/published-source.ts'
+import { loadPublishedSourceManifestSnapshots } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	createPublishedPackageCacheKey,
 	packageArtifactCacheBudget,
@@ -439,6 +442,94 @@ export async function loadPackageManifestBySourceId(input: {
 	})
 }
 
+/**
+ * {@link loadPackageManifestBySourceId} for many of one owner's packages, for
+ * listing what they declare. The source rows come from one D1 read and the
+ * stored manifests from one KV bulk read per 100 not already cached, whatever
+ * the number of packages. A package that fails is a rejected entry beside the
+ * others. When the shared source read fails, each package is loaded on its
+ * own instead, so the answer is never worse than one load per package.
+ */
+export async function loadPackageManifestsBySourceIds(input: {
+	env: Env
+	baseUrl: string
+	userId: string
+	sourceIds: ReadonlyArray<string>
+}): Promise<Map<string, PromiseSettledResult<LoadedPackageManifest>>> {
+	const sourceIds = [...new Set(input.sourceIds)]
+	const settle = async (
+		load: (sourceId: string, index: number) => Promise<LoadedPackageManifest>,
+	) => {
+		const settled = await Promise.allSettled(sourceIds.map(load))
+		return new Map(
+			sourceIds.map((sourceId, index) => [sourceId, settled[index]!]),
+		)
+	}
+	const oneByOne = () =>
+		settle((sourceId) =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId,
+			}),
+		)
+	if (!canResolveRepoBackedPackageSource(input.env)) return await oneByOne()
+	const read = await runD1WithRetry(() =>
+		listEntitySourcesWithArtifactPublicationForUser(input.env.APP_DB, {
+			userId: input.userId,
+			ids: sourceIds.filter(
+				(sourceId) => !stagedTransferPackageBySource(input.userId, sourceId),
+			),
+		}),
+	).then(
+		(sources) => ({ ok: true as const, sources }),
+		(error: unknown) => ({ ok: false as const, error }),
+	)
+	if (!read.ok) {
+		reportHandledError('package-manifests-shared-source-read', read.error)
+		return await oneByOne()
+	}
+	const rows = new Map(read.sources.map((row) => [row.id, row]))
+	const pending = sourceIds.map((sourceId) => {
+		const row =
+			stagedTransferPackageBySource(input.userId, sourceId)?.source ??
+			rows.get(sourceId)
+		if (!row) return null
+		const source = toUnheldSourceView(row)
+		const cacheKey = createPackageSourceCacheKey({
+			userId: input.userId,
+			source,
+		})
+		// Taken now: loading the others can evict it before its turn.
+		const cached = cacheKey ? packageManifestCache.get(cacheKey) : null
+		return { source, cached }
+	})
+	const snapshots = await loadPublishedSourceManifestSnapshots({
+		env: input.env,
+		sources: pending.flatMap((entry) =>
+			entry && !entry.cached && entry.source.user_id === input.userId
+				? [entry.source]
+				: [],
+		),
+	})
+	return await settle(async (sourceId, index) => {
+		const entry = pending[index]
+		if (!entry) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
+			throw new Error(`Saved package source "${sourceId}" was not found.`)
+		}
+		const { source, cached } = entry
+		if (cached) return Object.freeze({ source, manifest: await cached })
+		return await loadPackageManifestForSource({
+			env: input.env,
+			userId: input.userId,
+			source,
+			manifestContent: snapshots.get(source.id)?.manifestContent,
+		})
+	})
+}
+
 /** {@link loadPackageManifestBySourceId} at the serving commit. */
 export async function loadServingPackageManifestBySourceId(input: {
 	env: Env
@@ -472,6 +563,8 @@ export async function loadPackageManifestForSource(input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
+	/** The stored manifest, when the caller already read it for this commit. */
+	manifestContent?: string
 }): Promise<LoadedPackageManifest> {
 	const source = input.source
 	const cacheKey = createPackageSourceCacheKey({
@@ -479,6 +572,9 @@ export async function loadPackageManifestForSource(input: {
 		source,
 	})
 	const loadManifest = async () => {
+		if (input.manifestContent !== undefined) {
+			return parsePackageManifest({ source, content: input.manifestContent })
+		}
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,

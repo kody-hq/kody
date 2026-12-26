@@ -1,5 +1,6 @@
 import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
 import { expect, test } from 'vitest'
+import { listMemoryDurableObjectStorage } from '#worker/test-support/memory-do-storage.ts'
 import { createMcpClientOAuthProvider } from './client-id-metadata.ts'
 import {
 	describeMcpOAuthClientRegistrationError,
@@ -24,12 +25,8 @@ function createMemoryStorage() {
 		delete: async (key: string | Array<string>) => {
 			for (const item of Array.isArray(key) ? key : [key]) values.delete(item)
 		},
-		list: async ({ prefix }: { prefix?: string } = {}) =>
-			new Map(
-				[...values.entries()].filter(([key]) =>
-					prefix ? key.startsWith(prefix) : true,
-				),
-			),
+		list: async (options?: DurableObjectListOptions) =>
+			listMemoryDurableObjectStorage(values, options),
 	} as unknown as DurableObjectStorage
 	return { storage, values }
 }
