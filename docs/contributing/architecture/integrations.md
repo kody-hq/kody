@@ -218,10 +218,9 @@ slug. A rewrite that depends on being the sole connection stops if another
 connection has attached. Replacing a shared client secret on the website
 requires permission to edit the organization's apps.
 
-A conflict aborts the save without emitting a success event. Browser sign-ins
-attempt success notification after a commit even if reading back the saved
-configuration fails. For a device-only client, omitting scopes on a settings
-edit keeps the previous request. An explicit empty list clears it.
+A conflict in the guarded write aborts the save without emitting a success
+event. For a device-only client, omitting scopes on a settings edit keeps the
+previous request. An explicit empty list clears it.
 
 ### Host-side token refresh
 
@@ -393,10 +392,16 @@ stores token ciphertext and upserts app + connection.
   (`?provider=<name>` prefills endpoints and scopes, asks for client
   credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
   user-lane app).
-- Browser sign-in captures the credential ID inside the save transaction. A
-  package notification uses that ID even when the account details are
+- Browser sign-in captures the credential ID inside the save transaction.
+  Ordinary browser sign-ins attempt notification even if the account details are
   unavailable. A later connection with the same name cannot receive the earlier
   event or a member's creator grant.
+- When a member connects their own account through an organization's app, the
+  pinned connection must still match the saved ID. Kody checks live membership
+  and the creator grant before notifying packages. A failed lookup or audit
+  write can leave a saved connection without a creator grant or success event.
+  Check the saved connection and have the same member reconnect through the same
+  app. This can repair a missing creator grant without restoring a revoked one.
 - **Device authorization** (RFC 8628) uses the same implementation in
   `integrations/device-connect.ts` and `connect-oauth-persist.ts` for the
   website (`startDeviceConnect` / `pollDeviceConnect`) and MCP
@@ -427,7 +432,9 @@ stores token ciphertext and upserts app + connection.
   receive current metadata. Every five minutes, maintenance can attempt up to
   ten due records without KV. A terminal handler response ends that delivery
   attempt. Kody skips deleted, renamed, failed or superseded grants.
-  Acknowledgement leaves only the refresh-token result.
+  Acknowledgement leaves only the refresh-token result. Cleanup can remove
+  expired events before the first
+  [rollback check](../rollback.md#oauth-delivery-and-scope-reports).
 - The page leads with provider mark, credentials or connect button, terms and
   **Change scopes**; endpoints, hosts and config sit behind an advanced
   disclosure. An unresolvable `?provider=` offers an agent copy-prompt.
