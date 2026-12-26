@@ -48,6 +48,12 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   Runtime filesystem reads, generated/virtual modules and computed dynamic
   imports can escape dependency selection: related tests are fast feedback, not
   proof equivalent to the complete CI gate.
+- On machines where `validate` runs suites together (more than 8 cores and at
+  least 48 GiB of RAM), the push hook runs its static checks together, then both
+  related test projects together. Each script's output prints in one piece when
+  it exits, and one push reports every failure in the batch. Full `test:push`
+  and the CLI and desktop tests still run alone. Smaller machines run every
+  script in order.
 - Knip and full `test:push` retain independent tree-SHA provenance skips from
   `pnpm run validate` or successful full pre-push checks, stored in
   `.tmp/git-hook-provenance.json`. Related tests **never** record full
