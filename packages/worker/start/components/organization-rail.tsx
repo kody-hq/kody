@@ -26,6 +26,7 @@ import { Menu, MenuContent, MenuLinkItem, MenuTrigger } from './menu.tsx'
 import { SiteLink } from './site-link.tsx'
 import { UserAvatar } from './user-avatar.tsx'
 import { useReorderGesture } from '../lib/reorder-gesture.ts'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { updateOrganizationOrder } from '#start/server/account-mutations'
 import { invalidateShellQueries } from '../shell-query.ts'
 import {
@@ -230,7 +231,17 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 		strict: false,
 		select: (context) => context.actorKey ?? null,
 	})
-	const [pending, setPending] = useState<Array<string> | null>(null)
+	// The order to show over the shell's. `seen` is the shell order when the
+	// save's own refresh failed: any other shell order after it is newer.
+	const [pending, setPending] = useState<{
+		slugs: Array<string>
+		seen: string | null
+	} | null>(null)
+	const shellOrder = organizations.map((org) => org.slug).join('\n')
+	const latestShellOrder = useRef(shellOrder)
+	useExternalInstanceSync(() => {
+		latestShellOrder.current = shellOrder
+	}, [shellOrder])
 	const latest = useRef(0)
 	// Refresh the shell; true once it lists what the server has.
 	const refresh = () =>
@@ -247,8 +258,14 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 		// Here rather than per call: a later mutate replaces those callbacks.
 		onSuccess: async (_result, { attempt }) => {
 			const fresh = await refresh()
-			// A failed refresh keeps the saved order shown until the next one.
-			if (fresh && attempt === latest.current) setPending(null)
+			if (attempt !== latest.current) return
+			if (fresh) setPending(null)
+			// Keep the saved order shown until the shell next changes.
+			else
+				setPending(
+					(current) =>
+						current && { ...current, seen: latestShellOrder.current },
+				)
 		},
 		onError: async (error, { attempt }) => {
 			await refresh()
@@ -261,22 +278,24 @@ function useOrganizationOrder(organizations: Array<OrganizationSummary>) {
 			)
 		},
 	})
-	// Any later shell that lists the saved order retires it, even after an
-	// earlier refresh failed.
+	// With no save running, a shell that lists the saved order, or any shell
+	// newer than a failed refresh, retires it.
 	if (
 		pending &&
 		!save.isPending &&
-		organizations.every((org, index) => org.slug === pending[index])
+		(organizations.every((org, index) => org.slug === pending.slugs[index]) ||
+			(pending.seen !== null && pending.seen !== shellOrder))
 	)
 		setPending(null)
 	const ordered = pending
 		? [...organizations].sort(
-				(left, right) => rank(pending, left.slug) - rank(pending, right.slug),
+				(left, right) =>
+					rank(pending.slugs, left.slug) - rank(pending.slugs, right.slug),
 			)
 		: organizations
 	function reorder(slugs: Array<string>) {
 		const attempt = ++latest.current
-		setPending(slugs)
+		setPending({ slugs, seen: null })
 		save.mutate({ slugs, attempt })
 	}
 	return { ordered, reorder }
