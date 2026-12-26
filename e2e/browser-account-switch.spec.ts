@@ -1,4 +1,5 @@
 import { maxBrowserAccounts } from '../packages/worker/universal/account-switching.ts'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
 	openAccountMenu,
 	openAccounts,
@@ -7,6 +8,7 @@ import {
 import {
 	cancelNavigation,
 	clearBrowserSession,
+	createRequestGate,
 	expect,
 	test,
 	waitForClientHydration,
@@ -39,6 +41,72 @@ test('canceling navigation after log out lets a Files draft tab continue to sign
 	})
 	await resume.click()
 	await expect(page).toHaveURL(/\/login$/)
+})
+
+test('logging out of the last account wins over a stale account reload', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(60_000)
+	const user = await seedE2eUser()
+	await login({ email: user.email, password: user.password, mode: 'login' })
+
+	const releaseRead = createRequestGate()
+	const readStarted = createRequestGate()
+	const readHandled = createRequestGate()
+	await page.route(
+		'**/login',
+		async (route) => {
+			await delay(10_500)
+			await route.continue()
+		},
+		{ times: 1 },
+	)
+	await page.route('**/_serverFn/**', async (route) => {
+		const id = new URL(route.request().url()).pathname.slice(
+			'/_serverFn/'.length,
+		)
+		const serverFn = Buffer.from(id, 'base64url').toString()
+		if (serverFn.includes('"export":"verifySession_createServerFn_handler"')) {
+			readStarted.resolve()
+			await releaseRead.promise
+			try {
+				const response = await route.fetch()
+				expect(response.headers().location).toBe('/account')
+				await route.fulfill({ response })
+			} finally {
+				readHandled.resolve()
+			}
+			return
+		}
+		if (serverFn.includes('"export":"signOut_createServerFn_handler"')) {
+			const response = await route.fetch()
+			releaseRead.resolve()
+			await readHandled.promise
+			await route.fulfill({ response })
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto('/account')
+
+	try {
+		const menu = await openAccountMenu(page)
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+		await readStarted.promise
+		await menu.getByRole('menuitem', { name: 'Log out' }).click()
+		await expect(page).toHaveURL(/\/login$/, { timeout: 20_000 })
+		await expect(
+			page.getByRole('heading', { name: 'Welcome back' }),
+		).toBeVisible()
+	} finally {
+		releaseRead.resolve()
+	}
+
+	await page.goto('/account')
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Faccount$/)
 })
 
 test('adds a password account, scopes organizations to the active account, and signs out', async ({
