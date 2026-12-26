@@ -79,11 +79,35 @@ export async function purgeExpiredDeviceAuthorizations(
 			.prepare('DELETE FROM account_device_session_links WHERE expires_at < ?')
 			.bind(now),
 		db
+			.prepare('DELETE FROM account_device_sign_out_links WHERE expires_at < ?')
+			.bind(now),
+		db
 			.prepare(
 				'DELETE FROM revoked_account_device_browsers WHERE expires_at < ?',
 			)
 			.bind(now),
 	])
+}
+
+/** A sign-out POST can already be on the way when another tab chooses
+ * its group. Make that group visible to the POST before sending its marker. */
+export async function linkAccountDeviceReservations(
+	db: D1Database,
+	reservations: Array<string>,
+	browserId: string,
+	expiresAt: number,
+) {
+	const others = reservations.filter((id) => id !== browserId)
+	if (!others.length) return
+	await db
+		.prepare(
+			`INSERT INTO account_device_sign_out_links (reservation_id, browser_id, expires_at)
+			 SELECT value, ?, ? FROM json_each(?) WHERE true
+			 ON CONFLICT(reservation_id, browser_id) DO UPDATE SET
+			   expires_at = MAX(expires_at, excluded.expires_at)`,
+		)
+		.bind(browserId, expiresAt, JSON.stringify(others))
+		.run()
 }
 
 /** Only extend a link that still exists. Full sign-out revokes its session
@@ -465,10 +489,13 @@ export function prepareAccountDeviceSignOut(
 	// The browser marker survives code replacement and completion. Also
 	// follow the signed code itself for older browsers and in-flight replies.
 	const groups = `SELECT value FROM json_each(?) UNION
+		SELECT browser_id FROM account_device_sign_out_links
+		WHERE reservation_id IN (SELECT value FROM json_each(?)) UNION
 		SELECT COALESCE(account_browser_id, id) FROM ${table}
 		WHERE kind = 'account' AND device_code_hash = ?`
 	const match = `COALESCE(account_browser_id, id) IN (${groups})`
-	const bindings = [JSON.stringify(browserIds), deviceCodeHash]
+	const ids = JSON.stringify(browserIds)
+	const bindings = [ids, ids, deviceCodeHash]
 	return {
 		retire: db
 			.prepare(

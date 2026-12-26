@@ -446,29 +446,36 @@ type RevocationKey = { personId: string; sessionId: string }
  * Any earlier device completion already sent its marker, so the next POST
  * will see it. New requests must use the group the POST will retire. */
 export async function prepareBrowserSignOut(request: Request, env: Env) {
+	const url = new URL(request.url)
 	const epoch = await readAccountDeviceEpoch(request, env)
-	if (
+	const confirmed = url.searchParams.get('confirmSignOut')
+	if (confirmed !== null) {
+		const markers = await readAccountDeviceBrowsers(request, env)
+		// Another tab can replace the shared cookie before the POST arrives.
+		// Both groups will be included in the sign-out transaction.
+		if (epoch && markers.some((marker) => marker.reservation === confirmed))
+			return null
+		throw new Error('Allow cookies and try signing out again.')
+	}
+	// Keep a previous group reachable even if its first device redirect
+	// has yet to deliver the browser marker.
+	const active =
 		epoch &&
 		!(await runOnD1Primary(() =>
 			isAccountDeviceBrowserRetired(env.APP_DB, epoch.id),
 		))
-	) {
-		return null
-	}
-	// Repeat the same POST, including from an older open tab. A pending
-	// reservation directs new starts without invalidating existing codes.
-	const url = new URL(request.url)
-	if (url.searchParams.has('confirmSignOut'))
-		throw new Error('Allow cookies and try signing out again.')
-	url.searchParams.set('confirmSignOut', '1')
-	return new Response(null, {
-		status: 307,
-		headers: {
-			Location: url.search,
-			'Cache-Control': 'private, no-store',
-			'Set-Cookie': await reserveAccountDeviceGroup(request, env, 'pending'),
-		},
+	const { reservation, cookies } = await reserveAccountDeviceGroup(
+		request,
+		env,
+		active ? epoch.id : crypto.randomUUID(),
+	)
+	url.searchParams.set('confirmSignOut', reservation)
+	const headers = new Headers({
+		Location: url.search,
+		'Cache-Control': 'private, no-store',
 	})
+	for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+	return new Response(null, { status: 307, headers })
 }
 
 /** Collect all signed sources, regardless of which account won the last

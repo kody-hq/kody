@@ -99,6 +99,8 @@ type DeviceBrowser = {
 	slot: string
 	confirm: string
 	startBy: number
+	/** A sign-out key only. It never confirms a device request. */
+	reservation?: string
 	/** A new form submission after the browser missed a sign-out response. */
 	recoveredFrom?: string
 }
@@ -120,14 +122,23 @@ export async function readAccountDeviceEpoch(request: Request, env: Env) {
 export async function reserveAccountDeviceGroup(
 	request: Request,
 	env: Env,
-	phase: 'pending' | 'completed',
+	id: string,
 ) {
-	const { signOut } = await getCookies(env)
-	const cookie = isSecureRequest(request) ? signOut.secure : signOut.insecure
-	const id = crypto.randomUUID()
-	return cookie.serialize(phase === 'pending' ? id + '.pending' : id, {
-		maxAge: deviceSignOutWindowSeconds,
-	})
+	const { browserSecret, signOut } = await getCookies(env)
+	const secure = isSecureRequest(request)
+	const cookie = secure ? signOut.secure : signOut.insecure
+	// Two tabs can share a group but finish at different times. Give each
+	// POST its own cookie so one reply cannot clear the other's key.
+	const reservation = crypto.randomUUID()
+	const options = { maxAge: deviceSignOutWindowSeconds }
+	const cookies = await Promise.all([
+		cookie.serialize(id + '.pending', options),
+		browserCookie(browserSecret, secure, '_pending_' + reservation).serialize(
+			['pending', reservation, id].join('.'),
+			options,
+		),
+	])
+	return { reservation, cookies }
 }
 
 /** Two tabs may both open the first form before either response arrives.
@@ -153,9 +164,16 @@ export async function readAccountDeviceBrowsers(
 		if (!name.startsWith(prefix)) continue
 		const slot = name.slice(prefix.length)
 		const renewal = options.forSignOut && /^_renewal_[a-f0-9-]{36}$/.test(slot)
-		if (slot && !renewal && !/^_[a-f0-9-]{36}$/.test(slot)) continue
+		const pending = /^_pending_([a-f0-9-]{36})$/.exec(slot)
+		if (slot && !renewal && !pending && !/^_[a-f0-9-]{36}$/.test(slot)) continue
 		const value = await browserCookie(browserSecret, secure, slot).parse(header)
 		if (typeof value !== 'string' || !value) continue
+		if (pending) {
+			const [kind, reservation, id] = value.split('.')
+			if (kind === 'pending' && reservation === pending[1] && id)
+				browsers.push({ id, slot, confirm: '', startBy: 0, reservation })
+			continue
+		}
 		// A previous Worker used one fixed name and signed only the group ID.
 		if (!slot && /^[a-f0-9-]{36}$/.test(value)) {
 			browsers.push({ id: value, slot, confirm: '', startBy: 0 })
@@ -225,7 +243,7 @@ export async function issueAccountDeviceBrowser(
 		[id, at, confirm, recoveredFrom].join('.'),
 		{ maxAge: deviceBrowserLifetimeSeconds },
 	)
-	return { cookie, confirm }
+	return { cookie, confirm, id }
 }
 
 export async function clearAccountDeviceBrowsers(
@@ -233,16 +251,23 @@ export async function clearAccountDeviceBrowsers(
 	env: Env,
 	browsers: Array<DeviceBrowser>,
 ) {
-	const { browserSecret } = await getCookies(env)
+	const { browserSecret, signOut } = await getCookies(env)
 	const secure = isSecureRequest(request)
+	const epoch = secure ? signOut.secure : signOut.insecure
+	const confirmed = new URL(request.url).searchParams.get('confirmSignOut')
 	return Promise.all([
-		reserveAccountDeviceGroup(request, env, 'completed'),
-		...browsers.map(({ slot }) =>
-			browserCookie(browserSecret, secure, slot).serialize('', {
-				maxAge: 0,
-				expires: new Date(0),
-			}),
-		),
+		epoch.serialize(crypto.randomUUID(), {
+			maxAge: deviceSignOutWindowSeconds,
+		}),
+		// Another tab may still have its own confirmation in flight.
+		...browsers
+			.filter((item) => !item.reservation || item.reservation === confirmed)
+			.map(({ slot }) =>
+				browserCookie(browserSecret, secure, slot).serialize('', {
+					maxAge: 0,
+					expires: new Date(0),
+				}),
+			),
 	])
 }
 

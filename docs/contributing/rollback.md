@@ -548,11 +548,11 @@ for Path B.
 
 Use Path B to revert the viewer while preserving the active visit check in
 `request-auth-cache.ts` and the sign-out writes in `auth-session-revocation.ts`.
-Keep the columns and records from migrations 0511 through 0515, including
-`requires_visit_check = 1`, the desktop grant's `source_activation_id` and the
-device request's `account_browser_id`. Preserve
-`revoked_account_device_browsers`, `account_device_session_links`, the signed
-browser cookies and the
+Keep the columns and records from migrations 0511 through 0515 and 0517,
+including `requires_visit_check = 1`, the desktop grant's `source_activation_id`
+and the device request's `account_browser_id`. Preserve
+`revoked_account_device_browsers`, `account_device_session_links`,
+`account_device_sign_out_links`, the signed browser cookies and the
 [device sign-out checks](../../packages/worker/src/oauth-device/store.ts). An
 older Worker can miss a code requested in another tab or a sign-in whose
 response arrived after the code expired. Keep the renewal and recovery readers

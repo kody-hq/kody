@@ -190,11 +190,18 @@ function decide(
 }
 
 async function clearApproveLimit() {
-	await env.APP_DB.prepare(
-		`DELETE FROM _rate_limits WHERE key LIKE 'oauth-device:account-approve:%'`,
-	)
+	// Checking a canceled code counts as a miss before the approval step.
+	// Keep both counters separate between tests that share the same person.
+	await env.APP_DB.prepare('DELETE FROM _rate_limits WHERE key IN (?, ?)')
+		.bind(
+			`oauth-device:account-approve:person:${person.personId}`,
+			`oauth-device:verify:person:${person.personId}`,
+		)
 		.run()
-		.catch(() => undefined)
+		.catch((error: unknown) => {
+			// The first rate-limited request creates this table.
+			if (!String(error).includes('no such table: _rate_limits')) throw error
+		})
 }
 
 test('an approved full-account sign-in signs the browser in once and emails the account', async () => {
@@ -662,6 +669,18 @@ async function visitSignIn(cookie: string) {
 	return recovery ? withCookies(cookie, [recovery]) : cookie
 }
 
+function confirmSignOut(reservation: Response, cookie: string) {
+	return new Request(
+		appOrigin +
+			'/_serverFn/signOutAllAccounts' +
+			reservation.headers.get('Location'),
+		{
+			method: 'POST',
+			headers: { Cookie: cookie, Origin: appOrigin },
+		},
+	)
+}
+
 test.each(['before', 'after'])(
 	'the first full sign-out covers a device completion that commits %s sign-out',
 	async (order) => {
@@ -675,7 +694,10 @@ test.each(['before', 'after'])(
 		const { userCode } = await pendingCode(device)
 		await decide(userCode, 'approve', true)
 		const pending = limitedRequest(device)
-		const confirm = limitedRequest(withCookies(device, reservation))
+		const confirm = confirmSignOut(
+			reservation,
+			withCookies(device, reservation),
+		)
 		expect(await prepareBrowserSignOut(confirm, env)).toBeNull()
 		const signOut = () => signOutBrowserAccount(confirm, env, null, true)
 		const finish = () =>
@@ -804,26 +826,72 @@ test('a form already in flight cannot reopen a retired group before the sign-out
 	expect(late.headers.getSetCookie()).toEqual([])
 })
 
+async function overlappingSignOuts() {
+	const [first, second] = await Promise.all([
+		prepareBrowserSignOut(limitedRequest(''), env),
+		prepareBrowserSignOut(limitedRequest(''), env),
+	])
+	if (!first || !second) throw new Error('Expected both reservations')
+	const initial = withCookies('', first)
+	const confirmed = confirmSignOut(first, initial)
+	expect(await prepareBrowserSignOut(confirmed, env)).toBeNull()
+	// The second reservation reaches the browser after the first tab
+	// sends its confirmation. Only the first tab completes sign-out.
+	return { confirmed, cookie: withCookies(initial, second) }
+}
+
+test('full sign-out needs both cookies from its redirect', async () => {
+	const reservation = await prepareBrowserSignOut(limitedRequest(''), env)
+	if (!reservation) throw new Error('Expected a reservation')
+	const cookies = reservation.headers.getSetCookie()
+	expect(cookies).toHaveLength(2)
+	for (const cookie of cookies) {
+		const request = confirmSignOut(reservation, withCookies('', [cookie]))
+		await expect(prepareBrowserSignOut(request, env)).rejects.toThrow(
+			'Allow cookies',
+		)
+	}
+})
+
+test('two sign-outs from the same group keep separate confirmations', async () => {
+	const initial = await signedOutBrowser()
+	const [left, right] = await Promise.all([
+		prepareBrowserSignOut(limitedRequest(initial), env),
+		prepareBrowserSignOut(limitedRequest(initial), env),
+	])
+	if (!left || !right) throw new Error('Expected both reservations')
+	const cookie = withCookies(withCookies(initial, left), right)
+	const first = confirmSignOut(left, cookie)
+	const second = confirmSignOut(right, cookie)
+	expect(await prepareBrowserSignOut(first, env)).toBeNull()
+	expect(await prepareBrowserSignOut(second, env)).toBeNull()
+	const result = await signOutBrowserAccount(first, env, null, true)
+	const next = withCookies(cookie, result.cookies)
+	// The other tab has sent its POST but it hasn't committed yet.
+	const device = await started({ cookie: next })
+	const { userCode } = await pendingCode(device)
+	await signOutBrowserAccount(second, env, null, true)
+	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'not_found',
+	})
+})
+
 test.each(['before', 'after'])(
 	'a competing reservation cannot start a device sign-in %s the other tab commits sign-out',
 	async (order) => {
-		const [first, second] = await Promise.all([
-			prepareBrowserSignOut(limitedRequest(''), env),
-			prepareBrowserSignOut(limitedRequest(''), env),
-		])
-		if (!first || !second) throw new Error('Expected both reservations')
-		const initial = withCookies('', first)
-		const confirmed = limitedRequest(initial)
-		expect(await prepareBrowserSignOut(confirmed, env)).toBeNull()
-		// The second reservation reached the browser after the confirming
-		// request left. The sign-out reply has not reached either tab yet.
+		const overlap = await overlappingSignOuts()
 		const form = {
-			cookie: withCookies(initial, second),
+			cookie: overlap.cookie,
 			redirectTo: '/account/billing',
 		}
 		const early =
 			order === 'before' ? await startOnLimitedBrowser(form) : undefined
-		const signedOut = await signOutBrowserAccount(confirmed, env, null, true)
+		const signedOut = await signOutBrowserAccount(
+			overlap.confirmed,
+			env,
+			null,
+			true,
+		)
 		const { cookie, response } = await submitDeviceForm(form, early)
 		const code = await loadAccountDeviceSignInView({
 			request: limitedRequest(cookie),
@@ -841,6 +909,118 @@ test.each(['before', 'after'])(
 		await expect(pendingCode(fresh)).resolves.toMatchObject({ kind: 'pending' })
 	},
 )
+
+test.each(['pending', 'approved', 'issued'])(
+	'full sign-out covers the %s device sign-in from a competing reservation even if the reply is lost',
+	async (stage) => {
+		await clearApproveLimit()
+		const other = await started({})
+		const { confirmed, cookie } = await overlappingSignOuts()
+		const device = await started({ cookie: await visitSignIn(cookie) })
+		const { userCode } = await pendingCode(device)
+		if (stage !== 'pending')
+			await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+				kind: 'approved',
+			})
+		const finish = () =>
+			handleAccountDeviceSignInDocument({
+				env,
+				request: limitedRequest(device),
+			})
+		const held = stage === 'issued' ? await finish() : null
+
+		// Neither tab gets the completion cookies. The database alone must
+		// cancel the code, the approval or the sign-in it already issued.
+		await signOutBrowserAccount(confirmed, env, null, true)
+		if (stage === 'issued') {
+			if (!(held instanceof Response)) throw new Error('Expected a sign-in')
+			const late = limitedRequest(withCookies(device, held))
+			expect((await readLiveAuthSession(late, env)).parsed).toBeNull()
+		} else if (stage === 'approved') {
+			await expect(finish()).resolves.toEqual({ refreshSeconds: null })
+		} else {
+			await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+				kind: 'not_found',
+			})
+		}
+		await pendingCode(other)
+		const fresh = await started({ cookie: await visitSignIn(device) })
+		expect((await pendingCode(fresh)).userCode).not.toBe(userCode)
+	},
+)
+
+test('sign-out covers a competing sign-in page opened before the code is requested', async () => {
+	const { confirmed, cookie } = await overlappingSignOuts()
+	const page = await visitSignIn(cookie)
+	await signOutBrowserAccount(confirmed, env, null, true)
+	const late = await startOnLimitedBrowser({ cookie: page })
+	expect(late.headers.get('Location')).toBe('/login')
+	expect(late.headers.getSetCookie()).toEqual([])
+})
+
+test('cleanup removes expired sign-out links and keeps a refreshed link', async () => {
+	const db = env.APP_DB
+	const now = deviceStore.nowSeconds()
+	const current = crypto.randomUUID()
+	const older = crypto.randomUUID()
+	const group = crypto.randomUUID()
+	await deviceStore.linkAccountDeviceReservations(
+		db,
+		[current],
+		group,
+		now + 60,
+	)
+	// A delayed write must not shorten an existing link or link a group to itself.
+	await deviceStore.linkAccountDeviceReservations(
+		db,
+		[older, current, group],
+		group,
+		now - 1,
+	)
+	await deviceStore.purgeExpiredDeviceAuthorizations(db, now)
+	const { results } = await db
+		.prepare(
+			'SELECT reservation_id FROM account_device_sign_out_links WHERE browser_id = ?',
+		)
+		.bind(group)
+		.all()
+	expect(results).toEqual([{ reservation_id: current }])
+})
+
+test('a failed sign-out keeps the other tab’s approval usable until a successful retry', async () => {
+	await clearApproveLimit()
+	const { confirmed, cookie } = await overlappingSignOuts()
+	const device = await started({ cookie: await visitSignIn(cookie) })
+	const { userCode } = await pendingCode(device)
+	await expect(decide(userCode, 'approve', true)).resolves.toMatchObject({
+		kind: 'approved',
+	})
+	await env.APP_DB.prepare(`CREATE TRIGGER fail_competing_sign_out BEFORE INSERT ON revoked_auth_sessions
+		BEGIN SELECT RAISE(ABORT, 'sign-out failed'); END`).run()
+	try {
+		// Include a signed account so the failure happens after the device
+		// writes, inside the same batch.
+		const { saved } = await savedAccount()
+		const request = limitedRequest(
+			confirmed.headers.get('Cookie') + '; ' + saved,
+		)
+		await expect(
+			signOutBrowserAccount(request, env, null, true),
+		).rejects.toThrow(/sign-out failed/)
+	} finally {
+		await env.APP_DB.prepare('DROP TRIGGER fail_competing_sign_out').run()
+	}
+	const held = await handleAccountDeviceSignInDocument({
+		env,
+		request: limitedRequest(device),
+	})
+	if (!(held instanceof Response)) throw new Error('Expected a sign-in')
+	const current = withCookies(device, held)
+	const session = () => readLiveAuthSession(limitedRequest(current), env)
+	expect((await session()).parsed).not.toBeNull()
+	await signOutBrowserAccount(confirmed, env, null, true)
+	expect((await session()).parsed).toBeNull()
+})
 
 test.each(['before', 'after'])(
 	'a sign-in page opened during sign-out cannot leave a code active when clicked %s sign-out commits',

@@ -2,6 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	accountDeviceCodeTtlSeconds,
+	deviceBrowserLifetimeSeconds,
 	issueAccountDeviceBrowser,
 	readAccountDeviceBrowsers,
 	readAccountDeviceCodeHash,
@@ -45,6 +46,7 @@ import {
 	findDeviceAuthorizationByDeviceCodeHash,
 	insertDeviceAuthorization,
 	isAccountDeviceBrowserRetired,
+	linkAccountDeviceReservations,
 	nowSeconds,
 	prepareAccountDeviceCancellation,
 	purgeExpiredDeviceAuthorizations,
@@ -218,10 +220,11 @@ async function readDeviceRow(request: Request, env: Env) {
 }
 
 async function deviceBrowserState(request: Request, env: Env) {
-	const [markers, group] = await Promise.all([
+	const [cookies, group] = await Promise.all([
 		readAccountDeviceBrowsers(request, env),
 		readAccountDeviceEpoch(request, env),
 	])
+	const markers = cookies.filter((item) => !item.reservation)
 	const epoch = group?.id
 	// An existing code may predate the browser marker. Keep its sign-out link.
 	const previous =
@@ -248,9 +251,23 @@ async function deviceBrowserState(request: Request, env: Env) {
 	const unconfirmed = group?.pending && !browsers.length
 	return {
 		browsers,
-		id,
-		recoveredFrom: epoch && retired.has(epoch) ? epoch : undefined,
 		needsRecovery: unconfirmed || (!id && retired.size > 0),
+		async issueMarker(now: number) {
+			const marker = await issueAccountDeviceBrowser(
+				request,
+				env,
+				id ? { id, confirm: browsers[0]?.confirm ?? '' } : null,
+				now,
+				epoch && retired.has(epoch) ? epoch : undefined,
+			)
+			await linkAccountDeviceReservations(
+				env.APP_DB,
+				cookies.filter((item) => item.reservation).map((item) => item.id),
+				marker.id,
+				now + deviceBrowserLifetimeSeconds,
+			)
+			return marker
+		},
 	}
 }
 
@@ -258,18 +275,9 @@ async function deviceBrowserState(request: Request, env: Env) {
  * pending reservation's ID so a sign-out still in progress can retire it.
  * After a missed success reply, the retired group needs a fresh ID. */
 export async function prepareDeviceSignInRecovery(request: Request, env: Env) {
-	const { id, needsRecovery, recoveredFrom } = await deviceBrowserState(
-		request,
-		env,
-	)
+	const { needsRecovery, issueMarker } = await deviceBrowserState(request, env)
 	if (!needsRecovery) return
-	const marker = await issueAccountDeviceBrowser(
-		request,
-		env,
-		id ? { id, confirm: '' } : null,
-		nowSeconds(),
-		recoveredFrom,
-	)
+	const marker = await issueMarker(nowSeconds())
 	return marker.cookie
 }
 
@@ -279,8 +287,10 @@ async function deviceBrowser(
 	now: number,
 	redirectTo: string | null,
 ) {
-	const { browsers, id, recoveredFrom, needsRecovery } =
-		await deviceBrowserState(request, env)
+	const { browsers, issueMarker, needsRecovery } = await deviceBrowserState(
+		request,
+		env,
+	)
 	const confirm = new URL(request.url).searchParams.get('confirm')
 	const ready = browsers.filter((browser) => browser.startBy > now)
 	// Never loop when cookies are disabled, or continue a redirect from
@@ -290,13 +300,7 @@ async function deviceBrowser(
 	if (needsRecovery) return seeOther(startAgainUrl({ redirectTo }))
 	if (ready[0]) return ready[0]
 
-	const marker = await issueAccountDeviceBrowser(
-		request,
-		env,
-		id ? { id, confirm: browsers[0]?.confirm ?? '' } : null,
-		now,
-		recoveredFrom,
-	)
+	const marker = await issueMarker(now)
 	// Repeat the same form POST without putting the code or destination in
 	// the URL. Only the browser that stored this marker can finish the start.
 	return new Response(null, {
