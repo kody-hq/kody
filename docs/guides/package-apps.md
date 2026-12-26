@@ -418,9 +418,7 @@ app can never read more than its publisher can. Republishing with the same
 publisher and folder retains the grant. Remove the folder declaration and
 republish to revoke it. The
 [folder access tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
-cover approval, inheritance and revocation, and the
-[profile chain tests](../../packages/worker/src/authorization/profile-chain.node.test.ts)
-cover the publisher limit.
+cover approval, inheritance, revocation and the publisher limit.
 
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as
