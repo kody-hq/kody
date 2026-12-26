@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { stackCss } from '../components/layout.tsx'
+import { inlineCss, stackCss } from '../components/layout.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { filesAccessResources } from '../files-query.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -15,16 +15,48 @@ import {
 	setFileStorage,
 	startFileStorageMigration,
 } from '#start/server/file-storage'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { readFilesStorageUsage } from '#start/server/files'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { Input, Select } from '../components/input.tsx'
 import { Button } from '../components/button.tsx'
+import { Field } from '../components/field.tsx'
+import { Badge } from '../components/badge.tsx'
+import { TextLink } from '../components/text-link.tsx'
+import { renderIcon } from '../components/icon.tsx'
+import {
+	describeStorageUsage,
+	formatStorageMebibytes,
+} from './workspace-storage-controls.tsx'
 
 const bucketSetupPrompts = {
 	'Cloudflare R2':
 		'Help me create a private Cloudflare R2 bucket for Kody Files. Show me how to create an Object Read & Write key scoped to that bucket and find its S3 API endpoint. Use region auto.',
 	'Amazon S3':
 		'Help me create a private Amazon S3 bucket for Kody Files. Show me how to create a dedicated access key with permission to read, write, and delete objects in that bucket and find its regional HTTPS S3 endpoint and region.',
+} as const
+
+const sectionTitleCss = {
+	margin: 0,
+	fontSize: typography.fontSize.sm,
+	fontWeight: typography.fontWeight.semibold,
+} as const
+const mutedCss = {
+	margin: 0,
+	color: colors.textMuted,
+	fontSize: typography.fontSize.sm,
+	lineHeight: 1.5,
+	overflowWrap: 'anywhere',
+} as const
+const sectionCss = {
+	...stackCss('sm'),
+	borderTop: `1px solid ${colors.borderSubtle}`,
+	paddingTop: spacing.md,
 } as const
 
 function formatSize(bytes: number) {
@@ -54,6 +86,14 @@ export default function FileStorageSettings({
 	const credentials = useQuery({
 		queryKey: ['file-storage-credentials', orgSlug],
 		queryFn: () => readFileStorageCredentials({ data: { orgSlug } }),
+	})
+	const usage = useQuery({
+		queryKey: ['file-storage-settings-usage', orgSlug],
+		queryFn: ({ signal }) =>
+			readFilesStorageUsage({ data: { orgSlug }, signal }),
+		retry: false,
+		refetchOnWindowFocus: false,
+		staleTime: 0,
 	})
 	const [copyStatus, setCopyStatus] = useState('')
 	async function copySetup(provider: keyof typeof bucketSetupPrompts) {
@@ -97,7 +137,12 @@ export default function FileStorageSettings({
 				? storage.error.message
 				: 'Could not load storage.'
 			: '')
-	const pending = !error && (!status || credentials.isPending)
+	const pending =
+		!error && (!status || credentials.isPending || usage.isPending)
+	const used = usage.data
+		? describeStorageUsage({ usage: usage.data, writesEnabled: true })
+		: null
+	const full = Boolean(used?.blocked)
 
 	async function startMigration() {
 		setBusy(true)
@@ -132,13 +177,52 @@ export default function FileStorageSettings({
 			aria-label="File storage"
 			onClose={onClose}
 			size="md"
-			css={{ height: '40rem', scrollbarGutter: 'stable' }}
+			flush
+			css={{
+				height: '40rem',
+				display: 'flex',
+				flexDirection: 'column',
+				overflow: 'hidden',
+			}}
 		>
+			<header
+				css={{
+					display: 'flex',
+					alignItems: 'center',
+					gap: spacing.md,
+					padding: `${spacing.md} ${spacing.lg}`,
+					borderBottom: `1px solid ${colors.border}`,
+					flexShrink: 0,
+				}}
+			>
+				<h2 css={{ margin: 0, flex: 1, fontSize: typography.fontSize.lg }}>
+					File storage
+				</h2>
+				<Button
+					variant="ghost"
+					size="sm"
+					iconOnly
+					type="button"
+					aria-label="Close storage settings"
+					onClick={onClose}
+				>
+					{renderIcon('close', { size: '16px' })}
+				</Button>
+			</header>
 			<form
-				css={[
-					stackCss('md'),
-					pending && { minHeight: '100%', gridTemplateRows: 'auto 1fr' },
-				]}
+				css={{
+					...stackCss('md'),
+					flex: 1,
+					minHeight: 0,
+					overflowY: 'auto',
+					scrollbarGutter: 'stable',
+					padding: spacing.lg,
+					alignContent: 'start',
+					fontSize: typography.fontSize.sm,
+					...(pending && {
+						alignContent: 'center',
+					}),
+				}}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					setBusy(true)
@@ -161,7 +245,7 @@ export default function FileStorageSettings({
 						)
 						operation.current = crypto.randomUUID()
 						setReconnecting(false)
-						await refreshFiles()
+						await Promise.all([refreshFiles(), usage.refetch()])
 					} catch (e) {
 						setError(
 							e instanceof Error ? e.message : 'Could not connect storage.',
@@ -171,46 +255,141 @@ export default function FileStorageSettings({
 					}
 				}}
 			>
-				<div
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-					}}
-				>
-					<h2 css={{ margin: 0 }}>File storage</h2>
-					<Button
-						variant="secondary"
-						size="sm"
-						type="button"
-						aria-label="Close storage settings"
-						onClick={onClose}
-					>
-						×
-					</Button>
-				</div>
 				{pending ? <LoadingIndicator label="Opening storage settings" /> : null}
 				{status && !pending && (
 					<>
-						{status.active && (
-							<p css={{ margin: 0 }}>
-								{status.active.bucket} ·{' '}
-								{new URL(status.active.endpoint).hostname}
-							</p>
-						)}
-						{status.active && (
-							<p css={{ fontSize: 12, color: colors.textMuted }}>
-								New revisions use this connection. Moving existing revisions
-								from included storage is optional.
-							</p>
-						)}
+						<section
+							aria-labelledby="file-storage-usage-title"
+							css={stackCss('sm')}
+						>
+							<div
+								css={{
+									display: 'flex',
+									alignItems: 'baseline',
+									justifyContent: 'space-between',
+									gap: spacing.md,
+								}}
+							>
+								<h3 id="file-storage-usage-title" css={sectionTitleCss}>
+									Included storage
+								</h3>
+								<span css={mutedCss}>
+									{usage.data && usage.data.usedBytes !== null
+										? `${formatStorageMebibytes(usage.data.usedBytes)} MiB of ${formatStorageMebibytes(usage.data.includedBytes)} MiB used`
+										: 'Usage is unavailable'}
+								</span>
+							</div>
+							<span
+								aria-hidden="true"
+								css={{
+									display: 'block',
+									height: 6,
+									borderRadius: radius.full,
+									background: colors.border,
+									overflow: 'hidden',
+								}}
+							>
+								<span
+									css={{
+										display: 'block',
+										height: '100%',
+										width: `${(used?.fraction ?? 0) * 100}%`,
+										minWidth: used && used.fraction > 0 ? 2 : 0,
+										borderRadius: radius.full,
+										background: full ? colors.danger : colors.primary,
+									}}
+								/>
+							</span>
+							{status.active ? (
+								<p css={mutedCss}>
+									New revisions use your bucket and do not count toward included
+									storage.
+								</p>
+							) : full ? (
+								<p role="status" css={{ ...mutedCss, color: colors.danger }}>
+									Included storage is full, so new files and uploads are
+									refused. Connect your own bucket below to keep adding files.
+								</p>
+							) : (
+								<p css={mutedCss}>
+									Files are kept in storage included with this workspace.
+								</p>
+							)}
+						</section>
+						<section
+							aria-labelledby="file-storage-bucket-title"
+							css={sectionCss}
+						>
+							<div css={inlineCss('sm', 'center')}>
+								<h3 id="file-storage-bucket-title" css={sectionTitleCss}>
+									Your own bucket
+								</h3>
+								{status.active && <Badge tone="accent">Connected</Badge>}
+							</div>
+							{status.active ? (
+								<div
+									css={{
+										display: 'grid',
+										gridTemplateColumns: 'minmax(0, 1fr) auto',
+										alignItems: 'center',
+										gap: spacing.sm,
+									}}
+								>
+									<span css={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+										{status.active.bucket} ·{' '}
+										{new URL(status.active.endpoint).hostname}
+									</span>
+									<Button
+										variant="secondary"
+										size="sm"
+										type="button"
+										disabled={busy}
+										onClick={async () => {
+											setBusy(true)
+											setError('')
+											try {
+												await queryClient.cancelQueries({
+													queryKey: storageQueryKey,
+												})
+												setStatus(
+													await setFileStorage({
+														data: { orgSlug, configuration: null },
+													}),
+												)
+												await Promise.all([refreshFiles(), usage.refetch()])
+											} catch (e) {
+												setError(
+													e instanceof Error
+														? e.message
+														: 'Could not change storage.',
+												)
+											} finally {
+												setBusy(false)
+											}
+										}}
+									>
+										Use included storage
+									</Button>
+								</div>
+							) : (
+								<p css={mutedCss}>
+									Keep file contents in a Cloudflare R2 or Amazon S3 bucket you
+									control. New revisions are written there.
+								</p>
+							)}
+							{status.active && (
+								<p css={mutedCss}>
+									Moving existing revisions from included storage is optional.
+								</p>
+							)}
+						</section>
 						{(migration ||
 							(status.active && status.includedStorage.revisionCount > 0)) && (
 							<section
 								aria-labelledby="file-storage-migration-title"
-								css={stackCss('xs')}
+								css={sectionCss}
 							>
-								<h3 id="file-storage-migration-title" css={{ margin: 0 }}>
+								<h3 id="file-storage-migration-title" css={sectionTitleCss}>
 									Included storage migration
 								</h3>
 								<p css={{ margin: 0 }}>
@@ -222,7 +401,7 @@ export default function FileStorageSettings({
 									{' · '}
 									{formatSize(status.includedStorage.bytes)}
 								</p>
-								<div role="status">
+								<div role="status" css={stackCss('xs')}>
 									{migration?.state === 'running' && (
 										<>
 											<p css={{ margin: 0 }}>
@@ -233,13 +412,13 @@ export default function FileStorageSettings({
 												{formatSize(migration.migratedBytes)} of{' '}
 												{formatSize(migration.totalBytes)}
 											</p>
-											<p css={{ margin: 0 }}>
+											<p css={mutedCss}>
 												{migration.remainingRevisions === 0
 													? 'Finishing included storage cleanup.'
 													: 'Migration runs in the background. You can close this window.'}
 											</p>
 											{storage.isRefetchError && (
-												<p>
+												<p css={mutedCss}>
 													Progress is temporarily unavailable. Checking again
 													shortly.
 												</p>
@@ -250,17 +429,25 @@ export default function FileStorageSettings({
 										<p css={{ margin: 0 }}>Migration complete.</p>
 									)}
 									{migration?.lastError && (
-										<p css={{ margin: 0 }}>{migration.lastError}</p>
+										<p css={{ margin: 0, color: colors.danger }}>
+											{migration.lastError}
+										</p>
 									)}
 								</div>
 								{migration?.state === 'failed' &&
 									migration.failedRevisions > 0 && (
 										<details>
-											<summary>
+											<summary css={{ cursor: 'pointer' }}>
 												{migration.failedRevisions.toLocaleString()} revisions
 												could not be moved
 											</summary>
-											<ul>
+											<ul
+												css={{
+													margin: `${spacing.sm} 0 0`,
+													paddingInlineStart: spacing.lg,
+													overflowWrap: 'anywhere',
+												}}
+											>
 												{migration.failures.map((failure) => (
 													<li key={`${failure.fileId}:${failure.revisionId}`}>
 														Revision {failure.revisionId}: {failure.error}
@@ -273,127 +460,100 @@ export default function FileStorageSettings({
 									migration?.state !== 'running' &&
 									(status.includedStorage.revisionCount > 0 ||
 										migration?.state === 'failed') && (
-										<Button
-											variant="secondary"
-											size="sm"
-											type="button"
-											disabled={busy}
-											onClick={startMigration}
-										>
-											{migration?.state === 'failed'
-												? 'Retry migration'
-												: 'Migrate existing files'}
-										</Button>
+										<div>
+											<Button
+												variant="secondary"
+												size="sm"
+												type="button"
+												disabled={busy}
+												onClick={startMigration}
+											>
+												{migration?.state === 'failed'
+													? 'Retry migration'
+													: 'Migrate existing files'}
+											</Button>
+										</div>
 									)}
 							</section>
 						)}
-						{status.active && (
-							<Button
-								variant="secondary"
-								size="sm"
-								type="button"
-								disabled={busy}
-								onClick={async () => {
-									setBusy(true)
-									setError('')
-									try {
-										await queryClient.cancelQueries({
-											queryKey: storageQueryKey,
-										})
-										setStatus(
-											await setFileStorage({
-												data: { orgSlug, configuration: null },
-											}),
-										)
-										await refreshFiles()
-									} catch (e) {
-										setError(
-											e instanceof Error
-												? e.message
-												: 'Could not change storage.',
-										)
-									} finally {
-										setBusy(false)
-									}
-								}}
-							>
-								Use included storage
-							</Button>
-						)}
-						{status.providers.length > 0 && (
-							<div
-								css={{
-									display: 'flex',
-									gap: spacing.sm,
-									flexWrap: 'wrap',
-								}}
-							>
-								{status.providers.map((provider) => (
+						<section
+							aria-label={
+								status.active
+									? 'Connect a different bucket'
+									: 'Connect a bucket'
+							}
+							css={[
+								sectionCss,
+								{ gap: spacing.md },
+								!status.active && { borderTop: 0, paddingTop: 0 },
+							]}
+						>
+							{status.active && (
+								<h3 css={sectionTitleCss}>Connect a different bucket</h3>
+							)}
+							<div css={inlineCss('sm', 'center')}>
+								<span css={mutedCss}>Need a bucket? Ask your agent:</span>
+								{(
+									Object.keys(bucketSetupPrompts) as Array<
+										keyof typeof bucketSetupPrompts
+									>
+								).map((provider) => (
 									<Button
 										variant="secondary"
-										size="sm"
+										size="xs"
+										key={provider}
 										type="button"
-
-										key={provider.id}
-										onClick={() => {
-											operation.current = provider.id
-											setReconnecting(true)
-											setEndpoint(provider.endpoint)
-											setBucket(provider.bucket)
-											setRegion(provider.region)
-											setCredentialName(provider.credentialName)
-										}}
+										onClick={() => void copySetup(provider)}
 									>
-										Reconnect {provider.bucket}
+										Copy {provider === 'Cloudflare R2' ? 'R2' : 'S3'} setup
+										prompt
 									</Button>
 								))}
-								{reconnecting && (
-									<Button
-										variant="secondary"
-										size="sm"
-										type="button"
-
-										onClick={() => {
-											operation.current = crypto.randomUUID()
-											setReconnecting(false)
-											setEndpoint('')
-											setBucket('')
-											setCredentialName('')
-										}}
-									>
-										New connection
-									</Button>
-								)}
 							</div>
-						)}
-						<div
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.sm,
-							}}
-						>
-							{(
-								Object.keys(bucketSetupPrompts) as Array<
-									keyof typeof bucketSetupPrompts
-								>
-							).map((provider) => (
-								<Button
-									variant="secondary"
-									size="sm"
-									key={provider}
-									type="button"
-
-									onClick={() => void copySetup(provider)}
-								>
-									Copy {provider === 'Cloudflare R2' ? 'R2' : 'S3'} setup prompt
-								</Button>
-							))}
-						</div>
-						{copyStatus && <p role="status">{copyStatus}</p>}
-						<div css={stackCss('md')}>
-							<label>
-								R2 or S3 endpoint
+							{copyStatus && (
+								<p role="status" css={mutedCss}>
+									{copyStatus}
+								</p>
+							)}
+							{status.providers.length > 0 && (
+								<div css={inlineCss('sm', 'center')}>
+									{status.providers.map((provider) => (
+										<Button
+											variant="secondary"
+											size="xs"
+											type="button"
+											key={provider.id}
+											onClick={() => {
+												operation.current = provider.id
+												setReconnecting(true)
+												setEndpoint(provider.endpoint)
+												setBucket(provider.bucket)
+												setRegion(provider.region)
+												setCredentialName(provider.credentialName)
+											}}
+										>
+											Reconnect {provider.bucket}
+										</Button>
+									))}
+									{reconnecting && (
+										<Button
+											variant="secondary"
+											size="xs"
+											type="button"
+											onClick={() => {
+												operation.current = crypto.randomUUID()
+												setReconnecting(false)
+												setEndpoint('')
+												setBucket('')
+												setCredentialName('')
+											}}
+										>
+											New connection
+										</Button>
+									)}
+								</div>
+							)}
+							<Field label="R2 or S3 endpoint">
 								<Input
 									required
 									type="url"
@@ -401,86 +561,97 @@ export default function FileStorageSettings({
 									value={endpoint}
 									onChange={(e) => setEndpoint(e.target.value)}
 								/>
-							</label>
-							<label>
-								Bucket
-								<Input
-									required
-									value={bucket}
-									onChange={(e) => setBucket(e.target.value)}
-								/>
-							</label>
-							<label>
-								Region
-								<Input
-									required
-									value={region}
-									onChange={(e) => setRegion(e.target.value)}
-								/>
-							</label>
-							<label>
-								Workspace credential
+							</Field>
+							<div
+								css={{
+									display: 'grid',
+									gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)',
+									gap: spacing.sm,
+								}}
+							>
+								<Field label="Bucket">
+									<Input
+										required
+										value={bucket}
+										onChange={(e) => setBucket(e.target.value)}
+									/>
+								</Field>
+								<Field label="Region">
+									<Input
+										required
+										value={region}
+										onChange={(e) => setRegion(e.target.value)}
+									/>
+								</Field>
+							</div>
+							<Field
+								label="Workspace credential"
+								description={
+									<>
+										A dedicated credential with JSON accessKeyId and
+										secretAccessKey, approved for this endpoint.{' '}
+										<TextLink
+											href={`/@${orgSlug}/-/credentials/new?kind=secret`}
+											target="_blank"
+											rel="noreferrer"
+										>
+											Create credential
+										</TextLink>
+										{(credentials.isError ||
+											credentials.data?.length === 0) && (
+											<>
+												{' · '}
+												<Button
+													variant="ghost"
+													size="xs"
+													type="button"
+													onClick={() => void credentials.refetch()}
+												>
+													{credentials.isError
+														? 'Retry loading credentials'
+														: 'Refresh credentials'}
+												</Button>
+											</>
+										)}
+									</>
+								}
+							>
 								<Select
 									required
 									value={credentialName}
 									onChange={(e) => setCredentialName(e.target.value)}
 								>
-									<option value="">Select a credential</option>
+									<option value="">
+										{credentials.data?.length === 0
+											? 'No credentials yet'
+											: 'Select a credential'}
+									</option>
 									{credentials.data?.map((name) => (
 										<option key={name} value={name}>
 											{name}
 										</option>
 									))}
 								</Select>
-							</label>
-						</div>
-						<p css={{ fontSize: 12, color: colors.textMuted }}>
-							Use a dedicated credential with JSON accessKeyId and
-							secretAccessKey, approved for this endpoint.{' '}
-							<a
-								href={`/@${orgSlug}/-/credentials/new?kind=secret`}
-								target="_blank"
-								rel="noreferrer"
-							>
-								Create credential
-							</a>
-						</p>
-						{(credentials.isError || credentials.data?.length === 0) && (
-							<Button
-								variant="secondary"
-								size="sm"
-								type="button"
-								onClick={() => void credentials.refetch()}
-							>
-								{credentials.isError
-									? 'Retry loading credentials'
-									: 'Refresh credentials'}
-							</Button>
-						)}
-						<div
-							css={{
-								display: 'flex',
-								justifyContent: 'flex-end',
-								gap: spacing.sm,
-							}}
-						>
-							<Button
-								variant="secondary"
-								size="sm"
-								type="submit"
-								disabled={busy || !credentials.data?.includes(credentialName)}
-							>
-								{busy
-									? 'Checking connection…'
-									: reconnecting
-										? 'Reconnect storage'
-										: 'Connect storage'}
-							</Button>
-						</div>
+							</Field>
+							<div css={{ display: 'flex', justifyContent: 'flex-end' }}>
+								<Button
+									variant="primary"
+									size="sm"
+									type="submit"
+									disabled={busy || !credentials.data?.includes(credentialName)}
+								>
+									{busy
+										? 'Checking connection…'
+										: reconnecting
+											? 'Reconnect storage'
+											: 'Connect storage'}
+								</Button>
+							</div>
+						</section>
 					</>
 				)}
 				{error && (
-					<p role="alert" css={{ color: colors.danger }}>
+					<p role="alert" css={{ margin: 0, color: colors.danger }}>
 						{error}
 					</p>
 				)}

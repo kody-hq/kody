@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vitest'
 import type { ChatEvent, ChatRoomSummary } from '#universal/kody-chat.ts'
+import { reconcileGallery } from './media-gallery.tsx'
 import { Recording } from '../chat-recordings.tsx'
 
 vi.mock('#start/server/chat', () => ({
@@ -86,4 +87,27 @@ test('a live player has no seek or download actions until the recording is compl
 	expect(render(true, ['read', 'download'])).not.toMatch(
 		/chat-assets|Second take|Audio player/,
 	)
+})
+
+test('a live gallery ignores arrivals, prunes deleted neighbors and closes on removal of the displayed file', () => {
+	const file = (id: string) => ({
+		id,
+		name: id,
+		mediaType: 'image/png',
+		bytes: 10,
+	})
+	const first = file('first')
+	const current = file('current')
+	const next = file('next')
+	const arrived = file('arrived')
+	const items = [first, current, next].map((file) => ({ file, src: file.id }))
+	const selection = { items, index: 1 }
+	expect(reconcileGallery(selection, [first, current, next, arrived])).toBe(
+		selection,
+	)
+	expect(reconcileGallery(selection, [current, next, arrived])).toEqual({
+		items: items.slice(1),
+		index: 0,
+	})
+	expect(reconcileGallery(selection, [first, next])).toBeNull()
 })

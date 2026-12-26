@@ -18,7 +18,7 @@ outbound fetch from the platform-owned `MCP` Durable Object.
   config by
   [`tools/ci/platform-worker-config.ts`](../../tools/ci/platform-worker-config.ts).
 - HTTP is health-only: `GET /__platform/health`.
-- Build check: `npm run platform:build` (part of `npm run validate`).
+- Build check: `pnpm run platform:build` (part of `pnpm run validate`).
 - Deploys/previews: see `.github/workflows/deploy.yml` and `preview.yml`.
 - Official guide markdown deploys upload this script with origin so MCP
   `search({ entity: "guide:{id}" })` matches web `/docs` (`/guides*` permanently

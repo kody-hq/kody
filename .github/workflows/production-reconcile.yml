@@ -25,8 +25,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/pnpm-install
       # The existing @kody-ops/ci-cards integration files a Factory card for
       # failed workflows on the default branch.
       - name: Fully reconcile production resources and audit managed secrets

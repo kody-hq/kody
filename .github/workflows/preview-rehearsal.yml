@@ -88,7 +88,7 @@ jobs:
         run: |
           set -euo pipefail
           # This step runs before checkout so a bad name fails in seconds,
-          # not after npm ci.
+          # not after pnpm install.
           resolve_rehearsal_preview_name() {
             local raw="$1"
             local name
@@ -150,14 +150,11 @@ jobs:
           package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        uses: ./.github/actions/npm-ci
-        with:
-          cache-node-modules: 'true'
-          npm-cache: 'true'
+        uses: ./.github/actions/pnpm-install
 
       - name: 🌐 Install Chromium for password setup
         if: inputs.action == 'seed'
-        run: npm run test:e2e:ensure
+        run: pnpm run test:e2e:ensure
 
       - name: 📸 Snapshot (Kody JSON APIs, then D1 counts + bookmarks)
         if: inputs.action == 'snapshot'

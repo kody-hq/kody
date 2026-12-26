@@ -24,7 +24,7 @@ Run the classifier; choose `composes` vs `extends` from the diff. Roll up
 | ---------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
 | `composes` | low    | Wiring only                                                                                                       |
 | `extends`  | medium | Seeded [local proof](../control-kody/SKILL.md); [preview](../preview-manual-test/SKILL.md) only when local cannot |
-| `adds`     | high   | New map entry, `npm run primitives:check`, same proof                                                             |
+| `adds`     | high   | New map entry, `pnpm run primitives:check`, same proof                                                            |
 
 Update `primitives.yaml` for added, removed or materially reshaped primitives
 (ID, meaning or ownership roots), not ordinary summary edits. Read the touched
@@ -44,7 +44,7 @@ appends only the marker block.
 ## Failure
 
 - Mermaid nonzero: fix the diagram; no `;` in sequence notes/messages.
-  `npm run docs:check` uses the same parser.
+  `pnpm run docs:check` uses the same parser.
 - Start/end the file with `<!-- system-recap:start -->` and
   `<!-- system-recap:end -->`.
 - `gh pr edit`: `Resource not accessible by integration (updatePullRequest)`.

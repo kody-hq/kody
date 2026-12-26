@@ -40,6 +40,10 @@ VALUES
 	(${sqlString(orgId)}, ${sqlString(memberId)}, 'member', ${sqlString(now)});
 INSERT INTO teams (id, org_id, slug, name, created_at, updated_at)
 VALUES (${sqlString(teamId)}, ${sqlString(orgId)}, 'writers', 'Writers', ${sqlString(now)}, ${sqlString(now)});
+INSERT INTO profiles (id, org_id, acting_user_id, parent_profile_id, name, depth, created_by_user_id, created_at, updated_at)
+VALUES
+	('profile-parent-${runId}', ${sqlString(orgId)}, ${sqlString(ownerId)}, NULL, 'Automation', 1, ${sqlString(ownerId)}, ${sqlString(now)}, ${sqlString(now)}),
+	('profile-child-${runId}', ${sqlString(orgId)}, ${sqlString(ownerId)}, 'profile-parent-${runId}', 'Release', 2, ${sqlString(ownerId)}, ${sqlString(now)}, ${sqlString(now)});
 INSERT INTO saved_packages (
 	id, user_id, name, kody_id, description, tags_json, search_text,
 	source_id, has_app, hidden, is_private
@@ -103,6 +107,19 @@ INSERT INTO saved_packages (
 		teamRow.getByRole('combobox', { name: 'Access for Writers' }),
 	).toHaveValue('contribute')
 
+	const addProfile = page.getByTestId('package-collaborators-add-profile')
+	const addProfileButton = addProfile.getByRole('button', {
+		name: 'Add profile',
+	})
+	await expect(addProfileButton).toBeDisabled()
+	const parentOption = addProfile.getByRole('treeitem', { name: 'Automation' })
+	await parentOption.click()
+	await addProfileButton.click()
+	await expect(status).toContainText('Added profile Automation.')
+	await parentOption.getByRole('treeitem', { name: 'Release' }).click()
+	await addProfileButton.click()
+	await expect(status).toContainText('Added profile Release.')
+
 	await expect(page.getByTestId('package-collaborators-invite')).toHaveCount(0)
 	await expect(
 		page.getByTestId('package-collaborators-team-callout'),
@@ -111,7 +128,7 @@ INSERT INTO saved_packages (
 	await memberRow.getByRole('button', { name: 'Remove' }).click()
 	await memberRow.getByRole('button', { name: 'Confirm remove' }).click()
 	await expect(memberRow).toHaveCount(0)
-	await expect(rows).toHaveCount(1)
+	await expect(rows).toHaveCount(3)
 	await expect(
 		addMember.getByRole('combobox', { name: 'Member', exact: true }),
 	).toContainText(`@${member.username}`)

@@ -59,7 +59,7 @@ export function resolveAppPageCacheControl(input: {
 	/** Only successful documents are shared; a 404 or 401 must not outlive its cause. */
 	status?: number
 	/**
-	 * `npm run dev`: the browser serves Vite's post-HMR `location.reload()` from
+	 * `pnpm run dev`: the browser serves Vite's post-HMR `location.reload()` from
 	 * its HTTP cache when the document is `public, max-age=60`, so an edit
 	 * never shows. Nothing shares anonymous HTML locally anyway.
 	 */

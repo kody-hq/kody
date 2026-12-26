@@ -19,7 +19,10 @@ import {
 	isEntitlementLimitError,
 } from './entitlements/errors.ts'
 import { isIntegrationTokenRefreshCallerMessage } from './integrations/token-refresh-caller-error.ts'
-import { isMcpCallerError } from './errors/caller-error.ts'
+import {
+	isMcpCallerError,
+	isMcpCallerErrorName,
+} from './errors/caller-error.ts'
 import {
 	isArtifactsGitTransientErrorMessage,
 	isArtifactsGitTransientRemapError,
@@ -30,6 +33,10 @@ import {
 	isArtifactsRepoLookupTimeoutMessage,
 	isSourceRecoveryOpaqueInternalErrorMessage,
 } from './repo/source-retry-messages.ts'
+import {
+	isFirstInboundStorageDeferral,
+	isRetryableInboundStorageError,
+} from './email/inbound-storage-retry.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
 export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -405,8 +412,9 @@ function isMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 		return true
 	}
 	return (
-		event.exception?.values?.some((value) => value.type === 'McpCallerError') ??
-		false
+		event.exception?.values?.some((value) =>
+			isMcpCallerErrorName(value.type),
+		) ?? false
 	)
 }
 
@@ -1050,6 +1058,12 @@ export function filterSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	const orgHostError = findOrgHostError(hint?.originalException)
 	if (orgHostError) {
 		return sanitizeOrgHostSentryEvent(event, orgHostError)
+	}
+	// Before the platform-blip filters: they would also drop a repeated inbound
+	// storage failure whose cause is a platform error.
+	if (isFirstInboundStorageDeferral(hint?.originalException)) return null
+	if (isRetryableInboundStorageError(hint?.originalException)) {
+		return redactKodyCredentialsInSentryEvent(event)
 	}
 	// Marker first: primary mechanism for user-authored failures.
 	if (filterUserCodeErrorSentryEvent(event, hint) === null) return null

@@ -1,6 +1,6 @@
 /**
  * Parse fenced mermaid in docs, skills, and `--stdin` recap blocks the way
- * GitHub does, so invalid diagrams fail in `npm run validate` instead of as
+ * GitHub does, so invalid diagrams fail in `pnpm run validate` instead of as
  * "Unable to render rich display" on the PR.
  *
  * Usage:

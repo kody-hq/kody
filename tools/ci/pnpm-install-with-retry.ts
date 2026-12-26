@@ -1,19 +1,19 @@
 import { spawn } from 'node:child_process'
-import { isExecutedDirectly, resolveNpmCommand } from '../node-runtime.ts'
-import { isRetryableNpmInstallFailure } from './retry-classifiers.ts'
+import { isExecutedDirectly, resolvePnpmCommand } from '../node-runtime.ts'
+import { isRetryablePnpmInstallFailure } from './retry-classifiers.ts'
 
-export const npmCiRetryMaxAttempts = 3
-export const npmCiRetryBaseDelayMs = 5_000
+export const pnpmInstallRetryMaxAttempts = 3
+export const pnpmInstallRetryBaseDelayMs = 5_000
 
-export type NpmCiAttemptResult = {
+export type PnpmInstallAttemptResult = {
 	status: number
 	output: string
 }
 
-export type NpmCiRun = (
+export type PnpmInstallRun = (
 	extraArgs: ReadonlyArray<string>,
 	env?: NodeJS.ProcessEnv,
-) => NpmCiAttemptResult | Promise<NpmCiAttemptResult>
+) => PnpmInstallAttemptResult | Promise<PnpmInstallAttemptResult>
 
 function sleep(ms: number) {
 	return new Promise<void>((resolve) => {
@@ -22,40 +22,44 @@ function sleep(ms: number) {
 }
 
 /**
- * Stream npm ci while keeping the last pipe chunks so a retry decision can
+ * Stream pnpm install while keeping the last pipe chunks so a retry decision can
  * read `ECONNRESET` after the child closes. Node built-ins only: setup-validate
  * runs this before `node_modules` exists.
  */
 /**
- * `npm.cmd` on Windows needs a shell; Unix `npm` does not. Kept as a pure
- * helper so tests can lock the platform branch without spawning npm.
+ * `pnpm` on Windows may be a `.cmd` shim, which needs a shell; Unix `pnpm` does not. Kept as a pure
+ * helper so tests can lock the platform branch without spawning pnpm.
  */
-export function spawnNpmCiShellOption(
+export function spawnPnpmInstallShellOption(
 	platform: NodeJS.Platform = process.platform,
 ) {
 	return platform === 'win32'
 }
 
-export function spawnNpmCi(
+export function spawnPnpmInstall(
 	extraArgs: ReadonlyArray<string> = [],
 	env?: NodeJS.ProcessEnv,
 	forwardTo: {
 		stdout?: NodeJS.WritableStream
 		stderr?: NodeJS.WritableStream
 	} = {},
-): Promise<NpmCiAttemptResult> {
+): Promise<PnpmInstallAttemptResult> {
 	const stdout = forwardTo.stdout ?? process.stdout
 	const stderr = forwardTo.stderr ?? process.stderr
 	return new Promise((resolve) => {
 		const chunks: Array<string> = []
-		const child = spawn(resolveNpmCommand(), ['ci', ...extraArgs], {
-			env,
-			stdio: ['inherit', 'pipe', 'pipe'],
-			// Node refuses to spawn `npm.cmd` without a shell on Windows. With
-			// shell enabled, only pass trusted fixed args (CI passes none or
-			// `--prefer-online`); an argv array is not a shell-safety boundary.
-			shell: spawnNpmCiShellOption(),
-		})
+		const child = spawn(
+			resolvePnpmCommand(),
+			['install', '--frozen-lockfile', ...extraArgs],
+			{
+				env,
+				stdio: ['inherit', 'pipe', 'pipe'],
+				// Node refuses to spawn a `pnpm.cmd` shim without a shell on Windows. With
+				// shell enabled, only pass trusted fixed args (CI passes none or
+				// `--prefer-online`); an argv array is not a shell-safety boundary.
+				shell: spawnPnpmInstallShellOption(),
+			},
+		)
 		function forward(
 			stream: NodeJS.ReadableStream | null,
 			dest: NodeJS.WritableStream,
@@ -70,7 +74,7 @@ export function spawnNpmCi(
 		forward(child.stdout, stdout)
 		forward(child.stderr, stderr)
 		let settled = false
-		function finish(result: NpmCiAttemptResult) {
+		function finish(result: PnpmInstallAttemptResult) {
 			if (settled) return
 			settled = true
 			resolve(result)
@@ -90,22 +94,22 @@ export function spawnNpmCi(
 	})
 }
 
-export async function runNpmCiWithRetry(
+export async function runPnpmInstallWithRetry(
 	input: {
 		extraArgs?: ReadonlyArray<string>
 		env?: NodeJS.ProcessEnv
 		maxAttempts?: number
 		baseDelayMs?: number
 		sleep?: (ms: number) => Promise<void>
-		run?: NpmCiRun
+		run?: PnpmInstallRun
 		log?: (line: string) => void
 	} = {},
 ) {
 	const extraArgs = input.extraArgs ?? []
-	const maxAttempts = input.maxAttempts ?? npmCiRetryMaxAttempts
-	const baseDelayMs = input.baseDelayMs ?? npmCiRetryBaseDelayMs
+	const maxAttempts = input.maxAttempts ?? pnpmInstallRetryMaxAttempts
+	const baseDelayMs = input.baseDelayMs ?? pnpmInstallRetryBaseDelayMs
 	const wait = input.sleep ?? sleep
-	const run = input.run ?? spawnNpmCi
+	const run = input.run ?? spawnPnpmInstall
 	const log =
 		input.log ??
 		((line) => {
@@ -115,12 +119,12 @@ export async function runNpmCiWithRetry(
 	let last = await run(extraArgs, input.env)
 	for (let attempt = 1; attempt < maxAttempts; attempt += 1) {
 		if (last.status === 0) return last
-		if (!isRetryableNpmInstallFailure(last.output)) {
+		if (!isRetryablePnpmInstallFailure(last.output)) {
 			return last
 		}
 		const delayMs = baseDelayMs * 2 ** (attempt - 1)
 		log(
-			`::warning::npm ci hit a transient registry network error; retrying (attempt ${String(attempt + 1)}/${String(maxAttempts)}) in ${String(delayMs / 1000)}s.`,
+			`::warning::pnpm install hit a transient registry network error; retrying (attempt ${String(attempt + 1)}/${String(maxAttempts)}) in ${String(delayMs / 1000)}s.`,
 		)
 		await wait(delayMs)
 		last = await run(extraArgs, input.env)
@@ -130,7 +134,7 @@ export async function runNpmCiWithRetry(
 
 export async function main(args = process.argv.slice(2)) {
 	const extraArgs = args[0] === '--' ? args.slice(1) : args
-	const result = await runNpmCiWithRetry({ extraArgs })
+	const result = await runPnpmInstallWithRetry({ extraArgs })
 	process.exitCode = result.status === 0 ? 0 : result.status
 }
 

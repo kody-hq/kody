@@ -24,6 +24,7 @@ function checkSkew(input: {
 	checkFailure?: boolean
 	deployed?: string
 	available?: boolean
+	prePnpm?: boolean
 }) {
 	const tmp = mkdtempSync(join(tmpdir(), 'worker-skew-workflow-'))
 	const output = join(tmp, 'output')
@@ -43,17 +44,25 @@ function checkSkew(input: {
 				CHECK_FAILURE: String(input.checkFailure ?? false),
 				DEPLOYED: input.deployed ?? '',
 				AVAILABLE: String(input.available ?? true),
+				PRE_PNPM: String(input.prePnpm ?? false),
 			},
 			input: `
 unset KODY_DEV_RUNTIME_BUILD
 git() {
   case "$1 $2" in
-    "worktree add") mkdir -p "$4"; printf '%s' "$5" > "$4/sha" ;;
+    "worktree add") mkdir -p "$4"; printf '%s' "$5" > "$4/sha"; [[ "$PRE_PNPM" == true ]] || : > "$4/pnpm-lock.yaml" ;;
     "worktree remove") rm "$4/sha" ;;
     "-C "*) [[ "$3 $4" == "rev-parse HEAD^{tree}" ]] && cat "$2/sha" ;;
     "cat-file -e") [[ "$AVAILABLE" == true ]] ;;
     *) return 3 ;;
   esac
+}
+pnpm() {
+  [[ "$*" == "install --frozen-lockfile --prefer-offline" ]] || return 3
+  if [[ "$INSTALL_FAILURE" == true ]]; then
+    echo "ERR_PNPM_FETCH_503 Service Unavailable" >&2
+    return 1
+  fi
 }
 npm() {
   [[ "$*" == "ci --prefer-offline" ]] || return 3
@@ -146,10 +155,16 @@ test.each(['wrangler-unresolved', 'vite-unresolved'] as const)(
 	},
 )
 
+test('installs a base from before the pnpm migration with npm', () => {
+	const result = checkSkew({ prePnpm: true })
+	expect(result.status).toBe(0)
+	expect(result.stdout).toContain(`compare against ${base}`)
+})
+
 test('fails without fallback when the base install fails', () => {
 	const result = checkSkew({ installFailure: true, deployed: live })
 	expect(result.status).toBe(1)
-	expect(result.stderr).toContain('npm error E503 Service Unavailable')
+	expect(result.stderr).toContain('ERR_PNPM_FETCH_503 Service Unavailable')
 	expect(result.stderr).not.toContain('read production health')
 	expect(result.stdout).not.toContain('build ')
 })

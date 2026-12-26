@@ -60,7 +60,7 @@ async function cleanupSystemInboundDurability(input: {
 		})
 		await deleteEmptySystemEmailThreads({
 			db: input.env.APP_DB,
-			before: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(),
+			now: new Date(),
 			limit: 20,
 		})
 	} catch (error) {

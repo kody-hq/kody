@@ -11,12 +11,12 @@ Whether and where to add a test: [Writing tests](./writing-tests.md).
 Choose the lightest flavor that can falsify the behavior. Filename suffixes pick
 the Vitest project (`vitest.config.ts`):
 
-| Flavor / command                                                                    | Use when                                                                                                                                                                                                                                                                                                        | Avoid when                                                                                                                                 |
-| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `*.node.test.ts` (`npm run test:node` / node-unit; also in `npm run test`)          | Pure server logic, pure functions, handlers/services that can run against an in-memory `node:sqlite` D1 facade (`createD1FromSqlite` in `packages/worker/src/test-support/`), or code that is correctly covered by spies/stubs (for example `vi.spyOn` on `recordUsage`). Fast feedback; no Workers runtime.    | The assertion needs real Cloudflare bindings (`env.APP_DB`, KV, DO, R2) or Workers-only APIs that the node stubs do not honestly exercise. |
-| `*.workers.test.ts` (`npm run test:workers` / workers-unit; also in `npm run test`) | The behavior depends on real local bindings from `cloudflare:workers` / the Vitest Workers pool (D1 schema + queries, KV reads/writes, DO stubs as configured). Prefer shared explicit-import factories from `packages/worker/src/test-support/` and domain `test-schema.ts` helpers over copy-pasted seed SQL. | The file never reads `env` / bindings and only tests pure registry or string logic; use `*.node.test.ts` for those.                        |
-| `*.mcp-e2e.test.ts` (`npm run test:mcp`)                                            | A tiny smoke suite for the real MCP HTTP transport, OAuth, and package-app session wiring.                                                                                                                                                                                                                      | Capability-by-capability coverage that does not need that transport; put those beside the implementation as node or workers tests.         |
-| Playwright (`npm run test:e2e:run`)                                                 | A very small number of user-critical happy-path journeys through the worker + client. See [end-to-end testing](./end-to-end-testing.md).                                                                                                                                                                        | Edge cases, copy pinning, or anything a faster unit/integration test can cover.                                                            |
+| Flavor / command                                                                      | Use when                                                                                                                                                                                                                                                                                                        | Avoid when                                                                                                                                 |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `*.node.test.ts` (`pnpm run test:node` / node-unit; also in `pnpm run test`)          | Pure server logic, pure functions, handlers/services that can run against an in-memory `node:sqlite` D1 facade (`createD1FromSqlite` in `packages/worker/src/test-support/`), or code that is correctly covered by spies/stubs (for example `vi.spyOn` on `recordUsage`). Fast feedback; no Workers runtime.    | The assertion needs real Cloudflare bindings (`env.APP_DB`, KV, DO, R2) or Workers-only APIs that the node stubs do not honestly exercise. |
+| `*.workers.test.ts` (`pnpm run test:workers` / workers-unit; also in `pnpm run test`) | The behavior depends on real local bindings from `cloudflare:workers` / the Vitest Workers pool (D1 schema + queries, KV reads/writes, DO stubs as configured). Prefer shared explicit-import factories from `packages/worker/src/test-support/` and domain `test-schema.ts` helpers over copy-pasted seed SQL. | The file never reads `env` / bindings and only tests pure registry or string logic; use `*.node.test.ts` for those.                        |
+| `*.mcp-e2e.test.ts` (`pnpm run test:mcp`)                                             | A tiny smoke suite for the real MCP HTTP transport, OAuth, and package-app session wiring.                                                                                                                                                                                                                      | Capability-by-capability coverage that does not need that transport; put those beside the implementation as node or workers tests.         |
+| Playwright (`pnpm run test:e2e:run`)                                                  | A very small number of user-critical happy-path journeys through the worker + client. See [end-to-end testing](./end-to-end-testing.md).                                                                                                                                                                        | Edge cases, copy pinning, or anything a faster unit/integration test can cover.                                                            |
 
 **Usage metering example** (lifted from
 [usage metering](./architecture/usage-metering.md)): in `*.node.test.ts`, spy on
@@ -34,15 +34,15 @@ factories explicitly inside each test (or a per-test factory). Do not introduce
 
 Vitest project configs live at the repo root and are listed in
 `vitest.config.ts`. Nx targets in `packages/worker/project.json` run
-`vitest run` with the repo root as the working directory. `npm run test`,
-`npm run test:node`, and `npm run test:workers` call those targets through
+`vitest run` with the repo root as the working directory. `pnpm run test`,
+`pnpm run test:node`, and `pnpm run test:workers` call those targets through
 `tools/run-nx.ts`. A focused run uses that same directory, the project that
 matches the filename suffix, and a repo-relative path:
 
 ```sh
-npx vitest run --project 'node-unit*' packages/worker/universal/compute-overage.node.test.ts
-npx vitest run --project 'workers-unit*' packages/worker/src/billing/credit-wallet.workers.test.ts
-npx vitest run --project mcp-e2e packages/worker/src/mcp/mcp-server.mcp-e2e.test.ts
+pnpm exec vitest run --project 'node-unit*' packages/worker/universal/compute-overage.node.test.ts
+pnpm exec vitest run --project 'workers-unit*' packages/worker/src/billing/credit-wallet.workers.test.ts
+pnpm exec vitest run --project mcp-e2e packages/worker/src/mcp/mcp-server.mcp-e2e.test.ts
 ```
 
 | Suffix              | `--project`       |
@@ -63,27 +63,27 @@ The path in that message is the current directory joined with
 `vitest.node.config.ts`. The config files are at the repo root. Re-run from the
 repo root with the repo-relative path above. The same `--project` names cover
 other packages that share the root projects, for example
-`npx vitest run --project 'node-unit*' packages/api-worker`.
+`pnpm exec vitest run --project 'node-unit*' packages/api-worker`.
 
 ## Suite mechanics
 
 - Run the CLI integrations backed by real local Workers with
-  `npm run build -w @kodycodes/dev-runtime` followed by
-  `npm run test:cli-runtime`. The Linux CLI job builds and tests the runtime
+  `pnpm --filter @kodycodes/dev-runtime run build` followed by
+  `pnpm run test:cli-runtime`. The Linux CLI job builds and tests the runtime
   before these integrations when the change affects it. Each test file starts
   its own Workers and bundler, so at most two files run together to limit memory
   use. A missing runtime fails the suite.
 
-- Run full server/unit suites with `npm test`. The runner splits the available
+- Run full server/unit suites with `pnpm test`. The runner splits the available
   CPU worker slots between Node and Workers Vitest processes and merges their
   blob reports. `tools/unit-test-shard-weights.json` records measured test-body
   seconds (all Workers files and Node files taking at least 1.5s in the sample);
   collection estimates and a deterministic fallback cover unlisted files. Use
-  `npm test -- --skip-nx-cache --json-report=.tmp/unit-test-results.json` for an
+  `pnpm test --skip-nx-cache --json-report=.tmp/unit-test-results.json` for an
   uncached run with a merged test inventory. For one Vitest file, use the
   repo-root command in [Running one file](#running-one-file), which selects the
   Node, Workers, or MCP E2E projects from the filename suffix. Playwright specs
-  stay on `npm run test:e2e:run`.
+  stay on `pnpm run test:e2e:run`.
 - Node unit files run in isolated threads unless their source uses process
   control or subprocess APIs, which select isolated forks.
 - Workers unit files load the real Worker by default. Only reviewed files in
@@ -106,7 +106,7 @@ other packages that share the root projects, for example
     in a file does not fail the default budget; workers-unit alone uses 40s
     everywhere (CI, validate, local) so one budget covers load-induced stretch
     and cached results use the same budget CI enforces. Full and sharded Workers
-    runs have separate Nx cache keys. Full `npm run validate` sets
+    runs have separate Nx cache keys. Full `pnpm run validate` sets
     `KODY_VALIDATE_LOAD=1` on `test:workers`, which only lowers `maxWorkers` to
     2; node-unit keeps the shared 20s budget. That flag does not loosen
     production startup CPU budgets. On a machine with at most 8 cores, or under

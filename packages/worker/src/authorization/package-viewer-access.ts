@@ -1,3 +1,4 @@
+import { retryAuthorizationRead } from '#worker/authorization/d1-read-retry.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -316,10 +317,13 @@ export async function packageAppSessionCredentialIsLive(input: {
 }) {
 	const { credential } = input
 	if (credential.kind !== 'api-token' || !credential.id) return true
-	const record = await getApiTokenRecord({
-		db: input.env.APP_DB,
-		userId: input.stableUserId,
-		tokenId: credential.id,
-	})
+	const tokenId = credential.id
+	const record = await retryAuthorizationRead(() =>
+		getApiTokenRecord({
+			db: input.env.APP_DB,
+			userId: input.stableUserId,
+			tokenId,
+		}),
+	)
 	return record !== null && getApiTokenStatus(record) === 'active'
 }
