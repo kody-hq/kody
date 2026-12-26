@@ -32,6 +32,11 @@ export function navigateAfterAccountChange(
 	window.location.assign(location)
 }
 
+export function reloadIfAccountChanged(error: Error) {
+	if (error.message.startsWith('Your browser account changed'))
+		window.location.reload()
+}
+
 let lastAnnouncedSwitch: string | null = null
 
 export function announceAccountSwitch(event: string | null) {

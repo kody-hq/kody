@@ -3,7 +3,10 @@ import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
-import { navigateAfterAccountChange } from '../account-change.ts'
+import {
+	navigateAfterAccountChange,
+	reloadIfAccountChanged,
+} from '../account-change.ts'
 import { AuthLayout } from '../components/auth-layout.tsx'
 import { Button } from '../components/button.tsx'
 import { NativeAuth } from '../components/native-auth.tsx'
@@ -65,6 +68,7 @@ function ConfirmAccountLink({
 	const change = useMutation({
 		mutationFn: () => activate({ data: choice }),
 		onSuccess: () => navigateAfterAccountChange(destination()),
+		onError: reloadIfAccountChanged,
 	})
 	const canChoose = hydrated && !change.isPending
 	const keepLabel = `Keep using @${currentUsername}`

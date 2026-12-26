@@ -22,6 +22,14 @@ import {
 	type Page,
 } from './playwright-utils.ts'
 
+function serverFunctionId(url: string) {
+	const { pathname } = new URL(url)
+	const prefix = '/_serverFn/'
+	return pathname.startsWith(prefix)
+		? Buffer.from(pathname.slice(prefix.length), 'base64url').toString()
+		: ''
+}
+
 // The e2e server uses inline package mounts. Give this workspace the hosted
 // links and wrapper responses it would get with a separate app domain. Worker
 // tests cover issuing and exchanging the real single-use handoff.
@@ -38,11 +46,7 @@ async function hostedApps(page: Page, username: string) {
 		createdAt: '2026-01-01',
 	}))
 	await page.route('**/_serverFn/**', async (route) => {
-		const { pathname } = new URL(route.request().url())
-		const id = Buffer.from(
-			pathname.slice('/_serverFn/'.length),
-			'base64url',
-		).toString()
+		const id = serverFunctionId(route.request().url())
 		const shortcuts =
 			id.includes('loadWorkspaceLibrary') &&
 			route.request().url().includes('packageSlugs')
@@ -311,16 +315,10 @@ async function pauseHydration(page: Page) {
 	return hydration
 }
 
-test('an outside link leaves apps open until the user confirms an account switch', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	test.setTimeout(90_000)
-	const id = randomUUID().slice(0, 8)
-	const saved = await seedE2eUser({ username: 'workprojectsanddocuments' + id })
-	const active = await seedE2eUser({ username: 'work-' + id })
-	await login({ ...saved, mode: 'login' })
+async function addAccountForLink(
+	page: Page,
+	active: { email: string; password: string; username: string },
+) {
 	await page.setViewportSize({ width: 1440, height: 900 })
 	await page.goto('/account')
 	await openAddAccount(page)
@@ -331,26 +329,89 @@ test('an outside link leaves apps open until the user confirms an account switch
 		active.username,
 	)
 	await waitForClientHydration(page)
+}
+
+async function followAccountLink(
+	other: Page,
+	origin: string,
+	username: string,
+) {
+	const outside = 'https://mail.example.test/inbox'
+	await other.route(
+		outside,
+		(route) =>
+			route.fulfill({
+				contentType: 'text/html',
+				body: `<a href="${origin}/account?authuser=${username}&amp;keep=1#details">Account link</a>`,
+			}),
+		{ times: 1 },
+	)
+	await other.goto(outside)
+	await other.getByRole('link', { name: 'Account link' }).click()
+	return other.getByRole('button', { name: `Switch to @${username}` })
+}
+
+test('an account confirmation from an earlier sign-in reloads without repeating the switch', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const id = randomUUID().slice(0, 8)
+	const saved = await seedE2eUser({ username: 'link-saved-' + id })
+	const active = await seedE2eUser({ username: 'link-active-' + id })
+	await login({ ...saved, mode: 'login' })
+	await addAccountForLink(page, active)
+	const other = await page.context().newPage()
+	try {
+		const change = await followAccountLink(
+			other,
+			new URL(page.url()).origin,
+			saved.username,
+		)
+		await expect(change).toBeEnabled()
+		// A fresh sign-in for the same person passes the document identity check
+		// but leaves this confirmation tied to their previous visit.
+		await login({ ...active, mode: 'login' })
+		let switches = 0
+		other.on('request', (request) => {
+			if (
+				request.method() === 'POST' &&
+				serverFunctionId(request.url()).includes('switchAccount')
+			)
+				switches++
+		})
+		await change.click()
+		await expect(other).toHaveURL(/\/account\?keep=1#details$/)
+		await waitForClientHydration(other)
+		await expect(other.getByTestId('account-username')).toContainText(
+			active.username,
+		)
+		expect(switches).toBe(1)
+	} finally {
+		await other.close()
+	}
+})
+
+test('an outside link leaves apps open until the user confirms an account switch', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(90_000)
+	const id = randomUUID().slice(0, 8)
+	const saved = await seedE2eUser({ username: 'workprojectsanddocuments' + id })
+	const active = await seedE2eUser({ username: 'work-' + id })
+	await login({ ...saved, mode: 'login' })
+	await addAccountForLink(page, active)
 	const frames = await openActiveAndHiddenApps(page, active.username)
 	const other = await page.context().newPage()
-	const outside = 'https://mail.example.test/inbox'
 	const origin = new URL(page.url()).origin
 	const hydration = await pauseHydration(other)
 	const keepName = `Keep using @${active.username}`
 	try {
-		await other.route(outside, (route) =>
-			route.fulfill({
-				contentType: 'text/html',
-				body: `<a href="${origin}/account?authuser=${saved.username}&amp;keep=1#details">Account link</a>`,
-			}),
-		)
 		for (const confirm of [false, true]) {
 			if (confirm) await other.setViewportSize({ width: 340, height: 780 })
-			await other.goto(outside)
-			await other.getByRole('link', { name: 'Account link' }).click()
-			const change = other.getByRole('button', {
-				name: `Switch to @${saved.username}`,
-			})
+			const change = await followAccountLink(other, origin, saved.username)
 			const keep = other.getByRole('link', { name: keepName })
 			if (!confirm) {
 				await expect(change).toBeDisabled()
