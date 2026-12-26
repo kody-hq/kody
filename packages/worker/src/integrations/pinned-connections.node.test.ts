@@ -78,6 +78,7 @@ type Person = (typeof people)[number]
 const fixtureTokens = {
 	access_token: 'fixture-access-token',
 	refresh_token: 'fixture-refresh-token',
+	scope: 'read:user',
 	token_type: 'bearer',
 }
 
@@ -214,6 +215,7 @@ async function setup() {
 		username: Person,
 		org: { id: OwnerId; slug: string },
 		role: OrgRole | null = 'member',
+		fetchImpl: typeof fetch = async () => new Response(null, { status: 200 }),
 	) => {
 		const ctx = as(username, org, role)
 		const target = await resolvePinnedConnectTarget({
@@ -224,6 +226,7 @@ async function setup() {
 		})
 		if (!target.ok) return target
 		return savePinnedConnection({
+			fetchImpl,
 			env,
 			request: ctx.callerContext.request!,
 			target,
@@ -274,7 +277,7 @@ test('a member connects through the org app and owns the credential in that org'
 
 	const row = await t.db
 		.prepare(
-			`SELECT user_id, app_owner_id, app_slug, connected_by_user_id FROM user_integrations WHERE id = ?`,
+			`SELECT user_id, app_owner_id, app_slug, connected_by_user_id, granted_scopes_json, granted_scopes_source FROM user_integrations WHERE id = ?`,
 		)
 		.bind(saved.credentialId)
 		.first()
@@ -283,6 +286,8 @@ test('a member connects through the org app and owns the credential in that org'
 		app_owner_id: t.orgs.acme.id,
 		app_slug: 'github',
 		connected_by_user_id: t.ids.ann,
+		granted_scopes_json: '["read:user"]',
+		granted_scopes_source: 'token-response',
 	})
 	expect(await loadPinnedOrgId(t.db, annHome, saved.credentialId)).toBeNull()
 	// The org's client secret is never copied into the member's org.
@@ -305,6 +310,74 @@ test('a member connects through the org app and owns the credential in that org'
 	// Reconnecting refreshes the same connection.
 	const again = await t.connect('ann', t.orgs.acme)
 	expect(again).toMatchObject({ ok: true, credentialId: saved.credentialId })
+})
+
+test('a member sign-in cannot assign a creator grant to a replacement connection', async () => {
+	const t = await setup()
+	const batch = t.db.batch.bind(t.db)
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		const result = await batch(statements)
+		await t.db
+			.prepare("UPDATE user_integrations SET id='replacement' WHERE user_id=?")
+			.bind(t.orgs.acme.id)
+			.run()
+		return result
+	})
+	await expect(t.connect('ann', t.orgs.acme)).rejects.toThrow(
+		/connection changed/,
+	)
+	expect(await t.audits('credential.created')).toEqual([])
+	expect(
+		await t.db
+			.prepare("SELECT id FROM grants WHERE resource_id='replacement'")
+			.first(),
+	).toBeNull()
+})
+
+test('a pinned reconnect preserves a failed post-commit lookup as its cause', async () => {
+	const t = await setup()
+	expect(await t.connect('ann', t.orgs.acme)).toMatchObject({ ok: true })
+	const cause = new Error('fixture connection read interrupted')
+	const batch = t.db.batch.bind(t.db)
+	const prepare = t.db.prepare.bind(t.db)
+	let committed = false
+	vi.spyOn(t.db, 'batch').mockImplementationOnce(async (statements) => {
+		const results = await batch(statements)
+		committed = true
+		return results
+	})
+	vi.spyOn(t.db, 'prepare').mockImplementation((query) => {
+		if (committed && query.includes('i.id AS connection_id')) throw cause
+		return prepare(query)
+	})
+	await expect(t.connect('ann', t.orgs.acme)).rejects.toThrow(cause)
+})
+
+test('member sign-in uses the same provider grant observation as a regular connection', async () => {
+	const t = await setup()
+	const fetchImpl = vi.fn(
+		async () =>
+			new Response(null, {
+				headers: { 'X-OAuth-Scopes': 'repo, gist' },
+			}),
+	)
+	const saved = await t.connect('ann', t.orgs.acme, 'member', fetchImpl)
+	if (!saved.ok) throw new Error(saved.error)
+	expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+		'https://api.github.com/user',
+		expect.objectContaining({ method: 'GET', redirect: 'manual' }),
+	)
+	expect(
+		await t.db
+			.prepare(
+				'SELECT granted_scopes_json, granted_scopes_source FROM user_integrations WHERE id = ?',
+			)
+			.bind(saved.credentialId)
+			.first(),
+	).toEqual({
+		granted_scopes_json: '["gist","repo"]',
+		granted_scopes_source: 'github-x-oauth-scopes',
+	})
 })
 
 test('reconnect repairs a missing creator grant without restoring a revoked grant', async () => {
@@ -563,7 +636,7 @@ test('a binding that ends mid-connect leaves no connection behind', async () => 
 			allowedHosts: ['api.github.com'],
 			tokenRecord: fixtureTokens,
 		}),
-	).rejects.toThrow()
+	).rejects.toThrow('no longer belongs to this organization')
 	const remaining = await t.db
 		.prepare(`SELECT COUNT(*) AS n FROM user_integrations WHERE user_id = ?`)
 		.bind(t.orgs.acme.id)
@@ -909,7 +982,7 @@ test('placeholders, credential(), createAuthenticatedFetch and refresh resolve i
 		// Ann's own runs anywhere but the pinned org.
 		await expect(
 			resolve(use, t.orgs.other, t.as('ann', t.orgs.other, 'member')),
-		).rejects.toThrow()
+		).rejects.toThrow(Error)
 		const atHome = await resolve(
 			use,
 			annHome,

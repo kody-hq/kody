@@ -7,6 +7,7 @@
  * an opaque session id plus the user-facing code and verification URI.
  */
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import type { IntegrationConnectTarget } from './repo.ts'
 import {
 	pickAuthorizeScopeHost,
 	resolveAuthorizeRequestScopes,
@@ -80,6 +81,8 @@ export type DeviceCompletionReceipt = {
 
 export type DevicePendingSession = {
 	userId: string
+	/** Captured at start. Never select a replacement account on a later poll. */
+	connectTarget?: IntegrationConnectTarget | null
 	deviceCode: string
 	intervalSeconds: number
 	expiresAtMs: number
@@ -201,12 +204,10 @@ export function assertSafeTokenUrl(url: string): string | null {
 	return assertSecureCredentialUrl(url, 'Token URL')
 }
 
+// A Worker predating transactional sign-ins must never see an approved
+// payload and persist it a second time after a rollback.
 function deviceSessionKvKey(userId: string, sessionId: string) {
-	return `integration-device-session:${userId}:${sessionId}`
-}
-
-function deviceSessionSecretContext(userId: string, sessionId: string) {
-	return `integration-device-session:${userId}:${sessionId}`
+	return `integration-device-session-v2:${userId}:${sessionId}`
 }
 
 function randomOpaqueId() {
@@ -289,7 +290,7 @@ export async function storeDevicePendingSession(input: {
 	const sealed = await sealPlatformSecret(
 		input.env,
 		'integration-device-session',
-		deviceSessionSecretContext(input.session.userId, input.sessionId),
+		deviceSessionKvKey(input.session.userId, input.sessionId),
 		JSON.stringify(input.session),
 	)
 	await input.env.OAUTH_KV.put(
@@ -305,9 +306,17 @@ export async function loadDevicePendingSession(input: {
 	sessionId: string
 }): Promise<DevicePendingSession | null> {
 	if (!input.env.OAUTH_KV) return null
-	const stored = await input.env.OAUTH_KV.get(
-		deviceSessionKvKey(input.userId, input.sessionId),
-	)
+	let key = deviceSessionKvKey(input.userId, input.sessionId)
+	let stored = await input.env.OAUTH_KV.get(key)
+	const legacy = !stored
+	if (!stored) {
+		// A completed legacy receipt may still be replayed. Never upgrade
+		// a pending authorization that lacks the transaction's snapshot.
+		// Remove when: the last old-key writer has been retired for an hour
+		// and a rollback to that version is no longer supported.
+		key = `integration-device-session:${input.userId}:${input.sessionId}`
+		stored = await input.env.OAUTH_KV.get(key)
+	}
 	if (!stored) return null
 	let raw: unknown
 	try {
@@ -316,7 +325,7 @@ export async function loadDevicePendingSession(input: {
 			await openPlatformSecret(
 				input.env,
 				'integration-device-session',
-				deviceSessionSecretContext(input.userId, input.sessionId),
+				key,
 				stored,
 			),
 		)
@@ -326,7 +335,8 @@ export async function loadDevicePendingSession(input: {
 	}
 	if (!raw || typeof raw !== 'object') return null
 	const session = raw as DevicePendingSession
-	if (session.userId !== input.userId) return null
+	if (session.userId !== input.userId || (legacy && !session.completion))
+		return null
 	return session
 }
 
@@ -359,27 +369,26 @@ export async function completeDevicePendingSession(input: {
 	userId: string
 	sessionId: string
 	completion: DeviceCompletionReceipt
+	session?: DevicePollSuccess['session']
 }): Promise<void> {
-	const session = await loadDevicePendingSession({
-		env: input.env,
-		userId: input.userId,
-		sessionId: input.sessionId,
-	})
+	// An in-flight poll can commit just as the provider session expires.
+	// Use its authenticated snapshot even if the first KV entry is gone.
+	const session = input.session ?? (await loadDevicePendingSession(input))
 	if (!session || session.userId !== input.userId) return
-	const now = Date.now()
-	session.deviceCode = ''
-	session.clientSecret = null
-	session.approvedTokenPayload = null
-	session.completion = input.completion
-	// Extend past provider expiry so late approve + lost response can retry.
-	session.expiresAtMs = Math.max(
-		session.expiresAtMs,
-		now + DEVICE_COMPLETION_RECEIPT_TTL_SECONDS * 1000,
-	)
 	await storeDevicePendingSession({
 		env: input.env,
 		sessionId: input.sessionId,
-		session,
+		session: {
+			...session,
+			deviceCode: '',
+			clientSecret: null,
+			approvedTokenPayload: null,
+			completion: input.completion,
+			expiresAtMs: Math.max(
+				session.expiresAtMs,
+				Date.now() + DEVICE_COMPLETION_RECEIPT_TTL_SECONDS * 1000,
+			),
+		},
 	})
 }
 
@@ -406,6 +415,7 @@ function toApprovedPollResult(
 export async function startDeviceAuthorization(input: {
 	env: Pick<Env, 'OAUTH_KV' | 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: string
+	connectTarget?: IntegrationConnectTarget | null
 	deviceAuthorizationUrl: string
 	tokenUrl: string
 	apiBaseUrl: string | null
@@ -607,6 +617,7 @@ export async function startDeviceAuthorization(input: {
 		extraAuthorizeParams: input.extraAuthorizeParams,
 		clientSecret: input.clientSecret,
 		clientSecretFromInput: input.clientSecretFromInput,
+		connectTarget: input.connectTarget,
 		...(input.liveConnectionGuard
 			? { liveConnectionGuard: input.liveConnectionGuard }
 			: {}),

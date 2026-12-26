@@ -329,6 +329,63 @@ test('team members can connect through an existing org OAuth app but not create 
 	await expectDenied(connect({}), 'integration:write')
 })
 
+test.each(['changed', 'removed'])(
+	'a website approval to reuse a team OAuth app conflicts when the app is %s',
+	async (operation) => {
+		const { env, sqlite, teamId, teamOwner, teamMember } = await setup()
+		await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+		const { clientSecret: _secret, ...fields } = githubApp
+		const fetch = vi.fn(async () => {
+			sqlite
+				.prepare(
+					operation === 'changed'
+						? "UPDATE user_oauth_apps SET scope_separator=',' WHERE user_id=?"
+						: 'DELETE FROM user_oauth_apps WHERE user_id=?',
+				)
+				.run(teamId)
+			return new Response(null, { headers: { 'X-OAuth-Scopes': 'repo' } })
+		})
+		vi.stubGlobal('fetch', fetch)
+		try {
+			await expect(
+				connectAccountOAuth({
+					env,
+					user: teamMember,
+					request: new Request('https://kody.local/connect/oauth'),
+					refresh: {} as never,
+					fields: {
+						...fields,
+						allowedHosts: ['api.github.com'],
+						scopes: ['repo'],
+						tokenPayload: { access_token: 'fixture-access' },
+					},
+				}),
+			).resolves.toMatchObject({
+				status: 409,
+				data: {
+					ok: false,
+					error: 'This connection changed while signing in. Please reopen it.',
+				},
+			})
+			expect(fetch).toHaveBeenCalledTimes(1)
+			expect(
+				sqlite
+					.prepare(
+						'SELECT scope_separator FROM user_oauth_apps WHERE user_id=?',
+					)
+					.all(teamId),
+			).toEqual(operation === 'changed' ? [{ scope_separator: ',' }] : [])
+			expect(
+				sqlite
+					.prepare('SELECT id FROM user_integrations WHERE user_id=?')
+					.all(teamId),
+			).toEqual([])
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)
+
 test('a Member manages only their own credential through the team OAuth app', async () => {
 	const {
 		env,
@@ -815,6 +872,7 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 			scopeSeparator: null,
 			extraAuthorizeParams: {},
 			clientSecret: null,
+			connectTarget: null,
 			approvedTokenPayload: { access_token: 'member-device-token' },
 		},
 	})
@@ -837,7 +895,7 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 })
 
 test('a device poll does not write a start-time app secret over a rotated one', async () => {
-	const { env: baseEnv, teamId, teamOwner } = await setup()
+	const { env: baseEnv, teamId, teamOwner, teamMember } = await setup()
 	const env = { ...baseEnv, OAUTH_KV: createMemoryKvNamespace().kv } as Env
 	const deviceAuthorizationUrl = 'https://github.com/login/device/code'
 	await saveAccountOAuthApp({
@@ -872,10 +930,32 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 			// Read from the saved app at start; the owner rotated it since.
 			clientSecret: 'stale-start-secret',
 			clientSecretFromInput: false,
+			connectTarget: null,
 			approvedTokenPayload: { access_token: 'owner-device-token' },
 		},
 	})
 
+	const session = await loadDevicePendingSession({
+		env,
+		userId: teamId,
+		sessionId,
+	})
+	if (!session) throw new Error('Missing approval')
+	// A supplied replacement secret still requires app write at poll time.
+	const rotation = sessionId + '-rotation'
+	await storeDevicePendingSession({
+		env,
+		sessionId: rotation,
+		session: { ...session, clientSecretFromInput: true },
+	})
+	await expectDenied(
+		pollAccountDeviceConnect({
+			env,
+			user: teamMember,
+			fields: { sessionId: rotation },
+		}),
+		'integration:write',
+	)
 	await pollAccountDeviceConnect({
 		env,
 		user: teamOwner,

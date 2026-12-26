@@ -16,9 +16,10 @@ import {
 	deleteIntegrationConnection,
 	deletePlatformConnectionForRevoke,
 	getIntegrationCredentialCiphertexts,
+	readIntegrationConnectTarget,
+	type IntegrationConnectTarget,
 	getIntegrationCredentialId,
 	getOauthAppClientSecretCiphertext,
-	clearIntegrationAuthFailure,
 	getIntegrationRefreshTokenCiphertextForLease,
 	isIntegrationNameTaken,
 	renameIntegrationConnectionRow,
@@ -27,8 +28,15 @@ import {
 	type OauthClientSecretBinding,
 } from './repo.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
+import type { GrantedScopes } from './granted-scopes.ts'
+import {
+	IntegrationConnectConflictError,
+	type ConnectionSignIn,
+} from './connection-sign-in.ts'
 import {
 	credentialAuditActions,
+	credentialAuditEvent,
+	type CredentialAuditChange,
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
@@ -44,10 +52,26 @@ import {
 	type UpstreamRevokeResult,
 } from './upstream-revoke.ts'
 
+export { IntegrationConnectConflictError }
+
 type CredentialEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 
 export function createMissingIntegrationAccessTokenMessage(name: string) {
 	return `Integration "${name}" does not have a stored access token.`
+}
+
+export async function requireIntegrationConnectTarget(input: {
+	env: CredentialEnv
+	userId: OwnerId
+	name: string
+}) {
+	const target = await readIntegrationConnectTarget({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		name: input.name,
+	})
+	if (!target) throw new IntegrationConnectConflictError()
+	return target
 }
 
 export async function persistIntegrationTokens(input: {
@@ -67,6 +91,11 @@ export async function persistIntegrationTokens(input: {
 	 * overwrite tokens a newer refresher already rotated.
 	 */
 	refreshLeaseId?: string
+	/** Omitted scope on renewal keeps the previous observation. A new grant starts unknown. */
+	grantedScopes?: GrantedScopes | null
+	connectTarget?: IntegrationConnectTarget | null
+	/** Commit the app and connection together with this encrypted grant. */
+	writeConnection?: (signIn: ConnectionSignIn) => Promise<unknown>
 	/**
 	 * Person-initiated connects pass the org audit writer so a reconnect over
 	 * an existing token audits as a replaced value. Host-side refresh passes
@@ -74,13 +103,19 @@ export async function persistIntegrationTokens(input: {
 	 */
 	audit: OrgAuditWriter | null
 }): Promise<void> {
-	const previous = input.audit
-		? await getIntegrationCredentialCiphertexts({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				name: input.name,
-			})
-		: null
+	if (
+		input.writeConnection &&
+		(input.connectTarget === undefined || input.refreshLeaseId !== undefined)
+	)
+		throw new IntegrationConnectConflictError()
+	const previous =
+		input.refreshLeaseId !== undefined
+			? null
+			: input.connectTarget === undefined
+				? await requireIntegrationConnectTarget(input)
+				: input.connectTarget
+	if (input.refreshLeaseId === undefined && !input.writeConnection && !previous)
+		throw new IntegrationConnectConflictError()
 	const context = userIntegrationCredentialContext(input.userId, input.name)
 	const accessTokenEncrypted = await encryptUserOauthAccessToken(
 		input.env,
@@ -91,43 +126,53 @@ export async function persistIntegrationTokens(input: {
 	const refreshTokenEncrypted = refreshToken
 		? await encryptUserOauthRefreshToken(input.env, refreshToken, context)
 		: null
-	const { written } = await updateIntegrationCredentialCiphertexts({
-		db: input.env.APP_DB,
+	const fields = {
 		userId: input.userId,
 		name: input.name,
 		accessTokenEncrypted,
 		refreshTokenEncrypted,
 		refreshPolicy: input.refreshPolicy,
-		...(input.refreshLeaseId === undefined
-			? {}
-			: { refreshLeaseId: input.refreshLeaseId }),
-	})
-	if (input.refreshLeaseId !== undefined && !written) {
-		throw new Error(
-			`Token refresh lease for integration "${input.name}" expired before its tokens were saved.`,
-		)
 	}
-	if (previous?.accessTokenEncrypted) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: {
-				id: previous.credentialId,
-				kind: 'integration',
-				name: input.name,
-			},
-			action: credentialAuditActions.valueReplaced,
-			details: { fields: ['value'] },
+	const replacement: CredentialAuditChange | null =
+		input.audit && previous?.hasAccessToken
+			? {
+					orgId: input.userId,
+					credential: {
+						id: previous.credentialId,
+						kind: 'integration',
+						name: input.name,
+					},
+					action: credentialAuditActions.valueReplaced,
+					details: { fields: ['value'] },
+				}
+			: null
+	if (input.writeConnection) {
+		await input.writeConnection({
+			replacementAudit:
+				input.audit && replacement
+					? { audit: input.audit, event: credentialAuditEvent(replacement) }
+					: undefined,
+			...fields,
+			target: previous,
+			grantedScopes: input.grantedScopes ?? null,
 		})
-	}
-	try {
-		await clearIntegrationAuthFailure({
+	} else {
+		const { written } = await updateIntegrationCredentialCiphertexts({
+			...fields,
 			db: input.env.APP_DB,
-			userId: input.userId,
-			name: input.name,
+			grantedScopes: input.grantedScopes,
+			connectTarget: previous,
+			refreshLeaseId: input.refreshLeaseId,
 		})
-	} catch (error) {
-		reportHandledError('persist-integration-tokens-clear-auth-failure', error)
-		// Clearing last-failure is best-effort; token persist must still succeed.
+		if (input.refreshLeaseId !== undefined && !written) {
+			throw new Error(
+				`Token refresh lease for integration "${input.name}" expired before its tokens were saved.`,
+			)
+		}
+		if (!written) throw new IntegrationConnectConflictError()
+	}
+	if (!input.writeConnection && replacement) {
+		await recordCredentialAudit(input.audit, replacement)
 	}
 }
 
