@@ -4,6 +4,7 @@ import { isPlainDocumentSearch } from '#universal/limited-browser.ts'
 import { homeSoftwareApplicationJsonLdScriptText } from '#universal/home-json-ld.ts'
 import { workspaceLayoutNavigation } from '../workspace-layout-policy.ts'
 import { publicAsset } from '../public-assets.ts'
+import bootAssetRecovery from '../boot-asset-recovery.js?raw'
 import { pageNavigationForMatches } from '../page-navigation.ts'
 import { appShellForMatches } from '../app-shell.ts'
 import { requiresSessionVerification } from '../session-verification-policy.ts'
@@ -541,6 +542,13 @@ function DocumentShell({ children }: { children: ReactNode }) {
 					{...documentThemeColors.dark}
 					suppressHydrationWarning
 				/>
+				{plainDocument ? null : (
+					<script
+						nonce={nonce}
+						data-boot-asset-recovery=""
+						dangerouslySetInnerHTML={{ __html: bootAssetRecovery }}
+					/>
+				)}
 				<script src={publicAsset('/page-init.js')} />
 				<link
 					rel="preload"

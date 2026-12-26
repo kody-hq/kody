@@ -394,6 +394,44 @@ capability, app and importing package; add it and republish. For
 There is no `mcp:<server>:*` wildcard, so new server tools never inherit
 authority without a publish. `createAuthenticatedFetch(name)` needs no entry.
 
+### Read a Kody Files folder
+
+To read workspace files as the app's publisher, declare the Files capabilities
+you call and list the folders the app needs in `kody.app.files.readFolders`:
+
+```json
+{
+	"kody": {
+		"app": {
+			"entry": "src/index.ts",
+			"capabilities": ["fileGet", "fileList"],
+			"files": {
+				"readFolders": [
+					{ "id": "c8ca5a9d-2409-414c-a708-773864db6a68", "name": "Resources" }
+				]
+			}
+		}
+	}
+}
+```
+
+Use the folder's ID in the app's owning org (for example, from `fileList`). The
+optional `name` is a hint for authors; the approval shows the folder's current
+path and ID. Declaring a capability like `fileGet` does not itself grant access.
+
+After publishing, an org owner opens the capability approval link in the publish
+result or opens **Review and approve** from the app's access item in Waiting.
+Review the named folders and approve the app access. This is required for new
+folders even when the app is private, and does not by itself make the app
+internet-visible.
+
+Approval grants read access to the folder, not to a fixed list of files. It
+covers files added later and nested files and folders that inherit access.
+Restricted files and folders still follow the normal Files access rules, and the
+app can never read more than its publisher can. Republishing with the same
+publisher and folder retains the grant. Remove the folder declaration and
+republish to revoke it.
+
 **Failures.** An authority failure as the runs-as person does not retry as the
 visitor. Only `capability_not_declared` is a manifest fix. Unavailable runs-as
 person, permission or credential refusals need that person's access fixed.

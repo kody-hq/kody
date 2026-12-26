@@ -635,3 +635,94 @@ test('a denial clears the confirmation that would otherwise serve through D1 ove
 		vi.useRealTimers()
 	}
 })
+
+test('inline package app assets honor Range and If-Range requests consistently with external assets', async () => {
+	const payload = '0123456789'
+	const serve = (
+		headers?: HeadersInit,
+		method: 'GET' | 'HEAD' = 'GET',
+		publishedCommit: string | null = 'commit-video',
+	) =>
+		servePackageAppAssetRequest({
+			request: new Request('https://site.example/_assets/clip.mp4', {
+				method,
+				headers,
+			}),
+			env: {} as Env,
+			userId: 'owner-1',
+			manifest: manifest(),
+			savedPackage: {
+				id: 'pkg-video',
+				sourceId: 'src-video',
+				kodyId: 'pkg-video',
+				publishedCommit,
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+			loadSourceFiles: async () => ({ 'public/clip.mp4': payload }),
+			publicHistoryOnly: false,
+			publicImmutableAssets: false,
+			relativePath: 'clip.mp4',
+			appBasePath: '',
+			hostedUrl: 'https://site.example',
+		})
+
+	const full = await serve()
+	expect(full.status).toBe(200)
+	expect(full.headers.get('Accept-Ranges')).toBe('bytes')
+	expect(full.headers.get('Content-Length')).toBe('10')
+	expect(full.headers.get('Content-Type')).toBe('video/mp4')
+	await expect(full.text()).resolves.toBe(payload)
+	const etag = full.headers.get('ETag')
+	expect(etag).toBeTruthy()
+
+	const head = await serve({ Range: 'bytes=0-3' }, 'HEAD')
+	expect(head.status).toBe(200)
+	expect(head.headers.get('Accept-Ranges')).toBe('bytes')
+	expect(head.headers.get('Content-Length')).toBe('10')
+	expect(head.headers.get('Content-Range')).toBeNull()
+	await expect(head.text()).resolves.toBe('')
+
+	const slice = await serve({ Range: 'bytes=2-5' })
+	expect(slice.status).toBe(206)
+	expect(slice.headers.get('Accept-Ranges')).toBe('bytes')
+	expect(slice.headers.get('Content-Range')).toBe('bytes 2-5/10')
+	expect(slice.headers.get('Content-Length')).toBe('4')
+	await expect(slice.text()).resolves.toBe('2345')
+
+	const suffix = await serve({ Range: 'bytes=-3' })
+	expect(suffix.status).toBe(206)
+	expect(suffix.headers.get('Content-Range')).toBe('bytes 7-9/10')
+	expect(suffix.headers.get('Content-Length')).toBe('3')
+	await expect(suffix.text()).resolves.toBe('789')
+
+	const openEnded = await serve({ Range: 'bytes=6-' })
+	expect(openEnded.status).toBe(206)
+	expect(openEnded.headers.get('Content-Range')).toBe('bytes 6-9/10')
+	expect(openEnded.headers.get('Content-Length')).toBe('4')
+	await expect(openEnded.text()).resolves.toBe('6789')
+
+	const matchingIfRange = await serve({
+		Range: 'bytes=0-1',
+		'If-Range': etag!,
+	})
+	expect(matchingIfRange.status).toBe(206)
+	await expect(matchingIfRange.text()).resolves.toBe('01')
+
+	const staleIfRange = await serve({
+		Range: 'bytes=0-1',
+		'If-Range': '"stale-etag"',
+	})
+	expect(staleIfRange.status).toBe(200)
+	expect(staleIfRange.headers.get('Content-Range')).toBeNull()
+	await expect(staleIfRange.text()).resolves.toBe(payload)
+
+	const unsatisfiable = await serve({ Range: 'bytes=10-20' })
+	expect(unsatisfiable.status).toBe(416)
+	expect(unsatisfiable.headers.get('Content-Range')).toBe('bytes */10')
+	await expect(unsatisfiable.text()).resolves.toBe('')
+
+	const multiRange = await serve({ Range: 'bytes=0-1, 2-3' })
+	expect(multiRange.status).toBe(200)
+	await expect(multiRange.text()).resolves.toBe(payload)
+})

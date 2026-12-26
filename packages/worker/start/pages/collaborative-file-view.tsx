@@ -109,6 +109,14 @@ const avatarSize = 26
 const desktopAvatarLimit = 4
 const mobileAvatarLimit = 1
 
+/** Open discussions loaded so far, with a "+" while older pages are unread. */
+function openThreadCount(
+	threads: Array<{ resolvedAt: string | null }>,
+	more: boolean,
+) {
+	const count = threads.filter((thread) => !thread.resolvedAt).length
+	return count ? `${count}${more ? '+' : ''}` : null
+}
 function presenceOverflowLabel(count: number, visible: number) {
 	return count > visible ? `+${count - visible}` : '⋯'
 }
@@ -172,6 +180,8 @@ export default function CollaborativeFileView(props: {
 	children?: ReactNode
 	pageChildren?: ReactNode
 	renderPreview?: (content: string) => ReactNode
+	/** The text editor or preview takes the height of the pane and scrolls inside it. */
+	fillPane?: boolean
 }) {
 	const client = useFileRoom(props.orgSlug, props.fileId, props.personId)
 	if (!client) return <LoadingIndicator label="Connecting to file" />
@@ -915,7 +925,9 @@ function CollaborationView({
 										{renderIcon('warning-triangle', { size: '1rem' })}
 										{state.status === 'forbidden'
 											? 'Access changed'
-											: 'Sync failed'}
+											: state.status === 'error'
+												? 'Sync failed'
+												: 'Comment not saved'}
 									</Popover.Trigger>
 									<Popover.Portal>
 										<Popover.Positioner
@@ -945,7 +957,10 @@ function CollaborationView({
 														size="xs"
 														onClick={() => client.retry()}
 													>
-														Retry sync
+														{state.status === 'error' ||
+														state.status === 'forbidden'
+															? 'Retry sync'
+															: 'Dismiss'}
 													</Button>
 													{props.canManageStorage &&
 														/storage|allowance|checkpoint/i.test(
@@ -1008,7 +1023,7 @@ function CollaborationView({
 							aria-label="Comments"
 						>
 							<CommentIcon />
-							{threads.filter((t) => !t.resolvedAt).length || null}
+							{openThreadCount(threads, !!state.snapshot?.nextCursor)}
 						</Button>
 						{people && (
 							<div
@@ -1133,14 +1148,16 @@ function CollaborationView({
 						? 'minmax(0,1fr) minmax(0,300px)'
 						: 'minmax(0,1fr) minmax(0,0px)',
 					gridTemplateRows:
-						isImage || fillDocument ? 'minmax(0, 1fr)' : undefined,
+						isImage || fillDocument || props.fillPane
+							? 'minmax(0, 1fr)'
+							: undefined,
 					columnGap: open ? 24 : 0,
 					transition: `grid-template-columns ${commentsSlideMs}ms ease, column-gap ${commentsSlideMs}ms ease`,
 					'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
 					alignItems: 'stretch',
 					minHeight: 0,
-					height: fillDocument ? undefined : '100%',
-					flex: fillDocument ? 1 : undefined,
+					height: fillDocument || props.fillPane ? undefined : '100%',
+					flex: fillDocument || props.fillPane ? 1 : undefined,
 					'@media(max-width:760px)': { gridTemplateColumns: 'minmax(0,1fr)' },
 				}}
 			>
@@ -1166,7 +1183,7 @@ function CollaborationView({
 								width: '100%',
 								marginInline: 'auto',
 								position: 'relative',
-								...((isImage || fillDocument) && {
+								...((isImage || fillDocument || props.fillPane) && {
 									minHeight: 0,
 									display: 'flex',
 									flexDirection: 'column',
@@ -1664,6 +1681,11 @@ function CollaborationView({
 							'& > aside': {
 								minWidth: 300,
 								height: '100%',
+								// A full-bleed viewer (HTML, image, video) gives the page no
+								// padding, so the panel keeps its own gutter at the edge.
+								'[data-workspace-media] &': {
+									paddingInlineEnd: 'var(--workspace-panel-gutter)',
+								},
 								transition: `transform ${commentsSlideMs}ms ease`,
 								transform: open ? 'translateX(0)' : 'translateX(100%)',
 								'@starting-style': { transform: 'translateX(100%)' },

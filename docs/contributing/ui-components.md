@@ -639,9 +639,12 @@ underneath varies (`section`, `article`, `li`, `a`). Spread them into `css`:
   `cardTitleCss` for its heading. `getSurfaceCardCss({ interactive: true })`
   adds the hover lift for a card that is a link, and drops the motion under
   reduced motion.
-- `getAccentCalloutCss({ accentColor })` for a note with an accent bar. A
-  callout is not a live region; use `Alert` with a role when the message appears
-  after an action.
+- `getAccentCalloutCss({ accentColor })` for a note on a tinted surface,
+  outlined in its accent color. A callout is not a live region; use `Alert` with
+  a role when the message appears after an action.
+- `getToneOutlineCss(tone)`, or `outlineTone` on `getCardCss`,
+  `getInsetCardCss`, and `getSurfaceCardCss`, for a surface that reads as a
+  result, a warning, or an error. No colored stripe on one side.
 
 ## MediaPlayer
 

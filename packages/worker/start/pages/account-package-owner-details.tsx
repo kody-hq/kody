@@ -958,7 +958,6 @@ const ownerDataWarningCss = {
 	padding: spacing.sm,
 	borderRadius: radius.md,
 	border: `1px solid ${colors.danger}`,
-	borderInlineStartWidth: '4px',
 	backgroundColor: `color-mix(in srgb, ${colors.danger} 8%, ${colors.surface})`,
 	color: colors.text,
 	'& code': { overflowWrap: 'anywhere' },

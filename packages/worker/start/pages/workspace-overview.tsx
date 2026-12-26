@@ -480,11 +480,15 @@ export function WorkspaceRecentRuns({
 							<span css={mutedCss}>{formatTimestamp(run.startedAt)}</span>
 						</span>
 						<span
-							css={{
-								...statusCss,
-								color: statusColor(run.status),
-								background: `color-mix(in srgb, ${statusColor(run.status)} 8%, transparent)`,
-							}}
+							css={
+								run.status === 'success'
+									? { ...statusCss, color: colors.textMuted }
+									: {
+											...statusCss,
+											color: statusColor(run.status),
+											background: `color-mix(in srgb, ${statusColor(run.status)} 8%, transparent)`,
+										}
+							}
 						>
 							{statusLabel(run.status)}
 						</span>

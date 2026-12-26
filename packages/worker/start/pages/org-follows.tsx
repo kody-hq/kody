@@ -260,12 +260,9 @@ function FollowRow({
 						) : (
 							<span css={rowNameCss}>{follow.name}</span>
 						)}
-						<Badge
-							data-testid="org-follow-status"
-							tone={follow.status === 'paused' ? 'neutral' : 'accent'}
-						>
-							{follow.status === 'paused' ? 'Paused' : 'Active'}
-						</Badge>
+						{follow.status === 'paused' ? (
+							<Badge data-testid="org-follow-status">Paused</Badge>
+						) : null}
 					</span>
 					<span css={rowDetailCss}>
 						{follow.kind === 'repo' ? 'Repository' : 'Package'} ·{' '}

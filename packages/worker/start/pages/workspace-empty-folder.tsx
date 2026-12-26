@@ -1,8 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import type { ReactNode } from 'react'
 import { Button } from '../components/button.tsx'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 
-export function WorkspaceEmptyFolder() {
+export function WorkspaceEmptyFolder({
+	actions,
+}: {
+	/** What to do next, for people who can add to this folder. */
+	actions?: ReactNode
+}) {
 	return (
 		<div
 			css={{
@@ -28,7 +34,42 @@ export function WorkspaceEmptyFolder() {
 				<path d="M3 6h7l2 2h9v11H3z" />
 			</svg>
 			<p css={{ margin: 0 }}>This folder is empty</p>
+			{actions ? (
+				<div
+					css={{
+						display: 'flex',
+						flexWrap: 'wrap',
+						justifyContent: 'center',
+						gap: spacing.sm,
+						marginTop: spacing.xs,
+					}}
+				>
+					{actions}
+				</div>
+			) : null}
 		</div>
+	)
+}
+
+/** The create and upload entry points an empty folder offers. */
+export function WorkspaceEmptyFolderActions({
+	newPageHref,
+	onUpload,
+}: {
+	newPageHref: string
+	onUpload?: () => void
+}) {
+	return (
+		<>
+			<Button href={newPageHref} variant="secondary" size="sm">
+				New page
+			</Button>
+			{onUpload ? (
+				<Button variant="secondary" size="sm" onClick={onUpload}>
+					Upload files
+				</Button>
+			) : null}
+		</>
 	)
 }
 
