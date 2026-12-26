@@ -267,6 +267,56 @@ To dogfood again after a rollback, set the global row on with
 `rolloutPercent: 0`, which leaves only org overrides on. Judge the pool by the
 `bundle` entry of execute's `serverTiming` for calls with new source.
 
+**`anonymous-html-stale-refresh`** (default **off**). An anonymous marketing
+page whose shared copy is older than 60 seconds is rendered again while the
+visitor waits. On: a copy 60 to 120 seconds old is served at once and one
+background render replaces it
+([anonymous marketing HTML cache](./request-lifecycle.md#anonymous-marketing-html-cache)).
+
+In the stale window: pages whose content ships with the deploy or is written by
+the Kody team (home, pricing, solutions, use cases, comparisons, `/for/*`,
+`/with/*`, integrations, FAQ, about, contact, brand guide, case studies, docs,
+blog, onboarding, login, signup, `/llms.txt`, `/docs/llms.txt`).
+
+Out of it, with the flag on or off: the Community index (`/community`, with any
+search or filter), because it lists what members published and a delisted or
+unpublished listing must leave it within the fresh minute; and profile, package
+and listing pages (`anonymousDocumentCache: 'visibility'`). For these the store
+and the lookup keep no render time and nothing is served past 60 seconds. A
+marketing route whose content follows a moderation or visibility decision sets
+`staticData.anonymousDocumentStaleWindow: false`.
+
+Anonymous pages answer without a database read, so
+`app/anonymous-html-stale-refresh-flag.ts` reads the flag itself: the global row
+only, in the background, at most once every 30 seconds in each isolate, started
+by a document request. Audience and user or org overrides never apply.
+`adminFeatureFlagSet` and `/admin/feature-flags` still store and show an
+audience for this key, and it restricts nothing: an enabled row limited to
+`experiments_opt_in` is on for every anonymous visitor to a page in the stale
+window, so do not set one to limit the flag to opted-in users. A rollout percent
+selects pages by path, so a page is in or out for every visitor. It is off until
+the first read lands, after a failed read, while a read has gone unanswered for
+over 10 seconds, and when the last good read is over 5 minutes old.
+
+- Try on some pages:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: true, rolloutPercent: 10 })`.
+- Turn on: the same call without `rolloutPercent`.
+- Roll back:
+  `adminFeatureFlagSet({ key: "anonymous-html-stale-refresh", enabled: false })`.
+  An isolate that serves pages without a pause stops within 40 seconds: it
+  starts a read 30 seconds after the last one, and a read that fails, or has not
+  answered after 10 seconds, means off. One that serves them less often answers
+  the old way only until the read its next document request starts has landed or
+  has been out for 10 seconds, and never later than 5 minutes after the switch.
+  From then on a copy older than 60 seconds is a miss, including copies stored
+  while the flag was on.
+
+Judge it by `X-Kody-Cache` on anonymous marketing page loads: `STALE` replaces
+`MISS` for a visit that arrives 60 to 120 seconds after the copy was rendered,
+by a visitor's miss or a background render, in the same location. A hit does not
+restart that window: after a render at 0 seconds and a hit at 59, a visit at 125
+is a `MISS`. Watch for `serve-anonymous-html-from-cache-refresh` errors.
+
 ## Success metrics
 
 `successMetric` states in code review what the flag should move:
