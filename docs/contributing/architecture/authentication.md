@@ -78,6 +78,10 @@ Session cookie behavior is implemented in
   The [cookie renewal code](../../../packages/worker/src/app/auth-session.ts)
   preserves that id, so renewal does not create a new session family. Revocation
   rows are pruned after 30 days.
+- After sign-out, `start/sign-out-departure.ts` clears the page's query cache
+  and holds its remaining server function calls. Their signed-out answer reloads
+  the current page, which would replace the navigation to `/login`. They are
+  released if the page asks before unloading, because the person may stay.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)

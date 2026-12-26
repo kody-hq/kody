@@ -23,6 +23,7 @@ import {
 	PickerButton,
 } from './account-picker.tsx'
 import { navigateAfterAccountChange } from '../account-change.ts'
+import { leaveAfterSignOut } from '../sign-out-departure.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { useHydrated } from './use-hydrated.ts'
 import { renderIcon, type IconName } from './icon.tsx'
@@ -57,12 +58,11 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const mutation = useMutation({
 		mutationFn: () => logout({ data: { expectedActor: actorKey } }),
-		onSuccess: async ({ location }) => {
-			await queryClient.cancelQueries()
-			queryClient.clear()
-			if (location === '/login') window.location.assign(location)
-			else navigateAfterAccountChange(location)
-		},
+		onSuccess: ({ location }) =>
+			leaveAfterSignOut(queryClient, () => {
+				if (location === '/login') window.location.assign(location)
+				else navigateAfterAccountChange(location)
+			}),
 	})
 	const button = (
 		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher menu row, rendered inside MenuItem like the other rows

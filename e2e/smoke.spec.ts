@@ -1,4 +1,10 @@
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+	type Request,
+} from './playwright-utils.ts'
 import { ensurePrimaryUserExists, primaryTestUser } from './auth-test-user.ts'
 import { clearAuthRateLimitsInE2eDatabase } from './d1-utils.ts'
 
@@ -181,4 +187,49 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await expect(
 		page.getByRole('heading', { name: 'Teams / Enterprise', exact: true }),
 	).toHaveCount(0)
+})
+
+test('logging out lands on /login when the old page has reads in flight', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const username = `sign-out-${crypto.randomUUID().slice(0, 8)}`
+	const user = await seedE2eUser({
+		username,
+		email: `${username}@example.test`,
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	await page.getByTestId('account-menu').click()
+
+	// Force the order: the server answers the old page's reads after sign-out
+	// and before it answers /login.
+	const signedOut = createRequestGate()
+	const reads: Array<Request> = []
+	await page.route('**/_serverFn/**', async (route) => {
+		if (route.request().method() === 'GET') {
+			reads.push(route.request())
+			await signedOut.promise
+		}
+		await route.continue()
+	})
+	await page.route(/\/login$/, async (route) => {
+		signedOut.resolve()
+		await Promise.all(reads.map((read) => read.response()))
+		await route.continue()
+	})
+	// Returning to a tab checks the session and refreshes the page's data.
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+	await expect.poll(() => reads.length).toBeGreaterThan(0)
+	await page
+		.getByTestId('account-menu-panel')
+		.getByRole('menuitem', { name: 'Log out' })
+		.click()
+
+	await expect(page).toHaveURL(/\/login$/)
+	await expect(
+		page.getByRole('heading', { name: 'Welcome back' }),
+	).toBeVisible()
 })
